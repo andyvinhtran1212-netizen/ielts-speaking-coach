@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
 
 import { signOutFromShell } from '@/lib/auth/shell-sign-out';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
@@ -30,6 +30,7 @@ export type AccountMenuProps = {
  * admins; no gap otherwise) · theme · Đăng xuất below a rule.
  * A 288px popover from 768px; a bottom sheet with "Đóng" on a phone. Closes on
  * the button, a click outside or Esc, and focus returns to the button. The
+ * popover also closes when Tab leaves it, so it never stays open behind. The
  * phone sheet is modal (focus trap, Esc from anywhere, no page scroll).
  */
 const PHONE = '(max-width: 767px)';
@@ -87,6 +88,12 @@ export function AccountMenu({ user, canSwitchToAdmin, canSwitchToInstructor = fa
     }
   };
 
+  const onBlur = (event: FocusEvent<HTMLDivElement>) => {
+    // No relatedTarget: the window lost focus or a click landed on plain text; not a move to another control.
+    const next = event.relatedTarget as Node | null;
+    if (open && !phone && next && !event.currentTarget.contains(next)) close(false);
+  };
+
   const signOut = () => {
     if (signingOut) return;
     setSigningOut(true);
@@ -94,7 +101,7 @@ export function AccountMenu({ user, canSwitchToAdmin, canSwitchToInstructor = fa
   };
 
   return (
-    <div ref={wrap} className={styles.account} onKeyDown={onKeyDown}>
+    <div ref={wrap} className={styles.account} onKeyDown={onKeyDown} onBlur={onBlur}>
       <button
         type="button"
         data-account-trigger=""

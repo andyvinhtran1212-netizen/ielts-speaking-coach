@@ -19,7 +19,6 @@ export interface SkillProgramSwitchProps {
   day?: number;
   lessonId?: string;
   origin?: 'general' | 'ielts' | 'lessons';
-  slug?: string;
   children: ReactNode;
 }
 

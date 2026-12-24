@@ -13,7 +13,8 @@ export function VocabularySetDetail({ setId }: { setId: string }) {
   return <VocabularyAccount>{key => <Detail key={`${key}:${setId}`} setId={setId} account={key} />}</VocabularyAccount>;
 }
 
-function Detail({ setId, account }: { setId: string; account: string }) {
+/** One published set, its words and the start of a session; shared by both trees. */
+export function useVocabularySet(setId: string, account: string) {
   const resource = useVocabularyResource('/api/vocabulary-sets/{set_id}', `/api/vocabulary-sets/${encodeURIComponent(setId)}`);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -43,10 +44,16 @@ function Detail({ setId, account }: { setId: string; account: string }) {
   const cards = set?.cards ?? [];
   const vocabBank = useReviewVocabBank(cards.length > 0, account);
   const due = set?.due_count ?? 0;
+  const retryStart = () => { if (pending.current) void start(pending.current.mode, pending.current.review_only); else resource.retry(); };
+  return { resource, set, cards, vocabBank, due, busy, error, start, retryStart };
+}
+
+function Detail({ setId, account }: { setId: string; account: string }) {
+  const { resource, set, cards, vocabBank, due, busy, error, start, retryStart } = useVocabularySet(setId, account);
   return <main className="vs-workspace"><VocabularyNav active="sets" /><Link href="/vocabulary/hub?view=sets">← Bộ từ của bạn</Link>
     {resource.error ? <VocabError message={resource.error} retry={resource.retry} /> : !set ? <p role="status">Đang tải bộ từ…</p> : <>
       <header className="vs-section"><p className="vs-eyebrow">{set.library ? 'Thư viện chung' : 'Bộ từ được phân cho lớp'}</p><h1>{set.title}</h1><p>{set.description}</p><p className="vs-meta">{set.card_ids.length} từ · bản xuất bản {set.published_revision}</p></header>
-      {error && <VocabError message={error} retry={() => { if (pending.current) void start(pending.current.mode, pending.current.review_only); else resource.retry(); }} />}
+      {error && <VocabError message={error} retry={retryStart} />}
       <section aria-labelledby="vs-modes"><h2 id="vs-modes">Chọn cách học</h2><div className="vs-mode-grid">{(Object.keys(modeLabels) as StudyMode[]).map(mode => {
         const count = set.mode_counts?.[mode] || 0;
         return <article className="vs-mode" key={mode}><h3>{modeLabels[mode]}</h3><p className="vs-meta">{mode === 'flashcards' ? 'Lật thẻ, nghe phát âm và tự đánh giá độ nhớ.' : mode === 'learn' ? 'Nhớ từ từ nghĩa, nhận sửa sau mỗi câu.' : mode === 'cloze' ? 'Điền từ vào ví dụ đã có trong bộ.' : 'Trả lời toàn bộ rồi nhận kết quả đã lưu.'}</p><p>{count} {mode === 'flashcards' ? 'thẻ' : 'câu'}{count < set.card_ids.length ? ` / ${set.card_ids.length} từ đủ nội dung` : ''}</p><button className={mode === 'flashcards' ? 'av-button-primary' : ''} disabled={busy || !count || !!error} onClick={() => void start(mode)}>{busy ? 'Đang mở phiên…' : count ? `Bắt đầu ${modeLabels[mode].toLowerCase()}` : 'Chưa đủ nội dung'}</button></article>;

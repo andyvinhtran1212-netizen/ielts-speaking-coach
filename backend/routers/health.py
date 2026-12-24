@@ -367,6 +367,8 @@ async def health_runtime(authorization: str | None = Header(default=None)) -> di
     sprint_6_loaded = all(sentinel_present.values())
     active_count = len(all_mapping_ids)
 
+    from services import background_loops
+
     return {
         "status": "ok",
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -382,6 +384,7 @@ async def health_runtime(authorization: str | None = Header(default=None)) -> di
             "sprint_6_loaded":    sprint_6_loaded,
             "sentinel_presence":  sentinel_present,
         },
+        "background_loops": background_loops.snapshot(),
     }
 
 

@@ -11,12 +11,12 @@
 .asideBlock { border-top: var(--av2-rule-strong-w) solid var(--av2-ink); padding-top: var(--av2-space-6); }
 .asideBlock form { display: grid; gap: var(--av2-space-6); }
 .asideBlock form > h3 { margin: 0; font-family: var(--av2-font-serif); font-size: var(--av2-fs-20); font-weight: var(--av2-fw-strong); color: var(--av2-ink); }
-.asideTitle { margin: 0 0 var(--av2-space-4); font-family: var(--av2-font-serif); font-size: var(--av2-fs-20); font-weight: var(--av2-fw-strong); color: var(--av2-ink); }
+.asideTitle.asideTitle { margin: 0 0 var(--av2-space-4); font-family: var(--av2-font-serif); font-size: var(--av2-fs-20); font-weight: var(--av2-fw-strong); color: var(--av2-ink); }
 .contactNote { margin: 0; color: var(--av2-muted); line-height: var(--av2-lh-body); }
 .contactNote a { color: var(--av2-link); text-decoration: underline; text-underline-offset: 3px; }
 .group { margin-top: var(--av2-space-10); }
 .group:first-child { margin-top: 0; }
-.groupTitle {
+.groupTitle.groupTitle {
   margin: 0;
   padding-bottom: var(--av2-space-4);
   border-bottom: var(--av2-rule-strong-w) solid var(--av2-ink);
@@ -27,7 +27,7 @@
 }
 .items { margin: 0; padding: 0; list-style: none; }
 .item { border-bottom: var(--av2-rule-w) solid var(--av2-rule); scroll-margin-top: var(--av2-space-11); }
-.question { margin: 0; font-size: var(--av2-fs-16); font-weight: var(--av2-fw-strong); }
+.question.question { margin: 0; font-size: var(--av2-fs-16); font-weight: var(--av2-fw-strong); }
 .toggle {
   display: flex;
   width: 100%;
@@ -50,7 +50,7 @@
 .answer p:last-child { margin-bottom: 0; }
 .answer a { color: var(--av2-link); text-decoration: underline; text-underline-offset: 3px; }
 .empty { padding: var(--av2-space-9) 0; border-top: var(--av2-rule-w) solid var(--av2-rule); }
-.emptyTitle { margin: 0 0 var(--av2-space-4); font-family: var(--av2-font-serif); font-size: var(--av2-fs-20); color: var(--av2-ink); }
+.emptyTitle.emptyTitle { margin: 0 0 var(--av2-space-4); font-family: var(--av2-font-serif); font-size: var(--av2-fs-20); color: var(--av2-ink); }
 .empty p { margin: 0 0 var(--av2-space-7); color: var(--av2-muted); }
 .emptyActions { display: flex; flex-wrap: wrap; gap: var(--av2-space-4); }
 
@@ -60,5 +60,5 @@
 
 @media (max-width: 767px) {
   .page { padding: var(--av2-space-9) var(--av2-space-7) var(--av2-space-11); }
-  .title { font-size: var(--av2-fs-24); }
+  .title.title { font-size: var(--av2-fs-24); }
 }

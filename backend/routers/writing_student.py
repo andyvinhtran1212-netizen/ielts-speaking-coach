@@ -375,14 +375,15 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
     essays surface feedback there).
     """
     if await _content_window_closed(student):
-        return {"student": _dashboard_student(student), "essays": []}
+        return {"student": _dashboard_student(student), "essays": [], "self_practice_prompts_known": False}
     try:
         result = (
             supabase_admin.table("writing_essays")
             .select(
                 "id, task_type, prompt_text, status, "
                 "created_at, delivered_at, student_first_viewed_at, "
-                "is_flagged, flag_reasons, sitting_id, self_practice_committed"
+                "is_flagged, flag_reasons, sitting_id, hide_subbands, "
+                "self_practice_committed"
             )
             .eq("student_id", student["id"])
             .is_("deleted_at", "null")          # hide soft-deleted essays
@@ -398,7 +399,7 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
                         .select(
                             "id, task_type, prompt_text, status, "
                             "created_at, delivered_at, student_first_viewed_at, "
-                            "is_flagged, flag_reasons, sitting_id"
+                            "is_flagged, flag_reasons, sitting_id, hide_subbands"
                         )
                         .eq("student_id", student["id"])
                         .is_("deleted_at", "null")          # hide soft-deleted essays
@@ -448,6 +449,7 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
         r["id"]
         for r in rows
         if r.get("status") == "delivered"
+        and r.get("hide_subbands") is False
         and not (
             r.get("sitting_id") is not None
             and str(r["sitting_id"]).strip() in sealed_sittings
@@ -481,12 +483,20 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
         else {}
     )
 
+    sp_prompt_ids = await asyncio.to_thread(
+        writing_self_practice.fetch_self_practice_prompt_ids_by_essay_ids,
+        [str(r["id"]) for r in rows if r.get("id")],
+        db=supabase_admin,
+    )
+
     essays: list[dict] = []
     for e in rows:
         is_row_sealed = bool(
             e.get("sitting_id") is not None
             and str(e["sitting_id"]).strip() in sealed_sittings
         )
+        # Fail-closed (#526): only explicit hide_subbands=False exposes overall_band_score.
+        is_row_hidden = e.get("hide_subbands") is not False
         prompt = e.get("prompt_text") or ""
         if len(prompt) > _PROMPT_PREVIEW_CHARS:
             prompt_preview = prompt[:_PROMPT_PREVIEW_CHARS].rstrip() + "..."
@@ -501,7 +511,10 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
             "delivered_at":       e.get("delivered_at"),
             "is_flagged":         bool(e.get("is_flagged")),
             "flag_reasons":       e.get("flag_reasons") or [],
-            "overall_band_score": None if is_row_sealed else band_by_essay.get(e["id"]),
+            "overall_band_score": None if (is_row_sealed or is_row_hidden) else band_by_essay.get(e["id"]),
+            # True: a mock-exam essay not released yet, or its release could not
+            # be confirmed. Tells it apart from a band that failed to load.
+            "result_sealed":      is_row_sealed,
             # R2b — "Mới" badge: delivered + the student hasn't opened/exported it yet (suppressed while sealed).
             "has_new_feedback":   (
                 False
@@ -509,11 +522,16 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
                 else (e["status"] == "delivered" and e.get("student_first_viewed_at") is None)
             ),
             "is_self_practice":   bool(sp_flags.get(str(e["id"]), False)),
+            # The bank prompt a self-practice essay answers; null for class work.
+            "self_practice_prompt_id": (sp_prompt_ids or {}).get(str(e["id"])),
         })
 
     return {
         "student": _dashboard_student(student),
         "essays": essays,
+        # False: prompt ids could not be read, or older essays are hidden, so a
+        # prompt without an essay here may still have been written.
+        "self_practice_prompts_known": sp_prompt_ids is not None,
     }
 
 
@@ -788,6 +806,9 @@ async def get_my_essay(
                         parsed_fj.pop("aiContentAnalysis", None)
                         row["feedback_json"] = json.dumps(parsed_fj, ensure_ascii=False)
                 row["band_source"] = band_source
+                if essay.get("hide_subbands"):
+                    from services.writing_band_consistency import redact_hidden_scores_for_student
+                    row = redact_hidden_scores_for_student(row, hide_scores=True)
             feedback = row
         except Exception as e:
             # Feedback fetch failure shouldn't 500 the whole essay
@@ -1049,8 +1070,15 @@ class DraftUpsert(BaseModel):
     """Body for PATCH .../draft. Empty-string is a valid payload —
     the dashboard fires `draft_text=""` once when the textarea opens
     fresh, which seeds a row so subsequent debounced saves are pure
-    UPDATEs (no first-keystroke INSERT delay)."""
+    UPDATEs (no first-keystroke INSERT delay).
+
+    `base_updated_at` (WRITING-DRAFT-SERIAL-1): the `updated_at` of the draft
+    this text replaces, null when there was none. When sent, the save applies
+    only to that exact revision; otherwise 409 `draft_changed`. A request the
+    client gave up on therefore cannot land over a later save. Clients that
+    leave it out keep the unconditional write."""
     draft_text: str = Field(default="", max_length=15000)
+    base_updated_at: Optional[datetime] = None
 
 
 class WritingAssignmentRendererAffinityRequest(BaseModel):
@@ -1956,6 +1984,63 @@ async def claim_writing_assignment_renderer_affinity(
     }
 
 
+def _write_draft_revision(payload: dict, base: Optional[datetime]) -> dict:
+    """Write one draft only over the revision `base` (None: only when no draft
+    exists). Each branch is a single statement, so two saves of the same
+    revision cannot both apply. 409 `draft_changed` carries the current
+    `updated_at`, null when the draft is gone (e.g. the essay was submitted)."""
+    assignment_id = payload["assignment_id"]
+    drafts = supabase_admin.table("writing_drafts")
+    if base is None:
+        written = drafts.upsert(
+            payload, on_conflict="assignment_id", ignore_duplicates=True,
+        ).execute()
+    else:
+        written = (
+            drafts.update({"draft_text": payload["draft_text"]})
+            .eq("assignment_id", assignment_id)
+            .eq("student_id", payload["student_id"])
+            .eq("updated_at", base.isoformat())
+            .execute()
+        )
+    if written.data:
+        row = written.data[0]
+        if base is None:
+            _discard_draft_of_closed_assignment(row, payload["student_id"])
+        return row
+
+    current = (
+        supabase_admin.table("writing_drafts")
+        .select("updated_at")
+        .eq("assignment_id", assignment_id)
+        .limit(1)
+        .execute()
+    )
+    raise HTTPException(409, {
+        "code": "draft_changed",
+        "message": "Bản nháp vừa được lưu ở nơi khác.",
+        "updated_at": current.data[0]["updated_at"] if current.data else None,
+    })
+
+
+def _discard_draft_of_closed_assignment(row: dict, student_id: str) -> None:
+    """A submit closes the assignment first and deletes its draft last. A first
+    save that lands after that delete would leave a draft on a submitted essay,
+    so the status is read again once the row exists."""
+    assignment_id = row["assignment_id"]
+    fresh = _resolve_active_assignment(student_id, assignment_id)
+    if fresh["status"] in _ACTIVE_ASSIGNMENT_STATES:
+        return
+    (
+        supabase_admin.table("writing_drafts")
+        .delete()
+        .eq("assignment_id", assignment_id)
+        .eq("updated_at", row["updated_at"])
+        .execute()
+    )
+    raise HTTPException(409, "Bài viết đã đổi trạng thái. Vui lòng tải lại.")
+
+
 @router.patch("/my-assignments/{assignment_id}/draft")
 @observe_operation("writing_assignment", "save", correlate_by=("assignment_id", "body"))
 async def upsert_my_draft(
@@ -2013,11 +2098,20 @@ async def upsert_my_draft(
         "draft_text":    body.draft_text,
     }
     try:
-        r = (
-            supabase_admin.table("writing_drafts")
-            .upsert(payload, on_conflict="assignment_id")
-            .execute()
-        )
+        if "base_updated_at" in body.model_fields_set:
+            # Off the event loop; the revision check keeps the order safe.
+            saved = await asyncio.to_thread(
+                _write_draft_revision, payload, body.base_updated_at,
+            )
+        else:
+            r = (
+                supabase_admin.table("writing_drafts")
+                .upsert(payload, on_conflict="assignment_id")
+                .execute()
+            )
+            saved = r.data[0] if r.data else None
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.warning(
             "[writing-student] draft upsert failed assignment=%s: %s",
@@ -2025,7 +2119,7 @@ async def upsert_my_draft(
         )
         raise HTTPException(500, "Không lưu được bản nháp")
 
-    if not r.data:
+    if not saved:
         raise HTTPException(500, "Không lưu được bản nháp")
 
     _refresh_writing_renderer_lease(str(assignment_id), student_id)
@@ -2058,7 +2152,7 @@ async def upsert_my_draft(
             if fresh["status"] not in _ACTIVE_ASSIGNMENT_STATES:
                 raise HTTPException(409, "Bài viết đã đổi trạng thái. Vui lòng tải lại.")
 
-    return r.data[0]
+    return saved
 
 
 @router.post("/my-assignments/{assignment_id}/submit")

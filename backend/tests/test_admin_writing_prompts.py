@@ -229,23 +229,11 @@ def test_patch_prompt_rejects_null_for_required_field():
 
 
 def test_delete_soft_deletes_via_is_active_false():
-    """DELETE flips is_active to false; row is NOT physically removed.
+    """DELETE flips only is_active=false; image columns and analysis stay intact (#123).
 
-    It also clears `prompt_image_url` / `prompt_image_public_id`, while any
-    published Storage object remains immutable for historical essays. The
-    orchestration is:
-
-        1. SELECT prompt_image_public_id (404 if missing)
-        2. UPDATE is_active=false + null both image columns
+    No pre-read SELECT runs before UPDATE; empty UPDATE result returns 404.
     """
     mock_db = MagicMock()
-    # Step 1 — pre-read returns a row with no image.
-    select_chain = (mock_db.table.return_value.select.return_value
-                    .eq.return_value.limit.return_value)
-    select_chain.execute.return_value = MagicMock(data=[
-        {"prompt_image_public_id": None},
-    ])
-    # Step 2 — UPDATE returns the soft-deleted row.
     update_chain = mock_db.table.return_value.update.return_value.eq.return_value
     update_chain.execute.return_value = MagicMock(data=[
         {"id": _PROMPT_ID, "is_active": False},
@@ -262,32 +250,31 @@ def test_delete_soft_deletes_via_is_active_false():
     assert r.status_code == 200
     assert "deactivated" in r.json()["message"].lower()
 
-    # Soft delete = update with the 3-key payload, NOT a hard delete().
-    update_payload = mock_db.table.return_value.update.call_args[0][0]
-    assert update_payload == {
-        "is_active":              False,
-        "prompt_image_url":       None,
-        "prompt_image_public_id": None,
-        "prompt_image_analysis": None,
-        "prompt_image_analysis_status": None,
-        "prompt_image_analysis_reviewed": False,
-        "prompt_image_analysis_model": None,
-        "prompt_image_analysis_public_id": None,
-        "prompt_image_analysis_error": None,
-        "prompt_image_analysis_at": None,
-    }
+    mock_db.table.return_value.select.assert_not_called()
+    assert mock_db.table.return_value.update.call_args[0][0] == {"is_active": False}
     mock_db.table.return_value.delete.assert_not_called()
 
 
-def test_delete_retains_published_storage_object_when_image_exists():
-    """Archiving clears the prompt reference but never destroys a chart
-    URL that a historical or in-flight essay may already have snapshotted."""
+def test_delete_returns_404_when_prompt_missing():
     mock_db = MagicMock()
-    select_chain = (mock_db.table.return_value.select.return_value
-                    .eq.return_value.limit.return_value)
-    select_chain.execute.return_value = MagicMock(data=[
-        {"prompt_image_public_id": "aver/writing/prompt_images/abc"},
-    ])
+    mock_db.table.return_value.update.return_value.eq.return_value.execute.return_value = (
+        MagicMock(data=[])
+    )
+    with patch("routers.admin_writing_prompts.require_admin",
+               new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing_prompts.supabase_admin", mock_db):
+        r = _client().delete(
+            f"/admin/writing/prompts/{_PROMPT_ID}",
+            headers=_ADMIN_AUTH,
+        )
+    assert r.status_code == 404
+    assert r.json()["detail"] == "Prompt not found"
+    mock_db.table.return_value.select.assert_not_called()
+
+
+def test_delete_retains_published_storage_object_when_image_exists():
+    """Archiving keeps both prompt image columns and the Storage object untouched."""
+    mock_db = MagicMock()
     update_chain = mock_db.table.return_value.update.return_value.eq.return_value
     update_chain.execute.return_value = MagicMock(data=[
         {"id": _PROMPT_ID, "is_active": False},
@@ -303,7 +290,70 @@ def test_delete_retains_published_storage_object_when_image_exists():
         )
 
     assert r.status_code == 200
+    assert mock_db.table.return_value.update.call_args[0][0] == {"is_active": False}
+    mock_db.table.return_value.select.assert_not_called()
     remove.assert_not_called()
+
+
+def test_pending_assignment_keeps_chart_url_for_archived_prompt():
+    """WR-PROMPT-ARCHIVE-KEEP-IMAGE-1 (#123): learner readback preserves chart URL."""
+    from routers import writing_student
+
+    chart_url = "https://cdn.example.test/charts/task1.png"
+    mock_db = MagicMock()
+    (
+        mock_db.table.return_value.select.return_value
+        .eq.return_value.eq.return_value.limit.return_value.execute.return_value
+    ) = MagicMock(data=[{
+        "id": "a-1",
+        "status": "pending",
+        "prompt_id": _PROMPT_ID,
+        "writing_prompts": {
+            "id": _PROMPT_ID,
+            "title": "Archived Task 1",
+            "prompt_text": "Describe the chart.",
+            "task_type": "task1_academic",
+            "difficulty": "intermediate",
+            "prompt_image_url": chart_url,
+            "is_active": False,
+        },
+    }])
+
+    with patch.object(writing_student, "supabase_admin", mock_db):
+        assignment = writing_student._resolve_active_assignment("student-1", "a-1")
+
+    assert assignment["writing_prompts"]["prompt_image_url"] == chart_url
+
+
+def test_mock_exam_content_keeps_chart_url_for_archived_prompt():
+    """WR-PROMPT-ARCHIVE-KEEP-IMAGE-1 (#123): mock exam sitting keeps Task 1 chart URL."""
+    from services import mock_exam_service
+
+    chart_url = "https://cdn.example.test/charts/mock-task1.png"
+    mock_db = MagicMock()
+    (
+        mock_db.table.return_value.select.return_value
+        .eq.return_value.limit.return_value.execute.return_value
+    ) = MagicMock(data=[{
+        "id": _PROMPT_ID,
+        "task_type": "task1_academic",
+        "prompt_text": "Summarize the diagram.",
+        "title": "Archived Mock Task 1",
+        "prompt_image_url": chart_url,
+    }])
+
+    with patch.object(mock_exam_service, "supabase_admin", mock_db), \
+         patch.object(mock_exam_service, "get_published_exam_by_id", return_value={
+             "id": "exam-1",
+             "writing_task1_prompt_id": _PROMPT_ID,
+             "writing_task2_prompt_id": None,
+         }):
+        content = mock_exam_service.get_exam_content_for_sitting({
+            "mock_exam_id": "exam-1",
+            "assigned_skills": ["writing"],
+        })
+
+    assert content["writing_task1"]["prompt_image_url"] == chart_url
 
 
 # ── Phase 2.3c-1 — image upload + image-on-create ───────────────────

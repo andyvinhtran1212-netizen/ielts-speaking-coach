@@ -1,3 +1,5 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
 function text(value) {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
@@ -63,10 +65,10 @@ export function instructorLabel(row) {
 }
 
 export function filterInstructors(rows, query) {
-  const needle = text(query)?.toLocaleLowerCase('vi-VN');
+  const needle = foldVietnamese(text(query));
   if (!needle) return rows || [];
   return (rows || []).filter((row) => [row.displayName, row.email, row.instructorId]
-    .some((value) => value?.toLocaleLowerCase('vi-VN').includes(needle)));
+    .some((value) => foldVietnamese(value).includes(needle)));
 }
 
 export function summarizeInstructors(rows) {

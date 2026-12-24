@@ -25,7 +25,9 @@
   --exam-accent:          var(--av-primary, #0F766E);
   --exam-accent-soft:     #DDEDEB;
   --exam-warning:         #B45309;          /* timer warning at 10 min */
-  --exam-critical:        var(--av-error, #B91C1C);  /* timer critical at 5 min */
+  --exam-critical:        var(--av-error);  /* timer critical at 5 min */
+  /* Error text on the test paper, which stays white when the app is dark; --av-error turns pale there. */
+  --exam-critical-on-paper: #B91C1C;
   --exam-success:         #1E7E34;
   /* Mono token already exists; alias here for readability. */
   --exam-font-mono:       var(--av-font-mono, 'JetBrains Mono', monospace);

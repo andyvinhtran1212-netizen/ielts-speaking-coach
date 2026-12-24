@@ -103,6 +103,16 @@ FR-08-040 không có hộp gốc của trình duyệt). Bảng đối chiếu �
   trong bảng thì hiện "Từ vựng cá nhân", không in `sourceType`. Lỗi lưu đánh giá hiện chữ cho
   người học ("Chưa lưu được đánh giá. Kiểm tra mạng rồi bấm Thử lưu lại."), không in `HTTP 5xx`
   hay thông điệp kỹ thuật; nút "Thử lưu lại" gửi lại đúng `client_review_id` cũ như hôm nay.
+  Bổ sung (Andy duyệt 23/12/2026, D-920), máy chủ từ chối lưu thì phòng báo đúng lý do và có lối
+  đi tiếp:
+  - Mất mạng, 5xx, biên nhận sai định dạng, 429 không phải hết lượt ôn: câu và nút như trên.
+  - 404: "Từ này không còn trong sổ từ của bạn." và "Bỏ qua thẻ này"; số thẻ đến hạn giảm 1.
+  - 429 hết lượt ôn (`rate_limit_exceeded`, `FLASHCARD`): "Bạn đã dùng hết lượt ôn hôm nay. Đánh
+    giá thẻ này chưa được lưu; các đánh giá trước đó đã lưu. Lượt mới có từ 0 giờ." và "Chọn bộ
+    khác". Nút chấm và phím số vẫn khoá; thanh trên không báo "Chưa lưu", thoát hay tải lại không hỏi.
+  - 4xx khác, trừ 401 (FR-013): "Máy chủ không nhận đánh giá này." với "Thử lưu lại" và "Bỏ qua
+    thẻ này"; số thẻ đến hạn giữ nguyên.
+  - Bỏ qua thì thẻ kế phải lật mới chấm được. Hết thẻ thì hiện màn trống sẵn có.
 - **FR-007:** Flashcard, màn xong bộ: số thẻ theo từng mức bằng chữ (thẻ cá nhân: bốn mức SRS;
   bộ công khai: "Cần ôn", "Tự đánh giá nhớ"), nút "Học lại" và "Chọn bộ khác" như hôm nay. Bộ
   công khai: câu về việc đánh dấu chỉ lưu trên thiết bị này giữ như hôm nay (L427).

@@ -3,6 +3,7 @@
 // `listening.css` của layout — đúng thứ tự bản legacy.
 import type { Metadata } from 'next';
 
+import { PracticeListSwitch } from '@/components/learner/practice-list/practice-list-switch';
 import { ListeningPracticeShell } from './page-shell';
 import { ListeningPracticeBehavior } from './listening-practice-behavior';
 
@@ -14,13 +15,13 @@ export const metadata: Metadata = {
 
 export default function ListeningPracticePage() {
   return (
-    <>
+    <PracticeListSwitch page="listening-practice">
       <link rel="stylesheet" href="/css/listening-practice.css" />
       {/* @ts-ignore */}
       <aver-chrome active="listening" />
       <ListeningPracticeShell>
         <ListeningPracticeBehavior />
       </ListeningPracticeShell>
-    </>
+    </PracticeListSwitch>
   );
 }

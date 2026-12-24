@@ -174,9 +174,12 @@ def test_mcq_multi_list_checks_each_element_and_leaves_string_to_separate_rule()
     good = _question("mcq_multi", ["a", "E"], options=opts)
     assert validate_reading_questions([good]) == []
 
-    # String-valued mcq_multi is explicitly left to READING-MCQ-MULTI-STRING-1.
+    # String-valued mcq_multi is now rejected by READING-MCQ-MULTI-STRING-1 (#164).
     string_shape = _question("mcq_multi", "A, C", options=opts)
-    assert validate_reading_questions([string_shape]) == []
+    str_errors = validate_reading_questions([string_shape])
+    assert len(str_errors) == 1
+    assert "mcq_multi" in str_errors[0]["message"]
+    assert "danh sách" in str_errors[0]["message"]
 
 
 def test_option_alternatives_and_word_bank_summary_completion_checked_against_labels():

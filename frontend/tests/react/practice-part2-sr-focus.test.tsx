@@ -11,12 +11,16 @@ vi.mock('next/link', () => ({
 }));
 
 beforeAll(async () => {
-  // Resolve lazy exam-room frame once so room tests update synchronously.
   const controller = new SpeakingPlayerController({ document });
   controller.currentState = 'prep';
   controller.updateView('frame', { examRoomMode: true, examRoomSessionMode: 'practice' });
-  render(<PracticePageShell player={controller as any} />);
-  await screen.findByRole('timer');
+  // Resolve the lazy exam-room frame once so room tests update synchronously. Wait for the module itself, inside act,
+  // and not for 1 s of clock (findByRole): on a busy machine compiling and mounting the frame takes longer.
+  await act(async () => {
+    render(<PracticePageShell player={controller as any} />);
+    await import('@/app/(authed-practice)/practice/session/practice-exam-room-frame');
+  });
+  expect(screen.getByRole('timer')).toBeTruthy();
   cleanup();
 });
 

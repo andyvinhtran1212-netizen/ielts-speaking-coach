@@ -1,33 +1,42 @@
 'use client';
 
 // Chooses the /course/assigned tree (LEARNERCORE-0063 FR-095). Flag off, the
-// default for everyone, renders the legacy `MyClassWorkspace` passed in,
-// unchanged: same DOM, same CSS, same requests. Flag on (`learnerV2Enabled(me)`)
-// swaps in the new page, loaded lazily so its CSS and its request never reach
-// the old tree. Same rule as the /home switch (`home-tree-switch.tsx`).
+// default for everyone, renders the legacy tree passed in (`<aver-chrome>` and
+// `MyClassWorkspace`), unchanged: same DOM, same CSS, same requests. Flag on
+// (`learnerV2Enabled(me)`) swaps in the new page with the learner frame, loaded
+// lazily so its CSS and its request never reach the old tree. Same rule as the
+// /home switch (`home-tree-switch.tsx`).
 //
-// The flag comes from the shared `/auth/me` profile that `aver-chrome` loads on
-// this page; until it arrives the legacy tree shows, so a missing or slow
-// profile never blanks the page.
+// The flag comes from the shared `/auth/me` profile that `aver-chrome` loads;
+// until it arrives the legacy tree shows, so a missing or slow profile never
+// blanks the page. When this browser remembers learner_v2 as on, the v2 loading
+// frame shows instead and `useLearnerV2HintWait` reads the profile itself,
+// falling back to the legacy tree after 4 s.
 import dynamic from 'next/dynamic';
-import { useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 
-import { useAuth } from '@/lib/auth/auth-provider';
-import { getAuthMeProfile, subscribeAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
-import { learnerV2Enabled } from '@/lib/auth-wire-model.mjs';
+import { useLearnerV2HintWait } from '@/components/learner/skill-hub/use-learner-v2';
 
-const AssignedV2 = dynamic(() => import('./assigned-v2'), { ssr: false });
+const loadAssigned = () => import('./assigned-v2');
+// Both steps keep one <main> on the page while their chunk is on its way.
+const WaitingFrame = dynamic(() => import('@/components/learner/learner-v2-waiting-frame'), {
+  ssr: false,
+  loading: () => <main id="main-content" aria-busy="true" />,
+});
+const OPENING_TITLE = 'Đang mở Bài được giao';
+const AssignedV2 = dynamic(loadAssigned, {
+  ssr: false,
+  loading: () => <WaitingFrame title={OPENING_TITLE} />,
+});
 
 export function AssignedTreeSwitch({ children }: { children: ReactNode }) {
-  const { status, user } = useAuth();
-  const accountId = status === 'signed-in' ? user?.id || null : null;
-  const enabled = useSyncExternalStore(
-    subscribeAuthMeProfile,
-    () => Boolean(accountId) && learnerV2Enabled(getAuthMeProfile(accountId)),
-    () => false,
-  );
+  const { state, accountId, waiting } = useLearnerV2HintWait(false);
+  useEffect(() => {
+    if (waiting) void loadAssigned();
+  }, [waiting]);
   // Keyed by account: a switch between two opted-in accounts mounts a fresh
   // tree, so nothing loaded for the previous account survives.
-  if (enabled && accountId) return <AssignedV2 key={accountId} accountId={accountId} />;
+  if (state === 'on' && accountId) return <AssignedV2 key={accountId} accountId={accountId} />;
+  if (waiting) return <WaitingFrame title={OPENING_TITLE} />;
   return <>{children}</>;
 }

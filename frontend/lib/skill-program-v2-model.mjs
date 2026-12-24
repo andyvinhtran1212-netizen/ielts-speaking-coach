@@ -330,25 +330,6 @@ export function skillProgramRouteMeta(kind, opts = {}) {
         ],
         classicHref: '/listening/skills?view=all',
       };
-    case 'reading-skill':
-      return {
-        crumbs: [
-          { label: 'Luyện tập', href: '/practice' },
-          { label: 'Reading', href: '/reading?hub=1' },
-          { label: 'Luyện theo kỹ năng' },
-        ],
-        classicHref: '/reading/skill?view=all',
-      };
-    case 'reading-skill-detail':
-      return {
-        crumbs: [
-          { label: 'Luyện tập', href: '/practice' },
-          { label: 'Reading', href: '/reading?hub=1' },
-          { label: 'Luyện theo kỹ năng', href: '/reading/skill' },
-          { label: 'Bài luyện kỹ năng' },
-        ],
-        classicHref: `/reading/skill/${encodeURIComponent(String(opts.slug ?? ''))}?view=all`,
-      };
     default:
       return {
         crumbs: [{ label: 'Luyện tập', href: '/practice' }],

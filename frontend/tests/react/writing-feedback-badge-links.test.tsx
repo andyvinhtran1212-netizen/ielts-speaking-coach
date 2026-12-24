@@ -271,8 +271,8 @@ it('keeps role="link" on /home Writing card when essays_in_progress is 0 (no pen
   expect(navigatedTo).toBe('/writing/dashboard');
 });
 
-it('renders classic Writing dashboard with tab=essays&filter=pending through SkillHubSwitch when learner_v2 is enabled (M1)', async () => {
-  profileState.current = { id: 'learner-p4', learner_v2_enabled: true };
+it.each([true, false])('tab=essays&filter=pending lists only the waiting essays through SkillHubSwitch, learner_v2 %s (M1)', async (v2) => {
+  profileState.current = { id: 'learner-p4', learner_v2_enabled: v2 };
   window.history.replaceState(null, '', '/writing/dashboard?tab=essays&filter=pending');
   setupWritingApi([
     { id: 'essay-delivered', status: 'delivered', is_flagged: false, has_new_feedback: false, task_type: 'task2', created_at: '2026-12-01T10:00:00Z', prompt_preview: 'Delivered essay' },
@@ -286,9 +286,10 @@ it('renders classic Writing dashboard with tab=essays&filter=pending through Ski
     </SkillHubSwitch>,
   );
 
-  await waitFor(() => expect(container.querySelector('#tab-essays')?.classList.contains('active')).toBe(true));
-  expect(container.querySelector('[data-essay-id="essay-pending"]')).toBeTruthy();
-  expect(container.querySelector('[data-essay-id="essay-delivered"]')).toBeNull();
+  expect(await screen.findByText('Pending essay')).toBeTruthy();
+  expect(screen.queryByText('Delivered essay')).toBeNull();
+  // Flag on: the v2 list (552), not the old page.
+  expect(Boolean(container.querySelector('#tab-essays'))).toBe(!v2);
 });
 
 it('preserves essays error message when GET /api/writing/my-essays fails and keeps requested filter across retry (M2)', async () => {

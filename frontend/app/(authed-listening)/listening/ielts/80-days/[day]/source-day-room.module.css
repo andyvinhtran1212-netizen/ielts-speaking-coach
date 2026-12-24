@@ -1,0 +1,23 @@
+/* The 80-day page's frame while a part shows the practice room: the values of `.source-shell` in
+   public/css/listening-source-collection.css, except that its button rule stops at the room. */
+.shell {
+  width: min(1100px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 28px 0 64px;
+  color: var(--av-text-primary);
+  font-family: var(--av-font-sans);
+}
+:where(.shell) button:where(:not([data-exam-room-surface] *)) {
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid var(--av-border-default);
+  border-radius: var(--av-radius-md);
+  background: var(--av-surface-card);
+  color: var(--av-text-primary);
+  font: 600 var(--av-fs-sm) var(--av-font-sans);
+  cursor: pointer;
+}
+
+@media (max-width: 580px) {
+  .shell { width: calc(100% - 24px); padding-top: 14px; }
+}

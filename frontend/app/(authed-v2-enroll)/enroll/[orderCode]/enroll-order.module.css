@@ -6,7 +6,7 @@
 .header { margin-bottom: var(--av2-space-8); }
 .eyebrow { margin: 0 0 var(--av2-space-4); font-size: var(--av2-fs-14); color: var(--av2-muted); }
 .title.title { margin: 0 0 var(--av2-space-6); font-family: var(--av2-font-serif); font-size: var(--av2-fs-40); font-weight: var(--av2-fw-strong); line-height: var(--av2-lh-tight); color: var(--av2-ink); overflow-wrap: anywhere; }
-.lead { margin: 0; font-size: var(--av2-fs-18); color: var(--av2-ink); line-height: var(--av2-lh-body); }
+.lead { overflow-wrap: anywhere; margin: 0; font-size: var(--av2-fs-18); color: var(--av2-ink); line-height: var(--av2-lh-body); }
 .hold { margin: 0 0 var(--av2-space-8); padding: var(--av2-space-6) 0; border-top: var(--av2-rule-w) solid var(--av2-rule); border-bottom: var(--av2-rule-w) solid var(--av2-rule); line-height: var(--av2-lh-body); color: var(--av2-ink); }
 
 .block { margin: 0 0 var(--av2-space-8); padding-top: var(--av2-space-6); border-top: var(--av2-rule-strong-w) solid var(--av2-ink); line-height: var(--av2-lh-body); color: var(--av2-ink); }
@@ -51,7 +51,9 @@
 .contactRows dd { margin: 0; color: var(--av2-ink); line-height: var(--av2-lh-body); overflow-wrap: anywhere; }
 .contactRows dd a { color: var(--av2-link); }
 
-.actions { display: flex; flex-wrap: wrap; gap: var(--av2-space-6); margin: var(--av2-space-7) 0 var(--av2-space-5); }
+/* The report button and its own note stay together; the cancel button sits apart. */
+.report { flex: 0 1 360px; display: grid; justify-items: start; gap: var(--av2-space-3); }
+.actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--av2-space-6); margin: var(--av2-space-7) 0 var(--av2-space-5); }
 .note { margin: 0; font-size: var(--av2-fs-14); color: var(--av2-muted); }
 
 @media (max-width: 767px) {
@@ -59,4 +61,5 @@
   .title.title { font-size: var(--av2-fs-24); }
   .copyRow, .facts > div, .contactRows > div { grid-template-columns: 1fr; gap: var(--av2-space-2); }
   .actions > * { flex: 1 1 100%; }
+  .report { justify-items: stretch; }
 }

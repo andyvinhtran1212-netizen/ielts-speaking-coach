@@ -1,62 +1,69 @@
 'use client';
 
-// /course/class gate (LEARNERCORE-0063 FR-119). Flag on (`learnerV2Enabled(me)`
-// from the shared `/auth/me` profile `aver-chrome` loads): the session page,
-// loaded lazily and keyed by account. Flag off, or no readable profile in
-// time: the URL is replaced by `/my-class` (307 → /course/assigned), the page
-// every learner can use, and no class request is made.
+// /course/class gate (LEARNERCORE-0063 FR-119), same shape as /course: the
+// learner frame is always drawn, reads `/auth/me` itself (there is no
+// <aver-chrome> here to do it) and owns the page's one <main>. Flag on: the
+// session page, loaded lazily and keyed by account. Flag off, or an unreadable
+// profile: the URL is replaced by `/my-class` (307 → /course/assigned), the
+// page every learner can use, and no class request is made.
+import '@/styles/av2/tokens.css';
+import '@/styles/av2/base.css';
+
 import dynamic from 'next/dynamic';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
+import { LearnerFrame, useLearnerMe } from '@/components/learner/learner-frame';
 import { PageState } from '@/components/ui/page-state';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { getAuthMeProfile, subscribeAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
 import { learnerV2Enabled } from '@/lib/auth-wire-model.mjs';
-import { documentNavigation } from '@/lib/tree-replace';
+import { documentNavigation, replaceAcrossTrees } from '@/lib/tree-replace';
+import { av2FontClass } from '@/styles/av2/fonts';
 
-const ClassSessionsV2 = dynamic(() => import('./class-sessions-v2'), { ssr: false });
+const LOADING_TITLE = 'Đang tải buổi học…';
+
+const ClassSessionsV2 = dynamic(() => import('./class-sessions-v2'), {
+  ssr: false,
+  loading: () => <PageState kind="loading" title={LOADING_TITLE} />,
+});
 
 export const CLASS_STAND_IN = '/my-class';
-/** Longer than the shared `/auth/me` timeout (15 s), so only a dead read trips it. */
-export const PROFILE_WAIT_MS = 20_000;
+/** Longest wait for a profile read that neither answers nor fails. */
+export const PROFILE_WAIT_MS = 8_000;
 
-type Flag = 'waiting' | 'on' | 'off';
-
-function flagOf(accountId: string | null): Flag {
-  const profile = accountId ? getAuthMeProfile(accountId) : null;
-  if (!profile) return 'waiting';
-  return learnerV2Enabled(profile) ? 'on' : 'off';
-}
-
-export function ClassGate() {
+function Gate() {
   const router = useRouter();
   const { status, user } = useAuth();
+  const { status: profileStatus, me } = useLearnerMe();
   const accountId = status === 'signed-in' ? user?.id || null : null;
-  // A primitive snapshot: `getAuthMeProfile` returns a fresh clone on every
-  // call, which `useSyncExternalStore` would read as a change each render.
-  const flag = useSyncExternalStore(
-    subscribeAuthMeProfile,
-    () => flagOf(accountId),
-    () => 'waiting' as const,
-  );
-  const [timedOut, setTimedOut] = useState(false);
+  const waiting = Boolean(accountId) && profileStatus === 'loading';
+  // The account whose wait ran out, so it never ends another account's wait.
+  const [timedOutFor, setTimedOutFor] = useState<string | null>(null);
   useEffect(() => {
-    if (flag !== 'waiting' || !accountId) return undefined;
-    const timer = window.setTimeout(() => setTimedOut(true), PROFILE_WAIT_MS);
+    if (!waiting) return undefined;
+    const timer = window.setTimeout(() => setTimedOutFor(accountId), PROFILE_WAIT_MS);
     return () => window.clearTimeout(timer);
-  }, [flag, accountId]);
-  const enabled = Boolean(accountId) && flag === 'on';
-  // The shared profile store keeps no error state, so a failed `/auth/me`
-  // read reads as "waiting" and leaves at PROFILE_WAIT_MS.
-  const leave = Boolean(accountId) && (flag === 'off' || (flag === 'waiting' && timedOut));
+  }, [waiting, accountId]);
+  const enabled = Boolean(accountId) && me?.id === accountId && learnerV2Enabled(me);
+  const leave = Boolean(accountId) && !enabled && (!waiting || timedOutFor === accountId);
   useEffect(() => {
     if (status === 'signed-out') {
       documentNavigation.replace('/login');
     } else if (leave) {
-      router.replace(CLASS_STAND_IN);
+      // A legacy page: a full load, so no av2 CSS and no hidden frame stay behind.
+      replaceAcrossTrees(router, CLASS_STAND_IN);
     }
   }, [leave, router, status]);
   if (enabled && accountId) return <ClassSessionsV2 key={accountId} accountId={accountId} />;
-  return <PageState kind="loading" title="Đang tải buổi học…" />;
+  return <PageState kind="loading" title={LOADING_TITLE} />;
+}
+
+export function ClassGate() {
+  return (
+    <div className={`av2-root av2-body ${av2FontClass}`}>
+      <LearnerFrame>
+        <Gate />
+      </LearnerFrame>
+    </div>
+  );
 }

@@ -67,6 +67,17 @@ def test_too_short_words_only():
     assert "too_short_words" in flags
 
 
+def test_word_minimum_is_99_flagged_100_graded():
+    """The learner is warned before submitting on this same boundary and
+    count (frontend/lib/writing-short-essay.mjs); change both together."""
+    words = [f"word{i}" for i in range(100)]
+    assert detect_flags(" ".join(words[:99])) == ["too_short_words"]
+    assert detect_flags(" ".join(words)) == []
+    # Split on whitespace: a lone dash counts, glued words count once.
+    assert detect_flags(" ".join(words[:98]) + " - -") == []
+    assert detect_flags(" ".join(words[:97]) + " city\u2014life work\u2014play") == ["too_short_words"]
+
+
 def test_empty_essay_returns_short_chars_only():
     """Empty / None essays short-circuit to a single flag — no point
     running the regex sweeps on no input."""

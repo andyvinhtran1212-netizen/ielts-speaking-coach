@@ -1,5 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import {
   activationErrorMessage,
@@ -52,8 +53,14 @@ describe('native login canonical model', () => {
     assert.equal(loginDestination({ isActive: true, onboardingCompleted: true, learnerV2: true }), '/home');
   });
 
-  test('normalizes access codes without changing their internal identity', () => {
-    assert.equal(normalizeAccessCode('  ielts-test-001  '), 'IELTS-TEST-001');
+  test('normalizes access codes using shared fixture cases (ACCESS-CODE-NORMALIZE-1, #219)', () => {
+    const cases = JSON.parse(
+      readFileSync(new URL('./fixtures/access-code-normalize-cases.json', import.meta.url), 'utf8'),
+    );
+    assert.ok(cases.length >= 10);
+    for (const c of cases) {
+      assert.equal(normalizeAccessCode(c.input), c.normalized, c.name);
+    }
     assert.equal(normalizeAccessCode(null), '');
   });
 

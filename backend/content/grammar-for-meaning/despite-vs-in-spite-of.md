@@ -26,6 +26,7 @@ related_pages:
 - because-vs-because-of
 compare_with:
 - because-vs-because-of
+- although-though-even-though
 order: 8
 status: complete
 last_updated: 2026-12-06

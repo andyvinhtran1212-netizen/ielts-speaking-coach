@@ -25,3 +25,13 @@ Not approved by this decision:
 - Merging any PR. Each merge needs anh Andy's own "merge #N".
 
 No learner data is included here.
+
+## Amendment 1 (FR-006)
+
+On 2026-12-23 at 22:17 Asia/Saigon (15:17:22 UTC), the owner (anh Andy) wrote in the project
+chat, verbatim:
+
+> duyệt bổ sung spec 0073 (FR-006): phòng thẻ ghi nhớ báo đúng lý do khi từ đã bị xoá hoặc hết lượt ôn trong ngày, và có nút để đi tiếp
+
+FR-006 gains the reasons a rating is not saved and the way on for each. No other requirement
+changes. Turning on the `drill` surface still needs its own line.

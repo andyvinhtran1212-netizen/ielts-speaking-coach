@@ -6,7 +6,7 @@ import { useAdminProfile } from '@/components/admin-access-gate';
 import { Dialog, messageOf, StatusBanner } from '@/components/admin-directory-ui';
 import {
   assignmentFilters, assignmentHref, assignmentMatches, assignmentPrefill, buildAssignmentDeadlinePatch,
-  cohortDeadlineExtendWarning, groupAssignments, isAssignmentDeadlineEditable, isAssignmentDeletable,
+  cohortDeadlineExtendWarning, filterAssignmentPrompts, filterAssignmentStudents, groupAssignments, isAssignmentDeadlineEditable, isAssignmentDeletable,
   normalizeAssignmentList, normalizeDuplicatesPreview, normalizeCohortDetail, normalizeCohortOptions, normalizeCreateReceipt,
   normalizeFanoutReceipt, normalizePromptDetail, normalizePromptOptions, normalizeStudentDetail, normalizeStudentOptions,
   normalizeStoredAssignmentReceipt, normalizeStoredAssignmentRequest, receiptMatchesVerification, isDefinitiveClientRejection,
@@ -93,8 +93,8 @@ export function AdminWritingAssignments() {
   const selectedCohort = cohorts.find((item) => item.id === draft.cohortId) || null;
   const validation = validateAssignmentDraft(draft, selectedPrompts.size, selectedStudents.size, selectedCohort?.studentCount ?? 0) as { ok: boolean; error?: string; expectedCount?: number; timeLimitMinutes?: number | null; deadline?: string | null };
   const stale = Boolean(loadError && snapshot?.account === profile.id);
-  const filteredPrompts = prompts.filter((item) => (!promptCourse || (promptCourse === 'unassigned' ? !item.courses.length : item.courses.includes(promptCourse))) && `${item.title} ${item.taskType}`.toLowerCase().includes(promptQuery.trim().toLowerCase()));
-  const filteredStudents = students.filter((item) => `${item.name || ''} ${item.code || ''}`.toLowerCase().includes(studentQuery.trim().toLowerCase()));
+  const filteredPrompts = filterAssignmentPrompts(prompts, promptCourse, promptQuery) as PromptOption[];
+  const filteredStudents = filterAssignmentStudents(students, studentQuery) as StudentOption[];
 
   const startCreate = () => { if (pendingReceipt || pendingRequest) { setOpen(true); setReviewing(true); return; } prefillSequence.current += 1; setPrefillVerifying(false); setDraft(initialDraft()); setSelectedPrompts(new Set()); setSelectedStudents(new Set()); setPromptCourse(''); setPromptQuery(''); setStudentQuery(''); setDialogError(null); setReviewing(false); setOpen(true); void loadOptions(); };
   useEffect(() => {

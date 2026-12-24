@@ -57,6 +57,9 @@ class _Q:
         return self
 
     def gt(self, f, v):
+        if isinstance(v, int):
+            self.filters.append(lambda r: r.get(f) is not None and r[f] > v)
+            return self
         self.filters.append(lambda r: r.get(f) is not None and st._parse_ts(r[f]) > st._parse_ts(v))
         return self
 
@@ -360,6 +363,47 @@ def test_resume_keeps_live_in_progress_only_newest_first_cap_four():
     assert all("_started" not in i for i in items)
 
 
+def _draft_tables(*, words=80, status="in_progress", updated=timedelta(minutes=30), sessions=()):
+    """u-1 has one assigned essay with a draft; u-2 has a longer, newer one."""
+    return {
+        "students": [{"id": "st-1", "user_id": "u-1"}, {"id": "st-2", "user_id": "u-2"}],
+        "writing_assignments": [{"id": "wa-1", "prompt_id": "p1", "status": status},
+                                {"id": "wa-2", "prompt_id": "p1", "status": "in_progress"}],
+        "writing_prompts": [{"id": "p1", "title": "Cities and cars", "task_type": "task2"}],
+        "writing_drafts": [
+            {"assignment_id": "wa-1", "student_id": "st-1", "word_count": words, "updated_at": _iso(NOW - updated)},
+            {"assignment_id": "wa-2", "student_id": "st-2", "word_count": 300, "updated_at": _iso(NOW)},
+        ],
+        "sessions": [
+            {"id": f"s{minutes}", "user_id": "u-1", "status": "in_progress", "part": 1,
+             "started_at": _iso(NOW - timedelta(minutes=minutes)),
+             "resume_expires_at": _iso(NOW + timedelta(hours=5))}
+            for minutes in sessions
+        ],
+    }
+
+
+def test_resume_lists_the_assigned_writing_draft_in_time_order():
+    """D-153: the draft takes its place by its last edit."""
+    items = st.build_resume(_DB(_draft_tables(sessions=(10, 60))), "u-1", NOW)
+    assert [i["kind"] for i in items] == ["speaking", "writing", "speaking"]
+    assert items[1] == {"kind": "writing", "title": "Cities and cars", "progress": None, "expires_at": None,
+                        "href": "/writing/dashboard?view=all&assignment_id=wa-1"}
+
+
+@pytest.mark.parametrize("minutes,kept", [(25, True), (90, False)])
+def test_resume_with_a_draft_still_stops_at_four(minutes, kept):
+    tables = _draft_tables(updated=timedelta(minutes=minutes), sessions=(10, 20, 30, 40))
+    items = st.build_resume(_DB(tables), "u-1", NOW)
+    assert len(items) == 4 and ("writing" in [i["kind"] for i in items]) is kept
+
+
+@pytest.mark.parametrize("over", [{"words": 0}, {"status": "submitted"}, {"status": "graded"},
+                                  {"status": "delivered"}])
+def test_resume_leaves_out_an_empty_or_submitted_draft(over):
+    assert st.build_resume(_DB(_draft_tables(**over)), "u-1", NOW) == []
+
+
 def test_homework_resume_links_keep_the_class_item():
     # Codex on #2604: without class_item the dictation player (and the drill
     # path of the listening player) looks only for standalone attempts.
@@ -527,10 +571,16 @@ def test_empty_cursor_uses_seven_day_window():
 
 
 def test_new_results_failure_is_degraded(monkeypatch):
-    db = _DB({"users": [{"id": "u-1"}]}, fail={"writing_essays", "students"})
+    db = _DB({"users": [{"id": "u-1"}], "students": [{"id": "st-1", "user_id": "u-1"}]}, fail={"writing_essays"})
     out = _run_today(db, monkeypatch)
     assert out["degraded"] == ["new_results"]
     assert out["new_results"] == [] and out["new_results_cursor"] is None
+
+
+def test_a_failed_student_read_degrades_both_parts_that_use_it(monkeypatch):
+    # D-153: the Writing draft of the resume part is found through `students` too.
+    out = _run_today(_DB({"users": [{"id": "u-1"}]}, fail={"students"}), monkeypatch)
+    assert out["degraded"] == ["resume", "new_results"]
 
 
 def test_get_today_writes_nothing(monkeypatch):
@@ -825,6 +875,26 @@ def test_resume_view_preserves_read_failure_state(monkeypatch, api):
     assert res.status_code == 200, res.text
     assert res.json() == {"resume": [], "degraded": ["resume"]}
     assert db.updates == []
+
+
+def test_resume_view_answers_with_the_writing_draft(monkeypatch, api):
+    client, student_home = api
+    db = _DB(_draft_tables())
+    monkeypatch.setattr(student_home, "thread_supabase_admin", lambda: db)
+    res = client.get("/api/student/today?view=resume", headers={"Authorization": "Bearer x"})
+    assert res.status_code == 200, res.text
+    assert [(i["kind"], i["href"]) for i in res.json()["resume"]] == [
+        ("writing", "/writing/dashboard?view=all&assignment_id=wa-1")]
+    assert db.updates == []
+
+
+@pytest.mark.parametrize("table", ["students", "writing_drafts", "writing_assignments", "writing_prompts"])
+def test_a_failed_draft_read_degrades_the_resume_part(monkeypatch, api, table):
+    client, student_home = api
+    tables = _draft_tables(sessions=(10,))
+    monkeypatch.setattr(student_home, "thread_supabase_admin", lambda: _DB(tables, fail={table}))
+    res = client.get("/api/student/today?view=resume", headers={"Authorization": "Bearer x"})
+    assert res.json() == {"resume": [], "degraded": ["resume"]}
 
 
 def test_seen_route_rejects_future_and_naive(monkeypatch, api):
@@ -1525,20 +1595,22 @@ def test_first_day_progress_rules_and_fallbacks(monkeypatch, caplog):
     ])
     assert out_completed["state"] == "learning"
 
-    # 6) Read error on course_lesson_progress -> logs warning, falls back to learning, no 500 or degraded.
+    # 6) Read error on course_lesson_progress -> first_day falls back to learning without failing the route;
+    #    returning (D-235) also reads course_lesson_progress and reports degraded=["returning"] per spec.
     caplog.set_level(logging.WARNING, logger=st.__name__)
     out_err, _ = _run_case([], fail=("course_lesson_progress",))
-    assert out_err["state"] == "learning" and out_err["degraded"] == []
+    assert out_err["state"] == "learning" and out_err["degraded"] == ["returning"]
     assert any("lesson progress check failed" in r.getMessage() for r in caplog.records)
 
     # 7) next_lesson is None -> downgrades first_day to learning so an empty first-day block never renders.
     out_no_lesson, _ = _run_case([], next_card=None)
     assert out_no_lesson["state"] == "learning" and out_no_lesson["next_lesson"] is None
 
-    # 8) Class-only learner (no online course) -> learning without touching course_lesson_progress.
+    # 8) Class-only learner (no online course) -> learning without access touching course_lesson_progress;
+    #    returning (D-235) still reads course_lesson_progress and reports degraded=["returning"] on failure.
     _wire_g04(monkeypatch, items=[])
     monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (True, [], False))
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
     db_class_only = _DB({"users": [{"id": "u-1"}]}, fail=("course_lesson_progress",))
     out_class_only = asyncio.run(st.get_today_concurrent(lambda: db_class_only, "u-1", name="Minh", now=NOW))
-    assert out_class_only["state"] == "learning" and out_class_only["degraded"] == []
+    assert out_class_only["state"] == "learning" and out_class_only["degraded"] == ["returning"]

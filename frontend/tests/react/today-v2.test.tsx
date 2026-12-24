@@ -78,6 +78,28 @@ it('N = 0 says there is nothing due, never "0 việc" (FR-020)', async () => {
   expect(document.body.textContent).not.toMatch(/0 việc/);
 });
 
+const LESSON = { title: 'Bài 3: Mở bài Task 2', href: '/course/lesson?id=l3', course_name: 'IELTS 6.5',
+  stage_no: 1, lesson_no: 3, lesson_count: 24, video_seconds: 720, practice_items: 8, resume_seconds: null };
+
+// TODAY-V2-DEGRADED-HEADING-1 (D-631): work that failed to load is never "nothing due" or a short count.
+it.each([
+  ['assigned failed, nothing counted', { degraded: ['assigned'] }],
+  ['assigned failed, a next lesson known', { degraded: ['assigned'], next_lesson: LESSON }],
+  ['course read failed, no next lesson', { degraded: ['course_state'] }],
+  ['course read failed, no next lesson, work due', { degraded: ['course_state'], assigned_due_soon: 2 }],
+])('the heading only greets when %s', async (_label, over) => {
+  mount(payload(over));
+  expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Chào Minh Anh.');
+});
+
+it('a failed course read with a known next lesson, or another failed part, keeps the usual heading', async () => {
+  mount(payload({ degraded: ['course_state', 'credits'], next_lesson: LESSON }));
+  expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Chào Minh Anh. Hôm nay bạn có 1 việc.');
+  cleanup();
+  mount(payload({ degraded: ['credits'] }));
+  expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Hôm nay không có bài đến hạn.');
+});
+
 it('N counts due-soon work before the cap plus the next lesson (FR-020, FR-021)', async () => {
   mount(payload({
     assigned_due_soon: 7, assigned: [row('x', { due: '2026-11-23T10:00:00Z' })],
@@ -188,6 +210,15 @@ it('a broken part fails only its own block (FR-026)', async () => {
   expect(within(assigned).getByText('Phần này chưa tải được. Các phần khác vẫn dùng được; tải lại trang để thử lại.')).toBeTruthy();
   const resume = screen.getByRole('region', { name: 'Làm tiếp khi rảnh' });
   expect(within(resume).getByRole('link', { name: 'Làm tiếp' }).getAttribute('href')).toBe('/core-player/launch?surface=listening_test&id=lt1');
+});
+
+it('D-153: "Làm tiếp khi rảnh" lists an assigned Writing draft with its own label', async () => {
+  const href = '/writing/dashboard?view=all&assignment_id=wa-1';
+  mount(payload({ resume: [{ kind: 'writing', title: 'Cities and cars', href, progress: null }] }));
+  const block = await screen.findByRole('region', { name: 'Làm tiếp khi rảnh' });
+  expect(within(block).getByText('Cities and cars')).toBeTruthy();
+  expect(within(block).getByText('Writing · bản nháp')).toBeTruthy();
+  expect(within(block).getByRole('link', { name: 'Làm tiếp' }).getAttribute('href')).toBe(href);
 });
 
 it('credits: one total, two rows by kind, hidden for a legacy class code (FR-024)', async () => {

@@ -7,7 +7,7 @@ import type { ExerciseBookApi } from '@/lib/exercise-book/contract';
 import { errorCode } from '@/lib/exercise-book/model';
 
 import { adminExerciseBookHref, adminGrantsHref } from './admin-exercise-book';
-import { LEARNER_LIST_HREF } from './exercise-book-runner';
+import { LEARNER_LIST_HREF } from './exercise-book-links';
 
 /**
  * Admin entry links for one class. Each link appears only when its read route

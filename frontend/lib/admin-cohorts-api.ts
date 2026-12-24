@@ -1,6 +1,6 @@
 import 'client-only';
 
-import { getBrowserJson } from '@/lib/browser-api';
+import { getBrowserJson, getBrowserJsonAt } from '@/lib/browser-api';
 import type { ApiGetJson } from '@/lib/openapi-contract';
 
 export type AdminCohortListWire = ApiGetJson<'/admin/cohorts'>;
@@ -19,4 +19,12 @@ export function getAdminCohorts(options: {
 
 export function getPendingLegacyClassConversions() {
   return getBrowserJson('/admin/credits/convert-class/pending');
+}
+
+export function getCohortArchivePreview(cohortId: string, signal?: AbortSignal) {
+  return getBrowserJsonAt(
+    '/admin/cohorts/{cohort_id}/archive-preview',
+    `/admin/cohorts/${encodeURIComponent(cohortId)}/archive-preview`,
+    signal,
+  );
 }

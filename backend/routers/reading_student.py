@@ -771,10 +771,11 @@ def _check_for(slug: str, library: str, body: "_CheckRequest", user_id: str | No
 
 
 _READING_MODULES = {"academic", "general_training"}
-# Time-limit grace: how much over the limit we tolerate at submit time
-# (clock skew, network latency between countdown-zero and the POST). The
-# client's countdown is the primary UX guard; this is just a backstop.
-_SUBMIT_GRACE_SECONDS = 5 * 60
+# Re-exported under legacy names for admin_reading.py and existing tests (#433).
+from services.reading_deadline import (
+    SUBMIT_GRACE_SECONDS as _SUBMIT_GRACE_SECONDS,
+    submit_deadline_passed as _submit_deadline_passed,
+)
 _DIAGNOSTIC_ATTEMPT_LIMIT = 8
 
 
@@ -991,25 +992,6 @@ def _stamp_diagram_image_urls(questions: list[dict]) -> None:
             payload = dict(payload)
             payload["image_url"] = url
             q["payload"] = payload
-
-
-def _submit_deadline_passed(attempt: dict, test: dict, *, now: datetime | None = None) -> bool:
-    """True when `submit` would refuse the attempt as expired: the same
-    ``elapsed > time_limit + _SUBMIT_GRACE_SECONDS`` comparison, skipped for
-    mock-sitting attempts (the sitting's own timer governs). A missing or
-    unparseable ``started_at`` or time limit is reported as not passed; `submit`
-    itself still fails closed on those."""
-    if attempt.get("sitting_id"):
-        return False
-    try:
-        started = datetime.fromisoformat(str(attempt["started_at"]).replace("Z", "+00:00"))
-        limit_seconds = int(test["time_limit_minutes"]) * 60
-    except (KeyError, TypeError, ValueError):
-        return False
-    if started.tzinfo is None:
-        started = started.replace(tzinfo=timezone.utc)
-    elapsed = int(((now or datetime.now(timezone.utc)) - started).total_seconds())
-    return elapsed > limit_seconds + _SUBMIT_GRACE_SECONDS
 
 
 def _fetch_in_progress_payload(

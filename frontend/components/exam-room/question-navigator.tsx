@@ -144,6 +144,7 @@ export function QuestionNavigator({ sections, questions, currentQ, width, string
           onClose={() => setSheetOpen(false)}
           variant={model.sheetFullScreen ? 'modal' : 'drawer'}
           size="md"
+          className={styles.sheet}
           title={strings.shell.reviewTitle}
           closeLabel={strings.shell.closeReview}
         >

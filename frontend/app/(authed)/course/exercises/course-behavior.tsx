@@ -11,7 +11,7 @@
 // được layout (authed) khởi tạo ở DOMContentLoaded — trang legacy trước đó gọi
 // `initSupabase` bằng một thẻ script nội tuyến chạy TRƯỚC cả SDK `defer`, nên
 // nó ném lỗi và mọi request đi không kèm token.
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
@@ -28,6 +28,7 @@ import {
 } from '@/lib/course-error-copy.mjs';
 
 import { COURSE_TITLE, COURSE_TITLE_META, SAVE_NOTE_IDLE } from './course-copy';
+import { LiveCourseAccount } from './live-account';
 
 // Nút/link hành động của màn lỗi nằm NGOÀI `#cx-error` (PC-J328), nên ghi lại
 // câu lỗi không còn tự xoá chúng: gỡ cùng lúc khi báo lỗi mới hay khi phiên
@@ -79,6 +80,8 @@ export function CourseBehavior() {
   // Cập nhật trước passive cleanup của lượt cũ: cùng tài khoản là rời trang,
   // còn đổi/mất tài khoản thì không được flush nháp bằng token hiện hành.
   const currentAccount = useRef<string | null>(null);
+  // Đổi tài khoản có thể gỡ hẳn trang này, nên ref riêng ở trên không kịp đổi.
+  const liveAccount = useContext(LiveCourseAccount);
   useLayoutEffect(() => {
     currentAccount.current = status === 'signed-in' ? user?.id || null : null;
   }, [status, user?.id]);
@@ -364,6 +367,14 @@ export function CourseBehavior() {
         // localStorage là bộ nhớ CHUNG của trình duyệt: hai học viên dùng chung
         // một máy mà khoá nháp chỉ theo bank sẽ mở ra bài của nhau.
         userId: user.id,
+        // Đọc lại nháp trên máy chủ giữa chừng: vẽ lại đúng câu vừa đổi, và
+        // không bao giờ ghi vào ô đang có con trỏ.
+        focusedQid: () => (document.activeElement as HTMLElement | null)
+          ?.closest?.<HTMLElement>('.cw-write')?.dataset.qid ?? null,
+        onMerge: (changed: string[]) => { if (!disposed) redrawWritingCards(changed); },
+        onStale: (reason: string, { unsent }: { unsent: boolean }) => {
+          if (!disposed) void reloadStaleWriting(reason, unsent);
+        },
       });
       let writingReady = false;
       // Giữ LỜI HỨA, không chỉ một cờ. Màn kết luận có thể vẽ TRƯỚC khi lượt
@@ -1271,6 +1282,52 @@ export function CourseBehavior() {
         if (bar) bar.innerHTML = writing.renderBar();
       }
 
+      /** Vẽ lại vài thẻ câu, lời báo hai bản và thanh nộp; câu khác giữ nguyên. */
+      function redrawWritingCards(changed: string[]) {
+        if (writing.submitted) return;
+        changed.forEach((qid) => {
+          const card = document.getElementById('cw-' + qid);
+          if (card) card.outerHTML = writing.renderCard(qid);
+        });
+        const notice = $('cw-clash');
+        if (notice) notice.innerHTML = writing.renderConflictNotice();
+        syncWritingNote();
+      }
+
+      /** Phần tự luận đã nộp, hoặc đã sang lượt khác, ở nơi khác: báo và tải lại phần này. */
+      async function reloadStaleWriting(reason: string, unsent: boolean) {
+        const said = reason === 'submitted'
+          ? 'Phần tự luận này đã được nộp ở nơi khác.'
+          : 'Bài này đã chuyển sang lượt làm mới ở nơi khác.';
+        const onScreen = () => Boolean($('cw-bar'));
+        const tell = (text: string) => {
+          $('cw-stale')?.remove();
+          const box = $('cx-done');
+          if (!box) return;
+          box.insertAdjacentHTML('afterbegin',
+            `<p class="cw-clash" id="cw-stale" role="alert" tabindex="-1">${esc(text)}</p>`);
+          $('cw-stale')?.focus();
+        };
+        try {
+          await writing.load(bankId, sectionAssignmentItem);
+        } catch {
+          if (!disposed && onScreen()) tell(`${said} Hãy tải lại trang để xem.`);
+          return;
+        }
+        if (disposed || !onScreen()) return;
+        renderWriting();
+        tell(reason === 'submitted' ? `${said} Đây là kết quả của lượt nộp đó.${
+          unsent ? ' Chữ viết thêm trên máy này không nằm trong bài đã nộp.' : ''}` : `${said} Đây là lượt hiện tại.${
+          unsent ? ' Chữ vừa viết trên máy này thuộc lượt cũ.' : ''}`);
+      }
+
+      /** Giữ một trong hai bản của một câu, rồi đưa con trỏ về ô vừa trở lại. */
+      function onWritingChoose(qid: string, side: string) {
+        if (!writing.choose(qid, side)) return;
+        redrawWritingCards([qid]);
+        document.getElementById('cw-' + qid)?.querySelector<HTMLTextAreaElement>('.cw-write')?.focus();
+      }
+
       /** Bấm Nộp lần đầu: chỉ tay chỗ còn thiếu, hoặc sang bước xác nhận. */
       function onWritingArm() {
         const miss = writing.missing;
@@ -1296,7 +1353,19 @@ export function CourseBehavior() {
         if (!writing.armed) return onWritingArm();
         if (btn) { btn.disabled = true; btn.textContent = 'Đang chấm…'; }
         try {
-          await writing.submit();
+          const outcome = await writing.submit();
+          if (disposed) return;
+          if (outcome?.stale) return;                 // `onStale` đang báo và tải lại
+          if (outcome?.already && !writing.submitted) return;
+          if (outcome?.changed || outcome?.conflicts || outcome?.needsConfirm) {
+            // Máy khác vừa viết tiếp: thẻ câu đã vẽ lại, trả thanh nộp về bước một.
+            syncWritingNote();
+            if (outcome.changed) {
+              $('cw-note')?.insertAdjacentHTML('afterbegin',
+                '<strong role="alert">Bài vừa được cập nhật từ máy khác. Đọc lại rồi nộp.</strong> ');
+            }
+            return;
+          }
         } catch (err: any) {
           if (disposed) return;
           if (btn) { btn.disabled = false; btn.textContent = 'Nộp luôn'; }
@@ -1648,6 +1717,7 @@ export function CourseBehavior() {
         // Hai nút, hai việc: `cw-submit` mở bước xác nhận, `cw-confirm` mới nộp
         // thật. Dùng chung một id cho cả hai là dựng lại đúng cú bấm-một-nhát.
         if (t.id === 'cw-submit') return onWritingArm();
+        if (t.classList?.contains('cw-keep')) return onWritingChoose(t.dataset.qid!, t.dataset.side!);
         if (t.id === 'cw-cancel') { writing.disarm(); return syncWritingNote(); }
         if (t.id === 'cw-confirm') return void onWritingSubmit();
         if (t.id === 'cw-revise-submit') return void onRevisionSubmit();
@@ -1730,7 +1800,7 @@ export function CourseBehavior() {
       // Đổi/mất tài khoản: token hiện hành (kể cả `_lastToken` mà keepalive
       // của api.js dùng) không còn là của A, nên KHÔNG flush gì của A. Câu trắc
       // nghiệm và nháp chưa gửi vẫn nằm trong khoá lưu của A (PC-J353/PC-J362).
-      const accountChanged = currentAccount.current !== user.id;
+      const accountChanged = (liveAccount ?? currentAccount).current !== user.id;
       if (accountChanged) {
         if (runner) runner.dispose();
         if (writing) writing.dispose();
@@ -1757,7 +1827,7 @@ export function CourseBehavior() {
       if (timerInterval != null) window.clearInterval(timerInterval);
       if (expiryRefreshTimeout != null) window.clearTimeout(expiryRefreshTimeout);
     };
-  }, [status, user?.id]);
+  }, [status, user?.id, liveAccount]);
 
   return null;
 }

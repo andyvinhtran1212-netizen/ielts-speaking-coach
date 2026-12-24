@@ -20,6 +20,7 @@ prerequisites:
 - prepositions
 related_pages:
 - task1-trend-grammar
+- task1-map-grammar
 - grammar-in-task2
 - passive-voice
 - adding-results-clearly

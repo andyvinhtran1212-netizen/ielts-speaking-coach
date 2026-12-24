@@ -12,21 +12,28 @@ import styles from './exam-room.module.css';
 import type { ExamRoomShellProps, ExamRoomSubmitOutcome } from './types';
 import type { ExamRoomStrings } from './strings';
 
+/** The one sentence of an outcome; the panel shows it and the shell's live region says it. */
+export function outcomeSentence({ outcome, outcomeMessage, savedUpTo, closedAt, strings, timeUp }: {
+  outcome: ExamRoomSubmitOutcome; outcomeMessage?: string | null; savedUpTo?: string; closedAt?: string; strings: ExamRoomStrings; timeUp: boolean;
+}): string | null {
+  // FR-034: "Time is up" belongs to the time-up path only; a lost submit on an
+  // untimed surface (Listening, 0070 FR-010) or before the end says it plainly.
+  if (outcome === 'unconfirmed_manual' && outcomeMessage) return outcomeMessage;
+  if (outcome === 'unconfirmed' && !timeUp) return strings.shell.unconfirmedPending;
+  return submitOutcomeModel({ outcome, savedUpTo: savedUpTo ?? null, closedAt: closedAt ?? null, strings }).text;
+}
+
+// No live role here: this box enters the page together with its words, which screen
+// readers skip, so the shell's own live region speaks for it (EXAM-ROOM-TIMEUP-LIVE-1).
 export function OutcomePanel({ outcome, outcomeMessage, savedUpTo, closedAt, strings, onRetry, exitHref, timeUp }: {
   outcome: ExamRoomSubmitOutcome; outcomeMessage?: string | null; savedUpTo?: string; closedAt?: string; strings: ExamRoomStrings;
   onRetry?: () => void; exitHref: string; timeUp: boolean;
 }) {
   const model = submitOutcomeModel({ outcome, savedUpTo: savedUpTo ?? null, closedAt: closedAt ?? null, strings });
-  // FR-034: "Time is up" belongs to the time-up path only; a lost submit on an
-  // untimed surface (Listening, 0070 FR-010) or before the end says it plainly.
-  const text = outcome === 'unconfirmed_manual' && outcomeMessage
-    ? outcomeMessage
-    : outcome === 'unconfirmed' && !timeUp
-      ? strings.shell.unconfirmedPending
-      : model.text;
+  const text = outcomeSentence({ outcome, outcomeMessage, savedUpTo, closedAt, strings, timeUp });
   if (!text && !timeUp) return null;
   return (
-    <div className={styles.outcome} role="status" aria-live="polite" data-outcome={outcome}>
+    <div className={styles.outcome} data-outcome={outcome}>
       {timeUp ? <p className={styles.outcomeTitle}>{strings.timeUp}</p> : null}
       {text ? <p className={styles.outcomeText}>{text}</p> : null}
       {model.action === 'retry' && onRetry ? (
@@ -55,7 +62,7 @@ export function TimeUpChoice({ choice, strings }: { choice: Choice; strings: Exa
     );
   };
   return (
-    <div className={styles.outcome} role="status" aria-live="polite">
+    <div className={styles.outcome}>
       <p className={styles.outcomeTitle}>{strings.timeUpChoiceTitle}</p>
       {choice.costNote ? <p className={styles.outcomeText}>{choice.costNote}</p> : null}
       <div className={styles.actions}>

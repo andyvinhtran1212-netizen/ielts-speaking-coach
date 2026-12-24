@@ -4,6 +4,7 @@ import test from 'node:test';
 import { latestReleasedOverall } from '../lib/home-metrics.mjs';
 import {
   MOCK_SKILL_ORDER,
+  onlyBandedSkill,
   priorMockComparison,
   weakestSkill,
 } from '../lib/mock-result-model.mjs';
@@ -195,4 +196,14 @@ test('priorMockComparison — neutral copy only when both sittings pass readines
     }),
     null,
   );
+});
+
+test('onlyBandedSkill — exactly one band among the assigned skills, with its hub', () => {
+  assert.deepEqual(onlyBandedSkill({ listening: 4.5, reading: 6 }, ['reading']), {
+    skill: 'reading', label: 'Reading', href: '/reading?hub=1',
+  });
+  assert.equal(onlyBandedSkill({ listening: 4.5, reading: 6 }), null);
+  assert.equal(onlyBandedSkill({ reading: 6 }, ['listening']), null);
+  assert.equal(onlyBandedSkill({ overall: 6, reading: '' }), null);
+  assert.equal(onlyBandedSkill(null), null);
 });

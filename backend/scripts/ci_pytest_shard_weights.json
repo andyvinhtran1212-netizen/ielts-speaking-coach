@@ -145,7 +145,6 @@
 "tests/test_blackeye_package_import_postgres.py": 9.32,
 "tests/test_blackeye_scope_r12j.py": 4.8,
 "tests/test_calibration_harness.py": 0.01,
-"tests/test_cam19_editorial_followup.py": 0.0,
 "tests/test_cambridge_web_explanation_import.py": 0.0,
 "tests/test_change_due_at.py": 0.01,
 "tests/test_check_active_detail_clean.py": 0.01,

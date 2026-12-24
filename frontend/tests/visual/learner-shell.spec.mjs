@@ -74,3 +74,24 @@ test('learner pilot · phone has no magnifier and no section row', async ({ page
   await expect(page.getByRole('navigation', { name: 'Mục chính', exact: true })).toBeHidden();
   await expect(page.getByRole('navigation', { name: 'Thanh mục chính' })).toBeVisible();
 });
+
+test('phone: Tab never leaves the focused control under the bottom bar', async ({ page, viewport }) => {
+  test.skip(!isPhone(viewport), 'phone project only');
+  // Short enough that the page scrolls and controls start below the bar.
+  await page.setViewportSize({ width: 390, height: 420 });
+  await open(page, '/profile/v2-pilot');
+  const bar = page.getByRole('navigation', { name: 'Thanh mục chính' });
+  let checked = 0;
+  for (;;) {
+    await page.keyboard.press('Tab');
+    const box = await page.evaluate(() => {
+      const el = document.activeElement;
+      if (!el || el === document.body || el.closest('nav[aria-label="Thanh mục chính"]')) return null;
+      return { name: el.textContent, bottom: el.getBoundingClientRect().bottom };
+    });
+    if (!box) break;
+    expect(box.bottom, `"${box.name}" ends above the bar`).toBeLessThanOrEqual((await bar.boundingBox()).y);
+    checked += 1;
+  }
+  expect(checked).toBeGreaterThan(3);
+});

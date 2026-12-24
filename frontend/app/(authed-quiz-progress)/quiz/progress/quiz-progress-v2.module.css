@@ -1,0 +1,63 @@
+/* `/quiz/progress` v2: only what `learner-page.module.css` does not have.
+   Tokens only. `.explain` recolours the shared explanation blocks, whose old
+   rules (`/css/quiz-progress.css`) use the old palette. */
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--av2-space-7) var(--av2-space-9);
+  margin: 0;
+}
+.stat { display: grid; align-content: start; gap: var(--av2-space-1); }
+.statValue { margin: 0; font-family: var(--av2-font-serif); font-size: var(--av2-fs-24); line-height: 1.25; font-variant-numeric: tabular-nums; }
+
+.banks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--av2-space-8) var(--av2-space-10);
+}
+
+.mistakes { border-top: var(--av2-rule-w) solid var(--av2-rule); }
+.mistake { padding: var(--av2-space-6) 0; border-bottom: var(--av2-rule-w) solid var(--av2-rule); }
+.mistake[open] > ul { margin: var(--av2-space-7) 0; }
+.summary {
+  position: relative;
+  display: grid;
+  gap: var(--av2-space-1);
+  min-height: 44px;
+  padding-left: var(--av2-space-9);
+  cursor: pointer;
+  list-style: none;
+}
+.summary::-webkit-details-marker { display: none; }
+.summary::before { content: '›'; position: absolute; left: var(--av2-space-2); font-size: var(--av2-fs-20); line-height: 1.2; color: var(--av2-muted); }
+.mistake[open] > .summary::before { transform: rotate(90deg); }
+.practice { display: flex; flex-wrap: wrap; gap: var(--av2-space-6); }
+
+.question {
+  display: grid;
+  gap: var(--av2-space-3);
+  padding-left: var(--av2-space-7);
+  border-left: 2px solid var(--av2-rule);
+  overflow-wrap: anywhere;
+}
+.prompt { font-size: var(--av2-fs-18); }
+/* The gap of a fill-in question. */
+.prompt u { padding-inline: var(--av2-space-7); border-bottom: 1px solid currentColor; text-decoration: none; }
+.wrong { color: var(--av2-danger); }
+.right { color: var(--av2-ok); }
+
+.explain { font-size: var(--av2-fs-15); color: var(--av2-ink); }
+.explain :global(.course-explain__lead) { color: var(--av2-ink); }
+.explain :global(.course-explain__list li)::marker { color: var(--av2-muted); }
+.explain :global(.course-explain__emphasis) { background: var(--av2-tint); color: var(--av2-ink); border-radius: var(--av2-radius); }
+
+.sessionScore { flex: none; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 767px) {
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .banks { grid-template-columns: minmax(0, 1fr); }
+}

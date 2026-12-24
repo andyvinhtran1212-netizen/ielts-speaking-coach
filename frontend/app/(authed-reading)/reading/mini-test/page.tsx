@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
 
+import { PracticeListSwitch } from '@/components/learner/practice-list/practice-list-switch';
+
 import { ReadingMiniTestBehavior } from './reading-mini-test-behavior';
 
 export const metadata: Metadata = {
@@ -10,10 +12,10 @@ export const metadata: Metadata = {
 
 export default function ReadingMiniTestPage() {
   return (
-    <>
+    <PracticeListSwitch page="reading-mini-test">
       {/* @ts-ignore */}
       <aver-chrome active="reading" />
       <ReadingMiniTestBehavior />
-    </>
+    </PracticeListSwitch>
   );
 }

@@ -51,7 +51,7 @@ check('admin gate và active query gồm edited', claimFx.requests.some((r) => r
 check('edited review vẫn hiện ở active queue', await claimFx.page.getByText('r2@local', { exact: true }).count() === 1);
 check('hostile email hiển thị như text', await claimFx.page.evaluate(() => window.__instructorXss !== 1));
 check('embed mode được đặt trên admin chrome', await claimFx.page.locator('aver-admin-chrome').getAttribute('embed') === '');
-await claimFx.page.getByRole('button', { name: 'Claim & mở bài' }).click();
+await claimFx.page.getByRole('button', { name: 'Nhận bài và mở' }).click();
 await claimFx.page.waitForURL(/\/admin\/writing\/grade\?essay_id=e1&from=instructor&embed=1&mocklane=1/);
 check('claim chỉ POST một lần rồi GET readback giới hạn theo essay', claimFx.requests.filter((r) => r.method === 'POST' && r.path.endsWith('/r1/claim')).length === 1 && claimFx.requests.some((r) => r.path === '/admin/instructor/queue' && new URLSearchParams(r.query).get('essay_id') === 'e1'));
 check('claim mở grade canonical, giữ nguồn Instructor và cockpit flags', new URL(claimFx.page.url()).pathname === '/admin/writing/grade' && new URL(claimFx.page.url()).searchParams.get('from') === 'instructor' && new URL(claimFx.page.url()).searchParams.get('embed') === '1' && new URL(claimFx.page.url()).searchParams.get('mocklane') === '1');
@@ -75,7 +75,7 @@ check('my claims rỗng sau canonical readback', await releaseFx.page.getByText(
 // PC-J35: the success banner belongs to the finished release; the next
 // user-initiated refresh must retire it instead of leaving it on screen.
 const releaseRefresh = releaseFx.page.waitForRequest((r) => new URL(r.url()).pathname === '/admin/instructor/queue');
-await releaseFx.page.getByRole('button', { name: 'Làm mới canonical' }).click(); await releaseRefresh;
+await releaseFx.page.getByRole('button', { name: 'Tải lại hàng chờ' }).click(); await releaseRefresh;
 await releaseFx.page.getByText('Đã xác nhận thả bài', { exact: true }).waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
 check('banner thả bài thành công mất sau khi làm mới', await releaseFx.page.locator('.awi-banner.is-success').count() === 0);
 await releaseFx.page.close();
@@ -110,8 +110,8 @@ await recoveryFx.page.close();
 const absentPending = { account: adminId, action: 'claim', reviewId: 'r6', essayId: 'e6', startedAt: now };
 const absentFx = await fixturePage({ rows: () => [item('r6', 'e6', 'queued')], pending: absentPending });
 await absentFx.page.goto(`${BASE}/admin/writing/instructor-queue`, { waitUntil: 'domcontentloaded' });
-await absentFx.page.getByText('Claim chưa được ghi nhận', { exact: true }).waitFor();
-check('pending claim vẫn queued được kết luận không xảy ra, không POST', absentFx.requests.filter((r) => r.method === 'POST' && r.path.startsWith('/admin/instructor/reviews/')).length === 0 && await absentFx.page.getByRole('button', { name: 'Claim & mở bài' }).count() === 1);
+await absentFx.page.getByText('Chưa nhận được bài', { exact: true }).waitFor();
+check('pending claim vẫn queued được kết luận không xảy ra, không POST', absentFx.requests.filter((r) => r.method === 'POST' && r.path.startsWith('/admin/instructor/reviews/')).length === 0 && await absentFx.page.getByRole('button', { name: 'Nhận bài và mở' }).count() === 1);
 check('receipt claim không xảy ra được xoá để cho phép thử lại', await absentFx.page.evaluate((key) => sessionStorage.getItem(key), `awiq-pending:${adminId}`) === null);
 await absentFx.page.close();
 
@@ -127,12 +127,12 @@ const lockedFx = await fixturePage({
   },
 });
 await lockedFx.page.goto(`${BASE}/admin/writing/instructor-queue`, { waitUntil: 'domcontentloaded' });
-const claimButtons = lockedFx.page.getByRole('button', { name: 'Claim & mở bài' }); await claimButtons.first().click();
+const claimButtons = lockedFx.page.getByRole('button', { name: 'Nhận bài và mở' }); await claimButtons.first().click();
 await lockedFx.page.getByText('Chưa đối chiếu được thao tác', { exact: true }).waitFor();
 check('failed readback khóa mọi mutation và giữ đúng receipt đầu', await claimButtons.count() === 2 && await claimButtons.first().isDisabled() && await claimButtons.nth(1).isDisabled() && JSON.parse(await lockedFx.page.evaluate((key) => sessionStorage.getItem(key), `awiq-pending:${adminId}`)).reviewId === 'r7');
 await claimButtons.nth(1).click({ force: true });
 check('mutation thứ hai không POST và không ghi đè receipt', lockedFx.requests.filter((r) => r.method === 'POST' && r.path.startsWith('/admin/instructor/reviews/')).length === 1 && JSON.parse(await lockedFx.page.evaluate((key) => sessionStorage.getItem(key), `awiq-pending:${adminId}`)).reviewId === 'r7');
-await lockedFx.page.getByRole('button', { name: 'Làm mới canonical' }).click(); await lockedFx.page.getByText('Đang hiển thị snapshot cũ', { exact: true }).waitFor();
+await lockedFx.page.getByRole('button', { name: 'Tải lại hàng chờ' }).click(); await lockedFx.page.getByText('Đang hiện danh sách cũ, chưa tải lại được', { exact: true }).waitFor();
 check('banner lỗi đối chiếu vẫn giữ sau khi làm mới (PC-J35)', await lockedFx.page.getByText('Chưa đối chiếu được thao tác', { exact: true }).count() === 1 && await lockedFx.page.getByRole('button', { name: 'Đối chiếu lại' }).count() === 1);
 await lockedFx.page.close();
 
@@ -141,7 +141,7 @@ let failStaleRefresh = false;
 const staleFx = await fixturePage({ rows: () => [item('r5', 'e5', 'queued')], shouldFail: () => failStaleRefresh });
 await staleFx.page.goto(`${BASE}/admin/writing/instructor-queue`, { waitUntil: 'domcontentloaded' }); await staleFx.page.getByText('r5@local', { exact: true }).waitFor();
 failStaleRefresh = true;
-await staleFx.page.getByRole('button', { name: 'Làm mới canonical' }).click(); await staleFx.page.getByText('Đang hiển thị snapshot cũ', { exact: true }).waitFor();
+await staleFx.page.getByRole('button', { name: 'Tải lại hàng chờ' }).click(); await staleFx.page.getByText('Đang hiện danh sách cũ, chưa tải lại được', { exact: true }).waitFor();
 check('refresh lỗi giữ snapshot và gắn nhãn stale', await staleFx.page.getByText('r5@local', { exact: true }).count() === 1);
 await staleFx.page.setViewportSize({ width: 390, height: 844 });
 check('mobile không tràn page và actions đủ cao', await staleFx.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && parseFloat(getComputedStyle(document.querySelector('.awi-row__actions button')).minHeight) >= 44));

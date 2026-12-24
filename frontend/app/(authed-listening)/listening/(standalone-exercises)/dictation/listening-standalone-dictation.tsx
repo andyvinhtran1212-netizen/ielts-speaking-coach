@@ -59,7 +59,8 @@ export function ListeningStandaloneDictation() {
   />;
 }
 
-function AccountDictation({ accountKey, contentId }: {
+/** Load, per-sentence answers and saves, and the summary; shared by both trees. */
+export function useStandaloneDictation({ accountKey, contentId }: {
   accountKey: string | null;
   contentId: string | null;
 }) {
@@ -76,7 +77,7 @@ function AccountDictation({ accountKey, contentId }: {
   const [completionTab, setCompletionTab] = useState<'results' | 'transcript'>('results');
   const [resultVisible, setResultVisible] = useState(false);
   const audioRef = useRef<AudioElement | null>(null);
-  const headerRef = useRef<HTMLElement | null>(null);
+  const [loadTry, setLoadTry] = useState(0);
   const liveRef = useRef(true);
 
   useEffect(() => {
@@ -148,7 +149,7 @@ function AccountDictation({ accountKey, contentId }: {
       disposed = true;
       controller.abort();
     };
-  }, [accountKey, contentId]);
+  }, [accountKey, contentId, loadTry]);
 
   useEffect(() => {
     const player = audioRef.current;
@@ -239,6 +240,26 @@ function AccountDictation({ accountKey, contentId }: {
   }, [bundle]);
 
   const summary = phase === 'complete' ? summarizeStandaloneDictation(results) : null;
+
+  const reload = useCallback(() => setLoadTry((count) => count + 1), []);
+
+  return {
+    phase, bundle, loadMessage, cambridgeBlocked, segment, segmentIndex, results, currentResult, answer, setAnswer,
+    listenCount, submitError, busy, completionTab, setCompletionTab, resultVisible, audioRef, metadata, summary,
+    submit, tryAgain, advance, restart, reload,
+  };
+}
+
+function AccountDictation({ accountKey, contentId }: {
+  accountKey: string | null;
+  contentId: string | null;
+}) {
+  const {
+    phase, bundle, loadMessage, cambridgeBlocked, segment, segmentIndex, results, currentResult, answer, setAnswer,
+    listenCount, submitError, busy, completionTab, setCompletionTab, resultVisible, audioRef, metadata, summary,
+    submit, tryAgain, advance, restart,
+  } = useStandaloneDictation({ accountKey, contentId });
+  const headerRef = useRef<HTMLElement | null>(null);
 
   return <div className="shell"><main className="lse-shell is-dictation">
     <header className="lse-header" ref={headerRef}>

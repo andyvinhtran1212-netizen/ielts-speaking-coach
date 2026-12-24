@@ -9,7 +9,8 @@
 //     workspace adds "Chỉ câu sai" and the per-question note (useReviewV2()).
 //   - flag off, a guest, an anonymous Reading share link, or `/auth/me`
 //     unreadable → the workspace exactly as today (fail closed to the old UI).
-// The flag is read once per account; another account's answer is never used.
+//   - `?view=all` → the old tree too, like the other v2 pages.
+// Both are read once per account; another account's answer is never used.
 import dynamic from 'next/dynamic';
 import { useEffect, useState, type ReactNode } from 'react';
 
@@ -28,6 +29,9 @@ const ReviewV2Frame = dynamic(() => import('./review-v2-frame'), {
   loading: () => <main className="exam-state-shell"><p className="exam-state-msg" role="status">Đang tải chữa bài…</p></main>,
 });
 
+/** The learner asked for the old page by address. */
+const asksForOldTree = () => new URLSearchParams(window.location.search).get('view') === 'all';
+
 /** Two initials from the name ("Vũ Thu Trang" → "VT"), else the email's first letter. */
 function initials(name: string | null, email: string): string {
   const words = (name ?? '').trim().split(/\s+/).filter(Boolean);
@@ -38,7 +42,7 @@ function initials(name: string | null, email: string): string {
 export function ReviewV2Shell({ children }: { children: ReactNode }) {
   const { status, user } = useAuth();
   const accountId = status === 'signed-in' ? user?.id ?? null : null;
-  const [me, setMe] = useState<{ accountId: string; wire: AuthMeWire | null } | null>(null);
+  const [me, setMe] = useState<{ accountId: string; wire: AuthMeWire | null; oldTree: boolean } | null>(null);
 
   useEffect(() => {
     if (!accountId) return undefined;
@@ -46,7 +50,7 @@ export function ReviewV2Shell({ children }: { children: ReactNode }) {
     // noRedirect: the Reading layout serves anonymous share links too; the
     // workspace owns any sign-in redirect, this read only picks the tree.
     getCurrentUser(abort.signal, { noRedirect: true }).then(
-      (wire) => setMe({ accountId, wire }),
+      (wire) => setMe({ accountId, wire, oldTree: asksForOldTree() }),
       (error) => {
         if (abort.signal.aborted) return;
         if ((error as { status?: number } | null)?.status !== 401) {
@@ -55,7 +59,7 @@ export function ReviewV2Shell({ children }: { children: ReactNode }) {
             detail: error instanceof Error ? error.message : String(error ?? ''),
           });
         }
-        setMe({ accountId, wire: null });
+        setMe({ accountId, wire: null, oldTree: true });
       },
     );
     return () => abort.abort();
@@ -69,7 +73,7 @@ export function ReviewV2Shell({ children }: { children: ReactNode }) {
   }
 
   const wire = own?.wire ?? null;
-  if (!wire || !reviewV2Enabled(wire) || !user) {
+  if (!wire || own?.oldTree || !reviewV2Enabled(wire) || !user) {
     return <ReviewV2Context.Provider value={REVIEW_V2_OFF}>{children}</ReviewV2Context.Provider>;
   }
   const email = user.email ?? wire.email ?? '';

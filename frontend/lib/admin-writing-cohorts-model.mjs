@@ -1,3 +1,5 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
 const STATUSES = new Set([
   'not_submitted', 'pending', 'submitted', 'grading', 'graded',
   'reviewed', 'delivered', 'failed', 'flagged',
@@ -96,8 +98,8 @@ export function cohortMatches(row, filters) {
   const normalized = cohortFilters(filters);
   if (normalized.activity === 'active' && row.activeAssignments === 0) return false;
   if (normalized.activity === 'idle' && row.activeAssignments !== 0) return false;
-  const needle = normalized.q.toLocaleLowerCase('vi');
-  return !needle || [row.name, row.description].filter(Boolean).join(' ').toLocaleLowerCase('vi').includes(needle);
+  const needle = foldVietnamese(normalized.q);
+  return !needle || foldVietnamese([row.name, row.description].filter(Boolean).join(' ')).includes(needle);
 }
 
 export function isOverdue(cell, now = Date.now()) {

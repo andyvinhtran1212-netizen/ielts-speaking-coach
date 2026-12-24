@@ -57,10 +57,10 @@ function sources(dir: string): string[] {
   });
 }
 
-/** Files under app/ that import the shell component, diagnostic pages left out. */
+/** Files under app/ that import LearnerShell or SessionShell, diagnostic pages left out. */
 function framesInApp(): string[] {
   return sources(APP)
-    .filter((path) => /from ['"]@\/components\/ui\/shell\/learner-shell['"]/.test(readFileSync(path, 'utf8')))
+    .filter((path) => /from ['"]@\/components\/ui\/shell\/(learner-shell|session-shell)['"]/.test(readFileSync(path, 'utf8')))
     .map((path) => relative(APP, path).split('\\').join('/'))
     .filter((path) => !DIAGNOSTIC.some((prefix) => path.startsWith(prefix)))
     .sort();

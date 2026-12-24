@@ -23,6 +23,7 @@ related_pages:
 - compound-sentence
 - complex-sentence
 - discourse-markers
+- although-though-even-though
 compare_with: []
 order: 6
 status: complete

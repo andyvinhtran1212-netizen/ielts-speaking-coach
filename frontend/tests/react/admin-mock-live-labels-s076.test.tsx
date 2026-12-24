@@ -1,5 +1,6 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MOCK_WORKFLOW_STEPS } from '@/components/admin/mock-workflow';
 
 vi.mock('@/components/admin-access-gate', () => ({
   useAdminProfile: () => ({ id: 'admin-mlv-1', email: 'admin@local', role: 'admin' }),
@@ -74,11 +75,20 @@ describe('K-D52-S076-MOCK-LIVE-LABELS — localized AdminMockLive copy', () => {
     render(<AdminMockLive initialExamId="exam-1" embedded={false} />);
 
     expect(screen.getByRole('heading', { name: 'Phòng thi live' })).toBeTruthy();
-    expect(screen.getByText('Nhìn nhanh ai đang làm, ai cần hỗ trợ và chỉ chuyển phần sau khi máy chủ xác nhận đã thu đủ.')).toBeTruthy();
+    expect(screen.getByText('Nhìn nhanh ai đang làm, ai cần hỗ trợ; chỉ chuyển phần khi hệ thống đã xác nhận thu đủ bài.')).toBeTruthy();
     expect(screen.getByText('Phát hành & gán lớp')).toBeTruthy();
     expect(screen.getByText('Phòng trực tiếp')).toBeTruthy();
-    expect(screen.getByText('Thu bài & đối chiếu')).toBeTruthy();
-    expect(screen.getByText('Công bố kết quả chuẩn')).toBeTruthy();
+    expect(screen.getByText('Quét thu & đối chiếu')).toBeTruthy();
+    expect(screen.getByText('Công bố kết quả đã duyệt')).toBeTruthy();
+
+    const workflow = screen.getByRole('navigation', { name: 'Quy trình vận hành đề thi' });
+    for (const [number, label, description] of MOCK_WORKFLOW_STEPS) {
+      expect(within(workflow).getByText(number)).toBeTruthy();
+      expect(within(workflow).getByText(label)).toBeTruthy();
+      expect(within(workflow).getByText(description)).toBeTruthy();
+    }
+    const currentSteps = Array.from(workflow.querySelectorAll('.aop-workflow__step.is-current b')).map((el) => el.textContent);
+    expect(currentSteps).toEqual(['03', '04']);
 
     expect(await screen.findByText('Đang tải dữ liệu phòng thi…')).toBeTruthy();
     expect(screen.queryByText('Đang tải snapshot phòng thi…')).toBeNull();
@@ -89,7 +99,7 @@ describe('K-D52-S076-MOCK-LIVE-LABELS — localized AdminMockLive copy', () => {
     expect(screen.getByText('danh sách chưa xác định')).toBeTruthy();
     expect(screen.getByText(/^Cập nhật máy chủ: /)).toBeTruthy();
 
-    expect(screen.queryByText(/Publish & gán lớp|Sweep & đối chiếu|Công bố canonical|roster chưa xác định|sweep bị gián đoạn|Snapshot máy chủ:/)).toBeNull();
+    expect(screen.queryByText(/Publish & gán lớp|Phòng live|Sweep & đối chiếu|Công bố canonical|Công bố kết quả chuẩn|máy chủ xác nhận đã thu đủ|backend xác nhận|Claim hồ sơ|chưa có tín hiệu live|roster chưa xác định|sweep bị gián đoạn|Snapshot máy chủ:/)).toBeNull();
   });
 
   it('shows localized empty published and invalid contract notices', async () => {
@@ -105,5 +115,28 @@ describe('K-D52-S076-MOCK-LIVE-LABELS — localized AdminMockLive copy', () => {
     view.rerender(<AdminMockLive initialExamId="exam-2" embedded={false} />);
     expect(await screen.findByText('Không tải được danh sách đề: Danh sách đề đã phát hành không đúng định dạng.')).toBeTruthy();
     expect(screen.queryByText(/sai contract/)).toBeNull();
+  });
+
+  it('shows localized stale-refresh notice without snapshot jargon (#138)', async () => {
+    let failLive = false;
+    const get = vi.fn(async (url: string) => {
+      if (url === '/admin/mock-exams') {
+        return { exams: [{ id: 'exam-1', code: 'LIVE-1', title: 'Lớp C1', status: 'published', exam_mode: 'sequential', is_open: true }] };
+      }
+      if (url === '/admin/mock-exams/exam-1/live') {
+        if (failLive) throw new Error('503');
+        return livePayload();
+      }
+      return {};
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get } });
+
+    render(<AdminMockLive initialExamId="exam-1" embedded={false} />);
+    expect(await screen.findByText('LIVE-1')).toBeTruthy();
+
+    failLive = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Cập nhật ngay' }));
+    expect(await screen.findByText(/Không làm mới được; đang giữ dữ liệu đã tải\./)).toBeTruthy();
+    expect(screen.queryByText(/đang giữ snapshot cũ/)).toBeNull();
   });
 });

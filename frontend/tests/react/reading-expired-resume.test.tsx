@@ -54,6 +54,7 @@ describe('ReadingExamSession expired attempt handling (#231)', () => {
     writeLocalCopy(localStorage, { ...scope, answers: { 1: { value: 'draft', baseValue: null, baseSavedAt: null } }, expiresAt: Date.now() + 60_000 });
     expect(readLocalCopy(localStorage, scope)?.answers['1']?.value).toBe('draft');
     const removeSpy = vi.spyOn(Storage.prototype, 'removeItem');
+    const setSpy = vi.spyOn(Storage.prototype, 'setItem');
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
 
     let bootCount = 0;
@@ -73,11 +74,14 @@ describe('ReadingExamSession expired attempt handling (#231)', () => {
     render(<ReadingExamSession />);
     expect(await screen.findByText('Your previous attempt ran out of time while you were away. It could not be submitted and has no score.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Resume test' })).toBeNull();
-    expect(readLocalCopy(localStorage, scope)).toBeNull();
+    // clearLocalCopy runs in a passive useEffect (reading-exam-session.tsx:1455),
+    // which React 19 may flush after findByText resolves under CI load.
+    await waitFor(() => expect(readLocalCopy(localStorage, scope)).toBeNull());
 
     const copyKey = localCopyKey(scope);
     const clearedForScope = removeSpy.mock.calls.filter(([k]) => String(k) === copyKey).length;
     expect(clearedForScope).toBe(1);
+    expect(setSpy.mock.calls.filter(([k]) => String(k) === copyKey)).toHaveLength(0);
 
     const startBtn = screen.getByRole('button', { name: 'Start a new attempt' });
     expect(startBtn.className).toContain('exam-btn--primary');

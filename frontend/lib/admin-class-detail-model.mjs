@@ -1,3 +1,5 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
 function object(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
@@ -68,12 +70,12 @@ export function normalizeCourseOptions(value) {
 }
 
 export function selectRoster(members, filters = {}) {
-  const query = text(filters.search).trim().toLocaleLowerCase('vi-VN');
+  const query = foldVietnamese(text(filters.search));
   const account = text(filters.account) || 'all';
   return (Array.isArray(members) ? members : []).filter((member) => {
     if (account === 'activated' && !member.user_id) return false;
     if (account === 'unactivated' && member.user_id) return false;
-    return !query || `${member.name} ${member.student_code || ''}`.toLocaleLowerCase('vi-VN').includes(query);
+    return !query || foldVietnamese(`${member.name} ${member.student_code || ''}`).includes(query);
   });
 }
 

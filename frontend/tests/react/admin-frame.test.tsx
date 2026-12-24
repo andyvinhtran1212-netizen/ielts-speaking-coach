@@ -7,6 +7,7 @@ vi.mock('next/navigation', () => ({
   usePathname: () => nav.pathname,
   useSearchParams: () => new URLSearchParams(nav.search),
 }));
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
 vi.mock('@/lib/auth/shell-sign-out', () => ({ signOutFromShell: vi.fn(() => Promise.resolve()) }));
 vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: 'signed-in', user: { id: 'u1', email: 'andy@example.test' }, signOut: vi.fn() }),
@@ -54,6 +55,13 @@ describe('AdminFrame', () => {
     expect(writing.getAttribute('aria-current')).toBe('page');
     expect(sidebar().querySelectorAll('[aria-current="page"]')).toHaveLength(1);
     expect(screen.getByText('Nội dung trang')).toBeTruthy();
+  });
+
+  it('gives the shell the v2 font variables and keeps the page content out of the v2 tree', () => {
+    renderFrame();
+    expect(sidebar().closest('.av2-fonts')).not.toBeNull();
+    expect(sidebar().closest('.av2-fonts')!.classList.contains('av2-root')).toBe(false);
+    expect(screen.getByText('Nội dung trang').closest('.av2-root')).toBeNull();
   });
 
   it('shows queue counts from /admin/attention; a failed queue and a closed item show none', async () => {

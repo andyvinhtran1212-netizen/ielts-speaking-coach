@@ -50,7 +50,7 @@ type RowState =
   | { kind: 'error'; expired: boolean };
 
 type SkillPath =
-  | '/sessions'
+  | '/sessions/stats'
   | '/api/writing/my-essays'
   | '/api/student/skill-hub'
   | '/api/quiz/progress';
@@ -60,7 +60,7 @@ type Skill = {
 };
 
 const SKILLS: readonly Skill[] = [
-  { id: 'speaking', name: 'Speaking', path: '/sessions', query: { status: 'completed', page: '1', page_size: '5' }, build: speakingRow, href: liveHref({ href: '/speaking#history', today: null }), linkLabel: 'Lịch sử buổi luyện' },
+  { id: 'speaking', name: 'Speaking', path: '/sessions/stats', query: { limit: '1' }, build: speakingRow, href: liveHref({ href: '/speaking#history', today: null }), linkLabel: 'Lịch sử buổi luyện' },
   { id: 'writing', name: 'Writing', path: '/api/writing/my-essays', query: null, build: writingRow, href: liveHref({ href: '/writing/dashboard', today: null }), linkLabel: 'Xem bài Writing' },
   { id: 'listening', name: 'Listening', path: '/api/student/skill-hub', query: { skill: 'listening' }, build: listeningRow, href: liveHref({ href: '/listening', today: null }), linkLabel: 'Xem Listening' },
   { id: 'reading', name: 'Reading', path: '/api/student/skill-hub', query: { skill: 'reading' }, build: readingRow, href: liveHref({ href: SKILL_HUB_HREFS.reading, today: '/reading/test' }), linkLabel: 'Mở Reading' },

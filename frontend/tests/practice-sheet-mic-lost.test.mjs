@@ -74,7 +74,7 @@ function build({ room = false, sheet = true, part = 1, audio = track(), startSta
   const body = `
     var MIN_RECORD_SEC = ${MINIMUMS};
     var _elapsedSecs = 0, _recordedBlob = null, _recordingDirty = false, _recSubState = 'idle';
-    var _stream = null, _recorder = null;
+    var _stream = null, _recorder = null, _currentState = 'sheet';
     ${roomBlock}
     ${HINT}
     ${HANDLE}

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  accessBannerView, assignedRows, creditRows, creditTotalLabel, creditsUpcomingCopy, emptyDay, emptyDayOnlineOnly, goalCopy, hasAssignedWork, headingCopy, lessonActionCopy, noCourseLead, normalizeToday, safePath, todayCount, vnDayMonthCopy,
+  accessBannerView, assignedRows, creditRows, creditTotalLabel, creditsUpcomingCopy, emptyDay, emptyDayOnlineOnly, goalCopy, hasAssignedWork, headingCopy, lessonActionCopy, noCourseLead, normalizeToday, returningNextAction, safePath, todayCount, vnDayMonthCopy,
 } from '../lib/today-v2-model.mjs';
 
 const base = { state: 'learning', student: { name: 'An' } };
@@ -286,4 +286,32 @@ test('creditTotalLabel distinguishes single skill vs multi-skill balances (D-311
 
   assert.equal(creditTotalLabel(normalizeToday({ ...base, credits: { total: 0, by_kind: { online: 0 }, by_skill: { writing: 0, speaking: 0 } } }).credits), null);
   assert.equal(creditTotalLabel(normalizeToday({ ...base, credits: { total: 10, by_kind: { online: 10 } } }).credits), null);
+});
+
+test('returningNextAction skips assigned CTA when assigned is degraded (Set or Array)', () => {
+  const assignedItem = {
+    id: 'hw-1', kind: 'writing', title: 'Task 1', due_at: '2026-12-25T12:00:00+00:00', href: '/writing/1',
+  };
+  const resumeItem = { kind: 'reading', title: 'Passage 1', href: '/reading/1' };
+
+  const healthy = normalizeToday({ ...base, assigned: [assignedItem], resume: [resumeItem] });
+  assert.equal(returningNextAction(healthy).kind, 'assigned');
+  assert.equal(returningNextAction(healthy).label, 'Làm bài được giao');
+
+  const degradedSet = normalizeToday({
+    ...base, assigned: [assignedItem], resume: [resumeItem], degraded: ['assigned'],
+  });
+  assert.equal(degradedSet.degraded instanceof Set, true);
+  assert.deepEqual(returningNextAction(degradedSet), {
+    kind: 'link', label: 'Tiếp tục bài đang dở', href: '/reading/1',
+  });
+
+  const degradedArray = {
+    assigned: [assignedItem],
+    resume: [resumeItem],
+    degraded: ['assigned'],
+  };
+  assert.deepEqual(returningNextAction(degradedArray), {
+    kind: 'link', label: 'Tiếp tục bài đang dở', href: '/reading/1',
+  });
 });

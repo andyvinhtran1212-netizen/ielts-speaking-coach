@@ -10,11 +10,13 @@ import type { ApiGetJson } from '@/lib/openapi-contract';
 type Report = ApiGetJson<'/api/grammar/diagnostics/sessions/{session_id}/report'>;
 type Priority = Report['priorities'][number];
 
-export function ReviewRoute() {
+/** The one priority of a saved report that this route reviews, for both trees. */
+export function useReviewPriority() {
   const routeId = String(useParams()?.routeId || '');
   const session = useSearchParams()?.get('session') || '';
   const [priority, setPriority] = useState<Priority | null>(null);
   const [error, setError] = useState('');
+  const [reloadVersion, setReloadVersion] = useState(0);
   const { status } = useAuth();
   // U-03: fail closed for signed-out visitors (ADR-011) — replace() like
   // /profile so Back cannot restore the private shell.
@@ -34,10 +36,18 @@ export function ReviewRoute() {
       if (!found) setError('Tuyến ôn này không thuộc báo cáo hiện tại.'); else setPriority(found);
     }).catch((caught) => { if (active) setError(caught instanceof Error ? caught.message : String(caught)); });
     return () => { active = false; };
-  }, [routeId, session, status]);
+  }, [routeId, session, status, reloadVersion]);
+  return {
+    session, priority, error, signedIn: status === 'signed-in',
+    reload: () => { setError(''); setReloadVersion((value) => value + 1); },
+  };
+}
+
+export function ReviewRoute() {
+  const { session, priority, error, signedIn } = useReviewPriority();
   // Neutral loading until signed in: no error box may flash before the
   // signed-out redirect (U-03 / G-01).
-  if (status !== 'signed-in') return <main className="gd-shell"><div className="gd-empty">Đang mở tuyến ôn…</div></main>;
+  if (!signedIn) return <main className="gd-shell"><div className="gd-empty">Đang mở tuyến ôn…</div></main>;
   if (error) return <main className="gd-shell"><div className="gd-empty gd-error" role="alert">{error}</div></main>;
   if (!priority) return <main className="gd-shell"><div className="gd-empty">Đang mở tuyến ôn…</div></main>;
   const { lessons, primaryWiki, quiz } = resolveReviewRouteDestinations(priority);

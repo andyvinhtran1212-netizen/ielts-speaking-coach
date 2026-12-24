@@ -26,11 +26,14 @@ export function PreviewPage({
   lessonCode,
   lesson,
   course = null,
+  ordersOpen = null,
 }: {
   slug: string;
   lessonCode: string;
   lesson: PreviewLesson;
   course?: CourseDetail | null;
+  /** `orders_open` of site-info. Only `false` hides the enroll button; `null` (not known) keeps it. */
+  ordersOpen?: boolean | null;
 }) {
   const { status, user } = useAuth();
   const accountId = status === 'signed-in' ? user?.id ?? null : null;
@@ -56,12 +59,13 @@ export function PreviewPage({
   const courseCrumbLabel = course?.title?.trim() ? course.title.trim() : 'Khoá học này';
   const isGuest = status === 'signed-out';
   const courseOpen = course?.status === 'open';
-  const guestCanEnroll = isGuest && courseOpen;
+  const ordersPaused = courseOpen && ordersOpen === false;
+  const guestCanEnroll = isGuest && courseOpen && !ordersPaused;
   const baseEnrollLabel = accessActionLabel('can_enroll') ?? COURSE_ACCESS_ACTIONS.enroll;
   const feeText = courseOpen ? formatVnd(course?.tuition_vnd) : null;
   const enrollLabel = feeText ? `${baseEnrollLabel} · ${feeText}` : baseEnrollLabel;
-  const nonOpenLabel = course && !courseOpen
-    ? courseRowLabel({ status: course.status, viewer: null })
+  const statusLabel = course && (!courseOpen || ordersPaused)
+    ? courseRowLabel({ status: course.status, viewer: null }, { ordersOpen })
     : null;
 
   return (
@@ -86,7 +90,7 @@ export function PreviewPage({
       {html ? <article className={styles.body} dangerouslySetInnerHTML={{ __html: html }} /> : null}
 
       <aside className={styles.cta} aria-label="Học tiếp khoá này">
-        {nonOpenLabel ? <span className={styles.ctaStatus}>{nonOpenLabel}</span> : null}
+        {statusLabel ? <span className={styles.ctaStatus}>{statusLabel}</span> : null}
         <p className={styles.ctaText}>Đây là bài học thử. Xem chương trình và cách đăng ký ở trang khoá học.</p>
         <div className={styles.ctaLink}>
           {guestCanEnroll ? (

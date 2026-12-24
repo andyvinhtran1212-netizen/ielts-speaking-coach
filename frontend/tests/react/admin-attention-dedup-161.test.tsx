@@ -10,6 +10,7 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/admin',
   useSearchParams: () => new URLSearchParams(''),
 }));
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
 vi.mock('@/lib/auth/shell-sign-out', () => ({ signOutFromShell: vi.fn(() => Promise.resolve()) }));
 vi.mock('@/lib/admin-error-logs-api', () => ({ getAdminErrorLogStats: vi.fn(async () => null) }));
 const auth = vi.hoisted(() => ({ id: 'admin-a' }));

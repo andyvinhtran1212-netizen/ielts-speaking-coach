@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   chartPoints,
+  evaluateAiGraderHealth1h,
   finiteNumber,
   formatTokens,
   normalizeOpsPayload,
@@ -261,5 +262,87 @@ describe('admin overview model — partial_failures (PC-J216)', () => {
     assert.match(BEHAVIOR, /!failed\('errors\.undismissed'\) && Number\(errors\.undismissed/);
     assert.equal((BEHAVIOR.match(/getAdminContentOverview\(\)/g) || []).length, 1);
     assert.match(CSS, /\.ov-partial-banner \{[^}]*var\(--av-warning-soft\)[^}]*overflow-wrap: anywhere/);
+  });
+});
+
+describe('evaluateAiGraderHealth1h (#156 AI-ERROR-RATE-ALERT-1)', () => {
+  const failures = (byProviderFeature, storeStatus = 'ok') => ({
+    store_status: storeStatus,
+    by_provider_feature: byProviderFeature,
+  });
+
+  test('covers retry/fallback/final thresholds and cross-provider aggregation', () => {
+    // Loading state
+    assert.equal(evaluateAiGraderHealth1h(undefined).severity, 'loading');
+
+    // retry, retry, fallback, success -> green
+    const retryFallback = evaluateAiGraderHealth1h(
+      failures([{ provider: 'anthropic', feature: 'speaking_grading', retry: 2, fallback: 1, final: 0 }]),
+      { totals: { calls: 12 } },
+    );
+    assert.equal(retryFallback.severity, 'ok');
+    assert.match(retryFallback.subText, /Máy chấm ổn trong 1 giờ qua/);
+    assert.match(retryFallback.subText, /12 lần gọi/);
+    assert.doesNotMatch(retryFallback.subText, /lượt/i);
+
+    // 1 essay with 2 fallbacks then success -> not yellow
+    assert.equal(
+      evaluateAiGraderHealth1h(
+        failures([{ provider: 'anthropic', feature: 'speaking_grading', retry: 0, fallback: 2, final: 0 }]),
+      ).severity,
+      'ok',
+    );
+
+    // 5 retries without fallback -> not yellow
+    assert.equal(
+      evaluateAiGraderHealth1h(
+        failures([{ provider: 'anthropic', feature: 'speaking_grading', retry: 5, fallback: 0, final: 0 }]),
+      ).severity,
+      'ok',
+    );
+
+    // 3 fallbacks on same feature (across 2 providers) -> yellow
+    const yellow = evaluateAiGraderHealth1h(
+      failures([
+        { provider: 'anthropic', feature: 'speaking_grading', retry: 0, fallback: 2, final: 0 },
+        { provider: 'gemini', feature: 'speaking_grading', retry: 0, fallback: 1, final: 0 },
+      ]),
+    );
+    assert.equal(yellow.severity, 'warning');
+    assert.equal(yellow.countText, '3');
+    assert.match(yellow.subText, /Speaking: 3 lần phải chuyển máy chấm trong 1 giờ qua/);
+    assert.doesNotMatch(yellow.subText, /đã có máy dự phòng đỡ/i);
+    assert.doesNotMatch(yellow.subText, /lượt/i);
+
+    // 3 fallbacks split across 2 features -> not yellow
+    assert.equal(
+      evaluateAiGraderHealth1h(
+        failures([
+          { provider: 'anthropic', feature: 'speaking_grading', retry: 0, fallback: 2, final: 0 },
+          { provider: 'anthropic', feature: 'writing_grading', retry: 0, fallback: 1, final: 0 },
+        ]),
+      ).severity,
+      'ok',
+    );
+
+    // 2 final on same feature -> red
+    const red = evaluateAiGraderHealth1h(
+      failures([{ provider: 'anthropic', feature: 'speaking_grading', retry: 1, fallback: 3, final: 2 }]),
+      { totals: { calls: 9 } },
+    );
+    assert.equal(red.severity, 'danger');
+    assert.equal(red.countText, '2');
+    assert.match(red.subText, /Speaking: 2 bài hỏng hẳn trong 1 giờ qua/);
+    assert.match(red.subText, /9 lần gọi/);
+    assert.doesNotMatch(red.subText, /lượt/i);
+
+    // Fetch error or non-ok store_status -> warning with ⚠, never "ổn"
+    for (const bad of [null, failures([], 'not_migrated')]) {
+      const card = evaluateAiGraderHealth1h(bad);
+      assert.equal(card.severity, 'warning');
+      assert.equal(card.lookupFailed, true);
+      assert.equal(card.countText, '⚠');
+      assert.doesNotMatch(card.subText, /ổn/i);
+    }
   });
 });

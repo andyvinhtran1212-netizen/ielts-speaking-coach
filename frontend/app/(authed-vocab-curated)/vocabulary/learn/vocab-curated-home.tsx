@@ -8,7 +8,7 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { vocabDimensionReviewReason } from '@/lib/learning-labels.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
-interface UnitSummary {
+export interface UnitSummary {
   id: string;
   unit_slug: string;
   display_headword: string;
@@ -20,13 +20,13 @@ interface UnitSummary {
   problem_tags: string[];
 }
 
-interface TodayPayload {
+export interface TodayPayload {
   recommendations?: Array<{ id: string; reason_vi: string; unit: UnitSummary }>;
   due?: Array<{ dimension: string; state: string; unit: UnitSummary }>;
   discover?: UnitSummary[];
 }
 
-interface Pathway {
+export interface Pathway {
   id: string;
   pathway_slug: string;
   title_vi: string;
@@ -41,9 +41,13 @@ type ViewState =
   | { kind: 'error'; message: string }
   | { kind: 'ready'; today: TodayPayload; pathways: Pathway[] };
 
-function UnitCard({ unit, reason, badge, recommendationId }: { unit: UnitSummary; reason?: string; badge?: string; recommendationId?: string }) {
-  const href = `/vocabulary/learn/${encodeURIComponent(unit.unit_slug)}`
+export function curatedUnitHref(unit: UnitSummary, recommendationId?: string): string {
+  return `/vocabulary/learn/${encodeURIComponent(unit.unit_slug)}`
     + (recommendationId ? `?recommendation=${encodeURIComponent(recommendationId)}` : '');
+}
+
+function UnitCard({ unit, reason, badge, recommendationId }: { unit: UnitSummary; reason?: string; badge?: string; recommendationId?: string }) {
+  const href = curatedUnitHref(unit, recommendationId);
   return (
     <Link className="vc-unit-card" href={href}>
       <div className="vc-unit-meta">

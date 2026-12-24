@@ -1,7 +1,7 @@
 // Pure helpers for /progress (LEARNERCORE-0063 FR-061, FR-077).
 //
 // One row per skill, built only from APIs that already exist:
-//   Speaking  GET /sessions?status=completed&page=1&page_size=5
+//   Speaking  GET /sessions/stats?limit=1
 //   Writing   GET /api/writing/my-essays
 //   Listening GET /api/student/skill-hub?skill=listening
 //   Reading   GET /api/student/skill-hub?skill=reading
@@ -19,16 +19,18 @@ const isBand = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
 const formatBand = (v) => `Band ${v.toFixed(1)}`;
 const count = (v) => (Number.isInteger(v) && v >= 0 ? v : 0);
 
-/** `GET /sessions` (paged or legacy list) → row facts. */
+/** `GET /sessions/stats?limit=1` → row facts. */
 export function speakingRow(raw) {
-  const sessions = Array.isArray(raw) ? raw : Array.isArray(raw?.sessions) ? raw.sessions : null;
-  if (!sessions) return null;
-  const graded = sessions.filter((s) => s && s.status === 'completed');
-  const done = Array.isArray(raw) ? graded.length : count(raw.total);
-  const latest = graded.find((s) => isBand(s.overall_band));
+  const summary = raw && typeof raw === 'object' && raw.summary && typeof raw.summary === 'object'
+    ? raw.summary
+    : null;
+  if (!summary) return null;
+  if (!Number.isInteger(summary.attempts_count) || summary.attempts_count < 0) return null;
+  const done = summary.attempts_count;
+  const latestBand = isBand(summary.latest_band) ? summary.latest_band : null;
   return {
     done: done ? `${done} buổi đã chấm` : 'Chưa có buổi nào',
-    result: latest ? formatBand(latest.overall_band) : done ? 'Chưa có band' : null,
+    result: latestBand !== null ? formatBand(latestBand) : done ? 'Chưa có band' : null,
   };
 }
 

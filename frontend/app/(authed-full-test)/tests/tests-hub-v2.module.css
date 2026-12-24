@@ -1,0 +1,40 @@
+/* Thi thử hub (LEARNERCORE-0063 T16): only what `learner-page.module.css`
+   does not have. Tokens only. */
+
+.warn { font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); color: var(--av2-mark); }
+
+.score { flex: none; max-width: 45%; text-align: right; font-variant-numeric: tabular-nums; }
+
+.badge {
+  display: inline-block;
+  padding: var(--av2-space-1) var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-ink);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+}
+
+.badge[data-state='open'] { border-color: var(--av2-accent); color: var(--av2-accent); }
+
+.badge[data-state='submitted'],
+.badge[data-state='closed_missed'] { border-color: var(--av2-rule); background: var(--av2-off); }
+
+.badge[data-state='released'] { border-color: var(--av2-ok); color: var(--av2-ok); }
+
+.unfinished {
+  display: grid;
+  gap: var(--av2-space-6);
+  padding: var(--av2-space-8) var(--av2-space-9);
+  border: var(--av2-rule-w) solid var(--av2-mark);
+  background: var(--av2-surface);
+}
+
+.unfinished .unfinishedTitle { color: var(--av2-mark); font-size: var(--av2-fs-20); }
+
+.unfinishedRow { display: flex; align-items: center; justify-content: space-between; gap: var(--av2-space-6) var(--av2-space-9); }
+
+@media (max-width: 767px) {
+  .unfinishedRow { flex-direction: column; align-items: stretch; }
+  .score { max-width: none; text-align: left; }
+}

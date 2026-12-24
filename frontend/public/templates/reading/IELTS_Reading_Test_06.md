@@ -1,26 +1,25 @@
-# TEST_06 — IELTS Academic Reading Practice Test
+# TEST_00 — IELTS Academic Reading Practice Test
 
 **Time:** 1 hour | **Total questions:** 40 | **Band spread:** 4.5–8.5
+
+> Invented sample for the import format. It is not a published Averlearning test.
 
 <details><summary>Production metadata (click to expand)</summary>
 
 | Field | Value |
 | --- | --- |
-| Test ID | TEST_06 |
-| Batch | B |
+| Test ID | TEST_00 |
+| Batch | SAMPLE |
 | Tier | spread |
 | Target band | 6.5 |
 | Question types | Diagram Label Completion, T/F/NG, Sentence Completion, Matching Headings, Note Completion, MCQ, Matching Information, Y/N/NG |
 
 </details>
 
-> 🎨 **HAS_IMAGE_PROMPTS:** 1 cụm — id: TEST_06_P1_Q1-6
+> 🎨 **HAS_IMAGE_PROMPTS:** 1 cụm — id: TEST_00_P1_Q1-6
 
 **Instructions to candidates**
 
-- Do not open this booklet until you are told to do so.
-- Write your name and candidate number in the spaces provided.
-- Read the instructions for each part of the paper carefully.
 - Answer **all** the questions.
 - All answers must be written on the answer sheet.
 
@@ -30,27 +29,27 @@
 
 *You should spend about 20 minutes on Questions 1–13, which are based on Reading Passage 1 below.*
 
-### Water for a Million Romans
+### The Water Wheel of Corran
 
-*The aqueducts that supplied imperial Rome were among the most ambitious engineering projects of the ancient world*
+*How a village teacher brought water up a hill*
 
-By the year 100 CE, the city of Rome was home to roughly one million people, and each of them had access to more water than the average European city dweller would receive again until the late nineteenth century. The supply was delivered by a network of eleven major aqueducts, the longest of which stretched for ninety-one kilometres. The historian Sextus Julius Frontinus, appointed water commissioner in 97 CE, recorded the system in a treatise that still survives. He observed that the volume reaching the city each day would have been impossible to imagine in any other ancient capital. The aqueducts were also, in their own time, a public proof of Roman engineering skill.
+Every spring, the hill village of Corran used to run out of water. The river below was full, but nobody had the money for pumps, and carrying buckets up the path took hours.
 
-Each aqueduct began at a carefully chosen source, almost always a spring or a high mountain stream. Roman surveyors searched for water that was cold, abundant and slightly mineralised; standing water from lakes was generally avoided. Once a source had been approved, the engineers measured its elevation and traced a path back to Rome that fell at a very gentle gradient, usually between one and three metres per kilometre. The whole system depended on gravity. There were no pumps, and any major rise in the ground had to be either tunnelled through or bypassed.
+In 1931 a teacher called Ada Finch suggested a wheel. The current of the river would turn the wheel, and the wheel would lift the water in small wooden buckets.
 
-Where the route met a hillside that was too steep to climb around, the workers cut a tunnel straight through the rock. Pairs of vertical shafts were sunk from the surface at regular intervals so that several teams could dig towards each other underground. The longest of these tunnels, on the Aqua Marcia, ran for more than ten kilometres beneath the Apennines. When the route crossed a wide valley, on the other hand, the channel had to be carried on a long series of arches. The arched sections were the most visible feature of the system, and the ruined arches near Rome still impress visitors today. They were also expensive, and were used only when no easier route existed.
+At the top of the wheel, each bucket tipped its water into a channel cut from stone. The channel carried the water along the side of the hill to a tank.
 
-Before the water entered the city, it passed through a settling tank known as a piscina. The tank slowed the flow so that sand, gravel and any organic matter sank to the bottom; cleaner water continued onwards from a higher outlet. Some aqueducts had more than one such tank along their length. Frontinus regarded the piscinae as essential to the quality of the supply, and noted that aqueducts without them tended to deliver water that was visibly cloudy after heavy rain.
+The tank was filled with sand, which removed leaves and mud. Clean water then ran down a pipe made of clay into the village square.
 
-Inside the city the water arrived at a large distribution reservoir called a castellum. From the castellum, the supply was divided into three roughly equal portions: one for public fountains, one for the imperial baths, and one for private households who had paid for a connection. Lead pipes carried the water from the castellum through the streets. Although the Romans were aware that lead could cause illness if it was eaten or breathed in as dust, they considered the risk acceptable in pipes, where the inner surface quickly became coated with calcium deposits that limited contact with the water.
+The wheel turned about four times a minute and lifted enough water for two hundred people. It cost less than a new roof for the school, which had been expected to be the cheaper project.
 
-Maintaining the aqueducts was a constant task. A staff of about seven hundred slaves and freedmen, known collectively as the familia aquaria, walked the routes daily, repaired cracks, removed plant roots from joints, and reported illegal connections, working in small gangs that were each responsible for a fixed length of channel. Such connections were a serious problem: any landowner whose estate lay close to the channel could secretly tap into it. Frontinus claimed to have discovered that almost a quarter of the supply was being lost to theft. Whether his figure was exact or not, the language of his treatise leaves no doubt about the scale of the abuse.
+A small group known as the wheel keepers looked after it. They cleaned the buckets on Sundays and painted the wood with oil every winter.
 
-The Roman model influenced engineers for centuries. Aqueducts built on similar principles served Constantinople from the fourth century, and shorter versions were constructed in Spain, France and North Africa wherever cities outgrew their wells. After the collapse of the Western Empire, however, the long-distance supply of water to large cities became rare in Europe for almost a thousand years. The system that Frontinus described would not be matched again until the modern era. Whether such a complex public service could have survived in a less centralised society is a question that historians continue to debate.
+The wheel stopped working in 1968, when the village was joined to the main water system. Today a copy stands in the square, and children learn how it worked.
 
-<!-- IMG-PROMPT id="TEST_06_P1_Q1-6" type="diagram" qrange="1-6" -->
+<!-- IMG-PROMPT id="TEST_00_P1_Q1-6" type="diagram" qrange="1-6" -->
 ```imageprompt
-STYLE: Clean black-and-white line-art schematic in IELTS exam style; flat 2D, no shading, no gradient, no colour; white background; thin uniform line weight; printable; sans-serif labels. SUBJECT & VIEW: A cross-sectional side-view profile diagram titled 'THE ROUTE OF A ROMAN AQUEDUCT' showing how water travels from a highland spring down to a Roman city street, read top-to-bottom (and left-to-right as terrain descends). LAYOUT: A continuous downward-sloping channel landscape arranged in a vertical sequence of stages connected by single downward arrows; at the very top a small mountain spring, at the very bottom a Roman street with fountains. SEQUENCE FROM TOP TO BOTTOM: (a) highland spring / mountain stream at top; (b) a long gently descending channel; (c) a steep hillside cut by a cutting driven through rock; (d) a wide valley crossed by a row of tall arched supports; (e) a settling tank; (f) a large city reservoir; (g) street pipes feeding public fountains, baths and houses at the bottom. LABELLED PARTS (given, write the real label): the top water source — label 'highland spring / mountain stream'; the bottom destinations — label 'public fountains / baths / households'. NUMBERED BLANKS (leave each BLANK, show ONLY the number inside a small empty rectangular box, with a leader line/arrow pointing to the exact part): Q1: a small empty box labelled '1' with an arrow pointing to the gently sloping channel near the top, just below the spring (the unseen force pulling water downhill along the gentle gradient). Q2: a small empty box labelled '2' with an arrow pointing to the long horizontal cutting driven through the steep hillside/rock in the upper-middle. Q3: a small empty box labelled '3' with an arrow pointing to the long line of tall arched supports carrying the channel across the wide valley in the middle. Q4: a small empty box labelled '4' with an arrow pointing to the rectangular settling tank below the valley, with sediment shown at its bottom. Q5: a small empty box labelled '5' with an arrow pointing to the large distribution reservoir drawn inside the city, in the lower section. Q6: a small empty box labelled '6' with an arrow pointing to the small street pipes carrying water along the road near the bottom (the pipe material). ARROWS/CONNECTORS: single thin downward arrows link each stage from top to bottom following the flow of water; each numbered box sits just outside its part with a short straight leader line into it. CONSTRAINTS: black-and-white only, no answer text anywhere, only the question numbers 1, 2, 3, 4, 5 and 6 appear in the blank boxes, exam-printable. Do NOT write any answer words in the blanks; blanks contain only the question number.
+STYLE: Clean black-and-white line drawing, white background, printable. SUBJECT: a river, a water wheel with small buckets, a channel along a hill, a tank and a pipe to a village. LABELS: numbered gaps 1 to 6 only.
 ```
 <!-- /IMG-PROMPT -->
 
@@ -63,32 +62,24 @@ STYLE: Clean black-and-white line-art schematic in IELTS exam style; flat 2D, no
 > Write your answers in boxes 1–6 on your answer sheet.
 
 ```text
-THE ROUTE OF A ROMAN AQUEDUCT — from a highland spring to a Roman street
+THE WATER WHEEL OF CORRAN
 
-  [ Highland spring / mountain stream ]
-              |
-              v
-  Channel falling at gentle gradient (driven by 1 ____ )
-              |
-              v
-  Hillside too steep to bypass
-        --> water carried through a long 2 ____ cut into the rock
-              |
-              v
-  Wide valley
-        --> water carried on a long line of 3 ____
-              |
-              v
-  Settling tank known as a 4 ____ (sediment drops to bottom)
-              |
-              v
-  Large distribution reservoir inside the city — the 5 ____
-              |
-              v
-  Water flows through the streets in 6 ____ pipes
-              |
-              v
-  [ Public fountains  /  imperial baths  /  private households ]
+  River: the wheel is turned by the 1 ____
+      |
+      v
+  Wheel --> water is lifted in small wooden 2 ____
+      |
+      v
+  Top of the hill --> water runs along a stone 3 ____
+      |
+      v
+  Tank filled with 4 ____ to clean the water
+      |
+      v
+  Clean water runs down a 5 ____ pipe
+      |
+      v
+  Water arrives in the village 6 ____
 ```
 
 ### Questions 7-10
@@ -101,13 +92,13 @@ THE ROUTE OF A ROMAN AQUEDUCT — from a highland spring to a Roman street
 > FALSE     if the statement contradicts the information
 > NOT GIVEN if there is no information on this
 
-**7**  Roman surveyors preferred to draw water from standing lakes rather than springs.
+**7**  Before the wheel was built, the villagers used pumps.
 
-**8**  Arched sections of aqueduct were used wherever possible because they were cheaper than tunnels.
+**8**  The wheel cost more than a new school roof.
 
-**9**  Frontinus was the first Roman official to write a complete legal code for water rights.
+**9**  Ada Finch was born in Corran.
 
-**10**  According to Frontinus, a large portion of the water in the aqueducts was being stolen.
+**10**  The wood was protected with oil in winter.
 
 ### Questions 11-13
 
@@ -117,11 +108,11 @@ THE ROUTE OF A ROMAN AQUEDUCT — from a highland spring to a Roman street
 > 
 > Write your answers in boxes 11–13 on your answer sheet.
 
-**11**  Aqueducts typically dropped between one and three metres per ____.
+**11**  The wheel turned about four times per ____.
 
-**12**  The maintenance team responsible for the aqueducts was known as the ____.
+**12**  The group that looked after the wheel was called the ____.
 
-**13**  The inside of Roman lead pipes was quickly covered with deposits of ____ that reduced contact with the water.
+**13**  The wheel was no longer needed after the village joined the main ____ system.
 
 ---
 
@@ -129,25 +120,25 @@ THE ROUTE OF A ROMAN AQUEDUCT — from a highland spring to a Roman street
 
 *You should spend about 20 minutes on Questions 14–26, which are based on Reading Passage 2 below.*
 
-### Running Out of Antibiotics
+### The Repair Café
 
-*Ninety years after the discovery of penicillin, the world is struggling to keep ahead of the bacteria that once made everyday infections deadly*
+*A town learns to mend its things*
 
-**A**  In 2019, drug-resistant infections were directly responsible for an estimated 1.27 million deaths worldwide, more than either malaria or HIV/AIDS in the same year. The figure, published in The Lancet in 2022, was the most comprehensive global estimate yet produced. It also confirmed something that infectious-disease specialists had long argued: the so-called 'antibiotic era', opened by Alexander Fleming's chance observation of penicillin in 1928, is now under sustained threat. Bacteria that were once routinely killed by a short course of pills are increasingly able to survive every drug a doctor can prescribe.
+**A**  The town of Belmere opened its first repair café in a church hall. On the first evening 35 people came, many more than the organisers had chairs for.
 
-**B**  The biological problem behind these numbers is straightforward. Whenever a population of bacteria is exposed to an antibiotic, a small minority of cells will, by chance, carry mutations that allow them to resist the drug. They survive, multiply and pass their resistance genes on. Worse, bacteria readily share such genes across species through small mobile pieces of DNA called plasmids, so a resistance trait that arises in a harmless gut bacterium can quickly reach a dangerous hospital pathogen. The process is not new; what is new is the speed at which it now occurs, driven by the colossal volumes of antibiotics consumed in human medicine and, particularly, in industrial livestock farming.
+**B**  The idea is simple. Visitors bring a broken lamp or a torn coat, and a volunteer shows them how to mend it. Nobody pays, and nobody is allowed to leave an object and walk away.
 
-**C**  For most of the twentieth century, the threat of resistance was offset by a steady flow of new antibiotics. Between the 1940s and the 1980s, pharmaceutical companies introduced more than twenty entirely new classes of drugs. Since 1987, however, only two such classes have reached the clinic. The reasons are partly commercial: a course of antibiotics, prescribed for a few days, is far less profitable than a drug for a chronic condition taken for life. They are also partly scientific. Soil-dwelling microbes, the source of most existing antibiotics, have been thoroughly searched, and easy candidates were exhausted decades ago. Newer leads tend to share structural features with drugs already in use, and resistance to them can emerge within months.
+**C**  Finding helpers was harder than finding customers. Most people who can mend a radio learned the skill long ago, and few of them use the internet. The organisers had to put up paper posters.
 
-**D**  Faced with this pipeline problem, researchers have begun to look in unfamiliar places. Marine sediments, the guts of insects and even the lining of human noses have all yielded promising molecules. In 2016, a team led by Andreas Peschel at the University of Tübingen reported a new compound, lugdunin, produced by a bacterium that lives in the nasal passages of about one in ten people. Lugdunin proved effective against several drug-resistant strains in mice, although clinical use remains several years away. A separate approach uses machine-learning models to scan vast libraries of known chemicals for antibiotic activity. A 2020 paper from MIT described one such model that identified halicin, a molecule originally investigated for an unrelated condition, as a powerful broad-spectrum agent.
+**D**  Spare parts are another difficulty. The café now keeps old machines in a cupboard and takes screws, wires and buttons from them.
 
-**E**  Yet new drugs alone will not solve the problem. As long as antibiotics are used carelessly, resistance will continue to spread. A growing international effort, sometimes called antimicrobial stewardship, focuses on slowing the demand side. Hospitals are encouraged to review prescriptions daily, to switch to narrower-spectrum drugs as soon as test results allow, and to remove unnecessary intravenous lines. National campaigns discourage the use of antibiotics for viral infections such as ordinary sore throats. Outside the clinic, regulators have moved to restrict the use of growth-promoting antibiotics in livestock; the European Union banned the practice in 2006 and similar rules took effect in much of Asia in the following decade.
+**E**  Schools have started to visit. Pupils spend a morning at the tables, and teachers say that the quietest children are often the best at sewing.
 
-**F**  Such measures appear to work. After Sweden tightened prescribing rules in the late 1990s, hospital infections with the most resistant strains of Staphylococcus aureus fell by about 31 per cent over the next ten years. England's national stewardship programme, introduced in 2014, has been associated with a 7 per cent reduction in total antibiotic use without any rise in mortality from the relevant infections. Critics note, however, that such achievements are easily reversed; stewardship requires constant attention from busy clinicians, and in a stretched health service the temptation to prescribe quickly is hard to resist.
+**F**  In its first year the café mended 412 objects. Lamps were the easiest to save, while printers were almost always beyond help.
 
-**G**  A different line of work attempts to outflank bacteria altogether. Bacteriophages — viruses that infect only specific bacterial species — were used as treatments in the Soviet Union for decades and are now being re-examined in Europe and the United States. In 2019, a teenage patient at Great Ormond Street Hospital in London became one of the first in the West to be treated successfully with a genetically modified phage. The approach is highly targeted, but each phage must be matched to the patient's specific infection, which makes standard regulatory approval difficult. Other groups are exploring vaccines against common hospital pathogens, on the grounds that an infection that never occurs cannot become drug-resistant.
+**G**  Other towns have asked for advice. The organisers send them a short handbook, and they suggest starting with only one evening a month.
 
-**H**  Most experts now agree that no single innovation will end the problem. Dame Sally Davies, the United Kingdom's former chief medical officer, has argued that resistance must be treated as a 'slow-motion pandemic' demanding the same long-term political commitment as climate change. Whether such commitment will appear is, for the moment, uncertain. What is clearer is that the casual abundance of effective antibiotics, which began in the 1940s and reshaped medicine entirely, is unlikely to be a permanent feature of the twenty-first century.
+**H**  The café has not ended waste in Belmere. What it has done is change how people look at a broken thing: first as a question, and only later as rubbish.
 
 ### Questions 14-19
 
@@ -158,15 +149,15 @@ THE ROUTE OF A ROMAN AQUEDUCT — from a highland spring to a Roman street
 > Write the correct number, i–ix, in boxes 14–19 on your answer sheet.
 > 
 > List of Headings:
-> i    Encouraging signs from early stewardship programmes
-> ii   The genetic mechanism behind rising resistance
-> iii  An emerging global death toll
-> iv   Searching unusual habitats for new compounds
-> v    Treating bacteria from a different angle
-> vi   Why fewer new antibiotics are reaching patients
-> vii  Reducing demand for antibiotics
-> viii The role of insurance markets in drug pricing
-> ix   The historical biography of Alexander Fleming
+> i    Results after twelve months
+> ii   How the café works
+> iii  The history of the church hall
+> iv   Where the parts come from
+> v    Help for other places
+> vi   The search for people with skills
+> vii  Learning for younger visitors
+> viii Why shops are against the idea
+> ix   A plan to charge money
 
 **14**  Paragraph B
 
@@ -189,22 +180,20 @@ THE ROUTE OF A ROMAN AQUEDUCT — from a highland spring to a Roman street
 > Write your answers in boxes 20–26 on your answer sheet.
 
 ```text
-Antibiotic resistance — key points
+The repair café — key points
 
-Scale of the problem
-• In 2019, drug-resistant infections caused about 20 ____ deaths worldwide, more than either malaria or HIV/AIDS.
-• Resistance genes pass between bacterial species on small mobile pieces of DNA called 21 ____.
+Start
+• On the first evening, 20 ____ people came.
+• Each visitor mends an object with the help of a 21 ____.
 
-The pipeline
-• Since 1987, only 22 ____ new classes of antibiotic have reached the clinic.
-• Most known antibiotics originate from 23 ____ microbes, whose easy candidates were exhausted long ago.
+Problems
+• Helpers were found with 22 ____.
+• Old machines are kept in a 23 ____ for their parts.
 
-New sources of drugs
-• A 2016 study found a compound named 24 ____ produced by bacteria in the human nose.
-• An MIT team used 25 ____ models to scan chemical libraries and identify halicin.
-
-Stewardship results
-• After Sweden tightened prescribing rules, hospital infections with the most resistant strains of S. aureus fell by about 26 ____ over the next decade.
+Results
+• Quiet pupils were often the best at 24 ____.
+• It was almost impossible to repair 25 ____.
+• New cafés should open for 26 ____ a month.
 ```
 
 ---
@@ -213,25 +202,25 @@ Stewardship results
 
 *You should spend about 20 minutes on Questions 27–40, which are based on Reading Passage 3 below.*
 
-### The Strength of Slight Acquaintance
+### A Quiet Morning
 
-*Half a century after Mark Granovetter's celebrated paper on weak ties, sociologists are revisiting both its claims and its limits.*
+*What happened when one office stopped talking*
 
-**A**  In 1973, a young sociologist named Mark Granovetter published a paper with the unpromising title 'The Strength of Weak Ties'. Drawing on a small interview study of professional workers in a Boston suburb, Granovetter reported a counter-intuitive finding: when people landed a new job through a personal contact, that contact was rarely a close friend or relative. In about 83 per cent of cases the helpful acquaintance was someone the respondent saw only occasionally, or even rarely. From this observation Granovetter built a more general argument. Close friends, he suggested, tend to know the same people and circulate the same information. Weak ties — colleagues from a previous job, friends of friends, former classmates — by contrast act as bridges between otherwise unconnected groups and are therefore the most important channels of novel information. The paper went on to become one of the most cited in the social sciences.
+**A**  For six months, a small office in the town of Tarn did something unusual: nobody was allowed to speak before ten o'clock. The writer of this article spent a week there.
 
-**B**  Granovetter's intuition was elegant, but its empirical foundations were modest. The original study covered fewer than three hundred respondents in a single occupation, and the analysis relied on the respondents' own descriptions of how often they had contact with the person who had told them about the job. For two decades, the most that could be claimed was that the pattern was striking and theoretically suggestive. The arrival of large-scale digital data has now made it possible to test the claim on a very different scale. Recent studies, drawing on hundreds of millions of social-media connections and labour-market records, have largely vindicated Granovetter's original direction of travel, while also complicating it in ways he could not have anticipated.
+**B**  The rule began by accident. The manager lost her voice, wrote her messages on cards for three days, and noticed that the team finished its work early.
 
-**C**  The most thorough test to date appeared in the journal Science in 2022. Karthik Rajkumar, Iavor Bojinov and their colleagues analysed twenty separate randomised experiments conducted on LinkedIn between 2015 and 2019. Over five years, the experiments involved roughly twenty million users and produced more than two billion new connections, and the researchers were able to track which of those new ties were followed by an actual change of job. The general pattern was clear: moderately weak ties — those involving fewer mutual contacts and less frequent interaction — were several times more likely to lead to job mobility than either very strong ties or very distant ones. The very weakest ties of all, with almost no mutual contacts, produced fewer transfers, which suggests that an intermediate level of social closeness is most effective.
+**C**  The company then compared two teams of nine people. The silent team answered fewer messages, but it made half as many mistakes. Nine people is, of course, a very small number.
 
-**D**  These results were widely reported as a vindication of Granovetter, but a number of researchers have read them more cautiously. Matthew Jackson, an economist at Stanford and the author of an influential book on networks, accepts that the LinkedIn data confirm a real effect, yet emphasises that the size of the benefit varied dramatically by industry. In high-skill fields such as software engineering, weak ties were highly predictive of job moves; in less specialised sectors, the effect was much weaker. Jackson interprets this as a reminder that networks transmit information unevenly, and that the celebrated 'strength of weak ties' may apply most clearly to occupations where novel information is itself the scarce good.
+**D**  Not everyone was pleased. New workers said that they felt lost, because they could not ask quick questions. One of them left in the second month.
 
-**E**  A related complication concerns the social character of those weak ties. Granovetter's original respondents were almost entirely white, male professionals. Subsequent fieldwork, particularly by the sociologist Sandra Susan Smith at the University of California, Berkeley, has shown that for low-income and minority workers, weak ties function very differently. Smith's interviews with unemployed African-American job-seekers in Michigan documented a widespread reluctance to pass on tips about jobs to mere acquaintances, partly because the recommender risked being held responsible for any subsequent failure. The structural prediction — that weak ties carry more novel information — may be correct in the aggregate, but its practical pay-off can be greatly reduced where social trust is fragile.
+**E**  The company changed the rule. New workers now sit in a separate room, where talking is allowed all day, for their first eight weeks.
 
-**F**  Researchers have also begun to ask what counts as a 'tie' in a digital age. A LinkedIn connection requires nothing more than a single click and may never be activated; a face-to-face acquaintance, by contrast, involves cumulative cues such as eye contact and shared experience. In a 2023 paper, Hanna Brückner and colleagues at the European University Institute compared self-reported friendship surveys with the same individuals' digital networks and found that almost a third of online contacts were not perceived as ties at all by the people involved. Whether the effects observed on platforms such as LinkedIn would replicate in offline settings is therefore an open question, although early evidence from longitudinal studies in Sweden suggests that the broad pattern does carry over.
+**F**  I found the silence strange on Monday and pleasant by Wednesday. I also found that I ate my lunch with other people, because I wanted to talk.
 
-**G**  A more philosophical objection has come from those who worry about the policy uses of network research. If weak ties matter so much, it is tempting to encourage their proliferation through digital platforms and networking events. But, as the political theorist Wendy Nelson Espeland has argued, treating relationships primarily as instruments of career advancement may erode the very qualities — disinterested interest, mutual obligation — that make ties meaningful in the first place. Espeland's argument echoes earlier criticisms of social-capital theory and reminds policy-makers that not everything valuable about human connection is captured by what it can deliver.
+**G**  Some managers will read this and order silence tomorrow. That would be a mistake. The rule worked in Tarn because the workers helped to write it.
 
-**H**  Where does this leave Granovetter's claim half a century after it first appeared? The evidence now suggests that the strength of weak ties is real but not universal, that the effect depends on the kind of information being transmitted, and that digital metrics of connection can be misleading. As Bojinov has noted in a recent interview, the most surprising lesson of the LinkedIn experiments is not that weak ties matter, which was already plausible, but that the relationship between tie strength and outcomes is non-linear: very weak and very strong ties both underperform an intermediate band. Such findings caution against any simple slogan, including the slogan that gave the field its name.
+**H**  A quiet morning is a useful tool, but it is not a cure for bad planning. An office with too much work will still have too much work at ten o'clock.
 
 ### Questions 27-31
 
@@ -239,35 +228,35 @@ Stewardship results
 > 
 > Write the correct letter in boxes 27–31 on your answer sheet.
 
-**27**  According to paragraph A, the most surprising finding in Granovetter's 1973 paper was that
-    **A**  people in Boston rarely accepted jobs found through family members.
-    **B**  most respondents had heard about their new job from a casual acquaintance.
-    **C**  close friends and weak ties carried equally useful information.
-    **D**  the average respondent had fewer than five close friends.
+**27**  What was unusual about the office in Tarn?
+    **A**  It opened only in the morning.
+    **B**  Nobody could speak before ten o'clock.
+    **C**  It had no manager.
+    **D**  The staff worked for six months a year.
 
-**28**  The writer suggests in paragraph B that, before the era of large-scale digital data,
-    **A**  Granovetter's argument had been disproved in several follow-up studies.
-    **B**  Granovetter's claim was supported only by a relatively small original study.
-    **C**  few sociologists were interested in network research.
-    **D**  the digital methods used today had already been pioneered in Boston.
+**28**  The rule started because
+    **A**  the manager lost her voice.
+    **B**  the staff asked for it.
+    **C**  a customer complained.
+    **D**  the phones stopped working.
 
-**29**  What does the 2022 LinkedIn study described in paragraph C suggest about the relationship between tie strength and job mobility?
-    **A**  The strongest ties consistently produced the largest number of job moves.
-    **B**  The very weakest ties produced the largest number of job moves.
-    **C**  An intermediate level of tie strength was the most effective.
-    **D**  Tie strength had no measurable effect on whether respondents changed jobs.
+**29**  What does the writer say about the comparison of the two teams?
+    **A**  The silent team made more mistakes.
+    **B**  The teams did different jobs.
+    **C**  The number of people was very small.
+    **D**  The test was too long.
 
-**30**  Matthew Jackson's main qualification of the LinkedIn findings is that
-    **A**  the size of the dataset was insufficient to draw reliable conclusions.
-    **B**  the effect of weak ties depends heavily on the type of occupation.
-    **C**  the data could not distinguish weak ties from strong ones.
-    **D**  weak ties produce stronger benefits in lower-skilled industries.
+**30**  New workers were unhappy because
+    **A**  the room was cold.
+    **B**  they had to start early.
+    **C**  they were paid less.
+    **D**  they could not ask quick questions.
 
-**31**  According to paragraph E, Sandra Susan Smith's research suggests that for low-income job-seekers, weak ties may be less useful because
-    **A**  weak ties tend to know about fewer jobs in those communities.
-    **B**  acquaintances are reluctant to recommend candidates for fear of bearing the consequences.
-    **C**  the unemployed in Michigan did not use weak ties at all.
-    **D**  strong ties provide more accurate information than weak ones.
+**31**  In paragraph F, the writer says that the silence
+    **A**  became more pleasant after a few days.
+    **B**  was pleasant from the first day.
+    **C**  made lunch boring.
+    **D**  was strange all week.
 
 ### Questions 32-35
 
@@ -277,13 +266,13 @@ Stewardship results
 > 
 > Write the correct letter, A–H, in boxes 32–35 on your answer sheet.
 
-**32**  A warning that promoting weak ties for career purposes may damage the qualities that make relationships valuable.
+**32**  a change that was made to help one group of workers
 
-**33**  A finding that a large proportion of digital connections are not recognised as real ties by the users themselves.
+**33**  a warning against copying the rule too quickly
 
-**34**  A description of the small scale and limited scope of Granovetter's original sample.
+**34**  a figure for the number of mistakes compared with another team
 
-**35**  A summary statement that the effect of tie strength on outcomes is non-linear.
+**35**  a problem that silence cannot solve
 
 ### Questions 36-40
 
@@ -295,18 +284,16 @@ Stewardship results
 > NO         if the statement contradicts the views of the writer
 > NOT GIVEN  if it is impossible to say what the writer thinks about this
 
-**36**  Granovetter's original argument has been broadly confirmed, though not in every respect, by recent large-scale research.
+**36**  A quiet morning can be useful.
 
-**37**  Weak ties operate in the same way regardless of a person's social or economic background.
+**37**  Every office should introduce the rule at once.
 
-**38**  The number of LinkedIn users involved in the 2022 experiments was larger than the population of any European country.
+**38**  Silence is better for older workers than for younger ones.
 
-**39**  The behaviour of online ties and offline ties is fully equivalent.
+**39**  The workers in Tarn had no part in making the rule.
 
-**40**  Policy-makers should ban networking events organised on commercial platforms.
+**40**  The office in Tarn will keep the rule for many years.
 
 ---
 
-## End of Reading Test
-
-*Đáp án đầy đủ + giải chi tiết + bản dịch: xem* `Answer_Keys_Full/IELTS_Reading_Test_06_Solution.md`
+**END OF TEST**

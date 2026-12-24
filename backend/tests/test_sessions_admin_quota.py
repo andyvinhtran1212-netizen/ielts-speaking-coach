@@ -180,8 +180,13 @@ class _TableProxy:
         }])
 
 
-def _patch(monkeypatch, **client_kwargs):
+# A cap an operator could set in the environment; the default is 0 = no cap.
+_CAP = 24
+
+
+def _patch(monkeypatch, *, daily_cap=_CAP, **client_kwargs):
     client = _DispatchClient(**client_kwargs)
+    monkeypatch.setattr(settings, "MAX_SESSIONS_PER_USER_PER_DAY", daily_cap)
 
     async def _fake_user(_authz):
         return {"id": "user-uuid-test"}
@@ -223,7 +228,7 @@ def test_admin_bypasses_quota_when_at_limit(monkeypatch):
     client = _patch(
         monkeypatch,
         role="admin",
-        sessions_today=settings.MAX_SESSIONS_PER_USER_PER_DAY,
+        sessions_today=_CAP,
     )
     out = _run(sessions_module.create_session(_body(), authorization="Bearer x"))
     assert out["session_id"] == "new-session-uuid"
@@ -231,7 +236,7 @@ def test_admin_bypasses_quota_when_at_limit(monkeypatch):
     # daily ceiling, so being at MAX doesn't block.
     rpc_calls = [c for c in client.calls if c[0] == "rpc"]
     assert len(rpc_calls) == 1
-    assert rpc_calls[0][2]["p_max_daily"] > settings.MAX_SESSIONS_PER_USER_PER_DAY, (
+    assert rpc_calls[0][2]["p_max_daily"] > _CAP, (
         "Admin bypass regressed — RPC got the enforced daily cap, not the bypass ceiling"
     )
 
@@ -242,12 +247,29 @@ def test_non_admin_hits_quota_at_limit(monkeypatch):
     _patch(
         monkeypatch,
         role="student",
-        sessions_today=settings.MAX_SESSIONS_PER_USER_PER_DAY,
+        sessions_today=_CAP,
     )
     with pytest.raises(HTTPException) as exc:
         _run(sessions_module.create_session(_body(), authorization="Bearer x"))
     assert exc.value.status_code == 429
-    assert str(settings.MAX_SESSIONS_PER_USER_PER_DAY) in exc.value.detail
+    assert str(_CAP) in exc.value.detail
+
+
+def test_default_setting_is_no_daily_cap():
+    assert type(settings).model_fields["MAX_SESSIONS_PER_USER_PER_DAY"].default == 0
+
+
+@pytest.mark.parametrize("daily_cap", [0, -1])
+@pytest.mark.parametrize("sessions_today", [24, 500])
+def test_learner_has_no_daily_cap_when_setting_is_off(monkeypatch, daily_cap, sessions_today):
+    """Owner decision 2026-12-23: a learner past the former 24/day still creates."""
+    client = _patch(
+        monkeypatch, role="student", daily_cap=daily_cap, sessions_today=sessions_today,
+    )
+    out = _run(sessions_module.create_session(_body(), authorization="Bearer x"))
+    assert out["session_id"] == "new-session-uuid"
+    rpc_calls = [c for c in client.calls if c[0] == "rpc"]
+    assert len(rpc_calls) == 1
 
 
 def test_role_lookup_failure_falls_back_to_quota(monkeypatch):
@@ -257,7 +279,7 @@ def test_role_lookup_failure_falls_back_to_quota(monkeypatch):
     _patch(
         monkeypatch,
         role_lookup_fails=True,
-        sessions_today=settings.MAX_SESSIONS_PER_USER_PER_DAY,
+        sessions_today=_CAP,
     )
     with pytest.raises(HTTPException) as exc:
         _run(sessions_module.create_session(_body(), authorization="Bearer x"))
@@ -278,7 +300,7 @@ def test_non_admin_under_quota_creates_normally(monkeypatch):
     assert len(rpc_calls) == 1
     assert rpc_calls[0][1] == "fn_create_session_daily_capped"
     assert "p_renderer_affinity" not in rpc_calls[0][2]
-    assert rpc_calls[0][2]["p_max_daily"] == settings.MAX_SESSIONS_PER_USER_PER_DAY
+    assert rpc_calls[0][2]["p_max_daily"] == _CAP
 
 
 def test_affinity_aware_client_explicitly_requests_unclaimed_v3_row(monkeypatch):

@@ -27,6 +27,7 @@ const longCard = {
   slug: 'sustainable', headword: 'sustainable', pronunciation: '/səˈsteɪnəbl/', part_of_speech: 'adjective', level: 'B2',
   definition_vi: 'bền vững; có thể duy trì lâu dài mà không gây hại cho môi trường hay cạn kiệt tài nguyên',
   definition_en: 'able to continue over a period of time without damaging the environment or using up resources',
+  audio_headword: 'https://flashcard-drill-fixture.invalid/sustainable.mp3',
   example: 'Governments should invest in sustainable energy sources such as wind and solar power to reduce long-term costs.',
   collocations: ['sustainable development', 'sustainable growth', 'environmentally sustainable', 'sustainable tourism', 'sustainable farming', 'sustainable energy'],
   synonyms: ['viable', 'renewable', 'maintainable', 'long-lasting', 'eco-friendly'],
@@ -87,6 +88,10 @@ for (const [label, viewport] of [['1280x800', { width: 1280, height: 800 }], ['3
     if (OUT) await run.page.waitForTimeout(300); // let the 160ms face fade finish
     if (OUT) await run.page.screenshot({ path: `${OUT}/flashcard-drill-${label}-${theme}-front.png` });
     check(`${name} front: rating locked before the turn`, front.disabled.length === 2 && front.disabled.every(Boolean));
+    check(`${name} front: the word can be heard before the turn`, await run.page.getByRole('button', { name: 'Nghe phát âm sustainable' }).isEnabled());
+    // Under 768px the bar cuts a long title with "…": the count has its own line there.
+    check(`${name} front: the count is on the first screen, outside the bar on a phone`,
+      await run.page.getByText(/Thẻ 1 trên 2/).isVisible() && (await run.page.locator('[data-legacy-room-root] header').getByText(/Thẻ 1 trên 2/).count()) === (viewport.width < 768 ? 0 : 1));
     await run.page.keyboard.press('1');
     check(`${name} front: number key does not rate`, (await run.page.getByText(/Thẻ 1 trên 2/).count()) === 1);
     await run.page.getByRole('button', { name: 'Lật thẻ', exact: true }).click();
@@ -103,6 +108,23 @@ for (const [label, viewport] of [['1280x800', { width: 1280, height: 800 }], ['3
     check(`${name}: no browser dialog, no JS error`, run.dialogs === 0 && run.errors.length === 0, run.errors.join(' | '));
     await run.context.close();
   }
+}
+// A phone on its side: the listen button on the front stays inside the card,
+// clear of the flip button, and takes a click at its centre and its lower edge.
+{
+  const run = await open({ width: 844, height: 390 }, 'light');
+  await run.page.waitForTimeout(300);
+  if (OUT) await run.page.screenshot({ path: `${OUT}/flashcard-drill-844x390-light-front.png` });
+  const front = await run.page.evaluate(() => {
+    const listen = document.querySelector('button[aria-label^="Nghe phát âm"]');
+    const flip = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Lật thẻ');
+    listen.scrollIntoView({ block: 'center' });
+    const l = listen.getBoundingClientRect(); const f = flip.getBoundingClientRect(); const x = l.left + l.width / 2;
+    const hits = (y) => listen.contains(document.elementFromPoint(x, y));
+    return { gap: Math.round(f.top - l.bottom), hits: hits(l.top + l.height / 2) && hits(l.bottom - 3), wide: document.documentElement.scrollWidth - innerWidth };
+  });
+  check('844x390 front: the listen button is above the flip button and fully clickable', front.gap > 0 && front.hits && front.wide <= 1, JSON.stringify(front));
+  await run.context.close();
 }
 // Codex P1/P2 on #2597, personal stack with a signed-in synthetic account:
 // a review the server keeps refusing with 401 must not loop while the account
@@ -148,7 +170,7 @@ async function openPersonal(reviewStatus) {
   await page.goto(`${BASE}/vocabulary/flashcards/study?stack=auto:due`, { waitUntil: 'domcontentloaded' });
   await page.getByText(/Thẻ 1 trên 2/).waitFor();
   await page.getByRole('button', { name: 'Lật thẻ', exact: true }).click();
-  await page.getByRole('button', { name: /^Tốt/ }).click();
+  await page.getByRole('button', { name: /^Nhớ/ }).click();
   return { context, page, state };
 }
 const reloadGuarded = (page) => page.evaluate(() => { const event = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; });

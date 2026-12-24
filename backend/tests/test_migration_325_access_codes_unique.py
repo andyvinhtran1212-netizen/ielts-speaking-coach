@@ -76,9 +76,12 @@ def test_precheck_runs_first_and_postcondition_closes_the_transaction():
 
 
 def test_canonical_check_matches_the_activation_lookup():
+    from services.access_code_gen import normalize_access_code
+
     assert "CHECK (code = upper(btrim(code)) AND code <> '') NOT VALID" in CODE
     auth = (BACKEND / "routers" / "auth.py").read_text(encoding="utf-8")
-    assert "payload.access_code.strip().upper()" in auth
+    assert "normalize_access_code(payload.access_code)" in auth
+    assert normalize_access_code("  aver-1234  ") == "AVER-1234"
 
 
 def test_migration_changes_no_rows_and_adds_no_expression_index():

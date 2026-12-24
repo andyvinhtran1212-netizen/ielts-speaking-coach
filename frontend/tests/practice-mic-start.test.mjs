@@ -580,3 +580,72 @@ describe('phiếu: ghi được NHIỀU câu liên tiếp, không chỉ câu đ�
     assert.equal(handed.length, 2);
   });
 });
+
+// Item 127 (ERR-VI-COPY-1-B2): a failed completion shows one Vietnamese
+// sentence chosen by status, never the server's raw text or "HTTP …".
+describe('nộp phiếu Speaking lỗi thì báo bằng câu tiếng Việt theo mã', () => {
+  const start = JS.indexOf('  async function _sheetSubmit() {');
+  const end = JS.indexOf('  async function finishSession() {');
+  function submitWith(error) {
+    const button = { disabled: false, textContent: 'Nộp bài' };
+    const note = { textContent: '' };
+    const env = {
+      window: {
+        api: { patch: async () => { throw error; } },
+        confirm: () => true,
+        location: { href: '' },
+      },
+      $: (id) => (id === 'btn-sheet-submit' ? button : note),
+      _sessionId: 'session-1',
+      _timerId: null,
+      clearInterval: () => {},
+      _stopWaveform: () => {},
+      _clearP2SubmissionRetry: () => {},
+      _sheet: { slots: [] },
+      _sheetSubmitting: false,
+      _updateNativeView: () => false,
+      _getNativeRecorder: () => null,
+      // The completion transport lives outside this slice; fail it with the error under test.
+      _completeSpeakingSession: async () => { throw error; },
+      _recorder: null,
+      _stream: null,
+      _audioCtx: null,
+      _analyser: null,
+      _playerGeneration: 1,
+      _playerActive: true,
+    };
+    const names = Object.keys(env);
+    const submit = new Function(...names, `${PRACTICE_ROOM_OFF}
+      ${JS.slice(start, end)}
+      return _sheetSubmit;
+    `)(...names.map((name) => env[name]));
+    return submit().then(() => ({ note, button }));
+  }
+  const withStatus = (status, message) => Object.assign(new Error(message), { status });
+
+  const NEUTRAL_422 = 'Chưa nộp được: máy chủ chưa chốt được kết quả của phiếu này. Xem trạng thái từng câu trong phiếu, rồi bấm nộp lại sau ít phút.';
+  const CASES = [
+    // The two real 422 bodies of PATCH /sessions/{id}/complete carry no code.
+    ['422 thiếu câu/chưa chấm', withStatus(422, 'Cannot complete session — no usable band scores found in responses. Ensure all responses have been graded before calling this endpoint.'), NEUTRAL_422],
+    ['422 không tính được band', withStatus(422, 'Cannot complete session — band computation failed.'), NEUTRAL_422],
+    ['409 lớp đã lưu trữ', Object.assign(withStatus(409, 'x'), { code: 'cohort_archived' }), 'Chưa nộp được: lớp đã lưu trữ nên không nhận bài nộp mới. Bài của bạn vẫn được giữ.'],
+    ['410', withStatus(410, 'x'), 'Chưa nộp được: phiên làm bài đã hết thời gian tiếp tục. Dữ liệu cũ vẫn được lưu; hãy bắt đầu một phiên mới.'],
+    ['409', withStatus(409, 'Session already completed'), 'Chưa nộp được: bài làm vừa thay đổi ở nơi khác. Tải lại trang rồi nộp lại nhé.'],
+    ['404', withStatus(404, 'Session not found'), 'Chưa nộp được: không tìm thấy bài làm này. Tải lại trang rồi thử lại nhé.'],
+    ['401', withStatus(401, 'Unauthorized'), 'Chưa nộp được: phiên đăng nhập đã hết. Đăng nhập lại rồi bấm nộp lại.'],
+    ['500', withStatus(500, 'Internal Server Error'), 'Chưa nộp được (mã 500). Bấm nộp lại sau ít phút nhé.'],
+    ['không có mã (mất mạng)', new Error('mạng đứt'), 'Chưa nộp được: mất kết nối mạng. Kiểm tra mạng rồi bấm nộp lại.'],
+    ['lỗi không phải Error', { detail: { message: 'x' } }, 'Chưa nộp được: mất kết nối mạng. Kiểm tra mạng rồi bấm nộp lại.'],
+  ];
+  for (const [name, error, sentence] of CASES) {
+    test(`mã ${name}`, async () => {
+      const { note, button } = await submitWith(error);
+      assert.equal(note.textContent, sentence);
+      for (const bad of ['Cannot', '[object Object]', 'HTTP ', 'Essay', 'Session', 'Internal']) {
+        assert.ok(!note.textContent.includes(bad), `${name}: "${bad}" lọt ra màn hình`);
+      }
+      if (error.status === 422) assert.doesNotMatch(note.textContent, /ghi âm|ghi lại|chưa chấm/);
+      assert.equal(button.disabled, false);
+    });
+  }
+});

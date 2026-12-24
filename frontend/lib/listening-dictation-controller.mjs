@@ -1,6 +1,7 @@
 import { corePlayerUrl } from './core-player-affinity.mjs';
 import { coreInputDigest } from './core-operation-intent.mjs';
 import { isPureFiller } from './dictation-filler-policy.mjs';
+import { spellingVariantOf } from './dictation-variants.mjs';
 
 const SAFE_AUDIO_PROTOCOLS = new Set(['https:', 'http:']);
 const DICTATION_RENDERERS = new Set(['legacy', 'next']);
@@ -33,6 +34,9 @@ export function dictationPolicyLabel(version) {
 
 export function dictationErrorMessage(error) {
   const message = typeof error?.message === 'string' ? error.message : '';
+  if (message === 'empty-dictation-sections') {
+    return 'Bài này chưa có lời bài nghe nên chưa chép chính tả được. Bạn vẫn làm bài nghe này như bình thường.';
+  }
   return /^invalid-dictation-|^dictation-/.test(message)
     ? 'Không xác minh được dữ liệu chấm đã lưu. Hãy tải lại hoặc mở lại liên kết bài.'
     : message;
@@ -89,10 +93,19 @@ export function dictationDisplaySegments(grade, side) {
   const segments = grade[`${side}_segments`];
   const spanKey = side === 'reference' ? 'expected_span' : 'actual_span';
   const operations = new Map(grade.diff.filter((op) => op[spanKey]).map((op) => [op[spanKey].segment_index, op]));
-  return segments.map((segment, index) => ({ ...segment,
-    op: segment.kind === 'lexical' ? operations.get(index)?.op : null,
-    filler: operations.get(index)?.filler === true,
-  }));
+  return segments.map((segment, index) => {
+    const operation = operations.get(index);
+    const variant = segment.kind === 'lexical'
+      && operation?.op === 'wrong'
+      && Boolean(operation.expected_span && operation.actual_span)
+      && spellingVariantOf(operation.expected, operation.actual);
+    return {
+      ...segment,
+      op: segment.kind === 'lexical' ? operation?.op : null,
+      filler: operation?.filler === true,
+      variant,
+    };
+  });
 }
 
 function text(value) {
@@ -233,7 +246,7 @@ export function normalizeDictationBundle(payload) {
     return Object.freeze({
       section_num: sectionNum,
       title: text(section.title) || `Section ${sectionNum}`,
-      cue_start: Number.isFinite(Number(section.cue_start)) ? Math.max(0, Number(section.cue_start)) : null,
+      cue_start: section.cue_start != null && Number.isFinite(Number(section.cue_start)) ? Math.max(0, Number(section.cue_start)) : null,
       sentences: Object.freeze(sentences),
       timings: Object.freeze(timings),
       hints: Object.freeze(hints),

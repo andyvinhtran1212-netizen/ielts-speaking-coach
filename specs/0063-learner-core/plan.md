@@ -55,6 +55,7 @@ Nullable, không default, không index (đọc theo khoá chính). Ghi chỉ t�
   "new_results": [ {"kind": "writing|speaking", "title": "…", "returned_at": "…", "key": "writing:…", "href": "/writing/result?essay_id=…"} ],
   "new_results_cursor": {"seen_until": "…", "seen_key": "writing:…"},
   "repeat_error": null,
+  "returning": null,
   "trial_today_left": null,
   "open_surveys": [],
   "mock_exams": [],
@@ -72,7 +73,8 @@ Quy tắc từng phần:
 - `new_results`: bài Writing `delivered` và phiên Speaking có kết quả, cặp `(returned_at, key)` > con trỏ `(today_seen_at, today_seen_key)` theo thứ tự bộ (con trỏ trống → 7 ngày gần nhất, câu hỏi mở 5); lấy hai bài **cũ nhất** theo `(returned_at, key)` trong số đó, trả về sắp mới nhất trước, kèm `returned_at` và `key` từng bài. Response có thêm `new_results_cursor: {seen_until, seen_key}` = cặp của bài mới hơn trong hai bài hiện ra; frontend gửi nguyên cặp này lên `POST seen`. Ba bài cùng `returned_at` vẫn ra lần lượt 2, rồi 1, rồi 0. Route GET không ghi gì (FR-078).
 - `POST /api/student/today/seen` body `{seen_until: timestamptz, seen_key: text}` → `204`. Máy chủ: `seen_until > now() + 1 phút` → 422; `seen_key` không khớp `^(writing|speaking):` → 422; còn lại `UPDATE users SET today_seen_at = :seen_until, today_seen_key = :seen_key WHERE id = <người gọi> AND (today_seen_at IS NULL OR (today_seen_at, coalesce(today_seen_key, '')) < (:seen_until, :seen_key))` (chỉ tiến lên theo thứ tự bộ, idempotent). Route ghi đúng hai cột con trỏ của chính người gọi; frontend gọi sau khi khối "Vừa có kết quả" đã vẽ.
 - `trial_today_left`: chỉ khi `state = 'no_course'`; nguồn chưa có, tạm dừng hoặc không đủ điều kiện → `null`.
-- `degraded`: tên phần (`assigned`, `resume`, `credits`, `access`, `orders_open`, `new_results`, `goal`, `mock_exams`) ném lỗi khi đọc. Nguồn chưa có không vào đây. `repeat_error` không bao giờ vào đây (FR-071).
+- `degraded`: tên phần (`assigned`, `resume`, `credits`, `access`, `orders_open`, `new_results`, `goal`, `mock_exams`, `returning`) ném lỗi khi đọc. Nguồn chưa có không vào đây. `repeat_error` không bao giờ vào đây (FR-071).
+- `returning` (TODAY-RETURNING-1, D-235): chỉ chạy trong bản đầy đủ của `GET /api/student/today` khi tài khoản đã kích hoạt (`active=True`), không có trong `view=resume`. Đọc `limit 1` giảm dần theo nguồn `study_day.STUDY_USER_SOURCES` trong 180 ngày (nguồn hay gặp trước, dừng ngay khi gặp mốc trong 6 ngày VN gần nhất); bảng thiếu (`is_missing_relation_error`) bỏ qua không degraded, lỗi khác vào `degraded: ["returning"]`. Khi `days_away >= 7`: `{days_away, last_day, last: {skill, title, review_href} | null}` (`last` là `null` với bài thi thử có `sitting_id` hoặc nguồn không phải Speaking/Reading/Listening/Writing tự luyện có `essay_id`). Không hoạt động trong 180 ngày → `null`.
 - Sau khi thêm model: sinh lại `frontend/types/api.d.ts` trong cùng PR (lệnh ở gói mục 7, dòng "Kiểu API lệch").
 
 ### Cờ

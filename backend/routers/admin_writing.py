@@ -562,11 +562,14 @@ async def rate_grade(
 
 
 @router.get("/grade-ratings/summary")
-async def grade_ratings_summary(authorization: str | None = Header(None)):
+async def grade_ratings_summary(
+    days: int | None = Query(default=None, ge=1, le=365),
+    authorization: str | None = Header(None),
+):
     """Aggregate admin grade-quality ratings by model — the upgrade-factoring
     view: [{grading_model, n, avg_rating}]."""
     await require_admin(authorization)
-    return essay_service.grade_rating_summary()
+    return await asyncio.to_thread(essay_service.grade_rating_summary, days)
 
 
 # ── Endpoints (W3 — still placeholders) ───────────────────────────────

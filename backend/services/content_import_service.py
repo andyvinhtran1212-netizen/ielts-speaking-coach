@@ -24,7 +24,7 @@ from typing import Any, Optional
 
 import yaml
 
-from services import reading_solution
+from services import reading_explanation_lint, reading_solution
 from services.listening_test_grader import normalize_answer
 from services.mock_response_policy import ResponsePolicyError, policy_answer_matches, validate_response_policy
 
@@ -538,6 +538,12 @@ def validate_reading_questions(questions: Any) -> list[dict]:
                 (isinstance(ans, list) and not ans):
             ans_missing_or_nested = True
             err(f"{label}: thiếu 'answer'.")
+        elif qtype == "mcq_multi" and isinstance(ans, str):
+            # READING-MCQ-MULTI-STRING-1 (#164 / D-465): string answers like
+            # "A, C" bypass set-equality grading in reading_test_grader.
+            ans_missing_or_nested = True
+            err(f"{label}: câu Choose TWO/THREE (mcq_multi) cần 'answer:' dạng danh sách, "
+                'vd answer: [A, C] — không viết "A, C".')
 
         # `alternatives:` (when present) must be a list. The builder silently
         # coerces non-list values to []; the validator now flags this so the
@@ -643,7 +649,7 @@ def validate_reading_questions(questions: Any) -> list[dict]:
         #    one of the authored option `label`s under `normalize_answer` (the
         #    exact normaliser `reading_test_grader` uses). List-valued `answer`
         #    (`mcq_multi`) checks each element; string-valued `mcq_multi` is
-        #    left to READING-MCQ-MULTI-STRING-1.
+        #    already rejected above in F1 (READING-MCQ-MULTI-STRING-1).
         # 2. T/F/NG and Y/N/NG: only the primary `answer` must belong to the
         #    canonical trio (suggesting full "NOT GIVEN"); `alternatives` may
         #    retain shorthand aliases such as "F", "NG", "Y".
@@ -691,6 +697,23 @@ def validate_reading_questions(questions: Any) -> list[dict]:
         if q.get("solution") is not None:
             for msg in reading_solution.validate_solution_structure(q["solution"], label):
                 err(msg)
+
+        # READING-CONTENT-VALIDATE-INTERNAL-TAGS-1 (#423 / D-459): reject
+        # internal authoring tags and doubled single-quote artifacts in new
+        # explanations and any string field inside payload.solution.
+        q_label = (
+            f"Câu {qn}"
+            if isinstance(qn, int) and not isinstance(qn, bool) and qn > 0
+            else label
+        )
+        explanation_hits = reading_explanation_lint.find_internal_markup(q.get("explanation"))
+        if explanation_hits:
+            joined = ", ".join(explanation_hits)
+            err(f"{q_label}: trường 'explanation' còn nhãn nội bộ ({joined}), sửa trước khi nhập.")
+        if isinstance(q.get("solution"), dict):
+            for field_path, hits in reading_explanation_lint.lint_solution_fields(q["solution"]):
+                joined = ", ".join(hits)
+                err(f"{q_label}: trường '{field_path}' còn nhãn nội bộ ({joined}), sửa trước khi nhập.")
 
     return errors
 

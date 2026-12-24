@@ -24,9 +24,20 @@ ROW = {
 
 
 def test_admin_read_models_validate_canonical_and_degraded_shapes():
-    AdminSpeakingSessionRow.model_validate(ROW)
+    row = AdminSpeakingSessionRow.model_validate(ROW)
+    assert row.resume_expires_at is None
+    assert row.resume_active is None
+    row_with_resume = AdminSpeakingSessionRow.model_validate({
+        **ROW,
+        "resume_expires_at": "2026-09-15T00:00:00+00:00",
+        "resume_active": True,
+    })
+    assert row_with_resume.resume_expires_at == "2026-09-15T00:00:00+00:00"
+    assert row_with_resume.resume_active is True
     detail = AdminSpeakingSessionDetail.model_validate({
         **ROW,
+        "resume_expires_at": "2026-09-14T01:00:00+00:00",
+        "resume_active": False,
         "session_id": "session-1",
         "p1_session_id": None, "p2_session_id": "session-1", "p3_session_id": None,
         "full_test_siblings_lookup_failed": False,
@@ -38,6 +49,8 @@ def test_admin_read_models_validate_canonical_and_degraded_shapes():
             "audio_storage_path": "user/session.webm",
         }],
     })
+    assert detail.resume_expires_at == "2026-09-14T01:00:00+00:00"
+    assert detail.resume_active is False
     assert detail.responses[0].model_dump()["audio_storage_path"] == "user/session.webm"
 
 

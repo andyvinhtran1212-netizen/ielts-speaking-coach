@@ -22,6 +22,14 @@ export function getAdminAiFailures(window: AiWindowKey) {
   return getBrowserJson('/admin/ai/failures', new URLSearchParams({ window }));
 }
 
+export function getAdminAiUsage1h() {
+  return getBrowserJson('/admin/ai/usage', new URLSearchParams({ window: '1h' }));
+}
+
+export function getAdminAiFailures1h() {
+  return getBrowserJson('/admin/ai/failures', new URLSearchParams({ window: '1h' }));
+}
+
 /** Set or clear (null) one feature's preference; returns the refetched canonical state. */
 export function patchAdminAiModel(feature: string, body: AdminAiOverrideBody) {
   return patchBrowserJsonAt(

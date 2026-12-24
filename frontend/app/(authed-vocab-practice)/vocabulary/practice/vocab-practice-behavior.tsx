@@ -8,21 +8,21 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
-interface VocabBank {
+export interface VocabBank {
   id: string;
   code?: string | null;
   title?: string | null;
   words_count?: number | null;
 }
 
-interface VocabBankProgress {
+export interface VocabBankProgress {
   bank_id: string;
   words_count?: number | null;
   mastered?: number | null;
   in_progress?: number | null;
 }
 
-interface VocabProgressPayload {
+export interface VocabProgressPayload {
   totals?: {
     words_mastered?: number | null;
   };
@@ -39,9 +39,28 @@ interface KeyedState<T> {
   value: T;
 }
 
-function nonNegativeNumber(value: unknown) {
+export function nonNegativeNumber(value: unknown) {
   const numeric = typeof value === 'number' ? value : Number(value);
   return Number.isFinite(numeric) ? Math.max(0, numeric) : 0;
+}
+
+/** One bank's numbers and state word. The same rule in the old and the v2 list. */
+export function bankStanding(bank: VocabBank, bankProgress: VocabBankProgress | undefined) {
+  const wordsCount = typeof bank.words_count === 'number' && Number.isFinite(bank.words_count)
+    ? Math.max(0, bank.words_count)
+    : 0;
+  const mastered = nonNegativeNumber(bankProgress?.mastered);
+  const tracked = nonNegativeNumber(bankProgress?.in_progress);
+  const total = Math.max(
+    wordsCount,
+    nonNegativeNumber(bankProgress?.words_count),
+    mastered + tracked,
+  );
+  const percent = total ? Math.min(100, Math.round(mastered / total * 100)) : 0;
+  const state = total > 0 && mastered >= total
+    ? 'Đã thuộc'
+    : mastered + tracked > 0 ? 'Đang học' : 'Chưa bắt đầu';
+  return { wordsCount, mastered, tracked, total, percent, state };
 }
 
 export function VocabPracticeBehavior() {
@@ -186,21 +205,7 @@ export function VocabPracticeBehavior() {
       {banks.length ? (
         <div className="vp-bank-grid">
           {banks.map((bank) => {
-            const wordsCount = typeof bank.words_count === 'number' && Number.isFinite(bank.words_count)
-              ? Math.max(0, bank.words_count)
-              : 0;
-            const bankProgress = progress?.banks.get(bank.id);
-            const mastered = nonNegativeNumber(bankProgress?.mastered);
-            const tracked = nonNegativeNumber(bankProgress?.in_progress);
-            const total = Math.max(
-              wordsCount,
-              nonNegativeNumber(bankProgress?.words_count),
-              mastered + tracked,
-            );
-            const percent = total ? Math.min(100, Math.round(mastered / total * 100)) : 0;
-            const state = total > 0 && mastered >= total
-              ? 'Đã thuộc'
-              : mastered + tracked > 0 ? 'Đang học' : 'Chưa bắt đầu';
+            const { wordsCount, mastered, total, percent, state } = bankStanding(bank, progress?.banks.get(bank.id));
             return (
               <a
                 className="vp-bank"

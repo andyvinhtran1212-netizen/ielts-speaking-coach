@@ -1,4 +1,4 @@
-// Real api.js + getCurrentUser + sharedAuthMe regression for ExerciseBookV2Switch auth/account rejections.
+// Real api.js + sharedAuthMe regression for ExerciseBookV2Switch auth/account rejections.
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { useEffect } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -74,7 +74,7 @@ describe('ExerciseBookV2Switch real api.js auth/account rejection handling', () 
     const onDisplaced = (e: Event) => { e.preventDefault(); displacedEvents.push(e); };
     window.addEventListener('aver:session-displaced', onDisplaced);
 
-    fetchMock.mockResolvedValueOnce(
+    fetchMock.mockImplementation(async () =>
       new Response(JSON.stringify({ detail: { error_code: 'session_displaced', displaced_at: '2026-12-03T10:00:00Z' } }), {
         status: 401,
         headers: { 'content-type': 'application/json' },
@@ -89,6 +89,7 @@ describe('ExerciseBookV2Switch real api.js auth/account rejection handling', () 
       );
 
       await waitFor(() => expect(displacedEvents).toHaveLength(1));
+      expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(screen.getByTestId('exercise-book-switch-loading')).toBeTruthy();
       expect(classicMount).not.toHaveBeenCalled();
     } finally {
@@ -101,7 +102,7 @@ describe('ExerciseBookV2Switch real api.js auth/account rejection handling', () 
     const onExpired = (e: Event) => { e.preventDefault(); expiredEvents.push(e); };
     window.addEventListener('aver:session-expired', onExpired);
 
-    fetchMock.mockResolvedValueOnce(
+    fetchMock.mockImplementation(async () =>
       new Response(JSON.stringify({ detail: 'Invalid token' }), {
         status: 401,
         headers: { 'content-type': 'application/json' },
@@ -116,6 +117,7 @@ describe('ExerciseBookV2Switch real api.js auth/account rejection handling', () 
       );
 
       await waitFor(() => expect(expiredEvents).toHaveLength(1));
+      expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(screen.getByTestId('exercise-book-switch-loading')).toBeTruthy();
       expect(classicMount).not.toHaveBeenCalled();
     } finally {
@@ -133,7 +135,7 @@ describe('ExerciseBookV2Switch real api.js auth/account rejection handling', () 
       },
     }));
 
-    fetchMock.mockResolvedValueOnce(
+    fetchMock.mockImplementation(async () =>
       new Response(JSON.stringify({ detail: { error_code: 'account_deletion_pending', message: 'Pending deletion' } }), {
         status: 403,
         headers: { 'content-type': 'application/json' },

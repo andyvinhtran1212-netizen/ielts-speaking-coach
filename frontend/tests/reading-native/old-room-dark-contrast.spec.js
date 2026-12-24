@@ -1,0 +1,93 @@
+// Mục 604 (EXAM-ROOM-STATE-CONTRAST-1, P3): in the Listening and Reading rooms learners use today, the Part labels, the
+// "have not finished saving" line, the audio error and the last-five-minutes clock stay readable when the app is dark.
+// The ratio comes from the colours the browser resolved, not from the stylesheet text.
+const { test, expect } = require('@playwright/test');
+const { ATTEMPT, cors, installReadingHarness, resumeTest } = require('./reading-native-harness');
+
+const AA = 4.5;
+const THEMES = [
+  ['light', { colorScheme: 'light', saved: 'light' }],
+  ['dark', { colorScheme: 'light', saved: 'dark' }],
+  ['dark from the system, nothing chosen', { colorScheme: 'dark', saved: null }],
+];
+
+const paper = {
+  id: 'LS-UI', test_id: 'LS-UI', title: 'Practice', test_type: 'practice', audio_url: 'https://audio.fixture/recording.wav',
+  sections: [1, 2].map((part) => ({ section_num: part, exercises: [{ id: `ex-${part}`, exercise_type: 'dictation', payload: {
+    template_kind: 'form_completion', instruction: 'Write ONE WORD for each answer.',
+    questions: [1, 2].map((i) => ({ q_num: (part - 1) * 2 + i, prompt: 'Collection ____' })),
+    template: { heading: 'Collection', rows: [1, 2].map((i) => ({ label: `Detail ${i}`, q_num: (part - 1) * 2 + i })) },
+  } }] })),
+};
+
+async function useTheme(page, { colorScheme, saved }) {
+  await page.emulateMedia({ colorScheme });
+  await page.addInitScript((value) => { if (value) localStorage.setItem('av-theme', value); }, saved);
+}
+
+/** Text colour over the first opaque background above it. */
+function contrast(locator) {
+  return locator.evaluate((el) => {
+    const parse = (value) => {
+      const nums = (value.match(/[\d.]+/g) || []).map(Number);
+      return value.startsWith('color(srgb') ? [...nums.slice(0, 3).map((n) => n * 255), nums[3] ?? 1] : [...nums.slice(0, 3), nums[3] ?? 1];
+    };
+    const over = (top, under) => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3]));
+    const lin = (v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+    const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    const layers = [];
+    for (let e = el; e; e = e.parentElement) {
+      const c = parse(getComputedStyle(e).backgroundColor);
+      if (c[3] > 0) layers.push(c);
+      if (c[3] >= 1) break;
+    }
+    const bg = layers.reverse().reduce((under, layer) => over(layer, under), [255, 255, 255]);
+    const fg = over(parse(getComputedStyle(el).color), bg);
+    const [hi, lo] = [lum(fg), lum(bg)].sort((x, y) => y - x);
+    return { ratio: Number(((hi + 0.05) / (lo + 0.05)).toFixed(2)), fg: fg.map(Math.round), bg: bg.map(Math.round) };
+  });
+}
+
+async function expectReadable(locator, name) {
+  await expect(locator, name).toBeVisible();
+  const measured = await contrast(locator);
+  expect(measured.ratio, `${name}: ${JSON.stringify(measured)}`).toBeGreaterThanOrEqual(AA);
+}
+
+for (const [name, theme] of THEMES) {
+  test(`Listening, ${name}: Part labels, the unsaved line and the audio error reach AA`, async ({ page }) => {
+    await useTheme(page, theme);
+    await page.route('https://audio.fixture/**', (route) => route.abort());
+    await installReadingHarness(page, {
+      route: '/listening/test/session?id=LS-UI',
+      handleApi: async ({ route, url }) => {
+        const root = '/api/listening/tests/';
+        if (url.pathname === `${root}LS-UI`) { await route.fulfill({ json: paper, headers: cors }); return true; }
+        if (url.pathname === `${root}LS-UI/attempts/in-progress`) {
+          await route.fulfill({ json: { attempt: { attempt_id: ATTEMPT, started_at: new Date().toISOString(), renderer_affinity: 'next', answers: [] } }, headers: cors });
+          return true;
+        }
+        if (url.pathname.endsWith('/answers')) { await route.abort('failed'); return true; }
+        return false;
+      },
+    });
+    await page.getByRole('button', { name: /resume|continue/i }).first().click();
+    await page.locator('.ielts-test-paper input').first().fill('river');
+    await expectReadable(page.getByText(/have not finished saving/), 'unsaved line');
+    await expectReadable(page.locator('.ft-audio-error'), 'audio error');
+    const label = page.getByRole('button', { name: /^Part 1/ });
+    await expectReadable(label, 'Part 1 label');
+    await expectReadable(label.locator('span').first(), 'Part 1 count');
+    await expectReadable(page.getByRole('button', { name: /^Part 2/ }), 'Part 2 label');
+  });
+
+  test(`Reading, ${name}: the clock reaches AA in the last five minutes`, async ({ page }) => {
+    await useTheme(page, theme);
+    await installReadingHarness(page, {
+      inProgress: { attempt_id: ATTEMPT, started_at: new Date(Date.now() - 56 * 60_000).toISOString(), time_limit_minutes: 60, renderer_affinity: 'next', answers: [] },
+    });
+    await resumeTest(page);
+    const clock = page.locator('.exam-timer[data-state="critical"]');
+    await expectReadable(clock, 'clock');
+  });
+}

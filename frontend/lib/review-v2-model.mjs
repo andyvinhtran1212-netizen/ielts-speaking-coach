@@ -30,6 +30,11 @@ export function flaggedQNums(payload) {
   return [...new Set(raw.filter(positiveInt))].sort((a, b) => a - b);
 }
 
+/** GET /api/review-notes `available` flag; missing field defaults to true. */
+export function reviewNotesAvailable(payload) {
+  return !(payload && typeof payload === 'object' && payload.available === false);
+}
+
 /** GET /api/review-notes → Map(q_num → {body, updatedAt}); a bad shape throws. */
 export function normalizeReviewNotes(payload) {
   if (!payload || typeof payload !== 'object' || !Array.isArray(payload.notes)) {
@@ -61,6 +66,9 @@ export function noteSaveError(error) {
   const detail = error && typeof error === 'object' ? error.detail : null;
   if (status === 422 && detail && typeof detail === 'object' && typeof detail.message === 'string') {
     return detail.message;
+  }
+  if (status === 409 && detail && typeof detail === 'object' && detail.error === 'review_notes_unavailable') {
+    return 'Ghi chú tạm chưa dùng được.';
   }
   if (status === 401) return 'Phiên đăng nhập đã hết. Đăng nhập lại để lưu ghi chú.';
   return 'Chưa lưu được ghi chú. Thử lại sau.';

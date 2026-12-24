@@ -20,7 +20,15 @@ vi.mock('@/components/learner/learner-frame', () => ({ useLearnerMe: () => state
 const urls: string[] = [];
 const patches: unknown[] = [];
 const DATA: Record<string, unknown> = {
-  '/sessions': { sessions: [{ id: 's1', status: 'completed', overall_band: 6 }, { id: 's2', status: 'completed', overall_band: 5.5 }], total: 12, page: 1, page_size: 5, total_pages: 3 },
+  '/sessions/stats': {
+    sessions: [{ id: 's1', status: 'completed', overall_band: 5.0 }],
+    summary: {
+      total_sessions: 14, avg_band_30d: 6.0, current_streak: 2,
+      last_topic: 'Work', last_part: 3, last_mode: 'test_full',
+      last_session_at: '2026-12-20T10:00:00Z',
+      attempts_count: 12, latest_band: 6.0,
+    },
+  },
   '/api/writing/my-essays': { essays: [
     { id: 'e2', status: 'grading', overall_band_score: null },
     { id: 'e1', status: 'delivered', overall_band_score: 6.5 },
@@ -123,7 +131,7 @@ describe('/progress', () => {
     expect(screen.getByRole('heading', { name: 'Grammar' })).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Lịch sử buổi luyện' }).getAttribute('href')).toBe('/speaking#history');
     expect(screen.getByRole('link', { name: 'Xem Grammar' }).getAttribute('href')).toBe('/quiz/progress?skill_area=grammar');
-    expect(urls).toContain('/sessions?status=completed&page=1&page_size=5');
+    expect(urls).toContain('/sessions/stats?limit=1');
     expect(urls).toContain('/api/student/skill-hub?skill=listening');
     expect(urls).toContain('/api/student/skill-hub?skill=reading');
     expect(urls).toContain('/api/quiz/progress?skill_area=vocab');
@@ -219,7 +227,7 @@ describe('/progress', () => {
   });
 
   it('410 content_expired on a row says the view period is over, no error code', async () => {
-    state.expired = new Set(['/sessions']);
+    state.expired = new Set(['/sessions/stats']);
     await mount();
     expect(screen.getByText('Bài này đã hết thời hạn xem.')).toBeTruthy();
     expect(document.body.textContent).not.toContain('content_expired');

@@ -64,6 +64,18 @@ it('"Làm tiếp" lists the resume rows from Today', async () => {
   expect(getWith).toHaveBeenCalledWith('/api/student/today?view=resume', undefined, expect.anything());
 });
 
+it('D-153: an assigned Writing draft is a row of its own kind', async () => {
+  const draft = { kind: 'writing', title: 'Cities and cars', href: '/writing/dashboard?view=all&assignment_id=wa-1', progress: null };
+  install(async () => today({ resume: [draft, ...RESUME] }));
+  render(<PracticeHubPage accountId="learner-1" />);
+  const block = await screen.findByRole('region', { name: 'Làm tiếp' });
+  const rows = within(block).getAllByRole('listitem');
+  expect(rows).toHaveLength(2);
+  expect(within(rows[0]).getByText('Writing · bản nháp')).toBeTruthy();
+  expect(within(rows[0]).getByText('Cities and cars')).toBeTruthy();
+  expect(within(rows[0]).getByRole('link', { name: 'Làm tiếp' }).getAttribute('href')).toBe(draft.href);
+});
+
 it('nothing in progress: no "Làm tiếp" block, the cards stay', async () => {
   install(async () => today());
   const { container } = render(<PracticeHubPage accountId="learner-1" />);

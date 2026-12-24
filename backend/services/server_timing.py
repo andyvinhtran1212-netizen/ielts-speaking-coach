@@ -8,21 +8,29 @@ time without changing every router by hand.
 
 from __future__ import annotations
 
+import re
 from contextvars import ContextVar
 from time import perf_counter
 from typing import Any, Callable
 
 
 _timings: ContextVar[dict[str, float] | None] = ContextVar("server_timing", default=None)
+_details: ContextVar[list[tuple[str, float]] | None] = ContextVar("server_timing_details", default=None)
+_DETAIL_NAME_RE = re.compile(r"^[a-z0-9_-]+$")
 
 
 def start_request() -> object:
     """Start a timing bucket for the current request and return the reset token."""
-    return _timings.set({"auth": 0.0, "db": 0.0, "external": 0.0})
+    return (
+        _timings.set({"auth": 0.0, "db": 0.0, "external": 0.0}),
+        _details.set([]),
+    )
 
 
 def reset_request(token: object) -> None:
-    _timings.reset(token)
+    timings_token, details_token = token  # type: ignore[misc]
+    _details.reset(details_token)
+    _timings.reset(timings_token)
 
 
 def record_stage(stage: str, duration_ms: float) -> None:
@@ -30,6 +38,18 @@ def record_stage(stage: str, duration_ms: float) -> None:
     if bucket is None:
         return
     bucket[stage] = bucket.get(stage, 0.0) + max(duration_ms, 0.0)
+
+
+def record_detail(name: str, value: float) -> None:
+    """Append a route-specific metric to the current request's Server-Timing header.
+
+    No-op when Server-Timing is disabled (outside ``start_request``). Keeps
+    core ``auth``/``db``/``app`` accounting untouched.
+    """
+    bucket = _details.get()
+    if bucket is None or not _DETAIL_NAME_RE.fullmatch(name):
+        return
+    bucket.append((name, max(float(value), 0.0)))
 
 
 def snapshot() -> dict[str, float]:
@@ -51,6 +71,9 @@ def format_header(total_ms: float) -> str:
     ]
     if external_ms > 0:
         parts.append(("external", external_ms))
+    details = _details.get()
+    if details:
+        parts.extend(details)
     return ", ".join(f"{name};dur={duration:.2f}" for name, duration in parts)
 
 

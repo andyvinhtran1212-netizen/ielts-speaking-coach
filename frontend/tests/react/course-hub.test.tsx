@@ -242,19 +242,21 @@ it('no course, no class: empty online state exposes live library and account lin
   expect(docReplace).not.toHaveBeenCalled();
 });
 
-it('exposes live shortcuts to Grammar Wiki, Từ vựng, Luyện tập, and Tiến độ on /course (K-D52-S060)', async () => {
+it('exposes live shortcuts to Grammar Wiki, Từ vựng, Từ vựng của bạn, Luyện tập, and Tiến độ on /course (K-D52-S060)', async () => {
   mount(payload({ online: [online('G1')], has_online: true, selected: 'G1' }));
   const resources = await screen.findByRole('region', { name: 'Tài nguyên và luyện tập bổ trợ' });
   const links = within(resources).getAllByRole('link');
   expect(links.map((link) => link.querySelector('span')?.textContent)).toEqual([
     'Grammar Wiki',
     'Từ vựng',
+    'Từ vựng của bạn',
     'Luyện tập',
     'Tiến độ',
   ]);
   expect(links.map((link) => link.getAttribute('href'))).toEqual([
     '/grammar',
     '/vocabulary',
+    '/vocabulary/hub',
     '/practice',
     '/progress',
   ]);

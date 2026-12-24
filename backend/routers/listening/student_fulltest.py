@@ -1211,6 +1211,7 @@ async def list_published_listening_tests(
     user_submitted_count: dict[str, int] = {}
     submitted_candidates_by_test: dict[str, list[tuple[tuple[float, float, int], dict]]] = {}
     in_progress_latest_by_test: dict[str, tuple[tuple[float, int], dict]] = {}
+    attempts_lookup_failed = False
     if test_ids:
         try:
             def _build_user_attempts_query():
@@ -1267,8 +1268,16 @@ async def list_published_listening_tests(
                         if prev is None or att["score"] > prev:
                             user_best[tid] = att["score"]
                             user_score_fields[tid] = fields
-        except Exception as exc:                                             # pragma: no cover
+        except Exception as exc:
             logger.warning("[listening] attempts lookup failed: %s", exc)
+            # A failure part-way through must not leave half-counted numbers that look real.
+            attempts_lookup_failed = True
+            user_best.clear()
+            user_score_fields.clear()
+            user_count.clear()
+            user_submitted_count.clear()
+            submitted_candidates_by_test.clear()
+            in_progress_latest_by_test.clear()
 
     user_latest_attempt_ids = await run_in_threadpool(
         _select_reviewable_latest_attempt_ids,
@@ -1319,6 +1328,7 @@ async def list_published_listening_tests(
         "total":  total,
         "limit":  limit,
         "offset": offset,
+        "attempts_lookup_failed": attempts_lookup_failed,
     }
 
 

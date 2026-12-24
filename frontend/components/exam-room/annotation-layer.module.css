@@ -30,6 +30,7 @@
   border: var(--av2-rule-w) solid var(--av2-ink);
   background: var(--av2-surface);
 }
+.toolbar[data-below] { transform: translateY(var(--av2-space-3)); }
 .toolbar button,
 .noteActions button,
 .noteNumber {

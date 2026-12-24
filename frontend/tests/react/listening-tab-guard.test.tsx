@@ -6,6 +6,7 @@ import { examRoomStrings } from '@/components/exam-room/strings';
 import { EXAM_ROOM_STRINGS_EN } from '@/lib/exam-room/strings-en.mjs';
 import { fakeBrowser } from '../fixtures/exam-room-fakes.mjs';
 
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-font-test' }));
 vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: 'signed-in', user: { id: 'learner-1', email: 'learner1@aver.test' } }),
 }));

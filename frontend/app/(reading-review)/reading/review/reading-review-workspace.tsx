@@ -10,6 +10,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
+import { flushSync } from 'react-dom';
 
 import { markQuote } from '@/lib/reading-practice-dom.mjs';
 
@@ -47,6 +48,9 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { onlyWrongFromSearch, withOnlyWrong } from '@/lib/review-v2-model.mjs';
 import { useReviewV2 } from '@/components/review-v2/review-v2-context';
 import { ReviewNote, useReviewNotes } from '@/components/review-v2/review-note';
+import { measureStrip, revealInRow } from '@/components/review-v2/measure-strip';
+import { scrollToSource, sourceToTop } from '@/components/review-v2/scroll-to-source';
+import { ReviewPaneSwitch, ReviewV2Head, type ReviewPane } from '@/components/review-v2/review-v2-head';
 import {
   ReviewAnswerChoiceText,
   ReviewContextNotice,
@@ -63,10 +67,14 @@ import {
 } from '@/lib/reading-review-multi-weak.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 
+import pickStyles from './evidence-pick.module.css';
+
 type Phase = 'loading' | 'ready' | 'empty' | 'error';
 type PassageMode = 'original' | 'translation';
 type ReviewFilter = 'wrong' | 'blank' | 'all' | 'correct';
 type EvidenceTarget = { questionNumber: number; passageOrder: number };
+/** What the current text selection is worth as evidence. */
+type PickRead = { kind: 'ok'; selection: EvidenceSelection } | { kind: 'long' | 'invalid' | 'none' };
 type DiagnosticState =
   | { ownerKey: string; status: 'loading' }
   | { ownerKey: string; status: 'ready'; payload: unknown }
@@ -114,10 +122,6 @@ const KP_ICONS: Record<string, string> = { grammar: 'G', vocab: 'V', skill: 'K' 
 
 function statusOf(error: unknown) {
   return Number((error as { status?: unknown })?.status || 0);
-}
-
-function messageOf(error: unknown) {
-  return error instanceof Error ? error.message : String(error || '');
 }
 
 function hasStructuredStepper(stepper: any) {
@@ -315,6 +319,7 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
   vocabUnits?: Record<string, string>;
   vocabBank?: ReviewVocabBankController | null;
 }) {
+  const v2 = useReviewV2().enabled;
   const cardRef = useRef<HTMLElement | null>(null);
   const topRef = useRef<HTMLDivElement | null>(null);
   const flagRef = useRef<HTMLDivElement | null>(null);
@@ -400,7 +405,7 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
           <span className="rr-card__chevron" aria-hidden="true">▸</span>
         </span> : null}
       </div>
-      <div ref={flagRef} className="rr-card__flag" />
+      {v2 ? null : <div ref={flagRef} className="rr-card__flag" />}
     </div>
     {prompt ? <p className="rr-card__prompt">{prompt}</p> : null}
     {/* A card without a solution cannot expand, so its options/context are always shown (RV-02). */}
@@ -467,27 +472,47 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
       /> : null}
       {note}
     </div> : note}
+    {/* The new tree puts "Báo lỗi" after the answer, as the sheet draws it. */}
+    {v2 ? <div ref={flagRef} className="rr-card__flag" /> : null}
   </article>;
+}
+
+const TOO_LONG = 'Đoạn này dài quá. Chỉ chọn 1–3 câu.';
+
+/** One column: the passage and the questions are not on screen together. The
+ * old sheet (reading-review-next.css) and the new one (review-v2.css) stack at
+ * different widths. */
+function isStacked(v2: boolean): boolean {
+  return window.matchMedia?.(v2 ? '(max-width: 767px)' : '(max-width: 760px)')?.matches ?? false;
 }
 
 const MiniReviewSource = memo(function MiniReviewSource({ html }: { html: string }) {
   return <div dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
-function PassagePane({ passage, mode, highlight, evidenceQuestion, webExplanationAccess, onMode, onEvidenceSelection, practiceReview, onReturn }: {
+function PassagePane({ passage, mode, highlight, highlightScrolls, evidenceQuestion, webExplanationAccess, onMode, onEvidenceSelection, practiceReview, onReturn }: {
   passage: any;
   practiceReview: boolean;
   onReturn(): void;
   mode: PassageMode;
   highlight: string | null;
+  /** False when the learner has just marked this text and is back at the question. */
+  highlightScrolls: boolean;
   evidenceQuestion: number | null;
   webExplanationAccess?: unknown;
   onMode(mode: PassageMode): void;
-  onEvidenceSelection(selection: EvidenceSelection): void;
+  /** `fromButton`: saved with "Dùng đoạn này", not by letting go of the mouse. */
+  onEvidenceSelection(selection: EvidenceSelection, fromButton: boolean): void;
 }) {
+  const v2 = useReviewV2().enabled;
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [exactLocated, setExactLocated] = useState(false);
   const html = useMarkdown(passage?.body_markdown || '');
+  // One object per text: a new one makes React write the passage again, which drops the learner's selection.
+  const inner = useMemo(() => ({ __html: html }), [html]);
+
+  // Before the highlight effect: a located quote then scrolls from the top.
+  useEffect(() => { if (v2) sourceToTop(bodyRef.current); }, [passage?.passage_order, v2]);
 
   useEffect(() => {
     const body = bodyRef.current;
@@ -500,7 +525,7 @@ function PassagePane({ passage, mode, highlight, evidenceQuestion, webExplanatio
       const quote = String(highlight).replace(/^["'“”\s]+|["'“”\s]+$/g, '').replace(/\s+/g, ' ');
       const matched = markQuote(body, quote, { class: 'rr-practice-quote' });
       setExactLocated(matched);
-      body.querySelector('.rr-practice-quote')?.scrollIntoView({ behavior: 'instant', block: 'center' });
+      if (highlightScrolls) scrollToSource(body.querySelector<HTMLElement>('.rr-practice-quote'), { v2, behavior: 'instant' });
       return;
     }
     const normalized = (value: string) => value.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -514,31 +539,91 @@ function PassagePane({ passage, mode, highlight, evidenceQuestion, webExplanatio
         if (!first) first = element;
       }
     }
-    first?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [highlight, html, mode, passage?.passage_order, practiceReview]);
+    if (highlightScrolls) scrollToSource(first, { v2, behavior: 'smooth' });
+  }, [highlight, highlightScrolls, html, mode, passage?.passage_order, practiceReview, v2]);
 
-  const captureSelection = () => {
-    if (evidenceQuestion === null || mode !== 'original' || !bodyRef.current) return;
+  const readSelection = (): PickRead => {
+    const body = bodyRef.current;
     const selection = window.getSelection();
     const selectedText = String(selection?.toString() || '').replace(/\s+/g, ' ').trim();
+    if (!body || !selectedText) return { kind: 'none' };
     const anchor = selection?.anchorNode instanceof Element
       ? selection.anchorNode : selection?.anchorNode?.parentElement;
     const focus = selection?.focusNode instanceof Element
       ? selection.focusNode : selection?.focusNode?.parentElement;
-    if (!selectedText || selectedText.length < 8 || selectedText.length > 800
-        || !anchor || !focus || !bodyRef.current.contains(anchor) || !bodyRef.current.contains(focus)) return;
+    if (selectedText.length < 8 || !anchor || !focus || !body.contains(anchor) || !body.contains(focus)) return { kind: 'invalid' };
+    if (selectedText.length > 800) return { kind: 'long' };
     const block = anchor.closest('p, li, td, h1, h2, h3, h4');
-    const blocks = [...bodyRef.current.querySelectorAll('p, li, td, h1, h2, h3, h4')];
+    const blocks = [...body.querySelectorAll('p, li, td, h1, h2, h3, h4')];
     const blockIndex = block ? blocks.indexOf(block) : -1;
     const paragraph = blockIndex >= 0 ? blockIndex + 1 : null;
-    onEvidenceSelection({
+    return { kind: 'ok', selection: {
       kind: 'reading_text',
       response: `Passage ${passage?.passage_order || 1}${paragraph ? `, đoạn ${paragraph}` : ''}: “${selectedText}”`,
       locator: {
         kind: 'reading_text', passage_order: passage?.passage_order || 1,
         paragraph_index: paragraph, selected_text: selectedText,
       },
-    });
+    } };
+  };
+  const readSelectionRef = useRef(readSelection);
+  useEffect(() => { readSelectionRef.current = readSelection; });
+
+  // READING-EVIDENCE-TOUCH-1. Phones send no mouseup for a selection made with
+  // a finger, and the keyboard never does, so a valid selection offers "Dùng
+  // đoạn này". The last valid one is kept: tapping the button can drop the
+  // browser's selection first. A mouse still saves by letting go.
+  const waiting = evidenceQuestion !== null && mode === 'original';
+  const passageOrder = passage?.passage_order;
+  const [picked, setPicked] = useState<EvidenceSelection | null>(null);
+  const [tooLong, setTooLong] = useState(false);
+  const pointerRef = useRef('mouse');
+
+  useEffect(() => {
+    if (!waiting) return undefined;
+    // Text selected for something else, such as the question before, is no answer to this one.
+    window.getSelection()?.removeAllRanges();
+    let dragging = false;
+    const read = () => {
+      const result = readSelectionRef.current();
+      setTooLong(result.kind === 'long');
+      if (result.kind === 'ok') setPicked(result.selection);
+      else if (result.kind !== 'none') setPicked(null);
+    };
+    const onChange = () => { if (!dragging) read(); };
+    const onDown = (event: PointerEvent) => {
+      pointerRef.current = event.pointerType || 'mouse';
+      dragging = pointerRef.current === 'mouse';
+    };
+    // Let go anywhere, also outside the passage, where nothing was saved.
+    const onRelease = () => {
+      if (!dragging) return;
+      dragging = false;
+      read();
+    };
+    document.addEventListener('selectionchange', onChange);
+    document.addEventListener('pointerdown', onDown, true);
+    document.addEventListener('mouseup', onRelease);
+    document.addEventListener('pointercancel', onRelease);
+    return () => {
+      document.removeEventListener('selectionchange', onChange);
+      document.removeEventListener('pointerdown', onDown, true);
+      document.removeEventListener('mouseup', onRelease);
+      document.removeEventListener('pointercancel', onRelease);
+      setPicked(null);
+      setTooLong(false);
+    };
+  }, [evidenceQuestion, passageOrder, waiting]);
+
+  const save = (selection: EvidenceSelection, fromButton: boolean) => {
+    window.getSelection()?.removeAllRanges();
+    onEvidenceSelection(selection, fromButton);
+  };
+  const captureSelection = () => {
+    // A tap can send a made-up mouseup: it would save one word before the learner widens the selection.
+    if (!waiting || pointerRef.current !== 'mouse') return;
+    const result = readSelection();
+    if (result.kind === 'ok') save(result.selection, false);
   };
 
   const accessReason = (webExplanationAccess as { reason?: string } | null)?.reason;
@@ -546,7 +631,9 @@ function PassagePane({ passage, mode, highlight, evidenceQuestion, webExplanatio
   const showTranslationTab = hasTranslation || accessReason === 'cohort_membership_required';
   const effectiveMode: PassageMode = mode === 'translation' && !showTranslationTab ? 'original' : mode;
 
-  return <section className={`exam-passage${evidenceQuestion !== null ? ' rr-evidence-mode' : ''}`} id="rr-passage-pane" aria-label="Đoạn văn">
+  const askForEvidence = `Câu ${evidenceQuestion}: bôi chọn 1–3 câu làm bằng chứng.`;
+
+  return <section className={`exam-passage${evidenceQuestion !== null ? ` rr-evidence-mode${v2 ? ` ${pickStyles.frame}` : ''}` : ''}`} id="rr-passage-pane" aria-label="Đoạn văn">
     <div className="rr-passage-toggle" role="group" aria-label="Hiển thị đoạn văn">
       <button type="button" className={`rr-passage-toggle__btn${effectiveMode === 'original' ? ' is-active' : ''}`} aria-pressed={effectiveMode === 'original'} onClick={() => onMode('original')}>Văn bản gốc</button>
       {showTranslationTab ? (
@@ -555,7 +642,17 @@ function PassagePane({ passage, mode, highlight, evidenceQuestion, webExplanatio
     </div>
     {practiceReview && highlight && <div className="rr-evidence-instruction" role="status"><p>{exactLocated ? 'Đã làm sáng đúng phần trích dẫn.' : 'Trích dẫn chưa khớp chính xác với bài gốc; xem lại trích đoạn trong lời giải.'}</p><button type="button" className="rr-locate-btn" onClick={onReturn}>Trở lại câu hỏi</button></div>}
     <h2 className="rr-passage__title">{passage?.title || `Phần ${passage?.passage_order || 1}`}</h2>
-    {evidenceQuestion !== null ? <div className="rr-evidence-instruction" role="status">Câu {evidenceQuestion}: bôi chọn 1–3 câu làm bằng chứng. Thả chuột để lưu lựa chọn.</div> : null}
+    {evidenceQuestion !== null ? <div className={`rr-evidence-instruction${v2 ? ` ${pickStyles.inset}` : ''}`}>
+      <div className={pickStyles.line}>
+        <p role="status">{tooLong ? TOO_LONG : askForEvidence}</p>
+        <span className={pickStyles.room} aria-hidden="true">{askForEvidence}</span>
+        <span className={pickStyles.room} aria-hidden="true">{TOO_LONG}</span>
+      </div>
+      {waiting ? <div className={pickStyles.pick}>
+        <span id="rr-evidence-excerpt" className={pickStyles.excerpt}>{picked ? `“${String(picked.locator.selected_text)}”` : 'Chưa chọn đoạn nào.'}</span>
+        <button type="button" className={pickStyles.use} aria-describedby="rr-evidence-excerpt" disabled={!picked} onClick={() => { if (picked) save(picked, true); }}>Dùng đoạn này</button>
+      </div> : null}
+    </div> : null}
     {effectiveMode === 'translation' ? <div ref={bodyRef} className="rr-passage__body md-body">
       {hasTranslation
         ? String(passage.translation_vi).split(/\n\s*\n/).filter(Boolean).map((paragraph, index) => <p key={`${index}-${paragraph}`}>{paragraph.trim()}</p>)
@@ -565,7 +662,7 @@ function PassagePane({ passage, mode, highlight, evidenceQuestion, webExplanatio
     </div> : html
       ? practiceReview
         ? <div ref={bodyRef} className="rr-passage__body md-body" onMouseUp={captureSelection}><MiniReviewSource html={html} /></div>
-        : <div ref={bodyRef} className="rr-passage__body md-body" onMouseUp={captureSelection} dangerouslySetInnerHTML={{ __html: html }} />
+        : <div ref={bodyRef} className="rr-passage__body md-body" onMouseUp={captureSelection} dangerouslySetInnerHTML={inner} />
       : <div ref={bodyRef} className="rr-passage__body md-body" onMouseUp={captureSelection}>{passage?.body_markdown || ''}</div>}
   </section>;
 }
@@ -575,18 +672,25 @@ export function ReadingReviewWorkspace() {
   const [params, setParams] = useState<ReturnType<typeof readingReviewParams> | null>(null);
   const [phase, setPhase] = useState<Phase>('loading');
   const [error, setError] = useState('');
+  // Only a failure that loading again can fix offers "Thử lại".
+  const [canRetry, setCanRetry] = useState(false);
   const [snapshot, setSnapshot] = useState<{ ownerKey: string; data: any } | null>(null);
   const [currentPart, setCurrentPart] = useState(1);
   const [currentQuestion, setCurrentQuestion] = useState<number | null>(null);
   const [mode, setMode] = useState<PassageMode>('original');
   const [highlight, setHighlight] = useState<string | null>(null);
+  const [highlightScrolls, setHighlightScrolls] = useState(true);
   const [evidenceTarget, setEvidenceTarget] = useState<EvidenceTarget | null>(null);
+  const [savedEvidence, setSavedEvidence] = useState<{ questionNumber: number; stacked: boolean; fromButton: boolean } | null>(null);
   const [evidenceSelections, setEvidenceSelections] = useState<Record<number, EvidenceSelection>>({});
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   const [filter, setFilter] = useState<ReviewFilter>('all');
   const [diagnostic, setDiagnostic] = useState<DiagnosticState | null>(null);
   const [multiWeakOpen, setMultiWeakOpen] = useState(false);
   const v2 = useReviewV2().enabled;
+  // New tree, phone only: which column shows (CSS ignores it from 768px).
+  const [pane, setPane] = useState<ReviewPane>('questions');
+  const [reloadToken, setReloadToken] = useState(0);
   const surveyRef = useRef<HTMLDivElement | null>(null);
   const reviewHeaderRef = useRef<HTMLElement | null>(null);
   const requestRef = useRef(0);
@@ -692,11 +796,15 @@ export function ReadingReviewWorkspace() {
           return;
         }
         if (code === 404) { setPhase('empty'); return; }
+        setCanRetry(![401, 403, 409].includes(code));
         if (code === 409) setError('Bài làm này chưa nộp — chưa có chữa bài. Hãy hoàn thành và nộp bài trước.');
         else if (code === 401 || code === 403) setError(params.anonId
           ? 'Không xem được chữa bài này (liên kết không còn hiệu lực hoặc thuộc phiên khác).'
           : 'Bài làm này không thuộc tài khoản của bạn.');
-        else setError(`Không tải được chữa bài. ${messageOf(caught)}`);
+        else {
+          console.warn('[reading-review] load failed', caught);
+          setError('Không tải được chữa bài. Vui lòng thử lại.');
+        }
         setPhase('error');
       }
     })();
@@ -704,7 +812,7 @@ export function ReadingReviewWorkspace() {
     return () => controller.abort();
     // v2 is fixed for the workspace's life (the frame mounts it once, in its final tree).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ownerKey, params, status, user?.id]);
+  }, [ownerKey, params, reloadToken, status, user?.id]);
 
   useEffect(() => {
     document.body.classList.toggle('is-exam-preview', Boolean(data?.preview));
@@ -867,6 +975,7 @@ export function ReadingReviewWorkspace() {
     setCurrentPart(item.passage_order);
     setCurrentQuestion(item.q_num);
     setHighlight(null);
+    setPane('questions');
     setExpanded((previous) => new Set(previous).add(item.q_num));
     requestAnimationFrame(() => document.getElementById(`reading-review-q-${item.q_num}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }, [filter]);
@@ -874,8 +983,36 @@ export function ReadingReviewWorkspace() {
   const locate = useCallback((excerpt: string) => {
     setMode('original');
     setHighlight(null);
+    setHighlightScrolls(true);
+    setPane('source');
     requestAnimationFrame(() => setHighlight(excerpt));
   }, []);
+  // One column: "Bôi chọn trong bài đọc" shows the start of the passage...
+  useEffect(() => {
+    if (!evidenceTarget || !isStacked(v2)) return;
+    const source = document.getElementById('rr-passage-pane');
+    // The old page keeps its top bar in view, over the page.
+    const bar = v2 ? 0 : document.querySelector('.rr-topbar')?.getBoundingClientRect().height ?? 0;
+    if (source) window.scrollBy({ top: source.getBoundingClientRect().top - bar, behavior: 'instant' });
+  }, [evidenceTarget, v2]);
+  // ...and saving goes back to the step that now holds the evidence.
+  useEffect(() => {
+    if (!savedEvidence) return undefined;
+    const step = document.querySelector<HTMLElement>(`#reading-review-q-${savedEvidence.questionNumber} .wex-stage.is-current`);
+    // The button just used is gone: focus returns to the one that opened the passage.
+    if (savedEvidence.fromButton) step?.querySelector<HTMLElement>('.wex-evidence-actions button')?.focus({ preventScroll: true });
+    if (!savedEvidence.stacked) return undefined;
+    // The panel shows the evidence one render later.
+    let frame = 0;
+    let framesLeft = 30;
+    const reveal = () => {
+      const evidence = step?.querySelector('.wex-selection');
+      if (evidence) evidence.scrollIntoView({ behavior: 'instant', block: 'center' });
+      else if (framesLeft-- > 0) frame = requestAnimationFrame(reveal);
+    };
+    frame = requestAnimationFrame(reveal);
+    return () => cancelAnimationFrame(frame);
+  }, [savedEvidence]);
   const nextActions = useMemo(() => readingReviewNextActions(data, params), [data, params]);
   const showClassNextActions = Boolean(
     phase === 'ready'
@@ -895,15 +1032,37 @@ export function ReadingReviewWorkspace() {
     ownerKey: ownerKey || '',
   });
 
+  const filterGroup = data && !data.preview ? <div className="rr-filter" role="group" aria-label="Lọc kết quả câu hỏi">{([
+              ['wrong', v2 ? 'Chỉ câu sai' : 'Cần xem lại'], ['blank', 'Bỏ trống'], ['all', 'Tất cả'], ['correct', 'Đúng'],
+            ] as [ReviewFilter, string][]).map(([value, label]) => <button type="button" className={`rr-filter__button${v2 && value === 'wrong' ? ' rr-filter__only-wrong' : ''}${filter === value ? ' is-active' : ''}`} aria-pressed={filter === value} onClick={() => setFilter(v2 && value === 'wrong' && filter === 'wrong' ? 'all' : value)} key={value}>{label}</button>)}</div> : null;
+  const questionTotal = data ? data.review.length : 0;
+  // Clearing the error in the same step removes the button, so a second press has nothing to hit.
+  const reload = () => { setError(''); setPhase('loading'); setReloadToken((token) => token + 1); };
+
   return <>
+    {v2 ? <ReviewV2Head
+      skill="Reading"
+      skillHref="/reading"
+      page="Xem lại từng câu"
+      title={data?.title || null}
+      titleLang="en"
+      score={data && !data.preview ? `Đúng ${data.score ?? totals.correct} trên ${data.maxScore || questionTotal} câu` : null}
+      detail={!data ? null : data.preview
+        ? `${questionTotal} câu trong đề · Xem đáp án, trích đoạn nguồn và lời giải trước khi xuất bản.`
+        : `sai ${totals.incorrect} · bỏ trống ${totals.blank}`}
+      caption={!data || data.preview ? null
+        : data.bandEstimate != null ? `Band ước lượng ${data.bandEstimate}`
+          : data.module === 'general_training' ? 'General Training: chỉ có điểm thô, chưa quy ra band.' : 'Bài này không quy ra band.'}
+      back={back}
+    /> : null}
     <header className="exam-topbar rr-topbar" role={v2 ? undefined : 'banner'}>
-      <div className="rr-topbar__left">
+      {v2 ? null : <div className="rr-topbar__left">
         <a className="rr-back" href={back.href}>{back.label}</a>
         <span className="rr-test-label">{data?.title || 'Chữa bài'}</span>
-      </div>
+      </div>}
       <div className="rr-topbar__right">
         {data?.preview ? <p className="rr-preview-banner" role="status">XEM TRƯỚC — chưa ai làm bài này. Ô trả lời để trống và không có điểm; đáp án + giải thích là thật.</p> : null}
-        {data && !data.preview ? <div className="rr-topbar-summary" aria-live="polite">
+        {!v2 && data && !data.preview ? <div className="rr-topbar-summary" aria-live="polite">
           {data.module === 'general_training' && data.bandEstimate == null ? (
             <span className="rr-topbar-summary__band"><small>General Training</small>Điểm thô {data.score ?? '—'}/{data.maxScore}</span>
           ) : (
@@ -976,42 +1135,57 @@ export function ReadingReviewWorkspace() {
 
     {phase === 'loading' ? <MainTag className="exam-state-shell"><p className="exam-state-msg" role="status">Đang tải chữa bài…</p></MainTag> : null}
     {phase === 'empty' ? <MainTag className="exam-state-shell"><p className="exam-state-msg">Không tìm thấy bài làm để chữa.</p></MainTag> : null}
-    {phase === 'error' ? <MainTag className="exam-state-shell"><div className="reading-review-next-error" role="alert"><p className="exam-state-msg exam-state-msg--error">{error}</p><a href={back.href}>{back.label}</a></div></MainTag> : null}
+    {phase === 'error' ? <MainTag className="exam-state-shell"><div className="reading-review-next-error" role="alert"><p className="exam-state-msg exam-state-msg--error">{error}</p>
+      {canRetry ? <button type="button" className="rr-next__btn2" onClick={reload}>Thử lại</button> : null}
+      {v2 ? null : <a href={back.href}>{back.label}</a>}</div></MainTag> : null}
 
     {phase === 'ready' && data ? <>
-      <MainTag className="exam-split">
+      {v2 ? <>
+        <div className="rv-filters">{filterGroup}</div>
+        <ReviewPaneSwitch pane={pane} sourceLabel="Bài đọc" onPane={setPane} />
+      </> : null}
+      <MainTag className="exam-split" data-pane={v2 ? pane : undefined}>
         <PassagePane
           passage={passage}
           practiceReview={data.practiceReview}
-          onReturn={() => { const card = document.getElementById(`reading-review-q-${currentQuestion}`); card?.scrollIntoView({ behavior: 'instant', block: 'center' }); card?.querySelector<HTMLElement>('button')?.focus(); }}
+          onReturn={() => {
+            // The column must be on screen before the browser can scroll or focus in it.
+            flushSync(() => setPane('questions'));
+            const card = document.getElementById(`reading-review-q-${currentQuestion}`);
+            card?.scrollIntoView({ behavior: 'instant', block: 'center' });
+            card?.querySelector<HTMLElement>('button')?.focus();
+          }}
           mode={mode}
           highlight={highlight}
+          highlightScrolls={highlightScrolls}
           evidenceQuestion={evidenceTarget?.passageOrder === currentPart
             ? evidenceTarget.questionNumber : null}
           webExplanationAccess={data.webExplanationAccess}
           onMode={(next) => { setMode(next); setHighlight(null); }}
-          onEvidenceSelection={(selection) => {
+          onEvidenceSelection={(selection, fromButton) => {
             const target = evidenceTarget;
             if (!target || !readingEvidenceMatchesTarget(target, currentPart, selection)) {
               setEvidenceTarget(null);
               return;
             }
             setEvidenceSelections((previous) => ({ ...previous, [target.questionNumber]: selection }));
+            const stacked = isStacked(v2);
+            setHighlightScrolls(!stacked);
             setHighlight(selection.response.replace(/^.*?:\s*[“"]|[”"]$/g, ''));
             setEvidenceTarget(null);
+            setSavedEvidence({ questionNumber: target.questionNumber, stacked, fromButton });
+            setPane('questions');
           }}
         />
         <div className="exam-divider" aria-hidden="true" />
         <section className="exam-questions rr-review" aria-label="Chữa từng câu">
           {!data.preview ? <ReviewContextNotice value={data.contextSource} /> : null}
-          <header className="rr-review-header" ref={reviewHeaderRef}>
+          {v2 ? null : <header className="rr-review-header" ref={reviewHeaderRef}>
             <div><p className="rr-review-header__eyebrow">BÀN CHỮA BÀI</p><h1>Hiểu lỗi, sửa đúng cách</h1><p className="rr-review-header__copy">{data.preview
               ? `${data.review.length} câu trong đề · Xem đáp án, trích đoạn nguồn và lời giải trước khi xuất bản.`
               : `${totals.incorrect} câu sai · ${totals.blank} câu bỏ trống · ${totals.correct} câu đúng. ${readingReviewSummaryGuidance(totals)}`}</p></div>
-            {!data.preview ? <div className="rr-filter" role="group" aria-label="Lọc kết quả câu hỏi">{([
-              ['wrong', v2 ? 'Chỉ câu sai' : 'Cần xem lại'], ['blank', 'Bỏ trống'], ['all', 'Tất cả'], ['correct', 'Đúng'],
-            ] as [ReviewFilter, string][]).map(([value, label]) => <button type="button" className={`rr-filter__button${v2 && value === 'wrong' ? ' rr-filter__only-wrong' : ''}${filter === value ? ' is-active' : ''}`} aria-pressed={filter === value} onClick={() => setFilter(v2 && value === 'wrong' && filter === 'wrong' ? 'all' : value)} key={value}>{label}</button>)}</div> : null}
-          </header>
+            {filterGroup}
+          </header>}
           <div className="rr-review-tools">
             <span>Passage {currentPart} · {currentItems.length} câu đang hiển thị</span>
             <button type="button" className="rr-expand-all" aria-pressed={currentItems.length > 0 && currentItems.every((item: any) => expanded.has(item.q_num))} disabled={!currentItems.length} onClick={() => {
@@ -1024,7 +1198,7 @@ export function ReadingReviewWorkspace() {
               if (allOpen) setHighlight(null);
             }}>{currentItems.length > 0 && currentItems.every((item: any) => expanded.has(item.q_num)) ? 'Thu gọn tất cả' : 'Mở tất cả'}</button>
           </div>
-          {!data.preview ? <div className="exam-review-guide" aria-label="Cách chữa bài hiệu quả"><span><b>1</b><span><small>Quan sát</small>Tự tìm bằng chứng</span></span><span><b>2</b><span><small>Đối chiếu</small>So đáp án</span></span><span><b>3</b><span><small>Rút kinh nghiệm</small>Phân tích bẫy</span></span></div> : null}
+          {!v2 && !data.preview ? <div className="exam-review-guide" aria-label="Cách chữa bài hiệu quả"><span><b>1</b><span><small>Quan sát</small>Tự tìm bằng chứng</span></span><span><b>2</b><span><small>Đối chiếu</small>So đáp án</span></span><span><b>3</b><span><small>Rút kinh nghiệm</small>Phân tích bẫy</span></span></div> : null}
           <div className="rr-cards">{currentItems.length ? currentItems.map((item: any) => <QuestionCard
             item={item}
             expanded={expanded.has(item.q_num)}
@@ -1054,6 +1228,7 @@ export function ReadingReviewWorkspace() {
               setCurrentPart(item.passage_order);
               setMode('original');
               setHighlight(null);
+              setPane('source');
               setEvidenceTarget({
                 questionNumber: Number(item.q_num),
                 passageOrder: Number(item.passage_order),
@@ -1097,8 +1272,8 @@ export function ReadingReviewWorkspace() {
           ) : null}
         </section>
       </MainTag>
-      <footer className="exam-palette" role="navigation" aria-label="Chọn câu để chữa">
-        <div className="exam-palette__grid" role="group" aria-label={`${data.review.length} câu`}>{data.passages.map((part: any) => <div className="exam-palette__group" key={part.passage_order}>
+      <footer className="exam-palette" ref={v2 ? measureStrip : undefined} role="navigation" aria-label="Chọn câu để chữa">
+        <div className="exam-palette__grid" onFocus={v2 ? revealInRow : undefined} role="group" aria-label={`${data.review.length} câu`}>{data.passages.map((part: any) => <div className="exam-palette__group" key={part.passage_order}>
           <span className="exam-palette__group-label">Passage {part.passage_order}</span>
           <div className="exam-palette__group-btns">{data.review.filter((item: any) => item.passage_order === part.passage_order).map((item: any) => <button
             type="button"

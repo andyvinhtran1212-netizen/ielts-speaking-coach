@@ -97,5 +97,9 @@ Review lại 23/11 (delta): R150-1 đã sửa (#2518 `7ffe3cd5`, #2528 `dfae1e2d
 - Local verification (`origin/staging` @ `462a5bef23ab`, 03/12/2026; T001–T004 đã merge qua #2507/#2517/#2518/#2528/#2586/#2651/#2659/#2851/#2873, T004a còn mở):
   - `node --test` (`exam-room-*.test.mjs` + `writing-draft*.test.mjs`): `89/89` passed (`0` failed, `0` skipped).
   - Vitest `0066..0073` (`25/25` files, kèm `library-frame.test.tsx` = `26/26`): `458/458` passed (`452/452` cho riêng `0066..0073`, `0` failed).
+- Mục 528 (22/12/2026, nền `f5a3b866d`), bản build production cục bộ, API giả lập: `tests/reading-native/exam-room-split-scroll.spec.js` `12/12`.
+  - Khi hai cột là toàn bộ phòng (`data-fit`), trang cao đúng một màn, mỗi cột cuộn riêng, thanh trên và dưới đứng yên: 1280x720, 1366x768, 1920x1080, 911x512 (1366x768 phóng 150%), nhúng 1280x620, 390x844, 390x664, và khi mất mạng.
+  - Hết giờ thì bỏ khoá để khung kết quả cuộn được. Cửa sổ cao từ 480px trở xuống và iOS 15.0–15.3 (không có `:has()`) vẫn cuộn cả trang.
+  - Chưa kiểm: phòng Writing (mục 503), Safari, bàn phím trên điện thoại thật.
 - Staging SHA and checks: PENDING (chờ bật cờ `exam_room` / nghiệm thu `NT` qua các spec trình 0067–0073).
 - Production verification: PENDING (N/A cho tới khi một spec trình bật production).

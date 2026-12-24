@@ -2,7 +2,7 @@
 .browse-shell .subpage-header { margin-bottom: var(--av-space-4); }
 .browse-hero { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--av-space-8); padding: clamp(24px, 4vw, 42px); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-xl); background: var(--av-surface-card); box-shadow: var(--av-shadow-sm); }
 .browse-hero > div { max-width: 720px; }
-.browse-eyebrow { margin: 0 0 var(--av-space-2); color: var(--av-brand-teal-700); font-size: var(--av-fs-xs); font-weight: var(--av-fw-bold); letter-spacing: var(--av-tracking-widest); text-transform: uppercase; }
+.browse-eyebrow { margin: 0 0 var(--av-space-2); color: var(--av-primary); font-size: var(--av-fs-xs); font-weight: var(--av-fw-bold); letter-spacing: var(--av-tracking-widest); text-transform: uppercase; }
 .browse-hero h1 { margin: 0; color: var(--av-text-primary); font-size: clamp(2rem, 4.5vw, 3.35rem); line-height: 1.02; letter-spacing: -.045em; }
 .browse-hero p:not(.browse-eyebrow) { max-width: 62ch; margin: var(--av-space-4) 0 0; color: var(--av-text-secondary); font-size: var(--av-fs-base); line-height: var(--av-lh-relaxed); }
 .browse-hero > a { display: inline-flex; min-height: 44px; align-items: center; gap: var(--av-space-2); flex: 0 0 auto; padding: 0 var(--av-space-4); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); color: var(--av-text-primary); font-size: var(--av-fs-sm); font-weight: var(--av-fw-semibold); text-decoration: none; }

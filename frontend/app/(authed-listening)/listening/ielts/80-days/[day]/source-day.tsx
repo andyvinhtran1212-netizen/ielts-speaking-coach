@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { ListeningSourceBlock } from '@/components/listening-source-block';
 import { ListeningSourceSupplement } from '@/components/listening-source-supplement';
@@ -10,13 +10,22 @@ import { sourceCollectionContext, sourceCollectionHref, sourceDayHref } from '@/
 import type { ListeningSourceDayWire } from '@/lib/listening-source-collection-api';
 import { useListeningSource } from '@/lib/use-listening-source';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { LISTENING_PRACTICE_SURFACE } from '@/lib/listening-programme-answer-queue.mjs';
 import { SourceLoadError } from '../source-collection';
+import styles from './source-day-room.module.css';
+
+const noSubscription = () => () => {};
 
 export function ListeningSourceDay({ day }: { day: number }) {
   const context = sourceCollectionContext(useSearchParams());
   const { status, user } = useAuth();
   const { state, retry } = useListeningSource<ListeningSourceDayWire>(`/api/listening/source-collections/80-days/days/${day}`);
-  return <main className="source-shell">
+  // `.source-shell button` repaints every button below it, the practice room's included ("Hoàn thành và xem lại"
+  // became white on white). With a room on the page the same frame comes from a class that leaves the room alone.
+  const roomOn = useSyncExternalStore(noSubscription, () => examRoomEnabled(LISTENING_PRACTICE_SURFACE), () => false);
+  const withRoom = roomOn && state.status === 'ready' && state.data.parts.some((part) => part.form);
+  return <main className={withRoom ? styles.shell : 'source-shell'}>
     <a className="source-back" href={sourceCollectionHref(context)}>← 80 ngày Listening</a>
     {state.status === 'loading' ? <p className="source-notice" role="status">Đang tải ngày {day}…</p> : state.status === 'error' ? <SourceLoadError code={state.code} retry={retry} /> : <DayWorkspace key={JSON.stringify([day, status, user?.id, state.data.manifest_sha256])} data={state.data} />}
     <nav className="source-day-navigation" aria-label="Chuyển ngày">{day > 1 ? <a href={sourceDayHref(day - 1, context)}>← Ngày {day - 1}</a> : <span />}{day < 80 ? <a href={sourceDayHref(day + 1, context)}>Ngày {day + 1} →</a> : null}</nav>

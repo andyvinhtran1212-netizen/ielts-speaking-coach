@@ -9,7 +9,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 const PAGE_LIMIT = 24;
 
-const ACCENT_LABELS: Record<string, string> = {
+export const ACCENT_LABELS: Record<string, string> = {
   us_general: 'US General',
   uk_rp: 'UK RP',
   au: 'Australian',
@@ -24,7 +24,7 @@ export function listeningAccentLabel(accent: string | null | undefined): string 
   return Object.hasOwn(ACCENT_LABELS, key) ? ACCENT_LABELS[key] : 'Khác';
 }
 
-const MODE_LINKS = [
+export const MODE_LINKS = [
   ['dictation', 'Chép chính tả', '/listening/dictation'],
   ['gist', 'Ý chính', '/listening/gist'],
   ['true_false', 'Đúng/Sai', '/listening/tf'],
@@ -57,7 +57,7 @@ interface RawContent {
   practice_test_type?: unknown;
 }
 
-interface ListeningContent {
+export interface ListeningContent {
   key: string;
   id: string;
   title: string;
@@ -88,7 +88,7 @@ function displayValue(value: unknown): string | null {
   return text || null;
 }
 
-function normalizeItems(items: unknown[]): ListeningContent[] {
+export function normalizeItems(items: unknown[]): ListeningContent[] {
   return items.flatMap((value) => {
     const raw: RawContent = value && typeof value === 'object' ? value : {};
     const id = textValue(raw.id);

@@ -10,7 +10,8 @@ import { WritingExamRoom } from '@/app/(authed-writing)/writing/dashboard/writin
 import { signOutDisplaced } from '@/lib/auth/displaced-sign-out';
 import { resetDraftSavers, saveAllDrafts } from '@/lib/auth/draft-savers.mjs';
 import { takeDisplaced } from '@/lib/auth/session-claim.mjs';
-import { readWritingCopy, writeWritingCopy } from '@/lib/writing-exam-room-model.mjs';
+import { readWritingCopy, writeWritingCopy, writingRoomReturnHref } from '@/lib/writing-exam-room-model.mjs';
+import { keepLocalDraft, readLocalDraft } from '@/lib/writing-local-draft.mjs';
 
 const A = 'asg-1';
 const ACCOUNT = 'user-1';
@@ -24,17 +25,19 @@ let api: { patchWith: ReturnType<typeof vi.fn>; postWith: ReturnType<typeof vi.f
 let notices: string[];
 const rooms: Array<{ dispose: () => void }> = [];
 
-function setup(opts: { server?: string; storage?: Storage | null; data?: any; gate?: Promise<unknown>; runSpellCheck?: (text: string) => Promise<any[]> } = {}) {
+function setup(opts: { server?: string; storage?: Storage | null; data?: any; gate?: Promise<unknown>; runSpellCheck?: (text: string) => Promise<any[]>; returnHref?: string; onClosed?: (byLearner: boolean) => void; isDead?: () => boolean; reconcile?: RoomHost['reconcile'] } = {}) {
   const host: RoomHost = {
-    api, accountId: ACCOUNT, isDead: () => false,
+    api, accountId: ACCOUNT, isDead: opts.isDead ?? (() => false),
     preflight: async () => { await opts.gate; return ({ kind: 'ready', data: opts.data ?? base(opts.server ?? ''), timer: null }); },
-    reconcile: async () => null,
+    reconcile: opts.reconcile ?? (async () => null),
     refreshLists: async () => {},
     pageNotice: (_k, m) => { notices.push(m); },
     runSpellCheck: opts.runSpellCheck ?? (async () => []),
     storage: () => (opts.storage === undefined ? window.localStorage : opts.storage),
+    tabStorage: () => window.sessionStorage,
+    returnHref: () => opts.returnHref ?? null,
   };
-  const controller = createWritingRoomController(host, A, () => {});
+  const controller = createWritingRoomController(host, A, opts.onClosed ?? (() => {}));
   render(<WritingExamRoom controller={controller} />);
   controller.start();
   rooms.push(controller);
@@ -81,10 +84,12 @@ it('FR-004 / FR-002: counter uses the open Task target and keeps the legacy ids'
 it('FR-005: short essay → short box → submit box → exactly one submit, no confirm()', async () => {
   setup();
   await writable();
-  fireEvent.change(area(), { target: { value: 'a short essay of seven words' } });
+  const essay = Array.from({ length: 100 }, (_, i) => `w${i}`).join(' ');
+  fireEvent.change(area(), { target: { value: essay } });
   fireEvent.click(document.getElementById('modal-btn-submit')!);
   const keepWriting = await screen.findByRole('button', { name: 'Viết tiếp' });
-  expect(screen.getByRole('dialog', { name: /Nộp chấm khi bài mới có 6 từ\?/ })).toBeTruthy();
+  expect(screen.getByRole('dialog', { name: /Nộp chấm khi bài mới có 100 từ\?/ })).toBeTruthy();
+  expect(screen.getByText('Task này cần ít nhất 250 từ. Nộp ít hơn có thể bị trừ điểm.')).toBeTruthy();
   fireEvent.click(keepWriting);
   expect(api.postWith).not.toHaveBeenCalled();
   fireEvent.click(document.getElementById('modal-btn-submit')!);
@@ -95,8 +100,44 @@ it('FR-005: short essay → short box → submit box → exactly one submit, no 
   await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(1));
   const [path, body] = api.postWith.mock.calls[0];
   expect(path).toBe('/api/writing/my-assignments/asg-1/submit');
-  expect(body.essay_text).toBe('a short essay of seven words');
+  expect(body.essay_text).toBe(essay);
   expect(api.postWith.mock.calls[0][3]).toEqual({ noRedirect: true });
+});
+
+// WRITING-UNDER-100-WARNING-1 (D-695): under the server's grading minimum there is one box, and it is the last.
+it.each([
+  ['99 words', Array.from({ length: 99 }, (_, i) => `w${i}`).join(' '), 'Bài mới có 99 từ',
+    'Bài dưới 100 từ sẽ không được chấm, và nộp rồi thì không sửa được.'],
+  ['101 words on screen, 99 for the server', `${Array.from({ length: 97 }, (_, i) => `w${i}`).join(' ')} city\u2014life work\u2014play`, 'Bài này dưới 100 từ',
+    'Bài này dưới 100 từ theo cách đếm của máy chủ. Bài sẽ không được chấm, và nộp rồi thì không sửa được.'],
+  // Past the Task minimum on screen, so only the server's count can catch it.
+  ['255 words on screen, 85 for the server', Array.from({ length: 85 }, (_, i) => `a${i}\u2014b\u2014c`).join(' '), 'Bài này dưới 100 từ',
+    'Bài này dưới 100 từ theo cách đếm của máy chủ. Bài sẽ không được chấm, và nộp rồi thì không sửa được.'],
+])('FR-005: %s → "not graded" box; "Viết tiếp" sends nothing, "Vẫn nộp" submits at once', async (_name, essay, title, body) => {
+  setup();
+  await writable();
+  fireEvent.change(area(), { target: { value: essay } });
+  fireEvent.click(document.getElementById('modal-btn-submit')!);
+  expect(await screen.findByRole('dialog', { name: title })).toBeTruthy();
+  expect(screen.getByText(body)).toBeTruthy();
+  expect(screen.queryByText(/có thể bị trừ điểm/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Viết tiếp' }));
+  expect(api.postWith).not.toHaveBeenCalled();
+  await waitFor(() => expect(document.activeElement).toBe(area()));
+  fireEvent.click(document.getElementById('modal-btn-submit')!);
+  fireEvent.click(await screen.findByRole('button', { name: 'Vẫn nộp' }));
+  expect(screen.queryByText('Sau khi nộp bạn không sửa được bài.')).toBeNull();
+  await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(1));
+  expect(api.postWith.mock.calls[0][1].essay_text).toBe(essay);
+});
+
+it('FR-005: 98 words and two lone dashes are graded, so the usual short box is shown', async () => {
+  setup();
+  await writable();
+  fireEvent.change(area(), { target: { value: `${Array.from({ length: 98 }, (_, i) => `w${i}`).join(' ')} - -` } });
+  fireEvent.click(document.getElementById('modal-btn-submit')!);
+  expect(await screen.findByRole('dialog', { name: /Nộp chấm khi bài mới có 98 từ\?/ })).toBeTruthy();
+  expect(screen.queryByText(/sẽ không được chấm/)).toBeNull();
 });
 
 it('FR-005: a long enough essay skips the short box', async () => {
@@ -295,6 +336,48 @@ it('FR-009: server unchanged since the copy → copy is used without asking and 
   await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
 });
 
+const tabDraft = (text: string, base: string | null, now = Date.now()) =>
+  keepLocalDraft(window.sessionStorage, { accountId: ACCOUNT, assignmentId: A, text, base, now });
+const tabCopy = () => readLocalDraft(window.sessionStorage, ACCOUNT, A);
+const roomCopy = () => readWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A });
+
+it('a draft the old editor kept in this tab opens in the room and is uploaded', async () => {
+  tabDraft('typed in the old editor', '2026-11-30T08:00:00Z');
+  api.getWith.mockResolvedValue({ draft: { draft_text: 'base' } });
+  setup({ server: 'base' });
+  await waitFor(() => expect(area().value).toBe('typed in the old editor'));
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+  expect(api.patchWith.mock.calls[0][1]).toEqual({ draft_text: 'typed in the old editor' });
+  await waitFor(() => expect(roomCopy()).toBeNull());
+  expect(tabCopy()).toBeNull();
+});
+
+it('an old-editor draft typed on another server version asks, and nothing is sent before the choice', async () => {
+  tabDraft('typed in the old editor', '2026-11-29T08:00:00Z');
+  setup({ server: 'newer on the server' });
+  await screen.findByRole('dialog', { name: 'Viết tiếp bản nháp còn trên máy này?' });
+  expect(area().value).toBe('newer on the server');
+  expect(api.patchWith).not.toHaveBeenCalled();
+  expect(roomCopy()?.text).toBe('typed in the old editor');
+});
+
+it('when both editors left a copy, the newer is used and the other is not deleted', async () => {
+  const now = Date.now();
+  writeWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A, text: 'older room text', baseText: 'base', now: now - 60_000 });
+  tabDraft('newer old-editor text', '2026-11-30T08:00:00Z', now - 1000);
+  api.getWith.mockResolvedValue({ draft: { draft_text: 'base' } });
+  setup({ server: 'base' });
+  await waitFor(() => expect(area().value).toBe('newer old-editor text'));
+  expect(tabCopy()?.text).toBe('older room text');
+});
+
+it('an old-editor draft stays where it is when this device cannot keep the room copy', async () => {
+  tabDraft('typed in the old editor', null);
+  setup({ server: 'base', storage: null });
+  await screen.findByRole('dialog', { name: 'Viết tiếp bản nháp còn trên máy này?' });
+  expect(tabCopy()?.text).toBe('typed in the old editor');
+});
+
 it('FR-010: saved → closes at once; unsaved with a readable copy → keep button; unwritable copy → only stay', async () => {
   api.patchWith.mockRejectedValue(Object.assign(new Error('net'), { status: 500 }));
   const c = setup();
@@ -486,9 +569,9 @@ it('D-125: Sửa tiếp returns to editor, short essay skips structure box, and 
   await waitFor(() => expect(screen.queryByText('Soát nhanh bố cục trước khi nộp')).toBeNull());
 
   // Short 1-paragraph essay shows only short box, never structure box.
-  fireEvent.change(area(), { target: { value: 'short single paragraph' } });
+  fireEvent.change(area(), { target: { value: Array.from({ length: 120 }, (_, i) => `w${i}`).join(' ') } });
   fireEvent.click(document.getElementById('modal-btn-submit')!);
-  expect(await screen.findByRole('dialog', { name: /Nộp chấm khi bài mới có 3 từ\?/ })).toBeTruthy();
+  expect(await screen.findByRole('dialog', { name: /Nộp chấm khi bài mới có 120 từ\?/ })).toBeTruthy();
   expect(screen.queryByText('Soát nhanh bố cục trước khi nộp')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Vẫn nộp chấm' }));
   expect(await screen.findByText('Sau khi nộp bạn không sửa được bài.')).toBeTruthy();
@@ -562,4 +645,137 @@ it('D-125 paired fixtures: Task 1 Academic & Task 2 treat essays with and withou
     cleanup();
     rooms.splice(0).forEach((room) => room.dispose());
   }
+});
+
+it('WR-T1-MAP-WIKI-1 (#157): shows Task 1 grammar links only for untimed task1_academic assignments', async () => {
+  const cases = [
+    { taskType: 'task1_academic', isTimed: false, visible: true },
+    { taskType: 'task1_academic', isTimed: true, visible: false },
+    { taskType: 'task2', isTimed: false, visible: false },
+    { taskType: 'task1_general', isTimed: false, visible: false },
+  ];
+  for (const c of cases) {
+    setup({
+      data: {
+        assignment: {
+          id: A,
+          name: 'Bài thử',
+          writing_prompts: { task_type: c.taskType, title: 'Đề', prompt_text: 'Viết.' },
+        },
+        draft: { draft_text: '', updated_at: '2026-11-30T08:00:00Z' },
+        timer: c.isTimed
+          ? { is_timed: true, time_limit_minutes: 20, time_remaining_seconds: 900, is_expired: false }
+          : { is_timed: false },
+      },
+    });
+    await writable();
+    const block = screen.queryByLabelText('Ngôn ngữ cho Task 1');
+    if (c.visible) {
+      expect(block).toBeTruthy();
+      const hrefs = Array.from(block!.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+      expect(hrefs).toEqual([
+        '/grammar/grammar-for-writing/grammar-in-task1',
+        '/grammar/grammar-for-writing/task1-trend-grammar',
+        '/grammar/grammar-for-writing/task1-map-grammar',
+      ]);
+      for (const a of Array.from(block!.querySelectorAll('a'))) {
+        expect(a.getAttribute('target')).toBe('_blank');
+      }
+    } else {
+      expect(block).toBeNull();
+    }
+    cleanup();
+    rooms.splice(0).forEach((room) => room.dispose());
+  }
+});
+
+// Item 551: with the new learner UI on, the page under the room is the old one.
+it('551: the way back is the class screens when the page was opened from there, else Writing', () => {
+  const origin = 'https://app.test';
+  expect(writingRoomReturnHref(origin + '/course/assigned?tab=1', origin)).toBe('/course/assigned');
+  expect(writingRoomReturnHref(origin + '/course', origin)).toBe('/course/assigned');
+  expect(writingRoomReturnHref(origin + '/courses', origin)).toBe('/writing/dashboard');
+  expect(writingRoomReturnHref(origin + '/home', origin)).toBe('/writing/dashboard');
+  expect(writingRoomReturnHref('https://other.test/course/assigned', origin)).toBe('/writing/dashboard');
+  expect(writingRoomReturnHref('', origin)).toBe('/writing/dashboard');
+});
+
+it('551: a submit is confirmed inside the room, and its own close then leaves', async () => {
+  const onClosed = vi.fn();
+  const controller = setup({ server: 'Bài đã viết xong.', returnHref: '/course/assigned', onClosed });
+  await writable();
+  await act(async () => { await controller.submit(); });
+  expect(onClosed).not.toHaveBeenCalled();
+  expect(document.querySelector('[data-outcome="confirmed"]')?.textContent).toContain('đã được lưu và nộp');
+  expect(document.body.textContent).toContain('Giáo viên sẽ duyệt và trả bài');
+  expect(area().readOnly).toBe(true);
+  fireEvent.click(document.getElementById('modal-close')!);
+  await waitFor(() => expect(onClosed).toHaveBeenCalledWith(true));
+  expect(api.postWith).toHaveBeenCalledTimes(1);
+});
+
+it('551: a flagged essay still closes the room onto the page that carries the warning', async () => {
+  (window as any).WritingSubmitReceipt.normalizeAck = () => ({ isFlagged: true, message: 'Bài bị đánh dấu.' });
+  const onClosed = vi.fn();
+  const controller = setup({ server: 'Bài đã viết xong.', returnHref: '/course/assigned', onClosed });
+  await writable();
+  await act(async () => { await controller.submit(); });
+  expect(onClosed).toHaveBeenCalledWith(false);
+  expect(notices.join(' ')).toContain('Bài bị đánh dấu.');
+});
+
+it.each([['a new screen to go to', '/course/assigned'], ['no new screen', undefined]])(
+  '503: a flagged timed essay says so inside the room (%s)', async (_name, returnHref) => {
+    (window as any).WritingSubmitReceipt.normalizeAck = () => ({ isFlagged: true, message: 'Bài bị đánh dấu.' });
+    const timed = { is_timed: true, time_limit_minutes: 40, time_remaining_seconds: 600, is_expired: false };
+    const onClosed = vi.fn();
+    const controller = setup({ data: base('Bài viết ngắn.', timed), returnHref, onClosed });
+    await writable();
+    await act(async () => { await controller.submit(); });
+    expect(onClosed).not.toHaveBeenCalled();
+    const text = 'Bài bị đánh dấu. Nếu bạn nghĩ đây là lỗi, vui lòng liên hệ giáo viên.';
+    const box = await screen.findByRole('dialog', { name: 'Bài đã nộp nhưng không được chấm' });
+    expect(box.textContent).toContain(text);
+    fireEvent.click(screen.getByRole('button', { name: 'Đã hiểu' }));
+    expect(screen.queryByRole('button', { name: 'Đã hiểu' })).toBeNull();
+    expect(document.getElementById('submit-modal')!.textContent).toContain(text);
+    expect(notices.join(' ')).toContain('Bài bị đánh dấu.');
+  });
+
+it('503: an earlier warning does not turn a normal timed submit into "not marked"', async () => {
+  (window as any).WritingSubmitReceipt.begin = () => ({ essayText: 'Bản nộp lần trước.', requestId: '11111111-1111-4111-8111-111111111111' });
+  const timed = { is_timed: true, time_limit_minutes: 40, time_remaining_seconds: 600, is_expired: false };
+  const controller = setup({ data: base('Bài viết đủ.', timed) });
+  await writable();
+  await act(async () => { await controller.submit(); });
+  expect(controller.getSnapshot()).toMatchObject({ outcome: 'confirmed', notice: null });
+  expect(screen.queryByRole('button', { name: 'Đã hiểu' })).toBeNull();
+});
+
+it('503: a flagged essay found by reconciling is not reported as a plain success', async () => {
+  const timed = { is_timed: true, time_limit_minutes: 40, time_remaining_seconds: 600, is_expired: false };
+  api.postWith.mockRejectedValue(new Error('network'));
+  const controller = setup({ data: base('Bài viết ngắn.', timed), reconcile: async () => ({ isFlagged: true, message: 'Bài bị đánh dấu.' }) });
+  await writable();
+  await act(async () => { await controller.submit(); });
+  expect(document.getElementById('submit-modal')!.textContent).toContain('Bài bị đánh dấu.');
+  expect(notices.join(' ')).not.toContain('nộp thành công');
+});
+
+it('551: without a new screen the submit closes the room as before', async () => {
+  const onClosed = vi.fn();
+  const controller = setup({ server: 'Bài đã viết xong.', onClosed });
+  await writable();
+  await act(async () => { await controller.submit(); });
+  expect(onClosed).toHaveBeenCalledWith(false);
+});
+
+it('551: Back out of the page right after typing keeps that text on this machine', async () => {
+  let pageGone = false;
+  const controller = setup({ server: 'Bản đã lưu.', isDead: () => pageGone });
+  await writable();
+  fireEvent.change(area(), { target: { value: 'Bản đã lưu. Chữ vừa gõ.' } });
+  pageGone = true;
+  controller.dispose();
+  expect(readWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A })?.text).toBe('Bản đã lưu. Chữ vừa gõ.');
 });

@@ -22,6 +22,7 @@ related_pages:
 - past-perfect
 - past-simple
 - complex-sentence
+- say-tell-speak-talk
 compare_with: []
 order: 6
 status: complete

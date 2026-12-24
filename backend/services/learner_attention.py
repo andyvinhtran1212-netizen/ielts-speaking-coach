@@ -30,7 +30,8 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Iterable, Optional
+from time import perf_counter
+from typing import Any, Callable, Iterable, Optional
 
 from database import supabase_admin
 from services import test_data_visibility
@@ -191,8 +192,19 @@ def _archived_cohorts(cohort_ids: set[str]) -> set[str]:
     return found
 
 
+def _timed(timings: Any, name: str, fn: Callable[[], Any]) -> Any:
+    if timings is None:
+        return fn()
+    start = perf_counter()
+    try:
+        return fn()
+    finally:
+        timings.add(name, (perf_counter() - start) * 1000.0)
+
+
 def class_work(student_ids: Iterable[str], now: datetime,
-               cohort_ids: Optional[frozenset[str]] = None) -> dict[str, list[dict[str, Any]]]:
+               cohort_ids: Optional[frozenset[str]] = None,
+               *, timings: Any = None, metric_prefix: str = "cw") -> dict[str, list[dict[str, Any]]]:
     """Every published class assignment item of each student, with its
     effective hand-in time: the ledger ``submitted_at``, or durable on-time
     evidence when the ledger write failed (see :func:`_evidence_at`). A
@@ -214,27 +226,44 @@ def class_work(student_ids: Iterable[str], now: datetime,
     ids = list(dict.fromkeys(str(s) for s in student_ids if s))
     if cohort_ids is not None and not cohort_ids:
         return {sid: [] for sid in ids}
-    items = _read_items(ids)
-    writing_rows = _read_writing_assignments(ids, cohort_ids) if ids else []
+    sub_pfx = f"sub_{metric_prefix}_"
+    n_pfx = f"n_{metric_prefix}_"
+    items = _timed(timings, f"{sub_pfx}items", lambda: _read_items(ids))
+    writing_rows = (
+        _timed(timings, f"{sub_pfx}writing", lambda: _read_writing_assignments(ids, cohort_ids))
+        if ids else []
+    )
+    if timings is not None:
+        timings.add(f"{n_pfx}items", len(items))
     assignment_ids = list({str(i["assignment_id"]) for i in items if i.get("assignment_id")})
-    assignments: dict[str, dict] = {}
-    for offset in range(0, len(assignment_ids), _ID_CHUNK):
-        chunk = assignment_ids[offset:offset + _ID_CHUNK]
 
-        def build(c=chunk):
-            q = supabase_admin.table("class_assignments").select(
-                "id, cohort_id, title, skill, due_at, status, content_config").in_("id", c)
-            if cohort_ids is not None:
-                q = q.in_("cohort_id", sorted(cohort_ids))
-            return q.order("id")
+    def _read_assignments() -> dict[str, dict]:
+        found: dict[str, dict] = {}
+        for offset in range(0, len(assignment_ids), _ID_CHUNK):
+            chunk = assignment_ids[offset:offset + _ID_CHUNK]
 
-        for row in _paged(build):
-            if row.get("status") == "published":
-                assignments[str(row["id"])] = row
+            def build(c=chunk):
+                q = supabase_admin.table("class_assignments").select(
+                    "id, cohort_id, title, skill, due_at, status, content_config").in_("id", c)
+                if cohort_ids is not None:
+                    q = q.in_("cohort_id", sorted(cohort_ids))
+                return q.order("id")
+
+            for row in _paged(build):
+                if row.get("status") == "published":
+                    found[str(row["id"])] = row
+        return found
+
+    assignments = _timed(timings, f"{sub_pfx}assignments", _read_assignments) if assignment_ids else {}
     cohort_refs = {str(a.get("cohort_id")) for a in assignments.values() if a.get("cohort_id")}
     cohort_refs |= {str(w.get("cohort_id")) for w in writing_rows if w.get("cohort_id")}
-    archived = _archived_cohorts(cohort_refs) if cohort_refs else set()
+    archived = (
+        _timed(timings, f"{sub_pfx}cohorts", lambda: _archived_cohorts(cohort_refs))
+        if cohort_refs else set()
+    )
     assignments = {k: a for k, a in assignments.items() if str(a.get("cohort_id")) not in archived}
+    if timings is not None:
+        timings.add(f"{n_pfx}assignments", len(assignments))
     writing_rows = [
         w for w in writing_rows
         if str(w.get("cohort_id") or "") not in archived and _parse(w.get("deadline")) is not None
@@ -243,23 +272,40 @@ def class_work(student_ids: Iterable[str], now: datetime,
         str(w["prompt_id"]) for w in writing_rows
         if not w.get("name") and w.get("prompt_id")
     ]
-    prompt_titles = _writing_prompt_titles(missing_title_prompts) if missing_title_prompts else {}
+    prompt_titles = (
+        _timed(timings, f"{sub_pfx}prompts", lambda: _writing_prompt_titles(missing_title_prompts))
+        if missing_title_prompts else {}
+    )
     items = [i for i in items if str(i.get("assignment_id")) in assignments]
     unledgered = [str(i["id"]) for i in items if not i.get("submitted_at") and i.get("id")]
+    if timings is not None:
+        timings.add(f"{n_pfx}unledgered", len(unledgered))
     skill_of = {str(i["id"]): assignments[str(i["assignment_id"])].get("skill") for i in items}
     lesson = {i for i in unledgered if skill_of.get(i) == "course"}
     others = [i for i in unledgered if i not in lesson]
-    evidence = _evidence_at(others) if others else {}
+    evidence = _timed(timings, f"{sub_pfx}spk_ev", lambda: _evidence_at(others)) if others else {}
     if others:
         from services.class_assignment_service import test_attempt_handins
 
         pending = [{"id": str(i["id"]), "assignment_id": str(i["assignment_id"])}
                    for i in items if str(i["id"]) in set(others)]
-        for item_id, hit in test_attempt_handins(supabase_admin, list(assignments.values()), pending).items():
+        handins = _timed(
+            timings,
+            f"{sub_pfx}handins",
+            lambda: test_attempt_handins(supabase_admin, list(assignments.values()), pending),
+        )
+        for item_id, hit in handins.items():
             at = _parse(hit.get("when"))
             if at is not None and (item_id not in evidence or at < evidence[item_id]):
                 evidence[item_id] = at
-    lesson_work = _evidence_at(sorted(lesson), tuple((t, c, None) for t, c in _LESSON_WORK)) if lesson else {}
+    lesson_work = (
+        _timed(
+            timings,
+            f"{sub_pfx}lesson_ev",
+            lambda: _evidence_at(sorted(lesson), tuple((t, c, None) for t, c in _LESSON_WORK)),
+        )
+        if lesson else {}
+    )
 
     out: dict[str, list[dict[str, Any]]] = {sid: [] for sid in ids}
     for item in items:
@@ -303,11 +349,12 @@ def class_work(student_ids: Iterable[str], now: datetime,
 
 
 def assignment_history(student_ids: Iterable[str], now: datetime,
-                       cohort_ids: Optional[frozenset[str]] = None) -> dict[str, AssignmentHistory]:
+                       cohort_ids: Optional[frozenset[str]] = None,
+                       *, timings: Any = None, metric_prefix: str = "cw") -> dict[str, AssignmentHistory]:
     """The deadline-passed rows of :func:`class_work`, per student, newest
     deadline first. An unconfirmed row is left out and marks the history
     undecided."""
-    work = class_work(student_ids, now, cohort_ids)
+    work = class_work(student_ids, now, cohort_ids, timings=timings, metric_prefix=metric_prefix)
     out = {sid: AssignmentHistory() for sid in work}
     for sid, rows in work.items():
         for row in rows:
@@ -656,7 +703,7 @@ _UNREAD = object()
 def compute(learners: Iterable[dict[str, Any]], thresholds: Optional[dict[str, Optional[int]]],
             *, now: Optional[datetime] = None, history: Any = _UNREAD,
             hide_test: bool = False, include_band_drop: bool = True,
-            include_commerce: bool = False) -> AttentionResult:
+            include_commerce: bool = False, timings: Any = None) -> AttentionResult:
     """Reasons for each learner.
 
     ``learners``: ``{key, student_id?, user_id?, last_active_at?,
@@ -679,7 +726,7 @@ def compute(learners: Iterable[dict[str, Any]], thresholds: Optional[dict[str, O
     if history is _UNREAD:
         student_ids = [p["student_id"] for p in people if p.get("student_id")]
         try:
-            history = assignment_history(student_ids, now) if student_ids else {}
+            history = assignment_history(student_ids, now, timings=timings) if student_ids else {}
         except Exception as exc:
             logger.warning("learner_attention: assignment history unavailable (%s)", type(exc).__name__)
             history = None
@@ -704,14 +751,22 @@ def compute(learners: Iterable[dict[str, Any]], thresholds: Optional[dict[str, O
         student_ids = [str(p["student_id"]) for p in people if p.get("student_id")]
         if user_ids:
             try:
-                speaking_scores = _read_speaking_scores(user_ids, cutoff_iso, hide_test=hide_test)
+                speaking_scores = _timed(
+                    timings,
+                    "sub_spk_scores",
+                    lambda: _read_speaking_scores(user_ids, cutoff_iso, hide_test=hide_test),
+                )
             except Exception as exc:
                 logger.warning("learner_attention: speaking scores unavailable (%s)", type(exc).__name__)
                 scores_failed.add("speaking")
                 failed.append("speaking")
         if student_ids:
             try:
-                writing_scores = _read_writing_scores(student_ids, cutoff_iso, hide_test=hide_test)
+                writing_scores = _timed(
+                    timings,
+                    "sub_wrt_scores",
+                    lambda: _read_writing_scores(student_ids, cutoff_iso, hide_test=hide_test),
+                )
             except Exception as exc:
                 logger.warning("learner_attention: writing scores unavailable (%s)", type(exc).__name__)
                 scores_failed.add("writing")

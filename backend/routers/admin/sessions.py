@@ -23,6 +23,7 @@ from services.class_assignment_service import sync_class_item_score
 from services.errors import clip_user_value, clip_user_values, new_ref, safe_error
 from services.core_attempt_observation import bind_owned_attempt, note_operation_failure, observe_operation
 from services import admin_dashboard, ai_usage_logger, class_archive_service, test_data_visibility
+from services.active_player_lifecycle import is_resume_active
 from services.recording_audio import attach_playback_urls, recording_path
 from services.claude_grader import grade_response as _claude_grade
 from services.grading_telemetry import log_fallback_events
@@ -89,6 +90,7 @@ async def admin_list_sessions(
         supabase_admin.table("sessions")
         .select(
             "id, user_id, mode, part, topic, status, started_at, completed_at, "
+            "resume_expires_at, "
             "overall_band, band_fc, band_lr, band_gra, band_p, "
             "error_code, error_message, failed_step, last_error_at, pdf_status"
         )
@@ -142,6 +144,7 @@ async def admin_list_sessions(
         # An empty email and a failed enrichment query are different truths.
         # The admin UI must not present an outage as "this user has no email".
         s["user_lookup_failed"] = user_lookup_failed
+        s["resume_active"] = is_resume_active(s)
 
     return sessions
 
@@ -176,6 +179,7 @@ async def admin_get_session(
         raise HTTPException(404, "Session không tồn tại")
 
     session = s_res.data[0]
+    session["resume_active"] = is_resume_active(session)
 
     # A full-test session is only one part of the canonical attempt. Resolve the
     # other parts server-side instead of relying on non-existent p2/p3 columns

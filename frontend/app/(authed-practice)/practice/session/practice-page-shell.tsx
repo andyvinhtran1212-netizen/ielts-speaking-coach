@@ -19,6 +19,7 @@ import {
 } from 'react';
 
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
+import { SpeakingPrepFocus } from '@/components/speaking/prep-focus-reminder';
 import { getBrowserJsonAt } from '@/lib/browser-api';
 import type { ApiGetJson } from '@/lib/openapi-contract';
 import {
@@ -58,7 +59,9 @@ type PracticeMethod =
   | 'playQuestion'
   | 'replayAudio'
   | 'resetRecording'
+  | 'reRecordRejectedAnswer'
   | 'retryFullTestSubmissions'
+  | 'retryNextPart'
   | 'retryP2Submission'
   | 'retryResumeCompletion'
   | 'revealQuestionText'
@@ -901,6 +904,15 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
     && !prepRecordingRequested
     && view.prep.inlineRecordingVisible !== true
     && view.recording.substate !== 'recording';
+  const showPrepFocus = activeState === 'prep'
+    && view.prep.isFirstQuestion === true
+    && view.prep.focusEligible === true
+    && !examRoomMode
+    && view.frame.fullTestMode !== true
+    && !isMockSitting;
+  const focusSessionId = typeof view.frame.sessionId === 'string' && view.frame.sessionId
+    ? view.frame.sessionId
+    : null;
   const showP2bVocabHints = activeState === 'p2b'
     && !prepExpired
     && !p2SpeakStarting
@@ -1080,6 +1092,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
           <h2 className="text-lg font-bold">Đã xảy ra lỗi</h2>
           <p id="error-msg" className="practice-error-msg text-sm text-center max-w-xs">{view.frame.errorMessage}</p>
           {view.frame.retryResumeCompletionVisible && <button type="button" className="btn-primary px-5 py-2.5 text-sm font-semibold" onClick={() => callPractice('retryResumeCompletion')}>Thử hoàn tất lại</button>}
+          {view.frame.retryNextPartVisible && <button type="button" className="btn-primary px-5 py-2.5 text-sm font-semibold" disabled={view.frame.writeLocked} onClick={() => callPractice('retryNextPart')}>Thử lại</button>}
           <Link href={returnHref} className="btn-ghost px-5 py-2.5 text-sm font-semibold inline-block" onClick={guardUnsentRecording}>{returnLabel}</Link>
         </div>
 
@@ -1114,6 +1127,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
             <span id="prep-topic" className="practice-prep-topic text-sm font-medium">{topicLabel(view.prep.topic)}</span>
             <span id="prep-q-counter" className="practice-prep-counter ml-auto text-xs font-semibold">{view.prep.counter}</span>
           </div>
+          {showPrepFocus ? <SpeakingPrepFocus sessionId={focusSessionId} eligible={showPrepFocus} /> : null}
           <div id="prep-mode-toggle" className="practice-mode-toggle flex gap-1 mb-4 p-1 rounded-xl" style={{ display: view.prep.modeToggleVisible ? '' : 'none' }}>
             <button id="prep-mode-visual" type="button" className="practice-mode-toggle__btn flex-1 py-1.5 text-xs font-semibold rounded-lg" onClick={() => callPractice('setQMode', 'visual')}><Icon name="eye" />Visual</button>
             <button id="prep-mode-listening" type="button" className="practice-mode-toggle__btn flex-1 py-1.5 text-xs font-semibold rounded-lg" onClick={() => callPractice('setQMode', 'listening')}><Icon name="volume-2" />Listening</button>
@@ -1140,13 +1154,13 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
           {showPrepVocabHints ? <SpeakingVocabHints match={vocabHintMatch} topicKey={normalizedTopicKey} cache={hintsCacheRef.current} stopAudioRef={stopHintAudioRef} /> : null}
           <p id="prep-instruction" className="practice-prep-instruction text-xs text-center mb-6">{view.prep.instruction}</p>
           {room?.prepMic}
-          <button id="prep-start-btn" type="button" className="btn-primary practice-icon-btn w-full py-4 text-base" style={{ display: view.prep.startButtonVisible ? '' : 'none' }} onClick={() => callPractice('goToRecording')}><Icon name="mic" />Bắt đầu ghi âm</button>
+          <button id="prep-start-btn" type="button" className="btn-primary practice-icon-btn w-full py-4 text-base" style={{ display: view.prep.startButtonVisible ? '' : 'none' }} disabled={view.frame.writeLocked} onClick={() => callPractice('goToRecording')}><Icon name="mic" />Bắt đầu ghi âm</button>
           <div id="inline-rec-section" style={{ display: view.prep.inlineRecordingVisible ? '' : 'none', marginTop: 16 }}>
             {room?.recorder}
-            <div id="rec-error" className="ds-callout practice-error-callout" style={{ display: view.recording.errorVisible ? '' : 'none' }}>{view.recording.error}</div>
+            <div id="rec-error" role="alert" className="ds-callout practice-error-callout" style={{ display: view.recording.errorVisible ? '' : 'none' }}>{view.recording.error}</div>
             <div id="rec-idle" style={{ display: view.recording.substate === 'idle' ? '' : 'none' }}>
               <div className="text-center py-4"><div className="ds-rec-ring practice-rec-ring--idle mb-3"><Icon name="mic" className="practice-rec-ring__icon" /></div><p className="practice-rec-idle-label text-sm font-medium mb-1">Sẵn sàng ghi âm</p></div>
-              <button type="button" className="btn-primary practice-icon-btn w-full py-4 text-base" onClick={() => callPractice('startRecording')}><Icon name="mic" />Bắt đầu ghi âm</button>
+              <button type="button" className="btn-primary practice-icon-btn w-full py-4 text-base" disabled={view.frame.writeLocked} onClick={() => callPractice('startRecording')}><Icon name="mic" />Bắt đầu ghi âm</button>
             </div>
             <div id="rec-recording" style={{ display: view.recording.substate === 'recording' ? '' : 'none' }}>
               <div className="text-center mb-4"><div className="flex items-center justify-center gap-3 mb-2"><span className="practice-rec-dot" /><span id="rec-timer" className="practice-rec-timer text-5xl font-extrabold tabular-nums">{view.recording.timer}</span></div><p className="practice-rec-hint text-xs">Đang ghi âm — nói rõ ràng vào microphone</p></div>
@@ -1194,7 +1208,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
                     </button>
                   )}
                   <div className="av-slot__actions">
-                    {!view.sheet.locked ? <button type="button" className={`btn ${slot.recording ? 'btn-danger' : 'btn-secondary'}`} disabled={slot.busy} onClick={() => callPractice('sheetToggleRecording', slot.index)}>{slot.recordLabel}</button> : null}
+                    {!view.sheet.locked ? <button type="button" className={`btn ${slot.recording ? 'btn-danger' : 'btn-secondary'}`} disabled={slot.busy || (view.frame.writeLocked && !slot.recording)} onClick={() => callPractice('sheetToggleRecording', slot.index)}>{slot.recordLabel}</button> : null}
                     {slot.canRetry ? <button type="button" className="btn btn-primary" disabled={slot.busy} onClick={() => callPractice('sheetRetrySubmission', slot.index)}>{slot.retryLabel || 'Gửi lại bản ghi'}</button> : null}
                     {slot.canReview ? <button type="button" className="btn btn-ghost" onClick={() => callPractice('sheetReview', slot.index)}>Xem nhận xét</button> : null}
                     {slot.band !== null ? <span className="av-slot__band">{Number(slot.band).toFixed(1)}</span> : null}
@@ -1215,7 +1229,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
           <div id="p2a-submit-retry" className="ds-callout practice-error-callout mb-4" style={{ display: view.part2.retryVisible ? '' : 'none' }}><p id="p2a-submit-retry-msg" className="text-sm mb-3">{view.part2.retryMessage}</p><audio ref={p2RetryAudioRef} id="p2a-submit-retry-audio" src={view.part2.retryPlaybackUrl || undefined} controls preload="metadata" style={{ width: '100%', marginBottom: 12 }} /><div className="flex gap-3"><button type="button" className="btn-ghost py-3 text-sm font-semibold" style={{ flex: 1 }} onClick={() => callPractice('discardP2SubmissionRetry')}>Ghi lại</button><button type="button" className="btn-primary py-3 text-sm font-bold" style={{ flex: 2 }} onClick={() => callPractice('retryP2Submission')}>Gửi lại bản ghi</button></div></div>
           <div data-p2a-too-short-msg="" className="ds-callout practice-warning-callout text-sm mb-4" role={view.part2.tooShortMessage ? 'alert' : undefined} style={{ display: view.part2.tooShortMessage ? '' : 'none' }}><span aria-hidden="true">⚠</span><span>{view.part2.tooShortMessage}</span></div>
           {room?.part2Cue}
-          <button id="p2a-start-btn" type="button" className="btn-primary practice-icon-btn w-full py-4 text-sm font-bold" style={{ display: view.part2.startVisible ? '' : 'none' }} onClick={() => callPractice('startP2Prep')}><Icon name="play" />Bắt đầu 1 phút chuẩn bị</button>
+          <button id="p2a-start-btn" type="button" className="btn-primary practice-icon-btn w-full py-4 text-sm font-bold" style={{ display: view.part2.startVisible ? '' : 'none' }} disabled={view.frame.writeLocked} onClick={() => callPractice('startP2Prep')}><Icon name="play" />Bắt đầu 1 phút chuẩn bị</button>
         </div>
 
         <div id="state-p2b" className={stateClass('p2b', 'state block-state flex-1 av-w-read py-6 practice-stage practice-stage--part2')}
@@ -1246,6 +1260,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
           <button
             type="button"
             className="btn-ghost w-full py-3 text-sm font-semibold"
+            disabled={view.frame.writeLocked}
             onClick={() => {
               clearPrepResetTimer();
               earlySkippedRef.current = true;
@@ -1348,8 +1363,18 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
         </div>
 
         <div id="state-completion" className={stateClass('completion', 'state flex-1 items-center justify-center flex-col gap-0 px-6 text-center practice-stage practice-stage--completion')}>
-          <div className="practice-completion-check"><Icon name="check" /></div><p className="practice-completion-eyebrow">Đã ghi nhận đủ 3 Part</p><h2 id="completion-title" className="practice-completion-title">{view.completion.title}</h2><p id="completion-desc" className="practice-completion-desc">{view.completion.description}</p>
+          <div className="practice-completion-check"><Icon name="check" /></div>{view.completion.eyebrowVisible !== false ? <p className="practice-completion-eyebrow">Đã ghi nhận đủ 3 Part</p> : null}<h2 id="completion-title" className="practice-completion-title">{view.completion.title}</h2><p id="completion-desc" className="practice-completion-desc">{view.completion.description}</p>
+          {Array.isArray(view.completion.rejectedItems) && view.completion.rejectedItems.length > 0 ? (
+            <ul id="completion-rejected-list" className="practice-completion-rejected-list">
+              {view.completion.rejectedItems.map((item: { sessionId: string; questionId: string; label: string }) => (
+                <li key={`${item.sessionId}:${item.questionId}`}>{item.label}</li>
+              ))}
+            </ul>
+          ) : null}
           <div id="completion-submit-status" className={`practice-completion-submit-status is-${view.completion.statusTone}`} role="status" aria-live="polite">{view.completion.statusText}</div>
+          {view.completion.reRecordVisible ? (
+            <button id="completion-rerecord-btn" type="button" className="btn-primary practice-icon-btn practice-completion-retry" onClick={() => callPractice('reRecordRejectedAnswer')}>Ghi lại câu này</button>
+          ) : null}
           <button id="completion-retry-btn" type="button" disabled={view.completion.retryDisabled} className="btn-primary practice-icon-btn practice-completion-retry" style={{ display: view.completion.retryVisible ? '' : 'none' }} onClick={() => callPractice('retryFullTestSubmissions')}>{view.completion.retryLabel}</button>
           <div id="completion-info" className="practice-completion-info" style={{ display: view.completion.infoVisible ? '' : 'none' }}><div className="practice-completion-info__row"><div className="practice-completion-info__icon"><Icon name="clock" /></div><div><p className="practice-completion-info__title">Kết quả sẽ có trong ít phút</p><p className="practice-completion-info__desc">Thường trong vòng 10–15 phút, band score và nhận xét đầy đủ sẽ xuất hiện tại <strong>Lịch sử buổi luyện</strong> trên Dashboard.</p></div></div><div className="practice-completion-info__row"><div className="practice-completion-info__icon"><Icon name="check-circle-2" /></div><div><p className="practice-completion-info__title">Bạn không cần ngồi chờ ở đây</p><p className="practice-completion-info__desc">Hệ thống sẽ xử lý phần còn lại. Bạn có thể quay lại hoặc luyện thêm ngay bây giờ.</p></div></div></div>
           <div id="completion-ctas" className="practice-completion-ctas" style={{ display: view.completion.ctasVisible ? '' : 'none' }}>{view.completion.resultUrl ? (<><a data-completion-result-link="true" href={view.completion.resultUrl} className="practice-completion-cta practice-completion-cta--primary">Xem kết quả tổng hợp</a><a href="/speaking#history" className="practice-completion-cta practice-completion-cta--ghost">Lịch sử buổi luyện</a><a href="/speaking" className="practice-completion-cta practice-completion-cta--ghost">Quay lại</a></>) : (<><a href="/speaking" className="practice-completion-cta practice-completion-cta--primary">Quay lại</a><a href="/speaking#history" className="practice-completion-cta practice-completion-cta--ghost">Lịch sử buổi luyện</a></>)}</div>
@@ -1366,6 +1391,15 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
     </>
   );
 
+  // Practice Part 2 under the minimum (D-069): the same box with and without the room.
+  const earlyStopDialog = (
+    <Part2EarlyStopDialog
+      open={Boolean(view.part2.earlyStopDialogVisible)}
+      spokenText={view.part2.earlyStopSpokenText || ''}
+      minText={view.part2.earlyStopMinText || ''}
+    />
+  );
+
   if (examRoom) {
     // While the room chunk loads, the page body stays mounted (same ids for
     // practice.js), without the legacy header.
@@ -1373,6 +1407,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
       <Suspense fallback={<main className="flex-1 flex flex-col" data-exam-room-loading>{body}</main>}>
         <PracticeExamRoom view={view} activeState={activeState} mode={examRoom.mode} returnHref={returnHref}>
           {body}
+          {earlyStopDialog}
         </PracticeExamRoom>
       </Suspense>
     );
@@ -1385,11 +1420,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
       <main className="flex-1 flex flex-col">
         {showLegacyNarrowNotice ? <FullTestNarrowNotice open minWidth={fullTestGate.minViewportPx} /> : null}
         {body}
-        <Part2EarlyStopDialog
-          open={Boolean(view.part2.earlyStopDialogVisible)}
-          spokenText={view.part2.earlyStopSpokenText || ''}
-          minText={view.part2.earlyStopMinText || ''}
-        />
+        {earlyStopDialog}
       </main>
     </>
   );

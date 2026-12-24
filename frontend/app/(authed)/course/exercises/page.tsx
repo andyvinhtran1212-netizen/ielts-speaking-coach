@@ -12,6 +12,7 @@ import type { Metadata } from 'next';
 
 import { CourseShell } from './page-shell';
 import { CourseBehavior } from './course-behavior';
+import { CourseExercisesSwitch } from './course-exercises-switch';
 
 export const metadata: Metadata = {
   title: 'Bài tập theo buổi — Aver Learning',
@@ -21,9 +22,9 @@ export const metadata: Metadata = {
 
 export default function CourseExercisesPage() {
   return (
-    <>
+    <CourseExercisesSwitch>
       <CourseShell />
       <CourseBehavior />
-    </>
+    </CourseExercisesSwitch>
   );
 }

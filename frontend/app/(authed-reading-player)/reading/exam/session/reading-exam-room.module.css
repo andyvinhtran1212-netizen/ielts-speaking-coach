@@ -1,0 +1,41 @@
+/* READING-ROOM-OPTIONS-GAP-1 and ROOM-READING C6. The room sits inside .av2-root, whose
+   base.css sets 16px and the serif 40px h1 again, so the learner's Text size choice on
+   <body> (reading-exam-mockup.css) never reached the paper. Same steps as the old player:
+   16 / 17 / 19 px. Labels with a fixed size there keep it here. */
+.room {
+  --exam-font-sans: var(--av2-font-sans);
+}
+
+:global(body[data-text-size='medium']) .room :global(.reading-room-palette) { font-size: 17px; }
+:global(body[data-text-size='large']) .room :global(.reading-room-palette) { font-size: 19px; }
+
+/* The passage title is a heading of the paper, not of a page. */
+.room :global(.reading-room-palette .exam-passage__title) { font-size: var(--av2-fs-24); line-height: 1.25; margin-block-end: var(--av2-space-3); }
+
+.room :global(.reading-room-palette button) { font-family: inherit; }
+
+/* READING-ROOM-EMBED-OPTIONS-1: above both columns, never more than 40% of the window. */
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-3) var(--av2-space-7);
+  box-sizing: border-box;
+  max-height: 40dvh;
+  padding: var(--av2-space-4) var(--av2-space-5);
+  overflow-y: auto;
+  border: var(--av2-rule-w) solid var(--av2-ink);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-15);
+}
+.option { display: inline-flex; align-items: center; gap: var(--av2-space-4); }
+.option select {
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-ink);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font: inherit;
+}
+.option select:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }

@@ -110,3 +110,655 @@ body.exam-chrome:has(.rv2-root) {
 }
 
 .rv-all-correct p { margin: 0; }
+
+/* ── Item 491 (D-571): the review body after the sheet XemLaiBaiLam ─────────
+ *
+ * The workspace's own stylesheets (reading-review*.css, listening-review*.css,
+ * feedback.css, web-explanation-panel.css) are painted with --av-* and --exam-*
+ * tokens. They stay untouched for the old tree; here the tokens point at the
+ * --av2-* ones, so every part of the body follows the new colours in light and
+ * dark. The rules after that change shape and layout. The scope is <body>
+ * because the report dialog opens there. */
+body.exam-chrome:has(.rv2-root) {
+  --av-surface-page: var(--av2-paper);
+  --av-surface-card: var(--av2-surface);
+  --av-surface-elevated: var(--av2-paper);
+  --av-surface-sunken: var(--av2-tint);
+  --av-text-primary: var(--av2-ink);
+  --av-text-secondary: var(--av2-muted);
+  --av-text-muted: var(--av2-muted);
+  --av-text-faint: var(--av2-muted);
+  --av-text-on-primary: var(--av2-on-accent);
+  --av-border-subtle: var(--av2-rule);
+  --av-border-default: var(--av2-rule);
+  --av-border-strong: var(--av2-muted);
+  --av-primary: var(--av2-accent);
+  --av-primary-hover: var(--av2-accent-hover);
+  --av-primary-active: var(--av2-accent-hover);
+  --av-primary-soft: var(--av2-tint);
+  --av-primary-border: var(--av2-accent);
+  --av-brand-teal-700: var(--av2-accent);
+  --av-brand-teal-800: var(--av2-accent-hover);
+  --av-success: var(--av2-ok);
+  --av-success-soft: var(--av2-ok-bg);
+  --av-error: var(--av2-danger);
+  --av-error-soft: var(--av2-error-bg);
+  --av-warning: var(--av2-mark);
+  --av-warning-soft: var(--av2-warn-bg);
+  --av-font-sans: var(--av2-ff-sans), system-ui, sans-serif;
+  --av-font-serif: var(--av2-ff-serif), Georgia, serif;
+  --av-font-mono: var(--av2-ff-sans), system-ui, sans-serif;
+  --av-fs-xs: var(--av2-fs-14);
+  --av-fs-sm: var(--av2-fs-15);
+  --av-fs-base: var(--av2-fs-16);
+  --av-fw-bold: var(--av2-fw-strong);
+  --av-fw-semibold: var(--av2-fw-strong);
+  --av-fw-medium: var(--av2-fw-regular);
+  --av-radius-sm: var(--av2-radius);
+  --av-radius-md: var(--av2-radius);
+  --av-radius-lg: var(--av2-radius);
+  --av-radius-xl: var(--av2-radius);
+  --av-radius-pill: var(--av2-radius);
+  --av-shadow-sm: none;
+  --av-shadow-md: none;
+  --av-shadow-focus: none;
+  --av-tracking-wide: 0.04em;
+  --av-tracking-widest: 0.08em;
+  --exam-font-mono: var(--av-font-mono);
+  --exam-critical: var(--av2-danger);
+  font-family: var(--av-font-sans);
+}
+
+/* --fb-flag is set on .av-fb itself, with its own dark value. */
+body.exam-chrome:has(.rv2-root) .av-fb {
+  --fb-flag: var(--av2-mark);
+  --fb-flag-wash: var(--av2-warn-bg);
+  font-family: var(--av-font-sans);
+}
+
+/* White text on the light dark-mode red is 2.09:1. */
+body.exam-chrome:has(.rv2-root) .av-fb :is(.fb-btn--flag, .fb-qnum.is-on, .fb-qnum[aria-pressed='true']) { color: var(--av2-on-accent); }
+/* feedback.css draws focus with a shadow, and the v2 tokens turn shadows off. */
+body.exam-chrome:has(.rv2-root) .av-fb :is(button, textarea):focus-visible { outline: var(--av2-focus); outline-offset: 2px; }
+body.exam-chrome:has(.rv2-root) .fb-modal :is(.fb-btn, .fb-chip, .fb-qnum, .fb-modal__x) { min-width: 44px; min-height: 44px; }
+
+/* Head */
+.rv-head { display: grid; gap: var(--av2-space-6); }
+
+.rv-head__crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--av2-fs-14);
+  color: var(--av2-muted);
+}
+
+.rv-head__crumbs li { display: inline-flex; align-items: center; min-height: 28px; }
+.rv-head__crumbs li + li::before { content: '›'; padding: 0 var(--av2-space-4); }
+.rv-head__crumbs li[aria-current] { color: var(--av2-ink); }
+.rv-head__crumbs a { display: inline-flex; align-items: center; min-height: 28px; }
+
+.rv-head__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--av2-space-6) var(--av2-space-11);
+}
+
+.rv-head__main { flex: 1 1 320px; min-width: 0; }
+.rv-head .rv-head__title.rv-head__title { font-size: 38px; overflow-wrap: anywhere; }
+.rv-head__score { margin: var(--av2-space-3) 0 0; font-size: 17px; font-variant-numeric: tabular-nums; }
+.rv-head__caption { margin: var(--av2-space-1) 0 0; font-size: var(--av2-fs-14); color: var(--av2-muted); }
+
+.rv-head__back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av2-space-2);
+  min-height: 44px;
+  font-size: var(--av2-fs-15);
+  color: var(--av2-link);
+  text-underline-offset: 2px;
+}
+
+/* Time, skills and the multi-test diagnostic: a plain strip under the head. */
+.rv2-root .exam-topbar {
+  position: static;
+  display: block;
+  min-height: 0;
+  margin-top: var(--av2-space-7);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--av2-fs-15);
+}
+
+.rv2-root .exam-topbar:not(:has(.rr-topbar__right > *, .lr-topbar__right > *)) { display: none; }
+.rv2-root :is(.rr-topbar__right, .lr-topbar__right) { width: 100%; justify-content: flex-start; gap: var(--av2-space-4); }
+.rv2-root .rr-time-summary { align-items: flex-start; text-align: left; }
+.rv2-root .rr-topbar__right .rr-skills { display: flex; flex-wrap: wrap; overflow: visible; padding: 0; }
+.rv2-root .rr-skill-chip:is(.is-strong, .is-mid, .is-weak) { padding: 0 var(--av2-space-5); border-color: var(--av2-rule); background: var(--av2-surface); }
+.rv2-root .rr-skill-chip__name { color: var(--av2-ink); }
+.rv2-root .rr-multi-weak { align-items: stretch; }
+.rv2-root .rr-multi-weak__toggle { align-self: flex-start; min-height: 44px; border-color: var(--av2-ink); }
+.rv2-root .rr-multi-weak__action { min-height: 44px; }
+
+/* Filters */
+.rv-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-4) var(--av2-space-5);
+  margin-top: var(--av2-space-8);
+  padding: var(--av2-space-5) 0;
+  border-top: var(--av2-rule-w) solid var(--av2-ink);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+}
+
+.rv-filters:empty { display: none; }
+
+.rv2-root :is(.rr-filter, .lr-filter) {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: var(--av2-space-4) var(--av2-space-5);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.rv2-root :is(.rr-filter__button, .lr-filter__button) {
+  min-height: 44px;
+  padding: 0 14px;
+  border: var(--av2-rule-w) solid var(--av2-ink);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font: var(--av2-fw-regular) var(--av2-fs-15) var(--av2-font-sans);
+}
+
+.rv2-root :is(.rr-filter__button, .lr-filter__button).is-active {
+  border-color: var(--av2-ink);
+  background: var(--av2-ink);
+  color: var(--av2-paper);
+  font-weight: var(--av2-fw-strong);
+}
+
+/* Two columns: the source stays on screen and scrolls inside, the questions
+ * scroll with the page. The column has no overscroll-behavior: at its end the
+ * page must take over, or at the top of the page its last lines would stay
+ * behind the strip. */
+.rv-panes {
+  display: none;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: var(--av2-space-7);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+}
+
+.rv-panes button {
+  min-height: 44px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: var(--av2-muted);
+  font: var(--av2-fw-regular) var(--av2-fs-16) var(--av2-font-sans);
+  cursor: pointer;
+}
+
+.rv-panes button[aria-pressed='true'] { border-bottom-color: var(--av2-ink); color: var(--av2-ink); font-weight: var(--av2-fw-strong); }
+
+.rv2-root .exam-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto;
+  align-items: start;
+  gap: 0 var(--av2-space-10);
+  margin-top: var(--av2-space-7);
+  overflow: visible;
+}
+
+.rv2-root .exam-divider { display: none; }
+
+.rv2-root .exam-passage,
+.rv2-root #lr-transcript-pane {
+  position: sticky;
+  top: 0;
+  max-height: calc(100vh - var(--rv2-strip-h, 0px));
+  max-height: calc(100dvh - var(--rv2-strip-h, 0px));
+  padding: 0 var(--av2-space-7) var(--av2-space-7) 0;
+  overflow-y: auto;
+  border: 0;
+  background: transparent;
+}
+
+.rv2-root .exam-questions { padding: 0; overflow: visible; background: transparent; }
+
+.rv2-root :is(.rr-passage-toggle, .lr-section-tabs) {
+  margin: 0;
+  padding: 0 0 var(--av2-space-5);
+  border: 0;
+  background: var(--av2-paper);
+}
+
+.rv2-root :is(.rr-passage-toggle__btn, .lr-section-tab) {
+  min-height: 44px;
+  border-color: var(--av2-ink);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-15);
+}
+
+.rv2-root :is(.rr-passage-toggle__btn, .lr-section-tab).is-active {
+  border-color: var(--av2-ink);
+  background: var(--av2-ink);
+  color: var(--av2-paper);
+}
+
+.rv2-root :is(.rr-passage__title, .lr-transcript__title) { margin: var(--av2-space-4) 0 var(--av2-space-5); font-size: var(--av2-fs-24); }
+.rv2-root .rr-passage__body { font-size: 17px; line-height: 1.75; }
+.rv2-root .rr-passage__body .rr-src-hl { background: var(--av2-highlight); box-shadow: inset 3px 0 0 var(--av2-accent); }
+.rv2-root .rr-practice-quote { background: var(--av2-highlight); color: var(--av2-ink); }
+.rv2-root .lr-transcript__body { border-top: var(--av2-rule-w) solid var(--av2-rule); font-family: var(--av2-font-sans); font-size: var(--av2-fs-16); line-height: 1.55; }
+
+.rv2-root .lr-tx-line {
+  margin: 0;
+  padding: 7px var(--av2-space-4);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+  border-left: 3px solid transparent;
+  border-radius: 0;
+}
+
+.rv2-root .lr-tx-line.lr-src-hl { border-left-color: var(--av2-accent); background: var(--av2-tint); }
+.rv2-root .lr-tx-speaker { color: var(--av2-ink); }
+
+/* Question list: ruled rows, one marked with the accent bar. */
+.rv2-root .rr-review-tools { padding: 0 0 var(--av2-space-3); }
+.rv2-root .rr-expand-all { padding: 0; color: var(--av2-link); text-decoration: underline; text-underline-offset: 2px; }
+.rv2-root .rr-expand-all:hover { background: transparent; }
+
+.rv2-root .rr-cards,
+.rv2-root .lr-review {
+  gap: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.rv2-root .rr-cards { border-top: var(--av2-rule-w) solid var(--av2-ink); }
+
+.rv2-root :is(.rr-card, .lr-card) {
+  padding: var(--av2-space-4) var(--av2-space-3) var(--av2-space-4) var(--av2-space-6);
+  border: 0;
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+  border-left: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  scroll-margin: var(--av2-space-8) 0 140px;
+}
+
+.rv2-root :is(.rr-card, .lr-card)::before { content: none; }
+/* The old sheets colour the bar by verdict; here it only marks the question in hand. */
+.rv2-root.av2-root :is(.rr-card, .lr-card):is(.is-correct, .is-incorrect, .is-blank, .is-unanswered, .is-self_check) { border-color: transparent transparent var(--av2-rule); }
+.rv2-root.av2-root :is(.rr-card, .lr-card):is(.is-correct, .is-incorrect, .is-blank, .is-unanswered, .is-self_check).is-current { border-left-color: var(--av2-accent); }
+.rv2-root :is(.rr-card, .lr-card).is-open { padding-bottom: var(--av2-space-7); }
+
+.rv2-root :is(.rr-card__toolbar, .lr-card__toolbar) { display: block; }
+
+.rv2-root :is(.rr-card__top, .lr-card__top) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--av2-space-5);
+  min-height: 44px;
+}
+
+.rv2-root :is(.rr-card__num, .lr-card__num) {
+  display: inline;
+  min-width: 0;
+  min-height: 0;
+  background: transparent;
+  font-size: var(--av2-fs-16);
+  font-variant-numeric: tabular-nums;
+}
+
+.rv2-root .rr-card__tag { flex: 1 1 0; min-width: 0; font-size: var(--av2-fs-13); }
+.rv2-root :is(.rr-card__verdict, .lr-card__verdict) { order: 2; margin-left: auto; padding: 0; font-size: var(--av2-fs-15); }
+.rv2-root :is(.rr-card, .lr-card):is(.is-blank, .is-unanswered, .is-self_check) :is(.rr-card__verdict, .lr-card__verdict) { color: var(--av2-muted); }
+
+.rv2-root :is(.rr-card__toggle, .lr-card__toggle),
+.rv2-root :is(.rr-card, .lr-card).is-open :is(.rr-card__toggle, .lr-card__toggle) {
+  order: 3;
+  flex: none;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--av2-link);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-regular);
+  text-align: right;
+}
+
+.rv2-root :is(.rr-card__prompt, .lr-card__prompt) { max-width: none; margin: -6px 0 0; font-size: var(--av2-fs-16); line-height: var(--av2-lh-body); }
+
+/* A closed row is number, question and verdict; the answers open with it. A
+ * card that cannot open (no toggle) keeps them. While "Thử lại câu sai trước"
+ * hides the answer the row has no toggle either, so its answer box stays. */
+.rv2-root :is(.rr-card, .lr-card):not(.is-open, .is-current):has(.rr-card__toggle, .lr-card__toggle)
+  > :is(.rr-card__answers, .lr-card__answers, .rr-card__flag, .lr-card__flag, .lr-card__tsrow, .lr-sol__group, .lr-card__near-miss) { display: none; }
+
+.rv2-root :is(.rr-card__answers, .lr-card__answers) {
+  gap: var(--av2-space-4) var(--av2-space-7);
+  margin: var(--av2-space-5) 0 0;
+  padding: var(--av2-space-4) 0;
+  border-top: var(--av2-rule-w) solid var(--av2-rule);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+}
+
+.rv2-root.av2-root :is(.rr-card, .lr-card) :is(.rr-card__ans, .lr-card__ans):is(.is-user, .is-correct, :not(.is-user)) {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--av2-fs-16);
+}
+
+.rv2-root :is(.rr-card__ans, .lr-card__ans) > span:first-child {
+  display: block;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+}
+
+.rv2-root :is(.rr-card, .lr-card) :is(.rr-card__ans, .lr-card__ans) > code { color: var(--av2-ink); font-size: var(--av2-fs-16); font-weight: var(--av2-fw-strong); }
+.rv2-root :is(.rr-card, .lr-card).is-incorrect .is-user > code { color: var(--av2-danger); }
+.rv2-root :is(.rr-card, .lr-card) :is(.rr-card__ans, .lr-card__ans).is-correct > code { color: var(--av2-ok); }
+
+.rv2-root :is(.rr-card__detail, .lr-card__detail) { gap: var(--av2-space-6); margin-top: var(--av2-space-6); padding: 0; border: 0; }
+.rv2-root :is(.rr-sol__sec, .lr-sol__sec) { padding: 0; border: 0; }
+.rv2-root :is(.rr-sol__label, .lr-sol__label) { margin: 0 0 var(--av2-space-1); font-size: var(--av2-fs-13); font-weight: var(--av2-fw-strong); letter-spacing: 0; text-transform: none; }
+.rv2-root :is(.rr-sol__text, .lr-sol__text) { font-size: var(--av2-fs-15); line-height: var(--av2-lh-body); }
+.rv2-root :is(.rr-sol__text, .lr-sol__text) > p { margin: 0; }
+.rv2-root .rr-sol__sec--quote blockquote { font-family: var(--av2-font-serif); }
+
+/* Text buttons: replay, locate, report. */
+.rv2-root .lr-card__tsrow { display: flex; flex-wrap: wrap; gap: 0 var(--av2-space-7); }
+
+.rv2-root :is(.lr-card__ts, .rr-locate-btn),
+.rv2-root :is(.rr-card__flag, .lr-card__flag) > .fb-flag-btn,
+.rv2-root .fb-report-link {
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--av2-link);
+  font: var(--av2-fw-regular) var(--av2-fs-15) var(--av2-font-sans);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.rv2-root .fb-report-link { margin-left: auto; }
+.rv2-root :is(.rr-card__flag, .lr-card__flag) > .fb-flag-btn:is(.is-flagged, :disabled) { color: var(--av2-muted); text-decoration: none; }
+
+.rv-note { margin-top: 0; }
+.rv2-root .rv-note__save { min-height: 44px; }
+
+/* Survey and "Làm gì tiếp" */
+.rv2-root .fb-survey { margin: var(--av2-space-9) 0 0; padding: var(--av2-space-7); }
+.rv2-root .fb-survey__ic { display: none; }
+.rv2-root .av-fb .fb-btn { min-height: 44px; }
+.rv2-root :is(.rr-review-feedback, .lr-review-feedback) { margin: 0; }
+.rv2-root :is(.rr-next, .lr-next) { margin: var(--av2-space-9) 0 0; padding: var(--av2-space-6) 0 0; border-top: var(--av2-rule-strong-w) solid var(--av2-ink); }
+.rv2-root :is(.rr-next__title, .lr-next__title) { font-family: var(--av2-font-sans); font-size: var(--av2-fs-13); }
+.rv2-root :is(.rr-next__btn2, .lr-next__btn2) { width: 100%; border-color: var(--av2-ink); font-size: var(--av2-fs-16); }
+.rv2-root :is(.rr-next__btn, .lr-next__btn) { font-size: var(--av2-fs-16); }
+
+/* Listening: skills to practise */
+.rv2-root .lr-skills-panel { grid-template-columns: minmax(0, 1fr); gap: var(--av2-space-4); margin: var(--av2-space-9) 0 0; padding: var(--av2-space-6) 0; border: 0; border-top: var(--av2-rule-w) solid var(--av2-ink); border-bottom: var(--av2-rule-w) solid var(--av2-rule); background: transparent; }
+.rv2-root .lr-skills-panel__chips { grid-column: auto; grid-row: auto; }
+.rv2-root .lr-review > .lr-card:first-child { border-top: var(--av2-rule-w) solid var(--av2-ink); }
+.rv2-root .lr-skill-chip { background: var(--av2-surface); }
+.rv2-root .lr-skills-panel__cta { justify-self: start; text-decoration: underline; text-underline-offset: 2px; }
+
+/* Question strip (and the Listening player), always at hand at the bottom. */
+.rv2-root :is(.exam-palette, .lr-bottombar) {
+  position: sticky;
+  z-index: var(--av2-z-sticky);
+  right: auto;
+  bottom: 0;
+  left: auto;
+  margin-top: var(--av2-space-9);
+  padding: var(--av2-space-4) 0;
+  border: 0;
+  border-top: var(--av2-rule-w) solid var(--av2-ink);
+  background: var(--av2-paper);
+  box-shadow: none;
+}
+
+.rv2-root :is(.rr-nav-q, .lr-nav-q) {
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-bottom-width: 3px;
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.rv2-root :is(.rr-nav-q, .lr-nav-q).is-correct { border-bottom-color: var(--av2-ok); }
+.rv2-root :is(.rr-nav-q, .lr-nav-q).is-incorrect { border-bottom-color: var(--av2-danger); }
+.rv2-root :is(.rr-nav-q, .lr-nav-q):is(.is-blank, .is-unanswered) { border-bottom-color: var(--av2-muted); }
+
+/* Every state, blank included, reads the same once selected (audit R2). */
+.rv2-root .exam-palette__q.rr-nav-q.is-current,
+.rv2-root .lr-bottombar .lr-nav-q.is-current {
+  outline: 0;
+  border-color: var(--av2-ink);
+  background: var(--av2-ink);
+  box-shadow: none;
+  color: var(--av2-paper);
+}
+
+.rv2-root .exam-palette__q.rr-nav-q:focus-visible,
+.rv2-root .lr-bottombar .lr-nav-q:focus-visible { outline: var(--av2-focus); outline-offset: -4px; }
+
+/* /listening/programmes/result: the result band of the sheet PhieuKetQua. */
+.rv2-root .programme-result { width: auto; margin: 0; padding: 0; color: var(--av2-ink); font-family: var(--av2-font-sans); }
+
+.rv-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--av2-space-6) var(--av2-space-12);
+  margin-top: var(--av2-space-8);
+  padding: var(--av2-space-9) 0;
+  border-top: var(--av2-rule-w) solid var(--av2-ink);
+  border-bottom: var(--av2-rule-w) solid var(--av2-ink);
+}
+
+.rv-result p { margin: 0; }
+.rv-result__label { font-size: var(--av2-fs-13); font-weight: var(--av2-fw-strong); letter-spacing: 0.08em; text-transform: uppercase; color: var(--av2-muted); }
+.rv-result__score { font: var(--av2-fw-strong) 56px / 1.1 var(--av2-font-serif); font-variant-numeric: tabular-nums; }
+.rv-result__more { flex: 1 1 320px; min-width: 0; font-size: 17px; }
+.rv-result__more p + p { margin-top: var(--av2-space-2); font-size: var(--av2-fs-15); color: var(--av2-muted); }
+
+.rv2-root .programme-result__audio-error { margin: var(--av2-space-7) 0 0; }
+.rv2-root .programme-result__whole-day-audio { margin: var(--av2-space-7) 0 var(--av2-space-4); }
+.rv2-root .programme-result__audio-note { margin: 0; }
+.rv2-root .programme-result__items > h2 { margin: var(--av2-space-10) 0 var(--av2-space-6); font-size: var(--av2-fs-24); }
+
+.rv2-root .programme-review-item {
+  margin: 0;
+  padding: var(--av2-space-5) 0 var(--av2-space-7);
+  border: 0;
+  border-top: var(--av2-rule-w) solid var(--av2-rule);
+  background: transparent;
+  overflow: visible;
+}
+
+.rv2-root .programme-result__items > h2 + .programme-review-item { border-top-color: var(--av2-ink); }
+.rv2-root .programme-review-item > header { align-items: baseline; gap: 0 var(--av2-space-6); padding: 0; border: 0; }
+
+.rv2-root .programme-review-item > header > span {
+  display: inline;
+  width: auto;
+  min-width: 34px;
+  height: auto;
+  border-radius: 0;
+  background: transparent;
+  font: var(--av2-fw-strong) var(--av2-fs-18) var(--av2-font-serif);
+  font-variant-numeric: tabular-nums;
+}
+
+.rv2-root .programme-review-item h3 { font: var(--av2-fw-regular) var(--av2-fs-16) / var(--av2-lh-body) var(--av2-font-sans); }
+.rv2-root .programme-review-item > header p { margin: 0; font-size: var(--av2-fs-15); font-weight: var(--av2-fw-strong); color: var(--av2-muted); }
+.rv2-root .programme-review-item[data-correct='true'] > header p { color: var(--av2-ok); }
+.rv2-root .programme-review-item[data-correct='false'] > header p { color: var(--av2-danger); }
+
+.rv2-root .programme-review-item > header button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--av2-link);
+  font: var(--av2-fw-regular) var(--av2-fs-15) var(--av2-font-sans);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Both sides start under the question, clear of its number. */
+.rv2-root :is(.programme-review-item__first, .programme-review-item__answer, .programme-review-item__reference) {
+  margin: var(--av2-space-4) 0 0 46px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.rv2-root :is(.programme-review-item__first, .programme-review-item__answer, .programme-review-item__reference) > span { font: var(--av2-fw-strong) var(--av2-fs-13) var(--av2-font-sans); letter-spacing: 0; text-transform: none; color: var(--av2-muted); }
+.rv2-root :is(.programme-review-item__first, .programme-review-item__answer, .programme-review-item__reference) > p { margin: var(--av2-space-1) 0 0; }
+.rv2-root .programme-review-item__reference small { font-size: var(--av2-fs-15); }
+
+.rv2-root .programme-transcript { border: 0; border-top: var(--av2-rule-w) solid var(--av2-ink); border-bottom: var(--av2-rule-w) solid var(--av2-rule); background: transparent; }
+.rv2-root .programme-transcript summary { padding: 0; }
+.rv2-root .programme-transcript section { padding: 0 0 var(--av2-space-7); }
+.rv2-root .programme-transcript h3 { font: var(--av2-fw-strong) var(--av2-fs-15) var(--av2-font-sans); }
+.rv2-root .programme-transcript p span { color: var(--av2-ink); }
+
+.rv2-root .programme-result__next { margin-top: var(--av2-space-10); padding: var(--av2-space-7) 0 0; border: 0; border-top: var(--av2-rule-strong-w) solid var(--av2-ink); background: transparent; }
+.rv2-root .programme-result__next h2 { font: var(--av2-fw-strong) var(--av2-fs-13) var(--av2-font-sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--av2-muted); }
+.rv2-root .programme-result__next-actions a { min-height: 48px; font-size: var(--av2-fs-16); }
+.rv2-root .programme-result__next-secondary { border-color: var(--av2-ink); }
+
+.rv-state { margin-top: var(--av2-space-8); padding: var(--av2-space-7) 0; border-top: var(--av2-rule-w) solid var(--av2-ink); }
+.rv-state p { margin: 0 0 var(--av2-space-6); }
+.rv-state__actions { display: flex; flex-wrap: wrap; gap: var(--av2-space-6); }
+
+.rv-state__actions :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-ink);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font: var(--av2-fw-strong) var(--av2-fs-15) var(--av2-font-sans);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+/* States */
+.rv2-root .exam-state-shell { display: block; min-height: 0; margin-top: var(--av2-space-8); padding: var(--av2-space-7) 0; border-top: var(--av2-rule-w) solid var(--av2-ink); }
+.rv2-root :is(.reading-review-next-error, .listening-review-next-error) { justify-items: start; text-align: left; }
+.rv2-root :is(.reading-review-next-error, .listening-review-next-error) > button { width: auto; }
+.rv2-root .exam-state-msg { margin: 0; text-align: left; }
+
+/* What the page scrolls to (a question number, Tab) stops clear of the strip.
+ * A phone also has the shell's bar at the bottom: see its own rule below. */
+@media (min-width: 768px) {
+  html:has(.rv2-root) {
+    scroll-padding-top: var(--av2-space-7);
+    scroll-padding-bottom: calc(var(--rv2-strip-h, 0px) + var(--av2-space-7));
+  }
+
+  .rv2-root :is(.rr-card, .lr-card) { scroll-margin: 0; }
+
+  /* The strip itself is always in view: without this, focusing a number in it
+   * makes the browser scroll the page to lift the strip out of that padding. */
+  .rv2-root :is(.exam-palette, .lr-bottombar) :is(button, audio-player) { scroll-margin-bottom: calc(-1 * (var(--rv2-strip-h, 0px) + var(--av2-space-7))); }
+}
+
+@media (max-width: 1023px) {
+  .rv2-root .exam-split { gap: 0 var(--av2-space-9); }
+}
+
+/* Listening keeps one column to 820px, as its own stylesheet does. */
+@media (min-width: 768px) and (max-width: 820px) {
+  body.exam-chrome:has(.rv2-root) { padding-bottom: 0; }
+  .rv2-root:has(#lr-transcript-pane) .rv-panes { display: grid; }
+  .rv2-root .exam-split:has(> #lr-transcript-pane) { grid-template-columns: minmax(0, 1fr); }
+  .rv2-root .exam-split[data-pane='questions'] > #lr-transcript-pane,
+  .rv2-root .exam-split[data-pane='source']:has(> #lr-transcript-pane) > .exam-questions { display: none; }
+  .rv2-root #lr-transcript-pane { position: static; height: auto; max-height: none; padding: 0; overflow: visible; }
+  .rv2-root .lr-bottombar { width: auto; max-width: none; margin-inline: calc(-1 * var(--av2-space-10)); padding-inline: var(--av2-space-10); }
+}
+
+/* LIS-REVIEW-V2-PHONE-NAV-1: the hint line leaves its room to the questions. While
+ * a note is being typed the keyboard takes half the screen, so the strip steps
+ * back to its place in the page; it keeps its space, and the audio plays on. */
+@media (max-width: 820px) {
+  .rv2-root .lr-player-label { display: none; }
+  .rv2-root:has(.rv-note__input:focus) :is(.exam-palette, .lr-bottombar) { position: relative; bottom: auto; }
+}
+
+@media (max-width: 767px) {
+  body.exam-chrome:has(.rv2-root) { padding-bottom: 0; }
+  .rv-head { gap: var(--av2-space-4); }
+  .rv-head .rv-head__title.rv-head__title { font-size: 26px; line-height: 1.2; }
+  .rv-head__score { font-size: var(--av2-fs-15); }
+  .rv-head__row { gap: var(--av2-space-2); }
+
+  .rv-panes { display: grid; }
+
+  .rv2-root .exam-split { grid-template-columns: minmax(0, 1fr); margin-top: var(--av2-space-6); }
+  .rv2-root .exam-split[data-pane='questions'] > .exam-passage,
+  .rv2-root .exam-split[data-pane='source'] > .exam-questions { display: none; }
+
+  .rv2-root .exam-passage,
+  .rv2-root #rr-passage-pane,
+  .rv2-root #lr-transcript-pane { position: static; height: auto; max-height: none; padding: 0; overflow: visible; border: 0; }
+
+  .rv2-root :is(.rr-card, .lr-card) { padding-left: var(--av2-space-5); }
+  .rv2-root .rr-card__tag { flex-basis: 0; order: 0; }
+  .rv2-root .rr-card__prompt { margin-top: 0; }
+  .rv2-root :is(.rr-card__answers, .lr-card__answers) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rv2-root .fb-report-link { margin-left: 0; }
+  .rv-result { gap: var(--av2-space-5); padding: var(--av2-space-7) 0; }
+  .rv-result__score { font-size: 34px; }
+  .rv-result__more { font-size: var(--av2-fs-16); }
+  .rv2-root .programme-review-item > header button { grid-column: 2; width: auto; justify-self: start; }
+
+  /* The shell's five-item bar holds the bottom edge on a phone. The Listening
+   * strip keeps only the player there: every question is in the list above. */
+  .rv2-root :is(.exam-palette, .lr-bottombar) { bottom: calc(var(--av2-bottombar-h) + env(safe-area-inset-bottom)); }
+  .rv2-root .lr-palette-strip { display: none; }
+
+  /* Tab and jumps stop above the strip and the bar under it. !important: the shell reserves the bar alone, for every page. */
+  html:has(.rv2-root) { scroll-padding-bottom: calc(var(--rv2-strip-h, 0px) + var(--av2-bottombar-h) + env(safe-area-inset-bottom) + var(--av2-space-4)) !important; }
+  .rv2-root :is(.rr-card, .lr-card) { scroll-margin-bottom: 0; }
+  .rv2-root :is(.exam-palette, .lr-bottombar) :is(button, audio-player) { scroll-margin-bottom: -50vh; }
+  .rv2-root :is(.exam-palette, .lr-bottombar) { width: auto; max-width: none; margin-inline: calc(-1 * var(--av2-space-7)); padding-inline: var(--av2-space-7); }
+}
+
+@media print {
+  .rv2-root :is(.exam-palette, .lr-bottombar, .rv-filters, .rv-panes) { display: none; }
+}
+
+/* Programme result: the answer and its reference side by side, to compare. */
+@media (min-width: 768px) {
+  .rv2-root .programme-review-item { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rv2-root .programme-review-item > :not(.programme-review-item__answer, .programme-review-item__reference) { grid-column: 1 / -1; }
+}

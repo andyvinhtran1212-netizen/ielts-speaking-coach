@@ -92,7 +92,11 @@ test('pending: the model never carries a band or feedback field', () => {
 test('retry credit line: units and balance fill the FR-058 sentence', () => {
   assert.equal(
     retryCreditLine(RETRY_CREDIT_UNITS.writing, 5),
-    'Làm lại sẽ dùng 1 lượt chấm AI. Bạn còn 5 lượt, Writing và Speaking dùng chung.',
+    'Làm lại sẽ dùng 1 lượt chấm AI. Bạn còn 5 lượt.',
+  );
+  assert.equal(
+    retryCreditLine(RETRY_CREDIT_UNITS.writing, 5, 'Writing'),
+    'Làm lại sẽ dùng 1 lượt chấm AI. Bạn còn 5 lượt chấm Writing.',
   );
   assert.match(retryCreditLine(3, 0), /Bạn còn 0 lượt/);
 });

@@ -26,6 +26,8 @@ export type SplitPaneProps = {
   right: ReactNode;
   leftLabel: string;
   rightLabel: string;
+  /** Which text the left column shows; a new one starts at its top. */
+  leftKey?: string | number;
   /** Viewport width; decides split or tabs. */
   width: number;
   /** Accessible name of the separator, e.g. "Resize passage and questions". */
@@ -47,8 +49,9 @@ function Locked({ locked, children }: { locked: boolean; children: ReactNode }) 
   return <fieldset className={styles.lock} disabled={locked}>{children}</fieldset>;
 }
 
-export function SplitPane({ attemptKey, left, right, leftLabel, rightLabel, width, separatorLabel, locked = false, revealRight = 0 }: SplitPaneProps) {
+export function SplitPane({ attemptKey, left, right, leftLabel, rightLabel, leftKey, width, separatorLabel, locked = false, revealRight = 0 }: SplitPaneProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const leftRef = useRef<HTMLElement>(null);
   const [preference, setPreference] = useState(() => readSplitRatio(safeStorage(), attemptKey));
   const [containerWidth, setContainerWidth] = useState<number | undefined>(undefined);
   const [dragging, setDragging] = useState(false);
@@ -62,6 +65,16 @@ export function SplitPane({ attemptKey, left, right, leftLabel, rightLabel, widt
     setSeenReveal(revealRight);
     if (layout === 'tabs') setTab('right');
   }
+
+  // A new text starts at its top. A browser ignores scrollTop on a hidden panel and
+  // brings the old position back with it, so the reset waits until the text shows.
+  const leftVisible = layout !== 'tabs' || tab === 'left';
+  const shownLeftKey = useRef(leftKey);
+  useEffect(() => {
+    if (!leftVisible || shownLeftKey.current === leftKey) return;
+    shownLeftKey.current = leftKey;
+    if (leftRef.current) leftRef.current.scrollTop = 0;
+  }, [leftKey, leftVisible]);
 
   useEffect(() => { setPreference(readSplitRatio(safeStorage(), attemptKey)); }, [attemptKey]);
 
@@ -112,6 +125,8 @@ export function SplitPane({ attemptKey, left, right, leftLabel, rightLabel, widt
     choose(next);
   };
 
+  // Each column takes focus itself: with the page held still, the arrow and Page keys
+  // need something to scroll (Safari does not focus a scroll area by itself).
   if (layout === 'tabs') {
     return (
       <div className={styles.tabsLayout} ref={containerRef}>
@@ -132,8 +147,8 @@ export function SplitPane({ attemptKey, left, right, leftLabel, rightLabel, widt
           ))}
         </div>
         {/* Both panels stay mounted so each keeps its own scroll position (FR-005). */}
-        <section id="exam-room-panel-left" role="tabpanel" aria-labelledby="exam-room-tab-left" hidden={tab !== 'left'} className={styles.pane}><Locked locked={locked}>{left}</Locked></section>
-        <section id="exam-room-panel-right" role="tabpanel" aria-labelledby="exam-room-tab-right" hidden={tab !== 'right'} className={styles.pane}><Locked locked={locked}>{right}</Locked></section>
+        <section ref={leftRef} id="exam-room-panel-left" role="tabpanel" aria-labelledby="exam-room-tab-left" hidden={tab !== 'left'} tabIndex={0} className={styles.pane}><Locked locked={locked}>{left}</Locked></section>
+        <section id="exam-room-panel-right" role="tabpanel" aria-labelledby="exam-room-tab-right" hidden={tab !== 'right'} tabIndex={0} className={styles.pane}><Locked locked={locked}>{right}</Locked></section>
       </div>
     );
   }
@@ -144,7 +159,7 @@ export function SplitPane({ attemptKey, left, right, leftLabel, rightLabel, widt
       className={cx(styles.split, dragging && styles.dragging)}
       style={{ gridTemplateColumns: `${ratio}fr auto ${100 - ratio}fr` }}
     >
-      <section className={styles.pane} aria-label={leftLabel}><Locked locked={locked}>{left}</Locked></section>
+      <section ref={leftRef} className={styles.pane} tabIndex={0} aria-label={leftLabel}><Locked locked={locked}>{left}</Locked></section>
       <div
         role="separator"
         aria-orientation="vertical"
@@ -161,7 +176,7 @@ export function SplitPane({ attemptKey, left, right, leftLabel, rightLabel, widt
         onDoubleClick={() => choose(ratioForKey(preference, 'dblclick', containerWidth) ?? 50)}
         onKeyDown={onKeyDown}
       />
-      <section className={styles.pane} aria-label={rightLabel}><Locked locked={locked}>{right}</Locked></section>
+      <section className={styles.pane} tabIndex={0} aria-label={rightLabel}><Locked locked={locked}>{right}</Locked></section>
     </div>
   );
 }

@@ -44,6 +44,10 @@ export function useAdminProfile() {
   return profile;
 }
 
+export function useOptionalAdminProfile() {
+  return useContext(AdminProfileContext);
+}
+
 function messageOf(caught: unknown) {
   return caught instanceof Error ? caught.message : String(caught || 'Không kiểm tra được quyền admin.');
 }

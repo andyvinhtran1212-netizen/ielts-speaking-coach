@@ -30,7 +30,7 @@ interface ExamList {
   count: number;
 }
 
-interface ExamFamily {
+export interface ExamFamily {
   key: string;
   title: string;
   icon: string;
@@ -57,7 +57,7 @@ function positiveCount(value: unknown): number {
   return Number.isFinite(number) ? Math.max(0, Math.trunc(number)) : 0;
 }
 
-function normalizeFamilies(payload: unknown): ExamFamily[] {
+export function normalizeFamilies(payload: unknown): ExamFamily[] {
   if (!Array.isArray(payload)) return [];
 
   return payload.flatMap((rawFamily: ExamFamilyPayload, familyIndex) => {

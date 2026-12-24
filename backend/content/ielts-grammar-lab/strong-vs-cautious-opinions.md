@@ -23,6 +23,8 @@ related_pages:
 - academic-hedging
 - making-answers-longer-naturally
 - grammar-in-speaking
+- overusing-i-think
+- softening-disagreement-politely
 compare_with:
 - academic-hedging
 order: 9

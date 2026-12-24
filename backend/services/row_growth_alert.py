@@ -23,6 +23,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from database import supabase_admin
+from services.error_log_alert import alert_once as _shared_alert_once
 
 logger = logging.getLogger(__name__)
 
@@ -87,25 +88,7 @@ def _stack_counts_to_users(stack_counts: dict[str, int]) -> dict[str, int]:
 
 def _alert_once(key: str, day_start_iso: str, message: str, extra: dict) -> bool:
     """Insert one warning into error_logs unless `key` is already there today."""
-    existing = (
-        supabase_admin.table("error_logs")
-        .select("id")
-        .gte("occurred_at", day_start_iso)
-        .eq("request_id", key)
-        .limit(1)
-        .execute()
-    ).data or []
-    if existing:
-        return False
-    supabase_admin.table("error_logs").insert({
-        "level": "warning",
-        "source": "backend",
-        "message": message[:1000],
-        "url": ALERT_URL,
-        "request_id": key,
-        "extra": extra,
-    }).execute()
-    return True
+    return _shared_alert_once(key, day_start_iso, message, extra, url=ALERT_URL, db=supabase_admin)
 
 
 def run_row_growth_check(

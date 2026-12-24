@@ -13,6 +13,7 @@ import {
   onboardingDestination,
   validateOnboardingStep,
 } from '@/lib/onboarding-model.mjs';
+import { clearWritingLocalDrafts } from '@/lib/auth/sign-out-state.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 type Draft = {
@@ -26,7 +27,7 @@ type CanonicalProfile = {
   id: string;
   isActive: boolean;
   onboardingCompleted: boolean;
-  canEditSelfLevelInProfile: boolean;
+  learnerV2: boolean;
 };
 
 const EMPTY_DRAFT: Draft = { targetBand: '', examDate: '', selfLevel: '', topic: '' };
@@ -52,14 +53,24 @@ async function readCanonicalProfile(expectedAccount: string): Promise<CanonicalP
   const ready = await whenGlobalReady(() => Boolean(window.api?.get), 'window.api (onboarding)');
   if (!ready) throw new Error('Không thể kết nối tới máy chủ. Vui lòng tải lại trang.');
   const raw = await getCurrentUser();
-  const profile = normalizeOnboardingProfile(raw) as Omit<CanonicalProfile, 'canEditSelfLevelInProfile'> | null;
+  const profile = normalizeOnboardingProfile(raw) as Omit<CanonicalProfile, 'learnerV2'> | null;
   if (!profile || profile.id !== expectedAccount) {
     throw new Error('Trạng thái tài khoản trả về không đúng định dạng.');
   }
   return {
     ...profile,
-    canEditSelfLevelInProfile: !learnerV2Enabled(raw),
+    learnerV2: learnerV2Enabled(raw),
   };
+}
+
+// With `learner_v2` the first visit is `/start` (sheet TroGiupLanDau), the same
+// choice the login page makes. `?view=all` keeps this page. `/start` checks a
+// carried `next` itself.
+function startHref(search: string): string | null {
+  const params = new URLSearchParams(search);
+  if (params.get('view') === 'all') return null;
+  const next = params.get('next');
+  return next ? `/start?${new URLSearchParams({ next })}` : '/start';
 }
 
 function CheckIcon() {
@@ -84,6 +95,7 @@ export function OnboardingHeader() {
       const client = window.getSupabase() as SupabaseClient;
       const { error: signOutError } = await client.auth.signOut();
       if (signOutError) throw signOutError;
+      clearWritingLocalDrafts();
       window.location.replace('/login');
     } catch (caught) {
       setError(messageOf(caught, 'Không thể đăng xuất. Vui lòng thử lại.'));
@@ -151,7 +163,12 @@ export function OnboardingBehavior() {
         window.location.replace(destination);
         return;
       }
-      setCanEditSelfLevelInProfile(profile.canEditSelfLevelInProfile);
+      const start = profile.learnerV2 ? startHref(window.location.search) : null;
+      if (start) {
+        window.location.replace(start);
+        return;
+      }
+      setCanEditSelfLevelInProfile(!profile.learnerV2);
       setReadyAccount(account);
       setBootState('ready');
     }).catch((caught) => {

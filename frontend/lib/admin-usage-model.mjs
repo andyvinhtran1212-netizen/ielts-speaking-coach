@@ -1,3 +1,5 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
 const SORTS = new Set(['sessions', 'last_active', 'ai_cost_usd', 'name']);
 
 function record(value) {
@@ -102,10 +104,10 @@ export function normalizeCodeUsagePayload(value) {
 }
 
 export function filterUsageRows(rows, query) {
-  const needle = String(query || '').trim().toLocaleLowerCase('vi-VN');
+  const needle = foldVietnamese(query);
   if (!needle) return [...(rows || [])];
   return (rows || []).filter((row) => [row.name, row.email, row.userId]
-    .some((value) => String(value || '').toLocaleLowerCase('vi-VN').includes(needle)));
+    .some((value) => foldVietnamese(value).includes(needle)));
 }
 
 export function sortUsageRows(rows, sort = 'sessions') {

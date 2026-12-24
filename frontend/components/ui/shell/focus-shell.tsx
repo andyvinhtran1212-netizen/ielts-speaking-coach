@@ -55,6 +55,12 @@ export type FocusShellProps = {
    */
   leaveLocked?: boolean;
   /**
+   * True once the test is handed in: the exam room then leaves without asking,
+   * unless `hasUnsavedWork` says something would be lost. `leaveLocked` and
+   * `beforeLeave` still apply.
+   */
+  finished?: boolean;
+  /**
    * The full-test room, which stays light (FR-025). Default: on in `exam`.
    * Course tests pass `false` to follow the site theme.
    */
@@ -71,8 +77,8 @@ export type FocusShellProps = {
  * learner's name or email.
  *
  * Leaving: practice leaves at once when nothing would be lost and asks
- * otherwise; the exam room always asks, because the server timer keeps
- * running. The same `hasUnsavedWork` also guards tab close, reload and links
+ * otherwise; the exam room asks until the test is `finished`, because the server
+ * timer keeps running. The same `hasUnsavedWork` also guards tab close, reload and links
  * through `registerNavigationGuard`.
  */
 export function FocusShell({
@@ -90,6 +96,7 @@ export function FocusShell({
   onLeaveOpen,
   beforeLeave,
   leaveLocked = false,
+  finished = false,
   fullTestRoom = mode === 'exam',
   demo = false,
   children,
@@ -158,7 +165,7 @@ export function FocusShell({
     if (leaveLockedRef.current) return;
     const lose = unsaved.current();
     setAskedUnsaved(lose);
-    if (mode === 'exam' || lose) { setAsking(true); onLeaveOpen?.(); }
+    if (lose || (mode === 'exam' && !finished)) { setAsking(true); onLeaveOpen?.(); }
     else leave();
   };
 
@@ -177,7 +184,7 @@ export function FocusShell({
       {demo ? null : <a href="#focus-content" className={styles.skip}>{words.skip}</a>}
       <header className={styles.bar} data-two-buttons={mode === 'exam' && onAbandon && !leaveLocked ? '' : undefined}>
         <div className={styles.start}>
-          <button type="button" className={styles.exit} aria-haspopup="dialog" onClick={requestExit}>
+          <button type="button" className={styles.exit} aria-haspopup={finished ? undefined : 'dialog'} onClick={requestExit}>
             <span aria-hidden="true">‹</span>{words.exit}
           </button>
           {mode === 'exam' && onAbandon && !leaveLocked ? (
