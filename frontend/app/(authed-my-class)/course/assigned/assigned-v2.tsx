@@ -228,14 +228,30 @@ function Work({ assigned, filters, onFilters, fold, opening, onOpen }: {
   );
 }
 
-function Repractice({ assigned }: { assigned: Assigned }) {
-  // FR-102: G04's class-source re-practice grants; empty (or not shipped) → hidden.
-  if (assigned.degraded.has('repractice') || !assigned.repractice.length) return null;
+function Repractice({ assigned, onRetry }: { assigned: Assigned; onRetry: () => void }) {
+  // FR-102: the learner's re-practice grants, with or without a class; none → hidden.
+  if (assigned.degraded.has('repractice')) {
+    return (
+      <Notice kind="warning" title="Chưa tải được khoá luyện lại." live="none"
+        action={<Button variant="secondary" size="sm" onClick={onRetry}>Thử lại</Button>} />
+    );
+  }
+  if (!assigned.repractice.length) return null;
   return (
     <section className={styles.group} aria-label="Khoá được cấp quyền luyện lại">
       <h2 className={styles.groupTitle}>Khoá được cấp quyền luyện lại</h2>
       <ul className={styles.list}>
-        {assigned.repractice.map((grant) => <li key={grant.key} className={styles.row}><span className={styles.title}>{grant.title}</span></li>)}
+        {assigned.repractice.map((grant) => (
+          <li key={grant.key} className={styles.row}>
+            <span className={styles.title}>{grant.title}</span>
+            {grant.code ? (
+              <Button href={`/course?course=${encodeURIComponent(grant.code)}`} variant="secondary" size="sm"
+                className={styles.action} aria-label={`Xem bài học: ${grant.title}`}>
+                Xem bài học
+              </Button>
+            ) : null}
+          </li>
+        ))}
       </ul>
       <p className={styles.meta}>{REPRACTICE_NOTE}</p>
     </section>
@@ -359,23 +375,26 @@ export function AssignedV2({ accountId }: { accountId: string }) {
           action={<Button variant="secondary" size="sm" onClick={retry}>Thử tải lại</Button>}>
           Bài bạn đã nộp không mất.
         </Notice>
-        {owned ? <Repractice assigned={owned} /> : null}
+        {owned ? <Repractice assigned={owned} onRetry={() => void load()} /> : null}
       </>
     );
   } else if (!owned) {
     body = <PageState kind="loading" title="Đang tải bài được giao…" />;
   } else if (!owned.hasClass && !owned.items.length) {
     body = (
-      <section className={styles.group} aria-label="Bài được giao">
-        <p className={styles.empty}>
-          Bạn chưa vào lớp nào. Bài được giao chỉ có ở lớp offline: giáo viên hoặc admin cấp mã để bạn vào khoá của lớp.
-        </p>
-        <div className={styles.actions}>
-          <Button href={PRACTICE_HREF} variant="primary" size="sm">Luyện tập</Button>
-          {LIBRARY_HREF ? <Button href={LIBRARY_HREF} variant="secondary" size="sm">Thư viện</Button> : null}
-          {ACTIVATE_HREF ? <Button href={ACTIVATE_HREF} variant="secondary" size="sm">Nhập mã kích hoạt của lớp</Button> : null}
-        </div>
-      </section>
+      <>
+        <section className={styles.group} aria-label="Bài được giao">
+          <p className={styles.empty}>
+            Bạn chưa vào lớp nào. Bài được giao chỉ có ở lớp offline: giáo viên hoặc admin cấp mã để bạn vào khoá của lớp.
+          </p>
+          <div className={styles.actions}>
+            <Button href={PRACTICE_HREF} variant="primary" size="sm">Luyện tập</Button>
+            {LIBRARY_HREF ? <Button href={LIBRARY_HREF} variant="secondary" size="sm">Thư viện</Button> : null}
+            {ACTIVATE_HREF ? <Button href={ACTIVATE_HREF} variant="secondary" size="sm">Nhập mã kích hoạt của lớp</Button> : null}
+          </div>
+        </section>
+        <Repractice assigned={owned} onRetry={() => void load()} />
+      </>
     );
   } else {
     body = (
@@ -383,7 +402,7 @@ export function AssignedV2({ accountId }: { accountId: string }) {
         {owned.stale ? <Notice kind="info" live="none">{STALE_NOTE}</Notice> : null}
         <Work assigned={owned} filters={filters} onFilters={changeFilters} fold={fold} opening={opening}
           onOpen={(entry) => void open(entry)} />
-        <Repractice assigned={owned} />
+        <Repractice assigned={owned} onRetry={() => void load()} />
         {owned.hasClass ? <Grading /> : null}
       </>
     );

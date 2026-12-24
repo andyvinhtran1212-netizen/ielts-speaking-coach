@@ -82,6 +82,14 @@
   gap: var(--av2-space-3);
 }
 
+/* A long one-line course title is cut inside its column, never drawn over the lessons. */
+.groups,
+.group,
+.groupBody,
+.list {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .group,
 .lessons {
   padding-top: var(--av2-space-4);
