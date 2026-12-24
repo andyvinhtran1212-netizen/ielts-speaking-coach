@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { stripBoldMarks } from '@/lib/bold-marks.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 export type SavedReviewVocabEntry = {
@@ -39,8 +40,8 @@ function keyOf(headword: string): string {
 
 function normalizeContext(value: unknown): string | null {
   if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  return trimmed || null;
+  // Words saved before the marks were dropped still count as the same sentence.
+  return stripBoldMarks(value).trim() || null;
 }
 
 function statusOf(caught: unknown): number | null {

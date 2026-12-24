@@ -1,5 +1,6 @@
 'use client';
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
+import { InlineBold } from '@/components/learner/inline-bold';
 import { VocabularyAudioButton as AudioButton } from '@/components/vocabulary-audio-button';
 
 import { createPortal } from 'react-dom';
@@ -522,7 +523,7 @@ export function FlashcardStudyPlayer() {
             </div>
           </header>
           <div className="av-modal-body">
-            <blockquote className="fcs-source-quote">{targetCard.context}</blockquote>
+            <blockquote className="fcs-source-quote"><InlineBold text={targetCard.context ?? ''} /></blockquote>
             <p className="fcs-source-note" id="fcs-source-note">{sourceCopy.note}</p>
           </div>
           <footer className="av-modal-footer">
@@ -694,7 +695,7 @@ export function FlashcardStudyPlayer() {
             {card.example && (
               <div className="fcs-example">
                 <div><span>Ví dụ</span>{publicMode && <AudioButton url={card.audioExample} say={card.example} label="Nghe câu ví dụ" />}</div>
-                <p>{card.example}</p>
+                <p><InlineBold text={card.example} /></p>
               </div>
             )}
             {!publicMode && !personalContent && <div className="fcs-callout fcs-callout--notice"><span>i</span><p>Chưa có định nghĩa chi tiết. Bạn vẫn có thể xem câu gốc để nhớ ngữ cảnh.</p></div>}

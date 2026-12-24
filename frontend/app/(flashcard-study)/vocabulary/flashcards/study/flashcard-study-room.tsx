@@ -12,6 +12,7 @@ import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { ExamRoomShell } from '@/components/exam-room/exam-room-shell';
 import { trackExamRoomEvent } from '@/components/exam-room/track';
 import type { ExamRoomSaveStatus, ExamRoomSession } from '@/components/exam-room/types';
+import { InlineBold } from '@/components/learner/inline-bold';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { VocabularyAudioButton as AudioButton } from '@/components/vocabulary-audio-button';
@@ -244,7 +245,7 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
               {card.example ? (
                 <div className={styles.example}>
                   <h3>Ví dụ {publicMode ? <AudioButton url={card.audioExample} say={card.example} label="Nghe câu ví dụ" /> : null}</h3>
-                  <p lang="en">{card.example}</p>
+                  <p lang="en"><InlineBold text={card.example} /></p>
                 </div>
               ) : null}
               {!publicMode && !personalContent ? <p className={styles.muted}>Chưa có định nghĩa chi tiết. Bạn vẫn có thể xem câu gốc để nhớ ngữ cảnh.</p> : null}

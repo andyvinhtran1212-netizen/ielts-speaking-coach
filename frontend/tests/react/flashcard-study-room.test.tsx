@@ -322,3 +322,20 @@ it.each([true, false])('manual card shows saved-word context copy in source moda
   ).toBeTruthy();
   expect(dialog.textContent).not.toContain('chép lại từ bài nói');
 });
+
+it.each([true, false])('an example and a saved sentence show bold words, not ** marks (drill=%s)', async (drillOn) => {
+  setFlag(drillOn);
+  const stack = { stack_id: 'auto:due', cards: [{
+    id: CARD_A, headword: 'mitigate', definition_vi: 'giảm nhẹ', example_sentence: 'Trees **mitigate** urban heat.',
+    context_sentence: 'Policies mitigate **carbon emissions**.', source_type: 'manual', review: null,
+  }] };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.includes('/api/flashcards/stacks/')
+    ? new Response(JSON.stringify(stack)) : new Response('{}', { status: 404 }))));
+  render(<FlashcardStudyPlayer />);
+  fireEvent.click(await screen.findByRole('button', { name: drillOn ? 'Lật thẻ' : 'Lật thẻ xem nghĩa' }));
+  expect(screen.getByText('mitigate', { selector: 'p strong' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Xem câu gốc' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Câu bạn đã lưu' });
+  expect(within(dialog).getByText('carbon emissions').tagName).toBe('STRONG');
+  expect(document.body.textContent).not.toContain('**');
+});

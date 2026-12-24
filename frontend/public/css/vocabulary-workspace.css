@@ -41,7 +41,7 @@
 .vs-mode { padding:20px; border:1px solid var(--av-border-default); border-radius:var(--av-radius-lg); }
 .vs-player { max-width:var(--av-width-read); margin:auto; }
 .vs-flip { width:100%; min-height:260px!important; padding:32px!important; flex-direction:column; text-align:center; font-size:1.25rem!important; box-shadow:var(--av-shadow-sm); }
-.vs-flip strong { font-size:2rem; }
+.vs-flip > strong { font-size:2rem; }
 .vs-feedback { border-left:4px solid var(--av-primary); padding:12px 20px; margin:16px 0; background:var(--av-primary-soft); }
 .vs-workspace audio { max-width:100%; margin-top:12px; }
 @media(max-width:800px) { .vs-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .vs-editor { grid-template-columns:1fr; } }

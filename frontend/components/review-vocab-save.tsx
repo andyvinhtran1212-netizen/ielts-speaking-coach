@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { stripBoldMarks } from '@/lib/bold-marks.mjs';
 import type { ParsedReviewVocabEntry } from '@/lib/review-vocab-save.mjs';
 import type { ReviewVocabBankController } from '@/lib/use-review-vocab-bank';
 import styles from './review-vocab-save.module.css';
@@ -32,7 +33,7 @@ export function ReviewVocabSaveButton({
   if (!bank || !entry.headword) return null;
 
   const existing = bank.getSaved(entry.headword);
-  const cleanContext = contextSentence?.trim() || null;
+  const cleanContext = contextSentence ? stripBoldMarks(contextSentence).trim() || null : null;
   const hasNewContext = Boolean(existing && cleanContext && existing.contextSentence !== cleanContext);
   const isSaved = Boolean(existing) && !hasNewContext;
 

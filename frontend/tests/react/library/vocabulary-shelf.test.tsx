@@ -252,6 +252,12 @@ describe('entry sections (FR-054)', () => {
     expect(labels).toEqual(['Nghĩa và ví dụ', 'Từ đồng nghĩa và liên quan', 'Mẹo nhớ']);
   });
 
+  it('drops ** marks before it marks the headword', async () => {
+    const { entrySections } = await import('@/app/(public-content)/vocabulary/vocabulary-entry');
+    const html = renderToStaticMarkup(<>{entrySections({ ...base, example: 'Trees **mitigate pollution**; 2 ** 3 stays.' })[0].body}</>);
+    expect(html).toMatch(/Trees <mark[^>]*>mitigate<\/mark> pollution; 2 \*\* 3 stays\./);
+  });
+
   it('keeps IPA as stored (ɡ U+0261) inside .av2-ipa', async () => {
     const { VocabularyEntry } = await import('@/app/(public-content)/vocabulary/vocabulary-entry');
     api.getWith.mockRejectedValue(httpError(401));

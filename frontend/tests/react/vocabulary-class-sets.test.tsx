@@ -452,6 +452,34 @@ it('saves words from set detail card list to the vocab bank and hides button whe
   expect(screen.queryByRole('button', { name: /Lưu từ|sổ từ/ })).toBeNull();
 });
 
+it('shows bold words instead of ** marks, saves the plain sentence, and knows a sentence saved with marks', async () => {
+  const marked = { ...card, example: 'We **acquire** new skills.' };
+  const old = { ...card, id: 'card-2', headword: 'sustain', slug: 'sustain', example: 'A **sustain** pedal.' };
+  const transport = api(
+    async (url) => {
+      if (url === '/api/vocabulary/bank/stats') return { total: 1 };
+      if (url === '/api/vocabulary/bank/') return [{ id: 'bank-2', headword: 'sustain', context_sentence: 'A **sustain** pedal.' }];
+      return { ...set, card_ids: [marked.id, old.id], cards: [marked, old] };
+    },
+    async () => ({ id: 'bank-1', headword: 'acquire', context_sentence: 'We acquire new skills.', already_saved: false }),
+  );
+  const view = render(<VocabularySetDetail setId="set-1" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Lưu từ kèm câu gốc: acquire' }));
+  expect(await screen.findByRole('button', { name: 'Đã lưu vào sổ từ: acquire' })).toBeTruthy();
+  expect(transport.postWith.mock.calls[0][1]).toMatchObject({ context_sentence: 'We acquire new skills.' });
+  expect(screen.getByRole('button', { name: 'Đã có trong sổ từ: sustain' })).toBeTruthy();
+  expect(document.body.textContent).toContain('We acquire new skills.');
+  expect(document.body.textContent).not.toContain('**');
+  view.unmount();
+
+  const flashcards = session('flashcards');
+  api(async (url) => (url.startsWith('/api/vocabulary/bank') ? [] : { ...flashcards, items: [{ ...flashcards.items[0], card: marked }] }));
+  render(<VocabularyStudy sessionId="session-1" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Lật thẻ xem nghĩa' }));
+  expect(screen.getByText('acquire').tagName).toBe('STRONG');
+  expect(document.body.textContent).not.toContain('**');
+});
+
 it('directs empty-sets learners to open lookup/flashcards without falling into empty sets list (VOCAB-HUB-EMPTY-NEXT-1)', async () => {
   const emptyCatalog = { sets: [], courses: [], cohorts: [], sessions: [] };
 
