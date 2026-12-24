@@ -411,6 +411,20 @@ export function isMockSubmitSettled(state, section) {
 }
 
 /**
+ * Whether the reply to a Writing submit shows this exact text was kept. The
+ * submit is idempotent: once the section is closed, the server answers with the
+ * paper it already holds, which can be an older draft. A reply without the text
+ * says nothing either way and counts as kept.
+ * @param {any} reply
+ * @param {{ task1_text: string, task2_text: string }} body
+ */
+export function keptFinalWriting(reply, body) {
+  const paper = reply?.writing_submission;
+  if (!paper || typeof paper !== 'object') return true;
+  return (paper.task1?.text ?? '') === body.task1_text && (paper.task2?.text ?? '') === body.task2_text;
+}
+
+/**
  * FR-013 (Codex P1 and HOLD FR-007/FR-013 on #2715): a submit refused because
  * this tab has no write right is kept with its retry turn. A later attempt-0
  * call for the same section (timer, poll, online) never resets a retry that

@@ -154,7 +154,8 @@ const isPhone = () => window.matchMedia?.(PHONE).matches === true;
 export interface FilterSheet {
   /** Names of what is chosen inside the sheet: counted on the button, listed beside the count. */
   activeLabels: readonly string[];
-  matches: number;
+  /** `null` while the server is read again or failed: the sheet then claims no count. */
+  matches: number | null;
   /** What the list holds: "đề", "bài". */
   noun: string;
 }
@@ -164,6 +165,7 @@ function FilterSheetButton({ sheet, onClear, children }: { sheet: FilterSheet; o
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const chosen = sheet.activeLabels.length;
+  const done = sheet.matches === null ? 'Xem kết quả' : sheet.matches ? `Xem ${sheet.matches} ${sheet.noun}` : 'Đóng';
   return (
     <>
       <Button
@@ -187,14 +189,14 @@ function FilterSheetButton({ sheet, onClear, children }: { sheet: FilterSheet; o
           <>
             <Button variant="secondary" onClick={onClear}>Xoá bộ lọc</Button>
             <Button className={styles.sheetDone} onClick={() => setOpen(false)}>
-              {sheet.matches ? `Xem ${sheet.matches} ${sheet.noun}` : 'Đóng'}
+              {done}
             </Button>
           </>
         )}
       >
         <div className={styles.sheet}>
           {children}
-          <p role="status" className={styles.sheetNone}>{sheet.matches ? '' : `Không có ${sheet.noun} nào khớp.`}</p>
+          <p role="status" className={styles.sheetNone}>{sheet.matches !== 0 ? '' : `Không có ${sheet.noun} nào khớp.`}</p>
         </div>
       </Dialog>
     </>
@@ -299,8 +301,8 @@ export interface PracticeListRow {
   facts: Record<string, string | null>;
   status: PracticeStatus | null;
   last?: { title: string; detail?: string | null } | null;
-  /** The one main action; the title links to the same place. */
-  action?: { label: string; href: string } | null;
+  /** The one main action; the title links to the same place. `onClick` instead of `href` starts something: no title link. */
+  action?: { label: string; href: string } | { label: string; href?: undefined; onClick: () => void; busy?: boolean; busyLabel?: string } | null;
   /** In place of `action`, for rows with several equal choices. */
   actions?: ReadonlyArray<{ label: string; href: string }>;
   /** Words shown before `actions`, e.g. why there is nothing to open. */
@@ -332,10 +334,10 @@ export function PracticeList({ label, titleLabel, columns, lastLabel, actionLabe
       {rows.map((row) => (
         <div role="row" key={row.key} data-status={row.status ?? undefined} className={cx(styles.row, row.status === 'doing' && styles.open)}>
           <div role="cell" className={styles.name}>
-            {row.titleHref || row.action
+            {row.titleHref || row.action?.href
               ? <a className={cx(styles.nameLink, row.titleHref && styles.nameOwn)} href={row.titleHref ?? row.action?.href}>{row.title}</a>
               : <span className={styles.nameText}>{row.title}</span>}
-            {row.sub ? <p className={styles.caption}>{row.sub}</p> : null}
+            {row.sub ? <div className={styles.caption}>{row.sub}</div> : null}
             {row.links?.length ? (
               <p className={styles.rowLinks}>
                 {row.links.map((link) => (
@@ -364,7 +366,18 @@ export function PracticeList({ label, titleLabel, columns, lastLabel, actionLabe
             </span>
           ) : null}
           <span role="cell" className={row.action ? styles.action : styles.actionWide}>
-            {row.action ? (
+            {row.action && row.action.href === undefined ? (
+              <Button
+                variant="secondary"
+                aria-label={`${row.action.label}: ${row.title}`}
+                className={styles.actionButton}
+                loading={row.action.busy ?? false}
+                loadingLabel={row.action.busyLabel}
+                onClick={row.action.onClick}
+              >
+                {row.action.label}
+              </Button>
+            ) : row.action ? (
               <Button variant="secondary" href={row.action.href} aria-label={`${row.action.label}: ${row.title}`} className={styles.actionButton}>
                 {row.action.label}
               </Button>

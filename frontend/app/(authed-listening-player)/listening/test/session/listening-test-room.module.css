@@ -104,3 +104,16 @@
     margin-inline: 0;
   }
 }
+
+/* EXAM-ROOM-STATE-CONTRAST-1: screens outside the room fill the window, so the old
+   page colour of <body> never shows under them. In a mock test the window is the frame.
+   Doubled to beat `.listening-next-shell`. */
+.screen.screen {
+  box-sizing: border-box;
+  min-height: 100vh;
+  min-height: 100dvh;
+  align-content: start;
+}
+.stateActions { display: flex; flex-wrap: wrap; gap: var(--av2-space-4); margin-top: var(--av2-space-7); }
+/* The pre-start card stays the colour of the test paper in the dark site theme. */
+.screen :global(.ft-prestart) { color: var(--exam-text-primary); }

@@ -548,3 +548,19 @@ body:has(.shell:not([data-demo])) { margin: 0; }
 :global(.av2-root).drawerBackdrop { background: transparent; }
 :global(.av2-root).topbar[data-env='staging'],
 :global(.av2-root).topbar[data-env='local'] { background: var(--av2-off); }
+
+/*
+ * Print (item 765): only the page's own content goes on paper, like the old
+ * frame. Last in the file, so it wins over the width rules above whether the
+ * sidebar is open, collapsed or a rail.
+ */
+@media print {
+  .skip,
+  .topbar,
+  .sidebar,
+  .drawer,
+  .drawerBackdrop { display: none; }
+  .shell { display: block; min-height: 0; background: none; }
+  .body { display: block; }
+  .main { overflow-x: visible; padding: 0; }
+}
