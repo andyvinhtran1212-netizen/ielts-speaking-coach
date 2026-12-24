@@ -940,6 +940,182 @@ _SORT_FIELD = {
 }
 
 
+def _apply_session_list_filters(
+    q,
+    *,
+    user_id: str,
+    status: Optional[str],
+    part: Optional[int],
+    search: Optional[str],
+    gte_at: Optional[str],
+    lt_at: Optional[str],
+    lte_at: Optional[str],
+    include_hidden: bool,
+    window,
+    now: datetime,
+):
+    """Apply the shared ``GET /sessions`` filter predicate to any partition."""
+    q = q.eq("user_id", user_id)
+    if status is not None:
+        q = q.eq("status", status)
+    else:
+        # A1 (audit) — exclude bare in_progress from the DEFAULT history list
+        # so the `total` count and the rendered rows agree. The frontend
+        # already drops in_progress client-side; counting them server-side
+        # made the paginated header over-report (e.g. "25 sessions" with only
+        # 20 completed rows shown). An explicit ?status=in_progress still
+        # returns them.
+        q = q.neq("status", "in_progress")
+    if part is not None:
+        q = q.eq("part", part)
+    if search and search.strip():
+        q = q.ilike("topic", f"%{search.strip()}%")
+    if gte_at:
+        q = q.gte("started_at", gte_at)
+    if lt_at:
+        q = q.lt("started_at", lt_at)
+    if lte_at:
+        q = q.lte("started_at", lte_at)
+    if not include_hidden:
+        q = _apply_history_visibility_filter(q, window, now=now)
+    return q
+
+
+def _unsealed_sitting_or_filter(sealed_sorted: list[str]) -> str:
+    """PostgREST OR filter keeping practice rows (``sitting_id IS NULL``) and
+    unsealed sittings in the normal score-sorted partition.
+
+    In SQL/PostgREST, ``NULL NOT IN (...)`` evaluates to UNKNOWN (dropped), so
+    ``sitting_id.is.null`` is required explicitly.
+    """
+    ids_csv = ",".join(
+        f'"{sid}"' if any(ch in sid for ch in ',()"\\ ') else sid
+        for sid in sealed_sorted
+    )
+    return f"sitting_id.is.null,sitting_id.not.in.({ids_csv})"
+
+
+def _load_score_sorted_sessions_sync(
+    *,
+    filter_kwargs: dict,
+    sort_col: str,
+    sort_desc: bool,
+    offset: int,
+    page_size: int,
+) -> tuple[list[dict], int, set[str] | None]:
+    """Run in a worker thread when ``sort`` is ``score_desc`` / ``score_asc``.
+
+    Prevents leaking the real ``overall_band`` of sealed 4-skill mock sittings
+    via their position among unsealed scores:
+      1. Page through all matching non-null ``sitting_id``s under the exact same
+         filters as the list query.
+      2. Check ``mock_exam_service.sealed_sitting_ids`` ONCE (fail-closed: any
+         lookup error treats all linked sittings as sealed).
+      3. If none are sealed, return ``(rows, total, set())`` so the caller keeps
+         its normal path; caller passes ``sealed_sittings`` back into redaction
+         without re-querying.
+      4. If any are sealed, partition into:
+           - normal (``sitting_id IS NULL`` OR not sealed): sorted by
+             ``(sort_col, id)`` with ``nullsfirst=False``.
+           - sealed (``sitting_id IN sealed``): always placed LAST in BOTH sort
+             directions, sorted by ``(started_at DESC, id ASC)``.
+         Count each partition with ``head=True`` before slicing with ``range()``
+         so a sealed-only final page or beyond-end page never triggers PostgREST
+         416 -> HTTP 500.
+    """
+    from services import mock_exam_service
+
+    def _base_q(cols: str = "*", *, count: str | None = None, head: bool = False):
+        sel_kw: dict = {}
+        if count is not None:
+            sel_kw["count"] = count
+        if head:
+            sel_kw["head"] = True
+        q = supabase_admin.table("sessions").select(cols, **sel_kw)
+        return _apply_session_list_filters(q, **filter_kwargs)
+
+    # 1. Collect ALL matching non-null sitting_ids (paged at 1,000 rows).
+    seen_sittings: set[str] = set()
+    scan_start = 0
+    page_chunk = 1000
+    while True:
+        scan_q = _base_q("sitting_id")
+        if hasattr(scan_q, "not_"):
+            scan_q = scan_q.not_.is_("sitting_id", "null")
+        scan_res = scan_q.order("id", desc=False).range(scan_start, scan_start + page_chunk - 1).execute()
+        batch = scan_res.data or []
+        for row in batch:
+            sid = row.get("sitting_id") if isinstance(row, dict) else None
+            if sid:
+                seen_sittings.add(str(sid))
+        if len(batch) < page_chunk:
+            break
+        scan_start += page_chunk
+
+    sitting_ids = sorted(seen_sittings)
+    sealed_sittings: set[str] = set()
+    if sitting_ids:
+        try:
+            sealed_sittings = set(
+                mock_exam_service.resolve_sealed_sitting_ids_fail_closed(sitting_ids, db=supabase_admin)
+            )
+        except Exception as exc:
+            logger.warning("[sessions] sealed_sitting_ids failed closed in score sort: %s", exc)
+            sealed_sittings = set(sitting_ids)
+
+    # No sealed sittings -> single query, identical to legacy score ordering.
+    if not sealed_sittings:
+        res = (
+            _base_q("*", count="exact")
+            .order(sort_col, desc=sort_desc, nullsfirst=False)
+            .range(offset, offset + page_size - 1)
+            .execute()
+        )
+        return (res.data or []), int(res.count or 0), set()
+
+    sealed_sorted = sorted(sealed_sittings)
+    unsealed_or = _unsealed_sitting_or_filter(sealed_sorted)
+
+    # 2. Count normal partition first; slice only if the page overlaps it.
+    normal_total = int(
+        (_base_q("id", count="exact", head=True).or_(unsealed_or).execute()).count or 0
+    )
+    normal_rows: list[dict] = []
+    if offset < normal_total:
+        n_end = min(offset + page_size, normal_total) - 1
+        n_res = (
+            _base_q("*")
+            .or_(unsealed_or)
+            .order(sort_col, desc=sort_desc, nullsfirst=False)
+            .order("id", desc=False)
+            .range(offset, n_end)
+            .execute()
+        )
+        normal_rows = n_res.data or []
+
+    # 3. Count sealed partition with head=True before slicing (avoids 416 -> 500).
+    sealed_total = int(
+        (_base_q("id", count="exact", head=True).in_("sitting_id", sealed_sorted).execute()).count or 0
+    )
+    sealed_rows: list[dict] = []
+    need = page_size - len(normal_rows)
+    if need > 0 and sealed_total > 0:
+        s_offset = max(0, offset - normal_total)
+        if s_offset < sealed_total:
+            s_end = min(s_offset + need, sealed_total) - 1
+            s_res = (
+                _base_q("*")
+                .in_("sitting_id", sealed_sorted)
+                .order("started_at", desc=True)
+                .order("id", desc=False)
+                .range(s_offset, s_end)
+                .execute()
+            )
+            sealed_rows = s_res.data or []
+
+    return normal_rows + sealed_rows, normal_total + sealed_total, sealed_sittings
+
+
 @router.get("", response_model=SessionListResponse)
 async def list_sessions(
     authorization: str | None = Header(default=None),
@@ -983,60 +1159,60 @@ async def list_sessions(
         or date_to is not None
         or sort != "newest"
     )
+    filter_kwargs = {
+        "user_id": user_id,
+        "status": status,
+        "part": part,
+        "search": search,
+        "gte_at": gte_at,
+        "lt_at": lt_at,
+        "lte_at": lte_at,
+        "include_hidden": include_hidden,
+        "window": window,
+        "now": now,
+    }
+    sort_col, sort_desc = _SORT_FIELD[sort]
+    precomputed_sealed: set[str] | None = None
 
     try:
-        # `count="exact"` only when the caller wants pagination — it's a
-        # noticeable extra cost on large tables.  For the legacy list mode
-        # we skip it so behaviour is identical to before.
-        select_kwargs = {"count": "exact"} if paginated else {}
-        q = (
-            supabase_admin.table("sessions")
-            .select("*", **select_kwargs)
-            .eq("user_id", user_id)
-        )
-        if status is not None:
-            q = q.eq("status", status)
-        else:
-            # A1 (audit) — exclude bare in_progress from the DEFAULT history list
-            # so the `total` count and the rendered rows agree. The frontend
-            # already drops in_progress client-side; counting them server-side
-            # made the paginated header over-report (e.g. "25 sessions" with only
-            # 20 completed rows shown). An explicit ?status=in_progress still
-            # returns them.
-            q = q.neq("status", "in_progress")
-        if part is not None:
-            q = q.eq("part", part)
-        if search and search.strip():
-            q = q.ilike("topic", f"%{search.strip()}%")
-        if gte_at:
-            q = q.gte("started_at", gte_at)
-        if lt_at:
-            q = q.lt("started_at", lt_at)
-        if lte_at:
-            q = q.lte("started_at", lte_at)
-
-        if not include_hidden:
-            q = _apply_history_visibility_filter(q, window, now=now)
-
-        sort_col, sort_desc = _SORT_FIELD[sort]
-        # nullsfirst=False keeps NULL bands (in-progress sessions) at the
-        # bottom regardless of sort direction — otherwise score_desc would
-        # surface unfinished sessions at the top.
-        q = q.order(sort_col, desc=sort_desc, nullsfirst=False)
-
-        if paginated:
+        if sort in ("score_desc", "score_asc"):
             effective_page = page or 1
             offset = (effective_page - 1) * page_size
-            q = q.range(offset, offset + page_size - 1)
+            rows, total, precomputed_sealed = await asyncio.to_thread(
+                _load_score_sorted_sessions_sync,
+                filter_kwargs=filter_kwargs,
+                sort_col=sort_col,
+                sort_desc=sort_desc,
+                offset=offset,
+                page_size=page_size,
+            )
         else:
-            q = q.limit(limit)
+            # `count="exact"` only when the caller wants pagination — it's a
+            # noticeable extra cost on large tables.  For the legacy list mode
+            # we skip it so behaviour is identical to before.
+            select_kwargs = {"count": "exact"} if paginated else {}
+            q = _apply_session_list_filters(
+                supabase_admin.table("sessions").select("*", **select_kwargs),
+                **filter_kwargs,
+            )
+            # nullsfirst=False keeps NULL bands (in-progress sessions) at the
+            # bottom regardless of sort direction — otherwise score_desc would
+            # surface unfinished sessions at the top.
+            q = q.order(sort_col, desc=sort_desc, nullsfirst=False)
 
-        result = q.execute()
+            if paginated:
+                effective_page = page or 1
+                offset = (effective_page - 1) * page_size
+                q = q.range(offset, offset + page_size - 1)
+            else:
+                q = q.limit(limit)
+
+            result = q.execute()
+            rows = result.data or []
+            total = int(result.count or 0)
     except Exception as e:
         logger.error("[sessions] list failed: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Không thể tải sessions. Vui lòng thử lại.") from None
-
-    rows = result.data or []
     # Sprint 16.2.1 (model v2) — augment each row with read-time retention info
     # (days_until_audio_purge/content_purge, is_audio_purged/is_content_purged,
     # is_hidden) so the warning UI can render countdowns without recomputing
@@ -1060,13 +1236,16 @@ async def list_sessions(
             logger.warning("[sessions] full_test_p1_id lookup failed: %s", e)
 
     # Respect sealed 4-skill mock sitting gates in history using one batched
-    # fail-closed lookup instead of N sequential is_sealed() reads.
+    # fail-closed lookup instead of N sequential is_sealed() reads. When
+    # score-sorting already resolved the seal set, reuse it without re-querying.
     sitting_ids = sorted({str(row["sitting_id"]) for row in rows if row.get("sitting_id")})
-    sealed_sittings: set[str] = set()
     if sitting_ids:
         from services import mock_exam_service
 
-        sealed_sittings = await asyncio.to_thread(mock_exam_service.sealed_sitting_ids, sitting_ids)
+        if precomputed_sealed is not None:
+            sealed_sittings = precomputed_sealed
+        else:
+            sealed_sittings = await asyncio.to_thread(mock_exam_service.sealed_sitting_ids, sitting_ids)
         mock_exam_service.redact_sealed_session_rows(rows, sealed_sittings)
 
     for row in rows:
@@ -1080,7 +1259,6 @@ async def list_sessions(
     if not paginated:
         return rows
 
-    total = int(result.count or 0)
     effective_page = page or 1
     total_pages = (total + page_size - 1) // page_size if total else 0
     return {
