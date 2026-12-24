@@ -2,11 +2,15 @@
 // learner_v2_enabled: false vs true (alternating, 2 loads per browser context).
 // Includes all 5 audit fixes A-E from 861-ket-qua-chay-lan-2.md.
 // Usage: BASE_URL=http://127.0.0.1:3112 node frontend/tooling/verify-v2-page-load.mjs
+//   ROUTES=/tests,/quiz/progress   only routes starting with one of these
+//   CHROMIUM_EXECUTABLE=/path      browser to use when Playwright's own is missing
 
 import { chromium } from 'playwright';
 
 import {
   assertRouteStayedPut,
+  detectUnmeasuredPage,
+  isPageSettled,
   buildFixtureApiResponse,
   buildPageLoadObserverInitScript,
   buildSupabaseSessionInitScript,
@@ -80,7 +84,10 @@ async function createMeasuredContext(browser, { v2Enabled, width, height, delayM
     navId: 0,
     kindByReqId: new Map(),
     holdPath: null,
-    releaseHold: null,
+    heldReleases: [],
+    inFlight: 0,
+    heldNow: 0,
+    lastActivityAt: Date.now(),
   };
 
   cdp.on('Network.responseReceived', (e) => {
@@ -91,10 +98,10 @@ async function createMeasuredContext(browser, { v2Enabled, width, height, delayM
       state.transferBytes += Number(e.encodedDataLength || 0);
     }
   });
-  page.on('framenavigated', (frame) => {
-    if (frame === page.mainFrame()) state.navId += 1;
-  });
   page.on('request', (req) => {
+    // A new document only: history.replaceState also fires "framenavigated" and
+    // would split one load in two, hiding a real duplicate call.
+    if (req.isNavigationRequest() && req.frame() === page.mainFrame()) state.navId += 1;
     if (isNextPrefetchRequest({ headers: req.headers(), url: req.url() })) {
       state.prefetchCount += 1;
     }
@@ -105,44 +112,63 @@ async function createMeasuredContext(browser, { v2Enabled, width, height, delayM
     const req = routeReq.request();
     const url = req.url();
     if (!shouldInterceptApiOrAuth(url)) return routeReq.continue();
-    const pathname = new URL(url).pathname;
+    const { pathname, search } = new URL(url);
+    const address = pathname + search;
     const isPrefetch = isNextPrefetchRequest({ headers: req.headers(), url });
-    if (!isPrefetch && !isTelemetryRequest(url)) {
-      state.requests.push({ method: req.method(), url: pathname, isPrefetch, navId: state.navId });
+    const counted = !isPrefetch && !isTelemetryRequest(url);
+    if (counted) {
+      state.requests.push({ method: req.method(), url: address, isPrefetch, navId: state.navId });
+      state.inFlight += 1;
+      state.lastActivityAt = Date.now();
     }
-    if (state.holdPath && pathname === state.holdPath) {
-      await new Promise((resolve) => {
-        state.releaseHold = resolve;
-      });
-    } else {
-      await new Promise((r) => setTimeout(r, delayMs));
+    try {
+      if (state.holdPath && address === state.holdPath) {
+        state.heldNow += 1;
+        await new Promise((resolve) => { state.heldReleases.push(resolve); });
+        state.heldNow -= 1;
+      } else {
+        await new Promise((r) => setTimeout(r, delayMs));
+      }
+      await routeReq.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(buildFixtureApiResponse(pathname, v2Enabled)),
+      }).catch(() => {});
+    } finally {
+      if (counted) {
+        state.inFlight -= 1;
+        state.lastActivityAt = Date.now();
+      }
     }
-    return routeReq.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify(buildFixtureApiResponse(pathname, v2Enabled)),
-    }).catch(() => {});
   });
 
   return { context, page, state };
 }
 
-/** Fix E: wait until page text & aria-busy stay unchanged for `quietMs` (1000 ms). */
-async function waitUntilTextStable(page, { quietMs = 1000, pollMs = 100, maxWaitMs = 12_000 } = {}) {
+/**
+ * Wait until the page is done: text unchanged AND no API call still running, both
+ * for `quietMs`. Text alone is not enough: "Đang mở…" also stays unchanged while a
+ * slow call runs. Calls held by the waterfall probe do not count as running.
+ * Returns false when the page never settled within `maxWaitMs`.
+ */
+async function waitUntilSettled(page, state, { quietMs = 1000, pollMs = 100, maxWaitMs = 20_000 } = {}) {
   const start = Date.now();
   let lastKey = null;
-  let stableSince = start;
+  let textSince = start;
   while (Date.now() - start < maxWaitMs) {
     const cur = await page.evaluate(() => (window.__t ? String(window.__t[0] || '') : '')).catch(() => '');
     const now = Date.now();
     if (cur !== lastKey) {
       lastKey = cur;
-      stableSince = now;
-    } else if (now - stableSince >= quietMs) {
-      return;
+      textSince = now;
+    } else if (isPageSettled({
+      now, textSince, lastActivityAt: state.lastActivityAt, inFlight: state.inFlight - state.heldNow, quietMs,
+    })) {
+      return true;
     }
     await page.waitForTimeout(pollMs);
   }
+  return false;
 }
 
 async function navigateAndMeasure(page, state, route, delayMs) {
@@ -153,7 +179,7 @@ async function navigateAndMeasure(page, state, route, delayMs) {
 
   const t0 = Date.now();
   await page.goto(`${BASE_URL}${route}`, { waitUntil: 'domcontentloaded', timeout: 45_000 });
-  await waitUntilTextStable(page, { quietMs: 1000, maxWaitMs: Math.max(10_000, delayMs * 10) });
+  const settled = await waitUntilSettled(page, state, { maxWaitMs: Math.max(15_000, delayMs * 15) });
   const finalUrl = page.url();
   // Fix B: fail loudly (HỎNG) if final pathname differs from opened route pathname.
   const routeErrors = assertRouteStayedPut({ finalUrl, route });
@@ -163,11 +189,13 @@ async function navigateAndMeasure(page, state, route, delayMs) {
     timeline: window.__m || [],
     cls: Number((window.__cls || 0).toFixed(4)),
     settledMs: Number(window.__t?.[1] || 0),
+    text: document.body?.innerText || '',
   }));
   const elapsed = Date.now() - t0;
   const surface = summarizeSurfaceTimeline(metrics.timeline, elapsed);
 
   return {
+    unmeasured: settled ? detectUnmeasuredPage(metrics.text) : 'trang không đứng yên',
     settledMs: metrics.settledMs || elapsed,
     blankMs: surface.blankMs,
     oldFlashMs: surface.oldFlashMs,
@@ -180,31 +208,31 @@ async function navigateAndMeasure(page, state, route, delayMs) {
 }
 
 /**
- * Fix C: causal waterfall probe — hold EACH API path ONE AT A TIME for `delayMs * 3`,
- * record which other API paths only fire after release, then build longest chain.
+ * Causal waterfall probe: hold ONE API call and let everything else finish. What
+ * still has not been sent when the rest of the page is quiet was waiting for it.
+ * No fixed hold time: a deep chain that does not depend on the held call would
+ * otherwise still be running when the hold ends and be counted by mistake.
  */
-async function probeWaterfallByHolding(browser, route, apiPaths, { v2Enabled, width, height, delayMs }) {
-  const uniquePaths = [...new Set(apiPaths)].filter((p) => !isTelemetryRequest(p));
-  const holdMs = delayMs * 3;
+async function probeWaterfallByHolding(browser, route, apiUrls, { v2Enabled, width, height, delayMs }) {
+  const targets = [...new Set(apiUrls)].filter((p) => !isTelemetryRequest(p));
   const edges = [];
+  const maxWaitMs = Math.max(15_000, delayMs * 15);
 
-  for (const target of uniquePaths) {
+  for (const target of targets) {
     const { context, page, state } = await createMeasuredContext(browser, { v2Enabled, width, height, delayMs });
     try {
       state.holdPath = target;
-      const navPromise = page.goto(`${BASE_URL}${route}`, { waitUntil: 'domcontentloaded', timeout: 45_000 });
-      await page.waitForTimeout(holdMs);
+      await page.goto(`${BASE_URL}${route}`, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+      await waitUntilSettled(page, state, { maxWaitMs });
       const beforeRelease = new Set(state.requests.map((r) => r.url));
       state.holdPath = null;
-      if (state.releaseHold) state.releaseHold();
-      await navPromise;
-      await waitUntilTextStable(page, { quietMs: 1000, maxWaitMs: Math.max(8000, delayMs * 8) });
+      for (const release of state.heldReleases.splice(0)) release();
+      await waitUntilSettled(page, state, { maxWaitMs });
       for (const r of state.requests) {
-        if (r.url !== target && !beforeRelease.has(r.url)) {
-          edges.push({ from: target, to: r.url });
-        }
+        if (r.url !== target && !beforeRelease.has(r.url)) edges.push({ from: target, to: r.url });
       }
     } finally {
+      for (const release of state.heldReleases.splice(0)) release();
       await context.close();
     }
   }
@@ -212,14 +240,22 @@ async function probeWaterfallByHolding(browser, route, apiPaths, { v2Enabled, wi
 }
 
 async function run() {
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({
+    headless: true,
+    ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}),
+  });
   const tableRows = [];
+  const broken = [];
+  const only = (process.env.ROUTES || '').split(',').map((x) => x.trim()).filter(Boolean);
+  const routes = SWITCHED_ROUTES.filter((x) => only.length === 0 || only.some((prefix) => x.startsWith(prefix)));
+  if (routes.length === 0) throw new Error(`ROUTES="${process.env.ROUTES}" không khớp trang nào.`);
   try {
     const viewports = [
       { id: '390px', width: 390, height: 844, delays: [300, 1000] },
       { id: '1280px', width: 1280, height: 800, delays: [300] },
     ];
-    for (const route of SWITCHED_ROUTES) {
+    for (const route of routes) {
+     try {
       for (const vp of viewports) {
         for (const delayMs of vp.delays) {
           // Alternating old, new, old, new (3 pairs), each context opened twice (lan 1 cold, lan 2 warm).
@@ -250,7 +286,9 @@ async function run() {
             const oldKb = medianFloat(oldRuns.map((r) => r.transferKb));
             const newKb = medianFloat(newRuns.map((r) => r.transferKb));
             const newClsMax = maxValue(newRuns.map((r) => r.cls));
-            const newSample = newRuns[0];
+            // The run with the most duplicates: one clean run must not hide them.
+            const newSample = newRuns.reduce((a, b) => (b.duplicates.length > a.duplicates.length ? b : a));
+            const unmeasured = [...oldRuns, ...newRuns].map((r) => r.unmeasured).find(Boolean) || null;
             const redFlags = evaluateRedFlags({
               oldRow: { settledMs: oldSettled, transferKb: oldKb },
               newRow: { settledMs: newSettled, duplicates: newSample.duplicates, transferKb: newKb, cls: newClsMax },
@@ -271,13 +309,23 @@ async function run() {
               prefetchCount: newSample.prefetchCount,
               cls: newClsMax,
               redFlags,
+              unmeasured,
               suspect: ROUTE_SUSPECT_SOURCES[route] || (redFlags.length ? 'cần soát' : '—'),
             });
           }
         }
       }
+     } catch (err) {
+       // One bad route must not throw away the other pages' numbers.
+       broken.push(`${route}: ${err?.message || err}`);
+       console.error(`HỎNG ${route}: ${err?.message || err}`);
+     }
     }
     console.log(formatPageLoadMarkdownTable(tableRows));
+    const unmeasured = [...new Set(tableRows.filter((row) => row.unmeasured).map((row) => `${row.route}: ${row.unmeasured}`))];
+    if (unmeasured.length > 0) console.log(`\nCHƯA ĐO (trang hiện lỗi, không phải bài):\n- ${unmeasured.join('\n- ')}`);
+    if (broken.length > 0) console.log(`\nHỎNG:\n- ${broken.join('\n- ')}`);
+    if (unmeasured.length > 0 || broken.length > 0) process.exitCode = 1;
   } finally {
     await browser.close();
   }

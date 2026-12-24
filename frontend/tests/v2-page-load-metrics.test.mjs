@@ -4,6 +4,8 @@ import test from 'node:test';
 import {
   assertNotLoginPage,
   assertRouteStayedPut,
+  detectUnmeasuredPage,
+  isPageSettled,
   buildFixtureApiResponse,
   buildFixtureAuthMe,
   buildPageLoadObserverInitScript,
@@ -155,4 +157,21 @@ test('self-test (861 A-E + seeded slow bug): settledMs comparison, /sessions int
   assert.equal(tbl.includes('Trống (ms)'), true);
   assert.equal(tbl.includes('Chớp cũ (ms)'), true);
   assert.equal(tbl.includes('chậm hơn 450ms'), true);
+});
+
+test('self-test: a loading text that stays still while a call runs is not a settled page', () => {
+  const quiet = { now: 5000, textSince: 1000, lastActivityAt: 1000, inFlight: 0 };
+  assert.equal(isPageSettled(quiet), true);
+  assert.equal(isPageSettled({ ...quiet, inFlight: 1 }), false);
+  assert.equal(isPageSettled({ ...quiet, lastActivityAt: 4500 }), false);
+  assert.equal(isPageSettled({ ...quiet, textSince: 4500 }), false);
+});
+
+test('self-test: an error page is reported as CHƯA ĐO, never OK', () => {
+  assert.equal(detectUnmeasuredPage('LỖI\nChưa tải được trang Listening.\nThử lại'), 'Chưa tải được trang Listening');
+  assert.equal(detectUnmeasuredPage('e is not iterable'), 'e is not iterable');
+  assert.equal(detectUnmeasuredPage('Bài tập theo buổi\nCâu 1'), null);
+  const row = { route: '/listening', viewport: '390px@300ms', oldSettled: medianAndRange([900]), newSettled: medianAndRange([950]), redFlags: [] };
+  assert.equal(formatPageLoadMarkdownTable([{ ...row, unmeasured: 'Chưa tải được' }]).includes('CHƯA ĐO'), true);
+  assert.equal(formatPageLoadMarkdownTable([row]).includes('| OK |'), true);
 });

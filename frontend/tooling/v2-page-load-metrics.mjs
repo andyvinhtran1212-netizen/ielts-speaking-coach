@@ -174,6 +174,18 @@ export function assertRouteStayedPut({ finalUrl = '', route = '' } = {}) {
   return [];
 }
 
+/** Done = nothing running, and text and network both quiet for `quietMs`. */
+export function isPageSettled({ now, textSince, lastActivityAt, inFlight, quietMs = 1000 }) {
+  return inFlight === 0 && now - textSince >= quietMs && now - lastActivityAt >= quietMs;
+}
+
+const ERROR_TEXT = /(?:không|chưa)(?: thể)? (?:tải|mở) được[^.\n]*|không thể tải[^.\n]*|thiếu phiên[^.\n]*|chưa có đủ điểm[^.\n]*|[^\n]*is not (?:iterable|a function|defined)|[^\n]*cannot read propert[^\n]*/i;
+
+/** The message an error page shows, or null. Its timing is not the lesson's timing. */
+export function detectUnmeasuredPage(text = '') {
+  return String(text).match(ERROR_TEXT)?.[0].trim() || null;
+}
+
 export function shouldInterceptApiOrAuth(url) {
   return /^https?:\/\/[^/]+\/(api|auth|sessions)\//.test(String(url || ''));
 }
@@ -320,7 +332,7 @@ export function formatPageLoadMarkdownTable(rows = []) {
     const oldFmt = oldVal ? `${oldVal.median} (${oldVal.min}..${oldVal.max})` : '—';
     const newFmt = newVal ? `${newVal.median} (${newVal.min}..${newVal.max})` : '—';
     lines.push(
-      `| ${r.route} | ${r.viewport} | ${r.lan ?? 1} | ${r.blankMs ?? '—'} | ${r.oldFlashMs ?? '—'} | ${oldFmt} / ${newFmt} | ${r.apiCount ?? '—'} | ${r.duplicates || '0'} | ${r.waterfall || '—'} | ${r.transferKb ?? '—'} | ${r.prefetchCount ?? 0} | ${r.cls ?? '—'} | ${r.redFlags?.length ? `ĐỎ: ${r.redFlags.join('; ')}` : 'OK'} | ${r.suspect || '—'} |`
+      `| ${r.route} | ${r.viewport} | ${r.lan ?? 1} | ${r.blankMs ?? '—'} | ${r.oldFlashMs ?? '—'} | ${oldFmt} / ${newFmt} | ${r.apiCount ?? '—'} | ${r.duplicates || '0'} | ${r.waterfall || '—'} | ${r.transferKb ?? '—'} | ${r.prefetchCount ?? 0} | ${r.cls ?? '—'} | ${r.unmeasured ? 'CHƯA ĐO' : r.redFlags?.length ? `ĐỎ: ${r.redFlags.join('; ')}` : 'OK'} | ${r.suspect || '—'} |`
     );
   }
   return lines.join('\n');
