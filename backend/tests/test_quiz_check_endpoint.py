@@ -1,4 +1,4 @@
-"""SERVERCHECK-0108 T001 & T003: /api/quiz/api/quiz/sessions/{id}/check and derived bank fields."""
+"""SERVERCHECK-0108 T001 & T003: /api/quiz/sessions/{id}/check and derived bank fields."""
 
 from __future__ import annotations
 
@@ -447,3 +447,144 @@ def test_check_managed_grammar_uses_rpc_and_forces_review_session(monkeypatch):
     assert r_run.status_code == 200
     assert len(rpc_calls) == 1
     assert rpc_calls[0]["stats"] == []
+
+
+def test_check_managed_ended_and_reset_refuses_review_before_qid_and_delegates_run(monkeypatch, caplog):
+    db = _FakeDB(
+        session=_session(
+            admission_kind="review",
+            ended_at="2026-12-24T00:00:00Z",
+            ended_by="completed",
+            grammar_reset_at="2026-12-24T01:00:00Z",
+        ),
+        bank=_bank(grammar_canonical_code="GRAMMAR-TEST"),
+        questions=[_mcq_question()],
+    )
+    rpc_calls = []
+
+    def fake_progress(_client, **kwargs):
+        rpc_calls.append(kwargs)
+        return {"ok": True}, kwargs["attempts"]
+
+    client = _client(monkeypatch)
+    with (
+        caplog.at_level("WARNING"),
+        patch.object(quiz_service, "supabase_admin", db),
+        patch.object(grammar_quiz_session, "is_managed", return_value=True),
+        patch.object(grammar_quiz_session, "progress", side_effect=fake_progress),
+        patch.object(quiz_service, "_record_quiz_kp_evidence"),
+    ):
+        # Review session (reset + ended) refuses with 409 BEFORE qid lookup (even FOREIGN qid).
+        r_adm_review = client.post(
+            f"/api/quiz/sessions/{SESS}/check",
+            headers={"Authorization": "Bearer learner"},
+            json={"client_id": str(uuid4()), "qid": "FOREIGN", "answer_given": "1", "review": False},
+        )
+        # Explicit review=True on non-review managed ended session refuses with session_ended.
+        db.tables["quiz_sessions"][0]["admission_kind"] = "run"
+        db.tables["quiz_sessions"][0]["grammar_reset_at"] = None
+        r_body_review = client.post(
+            f"/api/quiz/sessions/{SESS}/check",
+            headers={"Authorization": "Bearer learner"},
+            json={"client_id": str(uuid4()), "qid": "FOREIGN", "answer_given": "1", "review": True},
+        )
+        # Non-review managed reset + ended delegates precedence to RPC.
+        db.tables["quiz_sessions"][0]["grammar_reset_at"] = "2026-12-24T01:00:00Z"
+        r_run = client.post(
+            f"/api/quiz/sessions/{SESS}/check",
+            headers={"Authorization": "Bearer learner"},
+            json={"client_id": str(uuid4()), "qid": "Q1", "answer_given": "1", "review": False},
+        )
+
+    assert r_adm_review.status_code == 409
+    assert r_adm_review.json()["detail"]["code"] == "grammar_reset_stale"
+    assert r_body_review.status_code == 409
+    assert r_body_review.json()["detail"]["code"] == "session_ended"
+    assert r_run.status_code == 200
+    assert len(rpc_calls) == 1
+    assert f"[quiz] check failed session={SESS} code=grammar_reset_stale" in caplog.text
+    assert f"[quiz] check failed session={SESS} code=session_ended" in caplog.text
+
+
+def test_check_concurrent_empty_upsert_readback_and_conflict(monkeypatch, caplog):
+    cid = str(uuid4())
+    db = _FakeDB(session=_session(), bank=_bank(), questions=[_mcq_question()])
+    db.simulate_empty_upsert = True
+    client = _client(monkeypatch)
+
+    with (
+        caplog.at_level("WARNING"),
+        patch.object(quiz_service, "supabase_admin", db),
+        patch.object(quiz_service, "_record_quiz_kp_evidence"),
+    ):
+        # Empty upsert with NO matching attempt under this user+session -> 409 client_id_conflict.
+        r_conflict = client.post(
+            f"/api/quiz/sessions/{SESS}/check",
+            headers={"Authorization": "Bearer learner"},
+            json={"client_id": cid, "qid": "Q1", "answer_given": "1"},
+        )
+        # Empty upsert AFTER another request persisted the row for this user+session -> read-back replay.
+        orig_execute = _FakeQuery.execute
+
+        def race_execute(self):
+            res = orig_execute(self)
+            if self.op == "upsert":
+                self.db.tables["quiz_attempts"].append({
+                    "client_id": cid,
+                    "user_id": USER,
+                    "session_id": SESS,
+                    "qid": "Q1",
+                    "answer_given": "0",
+                    "is_correct": False,
+                })
+            return res
+
+        with patch.object(_FakeQuery, "execute", race_execute):
+            r_replay = client.post(
+                f"/api/quiz/sessions/{SESS}/check",
+                headers={"Authorization": "Bearer learner"},
+                json={"client_id": cid, "qid": "Q1", "answer_given": "1"},
+            )
+
+    assert r_conflict.status_code == 409
+    assert r_conflict.json()["detail"]["code"] == "client_id_conflict"
+    assert f"[quiz] check failed session={SESS} code=client_id_conflict" in caplog.text
+    assert r_replay.status_code == 200
+    assert r_replay.json()["replayed"] is True
+    assert r_replay.json()["is_correct"] is False
+    assert r_replay.json()["why_wrong"] == "trap A"
+
+
+def test_check_managed_rpc_refusals_propagated_and_logged(monkeypatch, caplog):
+    cases = [
+        ("grammar_reset_stale", "Tiến độ của lượt này đã được làm lại."),
+        ("grammar_revision_mismatch", "Phiên bản Grammar không khớp."),
+        ("grammar_text_match_policy_required", "Cần xác nhận cách chấm Grammar."),
+    ]
+    client = _client(monkeypatch)
+    for error_code, message in cases:
+        caplog.clear()
+        db = _FakeDB(
+            session=_session(admission_kind="run"),
+            bank=_bank(grammar_canonical_code="GRAMMAR-TEST"),
+            questions=[_mcq_question()],
+        )
+        with (
+            caplog.at_level("WARNING"),
+            patch.object(quiz_service, "supabase_admin", db),
+            patch.object(grammar_quiz_session, "is_managed", return_value=True),
+            patch.object(
+                grammar_quiz_session,
+                "progress",
+                side_effect=HTTPException(409, {"error_code": error_code, "message": message}),
+            ),
+            patch.object(quiz_service, "_record_quiz_kp_evidence"),
+        ):
+            resp = client.post(
+                f"/api/quiz/sessions/{SESS}/check",
+                headers={"Authorization": "Bearer learner"},
+                json={"client_id": str(uuid4()), "qid": "Q1", "answer_given": "1"},
+            )
+        assert resp.status_code == 409
+        assert resp.json()["detail"]["error_code"] == error_code
+        assert f"[quiz] check failed session={SESS} code={error_code}" in caplog.text

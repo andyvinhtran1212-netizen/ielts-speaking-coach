@@ -35,6 +35,16 @@ def test_grade_quiz_answer_parity(case):
     assert result["corrected"] == case["expected_corrected"]
 
 
+@pytest.mark.parametrize("case", _FIXTURE["documented_divergences"], ids=lambda c: c["name"])
+def test_grade_quiz_answer_documented_divergences(case):
+    result = grade_quiz_answer(
+        case["question"],
+        case["answer_given"],
+        case.get("text_match_mode"),
+    )
+    assert result["is_correct"] is case["server_expected_correct"]
+
+
 def test_case_sensitive_flag_is_ignored_server_side():
     q = {"input": "text", "type": "gap_text", "accept": ["London"], "case_sensitive": True}
     assert grade_quiz_answer(q, "london") == {"is_correct": True, "corrected": None}

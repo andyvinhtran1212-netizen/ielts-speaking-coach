@@ -35,3 +35,12 @@ describe('quiz_grader_parity.json — gradeQuestion / gradeText', () => {
     });
   }
 });
+
+describe('quiz_grader_parity.json — documented raw-helper divergences', () => {
+  for (const c of FIXTURE.documented_divergences) {
+    test(c.name, () => {
+      const ok = gradeQuestion(c.question, c.js_answer, c.text_match_mode);
+      assert.equal(ok, c.js_expected_correct);
+    });
+  }
+});

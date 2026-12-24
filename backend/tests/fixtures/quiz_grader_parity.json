@@ -209,6 +209,56 @@
       "js_answer": "enviromnt",
       "expected_correct": false,
       "expected_corrected": null
+    },
+    {
+      "name": "boolean blank string grades false against int 1",
+      "question": { "input": "boolean", "type": "tf", "answer": 1 },
+      "answer_given": "",
+      "js_answer": "",
+      "expected_correct": false,
+      "expected_corrected": null
+    },
+    {
+      "name": "text spelling 14 UTF-16 units with 3 words stays strict",
+      "question": { "input": "text", "type": "spelling", "accept": ["abcd efgh ijkl"] },
+      "answer_given": "abcd efgh ijkm",
+      "js_answer": "abcd efgh ijkm",
+      "expected_correct": false,
+      "expected_corrected": null
+    },
+    {
+      "name": "text spelling 15 UTF-16 units with 3 words allows 1 edit",
+      "question": { "input": "text", "type": "spelling", "accept": ["abcd efgh ijklm"] },
+      "answer_given": "abcd efgh ijkln",
+      "js_answer": "abcd efgh ijkln",
+      "expected_correct": true,
+      "expected_corrected": "abcd efgh ijklm"
+    },
+    {
+      "name": "text spelling 16 UTF-16 units with 2 words stays strict",
+      "question": { "input": "text", "type": "spelling", "accept": ["abcdefgh ijklmno"] },
+      "answer_given": "abcdefgh ijklmnp",
+      "js_answer": "abcdefgh ijklmnp",
+      "expected_correct": false,
+      "expected_corrected": null
+    }
+  ],
+  "documented_divergences": [
+    {
+      "name": "boolean blank string against key 0 (server grades false per spec; raw JS Boolean('')===false matches 0)",
+      "question": { "input": "boolean", "type": "tf", "answer": 0 },
+      "answer_given": "",
+      "js_answer": "",
+      "server_expected_correct": false,
+      "js_expected_correct": true
+    },
+    {
+      "name": "case_sensitive true (server ignores non-learner-visible flag per spec; raw JS gradeText honors it)",
+      "question": { "input": "text", "type": "gap_text", "accept": ["London"], "case_sensitive": true },
+      "answer_given": "london",
+      "js_answer": "london",
+      "server_expected_correct": true,
+      "js_expected_correct": false
     }
   ]
 }
