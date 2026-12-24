@@ -14,8 +14,15 @@ Rules (plan 5.11):
 * A row with ``user_id`` goes to the user's CURRENT ``users.email`` and
   display name, read at send time. Order letters are mandatory: the
   ``notification_email`` switch is not read.
-* ``order_pay_reminder`` re-reads the order and is skipped once it is no
-  longer awaiting transfer or its ``pay_by`` has passed (FR-039).
+* ``order_created`` and ``order_pay_reminder`` re-read the order on every
+  attempt and are skipped (``no_longer_applies``) once it is no longer
+  ``awaiting_transfer`` or its ``pay_by`` has passed (FR-039, D-531).
+* ``order_needs_info`` re-reads the order on every attempt and is skipped
+  (``no_longer_applies``) unless it is still ``needs_info`` and
+  ``supplement_by``, ``info_kind``, ``admin_message``, and ``received_vnd``
+  all match the row payload (timestamps compared with ``ent.parse_ts``,
+  ``received_vnd`` numerically or both null, text fields verbatim without
+  stripping). An overdue ``supplement_by`` still sends while ``needs_info``.
 * ``course_open_alert`` (FR-050, G04-T17) goes to the row's ``to_email``
   with "Chào bạn," and no ``users`` read. Before every attempt, retries
   included, G05's ``fn_course_open_alert_send_check(alert_id, to_email)``
@@ -40,6 +47,7 @@ import string
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
@@ -491,7 +499,8 @@ def fetch_user(user_id: str) -> Optional[dict]:
 
 def fetch_order_state(order_id: str) -> Optional[dict]:
     res = (
-        supabase_admin.table("enrollment_orders").select("status, pay_by")
+        supabase_admin.table("enrollment_orders")
+        .select("status, pay_by, supplement_by, info_kind, admin_message, received_vnd")
         .eq("id", order_id).limit(1).execute()
     )
     rows = list(res.data or [])
@@ -591,13 +600,38 @@ def renew_open(product_slug: str) -> bool:
     return orders.product_buyable(orders.fetch_product_by_slug(slug))
 
 
+def _same_vnd(left: Any, right: Any) -> bool:
+    if left is None or right is None:
+        return left is None and right is None
+    if isinstance(left, bool) or isinstance(right, bool):
+        return False
+    try:
+        return Decimal(str(left)) == Decimal(str(right))
+    except (InvalidOperation, ValueError):
+        return False
+
+
 def still_wanted(row: dict, now: datetime) -> bool:
     payload = row.get("payload") or {}
-    if row.get("template") == "order_pay_reminder":
+    template = row.get("template")
+    if template in ("order_created", "order_pay_reminder"):
         state = fetch_order_state(str(payload.get("order_id") or ""))
         pay_by = ent.parse_ts((state or {}).get("pay_by"))
         return bool(state) and state.get("status") == "awaiting_transfer" and pay_by is not None and pay_by > now
-    if row.get("template") == "course_expiring":
+    if template == "order_needs_info":
+        state = fetch_order_state(str(payload.get("order_id") or ""))
+        if not state or state.get("status") != "needs_info":
+            return False
+        payload_deadline = ent.parse_ts(payload.get("supplement_by"))
+        order_deadline = ent.parse_ts(state.get("supplement_by"))
+        return (
+            payload_deadline is not None
+            and order_deadline == payload_deadline
+            and state.get("info_kind") == payload.get("info_kind")
+            and state.get("admin_message") == payload.get("admin_message")
+            and _same_vnd(state.get("received_vnd"), payload.get("received_vnd"))
+        )
+    if template == "course_expiring":
         return course_expiry_mail.still_wanted(payload, now)
     return True
 

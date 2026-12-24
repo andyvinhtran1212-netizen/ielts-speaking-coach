@@ -7,6 +7,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import LessonPage from '@/app/(authed-v2-course)/course/learn/[courseCode]/[lessonCode]/lesson-page';
+import styles from '@/app/(authed-v2-course)/course/learn/[courseCode]/[lessonCode]/lesson-page.module.css';
+import { setAuthMeAccount } from '@/lib/auth/auth-me-single-flight.mjs';
+import { LESSON_TAB_TITLE } from '@/lib/course-learner-model.mjs';
 import { documentNavigation } from '@/lib/tree-replace';
 
 const learnerMe = vi.hoisted(() => ({ current: { status: 'ready', me: { id: 'u1', learner_v2_enabled: true } } as { status: string; me: Record<string, unknown> | null } }));
@@ -39,6 +42,9 @@ const httpError = (status: number, code: string | null = null, extra: Record<str
 let getWith: ReturnType<typeof vi.fn>;
 let patchWith: ReturnType<typeof vi.fn>;
 
+/** What was written: path and body, without the transport options. */
+const sent = () => patchWith.mock.calls.map((call) => call.slice(0, 2));
+
 function install(lesson: unknown = LESSON, saved: unknown = { video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: false }) {
   getWith = vi.fn(async (path: string) => {
     if (path.endsWith('/lessons')) return OUTLINE;
@@ -49,11 +55,11 @@ function install(lesson: unknown = LESSON, saved: unknown = { video_position_sec
   Object.defineProperty(window, 'api', { configurable: true, value: { getWith, patchWith, patch: patchWith } });
 }
 
-beforeEach(() => { replace.mockClear(); chunkLoaded.mockClear(); params.value = { courseCode: 'C1', lessonCode: 'B02' };
+beforeEach(() => { setAuthMeAccount('u1'); replace.mockClear(); chunkLoaded.mockClear(); params.value = { courseCode: 'C1', lessonCode: 'B02' };
   learnerMe.current = { status: 'ready', me: { id: 'u1', learner_v2_enabled: true } }; });
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
-const mount = () => render(<LessonPage courseCode="C1" lessonCode="B02" />);
+const mount = () => render(<LessonPage accountId="u1" courseCode="C1" lessonCode="B02" />);
 
 it('draws the lesson: breadcrumb with the course name, TOC, safe Markdown, real prev/next links', async () => {
   install();
@@ -83,7 +89,7 @@ it('sends `opened` once after the page has drawn, and the GET itself writes noth
   mount();
   await screen.findByRole('heading', { name: 'Thì quá khứ', level: 1 });
   await waitFor(() => expect(patchWith).toHaveBeenCalledTimes(1));
-  expect(patchWith).toHaveBeenCalledWith('/api/course/lessons/l2/progress', { opened: true });
+  expect(sent()).toContainEqual(['/api/course/lessons/l2/progress', { opened: true }]);
   await act(async () => { await Promise.resolve(); });
   expect(patchWith).toHaveBeenCalledTimes(1);
   expect(getWith.mock.calls.every(([path]) => !/progress/.test(path as string))).toBe(true);
@@ -101,7 +107,7 @@ const positionCalls = () => patchWith.mock.calls.filter(([, body]) => (body as {
 it('position saves echo the epoch the server issued on open and a counter of this page session', async () => {
   install(LESSON, { video_position_seconds: 0, max_position_seconds: 0, epoch: 7, completed: false });
   const view = mount();
-  await waitFor(() => expect(patchWith).toHaveBeenCalledWith('/api/course/lessons/l2/progress', { opened: true }));
+  await waitFor(() => expect(sent()).toContainEqual(['/api/course/lessons/l2/progress', { opened: true }]));
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
   fromPlayer(view, tick(130, 1));
   await waitFor(() => expect(positionCalls().length).toBe(1));
@@ -138,11 +144,11 @@ it('a lesson without a playable video offers "Đánh dấu đã đọc" and show
   await screen.findByText('Video chưa sẵn sàng');
   expect(view.container.querySelector('video')).toBeNull();
   expect(view.container.querySelector('iframe')).toBeNull();
-  await waitFor(() => expect(patchWith).toHaveBeenCalledWith('/api/course/lessons/l2/progress', { opened: true }));
+  await waitFor(() => expect(sent()).toContainEqual(['/api/course/lessons/l2/progress', { opened: true }]));
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
   fireEvent.click(screen.getByRole('button', { name: 'Đánh dấu đã đọc' }));
   await screen.findByText('Đã hoàn thành');
-  expect(patchWith).toHaveBeenLastCalledWith('/api/course/lessons/l2/progress', { completed: true });
+  expect(patchWith.mock.lastCall?.slice(0, 2)).toEqual(['/api/course/lessons/l2/progress', { completed: true }]);
 });
 
 it('a YouTube lesson with no recorded duration can be marked done by hand without sending a position', async () => {
@@ -150,11 +156,11 @@ it('a YouTube lesson with no recorded duration can be marked done by hand withou
   install(lesson, { video_position_seconds: 125, max_position_seconds: 125, epoch: 1, completed: true });
   mount();
   const markBtn = await screen.findByRole('button', { name: 'Đánh dấu đã học xong' });
-  await waitFor(() => expect(patchWith).toHaveBeenCalledWith('/api/course/lessons/l2/progress', { opened: true }));
+  await waitFor(() => expect(sent()).toContainEqual(['/api/course/lessons/l2/progress', { opened: true }]));
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
   fireEvent.click(markBtn);
   await screen.findByText('Đã hoàn thành');
-  expect(patchWith).toHaveBeenLastCalledWith('/api/course/lessons/l2/progress', { completed: true });
+  expect(patchWith.mock.lastCall?.slice(0, 2)).toEqual(['/api/course/lessons/l2/progress', { completed: true }]);
 });
 
 it('a YouTube lesson with a known duration has no manual button (the server completes it)', async () => {
@@ -257,7 +263,7 @@ it.each([
   vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
   install(LESSON, { video_position_seconds: 0, max_position_seconds: 0, epoch: 4, completed: false });
   const view = mount();
-  await waitFor(() => expect(patchWith).toHaveBeenCalledWith('/api/course/lessons/l2/progress', { opened: true }));
+  await waitFor(() => expect(sent()).toContainEqual(['/api/course/lessons/l2/progress', { opened: true }]));
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
   patchWith.mockImplementation(async (_path: unknown, body: { video_position_seconds?: number }) => {
     if (body.video_position_seconds !== undefined) throw httpError(status, code, extra);
@@ -300,7 +306,7 @@ it.each([
   install(lesson, { video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: false });
   mount();
   await screen.findByText('Video chưa sẵn sàng');
-  await waitFor(() => expect(patchWith).toHaveBeenCalledWith('/api/course/lessons/l2/progress', { opened: true }));
+  await waitFor(() => expect(sent()).toContainEqual(['/api/course/lessons/l2/progress', { opened: true }]));
   patchWith.mockImplementation(async () => { throw httpError(status, code, extra); });
   fireEvent.click(screen.getByRole('button', { name: 'Đánh dấu đã đọc' }));
   expect(await screen.findByText(title)).toBeTruthy();
@@ -311,8 +317,8 @@ it.each([
   expect(screen.queryByRole('button', { name: 'Đánh dấu đã đọc' })).toBeNull();
 });
 
-// H102: the three "mark as done" buttons, one per lesson shape. Each is the same `markRead` path, so a refusal
-// or a server error must read the same from any of them.
+// H102: the three "mark as done" buttons, one per lesson shape. Each is the same write, so a refusal
+// must read the same from any of them. Retries, other errors, leaving and account changes: course-lesson-mark-done.test.tsx.
 const MARK_CASES = [
   ['a video the API does not release', { ...LESSON, video: { source: 'private_host', ref: null, seconds: 60, available: false } }, 'Đánh dấu đã đọc'],
   ['a YouTube video with no recorded duration', { ...LESSON, video: { source: 'youtube', ref: 'dQw4w9WgXcQ', seconds: null, available: true } }, 'Đánh dấu đã học xong'],
@@ -329,7 +335,7 @@ function installMark(lesson: unknown, onComplete: () => unknown) {
 // The page tells the server it was drawn (`opened`) before anything else; press a button only after that has landed.
 async function mountAndSettle() {
   mount();
-  await waitFor(() => expect(patchWith).toHaveBeenCalledWith('/api/course/lessons/l2/progress', { opened: true }));
+  await waitFor(() => expect(sent()).toContainEqual(['/api/course/lessons/l2/progress', { opened: true }]));
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 }
 const completedCalls = () => patchWith.mock.calls.filter(([, body]) => (body as { completed?: boolean }).completed === true);
@@ -349,23 +355,6 @@ describe.each(MARK_CASES)('%s: the mark button', (_name, lesson, label) => {
     expect(screen.queryByText('Chưa lưu được tiến độ.')).toBeNull();
     expect(screen.queryByRole('button', { name: label })).toBeNull();
     expect(completedCalls().length).toBe(1);
-  });
-
-  it('a server error says so, keeps the button, and pressing it again writes once more and clears the notice', async () => {
-    let calls = 0;
-    installMark(lesson, () => {
-      calls += 1;
-      if (calls === 1) throw httpError(503, 'course_access_unavailable');
-      return { video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: true };
-    });
-    await mountAndSettle();
-    fireEvent.click(await screen.findByRole('button', { name: label }));
-    expect(await screen.findByText('Chưa lưu được tiến độ.')).toBeTruthy();
-    expect(completedCalls().length).toBe(1);                         // not retried by itself
-    fireEvent.click(screen.getByRole('button', { name: label }));
-    await screen.findByText('Đã hoàn thành');
-    expect(screen.queryByText('Chưa lưu được tiến độ.')).toBeNull();
-    expect(completedCalls().length).toBe(2);                         // one write per press
   });
 });
 
@@ -719,4 +708,69 @@ it.each([
   expect(fallbackLink.getAttribute('href')).toBe('/account');
   expect(screen.queryByRole('link', { name: /Gia hạn khoá học|Xem các khoá học/ })).toBeNull();
   expect(document.querySelector('a[href="/courses"]')).toBeNull();
+});
+
+describe('reading column', () => {
+  // Widths are measured in a browser; here only which layout the page asks for.
+  it.each([
+    ['headings', BODY, true],
+    ['no headings', 'Một đoạn.\n\n- Ý một\n- Ý hai\n', false],
+    ['only a level-1 heading', '# Tên bài\n\nMột đoạn.\n', false],
+    ['no text at all', '', false],
+  ])('a lesson with %s keeps room for "Trong bài này" only when the list is drawn', async (_name, body, listed) => {
+    install({ ...LESSON, body_md: body });
+    const view = mount();
+    await screen.findByRole('heading', { name: 'Thì quá khứ', level: 1 });
+    const column = view.container.querySelector('article')?.parentElement as HTMLElement;
+    expect(screen.queryByRole('navigation', { name: 'Trong bài này' }) !== null).toBe(listed);
+    expect(column.classList.contains(styles.withToc)).toBe(listed);
+    expect(column.classList.contains(styles.withoutToc)).toBe(!listed);
+  });
+});
+
+describe('browser tab title', () => {
+  const page = (lessonCode: string) => <LessonPage key={lessonCode} accountId="u1" courseCode="C1" lessonCode={lessonCode} />;
+  beforeEach(() => { document.title = LESSON_TAB_TITLE; });
+
+  it('names the lesson once it is open, not before', async () => {
+    let open: (value: unknown) => void = () => {};
+    install();
+    getWith.mockImplementation((path: string) => (path.endsWith('/lessons')
+      ? Promise.resolve(OUTLINE)
+      : new Promise((resolve) => { open = resolve; })));
+    render(page('B02'));
+    await waitFor(() => expect(getWith.mock.calls.some(([path]) => /B02$/.test(path as string))).toBe(true));
+    expect(document.title).toBe(LESSON_TAB_TITLE);
+    await act(async () => { open(LESSON); });
+    await waitFor(() => expect(document.title).toBe('Thì quá khứ — Aver Learning'));
+  });
+
+  it('a refused lesson does not show a name', async () => {
+    install(httpError(403, 'course_access_required'));
+    render(page('B02'));
+    await waitFor(() => expect(screen.queryByText('Đang tải bài giảng')).toBeNull());
+    expect(screen.queryByRole('heading', { name: 'Thì quá khứ' })).toBeNull();
+    expect(document.title).toBe(LESSON_TAB_TITLE);
+  });
+
+  it('moving on to a refused lesson drops the previous name at once', async () => {
+    install({ ...LESSON, title: 'Thì  quá khứ' }); // the browser collapses the double space
+    const view = render(page('B02'));
+    await waitFor(() => expect(document.title).toBe('Thì quá khứ — Aver Learning'));
+    install(httpError(403, 'course_access_required'));
+    view.rerender(page('B03'));
+    expect(document.title).toBe(LESSON_TAB_TITLE);
+    await waitFor(() => expect(screen.queryByText('Đang tải bài giảng')).toBeNull());
+    expect(screen.queryByRole('heading', { name: 'Thì quá khứ' })).toBeNull();
+    expect(document.title).toBe(LESSON_TAB_TITLE);
+  });
+
+  it('leaving keeps the title the next page has already set', async () => {
+    install();
+    const view = render(page('B02'));
+    await waitFor(() => expect(document.title).toBe('Thì quá khứ — Aver Learning'));
+    document.title = 'Lộ trình — Aver Learning';
+    view.unmount();
+    expect(document.title).toBe('Lộ trình — Aver Learning');
+  });
 });

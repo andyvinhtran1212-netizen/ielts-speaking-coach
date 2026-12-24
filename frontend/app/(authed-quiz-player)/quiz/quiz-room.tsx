@@ -17,6 +17,7 @@ import { Notice } from '@/components/ui/notice';
 import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
 import { registerNavigationGuard } from '@/lib/navigation-guard';
 import { wordCardSavePayload } from '@/lib/review-vocab-save.mjs';
+import { useIsPhoneWidth } from '@/lib/use-phone-width';
 import { useReviewVocabBank } from '@/lib/use-review-vocab-bank';
 import { VocabularyAudioButton } from '@/components/vocabulary-audio-button';
 import {
@@ -25,6 +26,7 @@ import {
   quizAdmissionAllowed,
   quizCorrectedBankHref,
   quizCounterText,
+  quizMasteryRuleText,
   safeQuizLink,
   stripAudioToken,
 } from '@/lib/quiz-player-model.mjs';
@@ -64,6 +66,8 @@ export interface QuizRoomProps {
   questionNo: number;
   progress: { mastered: number; total: number; remaining: number };
   result: AnyRow | null;
+  /** This run plus the earlier ones of the same bank; null on a first run. */
+  cumulative?: { correct: number; wrong: number } | null;
   reviewRows: AnyRow[];
   review: boolean;
   masteryRetained: boolean;
@@ -129,6 +133,8 @@ export function QuizRoom(props: QuizRoomProps) {
   // the error box; the room moves focus to "Mở lại bài" once it is on screen.
   useEffect(() => { if (phase === 'error') reopenButtonRef.current?.focus(); }, [phase, reopenButtonRef]);
   const counter = phase === 'play' ? quizCounterText(props.questionNo, progress, area.grammar) : undefined;
+  // FR-008: always shown. On a phone the bar cuts the title with "…" and would take the counter with it.
+  const phone = useIsPhoneWidth();
   const label = (key: string) => (area.grammar ? displayPointLabel(bank, key) : displayItemKey(key, false));
   const openCard = (key: string, target: HTMLElement) => { cardReturn.current = target; setCardKey(key); };
   const selectedCard = cardKey ? bank?.word_cards?.[cardKey] : null;
@@ -181,6 +187,7 @@ export function QuizRoom(props: QuizRoomProps) {
     const choice = question.input === 'choice' || question.input === 'syllable';
     body = (
       <section className={styles.panel} aria-label={title}>
+        {phone ? <p className={styles.counter}>{counter}</p> : null}
         {bank?.managed?.isCurrent ? <p className={styles.muted}>Bản đã sửa</p> : null}
         {props.review && bank?.managed ? <p role="status" className={styles.muted}>Ôn tập: các câu trả lời trong lượt này không thay đổi tiến độ đã lưu.</p> : null}
         {legacy ? <p className={styles.muted}>Bạn đang tiếp tục bản trước. Tiến độ được giữ riêng với bản đã sửa. <Button variant="text" href={quizCorrectedBankHref(bank!.managed.currentBankId, area.lessonBackHref)}>Mở bản đã sửa</Button></p> : null}
@@ -237,6 +244,7 @@ export function QuizRoom(props: QuizRoomProps) {
           </div>
           {feedback ? <div className={styles.actions}><Button ref={props.nextButtonRef} onClick={props.onNext}>Câu tiếp theo</Button></div> : null}
         </article>
+        {props.review ? null : <p className={styles.muted}>{quizMasteryRuleText(bank, Boolean(area.grammar))}</p>}
       </section>
     );
   } else if (phase === 'finishing') {
@@ -252,6 +260,7 @@ export function QuizRoom(props: QuizRoomProps) {
           <div><dt>Độ chính xác</dt><dd>{result.accuracy}%</dd></div>
         </dl>
         <p>Đúng {result.totalCorrect} câu, sai {result.totalWrong} câu.</p>
+        {props.cumulative ? <p>Tính cả các lần trước trong bài này: đúng {props.cumulative.correct}, sai {props.cumulative.wrong}.</p> : null}
         {result.hardest?.key && result.hardest.attempts > 1 ? <p>{area.hardestNoun}: <b>{label(result.hardest.key)}</b> ({result.hardest.attempts} lần)</p> : null}
         {result.carriedKeys.length ? (
           <div>
@@ -327,7 +336,7 @@ export function QuizRoom(props: QuizRoomProps) {
         surface="drill"
         attemptKey={props.sessionKey}
         title={title}
-        subtitle={counter}
+        subtitle={phone ? undefined : counter}
         saveStatus={props.saveStatus}
         layout={{ kind: 'single', body: <div className={styles.body}>{body}</div> }}
         exit={{ href: area.backHref, flush: props.flush, losesWork: () => unsaved > 0 }}

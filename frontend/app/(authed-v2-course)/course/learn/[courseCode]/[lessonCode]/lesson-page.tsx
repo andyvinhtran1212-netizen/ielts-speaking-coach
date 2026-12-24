@@ -5,7 +5,7 @@
 // "Bài trước"/"Bài sau" as real links. The server decides access and whether the
 // video plays; the page saves the position (every 15 s while playing, on pause and
 // on leaving) and tells the server once that the lesson was drawn (`opened`).
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 
 import { AccessDenied } from '@/components/ui/access-denied';
 import { Breadcrumb } from '@/components/ui/breadcrumb';
@@ -18,9 +18,11 @@ import { fetchCourseTitle, fetchLesson, saveProgress } from '@/lib/course-learne
 import { LESSONS_HASH } from '@/lib/course-hub-model.mjs';
 import { coursesHref } from '@/lib/public-commerce.mjs';
 import {
+  LESSON_TAB_TITLE,
   lessonFailure,
   lessonHref,
   normalizeLesson,
+  resumePoint,
   tableOfContents,
   type Lesson,
   type LessonFailure,
@@ -28,6 +30,8 @@ import {
 import { renderLessonBody } from '@/lib/lesson-body';
 
 import styles from './lesson-page.module.css';
+import { MarkDone } from './mark-done';
+import { useMarkDone } from './use-mark-done';
 
 type Phase =
   | { kind: 'loading' }
@@ -60,7 +64,17 @@ function parseOutlinePayload(raw: unknown): { title: string | null; lessons: Out
   return { title, lessons };
 }
 
-export default function LessonPage({ courseCode, lessonCode }: { courseCode: string; lessonCode: string }) {
+export default function LessonPage({ accountId, courseCode, lessonCode }: {
+  /** Who this page was opened for; its progress is never written with another account's session. */
+  accountId: string;
+  courseCode: string;
+  lessonCode: string;
+}) {
+  // Run by the transport on the owner of the token it is about to send, which another tab may have
+  // changed before this page hears of it. The write fails, is kept, and goes out if this account is back.
+  const assertSessionOwner = useCallback((owner: string | null) => {
+    if (owner !== accountId) throw new Error('the session is not of the learner this lesson was opened for');
+  }, [accountId]);
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   const [courseTitle, setCourseTitle] = useState<string | null>(null);
   const [outlineLessons, setOutlineLessons] = useState<OutlineLesson[] | null>(null);
@@ -121,6 +135,17 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
   }, [courseCode, lessonCode, attempt, loadOutline]);
 
   const lesson = phase.kind === 'ready' ? phase.lesson : null;
+  const lessonTitle = lesson?.title;
+  useEffect(() => {
+    if (!lessonTitle) return undefined;
+    document.title = `${lessonTitle} — Aver Learning`;
+    const mine = document.title; // as the browser stores it (spaces collapsed)
+    return () => {
+      // Leaving this lesson: the next one may be refused, so its tab must not keep this name.
+      // A page that has already set its own title keeps it.
+      if (document.title === mine) document.title = LESSON_TAB_TITLE;
+    };
+  }, [lessonTitle]);
   useEffect(() => { setHtml(lesson ? renderLessonBody(lesson.body) : ''); }, [lesson]);
   const toc = useMemo(() => (lesson ? tableOfContents(lesson.body) : []), [lesson]);
   const courseProgress = useMemo(() => {
@@ -157,7 +182,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
       let pause = 2000;
       while (!cancelled) {
         try {
-          const saved = await saveProgress(lesson.id, { opened: true });
+          const saved = await saveProgress(lesson.id, { opened: true }, { assertSessionOwner });
           if (cancelled) return;
           if (!Number.isInteger(saved?.epoch)) throw new Error('no epoch');
           epochRef.current = saved.epoch;
@@ -180,7 +205,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
       }
     })();
     return () => { cancelled = true; };
-  }, [lesson]);
+  }, [lesson, assertSessionOwner]);
 
   const onSave = useCallback(async (position: number, options: { keepalive: boolean }) => {
     if (!lesson) return undefined;
@@ -192,7 +217,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
       const saved = await saveProgress(
         lesson.id,
         { video_position_seconds: position, position_epoch: epoch, position_seq: seqRef.current },
-        { keepalive: options.keepalive },
+        { keepalive: options.keepalive, assertSessionOwner },
       );
       setSaveFailed(false);
       if (saved.completed && !doneRef.current) {
@@ -211,28 +236,25 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
       }
       throw caught;
     }
-  }, [lesson, loadOutline]);
+  }, [lesson, loadOutline, assertSessionOwner]);
 
-  const markRead = useCallback(async () => {
-    if (!lesson || refusedRef.current) return;
-    try {
-      const saved = await saveProgress(lesson.id, { completed: true });
-      setSaveFailed(false);
-      if (saved.completed && !doneRef.current) {
-        doneRef.current = true;
-        setDone(true);
-        void loadOutline();
-      }
-    } catch (caught) {
-      const failure = lessonFailure(caught);
-      if (failure.kind === 'expired' || failure.kind === 'required' || failure.kind === 'missing') {
-        refusedRef.current = true;
-        setSaveRefused({ kind: failure.kind, canRenew: failure.canRenew });
-      } else {
-        setSaveFailed(true);
-      }
-    }
-  }, [lesson, loadOutline]);
+  // The "Đánh dấu…" buttons: their own state, so a position save of the video never speaks for them.
+  const mark = useMarkDone({
+    accountId,
+    done,
+    refused: saveRefused !== null,
+    onSaved: () => {
+      if (doneRef.current) return;
+      doneRef.current = true;
+      setDone(true);
+      void loadOutline();
+    },
+    onRefused: (failure) => {
+      if (failure.kind !== 'expired' && failure.kind !== 'required' && failure.kind !== 'missing') return;
+      refusedRef.current = true;
+      setSaveRefused({ kind: failure.kind, canRenew: failure.canRenew });
+    },
+  });
 
   if (phase.kind === 'loading') return <PageState kind="loading" title="Đang tải bài giảng" />;
   if (phase.kind === 'failed') {
@@ -263,6 +285,13 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
 
   const l = phase.lesson;
   const video = l.video;
+  // Pressed on this visit: "Đã hoàn thành" stands where the button was, not at the top as well.
+  const markedHere = done && mark.state === 'saved';
+  const markDone = (props: Pick<ComponentProps<typeof MarkDone>, 'label' | 'variant' | 'size' | 'centered'>) => (
+    saveRefused || (done && !markedHere)
+      ? null
+      : <MarkDone {...props} done={done} state={mark.state} onPress={() => mark.press(l.id)} />
+  );
   const crumbs = [
     { label: 'Lộ trình', href: '/course' },
     { label: courseTitle ?? courseCode, href: `/course?course=${encodeURIComponent(courseCode)}${LESSONS_HASH}` },
@@ -278,7 +307,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
       <header className={styles.header}>
         <p className={styles.kicker}>{l.stage.title}</p>
         <h1 className={styles.heading}>{l.title}</h1>
-        {done ? <p className={styles.done} role="status">Đã hoàn thành</p> : null}
+        {done && !markedHere ? <p className={styles.done} role="status">Đã hoàn thành</p> : null}
       </header>
 
       {saveRefused ? (
@@ -305,16 +334,14 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
           videoRef={video.ref}
           available={video.available}
           seconds={video.seconds}
-          startAt={l.position}
+          startAt={resumePoint(l.position, video.seconds)}
           onSave={onSave}
           saveReady={sessionOpen}
-          unavailableAction={
-            done || saveRefused ? null : <Button variant="secondary" size="sm" onClick={() => void markRead()}>Đánh dấu đã đọc</Button>
-          }
+          unavailableAction={markDone({ label: 'Đánh dấu đã đọc', variant: 'secondary', size: 'sm', centered: true })}
         />
       ) : null}
 
-      <div className={styles.layout}>
+      <div className={`${styles.layout} ${toc.length > 0 ? styles.withToc : styles.withoutToc}`}>
         {toc.length > 0 ? (
           <nav className={styles.toc} aria-label="Trong bài này">
             <p className={styles.tocTitle}>Trong bài này</p>
@@ -330,17 +357,8 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
         <article className={styles.body} dangerouslySetInnerHTML={{ __html: html }} />
       </div>
 
-      {video?.available && !video.seconds && !done && !saveRefused ? (
-        <div className={styles.markRead}>
-          <Button variant="primary" onClick={() => void markRead()}>Đánh dấu đã học xong</Button>
-        </div>
-      ) : null}
-
-      {!video && !done && !saveRefused ? (
-        <div className={styles.markRead}>
-          <Button variant="primary" onClick={() => void markRead()}>Đánh dấu đã đọc</Button>
-        </div>
-      ) : null}
+      {video?.available && !video.seconds ? markDone({ label: 'Đánh dấu đã học xong', variant: 'primary' }) : null}
+      {!video ? markDone({ label: 'Đánh dấu đã đọc', variant: 'primary' }) : null}
 
       {l.practice ? (
         <section className={styles.practice} aria-labelledby="lesson-practice-title">
