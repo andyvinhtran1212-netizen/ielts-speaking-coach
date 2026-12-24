@@ -1918,14 +1918,16 @@ async def get_my_assignment(
             "[writing-student] draft lookup failed assignment=%s: %s",
             assignment_id, exc,
         )
-        d = None
+        # Never "no draft": the editor would open empty and its first autosave
+        # would replace the stored text (saveDraftRevision retries over it).
+        raise HTTPException(503, "Chưa đọc được bản nháp của bạn. Vui lòng thử lại.") from None
 
     assignment.update(await asyncio.to_thread(_class_archive_state, assignment))
     timer = _compute_timer_state(assignment)
     attach_signed_image_urls([assignment.get("writing_prompts")])
     return {
         "assignment": assignment,
-        "draft":      (d.data[0] if (d and d.data) else None),
+        "draft":      (d.data[0] if d.data else None),
         "timer":      timer,
     }
 

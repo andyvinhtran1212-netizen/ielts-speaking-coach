@@ -20,6 +20,12 @@ from services import student_today as st
 NOW = datetime(2026, 11, 23, 3, 0, tzinfo=timezone.utc)  # 10:00 in Vietnam
 
 
+@pytest.fixture(autouse=True)
+def _no_grants(monkeypatch):
+    # No re-practice grant unless a test says so (test_granted_courses.py has them).
+    monkeypatch.setattr(sa, "read_repractice_courses", lambda *_a: [])
+
+
 def _iso(dt):
     return dt.isoformat()
 

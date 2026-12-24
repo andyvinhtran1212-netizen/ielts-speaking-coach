@@ -18,7 +18,7 @@ export type AssignedItem = {
   selfPractice: boolean;
 };
 
-export type Repractice = { key: string; title: string };
+export type Repractice = { key: string; code: string | null; title: string };
 
 export type Assigned = {
   hasClass: boolean;
@@ -98,7 +98,8 @@ export function normalizeAssigned(value: unknown): Assigned | null {
   for (const [index, entry] of (Array.isArray(body.repractice) ? body.repractice : []).entries()) {
     const grant = record(entry);
     const title = text(grant?.title) || text(grant?.course_title);
-    if (title) repractice.push({ key: text(grant?.code) || `${index}`, title });
+    const code = text(grant?.code) || null;
+    if (title) repractice.push({ key: code ?? `${index}`, code, title });
   }
   return {
     hasClass: body.has_class,
