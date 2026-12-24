@@ -728,6 +728,17 @@ _M780_CORRECT_SENTENCES = [
     "There are many traffic jams in Hanoi.",
     "When I was young I liked cartoons.",
     "The staff is well trained.",
+    # From 780-cases-bo-sung.json (bổ sung 07:15 24/12):
+    "It depends on how much people earn.",
+    "I don't know how much people spend on food.",
+    "How much people spend on food is a problem.",
+    "I was surprised by how much students can learn online.",
+    "She researches climate change.",
+    "My sister is a scientist who researches cancer.",
+    "I took the A level exam.",
+    "The A level exam is hard.",
+    "I got an A the first time.",
+    "I got A the first time.",
 ]
 
 _M780_ERROR_SENTENCES = [
@@ -770,6 +781,22 @@ _M780_ERROR_SENTENCES = [
     "He introduce me new friend.",
     "Please describe me one person.",
     "If tomorrow it will rain, I stay home.",
+    # From 780-cases-bo-sung.json (bổ sung 07:15 24/12):
+    "How much people are there?",
+    "How much friends do you have?",
+    "There are not much people.",
+    "I don't know how much people are there.",
+    "How much people work in your company?",
+    "The government did many researches.",
+    "There are a researches about it.",
+    "I bought a the book.",
+    "She is the a best student.",
+    "A the book is on the table.",
+    "A A building is rarely only shelter.",
+    # Additional "phải VẪN báo" pinned in 780.md (bổ sung 07:15 24/12):
+    "I asked him how much people work in his company.",
+    "I know how much students need help.",
+    "In my country how much people use Facebook is high.",
 ]
 
 
@@ -796,3 +823,11 @@ def test_m780_accepted_misses_documented():
         "When you will finish, call me.",
     ):
         assert _check_local_after_suppress(sentence) == []
+
+
+def test_m780_researches_suggests_research():
+    """Bổ sung 07:15 24/12: 'researches' uncountable noun fix must suggest 'research'."""
+    out = _check_local_after_suppress("The government did many researches.")
+    matching = [f for f in out if f.get("ruleId") == "LOCAL_PLURAL_FORM_OF_UNCOUNTABLE_NOUN"]
+    assert matching, f"Expected LOCAL_PLURAL_FORM_OF_UNCOUNTABLE_NOUN, got {out}"
+    assert matching[0]["replacements"] == ["research"]

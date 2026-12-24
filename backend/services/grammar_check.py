@@ -122,6 +122,9 @@ _RULE_BORN = "LOCAL_MISSING_WAS_WITH_BORN"
 _RULE_MISSING_BE = "LOCAL_MISSING_TO_BE_BEFORE_ADJECTIVE"
 _RULE_PEOPLE_IS = "LOCAL_PLURAL_NOUN_IS_PEOPLE_POLICE_CATTLE_STAFF_EXCEPTIONS"
 _RULE_MANY_UNCOUNTABLE = "LOCAL_MANY_UNCOUNTABLE"
+_RULE_MUCH_COUNTABLE = "LOCAL_MUCH_COUNTABLE_PLURAL"
+_RULE_PLURAL_UNCOUNTABLE = "LOCAL_PLURAL_FORM_OF_UNCOUNTABLE_NOUN"
+_RULE_TWO_ARTICLES = "LOCAL_TWO_ARTICLES_IN_A_ROW"
 
 # "When you are free, what do you do?": the question starts after the comma.
 _QUESTION_AFTER_COMMA_RE = re.compile(
@@ -175,6 +178,18 @@ def _is_correct_english(rule_id: str, left: str, hit: str, right: str) -> bool:
     if rule_id == _RULE_MANY_UNCOUNTABLE:           # "many coffee shops"
         return re.match(r"\s*(?!(?:is|was|has|does|this|as|us|always|sometimes|perhaps|yes|unless|besides|towards|across)\b)[a-z]+s\b",
                         right, re.IGNORECASE) is not None
+    if rule_id == _RULE_MUCH_COUNTABLE:             # "how much people earn"
+        is_question = re.match(r"[^.!?\n]*\?", right) and re.search(r"(?:^|[.!?\n])\s*how\s+$", left, re.IGNORECASE)
+        return ends("how") and not is_question and re.match(
+            r"\s+(?:can\s+|should\s+|really\s+|actually\s+)?(?:earn|spend|pay|know|care|eat|drink|learn|save|sleep|rely|depend|enjoy)\b",
+            right, re.IGNORECASE) is not None
+    if rule_id == _RULE_PLURAL_UNCOUNTABLE:         # "She researches climate change"
+        return hit.lower() == "researches" and ends("he|she|it|who")
+    if rule_id == _RULE_TWO_ARTICLES:               # "the A level exam", "got an A the first time"
+        first, second = hit.split()
+        if second == "A":
+            return first.lower() != "a"
+        return first == "A" and re.search(r"[\w,]\s+$", left) is not None
     return False
 
 
