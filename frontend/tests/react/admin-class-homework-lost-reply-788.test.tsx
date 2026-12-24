@@ -140,6 +140,8 @@ it('keeps separate request ids per content: A fails 500, switch to B, return to 
   fireEvent.click(within(dialog).getByRole('button', { name: 'Giao cho cả lớp' }));
   await within(dialog).findByText('Server busy');
   const idA = (post.mock.calls[0][1] as Record<string, unknown>).give_request_id;
+  // A failed give leaves the box open with its button usable again.
+  await waitFor(() => expect((within(dialog).getByRole('button', { name: 'Giao cho cả lớp' }) as HTMLButtonElement).disabled).toBe(false));
 
   // Switch to B and submit (succeeds) -> uses distinct idB
   set(dialog, 'Đề', 'lis-b');

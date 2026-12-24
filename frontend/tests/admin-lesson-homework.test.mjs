@@ -100,9 +100,6 @@ describe('bấm Giao cho cả lớp', () => {
       assert.deepEqual(lesson({ dueDays }), { ok: false, error: 'Số ngày được nộp phải từ 1 đến 90.' }, dueDays);
     }
   });
-  test('nút Giao được bật lại kể cả khi gửi hỏng', () => {
-    assert.match(SRC, /catch \(caught\) \{ setEditor\(\{ \.\.\.editor, error: messageOf\(caught\) \}\); \}\s*finally \{ setBusy\(false\); \}/);
-  });
 });
 
 describe('cờ trong bảng tổng kết', () => {
