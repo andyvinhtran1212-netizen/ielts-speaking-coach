@@ -342,4 +342,92 @@ describe('MockExamDetail Nhánh 2 (841 P2)', () => {
     expect(screen.queryByRole('columnheader', { name: 'Phần đang làm' })).toBeNull();
     expect(screen.queryByRole('columnheader', { name: 'Còn lại' })).toBeNull();
   });
+
+  it('shows release_incomplete warning and lets admin finish a half-finished release (841 + 874)', async () => {
+    const LINE = 'Đã công bố nhưng học viên chưa xem được. Bấm công bố lại.';
+    let stuck = true;
+    getMock.mockImplementation((url: string) => {
+      if (url === '/admin/mock-exams') return Promise.resolve(EXAM_FIXTURE);
+      if (url === '/admin/mock-exams/ex-1/roster') {
+        return Promise.resolve({
+          roster: [{ ...rosterRow('s-2', 'rev-2', 'Trần Bình', 'released'), release_incomplete: stuck }],
+        });
+      }
+      if (url === '/admin/mock-reviews/rev-2') {
+        return Promise.resolve({
+          review: { id: 'rev-2', sitting_id: 's-2', status: 'released', claimed_by: 'admin-1', ai_draft: {}, final_bands: { listening: 6.5, overall: 6.5 }, per_skill_notes: {}, retest_flags: {}, examiner_comment_vi: '' },
+          sitting: { id: 's-2', student_name: 'Trần Bình', status: stuck ? 'lrw_submitted' : 'released', speaking_session_ids: [] },
+          release_incomplete: stuck,
+          required_skills: ['listening'],
+          blankable_skills: [],
+          speaking_machine_bands: null,
+        });
+      }
+      if (url === '/admin/runtime-flags') return Promise.resolve({ flags: [] });
+      return Promise.reject(Object.assign(new Error('Not Found'), { status: 404 }));
+    });
+    postMock.mockImplementation(async () => { stuck = false; return {}; });
+
+    render(<MockExamDetail examId="ex-1" initialTab="tra-ket-qua" />);
+    expect((await screen.findAllByText(LINE)).length).toBeGreaterThanOrEqual(1);
+    const btn = screen.getByRole('button', { name: 'Công bố lại' });
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
+    expect(postMock).toHaveBeenCalledWith('/admin/mock-reviews/rev-2/release', { channel: 'in_app' });
+    expect(await screen.findByText('Đã công bố kết quả cho học viên.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Công bố lại' })).toBeNull();
+  });
+
+  it('does not report success when re-read still has release_incomplete true', async () => {
+    const LINE = 'Đã công bố nhưng học viên chưa xem được. Bấm công bố lại.';
+    getMock.mockImplementation((url: string) => {
+      if (url === '/admin/mock-exams') return Promise.resolve(EXAM_FIXTURE);
+      if (url === '/admin/mock-exams/ex-1/roster') {
+        return Promise.resolve({
+          roster: [{ ...rosterRow('s-2', 'rev-2', 'Trần Bình', 'released'), release_incomplete: true }],
+        });
+      }
+      if (url === '/admin/mock-reviews/rev-2') {
+        return Promise.resolve({
+          review: { id: 'rev-2', sitting_id: 's-2', status: 'released', claimed_by: 'admin-1', ai_draft: {}, final_bands: { listening: 6.5, overall: 6.5 }, per_skill_notes: {}, retest_flags: {}, examiner_comment_vi: '' },
+          sitting: { id: 's-2', student_name: 'Trần Bình', status: 'lrw_submitted', speaking_session_ids: [] },
+          release_incomplete: true,
+          required_skills: ['listening'],
+          blankable_skills: [],
+          speaking_machine_bands: null,
+        });
+      }
+      if (url === '/admin/runtime-flags') return Promise.resolve({ flags: [] });
+      return Promise.reject(Object.assign(new Error('Not Found'), { status: 404 }));
+    });
+    postMock.mockResolvedValue({});
+
+    render(<MockExamDetail examId="ex-1" initialTab="tra-ket-qua" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Công bố lại' }));
+    expect(await screen.findByText('Hệ thống không xác nhận thay đổi vừa yêu cầu.')).toBeTruthy();
+    expect(screen.getAllByText(LINE).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('warns instead of claiming full success after bulk release when any row stays release_incomplete', async () => {
+    const LINE = 'Đã công bố nhưng học viên chưa xem được. Bấm công bố lại.';
+    getMock.mockImplementation((url: string) => {
+      if (url === '/admin/mock-exams') return Promise.resolve(EXAM_FIXTURE);
+      if (url === '/admin/mock-exams/ex-1/roster') {
+        return Promise.resolve({
+          roster: [
+            rosterRow('s-1', 'rev-1', 'Nguyễn An', 'reviewed'),
+            { ...rosterRow('s-2', 'rev-2', 'Trần Bình', 'released'), release_incomplete: true },
+          ],
+        });
+      }
+      if (url === '/admin/runtime-flags') return Promise.resolve({ flags: [] });
+      return Promise.reject(Object.assign(new Error('Not Found'), { status: 404 }));
+    });
+    postMock.mockResolvedValue({ released: 1, partial: 0, skipped: 0, skipped_items: [], replayed: false });
+
+    render(<MockExamDetail examId="ex-1" initialTab="tra-ket-qua" />);
+    fireEvent.click(await openRelease());
+    expect(await screen.findByText(`Trả kết quả: đã trả đủ cho 1 thí sinh. ${LINE}`)).toBeTruthy();
+  });
 });

@@ -41,12 +41,14 @@ export function isConflictError(err: unknown): boolean;
 
 export const INSUFFICIENT_ANALYTICS_COPY: string;
 export const SCORE_EDIT_FEEDBACK_WARNING: string;
+export const RELEASE_INCOMPLETE_COPY: string;
 export type ReleaseRosterRow = {
   sittingId: string;
   reviewId: string;
   studentName: string;
   isReady: boolean;
   isReleased: boolean;
+  releaseIncomplete: boolean;
 };
 
 export type ReleaseOutcome = {

@@ -340,6 +340,7 @@ export function isConflictError(err) {
 
 export const INSUFFICIENT_ANALYTICS_COPY = 'Chưa đủ bài để tính';
 export const SCORE_EDIT_FEEDBACK_WARNING = 'Điểm trong bài chữa đã trả không đổi theo.';
+export const RELEASE_INCOMPLETE_COPY = 'Đã công bố nhưng học viên chưa xem được. Bấm công bố lại.';
 
 const EDITABLE_SCORE_SKILLS = new Set(['listening', 'reading', 'writing', 'speaking']);
 
@@ -408,6 +409,7 @@ export function normalizeReleaseRoster(raw) {
       studentName: row.studentName,
       isReady: row.reviewStatus === 'reviewed',
       isReleased: row.reviewStatus === 'released',
+      releaseIncomplete: row.releaseIncomplete === true,
     })),
   };
 }

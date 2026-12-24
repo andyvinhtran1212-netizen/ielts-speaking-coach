@@ -17,6 +17,7 @@ import {
   liveStudentNeedsAttention,
   nextConfiguredSection,
 } from '@/lib/admin-mock-live-model.mjs';
+import { normalizeReviewDetail } from '@/lib/admin-mock-reviews-model.mjs';
 import { mockSittingStatusLabel } from '@/lib/admin-mock-tests-model.mjs';
 import {
   activeSelfPacedSection,
@@ -36,6 +37,7 @@ import {
   normalizeFinalBands,
   normalizeReleaseOutcome,
   normalizeReleaseRoster,
+  RELEASE_INCOMPLETE_COPY,
   releaseRouteUnavailable,
   resolveDetailTab,
   SCORE_EDIT_FEEDBACK_WARNING,
@@ -406,7 +408,7 @@ export function MockExamDetail({
     }
   }, [examId]);
 
-  const loadRosterSummary = useCallback(async () => {
+  const loadRosterSummary = useCallback(async (): Promise<ReleaseRosterRow[] | null> => {
     setRosterLoading(true);
     setRosterError('');
     try {
@@ -415,8 +417,10 @@ export function MockExamDetail({
       if (!roster) throw new Error('Máy chủ trả danh sách không đúng dạng.');
       setRosterRows(roster.rows);
       setRosterMalformed(roster.malformedCount);
+      return roster.rows;
     } catch (caught) {
       setRosterError(messageOf(caught));
+      return null;
     } finally {
       setRosterLoading(false);
     }
@@ -690,17 +694,25 @@ export function MockExamDetail({
       const outcome = normalizeReleaseOutcome(raw, rosterRows || []);
       setReleaseOpen(false);
       setReleaseOutcome(outcome);
-      await loadRosterSummary();
+      const freshRows = await loadRosterSummary();
+      const stillIncomplete = (freshRows || []).filter((r) => r.releaseIncomplete).length;
       if (!outcome) {
         setNotice({ kind: 'warning', text: 'Máy chủ đã nhận yêu cầu nhưng không cho biết đã trả cho ai. Hãy xem danh sách bên dưới.' });
       } else {
         const parts = [`đã trả đủ cho ${outcome.released} thí sinh`];
         if (outcome.partial) parts.push(`trả một phần cho ${outcome.partial}`);
         if (outcome.skipped) parts.push(`chưa trả cho ${outcome.skipped}`);
-        setNotice({
-          kind: outcome.released + outcome.partial === 0 ? 'warning' : 'success',
-          text: `Trả kết quả: ${parts.join(', ')}.`,
-        });
+        if (stillIncomplete) {
+          setNotice({
+            kind: 'warning',
+            text: `Trả kết quả: ${parts.join(', ')}. ${RELEASE_INCOMPLETE_COPY}`,
+          });
+        } else {
+          setNotice({
+            kind: outcome.released + outcome.partial === 0 ? 'warning' : 'success',
+            text: `Trả kết quả: ${parts.join(', ')}.`,
+          });
+        }
       }
     } catch (caught) {
       const msg = messageOf(caught);
@@ -800,10 +812,40 @@ export function MockExamDetail({
     }
   };
 
+  const releaseIncompleteAgain = async (row: ReleaseRosterRow) => {
+    if (!row.reviewId || busyRef.current) return;
+    busyRef.current = true;
+    setBusyKey(`release-again:${row.reviewId}`);
+    setNotice(null);
+    try {
+      await window.api.post(
+        `/admin/mock-reviews/${encodeURIComponent(row.reviewId)}/release`,
+        { channel: 'in_app' },
+      );
+      const raw = await window.api.get<unknown>(
+        `/admin/mock-reviews/${encodeURIComponent(row.reviewId)}`,
+      );
+      const detail = normalizeReviewDetail(raw);
+      await loadRosterSummary();
+      if (detail && detail.review.status === 'released' && !detail.releaseIncomplete) {
+        setNotice({ kind: 'success', text: 'Đã công bố kết quả cho học viên.' });
+      } else {
+        setNotice({ kind: 'error', text: 'Hệ thống không xác nhận thay đổi vừa yêu cầu.' });
+      }
+    } catch (caught) {
+      await loadRosterSummary();
+      setNotice({ kind: 'error', text: messageOf(caught) });
+    } finally {
+      busyRef.current = false;
+      setBusyKey('');
+    }
+  };
+
   const readyCandidates = useMemo(() => (rosterRows || []).filter((r) => r.isReady), [rosterRows]);
   // Who already has a band is decided by the server; the roster only says who still waits.
   const waitingCandidates = useMemo(() => (rosterRows || []).filter((r) => r.reviewId && !r.isReady && !r.isReleased), [rosterRows]);
   const releasedCandidates = useMemo(() => (rosterRows || []).filter((r) => r.isReleased), [rosterRows]);
+  const incompleteCandidates = useMemo(() => (rosterRows || []).filter((r) => r.releaseIncomplete), [rosterRows]);
 
   const submitVoid = async () => {
     if (!voidTarget || busyRef.current || staleError) return;
@@ -1354,7 +1396,13 @@ export function MockExamDetail({
                 <p className={styles.legend}>
                   Sẵn sàng trả: <strong>{readyCandidates.length}</strong> · Đã trả: <strong>{releasedCandidates.length}</strong>
                   {' · '}Chưa chấm xong: <strong>{waitingCandidates.length}</strong>
+                  {incompleteCandidates.length > 0 && (
+                    <>{' · '}Chưa xem được: <strong>{incompleteCandidates.length}</strong></>
+                  )}
                 </p>
+                {incompleteCandidates.length > 0 && (
+                  <Notice kind="warning">{RELEASE_INCOMPLETE_COPY}</Notice>
+                )}
                 {rosterMalformed > 0 && (
                   <Notice kind="warning">{rosterMalformed} dòng không đọc được nên không có trong danh sách này.</Notice>
                 )}
@@ -1381,9 +1429,18 @@ export function MockExamDetail({
                         {releasedCandidates.map((row) => (
                           <tr key={row.sittingId}>
                             <td>{row.studentName}</td>
-                            <td>Đã trả kết quả</td>
+                            <td>{row.releaseIncomplete ? RELEASE_INCOMPLETE_COPY : 'Đã trả kết quả'}</td>
                             <td>
                               <div className={styles.rowActions}>
+                              {row.releaseIncomplete && row.reviewId && (
+                                <Button
+                                  size="sm"
+                                  disabled={Boolean(busyKey)}
+                                  onClick={() => void releaseIncompleteAgain(row)}
+                                >
+                                  {busyKey === `release-again:${row.reviewId}` ? 'Đang đối chiếu…' : 'Công bố lại'}
+                                </Button>
+                              )}
                               <Button size="sm" variant="secondary" target="_blank" rel="noreferrer" href={`/admin/mock-reviews/report?review_id=${encodeURIComponent(row.reviewId)}&mock_exam_id=${encodeURIComponent(exam.id)}`}>
                                 Xem phiếu điểm
                               </Button>

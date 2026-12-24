@@ -9,6 +9,7 @@ import {
   normalizeFinalBands,
   normalizeReleaseOutcome,
   normalizeReleaseRoster,
+  RELEASE_INCOMPLETE_COPY,
   releaseRouteUnavailable,
   SCORE_EDIT_FEEDBACK_WARNING,
   scoreEditNeedsFeedbackWarning,
@@ -75,8 +76,18 @@ test('normalizeReleaseRoster reads the /roster contract and refuses any other sh
     writing: { band: null, band_is_final: false }, speaking: { count: 0, band: null, band_is_final: false },
     review_status: status, retest_flags: {}, retest_skills: [],
   });
-  const out = normalizeReleaseRoster({ roster: [row('a', 'reviewed'), row('b', 'released'), row('c', 'claimed')] });
-  assert.deepEqual(out.rows.map((r) => [r.isReady, r.isReleased]), [[true, false], [false, true], [false, false]]);
+  const out = normalizeReleaseRoster({
+    roster: [
+      row('a', 'reviewed'),
+      { ...row('b', 'released'), release_incomplete: true },
+      row('c', 'claimed'),
+    ],
+  });
+  assert.deepEqual(
+    out.rows.map((r) => [r.isReady, r.isReleased, r.releaseIncomplete]),
+    [[true, false, false], [false, true, true], [false, false, false]],
+  );
+  assert.equal(RELEASE_INCOMPLETE_COPY, 'Đã công bố nhưng học viên chưa xem được. Bấm công bố lại.');
   assert.equal(normalizeReleaseRoster({ items: [] }), null);
 });
 

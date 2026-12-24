@@ -108,6 +108,7 @@ export function normalizeReviewRoster(raw) {
       writing,
       speaking,
       reviewStatus,
+      releaseIncomplete: item.release_incomplete === true,
       claimed: item.claimed === true,
       needsRetest: item.needs_retest === true,
       // MOCKLRONLY-0104: both absent on an older backend → false, so the roster
@@ -274,7 +275,7 @@ export function normalizeReviewDetail(raw) {
   const requiredSkills = raw.required_skills.map(TEXT);
   const blankableSkills = raw.blankable_skills.map(TEXT);
   if (!review || !sitting || speakingMachineBands === undefined || review.sittingId !== sitting.id || !requiredSkills.length || requiredSkills.some((skill) => !SKILLS.includes(skill)) || new Set(requiredSkills).size !== requiredSkills.length || blankableSkills.some((skill) => !requiredSkills.includes(skill)) || new Set(blankableSkills).size !== blankableSkills.length) return null;
-  return { review, sitting, requiredSkills, blankableSkills, speakingMachineBands };
+  return { review, sitting, requiredSkills, blankableSkills, speakingMachineBands, releaseIncomplete: raw.release_incomplete === true };
 }
 
 export function draftBandOf(draft, skill) {
