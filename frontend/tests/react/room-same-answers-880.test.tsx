@@ -174,6 +174,14 @@ type RenderedQuestion = {
 };
 
 /** "Đáp án đúng: …" and "Đáp án chuẩn: …" lines the learner reads after an answer. */
+/** "Đáp án đúng: …", "Đáp án chuẩn: …" and question explanation lines read after an answer. */
+function explainTexts() {
+  const known = new Set(['harbor = bến cảng.', 'Chấp nhận harbor hoặc harbor’s.', 'meadow = đồng cỏ.']);
+  return Array.from(document.querySelectorAll('p'))
+    .map((p) => (p.textContent || '').trim())
+    .filter((text) => known.has(text));
+}
+
 function answerNotes() {
   return Array.from(document.querySelectorAll('p'))
     .map((p) => (p.textContent || '').trim())
@@ -229,7 +237,7 @@ async function playQuizRun(
   const { unmount } = render(<QuizPlayer />);
 
   const rendered: RenderedQuestion[] = [];
-  const milestones: { correct: boolean; provisional: boolean; answerNotes: string[] }[] = [];
+  const milestones: { correct: boolean; provisional: boolean; answerNotes: string[]; explainTexts: string[] }[] = [];
   let accuracy = '';
   let sawWordCardExampleAudio = false;
   let usedCheckButton = false;
@@ -299,7 +307,7 @@ async function playQuizRun(
     const nextBtn = await screen.findByRole('button', { name: /Tiếp →|Câu tiếp theo/ });
     const feedbackCorrect = Boolean(screen.queryByText(/^(✓ Chính xác|Đúng\.)$/));
     const provisional = Boolean(screen.queryByText(/Đã ghi nhận/));
-    milestones.push({ correct: feedbackCorrect, provisional, answerNotes: answerNotes() });
+    milestones.push({ correct: feedbackCorrect, provisional, answerNotes: answerNotes(), explainTexts: explainTexts() });
 
     // Check word-card quick-view modal once when available (harbor choice question)
     const cardBtn = screen.queryByRole('button', { name: /Xem nhanh thẻ từ/ });
@@ -550,6 +558,8 @@ describe('Mục 880 (D-1118) · Đợt 1 — Quiz & Thẻ từ (real dual-room c
       expect(oldRun.accuracy).toMatch(/%$/);
       expect(newRun.accuracy).toBe(oldRun.accuracy);
       seen.push(...oldRun.milestones.flatMap((m) => m.answerNotes));
+      const explains = oldRun.milestones.flatMap((m) => m.explainTexts);
+      expect(explains.length).toBeGreaterThanOrEqual(1);
     }
     expect(seen.some((text) => text.startsWith('Đáp án đúng:'))).toBe(true);
     expect(seen.some((text) => text.startsWith('Đáp án chuẩn:'))).toBe(true);
