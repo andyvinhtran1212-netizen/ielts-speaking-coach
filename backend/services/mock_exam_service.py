@@ -112,6 +112,11 @@ class AudienceUnavailableError(MockExamError):
     learner routes answer 503: never an open gate, never a 500."""
 
 
+class SittingLookupUnavailableError(MockExamError):
+    """A sitting lookup failed while resolving a concurrent open race.
+    The learner routes answer 503 instead of mapping to 400 (mục 908)."""
+
+
 _AUDIENCE_UNAVAILABLE_MESSAGE = "Chưa đọc được danh sách thí sinh của kỳ thi. Bạn thử lại sau ít phút."
 
 
@@ -1158,6 +1163,30 @@ def self_paced_state(sitting: dict, exam: dict, timeline) -> dict:
 # ── Lifecycle ─────────────────────────────────────────────────────────
 
 
+def _read_live_exam_sitting(exam_id, user_id: str) -> Optional[dict]:
+    """Return the learner's non-terminal sitting for one exam (not released/void).
+
+    Unlike ``live_sitting_for_user``, this includes ``speaking_pending`` and
+    propagates read errors (mục 908 · D-1180).
+    """
+    existing = supabase_admin.table("mock_exam_sittings").select("*").eq(
+        "mock_exam_id", exam_id,
+    ).eq("user_id", str(user_id)).not_.in_(
+        "status", ["released", "void"],
+    ).limit(1).execute()
+    return existing.data[0] if existing.data else None
+
+
+def _resume_existing_sitting(row: dict, exam: dict) -> dict:
+    """Return an existing non-terminal sitting with ``created: False``.
+
+    Reconciles speaking-only sittings still in ``registered``/``lrw_in_progress``.
+    """
+    if row.get("assigned_skills") == ["speaking"] and row["status"] in ("registered", "lrw_in_progress"):
+        row = _reconcile_terminal(row["id"], exam)
+    return {**row, "created": False}
+
+
 def create_sitting(user_id: str, code: str) -> dict:
     """Open (or resume) a sitting for `user_id` on the exam identified by `code`.
 
@@ -1177,22 +1206,15 @@ def create_sitting(user_id: str, code: str) -> dict:
     # entry gates. A mid-exam student who refreshes after the admin CLOSED the
     # live gate (to block late entrants) must not be locked out of their own
     # in-progress sitting.
-    existing = supabase_admin.table("mock_exam_sittings").select("*").eq(
-        "mock_exam_id", exam["id"],
-    ).eq("user_id", str(user_id)).not_.in_(
-        "status", ["released", "void"],
-    ).limit(1).execute()
-    if existing.data:
+    existing_row = _read_live_exam_sitting(exam["id"], user_id)
+    if existing_row:
         # SAY SO. The runner counts a "resume" as an integrity signal, and it
         # was inferring newness from mutable sitting fields: a reload before the
         # first section is collected looks exactly like a fresh 'registered' row
         # with nothing submitted, while a genuinely new arrival during a section
         # PAUSE is born with a submitted stamp and looked like a resume
         # (Codex review, PR #849). Only this function knows which happened.
-        row = existing.data[0]
-        if row.get("assigned_skills") == ["speaking"] and row["status"] in ("registered", "lrw_in_progress"):
-            row = _reconcile_terminal(row["id"], exam)
-        return {**row, "created": False}
+        return _resume_existing_sitting(existing_row, exam)
 
     # FR-016 maintenance: only a NEW sitting is refused. The resume branch above
     # already returned, so a mid-exam learner is never locked out.
@@ -1299,14 +1321,33 @@ def create_sitting(user_id: str, code: str) -> dict:
     try:
         inserted = supabase_admin.table("mock_exam_sittings").insert(new_row).execute()
     except Exception as exc:  # noqa: BLE001
-        # uq_mock_sitting_one_live_per_user (mig 162) is the DB backstop for the
-        # C3 check above — it also catches the race where two tabs pass the
-        # check simultaneously. Translate it, don't leak a constraint name.
-        if "uq_mock_sitting_one_live_per_user" in str(exc):
+        # Both partial unique indexes backstop concurrent opens (mục 908):
+        # - uq_mock_sitting_active (mig 146): same (exam, user)
+        # - uq_mock_sitting_one_live_per_user (mig 162): another live exam
+        err_text = str(exc)
+        is_same_exam_race = "uq_mock_sitting_active" in err_text
+        is_other_exam_race = "uq_mock_sitting_one_live_per_user" in err_text
+        if is_same_exam_race or is_other_exam_race:
+            try:
+                raced = _read_live_exam_sitting(exam["id"], user_id)
+            except Exception as read_exc:  # noqa: BLE001
+                logger.warning(
+                    "[mock-exams] race re-read failed exam=%s: %s",
+                    exam.get("id"), read_exc.__class__.__name__,
+                )
+                raise SittingLookupUnavailableError(
+                    "Chưa kiểm tra được lượt thi hiện tại. Vui lòng thử lại sau ít phút."
+                ) from read_exc
+            if raced:
+                return _resume_existing_sitting(raced, exam)
+            if is_same_exam_race:
+                raise SittingConflictError(
+                    "Trạng thái lượt thi vừa thay đổi, vui lòng tải lại trang."
+                ) from exc
             raise SittingConflictError(
                 "Bạn đang có một bài thi chưa hoàn thành. Hãy hoàn thành bài đó "
                 "trước khi bắt đầu kỳ thi khác."
-            )
+            ) from exc
         raise
     if not inserted.data:
         raise MockExamError(f"Không tạo được sitting cho exam={code}.")

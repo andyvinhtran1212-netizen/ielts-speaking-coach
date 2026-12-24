@@ -88,7 +88,7 @@ def _raise_for(e: Exception):
     if isinstance(e, HTTPException) and e.status_code == 503 and isinstance(e.detail, dict) \
             and e.detail.get("code") == "maintenance":
         raise e  # FR-016: the maintenance answer keeps its 503 body and Retry-After, never a 400
-    if isinstance(e, svc.AudienceUnavailableError):
+    if isinstance(e, (svc.AudienceUnavailableError, svc.SittingLookupUnavailableError)):
         raise HTTPException(503, str(e))
     if isinstance(e, svc.NotFoundError):
         raise HTTPException(404, str(e))
