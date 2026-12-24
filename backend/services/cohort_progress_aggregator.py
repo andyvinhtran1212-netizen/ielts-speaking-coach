@@ -345,9 +345,62 @@ def cohort_progress(db, cohort_id: str) -> Dict[str, Any]:
             logger.warning("[cohort-progress] %s failed: %s", skill, exc)
             degraded.append(skill)
 
-    gather("speaking", "sessions", "id, user_id, started_at, overall_band, status",
-           "user_id", user_ids, "started_at", "overall_band",
-           extra=lambda q: q.eq("status", "completed"))
+    try:
+        from services.speaking_session_links import (
+            attempt_complete_band,
+            is_full_test_with_attempt,
+        )
+
+        spk_rows = _fetch_by_ids(
+            db,
+            "sessions",
+            "id, user_id, started_at, overall_band, status, mode, part, sitting_id, full_test_attempt_id",
+            "user_id",
+            user_ids,
+            extra=lambda q: q.eq("status", "completed"),
+        )
+        attempt_ids = sorted({
+            str(r["full_test_attempt_id"])
+            for r in spk_rows
+            if is_full_test_with_attempt(r)
+        })
+        siblings_by_attempt: Dict[tuple[str, str], List[Dict[str, Any]]] = {}
+        if attempt_ids and user_ids:
+            for u_chunk in _chunks(user_ids):
+                for a_chunk in _chunks(attempt_ids):
+                    sibs = _paged(
+                        db,
+                        "sessions",
+                        "id, user_id, part, status, mode, overall_band, sitting_id, full_test_attempt_id",
+                        lambda q, uc=u_chunk, ac=a_chunk: q.in_("user_id", uc).in_("full_test_attempt_id", ac),
+                    )
+                    for sib in sibs:
+                        att = sib.get("full_test_attempt_id")
+                        if att:
+                            siblings_by_attempt.setdefault((str(sib.get("user_id") or ""), str(att)), []).append(sib)
+
+        # Group test_full rows sharing full_test_attempt_id into 1 logical attempt.
+        # Empty exclusion set keeps the teacher view's existing visibility rule.
+        grouped_ft: Dict[tuple[str, str], List[Dict[str, Any]]] = {}
+        logical_spk: List[Dict[str, Any]] = []
+        for r in spk_rows:
+            if is_full_test_with_attempt(r):
+                grouped_ft.setdefault((str(r["user_id"]), str(r["full_test_attempt_id"])), []).append(r)
+            else:
+                logical_spk.append(r)
+        for (owner, att_id), att_rows in grouped_ft.items():
+            newest = _latest(att_rows, "started_at")
+            # Legacy 1-part rows count as 1 attempt without a band (D-518).
+            avg_band = attempt_complete_band(siblings_by_attempt.get((owner, att_id), ()), set())
+            logical_spk.append({
+                "user_id": owner,
+                "started_at": newest.get("started_at") if newest else None,
+                "overall_band": avg_band,
+            })
+        folded["speaking"] = _fold(logical_spk, "user_id", "started_at", "overall_band")
+    except Exception as exc:
+        logger.warning("[cohort-progress] speaking failed: %s", exc)
+        degraded.append("speaking")
 
     # Writing keys off students.id, not the auth account — a student can have
     # essays entered by an admin before they ever activate.
@@ -372,6 +425,7 @@ def cohort_progress(db, cohort_id: str) -> Dict[str, Any]:
                 "student_id", student_ids,
                 extra=lambda q: q.is_("deleted_at", "null"),
             )
+        # Writing tự luyện được lọc bỏ có chủ ý để khớp admin_writing_cohorts.py.
         essays = [e for e in essays if not e.get("is_self_practice")]
         bands = _writing_bands(db, [e["id"] for e in essays])
         for e in essays:
@@ -386,12 +440,11 @@ def cohort_progress(db, cohort_id: str) -> Dict[str, Any]:
            "user_id", user_ids, "submitted_at", "band_estimate",
            extra=lambda q: q.eq("status", "submitted"))
 
-    # Listening = full tests PLUS dictation. services/student_service calls that
-    # pair the canonical source, so folding only the tests would make this matrix
-    # disagree with the student profile for anyone who practises by dictation —
-    # they would read as "—" here and active there.
+    # Listening = submitted tests PLUS completed dictation sessions PLUS
+    # listening_attempts (segment_idx IS NULL -> 1/row; segment_idx IS NOT NULL
+    # -> 1 per (user_id, exercise_id) because the table has no attempt id).
     #
-    # The BAND stays test-only: dictation reports accuracy, not an IELTS band.
+    # The BAND stays test-only: dictation/exercises report accuracy, not an IELTS band.
     try:
         tests = _fetch_by_ids(
             db, "listening_test_attempts", "id, user_id, submitted_at, band_estimate",
@@ -401,14 +454,36 @@ def cohort_progress(db, cohort_id: str) -> Dict[str, Any]:
             db, "dictation_sessions", "id, user_id, completed_at",
             "user_id", user_ids, extra=lambda q: q.not_.is_("completed_at", "null"),
         )
+        exercises_raw = _fetch_by_ids(
+            db, "listening_attempts", "id, user_id, exercise_id, segment_idx, created_at",
+            "user_id", user_ids,
+        )
+        # Re-doing the same segmented exercise does not add extra attempts
+        # because listening_attempts has no attempt id column.
+        exercises: List[Dict[str, Any]] = []
+        seg_latest: Dict[tuple[str, str], Dict[str, Any]] = {}
+        for row in exercises_raw:
+            if row.get("segment_idx") is None:
+                exercises.append(row)
+            else:
+                key = (str(row.get("user_id") or ""), str(row.get("exercise_id") or ""))
+                prev = seg_latest.get(key)
+                if prev is None or _ts(row.get("created_at")) > _ts(prev.get("created_at")):
+                    seg_latest[key] = row
+        exercises.extend(seg_latest.values())
+
         listening = _fold(tests, "user_id", "submitted_at", "band_estimate")
-        for owner, extra_rows in _fold(dictation, "user_id", "completed_at", None).items():
-            cur = listening.setdefault(owner, _empty())
-            cur["attempts"] += extra_rows["attempts"]
-            cur["last_activity"] = max(
-                [x for x in (cur["last_activity"], extra_rows["last_activity"]) if x],
-                key=_ts, default=None,
-            )
+        for extra_source in (
+            _fold(dictation, "user_id", "completed_at", None),
+            _fold(exercises, "user_id", "created_at", None),
+        ):
+            for owner, extra_rows in extra_source.items():
+                cur = listening.setdefault(owner, _empty())
+                cur["attempts"] += extra_rows["attempts"]
+                cur["last_activity"] = max(
+                    [x for x in (cur["last_activity"], extra_rows["last_activity"]) if x],
+                    key=_ts, default=None,
+                )
         folded["listening"] = listening
     except Exception as exc:
         logger.warning("[cohort-progress] listening failed: %s", exc)

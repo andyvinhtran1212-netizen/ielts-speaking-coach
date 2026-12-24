@@ -127,14 +127,16 @@ _SUMMARY_PAGE_SIZE = 1000
 _SUMMARY_ATTEMPT_CHUNK = 100
 
 
-def _is_full_test_with_attempt(row: Mapping[str, Any]) -> bool:
+def is_full_test_with_attempt(row: Mapping[str, Any]) -> bool:
+    """True when ``row`` belongs to a 3-part ``test_full`` attempt."""
     return row.get("mode") == "test_full" and bool(row.get("full_test_attempt_id"))
 
 
-def _attempt_complete_band(
+def attempt_complete_band(
     att_rows: Sequence[Mapping[str, Any]],
     sealed: set[str],
 ) -> float | None:
+    """Return ``canonical_average`` only when all 3 parts are completed, banded, and unsealed."""
     from services.speaking_band_math import canonical_average
 
     if len(att_rows) != 3:
@@ -154,6 +156,11 @@ def _attempt_complete_band(
         return None
     avg = canonical_average(att_rows, "overall_band")
     return float(avg) if avg is not None else None
+
+
+# Backward-compatible private aliases.
+_is_full_test_with_attempt = is_full_test_with_attempt
+_attempt_complete_band = attempt_complete_band
 
 
 def learner_speaking_summary(db: Any, user_id: str) -> dict[str, Any]:
@@ -182,6 +189,7 @@ def learner_speaking_summary(db: Any, user_id: str) -> dict[str, Any]:
             .eq("user_id", user_id)
             .eq("status", "completed")
             .order("started_at", desc=True)
+            .order("id")
             .range(start, start + _SUMMARY_PAGE_SIZE - 1)
             .execute()
         ).data or []

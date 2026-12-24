@@ -484,8 +484,21 @@ async def get_profile(response: Response, authorization: str | None = Header(def
 
     user = result.data[0]
 
-    # Aggregate session stats for the profile page
+    # Aggregate session stats for the profile page (two independent blocks so
+    # one read failure never blanks the other).
     stats = {"total_sessions": 0, "avg_band": None, "joined_at": None}
+    try:
+        from services.speaking_session_links import learner_speaking_summary  # local — avoid cycle
+
+        speaking_summary = await asyncio.to_thread(
+            learner_speaking_summary, supabase_admin, user_id,
+        )
+        # Keep 0 on error below because auth-wire-model.mjs rejects a profile without an int.
+        stats["total_sessions"] = int(speaking_summary["attempts_count"])
+    except Exception as exc:
+        logger.warning("[auth] profile attempt count failed user=%s err=%s", user_id, type(exc).__name__)
+
+    # Full Test là 1 lượt nhưng vẫn góp ba điểm Part vào trung bình; có chủ ý, giữ cách tính cũ.
     try:
         def _build_profile_sessions_query():
             return (
@@ -498,7 +511,6 @@ async def get_profile(response: Response, authorization: str | None = Header(def
             )
 
         sessions = await asyncio.to_thread(fetch_all, _build_profile_sessions_query, label="auth_profile_sessions")
-        stats["total_sessions"] = len(sessions)
         sitting_ids = [s.get("sitting_id") for s in sessions if s.get("sitting_id")]
         # Mục 921 · D-1193: trung bình ở trang hồ sơ dùng chung cách tính với trang Speaking.
         if sitting_ids:
@@ -521,8 +533,8 @@ async def get_profile(response: Response, authorization: str | None = Header(def
             # banker's round(x*2)/2, so the profile average matches the web.
             from services.band_rounding import ielts_round  # local — avoid cycle
             stats["avg_band"] = ielts_round(sum(bands) / len(bands))
-    except Exception:
-        pass  # non-fatal — stats are display-only
+    except Exception as exc:
+        logger.warning("[auth] profile avg_band failed user=%s err=%s", user_id, type(exc).__name__)
 
     joined = user.get("joined_at") or user.get("created_at")
 

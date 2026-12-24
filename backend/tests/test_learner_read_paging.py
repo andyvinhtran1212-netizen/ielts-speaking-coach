@@ -392,8 +392,10 @@ def test_auth_get_profile_reads_over_1000_sessions_for_total_and_avg_band(monkey
 
     assert out["stats"]["total_sessions"] == 1250
     assert out["stats"]["avg_band"] == 6.5
-    assert sess_tbl.range_calls == [(0, 999), (1000, 1999)]
-    assert orders and orders[0] == [("started_at", False), ("id", False)]
+    # Two independent paged passes: learner_speaking_summary (desc) + avg_band (asc).
+    assert sess_tbl.range_calls == [(0, 999), (1000, 1999), (0, 999), (1000, 1999)]
+    assert [("started_at", True), ("id", False)] in orders
+    assert [("started_at", False), ("id", False)] in orders
 
 
 def test_fetch_all_deduplicates_id_on_concurrent_insert_between_pages():

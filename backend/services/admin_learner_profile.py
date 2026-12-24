@@ -413,9 +413,48 @@ def scores(person: Person) -> dict[str, Any]:
             if bank and bank.get("skill_area") == "grammar":
                 grammar.append({"at": _iso(r["ended_at"]), "pct": round(float(r["accuracy"]) * 100),
                                 "lesson_no": bank.get("lesson_no")})
-        for s in _paged(lambda: supabase_admin.table("sessions").select("id, started_at, overall_band")
-                        .eq("user_id", uid).eq("status", "completed").not_.is_("overall_band", "null")
-                        .is_("sitting_id", "null").order("id")):
+        from services.speaking_session_links import (
+            attempt_complete_band,
+            is_full_test_with_attempt,
+        )
+
+        spk_rows = _paged(
+            lambda: supabase_admin.table("sessions")
+            .select("id, started_at, overall_band, part, mode, status, sitting_id, full_test_attempt_id")
+            .eq("user_id", uid).eq("status", "completed").not_.is_("overall_band", "null")
+            .is_("sitting_id", "null").order("id")
+        )
+        ft_attempt_ids = sorted({
+            str(s["full_test_attempt_id"])
+            for s in spk_rows
+            if is_full_test_with_attempt(s)
+        })
+        ft_siblings: dict[str, list[dict[str, Any]]] = {}
+        for offset in range(0, len(ft_attempt_ids), _ID_CHUNK):
+            chunk = ft_attempt_ids[offset:offset + _ID_CHUNK]
+            for sib in _paged(
+                lambda c=chunk: supabase_admin.table("sessions")
+                .select("id, started_at, part, status, mode, overall_band, sitting_id, full_test_attempt_id")
+                .eq("user_id", uid).in_("full_test_attempt_id", c).order("id")
+            ):
+                att = sib.get("full_test_attempt_id")
+                if att:
+                    ft_siblings.setdefault(str(att), []).append(sib)
+        seen_ft: set[str] = set()
+        for s in spk_rows:
+            if is_full_test_with_attempt(s):
+                att_id = str(s["full_test_attempt_id"])
+                if att_id in seen_ft:
+                    continue
+                seen_ft.add(att_id)
+                sibs = ft_siblings.get(att_id, ())
+                excluded = {str(x["sitting_id"]) for x in sibs if x.get("sitting_id")}
+                avg = attempt_complete_band(sibs, excluded)
+                if avg is not None:
+                    part1 = next((x for x in sibs if x.get("part") == 1), None)
+                    at_ts = part1.get("started_at") if part1 else s.get("started_at")
+                    speaking.append({"at": _iso(at_ts), "band": _num(avg)})
+                continue
             band = _num(s.get("overall_band"))
             if band is not None:
                 speaking.append({"at": _iso(s.get("started_at")), "band": band})

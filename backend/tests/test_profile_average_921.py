@@ -90,7 +90,8 @@ def test_profile_average_case_1():
     body = _fetch_profile(db)
     assert body["stats"]["avg_band"] == 5.0
     assert body["stats"]["total_sessions"] == 2
-    assert db.queries.count("mock_exam_sittings") == 1
+    # 1 query in learner_speaking_summary + 1 in avg_band (independent blocks).
+    assert db.queries.count("mock_exam_sittings") == 2
 
 
 def test_profile_average_case_2():
@@ -105,7 +106,8 @@ def test_profile_average_case_2():
     body = _fetch_profile(db)
     assert body["stats"]["avg_band"] == 7.0
     assert body["stats"]["total_sessions"] == 2
-    assert db.queries.count("mock_exam_sittings") == 1
+    # 1 query in learner_speaking_summary + 1 in avg_band (independent blocks).
+    assert db.queries.count("mock_exam_sittings") == 2
 
 
 def test_profile_average_case_3():
