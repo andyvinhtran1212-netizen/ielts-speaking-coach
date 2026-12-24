@@ -323,6 +323,21 @@ def test_unsealed_sitting_returns_to_its_score_position(monkeypatch):
     assert [r["id"] for r in _call(sort="score_asc")["sessions"]] == ["s-50", "s-65", "s-80"]
 
 
+def test_score_ties_without_sealed_sitting_use_id_as_tiebreaker(monkeypatch):
+    # PostgreSQL may return equal bands in a different order for each page, so
+    # without the id tie-breaker a session repeats on one page and vanishes from another.
+    rows = [_sess(f"s-{i}", band=6.5, days_ago=i + 1) for i in (3, 0, 4, 1, 2)]
+    _setup(monkeypatch, _FakeDB(rows, []))
+
+    for sort in ("score_desc", "score_asc"):
+        ids = [
+            r["id"]
+            for page in (1, 2, 3)
+            for r in _call(sort=sort, page=page, page_size=2)["sessions"]
+        ]
+        assert ids == ["s-0", "s-1", "s-2", "s-3", "s-4"]
+
+
 def test_pagination_across_boundary_and_sealed_only_last_page(monkeypatch):
     # 6 normal + 4 sealed = 10 total, page_size=5 ->
     #   page 1: 5 normal
