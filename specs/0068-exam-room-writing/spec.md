@@ -82,13 +82,14 @@ dòng, DOM mệnh lệnh gắn vào id của `page-shell.tsx`) trên `staging` @
 ## Requirements
 
 - **FR-001:** `writing-behavior.tsx` rẽ nhánh theo `examRoomEnabled('writing')` ở đúng
-  một chỗ khi mở trình soạn. Cờ tắt: không đổi DOM, id, chuỗi, class, request hay thứ tự
+  một chỗ khi mở trình soạn. Trừ cửa hỏi ở đoạn dưới, cờ tắt: không đổi DOM, id, chuỗi, class, request hay thứ tự
   gọi API so với hôm nay. Cờ bật: cùng URL, cùng request, cùng thứ tự; chỉ lớp giao diện
   của trình soạn khác.
   Trước chỗ rẽ có một cửa hỏi chung cho cả hai nhánh (WRITING-TIMED-START-GUARD-1): bài
-  có giờ chưa bắt đầu thì đọc `GET /my-assignments/{id}` và hỏi học viên, chỉ khi bấm
-  "Bắt đầu làm bài" mới đi tiếp các request trên. Bài không giờ và bài đã bắt đầu không
-  bị hỏi.
+  có giờ thì đọc `GET /my-assignments/{id}` trước; chưa bắt đầu thì hỏi học viên, chỉ khi
+  bấm "Bắt đầu làm bài" mới đi tiếp các request trên và đồng hồ mới chạy. Đọc lỗi thì báo
+  lỗi, không gọi `/start`. Bài không giờ, bài đã bắt đầu, bài chỉ đọc và bài còn biên nhận
+  nộp chưa xác nhận không bị hỏi.
 - **FR-002:** Nhánh mới giữ các id mà test và luồng ghi đang dùng (`submit-modal`,
   `modal-essay-textarea`, `modal-btn-submit`, `modal-btn-save`, `modal-timer-display`);
   hộp mới có thuộc tính `data-exam-room-*` riêng (ví dụ
@@ -127,18 +128,23 @@ dòng, DOM mệnh lệnh gắn vào id của `page-shell.tsx`) trên `staging` @
 - **FR-006:** Hết giờ (đồng hồ về 0, `timer.is_expired` lúc mở, hoặc `PATCH /draft` trả
   **410**; nhánh mới xét mã `status === 410`, không dò chữ "Hết giờ" trong thông điệp như
   code cũ): khoá ô nhập, đưa giá trị cuối cùng đã gõ vào lần nộp, không hỏi lại, nộp
-  qua đường hiện có (`submitFromModal(ms, true)`, cùng `request_id` của biên nhận). Trạng
+  qua đường hiện có (`submitFromModal(ms, true)`, cùng `request_id` của biên nhận khi chữ không đổi). Trạng
   thái nộp đưa cho khung theo EXAMROOM-0066 FR-034:
   - `confirmed` chỉ khi `WritingSubmitReceipt.normalizeAck` nhận phản hồi nộp khớp bài,
     hoặc `reconcileSubmission` đối chiếu được lần nộp đó.
   - `unconfirmed` khi offline, 401, lỗi tạm hay mất phản hồi; biên nhận giữ nguyên chữ đã
     nộp; tự thử lại tối đa 3 lần (mỗi lần có mạng lại hoặc sau khi đăng nhập lại) với
-    cùng `request_id` **và** đúng `essayText` của biên nhận (như hôm nay, `helper.begin`
-    trả lại chữ cũ khi biên nhận còn treo), nên một lần thử lại không bao giờ gửi chữ mới
-    hơn dưới `request_id` cũ; rồi `unconfirmed_manual` có nút "Thử lại".
+    cùng `request_id` **và** đúng `essayText` của biên nhận, nên một lần thử lại không bao
+    giờ gửi chữ mới hơn dưới `request_id` cũ;
+    rồi `unconfirmed_manual` có nút "Thử lại". Lần nộp mới (bấm nộp hoặc hết giờ) có
+    chữ khác biên nhận thì `helper.begin` tạo biên nhận mới với `request_id` mới và chữ đang viết (so sau khi bỏ
+    khoảng trắng hai đầu).
   - Máy chủ hôm nay vẫn nhận bài nộp sau giờ (đánh `auto_submitted`), nên Writing bài giao
     không dùng `closed_unconfirmed`; 409 (bài đã đổi trạng thái hoặc đã nộp ở tab khác)
-    giữ thông báo hiện có và đồng bộ lại danh sách.
+    giữ thông báo hiện có và đồng bộ lại danh sách. Chữ đang viết được giữ ở mục "Bản viết
+    dở chưa được nộp" trước khi xoá biên nhận, và thông báo nối thêm câu chỉ tới mục đó;
+    không giữ được thì không nối câu này và không đóng phòng. Riêng 409 `cohort_archived`
+    (lớp vừa lưu trữ, bài chưa được nộp): dùng câu của máy chủ và giữ biên nhận.
   Không thêm thời gian làm bài; nút nộp tay khoá khi offline nhưng lần nộp tự động vẫn
   được xếp hàng (EXAMROOM-0066 FR-014, FR-019).
 - **FR-007:** Trạng thái lưu bằng chữ ở thanh hoặc đầu trình soạn: "Đang lưu…", "Đã lưu
@@ -160,12 +166,22 @@ dòng, DOM mệnh lệnh gắn vào id của `page-shell.tsx`) trên `staging` @
     không chờ hết 1 giây, rồi đọc lại khoá và so chữ (cả độ dài) với ô nhập. Bản sao chỉ
     được coi là "đã giữ" khi đọc lại khớp đúng ô nhập, hoặc khi `PATCH /draft` đã ack đúng
     chữ đó; không thì coi như không có bản sao.
-  Xoá khi `PATCH /draft` ack đúng chữ đó, khi nộp được xác nhận,
+  Xoá khi `PATCH /draft` ack đúng chữ đó (trừ khi còn biên nhận nộp khác chữ, FR-009
+  bước 1), khi nộp được xác nhận,
   khi đăng xuất, khi tài khoản khác đăng nhập (xoá không đọc), và khi quá 7 ngày. Bài
   của tài khoản khác không đọc, không khôi phục, không gửi được.
 - **FR-009:** Khôi phục khi mở lại bài, theo thứ tự:
-  1. Có biên nhận nộp chưa xác nhận (`WritingSubmitReceipt.read`): giữ hành vi hiện có
-     (biên nhận thắng, đối chiếu trước).
+  1. Có biên nhận nộp chưa xác nhận (`WritingSubmitReceipt.read`): đối chiếu trước.
+     - Máy chủ đã nhận: báo đã nộp.
+     - Chưa đối chiếu được (mất mạng, lỗi máy chủ): như hiện có, báo lỗi, không mở phòng,
+       không xoá hay ghi đè bản nào.
+     - Máy chủ chưa nhận: tìm bản sẽ mở theo bước 2 đến 4 như khi không có biên nhận. Bản
+       đó khác chữ biên nhận và viết sau lần nộp (bản sao muộn hơn biên nhận, hoặc
+       `draft_text` của server khác `baseText` ghi trong biên nhận lúc nộp) thì hỏi học
+       viên chọn giữa bản đó và bản lúc bấm nộp, kèm số từ và giờ của cả hai. Biên nhận cũ
+       không có `baseText` thì hỏi khi chữ khác nhau. Còn lại thì mở chữ của biên nhận,
+       không hỏi. Bước 3 đã phải hỏi thì chỉ hỏi một lần đó. Chọn xong thì bỏ biên nhận.
+     Còn biên nhận khác chữ thì giữ bản sao, dù máy chủ đã ack đúng chữ đó.
   2. Bản sao tại máy khác chữ bản nháp server **và** `draft_text` của server bằng `baseText`
      (chữ trên server chưa đổi kể từ lần máy biết): dùng bản trên máy, không hỏi, và lưu
      lên qua `PATCH /draft` bình thường. Dán chữ (ghi `paste-log`) không làm bước này đổi.
@@ -210,7 +226,7 @@ dòng, DOM mệnh lệnh gắn vào id của `page-shell.tsx`) trên `staging` @
   `paste-log` hay `submit`. Giới hạn: hai trình duyệt hay hai thiết bị vẫn có thể cùng lưu
   nháp như hôm nay; `submit` đã idempotent theo `request_id` và trả 409 cho lần nộp thứ hai.
 - **FR-014:** Chuỗi trong nhánh mới xưng "bạn" và không chứa mã HTTP, tên tham số hay id.
-  Các thông báo hiện có của luồng nộp (đối chiếu, 409, bị gắn cờ không chấm, nộp thành
+  Các thông báo hiện có của luồng nộp (đối chiếu, 409 kèm câu nối thêm ở FR-006, bị gắn cờ không chấm, nộp thành
   công "Giảng viên sẽ duyệt và trả bài trong 24–48 tiếng") giữ nội dung, chỉ đổi chỗ hiển
   thị sang `Notice` của G03.
 - **FR-015:** Sự kiện `exam_room_*` của khung gửi với `surface='writing'`, thêm
@@ -263,6 +279,9 @@ dòng, DOM mệnh lệnh gắn vào id của `page-shell.tsx`) trên `staging` @
 - **When** mở bài
 - **Then** hỏi "Viết tiếp bản nháp còn trên máy này?" với số từ và giờ của hai bản; không
   bên nào bị ghi đè trước khi chọn.
+- **Given** bấm nộp nhưng lần nộp hỏng, viết thêm và nháp mới đã lưu lên server
+- **When** tải lại trang, đối chiếu thấy server chưa nhận lần nộp đó
+- **Then** hỏi như trên giữa bản lúc nộp và bản đã lưu; không viết thêm gì thì không hỏi.
 
 ### Scenario 5: hết giờ khi đang gõ
 
@@ -309,9 +328,11 @@ dòng, DOM mệnh lệnh gắn vào id của `page-shell.tsx`) trên `staging` @
 
 - Bài lưu trữ chỉ đọc: không bản sao, không khôi phục, không nộp, không đồng hồ (giữ
   hành vi hiện có).
-- Biên nhận nộp chưa xác nhận có chữ khác bản sao: biên nhận thắng (FR-009 bước 1); bản
-  sao bị xoá khi nộp được xác nhận.
-- Dán quá 200 ký tự: chặn và báo trong trình soạn như hôm nay, không dùng `alert`.
+- Biên nhận nộp chưa xác nhận có chữ khác bản sao: đối chiếu trước, máy chủ chưa nhận
+  thì theo FR-009 bước 1; bản sao bị xoá khi nộp được xác nhận.
+- Dán quá 200 ký tự từ ngoài: chặn và báo trong trình soạn như hôm nay, không dùng `alert`.
+  Dán lại chữ vừa cắt hoặc chép từ chính bài hay dàn ý đang viết thì cho, dù dài hơn 200
+  ký tự, và không ghi `paste-log` (FREETRIAL-0047 FR-019, Q-9).
 - Bộ nhớ trình duyệt không ghi được: không có bản sao; dải mất mạng nói rõ phần sau
   HH:MM có thể mất nếu tải lại; vẫn viết và nộp được; khi rời thì theo FR-010 (chỉ "Ở
   lại"), không bao giờ hứa giữ bản.
