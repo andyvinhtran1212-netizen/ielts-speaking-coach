@@ -81,3 +81,13 @@ it('"Viết đề này" does not replace an assignment that is still open in the
   expect(room()?.querySelector('#modal-essay-textarea')).toBeTruthy();
   expect(posts).not.toContain('/api/writing/self-practice/sessions');
 });
+
+it('"Viết đề này" without an editor on the page says so and opens nothing on the server', async () => {
+  await openRoom();
+  fireEvent.click(room()!.querySelector('#modal-close')!);
+  await waitFor(() => expect(room()).toBeNull());
+  document.getElementById('submit-modal')!.removeAttribute('id');
+  fireEvent.click(writePrompt()!);
+  await waitFor(() => expect(document.body.textContent).toContain('Chưa mở được khung viết.'));
+  expect(posts).not.toContain('/api/writing/self-practice/sessions');
+});
