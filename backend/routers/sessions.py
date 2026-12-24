@@ -1001,7 +1001,7 @@ def _load_score_sorted_sessions_sync(
     sort_desc: bool,
     offset: int,
     page_size: int,
-) -> tuple[list[dict], int, set[str] | None]:
+) -> tuple[list[dict], int, set[str] | None, set[str]]:
     """Run in a worker thread when ``sort`` is ``score_desc`` / ``score_asc``.
 
     Prevents leaking the real ``overall_band`` of sealed 4-skill mock sittings
@@ -1070,7 +1070,7 @@ def _load_score_sorted_sessions_sync(
             .range(offset, offset + page_size - 1)
             .execute()
         )
-        return (res.data or []), int(res.count or 0), set()
+        return (res.data or []), int(res.count or 0), set(), seen_sittings
 
     sealed_sorted = sorted(sealed_sittings)
     unsealed_or = _unsealed_sitting_or_filter(sealed_sorted)
@@ -1112,7 +1112,7 @@ def _load_score_sorted_sessions_sync(
             )
             sealed_rows = s_res.data or []
 
-    return normal_rows + sealed_rows, normal_total + sealed_total, sealed_sittings
+    return normal_rows + sealed_rows, normal_total + sealed_total, sealed_sittings, seen_sittings
 
 
 @router.get("", response_model=SessionListResponse)
@@ -1172,12 +1172,13 @@ async def list_sessions(
     }
     sort_col, sort_desc = _SORT_FIELD[sort]
     precomputed_sealed: set[str] | None = None
+    seen_sittings: set[str] = set()
 
     try:
         if sort in ("score_desc", "score_asc"):
             effective_page = page or 1
             offset = (effective_page - 1) * page_size
-            rows, total, precomputed_sealed = await asyncio.to_thread(
+            rows, total, precomputed_sealed, seen_sittings = await asyncio.to_thread(
                 _load_score_sorted_sessions_sync,
                 filter_kwargs=filter_kwargs,
                 sort_col=sort_col,
@@ -1242,7 +1243,15 @@ async def list_sessions(
         from services import mock_exam_service
 
         if precomputed_sealed is not None:
-            sealed_sittings = precomputed_sealed
+            sealed_sittings = set(precomputed_sealed)
+            unseen_sittings = [sid for sid in sitting_ids if sid not in seen_sittings]
+            if unseen_sittings:
+                extra_sealed = await asyncio.to_thread(
+                    mock_exam_service.resolve_sealed_sitting_ids_fail_closed,
+                    unseen_sittings,
+                    db=supabase_admin,
+                )
+                sealed_sittings.update(extra_sealed)
         else:
             sealed_sittings = await asyncio.to_thread(mock_exam_service.sealed_sitting_ids, sitting_ids)
         mock_exam_service.redact_sealed_session_rows(rows, sealed_sittings)
