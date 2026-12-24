@@ -430,12 +430,11 @@ class Settings(BaseSettings):
     WRITING_TASK1_FACTS_ENABLED: bool = False
 
     # App config
-    # speaking-daily-limit-24 — global per-account daily speaking-session cap
-    # (admins bypass; counted per UTC calendar day, resets at UTC midnight;
-    # enforced in routers/sessions.py). Env-overridable: if a
-    # MAX_SESSIONS_PER_USER_PER_DAY env var is set (e.g. on Railway) it WINS
-    # over this default, so update/remove that var to roll the production value.
-    MAX_SESSIONS_PER_USER_PER_DAY: int = 24
+    # Per-account daily speaking-session cap. 0 (default) or less = no cap: the
+    # owner removed the former 24/day limit on 2026-12-23. A positive value set
+    # in the environment (e.g. on Railway) turns a cap back on without a deploy;
+    # it counts per Vietnam day, admins bypass it (routers/sessions.py).
+    MAX_SESSIONS_PER_USER_PER_DAY: int = 0
     # COURSEACCESS-0055 FR-049 (Q18 default): days a learner_login_events row is kept.
     LOGIN_EVENTS_KEEP_DAYS: int = 90
     # G02-T04 (FR-02-003) — the Home Reading/Listening card shows a band only

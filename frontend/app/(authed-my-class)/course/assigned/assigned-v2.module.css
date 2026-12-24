@@ -194,6 +194,12 @@
   white-space: nowrap;
 }
 
+/* The button's own `.md` height is the 44px target. */
+.fold {
+  justify-self: start;
+  text-align: left;
+}
+
 @media (max-width: 767px) {
   .main {
     padding: var(--av2-space-4) var(--av2-space-4) calc(var(--av2-space-10) + var(--av2-bottombar-h));

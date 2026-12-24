@@ -90,6 +90,10 @@ class _Builder:
         self._filters.append((col, val))
         return self
 
+    def in_(self, col, vals):
+        self._filters.append((col, list(vals)))
+        return self
+
     def is_(self, col, val):
         assert val == "null"
         self._filters.append((col, None))

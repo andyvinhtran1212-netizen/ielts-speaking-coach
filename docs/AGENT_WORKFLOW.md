@@ -126,8 +126,10 @@ stop hooks are not the authoritative verification record.
 On a draft PR the required `Tests` checks report green without running: the
 `changes` gate skips the heavy steps, as for a specs-only PR. Draft green is
 not test evidence; `ready_for_review` runs the full suite on the same head.
-A new push to a PR cancels that PR's older runs; push, schedule and dispatch
-runs on `staging`/`main` are never cancelled.
+A new push to a PR cancels that PR's older runs. In `backend-tests.yml` and
+`next-native-browser.yml`, pushes to `staging` share one waiting slot: the
+running run finishes, the newest push waits, and pushes in between are dropped
+(shown as cancelled). Other push, schedule and dispatch runs are never dropped.
 
 ## Review, release and completion
 
