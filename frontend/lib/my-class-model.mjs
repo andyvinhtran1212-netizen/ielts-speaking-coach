@@ -153,6 +153,7 @@ function normalizeAssignment(value) {
   if ((band === null && row.band != null) || (band !== null && (reviewState !== 'returned'
       || band < 0 || band > 9))) return null;
   const resultPath = WRITING_RESULT_PATH.test(textOf(row.result_path)) ? textOf(row.result_path) : null;
+  const isFlagged = row.is_flagged === true;
   return {
     itemId,
     state: textOf(row.state) || 'assigned',
@@ -163,6 +164,7 @@ function normalizeAssignment(value) {
     writingExpected: row.writing_expected,
     isLate: row.is_late,
     isMissing: row.is_missing,
+    isFlagged,
     reviewState,
     band,
     resultPath,
@@ -307,7 +309,15 @@ export function assignmentAction(row, options) {
         ? { kind: 'result', label: 'Xem kết quả', href }
         : { kind: 'result', label: 'Xem kết quả' };
     }
-    if (row.submittedAt) return { kind: 'review', label: 'Xem bài đã nộp' };
+    if (row.submittedAt) {
+      if (row.isFlagged && row.resultPath) {
+        const href = options?.from === 'my-class' ? classWritingResultHref(row.resultPath, 'my-class') : row.resultPath;
+        return href
+          ? { kind: 'review', label: 'Xem bài đã nộp', href }
+          : { kind: 'review', label: 'Xem bài đã nộp' };
+      }
+      return { kind: 'review', label: 'Xem bài đã nộp' };
+    }
     if (row.isMissing) return { kind: 'review', label: 'Mở bài viết' };
     return { kind: 'start', label: 'Làm bài' };
   }

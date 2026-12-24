@@ -169,6 +169,22 @@ it('late hand-in label, Vietnam time, band only when returned (FR-097)', async (
   expect(screen.getByRole('region', { name: 'Chờ giáo viên duyệt' }).textContent).not.toMatch(/Band/);
 });
 
+it('an essay held back by a flag waits, says so, and opens the handed-in essay (876)', async () => {
+  const essay = { skill: 'writing', submitted: '2026-11-22T10:00:00Z', band: null, writing_expected: false };
+  mount(payload([
+    item('flag', 'awaiting_review', 'review_submitted', { ...essay, review_state: 'submitted', is_flagged: true,
+      result_path: '/writing/result?essay_id=e-flag' }),
+    item('plain', 'awaiting_review', 'review_submitted', { ...essay, review_state: 'submitted',
+      result_path: '/writing/result?essay_id=e-plain' }),
+  ]));
+  const waiting = await screen.findByRole('region', { name: 'Chờ giáo viên duyệt' });
+  const row = (id: string) => within(waiting).getAllByRole('listitem').find((li) => li.textContent?.includes(`Bài ${id}`))!;
+  expect(within(row('flag')).getByText('Bị đánh dấu')).toBeTruthy();
+  expect(within(row('plain')).getByText('Chờ giáo viên duyệt')).toBeTruthy();
+  fireEvent.click(within(row('flag')).getByRole('button', { name: 'Xem bài đã nộp' }));
+  await waitFor(() => expect(assign).toHaveBeenLastCalledWith('/writing/result?essay_id=e-flag&from=my-class'));
+});
+
 it('a row opens its exact item through the class start route (FR-097)', async () => {
   mount(payload([item('soon', 'todo', 'start')]));
   const todo = await screen.findByRole('region', { name: 'Cần làm' });

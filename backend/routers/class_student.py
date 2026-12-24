@@ -389,6 +389,11 @@ def _writing_give_row(wa: Dict[str, Any], now: datetime,
     """
     is_late, is_missing = writing_give_timing(wa, now)
     review_state = writing_review_state(wa, essay)
+    is_flagged = bool((essay or {}).get("is_flagged"))
+    # Mục 876 · D-1113: a flagged essay must not show as "returned" with a band.
+    # Keep writing_review_state unchanged (shared with the teacher board).
+    if is_flagged and review_state == RETURNED:
+        review_state = "submitted"
     prompt = wa.get("writing_prompts") or {}
     title = wa.get("name") or prompt.get("title") or "Bài viết"
     submitted = bool(wa.get("submitted_at"))
@@ -402,6 +407,7 @@ def _writing_give_row(wa: Dict[str, Any], now: datetime,
         "writing_expected": False,
         "is_late":         is_late,
         "is_missing":      is_missing,
+        "is_flagged":      is_flagged,
         "review_state":    review_state,
         "band":            band if review_state == RETURNED else None,
         "result_path":     writing_result_path(wa.get("essay_id")) if submitted else None,
@@ -433,7 +439,7 @@ def _writing_review_evidence(rows: list[Dict[str, Any]]) -> tuple[dict, dict]:
         erows = filter_committed_essays(
             run_committed_essay_query(
                 lambda extra, ch=chunk: (
-                    supabase_admin.table("writing_essays").select(f"id, status, hide_subbands{extra}")
+                    supabase_admin.table("writing_essays").select(f"id, status, hide_subbands, is_flagged{extra}")
                     .in_("id", ch).is_("deleted_at", "null").execute()
                 )
             ).data or []

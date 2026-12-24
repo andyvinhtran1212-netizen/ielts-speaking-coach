@@ -28,8 +28,9 @@ class ExamResultRow(BaseModel):
     id: str
     title: str
     submitted_at: str
-    # Mock sittings only: `released` carries scores; every other state carries none.
-    state: Optional[Literal["submitted", "grading", "reviewing", "released"]] = None
+    # Mock sittings: `released` carries scores; every other state carries none.
+    # `failed`: a Speaking Full Test with a Part whose grading failed.
+    state: Optional[Literal["submitted", "grading", "reviewing", "released", "failed"]] = None
     band: Optional[float] = None
     correct: Optional[int] = None
     total: Optional[int] = None

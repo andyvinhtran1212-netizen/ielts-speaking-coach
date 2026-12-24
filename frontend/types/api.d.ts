@@ -20967,7 +20967,7 @@ export interface components {
             /** Submitted At */
             submitted_at: string;
             /** State */
-            state?: ("submitted" | "grading" | "reviewing" | "released") | null;
+            state?: ("submitted" | "grading" | "reviewing" | "released" | "failed") | null;
             /** Band */
             band?: number | null;
             /** Correct */
@@ -27406,6 +27406,8 @@ export interface components {
              * @default false
              */
             pending: boolean;
+            /** State */
+            state?: ("failed" | "not_graded") | null;
         };
         /** SkillHubResumeItem */
         SkillHubResumeItem: {
