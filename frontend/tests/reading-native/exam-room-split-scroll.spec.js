@@ -91,7 +91,7 @@ test('1280x720: the offline notice takes its own room and the bars stay', async 
 });
 
 // D-709: the bar says "Offline" while disconnected. The clock is never cut and the page never scrolls sideways,
-// with five minutes left, disconnected, or both. "5 minutes left" gives way where the bar is too narrow for it.
+// with five minutes left, disconnected, or both. "Under 5 minutes" gives way where the bar is too narrow for it.
 for (const [width, height, five, both] of [[320, 640, false, false], [360, 740, false, false], [390, 844, false, false], [400, 844, true, false], [667, 375, true, false], [844, 390, true, true], [1280, 720, true, true]]) {
   test(`${width}x${height}: the clock and "Offline" fit in the bar with five minutes left`, async ({ page, context }) => {
     await openRoom(page, { width, height }, { startedAt: Date.now() - 3600_000 + 290_000 });
@@ -100,12 +100,12 @@ for (const [width, height, five, both] of [[320, 640, false, false], [360, 740, 
       await expect(bar.getByRole('timer')).toBeInViewport({ ratio: 1 });
       expect((await pageBox(page)).sideways).toBe(0);
     };
-    await expect(bar.getByText('5 minutes left')).toBeVisible({ visible: five });
+    await expect(bar.getByText('Under 5 minutes')).toBeVisible({ visible: five });
     await expect(bar.getByText('Offline')).toHaveCount(0);
     await fits();
     await context.setOffline(true);
     await expect(bar.getByText('Offline')).toBeInViewport({ ratio: 1 });
-    await expect(bar.getByText('5 minutes left')).toBeVisible({ visible: both });
+    await expect(bar.getByText('Under 5 minutes')).toBeVisible({ visible: both });
     await fits();
     await context.setOffline(false);
     await expect(bar.getByText('Offline')).toHaveCount(0);

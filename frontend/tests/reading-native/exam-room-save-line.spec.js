@@ -71,7 +71,7 @@ for (const [width, height, theme] of [[320, 640, 'light'], [390, 844, 'dark'], [
     expect(target).toEqual({ width: expect.any(Number), height: 44, own: true });
     expect(target.width).toBeGreaterThanOrEqual(44);
     await expect(page.locator('header').getByRole('timer')).toBeInViewport({ ratio: 1 });
-    if (width >= 768) await expect(page.locator('header').getByText('5 minutes left')).toBeInViewport({ ratio: 1 });
+    if (width >= 768) await expect(page.locator('header').getByText('Under 5 minutes')).toBeInViewport({ ratio: 1 });
     expect(await sideways(page)).toBe(0);
     // Disconnected as well, the fullest the bar gets.
     await context.setOffline(true);

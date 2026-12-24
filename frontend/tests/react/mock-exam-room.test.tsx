@@ -80,6 +80,18 @@ describe('section in progress (FR-003, FR-004, FR-005)', () => {
     check();
   });
 
+  it('shows the exam title, then the Reading title, then the code (855)', () => {
+    const base = mockState();
+    const titled = { ...base, exam: { ...base.exam, examTitle: 'December Mock Day' } };
+    const { rerender } = render(<MockExamRoom {...props({ state: titled })} />);
+    expect(screen.getByText('Mock test · December Mock Day')).toBeTruthy();
+    expect(screen.queryByText(/November Mock/)).toBeNull();
+    rerender(<MockExamRoom {...props({ state: base })} />);
+    expect(screen.getByText('Mock test · November Mock')).toBeTruthy();
+    rerender(<MockExamRoom {...props({ state: { ...base, exam: { ...base.exam, readingTitle: '' } } })} />);
+    expect(screen.getByText('Mock test · NOV')).toBeTruthy();
+  });
+
   it('names the automatic submit in the last five minutes', () => {
     render(<MockExamRoom {...props({ remaining: 240 })} />);
     expect(screen.getByText('This section will be submitted automatically.')).toBeTruthy();
