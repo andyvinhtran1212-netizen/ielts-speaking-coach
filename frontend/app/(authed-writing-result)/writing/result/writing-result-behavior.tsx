@@ -275,7 +275,8 @@ function WritingResultReady({
     return dataKey ? fj[dataKey] : undefined;
   };
   const shouldHide = (sectionKey: string, value: unknown) => (
-    (sectionKey === 'criteria' && hideScores)
+    // Both sections are made of bands, so both go when the teacher hides the scores.
+    ((sectionKey === 'criteria' || sectionKey === 'trajectory') && hideScores)
     || (sectionKey === 'counterargument' && isEmpty(value))
     || (OPTIONAL_SECTIONS.has(sectionKey) && isEmpty(value))
     || (sectionKey === 'key-takeaways' && takeawaysEmpty(value))
@@ -742,7 +743,7 @@ export function WritingResultBehavior() {
   // failed grading) keeps the legacy card, so the learner always sees a status
   // and a way back.
   return v2 && pendingProgress({ status: view.essay?.status, reviewMode: view.essay?.review_mode })
-    ? <PendingV2 essay={view.essay} />
+    ? <PendingV2 essay={view.essay} fromMyClass={fromMyClass} />
     : <PendingState essay={view.essay} fromMyClass={fromMyClass} />;
   return <WritingResultReady view={view} essayId={essayId} v2={v2} fromMyClass={fromMyClass} accountKey={accountKey} />;
 }

@@ -67,6 +67,10 @@ class _TableQuery:
         self.filters.append((field, "eq", value))
         return self
 
+    def neq(self, field, value):
+        self.filters.append((field, "neq", value))
+        return self
+
     def gte(self, field, value):
         self.filters.append((field, "gte", value))
         return self
@@ -130,6 +134,8 @@ class _TableQuery:
         for field, op, value in self.filters:
             v = row.get(field)
             if op == "eq" and v != value:
+                return False
+            if op == "neq" and v == value:
                 return False
             if op == "gte" and (v is None or v < value):
                 return False
@@ -318,8 +324,8 @@ def test_active_student_returns_all_skill_cards(fake_db, aggregator):
     _seed_session(fake_db, user_id, overall_band=6.0, status="completed")
     _seed_essay(fake_db, student_id, status="delivered")
     _seed_article_view(fake_db, user_id)
-    _seed_vocab(fake_db, user_id)
-    _seed_review(fake_db, user_id, next_review_at=_days_ago_iso(1))
+    _seed_vocab(fake_db, user_id, id="v-active-1")
+    _seed_review(fake_db, user_id, vocabulary_id="v-active-1", next_review_at=_days_ago_iso(1))
 
     payload = aggregator.get_home_summary(
         fake_db, user_id, name="Tran", email="tran@x.com",
@@ -386,8 +392,8 @@ def test_primary_cta_labels_are_vietnamese(fake_db, aggregator):
     _seed_session(fake_db, active_id, overall_band=6.0, status="completed")
     _seed_essay(fake_db, student_id, status="delivered")
     _seed_article_view(fake_db, active_id)
-    _seed_vocab(fake_db, active_id)
-    _seed_review(fake_db, active_id, next_review_at=_days_ago_iso(1))
+    _seed_vocab(fake_db, active_id, id="v-cta-1")
+    _seed_review(fake_db, active_id, vocabulary_id="v-cta-1", next_review_at=_days_ago_iso(1))
     fake_db.tables["reading_test_attempts"].append({
         "id": str(uuid4()), "user_id": active_id, "submitted_at": _today_iso(),
         "status": "submitted", "band_estimate": 6.0,
@@ -499,12 +505,12 @@ def test_vocabulary_due_count_excludes_future_reviews(fake_db, aggregator):
     """flashcards_due reflects reviews whose next_review_at <= now.
     Future reviews don't count."""
     user_id = str(uuid4())
-    _seed_vocab(fake_db, user_id)
+    _seed_vocab(fake_db, user_id, id="v-due-1")
     # Due now (1 day overdue):
-    _seed_review(fake_db, user_id, next_review_at=_days_ago_iso(1))
+    _seed_review(fake_db, user_id, vocabulary_id="v-due-1", next_review_at=_days_ago_iso(1))
     # Not due (5 days from now):
     future = (datetime.now(timezone.utc) + timedelta(days=5)).isoformat()
-    _seed_review(fake_db, user_id, next_review_at=future)
+    _seed_review(fake_db, user_id, vocabulary_id="v-due-1", next_review_at=future)
 
     payload = aggregator.get_home_summary(
         fake_db, user_id, name="X", email="x@x.com",

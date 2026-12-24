@@ -13,11 +13,11 @@ import {
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
 
-type Mode = 'gist' | 'true_false' | 'mcq';
+export type Mode = 'gist' | 'true_false' | 'mcq';
 type Phase = 'loading' | 'ready' | 'missing-content' | 'empty' | 'error';
 type AudioElement = HTMLElement;
 
-const MODE_COPY = {
+export const MODE_COPY = {
   gist: {
     eyebrow: 'LUYỆN NGHE CHỦ ĐÍCH', title: 'Nghe ý chính',
     subtitle: 'Nghe đoạn audio rồi viết tóm tắt ý chính bằng tiếng Anh. AI chấm dựa trên nội dung và từ khoá cần có.',
@@ -35,15 +35,15 @@ const MODE_COPY = {
   },
 } as const;
 
-const LETTERS = ['A', 'B', 'C', 'D'];
-const TF_LABELS = { T: 'Đúng (T)', F: 'Sai (F)', NG: 'Không có (NG)' } as const;
+export const LETTERS = ['A', 'B', 'C', 'D'];
+export const TF_LABELS = { T: 'Đúng (T)', F: 'Sai (F)', NG: 'Không có (NG)' } as const;
 
 function statusOf(error: unknown): number | null {
   const status = Number((error as { status?: unknown } | null)?.status);
   return Number.isInteger(status) ? status : null;
 }
 
-function FeedbackBridge({ hostRef, contentId }: {
+export function FeedbackBridge({ hostRef, contentId }: {
   hostRef: React.RefObject<HTMLElement | null>;
   contentId: string;
 }) {
@@ -65,7 +65,8 @@ function FeedbackBridge({ hostRef, contentId }: {
   return null;
 }
 
-export function ListeningStandaloneWorkspace({ mode }: { mode: Mode }) {
+/** Who is working on which recording. Key the exercise by all of it. */
+export function useStandaloneTarget() {
   const { status, user } = useAuth();
   const searchParams = useSearchParams();
   useEffect(() => {
@@ -73,6 +74,11 @@ export function ListeningStandaloneWorkspace({ mode }: { mode: Mode }) {
   }, [status]);
   const accountKey = status === 'signed-in' && user?.id ? user.id : null;
   const contentId = listeningStandaloneParams(searchParams?.toString() || '').contentId;
+  return { status, accountKey, contentId };
+}
+
+export function ListeningStandaloneWorkspace({ mode }: { mode: Mode }) {
+  const { status, accountKey, contentId } = useStandaloneTarget();
   return <AccountWorkspace
     accountKey={accountKey}
     contentId={contentId}
@@ -81,12 +87,12 @@ export function ListeningStandaloneWorkspace({ mode }: { mode: Mode }) {
   />;
 }
 
-function AccountWorkspace({ accountKey, contentId, mode }: {
+/** Load, answers, one submit at a time and the result; shared by both trees. */
+export function useStandaloneExercise({ accountKey, contentId, mode }: {
   accountKey: string | null;
   contentId: string | null;
   mode: Mode;
 }) {
-  const copy = MODE_COPY[mode];
   const [phase, setPhase] = useState<Phase>('loading');
   const [bundle, setBundle] = useState<any>(null);
   const [loadMessage, setLoadMessage] = useState('');
@@ -97,8 +103,8 @@ function AccountWorkspace({ accountKey, contentId, mode }: {
   const [gistAnswer, setGistAnswer] = useState('');
   const [answers, setAnswers] = useState<Array<string | number | null>>([]);
   const [listenCount, setListenCount] = useState(0);
+  const [loadTry, setLoadTry] = useState(0);
   const audioRef = useRef<AudioElement | null>(null);
-  const headerRef = useRef<HTMLElement | null>(null);
   const liveRef = useRef(true);
 
   useEffect(() => {
@@ -170,7 +176,7 @@ function AccountWorkspace({ accountKey, contentId, mode }: {
       disposed = true;
       controller.abort();
     };
-  }, [accountKey, contentId, mode]);
+  }, [accountKey, contentId, loadTry, mode]);
 
   useEffect(() => {
     const player = audioRef.current;
@@ -231,6 +237,29 @@ function AccountWorkspace({ accountKey, contentId, mode }: {
     }
   }, [accountKey, answers, bundle, busy, gistAnswer, listenCount, mode, result]);
 
+  const answerItem = useCallback((index: number, value: string | number) => {
+    setAnswers((current) => current.map((answer, itemIndex) => itemIndex === index ? value : answer));
+  }, []);
+  const reload = useCallback(() => setLoadTry((count) => count + 1), []);
+
+  return {
+    phase, bundle, loadMessage, cambridgeBlocked, submitError, busy, result, gistAnswer, setGistAnswer,
+    answers, answerItem, listenCount, audioRef, reset, submit, reload,
+  };
+}
+
+function AccountWorkspace({ accountKey, contentId, mode }: {
+  accountKey: string | null;
+  contentId: string | null;
+  mode: Mode;
+}) {
+  const copy = MODE_COPY[mode];
+  const {
+    phase, bundle, loadMessage, cambridgeBlocked, submitError, busy, result, gistAnswer, setGistAnswer,
+    answers, answerItem, listenCount, audioRef, reset, submit,
+  } = useStandaloneExercise({ accountKey, contentId, mode });
+  const headerRef = useRef<HTMLElement | null>(null);
+
   return <div className="shell"><main className={`lse-shell is-${mode}`}>
     <header className="lse-header" ref={headerRef}>
       <p className="lse-eyebrow"><a href="/listening/browse">← Kho bài nghe</a><span>{copy.eyebrow}</span></p>
@@ -258,8 +287,8 @@ function AccountWorkspace({ accountKey, contentId, mode }: {
       </section>
 
       {mode === 'gist' ? <GistExercise bundle={bundle} value={gistAnswer} result={result} disabled={busy || !!result} onChange={setGistAnswer} onSubmit={submit} /> : null}
-      {mode === 'true_false' ? <TrueFalseExercise bundle={bundle} answers={answers} result={result} disabled={busy || !!result} onAnswer={(index: number, value: string) => setAnswers((current) => current.map((answer, itemIndex) => itemIndex === index ? value : answer))} /> : null}
-      {mode === 'mcq' ? <McqExercise bundle={bundle} answers={answers} result={result} disabled={busy || !!result} onAnswer={(index: number, value: number) => setAnswers((current) => current.map((answer, itemIndex) => itemIndex === index ? value : answer))} /> : null}
+      {mode === 'true_false' ? <TrueFalseExercise bundle={bundle} answers={answers} result={result} disabled={busy || !!result} onAnswer={answerItem} /> : null}
+      {mode === 'mcq' ? <McqExercise bundle={bundle} answers={answers} result={result} disabled={busy || !!result} onAnswer={answerItem} /> : null}
 
       {submitError ? <div className="lse-submit-error" role="alert">{submitError}</div> : null}
       <div className="lse-actions">

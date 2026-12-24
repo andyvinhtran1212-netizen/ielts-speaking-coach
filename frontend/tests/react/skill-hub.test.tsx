@@ -169,6 +169,27 @@ it('first visit (màn 3): no resume, no suggestion block, a sentence instead of 
   expect(document.body.textContent).not.toMatch(/đã làm|Band|0\/0/);
 });
 
+it('LEARNER-V2-LOST-ENTRIES-1: before any attempt, Listening links to its lessons, the IELTS programme and the drill store', async () => {
+  mount('listening', payload('listening', {
+    catalog: [
+      { group: 'full', label: 'Full test', count: 8, done: null, href: '/listening/tests' },
+      { group: 'mini', label: 'Mini test', count: 3, done: null, href: '/listening/mini-test' },
+      { group: 'lessons', label: 'Luyện nghe theo bài học', count: null, done: null, href: '/listening/general' },
+      { group: 'ielts', label: 'IELTS theo dạng và chương trình 80 ngày', count: null, done: null, href: '/listening/ielts' },
+      { group: 'browse', label: 'Kho bài nghe và chép chính tả', count: null, done: null, href: '/listening/browse' },
+    ],
+  }));
+  const catalog = await screen.findByRole('region', { name: 'Kho bài luyện' });
+  const links = within(within(catalog).getByRole('list')).getAllByRole('link');
+  expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+    ['Full test8 đề', '/listening/tests'],
+    ['Mini test3 đề', '/listening/mini-test'],
+    ['Luyện nghe theo bài học', '/listening/general'],
+    ['IELTS theo dạng và chương trình 80 ngày', '/listening/ielts'],
+    ['Kho bài nghe và chép chính tả', '/listening/browse'],
+  ]);
+});
+
 it('a starter shows only when the server sends one, with the credit sentence', async () => {
   mount('speaking', payload('speaking', {
     starter: { title: 'Part 1 · Hometown', meta: '4 câu', uses_credit: true, href: '/speaking?view=all' },
@@ -709,7 +730,7 @@ const SPEAKING_CARD_FIXTURES = {
   },
 };
 
-it('SPEAKING-CARDS-HUB-V2-1: speaking hub renders "Theo dõi bài nói" between Suggestions and Catalog with all 3 cards in page-shell order', async () => {
+it('SPEAKING-CARDS-HUB-V2-1: speaking hub renders "Theo dõi bài nói" last, below History, with all 3 cards in page-shell order', async () => {
   pathname.current = '/speaking';
   profile.current = fullProfile('learner-1', true);
   get = vi.fn(async () => payload('speaking', FULL));
@@ -728,15 +749,15 @@ it('SPEAKING-CARDS-HUB-V2-1: speaking hub renders "Theo dõi bài nói" between 
   const paceCard = await screen.findByTestId('speaking-progress-4w-card');
   const shortCard = await screen.findByTestId('speaking-short-answers-card');
 
-  // Top-level blocks inside .main appear in exact order: Resume -> Suggestions -> Theo dõi bài nói -> Catalog -> History.
+  // Top-level blocks inside .main appear in exact order: Resume -> Suggestions -> Catalog -> History -> Theo dõi bài nói.
   const topRegions = Array.from(view.container.querySelectorAll('[data-skill-hub="speaking"] section[aria-label]'))
     .map((el) => el.getAttribute('aria-label'));
   expect(topRegions).toEqual([
     'Làm tiếp',
     'Gợi ý cho bạn',
-    'Theo dõi bài nói',
     'Kho bài luyện',
     'Lịch sử và kết quả gần đây',
+    'Theo dõi bài nói',
   ]);
 
   const trackingRegion = screen.getByRole('region', { name: 'Theo dõi bài nói' });

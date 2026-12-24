@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
+import { getBrowserJson } from '@/lib/browser-api';
 import { PRACTICE_PAGE_SIZE, pageOf, readPage, readStatus, selectRows } from '@/lib/practice-list-model.mjs';
 import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { creditsLine, normalizeSkillHub } from '@/lib/skill-hub-model.mjs';
@@ -35,12 +36,11 @@ const TASK_KEYS = ['task1_academic', 'task1_general', 'task2'] as const;
 type Bank = { enabled: boolean; prompts: BankPrompt[]; eligibility: Eligibility | null; essays: BankEssay[] | null };
 
 async function readBank(signal: AbortSignal): Promise<Bank> {
-  const get = (path: string) => withDeadline(window.api.getWith<unknown>(path, undefined, { signal }));
   // Only the prompts are the page. Without the other two it says less, never something untrue.
   const [bank, eligibility, essays] = await Promise.all([
-    get('/api/writing/prompt-bank'),
-    get('/api/writing/self-practice/eligibility').then(normalizeSelfPracticeEligibility, () => null),
-    get('/api/writing/my-essays').then(knownEssays, () => null),
+    withDeadline(getBrowserJson('/api/writing/prompt-bank', undefined, signal)),
+    withDeadline(getBrowserJson('/api/writing/self-practice/eligibility', undefined, signal)).then(normalizeSelfPracticeEligibility, () => null),
+    withDeadline(getBrowserJson('/api/writing/my-essays', undefined, signal)).then(knownEssays, () => null),
   ]);
   const prompts = normalizeWritingContentList('prompt', bank) as BankPrompt[];
   return { enabled: (bank as { enabled?: boolean }).enabled === true, prompts, eligibility, essays };
@@ -91,7 +91,7 @@ export function WritingBankV2({ accountId }: { accountId: string }) {
   const query = useListQuery();
   const { state, retry } = useListLoad(`writing-bank:${accountId}`, readBank);
   const credits = useListLoad(`writing-bank-credits:${accountId}`, async (signal) => (
-    creditCopy(await window.api.getWith<unknown>('/api/student/skill-hub?skill=writing', undefined, { signal }))
+    creditCopy(await getBrowserJson('/api/student/skill-hub', new URLSearchParams({ skill: 'writing' }), signal))
   )).state;
   /** This page added the entry, so closing is Back; a shared link only drops `prompt`. */
   const pushedPrompt = useRef(false);

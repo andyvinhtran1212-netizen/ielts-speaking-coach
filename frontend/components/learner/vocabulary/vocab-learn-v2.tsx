@@ -9,6 +9,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { PageState } from '@/components/ui/page-state';
 import { getCurrentUser } from '@/lib/auth-api';
+import { getBrowserJson } from '@/lib/browser-api';
 import { vocabDimensionReviewReason } from '@/lib/learning-labels.mjs';
 
 import {
@@ -25,9 +26,10 @@ type Learn = { locked: true } | { locked: false; today: TodayPayload; pathways: 
 async function readLearn(signal: AbortSignal): Promise<Learn> {
   const me = await getCurrentUser(signal);
   if (me?.vocab_curated_enabled !== true) return { locked: true };
+  // The API contract leaves these bodies untyped; the page's own shapes stay.
   const [today, pathways] = await Promise.all([
-    window.api.getWith<TodayPayload>('/api/me/vocabulary/today', undefined, { signal }),
-    window.api.getWith<{ pathways?: Pathway[] }>('/api/vocabulary/pathways', undefined, { signal }),
+    getBrowserJson('/api/me/vocabulary/today', undefined, signal) as Promise<TodayPayload>,
+    getBrowserJson('/api/vocabulary/pathways', undefined, signal) as Promise<{ pathways?: Pathway[] }>,
   ]);
   return { locked: false, today: today || {}, pathways: Array.isArray(pathways?.pathways) ? pathways.pathways : [] };
 }
