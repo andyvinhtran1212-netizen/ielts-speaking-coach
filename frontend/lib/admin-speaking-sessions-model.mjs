@@ -76,6 +76,8 @@ function normalizeSessionRow(raw) {
     status: nullableText(row.status),
     startedAt: nullableText(row.started_at),
     completedAt: nullableText(row.completed_at),
+    resumeExpiresAt: nullableText(row.resume_expires_at),
+    resumeActive: typeof row.resume_active === 'boolean' ? row.resume_active : null,
     overallBand: finite(row.overall_band),
     bandFc: finite(row.band_fc),
     bandLr: finite(row.band_lr),

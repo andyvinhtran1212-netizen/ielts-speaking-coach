@@ -48,6 +48,7 @@
   overflow-y: auto;
   padding: var(--av2-space-7);
 }
+.pane:focus-visible { outline: var(--av2-focus); outline-offset: calc(-1 * var(--av2-rule-strong-w)); }
 .separator {
   width: var(--av2-space-4);
   cursor: col-resize;
@@ -58,6 +59,22 @@
 .separator:hover,
 .separator:focus-visible { background: var(--av2-rule); }
 .separator:focus-visible { outline: var(--av2-focus); outline-offset: calc(-1 * var(--av2-rule-strong-w)); }
+
+/* ---- one screen, each column scrolls on its own (data-fit) ---------- */
+/* The frame is held to the window from here because only the room knows that the two
+   columns are showing. A window of 480px or less keeps the page scrolling: there the bars
+   would leave too little for the columns. So does a browser without :has() (iOS 15.0-15.3). */
+@media (min-height: 480.02px) {
+  div:has(> main > .root[data-fit]) { height: 100dvh; min-height: 0; }
+  main:has(> .root[data-fit]) { gap: 0; padding: 0; }
+  .root[data-fit][data-embedded] { height: 100dvh; }
+  .root[data-fit] { min-width: 0; }
+  .root[data-fit] .banners { flex: 0 0 auto; }
+  .root[data-fit] .split { grid-template-rows: minmax(0, 1fr); }
+  /* The scroll padding is for whole-pixel snapping, which can leave a fraction of a scrolled-to
+     line under the bar (same reason as in focus-shell.module.css). */
+  .root[data-fit] .pane { overscroll-behavior: contain; scroll-padding-block: var(--av2-rule-w); }
+}
 
 /* ---- tabs below 900px (FR-005) ------------------------------------- */
 .tabsLayout { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
@@ -181,11 +198,17 @@
 .position { font-size: var(--av2-fs-14); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sheetGrid {
   display: grid;
-  grid-template-columns: repeat(var(--exam-sheet-cols, 10), 44px);
+  /* At most --exam-sheet-cols cells a row (FR-008); a narrower sheet wraps instead of cutting them off. */
+  grid-template-columns: repeat(auto-fill, 44px);
   gap: 4px;
+  max-width: calc(var(--exam-sheet-cols, 10) * 48px - 4px);
   margin-bottom: var(--av2-space-6);
 }
 .sheetGrid .cell { width: 44px; }
+/* Ten 44px cells need 476px: wider than the drawer's own 420px. Below 768px it fills the window. */
+@media (min-width: 768px) {
+  .sheet.sheet { width: 540px; }
+}
 .sheetHeading { margin: 0 0 var(--av2-space-3); font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); }
 
 .submitGroup { display: inline-flex; align-items: center; gap: var(--av2-space-4); margin-inline-start: auto; }
