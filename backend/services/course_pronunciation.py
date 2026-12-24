@@ -278,14 +278,23 @@ def _align_sentence_results(batch: list[DecodedRecording], provider: dict) -> li
         for token in _tokens(str(item.sentence.get("text") or "")):
             expected.append((str(item.sentence["id"]), int(item.sentence["order"]), token))
 
-    words = provider.get("words") or []
-    observed = [_tokens(str(word.get("word") or "")) for word in words]
-    observed_tokens = [parts[0] if parts else "" for parts in observed]
+    # Azure returns a hyphenated compound ("second-hand") as one word, while the
+    # sentence is tokenised in parts. Every part points at the same Azure word.
+    # Words Azure calls extra never take the place of an expected one.
+    words: list[dict] = []
+    observed_tokens: list[str] = []
+    inserted: list[dict] = []
+    for word in provider.get("words") or []:
+        if word.get("error_type") == "Insertion":
+            inserted.append(word)
+            continue
+        for part in _tokens(str(word.get("word") or "")) or [""]:
+            words.append(word)
+            observed_tokens.append(part)
     aligned: list[dict] = [
         {"word": token, "accuracy_score": 0.0, "error_type": "Omission", "phonemes": []}
         for _sid, _order, token in expected
     ]
-    inserted: list[dict] = []
     matcher = SequenceMatcher(
         a=[token for _sid, _order, token in expected],
         b=observed_tokens,
@@ -298,19 +307,25 @@ def _align_sentence_results(batch: list[DecodedRecording], provider: dict) -> li
         elif tag == "replace":
             for left, right in zip(range(i1, i2), range(j1, j2)):
                 aligned[left] = words[right]
-            for right in range(j1 + min(i2 - i1, j2 - j1), j2):
-                inserted.append(words[right])
-        elif tag == "insert":
-            inserted.extend(words[j1:j2])
+
+    placed = {id(word) for word in aligned}
+    for word in words:
+        if id(word) not in placed:
+            placed.add(id(word))
+            inserted.append(word)
 
     output = []
     for item in batch:
         sid = str(item.sentence["id"])
-        sentence_words = [
-            dict(aligned[index])
-            for index, (word_sid, _order, _token) in enumerate(expected)
-            if word_sid == sid
-        ]
+        sentence_words = []
+        recorded: set[int] = set()
+        for index, (word_sid, _order, _token) in enumerate(expected):
+            if word_sid != sid:
+                continue
+            if id(aligned[index]) in recorded:
+                continue
+            recorded.add(id(aligned[index]))
+            sentence_words.append(dict(aligned[index]))
         scores = [float(word.get("accuracy_score") or 0) for word in sentence_words]
         pronounced = sum(1 for word in sentence_words if word.get("error_type") != "Omission")
         weak = [
