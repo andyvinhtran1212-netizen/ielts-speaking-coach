@@ -169,11 +169,12 @@ def build_assigned(rows: List[Dict[str, Any]], now: datetime) -> Dict[str, Any]:
 
 _RESUME_SOURCES = (
     # (kind, table, extra columns)
-    ("speaking", "sessions", "part, mode"),
+    ("speaking", "sessions", "part, mode, class_assignment_item_id"),
     ("reading", "reading_test_attempts", "test_id, class_assignment_item_id"),
     ("listening", "listening_test_attempts", "test_id, class_assignment_item_id, scoring_policy"),
     ("dictation", "dictation_attempts", "test_id, section_num, class_assignment_item_id"),
 )
+_WRITING_DRAFT_SCAN = 9
 
 # Tables in _RESUME_SOURCES that carry a `sitting_id` column (`dictation_attempts` does not).
 _RESUME_HAS_SITTING_ID = frozenset({
@@ -238,26 +239,57 @@ def _student_ids(sb, user_id: str) -> List[str]:
 def _writing_draft(sb, user_id: str) -> Optional[Tuple[Optional[datetime], Dict[str, Any]]]:
     """The newest unsubmitted Writing draft as (updated_at, the skill hub's
     resume row). Submit deletes the draft row (routers/writing_student), so a
-    row with words is unsubmitted."""
+    row with words is unsubmitted. Scans up to 9 drafts in batched reads so a
+    submitted, deleted, or archived-class draft never hides an open one (#903)."""
+    from services.class_archive_service import archive_finish_allowed, archived_cohort_rows
+
     student_ids = _student_ids(sb, user_id)
     if not student_ids:
         return None
     rows = (
         sb.table("writing_drafts").select("assignment_id, word_count, updated_at")
         .in_("student_id", student_ids).gt("word_count", 0)
-        .order("updated_at", desc=True).limit(1).execute()
+        .order("updated_at", desc=True).limit(_WRITING_DRAFT_SCAN).execute()
     ).data or []
-    if not rows or not rows[0].get("assignment_id"):
+    assignment_ids = list(dict.fromkeys(
+        str(r["assignment_id"]) for r in rows if r.get("assignment_id")
+    ))
+    if not assignment_ids:
         return None
-    draft = rows[0]
-    assignment_id = str(draft["assignment_id"])
+    assignment_rows = (
+        sb.table("writing_assignments")
+        .select("id, prompt_id, status, cohort_id, is_timed, started_at, submitted_at")
+        .in_("id", assignment_ids)
+        .execute()
+    ).data or []
+    assignments_by_id = {
+        str(a["id"]): a for a in assignment_rows if isinstance(a, dict) and a.get("id")
+    }
+    cohort_ids = list(dict.fromkeys(
+        str(a["cohort_id"]) for a in assignments_by_id.values() if a.get("cohort_id")
+    ))
+    archived_by_id = archived_cohort_rows(sb, cohort_ids) if cohort_ids else {}
+
+    chosen: Optional[Tuple[Dict[str, Any], Dict[str, Any]]] = None
+    for draft in rows:
+        raw_aid = draft.get("assignment_id")
+        if not raw_aid:
+            continue
+        assignment = assignments_by_id.get(str(raw_aid))
+        if not assignment or assignment.get("status") in ("submitted", "graded", "delivered"):
+            continue
+        cohort_id = str(assignment["cohort_id"]) if assignment.get("cohort_id") else None
+        if cohort_id and cohort_id in archived_by_id:
+            if not archive_finish_allowed(assignment, archived_by_id[cohort_id]):
+                continue
+        chosen = (draft, assignment)
+        break
+    if chosen is None:
+        return None
+    draft, assignment = chosen
+    assignment_id = str(assignment["id"])
     title = "Bản nháp Writing"
-    assignment = (sb.table("writing_assignments").select("id, prompt_id, status")
-                  .eq("id", assignment_id).limit(1)
-                  .execute()).data or []
-    if not assignment or assignment[0].get("status") in ("submitted", "graded", "delivered"):
-        return None
-    prompt_id = assignment[0].get("prompt_id")
+    prompt_id = assignment.get("prompt_id")
     if prompt_id:
         prompt = (sb.table("writing_prompts").select("title, task_type").eq("id", prompt_id)
                   .limit(1).execute()).data or []
@@ -270,9 +302,11 @@ def _writing_draft(sb, user_id: str) -> Optional[Tuple[Optional[datetime], Dict[
 
 
 def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
+    from services.class_archive_service import archived_class_item_ids
     from services.reading_deadline import keep_published_attempts, submit_deadline_passed
 
-    items: List[Dict[str, Any]] = []
+    raw_by_kind: List[Tuple[str, List[Dict[str, Any]]]] = []
+    all_class_items: List[str] = []
     for kind, table, extra in _RESUME_SOURCES:
         q = (
             sb.table(table)
@@ -283,14 +317,31 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
         )
         if table in _RESUME_HAS_SITTING_ID:
             q = q.is_("sitting_id", "null")
-        # Fetch extra candidates before dropping expired or unpublished attempts
-        # so newer unusable rows do not crowd out an older open attempt (#433, 710).
-        fetch_limit = RESUME_LIMIT * 3 if kind != "speaking" else RESUME_LIMIT
+        # Fetch extra candidates before dropping expired, unpublished, or
+        # archived-class attempts so unusable rows do not crowd out open ones (#433, 710, 903).
+        fetch_limit = RESUME_LIMIT * 3
         rows = (
             q.order("started_at", desc=True)
             .limit(fetch_limit)
             .execute()
         ).data or []
+        raw_by_kind.append((kind, rows))
+        all_class_items.extend(
+            str(r["class_assignment_item_id"])
+            for r in rows
+            if r.get("class_assignment_item_id")
+        )
+
+    # Single batched archived-class lookup across all four sources (#903).
+    archived_items = archived_class_item_ids(sb, all_class_items)
+
+    items: List[Dict[str, Any]] = []
+    for kind, rows in raw_by_kind:
+        if archived_items:
+            rows = [
+                r for r in rows
+                if str(r.get("class_assignment_item_id") or "") not in archived_items
+            ]
         if kind == "speaking":
             for r in rows:
                 part = r.get("part")

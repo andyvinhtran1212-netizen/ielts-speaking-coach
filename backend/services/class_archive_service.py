@@ -152,6 +152,53 @@ def class_item_cohort_id(db, item_id: Optional[str]) -> Optional[str]:
     return str(rows[0]["cohort_id"]) if rows and rows[0].get("cohort_id") else None
 
 
+def archived_class_item_ids(db, item_ids) -> set[str]:
+    """The subset of ``class_assignment_item_id`` values whose class is archived.
+
+    Runs at most 3 batched read rounds (items -> assignments -> cohorts) and
+    0 reads when ``item_ids`` is empty. Unknown items, assignments, or cohorts
+    are not included (rows are kept, matching ``cohort_accepts_work``). Legacy
+    inactive classes (``archived_at IS NULL``) are not included. DB errors
+    propagate so callers mark the block degraded instead of hiding rows.
+    """
+    ids = list(dict.fromkeys(str(value) for value in item_ids if value))
+    if not ids:
+        return set()
+    item_to_assignment: dict[str, str] = {}
+    for offset in range(0, len(ids), _ID_CHUNK):
+        rows = (
+            db.table("class_assignment_items")
+            .select("id, assignment_id")
+            .in_("id", ids[offset:offset + _ID_CHUNK])
+            .execute()
+        ).data or []
+        for row in rows:
+            if isinstance(row, dict) and row.get("id") and row.get("assignment_id"):
+                item_to_assignment[str(row["id"])] = str(row["assignment_id"])
+    assignment_ids = list(dict.fromkeys(item_to_assignment.values()))
+    if not assignment_ids:
+        return set()
+    assignment_to_cohort: dict[str, str] = {}
+    for offset in range(0, len(assignment_ids), _ID_CHUNK):
+        rows = (
+            db.table("class_assignments")
+            .select("id, cohort_id")
+            .in_("id", assignment_ids[offset:offset + _ID_CHUNK])
+            .execute()
+        ).data or []
+        for row in rows:
+            if isinstance(row, dict) and row.get("id") and row.get("cohort_id"):
+                assignment_to_cohort[str(row["id"])] = str(row["cohort_id"])
+    archived_cohorts = archived_cohort_ids(db, assignment_to_cohort.values())
+    if not archived_cohorts:
+        return set()
+    return {
+        item_id
+        for item_id, assignment_id in item_to_assignment.items()
+        if assignment_to_cohort.get(assignment_id) in archived_cohorts
+    }
+
+
 def require_class_item_accepts_work(db, item_id: Optional[str], *,
                                     learner: bool = False) -> None:
     """``require_cohort_accepts_work`` for the class of a class assignment item."""

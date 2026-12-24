@@ -150,10 +150,12 @@ _RESUME_KINDS = {"speaking": ("speaking",), "listening": ("listening", "dictatio
 
 
 def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, Any]]:
+    from services.class_archive_service import archived_class_item_ids
     from services.reading_deadline import keep_published_attempts, submit_deadline_passed
 
     kinds = _RESUME_KINDS[skill]
-    items: List[Tuple[datetime, Dict[str, Any]]] = []
+    raw_by_kind: List[Tuple[str, List[Dict[str, Any]]]] = []
+    all_class_items: List[str] = []
     for kind, table, extra in today._RESUME_SOURCES:
         if kind not in kinds:
             continue
@@ -166,12 +168,28 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
         )
         if table in today._RESUME_HAS_SITTING_ID:
             q = q.is_("sitting_id", "null")
-        fetch_limit = RESUME_LIMIT * 3 if kind != "speaking" else RESUME_LIMIT
+        fetch_limit = RESUME_LIMIT * 3
         rows = (
             q.order("started_at", desc=True)
             .limit(fetch_limit)
             .execute()
         ).data or []
+        raw_by_kind.append((kind, rows))
+        all_class_items.extend(
+            str(r["class_assignment_item_id"])
+            for r in rows
+            if r.get("class_assignment_item_id")
+        )
+
+    archived_items = archived_class_item_ids(sb, all_class_items)
+
+    items: List[Tuple[datetime, Dict[str, Any]]] = []
+    for kind, rows in raw_by_kind:
+        if archived_items:
+            rows = [
+                r for r in rows
+                if str(r.get("class_assignment_item_id") or "") not in archived_items
+            ]
         if kind == "speaking":
             for r in rows:
                 part = r.get("part")
