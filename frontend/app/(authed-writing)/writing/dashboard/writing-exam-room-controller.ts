@@ -19,6 +19,7 @@ import {
 import {
   clearLocalDraft, keepLocalDraft, readLocalDraft, settleSubmittedLocalDraft,
 } from '@/lib/writing-local-draft.mjs';
+import { ungradedEssayWarning } from '@/lib/writing-short-essay.mjs';
 import { writingStructureHints } from '@/lib/writing-structure-hints.mjs';
 import {
   dropRejectedReceipt, EARLIER_SUBMIT_HOLDS_CREDIT, isArchivedClassError, refusedNotice, releaseRefusedReceipt,
@@ -624,12 +625,13 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       }
       return blocked ? 'blocked' : 'allowed';
     },
-    /** FR-005 step 1, 2 (short or structure), and 3: which box comes next. */
+    /** FR-005 step 1, 2 (not graded, short or structure), and 3: which box comes next. */
     async beforeSubmit(
       skipSpell = false,
       skipStructure = false,
     ): Promise<
       | { next: 'spell'; issues: Any[] }
+      | { next: 'ungraded'; title: string; body: string }
       | { next: 'short'; words: number }
       | { next: 'structure'; hints: string[] }
       | { next: 'confirm' }
@@ -640,6 +642,9 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
         try { issues = await host.runSpellCheck(text); } catch { issues = []; }
         if (issues.length) return { next: 'spell', issues };
       }
+      // The server's own count decides this one, so it comes before the Task minimum.
+      const ungraded = ungradedEssayWarning(text);
+      if (ungraded) return { next: 'ungraded', title: ungraded.title, body: ungraded.body };
       if (words < snap.target) return { next: 'short', words };
       if (!skipStructure && snap.allowSoftCheck) {
         const hints = writingStructureHints({ text, taskType: snap.taskType });

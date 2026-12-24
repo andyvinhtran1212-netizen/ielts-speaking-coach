@@ -437,6 +437,17 @@ def test_speaking_starter_carries_session_params(wire):
         "session_params": {"mode": "practice", "part": 2, "topic": "Hometown"}}
 
 
+def test_history_and_catalog_links_of_each_skill(wire):
+    links = {skill: _run(_DB(_base_tables()), skill) for skill in ("speaking", "writing", "listening", "reading")}
+    assert {skill: out["history_href"] for skill, out in links.items()} == {
+        "speaking": "/speaking?tab=history#history",
+        "writing": "/writing/dashboard?view=all",
+        "listening": "/listening/analytics",
+        "reading": "/reading/test",
+    }
+    assert links["speaking"]["catalog_href"] == "/speaking?view=all"
+
+
 def test_speaking_starter_hidden_when_topic_inactive(wire):
     wire["starters"] = {**wire["starters"], "speaking": {"topic_id": ST}}
     tables = _with_starter_papers(_base_tables())

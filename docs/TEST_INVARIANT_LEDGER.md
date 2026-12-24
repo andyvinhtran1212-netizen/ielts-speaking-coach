@@ -1302,6 +1302,14 @@ Under `ADMIN-LABELS-LEFTOVER-1` (`D-239`), `frontend/app/(authed-admin-listening
 |---|---|
 | `assert.match(component, /Lookup failed/)` / `assert.match(component, /Retry \{failedTests\.length\} lookup failed/)` | `frontend/tests/react/admin-listening-audit-labels-s076.test.tsx` renders `<AdminListeningAudit />` with a failing `/audit` GET (`503 fixture lookup`), asserts `'Không tra được'` (not `'0 lỗi · 0 cảnh báo'`), clicks `'Thử lại 1 mục lỗi'`, and verifies only the failed test is re-fetched via GET with zero `post`/`patch`/`delete` calls until recovery (`'1 lỗi · 0 cảnh báo'`) |
 
+## Speaking topics and history in the new interface — 2026-12-24 (D-648)
+
+`/speaking?view=all` now opens the v2 topic list, so the no-flash check moved to an address that still has no new screen:
+
+| Changed check (`frontend/tests/react/hub-v2-no-flash.test.tsx`, "initial-loading isolates foreign-account hints…", part 2) | Replacement |
+|---|---|
+| `/speaking?view=all` opens the old page while the account is still loading, whatever the saved hint | Same check on `/writing/dashboard?tab=tips`. The new screen of `/speaking?view=all` is covered by `skill-screen-by-url.test.tsx` |
+
 ## Speaking session-result unmount audio cleanup behavioral replacement — 2026-12-15 (SPK-WEAK-WORD-PLAYBACK-1 / D-221)
 
 Under `SPK-WEAK-WORD-PLAYBACK-1` (`D-221`), `frontend/app/(authed-session-result)/result/session-result-behavior.tsx` consolidated unmount audio cleanup into `stopActiveAudio()` (`current.pause()`, clearing `current.src = ''`). Per `TESTPOLICY-0057`, the stale `audioRef.current?.pause()` source-reading regex in `frontend/tests/speaking-session-result-native-route.test.mjs:68` was retired and replaced by executable React Testing Library assertions in `frontend/tests/react/session-result-weak-word-playback.test.tsx`:
@@ -1397,30 +1405,14 @@ The list effect now depends on `[accountKey, retryToken]` so **Thử lại** can
 |---|---|
 | `frontend/tests/listening-skills-next-behavior.test.mjs` `assert.match(BEHAVIOR, /\[accountKey\]/)` | `frontend/tests/react/listening-skills-retry.test.tsx` "refetches the list for a different account": switching the signed-in user from `learner-a` to `learner-b` issues a second drill-list request |
 
-## Listening audio reload position — 2026-12-22 (LIS-AUDIO-RETRY-KEEP-POSITION-1 / D-515)
+## Grammar check-up boot guards — 2026-12-22 (mục 481 / D-561)
 
-Reloading failed audio takes the position from the last place reached, not from a tag that failed before its metadata. Per `TESTPOLICY-0057`, the four source regexes that pinned the old position lines were retired and replaced by executed checks:
+The check-up and review routes moved their loading into hooks shared by the old and v2 pages, so regexes over the component text no longer matched. Per `TESTPOLICY-0057` they were retired; the behaviour they stood for is executed:
 
-| Retired source check (`listening-test-native-controller.test.mjs`, "surfaces audio failures…") | Replacement (`frontend/tests/react/listening-audio-retry-position.test.tsx`, renders `ListeningTestSession`) |
+| Retired source check (`frontend/tests/route-auth-guard-inventory.test.mjs`) | Replacement |
 |---|---|
-| `const mediaOffset = Number(audioRef.current?.currentTime)` and `Math.max(0, mediaOffset)` | "returns to 600 s after one reload that failed before its metadata", "returns to the resumed position when the first load of a resumed attempt fails", "keeps 600 s when a loaded tag falls back to 0 on the error" |
-| `params.sittingId \|\| !Number.isFinite(mediaOffset)` and `await resolveAudioOffset(attempt!, refreshed)` | "keeps following the exam clock in a mock sitting": the reload seeks to the new `MockHook.sectionElapsedSeconds` value |
-
-## Hidden scores on the Writing result — 2026-12-22 (WR-RESULT-HIDE-TRAJECTORY-1 / D-610)
-
-When the teacher hides the scores, the band history now goes with the four criteria. Per `TESTPOLICY-0057`, the source regex that pinned the old condition was retired and replaced by an executed check:
-
-| Retired source check | Replacement (renders `WritingResultBehavior` in Vitest) |
-|---|---|
-| `frontend/tests/writing-result-next-behavior.test.mjs` `/sectionKey === 'criteria' && hideScores/` | `frontend/tests/react/writing-result-top-fixes.test.tsx` "teacher hid the scores: no four-criteria section, no band history, none of their numbers" and "scores visible: the four criteria and the band history stay" |
-
-## `/reading/review` reload token — 2026-12-22 (mục 491 / D-571)
-
-The review effect now also depends on `reloadToken`, so **Thử lại** in the new tree can load again after an error. Per `TESTPOLICY-0057`, the deps source regex was retired and replaced by an executed check:
-
-| Retired source check | Replacement (renders `ReadingReviewWorkspace` in Vitest) |
-|---|---|
-| `frontend/tests/reading-review-next-behavior.test.mjs` `assert.match(CLIENT, /\[ownerKey, params, status, user\?\.id\]/)` | `frontend/tests/react/review-v2-body.test.tsx` "Reading: another account loads its own review and drops the late one": switching the signed-in user issues a second request, and the first user's late answer is never drawn |
+| "grammar review route reads its report only once signed in" (two regexes) and the review loading-state regex | `frontend/tests/react/learner-route-auth-boot.test.tsx` "reads its report exactly once, only after sign-in" and "signed-out shows no error box and redirects" |
+| Four `/course/grammar-checkup` regexes (account key, boot once per account, effect deps, neutral loading state) | `frontend/tests/react/learner-route-auth-boot.test.tsx` "/grammar-checkup direct load boots exactly once after sign-in" and "signed-out shows no content or error"; `frontend/tests/react/grammar-checkup-account-switch.test.tsx` for a different account |
 
 ## Writing resubmission sends the edited text — 2026-12-23 (WR-RESUBMIT-OLD-TEXT-1 / D-902 / item 748)
 
@@ -1430,3 +1422,88 @@ A submission refused with 409 now goes through one helper that keeps the words b
 |---|---|
 | `writing-dashboard-redesign.test.mjs` "a superseded receipt is cleared…": `statusCode(err) === 409`, `helper.remove(accountId, receipt.assignmentId)`, "Bài đã được nộp ở một tab khác" in `writing-behavior.tsx` | "when both replies were lost, reloading the page still shows the new text", "opening the assignment again keeps the unanswered text too" |
 | `writing-archived-draft-readonly.test.mjs` "a 409 cohort_archived from a race…": order of the two catch branches and no `WritingSubmitReceipt?.remove` in the first | "an archive found when opening keeps the receipt and shows its text", "an archived class: the server sentence, the receipt stays…" |
+
+## Listening audio reload position — 2026-12-22 (LIS-AUDIO-RETRY-KEEP-POSITION-1 / D-515)
+
+Reloading failed audio takes the position from the last place reached, not from a tag that failed before its metadata. Per `TESTPOLICY-0057`, the four source regexes that pinned the old position lines were retired and replaced by executed checks:
+
+| Retired source check (`listening-test-native-controller.test.mjs`, "surfaces audio failures…") | Replacement (`frontend/tests/react/listening-audio-retry-position.test.tsx`, renders `ListeningTestSession`) |
+|---|---|
+| `const mediaOffset = Number(audioRef.current?.currentTime)` and `Math.max(0, mediaOffset)` | "returns to 600 s after one reload that failed before its metadata", "returns to the resumed position when the first load of a resumed attempt fails", "keeps 600 s when a loaded tag falls back to 0 on the error" |
+| `params.sittingId \|\| !Number.isFinite(mediaOffset)` and `await resolveAudioOffset(attempt!, refreshed)` | "keeps following the exam clock in a mock sitting": the reload seeks to the new `MockHook.sectionElapsedSeconds` value |
+
+## Course writing draft on two devices — 2026-12-23 (COURSE-WRITING-DRAFT-TWO-DEVICES-1 / D-721)
+
+The state endpoint now says when the draft could not be read (`draft_unavailable`), so a device with an older copy does not overwrite a newer one. Per `TESTPOLICY-0057`, the source check that pinned the opposite contract was retired:
+
+| Retired source check (`backend/tests/test_course_writing_draft.py`) | Replacement |
+|---|---|
+| `test_a_failed_draft_read_is_simply_no_backup`: `"draft_unavailable" not in src` | `test_a_failed_draft_read_is_told_apart_from_no_draft` in the same file: calls `course_writing_state` with a fake database whose draft read fails, is empty, or returns a row, for a regular and a sentence-lab bank |
+
+## Early collection of mock Writing — 2026-12-22 (MOCK-COLLECT-EARLY-WRITING-1 / D-673)
+
+When the invigilator collects Writing, the page submits the text in the boxes instead of saving a draft the server refuses. Per `TESTPOLICY-0057`, two source checks were retired and replaced by executed checks:
+
+| Retired source check | Replacement (`frontend/tests/react/mock-exam-early-collect.test.tsx`, renders `MockExamRunner`) |
+|---|---|
+| `mock-exam-next-behavior.test.mjs`, "serializes Writing autosave…": `pendingCollectionSection === 'writing'` … `await bridge.flush()` … `acknowledgeCollectionFlush` | "submits every word in the boxes once, sends no draft, then acknowledges", "a failed submit is retried each second and nothing is acknowledged before it succeeds" (old page and exam room) |
+| `mock-exam-room.test.tsx`, "the runner marks Writing secured after the POST, never before doSubmit" | the four cases of "exam room: "submitted" only when the server holds this text" |
+
+## Hidden scores on the Writing result — 2026-12-22 (WR-RESULT-HIDE-TRAJECTORY-1 / D-610)
+
+When the teacher hides the scores, the band history now goes with the four criteria. Per `TESTPOLICY-0057`, the source regex that pinned the old condition was retired and replaced by an executed check:
+
+| Retired source check | Replacement (renders `WritingResultBehavior` in Vitest) |
+|---|---|
+| `frontend/tests/writing-result-next-behavior.test.mjs` `/sectionKey === 'criteria' && hideScores/` | `frontend/tests/react/writing-result-top-fixes.test.tsx` "teacher hid the scores: no four-criteria section, no band history, none of their numbers" and "scores visible: the four criteria and the band history stay" |
+
+## Learner work opens from the class dialog — 2026-12-24 (ADMIN-STUDENT-WORK-OPEN-READING-LISTENING-1 / D-706 / PR #3670)
+
+The work address moved from `openArtifact` into `studentArtifactHref`, which the class dialog and the "Ai nộp" table share. Per `TESTPOLICY-0057`, five source checks were retired and replaced by checks that call the function or render the dialog:
+
+| Retired source check | Replacement |
+|---|---|
+| `admin-class-homework-next-behavior.test.mjs`, "owns assignment lifecycle…": `artifact_kind === 'reading_attempt'` and `artifact_kind === 'listening_attempt'` | same test, exact Reading and Listening addresses returned by `studentArtifactHref` |
+| `admin-daily-board.test.mjs`, "chưa có bài thì KHÔNG có liên kết…": `openArtifact` ends with `return null` | same test, six kind and id pairs without an address return `null` |
+| `admin-daily-board.test.mjs`, "mỗi kỹ năng mở ở trang của nó…": `row.artifact_kind === '<kind>' && row.artifact_id` for five kinds | same test, the exact address of all five kinds; `react/admin-class-student-work.test.tsx` checks that the dialog link equals the `openArtifact` address |
+| `admin-class-student-work-next-behavior.test.mjs`, "keeps empty, failed, stale and malformed states truthful": `Chưa có bài để mở` | "a row with nothing to open says why" (same file) and "a row without a link says whether the work was handed in" (`react/admin-class-student-work.test.tsx`) |
+
+## Admin Vietnamese label sweep (Chuyến G) — 2026-12-23 (TESTPOLICY-0057)
+
+Per `TESTPOLICY-0057`, source-reading assertions that chased renamed Vietnamese labels were removed; each row below records its actual coverage status:
+
+| Retired source check | Replacement / disposition |
+|---|---|
+| `frontend/tests/admin-mock-exams-next-model.test.mjs` (`Không có dữ liệu tiến độ đã tải; thao tác chuyển phần đã bị khóa`) | `frontend/tests/react/admin-mock-exams-labels-s076.test.tsx` (renders `AdminMockExams`) |
+| `frontend/tests/admin-mock-exams-next-model.test.mjs` (`chưa xác nhận được trạng thái hệ thống`) | **Gỡ hẳn vì chỉ so chữ tĩnh** (không có test thay thế). |
+| `frontend/tests/admin-mock-reviews-next-behavior.test.mjs` (`retestSkillRefusal ... Bảng đã được đọc lại từ hệ thống.`) | `frontend/tests/react/admin-mock-reviews-retest-skills.test.tsx` |
+| `frontend/tests/admin-mock-reviews-next-behavior.test.mjs` (`Hệ thống không xác nhận`) | `frontend/tests/react/admin-mock-reviews-labels-s076.test.tsx` (renders `AdminMockReviews`) |
+| `frontend/tests/admin-mock-reviews-next-behavior.test.mjs` (`Hệ thống không xác nhận lượt này đã được chốt`) | **Gỡ hẳn vì chỉ so chữ tĩnh** (không có test thay thế). |
+| `frontend/tests/admin-mock-tests-next-behavior.test.mjs` (`dữ liệu đã tải`) | `frontend/tests/react/admin-mock-tests-labels-s076.test.tsx` ("shows localized stale-refresh banner without snapshot jargon (#138)") |
+| `frontend/tests/admin-writing-instructor-queue-next-behavior.test.mjs` (`không gửi lại yêu cầu`) | `frontend/tests/react/admin-writing-instructor-queue-h1-s101.test.tsx` ("shows plain Vietnamese copy without jargon across queue, release dialog, claim_ack, reconcile, and 403 banners (#110)") |
+| `frontend/tests/admin-writing-instructor-queue-next-behavior.test.mjs` (`Chưa nhận được bài`, `danh sách cũ`) | `frontend/tooling/verify-admin-writing-instructor-queue-flow.mjs` (Playwright verify script) |
+| `frontend/tests/admin-writing-instructor-queue-next-behavior.test.mjs` (`Bài đã sang bước khác`) | **Gỡ hẳn vì chỉ so chữ tĩnh** (không có test thay thế). |
+| `frontend/tests/admin-writing-instructor-queue-next-behavior.test.mjs` (`\(mã: queue_shape\)`) | **Gỡ hẳn vì chỉ so chữ tĩnh** (không có test thay thế). |
+
+## `/reading/review` reload token — 2026-12-22 (mục 491 / D-571)
+
+The review effect now also depends on `reloadToken`, so **Thử lại** in the new tree can load again after an error. Per `TESTPOLICY-0057`, the deps source regex was retired and replaced by an executed check:
+
+| Retired source check | Replacement (renders `ReadingReviewWorkspace` in Vitest) |
+|---|---|
+| `frontend/tests/reading-review-next-behavior.test.mjs` `assert.match(CLIENT, /\[ownerKey, params, status, user\?\.id\]/)` | `frontend/tests/react/review-v2-body.test.tsx` "Reading: another account loads its own review and drops the late one": switching the signed-in user issues a second request, and the first user's late answer is never drawn |
+
+## Listening Previous and Next — 2026-12-22 (LR-JUMP-FOCUS-1 / D-520)
+
+Previous and Next now also say how they were pressed, so the cursor can go to the answer field. Per `TESTPOLICY-0057`, the two source regexes were retired and replaced by an executed check:
+
+| Retired source check (`listening-test-native-controller.test.mjs`, "groups question navigation by Part…") | Replacement (`frontend/tests/react/exam-jump-focus.test.tsx`, renders `ListeningTestSession`) |
+|---|---|
+| `moveQuestion\(-1\)` and `moveQuestion\(1\)` | "puts the cursor in a gap, from the mouse and from the keyboard": Next goes from 23 to 24 in the next Part and Previous goes back; "moves through a two-answer group without sticking…": 21, 22, 23 |
+## Listening Part opened by the learner — 2026-12-22 (LISTENING-PART-SNAPBACK-1 / D-607)
+
+The recording opens a Part only when it reaches that Part's cue, so the effect no longer compares every cue with the open Part. Per `TESTPOLICY-0057`, the source regexes that pinned the old lines were retired and replaced by an executed check:
+
+| Retired source check | Replacement (`frontend/tests/react/listening-part-snapback.test.tsx`, renders `ListeningTestSession`) |
+|---|---|
+| `frontend/tests/listening-test-native-controller.test.mjs` "keeps the current question synchronized when an audio cue advances the Part" | "opens Part 2 at its cue; going back to Part 1 holds until the cue of Part 3": after the cue the paper shows Part 2 and question 2 is the current one, in the old player and in the exam room |

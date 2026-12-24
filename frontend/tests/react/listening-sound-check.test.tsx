@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ListeningTestSession } from '@/app/(authed-listening-player)/listening/test/session/listening-test-session';
 
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-font-test' }));
 vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: 'signed-in', user: { id: 'learner-sc', email: 'sc@aver.test' } }),
 }));

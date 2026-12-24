@@ -108,6 +108,23 @@ test('counter, short-essay box, submit box: one submit and no native dialog', as
   expect(state.dialogs).toEqual([]);
 });
 
+test('99 words: one box says it will not be graded, and "Vẫn nộp" submits without another box', async ({ page, context }) => {
+  const state = await setup(context, page);
+  const area = await openRoom(page);
+  await area.fill(words(99));
+  await page.locator('#modal-btn-submit').click();
+  const box = page.getByRole('dialog', { name: 'Bài mới có 99 từ' });
+  await expect(box).toContainText('Bài dưới 100 từ sẽ không được chấm, và nộp rồi thì không sửa được.');
+  await box.getByRole('button', { name: 'Viết tiếp' }).click();
+  expect(state.submits).toHaveLength(0);
+  await expect(area).toBeFocused();
+  await page.locator('#modal-btn-submit').click();
+  await box.getByRole('button', { name: 'Vẫn nộp' }).click();
+  await expect.poll(() => state.submits.length).toBe(1);
+  await expect(page.getByText('Sau khi nộp bạn không sửa được bài.')).toHaveCount(0);
+  expect(state.dialogs).toEqual([]);
+});
+
 test('offline: strip, locked submit, work kept; back online saves the rest', async ({ page, context }) => {
   const state = await setup(context, page);
   const area = await openRoom(page);
@@ -120,6 +137,47 @@ test('offline: strip, locked submit, work kept; back online saves the rest', asy
   await expect.poll(() => state.draft, { timeout: 30_000 }).toBe(words(30));
   expect(state.dialogs).toEqual([]);
 });
+
+for (const width of [390, 1280]) {
+  test(`${width}px: the submit button stays put through two saves and a lost connection`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const state = await setup(context, page);
+    await page.goto('/writing/dashboard');
+    await page.locator(card).click();
+    if (width === 390) await page.getByRole('tab', { name: 'Bài làm' }).click();
+    const area = page.locator('#modal-essay-textarea');
+    await expect(area).toBeVisible();
+    await expect(area).toBeEditable();
+    const submit = page.locator('#modal-btn-submit');
+    const saved = page.locator('#modal-save-status');
+    // Where the button sits in its own footer: the page around it may grow or scroll.
+    const place = () => submit.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const footer = el.parentElement.parentElement.getBoundingClientRect();
+      return [box.left - footer.left, box.top - footer.top, box.width].map(Math.round);
+    });
+    await area.fill(words(30));
+    await expect(saved).toBeHidden();
+    const before = await place();
+    for (const [saves, count] of [[1, 30], [2, 60]]) {
+      await area.fill(words(count));
+      await page.locator('#modal-btn-save').click();
+      await expect.poll(() => state.patches.filter((text) => text === words(count)).length).toBeGreaterThan(0);
+      await expect(saved).toBeVisible();
+      expect(await place(), `after save ${saves}`).toEqual(before);
+      // The line goes away again while a later save is on its way.
+      state.patchFails = true;
+      await area.fill(words(count + 1));
+      await page.locator('#modal-btn-save').click();
+      await expect(saved).toBeHidden();
+      expect(await place(), `saving after save ${saves}`).toEqual(before);
+      state.patchFails = false;
+    }
+    await context.setOffline(true);
+    await expect(page.locator('#wr-submit-reason')).toBeVisible();
+    expect(await place(), 'offline').toEqual(before);
+  });
+}
 
 test('reload while the save is failing: the copy on this machine comes back and is uploaded', async ({ page, context }) => {
   const state = await setup(context, page, { draft: 'server text' });
