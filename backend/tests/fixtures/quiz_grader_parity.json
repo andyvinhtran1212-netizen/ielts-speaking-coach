@@ -1,0 +1,214 @@
+{
+  "normalize": [
+    { "name": "empty and null", "input": null, "expected": "" },
+    { "name": "collapses JS spaces and strips edge punctuation", "input": "  \"Hello,\t\nWorld!\"  ", "expected": "hello, world" },
+    { "name": "JS BOM U+FEFF is trimmed", "input": "\ufeffsustainable\ufeff", "expected": "sustainable" },
+    { "name": "Python-only U+001C is NOT trimmed by JS", "input": "\u001cword\u001c", "expected": "\u001cword\u001c" },
+    { "name": "punctuation-only normalizes to empty", "input": ";", "expected": "" }
+  ],
+  "cases": [
+    {
+      "name": "choice exact match",
+      "question": { "input": "choice", "type": "mcq", "answer": 2 },
+      "answer_given": "2",
+      "js_answer": 2,
+      "expected_correct": true,
+      "expected_corrected": null
+    },
+    {
+      "name": "choice leading zero string",
+      "question": { "input": "choice", "type": "mcq", "answer": 1 },
+      "answer_given": "01",
+      "js_answer": 1,
+      "expected_correct": true,
+      "expected_corrected": null
+    },
+    {
+      "name": "choice wrong index",
+      "question": { "input": "choice", "type": "mcq", "answer": 1 },
+      "answer_given": "0",
+      "js_answer": 0,
+      "expected_correct": false,
+      "expected_corrected": null
+    },
+    {
+      "name": "syllable match",
+      "question": { "input": "syllable", "type": "stress", "answer": 0 },
+      "answer_given": "0",
+      "js_answer": 0,
+      "expected_correct": true,
+      "expected_corrected": null
+    },
+    {
+      "name": "boolean true against int 1",
+      "question": { "input": "boolean", "type": "tf", "answer": 1 },
+      "answer_given": "true",
+      "js_answer": true,
+      "expected_correct": true,
+      "expected_corrected": null
+    },
+    {
+      "name": "boolean false against bool true",
+      "question": { "input": "boolean", "type": "tf", "answer": true },
+      "answer_given": "false",
+      "js_answer": false,
+      "expected_correct": false,
+      "expected_corrected": null
+    },
+    {
+      "name": "boolean blank grades false",
+      "question": { "input": "boolean", "type": "tf", "answer": 1 },
+      "answer_given": "",
+      "js_answer": false,
+      "expected_correct": false,
+      "expected_corrected": null
+    },
+    {
+      "name": "unknown input type grades false",
+      "question": { "input": "drag_drop", "type": "custom", "answer": 0 },
+      "answer_given": "0",
+      "js_answer": 0,
+      "expected_correct": false,
+      "expected_corrected": null
+    },
+    {
+      "name": "text exact case-insensitive with surrounding punctuation",
+      "question": { "input": "text", "type": "gap_text", "accept": ["Sustainable"] },
+      "answer_given": "  sustainable! ",
+      "js_answer": "  sustainable! ",
+      "expected_correct": true,
+      "expected_corrected": null
+    },
+    {
+      "name": "text punctuation-only accept exact match",
+      "question": { "input": "text", "type": "gap_text", "accept": [";"] },
+      "answer_given": " ; ",
+      "js_answer": " ; ",
+      "expected_correct": true,
+      "expected_corrected": null
+    },
+    {
+      "name": "text punctuation-only rejects different mark",
+      "question": { "input": "text", "type": "gap_text", "accept": [";"] },
+      "answer_given": ".",
+      "js_answer": ".",
+      "expected_correct": false,
+      "expected_corrected": null
+    },
+    {
+      "name": "text BOM whitespace matches trimmed form",
+      "question": { "input": "text", "type": "gap_text", "accept": ["energy"] },
+      "answer_given": "\ufeffenergy\ufeff",
+      "js_answer": "\ufeffenergy\ufeff",
+      "expected_correct": true,
+      "expected_corrected": null
+    },
+    {
+      "name": "text Python-only U+001C does not match trimmed form",
+      "question": { "input": "text", "type": "gap_text", "accept": ["cat"] },
+      "answer_given": "\u001ccat\u001c",
+      "js_answer": "\u001ccat\u001c",
+      "expected_correct": false,
+      "expected_corrected": null
+    },
+    {
+      "name": "text typo tolerated one substitution len>=5",
+      "question": { "input": "text", "type": "gap_text", "accept": ["Environment"] },
+      "answer_given": "enviroment",
+      "js_answer": "enviroment",
+      "expected_correct": true,
+      "expected_corrected": "Environment"
+    },
+    {
+      "name": "text exact mode disables typo tolerance",
+      "question": { "input": "text", "type": "gap_text", "accept": ["Environment"] },
+      "answer_given": "enviroment",
+      "js_answer": "enviroment",
+      "text_match_mode": "exact",
+      "expected_correct": false,
+      "expected_corrected": null
+    },
+    {
+      "name": "text typo_tolerant mode explicitly enables fuzzy",
+      "question": { "input": "text", "type": "gap_text", "accept": ["Environment"] },
+      "answer_given": "enviroment",
+      "js_answer": "enviroment",
+      "text_match_mode": "typo_tolerant",
+      "expected_correct": true,
+      "expected_corrected": "Environment"
+    },
+    {
+      "name": "text fuzzy blocked under 5 chars",
+      "question": { "input": "text", "type": "gap_text", "accept": ["goes"] },
+      "answer_given": "goer",
+      "js_answer": "goer",
+      "expected_correct": false,
+      "expected_corrected": null
+    },
+    {
+      "name": "text fuzzy blocked on first character mismatch",
+      "question": { "input": "text", "type": "gap_text", "accept": ["affect"] },
+      "answer_given": "effect",
+      "js_answer": "effect",
+      "expected_correct": false,
+      "expected_corrected": null
+    },
+    {
+      "name": "text spelling short word is strict",
+      "question": { "input": "text", "type": "spelling", "accept": ["in the red"] },
+      "answer_given": "in the bed",
+      "js_answer": "in the bed",
+      "expected_correct": false,
+      "expected_corrected": null
+    },
+    {
+      "name": "text spelling long phrase (3+ words, 15+ UTF-16 units) allows 1 edit",
+      "question": { "input": "text", "type": "spelling", "accept": ["climb the corporate ladder"] },
+      "answer_given": "climb the corporat ladder",
+      "js_answer": "climb the corporat ladder",
+      "expected_correct": true,
+      "expected_corrected": "climb the corporate ladder"
+    },
+    {
+      "name": "text missing_letters mixed short and long accept stays strict",
+      "question": { "input": "text", "type": "missing_letters", "accept": ["climb the corporate ladder", "csr"] },
+      "answer_given": "climb the corporat ladder",
+      "js_answer": "climb the corporat ladder",
+      "expected_correct": false,
+      "expected_corrected": null
+    },
+    {
+      "name": "text spelling exact mode blocks even long phrase fuzzy match",
+      "question": { "input": "text", "type": "spelling", "accept": ["climb the corporate ladder"] },
+      "answer_given": "climb the corporat ladder",
+      "js_answer": "climb the corporat ladder",
+      "text_match_mode": "exact",
+      "expected_correct": false,
+      "expected_corrected": null
+    },
+    {
+      "name": "text UTF-16 code units: emoji counts as 2 units so abc+emoji has len 5",
+      "question": { "input": "text", "type": "gap_text", "accept": ["abc😀"] },
+      "answer_given": "abc😅",
+      "js_answer": "abc😅",
+      "expected_correct": true,
+      "expected_corrected": "abc😀"
+    },
+    {
+      "name": "text UTF-16 code units: ab+emoji has len 4 (< 5) so fuzzy is blocked",
+      "question": { "input": "text", "type": "gap_text", "accept": ["ab😀"] },
+      "answer_given": "ab😅",
+      "js_answer": "ab😅",
+      "expected_correct": false,
+      "expected_corrected": null
+    },
+    {
+      "name": "text edit distance 2 fails",
+      "question": { "input": "text", "type": "gap_text", "accept": ["environment"] },
+      "answer_given": "enviromnt",
+      "js_answer": "enviromnt",
+      "expected_correct": false,
+      "expected_corrected": null
+    }
+  ]
+}

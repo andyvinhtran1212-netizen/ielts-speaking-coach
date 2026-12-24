@@ -174,6 +174,9 @@ class StudentQuizQuestion(_StrictModel):
     explain: Any = None
     why_wrong: Any = None
     hint: Any = None
+    # SERVERCHECK-0108 (T001): derived non-key fields emitted alongside keys in step A.
+    answer_word_count: int | None = None
+    text_match_eligible: bool = False
 
 
 class QuizBankPlayResponse(_StrictModel):
@@ -232,6 +235,29 @@ class QuizSessionProgressResponse(_StrictModel):
     grammar: ManagedGrammarSessionState | None = None
     # Course mastery only, and only for rows this request now has on record.
     feedback: list[QuizAttemptFeedback] | None = None
+
+
+class QuizCheckBody(_StrictModel):
+    """Single-question self-study server check request (SERVERCHECK-0108 FR-001)."""
+    client_id: UUID
+    qid: str = Field(min_length=1, max_length=200)
+    answer_given: str = Field(max_length=2000)
+    response_time_ms: int | float | None = Field(default=None, ge=0)
+    attempt_no: int | float | None = Field(default=None, ge=1)
+    review: StrictBool = False
+
+
+class QuizCheckResponse(_StrictModel):
+    """Single-question verdict and key returned only after persistence (or valid review read)."""
+    client_id: StrictStr
+    qid: StrictStr
+    is_correct: StrictBool
+    corrected: StrictStr | None = None
+    answer: int | bool | None = None
+    accept: list[StrictStr] | None = None
+    explain: StrictStr | None = None
+    why_wrong: StrictStr | None = None
+    replayed: StrictBool = False
 
 
 class QuizSessionEndResponse(BaseModel):

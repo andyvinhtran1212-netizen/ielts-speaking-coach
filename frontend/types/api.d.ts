@@ -12469,6 +12469,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/quiz/sessions/{session_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check Quiz Answer */
+        post: operations["check_quiz_answer_api_quiz_sessions__session_id__check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/quiz/sessions/{session_id}/progress": {
         parameters: {
             query?: never;
@@ -25539,6 +25556,57 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /**
+         * QuizCheckBody
+         * @description Single-question self-study server check request (SERVERCHECK-0108 FR-001).
+         */
+        QuizCheckBody: {
+            /**
+             * Client Id
+             * Format: uuid
+             */
+            client_id: string;
+            /** Qid */
+            qid: string;
+            /** Answer Given */
+            answer_given: string;
+            /** Response Time Ms */
+            response_time_ms?: (number) | null;
+            /** Attempt No */
+            attempt_no?: (number) | null;
+            /**
+             * Review
+             * @default false
+             */
+            review: boolean;
+        };
+        /**
+         * QuizCheckResponse
+         * @description Single-question verdict and key returned only after persistence (or valid review read).
+         */
+        QuizCheckResponse: {
+            /** Client Id */
+            client_id: string;
+            /** Qid */
+            qid: string;
+            /** Is Correct */
+            is_correct: boolean;
+            /** Corrected */
+            corrected?: string | null;
+            /** Answer */
+            answer?: number | boolean | null;
+            /** Accept */
+            accept?: string[] | null;
+            /** Explain */
+            explain?: string | null;
+            /** Why Wrong */
+            why_wrong?: string | null;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+        };
         /** QuizSessionEndResponse */
         QuizSessionEndResponse: {
             /**
@@ -28398,6 +28466,13 @@ export interface components {
             why_wrong?: unknown;
             /** Hint */
             hint?: unknown;
+            /** Answer Word Count */
+            answer_word_count?: number | null;
+            /**
+             * Text Match Eligible
+             * @default false
+             */
+            text_match_eligible: boolean;
         };
         /** StudentSkillHubResponse */
         StudentSkillHubResponse: {
@@ -51730,6 +51805,7 @@ export interface operations {
         parameters: {
             query?: {
                 class_item?: string | null;
+                quiz_contract?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -52276,6 +52352,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_quiz_answer_api_quiz_sessions__session_id__check_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuizCheckBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuizCheckResponse"];
                 };
             };
             /** @description Validation Error */

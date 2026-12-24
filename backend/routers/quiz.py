@@ -31,8 +31,8 @@ from pydantic import BaseModel, Field
 from routers.auth import get_supabase_user
 from services import quiz_service
 from services.maintenance_guard import MAINTENANCE_RESPONSES
-from models.grammar_quiz_revisions import (Sha256,TextMatchPolicy,QuizBankPlayResponse,QuizSessionStartResponse,
-    QuizSessionProgressResponse,QuizSessionEndResponse)
+from models.grammar_quiz_revisions import (Sha256,TextMatchPolicy,QuizBankPlayResponse,QuizCheckBody,
+    QuizCheckResponse,QuizSessionStartResponse,QuizSessionProgressResponse,QuizSessionEndResponse)
 
 logger = logging.getLogger(__name__)
 
@@ -137,9 +137,10 @@ def _bank_play_json(bank_id: str, *, user_id: str, class_item: str | None) -> by
 
 @router.get("/banks/{bank_id}",response_model=QuizBankPlayResponse,response_model_exclude_unset=True)
 async def get_bank(
-    bank_id: UUID, class_item: str | None = None,
+    bank_id: UUID, class_item: str | None = None, quiz_contract: str | None = None,
     authorization: str | None = Header(None),
 ):
+    del quiz_contract  # Accepted in step A (T001); enforced on self-study in step B (T006).
     user = await get_supabase_user(authorization)
     content = await asyncio.to_thread(
         _bank_play_json, str(bank_id), user_id=user["id"], class_item=class_item,
@@ -364,6 +365,24 @@ async def course_verdict(body: CourseVerdictBody, authorization: str | None = He
         quiz_service.course_verdict,
         user_id=user["id"], bank_id=body.bank_id, session_ids=body.session_ids,
         assignment_item_id=body.class_item, timed_out=body.timed_out,
+    )
+
+
+@router.post("/sessions/{session_id}/check",response_model=QuizCheckResponse)
+async def check_quiz_answer(
+    session_id: UUID, body: QuizCheckBody, authorization: str | None = Header(None)
+):
+    user = await get_supabase_user(authorization)
+    return await asyncio.to_thread(
+        quiz_service.check_answer,
+        user_id=user["id"],
+        session_id=str(session_id),
+        client_id=str(body.client_id),
+        qid=body.qid,
+        answer_given=body.answer_given,
+        response_time_ms=body.response_time_ms,
+        attempt_no=body.attempt_no,
+        review=body.review,
     )
 
 

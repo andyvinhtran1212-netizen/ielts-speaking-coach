@@ -102,7 +102,9 @@ def test_get_bank_for_play_published():
     with patch.object(quiz_service, "supabase_admin", fake):
         out = quiz_service.get_bank_for_play(_BANK)
     assert out["bank"]["code"] == "L14"
-    assert out["questions"] == [{"qid": "a1"}]
+    assert out["questions"] == [
+        {"qid": "a1", "answer_word_count": None, "text_match_eligible": False},
+    ]
 
 
 def test_legacy_player_never_fetches_advanced_vocabulary_answer_rows():

@@ -234,14 +234,52 @@ def test_no_course_bank_ships_a_key_in_any_mode(monkeypatch, case):
 
 @pytest.mark.parametrize("case", ["grammar_current", "grammar_legacy"])
 def test_grammar_self_study_payload_keeps_its_keys(monkeypatch, case):
-    """QĐ-5 is unchanged for self-study until J412: the browser grades."""
+    """QĐ-5 is unchanged for self-study until T006; T001 adds derived non-key fields alongside keys."""
     response, _ = _get_bank(monkeypatch, case)
     assert response.status_code == 200, response.text
     question = response.json()["questions"][0]
-    expected = {k: v for k, v in _row("q1").items() if k in ALLOWLIST}
+    expected = {
+        **{k: v for k, v in _row("q1").items() if k in ALLOWLIST},
+        "answer_word_count": None,
+        "text_match_eligible": False,
+    }
     assert question == expected
     assert KEY_FIELDS <= set(question)
     assert "mastery" not in response.json()
+
+
+def test_self_study_derived_fields_and_optional_quiz_contract_marker(monkeypatch):
+    """SERVERCHECK-0108 T001: derived fields match accept-based eligibility next to keys."""
+    from services.grammar_quiz_policy import validate_text_match_policy
+
+    q_text = _row("t1", input="text", type="gap_text", accept=["go away", "run out"])
+    q_mixed = _row("t2", input="text", type="spelling", accept=["climb the corporate ladder", "csr"])
+    q_blank = _row("t3", input="text", type="gap_text", accept=["   "])
+    q_mcq = _row("m1", input="choice", type="mcq", accept=None)
+    questions = [q_text, q_mixed, q_blank, q_mcq]
+    fake = _FakeSupabase(responses={
+        ("quiz_banks", "select"): [{"id": BANK, "skill_area": "vocab", "is_published": True, "meta": {}}],
+        ("quiz_questions", "select"): questions,
+    })
+    monkeypatch.setattr(quiz_service, "supabase_admin", fake)
+    client = _learner_client(monkeypatch)
+    resp = client.get(
+        f"/api/quiz/banks/{BANK}?quiz_contract=server-check-v1",
+        headers={"Authorization": "Bearer learner"},
+    )
+    assert resp.status_code == 200, resp.text
+    by_qid = {q["qid"]: q for q in resp.json()["questions"]}
+    assert by_qid["t1"]["answer_word_count"] == 2
+    assert by_qid["t1"]["text_match_eligible"] is True
+    assert by_qid["t2"]["answer_word_count"] is None
+    assert by_qid["t2"]["text_match_eligible"] is True
+    assert by_qid["t3"]["text_match_eligible"] is False
+    assert by_qid["m1"]["answer_word_count"] is None
+    assert by_qid["m1"]["text_match_eligible"] is False
+    # Keys stay present until T006.
+    assert "accept" in by_qid["t1"]
+    # Parity with validate_text_match_policy's eligibility check.
+    validate_text_match_policy({}, questions)
 
 
 def test_advanced_vocab_course_bank_never_reaches_the_generic_player(monkeypatch):
