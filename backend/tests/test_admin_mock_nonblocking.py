@@ -236,7 +236,7 @@ def test_bulk_grade_claims_in_order_and_runs_background_without_blocking(app, ga
                                   json={"sitting_ids": ["sitting-1", "sitting-2"], "grading_tier": "instructor"})
     assert response.status_code == 202
     assert response.json() == {"queued": ["essay-1", "essay-2"], "skipped": [], "short": [],
-                               "retest_skipped": [], "grading_tier": "instructor"}
+                               "failed": [], "retest_skipped": [], "grading_tier": "instructor"}
     assert [(name, value) for name, value, _ in calls] == [
         ("get", "sitting-1"), ("claim", ["essay-1", None]),
         ("get", "sitting-2"), ("claim", ["essay-2", None]),

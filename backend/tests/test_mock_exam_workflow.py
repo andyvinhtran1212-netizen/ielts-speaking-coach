@@ -3046,7 +3046,7 @@ def test_claim_mock_writing_grading_rejects_skipped(
     out = svc.claim_mock_writing_grading(["e1"], **options)
 
     assert out["queued"] == []
-    assert set(out) == {"queued", "short", "skipped"}
+    assert set(out) == {"queued", "short", "skipped", "failed"}
     assert out["short"] + out["skipped"] == ["e1"]
     assert fake_db.rows("writing_essays")[0] == before
     grading_scheduler.assert_not_called()
@@ -3105,7 +3105,7 @@ def test_claim_mock_writing_grading_swallows_claim_error(fake_db, svc, monkeypat
     monkeypatch.setattr(essay_service, "claim_pending_for_grading", boom)
     monkeypatch.setattr(essay_service, "default_grading_model", lambda level: "m")
     out = svc.claim_mock_writing_grading(["e1"])
-    assert out == {"queued": [], "short": [], "skipped": []}       # no raise
+    assert out == {"queued": [], "short": [], "skipped": [], "failed": ["e1"]}       # no raise
 
 
 def test_skip_mock_writing_grading_marks_skipped(fake_db, svc):

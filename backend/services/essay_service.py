@@ -2288,6 +2288,32 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
 
 
 _ORPHAN_GRADING_STUCK_SECONDS = 10 * 60
+_ORPHAN_GRADING_ID_CHUNK = 100
+_ORPHAN_GRADING_COLS = "id, status, updated_at, delivered_at"
+
+
+def _read_stuck_grading_essays(cutoff: str) -> list[dict]:
+    """Essays in 'grading' untouched since ``cutoff``. ``is_self_practice`` (mig
+    515) and ``review_mode`` (mig 384) may be absent on an environment that has
+    not applied them yet; the sweep then reads what the table has."""
+    from services.writing_self_practice import is_missing_column_error
+
+    optional = ["is_self_practice", "review_mode"]
+    while True:
+        try:
+            return (
+                supabase_admin.table("writing_essays")
+                .select(", ".join([_ORPHAN_GRADING_COLS, *optional]))
+                .eq("status", "grading")
+                .is_("deleted_at", "null")
+                .lt("updated_at", cutoff)
+                .execute()
+            ).data or []
+        except Exception as exc:  # noqa: BLE001
+            missing = next((c for c in optional if is_missing_column_error(exc, c)), None)
+            if missing is None:
+                raise
+            optional.remove(missing)
 
 
 def _reap_orphan_grading_essays_sync(now: datetime) -> dict:
@@ -2301,21 +2327,14 @@ def _reap_orphan_grading_essays_sync(now: datetime) -> dict:
         a current grade exists.
       - Restores 'delivered' ONLY when delivered_at is set AND
         current_feedback.created_at <= delivered_at; otherwise 'graded'.
-      - Without current feedback: 'is_self_practice' or 'ai_instant' flips to
-        'failed' and calls _release_failed_essay_resources(); others flip to 'pending'.
+      - Without current feedback: 'is_self_practice' or review_mode 'ai_instant'
+        (no admin starts those) flips to 'failed' and calls _release_failed_essay_resources(); others flip to 'pending'.
       - Every UPDATE carries CAS on BOTH status='grading' AND exact updated_at read.
     """
     cutoff = (now - timedelta(seconds=_ORPHAN_GRADING_STUCK_SECONDS)).isoformat()
     stats = {"checked": 0, "restored": 0, "failed": 0, "skipped": 0}
     try:
-        rows = (
-            supabase_admin.table("writing_essays")
-            .select("id, status, updated_at, delivered_at, grading_tier, is_self_practice")
-            .eq("status", "grading")
-            .is_("deleted_at", "null")
-            .lt("updated_at", cutoff)
-            .execute()
-        ).data or []
+        rows = _read_stuck_grading_essays(cutoff)
     except Exception as exc:  # noqa: BLE001
         logger.error("[writing-reaper] orphan grading query failed: %s", exc)
         return {**stats, "read_failed": True}
@@ -2326,13 +2345,15 @@ def _reap_orphan_grading_essays_sync(now: datetime) -> dict:
     if not ids:
         return stats
     try:
-        active_job_rows = (
-            supabase_admin.table("writing_jobs")
-            .select("essay_id")
-            .in_("essay_id", ids)
-            .in_("status", list(_REAPER_INFLIGHT_STATUSES))
-            .execute()
-        ).data or []
+        active_job_rows: list[dict] = []
+        for start in range(0, len(ids), _ORPHAN_GRADING_ID_CHUNK):
+            active_job_rows += (
+                supabase_admin.table("writing_jobs")
+                .select("essay_id")
+                .in_("essay_id", ids[start:start + _ORPHAN_GRADING_ID_CHUNK])
+                .in_("status", list(_REAPER_INFLIGHT_STATUSES))
+                .execute()
+            ).data or []
     except Exception as exc:  # noqa: BLE001
         logger.error("[writing-reaper] orphan grading jobs lookup failed: %s", exc)
         return {**stats, "read_failed": True}
@@ -2343,12 +2364,14 @@ def _reap_orphan_grading_essays_sync(now: datetime) -> dict:
         return stats
     orphan_ids = [str(r["id"]) for r in orphan_rows]
     try:
-        fb_rows = (
-            supabase_admin.table("writing_feedback_current")
-            .select("essay_id, created_at")
-            .in_("essay_id", orphan_ids)
-            .execute()
-        ).data or []
+        fb_rows: list[dict] = []
+        for start in range(0, len(orphan_ids), _ORPHAN_GRADING_ID_CHUNK):
+            fb_rows += (
+                supabase_admin.table("writing_feedback_current")
+                .select("essay_id, created_at")
+                .in_("essay_id", orphan_ids[start:start + _ORPHAN_GRADING_ID_CHUNK])
+                .execute()
+            ).data or []
     except Exception as exc:  # noqa: BLE001
         logger.error("[writing-reaper] orphan grading feedback lookup failed: %s", exc)
         return {**stats, "read_failed": True}
@@ -2368,14 +2391,17 @@ def _reap_orphan_grading_essays_sync(now: datetime) -> dict:
                 target_status = "delivered"
             else:
                 target_status = "graded"
-        elif essay.get("is_self_practice") or essay.get("grading_tier") == "ai_instant":
+        elif essay.get("is_self_practice") or essay.get("review_mode") == "ai_instant":
             target_status = "failed"
         else:
             target_status = "pending"
+        change = {"status": target_status}
+        if target_status == "failed":
+            change["error_message"] = "OrphanGrading: essay was in grading with no grading job"
         try:
             upd = (
                 supabase_admin.table("writing_essays")
-                .update({"status": target_status})
+                .update(change)
                 .eq("id", eid)
                 .eq("status", "grading")
                 .eq("updated_at", read_updated_at)

@@ -242,6 +242,11 @@ def test_claim_mock_writing_grading_reports_failed_list():
     assert res["queued"] == [("e-ok", "job-e-ok")]
     assert res["failed"] == ["e-fail"]
 
+    db.fail_reads = {"writing_essays"}
+    with patch.object(mock_exam_service, "supabase_admin", db):
+        res = mock_exam_service.claim_mock_writing_grading(["e-ok", None, "e-fail"])
+    assert res["queued"] == [] and res["failed"] == ["e-ok", "e-fail"]
+
 
 def test_orphan_grading_reaper_conditions_1_and_2():
     delivered_earlier = (NOW - timedelta(hours=3)).isoformat()
@@ -251,7 +256,7 @@ def test_orphan_grading_reaper_conditions_1_and_2():
         "writing_essays": [
             {"id": "no-fb-std", "status": "grading", "deleted_at": None, "updated_at": OLD_TS, "delivered_at": None, "grading_tier": "standard", "is_self_practice": False},
             {"id": "no-fb-sp", "status": "grading", "deleted_at": None, "updated_at": OLD_TS, "delivered_at": None, "grading_tier": "standard", "is_self_practice": True},
-            {"id": "no-fb-inst", "status": "grading", "deleted_at": None, "updated_at": OLD_TS, "delivered_at": None, "grading_tier": "ai_instant", "is_self_practice": False},
+            {"id": "no-fb-inst", "status": "grading", "deleted_at": None, "updated_at": OLD_TS, "delivered_at": None, "grading_tier": "standard", "review_mode": "ai_instant", "is_self_practice": False},
             {"id": "fb-delivered-ok", "status": "grading", "deleted_at": None, "updated_at": OLD_TS, "delivered_at": delivered_earlier, "grading_tier": "standard", "is_self_practice": False},
             {"id": "fb-regraded-stale-deliv", "status": "grading", "deleted_at": None, "updated_at": OLD_TS, "delivered_at": delivered_earlier, "grading_tier": "standard", "is_self_practice": False},
             {"id": "has-active-job", "status": "grading", "deleted_at": None, "updated_at": OLD_TS, "delivered_at": None, "grading_tier": "standard", "is_self_practice": False},
@@ -280,6 +285,8 @@ def test_orphan_grading_reaper_conditions_1_and_2():
     assert by_id["has-active-job"] == "grading"
     assert by_id["fresh-row"] == "grading"
     assert sorted(released) == ["no-fb-inst", "no-fb-sp"]
+    errors = {r["id"]: r.get("error_message") for r in db.tables["writing_essays"]}
+    assert errors["no-fb-inst"] and errors["no-fb-sp"] and not errors["no-fb-std"]
     assert res["restored"] == 3 and res["failed"] == 2
 
 
@@ -314,3 +321,50 @@ def test_orphan_grading_reaper_updated_at_cas_and_read_failed():
         res_err = essay_service._reap_orphan_grading_essays_sync(NOW)
     assert res_err.get("read_failed") is True
     assert db_err.tables["writing_essays"][0]["status"] == "grading"
+
+
+def test_orphan_grading_reaper_works_before_optional_columns_exist():
+    """Migrations 384 and 515 are applied per environment: a missing column must
+    not switch the sweep off."""
+    essay = {"id": "e-old", "status": "grading", "deleted_at": None, "updated_at": OLD_TS, "delivered_at": None}
+    db = _FakeDB({"writing_essays": [essay], "writing_jobs": [], "writing_feedback_current": []})
+    real_table = db.table
+
+    def _table(name):
+        query = real_table(name)
+        real_select = query.select
+
+        def _select(cols, *a, **kw):
+            for col in ("is_self_practice", "review_mode"):
+                if name == "writing_essays" and col in cols:
+                    raise RuntimeError(f"42703: column writing_essays.{col} does not exist")
+            return real_select(cols, *a, **kw)
+
+        query.select = _select
+        return query
+
+    db.table = _table
+    with patch.object(essay_service, "supabase_admin", db), \
+         patch.object(essay_service, "note_writing_mutation", lambda *_: None):
+        res = essay_service._reap_orphan_grading_essays_sync(NOW)
+    assert not res.get("read_failed") and res["restored"] == 1
+    assert db.tables["writing_essays"][0]["status"] == "pending"
+
+
+def test_orphan_grading_reaper_checks_every_essay_in_a_long_list():
+    n = essay_service._ORPHAN_GRADING_ID_CHUNK + 5
+    db = _FakeDB({
+        "writing_essays": [
+            {"id": f"e{i}", "status": "grading", "deleted_at": None, "updated_at": OLD_TS,
+             "delivered_at": None, "is_self_practice": False} for i in range(n)
+        ],
+        "writing_jobs": [{"id": "j", "essay_id": f"e{n - 1}", "status": "running"}],
+        "writing_feedback_current": [{"essay_id": f"e{n - 2}", "created_at": OLD_TS}],
+    })
+    with patch.object(essay_service, "supabase_admin", db), \
+         patch.object(essay_service, "note_writing_mutation", lambda *_: None):
+        essay_service._reap_orphan_grading_essays_sync(NOW)
+    status = {r["id"]: r["status"] for r in db.tables["writing_essays"]}
+    assert status[f"e{n - 1}"] == "grading"
+    assert status[f"e{n - 2}"] == "graded"
+    assert status["e0"] == "pending"

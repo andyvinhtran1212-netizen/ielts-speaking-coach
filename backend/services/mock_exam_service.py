@@ -2030,11 +2030,13 @@ def claim_mock_writing_grading(
 
     For each still-'pending' essay that MEETS the word minimum, atomically claim
     it (pending→grading + a job row). Returns
-      {"queued": [(essay_id, job_id)], "short": [essay_id], "skipped": [essay_id]}
+      {"queued": [(essay_id, job_id)], "short": [essay_id], "skipped": [essay_id],
+       "failed": [essay_id]}
     — `queued` pairs the CALLER must launch as request-scoped BackgroundTasks (a
     service can't own request lifecycle); `short` = below the word minimum, left
     'pending' for the admin to decide in the Mock queue tab; `skipped` = not
-    'pending' (already grading/graded) or lost the claim race.
+    'pending' (already grading/graded) or lost the claim race; `failed` = the
+    read or the claim errored, so the essay was NOT queued.
 
     `analysis_level` / `selected_model` configure the grading JOB (the word gate
     itself is fixed at the IELTS minimums). The auto-grade path uses the mock
@@ -2054,6 +2056,7 @@ def claim_mock_writing_grading(
         ).in_("id", ids).execute().data or []
     except Exception:  # noqa: BLE001
         logger.exception("[mock-exam] auto-grade: essay lookup failed ids=%s", ids)
+        result["failed"] = ids
         return result
     by_id = {r["id"]: r for r in rows}
     for eid in ids:
