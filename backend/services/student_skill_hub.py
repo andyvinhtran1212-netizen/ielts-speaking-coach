@@ -409,8 +409,14 @@ def _course_lesson_for(user_id: str, skill: str) -> Optional[Dict[str, Any]]:  #
     return None
 
 
-def _error_review_for(user_id: str, skill: str) -> Optional[Dict[str, Any]]:  # GOI-12 error book
-    return None
+def _error_review(repeat: Any) -> Optional[Dict[str, Any]]:
+    """The learner's top repeated grammar error, as Today's "Lỗi đang lặp lại"
+    counts it (``today._safe_repeat_error``), so the two pages never disagree."""
+    if not isinstance(repeat, dict) or not repeat.get("review_href"):
+        return None
+    return {"kind": "error_review", "title": f"Ôn lại: {repeat['label']}",
+            "why": f"Gặp ở {repeat['count']} trên {repeat['of']} bài gần đây",
+            "href": repeat["review_href"]}
 
 
 def _assigned_suggestions(rows: List[Dict[str, Any]], skill: str, now: datetime) -> List[Dict[str, Any]]:
@@ -684,6 +690,9 @@ async def get_skill_hub_concurrent(
         "attempts": lambda: _attempts_for(make_sb(), user_id, skill),
         "history": lambda: _history_for(make_sb(), user_id, skill),
     }
+    if skill == "speaking":  # the source is written per Speaking response only
+        parts["repeat_error"] = lambda: today._run_with_today_context(
+            make_sb(), now, lambda: today._safe_repeat_error(user_id))
     outcomes = await asyncio.gather(*(asyncio.to_thread(fn) for fn in parts.values()),
                                     return_exceptions=True)
     for outcome in outcomes:
@@ -744,7 +753,7 @@ def assemble_skill_hub(results: Dict[str, Any], *, user_id: str, skill: str,
     suggestions = build_suggestions(
         course_lesson=_course_lesson_for(user_id, skill),
         assigned=[] if assigned_stale else _assigned_suggestions(rows, skill, now),
-        error_review=_error_review_for(user_id, skill),
+        error_review=_error_review(results.get("repeat_error")),
         least_practised=(None if failed & {"groups", "attempts"}
                          else _least_practised(groups, attempts, now)),
     )
