@@ -90,7 +90,7 @@ async def admin_list_sessions(
         supabase_admin.table("sessions")
         .select(
             "id, user_id, mode, part, topic, status, started_at, completed_at, "
-            "resume_expires_at, "
+            "resume_expires_at, content_purged_at, "
             "overall_band, band_fc, band_lr, band_gra, band_p, "
             "error_code, error_message, failed_step, last_error_at, pdf_status"
         )
@@ -1150,6 +1150,8 @@ async def admin_regrade_session(
             await _run_regrade_response(resp, session, question_text, admin_email)
             regraded += 1
         except HTTPException as exc:
+            if exc.status_code == 409 and exc.detail == _CONTENT_PURGED_DETAIL:
+                raise
             failed_ids.append(resp["id"])
             failed_errors.append(f"{resp['id']}: {exc.detail}")
         except Exception:

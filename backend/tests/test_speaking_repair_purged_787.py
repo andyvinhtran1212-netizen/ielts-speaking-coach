@@ -318,3 +318,40 @@ def test_unpurged_session_still_repairs_normally(monkeypatch):
     assert res["sessions"][0]["ok"] is True
     assert db.row("sessions", "s1")["status"] == "completed"
     assert db.row("sessions", "s1")["overall_band"] == 7.0
+
+
+def test_regrade_session_aborts_loop_immediately_on_mid_loop_purge_409(monkeypatch):
+    """M2: 409 content-purged raised by _run_regrade_response must abort the loop
+    immediately instead of being swallowed into failed_ids and calling AI for
+    remaining responses."""
+    called_ids: list[str] = []
+    db = _FakeDB(
+        sessions=[{
+            "id": "s1", "user_id": "u1", "mode": "test_part", "part": 1,
+            "status": "completed", "overall_band": 6.5, "content_purged_at": None,
+            "regrade_count": 0,
+        }],
+        questions=[
+            {"id": "q1", "session_id": "s1", "question_text": "Q1"},
+            {"id": "q2", "session_id": "s1", "question_text": "Q2"},
+        ],
+        responses=[
+            {"id": "r1", "session_id": "s1", "question_id": "q1", "transcript": "a1", "grading_status": "failed", "overall_band": None, "regrade_count": 0},
+            {"id": "r2", "session_id": "s1", "question_id": "q2", "transcript": "a2", "grading_status": "failed", "overall_band": None, "regrade_count": 0},
+        ],
+    )
+
+    async def _regrade(resp, *_a, **_k):
+        called_ids.append(resp["id"])
+        raise HTTPException(409, PURGED_MSG)
+
+    _wire(monkeypatch, db, on_regrade=_regrade)
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(admin.admin_regrade_session("s1", force=False, authorization="Bearer test"))
+
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.detail == PURGED_MSG
+    assert called_ids == ["r1"]
+    assert db.updates == []
+    assert db.row("sessions", "s1")["overall_band"] == 6.5
