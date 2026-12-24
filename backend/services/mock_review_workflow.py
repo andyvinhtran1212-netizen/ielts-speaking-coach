@@ -1060,7 +1060,7 @@ def release_results(
 
     if not response.data:
         existing = supabase_admin.table("mock_exam_reviews").select(
-            "id, status, claimed_by",
+            "id, status, claimed_by, sitting_id, final_bands, released_at, released_by, release_channel, delivered_at",
         ).eq("id", str(review_id)).limit(1).execute()
         if not existing.data:
             raise NotFoundError(f"Review {review_id} not found")
@@ -1069,6 +1069,50 @@ def release_results(
             raise PermissionError(
                 f"Review {review_id} not claimed by admin {admin_id}; cannot release."
             )
+        # 874 Nhánh 2: resume half-finished release without overwriting original
+        # released_at / released_by / release_channel / delivered_at.
+        if cur.get("status") == "released":
+            from services import mock_exam_service as _mes
+            _sit = _mes.get_sitting(cur["sitting_id"]) or {}
+            if _sit.get("status") == "void":
+                raise ConflictError("Lượt thi đã bị huỷ — không thể công bố kết quả.")
+            has_writing_band = (cur.get("final_bands") or {}).get("writing") is not None
+            pending = _writing_pending_tasks(cur["sitting_id"]) if has_writing_band else []
+            if pending:
+                raise ConflictError(
+                    "Chưa thể công bố: bài Writing chưa được chấm & duyệt ("
+                    + ", ".join(pending)
+                    + "). Hãy chấm từng bài rồi bấm 'Lưu & duyệt' trước khi công bố."
+                )
+            needs_unseal = (_sit.get("status") != "released") or bool(_sit.get("sealed"))
+            needs_deliver = _has_undelivered_reviewed_writing(_sit)
+            if needs_unseal or needs_deliver:
+                if needs_unseal:
+                    unsealed_retry = supabase_admin.table("mock_exam_sittings").update({
+                        "status": "released",
+                        "sealed": False,
+                    }).eq("id", str(cur["sitting_id"])).neq("status", "void").execute()
+                    if not unsealed_retry.data:
+                        try:
+                            supabase_admin.table("mock_exam_reviews").update({
+                                "status":          "void",
+                                "released_at":     None,
+                                "released_by":     None,
+                                "release_channel": None,
+                                "delivered_at":    None,
+                            }).eq("id", str(review_id)).eq("status", "released").execute()
+                        except Exception:  # noqa: BLE001
+                            logger.exception(
+                                "[mock-review] release-resume: review void-back failed review=%s sitting=%s",
+                                review_id, cur["sitting_id"],
+                            )
+                        raise ConflictError("Lượt thi đã bị huỷ — không thể công bố kết quả.")
+                _deliver_writing_for_sitting(cur["sitting_id"])
+                logger.info(
+                    "[mock-review] RELEASE-RESUMED review=%s sitting=%s by admin=%s (needs_unseal=%s needs_deliver=%s)",
+                    review_id, cur["sitting_id"], admin_id, needs_unseal, needs_deliver,
+                )
+                return cur
         raise ConflictError(
             f"Review {review_id} is in status={cur['status']!r}; must be 'reviewed' "
             f"(final bands entered) before release."
@@ -1118,6 +1162,21 @@ def release_results(
         review_id, review["sitting_id"], admin_id, channel,
     )
     return review
+
+
+def _has_undelivered_reviewed_writing(sitting: dict) -> bool:
+    """True if any promoted Writing essay linked to the sitting is still 'reviewed'."""
+    ids = [str(e) for e in (sitting.get("essay_task1_id"), sitting.get("essay_task2_id")) if e]
+    if not ids:
+        return False
+    rows = (
+        supabase_admin.table("writing_essays")
+        .select("id, status")
+        .in_("id", ids)
+        .eq("status", "reviewed")
+        .execute()
+    ).data or []
+    return bool(rows)
 
 
 def _deliver_writing_for_sitting(sitting_id: str) -> None:
