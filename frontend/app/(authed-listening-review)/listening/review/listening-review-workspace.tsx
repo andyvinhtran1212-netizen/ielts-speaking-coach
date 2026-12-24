@@ -341,7 +341,11 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, webExplana
       {!preview ? <div className="lr-card__ans is-user"><span>Bạn:</span> <code>{item.user_answer || '—'}</code>
         <ReviewAnswerChoiceText className="lr-card__ans-text" context={item.question_context} answer={item.user_answer} /></div> : null}
       {retryHidden ? null : <div className={`lr-card__ans${neutral ? '' : ' is-correct'}`}><span>{neutral ? 'Đáp án tham khảo:' : 'Đáp án:'}</span> <code>{webExplanation ? 'Mở theo các bước sửa bài bên dưới' : item.unordered_answer_group ? `{${item.unordered_answer_group.accepted_answers.join(', ')}}` : item.expected || '—'}</code>
-        {neutral && item.alternatives?.length ? <small>{item.alternatives.join(' / ')}</small> : null}
+        {(() => {
+          if (!neutral || webExplanation || item.unordered_answer_group || !item.expected) return null;
+          const alts = (item.alternatives ?? []).filter((alt: string) => Boolean(alt) && alt !== item.expected);
+          return alts.length ? <>{' hoặc '}<small>{alts.join(' hoặc ')}</small></> : null;
+        })()}
         {!webExplanation ? <ReviewAnswerChoiceText className="lr-card__ans-text" context={item.question_context}
           answer={item.unordered_answer_group ? item.unordered_answer_group.accepted_answers.join(', ') : item.expected} /> : null}</div>}
     </div>
