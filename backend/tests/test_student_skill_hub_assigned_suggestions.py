@@ -80,8 +80,20 @@ def test_order_is_recent_overdue_then_not_due_then_old_overdue():
     out = hub._assigned_suggestions(rows, "writing", NOW)
     assert _titles(out) == ["open", "soon", "later", "no-deadline", "old"]
     assert [s["why"] for s in out] == [
-        "Bài lớp giao, đã quá hạn", "Bài lớp giao, hạn 22/12", "Bài lớp giao, hạn 26/12",
+        "Bài lớp giao, đã quá hạn", "Bài lớp giao, hạn 10:00, 22/12", "Bài lớp giao, hạn 10:00, 26/12",
         "Bài lớp giao, chưa nộp", "Bài lớp giao, đã quá hạn",
+    ]
+
+
+def test_assigned_due_hour_vietnam_midnight_boundaries():
+    rows = [
+        _give("vn-2359", due="2026-12-26T16:59:00+00:00"),  # 23:59, 26/12 VN
+        _give("vn-0000", due="2026-12-26T17:00:00+00:00"),  # 00:00, 27/12 VN
+    ]
+    out = hub._assigned_suggestions(rows, "writing", NOW)
+    assert [(s["title"], s["why"]) for s in out] == [
+        ("vn-2359", "Bài lớp giao, hạn 23:59, 26/12"),
+        ("vn-0000", "Bài lớp giao, hạn 00:00, 27/12"),
     ]
 
 
