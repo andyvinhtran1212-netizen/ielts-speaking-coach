@@ -103,7 +103,12 @@ export type DueDraft = {
   assignment: ClassAssignment;
   dueDate: string;
   dueTime: string;
-  confirmed: { date: string | null; time: string | null; flips: { to_ontime: number; to_late: number } } | null;
+  confirmed: {
+    date: string | null;
+    time: string | null;
+    flips: { to_ontime: number; to_late: number };
+    openedUnsubmitted: number;
+  } | null;
   warning: string;
   error: string;
 };

@@ -132,6 +132,7 @@ function actionDetail(row: ActionLogPayload['actions'][number]) {
     const bits = [`${formatDue(typeof details.previous_due_at === 'string' ? details.previous_due_at : null)} → ${formatDue(typeof details.due_at === 'string' ? details.due_at : null)}`];
     if (Number(flips.to_ontime || 0)) bits.push(`${Number(flips.to_ontime)} lượt trễ thành đúng hạn`);
     if (Number(flips.to_late || 0)) bits.push(`${Number(flips.to_late)} lượt đúng hạn thành trễ`);
+    if (Number(details.opened_unsubmitted || 0)) bits.push(`${Number(details.opened_unsubmitted)} em đã mở bài mà chưa nộp`);
     return bits.join(' · ');
   }
   if (row.action === 'return_work') {
@@ -603,16 +604,30 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
       const result = await window.api.patch<{ due_at?: string | null; audit_logged?: boolean }>(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments/${encodeURIComponent(dueEditor.assignment.id)}/due`, {
         due_date: date, due_time: time, expected_due_at: dueEditor.assignment.due_at,
         confirm_rewrites: Boolean(confirmed), confirmed_flips: confirmed?.flips || null,
+        confirmed_opened_unsubmitted: confirmed ? confirmed.openedUnsubmitted : null,
       });
       setDueEditor(null);
       await canonicalMutation(result?.due_at ? 'Đã đổi hạn theo giờ Việt Nam.' : 'Đã bỏ hạn nộp.');
       if (result?.audit_logged === false) setBanner({ kind: 'error', text: 'Đã đổi hạn nhưng không ghi được nhật ký thao tác.' });
       if (logOpen) void loadLog();
     } catch (caught) {
-      const detail = errorDetail(caught) as { needs_confirm?: boolean; stale_confirmation?: boolean; flips?: { to_ontime?: number; to_late?: number }; conflict?: boolean; current_due_at?: string | null; message?: string } | null;
+      const detail = errorDetail(caught) as { needs_confirm?: boolean; stale_confirmation?: boolean; flips?: { to_ontime?: number; to_late?: number }; opened_unsubmitted?: number; conflict?: boolean; current_due_at?: string | null; message?: string } | null;
       if (detail?.needs_confirm && detail.flips) {
         const flips = { to_ontime: Number(detail.flips.to_ontime || 0), to_late: Number(detail.flips.to_late || 0) };
-        setDueEditor({ ...dueEditor, confirmed: { date, time, flips }, warning: `${detail.stale_confirmation ? 'Số lượt vừa thay đổi. ' : ''}${flips.to_ontime} lượt trễ sẽ thành đúng hạn; ${flips.to_late} lượt đúng hạn sẽ thành trễ. Bấm “Vẫn đổi hạn” nếu chấp nhận viết lại hồ sơ này.`, error: '' });
+        const openedUnsubmitted = Number(detail.opened_unsubmitted || 0);
+        const clauses: string[] = [];
+        if (flips.to_ontime || flips.to_late) {
+          clauses.push(`${flips.to_ontime} lượt trễ sẽ thành đúng hạn; ${flips.to_late} lượt đúng hạn sẽ thành trễ.`);
+        }
+        if (openedUnsubmitted > 0) {
+          clauses.push(`${openedUnsubmitted} em đã mở bài mà chưa nộp. Bài nộp sau hạn mới sẽ không được tính.`);
+        }
+        setDueEditor({
+          ...dueEditor,
+          confirmed: { date, time, flips, openedUnsubmitted },
+          warning: `${detail.stale_confirmation ? 'Số lượt vừa thay đổi. ' : ''}${clauses.join(' ')} Bấm “Vẫn đổi hạn” nếu chấp nhận.`,
+          error: '',
+        });
       } else if (detail?.conflict && Object.prototype.hasOwnProperty.call(detail, 'current_due_at')) {
         const current = typeof detail.current_due_at === 'string' ? detail.current_due_at : null;
         setDueEditor({

@@ -3267,6 +3267,8 @@ class DuePatch(BaseModel):
     # CON SỐ mà màn hình vừa hiện ra cho giáo viên đọc. Xác nhận suông (chỉ cờ)
     # không đủ: danh sách lượt nộp có thể đã khác giữa hai lần bấm.
     confirmed_flips: Optional[Dict[str, int]] = None
+    # Số em đã mở bài mà chưa nộp mà giáo viên vừa đọc được (D-1172).
+    confirmed_opened_unsubmitted: Optional[int] = None
 
 
 @router.patch("/{cohort_id}/assignments/{assignment_id}/due")
@@ -3315,6 +3317,7 @@ async def update_assignment_due(
             expected_due_at=body.expected_due_at,
             confirm_rewrites=body.confirm_rewrites,
             confirmed_flips=body.confirmed_flips,
+            confirmed_opened_unsubmitted=body.confirmed_opened_unsubmitted,
         )
     except DueChangeRefused as exc:
         # 409 kèm NGUYÊN con số: màn hình phải nói được "đổi hạn này biến 3 lượt
@@ -3330,7 +3333,7 @@ async def update_assignment_due(
         supabase_admin, action="due_change", cohort_id=cohort_id, actor=actor,
         assignment_id=assignment_id, assignment_title=out.get("assignment_title"),
         details={k: out.get(k) for k in
-                 ("previous_due_at", "due_at", "flips", "submitted_count")},
+                 ("previous_due_at", "due_at", "flips", "opened_unsubmitted", "submitted_count")},
         at=out.get("changed_at"),
     )
     return {**out, "audit_logged": logged}
