@@ -233,6 +233,13 @@ def test_test_status_read_failure_propagates_from_resume_builders(fail_table):
 
 
 def test_today_and_skill_hub_mark_resume_degraded_on_status_read_failure(monkeypatch):
+    class _FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW.astimezone(tz) if tz is not None else NOW
+
+    monkeypatch.setattr(student_today, "datetime", _FixedDatetime)
+
     async def _run():
         failing_db = _FakeDB({
             "sessions": [],
