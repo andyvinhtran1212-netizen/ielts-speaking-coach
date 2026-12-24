@@ -1,6 +1,6 @@
 'use client';
 
-import { listeningSubmissionLabel } from '@/lib/admin-class-submissions-model.mjs';
+import { listeningRawScoreLabel, listeningSubmissionLabel } from '@/lib/admin-class-submissions-model.mjs';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 
@@ -271,7 +271,7 @@ export function AdminClassSubmissions({ cohortId, assignment, initialStudent = n
           <DrillPlayback label="Chính tả" value={row.skill_drill.playback.dictation} />
         </>}
       </>}{grammarLesson && row.grammar_question_count != null && <small>{row.grammar_answered == null ? 'Chưa đọc được tiến độ' : `${row.grammar_answered}/${row.grammar_question_count} câu đã làm`}</small>}</>}</div><div className="acs-score">{isLeft ? '—' : row.skill_drill ? (row.skill_drill.correct == null || row.skill_drill.total == null
-        ? '—' : `${row.skill_drill.correct}/${row.skill_drill.total} câu đúng`) : grammarLesson ? grammarLessonResult(row) : isAdvancedVocabulary ? 'Không chấm' : row.score == null ? '—' : assignment.skill === 'course' ? <><strong>{Math.round(row.score)}%</strong><small>{resultOnly ? 'Kết quả một lượt' : `Ngưỡng ${row.pass_pct ?? '—'}%${row.retakes ? ` · Revision×${row.retakes}` : ''}`}</small></> : row.score.toFixed(1)}</div><div className="acs-row-actions">{!isLeft && <>{row.skill_drill?.dictation_reports.map((report) =>
+        ? '—' : `${row.skill_drill.correct}/${row.skill_drill.total} câu đúng`) : grammarLesson ? grammarLessonResult(row) : isAdvancedVocabulary ? 'Không chấm' : row.score == null ? (listeningRawScoreLabel(row) ?? '—') : assignment.skill === 'course' ? <><strong>{Math.round(row.score)}%</strong><small>{resultOnly ? 'Kết quả một lượt' : `Ngưỡng ${row.pass_pct ?? '—'}%${row.retakes ? ` · Revision×${row.retakes}` : ''}`}</small></> : row.score.toFixed(1)}</div><div className="acs-row-actions">{!isLeft && <>{row.skill_drill?.dictation_reports.map((report) =>
         <a className="adm-btn-secondary adm-btn-sm" key={report.id}
           href={`/admin/listening/dictation?session=${encodeURIComponent(report.id)}`}
           target="_blank" rel="noopener noreferrer">Xem chính tả phần {report.section_num}</a>)}{href && <a className="adm-btn-secondary adm-btn-sm" href={href} target="_blank" rel="noopener noreferrer">{grammarLesson ? 'Xem từng câu' : 'Nghe & xem'}</a>}{canInspect && !href && <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void openStudent({ student_id: row.student_id, name: row.name || row.student_code || 'Học viên', has_writing: row.has_writing })}>{bankId ? 'Inspect' : row.has_writing ? 'Xem bài' : 'Xem từng câu'}</button>}{row.has_writing && canReturnWork && <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setReturning(row)} disabled={loading}>Trả bài</button>}{row.has_writing && !canReturnWork && <span>{assignment.status !== 'published' ? 'Mở lại bài trước khi trả bài' : 'Dời hạn trước khi trả bài'}</span>}{!bankId && row.writing_expected && !row.has_writing && <span>Chưa nộp tự luận</span>}</>}</div></article>; })}</div>

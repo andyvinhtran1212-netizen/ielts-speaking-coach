@@ -2327,10 +2327,15 @@ def _listening_item_score_fields(items):
     out = {}
     ids = list(linked)
     for start in range(0, len(ids), _ID_CHUNK):
-        for attempt in _paged(supabase_admin, "listening_test_attempts", "id,grading_details",
+        for attempt in _paged(supabase_admin, "listening_test_attempts", "id,score,grading_details",
                               lambda q, chunk=ids[start:start + _ID_CHUNK]: q.in_("id", chunk)):
-            fields = score_fields(None, attempt.get("grading_details") or [])
-            out[linked[str(attempt["id"])]] = {k: v for k, v in fields.items() if k != "score"}
+            fields = score_fields(attempt.get("score"), attempt.get("grading_details") or [])
+            out[linked[str(attempt["id"])]] = {
+                "raw_score": fields["score"],
+                "max_score": fields["max_score"],
+                "score_mode": fields["score_mode"],
+                "self_check_count": fields["self_check_count"],
+            }
     return out
 
 

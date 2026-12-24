@@ -347,6 +347,37 @@ def test_teacher_score_fields_are_read_only_and_preserve_item_score(monkeypatch)
     before = json.dumps(db.tables, sort_keys=True)
     for _ in range(2):
         assert classes._listening_item_score_fields(items) == {"item-1": {
-            "score_mode": "self_check_only", "max_score": 0, "self_check_count": 1}}
+            "raw_score": None, "score_mode": "self_check_only", "max_score": 0, "self_check_count": 1}}
         assert items[0]["state"] == "submitted" and items[0]["score"] is None
+    assert json.dumps(db.tables, sort_keys=True) == before
+
+
+def test_teacher_raw_score_omits_score_key_and_preserves_zero_and_self_check(monkeypatch):
+    from routers import admin_class_assignments as classes
+    from test_class_assignment_service import _rl_db
+    db = _rl_db(
+        attempts=[
+            {"id": "a-self", "score": 3, "grading_details": [{"self_check": True}]},
+            {"id": "a-mixed", "score": 2, "grading_details": [
+                {"self_check": False}, {"self_check": False}, {"self_check": False}, {"self_check": False}, {"self_check": True}]},
+            {"id": "a-zero", "score": 0, "grading_details": [{"self_check": False}, {"self_check": False}]},
+            {"id": "a-none", "score": None, "grading_details": [{"self_check": False}, {"self_check": False}]},
+        ],
+        table="listening_test_attempts",
+    )
+    monkeypatch.setattr(classes, "supabase_admin", db)
+    items = [
+        {"id": "i-self", "artifact_kind": "listening_attempt", "artifact_id": "a-self", "state": "submitted", "score": None},
+        {"id": "i-mixed", "artifact_kind": "listening_attempt", "artifact_id": "a-mixed", "state": "submitted", "score": None},
+        {"id": "i-zero", "artifact_kind": "listening_attempt", "artifact_id": "a-zero", "state": "submitted", "score": None},
+        {"id": "i-none", "artifact_kind": "listening_attempt", "artifact_id": "a-none", "state": "submitted", "score": None},
+    ]
+    db.tables.setdefault("listening_tests", [])
+    before = json.dumps(db.tables, sort_keys=True)
+    got = classes._listening_item_score_fields(items)
+    assert all("score" not in row for row in got.values())
+    assert got["i-self"] == {"raw_score": None, "max_score": 0, "score_mode": "self_check_only", "self_check_count": 1}
+    assert got["i-mixed"] == {"raw_score": 2, "max_score": 4, "score_mode": "mixed", "self_check_count": 1}
+    assert got["i-zero"] == {"raw_score": 0, "max_score": 2, "score_mode": "scored", "self_check_count": 0}
+    assert got["i-none"] == {"raw_score": None, "max_score": 2, "score_mode": "scored", "self_check_count": 0}
     assert json.dumps(db.tables, sort_keys=True) == before
