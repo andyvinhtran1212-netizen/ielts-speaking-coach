@@ -115,6 +115,54 @@ describe('offline (FR-011)', () => {
   });
 });
 
+describe('one connection strip for the page and its frame (EXAMROOM-0066 FR-014)', () => {
+  const offline = () => act(() => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    window.dispatchEvent(new Event('offline'));
+  });
+  const strip = () => document.querySelector('[data-connection-banner]');
+  const frame = () => document.querySelector('iframe')!;
+  const say = (data: unknown, from: { source?: Window | null; origin?: string } = {}) => act(() => {
+    window.dispatchEvent(new MessageEvent('message', { data, origin: window.location.origin, source: frame().contentWindow, ...from }));
+  });
+  const SHOWN = { type: 'exam-room-shown', shown: true };
+
+  it('leaves the strip to the room in the frame, and takes it back when that room goes', () => {
+    render(<MockExamRoom {...props()} />);
+    say(SHOWN);
+    offline();
+    expect(strip()).toBeNull();
+    say({ type: 'exam-room-shown', shown: false });
+    expect(strip()?.textContent).toMatch(/Connection lost/);
+  });
+
+  it('a frame that says nothing, or somebody else saying it, leaves the strip on this page', () => {
+    render(<MockExamRoom {...props()} />);
+    offline();
+    expect(strip()).toBeTruthy();
+    say(SHOWN, { source: window });
+    say(SHOWN, { origin: 'https://elsewhere.example' });
+    say({ type: 'mock-answers', section: 'reading', questions: [{ q: 1, answered: true }] });
+    expect(strip()).toBeTruthy();
+  });
+
+  it('starts from nothing when the frame loads again or shows another section', () => {
+    const { rerender } = render(<MockExamRoom {...props()} />);
+    say(SHOWN);
+    offline();
+    expect(strip()).toBeNull();
+    fireEvent.load(frame());
+    expect(strip()).toBeTruthy();
+    say(SHOWN);
+    expect(strip()).toBeNull();
+    rerender(<MockExamRoom {...props({ section: 'listening', frameSrc: '/listening/test/session?mock_embed=1' })} />);
+    expect(strip()).toBeTruthy();
+    say(SHOWN);
+    rerender(<MockExamRoom {...props({ section: 'writing', renderWriting: () => <textarea aria-label="Task 1" /> })} />);
+    expect(strip()).toBeTruthy();
+  });
+});
+
 describe('page headings', () => {
   it.each(['listening', 'reading', 'writing'] as const)('%s: one h1 names the section', (section) => {
     render(<MockExamRoom {...props({ section })} />);

@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 
 import { MicCheck, type MicCheckCopy } from '@/components/learner/mic-check';
+import { useRoomInFrame } from '@/components/exam-room/embedded-room-signal';
 import { ExamRoomShell } from '@/components/exam-room/exam-room-shell';
 import type { ExamRoomSaveStatus, ExamRoomSubmitOutcome } from '@/components/exam-room/types';
 import { Button } from '@/components/ui/button';
@@ -274,6 +275,15 @@ function shellOutcome(outcome: MockRoomOutcome | null, section: Section | null):
   return outcome.outcome;
 }
 
+/** The embedded player; `onRoom` hears whether an exam room is on screen in it. */
+function PlayerFrame({ frameRef, src, title, className, inert, onRoom }: {
+  frameRef: RefObject<HTMLIFrameElement | null>; src: string; title: string; className: string; inert: boolean; onRoom(shown: boolean): void;
+}) {
+  const { inFrame, onLoad } = useRoomInFrame(frameRef, src);
+  useEffect(() => { onRoom(inFrame); return () => onRoom(false); }, [inFrame, onRoom]);
+  return <iframe className={className} inert={inert} ref={frameRef} onLoad={onLoad} src={src} title={title} />;
+}
+
 function returnHere() {
   return typeof window === 'undefined' ? '/mock-exam' : `${window.location.pathname}${window.location.search}`;
 }
@@ -318,6 +328,7 @@ export function MockExamRoom(props: MockExamRoomProps) {
     micCancelRef.current?.();
     setMicCancelSignal((n) => n + 1);
   }, [props.openingSpeaking]);
+  const [roomInFrame, setRoomInFrame] = useState(false);
   const onWritingSave = useCallback((status: ExamRoomSaveStatus) => setWritingSave(status), []);
   // FR-014: "Section submitted. Next: <section>" when a self-paced section
   // follows a submitted one; a status line for a few seconds, never a stop.
@@ -535,7 +546,7 @@ export function MockExamRoom(props: MockExamRoomProps) {
               ? <div className={styles.message}><Notice kind="info" lang="en">{MOCK_ROOM_COPY.otherTab.en}<Vi>{MOCK_ROOM_COPY.otherTab.vi}</Vi></Notice></div>
               : props.frameSrc
                 // Embedded child players run their own exam room in `embedded` mode (FR-003).
-                ? <iframe className={shellResult === 'idle' ? styles.frame : `${styles.frame} ${styles.frameBelowResult}`} inert={props.collecting} ref={props.frameRef} src={props.frameSrc} title={`${section} test`} />
+                ? <PlayerFrame onRoom={setRoomInFrame} className={shellResult === 'idle' ? styles.frame : `${styles.frame} ${styles.frameBelowResult}`} inert={props.collecting} frameRef={props.frameRef} src={props.frameSrc} title={`${section} test`} />
                 : <div className={styles.message}><Notice kind="error" lang="en">{MOCK_ROOM_COPY.unavailable.en}<Vi>{MOCK_ROOM_COPY.unavailable.vi}</Vi></Notice></div>}
       </div>
     </div>
@@ -545,6 +556,7 @@ export function MockExamRoom(props: MockExamRoomProps) {
       key={section || 'none'}
       mode="test"
       surface="mock"
+      connectionShownInFrame={roomInFrame}
       isFullTest
       attemptKey={state.sitting.id}
       title={`${MOCK_ROOM_COPY.titlePrefix} · ${examName}`}
