@@ -644,3 +644,41 @@ test('814: unrelated 404 does not call refreshState or enter close-only mode', a
   assert.match(x.w.renderReviseBar(), /Gửi bài viết lại/);
   x.w.dispose();
 });
+
+test('814: a rewrite the server accepts later is no longer listed as unsent', async () => {
+  let offline = false;
+  const x = await make({
+    post: (s, b, n) => {
+      if (n > 1) return revise(s, b);
+      offline = true;
+      throw http(404, 'Bài giao đã đóng — không viết lại được nữa. Bấm Chốt để xem đáp án.');
+    },
+    get: () => { if (offline) throw net(); },
+  });
+  x.srv.lab = { revision_done: false, revision_open: true, max_revision_items: 6 };
+  save(x.srv, { answers: { E1: 'a', E2: 'b' } });
+  await x.w.load('b');
+  x.w.writeRevision('E1', 'mine');
+  await assert.rejects(() => x.w.submitRevision(), (err) => err?.status === 404);
+  offline = false; // the teacher extended the deadline
+  assert.deepEqual(await x.w.submitRevision(), { revised: true });
+  assert.equal(x.w.renderUnsentNotice(), '');
+  await x.w.load('b');
+  assert.equal(x.w.renderUnsentNotice(), '');
+  x.w.dispose();
+});
+
+test('814: after a reload, rewriting one sentence keeps the other saved ones', async () => {
+  const x = await make({ post: () => { throw http(409, { message: 'x', changed: ['E1'] }); } });
+  x.srv.lab = { revision_done: false, revision_open: true, max_revision_items: 6 };
+  save(x.srv, { answers: { E1: 'a', E2: 'b' } });
+  await x.w.load('b');
+  x.w.writeRevision('E1', 'one');
+  x.w.writeRevision('E2', 'two');
+  await x.w.submitRevision();
+  await x.w.load('b');
+  x.w.writeRevision('E1', 'one again');
+  await x.w.submitRevision();
+  assert.deepEqual(x.w.unsentItems.map((i) => [i.qid, i.text]).sort(), [['E1', 'one again'], ['E2', 'two']]);
+  x.w.dispose();
+});

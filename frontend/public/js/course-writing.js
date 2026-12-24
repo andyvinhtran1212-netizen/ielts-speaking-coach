@@ -495,8 +495,16 @@ export function createWriting({
   /** Cất chữ viết lại chưa được chấm, giữ nguyên `revision` để retry khi đọc lại lỗi. */
   function keepUnsentRevision(items) {
     const late = collectUnsentRevision(items);
-    const kept = (unsentState || loadUnsentState())?.items || [];
-    return late.length ? persistUnsent([...kept.filter((it) => !it.revised), ...late], 'revise') : false;
+    const saved = (unsentState || loadUnsentState())?.items || [];
+    // Chữ viết lại cất từ lần trước chỉ bỏ khi đã có bản mới hơn của câu ấy, hoặc
+    // máy chủ đã nhận đúng chữ ấy.
+    const newer = new Set(late.map((it) => it.qid));
+    const sent = new Map((items || []).map((g) => [g.qid, String(g.revision?.answer || '').trim()]));
+    const kept = saved.filter((it) => !it.revised
+      || (!newer.has(it.qid) && String(it.text).trim() !== (sent.get(it.qid) || '')));
+    if (late.length) return persistUnsent([...kept, ...late], 'revise');
+    if (kept.length < saved.length && !persistUnsent(kept, unsentState.source)) clearUnsent();
+    return false;
   }
 
   /** Cất chữ viết lại chưa được chấm, giữ phần cất từ lượt nộp nếu học viên chưa bấm "Đã xem". */
@@ -511,6 +519,11 @@ export function createWriting({
     unsentState = { source, items };
     try { storage?.setItem?.(unsentKey(key()), JSON.stringify(unsentState)); } catch (e) { /* ignore quota */ }
     return true;
+  }
+
+  function clearUnsent() {
+    unsentState = null;
+    try { storage?.removeItem?.(unsentKey(key())); } catch (e) { /* ignore */ }
   }
 
   function loadUnsentState() {
@@ -1054,10 +1067,7 @@ export function createWriting({
     get unsentItems() { return unsentState ? unsentState.items : []; },
     get unsentSource() { return unsentState ? unsentState.source : null; },
 
-    dismissUnsent() {
-      unsentState = null;
-      try { storage?.removeItem?.(unsentKey(key())); } catch (e) { /* ignore */ }
-    },
+    dismissUnsent() { clearUnsent(); },
 
     renderUnsentNotice() {
       if (!unsentState || !unsentState.items.length) return '';
