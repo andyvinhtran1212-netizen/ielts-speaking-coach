@@ -151,11 +151,14 @@ for (const [name, { open, bar, frame, sizes }] of Object.entries(ROOMS)) {
       await context.setOffline(true);
       await expect(strip(scope)).toBeVisible();
       await expectAboveTheBar(scope, bar?.(page));
+      // One strip on the whole screen: the page around a frame leaves it to the room inside.
+      if (frame) await expect(strip(page)).toHaveCount(0);
       expect(await moved()).toBe(0);
       if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/${name.replaceAll(' ', '-')}-${width}.png` });
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
       await context.setOffline(false);
       await expect(strip(scope).getByRole('status')).toHaveText(/Back online|Đã kết nối lại|Đã có mạng/);
+      if (frame) await expect(strip(page)).toHaveCount(0);
       expect(await moved()).toBe(0);
       await expect(strip(scope)).toHaveCount(0, { timeout: 10_000 });
       expect(await moved()).toBe(0);

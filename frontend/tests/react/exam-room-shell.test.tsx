@@ -968,6 +968,26 @@ describe('other tab (FR-017)', () => {
 });
 
 describe('embedded (FR-023)', () => {
+  it('tells the page around it when it comes on screen, when asked, and when it goes (FR-014)', () => {
+    const post = vi.fn();
+    const host = { postMessage: post } as unknown as Window;
+    vi.stubGlobal('parent', host);
+    const { origin } = window.location;
+    const { unmount, rerender } = render(<ExamRoomShell {...base({ embedded: true })} />);
+    expect(post.mock.calls).toEqual([[{ type: 'exam-room-shown', shown: true }, origin]]);
+    const ask = (source: Window) => window.dispatchEvent(Object.assign(new Event('message'), { data: { type: 'exam-room-shown-request' }, origin, source }));
+    ask(window);
+    expect(post).toHaveBeenCalledTimes(1);
+    ask(host);
+    expect(post).toHaveBeenCalledTimes(2);
+    // Without the room itself there is no strip in the frame.
+    rerender(<ExamRoomShell {...base({ embedded: true, session: 'not_current' })} />);
+    expect(post).toHaveBeenLastCalledWith({ type: 'exam-room-shown', shown: false }, origin);
+    rerender(<ExamRoomShell {...base({ embedded: true })} />);
+    unmount();
+    expect(post.mock.calls.slice(-2).map(([m]) => m.shown)).toEqual([true, false]);
+  });
+
   it('no bars, timer, submit or leave box', () => {
     render(<ExamRoomShell {...base({ embedded: true })} />);
     expect(screen.queryByRole('timer')).toBeNull();

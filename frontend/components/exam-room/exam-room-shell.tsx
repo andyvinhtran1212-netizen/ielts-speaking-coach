@@ -23,6 +23,7 @@ import { FocusShell, FocusStatus, FocusTimer, type FocusLeaveCopy } from '../ui/
 import { AbandonDialog } from './abandon-dialog';
 import { ConnectionBanner } from './connection-banner';
 import styles from './exam-room.module.css';
+import { useSignalToHost } from './embedded-room-signal';
 import { FullTestNarrowNotice } from './full-test-narrow-notice';
 import { OtherTabNotice, type TabGuardState } from './other-tab-notice';
 import { QuestionNavigator } from './question-navigator';
@@ -74,7 +75,7 @@ function safeLocalStorage(): Storage | null {
 
 export function ExamRoomShell(props: ExamRoomShellProps) {
   const {
-    mode, surface, embedded = false, embeddedNavigator = false, bare = false, isFullTest = false, toolbar, notices, attemptKey, title, subtitle, timer = null, saveStatus,
+    mode, surface, embedded = false, embeddedNavigator = false, connectionShownInFrame = false, bare = false, isFullTest = false, toolbar, notices, attemptKey, title, subtitle, timer = null, saveStatus,
     sections = [], questions = [], currentQ, onJump, onToggleFlag, flagsReady, layout, submit, exit,
     onSessionExpired, onSessionConflict, timeUpChoice, session = 'active', tabGuard, viewportWidth, ownerKey,
   } = props;
@@ -127,6 +128,8 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
     const id = window.setTimeout(() => dispatch({ type: 'tick', at: Date.now() }), Math.max(0, connection.backOnlineUntil - Date.now()));
     return () => window.clearTimeout(id);
   }, [connection.status, connection.backOnlineUntil, dispatch]);
+
+  useSignalToHost(embedded && session !== 'not_current');
 
   // ---- one writing tab (FR-017) ----------------------------------------
   const [guardState, setGuardState] = useState<TabGuardState>(tabGuard ? 'pending' : 'unsupported');
@@ -445,7 +448,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
     />
   ) : null;
 
-  const connectionStrip = connection.status === 'online' ? null : <ConnectionBanner state={connection} strings={strings} savedUpTo={savedUpTo} />;
+  const connectionStrip = connection.status === 'online' || connectionShownInFrame ? null : <ConnectionBanner state={connection} strings={strings} savedUpTo={savedUpTo} />;
   const head = (
     <>
       <div className={styles.banners}>
