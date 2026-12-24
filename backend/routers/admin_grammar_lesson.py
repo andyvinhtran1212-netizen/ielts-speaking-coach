@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Header
 from pydantic import BaseModel
 from models.grammar_content import GrammarArticleRef
@@ -56,12 +58,16 @@ class EducatorReport(BaseModel):
             response_model=list[CatalogEntry])
 async def catalog(cohort_id: str, authorization: str | None = Header(default=None)):
     await require_admin(authorization)
-    _require_course_five(cohort_id)
-    return service.catalog()
+
+    def _load():
+        _require_course_five(cohort_id)
+        return service.catalog()
+
+    return await asyncio.to_thread(_load)
 
 
 @router.get("/grammar-lessons/attempts/{attempt_id}",
             response_model=EducatorReport)
 async def report(attempt_id: str, authorization: str | None = Header(default=None)):
     await require_admin(authorization)
-    return service.educator_report(attempt_id)
+    return await asyncio.to_thread(service.educator_report, attempt_id)

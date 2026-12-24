@@ -14,6 +14,7 @@ archive pattern.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 
@@ -54,18 +55,21 @@ async def list_courses(
     can find an archived course to restore."""
     await require_admin(authorization)
 
-    q = supabase_admin.table("courses").select("*")
-    if is_active is True:
-        q = q.eq("is_active", True)
-    elif is_active is False:
-        q = q.eq("is_active", False)
+    def _load():
+        q = supabase_admin.table("courses").select("*")
+        if is_active is True:
+            q = q.eq("is_active", True)
+        elif is_active is False:
+            q = q.eq("is_active", False)
 
-    try:
-        r = q.order("sort_order").execute()
-    except Exception as exc:
-        logger.error("[admin-courses] list courses failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi tải danh sách khoá học. Vui lòng thử lại.") from None
-    return {"courses": r.data or []}
+        try:
+            r = q.order("sort_order").execute()
+        except Exception as exc:
+            logger.error("[admin-courses] list courses failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi tải danh sách khoá học. Vui lòng thử lại.") from None
+        return {"courses": r.data or []}
+
+    return await asyncio.to_thread(_load)
 
 
 @router.post("")

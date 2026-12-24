@@ -167,20 +167,24 @@ async def list_banks(
     authorization: str | None = Header(None),
 ):
     await require_admin(authorization)
-    q = supabase_admin.table("quiz_banks").select(
-        "id, topic_id, code, title, skill_area, words_count, source, version, "
-        "is_published, updated_at, grammar_canonical_code, grammar_revision, "
-        "grammar_is_current, grammar_new_starts_enabled"
-    )
-    if topic_id:
-        q = q.eq("topic_id", topic_id)
-    if skill_area:
-        q = q.eq("skill_area", skill_area)
-    try:
-        return q.order("skill_area").order("code").execute().data or []
-    except Exception as exc:  # noqa: BLE001
-        logger.error("[admin-quiz] list banks failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi truy vấn banks. Vui lòng thử lại.") from None
+
+    def _load():
+        q = supabase_admin.table("quiz_banks").select(
+            "id, topic_id, code, title, skill_area, words_count, source, version, "
+            "is_published, updated_at, grammar_canonical_code, grammar_revision, "
+            "grammar_is_current, grammar_new_starts_enabled"
+        )
+        if topic_id:
+            q = q.eq("topic_id", topic_id)
+        if skill_area:
+            q = q.eq("skill_area", skill_area)
+        try:
+            return q.order("skill_area").order("code").execute().data or []
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[admin-quiz] list banks failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi truy vấn banks. Vui lòng thử lại.") from None
+
+    return await asyncio.to_thread(_load)
 
 
 @router.get("/banks/{bank_id}/analytics")
@@ -188,7 +192,7 @@ async def bank_analytics(bank_id: UUID, authorization: str | None = Header(None)
     """Class-wide 'từ dễ sai' for a bank — per-item + per-skill error rates."""
     await require_admin(authorization)
     from services import quiz_service
-    return quiz_service.bank_analytics(str(bank_id))
+    return await asyncio.to_thread(quiz_service.bank_analytics, str(bank_id))
 
 
 @router.get("/banks/{bank_id}/attempt-report")
@@ -205,7 +209,9 @@ async def bank_attempt_report(
     """
     await require_admin(authorization)
     from services import quiz_service
-    return quiz_service.course_attempt_report(bank_id=str(bank_id), assignment_id=str(assignment_id))
+    return await asyncio.to_thread(
+        quiz_service.course_attempt_report, bank_id=str(bank_id), assignment_id=str(assignment_id)
+    )
 
 
 @router.get("/banks/{bank_id}/students/{user_id}/report")
@@ -222,7 +228,8 @@ async def student_answer_report(
     """
     await require_admin(authorization)
     from services import quiz_service
-    return quiz_service.course_answer_report(
+    return await asyncio.to_thread(
+        quiz_service.course_answer_report,
         user_id=str(user_id), bank_id=str(bank_id), assignment_id=str(assignment_id),
     )
 
@@ -235,7 +242,7 @@ async def quiz_students(
     """Observe learners' practice for a skill_area — {overview, students}."""
     await require_admin(authorization)
     from services import quiz_service
-    return quiz_service.admin_student_rollup(skill_area=skill_area)
+    return await asyncio.to_thread(quiz_service.admin_student_rollup, skill_area=skill_area)
 
 
 @router.get("/students/{user_id}")
@@ -248,7 +255,7 @@ async def quiz_student_detail(
     to skill_area so the vocab report doesn't leak grammar practice."""
     await require_admin(authorization)
     from services import quiz_service
-    return quiz_service.admin_student_detail(str(user_id), skill_area=skill_area)
+    return await asyncio.to_thread(quiz_service.admin_student_detail, str(user_id), skill_area=skill_area)
 
 
 @router.get("/banks/{bank_id}", response_model=AdminQuizBankDetailResponse,
@@ -257,23 +264,27 @@ async def get_bank(bank_id: UUID, authorization: str | None = Header(None)):
     """Editor read: every column, keys included. Uses its own admin model —
     the learner allowlist (`StudentQuizQuestion`) would drop the keys."""
     await require_admin(authorization)
-    try:
-        bank = (
-            supabase_admin.table("quiz_banks").select("*")
-            .eq("id", str(bank_id)).limit(1).execute()
-        ).data
-        if not bank:
-            raise HTTPException(404, "Không tìm thấy bank")
-        questions = (
-            supabase_admin.table("quiz_questions").select("*")
-            .eq("bank_id", str(bank_id)).order("order").execute()
-        ).data or []
-    except HTTPException:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        logger.error("[admin-quiz] get bank failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi truy vấn bank. Vui lòng thử lại.") from None
-    return {"bank": bank[0], "questions": questions}
+
+    def _load():
+        try:
+            bank = (
+                supabase_admin.table("quiz_banks").select("*")
+                .eq("id", str(bank_id)).limit(1).execute()
+            ).data
+            if not bank:
+                raise HTTPException(404, "Không tìm thấy bank")
+            questions = (
+                supabase_admin.table("quiz_questions").select("*")
+                .eq("bank_id", str(bank_id)).order("order").execute()
+            ).data or []
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[admin-quiz] get bank failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi truy vấn bank. Vui lòng thử lại.") from None
+        return {"bank": bank[0], "questions": questions}
+
+    return await asyncio.to_thread(_load)
 
 
 @router.patch("/banks/{bank_id}")

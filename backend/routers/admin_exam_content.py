@@ -9,6 +9,7 @@ Admin-only throughout — nothing here is ever student-facing.
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Literal, Optional
 from uuid import UUID
 
@@ -159,23 +160,27 @@ async def list_exam_content(
 ):
     """Papers across all three libraries with level + classes, filterable."""
     await require_admin(authorization)
-    try:
-        res = svc.list_exam_content(
-            kind, course_level, cohort_id, exam_only, is_public,
-            q=None, attention=None, limit=None, offset=0,
-        )
-        return {
-            "items":  res["items"],
-            "total": res["total"],
-            # Named so the screen can say "Listening không tải được" instead of
-            # rendering an empty library as if it were genuinely empty.
-            "failed_kinds": res["failed_kinds"],
-            "levels": svc.known_course_levels(),
-        }
-    except svc.UnknownKindError as e:
-        raise HTTPException(422, str(e))
-    except ValueError as e:
-        raise HTTPException(422, str(e))
+
+    def _load():
+        try:
+            res = svc.list_exam_content(
+                kind, course_level, cohort_id, exam_only, is_public,
+                q=None, attention=None, limit=None, offset=0,
+            )
+            return {
+                "items":  res["items"],
+                "total": res["total"],
+                # Named so the screen can say "Listening không tải được" instead of
+                # rendering an empty library as if it were genuinely empty.
+                "failed_kinds": res["failed_kinds"],
+                "levels": svc.known_course_levels(),
+            }
+        except svc.UnknownKindError as e:
+            raise HTTPException(422, str(e))
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+
+    return await asyncio.to_thread(_load)
 
 
 @router.get("/page", response_model=ExamContentPageResponse)
@@ -193,21 +198,25 @@ async def list_exam_content_page(
 ):
     """Bounded catalog page. Legacy list callers retain the full response."""
     await require_admin(authorization)
-    try:
-        res = svc.list_exam_content(
-            kind, course_level, cohort_id, exam_only, is_public,
-            q=q, attention=attention, limit=limit, offset=offset,
-        )
-        levels, failed_level_kinds = svc.known_course_levels_bounded_with_failures()
-        return {
-            **res,
-            "total_complete": not bool(res["failed_kinds"]),
-            "levels": levels,
-            "levels_complete": not bool(failed_level_kinds),
-            "failed_level_kinds": failed_level_kinds,
-        }
-    except (svc.UnknownKindError, ValueError) as e:
-        raise HTTPException(422, str(e))
+
+    def _load():
+        try:
+            res = svc.list_exam_content(
+                kind, course_level, cohort_id, exam_only, is_public,
+                q=q, attention=attention, limit=limit, offset=offset,
+            )
+            levels, failed_level_kinds = svc.known_course_levels_bounded_with_failures()
+            return {
+                **res,
+                "total_complete": not bool(res["failed_kinds"]),
+                "levels": levels,
+                "levels_complete": not bool(failed_level_kinds),
+                "failed_level_kinds": failed_level_kinds,
+            }
+        except (svc.UnknownKindError, ValueError) as e:
+            raise HTTPException(422, str(e))
+
+    return await asyncio.to_thread(_load)
 
 
 @router.patch("/{kind}/{content_id}/visibility", response_model=PaperPolicyReceipt)
@@ -263,7 +272,7 @@ async def get_paper_policy(kind: Literal["reading", "listening"], content_id: UU
     await require_admin(authorization)
     await _guard_listening(kind, content_id)
     from services.mock_paper_policy import inspect_policy
-    return inspect_policy(svc.supabase_admin, kind, str(content_id))
+    return await asyncio.to_thread(inspect_policy, svc.supabase_admin, kind, str(content_id))
 
 
 @router.post("/{kind}/{content_id}/policy/restore", response_model=PaperPolicyReceipt)

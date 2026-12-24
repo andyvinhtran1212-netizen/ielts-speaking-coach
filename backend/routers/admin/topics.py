@@ -5,6 +5,8 @@ package re-exports every name; tests patch ``routers.admin``, never this module
 (see __init__.py).
 """
 
+import asyncio
+
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Response
 from starlette.concurrency import run_in_threadpool
 from database import supabase_admin
@@ -41,19 +43,22 @@ from ._common import (  # noqa: E402
 async def list_topics(authorization: str | None = Header(default=None)):
     await require_admin(authorization)
 
-    try:
-        res = (
-            supabase_admin.table("topics")
-            .select("*")
-            .order("part")
-            .order("title")
-            .execute()
-        )
-    except Exception as exc:
-        logger.error("[admin] list topics failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi tải topics. Vui lòng thử lại.") from None
+    def _load():
+        try:
+            res = (
+                supabase_admin.table("topics")
+                .select("*")
+                .order("part")
+                .order("title")
+                .execute()
+            )
+        except Exception as exc:
+            logger.error("[admin] list topics failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi tải topics. Vui lòng thử lại.") from None
 
-    return _serialize_topics_with_metadata(res.data or [])
+        return _serialize_topics_with_metadata(res.data or [])
+
+    return await asyncio.to_thread(_load)
 
 
 # ── POST /admin/topics ─────────────────────────────────────────────────────────
@@ -275,33 +280,37 @@ async def list_topic_questions(
     authorization: str | None = Header(default=None),
 ):
     await require_admin(authorization)
-    try:
-        res = (
-            supabase_admin.table("topic_questions")
-            .select("*")
-            .eq("topic_id", topic_id)
-            .eq("is_active", True)
-            .order("part")
-            .order("order_num")
-            .execute()
-        )
-        rows = res.data or []
-        if not rows:
-            return rows
-        topic = (supabase_admin.table("topics")
-                 .select("title").eq("id", topic_id).limit(1).execute()).data or []
-        if not topic:
-            raise HTTPException(404, "Topic không tồn tại")
-        title = topic[0]["title"]
-        return [{**row, "audio_ready": (
-            speaking_audio.audio_matches_question(row, title)
-            if row.get("part") in speaking_audio.AUDIO_PARTS else False)}
-                for row in rows]
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.error("[admin] list topic questions failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi tải questions. Vui lòng thử lại.") from None
+
+    def _load():
+        try:
+            res = (
+                supabase_admin.table("topic_questions")
+                .select("*")
+                .eq("topic_id", topic_id)
+                .eq("is_active", True)
+                .order("part")
+                .order("order_num")
+                .execute()
+            )
+            rows = res.data or []
+            if not rows:
+                return rows
+            topic = (supabase_admin.table("topics")
+                     .select("title").eq("id", topic_id).limit(1).execute()).data or []
+            if not topic:
+                raise HTTPException(404, "Topic không tồn tại")
+            title = topic[0]["title"]
+            return [{**row, "audio_ready": (
+                speaking_audio.audio_matches_question(row, title)
+                if row.get("part") in speaking_audio.AUDIO_PARTS else False)}
+                    for row in rows]
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.error("[admin] list topic questions failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi tải questions. Vui lòng thử lại.") from None
+
+    return await asyncio.to_thread(_load)
 
 
 # ── POST /admin/topics/{topic_id}/questions ────────────────────────────────────

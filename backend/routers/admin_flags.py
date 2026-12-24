@@ -44,13 +44,17 @@ class FlagUpdate(BaseModel):
 @router.get("/admin/runtime-flags")
 async def list_flags(authorization: str | None = Header(default=None)):
     await require_admin(authorization)
-    res = (
-        supabase_admin.table("runtime_flags")
-        .select("key, enabled, note, updated_at, updated_by")
-        .order("key")
-        .execute()
-    )
-    return {"flags": res.data or [], "cache_ttl_seconds": 15}
+
+    def _load():
+        res = (
+            supabase_admin.table("runtime_flags")
+            .select("key, enabled, note, updated_at, updated_by")
+            .order("key")
+            .execute()
+        )
+        return {"flags": res.data or [], "cache_ttl_seconds": 15}
+
+    return await asyncio.to_thread(_load)
 
 
 @router.patch("/admin/runtime-flags/{key}")

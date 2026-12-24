@@ -202,29 +202,32 @@ async def list_error_logs(
     if source is not None and source not in ("frontend", "backend"):
         raise HTTPException(422, "source must be 'frontend' or 'backend'")
 
-    q = supabase_admin.table("error_logs").select("*")
-    if level:
-        q = q.eq("level", level)
-    if source:
-        q = q.eq("source", source)
-    if dismissed is True:
-        q = q.not_.is_("dismissed_at", "null")
-    elif dismissed is False:
-        q = q.is_("dismissed_at", "null")
-    if user_id:
-        q = q.eq("user_id", user_id)
+    def _load():
+        q = supabase_admin.table("error_logs").select("*")
+        if level:
+            q = q.eq("level", level)
+        if source:
+            q = q.eq("source", source)
+        if dismissed is True:
+            q = q.not_.is_("dismissed_at", "null")
+        elif dismissed is False:
+            q = q.is_("dismissed_at", "null")
+        if user_id:
+            q = q.eq("user_id", user_id)
 
-    try:
-        r = q.order("occurred_at", desc=True).range(offset, offset + limit - 1).execute()
-    except Exception as exc:
-        logger.error("[error_logs] list failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi tải báo lỗi. Vui lòng thử lại.") from None
+        try:
+            r = q.order("occurred_at", desc=True).range(offset, offset + limit - 1).execute()
+        except Exception as exc:
+            logger.error("[error_logs] list failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi tải báo lỗi. Vui lòng thử lại.") from None
 
-    return {
-        "items":  r.data or [],
-        "limit":  limit,
-        "offset": offset,
-    }
+        return {
+            "items":  r.data or [],
+            "limit":  limit,
+            "offset": offset,
+        }
+
+    return await asyncio.to_thread(_load)
 
 
 @_admin_router.get("/migration-stats")
@@ -246,70 +249,74 @@ async def error_log_migration_stats(
     """
     await require_admin(authorization)
     days = max(1, min(30, days))
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
 
-    PAGE = 1000
-    MAX_ROWS = 20_000  # safety ceiling ≫ current table size; never silent
-    rows: list[dict] = []
-    truncated = False
-    try:
-        offset = 0
-        while True:
-            r = (
-                supabase_admin.table("error_logs")
-                .select("level, extra, dismissed_at")
-                .gte("occurred_at", cutoff)
-                # Stable total order — offset pagination WITHOUT one lets
-                # Postgres return pages in different physical orders between
-                # reads (concurrent inserts / plan changes), double-counting
-                # or skipping rows (review #746). id tie-breaks equal
-                # timestamps.
-                .order("occurred_at", desc=True)
-                .order("id", desc=True)
-                .range(offset, offset + PAGE - 1)
-                .execute()
+    def _load():
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+
+        PAGE = 1000
+        MAX_ROWS = 20_000  # safety ceiling ≫ current table size; never silent
+        rows: list[dict] = []
+        truncated = False
+        try:
+            offset = 0
+            while True:
+                r = (
+                    supabase_admin.table("error_logs")
+                    .select("level, extra, dismissed_at")
+                    .gte("occurred_at", cutoff)
+                    # Stable total order — offset pagination WITHOUT one lets
+                    # Postgres return pages in different physical orders between
+                    # reads (concurrent inserts / plan changes), double-counting
+                    # or skipping rows (review #746). id tie-breaks equal
+                    # timestamps.
+                    .order("occurred_at", desc=True)
+                    .order("id", desc=True)
+                    .range(offset, offset + PAGE - 1)
+                    .execute()
+                )
+                batch = r.data or []
+                rows.extend(batch)
+                if len(batch) < PAGE:
+                    break
+                offset += PAGE
+                if offset >= MAX_ROWS:
+                    truncated = True
+                    break
+        except Exception as exc:
+            logger.error("[error_logs] migration-stats aggregation failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi tổng hợp migration-stats. Vui lòng thử lại.") from None
+
+        groups: dict[tuple[str, str], dict] = {}
+        for row in rows:
+            extra = row.get("extra") or {}
+            if not isinstance(extra, dict):
+                extra = {}
+            key = (
+                str(extra.get("implementation") or "untagged"),
+                str(extra.get("release") or "untagged")[:12],
             )
-            batch = r.data or []
-            rows.extend(batch)
-            if len(batch) < PAGE:
-                break
-            offset += PAGE
-            if offset >= MAX_ROWS:
-                truncated = True
-                break
-    except Exception as exc:
-        logger.error("[error_logs] migration-stats aggregation failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi tổng hợp migration-stats. Vui lòng thử lại.") from None
+            g = groups.setdefault(
+                key,
+                {"implementation": key[0], "release": key[1],
+                 "total": 0, "undismissed": 0, "by_level": {}},
+            )
+            g["total"] += 1
+            if not row.get("dismissed_at"):
+                g["undismissed"] += 1
+            level = str(row.get("level") or "error")
+            g["by_level"][level] = g["by_level"].get(level, 0) + 1
 
-    groups: dict[tuple[str, str], dict] = {}
-    for row in rows:
-        extra = row.get("extra") or {}
-        if not isinstance(extra, dict):
-            extra = {}
-        key = (
-            str(extra.get("implementation") or "untagged"),
-            str(extra.get("release") or "untagged")[:12],
+        ordered = sorted(
+            groups.values(), key=lambda g: (g["implementation"], -g["total"])
         )
-        g = groups.setdefault(
-            key,
-            {"implementation": key[0], "release": key[1],
-             "total": 0, "undismissed": 0, "by_level": {}},
-        )
-        g["total"] += 1
-        if not row.get("dismissed_at"):
-            g["undismissed"] += 1
-        level = str(row.get("level") or "error")
-        g["by_level"][level] = g["by_level"].get(level, 0) + 1
+        return {
+            "window_days": days,
+            "rows": ordered,
+            "scanned": len(rows),
+            "truncated": truncated,
+        }
 
-    ordered = sorted(
-        groups.values(), key=lambda g: (g["implementation"], -g["total"])
-    )
-    return {
-        "window_days": days,
-        "rows": ordered,
-        "scanned": len(rows),
-        "truncated": truncated,
-    }
+    return await asyncio.to_thread(_load)
 
 
 # ── Rollback-trigger metrics (AUDIT F1, 2026-07-14) ────────────────────
@@ -530,301 +537,239 @@ async def error_log_rollback_metrics(
     fetch_minutes = max(window_minutes, ROLLBACK_VITALS_WINDOW_MIN)
     cutoff = (now - timedelta(minutes=fetch_minutes)).isoformat()
 
-    PAGE = 1000
-    MAX_ROWS = 50_000
-    truncated = False
+    def _load():
+        PAGE = 1000
+        MAX_ROWS = 50_000
+        truncated = False
 
-    def _fetch_all(table, select, ts_col):
-        nonlocal truncated
-        out: list[dict] = []
-        offset = 0
-        while True:
-            r = (
-                supabase_admin.table(table)
-                .select(select)
-                .gte(ts_col, cutoff)
-                .order(ts_col, desc=True)
-                .order("id", desc=True)
-                .range(offset, offset + PAGE - 1)
-                .execute()
-            )
-            batch = r.data or []
-            out.extend(batch)
-            if len(batch) < PAGE:
-                return out
-            offset += PAGE
-            if offset >= MAX_ROWS:
-                truncated = True
-                return out
+        def _fetch_all(table, select, ts_col):
+            nonlocal truncated
+            out: list[dict] = []
+            offset = 0
+            while True:
+                r = (
+                    supabase_admin.table(table)
+                    .select(select)
+                    .gte(ts_col, cutoff)
+                    .order(ts_col, desc=True)
+                    .order("id", desc=True)
+                    .range(offset, offset + PAGE - 1)
+                    .execute()
+                )
+                batch = r.data or []
+                out.extend(batch)
+                if len(batch) < PAGE:
+                    return out
+                offset += PAGE
+                if offset >= MAX_ROWS:
+                    truncated = True
+                    return out
 
-    try:
-        analytics_rows = _fetch_all(
-            "analytics_events", "event_name, event_data, created_at", "created_at"
-        )
-        error_rows = _fetch_all("error_logs", "url, extra, occurred_at", "occurred_at")
-    except Exception as exc:
-        logger.error("[error_logs] rollback-metrics aggregation failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi tổng hợp rollback-metrics. Vui lòng thử lại.") from None
-
-    def _impl_bucket(tag) -> str:
-        return tag if tag in ("next", "legacy") else "untagged"
-
-    def _within(row_ts, window_cutoff: datetime) -> bool:
-        """Row-level window filter. Missing/unparseable timestamps count as
-        IN-window — inclusive is the safe direction for the error numerator,
-        and rows the DB already filtered by the fetch cutoff can't be older
-        than the widest window anyway."""
-        if not row_ts:
-            return True
         try:
-            ts = datetime.fromisoformat(str(row_ts).replace("Z", "+00:00"))
-        except ValueError:
-            return True
-        if ts.tzinfo is None:
-            ts = ts.replace(tzinfo=timezone.utc)
-        return ts >= window_cutoff
+            analytics_rows = _fetch_all(
+                "analytics_events", "event_name, event_data, created_at", "created_at"
+            )
+            error_rows = _fetch_all("error_logs", "url, extra, occurred_at", "occurred_at")
+        except Exception as exc:
+            logger.error("[error_logs] rollback-metrics aggregation failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi tổng hợp rollback-metrics. Vui lòng thử lại.") from None
 
-    def _bucketize(minutes: int) -> dict:
-        window_cutoff = now - timedelta(minutes=minutes)
-        buckets = {
-            impl: {"page_views": 0, "errors": 0,
-                   "vitals_raw": {"lcp": [], "cls": [], "inp": []}}
-            for impl in ("next", "legacy", "untagged")
-        }
-        for row in analytics_rows:
-            ed = row.get("event_data") or {}
-            if not isinstance(ed, dict) or not _route_matches(ed.get("path")):
-                continue
-            if not _within(row.get("created_at"), window_cutoff):
-                continue
-            b = buckets[_impl_bucket(ed.get("implementation"))]
-            name = row.get("event_name")
-            if name == "page_view":
-                b["page_views"] += 1
-            elif name == "web_vitals":
-                for metric in ("lcp", "cls", "inp"):
-                    val = ed.get(metric)
-                    if isinstance(val, (int, float)):
-                        b["vitals_raw"][metric].append(float(val))
-        for row in error_rows:
-            if not _route_matches(row.get("url")):
-                continue
-            if not _within(row.get("occurred_at"), window_cutoff):
-                continue
-            extra = row.get("extra") or {}
-            if not isinstance(extra, dict):
-                extra = {}
-            buckets[_impl_bucket(extra.get("implementation"))]["errors"] += 1
-        return buckets
+        def _impl_bucket(tag) -> str:
+            return tag if tag in ("next", "legacy") else "untagged"
 
-    # Three windows: the table shows what the admin asked for; each verdict
-    # is pinned to ITS frozen trigger window (review #761).
-    table_buckets = _bucketize(window_minutes)
-    error_buckets = (
-        table_buckets if window_minutes == ROLLBACK_ERROR_WINDOW_MIN
-        else _bucketize(ROLLBACK_ERROR_WINDOW_MIN)
-    )
-    vitals_buckets = (
-        table_buckets if window_minutes == ROLLBACK_VITALS_WINDOW_MIN
-        else _bucketize(ROLLBACK_VITALS_WINDOW_MIN)
-    )
+        def _within(row_ts, window_cutoff: datetime) -> bool:
+            if not row_ts:
+                return True
+            try:
+                ts = datetime.fromisoformat(str(row_ts).replace("Z", "+00:00"))
+            except ValueError:
+                return True
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+            return ts >= window_cutoff
 
-    implementations = {}
-    for impl, b in table_buckets.items():
-        views = b["page_views"]
-        errors = b["errors"]
-        lcp_vals = b["vitals_raw"]["lcp"]
-        implementations[impl] = {
-            "page_views": views,
-            "errors": errors,
-            "error_rate": round(errors / views, 4) if views else None,
-            "vitals": {
-                "lcp_p75": _p75(lcp_vals),
-                "cls_p75": _p75(b["vitals_raw"]["cls"]),
-                "inp_p75": _p75(b["vitals_raw"]["inp"]),
-                "samples": len(lcp_vals),
+        def _bucketize(minutes: int) -> dict:
+            window_cutoff = now - timedelta(minutes=minutes)
+            buckets = {
+                impl: {"page_views": 0, "errors": 0,
+                       "vitals_raw": {"lcp": [], "cls": [], "inp": []}}
+                for impl in ("next", "legacy", "untagged")
+            }
+            for row in analytics_rows:
+                ed = row.get("event_data") or {}
+                if not isinstance(ed, dict) or not _route_matches(ed.get("path")):
+                    continue
+                if not _within(row.get("created_at"), window_cutoff):
+                    continue
+                b = buckets[_impl_bucket(ed.get("implementation"))]
+                name = row.get("event_name")
+                if name == "page_view":
+                    b["page_views"] += 1
+                elif name == "web_vitals":
+                    for metric in ("lcp", "cls", "inp"):
+                        val = ed.get(metric)
+                        if isinstance(val, (int, float)):
+                            b["vitals_raw"][metric].append(float(val))
+            for row in error_rows:
+                if not _route_matches(row.get("url")):
+                    continue
+                if not _within(row.get("occurred_at"), window_cutoff):
+                    continue
+                extra = row.get("extra") or {}
+                if not isinstance(extra, dict):
+                    extra = {}
+                buckets[_impl_bucket(extra.get("implementation"))]["errors"] += 1
+            return buckets
+
+        table_buckets = _bucketize(window_minutes)
+        error_buckets = (
+            table_buckets if window_minutes == ROLLBACK_ERROR_WINDOW_MIN
+            else _bucketize(ROLLBACK_ERROR_WINDOW_MIN)
+        )
+        vitals_buckets = (
+            table_buckets if window_minutes == ROLLBACK_VITALS_WINDOW_MIN
+            else _bucketize(ROLLBACK_VITALS_WINDOW_MIN)
+        )
+
+        implementations = {}
+        for impl, b in table_buckets.items():
+            views = b["page_views"]
+            errors = b["errors"]
+            lcp_vals = b["vitals_raw"]["lcp"]
+            implementations[impl] = {
+                "page_views": views,
+                "errors": errors,
+                "error_rate": round(errors / views, 4) if views else None,
+                "vitals": {
+                    "lcp_p75": _p75(lcp_vals),
+                    "cls_p75": _p75(b["vitals_raw"]["cls"]),
+                    "inp_p75": _p75(b["vitals_raw"]["inp"]),
+                    "samples": len(lcp_vals),
+                },
+            }
+
+        nxt, leg = error_buckets["next"], error_buckets["legacy"]
+        error_verdict = _rollback_error_verdict(
+            nxt["page_views"], nxt["errors"],
+            leg["page_views"], leg["errors"],
+            baseline_error_rate,
+        )
+        error_verdict["window_minutes"] = ROLLBACK_ERROR_WINDOW_MIN
+        vn, vl = vitals_buckets["next"], vitals_buckets["legacy"]
+        vitals_verdict = _rollback_vitals_verdict(
+            _p75(vn["vitals_raw"]["lcp"]), len(vn["vitals_raw"]["lcp"]),
+            _p75(vl["vitals_raw"]["lcp"]), len(vl["vitals_raw"]["lcp"]),
+            baseline_lcp_ms,
+        )
+        vitals_verdict["window_minutes"] = ROLLBACK_VITALS_WINDOW_MIN
+
+        exposure_cutoff = (now - timedelta(minutes=window_minutes)).isoformat()
+
+        def _exposure_count_one(
+            impl: str | None,
+            *,
+            prefix: bool,
+            event_name: str = "page_view",
+        ) -> int | None:
+            q = (
+                supabase_admin.table("analytics_events")
+                .select("id", count="exact")
+                .eq("event_name", event_name)
+                .gte("created_at", exposure_cutoff)
+            )
+            q = (q.like("event_data->>path", route_prefix + "%") if prefix
+                 else q.eq("event_data->>path", route))
+            if impl is not None:
+                q = q.eq("event_data->>implementation", impl)
+            return q.limit(1).execute().count
+
+        def _exposure_count(
+            impl: str | None,
+            *,
+            event_name: str = "page_view",
+        ) -> int | None:
+            if route_prefix is None:
+                return _exposure_count_one(impl, prefix=False, event_name=event_name)
+            if any(ch in route_prefix for ch in ("%", "_")):
+                return None
+            if route == route_prefix:
+                return _exposure_count_one(impl, prefix=True, event_name=event_name)
+            own = _exposure_count_one(impl, prefix=False, event_name=event_name)
+            if own is None:
+                return None
+            below = _exposure_count_one(impl, prefix=True, event_name=event_name)
+            return None if below is None else own + below
+
+        try:
+            exp_total = _exposure_count(None)
+            exp_next = _exposure_count("next")
+            exp_legacy = _exposure_count("legacy")
+            exposure_exact = None not in (exp_total, exp_next, exp_legacy)
+        except Exception as exc:
+            logger.warning("rollback-metrics: exact exposure count failed: %s", exc)
+            exposure_exact = False
+            exp_total = exp_next = exp_legacy = None
+
+        if not exposure_exact:
+            exp_next = table_buckets["next"]["page_views"]
+            exp_legacy = table_buckets["legacy"]["page_views"]
+            exp_total = sum(b["page_views"] for b in table_buckets.values())
+
+        exposure = {
+            "evaluated_implementation": "next",
+            "evaluated_views": exp_next,
+            "by_implementation": {
+                "next": exp_next,
+                "legacy": exp_legacy,
+                "untagged": (max(0, exp_total - exp_next - exp_legacy)
+                             if exposure_exact else table_buckets["untagged"]["page_views"]),
             },
+            "all_views": exp_total,
+            "exact": bool(exposure_exact),
+            "window_minutes": window_minutes,
         }
 
-    nxt, leg = error_buckets["next"], error_buckets["legacy"]
-    error_verdict = _rollback_error_verdict(
-        nxt["page_views"], nxt["errors"],
-        leg["page_views"], leg["errors"],
-        baseline_error_rate,
-    )
-    error_verdict["window_minutes"] = ROLLBACK_ERROR_WINDOW_MIN
-    vn, vl = vitals_buckets["next"], vitals_buckets["legacy"]
-    vitals_verdict = _rollback_vitals_verdict(
-        _p75(vn["vitals_raw"]["lcp"]), len(vn["vitals_raw"]["lcp"]),
-        _p75(vl["vitals_raw"]["lcp"]), len(vl["vitals_raw"]["lcp"]),
-        baseline_lcp_ms,
-    )
-    vitals_verdict["window_minutes"] = ROLLBACK_VITALS_WINDOW_MIN
+        try:
+            retirement_legacy_views = _exposure_count(
+                "legacy",
+                event_name=LEGACY_RETIREMENT_EVENT_NAME,
+            )
+            retirement_exact = retirement_legacy_views is not None
+        except Exception as exc:
+            logger.warning("rollback-metrics: exact retirement count failed: %s", exc)
+            retirement_legacy_views = None
+            retirement_exact = False
+        retirement_exposure = {
+            "event_name": LEGACY_RETIREMENT_EVENT_NAME,
+            "legacy_views": retirement_legacy_views,
+            "exact": retirement_exact,
+            "window_minutes": window_minutes,
+        }
 
-    # ── Exposure (the §12.3 volume half) ────────────────────────────────
-    # Review #823 raised two defects in the first cut of this number, both of
-    # which made it a plausible-looking value with the wrong meaning — exactly
-    # the class DEBT-F exists to kill:
-    #
-    #   1. It summed next + legacy + untagged. A window that spans a cutover
-    #      therefore let traffic the OLD implementation served satisfy the
-    #      exposure floor of the code being evaluated.
-    #   2. It was summed over `analytics_rows`, which `_fetch_all` caps at
-    #      MAX_ROWS across EVERY route and event type (no route/event filter on
-    #      that fetch). Raising the table window to 90 days made that cap far
-    #      easier to reach — 20,179 rows already sit in the last 90 days against
-    #      a 50,000 ceiling — and past it, older qualifying page views are
-    #      dropped while the total still presents itself as cumulative.
-    #
-    # So the count is taken with scoped EXACT-count queries instead: filtered at
-    # the database on event_name + route + window (+ implementation), which is
-    # immune to the scan ceiling and is per-cohort by construction. Verified
-    # against production that PostgREST filters the JSON path — the `_Query`
-    # test stub answers any chain, so it cannot prove this syntax works.
-    exposure_cutoff = (now - timedelta(minutes=window_minutes)).isoformat()
+        return {
+            "route": route,
+            "match": match,
+            "match_coerced_from": match_coerced_from,
+            "window_minutes": window_minutes,
+            "window_minutes_requested": requested_window_minutes,
+            "window_clamped": window_clamped,
+            "windows": {
+                "table": window_minutes,
+                "table_max": ROLLBACK_TABLE_MAX_WINDOW_MIN,
+                "error_trigger": ROLLBACK_ERROR_WINDOW_MIN,
+                "vitals_trigger": ROLLBACK_VITALS_WINDOW_MIN,
+            },
+            "exposure": exposure,
+            "legacy_retirement_exposure": retirement_exposure,
+            "implementations": implementations,
+            "error_verdict": error_verdict,
+            "vitals_verdict": vitals_verdict,
+            "min_sample": {"views": ROLLBACK_MIN_VIEWS, "vitals": ROLLBACK_MIN_VITALS},
+            "scanned": {"analytics": len(analytics_rows), "errors": len(error_rows)},
+            "truncated": truncated,
+        }
 
-    def _exposure_count_one(
-        impl: str | None,
-        *,
-        prefix: bool,
-        event_name: str = "page_view",
-    ) -> int | None:
-        q = (
-            supabase_admin.table("analytics_events")
-            .select("id", count="exact")
-            .eq("event_name", event_name)
-            .gte("created_at", exposure_cutoff)
-        )
-        # DEBT-2026-07-29-L — two scoped exact counts (route itself, then the
-        # subtree) instead of one `or_` over a JSON path: `or_` filter strings
-        # are parsed by PostgREST and the `->>` operator inside them is exactly
-        # the kind of syntax the `_Query` test stub answers happily while
-        # production rejects it. Two `.eq`/`.like` calls use the same operators
-        # this endpoint already proved against production.
-        q = (q.like("event_data->>path", route_prefix + "%") if prefix
-             else q.eq("event_data->>path", route))
-        if impl is not None:
-            q = q.eq("event_data->>implementation", impl)
-        return q.limit(1).execute().count
-
-    def _exposure_count(
-        impl: str | None,
-        *,
-        event_name: str = "page_view",
-    ) -> int | None:
-        if route_prefix is None:
-            return _exposure_count_one(impl, prefix=False, event_name=event_name)
-        # Review #879 — `%` and `_` are LIKE wildcards. They are also legal path
-        # characters, and `_route_matches()` (which produces the TABLE numbers)
-        # treats them literally. PostgREST exposes no ESCAPE clause, so a route
-        # carrying either would make the exposure count include siblings the
-        # table excludes — two numbers on one screen disagreeing, which is the
-        # failure mode this whole block exists to prevent. Refuse the exact
-        # count instead: returning None drops to the scanned fallback, which is
-        # labelled a LOWER BOUND in the response and the panel.
-        if any(ch in route_prefix for ch in ("%", "_")):
-            return None
-        # Review #879 — `LIKE 'x/%'` also matches `x/` itself (`%` matches zero
-        # characters), so for a route that ALREADY ends in `/` the subtree query
-        # covers the route too. Adding an exact count on top double-counted it
-        # against a table that counts it once.
-        if route == route_prefix:
-            return _exposure_count_one(impl, prefix=True, event_name=event_name)
-        own = _exposure_count_one(impl, prefix=False, event_name=event_name)
-        if own is None:
-            return None
-        below = _exposure_count_one(impl, prefix=True, event_name=event_name)
-        return None if below is None else own + below
-
-    try:
-        exp_total = _exposure_count(None)
-        exp_next = _exposure_count("next")
-        exp_legacy = _exposure_count("legacy")
-        exposure_exact = None not in (exp_total, exp_next, exp_legacy)
-    except Exception as exc:
-        logger.warning("rollback-metrics: exact exposure count failed: %s", exc)
-        exposure_exact = False
-        exp_total = exp_next = exp_legacy = None
-
-    if not exposure_exact:
-        # Fall back to the scanned table, but say plainly that the number is a
-        # LOWER BOUND. A capped scan reported as a cumulative total is the
-        # second defect above; degrading to "at least N" keeps it honest.
-        exp_next = table_buckets["next"]["page_views"]
-        exp_legacy = table_buckets["legacy"]["page_views"]
-        exp_total = sum(b["page_views"] for b in table_buckets.values())
-
-    exposure = {
-        # `evaluated` is the number a cutover gate reads: the cohort under test.
-        "evaluated_implementation": "next",
-        "evaluated_views": exp_next,
-        "by_implementation": {
-            "next": exp_next,
-            "legacy": exp_legacy,
-            "untagged": (max(0, exp_total - exp_next - exp_legacy)
-                         if exposure_exact else table_buckets["untagged"]["page_views"]),
-        },
-        "all_views": exp_total,
-        # False → treat every number above as "at least this many".
-        "exact": bool(exposure_exact),
-        "window_minutes": window_minutes,
-    }
-
-    # Gate F retirement uses its own event namespace. It must never increase
-    # product foot-traffic, error-rate denominators or their legacy baseline.
-    # Keep the count exact and fail closed: unlike the operational rollback
-    # table, a lower bound cannot prove zero legitimate fallback traffic.
-    try:
-        retirement_legacy_views = _exposure_count(
-            "legacy",
-            event_name=LEGACY_RETIREMENT_EVENT_NAME,
-        )
-        retirement_exact = retirement_legacy_views is not None
-    except Exception as exc:
-        logger.warning("rollback-metrics: exact retirement count failed: %s", exc)
-        retirement_legacy_views = None
-        retirement_exact = False
-    retirement_exposure = {
-        "event_name": LEGACY_RETIREMENT_EVENT_NAME,
-        "legacy_views": retirement_legacy_views,
-        "exact": retirement_exact,
-        "window_minutes": window_minutes,
-    }
-
-    return {
-        "route": route,
-        # DEBT-2026-07-29-L — say which matching rule produced these numbers, so
-        # a logged measurement is reproducible after the default ever changes.
-        # `match_coerced_from` is set when the requested mode could not be
-        # honoured (review #879: prefix on `/` would match the whole site).
-        "match": match,
-        "match_coerced_from": match_coerced_from,
-        "window_minutes": window_minutes,
-        # DEBT-2026-07-22-F — `window_minutes` alone is ambiguous: it is the
-        # EFFECTIVE window, so a caller cannot tell a granted request from a
-        # clamped one without remembering what it sent. These two make it
-        # unmistakable at the point the number is read.
-        "window_minutes_requested": requested_window_minutes,
-        "window_clamped": window_clamped,
-        "windows": {
-            "table": window_minutes,
-            "table_max": ROLLBACK_TABLE_MAX_WINDOW_MIN,
-            "error_trigger": ROLLBACK_ERROR_WINDOW_MIN,
-            "vitals_trigger": ROLLBACK_VITALS_WINDOW_MIN,
-        },
-        # DEBT-2026-07-22-F — the "≥N interactions" half of the §12.3 gate. No
-        # field used to carry it, so the soak day-log tracked the elapsed-days
-        # half and never this one. See _exposure() for why it is NOT a sum over
-        # the scanned table.
-        "exposure": exposure,
-        "legacy_retirement_exposure": retirement_exposure,
-        "implementations": implementations,
-        "error_verdict": error_verdict,
-        "vitals_verdict": vitals_verdict,
-        "min_sample": {"views": ROLLBACK_MIN_VIEWS, "vitals": ROLLBACK_MIN_VITALS},
-        "scanned": {"analytics": len(analytics_rows), "errors": len(error_rows)},
-        "truncated": truncated,
-    }
+    return await asyncio.to_thread(_load)
 
 
 def _gate_f_cutover_at(value: str) -> datetime:
@@ -921,107 +866,110 @@ async def gate_f_legacy_active_session_drain(
     cutoff_iso = cutoff.isoformat()
     observed_at = datetime.now(timezone.utc).isoformat()
 
-    surfaces: dict[str, dict] = {}
-    try:
-        for surface, table in GATE_F_STATEFUL_PLAYER_TABLES:
-            active_total = _gate_f_exact_active_count(table)
-            legacy_live = _gate_f_exact_active_count(
-                table, affinity="legacy", resume_after=observed_at,
-            )
-            unclaimed_live = _gate_f_exact_active_count(
-                table, affinity=None, resume_after=observed_at,
-            )
-            next_live = _gate_f_exact_active_count(
-                table, affinity="next", resume_after=observed_at,
-            )
-            missing_expiry = _gate_f_exact_active_count(
-                table, missing_resume_expiry=True,
-            )
-            blockers = legacy_live + unclaimed_live + missing_expiry
-            expired_audit_rows = active_total - (
-                legacy_live + unclaimed_live + next_live + missing_expiry
-            )
-            if expired_audit_rows < 0:
-                raise RuntimeError(f"{table}: inconsistent exact counts")
-            surfaces[surface] = {
-                "table": table,
-                "active_status": "in_progress",
-                "active_total": active_total,
-                "legacy_unexpired": legacy_live,
-                "unclaimed_unexpired": unclaimed_live,
-                "next_unexpired": next_live,
-                "missing_resume_expires_at": missing_expiry,
-                "expired_audit_rows": expired_audit_rows,
-                "legacy_blocking": blockers,
-                "exact": True,
-            }
-        for surface, table in GATE_F_AFFINITY_PLAYER_TABLES:
-            legacy_pending = _gate_f_exact_affinity_count(
-                table,
-                status="pending",
-                affinity="legacy",
-                lease_after=observed_at,
-            )
-            legacy_in_progress = _gate_f_exact_affinity_count(
-                table,
-                status="in_progress",
-                affinity="legacy",
-                lease_after=observed_at,
-            )
-            unclaimed_in_progress = _gate_f_exact_affinity_count(
-                table,
-                status="in_progress",
-                affinity=None,
-                lease_after=observed_at,
-            )
-            missing_lease = sum(
-                _gate_f_exact_affinity_count(
+    def _load():
+        surfaces: dict[str, dict] = {}
+        try:
+            for surface, table in GATE_F_STATEFUL_PLAYER_TABLES:
+                active_total = _gate_f_exact_active_count(table)
+                legacy_live = _gate_f_exact_active_count(
+                    table, affinity="legacy", resume_after=observed_at,
+                )
+                unclaimed_live = _gate_f_exact_active_count(
+                    table, affinity=None, resume_after=observed_at,
+                )
+                next_live = _gate_f_exact_active_count(
+                    table, affinity="next", resume_after=observed_at,
+                )
+                missing_expiry = _gate_f_exact_active_count(
+                    table, missing_resume_expiry=True,
+                )
+                blockers = legacy_live + unclaimed_live + missing_expiry
+                expired_audit_rows = active_total - (
+                    legacy_live + unclaimed_live + next_live + missing_expiry
+                )
+                if expired_audit_rows < 0:
+                    raise RuntimeError(f"{table}: inconsistent exact counts")
+                surfaces[surface] = {
+                    "table": table,
+                    "active_status": "in_progress",
+                    "active_total": active_total,
+                    "legacy_unexpired": legacy_live,
+                    "unclaimed_unexpired": unclaimed_live,
+                    "next_unexpired": next_live,
+                    "missing_resume_expires_at": missing_expiry,
+                    "expired_audit_rows": expired_audit_rows,
+                    "legacy_blocking": blockers,
+                    "exact": True,
+                }
+            for surface, table in GATE_F_AFFINITY_PLAYER_TABLES:
+                legacy_pending = _gate_f_exact_affinity_count(
                     table,
-                    status=status,
-                    affinity=affinity,
-                    missing_lease_expiry=True,
+                    status="pending",
+                    affinity="legacy",
+                    lease_after=observed_at,
                 )
-                for status, affinity in (
-                    ("pending", "legacy"),
-                    ("in_progress", "legacy"),
-                    ("in_progress", None),
-                    ("pending", "next"),
-                    ("in_progress", "next"),
+                legacy_in_progress = _gate_f_exact_affinity_count(
+                    table,
+                    status="in_progress",
+                    affinity="legacy",
+                    lease_after=observed_at,
                 )
-            )
-            blockers = (
-                legacy_pending + legacy_in_progress
-                + unclaimed_in_progress + missing_lease
-            )
-            surfaces[surface] = {
-                "table": table,
-                "blocking_renderer_affinities": ["legacy", None],
-                "active_statuses": ["pending", "in_progress"],
-                "legacy_pending": legacy_pending,
-                "legacy_in_progress": legacy_in_progress,
-                "unclaimed_in_progress": unclaimed_in_progress,
-                "missing_renderer_lease": missing_lease,
-                "legacy_blocking": blockers,
-                "exact": True,
-            }
-    except Exception as exc:
-        logger.warning("Gate F active-session drain query failed: %s", exc)
-        raise HTTPException(
-            500,
-            "Không thể xác minh exact active-session drain cho Gate F",
-        ) from exc
+                unclaimed_in_progress = _gate_f_exact_affinity_count(
+                    table,
+                    status="in_progress",
+                    affinity=None,
+                    lease_after=observed_at,
+                )
+                missing_lease = sum(
+                    _gate_f_exact_affinity_count(
+                        table,
+                        status=status,
+                        affinity=affinity,
+                        missing_lease_expiry=True,
+                    )
+                    for status, affinity in (
+                        ("pending", "legacy"),
+                        ("in_progress", "legacy"),
+                        ("in_progress", None),
+                        ("pending", "next"),
+                        ("in_progress", "next"),
+                    )
+                )
+                blockers = (
+                    legacy_pending + legacy_in_progress
+                    + unclaimed_in_progress + missing_lease
+                )
+                surfaces[surface] = {
+                    "table": table,
+                    "blocking_renderer_affinities": ["legacy", None],
+                    "active_statuses": ["pending", "in_progress"],
+                    "legacy_pending": legacy_pending,
+                    "legacy_in_progress": legacy_in_progress,
+                    "unclaimed_in_progress": unclaimed_in_progress,
+                    "missing_renderer_lease": missing_lease,
+                    "legacy_blocking": blockers,
+                    "exact": True,
+                }
+        except Exception as exc:
+            logger.warning("Gate F active-session drain query failed: %s", exc)
+            raise HTTPException(
+                500,
+                "Không thể xác minh exact active-session drain cho Gate F",
+            ) from exc
 
-    legacy_blocking_total = sum(row["legacy_blocking"] for row in surfaces.values())
-    return {
-        "schema_version": 4,
-        "cutover_at": cutoff_iso,
-        "observed_at": observed_at,
-        "exact": True,
-        "stateful_legacy_drain_zero": legacy_blocking_total == 0,
-        "legacy_blocking_total": legacy_blocking_total,
-        "surfaces": surfaces,
-        "retirement_decision": "pending-additional-gate-f-evidence",
-    }
+        legacy_blocking_total = sum(row["legacy_blocking"] for row in surfaces.values())
+        return {
+            "schema_version": 4,
+            "cutover_at": cutoff_iso,
+            "observed_at": observed_at,
+            "exact": True,
+            "stateful_legacy_drain_zero": legacy_blocking_total == 0,
+            "legacy_blocking_total": legacy_blocking_total,
+            "surfaces": surfaces,
+            "retirement_decision": "pending-additional-gate-f-evidence",
+        }
+
+    return await asyncio.to_thread(_load)
 
 
 _BACKEND_5XX_PAGE_SIZE = 1000
@@ -1266,36 +1214,35 @@ async def error_log_stats(authorization: str | None = Header(default=None)):
     iso_24h = (now - timedelta(hours=24)).isoformat()
     iso_7d  = (now - timedelta(days=7)).isoformat()
 
-    # Use PostgREST's exact count (Content-Range), NOT len(res.data): a bare
-    # select is capped at 1000 rows by default, so len() silently maxed the
-    # cards at 1000 once error_logs grew past that (prod showed "1000" for a
-    # 1549-row table). head=True returns only the count, no row payload.
-    def _count(q) -> int:
-        try:
-            res = q.execute()
-            return res.count or 0
-        except Exception:
-            return 0
+    def _load():
+        def _count(q) -> int:
+            try:
+                res = q.execute()
+                return res.count or 0
+            except Exception:
+                return 0
 
-    total = _count(supabase_admin.table("error_logs").select("id", count="exact", head=True))
-    undismissed = _count(
-        supabase_admin.table("error_logs").select("id", count="exact", head=True).is_("dismissed_at", "null")
-    )
-    last_24h = _count(
-        supabase_admin.table("error_logs").select("id", count="exact", head=True).gte("occurred_at", iso_24h)
-    )
-    last_7d = _count(
-        supabase_admin.table("error_logs").select("id", count="exact", head=True).gte("occurred_at", iso_7d)
-    )
-    backend_5xx_24h = await asyncio.to_thread(_compute_backend_5xx_24h, now)
+        total = _count(supabase_admin.table("error_logs").select("id", count="exact", head=True))
+        undismissed = _count(
+            supabase_admin.table("error_logs").select("id", count="exact", head=True).is_("dismissed_at", "null")
+        )
+        last_24h = _count(
+            supabase_admin.table("error_logs").select("id", count="exact", head=True).gte("occurred_at", iso_24h)
+        )
+        last_7d = _count(
+            supabase_admin.table("error_logs").select("id", count="exact", head=True).gte("occurred_at", iso_7d)
+        )
+        backend_5xx_24h = _compute_backend_5xx_24h(now)
 
-    return {
-        "total":           total,
-        "undismissed":     undismissed,
-        "last_24h":        last_24h,
-        "last_7d":         last_7d,
-        "backend_5xx_24h": backend_5xx_24h,
-    }
+        return {
+            "total":           total,
+            "undismissed":     undismissed,
+            "last_24h":        last_24h,
+            "last_7d":         last_7d,
+            "backend_5xx_24h": backend_5xx_24h,
+        }
+
+    return await asyncio.to_thread(_load)
 
 
 @_admin_router.post("/{log_id}/dismiss")

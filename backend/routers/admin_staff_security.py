@@ -13,6 +13,7 @@ to the same service (FR-007). The database rules live in migration 332's
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 
@@ -242,15 +243,19 @@ async def admin_staff_security_audit(
     empty list."""
     await require_admin(authorization)
     target = _target_id(user_id)
-    try:
-        rows = staff_security.security_history(_db(), target, limit=limit)
-    except Exception as exc:
-        logger.error("[staff_security] history read failed target=%s: %r", target, exc)
-        # A 5xx detail keeps its shape only with ``error_code`` (services/errors.py).
-        raise HTTPException(
-            503, {"error_code": "lookup_failed", "message": staff_security.HISTORY_LOOKUP_FAILED_MESSAGE},
-        ) from None
-    return {"rows": rows, "lookup_failed": False}
+
+    def _load():
+        try:
+            rows = staff_security.security_history(_db(), target, limit=limit)
+        except Exception as exc:
+            logger.error("[staff_security] history read failed target=%s: %r", target, exc)
+            # A 5xx detail keeps its shape only with ``error_code`` (services/errors.py).
+            raise HTTPException(
+                503, {"error_code": "lookup_failed", "message": staff_security.HISTORY_LOOKUP_FAILED_MESSAGE},
+            ) from None
+        return {"rows": rows, "lookup_failed": False}
+
+    return await asyncio.to_thread(_load)
 
 
 def _reban_if_still_suspended(db, target: str) -> None:
