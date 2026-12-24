@@ -386,9 +386,19 @@ def _prepare_mock_speaking_create_sync(
     mock_sitting = mock_exam_service.validate_sitting_for_speaking(sitting_id, user_id)
     mock_exam = mock_exam_service.get_published_exam_by_id(mock_sitting["mock_exam_id"])
     server_topic = mock_exam_service.resolve_mock_speaking_topic(mock_exam, part)
-    if part == 2 and not server_topic and (requested_topic is None or requested_topic.strip().lower() in ("", "general")):
-        raise mock_exam_service.SittingConflictError(
-            "Đề thi thử chưa có chủ đề Speaking Part 2."
+    if part == 2 and not server_topic and (requested_topic or "").strip().lower() in ("", "general"):
+        # An older exam without a Part 2 topic. The learner has already recorded
+        # Part 1 and the admin can no longer edit a sat exam, so never stop here:
+        # use the first Part 1 topic, as before 847.
+        part1_topic = mock_exam_service.resolve_mock_speaking_topic(mock_exam, 1)
+        if not part1_topic:
+            raise mock_exam_service.SittingConflictError(
+                "Đề thi thử chưa có chủ đề Speaking Part 2."
+            )
+        server_topic = part1_topic.split("|||")[0]
+        logger.warning(
+            "[mock-exam] exam has no Speaking Part 2 topic; using its first Part 1 topic exam_id=%s sitting=%s",
+            (mock_exam or {}).get("id"), sitting_id,
         )
     decision = mock_exam_service.resolve_mock_speaking_action(sitting_id, user_id)
     if decision["action"] == "already_submitted":

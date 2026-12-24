@@ -900,21 +900,58 @@ def test_reconcile_chunks_ids_for_the_url_not_just_the_rows():
     )
 
 
-def test_a_valid_assignment_entitles_its_own_mode():
+def _create_test_part_session(monkeypatch, item_id):
+    """POST /sessions as a learner whose access code does not cover test_part."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+    from routers import sessions as mod
+
+    class _PassedGate(Exception):
+        """Raised by the first step after the mode gate."""
+
+    seen = []
+
+    def _refuse(_user_id, mode):
+        seen.append(("permission", mode))
+        raise HTTPException(status_code=403, detail="no permission")
+
+    def _next_step(*_args):
+        raise _PassedGate
+
+    monkeypatch.setattr(mod, "get_supabase_user", AsyncMock(return_value={"id": "u-1"}))
+    monkeypatch.setattr(mod, "_require_active", lambda _user_id: None)
+    monkeypatch.setattr(
+        mod, "validate_class_item_for_session",
+        lambda *_a, **_k: seen.append(("assignment", item_id)),
+    )
+    monkeypatch.setattr(mod, "_require_permission", _refuse)
+    monkeypatch.setattr(mod, "_resolve_full_test_attempt_id", _next_step)
+    body = mod.CreateSessionBody(
+        mode="test_part", part=2, topic="A trip", class_assignment_item_id=item_id,
+    )
+    try:
+        asyncio.run(mod.create_session(body, authorization="Bearer t"))
+    except HTTPException as exc:
+        return exc.status_code, seen
+    except _PassedGate:
+        return "past the gate", seen
+    raise AssertionError("neither the mode gate nor the step after it was reached")
+
+
+def test_a_valid_assignment_entitles_its_own_mode(monkeypatch):
     """Access codes are scoped per mode. A student holding only practice_single
     who is given a test_part task was counted as assigned, could see it, and got
     403 every time they opened it — homework they can see and can never do. The
     teacher assigning it is the authorisation (same bridge as Writing)."""
-    import inspect
-    from routers import sessions as mod
-    src = inspect.getsource(mod.create_session)
+    outcome, seen = _create_test_part_session(monkeypatch, "item-1")
+    assert seen == [("assignment", "item-1")]
+    assert outcome == "past the gate"
 
-    entitle = src.index("entitled_by_assignment = False")
-    guard = src.index("if not entitled_by_assignment:")
-    assert entitle < guard, "validation must run before the permission gate"
-    assert "_require_permission(user_id, body.mode)" in src[guard:], (
-        "the mode gate must still apply to sessions with no class assignment"
-    )
+
+def test_the_mode_gate_still_applies_without_a_class_assignment(monkeypatch):
+    assert _create_test_part_session(monkeypatch, None) == (403, [("permission", "test_part")])
 
 
 # ── vòng 5 ──────────────────────────────────────────────────────────────
