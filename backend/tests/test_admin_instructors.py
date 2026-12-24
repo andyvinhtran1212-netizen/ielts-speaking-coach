@@ -23,13 +23,14 @@ class _R:
 
 
 class _Q:
-    def __init__(self, t, store): self.t = t; self.s = store; self.f = []; self.op = "select"
+    def __init__(self, t, store): self.t = t; self.s = store; self.f = []; self.op = "select"; self._range = None
     def select(self, *a, **k): self.op = "select"; return self
     def eq(self, c, v): self.f.append(("eq", c, v)); return self
     def in_(self, c, vs): self.f.append(("in", c, [str(x) for x in vs])); return self
     def is_(self, c, v): self.f.append(("is", c, v)); return self
     def limit(self, *a, **k): return self
     def order(self, *a, **k): return self
+    def range(self, s, e): self._range = (int(s), int(e)); return self
     def _match(self, row):
         for op, c, v in self.f:
             rv = row.get(c)
@@ -38,7 +39,11 @@ class _Q:
             if op == "is" and v == "null" and rv is not None: return False
         return True
     def execute(self):
-        return _R([dict(r) for r in self.s.get(self.t, []) if self._match(r)])
+        rows = [dict(r) for r in self.s.get(self.t, []) if self._match(r)]
+        if self._range is not None:
+            s, e = self._range
+            rows = rows[s:e + 1]
+        return _R(rows)
 
 
 class _SB:

@@ -16,13 +16,10 @@ writing grading does NOT write ai_usage_logs (§0b⑤), so that source would be 
 
 from __future__ import annotations
 
-import asyncio
-
 from fastapi import APIRouter, Header
 
 from database import supabase_admin
 from routers.admin import require_admin
-from services.instructor_access import instructor_owned_essay_ids
 
 router = APIRouter(prefix="/admin/instructors", tags=["admin"])
 
@@ -40,7 +37,8 @@ async def list_instructor_metrics(authorization: str | None = Header(None)):
     """Per-instructor oversight metrics. Admin-only (direct aggregate).
 
     Mục 857 · D-1091: batched across all instructors with chunked IN filters
-    and full pagination (no N+1 per instructor, no 1,000-row truncation)."""
+    and full pagination (no N+1 per instructor, no 1,000-row truncation),
+    matching instructor_owned_essay_ids 2-branch derivation verbatim."""
     from services.supabase_paging import fetch_all
     from services.writing_self_practice import filter_committed_essays, is_missing_column_error
 
@@ -81,28 +79,63 @@ async def list_instructor_metrics(authorization: str | None = Header(None)):
             if owner:
                 prompt_count[owner] = prompt_count.get(owner, 0) + 1
 
-    # Owned essays — SAME 2-branch derivation as instructor_owned_essay_ids:
-    # (a) writing_essays.assignment_id in assignments created by instructor
-    # (b) writing_essays.student_id in students owned by instructor
-    assignment_owner: dict[str, str] = {}
+    # Owned essays — EXACT 2-branch derivation of instructor_owned_essay_ids:
+    # (a) writing_assignments.assigned_by = X → .essay_id
+    # (b) writing_essays.student_id ∈ students(instructor_id = X) and not is_self_practice
+    # (no deleted_at filter, matching instructor_owned_essay_ids verbatim).
+    owned_by_inst: dict[str, set[str]] = {iid: set() for iid in inst_ids}
     for chunk in _chunks(inst_ids):
         for a in fetch_all(
-            lambda c=chunk: supabase_admin.table("writing_assignments").select("id, created_by").in_("created_by", c).order("id")
+            lambda c=chunk: (
+                supabase_admin.table("writing_assignments")
+                .select("essay_id, assigned_by")
+                .in_("assigned_by", c)
+                .order("id")
+            )
         ):
-            if a.get("id") and a.get("created_by"):
-                assignment_owner[str(a["id"])] = str(a["created_by"])
+            eid = a.get("essay_id")
+            owner = str(a.get("assigned_by") or "")
+            if eid and owner in owned_by_inst:
+                owned_by_inst[owner].add(str(eid))
 
-    owned_by_inst: dict[str, set[str]] = {iid: set() for iid in inst_ids}
-    all_essay_rows: dict[str, dict] = {}
-
-    def _select_essays(col: str, chunk: list[str]) -> list[dict]:
+    def _select_student_essays(chunk: list[str]) -> list[dict]:
         try:
             return fetch_all(
                 lambda: (
                     supabase_admin.table("writing_essays")
-                    .select(f"id, status, regrade_count, self_practice_committed, {col}")
-                    .in_(col, chunk)
-                    .is_("deleted_at", "null")
+                    .select("id, student_id, is_self_practice")
+                    .in_("student_id", chunk)
+                    .order("id")
+                )
+            )
+        except Exception as exc:
+            if not is_missing_column_error(exc, "is_self_practice"):
+                raise
+            return fetch_all(
+                lambda: (
+                    supabase_admin.table("writing_essays")
+                    .select("id, student_id")
+                    .in_("student_id", chunk)
+                    .order("id")
+                )
+            )
+
+    for chunk in _chunks(sorted(student_owner.keys())):
+        for r in _select_student_essays(chunk):
+            if r.get("id") and not r.get("is_self_practice"):
+                owner = student_owner.get(str(r.get("student_id") or ""))
+                if owner and owner in owned_by_inst:
+                    owned_by_inst[owner].add(str(r["id"]))
+
+    all_owned_ids = sorted({eid for s in owned_by_inst.values() for eid in s})
+
+    def _select_essay_metrics(chunk: list[str]) -> list[dict]:
+        try:
+            return fetch_all(
+                lambda: (
+                    supabase_admin.table("writing_essays")
+                    .select("id, status, regrade_count, self_practice_committed")
+                    .in_("id", chunk)
                     .order("id")
                 )
             )
@@ -112,39 +145,27 @@ async def list_instructor_metrics(authorization: str | None = Header(None)):
             return fetch_all(
                 lambda: (
                     supabase_admin.table("writing_essays")
-                    .select(f"id, status, regrade_count, {col}")
-                    .in_(col, chunk)
-                    .is_("deleted_at", "null")
+                    .select("id, status, regrade_count")
+                    .in_("id", chunk)
                     .order("id")
                 )
             )
 
-    for chunk in _chunks(list(assignment_owner.keys())):
-        for e in filter_committed_essays(_select_essays("assignment_id", chunk)):
-            eid = str(e["id"])
-            all_essay_rows[eid] = e
-            owner = assignment_owner.get(str(e.get("assignment_id") or ""))
-            if owner and owner in owned_by_inst:
-                owned_by_inst[owner].add(eid)
-
-    for chunk in _chunks(list(student_owner.keys())):
-        for e in filter_committed_essays(_select_essays("student_id", chunk)):
-            eid = str(e["id"])
-            all_essay_rows[eid] = e
-            owner = student_owner.get(str(e.get("student_id") or ""))
-            if owner and owner in owned_by_inst:
-                owned_by_inst[owner].add(eid)
+    all_essay_rows: dict[str, dict] = {}
+    for chunk in _chunks(all_owned_ids):
+        for e in filter_committed_essays(_select_essay_metrics(chunk)):
+            all_essay_rows[str(e["id"])] = e
 
     # GV-1a SPEND-analytics exception: read BASE table writing_feedback (ALL versions).
     fb_by_essay: dict[str, tuple[int, float]] = {}
-    all_essay_ids = sorted(all_essay_rows.keys())
-    for chunk in _chunks(all_essay_ids):
+    for chunk in _chunks(all_owned_ids):
         for f in fetch_all(
             lambda c=chunk: (
                 supabase_admin.table("writing_feedback")
                 .select("essay_id, tokens_input, tokens_output, cost_usd")
                 .in_("essay_id", c)
                 .order("essay_id")
+                .order("id")
             )
         ):
             eid = str(f.get("essay_id") or "")

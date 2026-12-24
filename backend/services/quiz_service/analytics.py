@@ -1188,19 +1188,21 @@ def student_mistakes(user_id: str, skill_area: str | None = None) -> dict:
         else:
             slot["wrong_times"] += 1
 
-    # Mục 857 · D-1091: batch-read quiz_questions in chunks of 100 (both bank_ids
-    # and qids) with full pagination so >1,000 rows are never truncated, then
-    # filter strictly to exact (bank_id, qid) pairs present in by_q.
+    # Mục 857 · D-1091: batch-read quiz_questions in small bank chunks (20) with
+    # only the qids belonging to those banks (100/chunk) so URLs stay short and
+    # cross-product bloat is avoided, with full pagination and exact (bank_id, qid)
+    # filtering.
     from services.supabase_paging import fetch_all
 
     questions: dict[tuple[str, str], dict] = {}
     wanted_pairs = set(by_q.keys())
     all_bank_ids = sorted({k[0] for k in wanted_pairs})
-    all_qids = sorted({k[1] for k in wanted_pairs})
-    for bi in range(0, len(all_bank_ids), 100):
-        b_chunk = all_bank_ids[bi:bi + 100]
-        for qi in range(0, len(all_qids), 100):
-            q_chunk = all_qids[qi:qi + 100]
+    for bi in range(0, len(all_bank_ids), 20):
+        b_chunk = all_bank_ids[bi:bi + 20]
+        b_set = set(b_chunk)
+        chunk_qids = sorted({q for b, q in wanted_pairs if b in b_set})
+        for qi in range(0, len(chunk_qids), 100):
+            q_chunk = chunk_qids[qi:qi + 100]
             try:
                 rows = fetch_all(
                     lambda b=b_chunk, q=q_chunk: (

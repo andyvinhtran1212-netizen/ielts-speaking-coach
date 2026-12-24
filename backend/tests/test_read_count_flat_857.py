@@ -177,20 +177,66 @@ def test_list_open_exams_context_reads_student_cohorts_once():
     assert counts[2] == counts[20] == 1
 
 
+def test_student_mistakes_filters_exact_bank_qid_cross_pairs():
+    attempts = [
+        {"user_id": "u1", "bank_id": "b0", "qid": "q1", "is_correct": False,
+         "created_at": "2026-12-24T00:00:00Z", "session_id": "s0"},
+        {"user_id": "u1", "bank_id": "b1", "qid": "q2", "is_correct": False,
+         "created_at": "2026-12-24T00:00:01Z", "session_id": "s1"},
+    ]
+    # (b0, q2) collides on BOTH bank_id=b0 and qid=q2 individually, but is NOT a wanted pair
+    questions = [
+        {"bank_id": "b0", "qid": "q1", "item_key": "k0", "prompt": "P0", "hint": None,
+         "input": "mcq", "type": "mcq", "skill": "vocab", "options": ["A", "B"], "segments": None,
+         "answer": 0, "accept": None, "explain": "ok", "grammar_article_slug": None},
+        {"bank_id": "b1", "qid": "q2", "item_key": "k1", "prompt": "P1", "hint": None,
+         "input": "mcq", "type": "mcq", "skill": "vocab", "options": ["A", "B"], "segments": None,
+         "answer": 0, "accept": None, "explain": "ok", "grammar_article_slug": None},
+        {"bank_id": "b0", "qid": "q2", "item_key": "k-bad", "prompt": "BAD-CROSS", "hint": None,
+         "input": "mcq", "type": "mcq", "skill": "vocab", "options": ["A", "B"], "segments": None,
+         "answer": 0, "accept": None, "explain": "ok", "grammar_article_slug": None},
+    ]
+    banks = [
+        {"id": "b0", "title": "Bank 0", "code": "B0", "skill_area": "vocab"},
+        {"id": "b1", "title": "Bank 1", "code": "B1", "skill_area": "vocab"},
+    ]
+    db = _CountingDB({
+        "quiz_attempts": attempts,
+        "quiz_banks": banks,
+        "quiz_questions": questions,
+        "quiz_word_stats": [],
+        "quiz_sessions": [],
+    })
+    with patch.object(quiz_analytics, "supabase_admin", db), \
+         patch.object(quiz_analytics, "_attach_article_urls", lambda _r: None):
+        res = quiz_analytics.student_mistakes("u1")
+    got_pairs = {
+        (item["bank_id"], q["qid"])
+        for item in res["items"]
+        for q in item["questions"]
+    }
+    assert got_pairs == {("b0", "q1"), ("b1", "q2")}
+
+
 def test_admin_instructors_batched_flat_reads_and_exact_metrics():
     counts = {}
     for n in (2, 20):
         users = [{"id": f"inst-{i}", "email": f"i{i}@aver.local", "display_name": f"I{i}", "role": "instructor"} for i in range(n)]
         students = [{"id": f"st-{i}", "instructor_id": f"inst-{i}"} for i in range(n)]
         prompts = [{"id": f"pr-{i}", "created_by": f"inst-{i}"} for i in range(n)]
-        assigns = [{"id": f"wa-{i}", "created_by": f"inst-{i}"} for i in range(n)]
+        assigns = [{"id": f"wa-{i}", "assigned_by": f"inst-{i}", "essay_id": f"es-{i}"} for i in range(n)]
         essays = [
-            {"id": f"es-{i}", "assignment_id": f"wa-{i}", "student_id": f"st-{i}",
+            {"id": f"es-{i}", "student_id": f"st-{i}",
              "status": "delivered", "regrade_count": 1 if i == 0 else 0,
-             "self_practice_committed": True, "deleted_at": None}
+             "is_self_practice": False, "self_practice_committed": True,
+             "deleted_at": "2026-12-20T00:00:00Z" if i == 1 else None}
             for i in range(n)
+        ] + [
+            {"id": "es-sp-0", "student_id": "st-0",
+             "status": "delivered", "regrade_count": 2,
+             "is_self_practice": True, "self_practice_committed": True, "deleted_at": None}
         ]
-        fb = [{"essay_id": f"es-{i}", "tokens_input": 10, "tokens_output": 5, "cost_usd": 0.25} for i in range(n)]
+        fb = [{"id": f"fb-{i}", "essay_id": f"es-{i}", "tokens_input": 10, "tokens_output": 5, "cost_usd": 0.25} for i in range(n)]
         db = _CountingDB({
             "users": users,
             "students": students,
@@ -205,6 +251,7 @@ def test_admin_instructors_batched_flat_reads_and_exact_metrics():
         assert len(res) == n
         assert res[0]["students"] == 1 and res[0]["prompts"] == 1
         assert res[0]["graded"] == 1 and res[0]["regraded"] == 1 and res[0]["tokens"] == 15 and res[0]["cost_usd"] == 0.25
-        assert res[1]["regraded"] == 0
+        # Parity with instructor_owned_essay_ids: deleted_at is NOT filtered out, is_self_practice IS excluded
+        assert res[1]["graded"] == 1 and res[1]["regraded"] == 0
         counts[n] = len(db.calls)
     assert counts[2] == counts[20]
