@@ -29,6 +29,7 @@ import { readAttention as readSharedAttention } from '@/lib/admin-attention-cach
 import { useAuth } from '@/lib/auth/auth-provider';
 import { getBrowserJson } from '@/lib/browser-api';
 
+import { AiGrader1hCardLoader } from './ai-grader-1h-card';
 import { Backend5xxCardLoader } from './backend-5xx-card';
 
 type Load = { kind: 'loading' } | { kind: 'error'; at: Date } | { kind: 'ready'; data: Attention; inactiveDays: number | null; at: Date };
@@ -136,9 +137,12 @@ export function AdminTodo() {
         <button type="button" className="btn-secondary" onClick={() => { setStatsRead((n) => n + 1); void refresh(true); }}>Làm mới</button>
       </header>
 
-      {/* Item 396: its own read, so a failed stats call breaks only this card. */}
-      <section className="todo-block" aria-label="Lỗi máy chủ">
-        <div className="db-attention"><Backend5xxCardLoader key={statsRead} /></div>
+      {/* Item 396 + item 156: each card owns its read, so a failed call breaks only that card. */}
+      <section className="todo-block" aria-label="Lỗi máy chủ và máy chấm">
+        <div className="db-attention">
+          <Backend5xxCardLoader key={`5xx-${statsRead}`} />
+          <AiGrader1hCardLoader key={`ai-${statsRead}`} />
+        </div>
       </section>
 
       {load.kind === 'loading' ? <p className="todo-muted" role="status">Đang tải việc cần làm…</p> : null}
