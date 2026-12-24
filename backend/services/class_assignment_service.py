@@ -815,7 +815,7 @@ def change_assignment_due_at(
       với lần đổi hạn không lọt qua khe giữa hai request.
     """
     rows = (db.table("class_assignments")
-            .select("id, cohort_id, due_at, status, title, skill, content_config")
+            .select("id, cohort_id, due_at, status, title, skill, recipient_scope, content_config")
             .eq("id", assignment_id).limit(1).execute().data) or []
     if not rows or rows[0].get("cohort_id") != cohort_id:
         raise DueChangeRefused("Không tìm thấy bài giao của lớp này.")
@@ -914,9 +914,66 @@ def change_assignment_due_at(
             # Tên đọc sẵn ở đầu hàm — trả kèm để nơi gọi chép vào nhật ký mà
             # không phải đọc lại bảng lần nữa.
             "assignment_title": asg.get("title"),
+            "status": asg.get("status"),
+            "recipient_scope": asg.get("recipient_scope"),
             # Mốc lượt ghi THẬT — nhật ký dùng nó thay cho giờ chèn dòng.
             "changed_at": changed_at,
             "submitted_count": len(submitted)}
+
+
+def count_missing_assignment_students(
+    db,
+    *,
+    assignment_id: str,
+    cohort_id: str,
+    status: Optional[str],
+    recipient_scope: Optional[str],
+    due_at: Optional[str],
+    now: Optional[datetime] = None,
+) -> int:
+    """Count cohort learners (by ``students.cohort_id``, mig 193 — including
+    unactivated accounts) who still lack a ``class_assignment_items`` row.
+
+    Returns 0 whenever the assignment cannot be backfilled for the whole class
+    after the change: non-published, subset scope, archived cohort, or due_at
+    already past. Pages all reads so cohorts >1,000 rows remain exact.
+    """
+    if (status or "") != "published":
+        return 0
+    if (recipient_scope or "class") != "class":
+        return 0
+    now_dt = now or datetime.now(timezone.utc)
+    if due_at is not None and str(due_at).strip() != "":
+        due_dt = _at(due_at)
+        if due_dt is None or due_dt <= now_dt:
+            return 0
+
+    from services.class_archive_service import is_cohort_archived
+    cohort_rows = (
+        db.table("cohorts")
+        .select("id, is_active, archived_at")
+        .eq("id", cohort_id)
+        .limit(1)
+        .execute()
+        .data
+    ) or []
+    if not cohort_rows or is_cohort_archived(cohort_rows[0]):
+        return 0
+
+    student_rows = _paged(
+        db, "students", "id",
+        lambda q: q.eq("cohort_id", cohort_id),
+    )
+    cohort_student_ids = {str(r["id"]) for r in student_rows if r.get("id")}
+    if not cohort_student_ids:
+        return 0
+
+    item_rows = _paged(
+        db, "class_assignment_items", "id, student_id",
+        lambda q: q.eq("assignment_id", assignment_id),
+    )
+    existing_student_ids = {str(r["student_id"]) for r in item_rows if r.get("student_id")}
+    return len(cohort_student_ids - existing_student_ids)
 
 
 class ReturnNotPossible(Exception):

@@ -88,8 +88,7 @@ describe('dây nối ở trang', () => {
   test('khung ĐANG MỞ được nạp lại sau khi đổi hạn', () => {
     assert.match(HW, /if \(logOpen\) void loadLog\(\);/);
   });
-  test('hai đường ghi đều nói ra khi nhật ký hụt', () => {
-    assert.match(HW, /result\?\.audit_logged === false\) setBanner\(\{ kind: 'error', text: 'Đã đổi hạn nhưng không ghi được nhật ký thao tác\.' \}\)/);
+  test('đường trả bài nói ra khi nhật ký hụt (đường đổi hạn đã chuyển sang Vitest — TESTPOLICY-0057)', () => {
     assert.match(SUB, /result\?\.audit_logged === false\) setBanner\(\{ kind: 'error', text: 'Đã trả bài nhưng không ghi được nhật ký thao t/);
   });
 });

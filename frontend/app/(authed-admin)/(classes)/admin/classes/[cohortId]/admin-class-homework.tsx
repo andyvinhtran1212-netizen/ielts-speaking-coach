@@ -176,6 +176,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   const [coursePreviewError, setCoursePreviewError] = useState('');
   const [dueEditor, setDueEditor] = useState<DueDraft | null>(null);
   const [backfill, setBackfill] = useState<BackfillState>(null);
+  const [missingBackfill, setMissingBackfill] = useState<ClassAssignment | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState>(null);
   const [actionLog, setActionLog] = useState<ActionLogPayload | null>(null);
   const [logOpen, setLogOpen] = useState(false);
@@ -222,7 +223,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
 
   useEffect(() => {
     setAssignments(null); setError(null); setReconcileFailed(false); setMembershipDegraded(false); setBanner(null); setLoading(false);
-    setSearch(''); setStatus('all'); setEditor(null); setDueEditor(null); setBackfill(null); setConfirm(null);
+    setSearch(''); setStatus('all'); setEditor(null); setDueEditor(null); setBackfill(null); setMissingBackfill(null); setConfirm(null);
     setActionLog(null); setLogOpen(false); setLogError('');
   }, [cohortId]);
 
@@ -566,12 +567,49 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
     finally { setBusy(false); }
   };
 
+  const applyWriteBanner = async (
+    baseMsg: string,
+    assignment: ClassAssignment,
+    result: { audit_logged?: boolean; missing_students?: number | null; missing_students_error?: boolean } | null | undefined,
+    { auditFailureText }: { auditFailureText?: string } = {},
+  ) => {
+    const canonical = await canonicalMutation(baseMsg);
+    const notes: string[] = [];
+    let kind: 'success' | 'error' = canonical ? 'success' : 'error';
+    let lead = baseMsg;
+    if (result?.audit_logged === false && auditFailureText) {
+      lead = auditFailureText;
+      kind = 'error';
+    }
+    if (result?.missing_students_error) {
+      notes.push('Chưa đếm được học viên thiếu bài.');
+      kind = 'error';
+      setMissingBackfill(null);
+    } else if (typeof result?.missing_students === 'number' && result.missing_students > 0) {
+      notes.push(`${result.missing_students} học viên trong lớp chưa có bài này.`);
+      setMissingBackfill(assignment);
+    } else {
+      setMissingBackfill(null);
+    }
+    if (result?.audit_logged === false || notes.length) {
+      const reloadSuffix = canonical ? '' : ' Chưa đọc lại được danh sách chuẩn.';
+      setBanner({ kind, text: `${lead}${notes.length ? ` ${notes.join(' ')}` : ''}${reloadSuffix}` });
+    }
+  };
+
   const setAssignmentStatus = async (assignment: ClassAssignment, next: 'published' | 'archived') => {
     if (busy) return;
-    setBusy(true); setBanner(null);
+    setBusy(true); setBanner(null); setMissingBackfill(null);
     try {
-      await window.api.patch(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments/${encodeURIComponent(assignment.id)}`, { status: next });
-      await canonicalMutation(next === 'archived' ? 'Đã đóng bài. Học viên không còn thấy bài này.' : 'Đã mở lại bài giao.');
+      const result = await window.api.patch<{ missing_students?: number | null; missing_students_error?: boolean }>(
+        `/admin/cohorts/${encodeURIComponent(cohortId)}/assignments/${encodeURIComponent(assignment.id)}`,
+        { status: next },
+      );
+      if (next === 'archived') {
+        await canonicalMutation('Đã đóng bài. Học viên không còn thấy bài này.');
+      } else {
+        await applyWriteBanner('Đã mở lại bài giao.', assignment, result);
+      }
     } catch (caught) { setBanner({ kind: 'error', text: messageOf(caught) }); }
     finally { setBusy(false); }
   };
@@ -611,13 +649,18 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
     const confirmed = dueEditor.confirmed?.date === date && dueEditor.confirmed?.time === time ? dueEditor.confirmed : null;
     setBusy(true);
     try {
-      const result = await window.api.patch<{ due_at?: string | null; audit_logged?: boolean }>(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments/${encodeURIComponent(dueEditor.assignment.id)}/due`, {
+      const result = await window.api.patch<{ due_at?: string | null; audit_logged?: boolean; missing_students?: number | null; missing_students_error?: boolean }>(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments/${encodeURIComponent(dueEditor.assignment.id)}/due`, {
         due_date: date, due_time: time, expected_due_at: dueEditor.assignment.due_at,
         confirm_rewrites: Boolean(confirmed), confirmed_flips: confirmed?.flips || null,
       });
+      const editedAssignment = dueEditor.assignment;
       setDueEditor(null);
-      await canonicalMutation(result?.due_at ? 'Đã đổi hạn theo giờ Việt Nam.' : 'Đã bỏ hạn nộp.');
-      if (result?.audit_logged === false) setBanner({ kind: 'error', text: 'Đã đổi hạn nhưng không ghi được nhật ký thao tác.' });
+      await applyWriteBanner(
+        result?.due_at ? 'Đã đổi hạn theo giờ Việt Nam.' : 'Đã bỏ hạn nộp.',
+        editedAssignment,
+        result,
+        { auditFailureText: 'Đã đổi hạn nhưng không ghi được nhật ký thao tác.' },
+      );
       if (logOpen) void loadLog();
     } catch (caught) {
       const detail = errorDetail(caught) as { needs_confirm?: boolean; stale_confirmation?: boolean; flips?: { to_ontime?: number; to_late?: number }; conflict?: boolean; current_due_at?: string | null; message?: string } | null;
@@ -653,6 +696,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
     try {
       const result = await window.api.post<{ added?: number; student_count?: number }>(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments/${encodeURIComponent(backfill.assignment.id)}/backfill`, subset ? { student_ids: backfill.studentIds } : {});
       setBackfill(null);
+      setMissingBackfill(null);
       await canonicalMutation(result?.added ? `Đã thêm ${result.added} học viên vào bài này.` : 'Mọi học viên phù hợp đều đã có bài này.');
     } catch (caught) { setBackfill({ ...backfill, error: messageOf(caught) }); }
     finally { setBusy(false); }
@@ -725,10 +769,11 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   return (
     <section id="acx-panel-homework" className="acd-workspace ach-workspace" role="tabpanel" aria-labelledby="acx-tab-homework">
       <div className="acx-section-head"><div><p className="acd-eyebrow">Công việc của lớp</p><h2>Bài tập</h2><p>Theo dõi hạn, phạm vi người nhận và tình hình nộp. Hạn được đặt theo giờ Việt Nam.</p></div><div className="ach-section-actions"><a className="adm-btn-secondary" href={assignmentHref({}, { cohortId })}>Giao Writing cho lớp</a><button className="adm-btn-primary" type="button" onClick={() => setEditor(homeworkDraft() as HomeworkDraft)} disabled={busy}>Giao bài lớp</button></div></div>
-      <StatusBanner banner={banner} action={canGiveNext && lastEditor.current?.cohortId === cohortId
+      <StatusBanner banner={banner} action={(missingBackfill || (canGiveNext && lastEditor.current?.cohortId === cohortId))
         ? <div className="ach-banner-action">
-          <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={openNextHomework} disabled={busy}>Giao thêm bài cho lớp này</button>
-          {canGiveOtherClass && Boolean(courseId) && lastGive.current?.cohortId === cohortId
+          {missingBackfill && <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setBackfill({ assignment: missingBackfill, studentIds: [], error: '' })} disabled={busy}>Bù học viên vào bài đã giao</button>}
+          {canGiveNext && lastEditor.current?.cohortId === cohortId && <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={openNextHomework} disabled={busy}>Giao thêm bài cho lớp này</button>}
+          {canGiveNext && lastEditor.current?.cohortId === cohortId && canGiveOtherClass && Boolean(courseId) && lastGive.current?.cohortId === cohortId
             && <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={openOtherClassModal} disabled={busy}>Giao bài này cho lớp khác</button>}
         </div>
         : null}

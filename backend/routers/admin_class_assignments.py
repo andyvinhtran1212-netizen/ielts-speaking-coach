@@ -64,6 +64,7 @@ from services.class_assignment_service import (
     backfill_assignment_items,
     change_assignment_due_at,
     compose_due_at,
+    count_missing_assignment_students,
     log_class_action,
     read_class_actions,
     create_class_assignment,
@@ -3275,6 +3276,38 @@ class AssignmentPatch(BaseModel):
     status: Literal["published", "archived"]
 
 
+def _missing_students_after_write(
+    cohort_id: str,
+    assignment_id: str,
+    *,
+    status: str | None,
+    recipient_scope: str | None,
+    due_at: str | None,
+) -> dict[str, Any]:
+    """Count missing whole-class learners after a committed write (D-1183).
+
+    Never turns a committed write into 500: on read failure, returns
+    ``missing_students: None, missing_students_error: True`` so the UI warns
+    instead of asking the admin to retry a write that already succeeded.
+    """
+    try:
+        missing = count_missing_assignment_students(
+            supabase_admin,
+            assignment_id=assignment_id,
+            cohort_id=cohort_id,
+            status=status,
+            recipient_scope=recipient_scope,
+            due_at=due_at,
+        )
+        return {"missing_students": missing, "missing_students_error": False}
+    except Exception as exc:  # noqa: BLE001 — never break committed write
+        logger.warning(
+            "[class] missing student count failed cohort=%s asg=%s: %s",
+            cohort_id, assignment_id, exc,
+        )
+        return {"missing_students": None, "missing_students_error": True}
+
+
 def _update_assignment_sync(cohort_id: str, assignment_id: str, body: AssignmentPatch) -> dict[str, Any]:
     try:
         r = (
@@ -3289,7 +3322,17 @@ def _update_assignment_sync(cohort_id: str, assignment_id: str, body: Assignment
 
     if not r.data:
         raise HTTPException(404, "Không tìm thấy bài giao trong lớp này")
-    return r.data[0]
+    row = r.data[0]
+    if body.status != "published":
+        return row
+    missing = _missing_students_after_write(
+        cohort_id,
+        assignment_id,
+        status=row.get("status"),
+        recipient_scope=row.get("recipient_scope"),
+        due_at=row.get("due_at"),
+    )
+    return {**row, **missing}
 
 
 @router.patch("/{cohort_id}/assignments/{assignment_id}")
@@ -3442,7 +3485,14 @@ def _update_assignment_due_sync(
                  ("previous_due_at", "due_at", "flips", "submitted_count")},
         at=out.get("changed_at"),
     )
-    return {**out, "audit_logged": logged}
+    missing = _missing_students_after_write(
+        cohort_id,
+        assignment_id,
+        status=out.get("status"),
+        recipient_scope=out.get("recipient_scope"),
+        due_at=out.get("due_at"),
+    )
+    return {**out, "audit_logged": logged, **missing}
 
 
 @router.patch("/{cohort_id}/assignments/{assignment_id}/due")
