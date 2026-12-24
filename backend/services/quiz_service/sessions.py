@@ -23,6 +23,7 @@ from services.class_assignment_service import (
 from services.maintenance_guard import block_new_work, block_new_work_unless_resuming
 
 from ._common import (
+    WRITING_IN_FLIGHT,
     COURSE_COMPLETION_MASTERY,
     COURSE_COMPLETION_SINGLE_ATTEMPT,
     _LAB_SERVER_ONLY,
@@ -2141,6 +2142,7 @@ def course_writing_state(
         # Dòng partial KHÔNG phải "đã nộp": trang phải hiện lại KHUNG VIẾT để
         # em ấy bấm Nộp lần nữa, nhưng không được lộ đáp án mẫu trước lượt đó.
         "submitted": complete_sub,
+        "in_flight": bool(item) and (str(item["id"]), int(attempt_no)) in WRITING_IN_FLIGHT,
         "grader_failed": _writing_row_is_broken(sub),
         # Bản nháp máy chủ giữ; trang ghép nó với bản trong máy theo từng câu.
         # `None` = chưa có, hoặc không đọc được — ca sau có cờ riêng, và trang
@@ -2200,6 +2202,7 @@ def _sentence_lab_state(*, bank: dict, item: dict | None, attempt_no: int,
             **({"explain": q.get("explain")} if reveal else {}),
         } for q in qs],
         "submitted": complete_sub,
+        "in_flight": bool(item) and (str(item["id"]), int(attempt_no)) in WRITING_IN_FLIGHT,
         "grader_failed": _writing_row_is_broken(sub),
         "draft": ({"answers": draft.get("answers") or {},
                    "updated_at": draft.get("updated_at")} if draft else None),

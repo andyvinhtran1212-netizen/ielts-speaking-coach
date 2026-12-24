@@ -51,6 +51,10 @@ _LESSON_SRC_RE = re.compile(r"^L\d")
 _AUDIO_TOKEN = "{{audio}}"
 _COURSE_LISTENING_TTL = 7200
 
+# (mục bài giao, lượt làm) đang được chấm tự luận trong tiến trình này. Lượt nộp
+# ghi vào đây; `course_writing_state` đọc để trang biết "đang chấm" khác "chưa nộp".
+WRITING_IN_FLIGHT: set[tuple[str, int]] = set()
+
 
 def _is_course_quiz_question(row: dict) -> bool:
     """True only for an auto-graded Grammar question in the course quiz lane.

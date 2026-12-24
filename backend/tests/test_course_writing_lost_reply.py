@@ -1,0 +1,87 @@
+"""COURSE-WRITING-LOST-REPLY-1: một mục bài, một lượt làm, một lượt chấm đang chạy."""
+import asyncio
+from unittest.mock import patch
+import pytest
+from fastapi import HTTPException
+from services import quiz_service as qs
+from services.quiz_service._common import WRITING_IN_FLIGHT
+from tests.test_course_writing import _QS, _db
+
+ANS = {"E1": "I am.", "E2": "She works."}
+
+
+def _env(db, grade):
+    return [patch.object(qs, "supabase_admin", db),
+            patch.object(qs, "_bank_meta_or_404", lambda b, u=None, **_k: {"id": b}),
+            patch.object(qs, "_bank_meta_for_review_or_404", lambda b, u=None, *a, **_k: {"id": b}),
+            patch.object(qs, "_assignment_item_for", lambda b, u, **_k: {"id": "it1"}),
+            patch.object(qs, "_assignment_item_for_review", lambda b, u, *a, **_k: {"id": "it1"}),
+            patch.object(qs.course_writing_grader, "grade", grade)]
+
+
+@pytest.mark.asyncio
+async def test_parallel_submit_grades_once_and_state_says_in_flight():
+    calls, go = [], asyncio.Event()
+    async def grade(items, **_k):
+        calls.append(1); await go.wait()
+        return [{**i, "corrected": i["answer"], "issues": [], "ok": True} for i in items], "m"
+    ps = _env(_db([], quiz_questions=_QS), grade)
+    for p in ps: p.start()
+    try:
+        first = asyncio.create_task(qs.submit_course_writing(user_id="u1", bank_id="b1", answers=ANS))
+        await asyncio.sleep(0)
+        assert qs.course_writing_state(user_id="u1", bank_id="b1")["in_flight"] is True
+        with pytest.raises(HTTPException) as e:
+            await qs.submit_course_writing(user_id="u1", bank_id="b1", answers=ANS)
+        assert e.value.status_code == 409 and e.value.detail["in_flight"] is True
+        go.set(); await first
+        assert len(calls) == 1
+        assert qs.course_writing_state(user_id="u1", bank_id="b1")["in_flight"] is False
+    finally:
+        for p in ps: p.stop()
+
+
+@pytest.mark.asyncio
+async def test_failed_or_cancelled_grading_releases():
+    async def bad(items, **_k):
+        return [{**i, "ok": None} for i in items], "m"
+    ps = _env(_db([], quiz_questions=_QS), bad)
+    for p in ps: p.start()
+    try:
+        for _ in range(2):
+            with pytest.raises(HTTPException) as e:
+                await qs.submit_course_writing(user_id="u1", bank_id="b1", answers=ANS)
+            assert e.value.status_code == 503
+    finally:
+        for p in ps: p.stop()
+
+
+@pytest.mark.asyncio
+async def test_parallel_revise_course_writing_grades_once_and_marks_in_flight():
+    calls, entered, go = [], asyncio.Event(), asyncio.Event()
+    sub = {"id": "sub1", "item_id": "it1", "attempt_no": 1, "items": [{"qid": "E1", "answer": "a", "ok": False}]}
+    entries = [{"qid": "E1", "response": "better"}]
+
+    async def grade(items, **_k):
+        calls.append(1)
+        entered.set()
+        await go.wait()
+        return [{**i, "answer": i["response"], "corrected": i["response"], "issues": [], "ok": True} for i in items], "m"
+
+    with (
+        patch.object(qs.sentence_lab_grader, "ensure_enabled", lambda: None),
+        patch.object(qs.sentence_lab_grader, "enforce_daily_call_cap", lambda *_a, **_k: None),
+        patch.object(qs.sentence_lab_grader, "grade", grade),
+        patch("services.quiz_service.sentence_lab._lab_revise_prepare", lambda **_k: (dict(sub), list(sub["items"]), list(entries))),
+        patch("services.quiz_service.sentence_lab._lab_revise_save", lambda *_a, **_k: None),
+    ):
+        first = asyncio.create_task(qs.revise_course_writing(user_id="u1", bank_id="b1", answers={"E1": "better"}))
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        assert ("it1", 1) in WRITING_IN_FLIGHT
+        with pytest.raises(HTTPException) as e:
+            await qs.revise_course_writing(user_id="u1", bank_id="b1", answers={"E1": "better"})
+        assert e.value.status_code == 409 and e.value.detail["in_flight"] is True
+        go.set()
+        await first
+        assert len(calls) == 1
+        assert ("it1", 1) not in WRITING_IN_FLIGHT
