@@ -20249,6 +20249,8 @@ export interface components {
             client_request_id?: string | null;
             /** Test Id External */
             test_id_external?: string | null;
+            /** Test Title */
+            test_title?: string | null;
             /** Section Num */
             section_num?: number | null;
             /** Section Title */

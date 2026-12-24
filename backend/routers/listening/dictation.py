@@ -1153,6 +1153,21 @@ async def get_listening_dictation_session_by_request(
     return _dictation_session_response(row)
 
 
+def _stored_dictation_test_title(row: dict) -> str | None:
+    """Tên đề cho báo cáo mở lại; thiếu hoặc đọc lỗi thì None, báo cáo vẫn trả đủ."""
+    test_id = row.get("test_id")
+    if not test_id:
+        return None
+    try:
+        res = (supabase_admin.table("listening_tests").select("title")
+               .eq("id", test_id).limit(1).execute())
+        title = str((res.data[0].get("title") if res.data else None) or "").strip()
+    except Exception as exc:
+        logger.warning("[dictation] report title lookup failed: %s", type(exc).__name__)
+        return None
+    return None if not title or title == row.get("test_id_external") else title
+
+
 @user_router.get("/tests/dictation/session/{session_id}", response_model=DictationStoredSessionResponse,
                  response_model_exclude_unset=True, responses=_DICTATION_POLICY_ERRORS)
 async def get_listening_dictation_session(
@@ -1169,7 +1184,8 @@ async def get_listening_dictation_session(
         raise HTTPException(404, "Không tìm thấy phiên chép chính tả.")
     row = res.data[0]
     await run_in_threadpool(_assert_class_dictation_report_allowed, row, user["id"])
-    return {**row, **_dictation_policy(session_contract, row)}
+    title = await run_in_threadpool(_stored_dictation_test_title, row)
+    return {**row, **_dictation_policy(session_contract, row), "test_title": title}
 
 
 class DictationFlagRequest(BaseModel):
