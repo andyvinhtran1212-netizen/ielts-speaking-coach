@@ -428,7 +428,7 @@ it.each<Skill>(['reading', 'listening'])('%s: "Leave test" asks the paper to sav
   }) as typeof window.postMessage;
   fireEvent.click(screen.getByRole('button', { name: 'Leave test' }));
   await advance(50);
-  expect(flushes).toEqual([{ type: 'mock-flush', stay: true }]);
+  expect(flushes).toEqual([{ type: 'mock-flush', resend: true, stay: true }]);
   await advance(11_000);
   expect(flushes.length).toBeGreaterThan(1);
   expect(flushes.slice(1).every((data) => data.stay === undefined)).toBe(true);
@@ -454,4 +454,117 @@ it.each<Skill>(['reading', 'listening'])('%s: a late answer to "Leave test" is n
   expect(server.sends).toHaveLength(0);
   await reply({});
   expect(server.sends).toHaveLength(1);
+});
+
+// Item 854 (D-1088): one request that never gets an answer, or a slow line.
+type Match = (method: 'GET' | 'POST', path: string) => boolean;
+/** `later` gets the real call and the abort signal, and decides when (or if) it reaches the server. */
+function intercept(match: Match, later: (call: () => Promise<any>, signal?: AbortSignal) => Promise<any>, times = Infinity) {
+  const { get, post } = (window as any).api;
+  let left = times;
+  const wrap = (method: 'GET' | 'POST', call: any, optionsAt: number) => (...args: any[]) => {
+    if (left <= 0 || !match(method, args[0])) return call(...args);
+    left -= 1;
+    return later(() => Promise.resolve().then(() => call(...args)), args[optionsAt]?.signal);
+  };
+  (window as any).api = { get, post, getWith: wrap('GET', get, 2), postWith: wrap('POST', post, 3) };
+}
+const aborted = () => new DOMException('aborted', 'AbortError');
+const swallowOnce = (match: Match) => intercept(match, (_call, signal) => new Promise((_resolve, reject) => {
+  signal?.addEventListener('abort', () => reject(aborted()));
+}), 1);
+/** Reaches the server only after `ms`, and not at all when the page cancels it first. */
+const slowBy = (ms: number, match: Match) => intercept(match, (call, signal) => new Promise((resolve, reject) => {
+  const timer = setTimeout(() => { call().then(resolve, reject); }, ms);
+  signal?.addEventListener('abort', () => { clearTimeout(timer); reject(aborted()); });
+}));
+const steps = async (ms: number) => { for (let done = 0; done < ms; done += 100) await advance(100); };
+const LAST = 'Every last word';
+const isDraft: Match = (method, path) => method === 'POST' && path === `${ROOT}/writing`;
+const isSubmit: Match = (method, path) => method === 'POST' && path.endsWith('/writing/submit');
+const isAck: Match = (method, path) => method === 'POST' && path.endsWith('/flush-ack');
+const isRead: Match = (method) => method === 'GET';
+
+describe('854: one request is swallowed by the network', () => {
+  it.each<[string, Match, number]>([
+    ['the draft save before a collection', isDraft, 16_000],
+    ['the submit of a collection', isSubmit, 3_000],
+    ['the acknowledgement of a collection', isAck, 3_000],
+    ['the state read just as it is collected', isRead, 3_000],
+  ])('%s: every word is handed in within the 15 seconds the invigilator waits', async (_name, match, before) => {
+    const server = fakeServer('writing', 'sequential', 1200);
+    await open('writing');
+    swallowOnce(match);
+    type(LAST);
+    await steps(before);
+    server.collected = true;
+    // Up to 8 seconds until a poll learns of it, then the 15.
+    await steps(22_900);
+    expect(server.kept.task1).toBe(LAST);
+    expect(server.submittedAt).toBe(T);
+    expect(server.order.at(-1)).toBe('ack');
+  });
+
+  it('the draft save, then the time runs out: the submit does not wait for it', async () => {
+    const server = fakeServer('writing', 'sequential', 20);
+    await open('writing');
+    swallowOnce(isDraft);
+    type(LAST);
+    await steps(24_000);
+    expect(server.submittedAt).toBe(T);
+    expect(server.kept.task1).toBe(LAST);
+  });
+});
+
+describe.each([5_000, 7_500])('854: a slow line, %i ms to the server', (ms) => {
+  it('the time runs out: every word is in, and the page says it was submitted', async () => {
+    const server = fakeServer('writing', 'sequential', 20);
+    await open('writing');
+    slowBy(ms, isSubmit);
+    type(LAST);
+    await steps(20_000 + ms + 1_500);
+    expect(server.submittedAt).toBe(T);
+    expect(server.kept.task1).toBe(LAST);
+    await steps(30_000);
+    expect(text()).not.toMatch(CLOSED);
+    expect(text()).not.toMatch(NOT_SUBMITTED);
+    expect(text()).toContain('Submitted');
+  });
+
+  it('collected by the invigilator: every word is in before the wait is over', async () => {
+    const server = fakeServer('writing', 'sequential', 1200);
+    await open('writing');
+    slowBy(ms, isSubmit);
+    type(LAST);
+    await steps(3_000);
+    server.collected = true;
+    await steps(22_900);
+    expect(server.kept.task1).toBe(LAST);
+    expect(server.order).toContain('ack');
+  });
+
+  it('slow state reads: the page still learns of the collection and hands in', async () => {
+    const server = fakeServer('writing', 'sequential', 1200);
+    await open('writing');
+    slowBy(ms, isRead);
+    type(LAST);
+    await steps(3_000);
+    server.collected = true;
+    await steps(60_000);
+    expect(server.kept.task1).toBe(LAST);
+    expect(server.order).toContain('ack');
+  });
+});
+
+it('854: the server kept an older text than the one sent: the page never says it was submitted', async () => {
+  const server = fakeServer('writing', 'sequential', 20);
+  await open('writing');
+  slowBy(5_000, isSubmit);
+  type(LAST);
+  await steps(21_000);
+  // Closed with what it had before the slow submit reached it.
+  server.submittedAt = T;
+  server.kept = { task1: 'Server draft', task2: '' };
+  await steps(30_000);
+  expect(text()).toMatch(CLOSED);
 });
