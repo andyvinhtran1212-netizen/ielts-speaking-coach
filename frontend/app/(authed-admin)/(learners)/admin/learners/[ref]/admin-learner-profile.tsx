@@ -269,7 +269,7 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
           showSpeakingProgress4w={admin?.role !== 'instructor'}
         />
       ) : tab === 'ghi-chu' ? (
-        <LearnerCareNotesTab key={learnerRef} learnerRef={learnerRef} focusSignal={careNoteFocus} />
+        <LearnerCareNotesTab key={learnerRef} learnerRef={learnerRef} focusSignal={careNoteFocus} onChanged={() => loadDetail()} />
       ) : tab === 'nhat-ky' ? (
         <LearnerLogTab learnerRef={learnerRef} />
       ) : tab !== 'tong-quan' ? (

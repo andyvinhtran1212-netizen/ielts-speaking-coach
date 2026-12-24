@@ -716,5 +716,115 @@ describe('AdminLearnerProfile', () => {
       expect(await within(tab).findByText(/Kiểm tra danh sách ghi chú trước khi gửi lại\./)).toBeTruthy();
       await waitFor(() => expect(api.getWith.mock.calls.filter(([p]) => p === `/admin/learners/${U}/care-notes`).length).toBe(2));
     });
+
+    it('keeps draft text, keeps edit form open, does not lock resend, and never says "Đã lưu" on unknown 503 internal_error', async () => {
+      nav.search = 'tab=ghi-chu';
+      api.getWith.mockImplementation((path: string) =>
+        Promise.resolve(path.endsWith('/care-notes') ? { items: [] } : detail()));
+      api.postWith.mockRejectedValueOnce(Object.assign(new Error('Internal error'), {
+        status: 503,
+        error_code: 'internal_error',
+        detail: { error_code: 'internal_error', message: 'Internal error' },
+      }));
+      render(<AdminLearnerProfile learnerRef={U} />);
+      const tab = await screen.findByLabelText('Ghi chú chăm sóc');
+      await within(tab).findByText('Chưa có ghi chú chăm sóc nào.');
+      const textarea = within(tab).getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement;
+      const actionInput = within(tab).getByLabelText('Việc tiếp theo (tuỳ chọn)') as HTMLInputElement;
+      const dueInput = within(tab).getByLabelText('Ngày hẹn (tuỳ chọn)') as HTMLInputElement;
+      fireEvent.change(textarea, { target: { value: 'Nháp quan trọng cần giữ' } });
+      fireEvent.change(actionInput, { target: { value: 'Gọi lại' } });
+      fireEvent.change(dueInput, { target: { value: '2026-12-28' } });
+      fireEvent.click(within(tab).getByRole('button', { name: 'Lưu' }));
+
+      const alert = await within(tab).findByRole('alert');
+      expect(alert.textContent).toBe('Chưa chắc đã lưu, xem danh sách trước khi gửi lại.');
+      expect(alert.textContent).not.toMatch(/Đã lưu/);
+      expect(textarea.value).toBe('Nháp quan trọng cần giữ');
+      expect(actionInput.value).toBe('Gọi lại');
+      expect(dueInput.value).toBe('2026-12-28');
+      expect((within(tab).getByRole('button', { name: 'Lưu' }) as HTMLButtonElement).disabled).toBe(false);
+      await waitFor(() => expect(api.getWith.mock.calls.filter(([p]) => p === `/admin/learners/${U}/care-notes`).length).toBe(2));
+
+      // Edit PATCH 503 internal_error must also keep the edit form open with typed text intact.
+      api.getWith.mockImplementation((path: string) =>
+        Promise.resolve(path.endsWith('/care-notes') ? careNotesSample() : detail()));
+      fireEvent.click(within(tab).getByRole('button', { name: 'Lưu' }));
+      const editLi = (await within(tab).findByText('Học viên cần nhắc lịch nộp')).closest('li')!;
+      fireEvent.click(within(editLi).getByRole('button', { name: 'Sửa' }));
+      const editBox = within(editLi).getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement;
+      fireEvent.change(editBox, { target: { value: 'Bản sửa chưa chắc đã lưu' } });
+      api.patch.mockRejectedValueOnce(Object.assign(new Error('Internal error'), {
+        status: 503,
+        error_code: 'internal_error',
+        detail: { error_code: 'internal_error', message: 'Internal error' },
+      }));
+      fireEvent.click(within(editLi).getByRole('button', { name: 'Lưu thay đổi' }));
+      await waitFor(() => expect(within(tab).getByRole('alert').textContent).toBe('Chưa chắc đã lưu, xem danh sách trước khi gửi lại.'));
+      expect((within(editLi).getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement).value).toBe('Bản sửa chưa chắc đã lưu');
+      expect((within(editLi).getByRole('button', { name: 'Lưu thay đổi' }) as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it('shows "Đánh dấu xong" on a note with only a due date (no next_action)', async () => {
+      nav.search = 'tab=ghi-chu';
+      api.getWith.mockImplementation((path: string) => Promise.resolve(path.endsWith('/care-notes')
+        ? {
+          items: [{
+            id: 'n-due-only',
+            author_name: 'Quản trị',
+            created_at: '2026-10-20T03:00:00Z',
+            body: 'Ghi chú chỉ có ngày hẹn',
+            next_action: null,
+            due_on: '2026-12-01',
+            done_at: null,
+            is_initial: false,
+            editable: false,
+          }],
+        }
+        : detail()));
+      render(<AdminLearnerProfile learnerRef={U} />);
+      const tab = await screen.findByLabelText('Ghi chú chăm sóc');
+      const li = (await within(tab).findByText('Ghi chú chỉ có ngày hẹn')).closest('li')!;
+      fireEvent.click(within(li).getByRole('button', { name: 'Đánh dấu xong' }));
+      await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/admin/care-notes/n-due-only', { done: true }));
+    });
+
+    it('refreshes the top "Ghi chú mới nhất" summary after creating, editing, and deleting a note', async () => {
+      nav.search = 'tab=ghi-chu';
+      let latest = 'Ghi chú tóm tắt ban đầu';
+      const detailWithNote = () => ({
+        ...detail(),
+        summary: {
+          ...summary,
+          latest_note: { author: 'Quản trị', at: '2026-11-17T03:00:00Z', text: latest },
+        },
+      });
+      api.getWith.mockImplementation((path: string) =>
+        Promise.resolve(path.endsWith('/care-notes') ? careNotesSample() : detailWithNote()));
+      render(<AdminLearnerProfile learnerRef={U} />);
+      const tab = await screen.findByLabelText('Ghi chú chăm sóc');
+      expect(await screen.findByText(/Ghi chú tóm tắt ban đầu/)).toBeTruthy();
+
+      // Create refreshes summary.
+      latest = 'Ghi chú vừa thêm';
+      fireEvent.change(within(tab).getByLabelText('Nội dung ghi chú'), { target: { value: 'Ghi chú vừa thêm' } });
+      fireEvent.click(within(tab).getByRole('button', { name: 'Lưu' }));
+      expect(await screen.findByText(/Ghi chú vừa thêm/)).toBeTruthy();
+
+      // Edit refreshes summary.
+      latest = 'Ghi chú vừa sửa';
+      const editLi = (await within(tab).findByText('Học viên cần nhắc lịch nộp')).closest('li')!;
+      fireEvent.click(within(editLi).getByRole('button', { name: 'Sửa' }));
+      fireEvent.change(within(editLi).getByLabelText('Nội dung ghi chú'), { target: { value: 'Ghi chú vừa sửa' } });
+      fireEvent.click(within(editLi).getByRole('button', { name: 'Lưu thay đổi' }));
+      expect(await screen.findByText(/Ghi chú vừa sửa/)).toBeTruthy();
+
+      // Delete refreshes summary.
+      latest = 'Sau khi xoá';
+      const delLi = (await within(tab).findByText('Học viên cần nhắc lịch nộp')).closest('li')!;
+      fireEvent.click(within(delLi).getByRole('button', { name: 'Xoá' }));
+      fireEvent.click(within(delLi).getByRole('button', { name: 'Xác nhận xoá' }));
+      expect(await screen.findByText(/Sau khi xoá/)).toBeTruthy();
+    });
   });
 });

@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 
 import {
   ATTEMPT_SKILLS, ATTEMPT_STATES, CARE_NOTES_UNAVAILABLE_TEXT, CARE_NOTE_SAVED_UNREADABLE_TEXT,
+  CARE_NOTE_UNCERTAIN_TEXT,
   LOG_SOURCES, PROFILE_TABS, ROLE_OPTIONS, TAB_PENDING, alertActionTab, alertsView,
   attemptActionLabel, attemptSkillLabel, attemptStateLabel, attemptsFailedText, classifyCareNoteError,
   formatDayMonth, formatLogTime, isCareNoteDue, logFailedText, logSourceLabel, logUnavailableText,
@@ -367,19 +368,19 @@ describe('Ghi chú chăm sóc model (#425)', () => {
       classifyCareNoteError({ status: 503, code: 'care_note_saved_unreadable' }, 'patch').text,
       CARE_NOTE_SAVED_UNREADABLE_TEXT,
     );
-    // Ambiguous write 503s (post/patch/delete) must be treated conservatively as saved_unreadable.
-    assert.equal(
-      classifyCareNoteError({ status: 503, detail: { error_code: 'internal_error' } }, 'create').kind,
-      'saved_unreadable',
-    );
-    assert.equal(
-      classifyCareNoteError({ status: 503, error_code: 'internal_error' }, 'delete').kind,
-      'saved_unreadable',
-    );
-    assert.equal(
-      classifyCareNoteError({ status: 503 }, 'create').kind,
-      'saved_unreadable',
-    );
+    // Unknown write 503s (e.g. internal_error or missing code) are uncertain:
+    // keep draft text open, reload GET, and never claim "Đã lưu".
+    for (const err of [
+      { status: 503, detail: { error_code: 'internal_error' } },
+      { status: 503, error_code: 'internal_error' },
+      { status: 503 },
+    ]) {
+      const action = err.error_code ? 'delete' : 'create';
+      const out = classifyCareNoteError(err, action);
+      assert.equal(out.kind, 'uncertain');
+      assert.equal(out.text, CARE_NOTE_UNCERTAIN_TEXT);
+      assert.doesNotMatch(out.text, /Đã lưu/);
+    }
     assert.equal(
       classifyCareNoteError({ status: 503, code: 'care_notes_unavailable' }, 'create').kind,
       'unavailable',

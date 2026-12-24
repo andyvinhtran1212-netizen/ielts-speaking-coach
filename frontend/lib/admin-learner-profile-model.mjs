@@ -549,6 +549,7 @@ export const CARE_NOTE_BODY_MAX = 4000;
 export const CARE_NOTE_ACTION_MAX = 500;
 export const CARE_NOTES_UNAVAILABLE_TEXT = 'Chưa mở được ghi chú chăm sóc trên môi trường này.';
 export const CARE_NOTE_SAVED_UNREADABLE_TEXT = 'Đã lưu thay đổi nhưng chưa đọc lại được. Tải lại trang, đừng gửi lại.';
+export const CARE_NOTE_UNCERTAIN_TEXT = 'Chưa chắc đã lưu, xem danh sách trước khi gửi lại.';
 
 /** Current Vietnam calendar day (`YYYY-MM-DD`, UTC+7). */
 export function vnTodayIso(now = new Date()) {
@@ -645,14 +646,19 @@ export function classifyCareNoteError(caught, action) {
         fieldErrors: /** @type {Record<string, string>} */ ({}),
       };
     }
-    // Any other write 503 (care_note_saved_unreadable, internal_error masked by
-    // safe_detail(), or missing code) is ambiguous: treat as saved_unreadable so
-    // the UI locks resend and reloads GET instead of risking a duplicate write.
+    if (code === 'care_note_saved_unreadable') {
+      return {
+        kind: 'saved_unreadable',
+        text: serverMessage || CARE_NOTE_SAVED_UNREADABLE_TEXT,
+        fieldErrors: /** @type {Record<string, string>} */ ({}),
+      };
+    }
+    // Any other write 503 (e.g. internal_error or missing code) is uncertain:
+    // keep the admin's typed text open, do not lock resend, reload the list,
+    // and never claim the note was saved.
     return {
-      kind: 'saved_unreadable',
-      text: code === 'care_note_saved_unreadable' && serverMessage
-        ? serverMessage
-        : CARE_NOTE_SAVED_UNREADABLE_TEXT,
+      kind: 'uncertain',
+      text: CARE_NOTE_UNCERTAIN_TEXT,
       fieldErrors: /** @type {Record<string, string>} */ ({}),
     };
   }
