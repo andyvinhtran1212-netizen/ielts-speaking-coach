@@ -349,6 +349,12 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, webExplana
     </div>
     {retryHidden && onRecheck ? <RetryForm qNum={item.q_num} onRecheck={onRecheck} /> : null}
     {retryResult ? <p className={`lr-retry__result is-${retryResult}`} role="status">{RETRY_RESULT_COPY[retryResult]}</p> : null}
+    {!preview && answerState === 'correct' && item.accepted_form === true ? <p className="lr-card__accepted-form" role="note" style={{
+      margin: 'var(--av-space-2) 0 0',
+      color: 'var(--av-text-secondary)',
+      fontSize: 'var(--av-fs-xs)',
+      lineHeight: 'var(--av-lh-normal)',
+    }}>Cách viết của bạn khác đáp án mẫu nhưng vẫn được tính đúng.</p> : null}
     {nearMiss ? <p className="lr-card__near-miss" role="note" style={{
       margin: 'var(--av-space-2) 0 0',
       padding: 'var(--av-space-2) var(--av-space-3)',

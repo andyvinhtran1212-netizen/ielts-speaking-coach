@@ -100,6 +100,14 @@ Per `TESTPOLICY-0057`, `test_note_bodies_are_never_logged` in `backend/tests/tes
 | `inspect.getsource(RN)` asserting exact `logger.warning(...)` lines and `"print(" not in src` | `test_note_bodies_are_never_logged[normal\|missing_table\|other_db_error]`: calls real `GET`/`PATCH` handlers with a distinctive note sentinel across normal read/save, missing `review_notes` table, and a DB `RuntimeError` echoing the sentinel; asserts the sentinel never appears in `caplog` messages/args or stdout/stderr. |
 | `inspect.getsource(svc)` asserting exact `logger.warning(...)` line and `"print(" not in src` | `test_my_flagged_q_nums_read_failure_logs_only_exception_type`: triggers a `RuntimeError` containing a sentinel during `svc.my_flagged_q_nums`; asserts return is `[]`, log message is `"[review_notes] my_flagged_q_nums read failed: RuntimeError"`, and the sentinel never appears in logs or stdout/stderr. |
 
+## Mock room collection flush (mục 853, 854) — 2026-12-24
+
+Opening "Leave test" now saves without locking the paper, and the flush goes through `flushForRoom`, so the source-order checks on the `mock-flush` handlers no longer held. Behaviour tests replace them (`TESTPOLICY-0057`):
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/mock-exam-next-behavior.test.mjs` | Loop over the Listening and Reading players: `collectionFrozenRef.current = true` stands before `coordinatorRef.current?.flush?.()`, the handler sets `document.body.inert = true`, and an edit returns early when `collectionFrozenRef.current` is set. | `frontend/tests/react/listening-test-room-lease.test.tsx` (`an embedded flush with stay saves the answers and leaves the paper open; a plain one still locks it`) and `frontend/tests/react/reading-highlight-keep.test.tsx` (`a mock-flush with stay saves the answers, keeps the highlights and leaves the paper open`): the page is locked when the last save leaves, and an edit after it is never sent. |
+
 ## Reading practice check copy behavioral replacement — 2026-12-21 (READING-CHECK-SKILL-LABEL-1 / D-432)
 
 The failed-check copy on Reading practice changed from "Không kiểm tra được hoặc phản hồi không đúng contract. Bạn có thể thử lại." to "Không kiểm tra được câu này. Bạn thử lại nhé." (no technical words for learners). Per `TESTPOLICY-0057`, the source regex pinning the old sentence was retired and replaced by a behaviour test that renders the real `ReadingDetail`:
@@ -1303,6 +1311,14 @@ Under `ADMIN-LABELS-LEFTOVER-1` (`D-239`), `frontend/app/(authed-admin-listening
 |---|---|
 | `assert.match(component, /Lookup failed/)` / `assert.match(component, /Retry \{failedTests\.length\} lookup failed/)` | `frontend/tests/react/admin-listening-audit-labels-s076.test.tsx` renders `<AdminListeningAudit />` with a failing `/audit` GET (`503 fixture lookup`), asserts `'Không tra được'` (not `'0 lỗi · 0 cảnh báo'`), clicks `'Thử lại 1 mục lỗi'`, and verifies only the failed test is re-fetched via GET with zero `post`/`patch`/`delete` calls until recovery (`'1 lỗi · 0 cảnh báo'`) |
 
+## Speaking topics and history in the new interface — 2026-12-24 (D-648)
+
+`/speaking?view=all` now opens the v2 topic list, so the no-flash check moved to an address that still has no new screen:
+
+| Changed check (`frontend/tests/react/hub-v2-no-flash.test.tsx`, "initial-loading isolates foreign-account hints…", part 2) | Replacement |
+|---|---|
+| `/speaking?view=all` opens the old page while the account is still loading, whatever the saved hint | Same check on `/writing/dashboard?tab=tips`. The new screen of `/speaking?view=all` is covered by `skill-screen-by-url.test.tsx` |
+
 ## Speaking session-result unmount audio cleanup behavioral replacement — 2026-12-15 (SPK-WEAK-WORD-PLAYBACK-1 / D-221)
 
 Under `SPK-WEAK-WORD-PLAYBACK-1` (`D-221`), `frontend/app/(authed-session-result)/result/session-result-behavior.tsx` consolidated unmount audio cleanup into `stopActiveAudio()` (`current.pause()`, clearing `current.src = ''`). Per `TESTPOLICY-0057`, the stale `audioRef.current?.pause()` source-reading regex in `frontend/tests/speaking-session-result-native-route.test.mjs:68` was retired and replaced by executable React Testing Library assertions in `frontend/tests/react/session-result-weak-word-playback.test.tsx`:
@@ -1310,6 +1326,14 @@ Under `SPK-WEAK-WORD-PLAYBACK-1` (`D-221`), `frontend/app/(authed-session-result
 | Retired source regex | Replacement (executes `<SessionResultBehavior />` with mocked `Audio` in RTL) |
 |---|---|
 | `frontend/tests/speaking-session-result-native-route.test.mjs:68`: `assert.match(BEHAVIOR, /audioRef\.current\?\.pause\(\)/)` | `frontend/tests/react/session-result-weak-word-playback.test.tsx` plays a weak-word clip, unmounts `<SessionResultBehavior />`, and asserts `audio.pause()` was invoked on unmount with `audio.src === ''` (alongside `audio.src === ''` on non-`NotAllowedError` playback failures) |
+
+## Mock exam room submits again after an outage — 2026-12-23 (MOCK-ROOM-RESUBMIT-ONLINE-1 / D-674)
+
+After the three automatic retries, the exam room sends once more when a lost connection returns; without a lost connection it still waits for "Try again". Per `TESTPOLICY-0057`, the source check that pinned the old rule was retired and replaced by executed checks:
+
+| Retired source check (`mock-exam-room.test.tsx`) | Replacement (`frontend/tests/react/mock-exam-room-reconnect.test.tsx`, renders `MockExamRunner`) |
+|---|---|
+| "after the 3 automatic retries, polls and online events wait for "Try again" in the exam room" | "(d) the submit keeps failing with 500 while reads work: no send past the limit", "(h) back online but the submit still fails: one send, then the learner decides", "(c) back while the retries still run…" |
 
 ## Admin Writing Queue partial-success bulk-deliver banner behavioral replacement — 2026-12-18 (MOCK-EMBED-MFA-BANNER-1 / D-171 / PR #3336)
 
@@ -1424,6 +1448,15 @@ The state endpoint now says when the draft could not be read (`draft_unavailable
 |---|---|
 | `test_a_failed_draft_read_is_simply_no_backup`: `"draft_unavailable" not in src` | `test_a_failed_draft_read_is_told_apart_from_no_draft` in the same file: calls `course_writing_state` with a fake database whose draft read fails, is empty, or returns a row, for a regular and a sentence-lab bank |
 
+## Early collection of mock Writing — 2026-12-22 (MOCK-COLLECT-EARLY-WRITING-1 / D-673)
+
+When the invigilator collects Writing, the page submits the text in the boxes instead of saving a draft the server refuses. Per `TESTPOLICY-0057`, two source checks were retired and replaced by executed checks:
+
+| Retired source check | Replacement (`frontend/tests/react/mock-exam-early-collect.test.tsx`, renders `MockExamRunner`) |
+|---|---|
+| `mock-exam-next-behavior.test.mjs`, "serializes Writing autosave…": `pendingCollectionSection === 'writing'` … `await bridge.flush()` … `acknowledgeCollectionFlush` | "submits every word in the boxes once, sends no draft, then acknowledges", "a failed submit is retried each second and nothing is acknowledged before it succeeds" (old page and exam room) |
+| `mock-exam-room.test.tsx`, "the runner marks Writing secured after the POST, never before doSubmit" | the four cases of "exam room: "submitted" only when the server holds this text" |
+
 ## Hidden scores on the Writing result — 2026-12-22 (WR-RESULT-HIDE-TRAJECTORY-1 / D-610)
 
 When the teacher hides the scores, the band history now goes with the four criteria. Per `TESTPOLICY-0057`, the source regex that pinned the old condition was retired and replaced by an executed check:
@@ -1431,6 +1464,17 @@ When the teacher hides the scores, the band history now goes with the four crite
 | Retired source check | Replacement (renders `WritingResultBehavior` in Vitest) |
 |---|---|
 | `frontend/tests/writing-result-next-behavior.test.mjs` `/sectionKey === 'criteria' && hideScores/` | `frontend/tests/react/writing-result-top-fixes.test.tsx` "teacher hid the scores: no four-criteria section, no band history, none of their numbers" and "scores visible: the four criteria and the band history stay" |
+
+## Learner work opens from the class dialog — 2026-12-24 (ADMIN-STUDENT-WORK-OPEN-READING-LISTENING-1 / D-706 / PR #3670)
+
+The work address moved from `openArtifact` into `studentArtifactHref`, which the class dialog and the "Ai nộp" table share. Per `TESTPOLICY-0057`, five source checks were retired and replaced by checks that call the function or render the dialog:
+
+| Retired source check | Replacement |
+|---|---|
+| `admin-class-homework-next-behavior.test.mjs`, "owns assignment lifecycle…": `artifact_kind === 'reading_attempt'` and `artifact_kind === 'listening_attempt'` | same test, exact Reading and Listening addresses returned by `studentArtifactHref` |
+| `admin-daily-board.test.mjs`, "chưa có bài thì KHÔNG có liên kết…": `openArtifact` ends with `return null` | same test, six kind and id pairs without an address return `null` |
+| `admin-daily-board.test.mjs`, "mỗi kỹ năng mở ở trang của nó…": `row.artifact_kind === '<kind>' && row.artifact_id` for five kinds | same test, the exact address of all five kinds; `react/admin-class-student-work.test.tsx` checks that the dialog link equals the `openArtifact` address |
+| `admin-class-student-work-next-behavior.test.mjs`, "keeps empty, failed, stale and malformed states truthful": `Chưa có bài để mở` | "a row with nothing to open says why" (same file) and "a row without a link says whether the work was handed in" (`react/admin-class-student-work.test.tsx`) |
 
 ## Admin Vietnamese label sweep (Chuyến G) — 2026-12-23 (TESTPOLICY-0057)
 

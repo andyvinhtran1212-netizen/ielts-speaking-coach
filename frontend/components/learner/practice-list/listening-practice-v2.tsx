@@ -17,9 +17,10 @@ import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
 import { getBrowserJson } from '@/lib/browser-api';
 import {
-  attemptStatus, oneOf, pageOf, PRACTICE_STATUSES, readPage, readStatus, selectRows,
+  attemptStatus, oneOf, pageOf, readPage, readStatus, selectRows,
 } from '@/lib/practice-list-model.mjs';
 
+import phone from './listening-practice-v2.module.css';
 import { ACTION_LABELS, HISTORY_COLUMN, ORDER_NOTE, lastAttempt, type ListRow } from './listening-test-list-v2';
 import {
   FilterBar, FilterChoices, FilterSelect, ListError, ListLoading, NoMatch, PagedList, PracticeList, PracticeListFrame,
@@ -136,6 +137,11 @@ export function ListeningPracticeV2({ accountId }: { accountId: string }) {
           count={data ? (filtered ? `${matches.length} bài khớp` : `${data.rows.length} bài`) : ''}
           filtered={Boolean(data) && filtered}
           clearPatch={clearPatch}
+          status={data?.historyUnavailable ? null : {
+            value: readStatus(query.params), onChange: (value) => query.update({ status: value }),
+          }}
+          // The group is always set and "Xoá bộ lọc" keeps it, so it is not counted.
+          sheet={{ activeLabels: trap ? [trap] : [], matches: data ? matches.length : null, noun: 'bài' }}
         >
           <FilterChoices
             label="Nhóm bài"
@@ -151,17 +157,12 @@ export function ListeningPracticeV2({ accountId }: { accountId: string }) {
               onChange={(value) => query.update({ trap: value })}
             />
           ) : null}
-          {data?.historyUnavailable ? null : (
-            <FilterChoices
-              joined
-              label="Trạng thái"
-              value={readStatus(query.params)}
-              options={PRACTICE_STATUSES}
-              onChange={(value) => query.update({ status: value })}
-            />
-          )}
         </FilterBar>
-        <p className={styles.groupNote}>{GROUP_NOTES[active.key]}</p>
+        <p className={styles.groupNote}>
+          {/* On a phone the pressed group is out of sight, inside the sheet. */}
+          <span className={phone.group}>{active.label}: </span>
+          {GROUP_NOTES[active.key]}
+        </p>
         {list.state.status === 'loading' ? <ListLoading title={`Đang tải nhóm ${active.label}`} /> : null}
         {list.state.status === 'error' ? <ListError title="Chưa tải được nhóm bài này." onRetry={list.retry} /> : null}
         {data && !data.rows.length ? (

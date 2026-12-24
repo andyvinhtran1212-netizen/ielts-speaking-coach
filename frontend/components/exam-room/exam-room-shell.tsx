@@ -383,10 +383,11 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   useEffect(() => { if (spoken && !submitOpen) setAnnounce(spoken); }, [spoken, submitOpen, attemptKey]);
   // The page is held to one screen, each column scrolling on its own, only while the
   // columns are the whole room. With a result or a choice above them the page scrolls.
+  const fill = layout.kind === 'single' && Boolean(layout.fill);
   // A pinned player keeps the hold: its room locks <body>, so there the room itself scrolls.
   const pinned = layout.kind === 'single' && !bare ? layout.pinned : undefined;
   const isPinned = pinned != null;
-  const fit = isPinned || (layout.kind === 'split' && !bare && !choosingAtTimeUp && (embedded || !outcomeShown));
+  const fit = isPinned || ((layout.kind === 'split' || fill) && !bare && !choosingAtTimeUp && (embedded || !outcomeShown));
   const bodyRef = useRef<HTMLDivElement>(null);
   const bodyKey = layout.kind === 'single' ? layout.bodyKey : undefined;
   // Before the surface's own jump to a question, which scrolls in a later frame.
@@ -409,7 +410,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
       />
     )
     : (
-      <div className={styles.single} ref={bodyRef} tabIndex={isPinned ? 0 : undefined}>
+      <div className={fill ? `${styles.single} ${styles.fill}` : styles.single} ref={bodyRef} tabIndex={isPinned ? 0 : undefined}>
         {isPinned ? narrowNotice : null}
         <fieldset className={styles.work} disabled={inputsLocked}>{layout.body}</fieldset>
       </div>
@@ -523,6 +524,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
       : null;
   const saveNode = <SaveStatus status={saveStatus} strings={strings} />;
   const phone = width < 768;
+  const disconnected = connection.status === 'offline';
 
   const submitNode = submit && button && !outcomeShown ? (
     <span className={styles.submitGroup}>
@@ -598,7 +600,15 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
       detail={subtitle}
       exitHref={exit.href}
       hasUnsavedWork={hasUnsavedWork}
-      right={<span className={styles.barRight}>{toolbar}{phone ? null : saveNode}{timerNode}</span>}
+      right={(
+        <span className={`${styles.barRight} ${styles.topBar}`} data-offline={disconnected ? '' : undefined}>
+          {toolbar}
+          {phone ? null : saveNode}
+          {/* Said by the banner's live region; this one stays in sight while the page scrolls. */}
+          {disconnected ? <span className={styles.offlineLabel}>{strings.shell.offlineLabel}</span> : null}
+          {timerNode}
+        </span>
+      )}
       subline={phone ? saveNode : undefined}
       bottom={bottom}
       onAbandon={abandon && !exit.locked ? () => setAbandonOpen(true) : undefined}

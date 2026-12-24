@@ -54,6 +54,8 @@ import { getBrowserJson } from '@/lib/browser-api';
 import { normalizeWritingContentList, WRITING_LIBRARY_MARKER } from '@/lib/writing-content-navigation.mjs';
 import { createWritingContentDialog } from '@/lib/writing-content-dialog';
 import { getWithTimeout, withDeadline } from '@/lib/request-with-timeout.mjs';
+import { getAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
+import { learnerV2Enabled } from '@/lib/auth-wire-model.mjs';
 import { renderTipBody, upgradeTipWhenRendererArrives, waitForTipRenderer } from '@/lib/writing-tip-markdown.mjs';
 import { writingTipMatchesFilters } from '@/lib/writing-tip-filter.mjs';
 import {
@@ -84,6 +86,7 @@ import {
 } from '@/lib/writing-task2-outline.mjs';
 import { writingGreetingParts, writingStudentCode } from '@/lib/writing-dashboard-student.mjs';
 import { buildAssignmentDeadlineHtml, formatWritingDeadline } from '@/lib/writing-assignment-deadline.mjs';
+import { writingRoomReturnHref } from '@/lib/writing-exam-room-model.mjs';
 import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
 import { corePlayerRouteRetired } from '@/lib/core-player-affinity.mjs';
 import { essayDocxErrorCopy, essayDocxErrorDetail } from '@/lib/essay-docx-error.mjs';
@@ -2421,6 +2424,23 @@ function closeModal(ms: ModalState) {
   if (returnFocus?.isConnected) returnFocus.focus();
 }
 
+/**
+ * The learner closes the editor. With the new UI a self-practice draft goes
+ * back to the new prompt bank (item 550), but only once the server has it: a
+ * failed save stays here, where the old page can still show the prompt.
+ */
+function closeByLearner(ms: ModalState) {
+  const text = ($('modal-essay-textarea') as HTMLTextAreaElement | null)?.value;
+  const toBank = Boolean(ms.selfPractice) && learnerV2Enabled(getAuthMeProfile(ms.accountId));
+  const saving = text || ms.selfPractice ? saveDraft(ms) : null;
+  closeModal(ms);
+  if (!toBank || !saving) return;
+  const generation = ms.openGeneration;
+  void saving.then((saved) => {
+    if (saved === true && !ms.dead && ms.openGeneration === generation) window.location.assign('/writing/dashboard?tab=prompt-bank');
+  });
+}
+
 function openScratchpadComposer(ms: ModalState) {
   ms.admission?.dispose();
   ms.admission = null;
@@ -2709,14 +2729,39 @@ function retireLegacyEditorIds() {
   const legacy = $('submit-modal');
   if (!legacy || legacy.dataset.examRoomRetired) return;
   legacy.dataset.examRoomRetired = '1';
-  // Keep the ids test and write flows know (FR-002) for the room alone.
-  legacy.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
-  legacy.removeAttribute('id');
+  // Keep the ids test and write flows know (FR-002) for the room alone while it is open.
+  [legacy, ...legacy.querySelectorAll<HTMLElement>('[id]')].forEach((el) => {
+    el.dataset.examRoomId = el.id;
+    el.removeAttribute('id');
+  });
+}
+
+/** Self practice still writes in the old editor, so it gets its ids back once the room is gone. */
+function restoreLegacyEditorIds() {
+  const legacy = document.querySelector<HTMLElement>('[data-exam-room-retired]');
+  if (!legacy) return;
+  [legacy, ...legacy.querySelectorAll<HTMLElement>('[data-exam-room-id]')].forEach((el) => {
+    // The page may have drawn a new editor meanwhile; an id stays on one element only.
+    const id = el.dataset.examRoomId;
+    if (id && !document.getElementById(id)) el.id = id;
+    delete el.dataset.examRoomId;
+  });
+  delete legacy.dataset.examRoomRetired;
+}
+
+/** The room covers the page: the list under it takes no scroll, focus or screen-reader reading meanwhile. */
+function setPageBehindRoom(covered: boolean) {
+  document.documentElement.style.overflow = covered ? 'hidden' : '';
+  document.querySelectorAll<HTMLElement>('main.shell, aver-chrome').forEach((el) => {
+    if (covered) el.setAttribute('inert', '');
+    else el.removeAttribute('inert');
+  });
 }
 
 function closeExamRoom(ms: ModalState) {
   const room = ms.room;
   if (!room) return;
+  const assignmentId = ms.assignmentId;
   ms.room = null;
   ms.assignmentId = null;
   ms.openGeneration += 1;
@@ -2726,9 +2771,21 @@ function closeExamRoom(ms: ModalState) {
   try { room.controller.dispose(); } catch { /* already closed */ }
   room.root.unmount();
   room.host.remove();
-  const returnFocus = ms.returnFocus;
+  restoreLegacyEditorIds();
+  setPageBehindRoom(false);
+  // The card opens the room through a page load, so usually nothing had focus before it: go back to the card.
+  const opener = ms.returnFocus?.isConnected && ms.returnFocus !== document.body
+    ? ms.returnFocus
+    : [...document.querySelectorAll<HTMLElement>('.assignment-card')].find((el) => el.dataset.assignmentId === assignmentId)
+      ?.querySelector<HTMLElement>('.btn-start-assignment');
   ms.returnFocus = null;
-  if (returnFocus?.isConnected) returnFocus.focus();
+  opener?.focus();
+}
+
+/** With the new learner UI on, the page under the room is the old one: name the new screen to leave for. */
+function examRoomReturnHref(accountId: string): string | null {
+  if (!learnerV2Enabled(getAuthMeProfile(accountId))) return null;
+  return writingRoomReturnHref(document.referrer, window.location.origin);
 }
 
 async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalState, allowCreateAdmission: boolean) {
@@ -2760,6 +2817,8 @@ async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalS
     reconcile: (receipt) => reconcileSubmission(receipt, api, { noRedirect: true }),
     runSpellCheck,
     storage: () => { try { return window.localStorage; } catch { return null; } },
+    tabStorage: draftStorage,
+    returnHref: () => examRoomReturnHref(accountId),
     preflight: async (id) => {
       try {
         const pending = (window as any).WritingSubmitReceipt?.read(accountId, id);
@@ -2838,13 +2897,18 @@ async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalS
   };
 
   retireLegacyEditorIds();
+  setPageBehindRoom(true);
   const mount = document.createElement('div');
   mount.dataset.writingExamRoomRoot = '';
   document.body.appendChild(mount);
   const root = createRoot(mount);
-  const controller = createWritingRoomController(host, assignmentId, () => {
+  const controller = createWritingRoomController(host, assignmentId, (byLearner) => {
     // The room closed itself (saved + closed, submitted, nothing to open).
-    if (ms.room?.controller === controller) closeExamRoom(ms);
+    if (ms.room?.controller !== controller) return;
+    closeExamRoom(ms);
+    // A room that closed on its own leaves its reason on this page, so only the learner's own close moves on.
+    const href = byLearner ? host.returnHref?.() : null;
+    if (href) window.location.assign(href);
   });
   ms.room = { controller, root, host: mount };
   root.render(createElement(Suspense, { fallback: null }, createElement(writingRoom(), { controller })));
@@ -3511,18 +3575,12 @@ export function WritingBehavior() {
           return;
         }
         if (ev.key === 'Escape' && !ms.room && !$('submit-modal')?.classList.contains('hidden')) {
-          if (textarea?.value || ms.selfPractice) saveDraft(ms);
-          closeModal(ms);
+          closeByLearner(ms);
         }
       });
 
       // Modal wiring — dùng ms (modal state) duy nhất
-      on(modalClose, 'click', () => {
-        if ((textarea && textarea.value) || ms.selfPractice) {
-          saveDraft(ms);
-        }
-        closeModal(ms);
-      });
+      on(modalClose, 'click', () => closeByLearner(ms));
 
       if (textarea) {
         on(textarea, 'input', () => {
