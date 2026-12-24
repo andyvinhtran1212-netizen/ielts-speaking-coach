@@ -344,29 +344,27 @@ def _ensure_dictation_exercise(content_id: str) -> str:
 
 # NOTE: In-process lock only — serializes concurrent first-attempt check+write
 # within a single Python worker process (multi-worker coordination requires DB).
-_ATTEMPT_LOCKS: dict[tuple[str, str, str, str], asyncio.Lock] = {}
-_ATTEMPT_LOCK_WAITERS: dict[tuple[str, str, str, str], int] = {}
+_ATTEMPT_LOCKS: dict[tuple[str, str, str], asyncio.Lock] = {}
+_ATTEMPT_LOCK_WAITERS: dict[tuple[str, str, str], int] = {}
 
 
 def _attempt_lock_key(
     user_id: str,
     body: ListeningAttemptRequest,
-    exercise_row: dict | None,
     content_row: dict,
-) -> tuple[str, str, str, str]:
-    target_id = str(
-        (exercise_row or {}).get("id")
-        or body.exercise_id
-        or content_row.get("id")
-        or body.content_id
-        or ""
-    )
-    question_key = str(body.segment_idx if body.segment_idx is not None else "")
-    return (str(user_id), str(body.mode), target_id, question_key)
+) -> tuple[str, str, str]:
+    """One learner, one content, one mode.
+
+    Wider than one exercise + segment on purpose: the first dictation attempt
+    creates the exercise row, so a second request can resolve an exercise id the
+    first one did not have, and ``_check_first_attempt`` without a segment looks
+    at every segment.
+    """
+    return (str(user_id), str(body.mode), str(content_row["id"]))
 
 
 async def _run_attempt_serialized(
-    key: tuple[str, str, str, str],
+    key: tuple[str, str, str],
     fn,
     **kwargs,
 ):
@@ -439,7 +437,7 @@ async def post_listening_attempt(
         )
 
     # ── Dispatch by mode ──────────────────────────────────────────────────────
-    attempt_key = _attempt_lock_key(user_id, body, exercise_row, content_row)
+    attempt_key = _attempt_lock_key(user_id, body, content_row)
     if body.mode == "dictation":
         return await _run_attempt_serialized(
             attempt_key,

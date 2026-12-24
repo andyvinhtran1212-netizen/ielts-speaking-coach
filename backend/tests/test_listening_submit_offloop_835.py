@@ -1,6 +1,6 @@
 """Tests for mục 835 Phần 2B (D-1060):
 POST /api/listening/attempts for dictation, true_false, and mcq runs off the
-event loop under a per-(user_id, mode, target_id, segment_idx) in-process lock:
+event loop under a per-(user_id, mode, content) in-process lock:
   1. Concurrent submissions serialize check+write so only the first attempt
      receives is_first_attempt=True (fails without the lock).
   2. Cancelling the first request coroutine does not release the lock before
@@ -75,6 +75,47 @@ def test_concurrent_first_attempt_is_serialized_by_lock(monkeypatch, mode):
     r1, r2 = asyncio.run(_run())
     flags = sorted([r1["is_first_attempt"], r2["is_first_attempt"]])
     assert flags == [False, True], f"expected exactly one first attempt for {mode}, got {flags}"
+
+
+def test_first_dictation_of_new_content_has_one_first_attempt(monkeypatch):
+    """The first request creates the exercise row; a second one that arrives
+    after that resolves the new id and must still wait for the first write."""
+    created = threading.Event()
+    stored: list[str] = []
+
+    async def _fake_auth(_auth=None):
+        return {"id": "u-835"}
+
+    def _resolve(body):
+        exercise = {"id": "ex-new"} if created.is_set() else None
+        return exercise, {"id": "c-new", "test_id": None, "transcript": "hello world"}
+
+    def _ensure(_content_id):
+        created.set()
+        return "ex-new"
+
+    def _check(**_kw):
+        first = not stored
+        time.sleep(0.15)
+        return first
+
+    monkeypatch.setattr(lis_router, "_require_auth", _fake_auth)
+    monkeypatch.setattr(lis_router, "_resolve_attempt_target", _resolve)
+    monkeypatch.setattr(lis_router, "_ensure_dictation_exercise", _ensure)
+    monkeypatch.setattr(lis_router, "_check_first_attempt", _check)
+    monkeypatch.setattr(lis_router, "_insert_attempt", lambda **_kw: stored.append("x") or "att")
+
+    async def _run():
+        body = lis_router.ListeningAttemptRequest(
+            mode="dictation", content_id="c-new", user_transcript="hello world",
+        )
+        first = asyncio.create_task(lis_router.post_listening_attempt(body, authorization="Bearer fake"))
+        while not created.is_set():
+            await asyncio.sleep(0.005)
+        second = await lis_router.post_listening_attempt(body, authorization="Bearer fake")
+        return [(await first)["is_first_attempt"], second["is_first_attempt"]]
+
+    assert asyncio.run(_run()) == [True, False]
 
 
 def test_cancellation_does_not_release_lock_before_write_finishes(monkeypatch):
