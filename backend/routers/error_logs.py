@@ -578,6 +578,10 @@ async def error_log_rollback_metrics(
             return tag if tag in ("next", "legacy") else "untagged"
 
         def _within(row_ts, window_cutoff: datetime) -> bool:
+            """Row-level window filter. Missing/unparseable timestamps count as
+            IN-window — inclusive is the safe direction for the error numerator,
+            and rows the DB already filtered by the fetch cutoff can't be older
+            than the widest window anyway."""
             if not row_ts:
                 return True
             try:
@@ -621,6 +625,8 @@ async def error_log_rollback_metrics(
                 buckets[_impl_bucket(extra.get("implementation"))]["errors"] += 1
             return buckets
 
+        # Three windows: the table shows what the admin asked for; each verdict
+        # is pinned to ITS frozen trigger window (review #761).
         table_buckets = _bucketize(window_minutes)
         error_buckets = (
             table_buckets if window_minutes == ROLLBACK_ERROR_WINDOW_MIN
@@ -663,6 +669,26 @@ async def error_log_rollback_metrics(
         )
         vitals_verdict["window_minutes"] = ROLLBACK_VITALS_WINDOW_MIN
 
+        # ── Exposure (the §12.3 volume half) ────────────────────────────────
+        # Review #823 raised two defects in the first cut of this number, both of
+        # which made it a plausible-looking value with the wrong meaning — exactly
+        # the class DEBT-F exists to kill:
+        #
+        #   1. It summed next + legacy + untagged. A window that spans a cutover
+        #      therefore let traffic the OLD implementation served satisfy the
+        #      exposure floor of the code being evaluated.
+        #   2. It was summed over `analytics_rows`, which `_fetch_all` caps at
+        #      MAX_ROWS across EVERY route and event type (no route/event filter on
+        #      that fetch). Raising the table window to 90 days made that cap far
+        #      easier to reach — 20,179 rows already sit in the last 90 days against
+        #      a 50,000 ceiling — and past it, older qualifying page views are
+        #      dropped while the total still presents itself as cumulative.
+        #
+        # So the count is taken with scoped EXACT-count queries instead: filtered at
+        # the database on event_name + route + window (+ implementation), which is
+        # immune to the scan ceiling and is per-cohort by construction. Verified
+        # against production that PostgREST filters the JSON path — the `_Query`
+        # test stub answers any chain, so it cannot prove this syntax works.
         exposure_cutoff = (now - timedelta(minutes=window_minutes)).isoformat()
 
         def _exposure_count_one(
@@ -677,6 +703,12 @@ async def error_log_rollback_metrics(
                 .eq("event_name", event_name)
                 .gte("created_at", exposure_cutoff)
             )
+            # DEBT-2026-07-29-L — two scoped exact counts (route itself, then the
+            # subtree) instead of one `or_` over a JSON path: `or_` filter strings
+            # are parsed by PostgREST and the `->>` operator inside them is exactly
+            # the kind of syntax the `_Query` test stub answers happily while
+            # production rejects it. Two `.eq`/`.like` calls use the same operators
+            # this endpoint already proved against production.
             q = (q.like("event_data->>path", route_prefix + "%") if prefix
                  else q.eq("event_data->>path", route))
             if impl is not None:
@@ -690,8 +722,20 @@ async def error_log_rollback_metrics(
         ) -> int | None:
             if route_prefix is None:
                 return _exposure_count_one(impl, prefix=False, event_name=event_name)
+            # Review #879 — `%` and `_` are LIKE wildcards. They are also legal path
+            # characters, and `_route_matches()` (which produces the TABLE numbers)
+            # treats them literally. PostgREST exposes no ESCAPE clause, so a route
+            # carrying either would make the exposure count include siblings the
+            # table excludes — two numbers on one screen disagreeing, which is the
+            # failure mode this whole block exists to prevent. Refuse the exact
+            # count instead: returning None drops to the scanned fallback, which is
+            # labelled a LOWER BOUND in the response and the panel.
             if any(ch in route_prefix for ch in ("%", "_")):
                 return None
+            # Review #879 — `LIKE 'x/%'` also matches `x/` itself (`%` matches zero
+            # characters), so for a route that ALREADY ends in `/` the subtree query
+            # covers the route too. Adding an exact count on top double-counted it
+            # against a table that counts it once.
             if route == route_prefix:
                 return _exposure_count_one(impl, prefix=True, event_name=event_name)
             own = _exposure_count_one(impl, prefix=False, event_name=event_name)
@@ -711,11 +755,15 @@ async def error_log_rollback_metrics(
             exp_total = exp_next = exp_legacy = None
 
         if not exposure_exact:
+            # Fall back to the scanned table, but say plainly that the number is a
+            # LOWER BOUND. A capped scan reported as a cumulative total is the
+            # second defect above; degrading to "at least N" keeps it honest.
             exp_next = table_buckets["next"]["page_views"]
             exp_legacy = table_buckets["legacy"]["page_views"]
             exp_total = sum(b["page_views"] for b in table_buckets.values())
 
         exposure = {
+            # `evaluated` is the number a cutover gate reads: the cohort under test.
             "evaluated_implementation": "next",
             "evaluated_views": exp_next,
             "by_implementation": {
@@ -725,10 +773,15 @@ async def error_log_rollback_metrics(
                              if exposure_exact else table_buckets["untagged"]["page_views"]),
             },
             "all_views": exp_total,
+            # False → treat every number above as "at least this many".
             "exact": bool(exposure_exact),
             "window_minutes": window_minutes,
         }
 
+        # Gate F retirement uses its own event namespace. It must never increase
+        # product foot-traffic, error-rate denominators or their legacy baseline.
+        # Keep the count exact and fail closed: unlike the operational rollback
+        # table, a lower bound cannot prove zero legitimate fallback traffic.
         try:
             retirement_legacy_views = _exposure_count(
                 "legacy",
@@ -748,9 +801,17 @@ async def error_log_rollback_metrics(
 
         return {
             "route": route,
+            # DEBT-2026-07-29-L — say which matching rule produced these numbers, so
+            # a logged measurement is reproducible after the default ever changes.
+            # `match_coerced_from` is set when the requested mode could not be
+            # honoured (review #879: prefix on `/` would match the whole site).
             "match": match,
             "match_coerced_from": match_coerced_from,
             "window_minutes": window_minutes,
+            # DEBT-2026-07-22-F — `window_minutes` alone is ambiguous: it is the
+            # EFFECTIVE window, so a caller cannot tell a granted request from a
+            # clamped one without remembering what it sent. These two make it
+            # unmistakable at the point the number is read.
             "window_minutes_requested": requested_window_minutes,
             "window_clamped": window_clamped,
             "windows": {
@@ -759,6 +820,10 @@ async def error_log_rollback_metrics(
                 "error_trigger": ROLLBACK_ERROR_WINDOW_MIN,
                 "vitals_trigger": ROLLBACK_VITALS_WINDOW_MIN,
             },
+            # DEBT-2026-07-22-F — the "≥N interactions" half of the §12.3 gate. No
+            # field used to carry it, so the soak day-log tracked the elapsed-days
+            # half and never this one. See _exposure() for why it is NOT a sum over
+            # the scanned table.
             "exposure": exposure,
             "legacy_retirement_exposure": retirement_exposure,
             "implementations": implementations,
@@ -1214,6 +1279,10 @@ async def error_log_stats(authorization: str | None = Header(default=None)):
     iso_24h = (now - timedelta(hours=24)).isoformat()
     iso_7d  = (now - timedelta(days=7)).isoformat()
 
+        # Use PostgREST's exact count (Content-Range), NOT len(res.data): a bare
+        # select is capped at 1000 rows by default, so len() silently maxed the
+        # cards at 1000 once error_logs grew past that (prod showed "1000" for a
+        # 1549-row table). head=True returns only the count, no row payload.
     def _load():
         def _count(q) -> int:
             try:
