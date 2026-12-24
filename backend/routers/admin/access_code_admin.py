@@ -1172,8 +1172,11 @@ async def generate_and_assign_code(
                                           "message": "Sản phẩm của mã không còn tồn tại."})
             if await asyncio.to_thread(
                     _entitlements.has_course_entitlement, body.user_id, product["course_id"]):
-                raise HTTPException(409, {"error_code": "already_has_course",
-                                          "message": "Người này đã có khoá này."})
+                # 916 Condition 2: the course may come from this same request, sent twice
+                # and committed since the lookup above. Then the INSERT below hits the id.
+                if not (derived_id and await asyncio.to_thread(_find_code_by_id, derived_id)):
+                    raise HTTPException(409, {"error_code": "already_has_course",
+                                              "message": "Người này đã có khoá này."})
 
         # STUDENTARCHIVE-0029: resolve the class bridge's roster row BEFORE minting.
         # An archived profile cannot rejoin a class (migration 326 guard), so refuse

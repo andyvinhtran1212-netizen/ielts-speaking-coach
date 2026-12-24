@@ -834,3 +834,108 @@ def test_activate_with_issued_code_still_revokes_on_real_failure(monkeypatch):
     assert db.tables["access_codes"][0]["is_revoked"] is True
     assert db.tables["access_codes"][0]["is_active"] is False
     assert db.tables["user_code_assignments"][0]["is_active"] is False
+
+
+# ── Every compared field, and the refill route on its own ────────────────────
+
+@pytest.mark.parametrize("field, value", [
+    ("used_by", "u-2"),
+    ("code_type", "staff"),
+    ("cohort_id", "coh-9"),
+    ("permissions", ["writing"]),
+    ("session_limit", 7),
+    ("expires_at", "2026-12-21T00:00:00Z"),
+    ("product_id", "prod-9"),
+    ("grant_days", 60),
+    ("grant_credits", 9),
+])
+def test_each_compared_field_alone_refuses_the_replay(monkeypatch, field, value):
+    db = _setup(monkeypatch)
+    body = aca.GenerateAndAssignRequest(user_id="u-1", client_request_id=str(uuid.uuid4()))
+    first = _run(aca.generate_and_assign_code(body, authorization="Bearer x"))
+    db.tables["access_codes"][0][field] = value
+    with pytest.raises(HTTPException) as exc:
+        _run(aca.generate_and_assign_code(body, authorization="Bearer x"))
+    assert exc.value.status_code == 409
+    assert first["code"] in str(exc.value.detail)
+    assert len(db.tables["access_codes"]) == 1
+
+
+def _refill_source(db, source_id="src-1", **extra):
+    db.tables["access_codes"].append({
+        "id": source_id, "code": f"OLD-{source_id}", "is_used": True, "used_by": "u-1",
+        "is_active": True, "is_revoked": False, "code_type": "direct", "cohort_id": "coh-1",
+        "permissions": ["writing"], "session_limit": 5, "expires_at": None, **extra,
+    })
+
+
+def _refill(source_id, request_id):
+    return _run(aca.refill_code(source_id, aca.RefillRequest(client_request_id=request_id),
+                                authorization="Bearer x"))
+
+
+def test_one_request_id_on_two_source_codes_issues_two_codes(monkeypatch):
+    db = _setup(monkeypatch)
+    _refill_source(db, "src-1")
+    _refill_source(db, "src-2")
+    request_id = str(uuid.uuid4())
+    assert _refill("src-1", request_id)["new_code_id"] != _refill("src-2", request_id)["new_code_id"]
+
+
+def test_refill_replay_survives_a_class_archived_after_the_first_send(monkeypatch):
+    db = _setup(monkeypatch)
+    _refill_source(db)
+    request_id = str(uuid.uuid4())
+    first = _refill("src-1", request_id)
+
+    async def archived(_cohort_id, context=""):
+        raise HTTPException(409, "archived")
+
+    monkeypatch.setattr(aca, "_refuse_archived_cohort", archived)
+    replay = _refill("src-1", request_id)
+    assert replay["replayed"] is True and replay["new_code_id"] == first["new_code_id"]
+
+
+def test_refill_replay_of_a_revoked_code_is_refused(monkeypatch):
+    db = _setup(monkeypatch)
+    _refill_source(db)
+    request_id = str(uuid.uuid4())
+    first = _refill("src-1", request_id)
+    db.tables["access_codes"][1]["is_revoked"] = True
+    with pytest.raises(HTTPException) as exc:
+        _refill("src-1", request_id)
+    assert exc.value.status_code == 409 and first["new_code"] in str(exc.value.detail)
+
+
+def test_refill_replay_with_changed_content_is_refused(monkeypatch):
+    db = _setup(monkeypatch)
+    _refill_source(db)
+    request_id = str(uuid.uuid4())
+    first = _refill("src-1", request_id)
+    db.tables["access_codes"][1]["session_limit"] = 42
+    with pytest.raises(HTTPException) as exc:
+        _refill("src-1", request_id)
+    assert exc.value.status_code == 409 and first["new_code"] in str(exc.value.detail)
+
+
+def test_refill_that_loses_the_insert_race_returns_the_winning_code(monkeypatch):
+    db = _setup(monkeypatch)
+    _refill_source(db)
+    request_id = str(uuid.uuid4())
+    real, lookups = aca._find_code_by_id, []
+
+    def first_lookup_is_too_early(code_id):
+        lookups.append(code_id)
+        return None if len(lookups) == 1 and len(db.tables["access_codes"]) == 2 else real(code_id)
+
+    first = _refill("src-1", request_id)
+    winner = next(r for r in db.tables["access_codes"] if r["id"] == first["new_code_id"])
+
+    def refused(_q):
+        raise _PGError("duplicate key value violates unique constraint",
+                       details=f"Key (id)=({winner['id']}) already exists.")
+
+    db.hooks[("access_codes", "insert")] = refused
+    monkeypatch.setattr(aca, "_find_code_by_id", first_lookup_is_too_early)
+    replay = _refill("src-1", request_id)
+    assert replay["replayed"] is True and replay["new_code"] == winner["code"]

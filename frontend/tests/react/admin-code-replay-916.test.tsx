@@ -198,4 +198,70 @@ describe('Mục 916 · D-1188 — AdminAccessCodesPanel refill client_request_id
     expect(status.textContent).toMatch(/NEW-REF1-CODE/);
     expect(status.textContent).toMatch(/đã được cấp từ lần gửi trước/i);
   });
+
+  const sentIds = () => post.mock.calls.map((call) => call[1].client_request_id);
+  const codesPanel = (profileId = 'admin-self') => (
+    <AdminAccessCodesPanel profileId={profileId} cohorts={[]} cohortsError={null} expiringDays={14} />
+  );
+
+  it('asks for a new code with a new id after a clear refusal and after a success', async () => {
+    post
+      .mockRejectedValueOnce(httpError('Refused', 409))
+      .mockResolvedValueOnce({ ok: true, new_code: 'NEW-1' })
+      .mockResolvedValueOnce({ ok: true, new_code: 'NEW-2' });
+    render(codesPanel());
+    await triggerRefillConfirm();
+    await screen.findByRole('alert');
+    await triggerRefillConfirm();
+    await screen.findByRole('status');
+    await triggerRefillConfirm();
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+    expect(new Set(sentIds()).size).toBe(3);
+  });
+
+  it('never hands an unanswered request to another admin or another code', async () => {
+    post.mockRejectedValue(httpError('Upstream timeout', 502));
+    const view = render(codesPanel('admin-self'));
+    await triggerRefillConfirm();
+    await screen.findByRole('alert');
+    view.unmount();
+
+    const second = render(codesPanel('admin-other'));
+    await triggerRefillConfirm();
+    await screen.findByRole('alert');
+    second.unmount();
+
+    getWith.mockImplementation(async () => [{ ...SOURCE_CODE, id: 'c-src-2' }]);
+    render(codesPanel('admin-self'));
+    await triggerRefillConfirm();
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+    expect(new Set(sentIds()).size).toBe(3);
+  });
+
+  it('reloads the codes instead of sending when the source code changed after an unanswered request', async () => {
+    post.mockRejectedValueOnce(httpError('Upstream timeout', 502));
+    const view = render(codesPanel());
+    await triggerRefillConfirm();
+    await screen.findByRole('alert');
+    view.unmount();
+
+    getWith.mockImplementation(async () => [{ ...SOURCE_CODE, session_limit: 9 }]);
+    render(codesPanel());
+    await triggerRefillConfirm();
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Lần trước chưa rõ kết quả/);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Mục 916 · D-1188 — AdminUsersPanel after a success', () => {
+  it('gives the same person a second code when the admin asks again', async () => {
+    render(<AdminUsersPanel profileId="admin-self" cohorts={[]} cohortsError={null} />);
+    for (const count of [1, 2]) {
+      const dialog = await openGenerateDialog();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo + gán mã' }));
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(count));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    }
+    expect(post.mock.calls[0][1].client_request_id).not.toBe(post.mock.calls[1][1].client_request_id);
+  });
 });
