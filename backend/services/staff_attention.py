@@ -12,8 +12,9 @@ own:
 
 Sources (all read at request time, nothing cached):
 
-* ``exams_today`` (admin) — published ``mock_exams`` whose ``open_from`` falls
-  on today in Vietnam time.
+* ``exams_today`` (admin) — published ``mock_exams`` that start or open today in
+  Vietnam time: ``starts_at`` for a live exam scheduled with the
+  ``mock_exam_audiences`` flag on, ``open_from`` for the rest.
 * ``writing_review`` — live Writing essays a person still has to look at:
   AI-graded (``graded``) or AI-failed (``failed``, also ``ai_failed``). Age is
   from when the current AI grade was written (``writing_feedback_current``;
@@ -77,6 +78,8 @@ from services import (
     incident_inbox,
     learner_attention,
     learner_care_notes,
+    mock_exam_modes,
+    runtime_flags,
     speaking_mock_queue,
     test_data_visibility,
 )
@@ -410,14 +413,33 @@ def q_care_due_today(ctx: _Ctx) -> dict[str, Any]:
     return _queue(len(rows), oldest, None, ctx.now, overdue=bool(days) and days[0] < today.isoformat())
 
 
+def _exam_opens_at(exam: dict) -> Optional[datetime]:
+    """A live exam starts at ``starts_at``; a self-paced one, and a live one
+    from before migration 445, opens at ``open_from``. A mode change can leave
+    the other column filled."""
+    if exam.get("starts_at") and not mock_exam_modes.is_self_paced(exam.get("exam_mode")):
+        return _parse(exam["starts_at"])
+    return _parse(exam.get("open_from"))
+
+
 def q_exams_today(ctx: _Ctx) -> dict[str, Any]:
     start = datetime.combine(vn_today(ctx.now), datetime.min.time(), tzinfo=VN)
     end = start + timedelta(days=1)
-    rows = directory._paged(lambda: supabase_admin.table("mock_exams")
-                            .select("id, open_from").eq("status", "published")
-                            .gte("open_from", start.isoformat()).lt("open_from", end.isoformat()).order("id"))
-    times = [t for t in (_parse(r.get("open_from")) for r in rows) if t is not None]
-    return _queue(len(rows), min(times) if times else None, None, ctx.now, overdue=False)
+    # Strict: ``starts_at`` exists only after migration 445, which this flag
+    # stands for, and an unreadable flag must fail the row, not hide an exam.
+    scheduled = runtime_flags.is_enabled_strict("mock_exam_audiences", default=False)
+    columns = "id, open_from, starts_at, exam_mode" if scheduled else "id, open_from"
+
+    def due_today(column: str) -> list[dict]:
+        return directory._paged(lambda: supabase_admin.table("mock_exams")
+                                .select(columns).eq("status", "published")
+                                .gte(column, start.isoformat()).lt(column, end.isoformat()).order("id"))
+
+    exams = {r["id"]: r for r in due_today("open_from")}
+    if scheduled:
+        exams.update((r["id"], r) for r in due_today("starts_at"))
+    times = [t for t in map(_exam_opens_at, exams.values()) if t is not None and start <= t < end]
+    return _queue(len(times), min(times) if times else None, None, ctx.now, overdue=False)
 
 
 # ── Class assignments ─────────────────────────────────────────────────────
