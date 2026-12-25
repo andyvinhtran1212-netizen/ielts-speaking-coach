@@ -1527,6 +1527,16 @@ The recording opens a Part only when it reaches that Part's cue, so the effect n
 | `frontend/tests/writing-admission-integration.test.mjs` (runs the opening function in a VM) | Same assertions; the fixture lists its assignment as untimed so the editor opens at once. The question itself is executed in `frontend/tests/react/writing-timed-start.test.tsx` |
 | `frontend/tooling/verify-writing-admission-flow.mjs` (timed fixture) | Presses "Bắt đầu làm bài" where the clock has not started; a bare link now asks instead of showing "Bấm Bắt đầu" |
 
+## Practice run whose attempt is over — 2026-12-26 (PRACTICE-RUN-CLOSED-ATTEMPT-1 / D-1329 / item 1027)
+
+The player now tells a closed attempt (410, or 409/422 with the attempt submitted or abandoned) from a lost connection. Replacement: `frontend/tests/react/listening-practice-run-closed-attempt.test.tsx`, which renders the old page and the v2 page.
+
+| Existing check | Disposition |
+|---|---|
+| `frontend/tests/listening-practice-run-next-behavior.test.mjs` "never blindly retries submit and uses the owner-only GET reconciliation" (reads the source) | Retired. "a submit whose reply was lost…", "a submit with no reply and no way to read the attempt is never sent again by itself" and "a submit that failed on an open attempt still offers to submit again" press the real buttons |
+| `frontend/tests/listening-practice-operation-integration.test.mjs` "actual UI check-error path keeps the exact pending request…" (cuts `sendCheck` out of the source) | Retired. "a lost connection keeps the exact first answer, gives no verdict and checks the same answer again" |
+| Same file, submit cases (cut `submitWithReconciliation` out of the source) | Same assertions; the harness also passes the player's `readAttempt` |
+
 ## READING-REVIEW-RETRY-FIRST-1 (D-751, item 630) — Reading review gate checked by behaviour
 
 The gate of `review_reading_test_attempt` moved, unchanged, into `_require_reading_review_open`, shared with the new recheck route. Per `TESTPOLICY-0057`, the source check that read the route's text was retired:

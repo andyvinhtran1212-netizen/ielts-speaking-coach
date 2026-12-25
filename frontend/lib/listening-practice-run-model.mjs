@@ -237,6 +237,7 @@ export function normalizePracticeAttempt(payload, attemptId, questionNums) {
   const source = record(payload);
   if (text(source?.attempt_id) !== text(attemptId)) throw new Error('practice-run-attempt-identity');
   if (source.status === 'in_progress') return Object.freeze({ status: 'in_progress', summary: null });
+  if (source.status === 'abandoned') return Object.freeze({ status: 'abandoned', summary: null });
   if (source.status !== 'submitted') throw new Error('practice-run-attempt-status');
   const perQuestion = normalizePerQuestion(
     source.grading_details, questionNums, 'practice-run-attempt-details',

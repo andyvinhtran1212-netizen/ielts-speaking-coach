@@ -39,6 +39,10 @@ function harness({ enabled = true, denied = false } = {}) {
   } } } });
   world.scope = extra => ({ accountId: world.accountId, testId: world.testId, coreOperationRequest: request(),
     post: world.post, ...extra });
+  // The submit reads the attempt back through the player's own `readAttempt`.
+  world.submit = extra => callback('submitWithReconciliation', world.scope({
+    submitPromiseRef: { current: null }, statusOf: error => error?.status ?? null,
+    readAttempt: callback('readAttempt', { get: extra.get }), ...extra }));
   world.check = extra => callback('checkQuestion', world.scope(extra));
   return world;
 }
@@ -154,8 +158,8 @@ const summary = attemptId => ({ attempt_id: attemptId, score: 0, max_score: 1,
 
 test('actual submit keeps its hint after confirmed-active GET, then clears only on a valid summary', async () => {
   const h = harness();
-  const submit = callback('submitWithReconciliation', h.scope({ submitPromiseRef: { current: null },
-    get: async () => ({ attempt_id: h.attemptId, status: 'in_progress' }) }));
+  const submit = h.submit({
+    get: async () => ({ attempt_id: h.attemptId, status: 'in_progress' }) });
   const first = await submit(h.attemptId, [1]);
   assert.equal(first.retrySafe, true); assert.equal(h.calls.length, 1); assert.equal(h.rows.size, 1);
   h.reply = async () => summary(h.attemptId);
@@ -167,8 +171,8 @@ test('actual submit keeps its hint after confirmed-active GET, then clears only 
 
 test('actual submit acknowledges canonical GET after lost ACK without resubmitting', async () => {
   const h = harness();
-  const submit = callback('submitWithReconciliation', h.scope({ submitPromiseRef: { current: null },
-    get: async () => ({ attempt_id: h.attemptId, status: 'submitted', score: 0, grading_details: summary(h.attemptId).per_question }) }));
+  const submit = h.submit({
+    get: async () => ({ attempt_id: h.attemptId, status: 'submitted', score: 0, grading_details: summary(h.attemptId).per_question }) });
   const value = await submit(h.attemptId, [1]);
   assert.equal(value.summary.score, 0); assert.equal(h.calls.length, 1); assert.ok(h.calls[0][2][HEADER]);
   assert.equal(h.rows.size, 0);
@@ -176,8 +180,8 @@ test('actual submit acknowledges canonical GET after lost ACK without resubmitti
 
 test('unknown submit reconciliation cannot clear pending evidence or imply safe retry', async () => {
   const h = harness();
-  const submit = callback('submitWithReconciliation', h.scope({ submitPromiseRef: { current: null },
-    get: async () => { throw Error('unavailable'); } }));
+  const submit = h.submit({
+    get: async () => { throw Error('unavailable'); } });
   const value = await submit(h.attemptId, [1]);
   assert.equal(value.uncertain, true); assert.equal(value.retrySafe, false); assert.equal(h.rows.size, 1);
   assert.equal(h.calls.length, 1);
@@ -186,8 +190,8 @@ test('unknown submit reconciliation cannot clear pending evidence or imply safe 
 test('malformed submit and mismatched owner GET cannot acknowledge a different attempt', async () => {
   const h = harness();
   h.reply = async () => summary(randomUUID());
-  const submit = callback('submitWithReconciliation', h.scope({ submitPromiseRef: { current: null },
-    get: async () => ({ attempt_id: randomUUID(), status: 'submitted', score: 0, grading_details: summary(h.attemptId).per_question }) }));
+  const submit = h.submit({
+    get: async () => ({ attempt_id: randomUUID(), status: 'submitted', score: 0, grading_details: summary(h.attemptId).per_question }) });
   const value = await submit(h.attemptId, [1]);
   assert.equal(value.summary, null); assert.equal(value.uncertain, true); assert.equal(value.retrySafe, false);
   assert.equal(h.calls.length, 1); assert.equal(h.rows.size, 1);
@@ -196,25 +200,11 @@ test('malformed submit and mismatched owner GET cannot acknowledge a different a
 test('overlapping submits preserve the existing single flight and one canonical result', async () => {
   const h = harness(); let complete;
   h.reply = () => new Promise(resolve => { complete = resolve; });
-  const submit = callback('submitWithReconciliation', h.scope({ submitPromiseRef: { current: null },
-    get: () => assert.fail('successful POST does not need reconciliation') }));
+  const submit = h.submit({
+    get: () => assert.fail('successful POST does not need reconciliation') });
   const first = submit(h.attemptId, [1]), second = submit(h.attemptId, [1]);
   assert.equal(h.calls.length, 1);
   complete(summary(h.attemptId));
   const [a, b] = await Promise.all([first, second]);
   assert.equal(a, b); assert.equal(a.summary.score, 0); assert.equal(h.rows.size, 0);
-});
-
-test('actual UI check-error path keeps the exact pending request and does not apply a verdict', async () => {
-  let pending, error, busy = false, checks = 0;
-  const requested = request();
-  const attemptId = randomUUID();
-  const send = callback('sendCheck', { attemptId, busy: false, activeQuestion: { qNum: 1 },
-    setBusy: value => { busy = value; }, setPendingCheck: value => { pending = value; },
-    setInlineError: value => { error = value; }, checkQuestion: async (id, req) => {
-      checks++; assert.equal(id, attemptId); assert.equal(req, requested); throw Error('409');
-    },
-    applyCheck: () => assert.fail('failed response cannot become a grade') });
-  await send(requested);
-  assert.equal(checks, 1); assert.equal(pending, requested); assert.ok(error); assert.equal(busy, false);
 });

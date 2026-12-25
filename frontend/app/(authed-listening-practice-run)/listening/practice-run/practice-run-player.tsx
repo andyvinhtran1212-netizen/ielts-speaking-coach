@@ -23,14 +23,30 @@ import { fetchNextListeningTest, type NextListeningTestLink } from '@/lib/next-l
 import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
 import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
 
-type Phase = 'loading' | 'ready' | 'summary' | 'error' | 'start-uncertain' | 'submit-retry' | 'submit-uncertain';
+type Phase = 'loading' | 'ready' | 'summary' | 'error' | 'start-uncertain' | 'submit-retry' | 'submit-uncertain' | 'closed';
+/** Why the attempt takes no more work: past its 24 hours, or replaced by a newer attempt. */
+type ClosedReason = 'expired' | 'abandoned';
 type AudioPlayerElement = HTMLElement & {
   reset?: () => void;
   play?: () => Promise<void> | void;
   pause?: () => void;
 };
 type PendingCheck = { qNum: number; answer: string; reveal: boolean };
-type SubmitOutcome = { summary: any | null; retrySafe: boolean; uncertain: boolean };
+type SubmitOutcome = { summary: any | null; retrySafe: boolean; uncertain: boolean; closed?: ClosedReason };
+
+/** Words of the "attempt closed" screen; both trees show the same ones. */
+export const CLOSED_ATTEMPT_TITLE = 'Lượt luyện này đã đóng';
+export const CLOSED_ATTEMPT_COPY: Record<ClosedReason, { text: string; action: string }> = {
+  expired: {
+    text: 'Lượt luyện chỉ mở trong 24 giờ kể từ lúc bắt đầu nên không chấm tiếp hay nộp được nữa. Bạn có thể làm lại từ câu 1.',
+    action: 'Làm lượt mới',
+  },
+  abandoned: {
+    text: 'Bạn đã bắt đầu một lượt khác cho bài này nên lượt ở đây không chấm tiếp được.',
+    action: 'Mở lượt đang làm',
+  },
+};
+export const SUBMITTED_ELSEWHERE_TEXT = 'Bài này đã được nộp ở một thẻ khác.';
 
 function statusOf(error: unknown) {
   const value = Number((error as { status?: unknown })?.status);
@@ -108,6 +124,8 @@ export function usePracticeRun({ accountId, testId }: { accountId: string; testI
   const [pendingCheck, setPendingCheck] = useState<PendingCheck | null>(null);
   const [summary, setSummary] = useState<any>(null);
   const [submitRetrySafe, setSubmitRetrySafe] = useState(false);
+  const [closedReason, setClosedReason] = useState<ClosedReason>('expired');
+  const [submittedElsewhere, setSubmittedElsewhere] = useState(false);
   const [runNonce, setRunNonce] = useState(0);
   const [nextPractice, setNextPractice] = useState<NextListeningTestLink | null>(null);
   const audioRef = useRef<AudioPlayerElement | null>(null);
@@ -181,6 +199,43 @@ export function usePracticeRun({ accountId, testId }: { accountId: string; testI
     return startPromiseRef.current;
   }, [accountId, post, readOpenAttempt, testId]);
 
+  const readAttempt = useCallback(async (id: string, numbers: number[]) => (
+    normalizePracticeAttempt(await get(`/api/listening/tests/attempts/${encodeURIComponent(id)}`), id, numbers)
+  ), [get]);
+
+  const closeRun = useCallback((reason: ClosedReason) => {
+    audioRef.current?.pause?.();
+    setPendingCheck(null); setInlineError(''); setSubmitRetrySafe(false); setError('');
+    setClosedReason(reason); setPhase('closed');
+  }, []);
+
+  /**
+   * A check or reveal the server refused: is the attempt itself over? 410 says so by itself, since
+   * reading the attempt still answers in_progress past its 24 hours. 409 and 422 need one read.
+   * `closed`: the screen has changed, or this run is no longer the one on screen. `open`: the server
+   * confirms the attempt still takes work. `unknown`: any other failure, or the read failed too.
+   */
+  const settleRefusedCheck = useCallback(async (
+    id: string, numbers: number[], refusal: unknown, current: () => boolean,
+  ): Promise<'closed' | 'open' | 'unknown'> => {
+    const status = statusOf(refusal);
+    if (status === 410) {
+      if (current()) closeRun('expired');
+      return 'closed';
+    }
+    if (status !== 409 && status !== 422) return 'unknown';
+    let attempt;
+    try { attempt = await readAttempt(id, numbers); }
+    catch { return current() ? 'unknown' : 'closed'; }
+    if (!current()) return 'closed';
+    if (attempt.status === 'in_progress') return 'open';
+    if (attempt.status === 'abandoned') { closeRun('abandoned'); return 'closed'; }
+    audioRef.current?.pause?.();
+    setPendingCheck(null); setInlineError(''); setError('');
+    setSummary(attempt.summary); setSubmittedElsewhere(true); setPhase('summary');
+    return 'closed';
+  }, [closeRun, readAttempt]);
+
   const submitWithReconciliation = useCallback(async (id: string, numbers: number[]): Promise<SubmitOutcome> => {
     if (!submitPromiseRef.current) {
       const path = `/api/listening/tests/attempts/${encodeURIComponent(id)}/submit`;
@@ -194,24 +249,27 @@ export function usePracticeRun({ accountId, testId }: { accountId: string; testI
             retrySafe: false,
             uncertain: false,
           };
-        } catch {
+        } catch (submitError) {
+          // The server answers 410 only for an attempt never submitted, and submitting it again gets 410 again.
+          const expired = statusOf(submitError) === 410;
+          const closed = (reason: ClosedReason): SubmitOutcome => (
+            { summary: null, retrySafe: false, uncertain: false, closed: reason });
           try {
-            const canonical = normalizePracticeAttempt(await get(
-              `/api/listening/tests/attempts/${encodeURIComponent(id)}`,
-            ), id, numbers);
+            const canonical = await readAttempt(id, numbers);
             if (canonical.status === 'submitted') {
               return { summary: canonical.summary, retrySafe: false, uncertain: false };
             }
-            return { summary: null, retrySafe: true, uncertain: false };
+            if (canonical.status === 'abandoned') return closed('abandoned');
+            return expired ? closed('expired') : { summary: null, retrySafe: true, uncertain: false };
           } catch {
-            return { summary: null, retrySafe: false, uncertain: true };
+            return expired ? closed('expired') : { summary: null, retrySafe: false, uncertain: true };
           }
         }
       });
       submitPromiseRef.current = pending.finally(() => { submitPromiseRef.current = null; });
     }
     return submitPromiseRef.current;
-  }, [accountId, get, post]);
+  }, [accountId, post, readAttempt]);
 
   const applySubmitOutcome = useCallback((outcome: SubmitOutcome) => {
     if (outcome.summary) {
@@ -219,13 +277,14 @@ export function usePracticeRun({ accountId, testId }: { accountId: string; testI
       setSummary(outcome.summary); setPhase('summary'); setSubmitRetrySafe(false); setError('');
       return;
     }
+    if (outcome.closed) { closeRun(outcome.closed); return; }
     if (outcome.retrySafe) {
       setSubmitRetrySafe(true); setInlineError(''); setPhase('submit-retry');
       return;
     }
     setError('Chưa xác nhận được bài đã nộp hay chưa. Hệ thống sẽ không tự gửi lại để tránh nộp hai lần.');
     setPhase('submit-uncertain');
-  }, []);
+  }, [closeRun]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -264,9 +323,15 @@ export function usePracticeRun({ accountId, testId }: { accountId: string; testI
       setAttemptId(attempt.attemptId);
       const restored = new Map<number, boolean>();
       for (const stored of attempt.answers) {
-        const checked = await checkQuestion(attempt.attemptId, {
-          qNum: stored.qNum, answer: stored.userAnswer, reveal: false,
-        });
+        let checked;
+        try {
+          checked = await checkQuestion(attempt.attemptId, {
+            qNum: stored.qNum, answer: stored.userAnswer, reveal: false,
+          });
+        } catch (refusal) {
+          if (await settleRefusedCheck(attempt.attemptId, numbers, refusal, current) === 'closed') return;
+          throw refusal;
+        }
         if (!current()) return;
         restored.set(stored.qNum, checked.canonicalCorrect);
       }
@@ -291,7 +356,7 @@ export function usePracticeRun({ accountId, testId }: { accountId: string; testI
       }
     });
     return () => { controller.abort(); generationRef.current += 1; };
-  }, [accountId, applySubmitOutcome, checkQuestion, ensureAttempt, get, runNonce, submitWithReconciliation, testId]);
+  }, [accountId, applySubmitOutcome, checkQuestion, ensureAttempt, get, runNonce, settleRefusedCheck, submitWithReconciliation, testId]);
 
   useEffect(() => {
     if (phase !== 'summary' || !testId) {
@@ -326,6 +391,7 @@ export function usePracticeRun({ accountId, testId }: { accountId: string; testI
     setPendingCheck(null);
     setSubmitRetrySafe(false);
     setError('');
+    setSubmittedElsewhere(false);
     setNextPractice(null);
     setRunNonce((value) => value + 1);
   }, []);
@@ -352,16 +418,27 @@ export function usePracticeRun({ accountId, testId }: { accountId: string; testI
 
   const sendCheck = useCallback(async (request: PendingCheck) => {
     if (!attemptId || busy || !activeQuestion || request.qNum !== activeQuestion.qNum) return;
+    const generation = generationRef.current;
+    const current = () => generationRef.current === generation && accountRef.current === accountId;
     setBusy(true); setPendingCheck(request); setInlineError('');
     try {
       const checked = await checkQuestion(attemptId, request);
-      applyCheck(checked);
-    } catch {
+      if (current()) applyCheck(checked);
+    } catch (refusal) {
+      const attempt = await settleRefusedCheck(attemptId, questionNumbers(test), refusal, current);
+      if (attempt === 'closed' || !current()) return;
+      if (request.reveal && attempt === 'open' && statusOf(refusal) === 422) {
+        // No reveal for this question (another tab got it right first, or no answer was saved): asking again
+        // is refused again, so give the box back instead.
+        setPendingCheck(null);
+        setInlineError('Chưa xem được đáp án câu này. Bạn trả lời lại rồi bấm Kiểm tra.');
+        return;
+      }
       setInlineError(request.reveal
         ? 'Chưa lấy được đáp án. Bạn có thể thử lại đúng yêu cầu này.'
         : 'Chưa nhận được kết quả chấm. Giữ nguyên câu trả lời và thử chấm lại để bảo toàn lần trả lời đầu.');
     } finally { setBusy(false); }
-  }, [activeQuestion, applyCheck, attemptId, busy, checkQuestion]);
+  }, [accountId, activeQuestion, applyCheck, attemptId, busy, checkQuestion, settleRefusedCheck, test]);
 
   const checkAnswer = useCallback(() => {
     if (!activeQuestion || settled || pendingCheck) return;
@@ -393,7 +470,7 @@ export function usePracticeRun({ accountId, testId }: { accountId: string; testI
   return {
     phase, error, cambridgeBlocked, test, windowsUnavailable, attemptId, index, answer, setAnswer, verdicts,
     result, wrongTries, settled, wholeClip, setWholeClip, busy, inlineError, pendingCheck, summary,
-    submitRetrySafe, nextPractice, audioRef, activeQuestion, activeWindow, looping, restartPractice,
+    submitRetrySafe, closedReason, submittedElsewhere, nextPractice, audioRef, activeQuestion, activeWindow, looping, restartPractice,
     sendCheck, checkAnswer, finish, next, onAnswerKey,
   };
 }
@@ -402,7 +479,7 @@ function PracticeWorkspace(target: { accountId: string; testId: string }) {
   const {
     phase, error, cambridgeBlocked, test, windowsUnavailable, index, answer, setAnswer, verdicts,
     result, wrongTries, settled, wholeClip, setWholeClip, busy, inlineError, pendingCheck, summary,
-    submitRetrySafe, nextPractice, audioRef, activeQuestion, activeWindow, looping, restartPractice,
+    submitRetrySafe, closedReason, submittedElsewhere, nextPractice, audioRef, activeQuestion, activeWindow, looping, restartPractice,
     sendCheck, checkAnswer, finish, next, onAnswerKey,
   } = usePracticeRun(target);
   if (phase === 'loading') return <main className="lpr-next-shell"><p className="lpr-next-state" role="status">Đang tải bài luyện…</p></main>;
@@ -427,6 +504,7 @@ function PracticeWorkspace(target: { accountId: string; testId: string }) {
     return <main className="lpr-next-shell">
       <a className="lpr-next-back" href="/listening/practice">← Quay lại Luyện nhanh</a>
       <header className="lpr-next-header"><p className="lpr-next-eyebrow">Hoàn thành · lần nghe đầu</p><h1>{test?.title}</h1></header>
+      {submittedElsewhere ? <div className="lpr-next-notice" role="status">{SUBMITTED_ELSEWHERE_TEXT}</div> : null}
       <section className="lpr-next-summary" aria-labelledby="lpr-summary-title">
         <div className="lpr-next-score"><strong id="lpr-summary-title">{summary.score} / {summary.maxScore}</strong><span>câu đúng ngay lần nghe đầu</span></div>
         <p>Điểm chỉ dùng câu trả lời đầu tiên. Những lần nghe lại giúp bạn sửa tai nghe, nhưng không viết lại kết quả ban đầu.</p>
@@ -442,6 +520,20 @@ function PracticeWorkspace(target: { accountId: string; testId: string }) {
           </div>
         </section>
       </section>
+    </main>;
+  }
+  if (phase === 'closed') {
+    return <main className="lpr-next-shell">
+      <a className="lpr-next-back" href="/listening/practice">← Quay lại Luyện nhanh</a>
+      <header className="lpr-next-header"><h1>{test?.title}</h1></header>
+      <div className="lpr-next-state is-warning" role="alert">
+        <strong>{CLOSED_ATTEMPT_TITLE}</strong>
+        <span>{CLOSED_ATTEMPT_COPY[closedReason].text}</span>
+      </div>
+      <div className="lpr-next-actions">
+        <button className="lpr-next-button" type="button" onClick={restartPractice}>{CLOSED_ATTEMPT_COPY[closedReason].action}</button>
+        <a className="lpr-next-button is-secondary" href="/listening/practice">Về thư viện</a>
+      </div>
     </main>;
   }
   if (phase === 'submit-retry') {

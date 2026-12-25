@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, type ReactNode } from 'react';
 
 import {
-  usePracticeRun, usePracticeRunTarget,
+  CLOSED_ATTEMPT_COPY, CLOSED_ATTEMPT_TITLE, SUBMITTED_ELSEWHERE_TEXT, usePracticeRun, usePracticeRunTarget,
 } from '@/app/(authed-listening-practice-run)/listening/practice-run/practice-run-player';
 import { Button } from '@/components/ui/button';
 import { ChoiceGroup } from '@/components/ui/choice-group';
@@ -159,9 +159,10 @@ function Question({ run, keep }: { run: Run; keep: (value: string) => void }) {
 }
 
 function Summary({ run }: { run: Run }) {
-  const { summary, nextPractice, restartPractice } = run;
+  const { summary, submittedElsewhere, nextPractice, restartPractice } = run;
   return (
     <div className={shared.sections}>
+      {submittedElsewhere ? <Notice kind="info" live="status">{SUBMITTED_ELSEWHERE_TEXT}</Notice> : null}
       <Section title={`Đúng ${summary.score} trên ${summary.maxScore} câu ngay lần đầu`}>
         <p className={shared.text}>Điểm chỉ dùng câu trả lời đầu tiên. Những lần nghe lại giúp bạn luyện tai nghe, không thay kết quả này.</p>
         <ol className={own.rows} aria-label="Kết quả từng câu">
@@ -179,6 +180,23 @@ function Summary({ run }: { run: Run }) {
           <Button variant="secondary" href={LIBRARY}>{BACK.label}</Button>
         </p>
       </Section>
+    </div>
+  );
+}
+
+function Closed({ run }: { run: Run }) {
+  const copy = CLOSED_ATTEMPT_COPY[run.closedReason];
+  return (
+    <div className={shared.sections}>
+      <Notice
+        kind="warning"
+        live="alert"
+        title={`${CLOSED_ATTEMPT_TITLE}.`}
+        action={<Button size="sm" onClick={run.restartPractice}>{copy.action}</Button>}
+      >
+        {copy.text}
+      </Notice>
+      <p className={shared.actions}><Button variant="secondary" href={LIBRARY}>{BACK.label}</Button></p>
     </div>
   );
 }
@@ -219,6 +237,7 @@ function RunPage({ accountId, testId }: { accountId: string; testId: string }) {
   if (phase === 'loading') content = <ListLoading title="Đang tải bài luyện" />;
   else if (phase === 'ready') content = activeQuestion ? <Question run={run} keep={keep} /> : null;
   else if (phase === 'summary' && summary) content = <Summary run={run} />;
+  else if (phase === 'closed') content = <Closed run={run} />;
   else if (phase === 'error' && cambridgeBlocked) content = <CambridgeLocked back={BACK} />;
   else content = <Stopped run={run} />;
   return (

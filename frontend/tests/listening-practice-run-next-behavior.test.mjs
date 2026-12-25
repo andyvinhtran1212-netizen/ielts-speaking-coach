@@ -56,15 +56,6 @@ describe('/listening/practice-run native ownership', () => {
     assert.match(PLAYER, /canonicalCorrect/);
   });
 
-  test('never blindly retries submit and uses the owner-only GET reconciliation', () => {
-    const submit = PLAYER.split('const submitWithReconciliation')[1].split('const applySubmitOutcome')[0];
-    assert.match(submit, /\/submit/);
-    assert.match(submit, /\/api\/listening\/tests\/attempts\/\$\{encodeURIComponent\(id\)\}`/);
-    assert.match(submit, /canonical\.status === 'submitted'/);
-    assert.match(PLAYER, /Hệ thống sẽ không tự gửi lại để tránh nộp hai lần/);
-    assert.match(PLAYER, /Nộp lại sau khi đã đối chiếu/);
-  });
-
   test('keeps first-answer score copy, reveal gate and question audio loop visible', () => {
     assert.match(PLAYER, /wrongTries >= 2/);
     assert.match(PLAYER, /auto-loop=\{looping \? 'true'/);
