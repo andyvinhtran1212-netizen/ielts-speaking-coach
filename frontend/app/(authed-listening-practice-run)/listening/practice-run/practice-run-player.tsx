@@ -21,6 +21,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { fetchNextListeningTest, type NextListeningTestLink } from '@/lib/next-library-item.mjs';
 import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
 
 type Phase = 'loading' | 'ready' | 'summary' | 'error' | 'start-uncertain' | 'submit-retry' | 'submit-uncertain' | 'closed';
@@ -200,7 +201,8 @@ export function usePracticeRun({ accountId, testId }: { accountId: string; testI
   }, [accountId, post, readOpenAttempt, testId]);
 
   const readAttempt = useCallback(async (id: string, numbers: number[]) => (
-    normalizePracticeAttempt(await get(`/api/listening/tests/attempts/${encodeURIComponent(id)}`), id, numbers)
+    // A read that never answers must not keep the check button or the submit busy for good.
+    normalizePracticeAttempt(await withDeadline(get(`/api/listening/tests/attempts/${encodeURIComponent(id)}`)), id, numbers)
   ), [get]);
 
   const closeRun = useCallback((reason: ClosedReason) => {

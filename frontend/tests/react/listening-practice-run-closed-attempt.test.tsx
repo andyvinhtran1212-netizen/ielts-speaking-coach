@@ -1,6 +1,6 @@
 // Mục 1027 (PRACTICE-RUN-CLOSED-ATTEMPT-1): the attempt behind an open page is over (past its 24 hours, submitted
 // or replaced in another tab). Both trees must say so and offer a way on instead of asking to try again forever.
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ListeningPracticeRun } from '@/app/(authed-listening-practice-run)/listening/practice-run/practice-run-player';
@@ -191,6 +191,19 @@ describe.each(TREES)('practice run whose attempt is over: $name', ({ Page, box, 
     render(<Page />);
     await answer(1, 'a');
     await button(again);
+  });
+
+  it('a refusal whose attempt read never answers gives the retry button back', async () => {
+    server.check = () => { throw refused(422); };
+    server.read = () => new Promise(() => {});
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<Page />);
+      await answer(1, 'a');
+      await waitFor(() => expect(server.reads).toBe(1));
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      await waitFor(() => expect((screen.getByRole('button', { name: again }) as HTMLButtonElement).disabled).toBe(false));
+    } finally { vi.useRealTimers(); }
   });
 
   it('422 on a reveal with the attempt still open gives the question back', async () => {

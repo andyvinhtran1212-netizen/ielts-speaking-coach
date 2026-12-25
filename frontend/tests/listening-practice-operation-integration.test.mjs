@@ -42,7 +42,7 @@ function harness({ enabled = true, denied = false } = {}) {
   // The submit reads the attempt back through the player's own `readAttempt`.
   world.submit = extra => callback('submitWithReconciliation', world.scope({
     submitPromiseRef: { current: null }, statusOf: error => error?.status ?? null,
-    readAttempt: callback('readAttempt', { get: extra.get }), ...extra }));
+    readAttempt: callback('readAttempt', { get: extra.get, withDeadline: promise => promise }), ...extra }));
   world.check = extra => callback('checkQuestion', world.scope(extra));
   return world;
 }
