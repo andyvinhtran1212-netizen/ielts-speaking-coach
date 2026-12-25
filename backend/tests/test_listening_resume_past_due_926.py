@@ -249,36 +249,38 @@ def test_past_due_archived_cohort_returns_409_cohort_archived(monkeypatch):
     assert "cohort_archived" in str(exc.value.detail)
 
 
-def test_past_due_left_class_returns_404(monkeypatch):
+def test_past_due_left_class_returns_200_without_drill_homework(monkeypatch):
+    # Mục 942 (D-1216): lượt đang dở đúng bài vẫn tải lại được khi rời lớp (không kèm skill_drill_homework).
     _db, auth, test, _assignment, attempt_id, _item = _world(
         monkeypatch, due_at=_PAST_DUE, left_class=True
     )
-    with pytest.raises(HTTPException) as exc:
-        fixtures._run(
-            router.get_published_listening_test(
-                test["id"],
-                authorization=auth,
-                class_item="item",
-                attempt_id=attempt_id,
-            )
+    payload = fixtures._run(
+        router.get_published_listening_test(
+            test["id"],
+            authorization=auth,
+            class_item="item",
+            attempt_id=attempt_id,
         )
-    assert exc.value.status_code == 404
+    )
+    assert payload["id"] == test["id"]
+    assert "skill_drill_homework" not in payload
 
 
-def test_past_due_closed_assignment_returns_404(monkeypatch):
+def test_past_due_closed_assignment_returns_200_without_drill_homework(monkeypatch):
+    # Mục 942 (D-1216): lượt đang dở đúng bài vẫn tải lại được khi bài đã đóng (không kèm skill_drill_homework).
     _db, auth, test, _assignment, attempt_id, _item = _world(
         monkeypatch, due_at=_PAST_DUE, assignment_status="closed"
     )
-    with pytest.raises(HTTPException) as exc:
-        fixtures._run(
-            router.get_published_listening_test(
-                test["id"],
-                authorization=auth,
-                class_item="item",
-                attempt_id=attempt_id,
-            )
+    payload = fixtures._run(
+        router.get_published_listening_test(
+            test["id"],
+            authorization=auth,
+            class_item="item",
+            attempt_id=attempt_id,
         )
-    assert exc.value.status_code == 404
+    )
+    assert payload["id"] == test["id"]
+    assert "skill_drill_homework" not in payload
 
 
 @pytest.mark.parametrize(

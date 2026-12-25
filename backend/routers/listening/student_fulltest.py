@@ -1626,18 +1626,42 @@ async def get_published_listening_test(
         payload.update(attempt_receipt(attempt))
         payload.update(review_flag_state(supabase_admin, "listening", attempt))
     if class_item:
-        from services.class_assignment_service import is_accepting_submissions
+        from services.class_assignment_service import (
+            is_accepting_submissions,
+            is_assignment_open,
+            student_is_active_in_cohort,
+        )
         from services.listening_drill_homework import drill_config
         resuming = (attempt is not None and attempt.get("status") == "in_progress"
                     and str(attempt.get("class_assignment_item_id") or "") == class_item)
         try:
             assignment = await run_in_threadpool(
                 validate_class_item_for_test, supabase_admin, _user["id"], class_item,
-                skill="listening", test_id=test_id, past_due_ok=resuming)
+                skill="listening", test_id=test_id, resuming=resuming)
         except (ItemNotFoundError, TaskMismatchError) as exc:
             raise HTTPException(404, str(exc)) from exc
         except DeadlinePassedError as exc:
             raise HTTPException(409, str(exc)) from exc
-        if (config := drill_config(assignment)) and is_accepting_submissions(assignment):
-            payload["skill_drill_homework"] = config
+        config = drill_config(assignment)
+        if config and is_assignment_open(assignment) and is_accepting_submissions(assignment):
+            def _still_in_cohort() -> bool:
+                rows = (
+                    supabase_admin.table("students")
+                    .select("id, cohort_id")
+                    .eq("user_id", _user["id"])
+                    .limit(1)
+                    .execute()
+                    .data
+                ) or []
+                if not rows:
+                    return False
+                return student_is_active_in_cohort(
+                    supabase_admin,
+                    rows[0]["id"],
+                    str(assignment.get("cohort_id") or ""),
+                    rows[0].get("cohort_id"),
+                )
+
+            if not resuming or await run_in_threadpool(_still_in_cohort):
+                payload["skill_drill_homework"] = config
     return payload
