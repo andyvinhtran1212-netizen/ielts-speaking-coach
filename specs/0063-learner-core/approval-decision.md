@@ -77,3 +77,15 @@ Item WRITING-PERSONAL-GIVE-HIDDEN-V2-1. Writing work a teacher gives to one lear
 > duyệt sửa spec 0063 (FR-027, FR-028, FR-030, FR-103): bài Writing giao riêng cũng hiện và được đếm ở Hôm nay và Bài được giao; học viên chưa có khoá hoặc đang chờ đơn thì khối bài được giao đứng trên khối mời hoặc khối đơn
 
 The coordinator session relayed it to this thread, with the message copied verbatim by the server. `spec.md` before this change: sha256 `82279e730338bba0f7f33dba93cab2dc3a00accf8c33b770aa0eb6770734c248`; after: sha256 `4587c4cd46f3deb7cd444114e69b500173b16c8e1eab4489b7c77ce4feb1bfb3`. The approval covers spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.
+
+## The weekly goal is study days, and Tiến độ shows them (APPROVED by Andy 2026-12-25 15:04 UTC)
+
+Item WEEKLY-GOAL-SHOWS-PROGRESS-1. The new Hồ sơ let a learner set "buổi mỗi tuần", and no page used that number. One requirement changes:
+
+- FR-090: the goal is the number of study days per week, 1 to 7 (a stored number above 7 is shown as 7), and `/progress` shows the study days of the current week, from Monday in Vietnam time, against it. A study day is a day with at least one item opened or submitted, the same rule as the streak. When the count cannot be read, the line is hidden.
+
+**Approved.** Andy approved this on 2026-12-25 at 22:04 Vietnam time (15:04 UTC), decision D-1313. The approved line reads:
+
+> duyệt sửa spec 0063 FR-090: mục tiêu là số ngày học mỗi tuần (1 đến 7), trang Tiến độ hiện số ngày đã học trong tuần
+
+This thread took the line from the item sheet 1020, where the handoff thread copied it word for word; the coordinator session confirmed the approval. `spec.md` before this change: sha256 `1c05c00e40c90236bd3b80b8cad7065754889dd0f529a6969ab0ad46e5afd096`; after: sha256 `7918f2c806f3662f927f5b507441874524a14aa9c05cbec27ef163bf505a3bfb`. The approval covers spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.
