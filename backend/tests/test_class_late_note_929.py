@@ -249,3 +249,28 @@ def test_other_users_attempt_404_and_deadline_read_error_500():
         errors={"class_assignments": RuntimeError("db timeout")},
     )
     assert _call(db_err, "reading", "att-1").status_code == 500
+
+
+def test_two_late_attempts_in_progress_and_invalid_uuid_404():
+    # Two late attempts on the same item -> late: True
+    db_two_late = _FakeDB(_base_tables(attempts=[
+        {"id": "att-l1", "user_id": "u-1", "status": "submitted", "submitted_at": "2026-12-20T17:01:00+00:00", "class_assignment_item_id": "item-1", "sitting_id": None},
+        {"id": "att-l2", "user_id": "u-1", "status": "submitted", "submitted_at": LATE_2M, "class_assignment_item_id": "item-1", "sitting_id": None},
+    ]))
+    assert _call(db_two_late, "reading", "att-l2").json() == {"late": True, "due_at": DUE}
+
+    # Not yet submitted (in_progress, submitted_at=None) -> late: False
+    db_prog = _FakeDB(_base_tables(attempts=[
+        {"id": "att-p", "user_id": "u-1", "status": "in_progress", "submitted_at": None, "class_assignment_item_id": "item-1", "sitting_id": None},
+    ]))
+    assert _call(db_prog, "reading", "att-p").json() == {"late": False, "due_at": None}
+
+    # Malformed UUID from Postgres (22P02) -> 404 instead of 500
+    class _BadUuidError(Exception):
+        code = "22P02"
+
+    db_bad = _FakeDB(
+        {"reading_test_attempts": []},
+        errors={"reading_test_attempts": _BadUuidError("invalid input syntax for type uuid: \"not-a-uuid\"")},
+    )
+    assert _call(db_bad, "reading", "not-a-uuid").status_code == 404

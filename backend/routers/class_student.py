@@ -1474,14 +1474,20 @@ def _compute_late_note_sync(user_id: str, kind: str, attempt_id: str) -> ClassLa
     if kind == "writing":
         return ClassLateNoteResponse(late=False, due_at=None)
     table, done_status, ts_col = _LATE_NOTE_SOURCES[kind]
-    rows = (
-        supabase_admin.table(table)
-        .select(f"id, user_id, status, {ts_col}, class_assignment_item_id, sitting_id")
-        .eq("id", attempt_id)
-        .limit(1)
-        .execute()
-        .data
-    ) or []
+    try:
+        rows = (
+            supabase_admin.table(table)
+            .select(f"id, user_id, status, {ts_col}, class_assignment_item_id, sitting_id")
+            .eq("id", attempt_id)
+            .limit(1)
+            .execute()
+            .data
+        ) or []
+    except Exception as exc:
+        code = str(getattr(exc, "code", "") or "").strip()
+        if code == "22P02" or "invalid input syntax for type uuid" in str(exc).lower():
+            raise HTTPException(status_code=404, detail="Không tìm thấy lượt làm bài.") from exc
+        raise
     if not rows or str(rows[0].get("user_id") or "") != user_id:
         raise HTTPException(status_code=404, detail="Không tìm thấy lượt làm bài.")
     attempt = rows[0]
