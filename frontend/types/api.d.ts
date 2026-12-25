@@ -25427,6 +25427,8 @@ export interface components {
             tags?: string[] | null;
             /** Is Active */
             is_active?: boolean | null;
+            /** Confirm In Progress */
+            confirm_in_progress?: boolean | null;
             /** Prompt Image Url */
             prompt_image_url?: string | null;
             /** Prompt Image Public Id */

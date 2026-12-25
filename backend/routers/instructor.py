@@ -176,6 +176,28 @@ async def patch_prompt(request: Request, prompt_id: UUID, body: dict, authorizat
     payload = _whitelist(body, _PROMPT_FIELDS + ("is_active",))
     if not payload:
         raise HTTPException(422, "Không có trường hợp lệ để cập nhật.")
+    # Mục 936 · D-1210: ownership check FIRST (404 without leaking counts).
+    def _read_owned_prompt():
+        return (
+            instructor_db(me)
+            .table("writing_prompts")
+            .select("id, task_type, prompt_text, prompt_image_url, prompt_image_public_id")
+            .eq("id", str(prompt_id))
+            .limit(1)
+            .execute()
+        )
+    existing = await asyncio.to_thread(_read_owned_prompt)
+    if not existing.data:
+        raise HTTPException(404, "Không tìm thấy.")     # 0 rows = not owned / not exist
+    from services.writing_prompt_guard import check_prompt_edit_in_use
+    await asyncio.to_thread(
+        check_prompt_edit_in_use,
+        supabase_admin,
+        str(prompt_id),
+        existing.data[0],
+        payload,
+        confirm_in_progress=body.get("confirm_in_progress") is True,
+    )
     r = instructor_db(me).table("writing_prompts").update(payload).eq("id", str(prompt_id)).execute()
     if not r.data:
         raise HTTPException(404, "Không tìm thấy.")     # 0 rows = not owned / not exist

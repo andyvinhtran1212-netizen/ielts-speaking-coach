@@ -33,6 +33,8 @@ const PROMPT_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 type Filters = { taskType: string; difficulty: string; lifecycle: 'active' | 'archived'; visibility: 'all' | 'student' | 'exam'; course: string; q: string };
 type Snapshot = { key: string; active: WritingPrompt[]; archived: WritingPrompt[]; malformed: number; capped: boolean; readAt: string };
 type PendingCreate = { id: string; expected: { title: string; promptText: string; taskType: TaskType; difficulty: Difficulty | null; imagePublicId: string | null; tags: string[] } };
+type UploadedPromptImage = { url: string; publicId: string };
+type InUseConfirm = { assigned: number; selfPractice: number; lastSavedAt: string | null; uploaded: UploadedPromptImage | null };
 
 function filtersFrom(params: ReturnType<typeof useSearchParams>): Filters {
   const task = params?.get('task_type') || '';
@@ -81,6 +83,25 @@ function httpStatusOf(caught: unknown) {
     : null;
 }
 
+function parsePromptInUseDetail(caught: unknown): Omit<InUseConfirm, 'uploaded'> | null {
+  if (httpStatusOf(caught) !== 409 || typeof caught !== 'object' || caught === null || !('detail' in caught)) return null;
+  const detail = (caught as { detail?: unknown }).detail;
+  if (!detail || typeof detail !== 'object') return null;
+  const obj = detail as Record<string, unknown>;
+  if (obj.code !== 'prompt_in_use') return null;
+  const assigned = typeof obj.assigned === 'number' && Number.isFinite(obj.assigned) ? Math.max(0, Math.floor(obj.assigned)) : 0;
+  const selfPractice = typeof obj.self_practice === 'number' && Number.isFinite(obj.self_practice) ? Math.max(0, Math.floor(obj.self_practice)) : 0;
+  const lastSavedAt = typeof obj.last_saved_at === 'string' && obj.last_saved_at.trim() ? obj.last_saved_at : null;
+  return { assigned, selfPractice, lastSavedAt };
+}
+
+function formatInUseDate(value: string | null) {
+  if (!value) return 'chưa rõ';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return 'chưa rõ';
+  return new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric' }).format(parsed);
+}
+
 function actionCopy(action: PromptAction | null) {
   if (!action) return { title: '', description: '', button: '', danger: false };
   if (action.kind === 'archive') return { title: 'Lưu trữ prompt này?', description: 'Prompt ngừng xuất hiện trong thư viện giao bài. Bài đã giao vẫn giữ đủ đề và hình; khôi phục là dùng lại được ngay.', button: 'Lưu trữ prompt', danger: true };
@@ -111,6 +132,7 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
   const [analysisDraft, setAnalysisDraft] = useState<AnalysisDraft>(EMPTY_ANALYSIS);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<PromptAction | null>(null);
+  const [inUseConfirm, setInUseConfirm] = useState<InUseConfirm | null>(null);
   const [busy, setBusy] = useState(false);
   const sequence = useRef(0);
   const mutationLock = useRef(false);
@@ -199,6 +221,7 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
 
   const openEditor = (prompt: WritingPrompt | null) => {
     pendingCreate.current = null;
+    setInUseConfirm(null);
     setEditor(prompt || 'new'); setDraft(prompt ? draftOf(prompt) : { ...EMPTY_DRAFT, courses: WRITING_COURSES.includes(filters.course) ? [filters.course] : [] }); setImageFile(null); setImageDragActive(false); setRemoveImage(false); setFormError(null);
   };
 
@@ -220,7 +243,19 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
     selectImage(event.dataTransfer.files?.[0] || null);
   };
 
-  const savePrompt = async () => {
+  const discardUploadedImage = async (uploaded: UploadedPromptImage | null) => {
+    if (!uploaded) return;
+    try { await window.api.post('/admin/writing/prompts/discard-image', { public_id: uploaded.publicId }); } catch { /* server logs cleanup failure */ }
+  };
+
+  const cancelInUseConfirm = async () => {
+    if (busy || !inUseConfirm) return;
+    const uploaded = inUseConfirm.uploaded;
+    setInUseConfirm(null);
+    await discardUploadedImage(uploaded);
+  };
+
+  const savePrompt = async (confirmInProgress = false, reusedUpload: UploadedPromptImage | null = null) => {
     if (mutationLock.current) return;
     const title = draft.title.trim(); const promptText = draft.promptText.trim();
     if (title.length < 2) { setFormError('Tiêu đề phải có ít nhất 2 ký tự.'); return; }
@@ -229,7 +264,7 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
     if (tags.length > 20) { setFormError('Tối đa 20 thẻ, gồm thẻ nội dung và khóa học.'); return; }
     const account = profile.id; const editing = editor !== 'new' && editor;
     mutationLock.current = true; setBusy(true); setFormError(null);
-    let uploaded: { url: string; publicId: string } | null = null; let writeStarted = false; let acknowledged = false;
+    let uploaded: UploadedPromptImage | null = reusedUpload; let writeStarted = false; let acknowledged = false;
     try {
       if (!editing && pendingCreate.current) {
         const pending = pendingCreate.current;
@@ -241,14 +276,15 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
         setBanner({ kind: 'success', text: 'Đã đối chiếu prompt đã tạo trước đó từ máy chủ.' });
         return;
       }
-      if (draft.taskType === 'task1_academic' && imageFile) {
+      if (!uploaded && draft.taskType === 'task1_academic' && imageFile) {
         const fd = new FormData(); fd.append('file', imageFile);
         uploaded = normalizePromptUpload(await window.api.upload<unknown>('/admin/writing/prompts/upload-image', fd));
         if (!uploaded) throw new Error('Máy chủ không xác nhận đúng ảnh vừa tải.');
       }
       const imageUrl = draft.taskType === 'task1_academic' && !removeImage ? uploaded?.url || draft.imageUrl || draft.imagePublicId || null : null;
       const imagePublicId = draft.taskType === 'task1_academic' && !removeImage ? uploaded?.publicId || draft.imagePublicId || null : null;
-      const body = { title, task_type: draft.taskType, prompt_text: promptText, difficulty: draft.difficulty || null, tags, prompt_image_url: imageUrl, prompt_image_public_id: imagePublicId };
+      const baseBody = { title, task_type: draft.taskType, prompt_text: promptText, difficulty: draft.difficulty || null, tags, prompt_image_url: imageUrl, prompt_image_public_id: imagePublicId };
+      const body = editing && confirmInProgress ? { ...baseBody, confirm_in_progress: true } : baseBody;
       writeStarted = true;
       const raw = editing
         ? await window.api.patch<unknown>(`/admin/writing/prompts/${encodeURIComponent(editing.id)}`, body)
@@ -264,16 +300,21 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
       if (!saved.isActive || saved.title !== title || saved.promptText !== promptText || saved.taskType !== draft.taskType || saved.difficulty !== (draft.difficulty || null) || saved.imagePublicId !== imagePublicId || !promptTagsEqual(saved.tags, tags)) throw new Error('Đọc lại không khớp prompt vừa lưu.');
       const canonical = await readAll();
       if (profileRef.current !== account) return;
-      pendingCreate.current = null; setCanonical(canonical); setEditor(null); setImageFile(null);
+      pendingCreate.current = null; setInUseConfirm(null); setCanonical(canonical); setEditor(null); setImageFile(null);
       setBanner({ kind: 'success', text: `${editing ? 'Đã cập nhật' : 'Đã tạo'} prompt và đối chiếu lại từ máy chủ.` });
     } catch (caught) {
+      const inUse = editing ? parsePromptInUseDetail(caught) : null;
+      if (inUse) {
+        if (profileRef.current === account) setInUseConfirm({ ...inUse, uploaded });
+        return;
+      }
       const status = httpStatusOf(caught);
       // A network failure after the write starts is ambiguous: the DB may have
       // committed even though the response was lost, so deleting the uploaded
       // object could corrupt canonical state. Explicit 4xx responses prove the
       // write was rejected and are safe to clean up.
       if (uploaded && !acknowledged && (!writeStarted || (status !== null && status >= 400 && status < 500))) {
-        try { await window.api.post('/admin/writing/prompts/discard-image', { public_id: uploaded.publicId }); } catch { /* server logs cleanup failure */ }
+        await discardUploadedImage(uploaded);
       }
       if (profileRef.current === account) setFormError(messageOf(caught));
     } finally { mutationLock.current = false; setBusy(false); }
@@ -418,5 +459,14 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
     </Dialog>
 
     <Dialog open={confirming !== null} title={copy.title} description={copy.description} onClose={() => !busy && setConfirming(null)} busy={busy} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setConfirming(null)} disabled={busy}>Hủy</button><button className={copy.danger ? 'adm-btn-danger' : 'adm-btn-primary'} type="button" onClick={() => void runAction()} disabled={busy}>{busy ? 'Đang đối chiếu…' : copy.button}</button></>}/>
+
+    <Dialog
+      open={inUseConfirm !== null}
+      title="Đề đang có bài viết dở"
+      description={inUseConfirm ? `${inUseConfirm.assigned + inUseConfirm.selfPractice} học viên có bài đang viết dở theo đề này, lần lưu gần nhất ngày ${formatInUseDate(inUseConfirm.lastSavedAt)}. Nếu lưu, bài của họ sẽ được chấm theo đề mới, và họ chỉ thấy đề mới khi tải lại trang. Muốn giữ đề cũ cho họ thì huỷ và tạo đề mới.` : undefined}
+      onClose={() => { if (!busy) void cancelInUseConfirm(); }}
+      busy={busy}
+      actions={<><button className="adm-btn-secondary" type="button" onClick={() => void cancelInUseConfirm()} disabled={busy}>Huỷ</button><button className="adm-btn-primary" type="button" onClick={() => { if (!inUseConfirm) return; const reused = inUseConfirm.uploaded; setInUseConfirm(null); void savePrompt(true, reused); }} disabled={busy}>{busy ? 'Đang lưu…' : 'Vẫn lưu'}</button></>}
+    />
   </Shell>;
 }
