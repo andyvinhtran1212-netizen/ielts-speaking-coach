@@ -152,6 +152,44 @@ def class_item_cohort_id(db, item_id: Optional[str]) -> Optional[str]:
     return str(rows[0]["cohort_id"]) if rows and rows[0].get("cohort_id") else None
 
 
+def _load_resume_class_context(
+    db, item_ids,
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], set[str]]:
+    """Shared 3 batched read rounds for Resume class items (items -> assignments -> cohorts)."""
+    ids = list(dict.fromkeys(str(value) for value in item_ids if value))
+    if not ids:
+        return {}, {}, set()
+    items_by_id: dict[str, dict[str, Any]] = {}
+    for offset in range(0, len(ids), _ID_CHUNK):
+        rows = (
+            db.table("class_assignment_items")
+            .select("id, assignment_id, student_id, submitted_at")
+            .in_("id", ids[offset:offset + _ID_CHUNK])
+            .execute()
+        ).data or []
+        for row in rows:
+            if isinstance(row, dict) and row.get("id") and row.get("assignment_id"):
+                items_by_id[str(row["id"])] = row
+    assignment_ids = list(dict.fromkeys(str(r["assignment_id"]) for r in items_by_id.values()))
+    if not assignment_ids:
+        return items_by_id, {}, set()
+    assignments_by_id: dict[str, dict[str, Any]] = {}
+    for offset in range(0, len(assignment_ids), _ID_CHUNK):
+        rows = (
+            db.table("class_assignments")
+            .select("id, cohort_id, status, publish_at, due_at")
+            .in_("id", assignment_ids[offset:offset + _ID_CHUNK])
+            .execute()
+        ).data or []
+        for row in rows:
+            if isinstance(row, dict) and row.get("id") and row.get("cohort_id"):
+                assignments_by_id[str(row["id"])] = row
+    archived_cohorts = archived_cohort_ids(
+        db, (str(a["cohort_id"]) for a in assignments_by_id.values())
+    )
+    return items_by_id, assignments_by_id, archived_cohorts
+
+
 def archived_class_item_ids(db, item_ids) -> set[str]:
     """The subset of ``class_assignment_item_id`` values whose class is archived.
 
@@ -161,42 +199,91 @@ def archived_class_item_ids(db, item_ids) -> set[str]:
     inactive classes (``archived_at IS NULL``) are not included. DB errors
     propagate so callers mark the block degraded instead of hiding rows.
     """
-    ids = list(dict.fromkeys(str(value) for value in item_ids if value))
-    if not ids:
-        return set()
-    item_to_assignment: dict[str, str] = {}
-    for offset in range(0, len(ids), _ID_CHUNK):
-        rows = (
-            db.table("class_assignment_items")
-            .select("id, assignment_id")
-            .in_("id", ids[offset:offset + _ID_CHUNK])
-            .execute()
-        ).data or []
-        for row in rows:
-            if isinstance(row, dict) and row.get("id") and row.get("assignment_id"):
-                item_to_assignment[str(row["id"])] = str(row["assignment_id"])
-    assignment_ids = list(dict.fromkeys(item_to_assignment.values()))
-    if not assignment_ids:
-        return set()
-    assignment_to_cohort: dict[str, str] = {}
-    for offset in range(0, len(assignment_ids), _ID_CHUNK):
-        rows = (
-            db.table("class_assignments")
-            .select("id, cohort_id")
-            .in_("id", assignment_ids[offset:offset + _ID_CHUNK])
-            .execute()
-        ).data or []
-        for row in rows:
-            if isinstance(row, dict) and row.get("id") and row.get("cohort_id"):
-                assignment_to_cohort[str(row["id"])] = str(row["cohort_id"])
-    archived_cohorts = archived_cohort_ids(db, assignment_to_cohort.values())
+    items_by_id, assignments_by_id, archived_cohorts = _load_resume_class_context(db, item_ids)
     if not archived_cohorts:
         return set()
     return {
         item_id
-        for item_id, assignment_id in item_to_assignment.items()
-        if assignment_to_cohort.get(assignment_id) in archived_cohorts
+        for item_id, item in items_by_id.items()
+        if str((assignments_by_id.get(str(item["assignment_id"])) or {}).get("cohort_id") or "")
+        in archived_cohorts
     }
+
+
+def resume_class_item_state(
+    db, item_ids, *, now: Optional[datetime] = None,
+) -> tuple[set[str], dict[str, dict[str, Any]]]:
+    """Mục 927 · D-1200: extend the 903 3-read batch with class due metadata.
+
+    Returns ``(archived_item_ids, due_meta_by_item_id)`` where each entry in
+    ``due_meta_by_item_id`` carries ``{"class_due_at": str, "class_closed": bool}``.
+    Adds at most 1 batched read of ``student_cohort_memberships`` when there is
+    at least one non-archived, open, unsubmitted class item with a deadline.
+    Omits entries when: no deadline, already submitted (retake), assignment not
+    open, or learner is no longer an active member of the class. DB errors
+    propagate so callers mark the block degraded.
+    """
+    items_by_id, assignments_by_id, archived_cohorts = _load_resume_class_context(db, item_ids)
+    if not items_by_id:
+        return set(), {}
+
+    from services.class_assignment_service import (
+        is_accepting_submissions,
+        is_assignment_open,
+    )
+
+    ref_now = now or datetime.now(timezone.utc)
+    archived_items: set[str] = set()
+    candidates: list[tuple[str, str, str, dict[str, Any]]] = []
+    for item_id, item in items_by_id.items():
+        assignment = assignments_by_id.get(str(item["assignment_id"]))
+        if not assignment:
+            continue
+        cohort_id = str(assignment.get("cohort_id") or "")
+        if cohort_id in archived_cohorts:
+            archived_items.add(item_id)
+            continue
+        due_at = assignment.get("due_at")
+        if not due_at or item.get("submitted_at"):
+            continue
+        if not is_assignment_open(assignment, now=ref_now):
+            continue
+        student_id = str(item.get("student_id") or "")
+        if not student_id or not cohort_id:
+            continue
+        candidates.append((item_id, student_id, cohort_id, assignment))
+
+    if not candidates:
+        return archived_items, {}
+
+    student_ids = list(dict.fromkeys(sid for _, sid, _, _ in candidates))
+    cohort_ids = list(dict.fromkeys(cid for _, _, cid, _ in candidates))
+    active_pairs: set[tuple[str, str]] = set()
+    for s_off in range(0, len(student_ids), _ID_CHUNK):
+        s_chunk = student_ids[s_off:s_off + _ID_CHUNK]
+        for c_off in range(0, len(cohort_ids), _ID_CHUNK):
+            c_chunk = cohort_ids[c_off:c_off + _ID_CHUNK]
+            rows = (
+                db.table("student_cohort_memberships")
+                .select("student_id, cohort_id")
+                .in_("student_id", s_chunk)
+                .in_("cohort_id", c_chunk)
+                .eq("is_active", True)
+                .execute()
+            ).data or []
+            for row in rows:
+                if isinstance(row, dict) and row.get("student_id") and row.get("cohort_id"):
+                    active_pairs.add((str(row["student_id"]), str(row["cohort_id"])))
+
+    due_meta: dict[str, dict[str, Any]] = {}
+    for item_id, student_id, cohort_id, assignment in candidates:
+        if (student_id, cohort_id) not in active_pairs:
+            continue
+        due_meta[item_id] = {
+            "class_due_at": str(assignment["due_at"]),
+            "class_closed": not is_accepting_submissions(assignment, now=ref_now),
+        }
+    return archived_items, due_meta
 
 
 def require_class_item_accepts_work(db, item_id: Optional[str], *,

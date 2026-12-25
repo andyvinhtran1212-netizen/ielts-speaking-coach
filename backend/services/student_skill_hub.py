@@ -150,7 +150,7 @@ _RESUME_KINDS = {"speaking": ("speaking",), "listening": ("listening", "dictatio
 
 
 def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, Any]]:
-    from services.class_archive_service import archived_class_item_ids
+    from services.class_archive_service import resume_class_item_state
     from services.reading_deadline import keep_published_attempts, submit_deadline_passed
 
     kinds = _RESUME_KINDS[skill]
@@ -181,7 +181,7 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
             if r.get("class_assignment_item_id")
         )
 
-    archived_items = archived_class_item_ids(sb, all_class_items)
+    archived_items, class_due_by_item = resume_class_item_state(sb, all_class_items, now=now)
 
     items: List[Tuple[datetime, Dict[str, Any]]] = []
     for kind, rows in raw_by_kind:
@@ -193,8 +193,12 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
         if kind == "speaking":
             for r in rows:
                 part = r.get("part")
-                items.append(_resume_row(kind, f"Speaking Part {part}" if part else "Speaking", r,
-                                         today._launch("speaking", session_id=str(r["id"]))))
+                class_item_id = str(r.get("class_assignment_item_id") or "")
+                items.append(_resume_row(
+                    kind, f"Speaking Part {part}" if part else "Speaking", r,
+                    today._launch("speaking", session_id=str(r["id"])),
+                    class_due=class_due_by_item.get(class_item_id) if class_item_id else None,
+                ))
             continue
         test_ids = sorted({str(r["test_id"]) for r in rows if r.get("test_id")})
         tests_by_id = today._load_resume_tests(sb, kind, test_ids)
@@ -219,10 +223,14 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
             test_id = str(r.get("test_id") or "")
             if not test_id:
                 continue
+            class_item_id = str(r.get("class_assignment_item_id") or "")
+            class_due = class_due_by_item.get(class_item_id) if class_item_id else None
+            # Mục 927 · D-1200: overdue class dictation is a dead end — drop it.
+            if kind == "dictation" and class_due and class_due.get("class_closed"):
+                continue
             title = titles.get(test_id) or {"reading": "Bài Reading", "listening": "Bài Listening",
                                             "dictation": "Chép chính tả"}[kind]
-            class_item = r.get("class_assignment_item_id")
-            scope = {"class_item": str(class_item)} if class_item else {}
+            scope = {"class_item": class_item_id} if class_item_id else {}
             if kind == "reading":
                 code = codes.get(test_id)
                 if not code:
@@ -243,7 +251,7 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
                     label = f"{label} Section {r['section_num']}"
                 name = titles.get(test_id)
                 title = f"{label} · {name}" if name else label
-            items.append(_resume_row(kind, title, r, href))
+            items.append(_resume_row(kind, title, r, href, class_due=class_due))
     if skill == "writing":
         draft = today._writing_draft(sb, user_id)
         if draft:
@@ -253,10 +261,21 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
     return [item for _ts, item in items[:RESUME_LIMIT]]
 
 
-def _resume_row(kind: str, title: str, row: Dict[str, Any], href: str):
+def _resume_row(
+    kind: str,
+    title: str,
+    row: Dict[str, Any],
+    href: str,
+    *,
+    class_due: Optional[Dict[str, Any]] = None,
+):
     started = today._parse_ts(row.get("started_at"))
-    return started, {"kind": kind, "title": title, "state": "in_progress", "href": href,
-                     "updated_at": today._iso(started) if started else None}
+    item: Dict[str, Any] = {"kind": kind, "title": title, "state": "in_progress", "href": href,
+                            "updated_at": today._iso(started) if started else None}
+    if class_due:
+        item["class_due_at"] = class_due["class_due_at"]
+        item["class_closed"] = class_due["class_closed"]
+    return started, item
 
 
 # ── submitted attempts (catalog `done`, least practised, history) ─────────────

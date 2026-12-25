@@ -17,6 +17,8 @@ class TodayResumeItem(BaseModel):
     progress: Optional[dict[str, int]] = None
     href: str
     expires_at: Optional[str] = None
+    class_due_at: Optional[str] = None
+    class_closed: Optional[bool] = None
 
 
 class TodayGoal(BaseModel):
