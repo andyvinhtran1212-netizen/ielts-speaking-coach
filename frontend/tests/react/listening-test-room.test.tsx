@@ -1,5 +1,6 @@
 // EXAMLISTENT-0070 T002 (G08-T14): the Listening test drawn in the exam room.
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { roomAudioError } from '@/lib/listening-room-audio-error';
+import { act, cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -281,6 +282,61 @@ describe('ListeningTestRoom', () => {
         expect(scroller.contains(screen.getByText(text))).toBe(false);
       }
       expect(scroller.contains(screen.getByRole('slider', { name: 'Volume' }))).toBe(false);
+    });
+  });
+
+  describe('the recording fails (item 897)', () => {
+    const failed = 'Audio stopped.';
+
+    it('keeps the player in its place, out of reach, and hands the keyboard to "Reload audio"', async () => {
+      const audio = { ...props().audio, policy: 'practice' as const, playing: false, started: true };
+      const onPlay = vi.fn();
+      const { container, rerender } = render(<ListeningTestRoom {...props({ practice: true, audio: { ...audio, onPlay } })} />);
+      const play = container.querySelector<HTMLElement>('section[aria-label="Audio controls"] button')!;
+      await waitFor(() => expect(play.matches(':disabled')).toBe(false));
+      play.focus();
+      expect(document.activeElement).toBe(play);
+      rerender(<ListeningTestRoom {...props({ practice: true, audio: { ...audio, onPlay, error: failed } })} />);
+      expect(play.isConnected).toBe(true);
+      expect(play.closest('[inert]')).toBeTruthy();
+      expect(screen.getByRole('alert').textContent).toContain(failed);
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Reload audio' }));
+      fireEvent.keyDown(document.body, { key: ' ', code: 'Space' });
+      expect(onPlay).not.toHaveBeenCalled();
+    });
+
+    it('leaves a learner who is typing where they are', async () => {
+      const { rerender } = render(<ListeningTestRoom {...props({ renderSection: () => <input aria-label="Answer 1" /> })} />);
+      await waitFor(() => expect(screen.getByLabelText('Answer 1').matches(':disabled')).toBe(false));
+      screen.getByLabelText('Answer 1').focus();
+      rerender(<ListeningTestRoom {...props({ renderSection: () => <input aria-label="Answer 1" />, audio: { ...props().audio, error: failed } })} />);
+      expect(document.activeElement).toBe(screen.getByLabelText('Answer 1'));
+    });
+
+    it('practice on a phone: the skip buttons and the text size stay, the skip buttons locked', () => {
+      Object.assign(window, { innerWidth: 390, innerHeight: 664 });
+      const audio = { ...props().audio, policy: 'practice' as const };
+      const over = { practice: true, onTextSize: vi.fn() };
+      const { rerender } = render(<ListeningTestRoom {...props({ ...over, audio })} />);
+      const size = screen.getByRole('combobox', { name: 'Text size' });
+      rerender(<ListeningTestRoom {...props({ ...over, audio: { ...audio, error: failed } })} />);
+      expect(screen.getByRole('combobox', { name: 'Text size' })).toBe(size);
+      expect(size.closest('#listening-paper, [data-exam-room-listening]')).toBeTruthy();
+      const skips = screen.getAllByRole('button', { name: /5 seconds/ }) as HTMLButtonElement[];
+      expect(skips.map((button) => button.disabled)).toEqual([true, true]);
+      Object.assign(window, { innerWidth: 1024, innerHeight: 768 });
+    });
+
+    it.each([
+      ['load', true, true, false, 'Audio stopped.'],
+      ['load', true, false, false, 'Audio could not start.'],
+      ['play', true, true, true, 'Audio could not start. The test timer continues.'],
+      ['load', true, true, true, 'Audio stopped. The test timer continues.'],
+      ['reload', true, true, true, 'Audio could not reload. The test timer continues.'],
+      ['load', false, true, true, 'Audio stopped. It will reload when you are back online.'],
+      ['play', false, false, false, 'Audio could not start. It will reload when you are back online.'],
+    ] as const)('%s, online %s, started %s, mock %s: %s', (kind, online, started, timedByMock, text) => {
+      expect(roomAudioError(kind, { online, started, timedByMock })).toBe(text);
     });
   });
 

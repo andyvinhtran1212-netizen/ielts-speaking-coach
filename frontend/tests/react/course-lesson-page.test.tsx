@@ -67,6 +67,7 @@ it('draws the lesson: breadcrumb with the course name, TOC, safe Markdown, real 
   await screen.findByRole('heading', { name: 'Thì quá khứ', level: 1 });
   await waitFor(() => expect(screen.getByRole('heading', { name: 'Mở đầu', level: 2 })).toBeTruthy());
   expect(screen.getAllByText('Grammar nền tảng').length).toBeGreaterThan(0);
+  expect(screen.getByRole('link', { name: 'Grammar nền tảng' }).getAttribute('href')).toBe('/course?course=C1#bai-hoc');
   expect(screen.getAllByText('Chặng 2').length).toBeGreaterThan(0);
   const toc = screen.getByRole('navigation', { name: 'Trong bài này' });
   expect(toc.querySelectorAll('a').length).toBe(2);

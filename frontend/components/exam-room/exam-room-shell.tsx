@@ -23,6 +23,7 @@ import { FocusShell, FocusStatus, FocusTimer, type FocusLeaveCopy } from '../ui/
 import { AbandonDialog } from './abandon-dialog';
 import { ConnectionBanner } from './connection-banner';
 import styles from './exam-room.module.css';
+import { useSignalToHost } from './embedded-room-signal';
 import { FullTestNarrowNotice } from './full-test-narrow-notice';
 import { OtherTabNotice, type TabGuardState } from './other-tab-notice';
 import { QuestionNavigator } from './question-navigator';
@@ -74,7 +75,7 @@ function safeLocalStorage(): Storage | null {
 
 export function ExamRoomShell(props: ExamRoomShellProps) {
   const {
-    mode, surface, embedded = false, embeddedNavigator = false, bare = false, isFullTest = false, toolbar, notices, attemptKey, title, subtitle, timer = null, saveStatus,
+    mode, surface, embedded = false, embeddedNavigator = false, connectionShownInFrame = false, bare = false, isFullTest = false, toolbar, notices, attemptKey, title, subtitle, timer = null, saveStatus,
     sections = [], questions = [], currentQ, onJump, onToggleFlag, flagsReady, layout, submit, exit,
     onSessionExpired, onSessionConflict, timeUpChoice, session = 'active', tabGuard, viewportWidth, ownerKey,
   } = props;
@@ -127,6 +128,8 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
     const id = window.setTimeout(() => dispatch({ type: 'tick', at: Date.now() }), Math.max(0, connection.backOnlineUntil - Date.now()));
     return () => window.clearTimeout(id);
   }, [connection.status, connection.backOnlineUntil, dispatch]);
+
+  useSignalToHost(embedded && session !== 'not_current');
 
   // ---- one writing tab (FR-017) ----------------------------------------
   const [guardState, setGuardState] = useState<TabGuardState>(tabGuard ? 'pending' : 'unsupported');
@@ -449,11 +452,11 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
     />
   ) : null;
 
+  const connectionStrip = connection.status === 'online' || connectionShownInFrame ? null : <ConnectionBanner state={connection} strings={strings} savedUpTo={savedUpTo} keepOpen={embedded || surface === 'mock'} />;
   const head = (
     <>
       <div className={styles.banners}>
         {isPinned ? null : narrowNotice}
-        <ConnectionBanner state={connection} strings={strings} savedUpTo={savedUpTo} />
         {guardOn ? (
           <OtherTabNotice
             state={guardState}
@@ -483,6 +486,9 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
           : null}
     </>
   );
+  const embedStrip = embedded && embeddedNavigator && navigatorNode
+    ? <div className={styles.embedStrip} data-embedded-navigator="">{toolbar}{navigatorNode}</div>
+    : null;
   const room = (
     <div
       className={styles.root}
@@ -504,9 +510,12 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
       <div className={styles.work} aria-busy={checkingTab || undefined}>
         {work}
       </div>
-      {embedded && embeddedNavigator && navigatorNode
-        ? <div className={styles.embedStrip} data-embedded-navigator="">{toolbar}{navigatorNode}</div>
-        : null}
+      {embedStrip || (embedded && connectionStrip) ? (
+        <div className={styles.embedFoot}>
+          {connectionStrip}
+          {embedStrip}
+        </div>
+      ) : null}
     </div>
   );
 
@@ -590,6 +599,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
       <div className={styles.bare} data-exam-room-bare="">
         <div className={styles.bareStatus}>{saveNode}{timerNode}</div>
         {room}
+        {connectionStrip ? <div className={styles.bareFoot}>{connectionStrip}</div> : null}
         {bottom}
         {announceNode}
         {dialogs}
@@ -614,7 +624,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
         </span>
       )}
       subline={phone ? saveNode : undefined}
-      bottom={bottom}
+      bottom={bottom || connectionStrip ? <div className={styles.bottomStack}>{connectionStrip}{bottom}</div> : undefined}
       onAbandon={abandon && !exit.locked ? () => setAbandonOpen(true) : undefined}
       leaveCopy={leaveCopy}
       onLeaveOpen={onLeaveOpen}

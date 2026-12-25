@@ -31,7 +31,7 @@ import { Select } from '@/components/ui/select';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getBrowserJson } from '@/lib/browser-api';
 import { openClassAssignment } from '@/lib/class-assignment-open';
-import { assignedCardLabel } from '@/lib/course-hub-model.mjs';
+import { assignedCardLabel, LESSONS_HASH } from '@/lib/course-hub-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { av2FontClass } from '@/styles/av2/fonts';
@@ -46,6 +46,7 @@ import {
   bandCopy,
   closedFoldLabel,
   filtersSearch,
+  hasManyClasses,
   isFiltering,
   lateCopy,
   normalizeAssigned,
@@ -64,6 +65,7 @@ import {
 } from './assigned-v2-model';
 import { openSelfPractice, selfPracticeError } from './assigned-v2-open';
 import styles from './assigned-v2.module.css';
+import { TeacherNote } from './teacher-note';
 
 const CLASS_HREF = liveHref({ href: '/course/class', today: null });
 const ACTIVATE_HREF = liveHref({ href: '/activate', today: null });
@@ -88,10 +90,11 @@ type Phase =
   | { kind: 'error' }
   | { kind: 'ready'; assigned: Assigned; owner: string };
 
-function Row({ entry, opening, onOpen }: {
-  entry: AssignedItem; opening: string | null; onOpen: (entry: AssignedItem) => void;
+function Row({ entry, named, opening, onOpen }: {
+  entry: AssignedItem; named: boolean; opening: string | null; onOpen: (entry: AssignedItem) => void;
 }) {
   const { row } = entry;
+  const className = named ? row.assignment.cohortName?.trim() : null;
   const titleId = useId();
   const due = vnDateTime(row.assignment.dueAt);
   const submitted = vnDateTime(row.submittedAt);
@@ -101,8 +104,9 @@ function Row({ entry, opening, onOpen }: {
   return (
     <li className={styles.row}>
       <div className={styles.rowText}>
-        <span className={styles.skill}>{skillLabel(row.assignment.skill)}</span>
+        <span className={styles.skill}>{skillLabel(row.assignment.skill)}{className ? ` · ${className}` : null}</span>
         <span className={styles.title} id={titleId}>{row.assignment.title}</span>
+        <TeacherNote text={row.assignment.instructions} titleId={titleId} />
         <span className={styles.meta}>
           <span className={entry.group === 'overdue' ? styles.overdue : styles.state}>{statusCopy(entry)}</span>
           {submitted ? <span> · nộp {submitted}</span> : null}
@@ -131,14 +135,14 @@ function Row({ entry, opening, onOpen }: {
 type Fold = { open: boolean; onToggle: () => void };
 
 /** The overdue rows; from four closed ones on, those fold behind one button (item 546). */
-function OverdueRows({ rows, unfolded, fold, opening, onOpen }: {
-  rows: readonly AssignedItem[]; unfolded: boolean; fold: Fold;
+function OverdueRows({ rows, named, unfolded, fold, opening, onOpen }: {
+  rows: readonly AssignedItem[]; named: boolean; unfolded: boolean; fold: Fold;
   opening: string | null; onOpen: (entry: AssignedItem) => void;
 }) {
   const closedId = useId();
   const draw = (entries: readonly AssignedItem[]) => (
     <ul className={styles.list}>
-      {entries.map((entry) => <Row key={entry.row.itemId} entry={entry} opening={opening} onOpen={onOpen} />)}
+      {entries.map((entry) => <Row key={entry.row.itemId} entry={entry} named={named} opening={opening} onOpen={onOpen} />)}
     </ul>
   );
   const closed = rows.filter((entry) => !entry.accepting);
@@ -156,8 +160,8 @@ function OverdueRows({ rows, unfolded, fold, opening, onOpen }: {
   );
 }
 
-function Groups({ items, unfolded, fold, opening, onOpen }: {
-  items: readonly AssignedItem[]; unfolded: boolean; fold: Fold;
+function Groups({ items, named, unfolded, fold, opening, onOpen }: {
+  items: readonly AssignedItem[]; named: boolean; unfolded: boolean; fold: Fold;
   opening: string | null; onOpen: (entry: AssignedItem) => void;
 }) {
   return (
@@ -171,11 +175,11 @@ function Groups({ items, unfolded, fold, opening, onOpen }: {
             {key === 'overdue' ? (
               <>
                 <Notice kind="warning" title={`Quá hạn · ${rows.length} bài chưa nộp`} live="none">{OVERDUE_NOTE}</Notice>
-                <OverdueRows rows={rows} unfolded={unfolded} fold={fold} opening={opening} onOpen={onOpen} />
+                <OverdueRows rows={rows} named={named} unfolded={unfolded} fold={fold} opening={opening} onOpen={onOpen} />
               </>
             ) : (
               <ul className={styles.list}>
-                {rows.map((entry) => <Row key={entry.row.itemId} entry={entry} opening={opening} onOpen={onOpen} />)}
+                {rows.map((entry) => <Row key={entry.row.itemId} entry={entry} named={named} opening={opening} onOpen={onOpen} />)}
               </ul>
             )}
           </section>
@@ -217,7 +221,7 @@ function Work({ assigned, filters, onFilters, fold, opening, onOpen }: {
           {filtering ? <> · <button type="button" className={styles.clear} onClick={clear}>Bỏ lọc</button></> : null}
         </p>
       </div>
-      {shown.length ? <Groups items={shown} unfolded={filters.state === 'overdue'} fold={fold} opening={opening} onOpen={onOpen} /> : (
+      {shown.length ? <Groups items={shown} named={hasManyClasses(items)} unfolded={filters.state === 'overdue'} fold={fold} opening={opening} onOpen={onOpen} /> : (
         <section className={styles.group} aria-label="Không có bài nào khớp bộ lọc">
           <p className={styles.groupTitle}>Không có bài nào khớp bộ lọc</p>
           <p className={styles.meta}>Thử chọn kỹ năng khác, hoặc bỏ lọc để xem cả {items.length} bài.</p>
@@ -245,7 +249,7 @@ function Repractice({ assigned, onRetry }: { assigned: Assigned; onRetry: () => 
           <li key={grant.key} className={styles.row}>
             <span className={styles.title}>{grant.title}</span>
             {grant.code ? (
-              <Button href={`/course?course=${encodeURIComponent(grant.code)}`} variant="secondary" size="sm"
+              <Button href={`/course?course=${encodeURIComponent(grant.code)}${LESSONS_HASH}`} variant="secondary" size="sm"
                 className={styles.action} aria-label={`Xem bài học: ${grant.title}`}>
                 Xem bài học
               </Button>
