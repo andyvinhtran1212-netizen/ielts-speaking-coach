@@ -51,3 +51,16 @@ What these lines approve:
 
 Status stays `approved`. Not approved by this decision: turning on the exam room for this
 surface on staging or production, and merging any PR.
+
+## FR-010 change: the last Writing text stays readable for 24 hours
+
+On 2026-12-25 at 22:04 Asia/Saigon (15:04:02 UTC), the owner (anh Andy) wrote in the project
+chat, verbatim:
+
+> duyệt sửa spec 0066 (FR-034, FR-035) và spec 0071 (FR-010): thi thử Writing bị thu bài khi thiếu chữ cuối thì học viên xem và sao chép được phần còn trên máy trong 24 giờ, không gửi thêm
+
+FR-010 says when that text is kept, where the learner reads, copies or deletes it, and that it
+is never sent or put back in the answer box. EXAMROOM-0066 FR-034 and FR-035 point here.
+
+Not approved by this decision: accepting or sending any text after the section closes, and
+turning on any surface on staging or production.

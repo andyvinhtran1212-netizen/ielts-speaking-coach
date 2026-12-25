@@ -169,6 +169,10 @@ chiếu ở `verification.md`.
   - Khi rời (thoát, đăng nhập lại, `pagehide`): ghi ngay, đọc lại và so với ô nhập; chỉ khi
     khớp thì hộp mới nói bản trên máy đã giữ (cùng quy tắc với EXAMWRITE-0068 FR-010).
   - Dọn khi nộp được xác nhận, đăng xuất, tài khoản khác đăng nhập (xoá không đọc), quá 7 ngày.
+    Máy chủ đã thu Writing mà chữ của một task trên máy khác chữ máy chủ thì giữ task đó tối đa
+    24 giờ kể từ giờ thu: màn kết thúc và màn chọn phần thi lại cho xem, sao chép và xoá, nói rõ
+    chỉ chữ trên máy chủ được chấm; không gửi và không đưa lại vào ô viết. Phần thi khác nộp xong
+    hoặc bị đóng không xoá task này.
 - **FR-011:** Mất mạng: dải của khung, tiếng Anh, thay `CONNECTION_MESSAGES` ở nhánh mới mà giữ
   nghĩa ("Keep this tab open"); đồng hồ vẫn chạy theo neo máy chủ; lần nộp khi hết giờ được xếp
   hàng như hôm nay (`owedSubmitRef`).
