@@ -432,17 +432,20 @@ def _effective_policy(skill: str, attempt: dict) -> dict:
             "capture_required": bool(class_policy.get("post_test_capture_required", True)),
             "result_released": True,
         }
-    test = _one(
-        _test_table(skill), attempt.get("test_id"),
+    test_cols = (
         "id,public_practice_enabled,web_explanation_mode,"
-        "web_explanations_released_at,web_explanation_content_version",
-    ) or {}
+        "web_explanations_released_at,web_explanation_content_version"
+    )
+    if skill == "listening":
+        test_cols += ",test_type"
+    test = _one(_test_table(skill), attempt.get("test_id"), test_cols) or {}
+    capture_required = not (skill == "listening" and test.get("test_type") == "practice")
     return {
         "scope": "public_practice",
         "mode": test.get("web_explanation_mode") or "disabled",
         "released_at": test.get("web_explanations_released_at"),
         "content_version": test.get("web_explanation_content_version"),
-        "capture_required": True,
+        "capture_required": capture_required,
         "result_released": bool(test.get("public_practice_enabled")),
     }
 

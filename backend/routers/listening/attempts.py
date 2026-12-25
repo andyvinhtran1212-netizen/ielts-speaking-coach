@@ -333,9 +333,9 @@ async def get_in_progress_listening_attempt(
     # free-practice attempt on the same test, resume it, submit it, and the
     # class would still show the task as owed.
     #
-    # ONE-WAY, like nothing else here: opening the test from the library
-    # (no class_item) may still resume a LINKED homework attempt. The student is
-    # finishing work they started, and the link they already earned stands.
+    # Opening a drill or practice test from the library (no class_item) does
+    # not resume a linked homework attempt; full/mini stay one-way so learners
+    # finish work they started with their earned link intact.
     if standalone:
         query = query.is_("class_assignment_item_id", "null")
     elif class_item:
@@ -344,7 +344,7 @@ async def get_in_progress_listening_attempt(
         test_query = supabase_admin.table("listening_tests").select("test_type").eq("id", test_id).limit(1)
         kind = (await run_in_threadpool(test_query.execute)).data or []
         test_type = kind[0].get("test_type") if kind else None
-        if test_type == "drill":
+        if test_type in ("drill", "practice"):
             query = query.is_("class_assignment_item_id", "null")
 
 
@@ -676,7 +676,7 @@ async def start_listening_test_attempt(
         query = query.eq("user_id", user["id"]).eq("test_id", test_id).eq("status", "in_progress")
         if standalone:
             query = query.is_("class_assignment_item_id", "null").is_("sitting_id", "null")
-        if test_row.get("test_type") == "drill":
+        if test_row.get("test_type") == "drill" or (test_row.get("test_type") == "practice" and not sitting_id):
             query = (query.eq("class_assignment_item_id", class_item) if class_item
                      else query.is_("class_assignment_item_id", "null"))
             query = query.is_("sitting_id", "null")
