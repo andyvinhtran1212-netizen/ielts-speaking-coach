@@ -805,9 +805,11 @@ export function ListeningReviewWorkspace() {
     setCurrentQuestion(item.q_num);
     setPane('questions');
     setExpanded((previous) => new Set(previous).add(item.q_num));
+    // An open card is taller than the screen can spare: centred, its number and
+    // result end up above the top edge. The v2 page leaves room for `start`.
     requestAnimationFrame(() => document.getElementById(`listening-review-q-${item.q_num}`)
-      ?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
-  }, [filter]);
+      ?.scrollIntoView({ behavior: 'smooth', block: v2 ? 'start' : 'center' }));
+  }, [filter, v2]);
 
   const filterGroup = data && !data.preview ? <div className="lr-filter" role="group" aria-label="Lọc kết quả câu hỏi">{([
             ['wrong', v2 ? 'Chỉ câu sai' : 'Cần xem lại'], ['blank', 'Bỏ trống'], ['all', 'Tất cả'], ['correct', 'Đúng'],

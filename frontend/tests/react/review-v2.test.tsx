@@ -369,6 +369,31 @@ it('Listening new tree: toggle, note box under the solution and flagged state', 
   expect(view.container.querySelector('main')).toBeNull();
 });
 
+it('Listening: a question number brings the top of its card to the top; the old page keeps centring it', async () => {
+  window.history.replaceState(null, '', '/listening/review?attempt_id=att-l1');
+  const raw = structuredClone(fixture.group_review) as any;
+  raw.attempt_id = 'att-l1'; raw.preview = false; raw.score = 0;
+  const jumpTo12 = async (tree: ReactNode) => {
+    serve({ review: raw });
+    const view = render(tree);
+    const number = await waitFor(() => {
+      const found = [...view.container.querySelectorAll<HTMLElement>('.lr-nav-q')].find((node) => node.textContent?.trim().startsWith('12'));
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    const scroll = vi.mocked(Element.prototype.scrollIntoView);
+    scroll.mockClear();
+    fireEvent.click(number);
+    await waitFor(() => expect(scroll).toHaveBeenCalled());
+    const call = scroll.mock.contexts.findIndex((node) => (node as Element).id === 'listening-review-q-12');
+    const block = (scroll.mock.calls[call]?.[0] as ScrollIntoViewOptions)?.block;
+    view.unmount();
+    return block;
+  };
+  expect(await jumpTo12(<V2><ListeningReviewWorkspace /></V2>)).toBe('start');
+  expect(await jumpTo12(<ListeningReviewWorkspace />)).toBe('center');
+});
+
 // ── feedback-widgets.js: one flag per question (FR-108/FR-109) ───────────
 
 function loadWidgets() {
