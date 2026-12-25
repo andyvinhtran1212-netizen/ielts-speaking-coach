@@ -350,3 +350,9 @@ it.each(OPEN_FAILURES)('session homework: a %s failure on open gives learner cop
   fireEvent.click(button);
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
 });
+
+it('the card "Các khoá và bài học" opens the page instead of bouncing back (mục 1029)', async () => {
+  mount(classMe(), assigned([]));
+  const nav = await screen.findByRole('navigation', { name: 'Lộ trình' });
+  expect(within(nav).getByRole('link', { name: 'Các khoá và bài học' }).getAttribute('href')).toBe('/course?view=all');
+});

@@ -590,3 +590,9 @@ it('the vocabulary link waits for the first answer, and stays when the whole rea
   await screen.findByText('Chưa tải được bài được giao.');
   expect(screen.getAllByRole('link', { name: /Từ vựng của bạn/ })).toHaveLength(1);
 });
+
+it('the card "Các khoá và bài học" opens the page instead of bouncing back (mục 1029)', async () => {
+  mount(payload(MIXED));
+  await screen.findByRole('region', { name: 'Cần làm' });
+  expect(screen.getByRole('link', { name: 'Các khoá và bài học' }).getAttribute('href')).toBe('/course?view=all');
+});

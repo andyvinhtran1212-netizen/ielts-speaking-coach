@@ -23,7 +23,7 @@ import { PageState } from '@/components/ui/page-state';
 import { Select } from '@/components/ui/select';
 import { getBrowserJson } from '@/lib/browser-api';
 import { openClassAssignment } from '@/lib/class-assignment-open';
-import { assignedCardLabel } from '@/lib/course-hub-model.mjs';
+import { assignedCardLabel, COURSES_TAB_HREF } from '@/lib/course-hub-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import {
   STATUS_LABELS,
@@ -495,7 +495,7 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
         </p>
       </header>
       <nav className={styles.cards} aria-label="Lộ trình">
-        <a className={styles.card} href="/course">Các khoá và bài học</a>
+        <a className={styles.card} href={COURSES_TAB_HREF}>Các khoá và bài học</a>
         <a className={styles.card} href="/course/assigned">{assignedCardLabel(count)}</a>
         {hasClass ? <a className={styles.card} href="/course/class" aria-current="page">Buổi học và tài liệu lớp</a> : null}
       </nav>

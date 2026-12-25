@@ -31,7 +31,7 @@ import { Select } from '@/components/ui/select';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getBrowserJson } from '@/lib/browser-api';
 import { openClassAssignment } from '@/lib/class-assignment-open';
-import { assignedCardLabel, LESSONS_HASH } from '@/lib/course-hub-model.mjs';
+import { assignedCardLabel, COURSES_TAB_HREF, LESSONS_HASH } from '@/lib/course-hub-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { av2FontClass } from '@/styles/av2/fonts';
@@ -425,7 +425,7 @@ export function AssignedV2({ accountId }: { accountId: string }) {
             </p>
           </header>
           <nav className={styles.cards} aria-label="Lộ trình">
-            <a className={styles.card} href="/course">Các khoá và bài học</a>
+            <a className={styles.card} href={COURSES_TAB_HREF}>Các khoá và bài học</a>
             <a className={styles.card} href="/course/assigned" aria-current="page">{assignedCardLabel(count)}</a>
             {owned?.hasClass && CLASS_HREF ? <a className={styles.card} href={CLASS_HREF}>Buổi học và tài liệu lớp</a> : null}
           </nav>
