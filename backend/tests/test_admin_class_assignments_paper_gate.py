@@ -316,6 +316,19 @@ class _RpcDB:
         self.calls.append(f"table:{name}")
         return _Table([self._assignment] if name == "class_assignments" else [])
 
+    def table(self, name):
+        self.calls.append(f"table:{name}")
+        rows = [{"id": "asg-1"}] if name == "class_assignments" else []
+        q = type("_Q", (), {
+            "select": lambda s, *_a: s,
+            "eq": lambda s, *_a: s,
+            "order": lambda s, *_a: s,
+            "range": lambda s, *_a: s,
+            "limit": lambda s, *_a: s,
+            "execute": lambda s: _Resp(rows),
+        })()
+        return q
+
     def rpc(self, fn, _params):
         self.calls.append(f"rpc:{fn}")
         return type("R", (), {"execute": lambda _s: _Resp(True)})()
@@ -323,11 +336,8 @@ class _RpcDB:
 
 @pytest.mark.asyncio
 async def test_delete_asks_the_locking_rpc_and_nothing_else():
-    """The guard reads the attempt link itself, inside the same transaction as
-    the DELETE (mig 181). An earlier design needed a best-effort repair pass
-    here first, because the ledger could be stale in a way only a scan could
-    fix — following a foreign key under a row lock removes that need, and with
-    it the window between the two calls where a hand-in could still be lost."""
+    """The mid-attempt pre-check (Mục 946) verifies no active Reading, Listening,
+    or Speaking work exists before delegating to the locking RPC (mig 181)."""
     from routers import admin_class_assignments as m
 
     db = _RpcDB({"id": "asg-1", "cohort_id": "c1", "skill": "reading",
@@ -336,7 +346,11 @@ async def test_delete_asks_the_locking_rpc_and_nothing_else():
          patch.object(m, "supabase_admin", db):
         await m.delete_assignment("c1", "asg-1", None)
 
-    assert db.calls == ["rpc:fn_delete_class_assignment_if_unsubmitted"]
+    assert db.calls == [
+        "table:class_assignments",
+        "table:class_assignment_items",
+        "rpc:fn_delete_class_assignment_if_unsubmitted",
+    ]
 
 
 @pytest.mark.asyncio
@@ -347,6 +361,17 @@ async def test_delete_partial_advanced_vocab_evidence_returns_conflict():
 
     class _GuardedRpcDB:
         def __init__(self): self.calls = []
+        def table(self, name):
+            self.calls.append(f"table:{name}")
+            rows = [{"id": "asg-1"}] if name == "class_assignments" else []
+            return type("_Q", (), {
+                "select": lambda s, *_a: s,
+                "eq": lambda s, *_a: s,
+                "order": lambda s, *_a: s,
+                "range": lambda s, *_a: s,
+                "limit": lambda s, *_a: s,
+                "execute": lambda s: _Resp(rows),
+            })()
         def rpc(self, fn, _params):
             self.calls.append(f"rpc:{fn}")
             return self
@@ -363,7 +388,11 @@ async def test_delete_partial_advanced_vocab_evidence_returns_conflict():
 
     assert exc.value.status_code == 409
     assert "không xoá được" in exc.value.detail
-    assert db.calls == ["rpc:fn_delete_class_assignment_if_unsubmitted"]
+    assert db.calls == [
+        "table:class_assignments",
+        "table:class_assignment_items",
+        "rpc:fn_delete_class_assignment_if_unsubmitted",
+    ]
 
 
 class _CaptureTable:
