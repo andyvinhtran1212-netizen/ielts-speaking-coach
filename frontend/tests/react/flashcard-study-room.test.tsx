@@ -406,8 +406,9 @@ describe('flag on: a rating the server does not take', () => {
     expect(document.body.textContent).not.toMatch(/failed to fetch|not found|HTTP \d|error|daily limit|too many/i);
     expect(Boolean(screen.queryByRole('button', { name: 'Thử lưu lại' }))).toBe(retry);
     expect(Boolean(screen.queryByRole('button', { name: 'Bỏ qua thẻ này' }))).toBe(skip);
-    // The bar says "đang thử lại" only when sending again is the way on.
-    expect(Boolean(screen.queryByText(/đang thử lại/))).toBe(retry && !skip);
+    // The bar says "Chưa lưu được." only when sending again is the way on; the room never sends again by itself here.
+    expect(document.querySelector('[data-tone]')!.textContent).toBe(retry && !skip ? 'Chưa lưu được.' : '');
+    expect(screen.queryByText(/đang thử lại/)).toBeNull();
     // Whatever the reason, neither a button nor a number key sends another rating.
     for (const name of ['Chưa nhớ', 'Khó nhớ', 'Nhớ', 'Rất dễ']) expect(rate(name).disabled).toBe(true);
     for (const key of ['1', '2', '3', '4']) fireEvent.keyDown(document.body, { key });

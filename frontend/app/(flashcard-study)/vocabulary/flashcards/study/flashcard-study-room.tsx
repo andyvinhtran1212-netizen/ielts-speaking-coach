@@ -348,7 +348,7 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
   // Nothing is sent again by itself unless the session expired (it is sent on
   // sign-in), so a failed save says "Chưa lưu được." No retry button on the bar:
   // the card's own "Thử lưu lại" is the only one.
-  const failed = props.hasPending && Boolean(props.saveError) && props.session === 'active';
+  const failed = props.hasPending && failure !== null && props.session === 'active';
   const saveStatus: ExamRoomSaveStatus = props.busy
     ? { state: 'saving' }
     // Nor for a rating the server turned down: only the card's notice explains that one.
