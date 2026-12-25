@@ -516,6 +516,47 @@ it('dictation: an attempt of the removed page is said to be closed, with a way o
   expect(screen.queryByRole('textbox')).toBeNull();
 });
 
+const CLASS_ITEM = '00000000-0000-4000-8000-0000000000c1';
+it.each([
+  ['from=full', 'Về danh sách đề', '/listening/tests', 'Đề Listening đầy đủ'],
+  ['from=mini', 'Về danh sách đề', '/listening/mini-test', 'Mini test Listening'],
+  ['from=drill', 'Về danh sách đề', '/listening/skills', 'Luyện theo dạng câu hỏi'],
+  ['from=https://evil.test', 'Về Listening', '/listening', null],
+  ['from=full&from=mini', 'Về Listening', '/listening', null],
+  [`from=mini&class_item=${CLASS_ITEM}`, 'Về lớp của tôi', '/course/assigned', null],
+])('dictation opened with %s goes back to the right page from every screen', async (extra, label, href, crumb) => {
+  const url = `${PAGES.dictation.url}&${extra}`;
+  const wayBack = async () => expect((await screen.findByRole('link', { name: label })).getAttribute('href')).toBe(href);
+
+  loadError = Object.assign(new Error('boom'), { status: 500 });
+  open('dictation', url);
+  expect(await screen.findByText('Chưa mở được bài.')).toBeTruthy();
+  await wayBack();
+  cleanup();
+
+  loadError = Object.assign(new Error('Đề Cambridge chỉ dành cho học viên đang thuộc lớp.'), { status: 403 });
+  open('dictation', url);
+  await wayBack();
+  expect(screen.queryByText('Chưa mở được bài.')).toBeNull();
+  cleanup();
+
+  loadError = null;
+  const post = window.api.post;
+  Object.assign(window.api, { post: vi.fn(async () => ({ renderer_affinity: 'legacy' })) });
+  open('dictation', url);
+  expect(await screen.findByText('Lượt làm này thuộc phiên bản cũ')).toBeTruthy();
+  await wayBack();
+  cleanup();
+
+  Object.assign(window.api, { post });
+  open('dictation', url);
+  await finishWithOneWrong();
+  expect(await screen.findByRole('heading', { name: /^Tổng kết:/ })).toBeTruthy();
+  await wayBack();
+  if (crumb) expect(screen.getByRole('link', { name: crumb }).getAttribute('href')).toBe(href);
+  else expect(screen.queryByRole('link', { name: /Mini test Listening|Đề Listening đầy đủ/ })).toBeNull();
+});
+
 it.each(NAMES)('%s: a Cambridge test outside the class is closed, not broken', async (name) => {
   loadError = Object.assign(new Error('Đề Cambridge chỉ dành cho học viên đang thuộc lớp.'), { status: 403 });
   open(name);

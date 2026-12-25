@@ -22,7 +22,7 @@ import { StatCard, StatCardGrid } from '@/components/ui/stat-card';
 import { TextArea } from '@/components/ui/text-area';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
-import { formatDictationTime, LEXICAL_DICTATION_POLICY, topDictationWords } from '@/lib/listening-dictation-controller.mjs';
+import { dictationBack, formatDictationTime, LEXICAL_DICTATION_POLICY, topDictationWords } from '@/lib/listening-dictation-controller.mjs';
 
 import { ListLoading, PracticeListFrame } from '../practice-list/practice-list';
 import { useFocusOnChange, VocabSection as Section } from '../vocabulary/vocab-section';
@@ -39,6 +39,8 @@ type Session = ReturnType<typeof useListeningDictationSession>;
 const PATH = '/listening/dictation/session';
 const LISTENING = { label: 'Listening', href: '/listening' };
 const MY_CLASS = { label: 'Lớp của tôi', href: '/course/assigned' };
+// The lists dictation is opened from, by their page titles.
+const LIST_TITLES = { full: 'Đề Listening đầy đủ', mini: 'Mini test Listening', drill: 'Luyện theo dạng câu hỏi' };
 const FLAG_REASONS = [
   { value: 'audio_unclear', label: 'Khó nghe, tiếng không rõ' },
   { value: 'transcript_wrong', label: 'Câu gốc sai' },
@@ -287,6 +289,7 @@ function Summary({ session }: { session: Session }) {
     section, results, report, visibleReport, opCounts, params, bundle, classItem, assignedDictationPath, saveState,
     canRestartSection, restartSection, openPicker, canRetryWrong, wrongSentenceIndices, startRetryWrong, flagContext, flagged, openFlag,
   } = session;
+  const back = dictationBack(params ?? {});
   const of = (total: unknown) => (total == null ? undefined : `trên ${total}`);
   const missed = topDictationWords(visibleReport?.error_trends?.missed);
   const mistakes = [['Thiếu', opCounts.miss], ['Sai', opCounts.wrong], ['Thừa', opCounts.extra]]
@@ -311,7 +314,7 @@ function Summary({ session }: { session: Session }) {
             <>
               <Button variant="secondary" disabled={!canRestartSection || (!params?.testId && !report?.test_id)} onClick={restartSection}>Làm lại phần này</Button>
               {bundle.sections.length > 1 ? <Button variant="secondary" onClick={openPicker}>Chọn phần khác</Button> : null}
-              <Button variant="secondary" href={LISTENING.href}>Về Listening</Button>
+              <Button variant="secondary" href={back.href}>{back.short}</Button>
             </>
           )}
           {assignedDictationPath && saveState === 'saved' ? (
@@ -394,8 +397,10 @@ export function DictationSessionV2() {
   const session = useListeningDictationSession();
   const { user } = useAuth();
   const query = useSearchParams()?.toString() || '';
-  const { phase, retiredAttempt, cambridgeBlocked, classItem, bundle, error, retryBoot, retryWrong } = session;
-  const back = classItem ? { label: 'Về lớp của tôi', href: MY_CLASS.href } : { label: 'Về Listening', href: LISTENING.href };
+  const { phase, retiredAttempt, cambridgeBlocked, classItem, bundle, error, params, retryBoot, retryWrong } = session;
+  const { href, short } = dictationBack(params ?? {});
+  const back = { label: short, href };
+  const list = params?.from ? [{ label: LIST_TITLES[params.from as keyof typeof LIST_TITLES], href }] : [];
   const open = phase === 'loading' || phase === 'error' ? null : phase === 'complete' ? `complete:${retryWrong?.stage ?? 'summary'}` : phase;
   const top = useFocusOnChange(open);
   return (
@@ -403,7 +408,7 @@ export function DictationSessionV2() {
       title={bundle?.title || 'Chép chính tả'}
       lede="Chép chính tả: nghe từng câu, gõ lại rồi đối chiếu từng từ. Nghe lại bao nhiêu lần cũng được."
       {...(classItem ? { section: MY_CLASS } : {})}
-      parents={classItem ? [] : [LISTENING]}
+      parents={classItem ? [] : [LISTENING, ...list]}
       path={`${PATH}${query ? `?${query}` : ''}`}
     >
       {retiredAttempt ? <ClosedAttempt back={back}>{CORE_PLAYER_RETIRED_MESSAGE}</ClosedAttempt> : null}
