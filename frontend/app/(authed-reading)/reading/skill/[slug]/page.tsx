@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
-import { SkillProgramSwitch } from '@/components/learner/skill-program/skill-program-switch';
+import { ReadingDetailSwitch } from '@/components/learner/reading-practice/reading-detail-switch';
 import { ReadingDetail } from '../../reading-detail';
 import { ReadingDetailAssets } from '../../reading-detail-assets';
 
@@ -13,12 +13,14 @@ export const metadata: Metadata = {
 async function ReadingSkillDetailRoute({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   return (
-    <SkillProgramSwitch kind="reading-skill-detail" slug={slug}>
+    <>
       <ReadingDetailAssets />
-      {/* @ts-ignore custom element supplied by the coexistence chrome */}
-      <aver-chrome active="reading" />
-      <ReadingDetail library="skill" slug={slug} />
-    </SkillProgramSwitch>
+      <ReadingDetailSwitch library="skill" slug={slug}>
+        {/* @ts-ignore custom element supplied by the coexistence chrome */}
+        <aver-chrome active="reading" />
+        <ReadingDetail library="skill" slug={slug} />
+      </ReadingDetailSwitch>
+    </>
   );
 }
 

@@ -4,9 +4,15 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import {
-  PROFILE_TABS, ROLE_OPTIONS, TAB_PENDING, alertActionTab, alertsView, removeConfirmText, roleChangeBlocked, roleConfirmText,
-  roleErrorText, roleLabel, roleResultText, assignedView, canonicalHref, continuityView, failedText,
-  goalConfirmText, goalErrorText, goalSeen, goalView, parseTab, scoresView, sideView, tabHref,
+  ATTEMPT_SKILLS, ATTEMPT_STATES, CARE_NOTES_UNAVAILABLE_TEXT, CARE_NOTE_SAVED_UNREADABLE_TEXT,
+  CARE_NOTE_UNCERTAIN_TEXT,
+  LOG_SOURCES, PROFILE_TABS, ROLE_OPTIONS, TAB_PENDING, alertActionTab, alertsView,
+  attemptActionLabel, attemptSkillLabel, attemptStateLabel, attemptsFailedText, classifyCareNoteError,
+  formatDayMonth, formatLogTime, isCareNoteDue, logFailedText, logSourceLabel, logUnavailableText,
+  normalizeCareNotes, normalizeLearnerAttempts, normalizeLearnerLog, removeConfirmText, roleChangeBlocked,
+  roleConfirmText, roleErrorText, roleLabel, roleResultText, vnTodayIso, assignedView, canonicalHref,
+  continuityView, failedText, goalConfirmText, goalErrorText, goalSeen, goalView, parseTab, scoresView,
+  sideView, tabHref,
 } from '../lib/admin-learner-profile-model.mjs';
 import { adminRouteFor } from '../lib/admin-nav-registry.mjs';
 
@@ -23,7 +29,10 @@ describe('tabs in the URL (FR-023)', () => {
     assert.equal(parseTab('?tab=khoa-va-quyen'), 'khoa-va-quyen');
     assert.equal(parseTab('?tab=xoa'), 'tong-quan');
     assert.equal(parseTab(''), 'tong-quan');
-    for (const t of PROFILE_TABS.slice(1)) assert.ok(TAB_PENDING[t.id], t.id);
+    assert.ok(TAB_PENDING['khoa-va-quyen']);
+    assert.equal(TAB_PENDING['hoc-tap'], undefined);
+    assert.equal(TAB_PENDING['ghi-chu'], undefined);
+    assert.equal(TAB_PENDING['nhat-ky'], undefined);
   });
 
   it('an s- ref of a person with an account moves to the u- ref and keeps the tab (FR-022)', () => {
@@ -177,5 +186,227 @@ describe('LEARNER-BOUGHT-NOT-STARTED-1 (D-333)', () => {
   it('labels the new code and its read failure', () => {
     assert.equal(alertsView({ open: [], checked_off: ['bought_not_started'], undecided: [] }).off, 'Không bật: mua khoá, chưa học.');
     assert.match(failedText(['course_access']), /Khoá và quyền \(mua khoá online\)/);
+  });
+});
+
+describe('Nhật ký hệ thống model (#119 PR 1)', () => {
+  it('labels all eight log sources cleanly', () => {
+    assert.deepEqual(LOG_SOURCES, ['access_code', 'security', 'class', 'role', 'entitlement', 'credit', 'order', 'goal']);
+    for (const source of LOG_SOURCES) {
+      const label = logSourceLabel(source);
+      assert.ok(label && label !== source, source);
+    }
+    assert.equal(logSourceLabel(null), 'Không rõ');
+  });
+
+  it('normalizes log items, defaults null actor_name to "Không rõ", and formats time in VN timezone', () => {
+    const out = normalizeLearnerLog({
+      items: [
+        { id: '1', at: '2026-11-23T18:30:00.000000Z', actor_name: null, source: 'role', text: 'Đổi vai trò' },
+        { id: '2', at: '2026-11-23T04:00:00.000000Z', actor_name: 'Admin A', source: 'class', text: 'Gán lớp' },
+      ],
+      next_cursor: 'cur-2',
+      sources_failed: ['actors', 'security'],
+      sources_unavailable: ['entitlement', 'credit', 'order'],
+    });
+    assert.equal(out.items.length, 2);
+    assert.equal(out.items[0].actorName, 'Không rõ');
+    assert.equal(out.items[0].sourceLabel, 'Vai trò');
+    assert.match(out.items[0].atLabel, /24\/11\/2026/); // 18:30Z -> 01:30 next day VN
+    assert.equal(out.items[1].actorName, 'Admin A');
+    assert.equal(out.nextCursor, 'cur-2');
+    assert.equal(logFailedText(out.sourcesFailed), 'Chưa đọc được: Người thực hiện, Bảo mật.');
+    assert.equal(logUnavailableText(out.sourcesUnavailable), 'Chưa có dữ liệu cho: Quyền học, Lượt chấm AI, Đơn đăng ký.');
+    assert.doesNotMatch(logUnavailableText(out.sourcesUnavailable), /không có thay đổi/i);
+    assert.equal(formatLogTime('invalid'), 'Không rõ');
+  });
+
+  it('handles empty/missing payloads without throwing', () => {
+    assert.deepEqual(normalizeLearnerLog(null), {
+      items: [],
+      nextCursor: null,
+      sourcesFailed: [],
+      sourcesUnavailable: [],
+    });
+    assert.equal(logFailedText([]), '');
+    assert.equal(logUnavailableText([]), '');
+  });
+});
+
+describe('Học tập model (#119 PR 2)', () => {
+  it('labels all five skills, six states, and uses "Mở danh sách chấm" only for mock', () => {
+    assert.deepEqual(ATTEMPT_SKILLS, ['speaking', 'writing', 'reading', 'listening', 'mock']);
+    assert.deepEqual(ATTEMPT_STATES, ['in_progress', 'submitted', 'done', 'failed', 'abandoned', 'other']);
+    for (const skill of ATTEMPT_SKILLS) assert.ok(attemptSkillLabel(skill), skill);
+    for (const state of ATTEMPT_STATES) assert.ok(attemptStateLabel(state) && attemptStateLabel(state) !== state, state);
+    assert.equal(attemptActionLabel('mock'), 'Mở danh sách chấm');
+    for (const skill of ['speaking', 'writing', 'reading', 'listening']) {
+      assert.equal(attemptActionLabel(skill), 'Mở');
+    }
+  });
+
+  it('normalizes attempts and validates open_href through internalHref', () => {
+    const out = normalizeLearnerAttempts({
+      items: [
+        {
+          skill: 'reading', kind: 'test', id: 'r1', title: 'Cam 18 Test 1', state: 'done',
+          result_text: 'Band 7.0 · 30/40', submitted_at: '2026-11-23T18:30:00.000000Z',
+          open_href: '/reading/review?attempt_id=r1&from=admin',
+        },
+        {
+          skill: 'mock', kind: 'sitting', id: 'm1', title: 'Thi thử 11', state: 'submitted',
+          result_text: null, submitted_at: null,
+          open_href: '/admin/mock-reviews?mock_exam_id=ex1',
+        },
+        {
+          skill: 'writing', kind: 'essay', id: 'w1', title: 'Task 2', state: 'done',
+          result_text: 'Band 6.5', submitted_at: '2026-11-22T02:00:00.000000Z',
+          open_href: '//evil.com/steal',
+        },
+        {
+          skill: 'speaking', kind: 'practice', id: 's1', title: 'Part 1', state: 'done',
+          result_text: 'Band 6.0', submitted_at: '2026-11-22T01:00:00.000000Z',
+          open_href: 'https://evil.com/phish',
+        },
+        {
+          skill: 'listening', kind: 'test', id: 'l1', title: 'Listening 1', state: 'done',
+          result_text: 'Band 6.5', submitted_at: '2026-11-21T01:00:00.000000Z',
+          open_href: 'javascript:alert(1)',
+        },
+      ],
+      next_cursor: 'cur-2',
+      writing_repeated_errors: [{ mistake_type: 'Article', count: 3, criterion: 'GRA' }],
+      weak_grammar_groups: [{ tag: 'tenses', label_vi: 'Các thì', category: 'verb', occurrence_count: 4, last_seen_at: null }],
+      sources_failed: ['listening', 'writing_repeated_errors'],
+    });
+    assert.equal(out.items[0].openHref, '/reading/review?attempt_id=r1&from=admin');
+    assert.equal(out.items[0].actionLabel, 'Mở');
+    assert.match(out.items[0].submittedLabel, /24\/11\/2026/);
+    assert.equal(out.items[1].openHref, '/admin/mock-reviews?mock_exam_id=ex1');
+    assert.equal(out.items[1].actionLabel, 'Mở danh sách chấm');
+    assert.equal(out.items[1].resultText, '—');
+    assert.equal(out.items[1].submittedLabel, '—');
+    assert.equal(out.items[2].openHref, null);
+    assert.equal(out.items[3].openHref, null);
+    assert.equal(out.items[4].openHref, null);
+    assert.equal(out.nextCursor, 'cur-2');
+    assert.deepEqual(out.writingRepeatedErrors, [{ mistakeType: 'Article', count: 3, criterion: 'GRA' }]);
+    assert.deepEqual(out.weakGrammarGroups, [{ tag: 'tenses', labelVi: 'Các thì', category: 'verb', occurrenceCount: 4, lastSeenAt: null }]);
+    assert.equal(attemptsFailedText(out.sourcesFailed), 'Chưa đọc được: Listening, Lỗi lặp lại ở Writing.');
+  });
+
+  it('keeps null insights distinct from empty arrays', () => {
+    const out = normalizeLearnerAttempts({
+      items: [],
+      next_cursor: null,
+      writing_repeated_errors: null,
+      weak_grammar_groups: [],
+      sources_failed: [],
+    });
+    assert.equal(out.writingRepeatedErrors, null);
+    assert.deepEqual(out.weakGrammarGroups, []);
+    assert.equal(attemptsFailedText([]), '');
+  });
+});
+
+describe('Ghi chú chăm sóc model (#425)', () => {
+  it('computes "Đến hạn" around Vietnam midnight (16:59Z vs 17:00Z)', () => {
+    const beforeMidnightVn = new Date('2026-11-23T16:59:59Z'); // 23:59:59 23/11 VN
+    const atMidnightVn = new Date('2026-11-23T17:00:00Z');     // 00:00:00 24/11 VN
+    assert.equal(vnTodayIso(beforeMidnightVn), '2026-11-23');
+    assert.equal(vnTodayIso(atMidnightVn), '2026-11-24');
+
+    const dueTomorrow = { isInitial: false, doneAt: null, dueOn: '2026-11-24' };
+    assert.equal(isCareNoteDue(dueTomorrow, beforeMidnightVn), false);
+    assert.equal(isCareNoteDue(dueTomorrow, atMidnightVn), true);
+    assert.equal(isCareNoteDue({ ...dueTomorrow, doneAt: '2026-11-24T01:00:00Z' }, atMidnightVn), false);
+    assert.equal(isCareNoteDue({ ...dueTomorrow, isInitial: true }, atMidnightVn), false);
+    assert.equal(formatDayMonth('2026-11-24'), '24/11');
+  });
+
+  it('normalizes care notes and keeps initial note non-editable', () => {
+    const now = new Date('2026-11-24T02:00:00Z');
+    const out = normalizeCareNotes({
+      items: [
+        {
+          id: 'n1', author_name: 'Cô Lan', created_at: '2026-11-23T18:00:00Z',
+          body: 'Hẹn gọi lại', next_action: 'Gọi phụ huynh', due_on: '2026-11-24',
+          done_at: null, is_initial: false, editable: true,
+        },
+        {
+          id: null, author_name: null, created_at: '2026-11-01T00:00:00Z',
+          body: 'Ghi chú ban đầu từ hồ sơ', next_action: null, due_on: null,
+          done_at: null, is_initial: true, editable: true,
+        },
+      ],
+    }, now);
+    assert.equal(out.items[0].isDue, true);
+    assert.equal(out.items[0].dueLabel, '24/11');
+    assert.equal(out.items[0].editable, true);
+    assert.match(out.items[0].createdLabel, /24\/11\/2026/);
+    assert.equal(out.items[1].id, null);
+    assert.equal(out.items[1].authorName, 'Không rõ');
+    assert.equal(out.items[1].isInitial, true);
+    assert.equal(out.items[1].editable, false);
+    assert.equal(out.items[1].isDue, false);
+  });
+
+  it('classifies 503 unavailable, 503 saved_unreadable, 409, 404, and 422 errors accurately', () => {
+    assert.equal(
+      classifyCareNoteError({ status: 503, code: 'care_notes_unavailable' }, 'read').text,
+      CARE_NOTES_UNAVAILABLE_TEXT,
+    );
+    assert.equal(
+      classifyCareNoteError({ status: 503, code: 'internal_error', detail: { error_code: 'internal_error' } }, 'read').kind,
+      'unavailable',
+    );
+    assert.equal(
+      classifyCareNoteError({ status: 503, code: 'care_note_saved_unreadable', message: 'Đã lưu rồi.' }, 'patch').kind,
+      'saved_unreadable',
+    );
+    assert.equal(
+      classifyCareNoteError({ status: 503, code: 'care_note_saved_unreadable' }, 'patch').text,
+      CARE_NOTE_SAVED_UNREADABLE_TEXT,
+    );
+    // Unknown write 503s (e.g. internal_error or missing code) are uncertain:
+    // keep draft text open, reload GET, and never claim "Đã lưu".
+    for (const err of [
+      { status: 503, detail: { error_code: 'internal_error' } },
+      { status: 503, error_code: 'internal_error' },
+      { status: 503 },
+    ]) {
+      const action = err.error_code ? 'delete' : 'create';
+      const out = classifyCareNoteError(err, action);
+      assert.equal(out.kind, 'uncertain');
+      assert.equal(out.text, CARE_NOTE_UNCERTAIN_TEXT);
+      assert.doesNotMatch(out.text, /Đã lưu/);
+    }
+    assert.equal(
+      classifyCareNoteError({ status: 503, code: 'care_notes_unavailable' }, 'create').kind,
+      'unavailable',
+    );
+    assert.deepEqual(
+      classifyCareNoteError({ status: 409, code: 'note_locked', message: 'Khoá sau 12 giờ.' }, 'patch'),
+      { kind: 'reload', text: 'Khoá sau 12 giờ.', fieldErrors: {} },
+    );
+    assert.deepEqual(
+      classifyCareNoteError({ status: 404, code: 'note_not_found', message: 'Không thấy.' }, 'delete'),
+      { kind: 'reload', text: 'Không thấy.', fieldErrors: {} },
+    );
+    const val = classifyCareNoteError({
+      status: 422,
+      detail: [{ loc: ['body', 'body'], type: 'string_too_long' }],
+    }, 'create');
+    assert.equal(val.kind, 'validation');
+    assert.ok(val.fieldErrors.body);
+  });
+
+  it('reloads on create when the error has no HTTP status (network/timeout)', () => {
+    for (const err of [new Error('Network down'), { message: 'Request timed out' }, { status: 0 }, { status: null }]) {
+      const classified = classifyCareNoteError(err, 'create');
+      assert.equal(classified.kind, 'reload');
+      assert.match(classified.text, /Kiểm tra danh sách ghi chú trước khi gửi lại\./);
+    }
+    assert.equal(classifyCareNoteError(new Error('Network down'), 'read').kind, 'error');
   });
 });
