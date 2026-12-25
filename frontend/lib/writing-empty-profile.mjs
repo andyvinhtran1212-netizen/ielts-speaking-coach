@@ -12,19 +12,31 @@ export function isWritingUnassignedProfileError(err) {
     && String(err?.message || '').trim() === WRITING_UNASSIGNED_PROFILE_TITLE;
 }
 
-export function renderWritingUnassignedProfileHtml(escapeHtml) {
-  const esc = typeof escapeHtml === 'function' ? escapeHtml : (v) => String(v ?? '');
+/** The words and links of the "not placed in a class yet" page, shared by both trees. */
+export function writingUnassignedProfileCopy() {
   const activateHref = writingActivationHref();
   const accountHref = routeFor('/account')?.status === 'live' ? '/account' : null;
-  const hint = activateHref
-    ? 'Nếu bạn có mã khác, nhập mã tại đây.'
-    : 'Liên hệ giáo viên để được xếp lớp, hoặc xem khoá học của bạn trong Tài khoản.';
-  const actions = activateHref
-    ? `<a class="btn-primary" href="${esc(activateHref)}">Nhập mã kích hoạt</a><a class="btn-secondary" href="/home">Về Hôm nay</a>`
-    : `<a class="btn-primary" href="/home">Về Hôm nay</a>${accountHref ? `<a class="btn-secondary" href="${esc(accountHref)}">Khoá học và lượt AI</a>` : ''}`;
+  return {
+    title: WRITING_UNASSIGNED_PROFILE_TITLE,
+    hint: activateHref
+      ? 'Nếu bạn có mã khác, nhập mã tại đây.'
+      : 'Liên hệ giáo viên để được xếp lớp, hoặc xem khoá học của bạn trong Tài khoản.',
+    actions: activateHref
+      ? [{ label: 'Nhập mã kích hoạt', href: activateHref }, { label: 'Về Hôm nay', href: '/home' }]
+      : [{ label: 'Về Hôm nay', href: '/home' },
+        ...(accountHref ? [{ label: 'Khoá học và lượt AI', href: accountHref }] : [])],
+  };
+}
+
+export function renderWritingUnassignedProfileHtml(escapeHtml) {
+  const esc = typeof escapeHtml === 'function' ? escapeHtml : (v) => String(v ?? '');
+  const { title, hint, actions } = writingUnassignedProfileCopy();
+  const links = actions
+    .map(({ label, href }, i) => `<a class="${i ? 'btn-secondary' : 'btn-primary'}" href="${esc(href)}">${esc(label)}</a>`)
+    .join('');
   return '<div class="wd-empty" role="status">'
-    + `<p class="wd-empty__title">${esc(WRITING_UNASSIGNED_PROFILE_TITLE)}</p>`
+    + `<p class="wd-empty__title">${esc(title)}</p>`
     + `<p class="wd-empty__hint">${esc(hint)}</p>`
-    + `<div class="wd-empty__actions">${actions}</div>`
+    + `<div class="wd-empty__actions">${links}</div>`
     + '</div>';
 }
