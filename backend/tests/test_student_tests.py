@@ -362,7 +362,7 @@ def exams(monkeypatch, mock_skills):
             "audience_by_exam": {},
         },
     )
-    monkeypatch.setattr(ms, "list_my_sittings", lambda u: state["mine"] if u == ME else [])
+    monkeypatch.setattr(ms, "list_my_sittings_context", lambda u: state["mine"] if u == ME else [])
     monkeypatch.setattr(ms, "_user_in_cohort", lambda u, c: u == ME and c in state["cohorts"])
     return state
 

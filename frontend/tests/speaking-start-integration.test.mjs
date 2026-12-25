@@ -9,6 +9,18 @@ import { coreOperationHeaders } from '../lib/core-operation-intent.mjs';
 import { speakingRateLimitNotice } from '../lib/speaking-error-notice.mjs';
 import { learnerErrorMessage } from '../lib/learner-error-message.mjs';
 
+const creditSource = readFileSync(new URL('../lib/full-test-credits.ts', import.meta.url), 'utf8');
+const creditCompiled = ts.transpileModule(creditSource, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+}).outputText;
+const creditExports = {};
+new Function('exports', creditCompiled)(creditExports);
+const {
+  formatFullTestCreditNotice,
+  FULL_TEST_CREDITS_REFRESH_EVENT,
+  parseInsufficientCredits402,
+} = creditExports;
+
 const source = readFileSync(new URL('../app/(authed-speaking)/speaking/speaking-behavior.tsx', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('behavior.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const names = ['getStarter', 'goToPractice', 'showStartError', 'startFromTopic', 'startFromCustomQuestions'];
@@ -38,17 +50,45 @@ function harness() {
   const elements = new Map();
   const element = id => { if (!elements.has(id)) elements.set(id, { value: '', textContent: '', href: '', style: {}, disabled: false,
     children: [], appendChild(child) { this.children.push(child); } }); return elements.get(id); };
+  const dispatched = [];
   const account = { user: { id: randomUUID() }, access_token: 'test-only-token' };
-  const window = { sessionStorage: store, location: { href: '' },
-    getSupabase: () => ({ auth: { getSession: async () => ({ data: { session: account } }) } }) };
-  const handlers = new Function('window', 'document', 'sessionStorage', 'createSpeakingStartController', 'admitCorePlayer', 'coreOperationHeaders', 'speakingRateLimitNotice', 'learnerErrorMessage', compiled)(
-    window, { getElementById: element, createElement: () => element(Symbol()) }, store, createSpeakingStartController,
+  const window = {
+    sessionStorage: store,
+    location: { href: '' },
+    dispatchEvent: (ev) => dispatched.push(ev),
+    getSupabase: () => ({ auth: { getSession: async () => ({ data: { session: account } }) } }),
+  };
+  const handlers = new Function(
+    'window',
+    'document',
+    'sessionStorage',
+    'createSpeakingStartController',
+    'admitCorePlayer',
+    'coreOperationHeaders',
+    'speakingRateLimitNotice',
+    'learnerErrorMessage',
+    'parseInsufficientCredits402',
+    'formatFullTestCreditNotice',
+    'FULL_TEST_CREDITS_REFRESH_EVENT',
+    compiled,
+  )(
+    window,
+    {
+      getElementById: element,
+      createElement: () => element(Symbol()),
+      createTextNode: (textContent) => ({ textContent }),
+    },
+    store,
+    createSpeakingStartController,
     (surface, params) => `/practice?session_id=${params.session_id}`,
     coreOperationHeaders,
     speakingRateLimitNotice,
     learnerErrorMessage,
+    parseInsufficientCredits402,
+    formatFullTestCreditNotice,
+    FULL_TEST_CREDITS_REFRESH_EVENT,
   );
-  return { handlers, window, element, rows, account, state: () => ({ dead: false, starter: null }) };
+  return { handlers, window, element, rows, account, dispatched, state: () => ({ dead: false, starter: null }) };
 }
 
 test('actual topic handler retries lost create acknowledgement across remount and pins account auth', async () => {
@@ -229,4 +269,48 @@ test('actual topic handler shows server message and recovery links on HTTP 429',
     ['/account', 'Khoá học và lượt AI'],
     ['/help', 'Trợ giúp'],
   ]);
+});
+
+test('actual topic handler renders real 402 insufficient_credits notice and dispatches refresh event (#464)', async () => {
+  const h = harness();
+  const err402Online = Object.assign(new Error('HTTP 402'), {
+    status: 402,
+    detail: { error_code: 'insufficient_credits', required: 3, balance: 1, credit_source: 'online' },
+  });
+  await h.handlers.startFromTopic({
+    topic: 'Library',
+    mode: 'test_full',
+    part: 1,
+    errorId: 'error',
+    btn: h.element('button'),
+    idleLabel: 'Start',
+    api: { postWith: async () => { throw err402Online; } },
+    st: h.state(),
+  });
+  const onlineEl = h.element('error');
+  assert.equal(onlineEl.children[0].textContent, 'Full Test cần 3 lượt chấm AI, bạn còn 1 lượt Speaking.');
+  assert.equal(onlineEl.children.some((c) => c.href === '/account' && c.textContent === 'Xem khoá học và lượt AI'), true);
+  assert.equal(onlineEl.children.some((c) => String(c.textContent).includes('Bạn vẫn luyện từng Part được.')), true);
+  assert.equal(h.dispatched.length, 1);
+  assert.equal(h.dispatched[0].type, FULL_TEST_CREDITS_REFRESH_EVENT);
+
+  const err402Class = Object.assign(new Error('HTTP 402'), {
+    status: 402,
+    detail: { error_code: 'insufficient_credits', required: 3, balance: 0, credit_source: 'class' },
+  });
+  await h.handlers.startFromTopic({
+    topic: 'Library',
+    mode: 'test_full',
+    part: 1,
+    errorId: 'error-class',
+    btn: h.element('button-class'),
+    idleLabel: 'Start',
+    api: { postWith: async () => { throw err402Class; } },
+    st: h.state(),
+  });
+  const classEl = h.element('error-class');
+  assert.equal(classEl.children[0].textContent, 'Full Test cần 3 lượt chấm AI, bạn còn 0 lượt Speaking.');
+  assert.equal(classEl.children.some((c) => String(c.textContent).includes('Liên hệ giáo viên để được cấp thêm.')), true);
+  assert.equal(classEl.children.some((c) => c.href === '/account'), false);
+  assert.equal(h.dispatched.length, 2);
 });

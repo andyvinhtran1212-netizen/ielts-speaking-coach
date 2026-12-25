@@ -177,12 +177,6 @@ def _retake_assignments_by_exam(user_id: str) -> dict[str, dict]:
     return out
 
 
-def _retake_assigned_exam_ids(user_id: str) -> set:
-    """Exam ids this user is assigned to for retake AND is currently inside the
-    window for (locked out before open_from / after open_until)."""
-    return set(_retake_assignments_by_exam(user_id))
-
-
 def list_open_exams_context(user_id: str) -> dict:
     """Open exams plus the single-read assignment/audience context used to
     decide them, so callers like ``student_tests.build_assigned_exams`` do not
@@ -295,11 +289,24 @@ def overall_readiness(final_bands: Optional[dict]) -> dict:
     }
 
 
-def list_my_sittings(user_id: str) -> list[dict]:
-    """The caller's own mock sittings — powers the student home: what to resume
-    and which results are RELEASED. A released sitting carries its overall band +
-    released_at (from the review) so the home can show a result tile without a
-    second fetch. Voided sittings are excluded; newest first."""
+_PUBLIC_SITTING_KEYS = (
+    "sitting_id",
+    "mock_exam_id",
+    "code",
+    "title",
+    "status",
+    "released",
+    "overall",
+    "released_at",
+    "overall_min_skills",
+    "banded_skill_count",
+)
+
+
+def list_my_sittings_context(user_id: str) -> list[dict]:
+    """Caller's own mock sittings including internal fields needed by
+    ``student_tests.build_assigned_exams`` (``assigned_skills`` and
+    ``writing_not_applicable_at``). Voided sittings are excluded; newest first."""
     rows = (supabase_admin.table("mock_exam_sittings")
             .select("id, mock_exam_id, status, created_at, assigned_skills, writing_not_applicable_at")
             .eq("user_id", str(user_id)).neq("status", "void")
@@ -339,6 +346,14 @@ def list_my_sittings(user_id: str) -> list[dict]:
             **overall_readiness(fb if released else None),
         })
     return out
+
+
+def list_my_sittings(user_id: str) -> list[dict]:
+    """The caller's own mock sittings — powers the student home: what to resume
+    and which results are RELEASED. A released sitting carries its overall band +
+    released_at (from the review) so the home can show a result tile without a
+    second fetch. Voided sittings are excluded; newest first."""
+    return [{k: r[k] for k in _PUBLIC_SITTING_KEYS} for r in list_my_sittings_context(user_id)]
 
 
 def get_published_exam(code: str) -> Optional[dict]:
@@ -458,6 +473,46 @@ def sealed_sitting_ids(sitting_ids, *, db=None) -> set[str]:
     except Exception:
         return set(ids)
     return {sid for sid in ids if sid not in unsealed}
+
+
+def load_sitting_visibility_by_id(
+    sitting_ids,
+    *,
+    db=None,
+) -> dict[str, dict]:
+    """Batch-read ``id, mock_exam_id, sealed, status`` for ``mock_exam_sittings``.
+
+    Raises on read error so callers can fail closed and report lookup failure
+    explicitly instead of returning partial counts.
+    """
+    ids = sorted({str(s).strip() for s in (sitting_ids or []) if s is not None and str(s).strip()})
+    if not ids:
+        return {}
+    client = db if db is not None else supabase_admin
+    out: dict[str, dict] = {}
+    for batch_start in range(0, len(ids), 200):
+        batch = ids[batch_start:batch_start + 200]
+        rows = (
+            client.table("mock_exam_sittings")
+            .select("id,mock_exam_id,sealed,status")
+            .in_("id", batch)
+            .execute().data
+        ) or []
+        for row in rows:
+            if isinstance(row, dict) and row.get("id") is not None:
+                out[str(row["id"])] = row
+    return out
+
+
+def is_sitting_result_visible(sitting: dict | None) -> bool:
+    """True only when a sitting row exists, has ``sealed is False``, and is not void."""
+    if not isinstance(sitting, dict):
+        return False
+    if sitting.get("sealed") is not False:
+        return False
+    if str(sitting.get("status") or "").strip().lower() == "void":
+        return False
+    return True
 
 
 _DEFAULT_IS_SEALED = is_sealed
@@ -981,16 +1036,6 @@ def _audience_rows_for_user(user_id: str) -> dict:
     for r in rows:
         out.setdefault(str(r["exam_id"]), []).append(r)
     return out
-
-
-def audience_selected_exam_ids(user_id: str) -> set:
-    """Exam ids whose audience list names this learner as selected; empty while
-    the learner flag is off. Entry gates (window, room open) are not applied:
-    that is ``list_open_exams``."""
-    if not audiences_learner_enabled():
-        return set()
-    return {exam_id for exam_id, rows in _audience_rows_for_user(user_id).items()
-            if _pick_audience(rows)}
 
 
 def _audience_row(exam_id, user_id) -> Optional[dict]:
@@ -2300,8 +2345,20 @@ def submit_section(
         # section's own clock hitting 0 — but it's a plain authenticated API
         # call, so enforce that server-side too (a small grace absorbs
         # client/server timing skew, not enough to game "who submits first").
+        #
+        # EXCEPT while the invigilator is collecting the section. Only Writing
+        # gets past the guard above in that state, and the pause refuses its
+        # drafts, so with time left on the clock this check also refused the one
+        # request still carrying the newest text (item 568). Once the sweep has
+        # completed there is nothing left to wait for and the check applies again.
+        being_collected = (
+            exam.get("collected_section") == section
+            and exam.get("collection_sweep_completed_section") != section
+        )
         remaining = section_time_remaining_seconds(exam, section)
-        if remaining is None or remaining > _EARLY_SUBMIT_GRACE_SECONDS:
+        if not being_collected and (
+            remaining is None or remaining > _EARLY_SUBMIT_GRACE_SECONDS
+        ):
             raise SittingConflictError(
                 f"Chưa hết giờ phần {section} — không thể nộp sớm."
             )
@@ -4283,13 +4340,16 @@ def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
     including the paths that find no retake work — this is the only timer the
     mock subsystem has, and a stranded SEQUENTIAL sitting has nothing else that
     would ever come back for it (Codex review, PR #853)."""
-    def _done(collected: int, touched: int) -> dict:
+    def _done(collected: int, touched: int, *, read_failed: bool = False) -> dict:
         reconcile_stalled_sittings()
         # ...and free the seats held by rows that will never progress, so the
         # admin console stops listing phantom "registered" students and nobody
         # is locked out of a future exam by one.
         retire_abandoned_sittings()
-        return {"collected": collected, "sittings": touched}
+        summary = {"collected": collected, "sittings": touched}
+        if read_failed:
+            summary["read_failed"] = True
+        return summary
 
     # Narrow at the DATABASE, not in Python. The old sweep pulled EVERY
     # registered/lrw_in_progress sitting across every exam, then did one
@@ -4304,7 +4364,7 @@ def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
         }
     except Exception:  # noqa: BLE001
         logger.exception("[retake-reaper] exam lookup failed")
-        return _done(0, 0)
+        return _done(0, 0, read_failed=True)
     if not retake_exams:
         return _done(0, 0)
 
@@ -4326,7 +4386,7 @@ def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
             ))
     except Exception:  # noqa: BLE001
         logger.exception("[retake-reaper] lookup failed")
-        return _done(0, 0)
+        return _done(0, 0, read_failed=True)
 
     # FR-014: which sittings run back to back, from one read of the audience
     # rows for the whole sweep. Unreadable: skip this sweep rather than reap a
@@ -4338,7 +4398,7 @@ def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
             added_index = _audience_added_index({str(r["mock_exam_id"]) for r in rows})
     except AudienceUnavailableError:
         logger.exception("[retake-reaper] audience flag or lookup failed")
-        return _done(0, 0)
+        return _done(0, 0, read_failed=True)
 
     now = _now()
     # Retake has a clock per sitting, but all due papers for one exam/section

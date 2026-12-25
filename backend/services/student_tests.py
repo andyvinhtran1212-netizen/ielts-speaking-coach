@@ -431,7 +431,7 @@ def build_assigned_exams(sb, user_id: str) -> List[Dict[str, Any]]:
     audience_enabled = ctx["audience_enabled"]
     audience_exams = ctx["audience_exams"]
     audience_by_exam = ctx["audience_by_exam"]
-    sittings = ms.list_my_sittings(user_id)
+    sittings = ms.list_my_sittings_context(user_id)
     by_sitting_id: Dict[str, Dict[str, Any]] = {}
     done: Dict[str, Dict[str, Any]] = {}
     for s in sittings:  # newest first: keep each exam's newest finished sitting

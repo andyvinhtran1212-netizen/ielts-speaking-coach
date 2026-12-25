@@ -15,7 +15,8 @@ import type { ExamRoomSaveStatus, ExamRoomSession } from '@/components/exam-room
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { VocabularyAudioButton as AudioButton } from '@/components/vocabulary-audio-button';
-import { nextIntervalLabel } from '@/lib/flashcard-study-model.mjs';
+import { DUE_BATCH_SIZE, dueRemainingCount, nextIntervalLabel } from '@/lib/flashcard-study-model.mjs';
+import { useIsPhoneWidth } from '@/lib/use-phone-width';
 import { SRS_RATINGS, SRS_RATING_LABELS } from '@/lib/learning-labels.mjs';
 
 import styles from './flashcard-study-room.module.css';
@@ -40,7 +41,20 @@ export function drillSourceLabel(sourceType: unknown): string {
     : 'Từ vựng cá nhân';
 }
 
+/**
+ * FR-006: why a rating was not saved. It decides the words and the way on.
+ * - retry: no answer, a server fault or an answer nobody can read: the same rating can go again.
+ * - gone: the word was deleted. - quota: no reviews left today. - refused: any other 4xx.
+ */
+export type DrillSaveFailure = 'retry' | 'gone' | 'quota' | 'refused';
+
 export const DRILL_SAVE_ERROR = 'Chưa lưu được đánh giá. Kiểm tra mạng rồi bấm Thử lưu lại.';
+export const DRILL_SAVE_COPY: Record<DrillSaveFailure, string> = {
+  retry: DRILL_SAVE_ERROR,
+  gone: 'Từ này không còn trong sổ từ của bạn.',
+  quota: 'Bạn đã dùng hết lượt ôn hôm nay. Đánh giá thẻ này chưa được lưu; các đánh giá trước đó đã lưu. Lượt mới có từ 0 giờ.',
+  refused: 'Máy chủ không nhận đánh giá này.',
+};
 
 export interface FlashcardStudyRoomProps {
   phase: Phase;
@@ -53,7 +67,7 @@ export interface FlashcardStudyRoomProps {
   revealed: boolean;
   publicMode: boolean;
   busy: boolean;
-  saveError: boolean;
+  saveFailure: DrillSaveFailure | null;
   hasPending: boolean;
   storageOkay: boolean;
   previousMark: PublicMark | null;
@@ -67,7 +81,13 @@ export interface FlashcardStudyRoomProps {
   onRate(rating: Rating): void;
   onMark(mark: PublicMark): void;
   onRetrySave(): void;
+  /** Leaves a card the server will not take a rating for. */
+  onSkipCard(): void;
   onRestart(): void;
+  totalDue?: number | null;
+  onLoadNextBatch?: () => void;
+  /** Loads the stack again after a failed load; absent when trying again cannot help. */
+  onReload?: () => void;
   onOpenSource(trigger: HTMLButtonElement): void;
   flush(): Promise<{ unsaved: number }>;
   sourceDialog?: ReactNode;
@@ -137,7 +157,10 @@ function useFitStage(active: boolean) {
       stage.style.height = `${height}px`;
     };
     fit();
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(fit) : null;
+    // The connection strip lengthens the page instead of shrinking the card: the rating
+    // buttons never move under a finger, and the page scrolls to them.
+    const refit = () => { if (!document.querySelector('[data-connection-banner]')) fit(); };
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(refit) : null;
     observer?.observe(document.body);
     window.addEventListener('resize', fit);
     return () => { observer?.disconnect(); window.removeEventListener('resize', fit); };
@@ -150,7 +173,12 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
   const { phase, cards, index, flipped, revealed, publicMode } = props;
   const card = cards[index] || null;
   const counter = phase === 'active' && cards.length ? `Thẻ ${index + 1} trên ${cards.length}` : undefined;
-  const ratingLocked = !revealed || props.busy || props.hasPending;
+  // FR-005: on a phone the bar cuts the title with "…" and would take the counter with it.
+  const phone = useIsPhoneWidth();
+  const failure = props.busy ? null : props.saveFailure;
+  const ratingLocked = !revealed || props.busy || props.hasPending || failure === 'quota';
+  const canRetry = props.hasPending && (failure === 'retry' || failure === 'refused');
+  const canSkip = failure === 'gone' || failure === 'refused';
   const stageRef = useFitStage(phase === 'active' && Boolean(card));
 
   let body: ReactNode = null;
@@ -158,7 +186,16 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
     body = <p className={styles.muted} role="status">Đang tải bộ thẻ…</p>;
   } else if (phase === 'error' || phase === 'disabled') {
     body = (
-      <Notice kind="error" title="Chưa mở được bộ thẻ." action={<Button variant="secondary" href={props.returnHref}>Chọn bộ khác</Button>}>
+      <Notice
+        kind="error"
+        title="Chưa mở được bộ thẻ."
+        action={(
+          <span className={styles.actions}>
+            {phase === 'error' && props.onReload ? <Button onClick={props.onReload}>Tải lại</Button> : null}
+            <Button variant="secondary" href={props.returnHref}>Chọn bộ khác</Button>
+          </span>
+        )}
+      >
         {props.message}
       </Notice>
     );
@@ -171,9 +208,16 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
       </section>
     );
   } else if (phase === 'summary') {
+    const isDueBatch = typeof props.totalDue === 'number';
+    const remaining = isDueBatch ? dueRemainingCount(props.totalDue!, cards.length, props.breakdown.again) : 0;
+    const nextLabel = remaining >= DUE_BATCH_SIZE ? 'Ôn 20 thẻ tiếp' : `Ôn ${remaining} thẻ còn lại`;
     body = (
       <section className={styles.panel} aria-labelledby="fsr-summary-title">
-        <h1 id="fsr-summary-title" className={styles.heading} tabIndex={-1}>Xong bộ thẻ: {cards.length} thẻ</h1>
+        <h1 id="fsr-summary-title" className={styles.heading} tabIndex={-1}>{isDueBatch
+          ? (remaining > 0
+            ? `Xong ${cards.length} thẻ. Còn ${remaining} thẻ đến hạn hôm nay.`
+            : `Xong ${cards.length} thẻ. Hôm nay không còn thẻ đến hạn.`)
+          : `Xong bộ thẻ: ${cards.length} thẻ`}</h1>
         <p>{publicMode
           ? (props.storageOkay ? 'Đánh dấu đã được lưu trên thiết bị này.' : 'Trình duyệt không cho phép lưu; kết quả chỉ còn trong phiên này.')
           : 'Mọi đánh giá trong tổng kết đã được máy chủ xác nhận.'}</p>
@@ -188,8 +232,21 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
           ))}
         </dl>
         <div className={styles.actions}>
-          <Button onClick={props.onRestart}>Học lại</Button>
-          <Button variant="secondary" href={props.returnHref}>Chọn bộ khác</Button>
+          {isDueBatch ? (
+            remaining > 0 ? (
+              <>
+                <Button onClick={() => props.onLoadNextBatch?.()}>{nextLabel}</Button>
+                <Button variant="secondary" href={props.returnHref}>Để mai</Button>
+              </>
+            ) : (
+              <Button href={props.returnHref}>Chọn bộ khác</Button>
+            )
+          ) : (
+            <>
+              <Button onClick={props.onRestart}>Học lại</Button>
+              <Button variant="secondary" href={props.returnHref}>Chọn bộ khác</Button>
+            </>
+          )}
         </div>
       </section>
     );
@@ -197,15 +254,26 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
     const personalContent = !publicMode && Boolean(card.definitionVi || card.definitionEn || card.example);
     body = (
       <div ref={stageRef} className={styles.stage}>
+        {phone ? <p className={styles.counter}>{counter}</p> : null}
+        {typeof props.totalDue === 'number' && props.totalDue > DUE_BATCH_SIZE ? (
+          <p className={styles.muted}>Mẻ {DUE_BATCH_SIZE} thẻ trong tổng số {props.totalDue} thẻ đến hạn</p>
+        ) : null}
         <div className={styles.card} data-flipped={flipped ? '' : undefined}>
           {!flipped ? (
-            <button type="button" className={styles.front} onClick={props.onFlip} aria-label={`${card.headword}. Lật thẻ để xem nghĩa`}>
-              <span className={styles.pill}>{publicMode ? props.title : (card.topic || 'Từ vựng của bạn')}</span>
-              {props.previousMark ? <span className={styles.memory}>{props.previousMark === 'known' ? 'Tự đánh giá nhớ' : 'Cần ôn'}</span> : null}
-              <span className={styles.word} lang="en">{card.headword}</span>
-              {card.pronunciation || card.ipa ? <span className={styles.ipa}>{card.pronunciation || card.ipa}</span> : null}
-              <span className={styles.hint}>Bấm vào thẻ hoặc phím cách để lật</span>
-            </button>
+            <div className={styles.frontSide}>
+              <button type="button" className={styles.front} onClick={props.onFlip} aria-label={`${card.headword}. Lật thẻ để xem nghĩa`}>
+                <span className={styles.pill}>{publicMode ? props.title : (card.topic || 'Từ vựng của bạn')}</span>
+                {props.previousMark ? <span className={styles.memory}>{props.previousMark === 'known' ? 'Tự đánh giá nhớ' : 'Cần ôn'}</span> : null}
+                <span className={styles.word} lang="en">{card.headword}</span>
+                {card.pronunciation || card.ipa ? <span className={styles.ipa}>{card.pronunciation || card.ipa}</span> : null}
+                <span className={styles.hint}>Bấm vào thẻ hoặc phím cách để lật</span>
+              </button>
+              {card.audioHeadword ? (
+                <div className={styles.frontAudio}>
+                  <AudioButton url={card.audioHeadword} say={card.headword} label={`Nghe phát âm ${card.headword}`} />
+                </div>
+              ) : null}
+            </div>
           ) : (
             <div className={styles.back} tabIndex={0} role="region" aria-label={`Mặt sau của thẻ ${card.headword}`}>
               <div className={styles.backHead}>
@@ -253,9 +321,19 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
           </div>
           <div aria-live="polite">
             {!publicMode && props.busy ? <p className={styles.muted}>Đang lưu đánh giá…</p> : null}
-            {!publicMode && !props.busy && props.saveError ? (
-              <Notice kind="error" live="none" action={props.hasPending ? <Button variant="secondary" onClick={props.onRetrySave}>Thử lưu lại</Button> : undefined}>
-                {DRILL_SAVE_ERROR}
+            {!publicMode && failure ? (
+              <Notice
+                kind={failure === 'quota' ? 'warning' : 'error'}
+                live="none"
+                action={canRetry || canSkip || failure === 'quota' ? (
+                  <span className={styles.actions}>
+                    {canRetry ? <Button variant="secondary" onClick={props.onRetrySave}>Thử lưu lại</Button> : null}
+                    {canSkip ? <Button variant="secondary" onClick={props.onSkipCard}>Bỏ qua thẻ này</Button> : null}
+                    {failure === 'quota' ? <Button variant="secondary" href={props.returnHref}>Chọn bộ khác</Button> : null}
+                  </span>
+                ) : undefined}
+              >
+                {DRILL_SAVE_COPY[failure]}
               </Notice>
             ) : null}
           </div>
@@ -270,7 +348,8 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
   // "Chưa lưu" without a second retry button: the card's own "Thử lưu lại" is it.
   const saveStatus: ExamRoomSaveStatus = props.busy
     ? { state: 'saving' }
-    : unsaved > 0 ? { state: 'retrying', unsaved } : { state: 'idle' };
+    // The bar's words are "đang thử lại": not for a rating the server turned down, which only the card's notice explains.
+    : unsaved > 0 && !canSkip ? { state: 'retrying', unsaved } : { state: 'idle' };
   return (
     <>
       <ExamRoomShell
@@ -278,7 +357,7 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
         surface="drill"
         attemptKey={props.attemptKey}
         title={props.title}
-        subtitle={counter}
+        subtitle={phone ? undefined : counter}
         saveStatus={saveStatus}
         layout={{ kind: 'single', body: <div className={styles.body}>{body}</div> }}
         exit={{ href: props.returnHref, flush: props.flush, losesWork: () => unsaved > 0 }}
