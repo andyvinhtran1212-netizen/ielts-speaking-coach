@@ -1,3 +1,5 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
 const STATUSES = new Set(['pending', 'accepted', 'rejected', 'fulfilled']);
 // FR-062 lanes: Mới → (Đang chấm lại) → Đã trả lời. "Đang xem" needs a soft
 // lock column that does not exist yet (GOI-09 G09-T39), so it is not a lane.
@@ -136,10 +138,12 @@ export function regradeHref(filters) {
 
 export function regradeMatches(row, filters) {
   if (!row || regradeLane(row.status) !== filters.status) return false;
-  const query = stringOf(filters.q).toLocaleLowerCase('vi');
+  const rawQuery = stringOf(filters.q).toLocaleLowerCase('vi');
+  const query = foldVietnamese(filters.q);
   if (!query) return true;
-  return `${row.studentName} ${row.studentCode || ''} ${row.cohortName || ''} ${row.essayPrompt || ''} ${row.reason}`
-    .toLocaleLowerCase('vi').includes(query);
+  if (rawQuery && stringOf(row.studentCode).toLocaleLowerCase('vi').includes(rawQuery)) return true;
+  return foldVietnamese(`${row.studentName} ${row.studentCode || ''} ${row.cohortName || ''} ${row.essayPrompt || ''} ${row.reason}`)
+    .includes(query);
 }
 
 export function regradeSort(rows, status) {
