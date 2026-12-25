@@ -50,6 +50,8 @@ export const POLL_MS = 20_000;
 export const POLL_LIMIT_MS = 30 * 60_000;
 /** ORDER-TRANSFER-SCREEN-STALE-1: least time between two reads on coming back to the tab. */
 export const RETURN_READ_GAP_MS = 5_000;
+/** The server closes overdue orders every 5 minutes, so the read at `payBy` is usually too early to see it. */
+export const AFTER_HOLD_MS = 6 * 60_000;
 /** The longest delay a browser timer holds; a later deadline is waited for in steps. */
 const TIMER_MAX_MS = 2 ** 31 - 1;
 const COPIED_MS = 3_000;
@@ -208,7 +210,8 @@ function OrderContent({
 
   // ORDER-TRANSFER-SCREEN-STALE-1 (item 940): the learner leaves screen 2 for the
   // bank app, and meanwhile the order can be confirmed or expire. Coming back to
-  // the tab reads it once, and so does passing `payBy` on screen 2. An expired
+  // the tab reads it once. Screen 2 left open also reads when `payBy` passes and
+  // once more after the server has closed overdue orders (item 951). An expired
   // order is read on coming back too: admin can still confirm it.
   const orderStatus = order?.status ?? null;
   const payBy = orderStatus === 'awaiting_transfer' ? order?.payBy ?? null : null;
@@ -217,7 +220,7 @@ function OrderContent({
   useEffect(() => {
     if (!rereads) return undefined;
     let pending: AbortController | undefined;
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    const timers = new Map<number, ReturnType<typeof setTimeout>>();
     const reread = async () => {
       pending?.abort();
       const request = new AbortController();
@@ -237,15 +240,18 @@ function OrderContent({
       void reread();
     };
     document.addEventListener('visibilitychange', onVisible);
-    const deadline = payBy ? Date.parse(payBy) : NaN;
-    const waitForDeadline = () => {
-      const left = deadline - Date.now();
-      timer = setTimeout(left > TIMER_MAX_MS ? waitForDeadline : () => { void reread(); }, Math.min(left, TIMER_MAX_MS));
+    const waitUntil = (at: number) => {
+      const left = at - Date.now();
+      timers.set(at, setTimeout(() => {
+        if (left > TIMER_MAX_MS) waitUntil(at);
+        else void reread();
+      }, Math.min(left, TIMER_MAX_MS)));
     };
-    if (deadline > Date.now()) waitForDeadline();
+    const deadline = payBy ? Date.parse(payBy) : NaN;
+    for (const at of [deadline, deadline + AFTER_HOLD_MS]) if (at > Date.now()) waitUntil(at);
     return () => {
       pending?.abort();
-      if (timer) clearTimeout(timer);
+      timers.forEach((timer) => clearTimeout(timer));
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [orderStatus, payBy, read, rereads, show]);

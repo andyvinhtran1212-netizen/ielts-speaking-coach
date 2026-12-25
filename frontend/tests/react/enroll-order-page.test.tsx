@@ -14,7 +14,7 @@ vi.mock('@/lib/site-info', () => ({ getSiteInfo: siteInfoMock.fn }));
 
 import * as learnerSections from '@/components/ui/shell/learner-sections';
 import OrderRoutePage from '@/app/(authed-v2-enroll)/enroll/[orderCode]/page';
-import { EnrollOrderPage, POLL_LIMIT_MS, POLL_MS, RETURN_READ_GAP_MS } from '@/app/(authed-v2-enroll)/enroll/[orderCode]/enroll-order-page';
+import { AFTER_HOLD_MS, EnrollOrderPage, POLL_LIMIT_MS, POLL_MS, RETURN_READ_GAP_MS } from '@/app/(authed-v2-enroll)/enroll/[orderCode]/enroll-order-page';
 import { emptySiteInfo } from '@/lib/site-info-model.mjs';
 
 const CODE = 'AVER-ABC234';
@@ -639,6 +639,66 @@ describe('ORDER-TRANSFER-SCREEN-STALE-1 (item 940): coming back from the bank ap
     expect(heading(EXPIRED)).toBeTruthy();
     await tick(60 * 60_000);
     expect(orderReads()).toBe(2);
+  });
+
+  it('the order still open at pay_by: one more read 6 minutes later shows it expired, then none (item 951)', async () => {
+    await openAt('2026-11-25T04:59:00Z');
+    await tick(60_000);
+    expect(orderReads()).toBe(2);
+    expect(heading(TRANSFER)).toBeTruthy();
+    current = order({ status: 'expired' });
+    await tick(AFTER_HOLD_MS - 1);
+    expect(orderReads()).toBe(2);
+    await tick(1);
+    expect(orderReads()).toBe(3);
+    expect(heading(EXPIRED)).toBeTruthy();
+    expect(screen.getByText(MOVED)).toBeTruthy();
+    await tick(60 * 60_000);
+    expect(orderReads()).toBe(3);
+  });
+
+  it('the second read finds nothing new: screen 2 stays and there is no third read', async () => {
+    await openAt('2026-11-25T04:59:00Z');
+    await tick(60_000);
+    readError = apiError(503, 'down');
+    await tick(AFTER_HOLD_MS);
+    expect(orderReads()).toBe(3);
+    expect(heading(TRANSFER)).toBeTruthy();
+    expect(screen.queryByText(MOVED)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await tick(60 * 60_000);
+    expect(orderReads()).toBe(3);
+  });
+
+  it('opened just after pay_by while the order is not closed yet: only the later read', async () => {
+    await openAt('2026-11-25T05:02:00Z');
+    await tick(AFTER_HOLD_MS - 2 * 60_000 - 1);
+    expect(orderReads()).toBe(1);
+    await tick(1);
+    expect(orderReads()).toBe(2);
+    await tick(60 * 60_000);
+    expect(orderReads()).toBe(2);
+  });
+
+  it('leaving the page before the second read: no read', async () => {
+    await openAt('2026-11-25T04:59:00Z');
+    await tick(60_000);
+    cleanup();
+    await tick(AFTER_HOLD_MS * 2);
+    expect(orderReads()).toBe(2);
+  });
+
+  it('a button pressed while the second read is out wins', async () => {
+    await openAt('2026-11-25T04:59:00Z');
+    await tick(60_000);
+    let finishRead!: (value: unknown) => void;
+    getWith.mockImplementationOnce(() => new Promise((r) => { finishRead = r; }));
+    await tick(AFTER_HOLD_MS);
+    replies[`${ORDER_PATH}/report-transfer`] = { order: order({ status: 'transfer_reported' }) };
+    fireEvent.click(screen.getByRole('button', { name: 'Tôi đã chuyển khoản' }));
+    await tick(0);
+    await act(async () => { finishRead({ order: order({ status: 'expired' }) }); });
+    expect(heading('Đã ghi nhận, đang chờ xác nhận')).toBeTruthy();
   });
 
   it('a hold longer than a browser timer can wait is not read early', async () => {
