@@ -92,6 +92,19 @@ describe('ReadingReviewWorkspace duration & weakest-passage hint (RD-REVIEW-TIME
     expect(summary.textContent).toContain('7/14');
   });
 
+  it('writes a whole band with its decimal, and a dash when there is none', async () => {
+    mockReviewPayload(reviewFixture({ band_estimate: 6 }));
+    const { container } = render(<ReadingReviewWorkspace />);
+    await screen.findByTestId('rr-time-summary');
+    expect(container.querySelector('.rr-topbar-summary__band')?.textContent).toBe('Ước tínhBand 6.0');
+    cleanup();
+
+    mockReviewPayload(reviewFixture({ band_estimate: null }));
+    const none = render(<ReadingReviewWorkspace />);
+    await screen.findByTestId('rr-time-summary');
+    expect(none.container.querySelector('.rr-topbar-summary__band')?.textContent).toBe('Ước tínhBand —');
+  });
+
   it('uses the mini test own time_limit_minutes', async () => {
     mockReviewPayload(reviewFixture({
       test_type: 'mini',

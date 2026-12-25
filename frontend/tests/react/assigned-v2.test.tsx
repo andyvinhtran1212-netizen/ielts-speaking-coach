@@ -170,6 +170,13 @@ it('late hand-in label, Vietnam time, band only when returned (FR-097)', async (
   expect(screen.getByRole('region', { name: 'Chờ giáo viên duyệt' }).textContent).not.toMatch(/Band/);
 });
 
+it('a whole band keeps its decimal', async () => {
+  mount(payload([
+    item('r1', 'returned', 'result', { skill: 'reading', submitted: PAST, review_state: 'returned', score: 6, result_path: '/reading/review?attempt_id=r1' }),
+  ]));
+  expect(within(await screen.findByRole('region', { name: 'Đã trả' })).getByText(/Band 6\.0/)).toBeTruthy();
+});
+
 it('a row opens its exact item through the class start route (FR-097)', async () => {
   mount(payload([item('soon', 'todo', 'start')]));
   const todo = await screen.findByRole('region', { name: 'Cần làm' });

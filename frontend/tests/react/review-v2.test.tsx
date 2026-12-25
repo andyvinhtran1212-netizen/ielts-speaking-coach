@@ -238,6 +238,13 @@ it('?view=all opens the old tree for a flagged account and stays the choice for 
   expect(await screen.findByText('tree:new')).toBeTruthy();
 });
 
+it('the new tree writes a whole band with its decimal', async () => {
+  window.history.replaceState(null, '', '/reading/review?attempt_id=att-r1');
+  serve({ review: { ...readingReview(), band_estimate: 6 } });
+  render(<V2><ReadingReviewWorkspace /></V2>);
+  expect(await screen.findByText('Band ước lượng 6.0')).toBeTruthy();
+});
+
 it('the new tree leaves <main> and the banner to LearnerShell', async () => {
   window.history.replaceState(null, '', '/reading/review?attempt_id=att-r1');
   serve({ review: readingReview() });

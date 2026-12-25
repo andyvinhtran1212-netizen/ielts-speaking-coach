@@ -116,6 +116,8 @@ describe('writing-result pure state contract', () => {
 
   test('keeps band, word-count, tip and regrade mappings deterministic', () => {
     assert.equal(writingBandLabel({}, { overallBandScore: 6.5 }), 'Band 6.5');
+    assert.equal(writingBandLabel({ overall_band_score: 6 }, {}), 'Band 6.0');
+    assert.equal(writingBandLabel({}, {}), 'Band —');
     assert.equal(countWritingWords('  one   two\nthree '), 3);
     assert.equal(essayTaskToTipTask('task1_academic'), 'task_1');
     assert.deepEqual(selectWritingTips([

@@ -4,6 +4,7 @@
 // `action`, `accepting` and `self_practice_available` (FR-099: the page never
 // derives the hand-in rule from the deadline); this module only validates the
 // payload, sorts inside a group, writes the copy and filters in the browser.
+import { formatBand } from '@/components/ui/band-score';
 import { awaitingWriting, normalizeClassAssignment } from '@/lib/my-class-model.mjs';
 
 export type AssignedGroup = 'overdue' | 'todo' | 'awaiting_review' | 'returned';
@@ -178,7 +179,7 @@ export function bandCopy(entry: AssignedItem): string | null {
   const { row } = entry;
   const band = row.assignment.skill === 'writing' ? row.band
     : SCORE_IS_BAND.has(row.assignment.skill) ? row.score : null;
-  return typeof band === 'number' ? `Band ${band}` : null;
+  return typeof band === 'number' ? `Band ${formatBand(band)}` : null;
 }
 
 function time(value: string | null | undefined, fallback: number): number {

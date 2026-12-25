@@ -40,7 +40,7 @@ export function classifyWritingResult(payload) {
 
 export function writingBandLabel(feedback, feedbackJson) {
   const value = feedback?.overall_band_score ?? feedbackJson?.overallBandScore;
-  return value == null ? 'Band —' : `Band ${value}`;
+  return value == null ? 'Band —' : `Band ${Number(value).toFixed(1)}`;
 }
 
 function normalizeFixKey(value) {
