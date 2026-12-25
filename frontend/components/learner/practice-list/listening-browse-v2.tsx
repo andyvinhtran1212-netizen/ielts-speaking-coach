@@ -9,6 +9,8 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import {
   ACCENT_LABELS, MODE_LINKS, listeningAccentLabel, normalizeItems, type ListeningContent,
 } from '@/app/(authed-listening)/listening/browse/listening-browse-behavior';
+import { Button } from '@/components/ui/button';
+import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
 import { getBrowserJson } from '@/lib/browser-api';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
@@ -30,6 +32,8 @@ const PARENT_ACTIONS: Record<string, string> = {
 };
 
 type ServerFilters = { accent: string; cefr: string; section: string };
+/** `modesFailed`: the server could not read which exercises have which mode, in at least one of the reads. */
+type ReadList = { items: ListeningContent[]; total: number; modesFailed: boolean };
 
 async function readPageOf(filters: ServerFilters, limit: number, offset: number, signal: AbortSignal) {
   const query = new URLSearchParams();
@@ -42,15 +46,20 @@ async function readPageOf(filters: ServerFilters, limit: number, offset: number,
   const raw: unknown[] = Array.isArray(payload?.items) ? payload.items : [];
   const seen = raw.length ? offset + raw.length : 0;
   const total = Number(payload?.total);
-  return { raw, total: Number.isFinite(total) ? Math.max(seen, total) : seen };
+  return { raw, total: Number.isFinite(total) ? Math.max(seen, total) : seen, modesFailed: payload?.modes_lookup_failed === true };
 }
 
-async function readAll(filters: ServerFilters, signal: AbortSignal): Promise<ListeningContent[]> {
+async function readAll(filters: ServerFilters, signal: AbortSignal): Promise<ReadList> {
   const all: unknown[] = [];
+  let modesFailed = false;
   for (let page = 0; page < READ_ALL_MAX_PAGES; page += 1) {
-    const { raw } = await readPageOf(filters, READ_ALL_LIMIT, page * READ_ALL_LIMIT, signal);
-    all.push(...raw);
-    if (raw.length < READ_ALL_LIMIT) return normalizeItems(all);
+    const read = await readPageOf(filters, READ_ALL_LIMIT, page * READ_ALL_LIMIT, signal);
+    all.push(...read.raw);
+    modesFailed ||= read.modesFailed;
+    if (read.raw.length < READ_ALL_LIMIT) {
+      const items = normalizeItems(all);
+      return { items, total: items.length, modesFailed };
+    }
   }
   throw new Error(`Danh sách vượt ${READ_ALL_MAX_PAGES * READ_ALL_LIMIT} mục, chưa tải hết.`);
 }
@@ -110,28 +119,27 @@ export function ListeningBrowseV2({ accountId }: { accountId: string }) {
 
   const { state, retry } = useListLoad(
     wholeList ? `${filterKey}:all` : `${filterKey}:page:${wantedPage}`,
-    async (signal): Promise<{ items: ListeningContent[]; total: number }> => {
-      if (wholeList) {
-        const items = await readAll(filters, signal);
-        return { items, total: items.length };
-      }
-      const { raw, total } = await readPageOf(filters, PRACTICE_PAGE_SIZE, (wantedPage - 1) * PRACTICE_PAGE_SIZE, signal);
-      return { items: normalizeItems(raw), total };
+    async (signal): Promise<ReadList> => {
+      if (wholeList) return readAll(filters, signal);
+      const { raw, total, modesFailed } = await readPageOf(filters, PRACTICE_PAGE_SIZE, (wantedPage - 1) * PRACTICE_PAGE_SIZE, signal);
+      return { items: normalizeItems(raw), total, modesFailed };
     },
   );
 
   const filtered = Boolean(filters.accent || filters.cefr || filters.section || wholeList);
-  const matches = state.status !== 'ready' || !wholeList ? null
+  // Without the modes nothing can be said about this filter; the list without it stays as usual.
+  const modeUnknown = Boolean(mode) && state.status === 'ready' && state.data.modesFailed;
+  const matches = state.status !== 'ready' || !wholeList || modeUnknown ? null
     : searchRows(state.data.items, text, (item) => item.title, (item) => item.description)
       .filter((item) => !mode || item.availableModes?.includes(mode));
   // Turning a page reads the server again: the count already known for these filters stays meanwhile.
   const known = useRef<{ key: string; total: number } | null>(null);
   const knownTotal = !wholeList && known.current?.key === filterKey ? known.current.total : null;
-  const total = matches ? matches.length : state.status === 'ready' ? state.data.total : knownTotal;
+  const total = matches ? matches.length : state.status === 'ready' && !modeUnknown ? state.data.total : knownTotal;
   const paged = matches ? pageOf(matches, wantedPage) : {
     page: wantedPage,
     totalPages: Math.max(1, Math.ceil((total ?? 0) / PRACTICE_PAGE_SIZE)),
-    items: state.status === 'ready' ? state.data.items : [],
+    items: state.status === 'ready' && !modeUnknown ? state.data.items : [],
   };
   const readTotal = state.status === 'ready' && !wholeList ? state.data.total : null;
   useEffect(() => {
@@ -153,6 +161,13 @@ export function ListeningBrowseV2({ accountId }: { accountId: string }) {
   let unread: ReactNode = null;
   if (state.status === 'loading') unread = <ListLoading title="Đang tải kho bài nghe" />;
   if (state.status === 'error') unread = <ListError title="Chưa tải được kho bài nghe." onRetry={retry} />;
+  if (modeUnknown) {
+    unread = (
+      <Notice kind="error" live="alert" title="Chưa lọc được theo dạng luyện." action={<Button variant="secondary" onClick={retry}>Tải lại</Button>}>
+        Máy chủ chưa đọc được dạng luyện của các bài nghe. Bỏ chọn Dạng luyện để xem cả kho.
+      </Notice>
+    );
+  }
 
   return (
     <PracticeListFrame
