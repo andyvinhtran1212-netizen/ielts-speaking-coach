@@ -1447,11 +1447,12 @@ async def grade_response_endpoint(
 
         # ── STEP 8b: Save grammar recommendations (practice mode only) ────────
         if grading and is_practice and response_id:
-            saved_recs = _save_grammar_recommendations(
+            saved_recs = await _replace_grammar_recommendations(
                 grading.get("grammar_recommendations") or [],
                 user_id=user_id,
                 session_id=session_id,
                 response_id=response_id,
+                expected_audio_path=db_row["audio_storage_path"],
             )
             grading["grammar_recommendations"] = saved_recs
 
@@ -2100,6 +2101,131 @@ def _insert_grammar_recommendations(
     logger.info("[grading] saved %d grammar_recommendations for response=%s", len(rows), response_id)
     # rec_id is the pre-minted id we just inserted — no read-back needed.
     return [{**orig, "rec_id": row["id"]} for orig, row in zip(recs, rows)]
+
+
+def _read_grammar_recommendation_ids(response_id: str) -> list[str]:
+    """Return existing grammar_recommendations row ids for ``response_id``."""
+    rows = (
+        supabase_admin.table("grammar_recommendations")
+        .select("id")
+        .eq("response_id", response_id)
+        .execute()
+    ).data or []
+    return [str(r["id"]) for r in rows if isinstance(r, dict) and r.get("id")]
+
+
+def _read_response_audio_path(response_id: str) -> str | None:
+    """Re-read ``responses.audio_storage_path`` to detect a newer re-recording."""
+    rows = (
+        supabase_admin.table("responses")
+        .select("audio_storage_path")
+        .eq("id", response_id)
+        .limit(1)
+        .execute()
+    ).data or []
+    if not rows:
+        raise LookupError(f"response {response_id} not found")
+    return rows[0].get("audio_storage_path")
+
+
+def _delete_grammar_recommendation_ids(rec_ids: list[str], response_id: str) -> None:
+    """Delete only the specified grammar_recommendations ids for ``response_id``."""
+    if not rec_ids:
+        return
+    (
+        supabase_admin.table("grammar_recommendations")
+        .delete()
+        .eq("response_id", response_id)
+        .in_("id", rec_ids)
+        .execute()
+    )
+
+
+async def _replace_grammar_recommendations(
+    recs: list[dict],
+    *,
+    user_id: str,
+    session_id: str,
+    response_id: str,
+    expected_audio_path: str | None,
+) -> list[dict]:
+    """Persist practice grammar recs and safely clear superseded rows (1013).
+
+    Mandatory order after the response row is saved:
+      1. Snapshot existing row ids for ``response_id``.
+      2. Insert new rows via ``_insert_grammar_recommendations``.
+      3. Re-read ``responses.audio_storage_path``.
+      4. If still matching ``expected_audio_path``, delete ONLY the snapshotted
+         ids; otherwise delete ONLY the ids inserted by this call.
+
+    Snapshot, insert, or re-read failures never delete old rows. Delete
+    failures log a warning and never break grading. When there are no existing
+    rows and no new recommendations, steps 2–4 are skipped (no extra DB read).
+    """
+    old_ids: list[str] | None = None
+    try:
+        old_ids = await asyncio.to_thread(_read_grammar_recommendation_ids, response_id)
+    except Exception as exc:
+        logger.warning(
+            "[grading] grammar_recommendations snapshot failed response=%s "
+            "(keeping existing rows): %s",
+            response_id, exc,
+        )
+
+    if old_ids is not None and not old_ids and not recs:
+        return recs
+
+    saved_recs = recs
+    inserted_ids: list[str] = []
+    if recs:
+        try:
+            saved_recs = await asyncio.to_thread(
+                lambda: _insert_grammar_recommendations(
+                    recs,
+                    user_id=user_id,
+                    session_id=session_id,
+                    response_id=response_id,
+                )
+            )
+            inserted_ids = [str(r["rec_id"]) for r in saved_recs if r.get("rec_id")]
+        except Exception as exc:
+            logger.warning(
+                "[grading] grammar_recommendations save FAILED response=%s "
+                "(keeping existing rows, recs will be dangling, non-fatal): %s",
+                response_id, exc,
+            )
+            return recs
+
+    if not inserted_ids and not old_ids:
+        return saved_recs
+
+    try:
+        current_audio_path = await asyncio.to_thread(_read_response_audio_path, response_id)
+    except Exception as exc:
+        logger.warning(
+            "[grading] grammar_recommendations audio_path re-read failed response=%s "
+            "(skipping cleanup): %s",
+            response_id, exc,
+        )
+        return saved_recs
+
+    if current_audio_path == expected_audio_path:
+        inserted_set = set(inserted_ids)
+        to_delete = [rid for rid in (old_ids or []) if rid not in inserted_set]
+    else:
+        to_delete = inserted_ids
+
+    if not to_delete:
+        return saved_recs
+
+    try:
+        await asyncio.to_thread(_delete_grammar_recommendation_ids, to_delete, response_id)
+    except Exception as exc:
+        logger.warning(
+            "[grading] grammar_recommendations cleanup failed response=%s ids=%d: %s",
+            response_id, len(to_delete), exc,
+        )
+    return saved_recs
 
 
 def _save_grammar_recommendations(

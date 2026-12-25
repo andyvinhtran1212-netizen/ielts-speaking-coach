@@ -469,7 +469,6 @@ routers/grading.py::grade_response_endpoint::routers.grading._increment_tokens	1
 routers/grading.py::grade_response_endpoint::routers.grading._mark_session_error	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/grading.py::grade_response_endpoint::routers.grading._persist_curated_vocab_feedback_blob	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/grading.py::grade_response_endpoint::routers.grading._record_progress_mark	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/grading.py::grade_response_endpoint::routers.grading._save_grammar_recommendations	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/grading.py::grade_response_endpoint::routers.sessions.require_speaking_entitlement	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/grading.py::grade_response_endpoint::services.grading_telemetry.log_fallback_events	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/grading.py::grade_response_endpoint::services.kp_evidence.record_speaking_feedback	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
