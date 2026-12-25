@@ -131,6 +131,8 @@ export interface ExamRoomShellProps {
    */
   bare?: boolean;
   isFullTest?: boolean;
+  /** False hides the narrow-screen notice, for an attempt that is already over. */
+  narrowScreenNotice?: boolean;
   /** Warnings of the surface that must stay in view, after the frame's own ones. */
   notices?: ReactNode;
   /**

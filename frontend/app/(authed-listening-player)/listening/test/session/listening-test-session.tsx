@@ -80,6 +80,7 @@ import type { ListeningRoomSubmit, ListeningTestRoomProps } from './listening-te
 import { boundedRequest, discardGuardedAttempt } from './listening-discard-attempt';
 import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
 import { focusQuestionControl, questionFocusMode, questionFrame } from '@/lib/focus-question-control.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import {
   ListeningTabNotice,
   flushListeningCoordinatorForHandover,
@@ -1246,10 +1247,10 @@ export function ListeningTestSession() {
   }, [applyClosedElsewhere]);
   // Taking the write right or a refused lease: asks the server again every time, because a kept
   // "unknown" would leave "Reload" stuck for good. `left` = another attempt or no page any more.
-  const closeIfOver = useCallback(async (): Promise<'closed' | 'open' | 'unknown' | 'left'> => {
+  const closeIfOver = useCallback(async (isCurrent: () => boolean = () => true): Promise<'closed' | 'open' | 'unknown' | 'left'> => {
     if (closedElsewhereRef.current) return 'closed';
     // The caller's own request may have outlived its attempt already.
-    const left = () => !attempt || !user?.id || submitOwnerRef.current !== `${user.id}:${attempt.attempt_id}`;
+    const left = () => !isCurrent() || !attempt || !user?.id || submitOwnerRef.current !== `${user.id}:${attempt.attempt_id}`;
     if (!attempt || left()) return 'left';
     const truth = await readAttemptStatus(attempt.attempt_id);
     if (left()) return 'left';
@@ -1259,6 +1260,22 @@ export function ListeningTestSession() {
     if (closeFromTruth(attempt, truth)) return 'closed';
     return truth?.status === 'in_progress' ? 'open' : 'unknown';
   }, [attempt, closeFromTruth, readAttemptStatus, user?.id]);
+
+  // Taking the write right reads the attempt again, on the first opening too. Each re-read has a
+  // number: a newer one, or the deadline, makes it stale, and a stale one never changes the page.
+  const rereadRef = useRef<{ seq: number; controller: AbortController | null }>({ seq: 0, controller: null });
+  const rereadFromServer = useCallback(async (work: (round: { isCurrent: () => boolean; signal: AbortSignal }) => Promise<void>) => {
+    rereadRef.current.controller?.abort();
+    const controller = new AbortController();
+    const seq = rereadRef.current.seq + 1;
+    rereadRef.current = { seq, controller };
+    const isCurrent = () => rereadRef.current.seq === seq;
+    await withDeadline(work({ isCurrent, signal: controller.signal }), {
+      // One limit for the answers and, when they are gone, the attempt's status.
+      timeoutMs: EXAM_READ_DEADLINE_MS,
+      onTimeout: () => { if (isCurrent()) rereadRef.current.seq += 1; controller.abort(); },
+    });
+  }, []);
 
   // A renewal that runs out of time is cancelled and its late answer dropped: after the submit
   // the server answers "closed", which must not read as "another tab took the test".
@@ -2551,15 +2568,16 @@ export function ListeningTestSession() {
   }, []);
 
   // FR-015: a read-only tab reloads the canonical answers and stays silent.
-  const reloadRoomFromServer = useCallback(async () => {
+  const reloadRoomFromServer = useCallback(() => rereadFromServer(async ({ isCurrent, signal }) => {
     if (!params || !attempt) return;
     const sentAt = Date.now();
-    const payload = await window.api.getWith<any>(resumePath(params), {}, { noRedirect: true });
+    const payload = await window.api.getWith<any>(resumePath(params), {}, { noRedirect: true, signal });
+    if (!isCurrent()) return;
     const receivedAt = Date.now();
     const canonical = normalizeListeningResume(payload);
     if (!canonical || canonical.attempt_id !== attempt.attempt_id) {
       // Unknown: reject, so the room says so and offers "Reload" instead of opening old answers for editing.
-      if (await closeIfOver() === 'unknown') throw new Error('attempt-status-unknown');
+      if (await closeIfOver(isCurrent) === 'unknown') throw new Error('attempt-status-unknown');
       return;
     }
     clockOffsetMsRef.current = clockOffsetMs(canonical.server_now, sentAt, receivedAt, clockOffsetMsRef.current);
@@ -2572,7 +2590,7 @@ export function ListeningTestSession() {
     answersRef.current = restored;
     setAnswers(new Map(restored));
     coordinatorRef.current?.seed?.(restored);
-  }, [attempt, closeIfOver, keepUnsent, params, resumePath]);
+  }), [attempt, closeIfOver, keepUnsent, params, rereadFromServer, resumePath]);
   useEffect(() => {
     leaseUnmountedRef.current = false;
     return () => {
@@ -2671,17 +2689,18 @@ export function ListeningTestSession() {
   }, [volume, audioReloadKey, testData?.audio_url, phase, examRoom]);
 
   // LISTENING-TAB-GUARD-1 (D-282): single-writer tab guard when `!examRoom`.
-  const reloadNonRoomFromServer = useCallback(async () => {
+  const reloadNonRoomFromServer = useCallback(() => rereadFromServer(async ({ isCurrent, signal }) => {
     if (!params || !attempt) return;
     const sentAt = Date.now();
     const path = resumePath(params);
     const payload = typeof window.api?.getWith === 'function'
-      ? await window.api.getWith<any>(path, {}, { noRedirect: true })
+      ? await window.api.getWith<any>(path, {}, { noRedirect: true, signal })
       : await window.api.get<any>(path);
+    if (!isCurrent()) return;
     const receivedAt = Date.now();
     const canonical = normalizeListeningResume(payload);
     if (!canonical || canonical.attempt_id !== attempt.attempt_id) {
-      if (await closeIfOver() === 'closed') return;
+      if (await closeIfOver(isCurrent) === 'closed') return;
       throw new Error('attempt-not-in-progress');
     }
     clockOffsetMsRef.current = clockOffsetMs(canonical.server_now, sentAt, receivedAt, clockOffsetMsRef.current);
@@ -2692,6 +2711,7 @@ export function ListeningTestSession() {
     if (testData && !isPracticeListeningTest(testData, { sittingId: params?.sittingId })) {
       const nextAttempt: Attempt = { ...attempt, ...canonical };
       const nextOffset = await resolveAudioOffset(nextAttempt, testData);
+      if (!isCurrent()) return;
       if (Number.isFinite(nextOffset)) {
         const clamped = Math.max(0, Number(nextOffset));
         const mediaDuration = Number(audioRef.current?.duration);
@@ -2720,7 +2740,17 @@ export function ListeningTestSession() {
         }
       }
     }
-  }, [attempt, closeIfOver, duration, keepUnsent, params, resolveAudioOffset, resumePath, testData]);
+  }), [attempt, closeIfOver, duration, keepUnsent, params, rereadFromServer, resolveAudioOffset, resumePath, testData]);
+
+  // The server refused the submit because the attempt is over: the recording ends with it.
+  const roomOver = roomSubmit.outcome === 'abandoned' || roomSubmit.outcome === 'expired';
+  useEffect(() => {
+    if (!roomOver) return;
+    audioRef.current?.pause();
+    setPlaying(false);
+    stopBuffering();
+    setAudioPromptOpen(false);
+  }, [roomOver, stopBuffering]);
 
   const nonRoomGuardEnabled = Boolean(
     !examRoom
@@ -2923,7 +2953,7 @@ export function ListeningTestSession() {
         // Heard once: the recording must not start while no answer can be written. A mock test runs on the server's clock.
         playLocked: leaseLocked && policy === 'test' && !timedByMock && !playbackStarted,
         element: audioElement,
-        onPlay: () => { if (canWriteRef.current && !closedElsewhereRef.current) void startAudio(); },
+        onPlay: () => { if (canWriteRef.current && !closedElsewhereRef.current && !roomOver) void startAudio(); },
         onPause: () => { if (policy === 'practice') { audioRef.current?.pause(); setPlaying(false); } },
         onSeek: (seconds: number) => { if (policy === 'practice' && audioRef.current) seekPracticeAudio(seconds); },
         ...(policy === 'practice' ? {
@@ -3083,7 +3113,7 @@ export function ListeningTestSession() {
         </ExamEntryGate>
       ) : null}
       {['inprogress', 'submitting'].includes(phase) && testData ? <>
-        {isFullListeningEntry && !params?.mockEmbed && phoneGate.narrowDuringAttempt ? <FullTestNarrowNotice open minWidth={phoneGate.minViewportPx} /> : null}
+        {isFullListeningEntry && !params?.mockEmbed && !closedElsewhere && phoneGate.narrowDuringAttempt ? <FullTestNarrowNotice open minWidth={phoneGate.minViewportPx} /> : null}
         {params?.adminPreview ? <aside className="listening-admin-preview" role="status"><strong>Admin preview</strong><span>Preview only. Answers stay in this tab and no test attempt or result is saved.</span><span className="listening-admin-preview__actions"><a className="ft-control-btn ghost" href={`/listening/review?admin_test_id=${encodeURIComponent(testData.id)}`}>Review answers</a><a className="ft-control-btn ghost" href={backHref}>Back to tests</a></span></aside> : null}
         {showNonRoomTabNotice ? (
           <ListeningTabNotice

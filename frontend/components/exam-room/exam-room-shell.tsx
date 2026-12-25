@@ -77,7 +77,7 @@ function safeLocalStorage(): Storage | null {
 
 export function ExamRoomShell(props: ExamRoomShellProps) {
   const {
-    mode, surface, embedded = false, embeddedNavigator = false, connectionShownInFrame = false, connectionCopy, bare = false, isFullTest = false, toolbar, notices, attemptKey, title, subtitle, timer = null, saveStatus,
+    mode, surface, embedded = false, embeddedNavigator = false, connectionShownInFrame = false, connectionCopy, bare = false, isFullTest = false, narrowScreenNotice = true, toolbar, notices, attemptKey, title, subtitle, timer = null, saveStatus,
     sections = [], questions = [], currentQ, onJump, onToggleFlag, flagsReady, layout, submit, exit,
     onSessionExpired, onSessionConflict, timeUpChoice, session = 'active', tabGuard, viewportWidth, ownerKey,
   } = props;
@@ -90,6 +90,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   const showFullTestNarrowNotice = Boolean(
     mode === 'test'
       && isFullTest
+      && narrowScreenNotice
       && !embedded
       && (viewportWidth != null
         ? fullTestEntryDecision({ width: viewportWidth, min: fullTestGate.minViewportPx }) === 'blocked'

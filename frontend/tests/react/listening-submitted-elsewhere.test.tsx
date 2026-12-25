@@ -120,7 +120,8 @@ async function openTab(room: boolean, query = '') {
   document.body.appendChild(container); containers.push(container);
   const { unmount } = render(<ListeningTestSession />, { container });
   const tab = within(container);
-  fireEvent.click(await tab.findByRole('button', { name: 'Resume test' }));
+  // Inside a mock sitting the test opens by itself.
+  if (!query.includes('mock_embed')) fireEvent.click(await tab.findByRole('button', { name: 'Resume test' }));
   await tab.findByLabelText('Answer 1');
   await wait(700);
   return { container, tab, unmount };
@@ -341,4 +342,179 @@ describe('submitted on another device while this tab holds the write lease', () 
     expect(only.container.textContent).toContain(SUBMITTED);
     expect(only.tab.queryByRole('link', { name: 'View results' })).toBeNull();
   });
+});
+
+// LISTENING-CLOSED-NOTICE-1 (item 1034).
+const SERVER_SILENT = EN.tabLoadFailed;
+const notices = ({ container }: Tab) => [...container.querySelectorAll('[role="alert"]')].filter((item) => item.textContent?.trim());
+
+describe('the closed notice of the new room', () => {
+  it('is the only one, stands outside the scrolling paper, and stays when another tab asks for the test', async () => {
+    const first = await openTab(true);
+    const second = await openTab(true);
+    open = false; truth = 'submitted';
+    await press(second, EN.useThisTab);
+    await press(first, EN.useThisTab);
+    for (const tab of [first, second]) {
+      expect(notices(tab).map((item) => item.textContent)).toEqual([expect.stringContaining(SUBMITTED)]);
+      expect(tab.container.querySelector('[data-exam-room-listening]')!.contains(notices(tab)[0])).toBe(false);
+      expect(tab.tab.queryByRole('button', { name: EN.useThisTab })).toBeNull();
+      expect(tab.tab.getByRole('link', { name: 'View results' })).toBeTruthy();
+      expect(tab.tab.getByRole('link', { name: 'Back' })).toBeTruthy();
+    }
+  });
+
+  it.each([['desktop', 1280], ['phone', 390]])('switches off every way to play on a %s and leaves the volume', async (_name, width) => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 });
+    const first = await openTab(true);
+    const second = await openTab(true);
+    first.unmount();
+    open = false; truth = 'submitted';
+    await press(second, EN.useThisTab);
+    const player = within(second.tab.getByRole('region', { name: 'Audio controls' }));
+    const controls = [...player.getAllByRole('button'), ...player.queryAllByRole('slider'), ...player.queryAllByRole('combobox')];
+    const live = controls.filter((item) => !item.matches(':disabled')).map((item) => item.getAttribute('aria-label') || (item as HTMLSelectElement).labels?.[0]?.textContent);
+    expect(controls.length).toBeGreaterThan(live.length);
+    expect(live.every((name) => /Volume|Text size/.test(name ?? ''))).toBe(true);
+    expect(live).toContain('Volume');
+    play.mockClear();
+    fireEvent.keyDown(document.body, { key: ' ' });
+    expect(play).not.toHaveBeenCalled();
+    expect(second.container.textContent).not.toContain('You can change your answers');
+    expect(second.container.textContent).not.toContain('When you press Play');
+  });
+
+  it.each([['abandoned in another tab, found out by a submit', 'Submit answers'], ['too old to go on, found out by "Abandon test"', EN.abandon]])('%s: the recording stops and the page says so once', async (_name, button) => {
+    const only = await openTab(true);
+    await press(only, 'Play');
+    expect(only.tab.getByRole('button', { name: 'Pause' })).toBeTruthy();
+    const post = api.postWith.getMockImplementation()!;
+    api.postWith.mockImplementation((path: string, ...rest: unknown[]) => (/\/(submit|abandon)$/.test(path)
+      ? Promise.reject(Object.assign(refuse(409), { detail: { reason: 'resume_expired' } })) : post(path, ...rest)));
+    truth = 'abandoned';
+    pause.mockClear();
+    fireEvent.click(only.tab.getAllByRole('button', { name: button }).at(-1)!);
+    await wait(100);
+    fireEvent.click(within([...only.container.querySelectorAll('dialog')].find((item) => item.hasAttribute('open'))!).getByRole('button', { name: new RegExp(`^${button}`) }));
+    await wait(500);
+    expect(notices(only)).toHaveLength(1);
+    expect(pause).toHaveBeenCalled();
+    expect(only.tab.queryByRole('button', { name: 'Pause' })).toBeNull();
+    expect(only.tab.getByRole('button', { name: 'Play' }).matches(':disabled')).toBe(true);
+    expect(only.tab.getByRole('link', { name: 'Back' })).toBeTruthy();
+    expect(only.tab.queryByRole('button', { name: EN.useThisTab })).toBeNull();
+  });
+
+  it('in a mock sitting has no button', async () => {
+    guarded = true;
+    const only = await openTab(true, '&sitting_id=sit-1&mock_embed=1');
+    open = false; truth = 'submitted'; leaseFails = 422;
+    await wait(40_000);
+    expect(notices(only)[0].textContent).toContain(SUBMITTED);
+    expect(within(notices(only)[0] as HTMLElement).queryByRole('link')).toBeNull();
+  });
+});
+
+it.each([['new room', true], ['current player', false]])('a closed test does not say that it goes on when the screen gets narrow: %s', async (_name, room) => {
+  const read = api.getWith.getMockImplementation()!;
+  const full = async (path: string, ...rest: unknown[]) => {
+    const value = await read(path, ...rest);
+    return value === paper ? { ...paper, test_type: 'full' } : value;
+  };
+  api.getWith.mockImplementation(full); api.get.mockImplementation(full);
+  const first = await openTab(room);
+  const second = await openTab(room);
+  open = false; truth = 'submitted';
+  await press(second, EN.useThisTab);
+  await act(async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 500 });
+    window.dispatchEvent(new Event('resize'));
+  });
+  await wait(500);
+  expect(first.container.textContent).toContain('Your test continues');
+  expect(second.container.textContent).not.toContain('Your test continues');
+  expect(second.container.textContent).toContain(SUBMITTED);
+});
+
+/** Holds every read of the attempt from now on; each `reply` answers the oldest one still held. */
+function hold() {
+  const held: Array<(value: unknown) => void> = [];
+  const read = api.getWith.getMockImplementation()!;
+  api.getWith.mockImplementation((path: string, ...rest: unknown[]) => (path.includes('/in-progress')
+    ? new Promise((resolve) => { held.push(resolve); }) : read(path, ...rest)));
+  return { held, release: () => api.getWith.mockImplementation(read) };
+}
+
+describe.each([['new room', true], ['current player', false]])('a server that does not answer: %s', (_name, room) => {
+  const saved = (value: string) => ({ attempt: { ...attempt(), answers: [{ q_num: 1, user_answer: value }] } });
+
+  it('gives up after 15 seconds, and the late answer does not replace the newer one', async () => {
+    const first = await openTab(room);
+    const second = await openTab(room);
+    first.unmount();
+    const { held, release } = hold();
+    await press(second, EN.useThisTab);
+    await wait(14_000);
+    expect(second.container.textContent).not.toContain(SERVER_SILENT);
+    await wait(2_000);
+    expect(second.container.textContent).toContain(SERVER_SILENT);
+    expect(second.container.textContent).not.toContain(EN.otherTabStuck);
+    expect(field(second).disabled).toBe(true);
+    release(); answers = [{ q_num: 1, user_answer: 'second read' }];
+    await press(second, EN.reload);
+    await wait(700);
+    expect(field(second).value).toBe('second read');
+    expect(field(second).disabled).toBe(false);
+    held[0](saved('first read'));
+    await wait(700);
+    expect(field(second).value).toBe('second read');
+  });
+
+  it('counts the answers and the status in one 15-second limit, and drops a late "submitted"', async () => {
+    const first = await openTab(room);
+    const second = await openTab(room);
+    first.unmount();
+    const { held } = hold();
+    let status: (value: unknown) => void = () => {};
+    truth = new Promise((resolve) => { status = resolve; });
+    await press(second, EN.useThisTab);
+    await wait(10_000);
+    held[0]({ attempt: null });
+    await wait(6_000);
+    expect(second.container.textContent).toContain(SERVER_SILENT);
+    status({ attempt_id: 'att-1', status: 'submitted' });
+    await wait(500);
+    expect(second.container.textContent).toContain(SERVER_SILENT);
+    expect(second.container.textContent).not.toContain(SUBMITTED);
+  });
+
+  it('still blames the other tab when that tab keeps the test', async () => {
+    const first = await openTab(room);
+    const second = await openTab(room);
+    api.patchWith.mockImplementation(async () => { throw refuse(503); });
+    if (room) vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full'); });
+    fireEvent.change(field(first), { target: { value: 'not saved' } });
+    await press(second, EN.useThisTab);
+    await wait(6_000);
+    expect(second.container.textContent).toContain(EN.otherTabStuck);
+    expect(second.container.textContent).not.toContain(SERVER_SILENT);
+  });
+});
+
+// The current player trusts the reading it opened with; only the new room reads again at once.
+it('new room: a server that does not answer is named to a learner with one tab, whose first reading hangs', async () => {
+  (window as any).__AVER_RUNTIME_CONFIG__ = { environment: 'staging', examRoomSurfaces: ['listening'] };
+  window.history.replaceState(null, '', '/listening/test/session?id=paper-1');
+  const container = document.createElement('div');
+  document.body.appendChild(container); containers.push(container);
+  const tab = within(container);
+  render(<ListeningTestSession />, { container });
+  await tab.findByRole('button', { name: 'Resume test' });
+  hold();
+  fireEvent.click(tab.getByRole('button', { name: 'Resume test' }));
+  await wait(700); await wait(16_000);
+  expect(container.textContent).toContain(SERVER_SILENT);
+  expect(container.textContent).not.toContain(EN.otherTabStuck);
+  expect(tab.getByRole('button', { name: EN.reload })).toBeTruthy();
 });

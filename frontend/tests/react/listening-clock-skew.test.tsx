@@ -268,7 +268,7 @@ it('adjusts on-device local draft copy expiry to device time when device clock i
     expect.stringContaining('/write-lease'), {}, {}, { noRedirect: true, signal: expect.any(AbortSignal) },
   ));
   await waitFor(() => expect(api.getWith).toHaveBeenCalledWith(
-    expect.stringContaining('/attempts/in-progress'), {}, { noRedirect: true },
+    expect.stringContaining('/attempts/in-progress'), {}, { noRedirect: true, signal: expect.any(AbortSignal) },
   ));
   await waitFor(() => {
     fireEvent.change(input, { target: { value: 'station' } });

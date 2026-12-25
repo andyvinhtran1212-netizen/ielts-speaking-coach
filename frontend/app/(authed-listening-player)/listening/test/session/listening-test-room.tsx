@@ -230,10 +230,15 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     phase, error, errorLinks = null, startNotice = '', startQuestion = null, startWarning = '', askAgain = 0, startBlocked = false, title, practice, isFullTest, adminPreview, embedded, attemptId, ownerKey, backHref,
     sectionNums, activeSection, questionsBySection, answers, saveStates, lastSavedAt, currentQuestion,
     reviewQuestions, flagsReady, resumeAvailable, admissionRequired, allowNewAttempt = true, mayBeOpenElsewhere = false, savedAnswerCount, submitBlocked,
-    session, audio, submit, renderSection, onStartFresh, onResume, onReload, onJump, onToggleFlag,
+    session, audio: givenAudio, submit, renderSection, onStartFresh, onResume, onReload, onJump, onToggleFlag,
     onRetrySaves, flush, abandon, saveLocalCopy, reloadFromServer, onWriteRightChange, lease,
     nothingSavedAlarm, soundCheck, textSize = 'medium', onTextSize, closedElsewhere = null, tabGuardEnabled = true,
   } = props;
+  const isClosedElsewhere = Boolean(closedElsewhere);
+  /** No answer is taken any more, so nothing of the recording may start either. */
+  const terminal = isClosedElsewhere || submit.outcome === 'abandoned' || submit.outcome === 'expired';
+  // "Reload audio" and "press Play" would ask for something that no longer helps.
+  const audio = terminal ? { ...givenAudio, playing: false, error: '', needsGesture: false } : givenAudio;
   const [confirmNewOpen, setConfirmNewOpen] = useState(false);
   const asksBeforeStart = !startBlocked && (resumeAvailable || Boolean(startQuestion));
   useEffect(() => { if (askAgain) setConfirmNewOpen(asksBeforeStart); }, [askAgain, asksBeforeStart]);
@@ -328,9 +333,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     </main>;
   }
 
-  const isClosedElsewhere = Boolean(closedElsewhere);
   const outcome = isClosedElsewhere || submit.outcome === 'abandoned' || submit.outcome === 'expired' ? 'idle' : submit.outcome;
-  const terminal = isClosedElsewhere || submit.outcome === 'abandoned' || submit.outcome === 'expired';
   const unsavedList = isClosedElsewhere ? [] : [...saveStates.keys()].sort((a, b) => a - b);
   const divergences = isClosedElsewhere ? [] : (lease?.divergences ?? []);
   const disabledReason = adminPreview ? 'Preview only: answers are not submitted.'
@@ -360,12 +363,13 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
   const player = <section className={`listening-next-room listening-next-player ${styles.player}`} aria-label="Audio controls">
     <div className={styles.playerMain}>
       {audio.error ? <div ref={reloadRef} className={`ft-audio-error ${styles.audioError}`} role="alert"><span>{audio.error}</span><Button variant="secondary" size="sm" onClick={audio.onRetry} disabled={audio.retrying}>{audio.retrying ? 'Reloading…' : 'Reload audio'}</Button></div> : null}
-      <fieldset ref={playerRef} className={`${styles.playerBox}${audio.error ? ` ${styles.playerHidden}` : ''}`} inert={audioFailed} disabled={audio.playLocked}><ExamRoomAudioPlayer
+      <fieldset ref={playerRef} className={`${styles.playerBox}${audio.error ? ` ${styles.playerHidden}` : ''}`} inert={audioFailed} disabled={audio.playLocked || terminal}><ExamRoomAudioPlayer
         policy={audio.policy}
-        ownsSpaceKey={!audio.error}
+        ownsSpaceKey={!audio.error && !terminal}
         layout={layout}
         title={title}
-        state={playerState(audio)}
+        // "Played" says that answers can still change: a closed test shows the plain player, switched off.
+        state={terminal ? 'paused' : playerState(audio)}
         current={audio.current}
         duration={audio.duration}
         lockedNote={audio.ended && audio.policy === 'test' ? 'Continue answering before you submit.' : undefined}
@@ -384,9 +388,9 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     </div>
     <div className={styles.controls}>
       {skips ? <>
-        <button type="button" className={styles.skip} disabled={audioFailed} aria-label={`Back ${SKIP_SECONDS} seconds`} onClick={() => seekBy(-SKIP_SECONDS)}><Icon name="back-10" size={20} /></button>
-        <button type="button" className={styles.skip} disabled={audioFailed} aria-label={`Forward ${SKIP_SECONDS} seconds`} onClick={() => seekBy(SKIP_SECONDS)}><Icon name="fwd-10" size={20} /></button>
-        {audio.onSpeed ? <button type="button" className={`${styles.skip} ${styles.speed}`} disabled={audioFailed} aria-label={`Speed ${formatSpeed(speed)}. Press to change to ${formatSpeed(nextSpeed)}`} onClick={() => audio.onSpeed!(nextSpeed)}>{formatSpeed(speed)}</button> : null}
+        <button type="button" className={styles.skip} disabled={audioFailed || terminal} aria-label={`Back ${SKIP_SECONDS} seconds`} onClick={() => seekBy(-SKIP_SECONDS)}><Icon name="back-10" size={20} /></button>
+        <button type="button" className={styles.skip} disabled={audioFailed || terminal} aria-label={`Forward ${SKIP_SECONDS} seconds`} onClick={() => seekBy(SKIP_SECONDS)}><Icon name="fwd-10" size={20} /></button>
+        {audio.onSpeed ? <button type="button" className={`${styles.skip} ${styles.speed}`} disabled={audioFailed || terminal} aria-label={`Speed ${formatSpeed(speed)}. Press to change to ${formatSpeed(nextSpeed)}`} onClick={() => audio.onSpeed!(nextSpeed)}>{formatSpeed(speed)}</button> : null}
       </> : null}
       <label className={`listening-next-volume ${styles.control} ${styles.volume}`}>
         <span className={styles.controlName}>Volume</span>
@@ -407,7 +411,12 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
   </section>;
 
   // Always in view: each one means answers are not being kept or the test cannot be sent.
-  const notices = isClosedElsewhere ? null : <>
+  // A closed test says only that, with the way out.
+  const closedResultsHref = closedElsewhere?.resultsHref ?? null;
+  const notices = terminal ? <div data-closed-elsewhere={isClosedElsewhere ? '' : undefined}><Notice kind="info" live="alert" lang="en" action={closedResultsHref || !embedded ? <>
+    {closedResultsHref ? <Button size="sm" href={closedResultsHref}>View results</Button> : null}
+    {!embedded ? <Button variant={closedResultsHref ? 'secondary' : 'primary'} size="sm" href={backHref}>Back</Button> : null}
+  </> : undefined}>{closedElsewhere ? closedElsewhere.message : submit.message}</Notice></div> : <>
     {nothingSavedAlarm?.visible ? <div id="ft-nothing-saved" role="alert" aria-live="assertive"><Notice kind="error" live="none" action={<Button variant="secondary" size="sm" onClick={nothingSavedAlarm.onResendAll}>Gửi lại toàn bộ</Button>}>
       MÁY CHỦ CHƯA NHẬN ĐƯỢC CÂU TRẢ LỜI NÀO của bạn. Nếu để nguyên, bài này sẽ bị chấm 0. BÁO GIÁM THỊ NGAY và đừng đóng tab.
     </Notice></div> : null}
@@ -422,17 +431,6 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
       {waiting && waitingLong ? <p className={styles.wait}>Loading your saved answers. You can answer in a moment.</p> : null}
     </div>
     {adminPreview ? <aside className="listening-admin-preview" role="status"><strong>Admin preview</strong><span>Preview only. Answers stay in this tab and no test attempt or result is saved.</span></aside> : null}
-    {closedElsewhere ? (
-      <section className="error-banner" role="alert" data-closed-elsewhere>
-        <p>{closedElsewhere.message}</p>
-        {(closedElsewhere.resultsHref || !embedded) ? (
-          <div className="listening-next-actions">
-            {closedElsewhere.resultsHref ? <Button href={closedElsewhere.resultsHref}>View results</Button> : null}
-            {!embedded ? <Button variant={closedElsewhere.resultsHref ? 'secondary' : 'primary'} href={backHref}>Back</Button> : null}
-          </div>
-        ) : null}
-      </section>
-    ) : terminal ? <section className="error-banner" role="alert"><p>{submit.message}</p><div className="listening-next-actions"><Button href={backHref}>Back</Button></div></section> : null}
     {audio.needsGesture ? <p className={styles.hint}>When you press Play, the recording starts immediately. You cannot pause, rewind or play it again.</p> : null}
     {textSizeInPaper ? textSizeControl : null}
     {divergences.length ? <section className="error-banner" role="alert" data-lease-chooser ref={chooserRef}>
@@ -457,9 +455,11 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     // The paper shows one Part at a time, so a mock test needs the strip to move between them.
     embeddedNavigator={!terminal}
     isFullTest={isFullTest}
+    // "Your test continues" is not true of a closed one.
+    narrowScreenNotice={!terminal}
     attemptKey={attemptId || 'admin-preview'}
     title={`Listening · ${title}`}
-    subtitle={`${adminPreview ? 'Admin preview · ' : ''}Part ${partIndex} of ${sectionNums.length || 1} · ${listeningAudioStatus(audio)}`}
+    subtitle={`${adminPreview ? 'Admin preview · ' : ''}Part ${partIndex} of ${sectionNums.length || 1}${terminal ? '' : ` · ${listeningAudioStatus(audio)}`}`}
     timer={null}
     saveStatus={adminPreview || isClosedElsewhere || lease?.lost || (divergences.length && !saving.size) ? { state: 'idle' } : listeningRoomSaveStatus(saving, lastSavedAt, onRetrySaves)}
     sections={sections}
@@ -489,6 +489,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     ownerKey={ownerKey}
     session={session}
     onSessionExpired={adminPreview ? undefined : { saveLocalCopy, returnUrl: typeof window === 'undefined' ? '' : window.location.pathname + window.location.search }}
-    tabGuard={adminPreview || !attemptId || !tabGuardEnabled ? undefined : { reloadFromServer, onWriteRightChange }}
+    // A closed test has nothing to write, so it says nothing about other tabs.
+    tabGuard={adminPreview || !attemptId || !tabGuardEnabled || terminal ? undefined : { reloadFromServer, onWriteRightChange }}
   />;
 }
