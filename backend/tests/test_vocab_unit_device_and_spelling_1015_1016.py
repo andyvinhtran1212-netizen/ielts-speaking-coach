@@ -18,7 +18,7 @@ def test_grader_version_bumped_to_v2():
         "don\u2018t stop",       # curly left apostrophe
         "don't\u00a0stop",       # NBSP
         "don't\u200b stop",      # zero-width space
-        "\uff44on't stop",       # full-width 'd'
+        "\uff44on't stop",       # full-width 'd': the old NFKC reading already took it
     ],
 )
 def test_1015_accepts_device_chars_in_typed_answer(typed):
@@ -46,17 +46,26 @@ def test_1015_fold_device_chars_uses_nfc_not_nfkc():
     assert rules.fold_device_chars("２０２４") == "2024"
 
 
-def test_1015_punctuation_only_answer_stays_on_legacy_rule():
-    # Accepted answer is strictly punctuation ("—"): typing "-" must NOT pass.
+@pytest.mark.parametrize(
+    "accepted,typed", [(["—"], "-"), (["—", "em dash"], "-"), (["−"], "-"), (["’"], "'")],
+)
+def test_1015_answer_made_of_marks_is_not_folded(accepted, typed):
+    task = {"task_type": "controlled_gap", "answer_key": {"accepted": accepted, "match": "exact"}}
+    assert rules.grade_response(task, {"answer": typed})["correct"] is False
+
+
+def test_1015_folds_full_width_digits_but_not_letters_or_marks():
+    assert rules.fold_device_chars("\uff11\uff19 \uff21\uff01") == "19 \uff21\uff01"
+
+
+def test_1015_dash_does_not_hide_a_forbidden_phrase():
     task = {
-        "task_type": "controlled_gap",
-        "answer_key": {"accepted": ["—"], "match": "exact"},
+        "task_type": "productive_transfer",
+        "answer_key": {"required_groups": [["address"]], "minimum_words": 3, "forbidden": ["very good"]},
     }
-    assert rules._task_is_punctuation_only(task["answer_key"]) is True
-    # Normalise_1015 would turn both into "-"; legacy pass ignores dash-only matching safely.
-    legacy = rules._score_with_normaliser(task, "-", task["answer_key"], rules._normalise_answer)
-    res = rules.grade_response(task, {"answer": "-"})
-    assert res["score"] == legacy
+    dashed = rules.grade_response(task, {"answer": "We address it very\u2013good"})
+    plain = rules.grade_response(task, {"answer": "We address it very good"})
+    assert dashed["score"] == plain["score"] < 1.0
 
 
 def test_1015_forbidden_phrase_with_curly_quote_never_lowers_score():
@@ -130,3 +139,56 @@ def test_1016_task_with_options_does_not_strip_vietnamese_diacritics():
     assert rules.grade_response(task, {"answer": "mất"})["correct"] is True
     assert rules.grade_response(task, {"answer": "mật"})["correct"] is False
     assert rules.grade_response(task, {"answer": "mat"})["correct"] is False
+
+
+@pytest.mark.parametrize("right,wrong", [("colour", "color"), ("well-known", "well\u2013known")])
+def test_a_clicked_option_is_compared_as_before(right, wrong):
+    task = {
+        "task_type": "meaning_recall", "options": [right, wrong],
+        "answer_key": {"accepted": [right], "match": "exact"},
+    }
+    assert rules.grade_response(task, {"answer": right})["correct"] is True
+    assert rules.grade_response(task, {"answer": wrong})["correct"] is False
+
+
+@pytest.mark.parametrize("options,typed,correct", [
+    (["mất", "mật"], "mật", False),
+    (["mất", "mật"], "mất", True),
+    (None, "gray", True),
+])
+def test_submit_attempt_knows_whether_the_task_has_options(monkeypatch, options, typed, correct):
+    """The stored task must reach the grader with its options (the row is read by column)."""
+    from types import SimpleNamespace
+
+    from services import vocab_units
+
+    row = {
+        "id": "t1", "version_id": "v1", "task_type": "meaning_recall", "dimension": "meaning_recall",
+        "options": options, "answer_key": {"accepted": ["mất"] if options else ["grey"], "match": "exact"},
+        "explanation_vi": None, "status": "active",
+    }
+
+    class _Table:
+        def select(self, columns):
+            self._row = {name: row[name] for name in columns.split(",")}
+            return self
+
+        def eq(self, *_a):
+            return self
+
+        limit = eq
+
+        def execute(self):
+            return SimpleNamespace(data=[self._row])
+
+    sent = {}
+
+    def rpc(_name, params):
+        sent.update(params)
+        attempt = {"attempt_id": "a1", "result": params["p_result"], "score": params["p_score"]}
+        return SimpleNamespace(execute=lambda: SimpleNamespace(data=[{"attempt": attempt, "duplicate": False}]))
+
+    monkeypatch.setattr(vocab_units, "supabase_admin", SimpleNamespace(table=lambda _n: _Table(), rpc=rpc))
+    result = vocab_units.submit_attempt("u1", "t1", "a1", {"answer": typed})
+    assert result["correct"] is correct
+    assert sent["p_grader_version"] == "vocab-unit-rules-v2"

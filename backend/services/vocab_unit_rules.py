@@ -111,10 +111,8 @@ _DEVICE_CHAR_TABLE = str.maketrans(
         "\u200d": None,
         "\u2060": None,
         "\ufeff": None,
-        # Full-width ASCII digits & letters -> standard ASCII (NO NFKC, preserving ½, m², ①).
+        # Full-width digits only -> ASCII (NO NFKC, preserving ½, m², ①).
         **{chr(0xFF10 + i): str(i) for i in range(10)},
-        **{chr(0xFF21 + i): chr(0x41 + i) for i in range(26)},
-        **{chr(0xFF41 + i): chr(0x61 + i) for i in range(26)},
     }
 )
 
@@ -124,16 +122,6 @@ def fold_device_chars(value: str) -> str:
     return unicodedata.normalize("NFC", value).translate(_DEVICE_CHAR_TABLE)
 
 
-def _is_punctuation_only(value: str) -> bool:
-    stripped = value.strip()
-    return bool(stripped) and all(unicodedata.category(ch).startswith("P") for ch in stripped)
-
-
-def _task_is_punctuation_only(key: dict[str, Any]) -> bool:
-    accepted = _string_list(key.get("accepted"))
-    return bool(accepted) and all(_is_punctuation_only(item) for item in accepted)
-
-
 def _normalise_answer(value: str) -> str:
     value = unicodedata.normalize("NFKC", value).casefold()
     value = re.sub(r"[^\w'\-]+", " ", value, flags=re.UNICODE)
@@ -141,7 +129,12 @@ def _normalise_answer(value: str) -> str:
 
 
 def _normalise_answer_1015(value: str) -> str:
-    """1015 normalisation: fold device chars with NFC first, then casefold & tokenise."""
+    """1015 normalisation: fold device chars with NFC first, then casefold & tokenise.
+
+    Text made only of marks keeps the old reading, so `-` never matches a `—` answer.
+    """
+    if not any(ch.isalnum() for ch in value):
+        return _normalise_answer(value)
     folded = fold_device_chars(value).casefold()
     folded = re.sub(r"[^\w'\-]+", " ", folded, flags=re.UNICODE)
     return re.sub(r"\s+", " ", folded).strip()
@@ -153,11 +146,9 @@ def _strip_diacritics(value: str) -> str:
     return unicodedata.normalize("NFC", without_marks)
 
 
-def _normalise_answer_1016(value: str, *, strip_accents: bool) -> str:
-    """1016 normalisation: 1015 + optional diacritic strip + per-token UK/US map."""
-    folded = _normalise_answer_1015(value)
-    if strip_accents:
-        folded = _strip_diacritics(folded)
+def _normalise_answer_1016(value: str) -> str:
+    """1016 normalisation: 1015 + diacritic strip + per-token UK/US map."""
+    folded = _strip_diacritics(_normalise_answer_1015(value))
     return " ".join(_VOCAB_SPELLING_MAP.get(tok, tok) for tok in folded.split())
 
 
@@ -243,8 +234,13 @@ def _score_with_normaliser(
                 group_hits += 1
         minimum_words = int(key.get("minimum_words") or 0)
         word_ok = len(normalised.split()) >= minimum_words
-        forbidden = [normalise_fn(item) for item in _string_list(key.get("forbidden"))]
-        forbidden_ok = not any(_contains_phrase(normalised, item) for item in forbidden)
+        # A phrase the old reading catches stays caught: folding `–` joins two
+        # words into one token and would otherwise hide it.
+        forbidden_ok = not any(
+            _contains_phrase(read(answer), read(item))
+            for read in (_normalise_answer, normalise_fn)
+            for item in _string_list(key.get("forbidden"))
+        )
         checks = group_hits + int(word_ok) + int(forbidden_ok)
         denominator = len(required_groups) + 2
         if required_frames:
@@ -304,22 +300,13 @@ def grade_response(task: dict[str, Any], response: dict[str, Any]) -> dict[str, 
     if not isinstance(key, dict):
         raise VocabUnitRuleError("Task chưa có answer key hợp lệ")
 
-    # 1015 + 1016: score full sentence under legacy, 1015, and 1016 rules, take max.
-    # Punctuation-only answers stay strictly on legacy rules.
-    # Tasks with `options` do NOT strip diacritics (protects Vietnamese choices).
-    score = _score_with_normaliser(task, answer, key, _normalise_answer)
-    if not _task_is_punctuation_only(key):
-        score = max(score, _score_with_normaliser(task, answer, key, _normalise_answer_1015))
-        strip_accents = not bool(task.get("options"))
-        score = max(
-            score,
-            _score_with_normaliser(
-                task,
-                answer,
-                key,
-                lambda v, _sa=strip_accents: _normalise_answer_1016(v, strip_accents=_sa),
-            ),
-        )
+    # 1015 + 1016 cover typed answers only: read the whole answer three ways and
+    # keep the best score. A task with `options` is clicked, not typed, and two of
+    # its options may differ by exactly what these readings ignore.
+    readings = [_normalise_answer]
+    if not task.get("options"):
+        readings += [_normalise_answer_1015, _normalise_answer_1016]
+    score = max(_score_with_normaliser(task, answer, key, read) for read in readings)
 
     correct = score == 1.0
     return {

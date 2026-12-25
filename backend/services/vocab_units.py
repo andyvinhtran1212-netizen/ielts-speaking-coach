@@ -519,7 +519,7 @@ def submit_attempt(
 ) -> dict[str, Any]:
     task = _one(
         supabase_admin.table("vocab_unit_tasks")
-        .select("id,version_id,task_type,dimension,answer_key,explanation_vi")
+        .select("id,version_id,task_type,dimension,options,answer_key,explanation_vi")
         .eq("id", task_id)
         .eq("status", "active")
         .limit(1)
