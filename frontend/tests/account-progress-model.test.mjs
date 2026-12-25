@@ -188,6 +188,28 @@ describe('progress model (FR-077)', () => {
     assert.equal(writingRow(null), null);
   });
 
+  test('Writing (PROGRESS-WRITING-PENDING-STATUS-1): which essays are "Đang chấm"', () => {
+    const result = (...essays) => writingRow({ essays }).result;
+    const banded = { status: 'delivered', overall_band_score: 6.5 };
+    // Mock exam, waiting for the teacher; the last one comes from a server without the new field.
+    assert.equal(result({ status: 'pending', grading_skipped: false }), 'Đang chấm');
+    assert.equal(result({ status: 'pending' }), 'Đang chấm');
+    assert.equal(result(banded, { status: 'pending', grading_skipped: false }), 'Band 6.5 · 1 bài đang chấm');
+    // Not to be graded, told only after the release; before it the server says false.
+    assert.equal(result({ status: 'pending', grading_skipped: true }), 'Chưa có band');
+    assert.equal(result(banded, { status: 'pending', grading_skipped: true }), 'Band 6.5');
+    assert.equal(result({ status: 'pending', grading_skipped: false, result_sealed: true }), 'Đang chấm');
+    // Graded and sent back, but the exam's results are not public yet.
+    assert.equal(result({ status: 'delivered', overall_band_score: null, result_sealed: true }), 'Đang chấm');
+    assert.equal(result({ status: 'delivered', overall_band_score: null, result_sealed: false }), 'Chưa có band');
+    assert.equal(result({ status: 'delivered', overall_band_score: null }), 'Chưa có band');
+    // A flagged essay is never waiting, whatever its status.
+    for (const status of ['pending', 'submitted', 'grading', 'graded', 'reviewed', 'delivered']) {
+      assert.equal(result({ status, is_flagged: true, result_sealed: true }), 'Chưa có band', status);
+    }
+    assert.equal(result({ status: 'failed' }), 'Chưa có band');
+  });
+
   test('Writing (PROGRESS-WRITING-TASK-LABEL-1): aggregates latest band per Task 1 / Task 2 group', () => {
     // Both groups present with Task 1 submitted AFTER Task 2: Task 1 no longer hides Task 2.
     assert.deepEqual(

@@ -34,7 +34,21 @@ export function speakingRow(raw) {
   };
 }
 
-const PENDING_WRITING = new Set(['submitted', 'grading', 'graded', 'reviewed']);
+const PENDING_WRITING = new Set(['pending', 'submitted', 'grading', 'graded', 'reviewed']);
+
+/**
+ * Still waiting for a result, as "Bài viết của tôi" tells it: a flagged essay
+ * never is, a delivered mock-exam essay is until its release, and a `pending`
+ * one is unless it will not be graded. An older server sends no
+ * `grading_skipped`: read as "will be graded".
+ */
+function writingWaits(essay) {
+  if (essay.is_flagged) return false;
+  if (essay.status === 'delivered') return essay.result_sealed === true;
+  if (essay.status === 'pending' && essay.grading_skipped === true) return false;
+  return PENDING_WRITING.has(essay.status);
+}
+
 const WRITING_TASK_GROUPS = {
   task1_academic: 'Task 1',
   task1_general: 'Task 1',
@@ -97,7 +111,7 @@ export function writingRow(raw) {
     }
   }
 
-  const pending = sent.filter((e) => PENDING_WRITING.has(e.status)).length;
+  const pending = sent.filter(writingWaits).length;
   if (pending) result = result ? `${result} · ${pending} bài đang chấm` : 'Đang chấm';
   return {
     done: sent.length ? `${sent.length} bài đã nộp` : 'Chưa nộp bài nào',

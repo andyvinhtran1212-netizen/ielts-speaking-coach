@@ -383,7 +383,7 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
                 "id, task_type, prompt_text, status, "
                 "created_at, delivered_at, student_first_viewed_at, "
                 "is_flagged, flag_reasons, sitting_id, hide_subbands, "
-                "self_practice_committed"
+                "grading_skipped_at, self_practice_committed"
             )
             .eq("student_id", student["id"])
             .is_("deleted_at", "null")          # hide soft-deleted essays
@@ -399,7 +399,8 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
                         .select(
                             "id, task_type, prompt_text, status, "
                             "created_at, delivered_at, student_first_viewed_at, "
-                            "is_flagged, flag_reasons, sitting_id, hide_subbands"
+                            "is_flagged, flag_reasons, sitting_id, hide_subbands, "
+                            "grading_skipped_at"
                         )
                         .eq("student_id", student["id"])
                         .is_("deleted_at", "null")          # hide soft-deleted essays
@@ -515,6 +516,9 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
             # True: a mock-exam essay not released yet, or its release could not
             # be confirmed. Tells it apart from a band that failed to load.
             "result_sealed":      is_row_sealed,
+            # The admin decided not to grade this essay. False while sealed: the
+            # learner must not learn of that decision before the release.
+            "grading_skipped":    bool(e.get("grading_skipped_at")) and not is_row_sealed,
             # R2b — "Mới" badge: delivered + the student hasn't opened/exported it yet (suppressed while sealed).
             "has_new_feedback":   (
                 False
