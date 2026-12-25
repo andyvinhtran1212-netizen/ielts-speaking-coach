@@ -14,7 +14,7 @@ vi.mock('@/lib/site-info', () => ({ getSiteInfo: siteInfoMock.fn }));
 
 import * as learnerSections from '@/components/ui/shell/learner-sections';
 import OrderRoutePage from '@/app/(authed-v2-enroll)/enroll/[orderCode]/page';
-import { EnrollOrderPage, POLL_LIMIT_MS, POLL_MS } from '@/app/(authed-v2-enroll)/enroll/[orderCode]/enroll-order-page';
+import { EnrollOrderPage, POLL_LIMIT_MS, POLL_MS, RETURN_READ_GAP_MS } from '@/app/(authed-v2-enroll)/enroll/[orderCode]/enroll-order-page';
 import { emptySiteInfo } from '@/lib/site-info-model.mjs';
 
 const CODE = 'AVER-ABC234';
@@ -499,6 +499,172 @@ describe('/enroll/[orderCode] screen 5 (expired, cancelled)', () => {
     expect(screen.getByText('Đã gửi kèm ghi chú cho admin.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Lỡ ghi sai hoặc thiếu nội dung?' })).toBeNull();
     expect(screen.queryByLabelText('Ghi chú cho admin')).toBeNull();
+  });
+});
+
+describe('ORDER-TRANSFER-SCREEN-STALE-1 (item 940): coming back from the bank app', () => {
+  const MOVED = 'Đơn đăng ký này vừa đổi trạng thái. Trang đã cập nhật.';
+  const orderReads = () => reads.filter((p) => p === ORDER_PATH).length;
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const leave = () => { visibility = 'hidden'; act(() => { document.dispatchEvent(new Event('visibilitychange')); }); };
+  const comeBack = async () => {
+    visibility = 'visible';
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(0); });
+  };
+  const openAt = async (now = '2026-11-23T06:00:00Z') => {
+    vi.useFakeTimers({ now: new Date(now) });
+    render(<EnrollOrderPage code={CODE} />);
+    await tick(0);
+    expect(orderReads()).toBe(1);
+  };
+  const heading = (name: string) => screen.queryByRole('heading', { level: 1, name });
+  const TRANSFER = `Chuyển khoản cho đơn ${CODE}`;
+  const EXPIRED = `Đơn ${CODE} đã hết thời gian giữ`;
+  const UNLOCKED = 'Khoá Writing for IELTS đã mở';
+
+  it.each([
+    ['transfer_reported', 'Đã ghi nhận, đang chờ xác nhận'],
+    ['confirmed', UNLOCKED],
+    ['expired', EXPIRED],
+  ])('screen 2, the order is now %s: one read shows its screen and says it moved on', async (status, title) => {
+    await openAt();
+    leave();
+    current = order({ status });
+    await comeBack();
+    expect(orderReads()).toBe(2);
+    expect(heading(title)).toBeTruthy();
+    expect(heading(TRANSFER)).toBeNull();
+    expect(screen.getByText(MOVED)).toBeTruthy();
+  });
+
+  it('same status: the note being typed and the open cancel question stay, no message and no loading screen', async () => {
+    await openAt();
+    fireEvent.click(screen.getByRole('button', { name: 'Lỡ ghi sai hoặc thiếu nội dung?' }));
+    fireEvent.change(screen.getByLabelText('Ghi chú cho admin'), { target: { value: 'chuyển lúc 14:30' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Huỷ đơn này' }));
+    leave();
+    let answer!: (value: unknown) => void;
+    getWith.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    await comeBack();
+    expect(heading(TRANSFER)).toBeTruthy();
+    expect(screen.queryByText('Đang tải đơn đăng ký…')).toBeNull();
+    await act(async () => { answer({ order: order() }); });
+    expect((screen.getByLabelText('Ghi chú cho admin') as HTMLTextAreaElement).value).toBe('chuyển lúc 14:30');
+    expect(document.querySelector('dialog[open]')?.textContent).toContain(`Huỷ đơn ${CODE}?`);
+    expect(screen.queryByText(MOVED)).toBeNull();
+  });
+
+  it('a status change closes the open cancel question for good', async () => {
+    await openAt();
+    fireEvent.click(screen.getByRole('button', { name: 'Huỷ đơn này' }));
+    current = order({ status: 'expired' });
+    await comeBack();
+    expect(document.querySelector('dialog[open]')).toBeNull();
+    current = order();
+    await tick(RETURN_READ_GAP_MS);
+    await comeBack();
+    expect(heading(TRANSFER)).toBeTruthy();
+    expect(document.querySelector('dialog[open]')).toBeNull();
+  });
+
+  it('a failed read changes nothing and says nothing', async () => {
+    await openAt();
+    readError = apiError(503, 'down');
+    await comeBack();
+    expect(orderReads()).toBe(2);
+    expect(heading(TRANSFER)).toBeTruthy();
+    expect(screen.queryByText(MOVED)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('a button pressed while the read is out wins, whichever answers first', async () => {
+    await openAt();
+    let finishRead!: (value: unknown) => void;
+    getWith.mockImplementationOnce(() => new Promise((r) => { finishRead = r; }));
+    await comeBack();
+    let finishPost!: (value: unknown) => void;
+    postWith.mockImplementationOnce(() => new Promise((r) => { finishPost = r; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tôi đã chuyển khoản' }));
+    await act(async () => { finishRead({ order: order({ status: 'expired' }) }); });
+    expect(heading(TRANSFER)).toBeTruthy();
+    await act(async () => { finishPost({ order: order({ status: 'transfer_reported' }) }); });
+    expect(heading('Đã ghi nhận, đang chờ xác nhận')).toBeTruthy();
+    expect(screen.queryByText(MOVED)).toBeNull();
+  });
+
+  it('an old read that answers after the button did does not bring screen 2 back', async () => {
+    await openAt();
+    let finishRead!: (value: unknown) => void;
+    getWith.mockImplementationOnce(() => new Promise((r) => { finishRead = r; }));
+    await comeBack();
+    replies[`${ORDER_PATH}/report-transfer`] = { order: order({ status: 'transfer_reported' }) };
+    fireEvent.click(screen.getByRole('button', { name: 'Tôi đã chuyển khoản' }));
+    await tick(0);
+    await act(async () => { finishRead({ order: order() }); });
+    expect(heading('Đã ghi nhận, đang chờ xác nhận')).toBeTruthy();
+  });
+
+  it('coming back twice within 5 seconds reads once; after 5 seconds it reads again', async () => {
+    await openAt();
+    await comeBack();
+    await tick(RETURN_READ_GAP_MS - 1);
+    leave();
+    await comeBack();
+    expect(orderReads()).toBe(2);
+    await tick(1);
+    await comeBack();
+    expect(orderReads()).toBe(3);
+  });
+
+  it('a new return drops the earlier read that is still out', async () => {
+    await openAt();
+    let finishOld!: (value: unknown) => void;
+    getWith.mockImplementationOnce(() => new Promise((r) => { finishOld = r; }));
+    await comeBack();
+    await tick(RETURN_READ_GAP_MS);
+    current = order({ status: 'confirmed' });
+    await comeBack();
+    expect(heading(UNLOCKED)).toBeTruthy();
+    await act(async () => { finishOld({ order: order({ status: 'expired' }) }); });
+    expect(heading(UNLOCKED)).toBeTruthy();
+  });
+
+  it('staying on the tab: no read before pay_by, one read when it passes, none after', async () => {
+    await openAt('2026-11-25T04:50:00Z');
+    await tick(10 * 60_000 - 1);
+    expect(orderReads()).toBe(1);
+    current = order({ status: 'expired' });
+    await tick(1);
+    expect(orderReads()).toBe(2);
+    expect(heading(EXPIRED)).toBeTruthy();
+    await tick(60 * 60_000);
+    expect(orderReads()).toBe(2);
+  });
+
+  it('a hold longer than a browser timer can wait is not read early', async () => {
+    current = order({ pay_by: '2027-01-25T05:00:00Z' });
+    await openAt();
+    await tick(60_000);
+    expect(orderReads()).toBe(1);
+  });
+
+  it('screen 5: an expired order confirmed meanwhile opens the course; a cancelled one is not read again', async () => {
+    current = order({ status: 'expired' });
+    await openAt('2026-11-26T05:00:00Z');
+    current = order({ status: 'confirmed' });
+    await comeBack();
+    expect(heading(UNLOCKED)).toBeTruthy();
+    const after = orderReads();
+    await tick(RETURN_READ_GAP_MS);
+    await comeBack();
+    expect(orderReads()).toBe(after);
+    cleanup();
+    reads.length = 0;
+    current = order({ status: 'cancelled', cancel_reason: 'learner' });
+    render(<EnrollOrderPage code={CODE} />);
+    await tick(0);
+    await comeBack();
+    expect(orderReads()).toBe(1);
   });
 });
 
