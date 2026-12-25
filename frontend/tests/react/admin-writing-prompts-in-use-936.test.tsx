@@ -42,14 +42,14 @@ function makePrompt() {
   };
 }
 
-function promptInUseError() {
+function promptInUseError(lastSavedAt: string | null = '2026-12-23T08:00:00Z') {
   const err = new Error('2 học viên có bài đang viết dở theo đề này.') as Error & { status: number; detail: unknown };
   err.status = 409;
   err.detail = {
     code: 'prompt_in_use',
     assigned: 1,
     self_practice: 2,
-    last_saved_at: '2026-12-23T08:00:00Z',
+    last_saved_at: lastSavedAt,
     message: '3 học viên có bài đang viết dở theo đề này.',
   };
   return err;
@@ -144,6 +144,19 @@ describe('Mục 936 · D-1210 — AdminWritingPrompts in-use confirmation dialog
       prompt_image_public_id: 'prompts/new2.png',
       confirm_in_progress: true,
     });
+  });
+
+  it('leaves the date out when no draft was ever saved', async () => {
+    const get = vi.fn(async (url: string) => ({ prompts: url.includes('is_active=false') ? [] : [makePrompt()] }));
+    const patch = vi.fn(async () => { throw promptInUseError(null); });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, patch, post: vi.fn(), upload: vi.fn() } });
+
+    render(<AdminWritingPrompts />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Sửa prompt' }));
+    fireEvent.change(await screen.findByLabelText(/Đề bài/), { target: { value: 'Edited while learners have only opened it.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu đề' }));
+
+    expect(await screen.findByText(/3 học viên có bài đang viết dở theo đề này\. Nếu lưu/)).toBeTruthy();
   });
 
   it('still discards uploaded image on unrelated 409 error', async () => {

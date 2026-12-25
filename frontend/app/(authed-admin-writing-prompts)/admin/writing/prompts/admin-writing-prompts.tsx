@@ -95,10 +95,11 @@ function parsePromptInUseDetail(caught: unknown): Omit<InUseConfirm, 'uploaded'>
   return { assigned, selfPractice, lastSavedAt };
 }
 
+/** '' when no draft was ever saved: the dialog then leaves the date out. */
 function formatInUseDate(value: string | null) {
-  if (!value) return 'chưa rõ';
+  if (!value) return '';
   const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return 'chưa rõ';
+  if (Number.isNaN(parsed.getTime())) return '';
   return new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric' }).format(parsed);
 }
 
@@ -387,6 +388,7 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
   const copy = actionCopy(confirming);
 
   const Shell = embedded ? 'div' : 'main';
+  const savedOn = formatInUseDate(inUseConfirm?.lastSavedAt ?? null);
   return <Shell className="awp-shell">
     {!embedded ? (
       <header className="awp-header">
@@ -463,7 +465,7 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
     <Dialog
       open={inUseConfirm !== null}
       title="Đề đang có bài viết dở"
-      description={inUseConfirm ? `${inUseConfirm.assigned + inUseConfirm.selfPractice} học viên có bài đang viết dở theo đề này, lần lưu gần nhất ngày ${formatInUseDate(inUseConfirm.lastSavedAt)}. Nếu lưu, bài của họ sẽ được chấm theo đề mới, và họ chỉ thấy đề mới khi tải lại trang. Muốn giữ đề cũ cho họ thì huỷ và tạo đề mới.` : undefined}
+      description={inUseConfirm ? `${inUseConfirm.assigned + inUseConfirm.selfPractice} học viên có bài đang viết dở theo đề này${savedOn ? `, lần lưu gần nhất ngày ${savedOn}` : ''}. Nếu lưu, bài của họ sẽ được chấm theo đề mới, và họ chỉ thấy đề mới khi tải lại trang. Muốn giữ đề cũ cho họ thì huỷ và tạo đề mới.` : undefined}
       onClose={() => { if (!busy) void cancelInUseConfirm(); }}
       busy={busy}
       actions={<><button className="adm-btn-secondary" type="button" onClick={() => void cancelInUseConfirm()} disabled={busy}>Huỷ</button><button className="adm-btn-primary" type="button" onClick={() => { if (!inUseConfirm) return; const reused = inUseConfirm.uploaded; setInUseConfirm(null); void savePrompt(true, reused); }} disabled={busy}>{busy ? 'Đang lưu…' : 'Vẫn lưu'}</button></>}

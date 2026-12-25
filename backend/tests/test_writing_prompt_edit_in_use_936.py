@@ -16,6 +16,19 @@ _INSTR_USER = {"id": "00000000-0000-0000-0000-00000000cccc", "role": "instructor
 _PROMPT_ID = "00000000-0000-0000-0000-00000000bbbb"
 
 
+# Columns that exist in the database: a select of any other column fails there.
+_COLUMNS = {
+    "writing_drafts": {
+        "id", "assignment_id", "student_id", "draft_text", "word_count",
+        "created_at", "updated_at", "paste_events",
+    },
+    "writing_self_practice_sessions": {
+        "id", "student_id", "user_id", "prompt_id", "status", "draft_text", "word_count",
+        "started_at", "submitted_at", "created_at", "updated_at",
+    },
+}
+
+
 class _FakeQuery:
     def __init__(self, db: "_FakeDB", table: str):
         self.db = db
@@ -25,7 +38,11 @@ class _FakeQuery:
         self.payload: dict | None = None
         self._range: tuple[int, int] | None = None
 
-    def select(self, _cols: str):
+    def select(self, cols: str):
+        known = _COLUMNS.get(self.table)
+        unknown = {c.strip() for c in cols.split(",")} - known if known else set()
+        if unknown:
+            raise RuntimeError(f"column {self.table}.{sorted(unknown)} does not exist")
         self.op = "select"
         return self
 
@@ -127,6 +144,8 @@ def test_prompt_content_changed_normalizes_crlf_and_image_switch():
     )
     assert prompt_content_changed(current, {"prompt_text": "Line 1\r\nLine 2 here."}) is False
     assert prompt_content_changed(current, {"title": "New title only"}) is False
+    # The admin form sends the text trimmed.
+    assert prompt_content_changed({**current, "prompt_text": "Line 1\nLine 2 here.\n"}, {"prompt_text": "Line 1\nLine 2 here."}) is False
     assert prompt_content_changed(current, {"prompt_text": "Line 1\nChanged line."}) is True
     # Switching task1_academic -> task2 clears image implicitly, counts as changed
     assert prompt_content_changed(current, {"task_type": "task2"}) is True
@@ -152,6 +171,22 @@ def test_count_in_progress_pages_past_1000_rows():
     assert counts["assigned"] == 1005
     assert counts["self_practice"] == 3
     assert counts["last_saved_at"] == "2026-12-21T03:00:00Z"
+
+
+def test_last_saved_at_is_the_draft_clock_not_the_assignment_row():
+    db = _FakeDB({
+        "writing_assignments": [
+            {"id": "a-1", "prompt_id": _PROMPT_ID, "status": "in_progress", "started_at": "2026-12-20T01:00:00Z", "updated_at": "2026-12-25T02:00:00Z"},
+            {"id": "a-2", "prompt_id": _PROMPT_ID, "status": "in_progress", "started_at": "2026-12-24T01:00:00Z", "updated_at": "2026-12-25T03:00:00Z"},
+        ],
+        "writing_drafts": [
+            {"assignment_id": "a-1", "draft_text": "Some words", "updated_at": "2026-12-20T01:30:00Z"},
+        ],
+        "writing_self_practice_sessions": [],
+    })
+    assert count_in_progress_for_prompt(db, _PROMPT_ID) == {
+        "assigned": 2, "self_practice": 0, "last_saved_at": "2026-12-20T01:30:00Z",
+    }
 
 
 # ── Admin route (/admin/writing/prompts/{id}) ────────────────────────
@@ -222,7 +257,7 @@ def test_admin_edit_same_text_crlf_and_pending_unopened_skip_prompt():
             {"id": "a-pending", "prompt_id": _PROMPT_ID, "status": "pending", "started_at": None, "updated_at": "2026-12-22T10:00:00Z"},
         ],
         "writing_drafts": [
-            {"assignment_id": "a-pending", "essay_text": "   ", "word_count": 0, "updated_at": "2026-12-22T10:00:00Z"},
+            {"assignment_id": "a-pending", "draft_text": "   ", "word_count": 0, "updated_at": "2026-12-22T10:00:00Z"},
         ],
         "writing_self_practice_sessions": [],
     })
@@ -298,7 +333,7 @@ def test_instructor_owned_returns_409_then_200_with_confirm_not_in_whitelist():
             {"id": "a-1", "prompt_id": _PROMPT_ID, "status": "pending", "started_at": None, "updated_at": "2026-12-22T10:00:00Z"},
         ],
         "writing_drafts": [
-            {"assignment_id": "a-1", "essay_text": "Draft started", "word_count": 2, "updated_at": "2026-12-23T11:00:00Z"},
+            {"assignment_id": "a-1", "draft_text": "Draft started", "word_count": 2, "updated_at": "2026-12-23T11:00:00Z"},
         ],
         "writing_self_practice_sessions": [],
     })
