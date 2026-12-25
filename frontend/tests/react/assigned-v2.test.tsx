@@ -83,6 +83,7 @@ afterEach(() => {
   vi.useRealTimers();
   push.mockReset();
   assign.mockReset();
+  sessionStorage.clear();
   admission.mockClear();
   Object.defineProperty(window, 'location', { configurable: true, value: REAL_LOCATION });
 });
@@ -299,7 +300,79 @@ it('self-practice: Speaking creates a plain session (no class item) and opens th
     : { skill: 'speaking', launch: { session_params: { mode: 'practice', part: 1, topic: 'T1' } } }));
   fireEvent.click(within(overdue).getByRole('button', { name: 'Tự luyện bài này' }));
   await waitFor(() => expect(push).toHaveBeenCalledWith('/practice/session?session_id=sess-1'));
-  expect(post).toHaveBeenCalledWith('/sessions', { mode: 'practice', part: 1, topic: 'T1' });
+  expect(post).toHaveBeenCalledWith('/sessions', { mode: 'practice', part: 1, topic: 'T1', client_session_id: expect.stringMatching(UUID_V4) });
+});
+
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/** A server that keeps one session per id and can lose the answer after creating it. */
+function speakingServer(loseAnswers: number) {
+  const sessions: string[] = [];
+  let left = loseAnswers;
+  post.mockImplementation(async (url: string, body?: { client_session_id?: string }) => {
+    if (url !== '/sessions') return { skill: 'speaking', launch: { session_params: { mode: 'practice', part: 1, topic: 'T1' } } };
+    const id = body?.client_session_id || `server-${sessions.length + 1}`;
+    if (!sessions.includes(id)) sessions.push(id);
+    if (left > 0) { left -= 1; throw new Error('Failed to fetch'); }
+    return { id };
+  });
+  return sessions;
+}
+const speakingRows = () => payload([
+  item('sp1', 'overdue', 'self_practice', { skill: 'speaking', due: PAST }),
+  item('sp2', 'overdue', 'self_practice', { skill: 'speaking', due: PAST }),
+]);
+const selfPracticeButtons = async () => within(await screen.findByRole('region', { name: 'Quá hạn' }))
+  .getAllByRole('button', { name: 'Tự luyện bài này' });
+
+it('self-practice: a lost answer then another press opens the one session the server made', async () => {
+  mount(speakingRows());
+  const sessions = speakingServer(2);
+  fireEvent.click((await selfPracticeButtons())[0]);
+  await waitFor(() => expect(window.showToast).toHaveBeenCalledTimes(1));
+  fireEvent.click((await selfPracticeButtons())[0]);
+  await waitFor(() => expect(window.showToast).toHaveBeenCalledTimes(2));
+  fireEvent.click((await selfPracticeButtons())[0]);
+  await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
+  expect(sessions).toHaveLength(1);
+  expect(push).toHaveBeenCalledWith(`/practice/session?session_id=${sessions[0]}`);
+});
+
+it('self-practice: the id outlives a page reload', async () => {
+  mount(payload([]));
+  const sessions = speakingServer(1);
+  const deps = { accountId: 'learner-1', router: { push }, isCurrent: () => true };
+  const load = async () => { vi.resetModules(); return import('@/app/(authed-my-class)/course/assigned/assigned-v2-open'); };
+  await expect((await load()).openSelfPractice('sp1', deps)).rejects.toThrow('Failed to fetch');
+  await (await load()).openSelfPractice('sp1', deps);
+  expect(sessions).toHaveLength(1);
+  expect(push).toHaveBeenCalledTimes(1);
+});
+
+it('self-practice: another item, another account or a new press after opening asks for a new session', async () => {
+  mount(speakingRows());
+  const sessions = speakingServer(1);
+  fireEvent.click((await selfPracticeButtons())[0]);
+  await waitFor(() => expect(window.showToast).toHaveBeenCalledTimes(1));
+  fireEvent.click((await selfPracticeButtons())[1]);
+  await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
+  expect(sessions).toHaveLength(2);
+  const answers = post;
+  cleanup();
+
+  mount(speakingRows(), '', <AssignedV2 accountId="learner-2" />);
+  post.mockImplementation(answers.getMockImplementation()!);
+  fireEvent.click((await selfPracticeButtons())[0]);
+  await waitFor(() => expect(push).toHaveBeenCalledTimes(2));
+  expect(sessions).toHaveLength(3);
+  cleanup();
+
+  mount(speakingRows(), '', <AssignedV2 accountId="learner-2" />);
+  post.mockImplementation(answers.getMockImplementation()!);
+  fireEvent.click((await selfPracticeButtons())[0]);
+  await waitFor(() => expect(push).toHaveBeenCalledTimes(3));
+  expect(sessions).toHaveLength(4);
+  expect(new Set(sessions).size).toBe(4);
 });
 
 it('self-practice: an empty Speaking topic is refused before any session is created', async () => {
