@@ -7,7 +7,7 @@ import { useState } from 'react';
 
 import { useLearnerMe } from '@/components/learner/learner-frame';
 import { FilterBar, FilterChoices, FilterSelect, ListError, ListLoading, NoMatch, PagedList, PracticeList, PracticeListFrame } from '@/components/learner/practice-list/practice-list';
-import { useListLoad } from '@/components/learner/practice-list/use-list-load';
+import { useListLoad, type ListLoad } from '@/components/learner/practice-list/use-list-load';
 import { useListQuery, type ListQuery } from '@/components/learner/practice-list/use-list-query';
 import { Button } from '@/components/ui/button';
 import { ChoiceGroup } from '@/components/ui/choice-group';
@@ -33,8 +33,9 @@ async function readTopics(signal: AbortSignal): Promise<Topic[]> {
   return rows as Topic[];
 }
 
-function TopicList({ accountId, query, mode }: { accountId: string; query: ListQuery; mode: PracticeMode }) {
-  const { state, retry } = useListLoad(`speaking-topics:${accountId}`, readTopics);
+function TopicList({ accountId, query, mode, state, retry }: {
+  accountId: string; query: ListQuery; mode: PracticeMode; state: ListLoad<Topic[]>; retry: () => void;
+}) {
   const { busy, failure, start, discard } = useSpeakingStart(accountId);
   const [started, setStarted] = useState<string | null>(null);
 
@@ -132,6 +133,9 @@ function Body({ accountId }: { accountId: string }) {
   const profile = useLearnerMe();
   const query = useListQuery();
   const [ownOpen, setOwnOpen] = useState(false);
+  // Read beside the profile, not after it, and shown only once the profile has
+  // settled. A refused profile or another account unmounts this and drops the list.
+  const { state, retry } = useListLoad(`speaking-topics:${accountId}`, readTopics);
   if (profile.status === 'loading') return <ListLoading title="Đang tải chủ đề Speaking" />;
 
   // No permission list: let the learner try, the server decides.
@@ -166,7 +170,7 @@ function Body({ accountId }: { accountId: string }) {
         />
         <Button variant="secondary" aria-haspopup="dialog" onClick={() => setOwnOpen(true)}>Dùng đề của bạn</Button>
       </div>
-      <TopicList accountId={accountId} query={query} mode={mode} />
+      <TopicList accountId={accountId} query={query} mode={mode} state={state} retry={retry} />
       <OwnTopicDialog
         accountId={accountId}
         open={ownOpen}

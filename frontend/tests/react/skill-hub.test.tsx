@@ -45,11 +45,12 @@ vi.mock('@/lib/auth/auth-me-single-flight.mjs', () => ({
   },
   sharedAuthMe: (...args: unknown[]) => profile.sharedAuthMe(...(args as [])),
 }));
-vi.mock('next/dynamic', () => ({
-  default: () => function LazyHub({ skill, accountId }: { skill: string; accountId: string }) {
-    return <p>hub {skill} for {accountId}</p>;
-  },
-}));
+const LazyHub = vi.hoisted(() => function LazyHub({ skill, accountId }: { skill: string; accountId: string }) {
+  return <p>hub {skill} for {accountId}</p>;
+});
+vi.mock('@/components/learner/lazy-page', () => ({ lazyPage: () => LazyHub }));
+// The /reading entry still loads its hub with next/dynamic.
+vi.mock('next/dynamic', () => ({ default: () => LazyHub }));
 
 type Body = Record<string, unknown>;
 
@@ -538,7 +539,7 @@ it('HUB-V2-FRAME-1: wraps SkillHub in .av2-root + LearnerShell with active Pract
   expect(getComputedStyle(plainLink).textDecoration).toBe('underline');
 });
 
-it('HUB-V2-NO-FLASH-1: with hint=on and pending profile, renders v2 PageState without mounting classic children', async () => {
+it('HUB-V2-NO-FLASH-1: with hint=on and pending profile, opens the v2 hub at once without mounting classic children', async () => {
   const { SkillHubSwitch } = await import('@/components/learner/skill-hub/skill-hub-switch');
   const { LEARNER_V2_HINT_PREFIX } = await import('@/components/learner/skill-hub/use-learner-v2');
   window.localStorage.setItem(`${LEARNER_V2_HINT_PREFIX}learner-1`, '1');
@@ -560,8 +561,7 @@ it('HUB-V2-NO-FLASH-1: with hint=on and pending profile, renders v2 PageState wi
       <OldSpeaking />
     </SkillHubSwitch>,
   );
-  expect(view.container.querySelector('.av2-root')).toBeTruthy();
-  expect(screen.getByText('Đang mở Speaking')).toBeTruthy();
+  expect(screen.getByText('hub speaking for learner-1')).toBeTruthy();
   expect(screen.queryByText('old speaking')).toBeNull();
   expect(view.container.querySelector('aver-chrome')).toBeNull();
   expect(classicApiSpy).not.toHaveBeenCalled();
@@ -592,7 +592,7 @@ it('HUB-V2-NO-FLASH-1: hint=on resolving profile=off falls back to classic and u
   expect(profile.sharedAuthMe).toHaveBeenCalledTimes(1);
 });
 
-it('HUB-V2-NO-FLASH-1: hint=on past 4s timeout falls back to classic, and switches to hub if profile=on arrives later', async () => {
+it('HUB-V2-NO-FLASH-1: hint=on past 4s keeps the open hub, and a late profile=off still goes back to classic', async () => {
   vi.useFakeTimers();
   try {
     const { SkillHubSwitch, HUB_HINT_WAIT_MS } = await import('@/components/learner/skill-hub/skill-hub-switch');
@@ -609,17 +609,18 @@ it('HUB-V2-NO-FLASH-1: hint=on past 4s timeout falls back to classic, and switch
         <p>old writing</p>
       </SkillHubSwitch>,
     );
-    expect(screen.getByText('Đang mở Writing')).toBeTruthy();
+    expect(screen.getByText('hub writing for learner-1')).toBeTruthy();
     expect(screen.queryByText('old writing')).toBeNull();
 
     await act(async () => { await vi.advanceTimersByTimeAsync(HUB_HINT_WAIT_MS + 10); });
-    expect(screen.getByText('old writing')).toBeTruthy();
+    expect(screen.getByText('hub writing for learner-1')).toBeTruthy();
 
     await act(async () => {
-      profile.current = fullProfile('learner-1', true);
+      profile.current = fullProfile('learner-1', false);
       profile.listeners.forEach((l) => l());
     });
-    expect(screen.getByText('hub writing for learner-1')).toBeTruthy();
+    expect(screen.getByText('old writing')).toBeTruthy();
+    expect(window.localStorage.getItem(`${LEARNER_V2_HINT_PREFIX}learner-1`)).toBe('0');
   } finally {
     vi.useRealTimers();
   }

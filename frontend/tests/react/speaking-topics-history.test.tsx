@@ -117,6 +117,21 @@ describe('Chọn chủ đề Speaking', () => {
     expect(screen.queryByRole('button', { name: /Bắt đầu/ })).toBeNull();
   });
 
+  it('reads the list beside the profile, once, and shows it only when the profile is known', async () => {
+    const ready = profile.value;
+    profile.value = { status: 'loading', me: null };
+    window.history.replaceState(null, '', '/speaking?tab=partbpart');
+    const view = render(<SpeakingTopics accountId={ME} />);
+    await act(async () => {});
+    expect(getWith.mock.calls.map(([path]) => path)).toEqual(['/topics']);
+    expect(screen.queryByText('Topic 1')).toBeNull();
+    expect(screen.getByText('Đang tải chủ đề Speaking')).toBeTruthy();
+    profile.value = ready;
+    view.rerender(<SpeakingTopics accountId={ME} />);
+    expect(screen.getByText('Topic 1')).toBeTruthy();
+    expect(getWith).toHaveBeenCalledTimes(1);
+  });
+
   it('starts the row that was pressed, with the chosen way of practising', async () => {
     await openTopics('?tab=partbpart&part=2');
     expect(rows()).toHaveLength(1);

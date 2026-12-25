@@ -347,17 +347,19 @@ it('HUB-V2-NO-FLASH-1: hard refresh via SSR + hydrateRoot holds loading shell ac
       await Promise.resolve();
     });
     await waitFor(() => expect(authMeSpy).toHaveBeenCalledTimes(1));
-    expect(screen.getByText('Đang mở Speaking')).toBeTruthy();
+    // The remembered hint opens the hub at once; its data does not wait for /auth/me.
+    await screen.findByRole('region', { name: 'Lịch sử và kết quả gần đây' });
     expect(classicRenderCount).toBe(0);
     expect(classicMountCount).toBe(0);
 
-    // Phase 4: /auth/me confirms v2 -> SkillHub renders, classic never mounted or painted.
+    // Phase 4: /auth/me confirms v2 -> the same hub stays, classic never mounted or painted.
     await act(async () => {
       resolveAuthMe(makeProfile(true));
     });
     await screen.findByRole('region', { name: 'Lịch sử và kết quả gần đây' });
     expect(classicRenderCount).toBe(0);
     expect(classicMountCount).toBe(0);
+    expect(authMeSpy).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('classic speaking')).toBeNull();
     expect(errorSpy).not.toHaveBeenCalled();
   } finally {

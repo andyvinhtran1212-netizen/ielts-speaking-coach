@@ -39,6 +39,7 @@ import {
 } from '@/lib/progress-model.mjs';
 import { SKILL_HUB_HREFS } from '@/lib/skill-hub-model.mjs';
 import { START_BANDS } from '@/lib/start-flow-model.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import styles from './progress.module.css';
@@ -265,7 +266,7 @@ function ProgressContent({ accountId }: { accountId: string }) {
           let next: RowState;
           try {
             const query = skill.query ? new URLSearchParams(skill.query) : undefined;
-            const facts = skill.build(await getBrowserJson(skill.path, query, abort.signal));
+            const facts = skill.build(await withDeadline(getBrowserJson(skill.path, query, abort.signal)));
             next = facts ? { kind: 'ready', facts } : { kind: 'error', expired: false };
           } catch (error) {
             next = { kind: 'error', expired: isContentExpired(error) };

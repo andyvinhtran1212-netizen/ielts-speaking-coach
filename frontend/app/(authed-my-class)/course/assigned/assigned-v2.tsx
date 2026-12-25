@@ -33,6 +33,7 @@ import { getBrowserJson } from '@/lib/browser-api';
 import { openClassAssignment } from '@/lib/class-assignment-open';
 import { assignedCardLabel, COURSES_TAB_HREF, LESSONS_HASH } from '@/lib/course-hub-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { av2FontClass } from '@/styles/av2/fonts';
 
@@ -319,7 +320,7 @@ export function AssignedV2({ accountId }: { accountId: string }) {
     if (stale()) return;
     if (!ok) { setPhase({ kind: 'error' }); return; }
     try {
-      const raw: unknown = await getBrowserJson('/api/student/assigned', undefined, controller.signal);
+      const raw: unknown = await withDeadline(getBrowserJson('/api/student/assigned', undefined, controller.signal));
       if (stale()) return;
       const assigned = normalizeAssigned(raw);
       if (!assigned) { setPhase({ kind: 'error' }); return; }

@@ -1,11 +1,11 @@
 'use client';
 
-import dynamic from 'next/dynamic';
 import type { ReactNode } from 'react';
 
+import { lazyPage } from '@/components/learner/lazy-page';
 import { LearnerPageSwitch } from '@/components/learner/learner-page-switch';
 
-const TestsHubV2 = dynamic(() => import('./tests-hub-v2').then((m) => m.TestsHubV2), { ssr: false });
+const TestsHubV2 = lazyPage(() => import('./tests-hub-v2').then((m) => m.TestsHubV2));
 
 /** `/tests` (LEARNERCORE-0063 FR-086): the old page unless learner_v2 is on. */
 export function TestsTreeSwitch({ children }: { children: ReactNode }) {

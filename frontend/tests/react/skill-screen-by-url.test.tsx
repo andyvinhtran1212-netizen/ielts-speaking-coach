@@ -11,8 +11,8 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
   usePathname: () => '/writing/dashboard',
 }));
-vi.mock('next/dynamic', () => ({
-  default: () => function LazyHub({ skill, accountId }: { skill: string; accountId: string }) {
+vi.mock('@/components/learner/lazy-page', () => ({
+  lazyPage: () => function LazyHub({ skill, accountId }: { skill: string; accountId: string }) {
     return <p>hub {skill} for {accountId}</p>;
   },
 }));
