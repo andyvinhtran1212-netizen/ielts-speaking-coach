@@ -138,7 +138,9 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
   const queryRef = useRef(query);
   queryRef.current = query;
 
-  const loadDetail = useCallback(async () => {
+  // `keepOnError`: a failed reload leaves the profile on screen (the care-notes
+  // tab may hold unsent text) and only says the summary was not refreshed.
+  const loadDetail = useCallback(async ({ keepOnError = false }: { keepOnError?: boolean } = {}) => {
     // Only the newest read is shown: an older answer (another profile, or a
     // reload overtaken by a later one) is dropped.
     // A reload asked for by the previous profile (an old write's answer) starts
@@ -156,9 +158,13 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
     } catch (caught) {
       if (id !== detailSeq.current || learnerRef !== learnerRefNow.current) return;
       console.warn('[admin-learner-profile] detail load failed', caught);
+      if (keepOnError) {
+        setBanner({ kind: 'error', text: 'Chưa đọc lại được phần tóm tắt ở đầu hồ sơ. Tải lại trang để xem bản mới.' });
+        return;
+      }
       setErrorFor({ ref: learnerRef, text: (caught as { status?: number })?.status === 404 ? 'Không tìm thấy học viên này.' : messageOf(caught) });
     }
-  }, [learnerRef]);
+  }, [learnerRef, setBanner]);
 
   const loadOverview = useCallback(async () => {
     if (learnerRef !== learnerRefNow.current) return;
@@ -322,9 +328,12 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
       {tab === 'khoa-va-quyen' ? (
         <LearnerAccessTab learnerRef={learnerRef} detail={detail} reloadKey={accessReload} onChanged={async (next) => { if (next) setBanner(next); await loadDetail(); }} />
       ) : tab === 'hoc-tap' ? (
-        <LearnerAttemptsTab learnerRef={learnerRef} />
+        <LearnerAttemptsTab
+          learnerRef={learnerRef}
+          showSpeakingProgress4w={admin?.role !== 'instructor'}
+        />
       ) : tab === 'ghi-chu' ? (
-        <LearnerCareNotesTab key={learnerRef} learnerRef={learnerRef} focusSignal={careNoteFocus} />
+        <LearnerCareNotesTab key={learnerRef} learnerRef={learnerRef} focusSignal={careNoteFocus} onChanged={() => loadDetail({ keepOnError: true })} />
       ) : tab === 'nhat-ky' ? (
         <LearnerLogTab learnerRef={learnerRef} />
       ) : tab !== 'tong-quan' ? (

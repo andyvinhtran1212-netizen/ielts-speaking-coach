@@ -13,6 +13,7 @@
 
 import { createActiveTimer } from './course-active-timer.js';
 import { formatCourseExplanation } from './course-explanation-format.js';
+import { mergeDrafts, wireDraft, wireText } from './course-writing-merge.js';
 
 const esc = (s) => (typeof window !== 'undefined' && window.WC && window.WC.escapeHtml)
   ? window.WC.escapeHtml(s)
@@ -85,6 +86,15 @@ export const isFormOnly = (g) => g && g.ok === true
  */
 export const PUSH_DELAY_MS = 1500;
 
+/** Chưa đọc được nháp trên máy chủ thì bao lâu thử đọc lại. */
+export const REREAD_DELAY_MS = 15000;
+
+/**
+ * Quá chừng này từ lần cuối nói chuyện được với máy chủ thì phải đọc lại trước
+ * khi gửi: thẻ để mở qua đêm không biết máy khác đã viết tiếp.
+ */
+export const FRESH_MS = 60000;
+
 /** Khoá bản nháp — theo BANK, để hai bài khác nhau không đè nhau. */
 /**
  * Khoá bản nháp — theo BANK **và** NGƯỜI DÙNG.
@@ -98,7 +108,19 @@ export const draftKey = (bankId, userId, itemId, attemptNo = 1) =>
   'cw:' + (userId || 'anon') + ':' + bankId + (itemId ? ':' + itemId : '')
     + (Number(attemptNo) > 1 ? ':a' + Number(attemptNo) : '');
 
-export function createWriting({ api, storage, userId, now = () => Date.now() }) {
+/** Bản máy chủ đã nhận, và bản vừa bị thay: khoá riêng, khoá nháp giữ nguyên hình dạng. */
+export const ackedKey = (key) => 'cwack:' + key.slice(3);
+export const backupKey = (key) => 'cwbak:' + key.slice(3);
+
+/**
+ * `onMerge(qids)`: nháp của các câu này vừa đổi vì đọc lại máy chủ — trang vẽ
+ * lại chúng. `focusedQid()`: câu đang có con trỏ — không ghi vào đó.
+ * `onStale('submitted' | 'attempt', { unsent })`: phần này đã nộp, hoặc đã sang lượt khác, ở
+ * nơi khác — trang gọi lại `load()`.
+ */
+export function createWriting({
+  api, storage, userId, now = () => Date.now(), onMerge = null, onStale = null, focusedQid = () => null,
+}) {
   let bankId = null;
   let questions = [];
   let submitted = false;
@@ -118,6 +140,24 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
   // tự là 600 request.
   let pushTimer = null;
   let lastPushed = '';
+  // Bản máy chủ đã nhận, theo thẻ này. `null` = chưa biết (nháp có từ trước khi
+  // có dấu này). Chỉ đổi khi máy chủ TRẢ LỜI, không phải lúc gửi.
+  let acked = null;
+  // Câu có hai bản khác nhau, chờ học viên chọn: {mã câu: chữ của máy chủ}.
+  let conflicts = {};
+  // Máy chủ báo không đọc được nháp: gửi lúc này có thể đè bản mới hơn của máy
+  // khác mà không ai biết. Chữ vẫn lưu trong máy, và vẫn nộp được.
+  let unread = false;
+  let rereadTimer = null;
+  // Lần cuối biết chắc máy chủ đang giữ gì. 0 = phải đọc lại trước khi gửi.
+  let contactAt = 0;
+  // Đã nộp hoặc sang lượt khác ở nơi khác: thôi gửi cho tới lượt nạp sau.
+  let stale = false;
+  let submitting = false;
+  // Số lượt gửi nháp đang bay, và lượt nạp hiện hành.
+  let inFlight = 0;
+  let epoch = 0;
+  let lastSaved = null;
   // Các lượt lưu tự động NỐI ĐUÔI nhau. Bắn song song thì hai request có thể
   // tới máy chủ ngược thứ tự, và bản `upsert` đến sau kéo bản dự phòng LÙI về
   // nội dung cũ — `lastPushed` khi ấy vẫn là bản mới nên không có lần gửi lại,
@@ -134,59 +174,186 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
   let disposed = false;
   const activeTimer = createActiveTimer(now);
 
-  function loadDraft() {
-    if (!storage) return {};
-    try { return JSON.parse(storage.getItem(
-      draftKey(bankId, userId, itemId, attemptNo)) || '{}') || {}; }
-    catch (e) { return {}; }
+  const key = () => draftKey(bankId, userId, itemId, attemptNo);
+  const qids = () => questions.map((q) => q.qid);
+  const conflictQids = () => qids().filter((qid) => qid in conflicts);
+
+  function readJson(name) {
+    if (!storage) return null;
+    try {
+      const value = JSON.parse(storage.getItem(name) || 'null');
+      return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+    } catch (e) { return null; }
   }
 
-  function saveDraft() {
-    if (!storage || submitted) return;   // đã nộp thì nháp không còn nghĩa
-    try { storage.setItem(draftKey(bankId, userId, itemId, attemptNo), JSON.stringify(draft)); }
-    catch (e) { /* trình duyệt chặn lưu — vẫn viết và nộp được */ }
+  const drop = (name) => {
+    if (!storage) return;
+    try { storage.removeItem(name); } catch (e) { /* kệ */ }
+  };
+
+  /** Dấu "máy chủ đã nhận" cho câu đang có hai bản thì bỏ: tải lại trang phải hỏi lại. */
+  function ackedToKeep() {
+    if (!acked) return null;
+    const out = { ...acked };
+    Object.keys(conflicts).forEach((qid) => { delete out[qid]; });
+    return out;
   }
 
   /**
-   * Đẩy nháp lên máy chủ — MỘT BẢN DỰ PHÒNG, không phải nguồn thật.
+   * Nháp và "bản máy chủ đã nhận" luôn được ghi thành MỘT CẶP của cùng một thẻ.
+   * Bỏ dấu trước, ghi dấu sau: hỏng giữa chừng thì nháp thành nháp chưa có dấu,
+   * và lần mở sau sẽ hỏi thay vì đoán.
+   */
+  function saveDraft() {
+    if (!storage || submitted) return;   // đã nộp thì nháp không còn nghĩa
+    drop(ackedKey(key()));
+    try {
+      const body = JSON.stringify(draft);
+      storage.setItem(key(), body);
+      lastSaved = body;
+      const mark = ackedToKeep();
+      if (mark) storage.setItem(ackedKey(key()), JSON.stringify(mark));
+    } catch (e) { /* trình duyệt chặn lưu — vẫn viết và nộp được */ }
+  }
+
+  function dropSaved() {
+    drop(key());
+    drop(ackedKey(key()));
+    drop(backupKey(key()));
+  }
+
+  /** Cất chữ vừa bị thay: mỗi câu một bản gần nhất, xoá khi nộp, không hiện trên trang. */
+  function backUp(texts) {
+    const kept = Object.entries(texts).filter(([, text]) => String(text || '').trim());
+    if (!storage || !kept.length) return;
+    try {
+      storage.setItem(backupKey(key()), JSON.stringify({
+        ...(readJson(backupKey(key())) || {}), ...Object.fromEntries(kept),
+      }));
+    } catch (e) { /* hết chỗ — bản này từng nằm trên máy chủ hoặc học viên đã bỏ nó */ }
+  }
+
+  /** Ghép nháp đang có với bản vừa đọc từ máy chủ. Trả các câu có gì đó đổi. */
+  function absorb(remote, { opening = false } = {}) {
+    const before = draft;
+    const merged = mergeDrafts({ qids: qids(), local: before, server: remote, acked: ackedToKeep() });
+    const changed = qids().filter((qid) => wireText(before[qid]) !== wireText(merged.draft[qid])
+      || (qid in conflicts) !== (qid in merged.conflicts)
+      || conflicts[qid] !== merged.conflicts[qid]);
+    if (!opening && changed.includes(focusedQid())) return null;    // không ghi vào ô đang gõ
+    // Mã câu không còn trong đề thì không nộp được nữa: cất, không xoá trắng.
+    const known = new Set(qids());
+    backUp({
+      ...Object.fromEntries(Object.entries(before).filter(([qid]) => !known.has(qid))),
+      ...merged.replaced,
+    });
+    draft = merged.draft;
+    conflicts = merged.conflicts;
+    acked = wireDraft(qids(), remote);
+    unread = false;
+    if (changed.length) armed = false;
+    lastPushed = JSON.stringify(acked);
+    saveDraft();
+    return changed;
+  }
+
+  const statePath = (item) => '/api/quiz/course/writing?bank_id=' + encodeURIComponent(bankId)
+    + (item ? '&class_item=' + encodeURIComponent(item) : '');
+
+  function scheduleReread() {
+    if (rereadTimer || disposed || submitted) return;
+    rereadTimer = setTimeout(() => { rereadTimer = null; pushDraft(); }, REREAD_DELAY_MS);
+  }
+
+  /** Đồng hồ máy bị chỉnh lùi cũng coi là đã lâu. */
+  const mustReread = () => unread || !contactAt || Math.abs(now() - contactAt) > FRESH_MS;
+
+  /**
+   * Đọc lại nháp trên máy chủ và ghép.
+   * 'same' | 'merged' = được phép gửi; 'clash' = chờ chọn bản; 'stale' = đã nộp
+   * hoặc sang lượt khác; 'later' = chưa đọc được, hoãn và tự thử lại;
+   * 'held' = đọc được bản mới hơn nhưng con trỏ đang ở đúng câu ấy, chưa ghép.
+   */
+  async function reread() {
+    const seen = epoch;
+    const askedAt = now();
+    let r = null;
+    try { r = await api.get(statePath(itemId)); } catch (e) { /* thử lại sau */ }
+    if (disposed || submitted || seen !== epoch) return 'stale';
+    // Đã nộp hoặc sang lượt khác ở nơi khác: máy chủ cũng từ chối nháp này.
+    if (r && (r.submitted || (Number(r.attempt_no) || 1) !== attemptNo)) {
+      stale = true;
+      armed = false;
+      // Chữ ở máy này mà máy chủ chưa từng nhận: trang phải nói ra, đừng để mất im lặng.
+      const mine = wireDraft(qids(), draft);
+      const unsent = Object.keys(mine).some((qid) => mine[qid] && mine[qid] !== wireText(acked?.[qid]));
+      if (onStale) onStale(r.submitted ? 'submitted' : 'attempt', { unsent });
+      return 'stale';
+    }
+    const readable = r && !r.draft_unavailable;
+    const changed = readable ? absorb((r.draft && r.draft.answers) || {}) : null;
+    if (!changed) { scheduleReread(); return readable ? 'held' : 'later'; }
+    contactAt = askedAt;
+    if (changed.length && onMerge) onMerge(changed);
+    if (conflictQids().length) return 'clash';
+    return changed.length ? 'merged' : 'same';
+  }
+
+  /**
+   * Đẩy nháp lên máy chủ.
    *
-   * ── Vì sao đảo lại so với bản đầu ──────────────────────────────────────
-   * Bản đầu cho máy chủ làm nguồn thật. Từ đó phải sinh ra số thứ tự, phép ghi
-   * nguyên tử, cờ "không đọc được"… và mỗi mảnh lại hở một đường mất bài: tải
-   * lại trang đè mất bản chưa gửi được, lượt ghi không-biết-thứ-tự đè lên bản
-   * thật, và nếu lượt gửi cuối không kịp tạo thì bản duy nhất cũng mất.
-   *
-   * Nhưng đây là tài liệu MỖI LÚC CHỈ MỘT MÁY ĐANG GÕ. Nguồn thật đúng ra phải
-   * là máy đang gõ, còn máy chủ chỉ giữ một bản để cứu ca "máy mới / vừa xoá bộ
-   * nhớ trình duyệt" — chính là ca mà tính năng sinh ra để phục vụ.
-   *
-   * Đổi lại: đồng bộ giữa hai máy là "cố gắng hết sức". Gõ ở máy A rồi sang máy
-   * B ngay khi A chưa kịp gửi thì B thấy bản cũ hơn. Chấp nhận được, và giải
-   * thích được — khác hẳn việc MẤT bài.
+   * Máy đang gõ giữ bản đầy đủ; máy chủ giữ một bản để máy khác mở tiếp được.
+   * Lượt ghi SAU CÙNG thắng ở máy chủ, nên trước khi gửi phải biết chắc bản của
+   * máy này không cũ hơn: `load()` ghép hai bên theo từng câu, và còn câu nào
+   * chờ học viên chọn, hoặc chưa đọc được bản trên máy chủ, thì KHÔNG gửi.
    *
    * Nuốt lỗi là ĐÚNG ở đây: học viên đang gõ, không có gì để nói với em ấy, và
    * bản trong máy vẫn còn nguyên.
    */
   function pushDraft({ keepalive = false } = {}) {
     if (disposed || submitted || !bankId || !ready) return Promise.resolve();
-    const send = () => {
+    const send = async () => {
       // Một lượt đã xếp hàng có thể chỉ chạy sau khi đổi tài khoản. Keepalive
       // lúc rời trang vẫn bắn ngay, trước dispose, để giữ đoạn vừa gõ.
       if (disposed && !keepalive) return null;
+      if (submitted || submitting || stale || conflictQids().length) return null;
+      if (JSON.stringify(wireDraft(qids(), draft)) === lastPushed && !unread) return null;
+      if (mustReread()) {
+        // Rời trang thì không kịp đọc rồi ghép: để chữ ở máy này, lần mở sau ghép.
+        if (keepalive || !['same', 'merged'].includes(await reread())) return null;
+        // Bấm Nộp trong lúc đang đọc lại: lượt nộp đã mang đủ chữ.
+        if (submitting) return null;
+      }
       // Chụp nội dung Ở THỜI ĐIỂM GỬI: gõ thêm trong lúc xếp hàng thì lượt này
       // phải mang bản mới nhất, không phải bản lúc nó được xếp vào hàng.
-      const body = JSON.stringify(draft);
+      const answers = wireDraft(qids(), draft);
+      const body = JSON.stringify(answers);
       if (body === lastPushed) return null;             // không có gì mới
       lastPushed = body;
       const path = '/api/quiz/course/writing/draft';
-      const payload = { bank_id: bankId, class_item: itemId, answers: { ...draft }, attempt_no: attemptNo };
-      // `keepalive` THẬT của fetch: rời trang thì request thường bị huỷ giữa
-      // chừng. Không cứu được thì cũng chỉ mất BẢN DỰ PHÒNG — bài vẫn nằm trong
-      // máy này.
-      const sent = (keepalive && api.postWith)
-        ? api.postWith(path, payload, null, { keepalive: true })
-        : api.post(path, payload);
-      return sent.catch(() => { lastPushed = ''; });    // hỏng thì lần sau gửi lại
+      const payload = { bank_id: bankId, class_item: itemId, answers, attempt_no: attemptNo };
+      // Rời trang trong lúc một lượt khác còn đang bay thì không biết lượt nào
+      // tới sau. Đánh dấu "đã nhận" lúc ấy có thể sai, và một dấu sai làm lần mở
+      // sau bỏ mất đoạn cuối. Không đánh dấu thì cùng lắm là phải hỏi.
+      const certain = !inFlight;
+      const seen = epoch;
+      const savedAs = key();
+      const sentAt = now();
+      inFlight += 1;
+      try {
+        // `keepalive` THẬT của fetch: rời trang thì request thường bị huỷ giữa
+        // chừng. Bài vẫn nằm trong máy này.
+        const result = await ((keepalive && api.postWith)
+          ? api.postWith(path, payload, null, { keepalive: true })
+          : api.post(path, payload));
+        if (certain && seen === epoch && !submitted) { markAcked(answers, savedAs); contactAt = sentAt; }
+        return result;
+      } catch (e) {
+        lastPushed = '';                                // hỏng thì lần sau gửi lại
+        // Máy chủ từ chối vì đã nộp hoặc đã sang lượt khác: đọc lại để báo.
+        if (e && e.status === 409 && seen === epoch) { contactAt = 0; scheduleReread(); }
+        return undefined;
+      } finally { inFlight -= 1; }
     };
     if (keepalive) {
       // Rời trang thì BẮN NGAY. Xếp sau một lượt còn đang bay thì trang có thể
@@ -194,7 +361,7 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
       // một request chưa tồn tại.
       //
       // RANH GIỚI ĐÃ BIẾT: nếu đúng lúc ấy có một lượt lưu tự động còn đang bay
-      // và nó tới máy chủ SAU, bản dự phòng lùi lại một nhịp. Không mất bài —
+      // và nó tới máy chủ SAU, bản trên máy chủ lùi lại một nhịp. Không mất bài —
       // bản đầy đủ vẫn nằm trong máy này, và lần mở sau sẽ đẩy lại.
       const p = Promise.resolve(send());
       pending = pending.then(() => p, () => p);
@@ -202,6 +369,17 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
     }
     pending = pending.then(send, send);
     return pending;
+  }
+
+  function markAcked(answers, savedAs) {
+    acked = answers;
+    // Thẻ khác của cùng máy có thể vừa ghi nháp của nó: dấu này không nói về bản ấy.
+    if (!storage || lastSaved === null) return;
+    try {
+      if (storage.getItem(savedAs) === lastSaved) {
+        storage.setItem(ackedKey(savedAs), JSON.stringify(ackedToKeep()));
+      }
+    } catch (e) { drop(ackedKey(savedAs)); }
   }
 
   function schedulePush() {
@@ -231,11 +409,10 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
    * nói rõ hậu quả, và nút an toàn ("đọc lại") đứng TRƯỚC.
    */
   const bar = () => {
-    const miss = missing();
     if (!armed) {
       return `<span class="cw-bar__note" id="cw-note">${noteHtml()}</span>
         <button class="av-button av-button-primary" id="cw-submit" type="button"${
-          blocking().length ? ' disabled' : ''}>Nộp phần tự luận</button>`;
+          blocking().length || conflictQids().length ? ' disabled' : ''}>Nộp phần tự luận</button>`;
     }
     return `<span class="cw-bar__note cw-bar__warn" id="cw-note">
         Nộp rồi là <strong>không sửa được nữa</strong>, và chỉ nộp được một lần.
@@ -245,8 +422,7 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
   };
 
   async function refreshState() {
-    const r = await api.get('/api/quiz/course/writing?bank_id=' + encodeURIComponent(bankId)
-      + (itemId ? '&class_item=' + encodeURIComponent(itemId) : ''));
+    const r = await api.get(statePath(itemId));
     if (!r || !r.submitted) return;
     questions = r.questions || questions;
     lab = r.sentence_lab || lab;
@@ -279,7 +455,43 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
         over ? ' disabled' : ''}>${n ? 'Gửi bài viết lại' : 'Chốt và xem đáp án'}</button>`;
   };
 
+  // ── Hai bản của cùng một câu ─────────────────────────────────────────────
+  const joinVi = (parts) => (parts.length < 2 ? parts.join('')
+    : parts.slice(0, -1).join(', ') + ' và ' + parts[parts.length - 1]);
+
+  const conflictNotice = () => {
+    const clashing = conflictQids();
+    if (!clashing.length) return '';
+    const links = clashing.map((qid, i) =>
+      `<a href="#cw-${esc(qid)}">${i ? 'câu' : 'Câu'} ${qids().indexOf(qid) + 1}</a>`);
+    return `<p class="cw-clash"><strong>${joinVi(links)} có hai bản khác nhau.</strong> Chọn bản muốn giữ.</p>`;
+  };
+
+  /** Ô viết, hoặc hai bản để chọn khi câu này được sửa khác nhau ở hai máy. */
+  const answerBox = (q, i, placeholder) => {
+    const no = i + 1;
+    if (!(q.qid in conflicts)) {
+      return `<textarea class="cw-write" data-qid="${esc(q.qid)}" rows="2"
+            aria-label="Câu trả lời cho câu ${no}"
+            placeholder="${placeholder}">${esc(draft[q.qid] || '')}</textarea>`;
+    }
+    const version = (side, title, text) => `<div class="cw-version">
+            <p class="sl-label" id="cw-${side}-${esc(q.qid)}">${title}</p>
+            <p class="cw-diff" lang="en">${esc(text)}</p>
+            <button class="av-button av-button-secondary cw-keep" type="button" data-qid="${esc(q.qid)}"
+              data-side="${side}" aria-describedby="cw-${side}-${esc(q.qid)}">Dùng bản này</button>
+          </div>`;
+    return `<div class="cw-versions" role="group" aria-label="Hai bản của câu ${no}">
+          ${version('local', 'Bản trên máy này', draft[q.qid])}
+          ${version('server', 'Bản từ máy khác', conflicts[q.qid])}
+        </div>`;
+  };
+
   const noteHtml = () => {
+    const clashing = conflictQids().length;
+    if (clashing) {
+      return `Còn <strong>${clashing}</strong> câu có hai bản chưa chọn. Chọn xong mới nộp được.`;
+    }
     const miss = missing();
     if (!miss.length) {
       return `Đã viết đủ ${questions.length}/${questions.length} câu. Đọc lại rồi nộp.`;
@@ -327,17 +539,26 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
       </div>`;
   };
 
-  function renderLabForm() {
-    const items = questions.map((q, i) => {
-      const val = draft[q.qid] || '';
-      return `<article class="cw-item" id="cw-${esc(q.qid)}">
+  const labCard = (q, i) => `<article class="cw-item" id="cw-${esc(q.qid)}">
           <span class="cw-item__no">Câu ${i + 1} · ${esc(q.subtype || '')}</span>
           ${labAsk(q, q.prompt)}
-          <textarea class="cw-write" data-qid="${esc(q.qid)}" rows="2"
-            aria-label="Câu trả lời cho câu ${i + 1}"
-            placeholder="Viết MỘT câu tiếng Anh hoàn chỉnh…">${esc(val)}</textarea>
+          ${answerBox(q, i, 'Viết MỘT câu tiếng Anh hoàn chỉnh…')}
         </article>`;
-    }).join('');
+
+  const plainCard = (q, i) => {
+    const gap = !String(draft[q.qid] || '').trim();
+    return `<article class="cw-item" id="cw-${esc(q.qid)}"${gap ? ' data-missing="false"' : ''}>
+          <span class="cw-item__no">Câu ${i + 1} · ${esc(q.subtype || '')}</span>
+          <p class="cw-item__ask">${md(q.prompt)}</p>
+          ${answerBox(q, i, 'Viết câu của bạn…')}
+        </article>`;
+  };
+
+  // Vùng này có sẵn từ đầu để trình đọc màn hình nghe được khi nó đổi chữ.
+  const clashRegion = () => `<div id="cw-clash" role="status">${conflictNotice()}</div>`;
+
+  function renderLabForm() {
+    const items = questions.map((q, i) => labCard(q, i)).join('');
     return `<div class="cw-intro">
         <h2>${esc(lab.session_id || '')} · ${esc(lab.title || 'Luyện viết câu')} — ${questions.length} câu</h2>
         <p>Mỗi bài viết <strong>một câu tiếng Anh hoàn chỉnh</strong>, giữ đúng dữ kiện và yêu cầu
@@ -346,6 +567,7 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
            ${maxRevision()} câu</strong> để nhận bản sửa tối thiểu. <strong>Lượt nộp đầu chỉ có một</strong>.</p>
       </div>
       ${labGuide()}
+      ${clashRegion()}
       <div class="cw-list">${items}</div>
       <div class="cw-bar" id="cw-bar">${bar()}</div>`;
   }
@@ -426,6 +648,8 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
     get questions() { return questions.slice(); },
     get missing() { return blocking(); },
     get draft() { return { ...draft }; },
+    /** Mã các câu có hai bản khác nhau, chưa chọn. */
+    get conflicts() { return conflictQids(); },
     get course() { return submission?.course || null; },
     /** Kho viết câu Course 5 — null với bài tự luận thường. */
     get lab() { return lab; },
@@ -438,7 +662,7 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
      * bài thì chưa có gì để xác nhận, và trang phải chỉ chỗ còn trống trước.
      */
     arm() {
-      if (submitted || blocking().length) return false;
+      if (submitted || blocking().length || conflictQids().length) return false;
       armed = true;
       return true;
     },
@@ -450,39 +674,48 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
       bankId = id;
       armed = false;
       revision = {};
-      const r = await api.get('/api/quiz/course/writing?bank_id=' + encodeURIComponent(id)
-        + (assignmentItemId ? '&class_item=' + encodeURIComponent(assignmentItemId) : ''));
+      const askedAt = now();
+      const r = await api.get(statePath(assignmentItemId));
+      // Lượt cũ còn đang bay không được đánh dấu gì cho lượt vừa nạp.
+      epoch += 1;
+      acked = null;
+      conflicts = {};
+      unread = false;
+      stale = false;
+      contactAt = askedAt;
+      lastSaved = null;
+      if (rereadTimer) { clearTimeout(rereadTimer); rereadTimer = null; }
       itemId = (r && r.item_id) || null;
       attemptNo = Number(r && r.attempt_no) || 1;
       questions = (r && r.questions) || [];
       lab = (r && r.sentence_lab) || null;
       submitted = !!(r && r.submitted);
       submission = (r && r.submission) || null;
-      // Nộp rồi thì bản nháp là rác — và giữ nó lại chỉ để một ngày nào đó
-      // hiện lên đè lên bài đã chấm.
-      // MÁY NÀY THẮNG khi nó có nội dung.
-      //
-      // Bản trên máy chủ chỉ là DỰ PHÒNG, và chỉ được đọc ra khi máy này trống
-      // — đúng ca tính năng sinh ra để phục vụ (máy mới, vừa xoá bộ nhớ trình
-      // duyệt). Ưu tiên máy chủ thì một bản gõ dở chưa kịp gửi sẽ bị xoá ngay
-      // lần tải lại trang kế tiếp, và đó là mất bài thật.
-      //
-      // Đọc hỏng cũng rơi vào cùng nhánh này: không có bản dự phòng để lấy thì
-      // dùng bản trong máy. Không cần một cờ riêng cho ca ấy nữa.
-      const local = submitted ? {} : loadDraft();
-      const remote = (!submitted && r && r.draft && r.draft.answers) || null;
-      draft = Object.keys(local).length ? local : { ...(remote || {}) };
       ready = true;
       activeTimer.reset();
-      if (!submitted) {
-        saveDraft();
-        // Máy này có bài mà bản dự phòng khác đi (hoặc chưa có) thì gửi lên
-        // ngay: chờ tới lần gõ kế tiếp là để trống một khoảng không ai đỡ.
-        lastPushed = JSON.stringify(remote || {});
-        if (Object.keys(local).length) pushDraft();
-      }
-      if (submitted && storage) {
-        try { storage.removeItem(draftKey(bankId, userId, itemId, attemptNo)); } catch (e) { /* kệ */ }
+      if (submitted) {
+        // Nộp rồi thì bản nháp là rác — và giữ nó lại chỉ để một ngày nào đó
+        // hiện lên đè lên bài đã chấm.
+        draft = {};
+        dropSaved();
+      } else {
+        // Ghép theo TỪNG CÂU, không chọn cả bản. "Máy này luôn thắng" từng làm
+        // mở lại laptop là đè mất đoạn viết tiếp trên điện thoại.
+        draft = readJson(key()) || {};
+        acked = readJson(ackedKey(key()));
+        unread = !!(r && r.draft_unavailable);
+        if (!questions.length) {
+          // Không có đề thì không so được gì; giữ nguyên bản trong máy.
+          lastPushed = JSON.stringify({});
+        } else if (unread) {
+          saveDraft();
+          scheduleReread();
+        } else {
+          absorb((r && r.draft && r.draft.answers) || {}, { opening: true });
+          // Máy này còn chữ chưa gửi thì gửi ngay: chờ tới lần gõ kế tiếp là để
+          // trống một khoảng không ai đỡ.
+          pushDraft();
+        }
       }
       return { submitted, count: questions.length };
     },
@@ -508,11 +741,29 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
     dispose() {
       disposed = true;
       if (pushTimer) { clearTimeout(pushTimer); pushTimer = null; }
+      if (rereadTimer) { clearTimeout(rereadTimer); rereadTimer = null; }
+    },
+
+    /**
+     * Giữ một trong hai bản của câu `qid`: 'local' (máy này) hay 'server' (máy
+     * khác). Bản kia được cất lại. Chọn hết mới gửi nháp.
+     */
+    choose(qid, side) {
+      if (submitted || !(qid in conflicts)) return false;
+      const theirs = conflicts[qid];
+      backUp({ [qid]: side === 'server' ? draft[qid] : theirs });
+      if (side === 'server') draft[qid] = theirs;
+      delete conflicts[qid];
+      armed = false;
+      saveDraft();
+      pushDraft();
+      return true;
     },
 
     /** Ghi một câu vào nháp. Trả về số câu còn thiếu. */
     write(qid, text) {
       if (submitted) return missing().length;
+      if (qid in conflicts) return missing().length;   // câu này đang chờ chọn bản
       draft[qid] = text;
       // Sửa bài thì lời xác nhận vừa rồi nói về một bài KHÁC. Về bước một.
       armed = false;
@@ -534,16 +785,32 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
       if (submitted) return { already: true };
       const miss = blocking();
       if (miss.length) return { missing: miss };
+      if (conflictQids().length) return { conflicts: conflictQids() };
       if (!armed) return { needsConfirm: true };
+      // Lượt nộp chỉ có một: đừng tiêu nó cho bản cũ khi máy khác đã viết tiếp.
+      // Không đọc được thì vẫn cho nộp — học viên đang nhìn đúng bài mình nộp.
+      if (mustReread() && !unread) {
+        const found = await reread();
+        if (submitted || found === 'stale') return { stale: true };
+        if (found === 'clash') return { conflicts: conflictQids() };
+        if (submitting) return { already: true };       // bấm hai lần lúc đang đọc lại
+        if (found === 'held') armed = false;            // biết có bản mới: chưa được nộp bản cũ
+        if (found === 'merged' || found === 'held') return { changed: true };
+        if (!armed) return { needsConfirm: true };      // vừa sửa bài, phải xác nhận lại
+      }
       const answers = {};
       questions.forEach((q) => { answers[q.qid] = String(draft[q.qid] || '').trim(); });
-      const r = await api.post('/api/quiz/course/writing', {
-        bank_id: bankId,
-        class_item: itemId,
-        answers,
-        duration_sec: activeTimer.seconds(),
-        attempt_no: attemptNo,
-      });
+      submitting = true;
+      let r;
+      try {
+        r = await api.post('/api/quiz/course/writing', {
+          bank_id: bankId,
+          class_item: itemId,
+          answers,
+          duration_sec: activeTimer.seconds(),
+          attempt_no: attemptNo,
+        });
+      } finally { submitting = false; }
       submitted = true;
       submission = r;
       activeTimer.setActive(false);
@@ -553,9 +820,7 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
         // bản chấm vừa nhận; lượt nộp đã chốt rồi.
         try { await refreshState(); } catch (e) { /* giữ kết quả POST */ }
       }
-      if (storage) {
-        try { storage.removeItem(draftKey(bankId, userId, itemId, attemptNo)); } catch (e) { /* kệ */ }
-      }
+      dropSaved();
       return { graded: r };
     },
 
@@ -600,17 +865,7 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
     /** Màn VIẾT. */
     renderForm() {
       if (lab) return renderLabForm();
-      const items = questions.map((q, i) => {
-        const val = draft[q.qid] || '';
-        const gap = !String(val).trim();
-        return `<article class="cw-item" id="cw-${esc(q.qid)}"${gap ? ' data-missing="false"' : ''}>
-          <span class="cw-item__no">Câu ${i + 1} · ${esc(q.subtype || '')}</span>
-          <p class="cw-item__ask">${md(q.prompt)}</p>
-          <textarea class="cw-write" data-qid="${esc(q.qid)}" rows="2"
-            aria-label="Câu trả lời cho câu ${i + 1}"
-            placeholder="Viết câu của bạn…">${esc(val)}</textarea>
-        </article>`;
-      }).join('');
+      const items = questions.map(plainCard).join('');
       return `<div class="cw-intro">
           <h2>Phần tự luận — ${questions.length} câu</h2>
           <p>Viết hết các câu rồi bấm nộp. Máy soát <strong>ngữ pháp và chính tả</strong>
@@ -619,9 +874,20 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
              <strong>không làm câu bị tính là sai</strong>.
              <strong>Chỉ nộp được một lần</strong>, nên viết xong hãy đọc lại.</p>
         </div>
+        ${clashRegion()}
         <div class="cw-list">${items}</div>
         <div class="cw-bar" id="cw-bar">${bar()}</div>`;
     },
+
+    /** Một thẻ câu — trang thay đúng thẻ ấy, không dựng lại ô đang gõ ở câu khác. */
+    renderCard(qid) {
+      const i = qids().indexOf(qid);
+      if (i < 0) return '';
+      return lab ? labCard(questions[i], i) : plainCard(questions[i], i);
+    },
+
+    /** Lời báo "có hai bản khác nhau", rỗng khi không có. */
+    renderConflictNotice() { return conflictNotice(); },
 
     /** Cả thanh nộp — bước một hoặc bước xác nhận. Trang vẽ lại nó sau mỗi phím. */
     renderBar() { return bar(); },

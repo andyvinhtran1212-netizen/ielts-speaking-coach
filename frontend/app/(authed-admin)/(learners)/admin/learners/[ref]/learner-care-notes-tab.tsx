@@ -23,9 +23,11 @@ type CareNoteItem = ReturnType<typeof normalizeCareNotes>['items'][number];
 export function LearnerCareNotesTab({
   learnerRef,
   focusSignal = 0,
+  onChanged,
 }: {
   learnerRef: string;
   focusSignal?: number;
+  onChanged?: () => Promise<void> | void;
 }) {
   const [items, setItems] = useState<CareNoteItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -116,6 +118,7 @@ export function LearnerCareNotesTab({
       setNextAction('');
       setDueOn('');
       await loadNotes();
+      await onChanged?.();
     } catch (caught) {
       const classified = classifyCareNoteError(caught, 'create');
       if (classified.kind === 'validation') {
@@ -128,10 +131,16 @@ export function LearnerCareNotesTab({
         setDueOn('');
         setNotice({ kind: 'error', text: classified.text });
         await loadNotes();
+        await onChanged?.();
+      } else if (classified.kind === 'uncertain') {
+        setNotice({ kind: 'error', text: classified.text });
+        await loadNotes();
+        await onChanged?.();
       } else {
         setNotice({ kind: 'error', text: classified.text });
         if (classified.kind === 'reload') {
           await loadNotes();
+          await onChanged?.();
         }
       }
     } finally {
@@ -169,6 +178,7 @@ export function LearnerCareNotesTab({
       });
       setEditingId(null);
       await loadNotes();
+      await onChanged?.();
     } catch (caught) {
       const classified = classifyCareNoteError(caught, 'patch');
       if (classified.kind === 'validation') {
@@ -179,11 +189,17 @@ export function LearnerCareNotesTab({
         setEditingId(null);
         setNotice({ kind: 'error', text: classified.text });
         await loadNotes();
+        await onChanged?.();
+      } else if (classified.kind === 'uncertain') {
+        setNotice({ kind: 'error', text: classified.text });
+        await loadNotes();
+        await onChanged?.();
       } else {
         setNotice({ kind: 'error', text: classified.text });
         if (classified.kind === 'reload') {
           setEditingId(null);
           await loadNotes();
+          await onChanged?.();
         }
       }
     } finally {
@@ -198,14 +214,17 @@ export function LearnerCareNotesTab({
     try {
       await patchCareNote(noteId, { done });
       await loadNotes();
+      await onChanged?.();
     } catch (caught) {
       const classified = classifyCareNoteError(caught, 'patch');
       setNotice({ kind: 'error', text: classified.text });
       if (classified.kind === 'saved_unreadable') {
         setSaveLocked(true);
         await loadNotes();
-      } else if (classified.kind === 'reload') {
+        await onChanged?.();
+      } else if (classified.kind === 'uncertain' || classified.kind === 'reload') {
         await loadNotes();
+        await onChanged?.();
       }
     } finally {
       setBusy(false);
@@ -221,6 +240,7 @@ export function LearnerCareNotesTab({
       setConfirmDeleteId(null);
       if (editingId === noteId) setEditingId(null);
       await loadNotes();
+      await onChanged?.();
     } catch (caught) {
       const classified = classifyCareNoteError(caught, 'delete');
       setNotice({ kind: 'error', text: classified.text });
@@ -228,9 +248,14 @@ export function LearnerCareNotesTab({
         setSaveLocked(true);
         setConfirmDeleteId(null);
         await loadNotes();
+        await onChanged?.();
+      } else if (classified.kind === 'uncertain') {
+        await loadNotes();
+        await onChanged?.();
       } else if (classified.kind === 'reload') {
         setConfirmDeleteId(null);
         await loadNotes();
+        await onChanged?.();
       }
     } finally {
       setBusy(false);
@@ -436,7 +461,7 @@ export function LearnerCareNotesTab({
                             >
                               Mở lại
                             </button>
-                          ) : note.nextAction ? (
+                          ) : note.nextAction || note.dueOn ? (
                             <button
                               type="button"
                               className="adm-btn-secondary"

@@ -54,9 +54,8 @@ describe('giao cho một nhóm', () => {
 });
 
 describe('nút nói rõ nó sắp giao cho ai', () => {
-  test('cả lớp hay số em được chọn', () => {
-    assert.ok(HW.includes("editor?.recipientScope === 'subset' ? `Giao cho ${editor.studentIds.length} học viên` : 'Giao cho cả lớp'"));
-  });
+  // Submit button recipient-count label (with and without #122 duplicate prefix "Vẫn ")
+  // is verified behaviorally in tests/react/admin-class-give-dup-warn.test.tsx (TESTPOLICY-0057).
   test('danh sách đọc đúng hình dạng /members (tên + student_id), không gọi mạng khi mở hộp thoại', () => {
     assert.ok(HW.includes('<label key={member.student_id}><input type="checkbox" checked={editor.studentIds.includes(member.student_id)}') || /editor\.studentIds\.includes\(member\.student_id\)/.test(HW));
     assert.ok(HW.includes('<span>{member.name}</span>'));

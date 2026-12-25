@@ -6,7 +6,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { messageOf } from '@/components/admin-directory-ui';
-import { getLearnerAttempts } from '@/lib/admin-learners-api';
+import {
+  SpeakingProgress4wView,
+  type Progress4wPayload,
+} from '@/components/learner/speaking-progress-4w-card';
+import {
+  getLearnerAttempts,
+  getLearnerSpeakingProgress4w,
+} from '@/lib/admin-learners-api';
 import {
   ATTEMPT_SKILLS,
   ATTEMPT_STATES,
@@ -31,7 +38,84 @@ function isBadCursor(caught: unknown): boolean {
   return err.code === 'bad_cursor' || detailCode === 'bad_cursor';
 }
 
-export function LearnerAttemptsTab({ learnerRef }: { learnerRef: string }) {
+type Progress4wState =
+  | { kind: 'loading'; ref: string }
+  | { kind: 'ready'; ref: string; payload: Progress4wPayload }
+  | { kind: 'error'; ref: string; message: string };
+
+function isAbortError(caught: unknown): boolean {
+  if (caught instanceof DOMException && caught.name === 'AbortError') return true;
+  return Boolean(
+    caught
+    && typeof caught === 'object'
+    && 'name' in caught
+    && (caught as { name?: unknown }).name === 'AbortError',
+  );
+}
+
+function LearnerSpeakingProgress4wBlock({ learnerRef }: { learnerRef: string }) {
+  const [state, setState] = useState<Progress4wState>({ kind: 'loading', ref: learnerRef });
+  const [retryCount, setRetryCount] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let disposed = false;
+    setState({ kind: 'loading', ref: learnerRef });
+
+    void (async () => {
+      try {
+        const payload = await getLearnerSpeakingProgress4w(learnerRef, controller.signal);
+        if (disposed || controller.signal.aborted) return;
+        setState({ kind: 'ready', ref: learnerRef, payload });
+      } catch (caught) {
+        if (disposed || controller.signal.aborted || isAbortError(caught)) return;
+        setState({ kind: 'error', ref: learnerRef, message: messageOf(caught) });
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }, [learnerRef, retryCount]);
+
+  if (state.ref !== learnerRef || state.kind === 'loading') {
+    return (
+      <section className="lp-block" aria-label="Speaking 4 tuần qua">
+        <h2>Speaking 4 tuần qua</h2>
+        <p className="la-empty" role="status">Đang tải…</p>
+      </section>
+    );
+  }
+
+  if (state.kind === 'error') {
+    return (
+      <section className="lp-block" aria-label="Speaking 4 tuần qua" role="alert">
+        <h2>Speaking 4 tuần qua</h2>
+        <p className="la-warning">
+          Chưa tải được tiến bộ Speaking: {state.message}{' '}
+          <button
+            type="button"
+            className="adm-btn-secondary"
+            onClick={() => setRetryCount((n) => n + 1)}
+          >
+            Tải lại
+          </button>
+        </p>
+      </section>
+    );
+  }
+
+  return <SpeakingProgress4wView payload={state.payload} audience="staff" />;
+}
+
+export function LearnerAttemptsTab({
+  learnerRef,
+  showSpeakingProgress4w = true,
+}: {
+  learnerRef: string;
+  showSpeakingProgress4w?: boolean;
+}) {
   const [skill, setSkill] = useState('');
   const [stateFilter, setStateFilter] = useState('');
   const [items, setItems] = useState<AttemptRow[]>([]);
@@ -145,6 +229,9 @@ export function LearnerAttemptsTab({ learnerRef }: { learnerRef: string }) {
   return (
     <div className="lp-overview" aria-label="Học tập">
       <div className="lp-main">
+        {showSpeakingProgress4w ? (
+          <LearnerSpeakingProgress4wBlock learnerRef={learnerRef} />
+        ) : null}
         <section className="lp-block" aria-label="Bài làm mọi kỹ năng">
           <div className="lp-log__head">
             <h2>Bài làm mọi kỹ năng</h2>
