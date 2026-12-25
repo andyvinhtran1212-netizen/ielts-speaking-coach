@@ -433,6 +433,26 @@ def _format_session_out(session: dict, prompt: Optional[dict], quota: dict) -> d
     }
 
 
+def has_active_session_for_prompt_sync(auth_user: dict, prompt_id: str) -> bool:
+    """Read-only check for maintenance guard: True when this learner has an
+    ``in_progress`` or ``submitting`` session on ``prompt_id`` (even if empty).
+    """
+    user_id = str(auth_user["id"])
+    student = fetch_linked_student(supabase_admin, user_id, account_display_name(auth_user))
+    if not student:
+        return False
+    rows = (
+        supabase_admin.table("writing_self_practice_sessions")
+        .select("id")
+        .eq("student_id", str(student["id"]))
+        .eq("prompt_id", str(prompt_id))
+        .in_("status", ["in_progress", "submitting"])
+        .limit(1)
+        .execute()
+    ).data or []
+    return bool(rows)
+
+
 def _create_or_resume_session_sync(auth_user: dict, prompt_id: str) -> dict:
     student = _require_enabled_and_eligible_sync(auth_user)
     user_id = str(auth_user["id"])

@@ -3492,7 +3492,9 @@ async def create_or_resume_writing_self_practice_session(
 ):
     response.headers["Cache-Control"] = "private, no-store"
     auth_user = await get_supabase_user(authorization)
-    await ablock_new_work()
+    await ablock_new_work_unless_resuming(
+        lambda: writing_self_practice.has_active_session_for_prompt_sync(auth_user, str(body.prompt_id))
+    )
     return await writing_self_practice.create_or_resume_session(auth_user, str(body.prompt_id))
 
 

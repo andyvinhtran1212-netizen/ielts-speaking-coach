@@ -2746,3 +2746,104 @@ def test_943_submitting_empty_draft_reopens_but_empty_in_progress_and_missing_st
         )
         assert retry_exam["retry_eligible"] is False
         assert retry_exam["retry_prompt_id"] is None
+
+
+def test_943_maintenance_allows_resuming_active_session_and_blocks_new(env, monkeypatch):
+    from services import maintenance_guard
+
+    with TestClient(app) as client:
+        # 1) Maintenance OFF: resume predicate must NOT run (0 extra reads)
+        monkeypatch.setattr(maintenance_guard, "in_maintenance", lambda: False)
+        orig_check = writing_self_practice.has_active_session_for_prompt_sync
+        check_calls = 0
+
+        def _counting_check(auth_user, prompt_id):
+            nonlocal check_calls
+            check_calls += 1
+            return orig_check(auth_user, prompt_id)
+
+        monkeypatch.setattr(writing_self_practice, "has_active_session_for_prompt_sync", _counting_check)
+        r_off = client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": P_OK})
+        assert r_off.status_code == 200
+        assert check_calls == 0
+        sid_ok = r_off.json()["session_id"]
+
+        # 2) Maintenance ON: existing EMPTY in_progress session still reopens (200)
+        monkeypatch.setattr(maintenance_guard, "in_maintenance", lambda: True)
+        r_empty = client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": P_OK})
+        assert r_empty.status_code == 200
+        assert r_empty.json()["reused"] is True
+        assert r_empty.json()["session_id"] == sid_ok
+        assert check_calls == 1
+
+        # Save draft text, then reopen under maintenance -> 200 with full draft
+        env.store.tables["writing_self_practice_sessions"][0]["draft_text"] = _VALID_TEXT
+        r_draft = client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": P_OK})
+        assert r_draft.status_code == 200
+        assert r_draft.json()["draft_text"] == _VALID_TEXT
+
+        # 3) Maintenance ON: submitting session reopens (200)
+        env.store.tables["writing_self_practice_sessions"][0]["status"] = "submitting"
+        r_sub = client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": P_OK})
+        assert r_sub.status_code == 200
+        assert r_sub.json()["reused"] is True
+
+        # 4) Maintenance ON: other learner's session on P_INACTIVE does NOT unlock door -> 503 maintenance
+        other_sid = str(uuid4())
+        env.store.tables["writing_self_practice_sessions"].append({
+            "id": other_sid,
+            "student_id": "99999999-9999-9999-9999-999999999999",
+            "user_id": "88888888-8888-8888-8888-888888888888",
+            "prompt_id": P_INACTIVE,
+            "status": "in_progress",
+            "draft_text": "Other user draft",
+            "word_count": 3,
+            "paste_events": [],
+            "elapsed_seconds": 10,
+            "essay_id": None,
+            "started_at": datetime.now(timezone.utc).isoformat(),
+            "submitted_at": None,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        })
+        count_before = len(env.store.tables["writing_self_practice_sessions"])
+        r_503 = client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": P_INACTIVE})
+        assert r_503.status_code == 503
+        assert r_503.json()["detail"]["error_code"] == "maintenance"
+        assert r_503.json()["detail"]["code"] == "maintenance"
+        assert len(env.store.tables["writing_self_practice_sessions"]) == count_before
+
+        # 5) Maintenance ON: own empty in_progress on hidden prompt passes maintenance, then hits 409 prompt_inactive
+        env.store.tables["writing_self_practice_sessions"].append({
+            "id": str(uuid4()),
+            "student_id": S1,
+            "user_id": U1,
+            "prompt_id": P_INACTIVE,
+            "status": "in_progress",
+            "draft_text": "",
+            "word_count": 0,
+            "paste_events": [],
+            "elapsed_seconds": 1,
+            "essay_id": None,
+            "started_at": datetime.now(timezone.utc).isoformat(),
+            "submitted_at": None,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        })
+        r_hidden_empty = client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": P_INACTIVE})
+        assert r_hidden_empty.status_code == 409
+        assert r_hidden_empty.json()["detail"]["error_code"] == "prompt_inactive"
+
+        # 6) Maintenance ON: own draft on hidden prompt returns 200 with full draft
+        env.store.tables["writing_self_practice_sessions"][-1]["draft_text"] = "Kept across maintenance"
+        r_hidden_draft = client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": P_INACTIVE})
+        assert r_hidden_draft.status_code == 200
+        assert r_hidden_draft.json()["draft_text"] == "Kept across maintenance"
+
+        # 7) Maintenance ON: DB error in resume check fails open (does not 503)
+        def _boom(_auth_user, _prompt_id):
+            raise RuntimeError("db unavailable")
+
+        monkeypatch.setattr(writing_self_practice, "has_active_session_for_prompt_sync", _boom)
+        r_open = client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": P_OK})
+        assert r_open.status_code == 200
