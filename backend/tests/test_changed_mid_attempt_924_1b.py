@@ -1,9 +1,14 @@
 """Mục 924 (D-1197) — Đợt 1B: Reading, Listening, Writing giao với B, C, D, E, F.
 
 - Writing giao (B, C, D, E, F): chạy LIVE trên StrictFakeDB của 909 (0 giả RPC).
-- Reading & Listening (B, C, D, E, F): viết chuẩn Postgres thật (`TEST_PG_URL` +
-  `PgSupabase` mở rộng + migration 068/224/306/308), KHÔNG quay về bộ giả.
-- Giữ nguyên 25 dòng Đợt 1A từ `test_changed_mid_attempt_924.py`, nối tiếp dòng 1B.
+- Reading & Listening (B, C, D, E, F): dùng `full_db()` (Postgres thật tạm từ mọi
+  migration trong `backend/tests/_full_schema_924.py`), bỏ hẳn `_temp_schema_…`.
+- Giữ nguyên 27 dòng Đợt 1A đã vá từ `test_changed_mid_attempt_924.py`, nối tiếp dòng 1B.
+
+Theo thư `0940` §1:
+- Chỉ dòng `nop` mang nhãn "Chấm sai đề"; `sua_de` và `mo_lai` thì không.
+- Trong `924-bang.tsv`, dòng "Sửa đáp án/dữ kiện Task 1 giữa lượt", lệnh `mo_lai`:
+  phần mô tả ghi đúng "có ca riêng".
 
 TESTPOLICY-0057: không đọc tệp mã nguồn để assert bằng regex.
 Dữ liệu và đề hoàn toàn bịa; không gọi AI, không ghi âm thật, không dùng sleep.
@@ -11,18 +16,16 @@ Dữ liệu và đề hoàn toàn bịa; không gọi AI, không ghi âm thật,
 
 from __future__ import annotations
 
-import asyncio
 import csv
 import io
 import json
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
-import asyncpg
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -39,39 +42,40 @@ from routers.listening import _common as listening_common
 from routers.listening import attempts as listening_attempts
 from services import activation_gate, credits, essay_service
 import services.rate_limit as rl
-from tests._pg_supabase import PgSupabase
+from tests._fake_db_909 import block_network
+from tests._full_schema_924 import drop_template, full_db
 from tests.test_changed_mid_attempt_924 import (
     ASSIGNMENT_ID,
     COHORT_ID,
     ESSAY_TEXT,
     FIXED_NOW,
     FIXED_NOW_ISO,
-    INSTRUCTOR_ID,
-    PROMPT_ID,
-    PROMPT_V1,
+    KEY_V1 as LISTENING_KEY_V1,
+    KEY_V2 as LISTENING_KEY_V2,
     REQUEST_ID,
     STUDENT_ID,
-    TEST_PG_URL,
     TSV_COLUMNS,
     USER_ID,
     _FixedDatetime,
     _build_writing_assigned_app,
     _collect_part1a_tsv,
     _extract_error,
+    _listening_payload,
     _row,
     _seed_writing_assigned_db,
-    _temp_schema_listening_hard_delete,
-    _writing_schema,
 )
-from tests._fake_db_909 import block_network
 
-KEY_V1 = {"facts": ["fictional chart trend A rising from 10 to 20"]}
 KEY_V2 = {"facts": ["fictional chart trend B falling from 90 to 10"]}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _drop_pg_template():
+    yield
+    drop_template()
 
 
 def _seed_writing_db_1b(variant: str):
     db = _seed_writing_assigned_db()
-    # Ensure student_cohort_memberships exists in schema & seed
     db._schema.setdefault("student_cohort_memberships", set()).update({
         "id", "student_id", "cohort_id", "is_active", "joined_at", "left_at",
     })
@@ -162,11 +166,18 @@ def _classify_writing_1b(variant: str, cmd: str, resp, db, grader_calls: list[di
             cham_theo = "mới (prompt_image_analysis V2)"
             label = "Chấm sai đề"
             loc = "backend/routers/writing_student.py:2275"
-        elif cmd in ("mo_lai", "xem_ket_qua") and essay_row and essay_row.get("prompt_image_analysis") == KEY_V2:
+        elif cmd == "mo_lai" and essay_row and essay_row.get("prompt_image_analysis") == KEY_V2:
             cham_theo = "mới (prompt_image_analysis V2)"
-            man_viet = "dữ kiện mới (GET my-assignments trả prompt_image_analysis V2)"
-            label = "Chấm sai đề"
+            man_viet = "có ca riêng"
+            spec = "có ca riêng"
+            label = "Giữ"
             loc = "backend/routers/writing_student.py:1788"
+        elif cmd == "xem_ket_qua" and essay_row and essay_row.get("prompt_image_analysis") == KEY_V2:
+            cham_theo = "mới (prompt_image_analysis V2)"
+            man_viet = "có ca riêng"
+            spec = "có ca riêng (lỗi chấm sai đề đếm 1 lần ở dòng nop)"
+            label = "Giữ"
+            loc = "backend/routers/writing_student.py:2558"
     elif variant == "F_doi_thoi_gian":
         if cmd == "luu" and code == 410:
             label = "Giữ"
@@ -281,13 +292,64 @@ def test_writing_assigned_1b_mid_attempt(monkeypatch, variant):
         assert resps["nop"].status_code == 200
         assert ev["db"].tables["writing_essays"][0]["prompt_image_analysis"] == KEY_V2
         assert by_cmd["nop"]["ket_luan"] == "Chấm sai đề"
+        assert by_cmd["mo_lai"]["ket_luan"] == "Giữ"
+        assert by_cmd["mo_lai"]["man_viet_hien_de"] == "có ca riêng"
     elif variant == "F_doi_thoi_gian":
         assert resps["luu"].status_code == 410
         assert resps["nop"].status_code == 200
         assert ev["db"].tables["writing_assignments"][0]["auto_submitted"] is True
 
 
-# ── Real Postgres tests for Reading & Listening (B..F) ──────────────────────
+# ── Real Postgres tests for Reading & Listening (B..F) via full_db() ────────
+
+
+def _wire_supabase(mp, db):
+    for name, module in list(sys.modules.items()):
+        if name.split(".")[0] in {"routers", "services", "database"} and getattr(module, "supabase_admin", None) is not None:
+            mp.setattr(module, "supabase_admin", db)
+
+
+def _seed_class_give(execute, *, skill: str, test_id: UUID, event: str):
+    """Tạo lớp + bài giao + item trước khi mở lượt, rồi biến đổi theo event."""
+    cohort_id, ca_id, item_id = uuid4(), uuid4(), uuid4()
+    execute(
+        "INSERT INTO public.cohorts(id, name, is_active) VALUES ($1, 'Lop Bia 924', true)",
+        cohort_id,
+    )
+    execute(
+        "INSERT INTO public.student_cohort_memberships(student_id, cohort_id, is_active) "
+        "VALUES ($1, $2, true)",
+        UUID(STUDENT_ID), cohort_id,
+    )
+    execute(
+        "INSERT INTO public.class_assignments(id, cohort_id, skill, content_id, title, status, due_at) "
+        "VALUES ($1, $2, $3, $4, 'Homework Bia 1B', 'published', now() + interval '7 days')",
+        ca_id, cohort_id, skill, test_id,
+    )
+    execute(
+        "INSERT INTO public.class_assignment_items(id, assignment_id, student_id) VALUES ($1, $2, $3)",
+        item_id, ca_id, UUID(STUDENT_ID),
+    )
+    return cohort_id, ca_id, item_id
+
+
+def _apply_class_event(execute, *, event: str, cohort_id: UUID, ca_id: UUID, item_id: UUID):
+    if event == "B_qua_han_nop":
+        execute("UPDATE public.class_assignments SET due_at = now() - interval '1 day' WHERE id = $1", ca_id)
+    elif event == "C_go_bai_giao":
+        execute("DELETE FROM public.class_assignment_items WHERE id = $1", item_id)
+        execute("DELETE FROM public.class_assignments WHERE id = $1", ca_id)
+    elif event == "D_roi_lop":
+        execute(
+            "UPDATE public.student_cohort_memberships SET is_active = false, left_at = now() "
+            "WHERE student_id = $1 AND cohort_id = $2",
+            UUID(STUDENT_ID), cohort_id,
+        )
+    elif event == "D_lop_bi_cat":
+        execute(
+            "UPDATE public.cohorts SET is_active = false, archived_at = now() WHERE id = $1",
+            cohort_id,
+        )
 
 
 @pytest.mark.parametrize("skill,event", [
@@ -306,179 +368,132 @@ def test_writing_assigned_1b_mid_attempt(monkeypatch, variant):
     ("listening", "F_sua_de"),
 ])
 def test_reading_listening_1b_postgres(monkeypatch, skill, event):
-    """Real PG harness for Reading/Listening B..F (runs when TEST_PG_URL is set)."""
-    with _temp_schema_listening_hard_delete(enable_snapshot_trigger=True) as schema:
-        async def _run():
-            con = await asyncpg.connect(TEST_PG_URL, server_settings={"search_path": f"{schema},public"})
-            try:
-                test_id = uuid4()
-                attempt_id = uuid4()
-                await con.execute(f"INSERT INTO {schema}.users(id) VALUES ($1)", UUID(USER_ID))
-                await con.execute(
-                    f"INSERT INTO {schema}.students(id, user_id) VALUES ($1, $2)",
-                    UUID(STUDENT_ID), UUID(USER_ID),
-                )
-                if skill == "reading":
-                    await con.execute(
-                        f"INSERT INTO {schema}.reading_tests(id, test_id, title, is_public, exam_only, public_practice_enabled) "
-                        f"VALUES ($1, 'R-BIA-1B', 'Reading Bia 1B', true, false, true)",
-                        test_id,
-                    )
-                    passage_id = uuid4()
-                    await con.execute(
-                        f"INSERT INTO {schema}.reading_passages(id, test_id, passage_order) VALUES ($1, $2, 1)",
-                        passage_id, test_id,
-                    )
-                    await con.execute(
-                        f"INSERT INTO {schema}.reading_questions(passage_id, q_num, answer) VALUES ($1, 1, '\"alpha\"'::jsonb)",
-                        passage_id,
-                    )
-                    class_item_id = None
-                    if event in ("B_qua_han_nop", "C_go_bai_giao", "D_roi_lop", "D_lop_bi_cat"):
-                        cohort_id = uuid4()
-                        ca_id = uuid4()
-                        class_item_id = uuid4()
-                        due_sql = "now() - interval '1 day'" if event == "B_qua_han_nop" else "now() + interval '7 days'"
-                        await con.execute(
-                            f"INSERT INTO {schema}.class_assignments(id, skill, content_id, title, status, due_at) "
-                            f"VALUES ($1, 'reading', $2, 'Homework Bia 1B', 'published', {due_sql})",
-                            ca_id, test_id,
-                        )
-                        if event != "C_go_bai_giao":
-                            await con.execute(
-                                f"INSERT INTO {schema}.class_assignment_items(id, assignment_id, student_id) "
-                                f"VALUES ($1, $2, $3)",
-                                class_item_id, ca_id, UUID(STUDENT_ID),
-                            )
-                    await con.execute(
-                        f"INSERT INTO {schema}.reading_test_attempts(id, test_id, user_id, class_assignment_item_id, status, answers) "
-                        f"VALUES ($1, $2, $3, $4, 'in_progress', $5::jsonb)",
-                        attempt_id, test_id, UUID(USER_ID), class_item_id,
-                        json.dumps([{"q_num": 1, "user_answer": "alpha"}]),
-                    )
-                    if event == "F_sua_de":
-                        await con.execute(
-                            f"UPDATE {schema}.reading_questions SET answer = '\"beta\"'::jsonb WHERE passage_id = $1 AND q_num = 1",
-                            passage_id,
-                        )
-                        snap = await con.fetchval(
-                            f"SELECT paper_snapshot FROM {schema}.reading_test_attempts WHERE id = $1", attempt_id,
-                        )
-                        assert snap is not None
-                    elif event == "E_de_bi_an":
-                        await con.execute(
-                            f"UPDATE {schema}.reading_tests SET is_public = false, status = 'draft' WHERE id = $1",
-                            test_id,
-                        )
-                    elif event == "E_de_dat_mat_khau":
-                        await con.execute(
-                            f"UPDATE {schema}.reading_tests SET metadata = $2::jsonb WHERE id = $1",
-                            test_id, json.dumps({"access": {"password": "secret-fictional"}}),
-                        )
-                    db = PgSupabase(con, asyncio.get_running_loop())
-                    monkeypatch.setattr(reading_student, "supabase_admin", db)
-                    monkeypatch.setattr(reading_student, "get_supabase_user", AsyncMock(return_value={"id": USER_ID}))
-                    app = FastAPI()
-                    app.include_router(reading_student.router)
-                    client = TestClient(app, raise_server_exceptions=False)
-                    save_r = client.patch(
-                        f"/api/reading/test/attempts/{attempt_id}/answers",
-                        json={"answers": [{"q_num": 1, "user_answer": "alpha"}]},
-                    )
-                    sub = client.post(
-                        f"/api/reading/test/attempts/{attempt_id}/submit",
-                        json={"answers": [{"q_num": 1, "user_answer": "alpha"}]},
-                    )
-                    reopen_r = client.get(f"/api/reading/test/{test_id}/attempts/in-progress")
-                    review_r = client.get(f"/api/reading/test/attempts/{attempt_id}/review")
-                    assert all(r.status_code < 500 for r in (save_r, sub, reopen_r, review_r))
-                    if event == "F_sua_de":
-                        assert sub.status_code == 200, sub.text
-                        assert sub.json()["score"] == 1
-                else:
-                    await con.execute(
-                        f"INSERT INTO {schema}.listening_tests(id, test_id, title, is_public, exam_only, public_practice_enabled, full_audio_storage_path) "
-                        f"VALUES ($1, 'L-BIA-1B', 'Listening Bia 1B', true, false, true, NULL)",
-                        test_id,
-                    )
-                    content_id = uuid4()
-                    await con.execute(
-                        f"INSERT INTO {schema}.listening_content(id, test_id, section_num, title) VALUES ($1, $2, 1, 'S1')",
-                        content_id, test_id,
-                    )
-                    await con.execute(
-                        f"INSERT INTO {schema}.listening_exercises(content_id, exercise_type, payload, order_num) "
-                        f"VALUES ($1, 'completion', $2::jsonb, 1)",
-                        content_id, json.dumps({"questions": [{"q_num": 1, "answer": "alpha"}]}),
-                    )
-                    class_item_id = None
-                    if event in ("B_qua_han_nop", "C_go_bai_giao", "D_roi_lop", "D_lop_bi_cat"):
-                        ca_id = uuid4()
-                        class_item_id = uuid4()
-                        due_sql = "now() - interval '1 day'" if event == "B_qua_han_nop" else "now() + interval '7 days'"
-                        await con.execute(
-                            f"INSERT INTO {schema}.class_assignments(id, skill, content_id, title, status, due_at) "
-                            f"VALUES ($1, 'listening', $2, 'Homework Bia 1B', 'published', {due_sql})",
-                            ca_id, test_id,
-                        )
-                        if event != "C_go_bai_giao":
-                            await con.execute(
-                                f"INSERT INTO {schema}.class_assignment_items(id, assignment_id, student_id) "
-                                f"VALUES ($1, $2, $3)",
-                                class_item_id, ca_id, UUID(STUDENT_ID),
-                            )
-                    await con.execute(
-                        f"INSERT INTO {schema}.listening_test_attempts(id, test_id, user_id, class_assignment_item_id, status, answers) "
-                        f"VALUES ($1, $2, $3, $4, 'in_progress', $5::jsonb)",
-                        attempt_id, test_id, UUID(USER_ID), class_item_id,
-                        json.dumps([{"q_num": 1, "user_answer": "alpha"}]),
-                    )
-                    if event == "F_sua_de":
-                        await con.execute(
-                            f"UPDATE {schema}.listening_exercises SET payload = $2::jsonb WHERE content_id = $1",
-                            content_id, json.dumps({"questions": [{"q_num": 1, "answer": "beta"}]}),
-                        )
-                        snap = await con.fetchval(
-                            f"SELECT paper_snapshot FROM {schema}.listening_test_attempts WHERE id = $1", attempt_id,
-                        )
-                        assert snap is not None
-                    elif event == "E_de_bi_an":
-                        await con.execute(
-                            f"UPDATE {schema}.listening_tests SET is_public = false, status = 'draft' WHERE id = $1",
-                            test_id,
-                        )
-                    db = PgSupabase(con, asyncio.get_running_loop())
-                    monkeypatch.setattr(listening_attempts, "supabase_admin", db)
-                    monkeypatch.setattr(listening_common, "supabase_admin", db)
-                    monkeypatch.setattr(listening_attempts, "get_supabase_user", AsyncMock(return_value={"id": USER_ID}))
-                    app = FastAPI()
-                    app.include_router(listening_attempts.user_router)
-                    client = TestClient(app, raise_server_exceptions=False)
-                    save_r = client.patch(
-                        f"/api/listening/tests/attempts/{attempt_id}/answers",
-                        json={"q_num": 1, "user_answer": "alpha"},
-                    )
-                    sub = client.post(
-                        f"/api/listening/tests/attempts/{attempt_id}/submit",
-                        json={"answers": [{"q_num": 1, "user_answer": "alpha"}]},
-                    )
-                    get_r = client.get(f"/api/listening/tests/attempts/{attempt_id}")
-                    assert all(r.status_code < 500 for r in (save_r, sub, get_r))
-                    if event == "F_sua_de":
-                        assert sub.status_code == 200, sub.text
-                        assert sub.json()["score"] == 1
-            finally:
-                await con.close()
+    """Real PG harness for Reading/Listening B..F using full_db() (runs when TEST_PG_URL is set)."""
+    with full_db() as (db, fetchval, execute), pytest.MonkeyPatch.context() as mp:
+        test_id = uuid4()
+        execute("INSERT INTO public.users(id, email) VALUES ($1, 'hv924_1b@example.test')", UUID(USER_ID))
+        execute(
+            "INSERT INTO public.students(id, user_id, student_code, full_name) VALUES ($1, $2, 'STU924', 'Hoc Vien Bia')",
+            UUID(STUDENT_ID), UUID(USER_ID),
+        )
+        _wire_supabase(mp, db)
 
-        asyncio.run(_run())
+        is_class = event in ("B_qua_han_nop", "C_go_bai_giao", "D_roi_lop", "D_lop_bi_cat")
+        class_ids = None
+
+        if skill == "reading":
+            passage_id = uuid4()
+            execute(
+                "INSERT INTO public.reading_tests(id, test_id, title, status, is_public, exam_only, public_practice_enabled) "
+                "VALUES ($1, 'R-BIA-1B', 'Reading Bia 1B', 'published', true, false, true)",
+                test_id,
+            )
+            execute(
+                "INSERT INTO public.reading_passages(id, test_id, passage_order, body_markdown, title) "
+                "VALUES ($1, $2, 1, 'Fictional passage text.', 'Passage 1')",
+                passage_id, test_id,
+            )
+            for qn, ans in ((1, "alpha"), (2, "beta")):
+                execute(
+                    "INSERT INTO public.reading_questions(passage_id, q_num, question_type, prompt, answer, order_num) "
+                    "VALUES ($1, $2, 'completion', $3, $4::jsonb, $2)",
+                    passage_id, qn, f"Cau {qn}", ans,
+                )
+            if is_class:
+                class_ids = _seed_class_give(execute, skill="reading", test_id=test_id, event=event)
+            mp.setattr(reading_student, "_require_auth", AsyncMock(return_value={"id": USER_ID}))
+            mp.setattr(reading_student, "get_supabase_user", AsyncMock(return_value={"id": USER_ID}))
+            app = FastAPI()
+            app.include_router(reading_student.router)
+            client = TestClient(app, raise_server_exceptions=False)
+            with block_network():
+                qs = f"?class_item={class_ids[2]}" if class_ids else ""
+                start = client.post(f"/api/reading/test/{test_id}/attempts{qs}", json={})
+                assert start.status_code == 200, start.text
+                attempt_id = start.json().get("attempt_id") or start.json()["id"]
+                one = f"/api/reading/test/attempts/{attempt_id}"
+                for qn, ans in ((1, "alpha"), (2, "beta")):
+                    saved = client.patch(f"{one}/answers", json={"q_num": qn, "user_answer": ans})
+                    assert saved.status_code == 200, saved.text
+                if class_ids:
+                    _apply_class_event(execute, event=event, cohort_id=class_ids[0], ca_id=class_ids[1], item_id=class_ids[2])
+                elif event == "F_sua_de":
+                    for qn, ans in ((1, "delta"), (2, "omega")):
+                        execute(
+                            "UPDATE public.reading_questions SET answer = $1::jsonb WHERE passage_id = $2 AND q_num = $3",
+                            ans, passage_id, qn,
+                        )
+                elif event == "E_de_bi_an":
+                    execute("UPDATE public.reading_tests SET is_public = false, status = 'draft' WHERE id = $1", test_id)
+                elif event == "E_de_dat_mat_khau":
+                    execute(
+                        "UPDATE public.reading_tests SET metadata = $2::jsonb WHERE id = $1",
+                        test_id, {"access": {"password": "secret-fictional"}},
+                    )
+                save_r = client.patch(f"{one}/answers", json={"q_num": 1, "user_answer": "alpha"})
+                sub_r = client.post(f"{one}/submit", json={})
+                reopen_r = client.get(f"/api/reading/test/{test_id}/attempts/in-progress")
+                review_r = client.get(f"{one}/review")
+                assert all(r.status_code < 500 for r in (save_r, sub_r, reopen_r, review_r))
+                if event == "F_sua_de":
+                    assert (sub_r.status_code, sub_r.json()["score"]) == (200, 2)
+        else:
+            content_id = uuid4()
+            execute(
+                "INSERT INTO public.listening_tests(id, test_id, title, status, is_public, full_audio_storage_path, full_audio_duration_seconds) "
+                "VALUES ($1, 'L-BIA-1B', 'Listening Bia 1B', 'published', true, 'bia/924_1b.mp3', 60)",
+                test_id,
+            )
+            execute(
+                "INSERT INTO public.listening_content(id, test_id, section_num, title, source_type, audio_duration_seconds, "
+                "audio_size_bytes, accent_tag, transcript, status) "
+                "VALUES ($1, $2, 1, 'S1', 'test_section', 60, 1000, 'uk_rp', 'Loi thoai bia', 'published')",
+                content_id, test_id,
+            )
+            execute(
+                "INSERT INTO public.listening_exercises(content_id, exercise_type, payload, order_num, status) "
+                "VALUES ($1, 'mini_test', $2::jsonb, 1, 'published')",
+                content_id, _listening_payload(LISTENING_KEY_V1),
+            )
+            if is_class:
+                class_ids = _seed_class_give(execute, skill="listening", test_id=test_id, event=event)
+            for module in (listening_attempts, listening_common):
+                mp.setattr(module, "_require_auth", AsyncMock(return_value={"id": USER_ID}))
+            app = FastAPI()
+            app.include_router(listening_attempts.user_router)
+            client = TestClient(app, raise_server_exceptions=False)
+            with block_network():
+                qs = f"?class_item={class_ids[2]}" if class_ids else ""
+                start = client.post(f"/api/listening/tests/{test_id}/attempts{qs}", json={})
+                assert start.status_code == 200, start.text
+                attempt_id = start.json().get("attempt_id") or start.json()["id"]
+                one = f"/api/listening/tests/attempts/{attempt_id}"
+                for qn, ans in ((1, "alpha"), (2, "beta")):
+                    saved = client.patch(f"{one}/answers", json={"q_num": qn, "user_answer": ans})
+                    assert saved.status_code == 200, saved.text
+                if class_ids:
+                    _apply_class_event(execute, event=event, cohort_id=class_ids[0], ca_id=class_ids[1], item_id=class_ids[2])
+                elif event == "F_sua_de":
+                    execute(
+                        "UPDATE public.listening_exercises SET payload = $1::jsonb WHERE content_id = $2",
+                        _listening_payload(LISTENING_KEY_V2), content_id,
+                    )
+                elif event == "E_de_bi_an":
+                    execute("UPDATE public.listening_tests SET is_public = false, status = 'draft' WHERE id = $1", test_id)
+                save_r = client.patch(f"{one}/answers", json={"q_num": 1, "user_answer": "alpha"})
+                sub_r = client.post(f"{one}/submit", json={})
+                reopen_r = client.get(f"/api/listening/tests/{test_id}/attempts/in-progress")
+                get_r = client.get(one)
+                assert all(r.status_code < 500 for r in (save_r, sub_r, reopen_r, get_r))
+                if event == "F_sua_de":
+                    assert (sub_r.status_code, sub_r.json()["score"]) == (200, 2)
 
 
 def _reading_listening_1b_rows() -> list[dict[str, str]]:
-    pg_reason = "SHMMNI=32: máy đội không khởi chạy được Postgres tạm; đã viết test Postgres thật chờ trạm Soát mã chạy hộ"
+    pg_reason = "SHMMNI=32: máy đội không khởi chạy được Postgres tạm; đã chuyển sang full_db() chờ trạm Soát mã chạy hộ"
     rows: list[dict[str, str]] = []
 
     rl_specs = [
-        # (phong, su_kien, cmds, spec_note, tep_dong, prefilled_label)
         ("Reading", "B. Quá hạn nộp của bài giao", ("luu", "nop", "mo_lai", "xem_ket_qua"),
          "Cần Postgres thật (validate_class_item_for_test kiểm is_accepting_submissions)", "backend/services/class_assignment_service.py:1345", "Chưa đo"),
         ("Listening", "B. Quá hạn nộp của bài giao", ("luu", "nop", "mo_lai", "xem_ket_qua"),
@@ -571,8 +586,8 @@ def test_part1a_plus_1b_tsv_deterministic_two_runs():
     second = _collect_part1a_and_1b_tsv()
     assert first == second
     lines = [ln for ln in first.splitlines() if ln.strip()]
-    # header + 25 (Part 1A) + 8*4 (Writing giao 1B) + 13*4 (Reading/Listening 1B) = 1 + 25 + 32 + 52 = 110
-    assert len(lines) == 110
+    # header + 27 (Part 1A patched incl mo_lai_truoc_nop) + 8*4 (Writing giao 1B) + 13*4 (Reading/Listening 1B) = 112
+    assert len(lines) == 112
 
 
 if __name__ == "__main__":

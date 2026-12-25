@@ -77,10 +77,22 @@ def _split_top_level(text: str) -> list[str]:
     return parts
 
 
+class JsonText(str):
+    """JSON already serialised; any other ``str`` sent to a jsonb column is a JSON string."""
+
+
 def _sql_param(value):
     if isinstance(value, dict) or (isinstance(value, list) and any(isinstance(x, dict) for x in value)):
-        return json.dumps(value), "::jsonb"
+        return JsonText(json.dumps(value)), "::jsonb"
     return _value(value), ""
+
+
+def _select_item(item: str) -> str:
+    """``col`` or PostgREST's ``alias:col->key->key``."""
+    alias, _, expr = item.rpartition(":")
+    column, *keys = re.split(r"->(?!>)", expr)
+    sql = _ident(column) + "".join(f"->'{_ident(k)}'" for k in keys)
+    return f"{sql} AS {_ident(alias)}" if alias else sql
 
 
 class _Query:
@@ -94,7 +106,7 @@ class _Query:
 
     def select(self, columns="*", count=None):
         cols = [c.strip() for c in columns.split(",")]
-        self._cols = ", ".join(_ident(c) for c in cols) if columns.strip() != "*" else "*"
+        self._cols = ", ".join(_select_item(c) for c in cols) if columns.strip() != "*" else "*"
         self._count = count
         return self
 
@@ -115,7 +127,10 @@ class _Query:
         return self
 
     def _op(self, column, op, value):
-        self._where.append((f"{_ident(column)} {op} {{}}", _value(value)))
+        value = _value(value)
+        if isinstance(value, str):
+            value = JsonText(value)  # a filter on a jsonb column carries JSON text, as in a PostgREST URL
+        self._where.append((f"{_ident(column)} {op} {{}}", value))
         return self
 
     def eq(self, c, v):
@@ -346,7 +361,11 @@ class _Rpc:
         args = [_value(v) for v in self._params.values()]
         call = ", ".join(f"{n} => ${i}" for i, n in enumerate(names, start=1))
         try:
-            raw = await self._c.con.fetchval(f"SELECT {self._name}({call})::text", *args)
+            is_set = await self._c.con.fetchval(
+                "SELECT bool_or(proretset) FROM pg_proc WHERE proname = $1 AND pg_function_is_visible(oid)", self._name)
+            raw = await self._c.con.fetchval(
+                f"SELECT coalesce(jsonb_agg(to_jsonb(r)), '[]')::text FROM {self._name}({call}) r" if is_set
+                else f"SELECT to_jsonb({self._name}({call}))::text", *args)
         except Exception as exc:
             code = getattr(exc, "sqlstate", None) or "XX000"
             raise APIError({"code": code, "message": str(getattr(exc, "message", exc))}) from exc
@@ -357,9 +376,14 @@ class PgSupabase:
     def __init__(self, con, loop):
         self.con, self.loop = con, loop
         self.rpcs: list[str] = []
+        self._lock = asyncio.Lock()  # one connection; routes may read from several threads at once
+
+    async def _serial(self, coro):
+        async with self._lock:
+            return await coro
 
     def run(self, coro):
-        return asyncio.run_coroutine_threadsafe(coro, self.loop).result(timeout=30)
+        return asyncio.run_coroutine_threadsafe(self._serial(coro), self.loop).result(timeout=30)
 
     def table(self, name):
         return _Query(self, name)

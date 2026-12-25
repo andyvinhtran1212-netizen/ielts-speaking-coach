@@ -62,7 +62,7 @@ from tests._fake_db_909 import (
     block_network,
     load_migration_schema,
 )
-from tests._pg_supabase import PgSupabase
+from tests._full_schema_924 import drop_template, full_db
 
 FIXED_NOW = datetime(2026, 12, 25, 9, 0, 0, tzinfo=timezone.utc)
 FIXED_NOW_ISO = "2026-12-25T09:00:00+00:00"
@@ -86,6 +86,7 @@ ESSAY_TEXT = (
     "for learners of every age without costing any money. "
 ) * 6
 
+OLD_DRAFT = "Nhap cu truoc khi luu."
 FLAGGED_ESSAY_TEXT = "asdf " * 40
 
 ALLOWED_LABELS = frozenset({
@@ -115,11 +116,18 @@ TSV_COLUMNS = [
     "ket_luan",
 ]
 
+@pytest.fixture(scope="module", autouse=True)
+def _drop_pg_template():
+    yield
+    drop_template()
+
+
 TEST_PG_URL = os.environ.get("TEST_PG_URL", "")
 MIG_068 = BACKEND_DIR / "migrations" / "068_listening_test_attempts.sql"
 MIG_224 = BACKEND_DIR / "migrations" / "224_active_player_resume_ttl.sql"
 MIG_306 = BACKEND_DIR / "migrations" / "306_mock_paper_policy_and_admission.sql"
 MIG_308 = BACKEND_DIR / "migrations" / "308_activate_mock_paper_admission.sql"
+MIG_384 = BACKEND_DIR / "migrations" / "384_credit_ledger_enrollment_rpcs.sql"
 MIG_515 = BACKEND_DIR / "migrations" / "515_writing_self_practice.sql"
 
 
@@ -336,8 +344,8 @@ def _seed_writing_assigned_db() -> _DefaultedStrictFakeDB:
             "id": str(UUID("99999999-9999-4999-8999-999999999901")),
             "assignment_id": ASSIGNMENT_ID,
             "student_id": STUDENT_ID,
-            "draft_text": ESSAY_TEXT,
-            "word_count": len(ESSAY_TEXT.split()),
+            "draft_text": OLD_DRAFT,
+            "word_count": len(OLD_DRAFT.split()),
             "updated_at": FIXED_NOW_ISO,
             "paste_events": [],
         }],
@@ -462,9 +470,9 @@ def _run_writing_assigned_edit_case(
             cham_theo_de="mới" if db_prompt_after_edit == PROMPT_V2 else "cũ",
             giao_vien_thay="có (nháp còn, đề hiện tại là V2)",
             man_viet_hien_de="chưa tải lại",
-            spec_quyet_dinh="Không kiểm bài đang mở khi sửa đề",
+            spec_quyet_dinh="Không kiểm bài đang mở khi sửa đề (lỗi chấm sai đề đếm 1 lần ở dòng nop)",
             tep_dong=edit_loc,
-            ket_luan="Chấm sai đề" if edit_resp.status_code == 200 and db_prompt_after_edit == PROMPT_V2 else "Chưa đo",
+            ket_luan="Giữ" if edit_resp.status_code == 200 else "Chưa đo",
         ))
 
         # 2) Save draft
@@ -488,7 +496,34 @@ def _run_writing_assigned_edit_case(
             man_viet_hien_de="chưa tải lại",
             spec_quyet_dinh="Nháp chỉ giữ essay text, không chụp prompt",
             tep_dong="backend/routers/writing_student.py:2046" if save_resp.status_code == 200 else "backend/routers/writing_student.py:2095",
-            ket_luan="Giữ" if save_resp.status_code == 200 and draft_kept else "Mất công",
+            ket_luan="Giữ" if save_resp.status_code == 200 and draft_kept else (
+                "Nói sai" if save_resp.status_code == 200 else "Mất công"),
+        ))
+
+        # 2b) Reopen BEFORE submit (shows whether student sees new prompt pre-submit)
+        pre_reopen_resp = client.get(f"/api/writing/my-assignments/{ASSIGNMENT_ID}")
+        pre_re_code, pre_re_msg = _extract_error(pre_reopen_resp)
+        pre_reopen_prompt = None
+        if pre_reopen_resp.status_code == 200:
+            pre_reopen_prompt = ((pre_reopen_resp.json().get("assignment") or {}).get("writing_prompts") or {}).get("prompt_text")
+        pre_man_viet = "đề mới (sau reload: writing-behavior.tsx:2581,2608)" if pre_reopen_prompt == PROMPT_V2 else (
+            "đề cũ" if pre_reopen_prompt == PROMPT_V1 else "không rõ"
+        )
+        rows.append(_row(
+            phong="Writing giao",
+            su_kien=su_kien,
+            lenh_goi="mo_lai_truoc_nop",
+            ma_http=str(pre_reopen_resp.status_code),
+            ma_loi=pre_re_code,
+            cau_tra_ve=pre_re_msg,
+            bang_con_du_lieu="writing_drafts" if draft_kept else "không có",
+            route_lay_lai="GET /api/writing/my-assignments/{id}",
+            cham_theo_de="chưa nộp",
+            giao_vien_thay="chưa nộp",
+            man_viet_hien_de=pre_man_viet,
+            spec_quyet_dinh="FE reload trước khi nộp gán thẳng prompt.prompt_text mới vào DOM (chưa nộp nên không đếm Chấm sai đề)",
+            tep_dong="frontend/app/(authed-writing)/writing/dashboard/writing-behavior.tsx:2608",
+            ket_luan="Giữ" if pre_reopen_resp.status_code == 200 else "Kẹt",
         ))
 
         # 3) Submit
@@ -519,7 +554,7 @@ def _run_writing_assigned_edit_case(
             route_lay_lai="GET /api/writing/my-assignments/{id}/submission",
             cham_theo_de=cham_theo,
             giao_vien_thay="có (essay lưu prompt_text mới V2)" if essay_row and essay_row.get("prompt_text") == PROMPT_V2 else "có",
-            man_viet_hien_de="chưa tải lại",
+            man_viet_hien_de=pre_man_viet,
             spec_quyet_dinh="submit_my_assignment đọc writing_prompts hiện tại lúc nộp",
             tep_dong="backend/routers/writing_student.py:2262",
             ket_luan=sub_label,
@@ -546,9 +581,9 @@ def _run_writing_assigned_edit_case(
             cham_theo_de=cham_theo,
             giao_vien_thay="có",
             man_viet_hien_de=man_viet_hien,
-            spec_quyet_dinh="FE reload gán thẳng prompt.prompt_text vào DOM",
+            spec_quyet_dinh="FE reload gán thẳng prompt.prompt_text vào DOM (lỗi chấm sai đề đếm 1 lần ở dòng nop)",
             tep_dong="frontend/app/(authed-writing)/writing/dashboard/writing-behavior.tsx:2608",
-            ket_luan="Chấm sai đề" if reopen_prompt == PROMPT_V2 else "Giữ",
+            ket_luan="Giữ" if reopen_resp.status_code == 200 else "Kẹt",
         ))
 
         # 5) Check submission receipt / result
@@ -569,11 +604,9 @@ def _run_writing_assigned_edit_case(
             cham_theo_de=cham_theo,
             giao_vien_thay="có",
             man_viet_hien_de=man_viet_hien,
-            spec_quyet_dinh="Biên nhận chỉ trả essay_id/status, không kèm đề đã chấm",
+            spec_quyet_dinh="Biên nhận chỉ trả essay_id/status, không kèm đề đã chấm (lỗi chấm sai đề đếm 1 lần ở dòng nop)",
             tep_dong="backend/routers/writing_student.py:2558",
-            ket_luan="Giữ" if res_resp.status_code == 200 and graded_prompt == PROMPT_V1 else (
-                "Chấm sai đề" if graded_prompt == PROMPT_V2 else "Mất công"
-            ),
+            ket_luan="Giữ" if res_resp.status_code == 200 else "Mất công",
         ))
 
     evidence = {
@@ -665,258 +698,6 @@ def _pg_available() -> bool:
     )
 
 
-async def _pg_exec(sql: str, *args):
-    conn = await asyncpg.connect(TEST_PG_URL)
-    try:
-        if not args and ";" in sql:
-            await conn.execute(sql)
-            return []
-        return await conn.fetch(sql, *args)
-    finally:
-        await conn.close()
-
-
-@contextmanager
-def _temp_schema_515():
-    if not _pg_available():
-        pytest.skip("Local PostgreSQL unavailable (set TEST_PG_URL)")
-    schema = f"chg924_sp_{uuid4().hex[:12]}"
-    prereq = f"""
-    CREATE SCHEMA {schema};
-    DO $$ BEGIN
-      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon; END IF;
-      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated; END IF;
-      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role BYPASSRLS; END IF;
-    END $$;
-    GRANT USAGE ON SCHEMA {schema} TO anon, authenticated, service_role;
-    CREATE OR REPLACE FUNCTION {schema}.update_updated_at_column()
-    RETURNS trigger LANGUAGE plpgsql AS $$
-    BEGIN NEW.updated_at := clock_timestamp(); RETURN NEW; END $$;
-    CREATE TABLE {schema}.users (
-        id uuid PRIMARY KEY,
-        email text NOT NULL DEFAULT 'u@example.test',
-        role text NOT NULL DEFAULT 'student',
-        created_at timestamptz NOT NULL DEFAULT now()
-    );
-    CREATE TABLE {schema}.students (
-        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-        user_id uuid NOT NULL REFERENCES {schema}.users(id) ON DELETE CASCADE,
-        full_name text NOT NULL DEFAULT 'Learner',
-        student_code text NOT NULL DEFAULT 'STU-924'
-    );
-    CREATE TABLE {schema}.student_cohort_memberships (
-        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-        student_id uuid NOT NULL REFERENCES {schema}.students(id) ON DELETE CASCADE,
-        cohort_id uuid NOT NULL,
-        is_active boolean NOT NULL DEFAULT true
-    );
-    CREATE TABLE {schema}.writing_prompts (
-        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-        task_type text NOT NULL DEFAULT 'task2',
-        title text NOT NULL DEFAULT 'De bia 924',
-        prompt_text text NOT NULL DEFAULT '{PROMPT_V1}',
-        difficulty text DEFAULT 'medium',
-        prompt_image_url text,
-        prompt_image_public_id text,
-        prompt_image_analysis jsonb,
-        prompt_image_analysis_reviewed boolean NOT NULL DEFAULT false,
-        prompt_image_analysis_public_id text,
-        is_active boolean NOT NULL DEFAULT true,
-        exam_only boolean NOT NULL DEFAULT false,
-        updated_at timestamptz NOT NULL DEFAULT now()
-    );
-    CREATE TABLE {schema}.writing_essays (
-        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-        student_id uuid NOT NULL REFERENCES {schema}.students(id) ON DELETE CASCADE,
-        submitted_by_admin uuid NOT NULL REFERENCES {schema}.users(id),
-        task_type text NOT NULL DEFAULT 'task2',
-        prompt_text text NOT NULL,
-        prompt_image_url text,
-        prompt_image_analysis jsonb,
-        essay_text text NOT NULL DEFAULT '',
-        status text NOT NULL DEFAULT 'pending',
-        review_mode text,
-        analysis_level integer NOT NULL DEFAULT 3,
-        grading_tier text NOT NULL DEFAULT 'standard',
-        instructor_ai_tier text NOT NULL DEFAULT 'standard',
-        form_of_address text NOT NULL DEFAULT 'em',
-        selected_model text,
-        word_count integer NOT NULL DEFAULT 0,
-        paste_events jsonb NOT NULL DEFAULT '[]'::jsonb,
-        suspicious_paste boolean NOT NULL DEFAULT false,
-        is_flagged boolean NOT NULL DEFAULT false,
-        flag_reasons jsonb,
-        flagged_at timestamptz,
-        created_at timestamptz NOT NULL DEFAULT now(),
-        delivered_at timestamptz,
-        error_message text,
-        sitting_id uuid,
-        grading_skipped_at timestamptz,
-        deleted_at timestamptz
-    );
-    CREATE TABLE {schema}.writing_assignments (
-        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-        essay_id uuid REFERENCES {schema}.writing_essays(id) ON DELETE SET NULL,
-        student_id uuid NOT NULL REFERENCES {schema}.students(id) ON DELETE CASCADE,
-        prompt_id uuid REFERENCES {schema}.writing_prompts(id) ON DELETE SET NULL,
-        deadline timestamptz
-    );
-    CREATE TABLE {schema}.writing_jobs (
-        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-        essay_id uuid NOT NULL REFERENCES {schema}.writing_essays(id) ON DELETE CASCADE,
-        job_type text NOT NULL DEFAULT 'analyze',
-        status text NOT NULL DEFAULT 'queued',
-        max_attempts integer NOT NULL DEFAULT 3,
-        job_payload jsonb,
-        created_at timestamptz NOT NULL DEFAULT now()
-    );
-    """
-    mig_sql = (
-        MIG_515.read_text()
-        .replace("public.", f"{schema}.")
-        .replace("search_path = public,", f"search_path = {schema},")
-        .replace("search_path=public,", f"search_path={schema},")
-    )
-    asyncio.run(_pg_exec(prereq))
-    try:
-        asyncio.run(_pg_exec(mig_sql))
-        yield schema
-    finally:
-        asyncio.run(_pg_exec(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
-
-
-@contextmanager
-def _temp_schema_listening_hard_delete(*, enable_snapshot_trigger: bool = True):
-    if not _pg_available():
-        pytest.skip("Local PostgreSQL unavailable (set TEST_PG_URL)")
-    schema = f"chg924_ls_{uuid4().hex[:12]}"
-    # Reuse the table shape from test_mock_paper_policy_postgres.py + mig 068 + mig 224.
-    bootstrap = f"""
-    CREATE SCHEMA {schema};
-    DO $$ BEGIN
-      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon; END IF;
-      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated; END IF;
-      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role BYPASSRLS; END IF;
-    END $$;
-    GRANT USAGE ON SCHEMA {schema} TO anon, authenticated, service_role;
-    CREATE TABLE {schema}.users (id uuid PRIMARY KEY);
-    CREATE TABLE {schema}.students (id uuid PRIMARY KEY, user_id uuid);
-    CREATE TABLE {schema}.reading_tests (
-        id uuid PRIMARY KEY DEFAULT gen_random_uuid(), test_id text, title text,
-        status text DEFAULT 'published', is_public boolean DEFAULT true, exam_only boolean DEFAULT false,
-        public_practice_enabled boolean DEFAULT true, web_explanation_mode text DEFAULT 'disabled',
-        web_explanation_content_version text, web_explanations_released_at timestamptz, web_explanations_released_by uuid,
-        module text DEFAULT 'academic', time_limit_minutes int DEFAULT 60, passage_count int DEFAULT 3,
-        total_questions int DEFAULT 40, metadata jsonb DEFAULT '{{}}'::jsonb, test_type text DEFAULT 'full',
-        updated_at timestamptz
-    );
-    CREATE TABLE {schema}.listening_tests (
-        LIKE {schema}.reading_tests INCLUDING DEFAULTS INCLUDING CONSTRAINTS,
-        full_audio_storage_path text DEFAULT 'local.mp3',
-        assembled_audio_storage_path text,
-        full_audio_duration_seconds numeric DEFAULT 300,
-        scoring_policy text DEFAULT 'diagnostic'
-    );
-    CREATE TABLE {schema}.reading_passages (
-        id uuid PRIMARY KEY DEFAULT gen_random_uuid(), test_id uuid REFERENCES {schema}.reading_tests(id) ON DELETE CASCADE,
-        passage_order int, library text DEFAULT 'l3_test', body_markdown text, title text, slug text, metadata jsonb DEFAULT '{{}}'::jsonb
-    );
-    CREATE TABLE {schema}.reading_questions (
-        id uuid PRIMARY KEY DEFAULT gen_random_uuid(), passage_id uuid REFERENCES {schema}.reading_passages(id) ON DELETE CASCADE,
-        q_num int, question_type text DEFAULT 'completion', prompt text, payload jsonb DEFAULT '{{}}'::jsonb, answer jsonb,
-        explanation text, skill_tag text, order_num int
-    );
-    CREATE TABLE {schema}.listening_content (
-        id uuid PRIMARY KEY DEFAULT gen_random_uuid(), test_id uuid REFERENCES {schema}.listening_tests(id) ON DELETE CASCADE,
-        section_num int, title text, transcript text, audio_storage_path text, metadata jsonb DEFAULT '{{}}'::jsonb
-    );
-    CREATE TABLE {schema}.listening_exercises (
-        id uuid PRIMARY KEY DEFAULT gen_random_uuid(), content_id uuid REFERENCES {schema}.listening_content(id) ON DELETE CASCADE,
-        exercise_type text, payload jsonb DEFAULT '{{}}'::jsonb, order_num int
-    );
-    CREATE TABLE {schema}.reading_test_attempts (
-        id uuid PRIMARY KEY DEFAULT gen_random_uuid(), test_id uuid REFERENCES {schema}.reading_tests(id) ON DELETE CASCADE,
-        user_id uuid, sitting_id uuid, class_assignment_item_id uuid, status text DEFAULT 'in_progress',
-        answers jsonb DEFAULT '[]'::jsonb, started_at timestamptz DEFAULT now(),
-        resume_expires_at timestamptz DEFAULT (now() + interval '24 hours'),
-        renderer_affinity text DEFAULT 'legacy', score int, grading_details jsonb DEFAULT '[]'::jsonb, anon_id text
-    );
-    CREATE TABLE {schema}.listening_test_attempts (
-        LIKE {schema}.reading_test_attempts INCLUDING DEFAULTS INCLUDING CONSTRAINTS,
-        scoring_policy text DEFAULT 'diagnostic', playback_started_at timestamptz
-    );
-    ALTER TABLE {schema}.listening_test_attempts
-        ADD CONSTRAINT fk_lta_test_cascade FOREIGN KEY (test_id) REFERENCES {schema}.listening_tests(id) ON DELETE CASCADE;
-    CREATE TABLE {schema}.mock_exams (
-        id uuid PRIMARY KEY DEFAULT gen_random_uuid(), code text, title text, created_by uuid,
-        status text DEFAULT 'draft', reading_test_id uuid, listening_test_id uuid, exam_mode text DEFAULT 'sequential',
-        active_section text DEFAULT 'not_started', collected_section text, is_open boolean DEFAULT true,
-        reading_started_at timestamptz, listening_started_at timestamptz, reading_minutes int DEFAULT 60,
-        writing_minutes int DEFAULT 60, writing_task1_prompt_id uuid, writing_task2_prompt_id uuid,
-        speaking_topic_set jsonb DEFAULT '{{}}'::jsonb, total_minutes int DEFAULT 150, open_from timestamptz, open_until timestamptz,
-        cohort_id uuid, review_sla_days int DEFAULT 3, post_test_capture_required boolean DEFAULT true,
-        web_explanation_mode text DEFAULT 'disabled', web_explanation_content_version text,
-        web_explanations_released_at timestamptz, web_explanations_released_by uuid
-    );
-    CREATE TABLE {schema}.mock_exam_sittings (
-        id uuid PRIMARY KEY DEFAULT gen_random_uuid(), mock_exam_id uuid,
-        user_id uuid, status text DEFAULT 'registered', assigned_skills text[], sealed boolean DEFAULT true,
-        integrity jsonb DEFAULT '{{}}'::jsonb, reading_attempt_id uuid, listening_attempt_id uuid,
-        reading_started_at timestamptz, listening_started_at timestamptz,
-        reading_submitted_at timestamptz, listening_submitted_at timestamptz
-    );
-    CREATE TABLE {schema}.mock_exam_assignments (
-        id uuid PRIMARY KEY DEFAULT gen_random_uuid(), exam_id uuid, user_id uuid,
-        skills text[], open_from timestamptz, open_until timestamptz
-    );
-    CREATE TABLE {schema}.class_assignments (
-        id uuid PRIMARY KEY DEFAULT gen_random_uuid(), skill text, content_id uuid,
-        title text, status text DEFAULT 'published', publish_at timestamptz, due_at timestamptz,
-        content_config jsonb DEFAULT '{{}}'::jsonb
-    );
-    CREATE TABLE {schema}.class_assignment_items (
-        id uuid PRIMARY KEY DEFAULT gen_random_uuid(), assignment_id uuid, student_id uuid
-    );
-    CREATE TABLE {schema}.web_explanation_objects (
-        id uuid DEFAULT gen_random_uuid(), object_id text,
-        reading_test_id uuid, listening_test_id uuid, question_number int,
-        is_current boolean DEFAULT true, content_version text, payload jsonb DEFAULT '{{}}'::jsonb
-    );
-    CREATE TABLE {schema}.mock_correction_release_events (
-        id uuid PRIMARY KEY DEFAULT gen_random_uuid(), scope_type text,
-        scope_id text, action text, previous_state jsonb, new_state jsonb,
-        actor_id uuid, reason text, created_at timestamptz DEFAULT now()
-    );
-    """
-    mig224_sql = MIG_224.read_text()
-    header = "CREATE OR REPLACE FUNCTION public.fn_insert_listening_answer_once("
-    fn_224 = header + mig224_sql.split(header, 1)[1].split("\n$$;", 1)[0] + "\n$$;"
-    fn_224 = fn_224.replace("public.", f"{schema}.").replace("search_path = public,", f"search_path = {schema},")
-
-    mig306_sql = (
-        MIG_306.read_text()
-        .replace("public.", f"{schema}.")
-        .replace("search_path=public,", f"search_path={schema},")
-        .replace("search_path = public,", f"search_path = {schema},")
-        .replace("ns.nspname='public'", f"ns.nspname='{schema}'")
-    )
-    mig308_sql = MIG_308.read_text().replace("public.", f"{schema}.").replace("search_path=public,", f"search_path={schema},")
-
-    asyncio.run(_pg_exec(bootstrap))
-    try:
-        asyncio.run(_pg_exec(fn_224))
-        asyncio.run(_pg_exec(mig306_sql))
-        asyncio.run(_pg_exec("SELECT set_config('mock_paper.deployed_backend_sha', '" + "a" * 40 + "', false);" + mig308_sql))
-        if not enable_snapshot_trigger:
-            asyncio.run(_pg_exec(
-                f"ALTER TABLE {schema}.reading_test_attempts DISABLE TRIGGER trg_capture_mock_paper_snapshot;"
-                f"ALTER TABLE {schema}.listening_test_attempts DISABLE TRIGGER trg_capture_mock_paper_snapshot;"
-            ))
-        yield schema
-    finally:
-        asyncio.run(_pg_exec(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
-
-
 # ── Tests: Spot 1 (live on StrictFakeDB) ─────────────────────────────────────
 
 
@@ -940,136 +721,165 @@ def test_spot1_writing_assigned_prompt_edit_mid_attempt(monkeypatch, edit_kind):
 # ── Tests: Spot 2 (real Postgres via TEST_PG_URL) ────────────────────────────
 
 
+def _run_self_practice_edit_case(monkeypatch, flagged: bool) -> dict:
+    with full_db() as (db, fetchval, execute):
+        execute(f"INSERT INTO public.users(id) VALUES ($1)", UUID(USER_ID))
+        execute(f"INSERT INTO public.students(id, user_id, student_code, full_name) VALUES ($1, $2, 'STU924', 'Hoc Vien Bia')", UUID(STUDENT_ID), UUID(USER_ID))
+        execute(f"INSERT INTO public.writing_prompts(id, prompt_text, title, task_type) VALUES ($1, $2, 'De bia 924', 'task2')", UUID(PROMPT_ID), PROMPT_V1)
+        graded: list[str] = []
+
+        async def _fake_grade(essay_id, *_a, **_k):
+            graded.append(await asyncio.to_thread(
+                fetchval, f"SELECT prompt_text FROM public.writing_essays WHERE id = $1", UUID(str(essay_id))))
+
+        monkeypatch.setattr(writing_self_practice, "supabase_admin", db)
+        monkeypatch.setattr(essay_service, "supabase_admin", db)
+        monkeypatch.setattr(admin_writing_prompts, "supabase_admin", db)
+        monkeypatch.setattr(writing_student, "supabase_admin", db)
+        monkeypatch.setattr(writing_student, "get_supabase_user", AsyncMock(return_value={"id": USER_ID, "email": "hv924@example.test"}))
+        monkeypatch.setattr(writing_student, "ablock_new_work", AsyncMock(return_value=None))
+        monkeypatch.setattr(writing_self_practice, "has_writing_permission", lambda perms: True)
+        monkeypatch.setattr(writing_self_practice, "get_user_access_code_permissions", lambda uid: {"writing": True})
+        monkeypatch.setattr(admin_writing_prompts, "require_admin", AsyncMock(return_value={"id": ADMIN_ID}))
+        monkeypatch.setattr(admin_writing_prompts, "attach_signed_image_urls", lambda rows: None)
+        monkeypatch.setattr(writing_self_practice.settings, "WRITING_SELF_PRACTICE_ENABLED", True)
+        monkeypatch.setattr(writing_self_practice.settings, "WRITING_PROMPT_BANK_ENABLED", True)
+        monkeypatch.setattr(credits, "acharge_plan", AsyncMock(return_value=SimpleNamespace(metered=False)))
+        monkeypatch.setattr(essay_service, "_bg_grade_essay", _fake_grade)
+        if flagged:
+            monkeypatch.setattr(writing_self_practice, "detect_flags", lambda _: ["spam"])
+        monkeypatch.setattr(activation_gate, "ensure_account_active", lambda uid: None)
+        import services.rate_limit as rl
+        monkeypatch.setattr(rl, "enforce_ai_kill_switch", lambda *a, **kw: None)
+
+        app = FastAPI()
+        app.include_router(writing_student.router)
+        app.include_router(admin_writing_prompts.router)
+        client = TestClient(app, raise_server_exceptions=False)
+        base = "/api/writing/self-practice/sessions"
+        text = FLAGGED_ESSAY_TEXT if flagged else ESSAY_TEXT
+        request_id = str(uuid4())
+
+        with block_network():
+            start = client.post(base, json={"prompt_id": PROMPT_ID})
+            assert start.status_code == 200, start.text
+            assert start.json()["prompt"]["prompt_text"] == PROMPT_V1
+            sid = start.json()["session_id"]
+            edit = client.patch(f"/admin/writing/prompts/{PROMPT_ID}", json={"prompt_text": PROMPT_V2})
+            save = client.patch(f"{base}/{sid}/draft", json={"draft_text": text})
+            saved = fetchval(f"SELECT draft_text FROM public.writing_self_practice_sessions WHERE id = $1", UUID(sid))
+            reopen = client.get(f"{base}/{sid}")
+            submit = client.post(f"{base}/{sid}/submit", json={"essay_text": text, "request_id": request_id})
+            receipt = client.get(f"{base}/{sid}/submission", params={"request_id": request_id})
+        stored = fetchval(f"SELECT prompt_text FROM public.writing_essays LIMIT 1")
+        ev = {"edit": edit, "save": save, "saved": saved, "reopen": reopen, "submit": submit,
+              "receipt": receipt, "stored": stored, "graded": graded, "text": text}
+        return ev
+
+
 @pytest.mark.parametrize("flagged", [False, True])
 def test_spot2_writing_self_practice_prompt_edit_postgres(monkeypatch, flagged):
-    with _temp_schema_515() as schema:
-        async def _run():
-            con = await asyncpg.connect(TEST_PG_URL, server_settings={"search_path": f"{schema},public"})
-            try:
-                await con.execute(f"INSERT INTO {schema}.users(id) VALUES ($1)", UUID(USER_ID))
-                await con.execute(
-                    f"INSERT INTO {schema}.students(id, user_id) VALUES ($1, $2)",
-                    UUID(STUDENT_ID), UUID(USER_ID),
-                )
-                await con.execute(
-                    f"INSERT INTO {schema}.writing_prompts(id, prompt_text) VALUES ($1, $2)",
-                    UUID(PROMPT_ID), PROMPT_V1,
-                )
-                db = PgSupabase(con, asyncio.get_running_loop())
-                monkeypatch.setattr(writing_self_practice, "supabase_admin", db)
-                monkeypatch.setattr(essay_service, "supabase_admin", db)
-                monkeypatch.setattr(admin_writing_prompts, "supabase_admin", db)
-                monkeypatch.setattr(admin_writing_prompts, "require_admin", AsyncMock(return_value={"id": ADMIN_ID}))
-                monkeypatch.setattr(admin_writing_prompts, "attach_signed_image_urls", lambda rows: None)
-                monkeypatch.setattr(writing_self_practice.settings, "WRITING_SELF_PRACTICE_ENABLED", True)
-                monkeypatch.setattr(writing_self_practice.settings, "WRITING_PROMPT_BANK_ENABLED", True)
-                monkeypatch.setattr(credits, "acharge_plan", AsyncMock(return_value=SimpleNamespace(metered=False)))
-                monkeypatch.setattr(essay_service, "_bg_grade_essay", AsyncMock())
-                monkeypatch.setattr(writing_self_practice, "detect_flags", (lambda _: ["spam"]) if flagged else _real_detect_flags)
-                monkeypatch.setattr(activation_gate, "ensure_account_active", lambda uid: None)
-                import services.rate_limit as rl
-                monkeypatch.setattr(rl, "enforce_ai_kill_switch", lambda *a, **kw: None)
-
-                app = FastAPI()
-                app.include_router(writing_student.router)
-                app.include_router(admin_writing_prompts.router)
-                student = {"id": STUDENT_ID, "user_id": USER_ID, "full_name": "Hoc Vien Bia", "student_code": "STU-924"}
-                app.dependency_overrides[writing_student.get_current_student] = lambda: student
-                app.dependency_overrides[writing_student.require_writing_permission] = lambda: student
-                client = TestClient(app, raise_server_exceptions=False)
-
-                start = client.post("/api/writing/self-practice/sessions", json={"prompt_id": PROMPT_ID})
-                assert start.status_code == 200, start.text
-                session_id = start.json()["session_id"]
-
-                text = FLAGGED_ESSAY_TEXT if flagged else ESSAY_TEXT
-                draft = client.patch(
-                    f"/api/writing/self-practice/sessions/{session_id}/draft",
-                    json={"draft_text": text},
-                )
-                assert draft.status_code == 200, draft.text
-
-                edit = client.patch(
-                    f"/admin/writing/prompts/{PROMPT_ID}",
-                    json={"prompt_text": PROMPT_V2},
-                    headers={"Authorization": "Bearer fake-admin"},
-                )
-                assert edit.status_code == 200, edit.text
-
-                sub = client.post(
-                    f"/api/writing/self-practice/sessions/{session_id}/submit",
-                    json={"essay_text": text, "request_id": str(uuid4())},
-                )
-                assert sub.status_code == 200, sub.text
-                essay_prompt = await con.fetchval(f"SELECT prompt_text FROM {schema}.writing_essays LIMIT 1")
-                assert essay_prompt == PROMPT_V2
-                reopen = client.get(f"/api/writing/self-practice/sessions/{session_id}")
-                assert reopen.status_code == 200, reopen.text
-                assert reopen.json()["prompt"]["prompt_text"] == PROMPT_V2
-            finally:
-                await con.close()
-
-        asyncio.run(_run())
+    ev = _run_self_practice_edit_case(monkeypatch, flagged)
+    for name in ("edit", "save", "reopen", "submit", "receipt"):
+        assert ev[name].status_code == 200, (name, ev[name].text)
+    assert ev["saved"] == ev["text"]
+    assert ev["reopen"].json()["prompt"]["prompt_text"] == PROMPT_V2
+    assert ev["stored"] == PROMPT_V2
+    assert set(ev["graded"]) == (set() if flagged else {PROMPT_V2})
 
 
 # ── Tests: Spot 3 (real Postgres via TEST_PG_URL) ────────────────────────────
 
 
-def test_spot3_listening_hard_delete_cascade_postgres(monkeypatch):
-    with _temp_schema_listening_hard_delete(enable_snapshot_trigger=True) as schema:
-        async def _run():
-            con = await asyncpg.connect(TEST_PG_URL, server_settings={"search_path": f"{schema},public"})
-            try:
-                test_uuid = uuid4()
-                content_uuid = uuid4()
-                attempt_uuid = uuid4()
-                await con.execute(f"INSERT INTO {schema}.users(id) VALUES ($1)", UUID(USER_ID))
-                await con.execute(
-                    f"INSERT INTO {schema}.listening_tests(id, test_id, title, is_public, exam_only, public_practice_enabled, full_audio_storage_path) "
-                    f"VALUES ($1, 'L-BIA-924', 'Listening Bia 924', true, false, true, NULL)",
-                    test_uuid,
-                )
-                await con.execute(
-                    f"INSERT INTO {schema}.listening_content(id, test_id, section_num, title) VALUES ($1, $2, 1, 'S1')",
-                    content_uuid, test_uuid,
-                )
-                await con.execute(
-                    f"INSERT INTO {schema}.listening_exercises(content_id, exercise_type, payload, order_num) "
-                    f"VALUES ($1, 'completion', $2::jsonb, 1)",
-                    content_uuid, json.dumps({"questions": [{"q_num": 1, "answer": "alpha"}, {"q_num": 2, "answer": "beta"}]}),
-                )
-                await con.execute(
-                    f"INSERT INTO {schema}.listening_test_attempts(id, test_id, user_id, status, answers) "
-                    f"VALUES ($1, $2, $3, 'in_progress', $4::jsonb)",
-                    attempt_uuid, test_uuid, UUID(USER_ID),
-                    json.dumps([{"q_num": 1, "user_answer": "alpha"}, {"q_num": 2, "user_answer": "beta"}]),
-                )
-                db = PgSupabase(con, asyncio.get_running_loop())
-                monkeypatch.setattr(listening_admin_import, "supabase_admin", db)
-                monkeypatch.setattr(listening_attempts, "supabase_admin", db)
-                monkeypatch.setattr(listening_common, "supabase_admin", db)
-                monkeypatch.setattr(listening_admin_import, "require_admin", AsyncMock(return_value={"id": ADMIN_ID}))
-                monkeypatch.setattr(listening_attempts, "get_supabase_user", AsyncMock(return_value={"id": USER_ID}))
+KEY_V1 = [{"q_num": 1, "answer": "alpha"}, {"q_num": 2, "answer": "beta"}]
+KEY_V2 = [{"q_num": 1, "answer": "delta"}, {"q_num": 2, "answer": "omega"}]
 
-                app = FastAPI()
-                app.include_router(listening_admin_import.admin_router)
-                app.include_router(listening_attempts.user_router)
-                client = TestClient(app, raise_server_exceptions=False)
 
-                deleted = client.delete(
-                    f"/admin/listening/tests/{test_uuid}/hard",
-                    headers={"Authorization": "Bearer fake-admin"},
-                )
-                assert deleted.status_code == 200, deleted.text
-                assert deleted.json()["cascade_count"]["attempts"] == 1
-                remaining = await con.fetchval(
-                    f"SELECT count(*) FROM {schema}.listening_test_attempts WHERE id = $1", attempt_uuid,
-                )
-                assert remaining == 0
-            finally:
-                await con.close()
+def _listening_payload(key: list[dict]) -> dict:
+    return {
+        "template_kind": "form_completion", "variant": "form", "metadata": {},
+        "questions": [{"q_num": k["q_num"], "prompt": f"Cau {k['q_num']}"} for k in key], "answers": key,
+    }
 
-        asyncio.run(_run())
+
+@contextmanager
+def _listening_room(monkeypatch, before_start: str | None = None):
+    """Lượt tự luyện Listening mở và lưu hai câu bằng route thật."""
+    with full_db() as (db, fetchval, execute), pytest.MonkeyPatch.context() as mp:
+        test_id, content_id = uuid4(), uuid4()
+        execute("INSERT INTO public.users(id, email) VALUES ($1, 'hv924@example.test')", UUID(USER_ID))
+        execute(
+            "INSERT INTO public.listening_tests(id, test_id, title, status, is_public, full_audio_storage_path, "
+            "full_audio_duration_seconds) VALUES ($1, 'L-BIA-924', 'Listening Bia 924', 'published', true, 'bia/924.mp3', 60)",
+            test_id)
+        execute(
+            "INSERT INTO public.listening_content(id, test_id, section_num, title, source_type, audio_duration_seconds, "
+            "audio_size_bytes, accent_tag, transcript, status) "
+            "VALUES ($1, $2, 1, 'S1', 'test_section', 60, 1000, 'uk_rp', 'Loi thoai bia', 'published')", content_id, test_id)
+        execute(
+            "INSERT INTO public.listening_exercises(content_id, exercise_type, payload, order_num, status) "
+            "VALUES ($1, 'mini_test', $2::jsonb, 1, 'published')", content_id, _listening_payload(KEY_V1))
+        if before_start:
+            execute(before_start)
+        import database
+        for name, module in list(sys.modules.items()):
+            if name.split(".")[0] in {"routers", "services", "database"} and getattr(module, "supabase_admin", None) is not None:
+                mp.setattr(module, "supabase_admin", db)
+        assert database.supabase_admin is db
+        mp.setattr(listening_admin_import, "require_admin", AsyncMock(return_value={"id": ADMIN_ID}))
+        for module in (listening_attempts, listening_common):
+            mp.setattr(module, "_require_auth", AsyncMock(return_value={"id": USER_ID}))
+        app = FastAPI()
+        app.include_router(listening_admin_import.admin_router)
+        app.include_router(listening_attempts.user_router)
+        client = TestClient(app, raise_server_exceptions=False)
+        with block_network():
+            start = client.post(f"/api/listening/tests/{test_id}/attempts", json={})
+            assert start.status_code == 200, start.text
+            attempt_id = start.json().get("attempt_id") or start.json()["id"]
+            room = SimpleNamespace(
+                db=db, fetchval=fetchval, execute=execute, client=client, test_id=test_id, content_id=content_id,
+                attempt_id=attempt_id, one=f"/api/listening/tests/attempts/{attempt_id}",
+            )
+            for q, text in ((1, "alpha"), (2, "beta")):
+                saved = client.patch(f"{room.one}/answers", json={"q_num": q, "user_answer": text})
+                assert saved.status_code == 200, saved.text
+            stored = json.loads(fetchval("SELECT answers::text FROM public.listening_test_attempts WHERE id = $1", UUID(attempt_id)))
+            assert {a["q_num"]: a["user_answer"] for a in stored} == {1: "alpha", 2: "beta"}
+            yield room
+
+
+def _hard_delete(room):
+    return room.client.delete(f"/admin/listening/tests/{room.test_id}/hard")
+
+
+@pytest.mark.parametrize("state", ["dang_lam", "het_han_lam_tiep", "da_nop"])
+def test_spot3_listening_hard_delete_keeps_attempt_but_loses_audio(monkeypatch, state):
+    """Trigger của migration 306 chặn xoá đề khi còn lượt làm, nên bài của học viên còn nguyên.
+
+    Nhưng route xoá tệp âm thanh trước khi xoá dòng đề: đề còn mà tệp nghe đã mất.
+    """
+    with _listening_room(monkeypatch) as room:
+        if state == "het_han_lam_tiep":
+            room.execute("ALTER TABLE public.listening_test_attempts DISABLE TRIGGER USER")
+            room.execute(
+                "UPDATE public.listening_test_attempts SET started_at = now() - interval '3 days', "
+                "created_at = now() - interval '3 days', resume_expires_at = now() - interval '2 days'")
+            room.execute("ALTER TABLE public.listening_test_attempts ENABLE TRIGGER USER")
+        if state == "da_nop":
+            assert room.client.post(f"{room.one}/submit", json={}).status_code == 200
+        deleted = _hard_delete(room)
+        assert deleted.status_code >= 400
+        assert room.fetchval("SELECT count(*) FROM public.listening_tests") == 1
+        assert room.fetchval("SELECT count(*) FROM public.listening_test_attempts") == 1
+        assert room.db.storage.removed == ["bia/924.mp3"]  # lỗi sản phẩm: phải là [] vì đề không bị xoá
+        if state == "dang_lam":
+            assert room.client.patch(f"{room.one}/answers", json={"q_num": 1, "user_answer": "alpha"}).status_code == 200
+            reopened = room.client.get(f"/api/listening/tests/{room.test_id}/attempts/in-progress")
+            assert reopened.status_code == 200 and reopened.json()["attempt"]["attempt_id"] == room.attempt_id
+            submitted = room.client.post(f"{room.one}/submit", json={})
+            assert (submitted.status_code, submitted.json()["score"]) == (200, 2)
+            assert room.client.get(room.one).status_code == 200
 
 
 # ── Four required self-checks (924.md:72) ────────────────────────────────────
@@ -1095,48 +905,130 @@ def test_self_check_2_grade_with_new_prompt_is_caught(monkeypatch):
     assert by_cmd["nop"]["ket_luan"] == "Chấm sai đề"
 
 
-def test_self_check_3_noop_200_is_caught():
-    """Probe verifies a route returning HTTP 200 without persisting rows is flagged 'Nói sai'."""
-    before_rows = [{"q_num": 1, "user_answer": "old"}]
-    after_rows: list[dict] = []  # simulated 200 that did not write
-    http_status = 200
-    label = "Nói sai" if (http_status == 200 and after_rows != before_rows) else "Giữ"
-    assert label == "Nói sai"
+def test_self_check_2_reverse_old_prompt_is_kept(monkeypatch):
+    """Chiều ngược của tự kiểm 2: nếu máy chủ chấm theo đề cũ (V1) thì nhãn phải là 'Giữ'."""
+    def _pin_old_prompt(db, orig_create, *args, **kwargs):
+        data = dict(kwargs["data"])
+        data["prompt_text"] = PROMPT_V1
+        return orig_create(*args, **{**kwargs, "data": data})
+
+    rows, ev = _run_writing_assigned_edit_case(
+        "admin_patch", monkeypatch=monkeypatch, mutate_on_submit=_pin_old_prompt,
+    )
+    by_cmd = {r["lenh_goi"]: r for r in rows}
+    assert ev["graded_prompt"] == PROMPT_V1
+    assert by_cmd["nop"]["ket_luan"] == "Giữ"
 
 
-def test_self_check_4_trigger_disabled_reading_listening_postgres():
-    """With trg_capture_mock_paper_snapshot disabled on real PG, paper edit yields 'Chấm sai đề'."""
-    with _temp_schema_listening_hard_delete(enable_snapshot_trigger=False) as schema:
-        async def _run():
-            con = await asyncpg.connect(TEST_PG_URL, server_settings={"search_path": f"{schema},public"})
-            try:
-                t_id = uuid4()
-                p_id = uuid4()
-                a_id = uuid4()
-                await con.execute(
-                    f"INSERT INTO {schema}.reading_tests(id, test_id, is_public, exam_only) VALUES ($1, 'R-SC', true, false)",
-                    t_id,
-                )
-                await con.execute(
-                    f"INSERT INTO {schema}.reading_passages(id, test_id, passage_order) VALUES ($1, $2, 1)",
-                    p_id, t_id,
-                )
-                await con.execute(
-                    f"INSERT INTO {schema}.reading_questions(passage_id, q_num, answer) VALUES ($1, 1, '\"old\"'::jsonb)",
-                    p_id,
-                )
-                await con.execute(
-                    f"INSERT INTO {schema}.reading_test_attempts(id, test_id, user_id, status) VALUES ($1, $2, $3, 'in_progress')",
-                    a_id, t_id, UUID(USER_ID),
-                )
-                snap = await con.fetchval(
-                    f"SELECT paper_snapshot FROM {schema}.reading_test_attempts WHERE id = $1", a_id,
-                )
-                assert snap is None  # Without trigger, submit would read modified live answer -> "Chấm sai đề"
-            finally:
-                await con.close()
+def test_self_check_3_noop_200_is_caught(monkeypatch):
+    """Route lưu trả 200 mà không ghi: ô "luu" không được ra "Giữ"."""
+    monkeypatch.setattr(_DefaultedStrictQuery, "execute", _skip_draft_writes(_DefaultedStrictQuery.execute))
+    rows, ev = _run_writing_assigned_edit_case("admin_patch", monkeypatch=monkeypatch)
+    assert ev["save_resp"].status_code == 200
+    assert {r["lenh_goi"]: r for r in rows}["luu"]["ket_luan"] == "Nói sai"
 
-        asyncio.run(_run())
+
+def _skip_draft_writes(real_execute):
+    def execute(self):
+        if self._table == "writing_drafts" and self._op in ("update", "upsert", "insert"):
+            payload = self._payload[0] if isinstance(self._payload, list) else self._payload
+            return SimpleNamespace(data=[{"updated_at": FIXED_NOW_ISO, "word_count": 1, **payload}], count=None)
+        return real_execute(self)
+    return execute
+
+
+def _key_edit_label(submitted) -> str:
+    if submitted.status_code != 200:
+        return "Kẹt"
+    return {2: "Giữ", 0: "Chấm sai đề"}[submitted.json()["score"]]
+
+
+@pytest.mark.parametrize("snapshot, label", [("co", "Giữ"), ("go_trigger", "Kẹt"), ("luot_cu", "Chấm sai đề")])
+def test_self_check_4_snapshot_decides_listening_label(monkeypatch, snapshot, label):
+    """Sửa đáp án giữa lượt.
+
+    Có bản chụp: chấm theo đề cũ. Gỡ trigger: máy chủ từ chối nộp vì thiếu bản chụp.
+    Lượt mở trước khi có bản chụp (paper_revision trống): chấm theo đề mới.
+    """
+    drop = ("ALTER TABLE public.listening_test_attempts DISABLE TRIGGER trg_capture_mock_paper_snapshot"
+            if snapshot == "go_trigger" else None)
+    with _listening_room(monkeypatch, before_start=drop) as room:
+        if snapshot == "luot_cu":
+            room.execute("ALTER TABLE public.listening_test_attempts DISABLE TRIGGER USER")
+            room.execute("UPDATE public.listening_test_attempts SET paper_revision = NULL, policy_revision = NULL")
+            room.execute("ALTER TABLE public.listening_test_attempts ENABLE TRIGGER USER")
+        room.execute("UPDATE public.listening_exercises SET payload = $1::jsonb", _listening_payload(KEY_V2))
+        submitted = room.client.post(f"{room.one}/submit", json={})
+        print("KQ", snapshot, submitted.status_code, submitted.text[:160])
+        assert _key_edit_label(submitted) == label
+
+
+@contextmanager
+def _reading_room(monkeypatch, before_start: str | None = None):
+    """Lượt tự luyện Reading mở và lưu hai câu bằng route thật trên full_db()."""
+    from routers import reading_student
+    with full_db() as (db, fetchval, execute), pytest.MonkeyPatch.context() as mp:
+        test_id, passage_id = uuid4(), uuid4()
+        execute("INSERT INTO public.users(id, email) VALUES ($1, 'hv924r@example.test')", UUID(USER_ID))
+        execute(
+            "INSERT INTO public.reading_tests(id, test_id, title, status, is_public, public_practice_enabled, exam_only) "
+            "VALUES ($1, 'R-BIA-924', 'Reading Bia 924', 'published', true, true, false)",
+            test_id,
+        )
+        execute(
+            "INSERT INTO public.reading_passages(id, test_id, passage_order, body_markdown, title) "
+            "VALUES ($1, $2, 1, 'Fictional passage text.', 'Passage 1')",
+            passage_id, test_id,
+        )
+        for qn, ans in ((1, "alpha"), (2, "beta")):
+            execute(
+                "INSERT INTO public.reading_questions(passage_id, q_num, question_type, prompt, answer, order_num) "
+                "VALUES ($1, $2, 'completion', $3, $4::jsonb, $2)",
+                passage_id, qn, f"Cau {qn}", ans,
+            )
+        if before_start:
+            execute(before_start)
+        for name, module in list(sys.modules.items()):
+            if name.split(".")[0] in {"routers", "services", "database"} and getattr(module, "supabase_admin", None) is not None:
+                mp.setattr(module, "supabase_admin", db)
+        mp.setattr(reading_student, "_require_auth", AsyncMock(return_value={"id": USER_ID}))
+        mp.setattr(reading_student, "get_supabase_user", AsyncMock(return_value={"id": USER_ID}))
+        app = FastAPI()
+        app.include_router(reading_student.router)
+        client = TestClient(app, raise_server_exceptions=False)
+        with block_network():
+            start = client.post(f"/api/reading/test/{test_id}/attempts", json={})
+            assert start.status_code == 200, start.text
+            attempt_id = start.json().get("attempt_id") or start.json()["id"]
+            room = SimpleNamespace(
+                db=db, fetchval=fetchval, execute=execute, client=client, test_id=test_id,
+                passage_id=passage_id, attempt_id=attempt_id,
+                one=f"/api/reading/test/attempts/{attempt_id}",
+            )
+            for qn, ans in ((1, "alpha"), (2, "beta")):
+                saved = client.patch(f"{room.one}/answers", json={"q_num": qn, "user_answer": ans})
+                assert saved.status_code == 200, saved.text
+            yield room
+
+
+@pytest.mark.parametrize("snapshot, label", [("co", "Giữ"), ("go_trigger", "Kẹt"), ("luot_cu", "Chấm sai đề")])
+def test_self_check_4_snapshot_decides_reading_label(monkeypatch, snapshot, label):
+    """Tự kiểm 4 cho Reading theo đúng mẫu Listening trên full_db()."""
+    drop = ("ALTER TABLE public.reading_test_attempts DISABLE TRIGGER trg_capture_mock_paper_snapshot"
+            if snapshot == "go_trigger" else None)
+    with _reading_room(monkeypatch, before_start=drop) as room:
+        if snapshot == "luot_cu":
+            room.execute("ALTER TABLE public.reading_test_attempts DISABLE TRIGGER USER")
+            room.execute("UPDATE public.reading_test_attempts SET paper_revision = NULL, policy_revision = NULL")
+            room.execute("ALTER TABLE public.reading_test_attempts ENABLE TRIGGER USER")
+        for qn, ans in ((1, "delta"), (2, "omega")):
+            room.execute(
+                "UPDATE public.reading_questions SET answer = $1::jsonb WHERE passage_id = $2 AND q_num = $3",
+                ans, room.passage_id, qn,
+            )
+        submitted = room.client.post(f"{room.one}/submit", json={})
+        print("KQ_READING", snapshot, submitted.status_code, submitted.text[:160])
+        assert _key_edit_label(submitted) == label
 
 
 def _collect_part1a_tsv() -> str:
@@ -1165,7 +1057,7 @@ def test_part1a_tsv_deterministic_two_runs():
     second = _collect_part1a_tsv()
     assert first == second
     lines = [ln for ln in first.splitlines() if ln.strip()]
-    assert len(lines) == 1 + 10 + 10 + 5  # header + Spot1(2*5) + Spot2(2*5) + Spot3(5)
+    assert len(lines) == 1 + 12 + 10 + 5  # header + Spot1(2*6 incl mo_lai_truoc_nop) + Spot2(2*5) + Spot3(5)
 
 
 if __name__ == "__main__":
