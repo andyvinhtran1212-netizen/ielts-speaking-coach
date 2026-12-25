@@ -15,7 +15,7 @@ import { PageState } from '@/components/ui/page-state';
 import { removeAckedFromCopy } from '@/lib/exam-room/local-copy.mjs';
 import { clockTime } from '@/lib/exam-room/submit-guard.mjs';
 import {
-  MOCK_OPEN_BLOCK_COPY, configuredMockSections, formatMockTime, mockWordCount, mockWritingTasks, selfPacedEntry, selfPacedPrevious, selfPacedView, submittedAtFor,
+  MOCK_OPEN_BLOCK_COPY, MOCK_START_NEEDS_WIDE, configuredMockSections, formatMockTime, mockWordCount, mockWritingTasks, selfPacedEntry, selfPacedPrevious, selfPacedView, submittedAtFor,
 } from '@/lib/mock-exam-model.mjs';
 
 import styles from './mock-exam-room.module.css';
@@ -86,6 +86,8 @@ export interface MockExamRoomProps {
   reloadFromServer(): Promise<unknown>;
   starting: Section | null;
   startError: string | null;
+  /** FR-050: a narrow screen, and no section taken yet: starting one starts its clock. */
+  startLocked: boolean;
   onStart(section: Section): void;
   onSpeaking(): void;
   openingSpeaking: boolean;
@@ -445,9 +447,10 @@ export function MockExamRoom(props: MockExamRoomProps) {
             </>
           ) : null}
           <MockSectionStrip state={state} current={null} />
+          {sp === 'entry' && props.startLocked ? <Notice kind="warning" lang="en">{MOCK_START_NEEDS_WIDE}</Notice> : null}
           {sp === 'entry' && entry?.firstSection ? (
             <Button
-              disabled={Boolean(props.starting)}
+              disabled={props.startLocked || Boolean(props.starting)}
               loading={Boolean(props.starting)}
               loadingLabel="Opening…"
               onClick={() => props.onStart(entry.firstSection as Section)}
@@ -477,12 +480,13 @@ export function MockExamRoom(props: MockExamRoomProps) {
           {props.startError ? <Notice kind="error" lang="en" live="alert">{props.startError}</Notice> : null}
           <p className={styles.text} role="status">{message.en}<Vi>{message.vi}</Vi></p>
           <MockSectionStrip state={state} current={null} />
+          {retake && props.startLocked ? <Notice kind="warning" lang="en">{MOCK_START_NEEDS_WIDE}</Notice> : null}
           {retake ? (
             <div className={styles.actions}>
               {sections.filter((s) => !submittedAtFor(state, s)).map((s) => (
                 <Button
                   key={s}
-                  disabled={Boolean(props.starting)}
+                  disabled={props.startLocked || Boolean(props.starting)}
                   loading={props.starting === s}
                   loadingLabel="Opening…"
                   onClick={() => props.onStart(s)}

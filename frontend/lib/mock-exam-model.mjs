@@ -133,6 +133,9 @@ export function mockExamParams(search) {
   return Object.freeze({ code, sittingId });
 }
 
+/** FR-050: a first section starts its own clock, so not on a narrow screen. */
+export const MOCK_START_NEEDS_WIDE = 'Use a computer or a tablet held sideways to start this section.';
+
 /** Shown when the server refuses to seat the learner (item 869, D-1106). */
 export const MOCK_OPEN_BLOCK_COPY = Object.freeze({
   otherTitle: 'You have another test in progress',

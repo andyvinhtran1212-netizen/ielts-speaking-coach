@@ -20,6 +20,10 @@ export interface FullTestPhoneBlockProps {
   viNote?: string;
   surface?: string;
   viewportWidth?: number | null;
+  /** Set when the screen cannot be sure that nothing has started: asks again. */
+  onRetry?: () => void;
+  /** False when that could not be read: the screen then says nothing about it. */
+  startKnown?: boolean;
 }
 
 export function FullTestPhoneBlock({
@@ -32,6 +36,8 @@ export function FullTestPhoneBlock({
   viNote,
   surface,
   viewportWidth,
+  onRetry,
+  startKnown = true,
 }: FullTestPhoneBlockProps) {
   useReportFullTestPhoneBlocked(Boolean(surface), surface, viewportWidth);
 
@@ -39,7 +45,7 @@ export function FullTestPhoneBlock({
   const min = fullTestMinViewportPx({ fullTestMinViewportPx: minWidth });
   const statusDetail = alreadyRunning
     ? 'This exam is already running. Open it on a computer or tablet now.'
-    : 'Nothing has started and no AI credits were used.';
+    : startKnown ? 'Nothing has started and no AI credits were used.' : '';
   const resolvedViNote =
     viNote ??
     `Bài thi đầy đủ cần màn hình rộng từ ${min} điểm ảnh: máy tính hoặc máy tính bảng. Máy tính bảng thì xoay ngang. Mini test và luyện từng phần vẫn làm được trên điện thoại.${finePointer ? ` ${DESKTOP_ZOOM_NOTE_VI}` : ''}`;
@@ -63,6 +69,7 @@ export function FullTestPhoneBlock({
         <Button href={backHref} variant="primary">
           {backLabel}
         </Button>
+        {onRetry ? <Button onClick={onRetry} variant="secondary">Try again</Button> : null}
       </div>
 
       <div className={styles.practice}>

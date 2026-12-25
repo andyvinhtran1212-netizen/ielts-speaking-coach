@@ -25,6 +25,7 @@ import { createClockWatch } from '@/lib/clock-jump.mjs';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import { useFullTestGate } from '@/lib/use-full-test-gate';
 import {
+  MOCK_START_NEEDS_WIDE,
   MOCK_LIVE_STATUSES,
   MOCK_OPEN_BLOCK_COPY,
   MOCK_SECTION_LABELS,
@@ -347,11 +348,12 @@ function OpenBlockCard({ block, retry }: { block: MockOpenBlock; retry: () => vo
   );
 }
 
-function Checklist({ state, retake, onStart, starting }: {
+function Checklist({ state, retake, onStart, starting, locked }: {
   state: MockState;
   retake: boolean;
   onStart(section: Section): void;
   starting: Section | null;
+  locked: boolean;
 }) {
   return (
     <div className="me-checklist">
@@ -361,7 +363,7 @@ function Checklist({ state, retake, onStart, starting }: {
           return (
             <button
               className="av-button av-button-primary"
-              disabled={Boolean(starting)}
+              disabled={locked || Boolean(starting)}
               key={section}
               type="button"
               onClick={() => onStart(section)}
@@ -376,12 +378,13 @@ function Checklist({ state, retake, onStart, starting }: {
   );
 }
 
-function WaitingRoom({ state, code, onStart, starting, startError }: {
+function WaitingRoom({ state, code, onStart, starting, startError, startLocked }: {
   state: MockState;
   code: string | null;
   onStart(section: Section): void;
   starting: Section | null;
   startError: string | null;
+  startLocked: boolean;
 }) {
   const retake = state.examMode === 'retake';
   const title = `${retake ? 'Retake' : 'Mock test'}: ${state.exam.examTitle || state.exam.readingTitle || code || 'IELTS'}`;
@@ -396,7 +399,8 @@ function WaitingRoom({ state, code, onStart, starting, startError }: {
         <div className="me-waiting-icon" aria-hidden="true">⏳</div>
         <h1 className="me-h1">{title}</h1>
         <p className="me-muted">{startError || message}</p>
-        <Checklist state={state} retake={retake} onStart={onStart} starting={starting} />
+        {retake && startLocked ? <p className="me-muted">{MOCK_START_NEEDS_WIDE}</p> : null}
+        <Checklist state={state} retake={retake} onStart={onStart} starting={starting} locked={startLocked} />
       </section>
     </main>
   );
@@ -928,10 +932,18 @@ export function MockExamRunner() {
 
   const sittingActive = Boolean(params.value?.sittingId || state?.sitting?.id);
   const phoneGate = useFullTestGate({ attemptActive: sittingActive });
-  const [scheduledAlreadyRunning, setScheduledAlreadyRunning] = useState(false);
+  // `?code=` on a narrow screen: is there a sitting to go back to? Null until the list has answered.
+  const [narrowEntry, setNarrowEntry] = useState<{ running: boolean; read: boolean } | null>(null);
+  const [narrowEntryNonce, setNarrowEntryNonce] = useState(0);
+  const startLockedRef = useRef(false);
 
   stateRef.current = state;
   const view = state ? mockExamView(state) : 'loading';
+  // FR-050: opening this page starts no clock, but starting the first section does.
+  // Once one has been taken the test has started, and it goes on at any width.
+  const startLocked = Boolean(state && phoneGate.narrowDuringAttempt
+    && !(configuredMockSections(state) as Section[]).some((section) => submittedAtFor(state, section)));
+  startLockedRef.current = startLocked;
   // FR-014, exam room only: inside a gap the server already names the next
   // section, but it opens after the countdown, so nothing runs before then.
   const inGap = Boolean(examRoom && state && selfPacedView(state) === 'gap');
@@ -1079,34 +1091,45 @@ export function MockExamRunner() {
       || params.value?.sittingId
       || state
       || phoneGate.decision !== 'blocked'
-    ) {
-      setScheduledAlreadyRunning(false);
-      return undefined;
-    }
-    let disposed = false;
+    ) return undefined;
+    const controller = new AbortController();
+    setNarrowEntry(null);
     void (async () => {
+      const unread = { running: false, read: false };
       try {
         const ready = await whenGlobalReady(
-          () => typeof window.api?.getWith === 'function' || typeof window.api?.get === 'function',
+          () => typeof window.api?.getWith === 'function',
           'window.api (mock exam list)',
         );
-        if (!ready || disposed) return;
-        const read = typeof window.api?.getWith === 'function' ? window.api.getWith : window.api?.get;
-        const payload = await read?.('/api/mock-exams') as { exams?: Array<Record<string, unknown>> } | null;
-        if (disposed || !Array.isArray(payload?.exams)) return;
+        if (controller.signal.aborted) return;
+        if (!ready) { setNarrowEntry(unread); return; }
+        const payload = await bounded(
+          (own) => window.api.getWith<{ exams?: Array<Record<string, unknown>> } | null>('/api/mock-exams', undefined, { signal: own }),
+          controller.signal,
+          STATE_DEADLINE_MS,
+        );
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(payload?.exams)) { setNarrowEntry(unread); return; }
         const targetCode = code.trim().toUpperCase();
         const match = payload.exams.find((item) => String(item?.code || '').trim().toUpperCase() === targetCode);
-        const running = Boolean(
-          match
-          && (match.exam_mode !== 'retake' || match.my_sitting_id),
-        );
-        if (!disposed) setScheduledAlreadyRunning(running);
+        const sittingId = typeof match?.my_sitting_id === 'string' ? match.my_sitting_id.trim() : '';
+        if (sittingId) {
+          // PHONEGATE-0081 Q28: a test that has started always opens again, by the
+          // address "Continue" uses. `useSearchParams` follows replaceState, and with
+          // a sitting in the address this effect does not run a second time.
+          const url = new URL(window.location.href);
+          url.searchParams.delete('code');
+          url.searchParams.set('sitting', sittingId);
+          window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+          return;
+        }
+        setNarrowEntry({ running: Boolean(match && match.exam_mode !== 'retake'), read: true });
       } catch {
-        if (!disposed) setScheduledAlreadyRunning(false);
+        if (!controller.signal.aborted) setNarrowEntry(unread);
       }
     })();
-    return () => { disposed = true; };
-  }, [params.error, params.value, phoneGate.decision, state, status]);
+    return () => controller.abort();
+  }, [narrowEntryNonce, params.error, params.value, phoneGate.decision, state, status, user?.id]);
 
   useEffect(() => {
     if (status !== 'signed-in' || !user?.id || !params.value) return undefined;
@@ -1780,7 +1803,7 @@ export function MockExamRunner() {
 
   const startRetake = useCallback(async (section: Section) => {
     const sittingId = stateRef.current?.sitting.id;
-    if (!sittingId || starting) return;
+    if (!sittingId || starting || startLockedRef.current) return;
     setStarting(section);
     setStartError(null);
     try {
@@ -1903,12 +1926,14 @@ export function MockExamRunner() {
   }, [submitSection, submitTrack?.section]);
 
   if (status === 'signed-in' && !params.error && params.value && !params.value.sittingId && !state && phoneGate.decision !== 'allowed') {
-    if (phoneGate.decision === 'measuring') return <MockExamRunnerLoading />;
+    if (phoneGate.decision === 'measuring' || !narrowEntry) return <MockExamRunnerLoading />;
     return (
       <main className="me-test-shell">
         <FullTestPhoneBlock
           minWidth={phoneGate.minViewportPx}
-          alreadyRunning={scheduledAlreadyRunning}
+          alreadyRunning={narrowEntry.running}
+          startKnown={narrowEntry.read}
+          onRetry={() => { setNarrowEntry(null); setNarrowEntryNonce((value) => value + 1); }}
           backHref="/tests"
           backLabel="Back to Mock tests"
           practiceHref="/practice"
@@ -1972,6 +1997,7 @@ export function MockExamRunner() {
         ) : null}
         starting={starting}
         startError={startError}
+        startLocked={startLocked}
         onStart={startRetake}
         onSpeaking={startSpeaking}
         openingSpeaking={openingSpeaking}
@@ -2000,7 +2026,7 @@ export function MockExamRunner() {
     return (
       <>
         {connection ? <div className="me-conn-banner" role="status" aria-live="polite">{CONNECTION_MESSAGES[connection]}</div> : null}
-        <WaitingRoom state={state} code={params.value?.code || null} onStart={startRetake} starting={starting} startError={startError} />
+        <WaitingRoom state={state} code={params.value?.code || null} onStart={startRetake} starting={starting} startError={startError} startLocked={startLocked} />
       </>
     );
   }
