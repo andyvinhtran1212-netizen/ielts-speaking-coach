@@ -46,6 +46,7 @@ vi.mock('@/lib/when-global-ready.mjs', () => ({
 vi.mock('@/lib/auth/auth-me-single-flight.mjs', () => ({
   sharedAuthMe: mocks.sharedAuthMe,
   getAuthMeProfile: () => null,
+  subscribeAuthMeProfile: () => () => {},
 }));
 vi.mock('@/components/learner/skill-hub/use-learner-v2', () => ({
   useLearnerV2: () => ({ state: mocks.v2State, accountId: mocks.accountId }),
