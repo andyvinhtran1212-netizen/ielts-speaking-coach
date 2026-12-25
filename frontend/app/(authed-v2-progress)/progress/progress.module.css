@@ -40,6 +40,7 @@
 .error { margin: 0; color: var(--av2-ink); }
 .link.link { display: inline-flex; align-items: center; flex: 0 0 auto; min-height: var(--av2-control-md); color: var(--av2-link); text-decoration: underline; text-underline-offset: 3px; }
 .hint { margin: var(--av2-space-6) 0 0; font-size: var(--av2-fs-14); color: var(--av2-muted); }
+.week { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--av2-space-6); margin: var(--av2-space-6) 0; color: var(--av2-ink); }
 .fields { display: grid; gap: var(--av2-space-7); max-width: 360px; }
 .dateField { display: grid; gap: var(--av2-space-3); }
 .dateField .hint { margin: 0; }

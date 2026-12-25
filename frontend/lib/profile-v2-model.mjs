@@ -76,5 +76,13 @@ export function signInMethodLine(user) {
   return providers.includes('google') ? 'Google hoặc mã qua email' : 'Mã qua email';
 }
 
-/** Weekly goal choices of the profile form ("buổi mỗi tuần", FR-088). */
-export const WEEKLY_GOALS = Object.freeze(Array.from({ length: 14 }, (_, i) => i + 1));
+/** Weekly goal choices of the profile form: study days per week (FR-090). */
+export const WEEKLY_GOALS = Object.freeze([1, 2, 3, 4, 5, 6, 7]);
+
+/**
+ * The stored `weekly_goal` as study days per week. The legacy page still stores
+ * up to 14 "buổi"; the new pages show those as 7. Null when there is no number.
+ */
+export function weeklyGoalDays(stored) {
+  return Number.isInteger(stored) && stored >= 1 ? Math.min(stored, 7) : null;
+}

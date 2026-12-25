@@ -149,6 +149,46 @@ describe('/progress', () => {
     expect(document.body.textContent).not.toMatch(/0\/0|—/);
   });
 
+  describe('study days of this week (FR-090)', () => {
+    const stats = DATA['/sessions/stats'] as { summary: Record<string, unknown> };
+    const withDays = async (days: unknown, goal: unknown) => {
+      stats.summary.study_days_this_week = days;
+      state.me = { status: 'ready', me: { id: 'A', target_band: 6.5, exam_date: null, weekly_goal: goal } };
+      await mount();
+    };
+    afterEach(() => { delete stats.summary.study_days_this_week; });
+
+    it.each([
+      [2, 5, 'Tuần này đã học 2 ngày, mục tiêu 5 ngày.'],
+      [0, 5, 'Tuần này chưa học ngày nào, mục tiêu 5 ngày.'],
+      [5, 5, 'Tuần này đã học 5 ngày, đạt mục tiêu.'],
+      [6, 10, 'Tuần này đã học 6 ngày, mục tiêu 7 ngày.'],
+    ])('%s days against a goal of %s', async (days, goal, text) => {
+      await withDays(days, goal);
+      expect(screen.getByText(text)).toBeTruthy();
+      expect(screen.getByRole('link', { name: 'Đổi mục tiêu' }).getAttribute('href')).toBe('/profile');
+      expect(urls).not.toContain('/auth/profile');
+    });
+
+    it('no line when the server could not count, the read fails, or an older server sends neither field', async () => {
+      const none = () => {
+        expect(screen.queryByText(/Tuần này/)).toBeNull();
+        expect(screen.queryByRole('link', { name: 'Đổi mục tiêu' })).toBeNull();
+        expect(screen.getByLabelText('Band muốn đạt')).toBeTruthy();
+      };
+      await withDays(null, 5);
+      none();
+      expect(screen.getByText('12 buổi đã chấm')).toBeTruthy();
+      cleanup();
+      await withDays(3, undefined);
+      none();
+      cleanup();
+      state.failing = new Set(['/sessions/stats']);
+      await withDays(3, 5);
+      none();
+    });
+  });
+
   it('Grammar empty progress and 410 content_expired stay isolated on ProgressPage', async () => {
     const saved = DATA['/api/quiz/progress?skill_area=grammar'];
     DATA['/api/quiz/progress?skill_area=grammar'] = { banks: [], recent_sessions: [], totals: { sessions: 0 } };

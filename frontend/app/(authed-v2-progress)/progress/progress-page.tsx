@@ -10,6 +10,9 @@
 //   `PATCH /auth/profile`, the same place "Lần đầu vào" and Today use. When the
 //   `profile_update` kill switch answers 503 `feature_disabled`, the two fields
 //   turn read-only with a sentence saying editing is paused.
+// - FR-090: under "Mục tiêu", the study days of this week against the weekly goal
+//   set in Hồ sơ. The count comes with `/sessions/stats`, the goal with the
+//   learner's profile; either one missing hides the line.
 // - FR-087: when G04's `GET /api/me/courses` sends `content_visible_until`,
 //   the cut-off line is shown; a 410 `content_expired` on a row says "Bài này
 //   đã hết thời hạn xem." without an error code.
@@ -34,6 +37,7 @@ import {
   readingRow,
   speakingRow,
   vocabRow,
+  weekLine,
   writingRow,
   type SkillFacts,
 } from '@/lib/progress-model.mjs';
@@ -97,6 +101,8 @@ function SkillRow({ skill, state }: { skill: Skill; state: RowState }) {
     </li>
   );
 }
+
+const PROFILE = liveHref({ href: '/profile', today: null });
 
 type GoalMode = 'edit' | 'locked';
 
@@ -285,7 +291,9 @@ function ProgressContent({ accountId }: { accountId: string }) {
   }, [accountId]);
 
   const activeMe = learner.status === 'ready' && learner.me.id === accountId ? learner.me : null;
-  const mockOverall = mockOverallLine(mockSittings, activeMe ? (canonicalMe ?? activeMe) : null);
+  const freshMe = activeMe ? (canonicalMe ?? activeMe) : null;
+  const mockOverall = mockOverallLine(mockSittings, freshMe);
+  const week = rows.speaking.kind === 'ready' ? weekLine(rows.speaking.facts.studyDays, freshMe) : null;
 
   return (
     <div className={styles.page}>
@@ -324,6 +332,12 @@ function ProgressContent({ accountId }: { accountId: string }) {
 
       <section className={styles.section} aria-labelledby="muc-tieu">
         <h2 id="muc-tieu" className={styles.sectionTitle}>Mục tiêu</h2>
+        {week ? (
+          <p className={styles.week}>
+            <span>{week}</span>
+            {PROFILE ? <a href={PROFILE} className={styles.link}>Đổi mục tiêu</a> : null}
+          </p>
+        ) : null}
         {learner.status === 'loading' ? <p role="status" className={styles.muted}>Đang tải mục tiêu…</p> : null}
         {learner.status === 'error' ? (
           <Notice kind="error" live="alert">Chưa tải được mục tiêu đã lưu. Tải lại trang để thử lại.</Notice>

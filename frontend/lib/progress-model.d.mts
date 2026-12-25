@@ -1,4 +1,5 @@
-export type SkillFacts = { done: string; result: string | null; warning?: string };
+export type SkillFacts = { done: string; result: string | null; warning?: string; studyDays?: number };
+export function weekLine(studyDays: unknown, me: unknown): string | null;
 export function speakingRow(raw: unknown): SkillFacts | null;
 export function writingRow(raw: unknown): SkillFacts | null;
 export function listeningRow(raw: unknown): SkillFacts | null;

@@ -150,9 +150,12 @@ describe('/profile new tree', () => {
     expect(screen.getByText('Mã qua email. Không dùng mật khẩu.')).toBeTruthy();
   });
 
-  it('"buổi mỗi tuần", not "SESSIONS/TUẦN"; saving PATCHes then reads the profile again', async () => {
+  it('"ngày mỗi tuần", not "SESSIONS/TUẦN"; saving PATCHes then reads the profile again', async () => {
     await mount();
-    expect(screen.getByRole('option', { name: '4 buổi mỗi tuần', selected: true })).toBeTruthy();
+    expect(screen.getByRole('option', { name: '4 ngày mỗi tuần', selected: true })).toBeTruthy();
+    expect(screen.getAllByRole('option').map((o) => (o as HTMLOptionElement).value)).toEqual(['1', '2', '3', '4', '5', '6', '7']);
+    expect(document.body.textContent).toContain('Ngày học là ngày bạn mở hoặc nộp ít nhất một bài.');
+    expect(document.body.textContent).not.toContain('buổi mỗi tuần');
     expect(document.body.textContent?.toLowerCase()).not.toContain('sessions/tuần');
     fireEvent.change(screen.getByLabelText('Tên hiển thị'), { target: { value: 'Minh Anh Trần' } });
     fireEvent.change(screen.getByLabelText('Mục tiêu luyện tập'), { target: { value: '6' } });
@@ -169,9 +172,28 @@ describe('/profile new tree', () => {
     fireEvent.change(screen.getByLabelText('Tên hiển thị'), { target: { value: '   ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
     await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
-    expect(patches).toEqual([{ weekly_goal: 4 }]);
+    expect(patches).toEqual([]);
     expect((screen.getByLabelText('Tên hiển thị') as HTMLInputElement).value).toBe('Minh Anh');
     expect(screen.getByText('Đã lưu. Tên hiển thị không bỏ trống được nên vẫn giữ tên cũ.')).toBeTruthy();
+  });
+
+  it('an older goal of 10 shows as 7, and saving only the name does not write a goal', async () => {
+    const stored = profile.weekly_goal;
+    profile.weekly_goal = 10;
+    try {
+      await mount();
+      expect((screen.getByLabelText('Mục tiêu luyện tập') as HTMLSelectElement).value).toBe('7');
+      fireEvent.change(screen.getByLabelText('Tên hiển thị'), { target: { value: 'Minh Anh Trần' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+      await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+      expect(patches).toEqual([{ display_name: 'Minh Anh Trần' }]);
+      fireEvent.change(screen.getByLabelText('Mục tiêu luyện tập'), { target: { value: '3' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+      await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+      expect(patches[1]).toMatchObject({ weekly_goal: 3 });
+    } finally {
+      profile.weekly_goal = stored;
+    }
   });
 
   it('PATCH ok but the reload fails: says it saved, never "Chưa lưu được"', async () => {
@@ -190,7 +212,7 @@ describe('/profile new tree', () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
     expect(screen.getByText('Tạm khoá sửa hồ sơ để bảo trì. Bạn vẫn xem được thông tin đã lưu.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Lưu thay đổi' })).toBeNull();
-    expect(screen.getByText('4 buổi mỗi tuần')).toBeTruthy();
+    expect(screen.getByText('4 ngày mỗi tuần')).toBeTruthy();
   });
 
   it('no consent switch and no consent request; the retention line names 60 days', async () => {

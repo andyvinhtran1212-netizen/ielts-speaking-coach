@@ -13,6 +13,7 @@
 // (b > 0). Nothing is guessed: no "0/0", no lone dash, no internal codes.
 import { formatVnDate } from './account-model.mjs';
 import { latestReleasedOverall } from './home-metrics.mjs';
+import { weeklyGoalDays } from './profile-v2-model.mjs';
 import { normalizeSkillHub, resultCopy } from './skill-hub-model.mjs';
 
 const isBand = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
@@ -31,7 +32,24 @@ export function speakingRow(raw) {
   return {
     done: done ? `${done} buổi đã chấm` : 'Chưa có buổi nào',
     result: latestBand !== null ? formatBand(latestBand) : done ? 'Chưa có band' : null,
+    // Of every skill, not only Speaking: the same read carries it (FR-090).
+    ...(Number.isInteger(summary.study_days_this_week) && summary.study_days_this_week >= 0
+      ? { studyDays: summary.study_days_this_week }
+      : {}),
   };
+}
+
+/**
+ * This week's study days against the learner's goal (FR-090), or null when
+ * either number could not be read: the page then shows no line at all.
+ */
+export function weekLine(studyDays, me) {
+  const goal = weeklyGoalDays(me && typeof me === 'object' ? me.weekly_goal : null);
+  if (goal === null || !Number.isInteger(studyDays) || studyDays < 0) return null;
+  if (studyDays === 0) return `Tuần này chưa học ngày nào, mục tiêu ${goal} ngày.`;
+  return studyDays >= goal
+    ? `Tuần này đã học ${studyDays} ngày, đạt mục tiêu.`
+    : `Tuần này đã học ${studyDays} ngày, mục tiêu ${goal} ngày.`;
 }
 
 const PENDING_WRITING = new Set(['submitted', 'grading', 'graded', 'reviewed']);

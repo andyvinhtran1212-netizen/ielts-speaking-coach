@@ -3,8 +3,9 @@
 // The new Hồ sơ tree (LEARNERCORE-0063 FR-063, FR-064, FR-088, FR-090), drawn
 // only when `learnerV2Enabled(me)`; the legacy tree is untouched otherwise.
 //
-// - "Thông tin cá nhân": display name and weekly goal ("buổi mỗi tuần", not
-//   "SESSIONS/TUẦN"), saved through `PATCH /auth/profile`, then the profile is
+// - "Thông tin cá nhân": display name and weekly goal ("ngày mỗi tuần", not
+//   "SESSIONS/TUẦN"; sent only when the learner changes it, so an older number
+//   above 7 is not rewritten by saving a name), saved through `PATCH /auth/profile`, then the profile is
 //   read again (canonical reconcile, like the legacy page). The
 //   `profile_update` kill switch (503 `feature_disabled`) makes the fields
 //   read-only with a sentence. Band and exam date live on Tiến độ (FR-061).
@@ -34,7 +35,7 @@ import { LearnerFrame } from '@/components/learner/learner-frame';
 import { SignOutEverywhere } from '@/components/learner/sign-out-everywhere';
 import { getCurrentProfile, type AuthProfileWire } from '@/lib/auth-api';
 import { patchBrowserJsonAt } from '@/lib/browser-api';
-import { WEEKLY_GOALS, signInMethodLine } from '@/lib/profile-v2-model.mjs';
+import { WEEKLY_GOALS, signInMethodLine, weeklyGoalDays } from '@/lib/profile-v2-model.mjs';
 import { isFeatureDisabled } from '@/lib/progress-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { av2FontClass } from '@/styles/av2/fonts';
@@ -45,7 +46,8 @@ import styles from './profile-v2.module.css';
 type Phase = { kind: 'loading' } | { kind: 'error' } | { kind: 'ready'; profile: AuthProfileWire };
 
 const PROGRESS = liveHref({ href: '/progress', today: null });
-const GOAL_OPTIONS = WEEKLY_GOALS.map((n) => ({ value: String(n), label: `${n} buổi mỗi tuần` }));
+const GOAL_OPTIONS = WEEKLY_GOALS.map((n) => ({ value: String(n), label: `${n} ngày mỗi tuần` }));
+const goalDays = (profile: AuthProfileWire) => weeklyGoalDays(profile.weekly_goal) ?? 5;
 
 async function readSignInMethod(): Promise<string | null> {
   try {
@@ -59,7 +61,7 @@ async function readSignInMethod(): Promise<string | null> {
 
 function ProfileForm({ profile, onSaved }: { profile: AuthProfileWire; onSaved: () => Promise<AuthProfileWire | null> }) {
   const [name, setName] = useState(profile.display_name ?? '');
-  const [goal, setGoal] = useState(String(profile.weekly_goal || 5));
+  const [goal, setGoal] = useState(String(goalDays(profile)));
   const [busy, setBusy] = useState(false);
   const [locked, setLocked] = useState(false);
   const [note, setNote] = useState<'saved' | 'kept' | 'reload' | 'error' | null>(null);
@@ -71,11 +73,13 @@ function ProfileForm({ profile, onSaved }: { profile: AuthProfileWire; onSaved: 
     if (busy) return;
     setBusy(true);
     setNote(null);
-    const body: Record<string, unknown> = { weekly_goal: Number(goal) };
+    const body: Record<string, unknown> = {};
+    if (Number(goal) !== goalDays(profile)) body.weekly_goal = Number(goal);
     const emptiedName = !name.trim();
     if (!emptiedName) body.display_name = name.trim();
     try {
-      await patchBrowserJsonAt('/auth/profile', '/auth/profile', body);
+      // Nothing to send (only an emptied name): the server refuses an empty PATCH.
+      if (Object.keys(body).length) await patchBrowserJsonAt('/auth/profile', '/auth/profile', body);
     } catch (error) {
       if (isFeatureDisabled(error)) setLocked(true);
       else setNote('error');
@@ -87,11 +91,11 @@ function ProfileForm({ profile, onSaved }: { profile: AuthProfileWire; onSaved: 
       setNote('reload');
     } else {
       setName(canonical.display_name ?? '');
-      setGoal(String(canonical.weekly_goal || 5));
+      setGoal(String(goalDays(canonical)));
       setNote(emptiedName && canonical.display_name ? 'kept' : 'saved');
     }
     setBusy(false);
-  }, [busy, goal, name, onSaved]);
+  }, [busy, goal, name, onSaved, profile]);
 
   const lockedReason = locked ? 'Tạm khoá sửa hồ sơ để bảo trì.' : undefined;
   return (
@@ -100,12 +104,12 @@ function ProfileForm({ profile, onSaved }: { profile: AuthProfileWire; onSaved: 
         {locked ? (
           <dl className={styles.view}>
             <div><dt>Tên hiển thị</dt><dd>{profile.display_name || 'Chưa đặt'}</dd></div>
-            <div><dt>Mục tiêu luyện tập</dt><dd>{profile.weekly_goal || 5} buổi mỗi tuần</dd></div>
+            <div><dt>Mục tiêu luyện tập</dt><dd>{goalDays(profile)} ngày mỗi tuần</dd></div>
           </dl>
         ) : (
           <>
             <TextField label="Tên hiển thị" value={name} maxLength={60} onChange={(v) => { setName(v); setNote(null); }} readOnlyReason={lockedReason} />
-            <Select label="Mục tiêu luyện tập" options={GOAL_OPTIONS} value={goal} onChange={(v) => { setGoal(v); setNote(null); }} />
+            <Select label="Mục tiêu luyện tập" hint="Ngày học là ngày bạn mở hoặc nộp ít nhất một bài." options={GOAL_OPTIONS} value={goal} onChange={(v) => { setGoal(v); setNote(null); }} />
           </>
         )}
       </div>
