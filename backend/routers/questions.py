@@ -85,6 +85,24 @@ _FALLBACK_PART1 = [
     {"question_text": "Where did you grow up, and do you still live there?","question_type": "place"},
 ]
 
+_FULL_TEST_FALLBACK_PART1 = [
+    ("Daily Life", [
+        {"question_text": "Do you enjoy spending time outdoors?",             "question_type": "personal"},
+        {"question_text": "How often do you use public transport?",           "question_type": "time"},
+        {"question_text": "What do you usually do in the evenings?",          "question_type": "personal"},
+    ]),
+    ("Technology", [
+        {"question_text": "What do you use your phone for most often?",       "question_type": "personal"},
+        {"question_text": "How often do you use a computer?",                 "question_type": "time"},
+        {"question_text": "Do you think technology has improved daily life?", "question_type": "opinion"},
+    ]),
+    ("Society", [
+        {"question_text": "Do you know your neighbours well?",                "question_type": "personal"},
+        {"question_text": "Do people in your area often help each other?",    "question_type": "opinion"},
+        {"question_text": "Have you ever done any volunteer work?",           "question_type": "personal"},
+    ]),
+]
+
 _FALLBACK_PART2 = {
     "question_text":       "Describe an interesting place you have visited.",
     "cue_card_bullets":    [
@@ -113,12 +131,11 @@ def _make_fallback_rows(session_id: str, part: int, is_full_test: bool = False) 
 
     if part == 1:
         if is_full_test:
-            # Full test needs 9 questions in 3 groups of 3
-            subtopic_labels = ["Daily Life", "Technology", "Society"]
+            # Full test needs 9 distinct questions in 3 groups of 3 (Mục 950 · D-1227)
             rows = []
-            for group_idx, label in enumerate(subtopic_labels):
-                for q_idx, q in enumerate(_FALLBACK_PART1):
-                    order = group_idx * 3 + q_idx + 1
+            order = 1
+            for label, questions in _FULL_TEST_FALLBACK_PART1:
+                for q in questions:
                     rows.append({
                         **base, "order_num": order,
                         "question_text": q["question_text"],
@@ -126,8 +143,7 @@ def _make_fallback_rows(session_id: str, part: int, is_full_test: bool = False) 
                         "cue_card_bullets": None, "cue_card_reflection": None,
                         "subtopic": label,
                     })
-                    if q_idx == 2:
-                        break  # exactly 3 per group
+                    order += 1
             return rows
         return [
             {**base, "order_num": i + 1,
