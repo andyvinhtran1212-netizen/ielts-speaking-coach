@@ -45,11 +45,12 @@ vi.mock('@/lib/auth/auth-me-single-flight.mjs', () => ({
   },
   sharedAuthMe: (...args: unknown[]) => profile.sharedAuthMe(...(args as [])),
 }));
-vi.mock('next/dynamic', () => ({
-  default: () => function LazyHub({ skill, accountId }: { skill: string; accountId: string }) {
-    return <p>hub {skill} for {accountId}</p>;
-  },
-}));
+const LazyHub = vi.hoisted(() => function LazyHub({ skill, accountId }: { skill: string; accountId: string }) {
+  return <p>hub {skill} for {accountId}</p>;
+});
+vi.mock('@/components/learner/lazy-page', () => ({ lazyPage: () => LazyHub }));
+// The /reading entry still loads its hub with next/dynamic.
+vi.mock('next/dynamic', () => ({ default: () => LazyHub }));
 
 type Body = Record<string, unknown>;
 

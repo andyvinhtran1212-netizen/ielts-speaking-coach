@@ -10,10 +10,10 @@
 import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
 
-import dynamic from 'next/dynamic';
 import { useMemo, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 
 import { EarlyTreeBoundary } from '@/components/learner/early-tree-boundary';
+import { lazyPage } from '@/components/learner/lazy-page';
 import { PageState } from '@/components/ui/page-state';
 import { LearnerShell } from '@/components/ui/shell/learner-shell';
 import { useAuth } from '@/lib/auth/auth-provider';
@@ -22,23 +22,17 @@ import { av2FontClass } from '@/styles/av2/fonts';
 
 import { LEARNER_V2_HINT_WAIT_MS, useLearnerV2HintWait } from './use-learner-v2';
 
-const SkillHub = dynamic(() => import('./skill-hub').then((m) => m.SkillHub), { ssr: false });
+const SkillHub = lazyPage(() => import('./skill-hub').then((m) => m.SkillHub));
 
 type ScreenProps = { accountId: string };
 
 /** The v2 screens that exist besides the hub. Adding one here is what turns it on. */
 const SUB_SCREENS: Partial<Record<SkillSubScreen, ComponentType<ScreenProps>>> = {
-  'writing-bank': dynamic(() => import('@/components/learner/practice-list/writing-bank-v2').then((m) => m.WritingBankV2), { ssr: false }),
-  'speaking-full-test': dynamic<ScreenProps>(
-    () => import('../speaking-setup/speaking-full-test').then((m) => m.SpeakingFullTest), { ssr: false },
-  ),
-  'speaking-topics': dynamic<ScreenProps>(
-    () => import('../speaking-setup/speaking-topics').then((m) => m.SpeakingTopics), { ssr: false },
-  ),
-  'speaking-history': dynamic<ScreenProps>(
-    () => import('../speaking-setup/speaking-history').then((m) => m.SpeakingHistory), { ssr: false },
-  ),
-  'writing-essays': dynamic(() => import('@/components/learner/writing-essays/writing-essays').then((m) => m.WritingEssays), { ssr: false }),
+  'writing-bank': lazyPage(() => import('@/components/learner/practice-list/writing-bank-v2').then((m) => m.WritingBankV2)),
+  'speaking-full-test': lazyPage<ScreenProps>(() => import('../speaking-setup/speaking-full-test').then((m) => m.SpeakingFullTest)),
+  'speaking-topics': lazyPage<ScreenProps>(() => import('../speaking-setup/speaking-topics').then((m) => m.SpeakingTopics)),
+  'speaking-history': lazyPage<ScreenProps>(() => import('../speaking-setup/speaking-history').then((m) => m.SpeakingHistory)),
+  'writing-essays': lazyPage(() => import('@/components/learner/writing-essays/writing-essays').then((m) => m.WritingEssays)),
 };
 const BUILT = Object.keys(SUB_SCREENS) as SkillSubScreen[];
 

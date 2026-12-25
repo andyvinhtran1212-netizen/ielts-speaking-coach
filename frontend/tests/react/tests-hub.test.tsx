@@ -8,7 +8,7 @@ vi.mock('next/font/google', () => ({
   Source_Serif_4: () => ({ variable: '--font-serif', className: 'font-serif' }),
 }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => '/tests' }));
-vi.mock('next/dynamic', () => ({ default: () => () => <p>v2 page</p> }));
+vi.mock('@/components/learner/lazy-page', () => ({ lazyPage: () => () => <p>v2 page</p> }));
 vi.mock('@/components/learner/learner-frame', () => ({
   LearnerFrame: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
 }));
