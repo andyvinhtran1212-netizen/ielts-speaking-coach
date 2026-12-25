@@ -15,7 +15,7 @@ Algorithm (matches docs/history/root/PHASE_D_WAVE_2_PLAN.md §4):
     rating='easy'  →  interval=max(1, int(i * e * 1.3)),    ease=min(3.0, e+0.15)
 
 ease_factor stays within the CHECK of migration 027 (1.3 to 3.0). The floor sits
-one step above 1.3 on purpose: see _EASE_FLOOR.
+just above 1.3 on purpose (see _EASE_FLOOR) and applies to every rating.
 review_count always increments by 1; lapse_count only on 'again'.
 
 Interval is capped at _INTERVAL_CAP days (~100 years, same number Anki uses)
@@ -39,11 +39,13 @@ STUDY_DAY_ROLLOVER_HOUR_VN = 4
 
 # Not 1.3 (mục 987): flashcard_reviews.ease_factor is REAL, which stores 1.3 as
 # 1.29999995, and the CHECK (ease_factor >= 1.3) of migration 027 then rejects the
-# row, so a word that reached the floor could never be saved again. 1.3000001 is
-# stored as a value just above 1.3. The page keeps its own floor of 1.3
-# (flashcard-study-model.mjs), so do not add a case that reaches the floor to the
-# shared srs-real-gap-cases.json: it compares both sides to one part in a billion.
-_EASE_FLOOR = 1.3000001
+# row. The value must also survive being read back and written again: the API can
+# return REAL rounded to 6 significant digits, so 1.3000001 comes back as 1.3 and
+# the next save fails, while 1.30001 comes back unchanged. The page keeps its own
+# floor of 1.3 (flashcard-study-model.mjs), so do not add a case that reaches the
+# floor to the shared srs-real-gap-cases.json: it compares both sides to one part
+# in a billion.
+_EASE_FLOOR = 1.30001
 _EASE_CAP = 3.0
 _INTERVAL_CAP = 36500  # days — matches Anki's default upper bound.
 
@@ -162,13 +164,13 @@ def update_srs(
 
     if rating == "again":
         new_interval = 0
-        new_ease = max(_EASE_FLOOR, ease - 0.2)
+        new_ease = ease - 0.2
         new_lapse = lapse + 1
     elif not use_real_gap:
         new_lapse = lapse
         if rating == "hard":
             new_interval = max(1, int(interval * 1.2))
-            new_ease = max(_EASE_FLOOR, ease - 0.15)
+            new_ease = ease - 0.15
         elif rating == "good":
             new_interval = max(1, int(interval * ease))
             new_ease = ease
@@ -181,12 +183,12 @@ def update_srs(
         if elapsed == 0:
             # Same VN study day: keep interval; Easy does NOT raise ease; Hard still lowers it.
             new_interval = interval
-            new_ease = max(_EASE_FLOOR, ease - 0.15) if rating == "hard" else ease
+            new_ease = ease - 0.15 if rating == "hard" else ease
         elif elapsed < interval:
             # Early review: cap growth to elapsed * ease without shortening interval.
             if rating == "hard":
                 new_interval = interval
-                new_ease = max(_EASE_FLOOR, ease - 0.15)
+                new_ease = ease - 0.15
             elif rating == "good":
                 new_interval = max(interval, int(elapsed * ease))
                 new_ease = ease
@@ -200,13 +202,17 @@ def update_srs(
             late = max(0, min(elapsed - interval, overdue))
             if rating == "hard":
                 new_interval = max(1, int(interval * 1.2))
-                new_ease = max(_EASE_FLOOR, ease - 0.15)
+                new_ease = ease - 0.15
             elif rating == "good":
                 new_interval = max(1, int((interval + late // 2) * ease))
                 new_ease = ease
             else:  # 'easy'
                 new_interval = max(1, int((interval + late) * ease * 1.3))
                 new_ease = min(_EASE_CAP, ease + 0.15)
+
+    # Good, and Easy on the same day, keep the ease they were given, so a row read
+    # back as 1.3 has to be lifted here and not only where ease goes down.
+    new_ease = max(_EASE_FLOOR, new_ease)
 
     # Sprint 10.3 — gated demotion floor. Applies AFTER the SM-2 step
     # but BEFORE the absolute cap. Lifts an under-floor interval up to
