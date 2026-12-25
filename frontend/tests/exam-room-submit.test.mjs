@@ -64,6 +64,10 @@ test('save status text uses the last successful save time', () => {
   assert.deepEqual(saveStatusText({ state: 'saving', lastSavedAt: at }, VI), { text: 'Đang lưu…', retry: null, tone: 'busy' });
   assert.deepEqual(saveStatusText({ state: 'retrying' }, EN), { text: 'Not saved. Retrying…', retry: null, tone: 'warning' });
   assert.deepEqual(saveStatusText({ state: 'failed' }, VI), { text: 'Chưa lưu được.', retry: 'Thử lưu lại', tone: 'warning' });
+  // 545: a room that is still re-sending by itself keeps "Retrying…"; once nothing is, the text stops saying it is. The button stays.
+  assert.deepEqual(saveStatusText({ state: 'failed', stopped: false }, EN), { text: 'Not saved. Retrying…', retry: EN.retry, tone: 'warning' });
+  assert.deepEqual(saveStatusText({ state: 'failed', stopped: true }, VI), { text: 'Chưa lưu được.', retry: 'Thử lưu lại', tone: 'warning' });
+  assert.deepEqual(saveStatusText({ state: 'failed', stopped: true }, EN), { text: 'Not saved.', retry: EN.retry, tone: 'warning' });
   assert.equal(saveStatusText({ state: 'idle' }, EN).text, null);
 });
 

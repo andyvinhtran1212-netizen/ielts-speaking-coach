@@ -323,8 +323,8 @@ export function MockWritingRoom(props: MockWritingRoomProps) {
       async finalize() {
         finalizedRef.current = true;
         cancelTimer();
-        const active = inFlightRef.current;
-        if (active) { try { await active; } catch { /* the submit body carries the text */ } }
+        // The submit body carries the newest text, so an open draft save is not
+        // worth waiting for: one the network swallowed would hold the hand-in.
         abortRef.current?.abort();
         return { task1_text: textsRef.current.task1, task2_text: textsRef.current.task2 };
       },

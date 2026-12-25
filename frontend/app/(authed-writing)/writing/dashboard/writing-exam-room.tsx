@@ -44,6 +44,7 @@ function NoticeLinks({ links }: { links: { label: string; href: string }[] }) {
 type Step =
   | { kind: 'none' }
   | { kind: 'spell'; issues: Array<{ word: string; suggestions?: string[] }> }
+  | { kind: 'ungraded'; title: string; body: string }
   | { kind: 'short'; words: number }
   | { kind: 'structure'; hints: string[] }
   | { kind: 'confirm' };
@@ -55,10 +56,18 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
   const [unsaved, setUnsaved] = useState<Extract<CloseResult, { kind: 'unsaved' }> | null>(null);
   const [busyClose, setBusyClose] = useState(false);
   const areaRef = useRef<HTMLTextAreaElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
   const trackedShort = useRef(false);
   const trackedStructure = useRef(false);
 
   useEffect(() => { if (s.phase === 'ready' && !s.recovery) areaRef.current?.focus(); }, [s.phase, s.recovery]);
+
+  // The result appears above the two columns, out of sight when a low window was scrolled down to the submit button.
+  useEffect(() => { if (s.outcome !== 'idle' && overlayRef.current) overlayRef.current.scrollTop = 0; }, [s.outcome]);
+
+  // "Submitted but not marked" is a box, not only a notice: the notice sits in the answer tab, which a phone may be hiding.
+  const [warningRead, setWarningRead] = useState(false);
+  const unmarked = s.outcome === 'confirmed' && s.notice?.kind === 'warning' ? s.notice.text : null;
 
   const lastSaved = clockLabel(s.lastSavedAt);
   const words = countWords(s.text);
@@ -80,12 +89,14 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
     try {
       const next = await controller.beforeSubmit(skipSpell, skipStructure);
       if (next.next === 'spell') setStep({ kind: 'spell', issues: next.issues as any });
-      else if (next.next === 'short') {
+      else if (next.next === 'ungraded' || next.next === 'short') {
         if (!trackedShort.current) {
           trackedShort.current = true;
           trackWriting('exam_room_short_essay_warning', { task_type: s.taskType, words_bucket: controller.shortEssayBucket() });
         }
-        setStep({ kind: 'short', words: next.words });
+        setStep(next.next === 'short'
+          ? { kind: 'short', words: next.words }
+          : { kind: 'ungraded', title: next.title, body: next.body });
       } else if (next.next === 'structure') {
         if (!trackedStructure.current) {
           trackedStructure.current = true;
@@ -149,7 +160,7 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
         // (saved check, device copy, URL cleaned, no reload). Same id the legacy modal's X has.
         <Button id="modal-close" className={styles.closeInline} variant="secondary" size="sm" disabled={busyClose} aria-label="Đóng bài viết và quay lại danh sách" onClick={() => void requestClose()}>Đóng bài</Button>
       ) : null}
-      {timed ? <p className={styles.timer}>Thời gian làm bài {s.totalMinutes} phút, còn lại <span id="modal-timer-display">{formatLeft(s.remainingSeconds)}</span></p> : null}
+      {timed ? <p className={styles.timer}>Thời gian làm bài {s.totalMinutes} phút</p> : null}
       {s.notice ? <Notice kind={s.notice.kind === 'success' ? 'success' : s.notice.kind} live={s.notice.kind === 'error' ? 'alert' : 'status'} action={s.notice.links?.length ? <NoticeLinks links={s.notice.links} /> : undefined}>{s.notice.text}</Notice> : null}
       <label className={styles.srOnly} htmlFor="modal-essay-textarea">Bài viết của bạn</label>
       <textarea
@@ -165,10 +176,10 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
         data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
         data-word-target={s.target}
         onChange={(e) => controller.setText(e.target.value)}
+        onCopy={(e) => controller.onCopy(e.currentTarget)}
+        onCut={(e) => controller.onCopy(e.currentTarget)}
         onPaste={(e) => {
-          const len = (e.clipboardData?.getData('text') || '').length;
-          void controller.onPaste(len);
-          if (len > 200) e.preventDefault();
+          if (controller.onPaste(e.clipboardData?.getData('text') || '') === 'blocked') e.preventDefault();
         }}
       />
       <div id="modal-word-target" className={`${styles.counter} ${counter.warn ? styles.counterWarn : ''}`} data-exam-room-counter={counter.warn ? 'warn' : 'ok'}>
@@ -206,6 +217,12 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
   const dialogs = (
     <>
       <Dialog
+        open={Boolean(unmarked) && !warningRead} onClose={() => setWarningRead(true)} tone="warning" title="Bài đã nộp nhưng không được chấm"
+        actions={<Button variant="primary" onClick={() => setWarningRead(true)}>Đã hiểu</Button>}
+      >
+        <p>{unmarked}</p>
+      </Dialog>
+      <Dialog
         open={step.kind === 'spell'} onClose={closeStep} title="Có thể có lỗi chính tả"
         actions={<><Button variant="primary" onClick={closeStep}>Quay lại sửa</Button><Button variant="secondary" onClick={() => { setStep({ kind: 'none' }); void startSubmit(true); }}>Vẫn nộp</Button></>}
       >
@@ -215,6 +232,13 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
             <li key={it.word}><strong>{it.word}</strong>{it.suggestions?.length ? ' → ' + it.suggestions.join(', ') : ' (không có gợi ý)'}</li>
           )) : null}
         </ul>
+      </Dialog>
+      <Dialog
+        open={step.kind === 'ungraded'} onClose={closeStep} tone="warning"
+        title={step.kind === 'ungraded' ? step.title : ''}
+        actions={<><Button variant="primary" onClick={closeStep}>Viết tiếp</Button><Button variant="secondary" data-exam-room-ungraded-confirm="" onClick={confirmSubmit}>Vẫn nộp</Button></>}
+      >
+        <p>{step.kind === 'ungraded' ? step.body : ''}</p>
       </Dialog>
       <Dialog
         open={step.kind === 'short'} onClose={closeStep} tone="warning"
@@ -308,7 +332,7 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
         savedUpTo: lastSaved ?? undefined, onRetry: () => controller.retrySubmit(),
       } : undefined}
       exit={{
-        href: DASHBOARD,
+        href: controller.exitHref(),
         flush: async () => { const r = await controller.flush(); return { unsaved: r.secured ? 0 : r.unsaved }; },
         losesWork: () => controller.isDirty() && !controller.flushCopy(),
         note: timed ? 'Đồng hồ vẫn chạy khi bạn đóng bài.' : undefined,
@@ -326,9 +350,9 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
     />
   );
 
-  if (timed) return <div id="submit-modal" className={styles.overlay} role="presentation" onKeyDown={onKeyDown}>{shell}{dialogs}</div>;
+  if (timed) return <div id="submit-modal" ref={overlayRef} className={styles.overlay} role="presentation" onKeyDown={onKeyDown}>{shell}{dialogs}</div>;
   return (
-    <div id="submit-modal" className={styles.overlay} role="presentation" onKeyDown={onKeyDown}>
+    <div id="submit-modal" ref={overlayRef} className={styles.overlay} role="presentation" onKeyDown={onKeyDown}>
       <header className={styles.head}>
         <h1 id="modal-title" className={styles.headTitle}>{s.title}</h1>
         <Button id="modal-close" variant="secondary" disabled={busyClose} aria-label="Đóng bài viết và quay lại danh sách" onClick={() => void requestClose()}>Đóng</Button>
@@ -337,10 +361,4 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
       {dialogs}
     </div>
   );
-}
-
-function formatLeft(seconds: number | null) {
-  if (seconds == null) return '—';
-  if (seconds <= 0) return 'Hết giờ';
-  return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 }

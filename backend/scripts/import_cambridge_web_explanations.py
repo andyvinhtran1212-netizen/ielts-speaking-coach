@@ -466,7 +466,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--overrides",
         type=Path,
-        default=BACKEND / "content_mock_correction" / "cambridge_release_overrides_v1.json",
+        required=True,
+        help=("Path to the release overrides JSON. It holds answer keys, so it is "
+              "kept outside this public repository."),
     )
     parser.add_argument("--commit", action="store_true",
                         help="Write the validated version to Supabase")

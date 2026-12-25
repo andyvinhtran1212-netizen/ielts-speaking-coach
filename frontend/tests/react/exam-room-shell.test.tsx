@@ -292,6 +292,19 @@ describe('top bar (FR-002, FR-013, FR-018)', () => {
     expect(submit().getAttribute('aria-describedby')).toBeNull();
   });
 
+  it('a failed save the room is still re-sending says so on both lines, then both point to Retry once it stops', () => {
+    const at = (stopped: boolean) => (
+      <ExamRoomShell {...base({ saveStatus: { state: 'failed', unsaved: 1, stopped, onRetry: vi.fn() }, submit: { label: 'Submit test', onSubmit: vi.fn(() => Promise.resolve()) } })} />
+    );
+    const reason = () => document.getElementById(screen.getByRole('button', { name: 'Submit test' }).getAttribute('aria-describedby')!)!.textContent;
+    const { rerender } = render(at(false));
+    expect(screen.getByText('Not saved. Retrying…')).toBeTruthy();
+    expect(reason()).toBe('Answers not saved yet');
+    rerender(at(true));
+    expect(screen.getByText('Not saved.')).toBeTruthy();
+    expect(reason()).toBe('Answers not saved. Press Retry.');
+  });
+
   it('save failure shows Retry', () => {
     const onRetry = vi.fn();
     render(<ExamRoomShell {...base({ saveStatus: { state: 'failed', unsaved: 1, onRetry } })} />);
@@ -408,6 +421,17 @@ describe('submit (FR-010, FR-014, FR-034)', () => {
       expect(screen.queryByText('Offline')).toBeNull();
       cleanup();
     }
+  });
+
+  it.each([['full', {}], ['bare', { bare: true }]])('the connection strip follows the work and comes right before the bottom bar (%s)', (_frame, over) => {
+    const { container } = render(<ExamRoomShell {...base(over)} />);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    const strips = container.querySelectorAll('[data-connection-banner]');
+    expect(strips).toHaveLength(1);
+    expect(container.querySelector('[data-exam-room]:not([data-exam-room-bare])')?.contains(strips[0])).toBe(false);
+    expect(strips[0].compareDocumentPosition(screen.getByRole('button', { name: 'Waiting for connection' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Said once: one live region holds the sentence.
+    expect(screen.getAllByText(/Connection lost/)).toHaveLength(1);
   });
 
   it('unsaved answers lock the manual submit with a reason', () => {
@@ -997,6 +1021,26 @@ describe('other tab (FR-017)', () => {
 });
 
 describe('embedded (FR-023)', () => {
+  it('tells the page around it when it comes on screen, when asked, and when it goes (FR-014)', () => {
+    const post = vi.fn();
+    const host = { postMessage: post } as unknown as Window;
+    vi.stubGlobal('parent', host);
+    const { origin } = window.location;
+    const { unmount, rerender } = render(<ExamRoomShell {...base({ embedded: true })} />);
+    expect(post.mock.calls).toEqual([[{ type: 'exam-room-shown', shown: true }, origin]]);
+    const ask = (source: Window) => window.dispatchEvent(Object.assign(new Event('message'), { data: { type: 'exam-room-shown-request' }, origin, source }));
+    ask(window);
+    expect(post).toHaveBeenCalledTimes(1);
+    ask(host);
+    expect(post).toHaveBeenCalledTimes(2);
+    // Without the room itself there is no strip in the frame.
+    rerender(<ExamRoomShell {...base({ embedded: true, session: 'not_current' })} />);
+    expect(post).toHaveBeenLastCalledWith({ type: 'exam-room-shown', shown: false }, origin);
+    rerender(<ExamRoomShell {...base({ embedded: true })} />);
+    unmount();
+    expect(post.mock.calls.slice(-2).map(([m]) => m.shown)).toEqual([true, false]);
+  });
+
   it('no bars, timer, submit or leave box', () => {
     render(<ExamRoomShell {...base({ embedded: true })} />);
     expect(screen.queryByRole('timer')).toBeNull();

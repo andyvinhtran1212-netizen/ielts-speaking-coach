@@ -15,7 +15,8 @@ export type ExamRoomSaveStatus =
   | { state: 'saving'; lastSavedAt?: Date }
   | { state: 'saved'; lastSavedAt: Date }
   | { state: 'retrying'; lastSavedAt?: Date; unsaved: number }
-  | { state: 'failed'; lastSavedAt?: Date; unsaved: number; onRetry(): void };
+  /** `stopped: false`: the room is still re-sending by itself, and the text says so. */
+  | { state: 'failed'; lastSavedAt?: Date; unsaved: number; stopped?: boolean; onRetry(): void };
 
 export type ExamRoomSubmitOutcome =
   | 'idle' | 'submitting' | 'confirmed' | 'unconfirmed' | 'unconfirmed_manual' | 'closed_unconfirmed'
@@ -111,6 +112,8 @@ export interface ExamRoomShellProps {
    * shows one section at a time and draws no strip of its own (Listening).
    */
   embeddedNavigator?: boolean;
+  /** The room in this page's iframe is on screen and draws the connection strip, so this one leaves it out. */
+  connectionShownInFrame?: boolean;
   /**
    * The host page keeps its own top bar (e.g. the Listening 80-day page, 0069 FR-011):
    * no FocusShell bar, leave box or abandon button; the host owns navigation. Banners,
