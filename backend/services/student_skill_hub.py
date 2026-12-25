@@ -27,9 +27,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from collections import Counter
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlencode
 
@@ -549,14 +549,13 @@ def _speaking_history(sb, user_id: str) -> List[Dict[str, Any]]:
     return out
 
 
-def _round_half_up_pct(value: Any) -> int:
+def _accuracy_pct(value: Any) -> int:
+    """Same float arithmetic as the report page's ``percentage()`` (``Math.round``)."""
     try:
-        raw = Decimal(str(value if value is not None else 0))
-        if not raw.is_finite():
-            return 0
-        return int((raw * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-    except (InvalidOperation, ValueError, TypeError):
+        pct = float(value or 0) * 100
+    except (TypeError, ValueError):
         return 0
+    return math.floor(pct + 0.5) if math.isfinite(pct) else 0
 
 
 def _dictation_history(sb, user_id: str) -> List[Dict[str, Any]]:
@@ -604,7 +603,7 @@ def _dictation_history(sb, user_id: str) -> List[Dict[str, Any]]:
         title = f"{name} · Section {section_num}" if section_num else name
         total_sentences = int(r.get("total_sentences") or 0)
         kind = (
-            f"Chép chính tả · chính xác {_round_half_up_pct(r.get('accuracy'))}%"
+            f"Chép chính tả · chính xác {_accuracy_pct(r.get('accuracy'))}%"
             if total_sentences > 0
             else "Chép chính tả"
         )

@@ -786,7 +786,7 @@ def test_dictation_history_interleaves_by_real_ts_and_uses_accuracy_label(wire):
     assert hist[0]["kind"] == "Chép chính tả · chính xác 85%"
     assert hist[0]["title"].endswith("· Section 2")
     assert hist[0]["source"] == "auto"
-    assert hist[0]["result"] == {"band": None, "correct": None, "total": None, "pending": False}
+    assert hist[0]["result"] == hub._result()
     assert hist[2]["title"] == "Hidden Paper"
     assert hist[2]["kind"] == "Chép chính tả · chính xác 100%"
     assert hist[3]["kind"] == "Chép chính tả"
@@ -794,6 +794,15 @@ def test_dictation_history_interleaves_by_real_ts_and_uses_accuracy_label(wire):
     dict_cols = [cols for name, cols in selects if name == "dictation_sessions"]
     assert dict_cols and all("results" not in c and "correct_count" not in c for c in dict_cols)
     assert out["starter"] is None
+
+
+@pytest.mark.parametrize("accuracy,expected", [
+    # The report page computes Math.round(accuracy * 100) in floats: 0.285 * 100 is 28.499…
+    (0.845, 85), (0.285, 28), (0.145, 14), (0.565, 56), (0.575, 57), ("0.8450", 85),
+    (0, 0), (1, 100), (None, 0), ("nan", 0),
+])
+def test_dictation_accuracy_matches_the_report_page(accuracy, expected):
+    assert hub._accuracy_pct(accuracy) == expected
 
 
 def test_dictation_history_skips_deleted_blackeye_and_bad_metadata_still_fills_five(wire):
