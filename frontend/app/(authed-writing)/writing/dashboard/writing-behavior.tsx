@@ -2490,12 +2490,12 @@ function openScratchpadComposer(ms: ModalState) {
   const titleEl = $('modal-title');
   if (titleEl) titleEl.textContent = 'Trình soạn bài viết';
   const metaEl = $('modal-prompt-meta');
-  if (metaEl) metaEl.textContent = 'Tự viết tự do · CHỜ G08';
+  if (metaEl) metaEl.textContent = 'Tự viết tự do';
   const promptTitleEl = $('modal-prompt-title');
   if (promptTitleEl) promptTitleEl.textContent = 'Trình soạn mở trống (chưa điền sẵn đề)';
   const promptTextEl = $('modal-prompt-text');
   if (promptTextEl) {
-    promptTextEl.textContent = 'Trình soạn chưa tự điền đề từ Thư viện bài mẫu (CHỜ G08). Bạn có thể tự luyện viết nháp ở đây hoặc đóng hộp này để chọn đề trong Bài giao / Kho đề.';
+    promptTextEl.textContent = 'Đề của bài mẫu chưa được điền sẵn. Bạn viết nháp ở đây, hoặc đóng hộp này rồi chọn đề trong Bài giao hay Kho đề nếu muốn bài được chấm.';
   }
 
   const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
@@ -2523,7 +2523,7 @@ function openScratchpadComposer(ms: ModalState) {
   updateModalWordCount();
   showModalNotice(
     'warning',
-    'Chế độ nháp tự do (CHỜ G08): đề từ Thư viện chưa được chọn sẵn và bản nháp chỉ lưu trên trình duyệt này.',
+    'Đây là bản nháp tự do: không được chấm và chỉ lưu trên trình duyệt này.',
   );
   textarea?.focus();
 }
