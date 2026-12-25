@@ -277,3 +277,30 @@ def test_admin_learner_profile_includes_student_study_sources_and_handles_missin
     cont = profile.continuity(person, now=now)
     assert cont["streak_days"] == 1
     assert sum(1 for cell in cont["weeks"][-1] if cell is True) == 1
+
+
+def test_first_view_and_completion_count_the_same_for_learner_and_teacher(monkeypatch):
+    """LEARNERCORE-0063 FR-090: reopening an item moves last_viewed_at / opened_at to a later day;
+    the first view and the completion keep theirs, on the learner's streak and the teacher's page."""
+    now = _make_now()
+    uid = str(uuid4())
+    db = _DB()
+    db.rows["users"] = [
+        {"id": uid, "email": "lan@example.test", "display_name": "Lan", "role": "user", "is_active": True,
+         "last_seen_at": now.isoformat(), "created_at": "2026-01-01T00:00:00+00:00"},
+    ]
+    db.rows["article_views"] = [
+        {"id": "a1", "user_id": uid, "created_at": "2026-06-26T05:00:00+00:00",
+         "last_viewed_at": "2026-06-27T00:30:00+00:00"},
+    ]
+    db.rows["course_lesson_progress"] = [
+        {"user_id": uid, "lesson_id": "l1", "completed_at": "2026-06-25T05:00:00+00:00",
+         "opened_at": "2026-06-27T00:40:00+00:00"},
+    ]
+    assert study_day.current_streak_for_user(db, uid, now=now) == 3
+
+    monkeypatch.setattr(profile, "supabase_admin", db)
+    monkeypatch.setattr(ops_thresholds, "get", AsyncMock(return_value=dict(DEFAULTS)))
+    monkeypatch.setattr(test_data_visibility, "hide_for", lambda **_k: False)
+    person = directory.Person(user=db.rows["users"][0], student=None)
+    assert profile.continuity(person, now=now)["streak_days"] == 3

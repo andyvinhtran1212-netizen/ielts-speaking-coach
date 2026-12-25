@@ -179,7 +179,7 @@ def test_full_test_65_60_50_matches_across_home_stats_and_canonical_average():
 
     with patch("routers.sessions.get_supabase_user", new=AsyncMock(return_value={"id": uid})), \
          patch("routers.sessions.supabase_admin", db), \
-         patch("services.study_day.current_streak_for_user", return_value=1):
+         patch("services.study_day.streak_and_week_for_user", return_value=(1, 1)):
         res = _client().get("/sessions/stats?limit=1", headers={"Authorization": "Bearer fake"})
     assert res.status_code == 200, res.text
     stats_summary = res.json()["summary"]
@@ -277,7 +277,7 @@ def test_stats_route_degrades_to_nulls_without_zero_on_summary_error(caplog):
     db = _FakeDB(sessions=[_sess(uid, mode="practice", part=1, overall_band=6.0, started_at=_ts(5))])
     with patch("routers.sessions.get_supabase_user", new=AsyncMock(return_value={"id": uid})), \
          patch("routers.sessions.supabase_admin", db), \
-         patch("services.study_day.current_streak_for_user", return_value=1), \
+         patch("services.study_day.streak_and_week_for_user", return_value=(1, 1)), \
          patch("services.speaking_session_links.learner_speaking_summary", side_effect=RuntimeError("boom")), \
          caplog.at_level(logging.WARNING):
         res = _client().get("/sessions/stats?limit=1", headers={"Authorization": "Bearer fake"})

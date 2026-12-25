@@ -28,6 +28,8 @@ class AuthMeResponse(BaseModel):
     # COURSEACCESS-0055 FR-019: a course entitlement opens every Speaking mode
     # while credit_metering is on (separate from the access-code permissions).
     speaking_course_access: bool = False
+    # LEARNERCORE-0063 FR-090: study days per week the learner aims for, as stored (1 to 14).
+    weekly_goal: int | None = None
 
 
 class AuthActiveStatusResponse(BaseModel):

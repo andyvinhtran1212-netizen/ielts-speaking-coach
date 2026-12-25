@@ -1174,14 +1174,12 @@ async def get_session_stats(
         ]
         avg_band_30d = round(sum(bands) / len(bands), 1) if bands else None
 
-    # current_streak — canonical cross-skill Vietnam-day streak (with yesterday grace)
+    # current_streak — canonical cross-skill Vietnam-day streak (with yesterday grace).
+    # study_days_this_week — same days, from Monday; None when a source could not be read.
     from services import study_day
 
-    current_streak = await asyncio.to_thread(
-        study_day.current_streak_for_user,
-        supabase_admin,
-        user_id,
-        include_student_assignments=True,
+    current_streak, study_days_this_week = await asyncio.to_thread(
+        study_day.streak_and_week_for_user, supabase_admin, user_id,
     )
 
     # Canonical Speaking attempt count + latest band (SPK-FULLTEST-ONE-NUMBER-1 / D-518).
@@ -1206,6 +1204,7 @@ async def get_session_stats(
             "total_sessions": total_sessions,
             "avg_band_30d":   avg_band_30d,
             "current_streak": current_streak,
+            "study_days_this_week": study_days_this_week,
             "last_topic":     last_session.get("topic") if last_session else None,
             "last_part":      last_session.get("part") if last_session else None,
             "last_mode":      last_session.get("mode") if last_session else None,

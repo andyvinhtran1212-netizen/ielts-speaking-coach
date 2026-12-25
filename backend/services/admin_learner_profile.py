@@ -221,6 +221,7 @@ _ACTIVITY = (
     ("listening_test_attempts", "user_id", "submitted_at", "audio_duration_listened_seconds"),
     ("listening_attempts", "user_id", "created_at", None),
     ("article_views", "user_id", "last_viewed_at", None),
+    ("article_views", "user_id", "created_at", None),
     ("user_vocabulary", "user_id", "created_at", None),
     ("vocabulary_exercise_attempts", "user_id", "attempted_at", None),
     ("flashcard_review_log", "user_id", "reviewed_at", None),

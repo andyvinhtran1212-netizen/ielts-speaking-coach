@@ -78,6 +78,8 @@ class SessionStatsSummary(BaseModel):
     total_sessions: int
     avg_band_30d: float | None
     current_streak: int
+    # LEARNERCORE-0063 FR-090: study days since Monday (Vietnam time); None when unreadable.
+    study_days_this_week: int | None = None
     last_topic: str | None
     last_part: int | None
     last_mode: str | None

@@ -29,6 +29,8 @@ VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 LEARNER_CORE_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
     ("sessions", "started_at"),
     ("article_views", "last_viewed_at"),
+    # Reopening an article overwrites last_viewed_at; the first view keeps its day.
+    ("article_views", "created_at"),
     ("user_vocabulary", "created_at"),
     ("vocabulary_exercise_attempts", "attempted_at"),
     ("flashcard_review_log", "reviewed_at"),
@@ -50,6 +52,8 @@ CORE_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
 # omit them without invalidating the learner's streak.
 LEARNER_OPTIONAL_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
     ("course_lesson_progress", "opened_at"),
+    # Reopening a lesson overwrites opened_at; the completion keeps its day.
+    ("course_lesson_progress", "completed_at"),
     ("dictation_sessions", "completed_at"),
 )
 
@@ -73,6 +77,8 @@ RESTRICTED_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
 OPTIONAL_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
     LEARNER_OPTIONAL_STUDY_USER_SOURCES + RESTRICTED_OPTIONAL_STUDY_USER_SOURCES
 )
+
+_OPTIONAL_TABLES = frozenset(table for table, _ in OPTIONAL_STUDY_USER_SOURCES)
 
 STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
     CORE_STUDY_USER_SOURCES + OPTIONAL_STUDY_USER_SOURCES
@@ -293,6 +299,15 @@ def is_missing_relation_error(exc: Exception) -> bool:
     )
 
 
+def _note_failed_source(failed: Optional[list[str]], table: str, exc: Exception) -> None:
+    """Add `table` to `failed`, unless it is an optional table this DB does not have yet."""
+    if failed is None or table in failed:
+        return
+    if table in _OPTIONAL_TABLES and is_missing_relation_error(exc):
+        return
+    failed.append(table)
+
+
 def _fetch_table_days(
     sb: Any,
     table: str,
@@ -335,8 +350,12 @@ def collect_student_study_days(
     cutoff_iso: str,
     limit: Optional[int] = None,
     log_prefix: str = "study_day",
+    failed_sources: Optional[list[str]] = None,
 ) -> set[date]:
-    """Collect distinct Vietnam study dates from `STUDENT_STUDY_SOURCES` after one `students` lookup."""
+    """Collect distinct Vietnam study dates from `STUDENT_STUDY_SOURCES` after one `students` lookup.
+
+    `failed_sources`: see `collect_user_study_days`. A learner without a `students` row is not a failure.
+    """
     days: set[date] = set()
     try:
         s_res = (
@@ -348,6 +367,7 @@ def collect_student_study_days(
         )
     except Exception as exc:
         logger.debug("%s students lookup failed: %s", log_prefix, type(exc).__name__)
+        _note_failed_source(failed_sources, "students", exc)
         return days
 
     student_rows = s_res.data or []
@@ -370,6 +390,7 @@ def collect_student_study_days(
             )
         except Exception as exc:
             logger.debug("%s %s failed: %s", log_prefix, table, type(exc).__name__)
+            _note_failed_source(failed_sources, table, exc)
     return days
 
 
@@ -381,8 +402,13 @@ def collect_user_study_days(
     limit: Optional[int] = None,
     include_student_assignments: bool = True,
     include_restricted_sources: bool = True,
+    failed_sources: Optional[list[str]] = None,
 ) -> set[date]:
-    """Collect distinct Vietnam study dates across all skills for `user_id`."""
+    """Collect distinct Vietnam study dates across all skills for `user_id`.
+
+    A source that cannot be read is skipped. Pass a list as `failed_sources` to learn which
+    tables those were (an optional table that is not migrated yet does not count).
+    """
     sources = (
         STUDY_USER_SOURCES
         if include_restricted_sources
@@ -399,11 +425,12 @@ def collect_user_study_days(
             )
         except Exception as exc:
             logger.debug("study_day source %s failed: %s", table, type(exc).__name__)
+            _note_failed_source(failed_sources, table, exc)
 
     if include_student_assignments:
         days.update(
             collect_student_study_days(
-                sb, user_id, cutoff_iso=cutoff_iso, limit=limit,
+                sb, user_id, cutoff_iso=cutoff_iso, limit=limit, failed_sources=failed_sources,
             )
         )
     return days
@@ -442,6 +469,12 @@ def streak_summary(days: set[date], *, today: date) -> dict[str, int]:
                 longest = run
             prev = d
     return {"current_days": current, "longest_days": max(longest, current)}
+
+
+def days_this_week(days: set[date], *, today: date) -> int:
+    """Study days from Monday of the current Vietnam week up to and including `today`."""
+    monday = today - timedelta(days=today.weekday())
+    return sum(1 for day in days if monday <= day <= today)
 
 
 def streak_cutoff_iso(
@@ -496,3 +529,35 @@ def current_streak_for_user(
         include_student_assignments=include_student_assignments,
         include_restricted_sources=include_restricted_sources,
     )["current_days"]
+
+
+class StreakAndWeek(NamedTuple):
+    """Both numbers of one learner, counted on the same set of study days."""
+
+    current_streak: int
+    days_this_week: Optional[int]
+
+
+def streak_and_week_for_user(
+    sb: Any,
+    user_id: str,
+    *,
+    now: Optional[datetime] = None,
+) -> StreakAndWeek:
+    """Current streak and study days of this Vietnam week, from one read of every source.
+
+    The streak keeps skipping a source that cannot be read. The week count does not: it is
+    shown against the learner's goal, so a count that may be too low is returned as None.
+    """
+    instant = vn_now(now)
+    failed: list[str] = []
+    days = collect_user_study_days(
+        sb, user_id, cutoff_iso=streak_cutoff_iso(now=instant), failed_sources=failed,
+    )
+    today = instant.date()
+    if failed:
+        logger.warning("study_day week count unavailable, unreadable tables: %s", ", ".join(failed))
+    return StreakAndWeek(
+        current_streak=current_streak_from_days(days, today=today),
+        days_this_week=None if failed else days_this_week(days, today=today),
+    )

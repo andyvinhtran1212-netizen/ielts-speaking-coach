@@ -83,7 +83,7 @@ class ProfileUpdate(BaseModel):
     onboarding_completed: bool | None = None
     display_name: str | None = None
     timezone: str | None = None
-    weekly_goal: int | None = None        # 1–14 sessions/week
+    weekly_goal: int | None = None        # 1–14 study days/week (the new Hồ sơ offers 1–7)
     notification_email: bool | None = None
 
 
@@ -409,6 +409,7 @@ async def get_me(response: Response, authorization: str | None = Header(default=
         "vocab_curated_enabled": vocab_curated_enabled,
         "learner_v2_enabled": learner_v2_enabled,
         "speaking_course_access": speaking_course_access,
+        "weekly_goal": user.get("weekly_goal") or 5,
     }
 
 

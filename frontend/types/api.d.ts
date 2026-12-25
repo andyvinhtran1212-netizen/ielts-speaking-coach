@@ -18020,6 +18020,8 @@ export interface components {
              * @default false
              */
             speaking_course_access: boolean;
+            /** Weekly Goal */
+            weekly_goal?: number | null;
         };
         /** AuthProfileResponse */
         AuthProfileResponse: {
@@ -27022,6 +27024,8 @@ export interface components {
             avg_band_30d: number | null;
             /** Current Streak */
             current_streak: number;
+            /** Study Days This Week */
+            study_days_this_week?: number | null;
             /** Last Topic */
             last_topic: string | null;
             /** Last Part */

@@ -109,3 +109,13 @@ def test_auth_me_vocab_curated_requires_both_rollout_keys(
     res = client.get("/auth/me", headers={"Authorization": "Bearer x"})
     assert res.status_code == 200, res.text
     assert res.json()["vocab_curated_enabled"] is expected
+
+
+@pytest.mark.parametrize(("stored", "expected"), [(3, 3), (10, 10), (None, 5)])
+def test_auth_me_and_profile_report_the_same_weekly_goal(client, stored, expected):
+    """LEARNERCORE-0063 FR-090: Tiến độ reads the goal from /auth/me, Hồ sơ edits it."""
+    auth_module.supabase_admin._row["weekly_goal"] = stored
+    for path in ("/auth/me", "/auth/profile"):
+        res = client.get(path, headers={"Authorization": "Bearer x"})
+        assert res.status_code == 200, res.text
+        assert res.json()["weekly_goal"] == expected

@@ -647,7 +647,7 @@ def test_get_session_stats_redacts_sealed_mock_and_fails_closed_on_lookup_error(
         return {"id": "user-uuid-test"}
 
     monkeypatch.setattr(sessions_module, "get_supabase_user", _fake_user)
-    monkeypatch.setattr(study_day, "current_streak_for_user", lambda *_a, **_k: 2)
+    monkeypatch.setattr(study_day, "streak_and_week_for_user", lambda *_a, **_k: (2, 1))
 
     # Case 1: Sealed sitting -> redacts all bands + flags results_sealed + excludes from avg_band_30d
     client_sealed = _StatsClient(session_rows, [{"id": "sit-sealed", "sealed": True}])
