@@ -114,8 +114,9 @@ npm --prefix frontend run build
 #    and verify both Node and browser clocks match before running Playwright / verify-*.mjs:
 FAKETIME="+7d" faketime -f "+7d" node -e "console.log(new Date().toISOString())"
 # For WebKit, assert `await page.evaluate(() => new Date().toISOString())` before trusting results.
-LD_PRELOAD=/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1 FAKETIME="+7d" \
-  npx --prefix frontend playwright test
+# Run from frontend/ so Playwright finds playwright.config.js:
+(cd frontend && LD_PRELOAD=/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1 FAKETIME="+7d" \
+  npx playwright test)
 # Repeat with the same env for the Speaking regression suite and frontend/tooling/verify-*-flow.mjs.
 ```
 
