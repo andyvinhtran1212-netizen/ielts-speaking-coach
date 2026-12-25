@@ -841,6 +841,26 @@ export function buildPreviousSameTopicComparison(session, currentBands, currentO
   };
 }
 
+const FINISH_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** Every question has its answer on the server, only the session is still open: the completion may be on its way. */
+export function awaitsCompletion(session) {
+  const questions = Array.isArray(session?.questions) ? session.questions : [];
+  const answered = new Set((Array.isArray(session?.responses) ? session.responses : [])
+    .map((response) => String(response?.question_id ?? '')));
+  return session?.status !== 'completed' && session?.results_sealed !== true
+    && questions.length > 0 && questions.every((question) => answered.has(String(question?.id ?? question?.question_id)));
+}
+
+/** Where the learner can close such a session: the practice page does it on opening, for 24 hours after the start. */
+export function finishSessionHref(session, now = Date.now()) {
+  const started = Date.parse(session?.started_at || session?.created_at || '');
+  const id = String(session?.id || session?.session_id || '');
+  if (!id || session?.mode !== 'test_part' || !awaitsCompletion(session)) return '';
+  if (!(now - started < FINISH_WINDOW_MS)) return '';
+  return `/practice/session?session_id=${encodeURIComponent(id)}`;
+}
+
 export function buildSessionResult(session, categoriesPayload = null, audioItems = []) {
   const responses = Array.isArray(session?.responses) ? session.responses : [];
   const questions = Array.isArray(session?.questions) ? session.questions : [];
@@ -892,6 +912,7 @@ export function buildSessionResult(session, categoriesPayload = null, audioItems
     startedAt: session?.started_at || session?.created_at || null,
     completedAt: session?.completed_at || null,
     isCompleted,
+    finishHref: finishSessionHref(session),
     isPractice,
     isSealed,
     isMockSitting: Boolean(session?.sitting_id),
