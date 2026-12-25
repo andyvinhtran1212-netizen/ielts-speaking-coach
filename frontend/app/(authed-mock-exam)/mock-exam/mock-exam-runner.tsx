@@ -20,6 +20,7 @@ import { FullTestPhoneBlock } from '@/components/exam-room/full-test-phone-block
 import { MockPostTestCapture, type CaptureEnvelope } from '@/components/mock-post-test-capture';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { coreOperationRequest } from '@/lib/core-operation-intent.mjs';
+import { createClockWatch } from '@/lib/clock-jump.mjs';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import { useFullTestGate } from '@/lib/use-full-test-gate';
 import {
@@ -131,6 +132,10 @@ interface WritingBridge {
 }
 
 const POLL_MS = 8_000;
+/** The server refuses a section handed in with more time than this left (`_EARLY_SUBMIT_GRACE_SECONDS`). */
+const TIME_UP_GRACE_SECONDS = 5;
+/** After the device clock jumped, a failed state read is tried again this often. */
+const CLOCK_REREAD_MS = 5_000;
 const WARN_SECONDS = 120;
 const EMBED_FLUSH_TIMEOUT_MS = 8_000;
 /** Two sends started by a returning connection are at least this far apart. */
@@ -780,7 +785,9 @@ export function MockExamRunner() {
     if (params.error) leaveForParent('/tests');
   }, [params.error]);
   const [connection, setConnection] = useState<ConnectionState>(null);
-  const [remaining, setRemaining] = useState(0);
+  // The countdown belongs to the state it was counted from. Until the first tick of a new state, the server's own
+  // number is shown: never the 0 this starts with, nor what was left of the section before.
+  const [ticked, setTicked] = useState<{ state: MockState; seconds: number } | null>(null);
   const [starting, setStarting] = useState<Section | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [openingSpeaking, setOpeningSpeaking] = useState(false);
@@ -814,7 +821,16 @@ export function MockExamRunner() {
   /** A Writing submit was sent and the server has not answered that it took it. */
   const writingSubmitOpenRef = useRef(false);
   const finalWritingBodyRef = useRef<{ task1_text: string; task2_text: string } | null>(null);
-  const timerAnchorRef = useRef({ section: null as Section | null, seconds: 0, at: 0 });
+  /** Set with every state read that is taken in, also when its number of seconds is the one before. */
+  const timerAnchorRef = useRef<{ state: MockState; seconds: number; at: number } | null>(null);
+  const [clockWatch] = useState(() => createClockWatch());
+  const clockRereadAtRef = useRef(0);
+  /** The section whose submit was started by the end of its time. Every retry of it asks the server for the time first. */
+  const timeUpSubmitRef = useRef<Section | null>(null);
+  /** The question put to the server before such a submit; an answer that is no longer the one waited for is dropped. */
+  const timeCheckRef = useRef<object | null>(null);
+  /** The section whose paper this tab has locked to hand in: there is no way back from that, so no more questions. */
+  const handInStartedRef = useRef<Section | null>(null);
   const timerSubmitTriggeredRef = useRef<Section | null>(null);
   /** FR-013: a submit refused for lack of the write right, with its retry turn, run once it is granted. */
   const blockedSubmitRef = useRef<{ readonly section: string; readonly attempt: number } | null>(null);
@@ -860,6 +876,7 @@ export function MockExamRunner() {
   // section, but it opens after the countdown, so nothing runs before then.
   const inGap = Boolean(examRoom && state && selfPacedView(state) === 'gap');
   const activeSection = view === 'section' && !inGap ? state?.activeSection as Section : null;
+  const remaining = ticked && ticked.state === state ? ticked.seconds : Math.max(0, state?.sectionTimeLeftSeconds ?? 0);
   const pendingCollectionSection = state
     && (state.collectedSection === 'listening'
       || state.collectedSection === 'reading'
@@ -910,12 +927,14 @@ export function MockExamRunner() {
       }
     }
     stateRef.current = next;
+    timerAnchorRef.current = next.sectionTimeLeftSeconds == null ? null : { state: next, seconds: next.sectionTimeLeftSeconds, at: Date.now() };
+    clockWatch.mark();
     setState(next);
     if (next.sitting.status === 'released') {
       window.location.replace(`/tests/mock/result?sitting=${encodeURIComponent(next.sitting.id)}`);
     }
     return next;
-  }, []);
+  }, [clockWatch]);
 
   const loadState = useCallback(async (sittingId?: string, signal?: AbortSignal) => {
     const id = sittingId || currentSittingRef.current;
@@ -1290,7 +1309,8 @@ export function MockExamRunner() {
     if (submittingRef.current) {
       // A request is out: wait for its answer. Between two retries nothing is,
       // and the invigilator waits 15 seconds at most, so send now instead.
-      if (!submitTimersRef.current.size) throw new Error('mock-submit-in-flight');
+      // A retry that is still asking for the time has sent nothing either.
+      if (!submitTimersRef.current.size && !timeCheckRef.current) throw new Error('mock-submit-in-flight');
       for (const timer of submitTimersRef.current) window.clearTimeout(timer);
       submitTimersRef.current.clear();
     }
@@ -1303,6 +1323,7 @@ export function MockExamRunner() {
       flushSecuredRef.current.add('writing');
       return;
     }
+    timeCheckRef.current = null;
     submittingRef.current = true;
     owedSubmitRef.current = null;
     manualRetryRef.current = null;
@@ -1418,6 +1439,22 @@ export function MockExamRunner() {
     });
   }, [flushEmbed, loadState, postFinalWriting, requestPostTestCapture, user?.id]);
 
+  /** The server says there is time left: nothing was sent or locked, so nothing of the submit may stay behind. */
+  const reopenSection = useCallback((section: Section) => {
+    for (const timer of submitTimersRef.current) window.clearTimeout(timer);
+    submitTimersRef.current.clear();
+    submittingRef.current = false;
+    owedSubmitRef.current = null;
+    manualRetryRef.current = null;
+    blockedSubmitRef.current = null;
+    timeUpSubmitRef.current = null;
+    timerSubmitTriggeredRef.current = null;
+    observedSubmitRef.current.delete(section);
+    noteConnectionLost(false);
+    setSubmitTrack(null);
+    setConnection(null);
+  }, [noteConnectionLost]);
+
   const submitSection = useCallback(async (section: Section, attempt = 0) => {
     if (submittingRef.current && attempt === 0) return;
     // FR-013: only the tab holding the write right submits; the writer submits as usual.
@@ -1436,6 +1473,41 @@ export function MockExamRunner() {
       setConnection(null);
       return;
     }
+    // The end of the time was read on this device, whose clock may have jumped. Ask the server before anything is
+    // locked or sent; a question that fails counts as a failed try and is put again by the next one.
+    let timeError: unknown = null;
+    if (timeUpSubmitRef.current === section && handInStartedRef.current !== section) {
+      if (timeCheckRef.current) return;
+      const question = {};
+      timeCheckRef.current = question;
+      // "Try again" shows at once that it is working.
+      if (examRoomRef.current && manualRetryRef.current === section) setSubmitTrack({ section, retries: attempt, error: null });
+      let fresh: MockState | null = null;
+      try { fresh = await loadState(); } catch (caught) { timeError = caught ?? new Error('mock-state-unavailable'); }
+      if (timeCheckRef.current !== question) return;
+      timeCheckRef.current = null;
+      if (fresh) {
+        const open = mockExamView(fresh) === 'section' && fresh.activeSection === section
+          && !(examRoomRef.current && selfPacedView(fresh) === 'gap');
+        if (!open || isMockSubmitSettled(stateRef.current, section)) {
+          // Closed, handed in, or being collected meanwhile: the collection has its own way.
+          submittingRef.current = false;
+          owedSubmitRef.current = null;
+          setConnection(null);
+          return;
+        }
+        if (fresh.sectionTimeLeftSeconds != null && fresh.sectionTimeLeftSeconds > TIME_UP_GRACE_SECONDS) {
+          reopenSection(section);
+          return;
+        }
+      }
+      if (examRoomRef.current && !canWriteRef.current) {
+        blockedSubmitRef.current = holdBlockedMockSubmit(blockedSubmitRef.current, section, attempt);
+        if (attempt > 0) submittingRef.current = false;
+        return;
+      }
+    }
+    timeCheckRef.current = null;
     submittingRef.current = true;
     if (attempt === 0) manualRetryRef.current = null;
     const track = examRoomRef.current;
@@ -1448,6 +1520,8 @@ export function MockExamRunner() {
       setSubmitTrack({ section, retries: attempt, error: null });
     }
     try {
+      if (timeError) throw timeError;
+      handInStartedRef.current = section;
       await doSubmit(section);
       owedSubmitRef.current = null;
       setConnection(null);
@@ -1490,7 +1564,7 @@ export function MockExamRunner() {
       if (track) manualRetryRef.current = section;
       setConnection('submit_failed');
     }
-  }, [doSubmit, loadState, noteAuthError]);
+  }, [doSubmit, loadState, noteAuthError, reopenSection]);
   submitRef.current = submitSection;
 
   useEffect(() => () => {
@@ -1507,22 +1581,40 @@ export function MockExamRunner() {
         && timerSubmitTriggeredRef.current === activeSection) {
       timerSubmitTriggeredRef.current = null;
     }
-    timerAnchorRef.current = { section: activeSection, seconds: state.sectionTimeLeftSeconds, at: Date.now() };
     const tick = () => {
       const anchor = timerAnchorRef.current;
-      if (anchor.section !== activeSection) return;
+      if (!anchor) return;
       const next = Math.max(0, anchor.seconds - Math.floor((Date.now() - anchor.at) / 1_000));
-      setRemaining(next);
+      setTicked({ state: anchor.state, seconds: next });
+      if (clockWatch.jumped() && performance.now() >= clockRereadAtRef.current) {
+        clockRereadAtRef.current = performance.now() + CLOCK_REREAD_MS;
+        void loadState().then(() => { clockRereadAtRef.current = 0; }, noteAuthError);
+      }
       if (next === 0) {
         const alreadyTriggered = timerSubmitTriggeredRef.current === activeSection;
         timerSubmitTriggeredRef.current = activeSection;
-        if (!alreadyTriggered && !submittingRef.current) void submitRef.current(activeSection);
+        if (!alreadyTriggered && !submittingRef.current) {
+          timeUpSubmitRef.current = activeSection;
+          void submitRef.current(activeSection);
+        }
       }
     };
     tick();
     const interval = window.setInterval(tick, 500);
     return () => window.clearInterval(interval);
-  }, [activeSection, state?.sectionTimeLeftSeconds]);
+  }, [activeSection, clockWatch, loadState, noteAuthError, state]);
+
+  // Any state read that says there is time left opens the paper again, not only the one the submit asked for: the
+  // connection may be back for one read and gone for the next.
+  useEffect(() => {
+    if (!activeSection || timeUpSubmitRef.current !== activeSection || handInStartedRef.current === activeSection) return;
+    if (state?.sectionTimeLeftSeconds == null || state.sectionTimeLeftSeconds <= TIME_UP_GRACE_SECONDS) return;
+    timeCheckRef.current = null;
+    reopenSection(activeSection);
+  }, [activeSection, reopenSection, state]);
+
+  // Another section, or none: what was noted about the last one's submit goes.
+  useEffect(() => () => { timeUpSubmitRef.current = null; handInStartedRef.current = null; }, [activeSection]);
 
   // FR-014 gap > 0: a fixed countdown from the server's relative seconds; at
   // zero the state is read again, and the server stamps and opens the section.
