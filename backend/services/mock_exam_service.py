@@ -36,7 +36,7 @@ import math
 import re
 import time
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 from uuid import UUID
 
 from config import settings
@@ -110,6 +110,10 @@ class DuplicateExamCodeError(MockExamError):
 class AudienceUnavailableError(MockExamError):
     """The audience list (``mock_exam_audiences``) could not be read. The
     learner routes answer 503: never an open gate, never a 500."""
+
+
+class LiveEditCheckUnavailableError(MockExamError):
+    """Could not count active/worked sittings before a guarded exam edit (HTTP 503)."""
 
 
 _AUDIENCE_UNAVAILABLE_MESSAGE = "Chưa đọc được danh sách thí sinh của kỳ thi. Bạn thử lại sau ít phút."
@@ -2305,8 +2309,20 @@ def submit_section(
         # section's own clock hitting 0 — but it's a plain authenticated API
         # call, so enforce that server-side too (a small grace absorbs
         # client/server timing skew, not enough to game "who submits first").
+        #
+        # EXCEPT while the invigilator is collecting the section. Only Writing
+        # gets past the guard above in that state, and the pause refuses its
+        # drafts, so with time left on the clock this check also refused the one
+        # request still carrying the newest text (item 568). Once the sweep has
+        # completed there is nothing left to wait for and the check applies again.
+        being_collected = (
+            exam.get("collected_section") == section
+            and exam.get("collection_sweep_completed_section") != section
+        )
         remaining = section_time_remaining_seconds(exam, section)
-        if remaining is None or remaining > _EARLY_SUBMIT_GRACE_SECONDS:
+        if not being_collected and (
+            remaining is None or remaining > _EARLY_SUBMIT_GRACE_SECONDS
+        ):
             raise SittingConflictError(
                 f"Chưa hết giờ phần {section} — không thể nộp sớm."
             )
@@ -2990,6 +3006,113 @@ def admin_create_exam(payload: dict, created_by: str) -> dict:
     return result
 
 
+_PAPER_EDIT_FIELDS = (
+    "listening_test_id",
+    "reading_test_id",
+    "writing_task1_prompt_id",
+    "writing_task2_prompt_id",
+)
+_GUARDED_MINUTE_FIELDS = ("reading_minutes", "writing_minutes", "total_minutes")
+_ACTIVE_EXAM_SECTIONS = frozenset({"listening", "reading", "writing"})
+
+
+def _minutes_value(field: str, raw: Any) -> int | None:
+    if raw is None:
+        return 60 if field in ("reading_minutes", "writing_minutes") else None
+    return int(raw)
+
+
+def _norm_id(raw: Any) -> str:
+    return "" if raw is None else str(raw)
+
+
+def _is_speaking_only_sitting(row: dict) -> bool:
+    return row.get("assigned_skills") == ["speaking"]
+
+
+def _guard_live_exam_edit(exam_id: str, current: dict, upd: dict) -> None:
+    """Block risky edits while learners are taking or have worked this exam (mục 968 · D-1247).
+
+    Two levels (Phản biện 12:55 VN 25/12):
+    - Level A (paper IDs / skills): blocks when any non-void, non-speaking-only
+      sitting is currently taking or has worked the exam (status != 'registered'
+      or active_section in listening/reading/writing).
+    - Level B (status leaving 'published' or decreasing minutes): blocks when any
+      non-speaking-only sitting is lrw_in_progress (even if active_section='done')
+      or registered while active_section is listening/reading/writing.
+
+    Queries ``mock_exam_sittings`` ONLY when ``upd`` actually changes a guarded
+    field, and filters speaking-only rows in Python because ``assigned_skills``
+    may be NULL (PostgREST ``neq`` would silently drop NULL rows).
+    """
+    paper_changed = any(
+        k in upd and _norm_id(upd[k]) != _norm_id(current.get(k))
+        for k in _PAPER_EDIT_FIELDS
+    ) or (
+        "skills" in upd
+        and set(upd.get("skills") or ()) != set(current.get("skills") or ())
+    )
+
+    leaving_published = (
+        "status" in upd
+        and current.get("status") == "published"
+        and upd["status"] != "published"
+    )
+    minutes_decreased = False
+    for mf in _GUARDED_MINUTE_FIELDS:
+        if mf not in upd:
+            continue
+        cur_m = _minutes_value(mf, current.get(mf))
+        new_m = _minutes_value(mf, upd[mf])
+        if cur_m is not None and new_m is not None and new_m < cur_m:
+            minutes_decreased = True
+            break
+
+    live_risk = leaving_published or minutes_decreased
+    if not paper_changed and not live_risk:
+        return
+
+    try:
+        rows = (
+            supabase_admin.table("mock_exam_sittings")
+            .select("status, assigned_skills")
+            .eq("mock_exam_id", str(exam_id))
+            .neq("status", "void")
+            .execute()
+        ).data or []
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("[mock-exam] live edit sitting count failed exam=%s", exam_id)
+        raise LiveEditCheckUnavailableError(
+            "Chưa kiểm được kỳ có người đang thi không. Thử lại."
+        ) from exc
+
+    active_section = (current.get("active_section") or "not_started")
+    in_section = active_section in _ACTIVE_EXAM_SECTIONS
+    non_speaking = [r for r in rows if not _is_speaking_only_sitting(r)]
+
+    live_count = sum(
+        1
+        for r in non_speaking
+        if r.get("status") == "lrw_in_progress"
+        or (r.get("status") == "registered" and in_section)
+    )
+    worked_count = sum(
+        1
+        for r in non_speaking
+        if r.get("status") != "registered"
+        or (r.get("status") == "registered" and in_section)
+    )
+
+    if paper_changed and worked_count > 0:
+        raise SittingConflictError(
+            f"Kỳ này đã có {worked_count} em làm bài nên không đổi đề được. Hãy tạo kỳ mới."
+        )
+    if live_risk and live_count > 0:
+        raise SittingConflictError(
+            f"Kỳ này còn {live_count} em đang thi. Thu bài hoặc huỷ lượt của các em trước, rồi mới đổi được."
+        )
+
+
 def admin_update_exam(exam_id: str, patch: dict, actor_id: str | None = None) -> dict:
     _guard_listening_attachment(patch)
     upd = {k: v for k, v in patch.items() if k in _EXAM_WRITABLE}
@@ -2999,12 +3122,14 @@ def admin_update_exam(exam_id: str, patch: dict, actor_id: str | None = None) ->
     readiness_fields = {
         "status", "listening_test_id", "reading_test_id",
         "writing_task1_prompt_id", "writing_task2_prompt_id",
-        "reading_minutes", "writing_minutes",
+        "reading_minutes", "writing_minutes", "total_minutes", "skills",
     }
     if readiness_fields.intersection(upd):
         current = get_published_exam_by_id(exam_id)
         if not current:
             raise NotFoundError(f"Mock exam {exam_id} không tồn tại.")
+        # Guard BEFORE readiness/fn_set_exam_mode/any write so mixed patches fail atomically.
+        _guard_live_exam_edit(exam_id, current, upd)
         candidate = {**current, **upd}
         if candidate.get("status") == "published":
             # Validate before fn_set_exam_mode: that RPC commits independently.

@@ -51,6 +51,9 @@ class StudentCourseResponse(BaseModel):
     other_products: list[CourseOtherProduct] = Field(default_factory=list)
     # `class` is a Python keyword; the wire name stays `class`.
     class_: Optional[CourseClass] = Field(default=None, alias="class")
+    # The courses granted through a class or for re-practice (FR-032), whether
+    # or not the learner is in a class. `class.repractice` holds the same list.
+    repractice: list[CourseRepractice] = Field(default_factory=list)
     assigned_open: int = 0
     has_online: bool = False
     has_class: bool = False

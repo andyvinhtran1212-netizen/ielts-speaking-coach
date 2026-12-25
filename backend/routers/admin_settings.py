@@ -118,7 +118,7 @@ async def patch_thresholds(body: ThresholdUpdate, authorization: str | None = He
     except Exception as exc:
         logger.exception("admin settings: threshold write failed")
         raise HTTPException(503, {"code": "settings_write_failed",
-                                  "message": "Chưa lưu được. Không có thay đổi nào được ghi; thử lại."}) from exc
+                                  "message": "Máy chủ chưa xác nhận được việc lưu."}) from exc
     return {"items": ops_thresholds.items(values)}
 
 
@@ -132,6 +132,16 @@ class StarterItem(BaseModel):
 
 class StarterList(BaseModel):
     items: list[StarterItem]
+
+
+class StarterCandidateItem(BaseModel):
+    id: str
+    title: str
+
+
+class StarterCandidateList(BaseModel):
+    items: list[StarterCandidateItem]
+    truncated: bool
 
 
 class StarterChange(BaseModel):
@@ -164,6 +174,24 @@ async def get_learner_starters(authorization: str | None = Header(default=None))
     return {"items": await _starter_items(values)}
 
 
+@router.get("/admin/settings/learner-starters/candidates", response_model=StarterCandidateList)
+async def get_learner_starter_candidates(
+    skill: str = Query(min_length=1, max_length=32),
+    q: Optional[str] = Query(default=None, max_length=120),
+    authorization: str | None = Header(default=None),
+):
+    """List papers eligible as learner starters for a skill (admin only)."""
+    await require_admin(authorization)
+    try:
+        return await asyncio.to_thread(learner_starters.list_candidates, supabase_admin, skill, q)
+    except learner_starters.StarterChangeError as exc:
+        raise HTTPException(422, {"code": exc.code, "message": exc.message, "skill": exc.skill})
+    except Exception as exc:
+        logger.exception("admin settings: starter candidates read failed for %s", skill)
+        raise HTTPException(503, {"code": "starter_candidates_unavailable",
+                                  "message": "Chưa đọc được danh sách đề khởi đầu. Thử tải lại sau ít phút."}) from exc
+
+
 @router.patch("/admin/settings/learner-starters", response_model=StarterList)
 async def patch_learner_starters(body: StarterUpdate, authorization: str | None = Header(default=None)):
     """Set or clear starters; each paper must be open to public self-practice now."""
@@ -181,7 +209,7 @@ async def patch_learner_starters(body: StarterUpdate, authorization: str | None 
     except Exception as exc:
         logger.exception("admin settings: learner starter write failed")
         raise HTTPException(503, {"code": "settings_write_failed",
-                                  "message": "Chưa lưu được. Không có thay đổi nào được ghi; thử lại."}) from exc
+                                  "message": "Máy chủ chưa xác nhận được việc lưu."}) from exc
     return {"items": await _starter_items(values)}
 
 

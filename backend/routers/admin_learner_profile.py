@@ -29,15 +29,17 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Callable
 
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query, Response
 
+from database import supabase_admin
 from models.admin_learner_profile import (AttemptSkill, AttemptState, GoalResolveIn, GoalResolveOut, LearnerAiCost,
                                           LearnerAttempts, LearnerLog, LearnerOverview, LogSource)
 from routers.admin import require_admin
 from routers.admin_learners import _person, _thresholds
 from services import admin_learner_attempts, admin_learner_cost, admin_learner_log
 from services import admin_learner_profile as profile
-from services import learner_care_notes as care_notes, test_data_visibility
+from services import learner_care_notes as care_notes, speaking_progress_4w, test_data_visibility
+from services.errors import safe_error
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +98,7 @@ async def resolve_learner_goal(ref: str, body: GoalResolveIn, authorization: str
     except Exception as exc:
         logger.exception("learner goal: resolve failed")
         raise HTTPException(503, {"code": "goal_write_failed",
-                                  "message": "Chưa lưu được mục tiêu. Không có thay đổi nào được ghi; thử lại."}) from exc
+                                  "message": "Máy chủ chưa xác nhận được việc lưu."}) from exc
     # Canonical read-back: the goal as now stored, not the value sent. The
     # write is already committed, so any failure from here on says so.
     try:
@@ -105,7 +107,7 @@ async def resolve_learner_goal(ref: str, body: GoalResolveIn, authorization: str
     except Exception as exc:
         logger.exception("learner goal: read-back failed")
         raise HTTPException(503, {"code": "goal_saved_unreadable",
-                                  "message": "Đã lưu mục tiêu nhưng chưa đọc lại được. Tải lại trang."}) from exc
+                                  "message": "Chưa đọc lại được mục tiêu sau khi ghi."}) from exc
     return {"goal": goal}
 
 
@@ -146,3 +148,35 @@ async def get_learner_attempts(ref: str, skill: AttemptSkill | None = None, stat
                                        cursor=cursor)
     except admin_learner_attempts.BadCursor:
         raise HTTPException(422, {"code": "bad_cursor", "message": "Trang bài làm không hợp lệ. Tải lại từ đầu."})
+
+
+@router.get("/admin/learners/{ref}/speaking-progress-4w", response_model=speaking_progress_4w.Progress4wResponse)
+async def get_learner_speaking_progress_4w(
+    ref: str,
+    response: Response,
+    authorization: str | None = Header(default=None),
+):
+    await require_admin(authorization)
+    response.headers["Cache-Control"] = "private, no-store"
+    person = await _person(ref)
+    now = datetime.now(timezone.utc)
+    if not person.user_id:
+        return speaking_progress_4w.empty_response(now, no_account=True)
+    try:
+        return await asyncio.to_thread(speaking_progress_4w.compute, supabase_admin, person.user_id, now)
+    except speaking_progress_4w.ProgressReadError as exc:
+        raise safe_error(
+            exc.cause,
+            status_code=503,
+            error_code="speaking_insights_unavailable",
+            message="Không tải được tiến bộ Speaking.",
+            context="admin_learner_profile.speaking_progress_4w",
+        ) from exc.cause
+    except Exception as exc:  # noqa: BLE001
+        raise safe_error(
+            exc,
+            status_code=503,
+            error_code="speaking_insights_unavailable",
+            message="Không tải được tiến bộ Speaking.",
+            context="admin_learner_profile.speaking_progress_4w",
+        ) from exc

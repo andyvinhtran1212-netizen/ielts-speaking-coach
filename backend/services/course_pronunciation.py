@@ -590,7 +590,7 @@ async def submit(
             logger.warning("[course-pronunciation] failed-state write failed: %s", persist_exc)
         if no_speech:
             raise
-        raise CoursePronunciationError(502, "Dịch vụ chấm phát âm tạm thời chưa phản hồi") from exc
+        raise CoursePronunciationError(502, "Máy chấm phát âm chưa phản hồi. Bạn gửi lại sau ít phút") from exc
 
     # Kết quả Azure đã lưu là bất biến. Lỗi cập nhật checklist không được đổi
     # nó thành một submission `failed` rồi tốn thêm tiền chấm ở lần retry.

@@ -60,6 +60,9 @@ def safe_error(
     )
 
 
+_CODE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
 def safe_detail(status_code: int, detail, *, ref: str | None = None):
     """Sanitize a response detail for the central 5xx handler.
 
@@ -67,13 +70,31 @@ def safe_detail(status_code: int, detail, *, ref: str | None = None):
       like "session không tồn tại" are safe and meaningful).
     - 5xx already-structured dict carrying an `error_code`: pass through (it was
       built deliberately, e.g. response_persist_failed).
-    - any other 5xx (raw string, or dict without error_code): REPLACE with a safe
-      dict + log diagnostics under `ref`, omitting serialized validation text.
+    - 5xx dict carrying a valid `code` (`^[a-z][a-z0-9_]*$`, fullmatch) and a
+      non-empty string `message`, with no serialized validation text anywhere in
+      `repr(detail)`: copy without mutating the caller's dict, adding
+      `error_code = code` and overriding `ref` with the request id.
+    - any other 5xx (raw string, or dict without error_code/code): REPLACE with
+      a safe dict + log diagnostics under `ref`, omitting serialized validation text.
     """
     if status_code < 500:
         return detail
     if isinstance(detail, dict) and "error_code" in detail:
         return detail
+    if (
+        isinstance(detail, dict)
+        and isinstance(detail.get("code"), str)
+        and _CODE_RE.fullmatch(detail["code"])
+        and isinstance(detail.get("message"), str)
+        and detail["message"].strip()
+    ):
+        raw_repr = repr(detail)
+        if redact_validation_text(raw_repr) == raw_repr:
+            return {
+                **detail,
+                "error_code": detail["code"],
+                "ref": ref or new_ref(),
+            }
     ref = ref or new_ref()
     logger.error("[safe_error] ref=%s status=%s sanitized leaked detail=%s",
                  ref, status_code, redact_validation_text(repr(detail)))

@@ -81,7 +81,7 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     ("routers/admin_mock_exams.py", "set_sitting_retest_flags", "str(e)"): (3, J213),
     ("routers/admin_mock_exams.py", "sitting_pacing", "str(e)"): (1, UUID_LOOKUP),
     ("routers/admin_mock_exams.py", "skip_writing_grading", "str(e)"): (2, APP_AUTHORED),
-    ("routers/admin_mock_exams.py", "update_exam", "str(e)"): (2, APP_AUTHORED),
+    ("routers/admin_mock_exams.py", "update_exam", "str(e)"): (3, APP_AUTHORED),
     ("routers/admin_mock_exams.py", "void_sitting", "str(e)"): (2, APP_AUTHORED),
     # 6 since the staging merge: staging added the SkillNotInSittingError
     # site, input clipped at mock_review_workflow.py:86-97.
