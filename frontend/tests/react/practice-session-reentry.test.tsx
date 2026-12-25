@@ -1,0 +1,107 @@
+// SPEAKING-ROOM-REENTRY-1: coming back to a Speaking session page. The real
+// public controller and page shell run; only the session read is supplied.
+import { readFileSync } from 'node:fs';
+import { StrictMode } from 'react';
+import { cleanup, render, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { PracticeSubmissionBridge } from '@/app/(authed-practice)/practice/session/practice-submission-bridge';
+import { PracticeFullTestBridge } from '@/app/(authed-practice)/practice/session/practice-full-test-bridge';
+import { PracticePageShell } from '@/app/(authed-practice)/practice/session/practice-page-shell';
+import { PracticeSessionBoot } from '@/app/(authed-practice)/practice/session/practice-session-boot';
+import { AuthProvider } from '@/lib/auth/auth-provider';
+import { installPracticePlayerController } from '@/lib/practice-player-lifecycle.mjs';
+import { PracticeBootstrapError } from '@/lib/practice-session-bootstrap.mjs';
+
+const runtime = vi.hoisted(() => ({ router: { push: vi.fn(), replace: vi.fn() }, bootstrap: null as any }));
+vi.mock('next/navigation', () => ({ useRouter: () => runtime.router }));
+vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: any) => <a href={href} {...rest}>{children}</a> }));
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
+vi.mock('@/lib/practice-session-bootstrap.mjs', async (original) => ({
+  ...await original<typeof import('@/lib/practice-session-bootstrap.mjs')>(),
+  loadPracticeBootstrap: vi.fn(async () => { if (runtime.bootstrap instanceof Error) throw runtime.bootstrap; return runtime.bootstrap; }),
+}));
+
+const script = readFileSync('public/js/practice.js', 'utf8');
+const session = (id: string) => ({ user: { id, email: null } });
+let notify: (event: string, session: unknown) => void;
+let player: ReturnType<typeof installPracticePlayerController>;
+const win = () => window as any;
+const replace = vi.fn();
+const reload = vi.fn();
+const submit = vi.fn();
+const reportError = vi.fn();
+
+beforeEach(() => {
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+  replace.mockReset(); reload.mockReset(); submit.mockReset();
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+  const actualWindow = window;
+  vi.stubGlobal('window', new Proxy(actualWindow, {
+    get(target, key) {
+      if (key === 'location') return { replace, reload, search: '?session_id=session-one', pathname: '/practice/session' };
+      return Reflect.get(target, key, target);
+    },
+  }));
+  win().__AVER_RUNTIME_CONFIG__ = { examRoomSurfaces: ['speaking'] };
+  win().getSupabase = () => ({ auth: {
+    getSession: async () => ({ data: { session: session('owner-A') } }),
+    onAuthStateChange: (fn: typeof notify) => {
+      notify = fn;
+      return { data: { subscription: { unsubscribe: vi.fn() } } };
+    },
+  } });
+  win().api = Object.fromEntries(['get', 'post', 'getWith', 'postWith', 'uploadWith'].map((method) => [method, vi.fn(async () => [])]));
+  win().aver = { reportError }; reportError.mockReset();
+  win().PracticeRecorder = { start: vi.fn(), release: vi.fn() };
+  win().PracticeSubmission = { ownerId: 'owner-A', submit, destroy: vi.fn() };
+  HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+  // Run the whole public controller, including its exported retention method.
+  new Function('window', script)(window);
+  player = installPracticePlayerController(window);
+  runtime.bootstrap = {
+    source: 'next-native-bootstrap-v1', rendererAffinity: 'next',
+    sessionId: 'session-one', userId: 'owner-A',
+    sessionData: { mode: 'test_full', part: 1, responses: [] },
+    questions: Array.from({ length: 9 }, (_, i) => ({ id: `question-${i}`, question_text: 'What do you enjoy doing?' })),
+  };
+});
+
+afterEach(() => {
+  cleanup();
+  player.cleanup();
+  for (const key of ['PracticeApp', 'PracticeRecorder', 'PracticeSubmission', 'PracticeFullTest', 'api', 'getSupabase', '__AVER_RUNTIME_CONFIG__', 'aver']) delete win()[key];
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function Page() {
+  return (
+    <StrictMode><AuthProvider>
+      <PracticePageShell player={player.controller} />
+      <PracticeFullTestBridge />
+      <PracticeSessionBoot />
+    </AuthProvider></StrictMode>
+  );
+}
+const state = () => player.controller.getStateSnapshot();
+const roomOff = () => { win().__AVER_RUNTIME_CONFIG__ = { examRoomSurfaces: [] }; };
+
+it.each(['on', 'off'])('room %s: a finished session goes to its result page and shows no error', async (room) => {
+  if (room === 'off') roomOff();
+  runtime.bootstrap = new PracticeBootstrapError('session_closed', '', { destination: '/result?id=session-one' });
+  render(<Page />);
+  await waitFor(() => expect(replace).toHaveBeenCalledWith('/result?id=session-one'));
+  expect(state()).not.toBe('error');
+  expect(reportError).not.toHaveBeenCalled();
+});
+
+it('a session that cannot be opened shows the reason', async () => {
+  runtime.bootstrap = new PracticeBootstrapError('session_not_found', 'Không tìm thấy bài nói này.', { status: 404 });
+  render(<Page />);
+  await waitFor(() => expect(state()).toBe('error'));
+  expect(document.getElementById('state-error')!.textContent).toContain('Không tìm thấy bài nói này.');
+});

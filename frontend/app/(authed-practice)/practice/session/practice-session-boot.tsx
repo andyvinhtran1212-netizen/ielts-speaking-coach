@@ -137,6 +137,10 @@ export function PracticeSessionBoot() {
       })
       .catch((error) => {
         if (!active) return;
+        if (error instanceof PracticeBootstrapError && error.code === 'session_closed' && error.destination) {
+          window.location.replace(error.destination);
+          return;
+        }
         if (error instanceof PracticeBootstrapError
             && error.code === 'renderer_affinity_mismatch'
             && error.renderer_affinity) {
