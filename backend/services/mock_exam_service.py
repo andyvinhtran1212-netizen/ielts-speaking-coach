@@ -4143,7 +4143,9 @@ def _retake_section_expired(sitting: dict, exam: dict, section: str, grace_secon
     started = _parse_ts(sitting.get(f"{section}_started_at"))
     if not started:
         return False
-    duration = _section_duration_seconds(exam, section)
+    from services.mock_exam_modes import extra_section_seconds
+
+    duration = _section_duration_seconds(exam, section) + extra_section_seconds(sitting, section)
     elapsed = (_now() - started).total_seconds()
     return elapsed >= duration + grace_seconds
 
