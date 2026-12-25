@@ -8,7 +8,7 @@ import {
   CARE_NOTE_UNCERTAIN_TEXT,
   LOG_SOURCES, PROFILE_TABS, ROLE_OPTIONS, TAB_PENDING, alertActionTab, alertsView,
   attemptActionLabel, attemptSkillLabel, attemptStateLabel, attemptsFailedText, classifyCareNoteError,
-  formatDayMonth, formatLogTime, isCareNoteDue, logFailedText, logSourceLabel, logUnavailableText,
+  formatDayMonth, formatLogTime, isCareNoteDue, learnerCreditsSide, logFailedText, logSourceLabel, logUnavailableText,
   normalizeCareNotes, normalizeLearnerAttempts, normalizeLearnerLog, removeConfirmText, roleChangeBlocked,
   roleConfirmText, roleErrorText, roleLabel, roleResultText, vnTodayIso, assignedView, canonicalHref,
   continuityView, failedText, goalConfirmText, goalErrorText, goalSeen, goalView, parseTab, scoresView,
@@ -29,7 +29,7 @@ describe('tabs in the URL (FR-023)', () => {
     assert.equal(parseTab('?tab=khoa-va-quyen'), 'khoa-va-quyen');
     assert.equal(parseTab('?tab=xoa'), 'tong-quan');
     assert.equal(parseTab(''), 'tong-quan');
-    assert.ok(TAB_PENDING['khoa-va-quyen']);
+    assert.equal(TAB_PENDING['khoa-va-quyen'], undefined);
     assert.equal(TAB_PENDING['hoc-tap'], undefined);
     assert.equal(TAB_PENDING['ghi-chu'], undefined);
     assert.equal(TAB_PENDING['nhat-ky'], undefined);
@@ -408,5 +408,68 @@ describe('Ghi chú chăm sóc model (#425)', () => {
       assert.match(classified.text, /Kiểm tra danh sách ghi chú trước khi gửi lại\./);
     }
     assert.equal(classifyCareNoteError(new Error('Network down'), 'read').kind, 'error');
+  });
+});
+
+describe('learnerCreditsSide (mục 136 · D-474)', () => {
+  const UID = '10000000-0000-0000-0000-000000000001';
+
+  it('formats 2 courses with carry line and builds u- href from u- or s- ref', () => {
+    const access = {
+      items: [
+        {
+          entitlement_id: 'e1',
+          kind: 'online',
+          title: 'IELTS 6.5',
+          short_title: 'IELTS 6.5',
+          state: 'active',
+          expires_at: '2027-03-20T00:00:00Z',
+          credits: { balance: 8, carry_balance: 3, carry_expires_at: '2027-01-20T00:00:00Z' },
+        },
+        {
+          entitlement_id: 'e2',
+          kind: 'repractice',
+          title: 'Course 1 luyện lại',
+          short_title: 'Course 1',
+          state: 'expired',
+          expires_at: '2026-10-01T00:00:00Z',
+          credits: { balance: 0, carry_balance: 0, carry_expires_at: null },
+        },
+      ],
+    };
+    const outU = learnerCreditsSide(access, { balance: 8 }, `u-${UID}`, UID);
+    assert.deepEqual(
+      outU.courses.map((c) => c.text),
+      ['IELTS 6.5 · Còn hiệu lực · 20/03/2027', 'Course 1 · Đã hết hạn · 01/10/2026'],
+    );
+    assert.equal(outU.creditsText, '8 lượt');
+    assert.deepEqual(outU.carried, ['IELTS 6.5: trong đó 3 lượt chuyển, dùng tới 20/01/2027']);
+    assert.equal(outU.creditsHref, `/admin/credits?ref=u-${UID}`);
+
+    const outS = learnerCreditsSide(access, { balance: 8 }, S, UID);
+    assert.equal(outS.creditsHref, `/admin/credits?ref=u-${UID}`);
+    assert.equal(learnerCreditsSide(access, { balance: 8 }, S, null).creditsHref, null);
+  });
+
+  it('never turns a legacy class code without a pool into 0', () => {
+    const legacyOnly = {
+      items: [
+        { entitlement_id: null, kind: 'class', course_code: 'C3', title: 'Lớp mã cũ', state: 'active', expires_at: null, credits: null },
+      ],
+    };
+    const out = learnerCreditsSide(legacyOnly, { balance: 0 }, `u-${UID}`, UID);
+    assert.equal(out.courses[0].balance, null);
+    assert.equal(out.courses[0].balanceText, 'Không có kho lượt');
+    assert.equal(out.creditsBalance, null);
+    assert.equal(out.creditsText, 'Không có kho lượt');
+  });
+
+  it('shows "Không có khoá" for empty access and "0 lượt" when balance is 0 with no legacy-only pool', () => {
+    const empty = learnerCreditsSide({ items: [] }, { balance: 0 }, `u-${UID}`, UID);
+    assert.equal(empty.courses.length, 0);
+    assert.equal(empty.emptyCoursesText, 'Không có khoá');
+    assert.equal(empty.creditsBalance, 0);
+    assert.equal(empty.creditsText, '0 lượt');
+    assert.deepEqual(empty.carried, []);
   });
 });
