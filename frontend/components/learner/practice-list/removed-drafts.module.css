@@ -10,10 +10,9 @@
 .block .hint { margin: var(--av2-space-2) 0 0; color: var(--av2-ink); }
 .draft { margin-top: var(--av2-space-4); }
 .summary {
-  min-height: var(--av2-control-md);
-  padding: var(--av2-space-4) 0;
   color: var(--av2-ink);
   font-size: var(--av2-fs-15);
+  line-height: var(--av2-control-md);
   font-weight: var(--av2-fw-strong);
   cursor: pointer;
 }
