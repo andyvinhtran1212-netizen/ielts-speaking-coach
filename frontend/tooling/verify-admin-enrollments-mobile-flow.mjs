@@ -234,9 +234,7 @@ await scenario('Step-up (403 step_up_required): hộp mã hiện, ô tiền gi�
     const r = panel.getBoundingClientRect(); const submit = panel.querySelector('button[type="submit"], .amfa-code__actions button'); const s = submit.getBoundingClientRect();
     const hit = document.elementFromPoint(s.left + s.width / 2, s.top + s.height / 2);
     const bar = document.querySelector('.eo-actions--bar'); const input = panel.querySelector('input');
-    // Native modals sit in the top layer, above any z-index: look at what is on top of the bar.
-    const barRect = bar?.getBoundingClientRect();
-    return { inside: r.left >= 0 && r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5, submitReachable: panel.contains(hit), barBehind: !bar || !bar.contains(document.elementFromPoint(barRect.left + barRect.width / 2, barRect.top + barRect.height / 2)),
+    return { inside: r.left >= 0 && r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5, submitReachable: panel.contains(hit), barBehind: !bar || (() => { const b = bar.getBoundingClientRect(); const top = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !!top && !bar.contains(top); })(),
       inputMode: input.getAttribute('inputmode'), autocomplete: input.getAttribute('autocomplete'), scroll: document.documentElement.scrollWidth <= window.innerWidth };
   });
   check(`${label}: hộp mã nằm gọn trong 390, nút bấm được, không bị thanh che`, geometry.inside && geometry.submitReachable && geometry.barBehind && geometry.scroll, JSON.stringify(geometry));
