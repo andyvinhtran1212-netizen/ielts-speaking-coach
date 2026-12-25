@@ -938,7 +938,10 @@ _RETURNING_MIN_DAYS_AWAY = 7
 def _returning_sources() -> List[Tuple[str, str]]:
     from services import study_day
 
-    by_table = {table: ts_col for table, ts_col in study_day.STUDY_USER_SOURCES}
+    # A table may be listed twice (item 1020): its first column is the latest study instant.
+    by_table: Dict[str, str] = {}
+    for table, ts_col in study_day.STUDY_USER_SOURCES:
+        by_table.setdefault(table, ts_col)
     ordered: List[Tuple[str, str]] = []
     seen: set[str] = set()
     for table in _RETURNING_PRIORITY_ORDER:
