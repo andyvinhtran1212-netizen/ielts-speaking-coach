@@ -15,6 +15,7 @@ import {
   clockLabel, createSaveQueue, errorStatus, isExpiredError, readWritingCopy, recoverableWritingCopy, removeWritingCopy,
   submitOutcomeAfter, wordTargetFor, writeWritingCopy, wordsBucket,
 } from '@/lib/writing-exam-room-model.mjs';
+import { getWithTimeout } from '@/lib/request-with-timeout.mjs';
 import { createOwnTextMemory } from '@/lib/writing-own-text-paste.mjs';
 import { ungradedEssayWarning } from '@/lib/writing-short-essay.mjs';
 import { writingStructureHints } from '@/lib/writing-structure-hints.mjs';
@@ -28,6 +29,9 @@ const PASTE_LOG_THRESHOLD = 50;
 const COPY_COALESCE_MS = 1000;
 const AUTOSAVE_MS = 3000;
 const SYNC_MS = 30000;
+/** After a time question the network or the server failed: a laptop often wakes before its connection does. */
+const SYNC_RETRY_MS = 5000;
+const SYNC_DEADLINE_MS = 8000;
 const SUBMIT_RETRY_MS = 5000;
 
 export type RoomSubmitOutcome = 'idle' | 'submitting' | 'confirmed' | 'unconfirmed' | 'unconfirmed_manual';
@@ -126,7 +130,8 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
   let submitRetryTimer: ReturnType<typeof setTimeout> | null = null;
   let submitRetries = 0;
   let submitting = false;
-  let lastSync = 0;
+  let nextSync = 0;
+  let askServerTime: (() => void) | null = null;
   let baseSavedAt: string | null = null;
   const live = () => !closed && !host.isDead();
 
@@ -265,26 +270,35 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
   function startTimerLoop(timer: Any) {
     if (!(timer.is_timed && timer.time_limit_minutes) || typeof timer.time_remaining_seconds !== 'number') return;
     let remaining = Math.max(0, timer.time_remaining_seconds);
-    lastSync = now();
+    nextSync = now() + SYNC_MS;
+    let asking = false;
+    askServerTime = () => {
+      if (asking || remaining <= 0 || !live() || expiring || snap.session === 'expired') return;
+      asking = true;
+      void syncTimer().then(({ seconds, retrySoon }) => {
+        asking = false;
+        nextSync = now() + (retrySoon ? SYNC_RETRY_MS : SYNC_MS);
+        if (seconds != null && Math.abs(seconds - remaining) > 10) { remaining = seconds; publish({ remainingSeconds: seconds }); }
+      });
+    };
     tickTimer = setInterval(() => {
       if (!live() || expiring) return;
       remaining = Math.max(0, remaining - 1);
       publish({ remainingSeconds: remaining });
-      if (remaining > 0 && now() - lastSync > SYNC_MS) {
-        lastSync = now();
-        void syncTimer().then((r) => { if (r != null && Math.abs(r - remaining) > 10) { remaining = r; publish({ remainingSeconds: r }); } });
-      }
+      if (now() >= nextSync) askServerTime?.();
     }, 1000);
   }
-  async function syncTimer(): Promise<number | null> {
+  /** One question with its own deadline; an answer after it is dropped, `is_expired` included: the next one says it again. */
+  async function syncTimer(): Promise<{ seconds: number | null; retrySoon: boolean }> {
     try {
-      const fresh: Any = await host.api.getWith(pathFor(assignmentId, '/timer'), undefined, NO_REDIRECT);
-      if (!live()) return null;
-      if (fresh?.is_expired) { void expire(); return 0; }
-      return typeof fresh?.time_remaining_seconds === 'number' ? fresh.time_remaining_seconds : null;
+      const fresh: Any = await getWithTimeout<Any>(host.api, pathFor(assignmentId, '/timer'), { timeoutMs: SYNC_DEADLINE_MS, requestOptions: NO_REDIRECT });
+      if (!live()) return { seconds: null, retrySoon: false };
+      if (fresh?.is_expired) { void expire(); return { seconds: 0, retrySoon: false }; }
+      return { seconds: typeof fresh?.time_remaining_seconds === 'number' ? fresh.time_remaining_seconds : null, retrySoon: false };
     } catch (err) {
-      if (errorStatus(err) === 401 && live()) markSessionExpired();
-      return null;
+      const status = errorStatus(err);
+      if (status === 401 && live()) markSessionExpired();
+      return { seconds: null, retrySoon: status === null || status >= 500 };
     }
   }
 
@@ -421,6 +435,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
 
   const onOnline = () => {
     publish({ online: true });
+    askServerTime?.();
     if (awaitingOnline && live() && !submitting && snap.outcome !== 'confirmed') { awaitingOnline = false; void runSubmit(true); return; }
     if (queue.isDirty() && writeRight) queue.retryNow();
     if (submitRetries > 0 && snap.outcome !== 'confirmed' && !submitting && snap.locked && live()) {
