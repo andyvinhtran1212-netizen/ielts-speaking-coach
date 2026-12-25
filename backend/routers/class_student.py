@@ -574,7 +574,13 @@ def _visible_assignments(student: Dict[str, Any], now: datetime,
     # they are fetched alongside — and merged below — rather than through the
     # class_assignment_items reads. A learner who has ONLY writing homework must
     # still see it, so this cannot sit behind the "no ledger items" early return.
+    from services import server_timing
+    from time import perf_counter
+
+    _t_w = perf_counter()
     writing_out, writing_stale = _visible_writing_gives(student["id"], cohort_ids, now)
+    server_timing.record_detail("assigned_writing", (perf_counter() - _t_w) * 1000)
+    _t_items = perf_counter()
     outstanding = _paged_items(
         lambda q: q.eq("student_id", student["id"]).is_("submitted_at", "null")
     )
@@ -653,6 +659,7 @@ def _visible_assignments(student: Dict[str, Any], now: datetime,
             if is_assignment_open(a, now=now):
                 by_id[a["id"]] = a
 
+    server_timing.record_detail("assigned_items", (perf_counter() - _t_items) * 1000)
     # Record any Reading/Listening hand-in before deciding what this student
     # still owes: their test submission does not touch the class ledger, so
     # without this they would see work they have already done sitting under
@@ -666,6 +673,7 @@ def _visible_assignments(student: Dict[str, Any], now: datetime,
     # Một khối riêng cho mỗi bộ đối chiếu: chúng đọc hai nguồn bằng chứng rời
     # nhau, nên gộp chung nghĩa là bộ này hỏng thì bộ kia không được thử.
     stale = False
+    _t_rec = perf_counter()
     # The new assigned route repairs only the authenticated student's ledger.
     # Existing callers keep their original repair scope.
     course_repair_ids = [
@@ -697,12 +705,15 @@ def _visible_assignments(student: Dict[str, Any], now: datetime,
         except Exception as exc:
             stale = True
             logger.warning("[class] reread items failed: %s", exc)
+    server_timing.record_detail("assigned_reconcile", (perf_counter() - _t_rec) * 1000)
 
     # MỘT chỗ nhớ cho cả lượt gọi: trang lớp hỏi cùng một bank cho nhiều mục,
     # và một lượt đọc là đủ cho cả trang.
+    _t_dec = perf_counter()
     writing_memo: Dict[str, bool | None] = {}
     out = [_decorate(i, by_id[i["assignment_id"]], now, writing_memo)
            for i in items if i["assignment_id"] in by_id]
+    server_timing.record_detail("assigned_decorate", (perf_counter() - _t_dec) * 1000)
     out = [row for row in out
            if row["item_id"] in capped_item_ids
            or row.get("course_action") in _COURSE_WORK_ACTIONS]

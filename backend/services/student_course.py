@@ -15,8 +15,10 @@ a missing table or failed progress read hides progress without hiding the course
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 from datetime import datetime, timezone
+from time import perf_counter
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from services import student_today
@@ -358,8 +360,19 @@ async def get_course_concurrent(user_id: str, *, account_name: str = "",
         "class": lambda: _class_for(user_id, account_name),
         "assigned_open": lambda: _assigned_open_for(user_id, account_name, now),
     }
-    outcomes = await asyncio.gather(*(asyncio.to_thread(fn) for fn in parts.values()),
-                                    return_exceptions=True)
+    def _timed_part(part_name: str, fn: Callable[[], Any]) -> Any:
+        from services import server_timing
+        _t0 = perf_counter()
+        try:
+            return fn()
+        finally:
+            server_timing.record_detail(f"course_{part_name}", (perf_counter() - _t0) * 1000)
+
+    outcomes = await asyncio.gather(
+        *(asyncio.to_thread(contextvars.copy_context().run, _timed_part, pname, fn)
+          for pname, fn in parts.items()),
+        return_exceptions=True,
+    )
     for outcome in outcomes:
         if isinstance(outcome, BaseException) and not isinstance(outcome, Exception):
             raise outcome

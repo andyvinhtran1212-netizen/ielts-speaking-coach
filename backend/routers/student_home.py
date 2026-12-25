@@ -18,6 +18,7 @@ student_id filter as defense-in-depth.
 
 import asyncio
 from datetime import datetime, timezone
+from time import perf_counter
 
 from typing import Literal
 
@@ -34,7 +35,7 @@ from models.student_today import StudentTodayResponse, StudentTodayResumeRespons
 from models.student_assigned import StudentAssignedResponse
 from models.student_skill_hub import StudentSkillHubResponse
 from models.student_tests import StudentTestsResponse
-from services import activation_gate, session_gate, student_assigned, student_course, student_skill_hub, student_tests, student_today
+from services import activation_gate, server_timing, session_gate, student_assigned, student_course, student_skill_hub, student_tests, student_today
 
 
 router = APIRouter(prefix="/api/student", tags=["student-home"])
@@ -105,13 +106,21 @@ async def today(request: Request, response: Response, authorization: str | None 
     reads only resumable work and performs no ledger reconcile.
     """
     response.headers["Cache-Control"] = "private, no-store"
+    _t0 = perf_counter()
     auth_user = await get_supabase_user(authorization)
+    server_timing.record_detail("today_auth", (perf_counter() - _t0) * 1000)
     # FR-094: exempt from the router gate, so the caller is checked here
     # (503 on a failed read, 403 when suspended or inactive without learner_v2).
+    _t1 = perf_counter()
     status = await activation_gate.aopen_learner_status(auth_user["id"])
+    server_timing.record_detail("today_gate", (perf_counter() - _t1) * 1000)
+    _t2 = perf_counter()
     await session_gate.ensure_current(auth_user["id"], authorization, request.headers.get("user-agent"))
+    server_timing.record_detail("today_session", (perf_counter() - _t2) * 1000)
     if status == activation_gate.OPEN_ACTIVE:
+        _t3 = perf_counter()
         await _require_learner_v2(auth_user["id"])
+        server_timing.record_detail("today_flag", (perf_counter() - _t3) * 1000)
     active = status == activation_gate.OPEN_ACTIVE
     if view == "resume":
         result = await student_today.get_resume_view(thread_supabase_admin, auth_user["id"], active=active)
@@ -176,7 +185,9 @@ async def course(response: Response, authorization: str | None = Header(default=
     Each part runs in its own worker; a failing part lands in `degraded`.
     """
     response.headers["Cache-Control"] = "private, no-store"
+    _t0 = perf_counter()
     auth_user = await get_supabase_user(authorization)
+    server_timing.record_detail("course_auth", (perf_counter() - _t0) * 1000)
     return await student_course.get_course_concurrent(
         auth_user["id"], account_name=account_display_name(auth_user),
     )
@@ -192,7 +203,9 @@ async def skill_hub(
     caller's own data; a failing block lands in `degraded`. Any other `skill`
     is 422 (FastAPI validates the Literal)."""
     response.headers["Cache-Control"] = "private, no-store"
+    _t0 = perf_counter()
     auth_user = await get_supabase_user(authorization)
+    server_timing.record_detail("hub_auth", (perf_counter() - _t0) * 1000)
     return await student_skill_hub.get_skill_hub_concurrent(
         thread_supabase_admin, auth_user["id"], skill,
         account_name=account_display_name(auth_user),
