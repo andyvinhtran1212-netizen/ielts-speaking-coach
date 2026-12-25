@@ -37,6 +37,7 @@ class _FakeQuery:
         self.db = db
         self._op = "select"
         self._filters: list[tuple[str, object]] = []
+        self._neq: list[tuple[str, object]] = []
         self._or_expr: str | None = None
         self._limit: int | None = None
 
@@ -52,7 +53,9 @@ class _FakeQuery:
         self._filters.append((col, val))
         return self
 
-    def neq(self, _col: str, _val: object):
+    def neq(self, col: str, val: object):
+        # Như SQL: NULL <> x không đúng, nên dòng để trống cột này bị loại.
+        self._neq.append((col, val))
         return self
 
     def in_(self, *_a, **_kw):
@@ -92,7 +95,11 @@ class _FakeQuery:
                 if self.db.ref_check_error is not None:
                     raise self.db.ref_check_error
                 val = next(v for c, v in self._filters if c == "audio_storage_path")
-                hits = [r for r in self.db.other_content if r.get("audio_storage_path") == val]
+                hits = [
+                    r for r in self.db.other_content
+                    if r.get("audio_storage_path") == val
+                    and all(r.get(c) is not None and r.get(c) != v for c, v in self._neq)
+                ]
                 return SimpleNamespace(data=hits[:self._limit] if self._limit else hits)
             return SimpleNamespace(data=list(self.db.content))
 
@@ -193,7 +200,7 @@ def test_hard_delete_removes_audio_strictly_after_db_delete():
 def test_hard_delete_keeps_shared_paths_and_handles_ref_check_error():
     db_shared = _FakeDB(
         other_tests=[{"id": "t-2", "full_audio_storage_path": "audio/full.mp3", "assembled_audio_storage_path": None}],
-        other_content=[{"id": "c-2", "audio_storage_path": "audio/s1.mp3"}],
+        other_content=[{"id": "c-2", "test_id": "t-2", "audio_storage_path": "audio/s1.mp3"}],
     )
     res_shared = _run_delete(db_shared)
     assert db_shared.removed_paths == ["audio/assembled.mp3"]
@@ -203,6 +210,13 @@ def test_hard_delete_keeps_shared_paths_and_handles_ref_check_error():
     res_err = _run_delete(db_err)
     assert db_err.removed_paths == []
     assert res_err["cascade_count"]["storage_files_removed"] == 0
+
+
+def test_hard_delete_keeps_audio_used_by_library_content_without_a_test():
+    db = _FakeDB(other_content=[{"id": "c-lib", "test_id": None, "audio_storage_path": "audio/full.mp3"}])
+    res = _run_delete(db)
+    assert res["deleted"] is True
+    assert set(db.removed_paths) == {"audio/assembled.mp3", "audio/s1.mp3"}
 
 
 def test_hard_delete_reports_storage_remove_failures_without_failing_response():

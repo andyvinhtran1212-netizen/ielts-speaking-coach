@@ -487,8 +487,12 @@ async def admin_delete_listening_test(
     return {"id": test_id, "status": "archived"}
 
 
-def _storage_path_still_referenced(path: str, deleted_test_id: str) -> bool:
-    """Return True if any other listening_tests or listening_content row still uses `path`.
+def _storage_path_still_referenced(path: str) -> bool:
+    """Return True if any listening_tests or listening_content row still uses `path`.
+
+    Call AFTER the test row is deleted: its own rows are gone by then, so no
+    "except this test" filter is needed. ``test_id <> x`` would also hide
+    library content that belongs to no test (``test_id IS NULL``).
 
     Fail-safe: if the check itself raises, return True so we KEEP the file
     (an orphan object is far less harmful than deleting live audio).
@@ -497,7 +501,6 @@ def _storage_path_still_referenced(path: str, deleted_test_id: str) -> bool:
         t_res = (
             supabase_admin.table("listening_tests")
             .select("id")
-            .neq("id", deleted_test_id)
             .or_(f"full_audio_storage_path.eq.{path},assembled_audio_storage_path.eq.{path}")
             .limit(1)
             .execute()
@@ -507,7 +510,6 @@ def _storage_path_still_referenced(path: str, deleted_test_id: str) -> bool:
         c_res = (
             supabase_admin.table("listening_content")
             .select("id")
-            .neq("test_id", deleted_test_id)
             .eq("audio_storage_path", path)
             .limit(1)
             .execute()
@@ -642,7 +644,7 @@ async def admin_hard_delete_listening_test(
     storage_removed = 0
     storage_failed: list[str] = []
     for path in storage_paths:
-        if await asyncio.to_thread(_storage_path_still_referenced, path, test_id):
+        if await asyncio.to_thread(_storage_path_still_referenced, path):
             logger.info(
                 "[listening] hard-delete keeping shared/unverified storage path: %s",
                 path,
