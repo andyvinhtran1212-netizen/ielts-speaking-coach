@@ -1542,3 +1542,9 @@ The gate of `review_reading_test_attempt` moved, unchanged, into `_require_readi
 | Existing check | Disposition |
 |---|---|
 | `backend/tests/test_listening_overview.py`: `({"exercise_type": "mcq", "segments": [], "payload": {"questions": [1]}}, True)` | Intentionally flipped to `False`, with added cases for exam-shaped MCQ (`False`), valid standalone MCQ (`True`), and `/browse` returning `available_modes: []` with `practice_test_id` for an openable parent test |
+
+## SPEAKING-PART-RESULT-RACE-1 (D-1332, item 1030) — the unfinished-session line is checked by behaviour
+
+| Existing check | Disposition |
+|---|---|
+| `frontend/tests/speaking-session-result-native-route.test.mjs`: source contains "trạng thái canonical là completed" | Retired: the copy changed on purpose. `frontend/tests/react/session-result-settle.test.tsx` renders both trees and checks that an open session shows the warning and no band |

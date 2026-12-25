@@ -43,7 +43,6 @@ describe('/result — native React ownership', () => {
   test('keeps sealed mock, unfinished aggregate and absent-score states honest', () => {
     assert.match(BEHAVIOR, /Kết quả chưa được công bố/);
     assert.match(BEHAVIOR, /view\.isSealed/);
-    assert.match(BEHAVIOR, /trạng thái canonical là completed/);
     assert.match(BEHAVIOR, /rounded == null \? '—'/);
   });
 
