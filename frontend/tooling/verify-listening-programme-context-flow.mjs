@@ -52,7 +52,7 @@ try {
     const context = await browser.newContext({ viewport: { width: path === 'general' ? 390 : 1440, height: 900 } });
     await context.addInitScript(([key, value]) => localStorage.setItem(key, value), [storageKey(SB), session]);
     const requests = []; const errors = []; const unexpected = [];
-    let completed = filter === 'completed'; let admitted = filter === 'in_progress'; let answer = '';
+    let completed = filter === 'completed'; let admitted = filter === 'in_progress'; let answer = ''; let chosen = 'A';
     let releaseAnswer; let announceAnswer;
     const finalAnswerStarted = new Promise((resolve) => { announceAnswer = resolve; });
     const count = (method, suffix) => requests.filter((r) => r.method === method && r.path.endsWith(suffix)).length;
@@ -82,12 +82,12 @@ try {
       if (p === `/api/listening/tests/attempts/${attemptId}` && method === 'GET') return json({ attempt_id: attemptId, test_id: testId, status: completed ? 'submitted' : 'in_progress', scoring_policy: 'report_only', answers: answer ? [{ q_num: 1, user_answer: answer }] : [] });
       if (p === `/api/listening/tests/attempts/${attemptId}/guided-state` && method === 'GET') return json({ attempt_id: attemptId, assisted: false, items: [] });
       if (p === `/api/listening/tests/attempts/${attemptId}/answers` && method === 'PATCH') {
-        assert.deepEqual(body, { q_num: 1, user_answer: 'A' });
+        assert.deepEqual(body, { q_num: 1, user_answer: chosen });
         if (count('PATCH', '/answers') === 2) { announceAnswer(); await new Promise((resolve) => { releaseAnswer = resolve; }); }
         answer = body.user_answer; return json({});
       }
       if (p === `/api/listening/tests/attempts/${attemptId}/submit` && method === 'POST') {
-        assert.deepEqual(body, {}); assert.equal(answer, 'A'); completed = true; return json({});
+        assert.deepEqual(body, {}); assert.equal(answer, chosen); completed = true; return json({});
       }
       if (p === `/api/listening/tests/attempts/${attemptId}/review` && method === 'GET') return completed ? json({ programme_id: programmeId, listening_lesson_id: lessonId, scoring_policy: 'report_only', title: 'Lifecycle result', result_summary: { item_count: 1, completion_count: 1, checked_count: 1, correct_count: 1 }, review: [{ q_num: 1, state: 'checked', correct: true, user_answer: answer || 'A', expected: ['A'], prompt: 'Which place?' }] }) : json({ detail: 'not submitted' }, 403);
       if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && !['/api/analytics/events', '/api/error-logs'].includes(p)) unexpected.push(`${method} ${p}`);
@@ -135,6 +135,9 @@ try {
         check(`${tag} explicit form→lesson Back retains context`, new URL(page.url()).pathname + new URL(page.url()).search === lesson);
         const beforeResume = count('POST', '/attempts'); await page.getByRole('link', { name: /Tiếp tục/ }).click(); await formReady();
         check(`${tag} resume restores canonical saved answer`, count('POST', '/attempts') === beforeResume + 1 && await page.getByRole('radio', { name: /Library/ }).isChecked());
+        // 654: without the room a submit re-sends only what the server has not confirmed, so give it an
+        // answer still on its way. The room re-sends every answer.
+        if (!room) { chosen = 'B'; await page.getByRole('radio', { name: /Museum/ }).focus(); await page.keyboard.press('Space'); await waitForFinalAnswer(finalAnswerStarted, tag); }
         await page.getByRole('button', { name: 'Hoàn thành và xem lại' }).first().click();
         const confirmed = await clickIfPresent(page.getByRole('alertdialog').getByRole('button', { name: 'Hoàn thành và xem lại' }), room ? 2000 : 0);
         check(`${tag} submit box only in the room`, confirmed === room);
@@ -142,7 +145,7 @@ try {
         const busy = room ? page.getByRole('alertdialog').getByRole('button', { name: /Đang nộp/ }) : page.getByRole('button', { name: 'Đang hoàn thành…' });
         check(`${tag} submit waits for exact answer ACK`, count('POST', '/submit') === 0 && await busy.isDisabled());
         releaseAnswer(); await page.waitForURL((url) => url.pathname === resultPath); await page.getByRole('heading', { name: 'Lifecycle result' }).waitFor();
-        check(`${tag} submit→result retains context, exact final PATCH and submit`, new URL(page.url()).search === query && count('PATCH', '/answers') === 2 && count('POST', '/submit') === 1);
+        check(`${tag} submit→result retains context, exact final PATCH and submit`, new URL(page.url()).search === query && count('PATCH', '/answers') === (room ? 2 : 3) && count('POST', '/submit') === 1);
       } else {
         const review = page.getByRole('link', { name: /Xem lại/ }); check(`${tag} Xem lại carries context`, await review.getAttribute('href') === resultPath + query);
         await review.click(); await page.getByRole('heading', { name: 'Lifecycle result' }).waitFor();
