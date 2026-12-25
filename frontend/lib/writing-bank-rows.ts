@@ -5,7 +5,7 @@ import type { PracticeListRow } from '@/components/learner/practice-list/practic
 import type { PracticeRowBase } from '@/lib/practice-list-model.mjs';
 import { vnDateCopy } from '@/lib/skill-hub-model.mjs';
 import { PROMPT_BANK_TOPICS, promptBankDifficultyLabel } from '@/lib/writing-prompt-bank-model.mjs';
-import type { normalizeSelfPracticeEligibility } from '@/lib/writing-self-practice-model.mjs';
+import { selfPracticeLockedBankText, type normalizeSelfPracticeEligibility } from '@/lib/writing-self-practice-model.mjs';
 
 export type ActiveSession = { promptId: string; wordCount: number; updatedAt: string | null };
 export type Eligibility = Omit<NonNullable<ReturnType<typeof normalizeSelfPracticeEligibility>>, 'activeSessions'>
@@ -115,8 +115,8 @@ export function bankRows({ prompts, eligibility, essays, readHref }: {
       status,
       submitted: Boolean(written),
       last,
-      // Out of today's turns, the editor refuses a draft too; the note above the list says so once.
-      action: canPractise && eligibility!.remaining > 0
+      // Out of today's turns only an open draft can be written on; the note above the list says so once.
+      action: canPractise && (eligibility!.remaining > 0 || session)
         ? { label: session ? 'Viết tiếp' : status === 'done' ? 'Viết lại' : 'Viết bài', href: writeHref(prompt.id) }
         : null,
     };
@@ -130,5 +130,5 @@ export function practiceNote(eligibility: Eligibility | null): string | null {
   if (!eligibility.enabled) return 'Tính năng tự luyện Writing hiện chưa được bật. Bạn vẫn đọc đề được.';
   if (!eligibility.eligible) return 'Tài khoản cần có quyền Writing để viết bài tự luyện từ Kho đề. Bạn vẫn đọc đề được.';
   if (eligibility.remaining > 0) return `Hôm nay còn ${eligibility.remaining}/${eligibility.limit} bài tự luyện.`;
-  return `Hôm nay bạn đã viết đủ ${eligibility.limit} bài tự luyện. Mai bạn viết tiếp được (làm mới lúc 00:00). Bài giao của lớp vẫn nộp bình thường.`;
+  return selfPracticeLockedBankText(eligibility.limit);
 }

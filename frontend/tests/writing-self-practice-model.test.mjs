@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  canOpenSelfPractice,
   formatElapsedCountUp,
   normalizeSelfPracticeEligibility,
   selfPracticeQuotaBannerText,
@@ -34,7 +35,20 @@ test('normalizeSelfPracticeEligibility keeps server limit without hardcoding 3',
   const locked = normalizeSelfPracticeEligibility({ enabled: true, eligible: true, limit: 4, used: 4, remaining: 0 });
   const banner = selfPracticeQuotaBannerText(locked);
   assert.equal(banner.tone, 'locked');
-  assert.match(banner.text, /đủ 4 bài tự luyện/);
+  assert.equal(banner.text, 'Bạn đã nộp đủ 4 bài hôm nay. Mở lại lúc 00:00. Bài đang viết dở vẫn mở và lưu được.');
+});
+
+test('canOpenSelfPractice: a draft always, a new essay only with a turn left', () => {
+  const elig = (over = {}) => normalizeSelfPracticeEligibility({
+    enabled: true, eligible: true, limit: 3, used: 3, remaining: 0,
+    active_sessions: [{ session_id: 's1', prompt_id: 'p1' }], ...over,
+  });
+  assert.equal(canOpenSelfPractice(elig(), 'p1'), true);
+  assert.equal(canOpenSelfPractice(elig(), 'p2'), false);
+  assert.equal(canOpenSelfPractice(elig({ remaining: 1 }), 'p2'), true);
+  assert.equal(canOpenSelfPractice(elig({ eligible: false }), 'p1'), false);
+  assert.equal(canOpenSelfPractice(elig({ enabled: false }), 'p1'), false);
+  assert.equal(canOpenSelfPractice(null, 'p1'), false);
 });
 
 test('formatElapsedCountUp formats mm:ss and hh:mm:ss cleanly', () => {

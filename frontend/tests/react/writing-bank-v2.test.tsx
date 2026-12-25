@@ -204,7 +204,7 @@ it.each([
 
 it.each([
   ['not eligible', { ...ELIGIBLE, eligible: false }, /cần có quyền Writing/],
-  ['no turn left today', { ...ELIGIBLE, used: 3, remaining: 0 }, /đã viết đủ 3 bài/],
+  ['no turn left today and no draft', { ...ELIGIBLE, used: 3, remaining: 0, active_sessions: [] }, /đã nộp đủ 3 bài/],
   ['the turns could not be read', new Error('down'), /Chưa kiểm tra được lượt/],
 ])('%s: prompts are readable, nothing to write, one reason', async (_name, reply, reason) => {
   replies['/api/writing/self-practice/eligibility'] = reply;
@@ -214,6 +214,17 @@ it.each([
   expect(screen.queryByRole('link', { name: /^Viết/ })).toBeNull();
   fireEvent.click(screen.getByRole('link', { name: 'Coal Use' }));
   expect(within(await screen.findByRole('dialog')).queryByRole('link', { name: /^Viết/ })).toBeNull();
+});
+
+it('no turn left today: an open draft can still be written on, nothing else', async () => {
+  replies['/api/writing/self-practice/eligibility'] = { ...ELIGIBLE, limit: 5, used: 5, remaining: 0 };
+  open('?tab=prompt-bank');
+  await table();
+  expect(screen.getByText(/Bạn đã nộp đủ 5 bài hôm nay\. Mở lại lúc 00:00\. Bài đang viết dở vẫn mở và lưu được\./)).toBeTruthy();
+  const writes = screen.getAllByRole('link', { name: /^Viết (tiếp|bài|lại)/ });
+  expect(writes.map((a) => a.getAttribute('href'))).toEqual(['/writing/dashboard?self_practice_prompt_id=p-open']);
+  fireEvent.click(screen.getByRole('link', { name: 'Coal Use' }));
+  expect(within(await screen.findByRole('dialog')).getByRole('link', { name: /^Viết tiếp/ })).toBeTruthy();
 });
 
 it('an account without metering reads nothing about credits', async () => {

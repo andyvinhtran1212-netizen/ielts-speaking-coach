@@ -34,6 +34,22 @@ export function normalizeSelfPracticeEligibility(raw) {
   };
 }
 
+/** Out of today's turns: what the locked submit button says. */
+export function selfPracticeLockedText(limit) {
+  return `Bạn đã nộp đủ ${limit} bài hôm nay. Mở lại lúc 00:00.`;
+}
+
+/** The same above the prompts, where an open draft can still be opened and saved. */
+export function selfPracticeLockedBankText(limit) {
+  return `${selfPracticeLockedText(limit)} Bài đang viết dở vẫn mở và lưu được.`;
+}
+
+/** Whether the editor may open this prompt: a draft always, a new essay only with a turn left. */
+export function canOpenSelfPractice(elig, promptId) {
+  return Boolean(elig && elig.enabled && elig.eligible
+    && (elig.remaining > 0 || elig.activeSessions.some((session) => session.promptId === String(promptId))));
+}
+
 export function selfPracticeQuotaBannerText(elig) {
   if (!elig || !elig.enabled) return null;
   if (!elig.eligible) {
@@ -53,7 +69,7 @@ export function selfPracticeQuotaBannerText(elig) {
   }
   return {
     tone: 'locked',
-    text: `Hôm nay bạn đã viết đủ ${elig.limit} bài tự luyện · Mai bạn viết tiếp được (làm mới lúc 00:00). Bài giao của lớp vẫn nộp bình thường.`,
+    text: selfPracticeLockedBankText(elig.limit),
   };
 }
 

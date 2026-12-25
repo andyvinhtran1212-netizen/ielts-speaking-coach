@@ -108,6 +108,7 @@ import {
   fetchSelfPracticeEligibility,
   openSelfPracticeSession,
   recordSelfPracticePaste,
+  refreshQuotaAfterReset,
   renderSelfPracticeBanner,
   saveSelfPracticeDraft,
   submitSelfPracticeFromModal,
@@ -115,6 +116,7 @@ import {
   type SelfPracticeModalSession,
   type SelfPracticeUiHooks,
 } from './writing-self-practice-behavior';
+import { canOpenSelfPractice } from '@/lib/writing-self-practice-model.mjs';
 import { loadTimedStartQuestion, timedStartQuestion } from './writing-timed-start';
 
 /** Trạng thái toàn trang — giữ trong object để cleanup dứt điểm. */
@@ -163,6 +165,9 @@ type PageState = {
   pbDifficultyFilter: string;
   selfPractice: SelfPracticeEligibility | null;
   selfPracticeLoading: boolean;
+  /** Fires once when today's turns come back (`reset_at`), see `armQuotaReset`. */
+  quotaResetTimer: ReturnType<typeof setTimeout> | null;
+  onQuotaReset: (() => void) | null;
   writingPermitted: boolean;
   dead: boolean;
   generation: number;
@@ -183,7 +188,7 @@ function createPageState(): PageState {
   return {
     allEssays: [], untimedAssignmentIds: new Set<string>(), currentFilter: 'all', allTips: [], tipsLoaded: false,
     tipFilter: 'all', tipTypeFilter: 'all', allPrompts: [], pbRendered: false,
-    pbFilter: 'all', pbFilterFromUrl: null, pbTopicFilter: 'all', pbDifficultyFilter: 'all', selfPractice: null, selfPracticeLoading: false, writingPermitted: true, dead: false, generation: 0,
+    pbFilter: 'all', pbFilterFromUrl: null, pbTopicFilter: 'all', pbDifficultyFilter: 'all', selfPractice: null, selfPracticeLoading: false, quotaResetTimer: null, onQuotaReset: null, writingPermitted: true, dead: false, generation: 0,
     tipsRequest: 0, promptRequest: 0, contentNavigation: null, dismissedDeliveredIds: new Set<string>(),
   };
 }
@@ -1514,7 +1519,7 @@ function renderPromptBank(ps: PageState, activeMs?: ModalState) {
     const existing = activeMap.get(String(p.id));
     const writeBtn = canPractice
       ? '<button type="button" class="pb-write-btn" data-pb-write-id="' + escapeHtml(p.id) + '"' +
-          (sp!.remaining <= 0 ? ' disabled title="Hôm nay bạn đã viết đủ suất tự luyện"' : '') + '>' +
+          (!canOpenSelfPractice(sp, p.id) ? ' disabled title="Hôm nay bạn đã viết đủ suất tự luyện"' : '') + '>' +
           (existing ? 'Tiếp tục nháp' : 'Viết đề này') + '</button>'
       : '';
     return (
@@ -1623,7 +1628,7 @@ function attachPromptModalSelfPracticeAction(p: any, ms: ModalState) {
   btn.className = 'pb-write-btn';
   const existing = sp.activeSessions.some((s: any) => s.promptId === String(p.id));
   btn.textContent = existing ? 'Tiếp tục nháp' : 'Viết đề này';
-  if (sp.remaining <= 0) {
+  if (!canOpenSelfPractice(sp, p.id)) {
     btn.disabled = true;
     btn.title = 'Hôm nay bạn đã viết đủ suất tự luyện';
   }
@@ -3576,6 +3581,20 @@ export function WritingBehavior() {
     });
 
     const isCurrent = () => !ps.dead && ps.generation === generation && ms.accountId === user.id;
+    // A page left open past 00:00: read the turns again when they come back, or
+    // on return to a tab whose timer slept through it (item 961).
+    const onQuotaReset = () => {
+      void refreshQuotaAfterReset(ms, spHooks()).then((read) => { if (read && isCurrent()) afterEligibility(ps, ms); });
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') onQuotaReset(); };
+    ps.onQuotaReset = onQuotaReset;
+    document.addEventListener('visibilitychange', onVisible);
+    cleanups.push(() => {
+      document.removeEventListener('visibilitychange', onVisible);
+      if (ps.quotaResetTimer) clearTimeout(ps.quotaResetTimer);
+      ps.quotaResetTimer = null;
+      if (ps.onQuotaReset === onQuotaReset) ps.onQuotaReset = null;
+    });
     // Wired once `prepare` has the globals; `load` and the tail below reuse them.
     let api: any = null;
     let contentNavigation: ReturnType<typeof createWritingContentDialog> | null = null;

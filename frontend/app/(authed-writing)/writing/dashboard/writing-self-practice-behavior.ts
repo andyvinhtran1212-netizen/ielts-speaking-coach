@@ -3,8 +3,10 @@
 import { ungradedEssayWarning } from '@/lib/writing-short-essay.mjs';
 import { getBrowserJson } from '@/lib/browser-api';
 import {
+  canOpenSelfPractice,
   formatElapsedCountUp,
   normalizeSelfPracticeEligibility,
+  selfPracticeLockedText,
   selfPracticeQuotaBannerText,
 } from '@/lib/writing-self-practice-model.mjs';
 
@@ -27,6 +29,8 @@ export type SelfPracticeModalSession = {
   pasteEvents: SelfPracticePasteEvent[];
   pendingRequestId: string | null;
   pendingText: string | null;
+  /** The submit button is off because today's turns are used up, not because a submit is running. */
+  quotaLocked?: boolean;
   lastOutlineCopy?: { text: string; kind: 'copy' | 'cut'; copiedAt: number; hasExternalPaste?: boolean } | null;
   lastManagedOpen?: boolean;
   outlineOpenTracked?: boolean;
@@ -73,6 +77,43 @@ export type SelfPracticeUiHooks = {
   taskLabels: Record<string, string>;
 };
 
+/** Reads the turns again once they are back; nothing to wait for while some are left. */
+function armQuotaReset(ps: any) {
+  if (ps.quotaResetTimer) clearTimeout(ps.quotaResetTimer);
+  ps.quotaResetTimer = null;
+  const elig: SelfPracticeEligibility | null = ps.selfPractice;
+  const wait = elig && elig.remaining <= 0 && elig.resetAt ? Date.parse(elig.resetAt) - Date.now() : NaN;
+  // A second late, so the server's day has turned too. Already past: the next return to the tab reads.
+  if (wait > 0) ps.quotaResetTimer = setTimeout(() => ps.onQuotaReset?.(), wait + 1000);
+}
+
+/**
+ * The turns were used up and `reset_at` has passed: read them once and, with a
+ * turn back, let the open essay be submitted. A failed read keeps what is known.
+ */
+export async function refreshQuotaAfterReset(ms: any, hooks: SelfPracticeUiHooks): Promise<boolean> {
+  const ps = ms.page;
+  const before: SelfPracticeEligibility | null = ps.selfPractice;
+  if (!before || before.remaining > 0 || ps.selfPracticeLoading) return false;
+  if (!before.resetAt || !(Date.now() >= Date.parse(before.resetAt))) return false;
+  const generation = ps.generation;
+  const elig = await fetchSelfPracticeEligibility(hooks.$, ps);
+  if (ps.dead || ps.generation !== generation) return false;
+  if (!elig) {
+    ps.selfPractice = before;
+    renderSelfPracticeBanner(hooks.$, before);
+    return false;
+  }
+  const sp: SelfPracticeModalSession | null = ms.selfPractice;
+  if (elig.remaining > 0 && sp?.quotaLocked && ms.workspaceReady && !ms.dead) {
+    sp.quotaLocked = false;
+    const submitBtn = hooks.$('modal-btn-submit') as HTMLButtonElement | null;
+    if (submitBtn) submitBtn.disabled = false;
+    hooks.showModalNotice('success', selfPracticeQuotaBannerText(elig)!.text);
+  }
+  return true;
+}
+
 function syncEligibilityFromQuota(
   ms: any,
   hooks: SelfPracticeUiHooks,
@@ -91,6 +132,11 @@ function syncEligibilityFromQuota(
           updated_at: item.updatedAt,
         }))
       : [];
+  // The essay now open is a draft too, though it is newer than the last list of drafts.
+  const open: SelfPracticeModalSession | null = ms.selfPractice;
+  if (open && !activeRaw.some((item: any) => item?.session_id === open.sessionId)) {
+    activeRaw.push({ session_id: open.sessionId, prompt_id: open.promptId, status: 'in_progress' });
+  }
   const merged = normalizeSelfPracticeEligibility({
     enabled: prev ? prev.enabled : true,
     eligible: prev ? prev.eligible : true,
@@ -102,7 +148,10 @@ function syncEligibilityFromQuota(
     reset_at: quota.reset_at ?? prev?.resetAt ?? null,
     active_sessions: activeRaw,
   });
-  if (ms.page && merged) ms.page.selfPractice = merged;
+  if (ms.page && merged) {
+    ms.page.selfPractice = merged;
+    armQuotaReset(ms.page);
+  }
   renderSelfPracticeBanner(hooks.$, merged);
   hooks.onEligibilityChange?.(ms);
   return merged;
@@ -141,6 +190,7 @@ export async function fetchSelfPracticeEligibility(
     if (ps.dead || ps.generation !== generation) return null;
     const normalized = normalizeSelfPracticeEligibility(raw);
     ps.selfPractice = normalized;
+    armQuotaReset(ps);
     renderSelfPracticeBanner($, normalized);
     return normalized;
   } catch {
@@ -211,9 +261,9 @@ export async function openSelfPracticeSession(
     showSubmissionNotice('warning', 'Tài khoản cần có quyền Writing để viết bài tự luyện.');
     return;
   }
-  if (elig.remaining <= 0) {
-    const info = selfPracticeQuotaBannerText(elig);
-    showSubmissionNotice('warning', info?.text || `Hôm nay bạn đã viết đủ ${elig.limit} bài tự luyện.`);
+  // A draft opens without a turn; only a new essay, and the submit button below, need one.
+  if (!canOpenSelfPractice(elig, promptId)) {
+    showSubmissionNotice('warning', selfPracticeLockedText(elig.limit));
     return;
   }
 
@@ -326,6 +376,7 @@ export async function openSelfPracticeSession(
     const syncedElig = session.quota ? syncEligibilityFromQuota(ms, hooks, session.quota) : ps.selfPractice;
     const exhausted = Boolean(syncedElig && syncedElig.remaining <= 0);
     if (submitBtn) submitBtn.disabled = exhausted;
+    sp.quotaLocked = exhausted;
 
     ms.workspaceReady = true;
     $('modal-loading')?.classList.add('hidden');
@@ -335,10 +386,7 @@ export async function openSelfPracticeSession(
     if (syncedElig) {
       const info = selfPracticeQuotaBannerText(syncedElig);
       if (exhausted) {
-        hooks.showModalNotice(
-          'warning',
-          info?.text || `Hôm nay bạn đã viết đủ ${syncedElig.limit} bài tự luyện. Bản nháp của bạn vẫn được giữ.`,
-        );
+        hooks.showModalNotice('warning', selfPracticeLockedText(syncedElig.limit));
       } else if (info?.text) {
         hooks.showModalNotice('success', info.text);
       }
@@ -587,7 +635,11 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
         hooks.onEligibilityChange?.(ms);
       }
       keepSubmitDisabled = !refreshed || refreshed.remaining <= 0;
-      showModalNotice('warning', message);
+      sp.quotaLocked = keepSubmitDisabled;
+      // The essay stays open and saved: say when it can go, not "write on tomorrow".
+      if (!refreshed) showModalNotice('warning', message);
+      else if (keepSubmitDisabled) showModalNotice('warning', selfPracticeLockedText(refreshed.limit));
+      else showModalNotice('success', selfPracticeQuotaBannerText(refreshed)?.text || message);
       return;
     }
     // D-324: out of credits / no entitlement are told apart by error_code, with a way forward.
