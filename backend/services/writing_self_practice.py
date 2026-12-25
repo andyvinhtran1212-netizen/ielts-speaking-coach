@@ -237,7 +237,31 @@ def _prompt_is_visible(prompt: dict, viewer_email: Optional[str]) -> bool:
     return True
 
 
-def _validate_prompt_for_self_practice(prompt_id: str, viewer_email: Optional[str], *, db: Any = None) -> dict:
+_EXAM_ONLY_SUBMIT_MESSAGE = (
+    "Đề này đã được giữ lại cho kỳ thi nên chưa chấm được. Bài bạn viết vẫn còn nguyên."
+)
+
+
+def _check_prompt_status_flags(
+    prompt: dict,
+    *,
+    allow_inactive: bool = False,
+    allow_exam_only: bool = False,
+) -> None:
+    if not allow_inactive and not prompt.get("is_active"):
+        raise HTTPException(409, {"error_code": "prompt_inactive", "message": "Đề này đã ngừng mở để tự luyện."})
+    if not allow_exam_only and prompt.get("exam_only"):
+        raise HTTPException(409, {"error_code": "prompt_exam_only", "message": "Đề này chỉ dành cho kỳ thi, không mở tự luyện."})
+
+
+def _validate_prompt_for_self_practice(
+    prompt_id: str,
+    viewer_email: Optional[str],
+    *,
+    db: Any = None,
+    allow_inactive: bool = False,
+    allow_exam_only: bool = False,
+) -> dict:
     client = db or supabase_admin
     rows = (
         client.table("writing_prompts")
@@ -251,10 +275,11 @@ def _validate_prompt_for_self_practice(prompt_id: str, viewer_email: Optional[st
     prompt = rows[0]
     if not _prompt_is_visible(prompt, viewer_email):
         raise HTTPException(404, {"error_code": "prompt_not_found", "message": "Không tìm thấy đề Writing."})
-    if not prompt.get("is_active"):
-        raise HTTPException(409, {"error_code": "prompt_inactive", "message": "Đề này đã ngừng mở để tự luyện."})
-    if prompt.get("exam_only"):
-        raise HTTPException(409, {"error_code": "prompt_exam_only", "message": "Đề này chỉ dành cho kỳ thi, không mở tự luyện."})
+    _check_prompt_status_flags(
+        prompt,
+        allow_inactive=allow_inactive,
+        allow_exam_only=allow_exam_only,
+    )
     if prompt.get("task_type") not in _ALLOWED_TASK_TYPES or not (prompt.get("prompt_text") or "").strip():
         raise HTTPException(409, {"error_code": "prompt_invalid", "message": "Nội dung đề chưa sẵn sàng để tự luyện."})
     return prompt
@@ -413,8 +438,12 @@ def _create_or_resume_session_sync(auth_user: dict, prompt_id: str) -> dict:
     user_id = str(auth_user["id"])
     student_id = str(student["id"])
     viewer_email = auth_user.get("email")
-    prompt = _validate_prompt_for_self_practice(prompt_id, viewer_email)
-    quota = _quota_summary_sync(user_id)
+    prompt = _validate_prompt_for_self_practice(
+        prompt_id,
+        viewer_email,
+        allow_inactive=True,
+        allow_exam_only=True,
+    )
 
     def _find_active() -> Optional[dict]:
         rows = (
@@ -429,6 +458,17 @@ def _create_or_resume_session_sync(auth_user: dict, prompt_id: str) -> dict:
         return rows[0] if rows else None
 
     existing = _find_active()
+    has_started_work = bool(
+        existing
+        and (
+            existing.get("status") == "submitting"
+            or (existing.get("status") == "in_progress" and (existing.get("draft_text") or "").strip())
+        )
+    )
+    if not has_started_work:
+        _check_prompt_status_flags(prompt)
+
+    quota = _quota_summary_sync(user_id)
     if existing:
         return {"reused": True, **_format_session_out(existing, prompt, quota)}
 
@@ -1158,7 +1198,24 @@ async def submit_session(
             background_tasks=background_tasks,
         )
 
-    prompt = await asyncio.to_thread(_validate_prompt_for_self_practice, str(sess["prompt_id"]), viewer_email)
+    try:
+        prompt = await asyncio.to_thread(
+            _validate_prompt_for_self_practice,
+            str(sess["prompt_id"]),
+            viewer_email,
+            allow_inactive=True,
+        )
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, dict) else None
+        if exc.status_code == 409 and detail and detail.get("error_code") == "prompt_exam_only":
+            raise HTTPException(
+                409,
+                {
+                    "error_code": "prompt_exam_only",
+                    "message": _EXAM_ONLY_SUBMIT_MESSAGE,
+                },
+            ) from exc
+        raise
     saved_draft_text = (sess.get("draft_text") or "").strip()
     explicit_essay_text = (essay_text_in or "").strip()
     essay_text = explicit_essay_text or saved_draft_text

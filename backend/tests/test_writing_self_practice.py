@@ -2517,3 +2517,232 @@ def test_prompt_is_visible_uses_real_hide_for_keyword_signature(monkeypatch):
     assert writing_self_practice._prompt_is_visible(real_prompt, "learner@example.com") is True
     assert writing_self_practice._prompt_is_visible(qa_prompt, "learner@example.com") is False
     assert writing_self_practice._prompt_is_visible(qa_prompt, "suite@staging-e2e.averlearning.com") is True
+
+
+def test_943_hidden_prompt_allows_resume_and_submit_once(env):
+    with TestClient(app) as client:
+        start = client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": P_OK})
+        assert start.status_code == 200
+        sid = start.json()["session_id"]
+
+        patched = client.patch(
+            f"/api/writing/self-practice/sessions/{sid}/draft",
+            headers=_AUTH,
+            json={"draft_text": _VALID_TEXT, "elapsed_seconds": 30},
+        )
+        assert patched.status_code == 200
+
+        # Hide prompt mid-attempt
+        next(p for p in env.store.tables["writing_prompts"] if p["id"] == P_OK)["is_active"] = False
+
+        reopen = client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": P_OK})
+        assert reopen.status_code == 200
+        rdata = reopen.json()
+        assert rdata["reused"] is True
+        assert rdata["session_id"] == sid
+        assert rdata["draft_text"] == _VALID_TEXT
+
+        sub = client.post(
+            f"/api/writing/self-practice/sessions/{sid}/submit",
+            headers=_AUTH,
+            json={"essay_text": _VALID_TEXT, "request_id": str(uuid4())},
+        )
+        assert sub.status_code == 200
+        assert len(env.store.tables["writing_essays"]) == 1
+        assert env.store.tables["writing_self_practice_daily_quota"][0]["used_count"] == 1
+
+        # Closed prompt is NOT eligible for retry
+        retry = writing_self_practice.resolve_essay_retry_metadata_sync(
+            env.store.tables["writing_essays"][0]["id"],
+            user_id=U1,
+            viewer_email="learner@example.com",
+            db=env.store,
+        )
+        assert retry["retry_eligible"] is False
+        assert retry["retry_prompt_id"] is None
+
+
+def test_943_exam_only_prompt_reopens_but_blocks_submit_without_quota_or_ai(env):
+    expected_msg = "Đề này đã được giữ lại cho kỳ thi nên chưa chấm được. Bài bạn viết vẫn còn nguyên."
+    with TestClient(app) as client:
+        start = client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": P_OK})
+        assert start.status_code == 200
+        sid = start.json()["session_id"]
+
+        patched = client.patch(
+            f"/api/writing/self-practice/sessions/{sid}/draft",
+            headers=_AUTH,
+            json={"draft_text": _VALID_TEXT, "elapsed_seconds": 55},
+        )
+        assert patched.status_code == 200
+
+        prompt_row = next(p for p in env.store.tables["writing_prompts"] if p["id"] == P_OK)
+        prompt_row["exam_only"] = True
+
+        # Reopen sees full draft
+        reopen = client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": P_OK})
+        assert reopen.status_code == 200
+        assert reopen.json()["reused"] is True
+        assert reopen.json()["draft_text"] == _VALID_TEXT
+
+        # Submit returns 409 with exact message, 0 essays, 0 quota, 0 grader calls
+        sub = client.post(
+            f"/api/writing/self-practice/sessions/{sid}/submit",
+            headers=_AUTH,
+            json={"essay_text": _VALID_TEXT, "request_id": str(uuid4())},
+        )
+        assert sub.status_code == 409
+        detail = sub.json()["detail"]
+        assert detail["error_code"] == "prompt_exam_only"
+        assert detail["message"] == expected_msg
+        assert env.store.tables["writing_essays"] == []
+        assert env.store.tables["writing_self_practice_daily_quota"] == []
+        assert env.grader_calls == 0
+
+        # Both hidden AND exam_only still blocks submit with the exam-only message
+        prompt_row["is_active"] = False
+        sub2 = client.post(
+            f"/api/writing/self-practice/sessions/{sid}/submit",
+            headers=_AUTH,
+            json={"essay_text": _VALID_TEXT, "request_id": str(uuid4())},
+        )
+        assert sub2.status_code == 409
+        assert sub2.json()["detail"]["error_code"] == "prompt_exam_only"
+        assert sub2.json()["detail"]["message"] == expected_msg
+        assert env.store.tables["writing_essays"] == []
+        assert env.store.tables["writing_self_practice_daily_quota"] == []
+        assert env.grader_calls == 0
+
+
+def test_943_submitting_empty_draft_reopens_but_empty_in_progress_and_missing_stay_409(env):
+    other_student = "99999999-9999-9999-9999-999999999999"
+    other_user = "88888888-8888-8888-8888-888888888888"
+    other_sid = str(uuid4())
+    env.store.tables["writing_self_practice_sessions"].append({
+        "id": other_sid,
+        "student_id": other_student,
+        "user_id": other_user,
+        "prompt_id": P_INACTIVE,
+        "status": "in_progress",
+        "draft_text": "Other learner draft",
+        "word_count": 3,
+        "paste_events": [],
+        "elapsed_seconds": 10,
+        "essay_id": None,
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "submitted_at": None,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+    with TestClient(app) as client:
+        # Other learner's session cannot be read/submitted or unlock closed prompt
+        assert client.get(f"/api/writing/self-practice/sessions/{other_sid}", headers=_AUTH).status_code == 404
+        assert client.post(
+            f"/api/writing/self-practice/sessions/{other_sid}/submit",
+            headers=_AUTH,
+            json={"essay_text": _VALID_TEXT, "request_id": str(uuid4())},
+        ).status_code == 404
+        r_no_sess = client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": P_INACTIVE})
+        assert r_no_sess.status_code == 409
+        assert r_no_sess.json()["detail"]["error_code"] == "prompt_inactive"
+
+        # Empty/whitespace in_progress session on hidden prompt -> still 409
+        empty_sid = str(uuid4())
+        env.store.tables["writing_self_practice_sessions"].append({
+            "id": empty_sid,
+            "student_id": S1,
+            "user_id": U1,
+            "prompt_id": P_INACTIVE,
+            "status": "in_progress",
+            "draft_text": "   ",
+            "word_count": 0,
+            "paste_events": [],
+            "elapsed_seconds": 5,
+            "essay_id": None,
+            "started_at": datetime.now(timezone.utc).isoformat(),
+            "submitted_at": None,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        })
+        r_empty = client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": P_INACTIVE})
+        assert r_empty.status_code == 409
+        assert r_empty.json()["detail"]["error_code"] == "prompt_inactive"
+
+        # Submitting session with EMPTY draft_text on hidden prompt -> 200 reused
+        for s_row in env.store.tables["writing_self_practice_sessions"]:
+            if s_row["id"] == empty_sid:
+                s_row["status"] = "submitting"
+                s_row["draft_text"] = ""
+        r_sub_in = client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": P_INACTIVE})
+        assert r_sub_in.status_code == 200
+        assert r_sub_in.json()["reused"] is True
+        assert r_sub_in.json()["session_id"] == empty_sid
+        assert r_sub_in.json()["status"] == "submitting"
+
+        # Submitting session with EMPTY draft_text on exam_only prompt -> 200 reused
+        exam_sub_sid = str(uuid4())
+        env.store.tables["writing_self_practice_sessions"].append({
+            "id": exam_sub_sid,
+            "student_id": S1,
+            "user_id": U1,
+            "prompt_id": P_EXAM,
+            "status": "submitting",
+            "draft_text": "",
+            "word_count": 0,
+            "paste_events": [],
+            "elapsed_seconds": 5,
+            "essay_id": None,
+            "started_at": datetime.now(timezone.utc).isoformat(),
+            "submitted_at": None,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        })
+        r_sub_exam = client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": P_EXAM})
+        assert r_sub_exam.status_code == 200
+        assert r_sub_exam.json()["reused"] is True
+        assert r_sub_exam.json()["session_id"] == exam_sub_sid
+
+        # Hidden test prompt still 404 BEFORE resume lookup even with a draft
+        env.store.tables["writing_self_practice_sessions"].append({
+            "id": str(uuid4()),
+            "student_id": S1,
+            "user_id": U1,
+            "prompt_id": P_TEST,
+            "status": "in_progress",
+            "draft_text": "Should stay hidden behind 404",
+            "word_count": 5,
+            "paste_events": [],
+            "elapsed_seconds": 5,
+            "essay_id": None,
+            "started_at": datetime.now(timezone.utc).isoformat(),
+            "submitted_at": None,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        })
+        r_test = client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": P_TEST})
+        assert r_test.status_code == 404
+
+        # Missing prompt still 404
+        assert client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": str(uuid4())}).status_code == 404
+
+        # Exam-only prompt is NOT eligible for retry
+        exam_retry_essay_id = str(uuid4())
+        env.store.tables["writing_essays"].append({
+            "id": exam_retry_essay_id,
+            "student_id": S1,
+            "user_id": U1,
+            "is_self_practice": True,
+            "self_practice_prompt_id": P_EXAM,
+            "self_practice_committed": True,
+            "task_type": "task2",
+            "status": "completed",
+        })
+        retry_exam = writing_self_practice.resolve_essay_retry_metadata_sync(
+            exam_retry_essay_id,
+            user_id=U1,
+            viewer_email="learner@example.com",
+            db=env.store,
+        )
+        assert retry_exam["retry_eligible"] is False
+        assert retry_exam["retry_prompt_id"] is None
