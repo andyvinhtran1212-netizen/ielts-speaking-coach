@@ -2096,6 +2096,7 @@ def course_writing_state(
     # xoá localStorage sau POST; không đọc bản dự phòng server ở đây thì mở lại
     # được khung viết nhưng khung trắng, dù đủ câu vẫn còn trong DB.
     draft = None
+    draft_unavailable = False
     if item and (not sub or _writing_row_is_broken(sub)):
         try:
             all_drafts = (supabase_admin.table("course_writing_drafts")
@@ -2105,11 +2106,12 @@ def course_writing_state(
             d = _course_rows_for_attempt(all_drafts, attempt_no)
             draft = d[0] if d else None
         except Exception as exc:  # noqa: BLE001
-            # Nháp hỏng KHÔNG chặn học viên khỏi phần viết. Trang lấy bản trong
-            # máy làm nguồn thật, nên "không đọc được bản dự phòng" và "chưa có
-            # bản dự phòng" dẫn tới cùng một hành động — không cần cờ riêng.
+            # Nháp hỏng KHÔNG chặn học viên khỏi phần viết. Nhưng "không đọc
+            # được" khác "chưa có": trang mà gửi nháp lúc này thì đè bản mới hơn
+            # học viên viết ở máy khác (COURSE-WRITING-DRAFT-TWO-DEVICES-1).
             logger.warning("[quiz] đọc nháp tự luận hỏng item=%s: %s", item["id"], exc)
             draft = None
+            draft_unavailable = True
     if lab:
         return _sentence_lab_state(
             revision_open=bool(item) and complete_sub
@@ -2119,6 +2121,7 @@ def course_writing_state(
             read_only_fallback=read_only_fallback,
             bank=bank, item=item, attempt_no=attempt_no, qs=qs, sub=sub,
             complete_sub=complete_sub, draft=draft,
+            draft_unavailable=draft_unavailable,
         )
     return {
         # id MỤC BÀI GIAO — trang khoá bản nháp vào nó: giao lại cùng bộ bài là
@@ -2139,12 +2142,12 @@ def course_writing_state(
         # em ấy bấm Nộp lần nữa, nhưng không được lộ đáp án mẫu trước lượt đó.
         "submitted": complete_sub,
         "grader_failed": _writing_row_is_broken(sub),
-        # Bản nháp máy chủ giữ. `None` = máy chủ chưa có gì (hoặc đọc hỏng), và
-        # trang sẽ dùng bản trong trình duyệt rồi đẩy lên.
-        # Bản DỰ PHÒNG. `None` = chưa có, hoặc không đọc được — trang xử lý hai
-        # ca ấy giống nhau (dùng bản trong máy), nên không tách chúng ra.
+        # Bản nháp máy chủ giữ; trang ghép nó với bản trong máy theo từng câu.
+        # `None` = chưa có, hoặc không đọc được — ca sau có cờ riêng, và trang
+        # không gửi nháp cho tới khi đọc lại được.
         "draft": ({"answers": draft.get("answers") or {},
                    "updated_at": draft.get("updated_at")} if draft else None),
+        "draft_unavailable": draft_unavailable,
         "submission": ({
             "items":     sub.get("items"),
             "total":     sub.get("total"),
@@ -2176,7 +2179,8 @@ def _lab_assignment_open(bank_id: str, user_id: str, item: dict) -> bool:
 
 def _sentence_lab_state(*, bank: dict, item: dict | None, attempt_no: int,
                         qs: list, sub: dict | None, complete_sub: bool,
-                        draft: dict | None, revision_open: bool = False,
+                        draft: dict | None, draft_unavailable: bool = False,
+                        revision_open: bool = False,
                         read_only_fallback: bool = False) -> dict:
     lab = (bank.get("meta") or {}).get("sentence_lab") or {}
     done = complete_sub and _lab_revision_done(sub)
@@ -2199,6 +2203,7 @@ def _sentence_lab_state(*, bank: dict, item: dict | None, attempt_no: int,
         "grader_failed": _writing_row_is_broken(sub),
         "draft": ({"answers": draft.get("answers") or {},
                    "updated_at": draft.get("updated_at")} if draft else None),
+        "draft_unavailable": draft_unavailable,
         "submission": ({
             "items":     _lab_public_items(sub.get("items") or [], reveal=reveal),
             "total":     sub.get("total"),

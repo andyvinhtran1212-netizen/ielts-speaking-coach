@@ -29,6 +29,7 @@ import { readAttention as readSharedAttention } from '@/lib/admin-attention-cach
 import { useAuth } from '@/lib/auth/auth-provider';
 import { getBrowserJson } from '@/lib/browser-api';
 
+import { AiGrader1hCardLoader } from './ai-grader-1h-card';
 import { Backend5xxCardLoader } from './backend-5xx-card';
 
 type Load = { kind: 'loading' } | { kind: 'error'; at: Date } | { kind: 'ready'; data: Attention; inactiveDays: number | null; at: Date };
@@ -136,9 +137,12 @@ export function AdminTodo() {
         <button type="button" className="btn-secondary" onClick={() => { setStatsRead((n) => n + 1); void refresh(true); }}>Làm mới</button>
       </header>
 
-      {/* Item 396: its own read, so a failed stats call breaks only this card. */}
-      <section className="todo-block" aria-label="Lỗi máy chủ">
-        <div className="db-attention"><Backend5xxCardLoader key={statsRead} /></div>
+      {/* Item 396 + item 156: each card owns its read, so a failed call breaks only that card. */}
+      <section className="todo-block" aria-label="Lỗi máy chủ và máy chấm">
+        <div className="db-attention">
+          <Backend5xxCardLoader key={`5xx-${statsRead}`} />
+          <AiGrader1hCardLoader key={`ai-${statsRead}`} />
+        </div>
       </section>
 
       {load.kind === 'loading' ? <p className="todo-muted" role="status">Đang tải việc cần làm…</p> : null}
@@ -215,10 +219,12 @@ function QueueRow({ row, data, at, busy, onReload, now }: {
         <td>chưa có</td>
         <td>Lần thử cuối {timeText(at)}</td>
         <td className="todo-entry">
-          <button type="button" className="todo-link-button" disabled={busy} onClick={() => onReload(row.key)}>
-            {busy ? 'Đang tải lại…' : 'Tải lại dòng này'}
-          </button>
-          {entry}
+          <div className="todo-entry-actions">
+            <button type="button" className="todo-link-button" disabled={busy} onClick={() => onReload(row.key)}>
+              {busy ? 'Đang tải lại…' : 'Tải lại dòng này'}
+            </button>
+            {entry}
+          </div>
         </td>
       </tr>
     );
@@ -229,7 +235,7 @@ function QueueRow({ row, data, at, busy, onReload, now }: {
         <th scope="row">{row.label}</th>
         <td>chưa có</td>
         <td>chưa có trên hệ thống</td>
-        <td className="todo-entry">{entry}</td>
+        <td className="todo-entry">{entry ? <div className="todo-entry-actions">{entry}</div> : null}</td>
       </tr>
     );
   }
@@ -245,7 +251,7 @@ function QueueRow({ row, data, at, busy, onReload, now }: {
       <th scope="row">{row.label}</th>
       <td>{shown}</td>
       <td>{none ? 'không có việc chờ' : waited ? `${waited}${overdue ? ' · quá hạn' : ''}` : 'chưa có'}</td>
-      <td className="todo-entry">{entry}</td>
+      <td className="todo-entry">{entry ? <div className="todo-entry-actions">{entry}</div> : null}</td>
     </tr>
   );
 }
@@ -286,12 +292,14 @@ function ClassesWeek({ data, now }: { data: Attention; now: Date }) {
                     <td className={c.hasAssignment ? undefined : 'is-flag'}>{c.hasAssignment ? 'Đã giao' : 'Chưa có bài giao'}</td>
                     <td className={c.pendingReview ? 'is-flag' : undefined}>{c.pendingReview ? `${c.pendingReview} bài` : 'Không có'}</td>
                     <td className="todo-entry">
-                      {classHref ? <a href={classHref}>Mở lớp</a> : null}
-                      {/* FR-091: "Giao bài…" lives in the class's Bài tập tab ("Giao bài lớp"). */}
-                      {classHref ? <a href={`${classHref}?tab=homework`}>Giao bài…</a> : null}
-                      {classHref && c.lastAssignmentId
-                        ? <a href={`${classHref}?tab=homework&assignment_id=${encodeURIComponent(c.lastAssignmentId)}`}>Xem kết quả bài giao</a>
-                        : null}
+                      <div className="todo-entry-actions">
+                        {classHref ? <a href={classHref}>Mở lớp</a> : null}
+                        {/* FR-091: "Giao bài…" lives in the class's Bài tập tab ("Giao bài lớp"). */}
+                        {classHref ? <a href={`${classHref}?tab=homework`}>Giao bài…</a> : null}
+                        {classHref && c.lastAssignmentId
+                          ? <a href={`${classHref}?tab=homework&assignment_id=${encodeURIComponent(c.lastAssignmentId)}`}>Xem kết quả bài giao</a>
+                          : null}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -332,7 +340,7 @@ function AttentionLearners({ data }: { data: Attention }) {
                       {l.cohort?.name ? <span className="todo-row-note">Lớp {l.cohort.name}</span> : null}
                     </th>
                     <td>{l.reasons.length ? l.reasons.join(' · ') : 'chưa có'}</td>
-                    <td className="todo-entry">{profile ? <a href={profile}>Mở hồ sơ</a> : null}</td>
+                    <td className="todo-entry">{profile ? <div className="todo-entry-actions"><a href={profile}>Mở hồ sơ</a></div> : null}</td>
                   </tr>
                 );
               })}
