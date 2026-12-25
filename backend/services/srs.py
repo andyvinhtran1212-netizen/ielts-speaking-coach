@@ -68,25 +68,56 @@ def due_cutoff(now: datetime | None = None) -> datetime:
     return (next_rollover_vn - timedelta(microseconds=1)).astimezone(timezone.utc)
 
 
-def update_srs(review: Any, rating: str, floor: int = 0) -> dict:
+def _vn_study_day_ordinal(value: Any) -> int | None:
+    """Return integer study-day ordinal (04:00 Asia/Ho_Chi_Minh rollover), or None."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        dt = value
+    else:
+        try:
+            dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    dt_vn = dt.astimezone(VN_TZ)
+    study_date = (
+        dt_vn.date()
+        if dt_vn.hour >= STUDY_DAY_ROLLOVER_HOUR_VN
+        else (dt_vn.date() - timedelta(days=1))
+    )
+    return study_date.toordinal()
+
+
+def update_srs(
+    review: Any,
+    rating: str,
+    floor: int = 0,
+    *,
+    last_reviewed_at: Any = None,
+    next_review_at: Any = None,
+    now: datetime | None = None,
+) -> dict:
     """
     Compute the next SRS state given the prior `review` row and the user's
-    self-rating.
+    self-rating, accounting for the real VN study-day gap when timestamps are
+    supplied (mục 459, D-521).
 
     Args:
         review: any object exposing the four fields ease_factor, interval_days,
-                review_count, lapse_count.  A SimpleNamespace, a Pydantic model,
-                or a row dict wrapped in types.SimpleNamespace all work.  Duck
-                typing is intentional — keeps the function decoupled from the
-                ORM/Pydantic shape used by the router.
+                review_count, lapse_count.
         rating: one of 'again' | 'hard' | 'good' | 'easy'.
-        floor:  Sprint 10.3 — minimum interval_days after this update. If SM-2
-                would normally compute a smaller interval, clamp to `floor`.
-                Default 0 (no floor) preserves standard SM-2 behaviour for
-                direct flashcard-review session calls. The D1 attempt wire-up
-                (routers/exercises.py) passes floor=7 so a wrong fill-blank
-                doesn't demote a mastered card below the 1-week buffer —
-                productive-recall mistakes are signal, not a reset button.
+        floor:  Sprint 10.3 — minimum interval_days after this update.
+        last_reviewed_at: optional timestamp of the prior review. When omitted,
+                unparseable, review_count == 0, or interval_days < 1, legacy
+                SM-2 applies unchanged.
+        next_review_at: optional scheduled due timestamp used to cap lateness
+                so un-marking "mastered" (which resets interval=1 and
+                next_review_at=now while preserving last_reviewed_at) does not
+                explode the new interval. Missing/unparseable due date caps
+                lateness at 0.
+        now: optional reference UTC datetime (defaults to current UTC time).
 
     Returns:
         A dict with the six fields the caller needs to upsert into
@@ -105,22 +136,70 @@ def update_srs(review: Any, rating: str, floor: int = 0) -> dict:
     lapse = int(review.lapse_count)
     rcount = int(review.review_count)
 
+    if now is None:
+        current = datetime.now(timezone.utc)
+    elif now.tzinfo is None:
+        current = now.replace(tzinfo=timezone.utc)
+    else:
+        current = now.astimezone(timezone.utc)
+
+    now_day = _vn_study_day_ordinal(current)
+    last_day = _vn_study_day_ordinal(last_reviewed_at)
+    use_real_gap = (
+        last_day is not None
+        and now_day is not None
+        and rcount > 0
+        and interval >= 1
+        and rating != "again"
+    )
+
     if rating == "again":
         new_interval = 0
         new_ease = max(_EASE_FLOOR, ease - 0.2)
         new_lapse = lapse + 1
-    elif rating == "hard":
-        new_interval = max(1, int(interval * 1.2))
-        new_ease = max(_EASE_FLOOR, ease - 0.15)
+    elif not use_real_gap:
         new_lapse = lapse
-    elif rating == "good":
-        new_interval = max(1, int(interval * ease))
-        new_ease = ease
+        if rating == "hard":
+            new_interval = max(1, int(interval * 1.2))
+            new_ease = max(_EASE_FLOOR, ease - 0.15)
+        elif rating == "good":
+            new_interval = max(1, int(interval * ease))
+            new_ease = ease
+        else:  # 'easy'
+            new_interval = max(1, int(interval * ease * 1.3))
+            new_ease = min(_EASE_CAP, ease + 0.15)
+    else:
         new_lapse = lapse
-    else:  # 'easy' — guarded by the membership check above
-        new_interval = max(1, int(interval * ease * 1.3))
-        new_ease = min(_EASE_CAP, ease + 0.15)
-        new_lapse = lapse
+        elapsed = max(0, now_day - last_day)
+        if elapsed == 0:
+            # Same VN study day: keep interval; Easy does NOT raise ease; Hard still lowers it.
+            new_interval = interval
+            new_ease = max(_EASE_FLOOR, ease - 0.15) if rating == "hard" else ease
+        elif elapsed < interval:
+            # Early review: cap growth to elapsed * ease without shortening interval.
+            if rating == "hard":
+                new_interval = interval
+                new_ease = max(_EASE_FLOOR, ease - 0.15)
+            elif rating == "good":
+                new_interval = max(interval, int(elapsed * ease))
+                new_ease = ease
+            else:  # 'easy'
+                new_interval = max(interval, int(elapsed * ease * 1.3))
+                new_ease = min(_EASE_CAP, ease + 0.15)
+        else:
+            # On time or late: bound lateness by both (D - I) and overdue days from next_review_at.
+            due_day = _vn_study_day_ordinal(next_review_at)
+            overdue = 0 if due_day is None else max(0, now_day - due_day)
+            late = max(0, min(elapsed - interval, overdue))
+            if rating == "hard":
+                new_interval = max(1, int(interval * 1.2))
+                new_ease = max(_EASE_FLOOR, ease - 0.15)
+            elif rating == "good":
+                new_interval = max(1, int((interval + late // 2) * ease))
+                new_ease = ease
+            else:  # 'easy'
+                new_interval = max(1, int((interval + late) * ease * 1.3))
+                new_ease = min(_EASE_CAP, ease + 0.15)
 
     # Sprint 10.3 — gated demotion floor. Applies AFTER the SM-2 step
     # but BEFORE the absolute cap. Lifts an under-floor interval up to
@@ -131,12 +210,11 @@ def update_srs(review: Any, rating: str, floor: int = 0) -> dict:
     if new_interval > _INTERVAL_CAP:
         new_interval = _INTERVAL_CAP
 
-    now = datetime.now(timezone.utc)
     return {
         "interval_days": new_interval,
         "ease_factor": new_ease,
         "lapse_count": new_lapse,
         "review_count": rcount + 1,
-        "last_reviewed_at": now.isoformat(),
-        "next_review_at": (now + timedelta(days=new_interval)).isoformat(),
+        "last_reviewed_at": current.isoformat(),
+        "next_review_at": (current + timedelta(days=new_interval)).isoformat(),
     }
