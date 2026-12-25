@@ -14,6 +14,7 @@ import {
 } from 'react';
 import { useSearchParams } from 'next/navigation';
 
+import { ExamImage, type ExamImageRefresh } from '@/components/exam-room/exam-image';
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
 import { FullTestPhoneBlock } from '@/components/exam-room/full-test-phone-block';
@@ -433,11 +434,12 @@ function SubmittedCard({ state, onSpeaking, openingSpeaking }: {
   );
 }
 
-function WritingWorkspace({ state, register, remaining, locked = false }: {
+function WritingWorkspace({ state, register, remaining, locked = false, refreshImage }: {
   state: MockState;
   register(bridge: WritingBridge | null): void;
   remaining: number;
   locked?: boolean;
+  refreshImage?: ExamImageRefresh;
 }) {
   const sittingId = state.sitting.id;
   const initial = useMemo(() => {
@@ -767,7 +769,7 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
           <div className="me-prompt-text">
             {prompt?.promptText || `(No question available for ${current.label})`}
           </div>
-          {current.kind === 'task1' && prompt?.promptImageUrl ? <img className="me-prompt-image" src={prompt.promptImageUrl} alt="Task 1 chart or illustration" /> : null}
+          {current.kind === 'task1' && prompt?.promptImageUrl ? <ExamImage className="me-prompt-image" src={prompt.promptImageUrl} alt="Task 1 chart or illustration" refresh={refreshImage} closed={locked} /> : null}
           {current.kind === 'task1' && prompt?.promptImageLookupFailed ? <p className="me-prompt-image-failed" role="alert">The Task 1 chart could not be loaded. Retrying automatically — tell your invigilator if it does not appear.</p> : null}
         </section>
         <div
@@ -1012,6 +1014,15 @@ export function MockExamRunner() {
     if (generation !== stateReadGenerationRef.current) return next;
     return commitState(next);
   }, [commitState]);
+
+  /** EXAM-IMAGE-LOAD-FAIL-1: a fresh address for the Task 1 chart; the state on screen is left alone. */
+  const refreshImage = useCallback(async (): Promise<string | null> => {
+    const id = currentSittingRef.current;
+    if (!id) return null;
+    const payload = await apiRef.current.get(`/api/mock-exams/sittings/${encodeURIComponent(id)}`, undefined, REQUEST_DEADLINE_MS);
+    if (id !== currentSittingRef.current) return null;
+    return (normalizeMockExamState(payload, id) as MockState).exam.writingTask1?.promptImageUrl ?? null;
+  }, []);
 
   const integrityKey = useCallback(() => currentSittingRef.current ? `mock-integrity:${currentSittingRef.current}` : null, []);
   const loadIntegrity = useCallback(() => {
@@ -1939,6 +1950,7 @@ export function MockExamRunner() {
             register={registerWriting}
             saveWriting={saveWriting}
             onSaveStatus={onSaveStatus}
+            refreshImage={refreshImage}
           />
         ) : null)}
         session={session}
@@ -2014,7 +2026,7 @@ export function MockExamRunner() {
       {remaining <= WARN_SECONDS ? <div className="me-warn-banner" role="status">Time is running out. This section will be submitted automatically.</div> : null}
       <section className="me-panels" aria-label={renderedSection ? `Test section ${renderedSection}` : 'Test section'}>
         {renderedSection === 'writing'
-          ? <WritingWorkspace key={state.sitting.id} state={state} register={registerWriting} remaining={remaining} locked={awaitingCollectionFlush} />
+          ? <WritingWorkspace key={state.sitting.id} state={state} register={registerWriting} remaining={remaining} locked={awaitingCollectionFlush} refreshImage={refreshImage} />
           : frameSrc
             ? <iframe inert={awaitingCollectionFlush} ref={frameRef} src={frameSrc} title={`${renderedSection} test`} />
             : <ErrorCard message="Content for this section is unavailable. Contact your invigilator." />}

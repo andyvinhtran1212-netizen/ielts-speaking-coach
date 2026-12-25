@@ -5,6 +5,7 @@
 // are the ones the legacy editor sends today; what changes is the layer around
 // them: one PATCH at a time (FR-007), a device copy (FR-008/009), 410 by status
 // (FR-006) and `noRedirect` on every call (FR-011).
+import { boundedExamSave, EXAM_READ_DEADLINE_MS } from '@/lib/exam-save-deadline.mjs';
 import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
 import { coreOperationHeaders, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
 import { saveDraftRevision } from '@/lib/writing-draft-queue.mjs';
@@ -709,6 +710,11 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
         const prompt = fresh?.assignment?.writing_prompts || {};
         if (live()) publish({ promptImageUrl: prompt.prompt_image_url || '', promptImageFailed: !prompt.prompt_image_url && prompt.prompt_image_lookup_failed === true });
       } catch { /* the failure line stays */ }
+    },
+    /** EXAM-IMAGE-LOAD-FAIL-1: a fresh address for the chart; nothing else in the room changes. */
+    async freshImage(): Promise<string | null> {
+      const fresh: Any = await boundedExamSave((signal: AbortSignal) => host.api.getWith(pathFor(assignmentId, ''), undefined, { ...NO_REDIRECT, signal }), EXAM_READ_DEADLINE_MS);
+      return live() ? fresh?.assignment?.writing_prompts?.prompt_image_url || null : null;
     },
     dismissNotice() { publish({ notice: null }); },
     /** FR-010. */

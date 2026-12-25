@@ -65,6 +65,7 @@ import { useUnsavedAnswersLeaveGuard } from '@/lib/use-unsaved-answers-leave-gua
 import { clockTime } from '@/lib/exam-room/submit-guard.mjs';
 import { clearLocalCopy, localCopyExpiry, planLocalCopyReplay, readLocalCopy, removeAckedFromCopy, writeLocalCopy } from '@/lib/exam-room/local-copy.mjs';
 import { ExamEntryGate } from '@/components/exam-room/exam-entry-gate';
+import { ExamImage, ExamImageProvider } from '@/components/exam-room/exam-image';
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
 import type { ExamRoomQuestion, ExamRoomSaveStatus, ExamRoomSection, ExamRoomSession, ExamRoomSubmitOutcome } from '@/components/exam-room/types';
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
@@ -432,7 +433,7 @@ function QuestionCard({ question, answer, saveState, flagged, flagReady, current
     >
       <span className="exam-q__num">{question.q_num}</span>
       <div className="exam-q__body">
-        {question.payload?.image_url ? <img className="exam-diagram-image" src={question.payload.image_url} alt={`Question ${question.q_num} diagram`} /> : null}
+        {question.payload?.image_url ? <ExamImage className="exam-diagram-image" src={question.payload.image_url} alt={`Question ${question.q_num} diagram`} imageKey={question.q_num} /> : null}
         {!hasInlinePrompt ? <p className="exam-q__prompt">{question.prompt || ''}</p> : null}
         <QuestionControl question={question} value={answer} onChange={onAnswer} />
         {isReadingGapQuestion(question) ? (
@@ -620,9 +621,10 @@ function DiagramImageRun({ run, answers, saveStates, flagged, flagReady, current
   const first = run[0];
   const type = String(first.question_type || '');
   return <div className="exam-diagram-container" data-question-type={type}>
-    <img
+    <ExamImage
       className="exam-diagram-image"
-      src={first.payload?.image_url}
+      imageKey={first.q_num}
+      src={first.payload?.image_url || ''}
       alt={typeof first.payload?.template?.image_alt === 'string' && first.payload.template.image_alt.trim()
         ? first.payload.template.image_alt.trim()
         : `${type === 'flow_chart_completion' ? 'Flow chart' : 'Labeled diagram'} for questions ${first.q_num}–${run.at(-1)?.q_num}`}
@@ -1731,6 +1733,26 @@ export function ReadingExamSession() {
       return { state: 'unknown', sampled: false };
     }
   }, [anonHeaders, attempt, params, passwordHeaders, recordClockSample]);
+
+  /** EXAM-IMAGE-LOAD-FAIL-1: a fresh address for one picture. A plain read of the paper; only the address is used. */
+  const refreshImage = useCallback(async (qNum?: number): Promise<string | null> => {
+    if (!params || !qNum) return null;
+    const payload: any = await boundedExamSave((signal: AbortSignal) => (params.adminPreview
+      ? window.api.getWith<any>(`/admin/reading/content/tests/${encodeURIComponent(params.testId!)}`, undefined, { noRedirect: true, signal })
+      : window.api.getWith<any>(
+        params.share
+          ? `/api/reading/test/share/${encodeURIComponent(params.share)}/boot`
+          : queryWithClassItem(`/api/reading/test/${encodeURIComponent(params.testId!)}/boot`, params.classItem, params.sittingId),
+        params.share ? anonHeaders() : passwordHeaders(), { noRedirect: true, signal },
+      )), EXAM_READ_DEADLINE_MS);
+    const fresh = normalizeReadingBoot(params.adminPreview ? { test: payload, in_progress: null } : payload, params.testId) as { test: ReadingTest };
+    return fresh.test.questions.find((question) => question.q_num === qNum)?.payload?.image_url || null;
+  }, [anonHeaders, params, passwordHeaders]);
+  const imageRoom = {
+    refresh: refreshImage,
+    closed: phase !== 'inprogress',
+    scope: `${params?.share ? 'share' : user?.id || ''}:${attempt?.attempt_id || ''}:${currentPart}`,
+  };
 
   // One clock read at a time; one that takes longer than the limit could not give a sample any more and counts as failed.
   const clockReadRef = useRef<Promise<AttemptReading> | null>(null);
@@ -2866,7 +2888,7 @@ export function ReadingExamSession() {
     const preview = !!params.adminPreview;
     const isFullTest = roomFullTest && !params.classItem;
     return (
-      <ReadingWriteContext.Provider value={writeAllowed && !timeChecking}>
+      <ReadingWriteContext.Provider value={writeAllowed && !timeChecking}><ExamImageProvider {...imageRoom}>
         <ReadingExamRoom
           title={test.title}
           subtitle={`Passage ${currentPart} of ${passages.length || 1}`}
@@ -2942,7 +2964,7 @@ export function ReadingExamSession() {
           </>}
         />
         {selectionToolbar}
-      </ReadingWriteContext.Provider>
+      </ExamImageProvider></ReadingWriteContext.Provider>
     );
   }
 
@@ -3086,7 +3108,7 @@ export function ReadingExamSession() {
           />
           <section ref={setQuestionScopeEl} className="exam-questions" id="exam-questions" aria-label="Questions">
             <div className="exam-questions__part-heading"><strong>Part {currentPart}</strong>{questions.length ? ` — Questions ${questions[0].q_num}–${questions.at(-1)?.q_num}` : ''}</div>
-            <ReadingWriteContext.Provider value={!timeChecking}><div className="reading-next-question-group">{questionRuns.map((run) => <QuestionRun
+            <ReadingWriteContext.Provider value={!timeChecking}><ExamImageProvider {...imageRoom}><div className="reading-next-question-group">{questionRuns.map((run) => <QuestionRun
               key={`${run[0].question_type || 'question'}-${run[0].q_num}`}
               run={run}
               part={currentPart}
@@ -3097,7 +3119,7 @@ export function ReadingExamSession() {
               onAnswer={updateAnswer}
               onFlag={toggleFlag}
               onCurrent={setCurrentQuestion}
-            />)}</div></ReadingWriteContext.Provider>
+            />)}</div></ExamImageProvider></ReadingWriteContext.Provider>
           </section>
         </main>
         {selectionToolbar}

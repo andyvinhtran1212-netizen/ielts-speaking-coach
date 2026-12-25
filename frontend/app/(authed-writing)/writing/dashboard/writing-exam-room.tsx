@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { ExamRoomShell } from '@/components/exam-room/exam-room-shell';
 import type { TabGuardState } from '@/components/exam-room/other-tab-notice';
 import { trackExamRoomEvent } from '@/components/exam-room/track';
+import { ExamImage } from '@/components/exam-room/exam-image';
 import type { ExamRoomSaveStatus } from '@/components/exam-room/types';
 import { useGuardWait } from '@/components/exam-room/use-guard-wait';
 import { Task1LearnLinks } from '@/components/writing/task1-learn-links';
@@ -151,7 +152,9 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
       <h2>{s.promptTitle}</h2>
       <p className={styles.prompt}>{s.promptText}</p>
       {s.taskType === 'task1_academic' && !timed ? <Task1LearnLinks className={styles.prompt} /> : null}
-      {s.promptImageUrl ? <img className={styles.chart} src={s.promptImageUrl} alt="Biểu đồ hoặc hình minh họa của đề Writing Task 1" /> : null}
+      {s.promptImageUrl ? (
+        <ExamImage className={styles.chart} src={s.promptImageUrl} alt="Biểu đồ hoặc hình minh họa của đề Writing Task 1" lang="vi" refresh={controller.freshImage} closed={s.outcome === 'confirmed'} />
+      ) : null}
       {s.promptImageFailed ? (
         <Notice kind="warning" live="alert" action={<Button variant="secondary" size="sm" onClick={() => void controller.retryImage()}>Tải lại hình</Button>}>
           Không tải được hình đề Task 1. Bạn cần hình để làm bài, hãy thử tải lại hình.

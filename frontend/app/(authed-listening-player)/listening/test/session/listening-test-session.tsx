@@ -69,6 +69,7 @@ import {
 } from '@/lib/exam-room/local-copy.mjs';
 import { ExamEntryGate } from '@/components/exam-room/exam-entry-gate';
 import { Button } from '@/components/ui/button';
+import { ExamImage, ExamImageProvider } from '@/components/exam-room/exam-image';
 import { bufferedPercent, bufferWaitCounted, bufferWaitEnded, bufferWaitStarted, createListeningBufferStats, loadListeningBufferStats, sendListeningBufferEvent } from '@/lib/listening-buffer-telemetry';
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
 import type { ExamRoomSession } from '@/components/exam-room/types';
@@ -366,6 +367,13 @@ function McqTemplate({ questions, answers, onAnswer, disabled = false }: { quest
   })}</>;
 }
 
+/** Address of the picture a block draws, '' when it has none. */
+function listeningPicture(payload: any): string {
+  return payload?.map_svg
+    ? `data:image/svg+xml;utf8,${encodeURIComponent(String(payload.map_svg))}`
+    : String(payload?.map_image_url || '');
+}
+
 function SelectTemplate({ payload, questions, answers, onAnswer, plan, disabled = false }: {
   payload: any; questions: any[]; answers: AnswerMap; onAnswer(q: number, v: string): void; plan?: boolean; disabled?: boolean;
 }) {
@@ -374,15 +382,13 @@ function SelectTemplate({ payload, questions, answers, onAnswer, plan, disabled 
   const letters = Array.isArray(metadata.letter_options) && metadata.letter_options.length
     ? metadata.letter_options.map(String)
     : bank.length ? bank.map(optionValue) : ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
-  const image = payload?.map_svg
-    ? `data:image/svg+xml;utf8,${encodeURIComponent(String(payload.map_svg))}`
-    : payload?.map_image_url || '';
+  const image = listeningPicture(payload);
   const authoredHeading = typeof payload?.template?.heading === 'string' ? payload.template.heading.trim() : '';
   const first = Number(questions[0]?.q_num || 0);
   const last = Number(questions.at(-1)?.q_num || first);
   const imageAlt = authoredHeading || `Map or plan for questions ${first}${first === last ? '' : ` to ${last}`}`;
   return <div className={plan ? 'ielts-plan-container' : 'ielts-matching'}>
-    {plan ? <div className="ielts-plan-image">{image ? <img className="ielts-map-rendered" src={image} alt={imageAlt} /> : <p className="ielts-notice">The map for this exercise is unavailable.</p>}</div> : null}
+    {plan ? <div className="ielts-plan-image">{image ? <ExamImage className="ielts-map-rendered" src={image} alt={imageAlt} imageKey={first} /> : <p className="ielts-notice">The map for this exercise is unavailable.</p>}</div> : null}
     {!plan && bank.length ? <div className="ielts-match-bank"><ul className="ielts-match-bank__list">{bank.map((item: any) => <li key={optionValue(item)}><strong>{optionValue(item)}</strong> <InlineText text={optionText(item)} /></li>)}</ul></div> : null}
     <div className={plan ? 'ielts-plan-labels' : 'ielts-match-rows'}>{questions.map((question) => {
       const qNum = Number(question.q_num);
@@ -573,7 +579,7 @@ function Exercise({ exercise, answers, saveStates, onAnswer, disabled = false }:
   return <section className="ielts-question-block" data-template-kind={kind}>
     {questions.length ? <div className="ielts-block-header">{first === last ? `Question ${first}` : `Questions ${first}–${last}`}</div> : null}
     {instructionParts.length ? <div className="ielts-instruction">{instructionParts.map((part: any, index: number) => <p className={part.role ? `is-${part.role}` : undefined} key={index}><InlineText text={part.text} /></p>)}</div> : null}
-    {supportingVisual ? <figure className="listening-next-supporting-visual"><img className="ielts-map-rendered" src={supportingVisual} alt={supportingVisualAlt} /></figure> : null}
+    {supportingVisual ? <figure className="listening-next-supporting-visual"><ExamImage className="ielts-map-rendered" src={supportingVisual} alt={supportingVisualAlt} imageKey={first} /></figure> : null}
     {content}
     {hasGapInputs ? <p className="lr-telex-hint" role="status">{showTelexHint ? TELEX_WARNING_TEXT : ''}</p> : null}
     {/* Shown only once a save has failed: while one runs the line pushed the next group away from the learner's tap,
@@ -2049,7 +2055,7 @@ export function ListeningTestSession() {
       const refreshed = normalizeListeningTest(await window.api.get(params.adminPreview
         ? `/admin/listening/tests/${encodeURIComponent(params.testId)}/player-preview`
         : withQuery(`/api/listening/tests/${encodeURIComponent(params.testId)}`, [
-          ['class_item', params.classItem],
+          ['class_item', params.classItem], ['sitting_id', params.sittingId],
         ])));
       const offset = params.adminPreview ? 0 : params.sittingId || mediaOffset == null
         ? await resolveAudioOffset(attempt!, refreshed)
@@ -2082,6 +2088,25 @@ export function ListeningTestSession() {
     window.addEventListener('online', online);
     return () => window.removeEventListener('online', online);
   }, [audioError, retryAudio]);
+
+  /** EXAM-IMAGE-LOAD-FAIL-1: a fresh address for one picture. A plain read of the paper; only the address is used. */
+  const attemptId = attempt?.attempt_id || null;
+  const attemptSittingId = attempt?.mock_sitting_id || params?.sittingId || null;
+  const refreshImage = useCallback(async (qNum?: number): Promise<string | null> => {
+    if (!params || !qNum) return null;
+    const path = params.adminPreview
+      ? `/admin/listening/tests/${encodeURIComponent(params.testId)}/player-preview`
+      : withQuery(`/api/listening/tests/${encodeURIComponent(params.testId)}`, [
+        ['class_item', params.classItem], ['sitting_id', attemptSittingId], ['attempt_id', attemptId],
+      ]);
+    const fresh = normalizeListeningTest(await boundedExamSave(
+      (signal: AbortSignal) => window.api.getWith(path, {}, { noRedirect: true, signal }), EXAM_READ_DEADLINE_MS,
+    ));
+    const row = listeningQuestions(fresh).find((entry: any) => Number(entry.question?.q_num) === qNum);
+    return row ? listeningPicture(row.exercise?.payload) || null : null;
+  }, [attemptId, attemptSittingId, params]);
+  const imageRoom = { refresh: refreshImage, closed: phase !== 'inprogress' || Boolean(closedElsewhere) };
+  const imageScope = `${user?.id || ''}:${attemptId || ''}`;
 
   const allQuestions = useMemo(() => listeningQuestions(testData), [testData]);
   const mockQuestionNumbers = useMemo(
@@ -2890,14 +2915,14 @@ export function ListeningTestSession() {
         waitReason: leaseResuming ? LEASE_UNSETTLED_MESSAGE : undefined, closedReason: leaseClosed ? LEASE_CLOSED_MESSAGE : undefined,
         holdsWork: () => unsentInCopy().length > 0 || (leaseStateRef.current === 'ready' && askingForLease()), divergences, onTakeOver: () => { void takeOverLease(); }, onResolve: resolveLeaseChoice }}
       submit={{ outcome: roomSubmit.outcome, message: roomSubmit.message, onSubmit: submitRoom, onRetry: retryRoomSubmit }}
-      renderSection={(sectionNum: number) => <div onFocusCapture={(event) => {
+      renderSection={(sectionNum: number) => <ExamImageProvider {...imageRoom} scope={`${imageScope}:${sectionNum}`}><div onFocusCapture={(event) => {
         const target = (event.target as HTMLElement).closest<HTMLElement>('[data-q-num]');
         const qNum = Number(target?.dataset.qNum || 0);
         if (qNum) setCurrentQuestion(qNum);
       }}>{sections.filter((section: any) => Number(section.section_num) === sectionNum).map((section: any) => <section className="ielts-section" key={section.section_num}>
         <div className="ielts-section-label">PART {section.section_num}</div><h2 className="ielts-section-title">{questionRange(section)}</h2>
         {(section.exercises || []).map((exercise: any, index: number) => <Exercise key={exercise.id || index} exercise={exercise} answers={answers} saveStates={saveStates} disabled={leaseLocked || leaseLost || Boolean(closedElsewhere)} onAnswer={(q: number, v: string) => { if (canWriteRef.current && !closedElsewhereRef.current) updateAnswer(q, v); }} />)}
-      </section>)}</div>}
+      </section>)}</div></ExamImageProvider>}
       onStartFresh={() => { void startFreshIfAllowed(); }}
       onResume={resume}
       onReload={() => { void bootWithRecovery(); }}
@@ -3047,7 +3072,7 @@ export function ListeningTestSession() {
           </div>
           {audioElement}
         </section>
-        <div className="ielts-test-paper" id="listening-paper" onFocusCapture={(event) => {
+        <ExamImageProvider {...imageRoom} scope={`${imageScope}:${activeSection}`}><div className="ielts-test-paper" id="listening-paper" onFocusCapture={(event) => {
           if (jumpFocusRef.current) return;
           const target = (event.target as HTMLElement).closest<HTMLElement>('[data-q-num]');
           const qNum = Number(target?.dataset.qNum || 0);
@@ -3055,7 +3080,7 @@ export function ListeningTestSession() {
         }}>{sections.filter((section: any) => Number(section.section_num) === activeSection).map((section: any) => <section className="ielts-section" key={section.section_num}>
           <div className="ielts-section-label">PART {section.section_num}</div><h2 className="ielts-section-title">{questionRange(section)}</h2>
           {(section.exercises || []).map((exercise: any, index: number) => <Exercise key={exercise.id || index} exercise={exercise} answers={answers} saveStates={saveStates} disabled={nonRoomLocked} onAnswer={updateAnswer} />)}
-        </section>)}</div>
+        </section>)}</div></ExamImageProvider>
         <footer className="listening-next-palette" role="navigation" aria-label="Question palette">
           <div className="listening-next-palette-groups">{sections.map((section: any) => {
             const sectionNum = Number(section.section_num);

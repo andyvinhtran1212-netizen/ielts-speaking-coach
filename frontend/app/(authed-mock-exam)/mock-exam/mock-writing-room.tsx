@@ -7,6 +7,7 @@
 // after 400 characters, 5 s retries up to 6) and the copy.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 
+import { ExamImage, type ExamImageRefresh } from '@/components/exam-room/exam-image';
 import type { ExamRoomSaveStatus } from '@/components/exam-room/types';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
@@ -42,6 +43,8 @@ export interface MockWritingRoomProps {
   register(bridge: MockWritingBridge | null): void;
   saveWriting(body: { task1_text: string; task2_text: string }, opts: { keepalive?: boolean; signal?: AbortSignal }): Promise<unknown>;
   onSaveStatus(status: ExamRoomSaveStatus): void;
+  /** Fresh address of the Task 1 chart when it does not load. */
+  refreshImage?: ExamImageRefresh;
   /** Tests only. */
   storage?: Storage | null;
 }
@@ -409,7 +412,7 @@ export function MockWritingRoom(props: MockWritingRoomProps) {
         <section className={`${styles.pane} ${styles.prompt}`} aria-label="Question" tabIndex={0}>
           <h2 className={styles.promptTitle}>{prompt?.title || current.label}</h2>
           <div className={styles.promptText}>{prompt?.promptText || MOCK_WRITING_COPY.noPrompt(current.label)}</div>
-          {current.kind === 'task1' && prompt?.promptImageUrl ? <img className={styles.chart} src={prompt.promptImageUrl} alt="Task 1 chart or illustration" /> : null}
+          {current.kind === 'task1' && prompt?.promptImageUrl ? <ExamImage className={styles.chart} src={prompt.promptImageUrl} alt="Task 1 chart or illustration" refresh={props.refreshImage} closed={props.locked} /> : null}
           {current.kind === 'task1' && prompt?.promptImageLookupFailed ? <Notice className={styles.chartFailed} kind="warning" lang="en">{MOCK_WRITING_COPY.imageFailed}</Notice> : null}
         </section>
         <section className={`${styles.pane} ${styles.editor}`} aria-label="Your answer">
