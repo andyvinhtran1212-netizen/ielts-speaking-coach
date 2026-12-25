@@ -813,7 +813,7 @@ def _mini_multi_and_matching_pack(*, q1_ans="B", q2_ans="D", q3_ans="C", q4_ans=
 
 def test_matching_and_mcq_multi_fulltest_fixture_validates_shared_bank():
     # Clean pack with mcq_multi (B, D) and matching (C, A, E) against bank A-E passes.
-    qp, sol, tim = _mini_multi_and_matching_pack(q1_ans="B, D", q2_ans="D", q3_ans="C", q4_ans="A", q5_ans="E")
+    qp, sol, tim = _mini_multi_and_matching_pack(q1_ans="B, D", q2_ans="B, D", q3_ans="C", q4_ans="A", q5_ans="E")
     clean = imp.parse_fulltest(qp, sol, tim)
     assert clean.ok, clean.errors
 

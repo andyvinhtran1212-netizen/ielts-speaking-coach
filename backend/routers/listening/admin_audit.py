@@ -519,8 +519,12 @@ async def admin_edit_exercise_question(
             questions[q_idx] = q_obj
         changed.append("options")
 
+    orig_answer = None
+    orig_alternatives = None
     if a_idx is not None:
         ans = dict(answers[a_idx])
+        orig_answer = ans.get("answer")
+        orig_alternatives = ans.get("alternatives")
         if body.answer is not None:
             ans["answer"] = body.answer; changed.append("answer")
         if body.alternatives is not None:
@@ -617,6 +621,22 @@ async def admin_edit_exercise_question(
                 422,
                 f"Đáp án nằm ngoài lựa chọn cho câu {clip_user_value(bad_q_nums, 64)}: {clip_user_value(details, 200)}.",
             )
+
+    if payload.get("template_kind") == "mcq_multi" and a_idx is not None:
+        answer_changed = body.answer is not None and body.answer != orig_answer
+        alts_changed = (
+            body.alternatives is not None
+            and (body.alternatives or []) != (orig_alternatives or [])
+        )
+        edited_ans = answers[a_idx]
+        if edited_ans.get("scoring") != "self_check" and (answer_changed or alts_changed):
+            form_err = listening_fulltest_import.mcq_multi_answer_form_error(
+                edited_ans.get("answer"),
+                edited_ans.get("alternatives"),
+                len(answers),
+            )
+            if form_err:
+                raise HTTPException(422, form_err)
 
     payload["questions"] = questions
     payload["answers"] = answers
