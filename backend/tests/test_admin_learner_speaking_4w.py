@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -11,13 +10,16 @@ from fastapi import HTTPException, Response
 
 from routers import admin_learner_profile as admin_mod
 from routers import speaking_insights as learner_mod
+from services.admin_learner_directory import Person
 from tests.test_speaking_progress_4w import _FakeDB, _mark, _session
 
 _NOW = datetime(2026, 4, 29, 5, 0, tzinfo=timezone.utc)
 
 
-def _person(ref: str = "u-1", user_id: str | None = "u-1"):
-    return SimpleNamespace(ref=ref, user_id=user_id, student_id="s-1")
+def _person(ref: str = "u-1", user_id: str | None = "u-1") -> Person:
+    user = {"id": user_id} if user_id is not None else None
+    student_id = ref if (user_id is None and ref) else "s-1"
+    return Person(user=user, student={"id": student_id})
 
 
 class _FixedDatetime(datetime):
