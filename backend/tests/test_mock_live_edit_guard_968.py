@@ -251,7 +251,9 @@ def test_count_failure_raises_503_and_leaves_exam_unchanged(monkeypatch: pytest.
 def test_update_exam_route_maps_409_and_503(monkeypatch: pytest.MonkeyPatch) -> None:
     from fastapi import FastAPI
 
-    app = FastAPI()
+    import main
+
+    app = FastAPI(exception_handlers=main.app.exception_handlers)
     app.include_router(admin_mock_exams.router)
 
     async def _fake_admin(_auth=None):
@@ -285,4 +287,5 @@ def test_update_exam_route_maps_409_and_503(monkeypatch: pytest.MonkeyPatch) -> 
     assert r409.status_code == 409
     assert "Kỳ này còn 2 em đang thi" in r409.text
     assert r503.status_code == 503
-    assert "Chưa kiểm được kỳ có người đang thi không" in r503.text
+    assert r503.json()["detail"]["error_code"] == "live_edit_check_unavailable"
+    assert r503.json()["detail"]["message"] == "Chưa kiểm được kỳ có người đang thi không. Thử lại."

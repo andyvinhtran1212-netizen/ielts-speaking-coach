@@ -50,6 +50,7 @@ from services import mock_exam_display_state as display_svc
 from services import mock_exam_modes
 from services import mock_exam_service as svc
 from services import mock_review_workflow as wf
+from services.errors import safe_error
 
 router = APIRouter(prefix="/admin/mock-exams", tags=["admin-mock-exams"])
 logger = logging.getLogger(__name__)
@@ -483,7 +484,12 @@ async def update_exam(
     except svc.SittingConflictError as e:
         raise HTTPException(409, str(e))
     except svc.LiveEditCheckUnavailableError as e:
-        raise HTTPException(503, str(e))
+        # The central handler replaces a plain 5xx text with a generic line; only
+        # the structured detail reaches the admin.
+        raise safe_error(
+            e, status_code=503, error_code="live_edit_check_unavailable",
+            message="Chưa kiểm được kỳ có người đang thi không. Thử lại.",
+        ) from e
     except ValueError as e:
         raise HTTPException(400, str(e))
 
