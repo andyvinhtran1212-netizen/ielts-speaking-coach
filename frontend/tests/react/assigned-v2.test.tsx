@@ -562,3 +562,31 @@ it.each([true, false])('an empty list from a failed read is an error, never "no 
   expect(await screen.findByText('Chưa tải được bài được giao.')).toBeTruthy();
   expect(screen.queryByText(/Bạn chưa vào lớp nào|Giáo viên chưa giao bài nào/)).toBeNull();
 });
+
+// COURSE-TAB-BOUNCE-1 (mục 1029): a class learner never sees the shortcuts of
+// /course, so the vocabulary page is linked here, whatever the read answers.
+it.each([
+  ['with work', () => payload(MIXED)],
+  ['in a class, no work', () => payload([])],
+  ['without a class', () => payload([], { has_class: false })],
+  ['work not readable', () => payload([], { degraded: ['items'] })],
+])('one link to "Từ vựng của bạn": %s', async (_case, body) => {
+  mount(body());
+  const links = await screen.findAllByRole('link', { name: /Từ vựng của bạn/ });
+  expect(links.map((link) => link.getAttribute('href'))).toEqual(['/vocabulary/hub']);
+  expect(get).toHaveBeenCalledTimes(1);
+});
+
+it('the vocabulary link waits for the first answer, and stays when the whole read fails', async () => {
+  let fail: (error: Error) => void = () => undefined;
+  mount(null);
+  cleanup();
+  get = vi.fn(() => new Promise((_resolve, reject) => { fail = reject; }));
+  Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith: get, post } });
+  render(<AssignedV2 accountId="learner-1" />);
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole('link', { name: /Từ vựng của bạn/ })).toBeNull();
+  await act(async () => { fail(new Error('offline')); });
+  await screen.findByText('Chưa tải được bài được giao.');
+  expect(screen.getAllByRole('link', { name: /Từ vựng của bạn/ })).toHaveLength(1);
+});

@@ -68,6 +68,8 @@ import styles from './assigned-v2.module.css';
 import { TeacherNote } from './teacher-note';
 
 const CLASS_HREF = liveHref({ href: '/course/class', today: null });
+/** The learner's own vocabulary page (sets of the class, words due). /practice may not list it (FR-079). */
+const MY_VOCABULARY_HREF = liveHref({ href: '/vocabulary/hub', today: null });
 const ACTIVATE_HREF = liveHref({ href: '/activate', today: null });
 const PRACTICE_HREF = liveHref({ href: '/practice', today: '/speaking' }) ?? '/speaking';
 const LIBRARY_HREF = liveHref({ href: '/library', today: null });
@@ -428,6 +430,12 @@ export function AssignedV2({ accountId }: { accountId: string }) {
             {owned?.hasClass && CLASS_HREF ? <a className={styles.card} href={CLASS_HREF}>Buổi học và tài liệu lớp</a> : null}
           </nav>
           {body}
+          {MY_VOCABULARY_HREF && (owned || phase.kind === 'error') ? (
+            <a className={styles.resourceCard} href={MY_VOCABULARY_HREF}>
+              <span className={styles.resourceTitle}>Từ vựng của bạn</span>
+              <span className={styles.resourceLead}>Ôn từ đã lưu và luyện từ theo chủ đề.</span>
+            </a>
+          ) : null}
         </div>
       </LearnerFrame>
     </div>
