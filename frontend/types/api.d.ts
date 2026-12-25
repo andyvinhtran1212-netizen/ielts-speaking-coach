@@ -10987,9 +10987,9 @@ export interface paths {
         post?: never;
         /**
          * Admin Delete Map Image
-         * @description Sprint 13.5.6 — remove the generated map image so the admin can
-         *     regenerate with a different model or a refined description. Both
-         *     the Storage object and the payload metadata are cleared.
+         * @description Mục 941 · D-1215 — unlink the map image metadata from the exercise payload
+         *     so the admin can upload a replacement. The Storage object is intentionally
+         *     kept because in-progress/historical attempt snapshots may still reference it.
          */
         delete: operations["admin_delete_map_image_admin_listening_exercises__exercise_id__map_image_delete"];
         options?: never;
@@ -11559,12 +11559,12 @@ export interface paths {
         post?: never;
         /**
          * Admin Delete Diagram Image
-         * @description Sprint 20.14f-α — remove the diagram image so the admin can
-         *     re-upload (e.g. after a new render). Both the Storage object and
-         *     the `payload.template.image_*` metadata are cleared.
+         * @description Mục 941 · D-1215 — unlink the `payload.template.image_*` metadata so the
+         *     admin can re-upload. The Storage object is intentionally kept because
+         *     other questions and historical attempt snapshots may still reference it.
          *
          *     Status codes:
-         *       • 200 — deleted (or no-op if no image was present)
+         *       • 200 — unlinked (or no-op if no image was present)
          *       • 404 — question_id not found
          *       • 422 — wrong question_type
          */
