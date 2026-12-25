@@ -31,6 +31,9 @@ import {
 import { COURSE_TITLE, COURSE_TITLE_META, SAVE_NOTE_IDLE } from './course-copy';
 import { LiveCourseAccount } from './live-account';
 
+// The default message says to reload the page; here the way back is a button.
+const SLOW_SERVER = { message: 'Máy chủ trả lời lâu quá.' };
+
 // Nút/link hành động của màn lỗi nằm NGOÀI `#cx-error` (PC-J328), nên ghi lại
 // câu lỗi không còn tự xoá chúng: gỡ cùng lúc khi báo lỗi mới hay khi phiên
 // chạy này bị huỷ, để lượt chạy sau không mang theo nút của lượt trước.
@@ -962,10 +965,10 @@ export function CourseBehavior() {
           box.innerHTML = '<p class="cx-empty">Đang dựng phần tự review…</p>';
           reportLoad = (async () => {
             try {
-              const d = await courseApi.get<{ stale?: boolean }>('/api/quiz/course/report?bank_id='
+              const d = await withDeadline(courseApi.get<{ stale?: boolean }>('/api/quiz/course/report?bank_id='
                 + encodeURIComponent(bankId!)
                 + (runner.reviewOnly && requestedItem
-                  ? '&class_item=' + encodeURIComponent(requestedItem) : ''));
+                  ? '&class_item=' + encodeURIComponent(requestedItem) : '')), SLOW_SERVER);
               // Nếu người học bắt đầu lượt mới khi request còn đang bay, phần
               // review của lượt cũ không được sống lại sau khi đã bị dọn.
               // Đổi tài khoản thì lượt này đã bị huỷ và khối đã về rỗng; báo
@@ -1119,7 +1122,7 @@ export function CourseBehavior() {
         box.innerHTML = '<p class="cx-empty">Đang tải bài đọc đã nộp…</p>';
         try {
           // Nothing else is on screen now: a read that never answers must end too.
-          await withDeadline(reading.review());
+          await withDeadline(reading.review(), SLOW_SERVER);
           if (disposed) return;
           renderReading();
         } catch (err: any) {
@@ -1175,13 +1178,14 @@ export function CourseBehavior() {
         const st = $('cx-stage'); if (st) st.hidden = true;
         window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
         try {
-          await listening.refreshAudio();
+          // Each wait has its own limit: two slow answers in a row still open the page.
+          await withDeadline(listening.refreshAudio(), SLOW_SERVER);
           if (disposed) return;
           const completed = runner.reviewOnly
             ? reviewSectionCompleted('listening')
             : (lastVerdict?.sections || [])
               .some((row: any) => row.key === 'listening' && row.completed === true);
-          if (completed && !listening.revealed) await listening.review();
+          if (completed && !listening.revealed) await withDeadline(listening.review(), SLOW_SERVER);
           if (disposed) return;
           renderListening();
         } catch (err: any) {

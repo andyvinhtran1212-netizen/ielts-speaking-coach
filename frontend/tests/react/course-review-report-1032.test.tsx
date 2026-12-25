@@ -52,7 +52,7 @@ beforeEach(() => {
   window.scrollTo = (() => {}) as typeof window.scrollTo;
   Element.prototype.scrollIntoView = () => {};
 });
-afterEach(() => { cleanup(); window.history.replaceState({}, '', '/'); });
+afterEach(() => { vi.useRealTimers(); cleanup(); window.history.replaceState({}, '', '/'); });
 
 it('the report opens without a tap, from one read, next to the button that goes to it', async () => {
   await open([MCQ, ESSAY]);
@@ -126,17 +126,76 @@ it.each([['reading', 'cr-back'], ['listening', 'cl-back']])('while the exercise 
   expect(shown()).not.toContain(`cx-${part}`);
 });
 
-it('a handed-in reading that never answers gives the way back after the deadline', async () => {
+// COURSE-REVIEW-READ-DEADLINE-1 (1038): these reads are POSTs or hold the screen alone.
+const never = () => new Promise<unknown>(() => {});
+const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+async function openedWithFakeClock() {
   await open([MCQ, ESSAY]);
   await waitFor(() => expect(el('cx-report').dataset.crReady).toBe('1'));
-  post = () => new Promise(() => {});
   vi.useFakeTimers();
-  try {
-    await press('cx-reading-open');
-    expect(shown()).toEqual(['cx-reading']);
-    expect(document.getElementById('cr-back')).toBeNull();
-    await act(async () => { await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS); });
-    await press('cr-back');
-    expect(shown()).toEqual(['cx-done', 'cx-report']);
-  } finally { vi.useRealTimers(); }
+}
+
+it.each([['reading', 'cr-back'], ['listening', 'cl-back']])('a handed-in %s that never answers says so and gives the way back; a late answer changes nothing', async (part, back) => {
+  await openedWithFakeClock();
+  const slow = later();
+  post = () => slow.promise;
+  await press(`cx-${part}-open`);
+  expect(shown()).toEqual([`cx-${part}`]);
+  expect(document.getElementById(back)).toBeNull();
+  await pass(DEFAULT_REQUEST_TIMEOUT_MS);
+  expect(el(`cx-${part}`).textContent).toContain('Máy chủ trả lời lâu quá.');
+  await press(back);
+  expect(shown()).toEqual(['cx-done', 'cx-report']);
+  await act(async () => { slow.done({ result: { submitted_answers: {}, items: [] }, questions: [], tracks: [] }); });
+  await pass(DEFAULT_REQUEST_TIMEOUT_MS);
+  expect(shown()).toEqual(['cx-done', 'cx-report']);
+});
+
+it('the solution of the listening has its own limit, and two answers of 10 s each still open it', async () => {
+  await openedWithFakeClock();
+  post = (path) => (path.includes('-solution') ? never() : Promise.resolve({ tracks: [], questions: [] }));
+  await press('cx-listening-open');
+  await pass(DEFAULT_REQUEST_TIMEOUT_MS);
+  expect(el('cx-listening').textContent).toContain('Máy chủ trả lời lâu quá.');
+  await press('cl-back');
+  const calls = asked.length;
+  post = () => new Promise((r) => { setTimeout(() => r({ result: { submitted_answers: {}, items: [] }, questions: [], tracks: [] }), 10_000); });
+  await press('cx-listening-open');
+  await pass(10_000);
+  expect(asked.length).toBe(calls + 2);
+  await pass(10_000);
+  expect(el('cx-listening').textContent).not.toContain('Máy chủ trả lời lâu quá.');
+  expect(el('cx-listening').textContent).not.toContain('Đang làm mới audio');
+  expect(shown()).toEqual(['cx-listening']);
+});
+
+it('a report that never answers says so; pressing again asks again, and the late first answer does not replace it', async () => {
+  const slow = later();
+  report = () => slow.promise;
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  await open([MCQ, ESSAY]);
+  expect(reportReads()).toBe(1);
+  await pass(DEFAULT_REQUEST_TIMEOUT_MS);
+  expect(el('cx-report').textContent).toBe('Chưa đọc được phần tự review: Máy chủ trả lời lâu quá. Bấm lại để thử lại.');
+  report = async () => REPORT;
+  await press('cx-see-report');
+  expect(reportReads()).toBe(2);
+  expect(el('cx-report').dataset.crReady).toBe('1');
+  const drawn = el('cx-report').innerHTML;
+  await act(async () => { slow.done({ ...REPORT, stale: true }); });
+  expect(el('cx-report').innerHTML).toBe(drawn);
+  expect(el('cx-report').dataset.crReady).toBe('1');
+});
+
+it('a report read short of data is not kept: the next press reads again and shows the full one', async () => {
+  report = async () => ({ ...REPORT, stale: true });
+  await open([MCQ, ESSAY]);
+  await waitFor(() => expect(reportReads()).toBe(1));
+  const short = el('cx-report').innerHTML;
+  expect(el('cx-report').dataset.crReady).toBeUndefined();
+  report = async () => REPORT;
+  await press('cx-see-report');
+  expect(reportReads()).toBe(2);
+  expect(el('cx-report').innerHTML).not.toBe(short);
+  expect(el('cx-report').dataset.crReady).toBe('1');
 });

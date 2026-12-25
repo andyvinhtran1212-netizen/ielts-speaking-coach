@@ -1555,3 +1555,10 @@ The gate of `review_reading_test_attempt` moved, unchanged, into `_require_readi
 |---|---|
 | `frontend/tests/course-behavior-retake.test.mjs`: source has `renderVerdict()` within 180 characters of `cr-back` and `cl-back` | Retired. `frontend/tests/react/course-review-report-1032.test.tsx` presses both buttons: an open exercise asks the server for the verdict again; a handed-in one shows its summary and report |
 | `frontend/tests/course-behavior-retake.test.mjs`: source has `await reading.review()` | Retired: the read now has a deadline. `course-review-report-1032.test.tsx` opens a handed-in reading, lets it fail and lets it hang, and checks what the learner sees and the way back |
+
+## COURSE-REVIEW-READ-DEADLINE-1 (D-1340, item 1038) — the report and the listening are opened, not read from source
+
+| Existing check | Disposition |
+|---|---|
+| `frontend/tests/course-behavior-retake.test.mjs`: cuts `showReport` out of the source and runs it: a stale report is not kept | Retired: the cut-out cannot see the new import. `frontend/tests/react/course-review-report-1032.test.tsx` opens the real page: a stale report is read again on the next press, and one that never answers says so and can be asked again |
+| `frontend/tests/course-behavior-retake.test.mjs`: source has `await listening.review()` | Retired: the read now has a deadline. The same file lets the audio and the solution hang, checks the message and the way back, and opens a listening whose two answers take 10 s each |
