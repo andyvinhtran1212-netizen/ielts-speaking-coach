@@ -5,7 +5,7 @@
 // live (`liveHref`), so no answer points at a 404.
 
 /**
- * @typedef {{ id: string, q: string, a: string, link?: string, href?: string }} HelpItem
+ * @typedef {{ id: string, q: string, a: string, keys?: string, link?: string, href?: string }} HelpItem  `keys`: search words, never shown
  * @typedef {{ id: string, name: string, items: readonly HelpItem[] }} HelpGroup
  */
 
@@ -41,6 +41,7 @@ export const HELP_GROUPS = Object.freeze([
       },
       {
         id: 'da-chuyen-khoan-chua-mo',
+        keys: 'đơn chờ xác nhận bao lâu thì mở chưa vào được khoá',
         q: 'Đã chuyển khoản mà khoá chưa mở?',
         a: 'Mở “Đơn đăng ký của tôi” để xem đơn đang ở bước nào. Chuyển sai số tiền hoặc sai nội dung thì đơn chuyển sang “Cần bổ sung” kèm hướng dẫn.',
         link: 'Đơn đăng ký của tôi',
@@ -48,11 +49,13 @@ export const HELP_GROUPS = Object.freeze([
       },
       {
         id: 'het-han-gia-han',
+        keys: 'gia hạn khoá thêm hạn khoá hết hạn',
         q: 'Khoá hết hạn thì sao? Đăng ký lại ở đâu?',
         a: 'Khi khoá hết hạn, bạn cần đăng ký lại để học tiếp bài trong lộ trình; tiến độ của bạn được giữ. Vào trang của khoá: nếu có nút "Đăng ký lại", bấm và chuyển khoản như lần đầu, khoá mở lại thì bạn học tiếp từ bài đang dở. Nếu không có nút này thì khoá chưa nhận đăng ký lại; đừng chuyển khoản khi chưa tạo được đơn. Nếu không đăng ký lại thì số lượt chấm AI còn lại hết hiệu lực.',
       },
       {
         id: 'gia-han-co-ly-do',
+        keys: 'gia hạn khoá bảo lưu tạm nghỉ',
         q: 'Bận việc, có tạm dừng khoá được không?',
         a: 'Khoá không tự tạm dừng. Nếu bạn ốm, đi thi hoặc bận việc gia đình, hãy nhắn cho chúng tôi, tốt nhất trước ngày hết hạn; mỗi khoá được gia hạn một lần, tối đa 14 ngày.',
         link: 'Liên hệ',
@@ -102,6 +105,7 @@ export const HELP_GROUPS = Object.freeze([
       },
       {
         id: 'het-luot',
+        keys: 'mua thêm lượt chấm thêm lượt',
         q: 'Hết lượt thì sao?',
         a: 'Bạn vẫn học bài giảng và luyện các phần không tính lượt. Lượt của khoá online đi kèm khoá và có hạn dùng; không đăng ký lại thì số lượt còn lại hết hiệu lực theo hạn dùng lượt ghi ở trang khoá (không muộn hơn ngày khoá hết hạn). Học viên lớp offline: liên hệ giáo viên để được cấp thêm.',
       },
@@ -113,6 +117,7 @@ export const HELP_GROUPS = Object.freeze([
     items: [
       {
         id: 'tu-luu-bai',
+        keys: 'mất bài đang viết lưu nháp thoát giữa chừng',
         q: 'Bài đang viết có tự lưu không?',
         a: 'Có. Bài Writing tự lưu nháp khi bạn gõ.',
       },
@@ -141,11 +146,13 @@ export const HELP_GROUPS = Object.freeze([
       },
       {
         id: 'bai-lop-chua-co-diem',
+        keys: 'bao lâu có điểm bao giờ có kết quả chưa thấy điểm chờ chấm trả bài',
         q: 'Vì sao bài của lớp chưa có điểm?',
         a: 'Bài Writing của lớp offline được AI chấm rồi giáo viên duyệt mới trả. Trong lúc đó phiếu ghi “Chờ giáo viên duyệt” và không hiện điểm. Bài Speaking của lớp được AI chấm và trả ngay.',
       },
       {
         id: 'yeu-cau-cham-lai',
+        keys: 'chấm lại bài điểm sai khiếu nại phúc khảo chấm nhầm sai điểm không đúng',
         q: 'Gửi yêu cầu chấm lại thế nào?',
         a: 'Bài Writing gửi được, sau khi bài đã được trả. Trên phiếu kết quả, bấm “Yêu cầu chấm lại” (bài của lớp) hoặc “Gửi thắc mắc về điểm cho Aver” (bài khoá online) rồi ghi lý do (từ 50 ký tự). Mỗi bài gửi được 1 lần; kết quả xem xét hiện trên phiếu. Bài Speaking hiện chưa có nút này.',
       },
@@ -157,16 +164,25 @@ export const HELP_GROUPS = Object.freeze([
     items: [
       {
         id: 'bi-dang-xuat',
+        keys: 'tự thoát đăng nhập hai máy hai thiết bị 2 máy 2 thiết bị đổi điện thoại máy tính',
         q: 'Vì sao tôi bị đăng xuất?',
         a: 'Mỗi tài khoản học viên chỉ dùng trên một thiết bị tại một thời điểm. Khi đăng nhập ở thiết bị mới, bạn được hỏi trước; chọn “Tiếp tục ở đây” thì thiết bị cũ đăng xuất. Nếu thiết bị cũ đang làm bài có giờ, thiết bị mới phải chờ bài kết thúc; bạn không bị đẩy ra giữa bài.',
       },
       {
         id: 'nhap-ma-kich-hoat',
+        keys: 'mã lớp không vào được lớp code không có mã chưa có mã',
         q: 'Nhập mã kích hoạt của lớp ở đâu?',
         a: 'Mã của lớp được nhập ở lần đăng nhập đầu tiên, khi tài khoản chưa kích hoạt. Nếu tài khoản đã kích hoạt mà bạn cần thêm khoá của lớp, hãy nhắn giáo viên.',
       },
       {
+        id: 'quen-mat-khau',
+        keys: 'mất mật khẩu đổi mật khẩu lấy lại đặt lại',
+        q: 'Quên mật khẩu thì làm thế nào?',
+        a: 'Aver không dùng mật khẩu riêng: bạn đăng nhập bằng tài khoản Google. Nếu quên mật khẩu Google, bạn lấy lại ở trang đăng nhập của Google, rồi quay lại đây đăng nhập như thường.',
+      },
+      {
         id: 'doi-email',
+        keys: 'đổi gmail đổi tài khoản google',
         q: 'Đổi email đăng nhập được không?',
         a: 'Hiện bạn chưa tự đổi được email đăng nhập trên web. Nếu không đăng nhập được, hãy liên hệ chúng tôi.',
         link: 'Liên hệ',
@@ -180,16 +196,19 @@ export const HELP_GROUPS = Object.freeze([
     items: [
       {
         id: 'khong-nhan-micro',
+        keys: 'mic không hoạt động không nghe không nói được không thu âm được không ghi âm được cho phép quyền micro bị lỗi hỏng điện thoại máy tính',
         q: 'Trình duyệt không nhận micro',
         a: 'Bấm biểu tượng ổ khoá cạnh thanh địa chỉ, cho phép micro rồi tải lại trang. Dùng Chrome, Edge hoặc Safari bản mới; đóng ứng dụng khác đang dùng micro như Zoom, Meet.',
       },
       {
         id: 'khong-nghe-listening',
+        keys: 'audio không phát được mất tiếng không có tiếng file nghe không chạy',
         q: 'Không nghe được âm thanh bài Listening',
         a: 'Kiểm tra âm lượng máy và tai nghe, rồi tải lại trang. Mạng chậm thì chờ thanh tải đầy rồi mới bấm phát.',
       },
       {
         id: 'ghi-am-re',
+        keys: 'thu âm nhỏ ồn mic tiếng không rõ',
         q: 'Ghi âm Speaking bị rè hoặc quá nhỏ',
         a: 'Để micro cách miệng khoảng một gang tay, tránh quạt và chỗ ồn. Thử ghi một câu ngắn rồi nghe lại trước khi vào bài.',
       },

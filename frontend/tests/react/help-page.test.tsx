@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { HelpPage } from '@/app/(authed-v2-help)/help/help-page';
+import { HELP_GROUPS } from '@/lib/help-faq.mjs';
 
 afterEach(() => {
   cleanup();
@@ -85,5 +86,29 @@ describe('/help', () => {
     fireEvent.click(change);
     expect(within(change.closest('li')!).getByRole('link', { name: 'Điều khoản hoàn tiền' }).getAttribute('href'))
       .toBe('/terms#hoan-tien');
+  });
+
+  it('typed words open the answer, and hidden search words never show (HELP-SEARCH-PLAIN-WORDS-1)', () => {
+    render(<HelpPage />);
+    const search = screen.getByLabelText('Tìm trong Trợ giúp');
+    const everyKey = HELP_GROUPS.flatMap((g) => g.items.flatMap((it) => (it.keys ? [it.keys] : [])));
+    expect(everyKey.length).toBeGreaterThan(0);
+    const expectNoKeys = () => {
+      for (const keys of everyKey) expect(document.body.innerHTML).not.toContain(keys);
+    };
+    for (const toggle of screen.getAllByRole('button', { expanded: false })) fireEvent.click(toggle);
+    expectNoKeys();
+
+    for (const [query, question] of [
+      ['micro không nghe', 'Trình duyệt không nhận micro'],
+      ['chấm lại bài', 'Gửi yêu cầu chấm lại thế nào?'],
+      ['quên mật khẩu', 'Quên mật khẩu thì làm thế nào?'],
+    ]) {
+      fireEvent.change(search, { target: { value: query } });
+      expect(screen.getByRole('button', { name: question }).getAttribute('aria-expanded')).toBe('true');
+      expectNoKeys();
+    }
+    fireEvent.change(search, { target: { value: 'zzqx' } });
+    expect(screen.getByRole('heading', { name: 'Chưa có câu trả lời cho “zzqx”' })).toBeTruthy();
   });
 });

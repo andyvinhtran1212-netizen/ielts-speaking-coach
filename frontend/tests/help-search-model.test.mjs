@@ -249,3 +249,39 @@ describe('BUY-FOR-OTHERS-MINOR-CLASS-1 part A (D-322): registering a course for 
     assert.equal(new Set(all).size, all.length);
   });
 });
+
+describe('HELP-SEARCH-PLAIN-WORDS-1 (D-1160): plain typed words find the answer', () => {
+  const found = (query) => filterHelp(HELP_GROUPS, query).groups.flatMap((g) => g.items.map((it) => it.id));
+
+  for (const [query, id] of [
+    ['micro không nghe', 'khong-nhan-micro'],
+    ['mic không hoạt động', 'khong-nhan-micro'],
+    ['không thu âm được', 'khong-nhan-micro'],
+    ['gia hạn khoá', 'het-han-gia-han'],
+    ['thêm lượt chấm', 'het-luot'],
+    ['điểm sai', 'yeu-cau-cham-lai'],
+    ['chấm lại bài', 'yeu-cau-cham-lai'],
+    ['bao lâu có điểm', 'bai-lop-chua-co-diem'],
+    ['mất bài đang viết', 'tu-luu-bai'],
+    ['xác nhận đơn', 'da-chuyen-khoan-chua-mo'],
+    ['tôi muốn gia hạn', 'het-han-gia-han'],
+    ['quên mật khẩu', 'quen-mat-khau'],
+    ['không có mã', 'nhap-ma-kich-hoat'],
+    ['điểm không đúng', 'yeu-cau-cham-lai'],
+  ]) {
+    test(`"${query}" finds ${id}`, () => {
+      const ids = found(query);
+      assert.ok(ids.includes(id), `got: ${ids.join(', ') || 'nothing'}`);
+    });
+  }
+
+  test('"không có mã" does not lead to the password answer, nor "điểm không đúng" to the sign-out one', () => {
+    assert.ok(!found('không có mã').includes('quen-mat-khau'));
+    assert.ok(!found('điểm không đúng').includes('bi-dang-xuat'));
+  });
+
+  test('accents do not matter, and an unknown word still finds nothing', () => {
+    assert.deepEqual(found('cham lai bai'), found('chấm lại bài'));
+    assert.deepEqual(found('zzqx'), []);
+  });
+});
