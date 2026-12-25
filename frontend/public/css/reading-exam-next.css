@@ -264,6 +264,17 @@
   z-index: auto;
 }
 
+/* The headings box still sticks. lib/reading-headings-box.mjs measures it: a
+   question reached by number or by Tab stops below the box, and the box lets go
+   when it would leave no room for one. */
+.reading-next-player-page .exam-questions__group[data-headings-box] :is(.exam-q, .exam-q__select) {
+  scroll-margin-top: var(--reading-headings-clearance, 0);
+}
+.reading-next-player-page .exam-questions__group[data-headings-box="static"] .exam-headings-box {
+  position: static;
+  z-index: auto;
+}
+
 .reading-next-match-matrix {
   width: 100%;
   min-width: 560px;

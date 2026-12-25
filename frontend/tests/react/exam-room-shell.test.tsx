@@ -440,6 +440,45 @@ describe('submit (FR-010, FR-014, FR-034)', () => {
     expect(screen.getByText('Answers not saved yet')).toBeTruthy();
   });
 
+  // Mục 1036: the words next to the button used to push the bar to a second row on every answer.
+  it('while an answer is saving, the reason next to Submit is for screen readers only', () => {
+    const reason = () => document.getElementById(screen.getByRole('button', { name: 'Submit test' }).getAttribute('aria-describedby')!)!;
+    const hidden = () => /srOnly/.test(reason().className);
+    for (const viewportWidth of [390, 1280]) {
+      render(<ExamRoomShell {...base({ viewportWidth, saveStatus: { state: 'saving' } })} />);
+      expect(screen.getByText('Saving…')).toBeTruthy();
+      expect(reason().textContent).toBe('Saving your answers…');
+      expect(hidden()).toBe(true);
+      cleanup();
+    }
+    // One cell still saving while the line above says "Saved at…": the reason must be seen.
+    render(<ExamRoomShell {...base({ questions: qs({ 3: { saveState: 'pending' } }) })} />);
+    expect(screen.getByText(/Saved at/)).toBeTruthy();
+    expect(reason().textContent).toBe('Saving your answers…');
+    expect(hidden()).toBe(false);
+    cleanup();
+    // A bare room's save line scrolls away with the page.
+    render(<ExamRoomShell {...base({ bare: true, saveStatus: { state: 'saving' } })} />);
+    expect(hidden()).toBe(false);
+    cleanup();
+    render(<ExamRoomShell {...base({ saveStatus: { state: 'failed', unsaved: 1, onRetry: vi.fn() } })} />);
+    expect(reason().textContent).toBe('Answers not saved. Press Retry.');
+    expect(hidden()).toBe(false);
+  });
+
+  it('offline: "Waiting for connection" is said once, on the locked button', () => {
+    for (const over of [{}, { bare: true }]) {
+      render(<ExamRoomShell {...base(over)} />);
+      act(() => { window.dispatchEvent(new Event('offline')); });
+      expect(screen.getAllByText('Waiting for connection')).toHaveLength(1);
+      const button = screen.getByRole('button', { name: 'Waiting for connection' }) as HTMLButtonElement;
+      expect(button.disabled).toBe(true);
+      expect(button.getAttribute('aria-describedby')).toBeNull();
+      cleanup();
+      act(() => { window.dispatchEvent(new Event('online')); });
+    }
+  });
+
   it('says "saved and submitted" only when the surface reports confirmed', () => {
     const { rerender } = render(<ExamRoomShell {...base({ timer: { kind: 'countdown', remainingSeconds: 0, onExpire: vi.fn() }, submit: { label: 'Submit test', onSubmit: vi.fn(() => Promise.resolve()), outcome: 'submitting' } })} />);
     expect(panel().getByText('Submitting your answers…')).toBeTruthy();

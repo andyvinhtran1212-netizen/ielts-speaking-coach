@@ -31,6 +31,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { MockPostTestCapture } from '@/components/mock-post-test-capture';
 import { useAttemptReviewFlags } from '@/lib/use-attempt-review-flags';
 import { AttemptReviewFlagStatus } from '@/components/attempt-review-flag-status';
+import { measureHeadingsBox, showFocusedCard, watchHeadingsBox } from '@/lib/reading-headings-box.mjs';
 import { formatReadingPassage } from '@/lib/reading-passage-presentation.mjs';
 import {
   addSpan,
@@ -742,7 +743,9 @@ function QuestionRun({ run, part, answers, saveStates, flagged, flagReady, curre
   const hasFlowingTemplate = FLOWING_COMPLETION_TYPES.has(type)
     && typeof first.payload?.template?.summary_text === 'string';
   const groupedMcq = groupedReadingMcqChoiceCount(run) > 0;
-  return <section className="exam-questions__group" data-question-type={type}>
+  const groupRef = useRef<HTMLElement | null>(null);
+  useEffect(() => (type === 'matching_headings' ? watchHeadingsBox(groupRef.current) : undefined), [type, options.length]);
+  return <section ref={groupRef} className="exam-questions__group" data-question-type={type} onFocus={type === 'matching_headings' ? showFocusedCard : undefined}>
     <div className="exam-questions__instructions exam-questions__instructions--type" data-question-type={type}>
       {readingQuestionInstruction(run, part)}
     </div>
@@ -2140,7 +2143,10 @@ export function ReadingExamSession() {
     if (jumpFrameRef.current != null) cancelAnimationFrame(jumpFrameRef.current);
     jumpFrameRef.current = requestAnimationFrame(() => {
       jumpFrameRef.current = null;
-      document.getElementById(`q-${qNum}`)?.scrollIntoView?.({ block: 'center' });
+      const card = document.getElementById(`q-${qNum}`);
+      // The column may have been on a hidden tab until now, with nothing to measure.
+      measureHeadingsBox(card?.closest('.exam-questions__group'));
+      card?.scrollIntoView?.({ block: 'center' });
       focusQuestionControl(questionFrame(qNum), qNum, focusMode);
     });
   };

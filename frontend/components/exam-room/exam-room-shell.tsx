@@ -537,17 +537,23 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   const phone = width < 768;
   const disconnected = connection.status === 'offline';
 
+  const submitLabel = button?.why === 'offline' ? button.label : submit?.label;
+  // Offline the button itself says why it is locked; twice is once too many.
+  const submitReason = button && button.reason !== submitLabel ? button.reason : null;
+  // The line above already shows "Saving…" on every screen but the bare one, so
+  // here it is only for screen readers: shown, it moves the bar on every answer.
+  const savingShownAbove = !bare && button?.why === 'saving' && saveStatus.state === 'saving';
   const submitNode = submit && button && !outcomeShown ? (
     <span className={styles.submitGroup}>
-      {button.reason ? <span className={styles.reason} id={reasonId}>{button.reason}</span> : null}
+      {submitReason ? <span className={savingShownAbove ? styles.srOnly : styles.reason} id={reasonId}>{submitReason}</span> : null}
       <Button
         variant="primary"
-        aria-describedby={button.reason ? reasonId : undefined}
+        aria-describedby={submitReason ? reasonId : undefined}
         disabled={button.disabled}
         aria-haspopup="dialog"
         onClick={openSubmit}
       >
-        {button.why === 'offline' ? button.label : submit.label}
+        {submitLabel}
       </Button>
     </span>
   ) : null;
