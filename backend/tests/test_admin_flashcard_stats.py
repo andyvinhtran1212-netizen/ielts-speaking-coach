@@ -291,7 +291,8 @@ def test_timeseries_fills_missing_days(monkeypatch):
     return 8 entries (today + previous 7), with `reviews=0` on quiet days."""
     _allow_admin(monkeypatch)
     now_utc = datetime.now(timezone.utc)
-    today = now_utc.date()
+    from services.study_day import vn_now
+    today = vn_now(now_utc).date()
     three_days_ago = (today - timedelta(days=3)).isoformat()
     today_str = today.isoformat()
 
@@ -368,11 +369,17 @@ def test_period_days_flows_into_cutoff(monkeypatch):
     assert out["period_days"] == 7
     assert captured["snapshot_to"] == out["computed_at"]
 
+    from datetime import time as _time
+    from services.study_day import VN_TZ, vn_today
+
     assert captured["cutoff_iso"] is not None, "expected a gte('reviewed_at', cutoff) call"
     cutoff_dt = datetime.fromisoformat(captured["cutoff_iso"])
-    delta = datetime.now(timezone.utc) - cutoff_dt
-    assert timedelta(days=6, hours=23) < delta < timedelta(days=7, hours=1), (
-        f"cutoff was {delta} ago, expected ~7 days"
+    assert cutoff_dt.utcoffset() == timedelta(0)
+    expected_cutoff_utc = datetime.combine(
+        vn_today() - timedelta(days=7), _time.min, tzinfo=VN_TZ
+    ).astimezone(timezone.utc)
+    assert cutoff_dt == expected_cutoff_utc, (
+        f"cutoff was {cutoff_dt.isoformat()}, expected VN midnight {expected_cutoff_utc.isoformat()}"
     )
 
 

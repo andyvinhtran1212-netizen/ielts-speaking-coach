@@ -1225,22 +1225,28 @@ def _fc_compute_all(cutoff_iso: str, days: int) -> dict:
                 biggest = max(rating_dist, key=rating_dist.get)
                 rating_dist[biggest] = round(rating_dist[biggest] + drift, 1)
 
-        week_ago_iso = (now - timedelta(days=7)).isoformat()
-        week_logs = [l for l in log_data if (l.get("reviewed_at") or "") >= week_ago_iso]
+        from services.study_day import VN_TZ, parse_utc, vn_now
+
+        today = vn_now(now).date()
+        week_ago_dt = now - timedelta(days=7)
+        week_logs = [
+            l for l in log_data
+            if (parsed := parse_utc(l.get("reviewed_at"))) is not None and parsed >= week_ago_dt
+        ]
         week_users = {l["user_id"] for l in week_logs if l.get("user_id")}
         avg_reviews_per_user = (
             round(len(week_logs) / len(week_users), 1) if week_users else 0.0
         )
 
-        # Daily Active Users averaged across the period.  defaultdict(set) so
-        # one user reviewing twice on the same day still counts as 1 DAU that day.
+        # Daily Active Users averaged across the period, grouped by Vietnam study day
+        # (Asia/Ho_Chi_Minh, UTC+7) so 00:00–07:00 VN lands on today's column.
         dau_map: dict[str, set[str]] = _defaultdict(set)
         daily_counts: dict[str, int] = _defaultdict(int)
         for log in log_data:
-            ts = log.get("reviewed_at") or ""
+            parsed = parse_utc(log.get("reviewed_at"))
             uid = log.get("user_id")
-            if ts:
-                day_key = ts[:10]
+            if parsed is not None:
+                day_key = parsed.astimezone(VN_TZ).date().isoformat()
                 daily_counts[day_key] += 1
                 if uid:
                     dau_map[day_key].add(uid)
@@ -1272,7 +1278,6 @@ def _fc_compute_all(cutoff_iso: str, days: int) -> dict:
         else:
             top_words = []
 
-        today = now.date()
         series = []
         for i in range(days, -1, -1):
             d = (today - timedelta(days=i)).isoformat()
@@ -1314,7 +1319,11 @@ async def admin_flashcard_stats(
     """Aggregate flashcard usage metrics for the admin dashboard."""
     await require_admin(authorization)
 
-    cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    from services.study_day import VN_TZ, vn_today
+    from datetime import time as _time
+
+    cutoff_day = vn_today() - timedelta(days=days)
+    cutoff_iso = datetime.combine(cutoff_day, _time.min, tzinfo=VN_TZ).astimezone(timezone.utc).isoformat()
     return await asyncio.to_thread(_fc_compute_all, cutoff_iso, days)
 
 
