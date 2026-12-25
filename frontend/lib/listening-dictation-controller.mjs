@@ -37,6 +37,8 @@ export function dictationErrorMessage(error) {
   if (message === 'empty-dictation-sections') {
     return 'Bài này chưa có lời bài nghe nên chưa chép chính tả được. Bạn vẫn làm bài nghe này như bình thường.';
   }
+  // The request ran out of time (`boundedExamSave`): its message is a code, not a sentence.
+  if (Number(error?.status) === 408) return 'Kiểm tra kết nối và thử lại.';
   return /^invalid-dictation-|^dictation-/.test(message)
     ? 'Không xác minh được dữ liệu chấm đã lưu. Hãy tải lại hoặc mở lại liên kết bài.'
     : message;

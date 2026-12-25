@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation';
 import type { components } from '@/types/api';
 
 import { useAuth } from '@/lib/auth/auth-provider';
+import { boundedExamFlush, boundedExamSave, EXAM_PRE_SUBMIT_DEADLINE_MS, EXAM_READ_DEADLINE_MS } from '@/lib/exam-save-deadline.mjs';
 import { DictationComparison } from '@/components/dictation-evidence';
 import { coreOperationHeaders, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
 import { corePlayerRouteRetired } from '@/lib/core-player-affinity.mjs';
@@ -303,7 +304,7 @@ export function useListeningDictationSession() {
 
   const confirmReceipt = useCallback(async (receipt: any, selected: any, run: number) => {
     const canonical = normalizeDictationReceiptReport(
-      await window.api.get(`/api/listening/tests/dictation/session/by-request/${encodeURIComponent(receipt.requestId)}`),
+      await boundedExamSave(() => window.api.get(`/api/listening/tests/dictation/session/by-request/${encodeURIComponent(receipt.requestId)}`), EXAM_READ_DEADLINE_MS),
       receipt,
     );
     clearConfirmedReceipt(receipt);
@@ -336,9 +337,9 @@ export function useListeningDictationSession() {
       throw new Error('Không đủ thông tin để khôi phục kết quả đã lưu.');
     }
     const query = `section_num=${encodeURIComponent(sectionNum)}${receipt.classItem ? `&class_item=${encodeURIComponent(receipt.classItem)}` : ''}`;
-    const canonicalAttempt = normalizeDictationAttempt(await window.api.get(
+    const canonicalAttempt = normalizeDictationAttempt(await boundedExamSave(() => window.api.get(
       `/api/listening/tests/${encodeURIComponent(testId)}/dictation/attempts/in-progress?${query}`,
-    ));
+    ), EXAM_READ_DEADLINE_MS));
     if (sectionRunRef.current !== run || accountRef.current !== receipt.accountId) throw new Error('dictation-reconciliation-scope-ended');
     const recovered = reconcileDictationReceiptWithAttempt(receipt, canonicalAttempt);
     if (!recovered) throw new Error('Dữ liệu đã lưu trên máy chủ chưa đủ để xác nhận kết quả.');
@@ -357,7 +358,9 @@ export function useListeningDictationSession() {
       try { await confirmReceipt(receipt, selected, run); return; }
       catch (caught) { if (!currentScope()) return; if (!isMissingReceipt(caught)) throw caught; }
       try {
-        const posted = await window.api.postWith('/api/listening/tests/dictation/session', receipt.submission, coreOperationHeaders(receipt.requestId));
+        const posted = await boundedExamSave((signal: AbortSignal) => window.api.postWith(
+          '/api/listening/tests/dictation/session', receipt.submission, coreOperationHeaders(receipt.requestId), { signal },
+        ), EXAM_READ_DEADLINE_MS);
         if (!currentScope()) return;
         confirmAttemptReport(posted, receipt, selected, run);
         return;
@@ -367,7 +370,9 @@ export function useListeningDictationSession() {
           activeReceipt = await recoverReceiptFromCanonicalAttempt(receipt, selected, run);
           if (!currentScope()) return;
           try {
-            const posted = await window.api.postWith('/api/listening/tests/dictation/session', activeReceipt.submission, coreOperationHeaders(activeReceipt.requestId));
+            const posted = await boundedExamSave((signal: AbortSignal) => window.api.postWith(
+              '/api/listening/tests/dictation/session', activeReceipt.submission, coreOperationHeaders(activeReceipt.requestId), { signal },
+            ), EXAM_READ_DEADLINE_MS);
             if (!currentScope()) return;
             confirmAttemptReport(posted, activeReceipt, selected, run);
             return;
@@ -670,7 +675,9 @@ export function useListeningDictationSession() {
     try {
       const path = `/api/listening/tests/dictation/attempts/${encodeURIComponent(attempt.attempt_id)}/sentences/${idx}/practice`;
       const policy = dictationPolicyAcknowledgement(attempt);
-      const reply = await window.api.postWith(path, { user_transcript: submittedAnswer });
+      const reply = await boundedExamSave((signal: AbortSignal) => window.api.postWith(
+        path, { user_transcript: submittedAnswer }, undefined, { signal },
+      ), EXAM_READ_DEADLINE_MS);
       const canonical = normalizeDictationGrade(reply, policy, {
         reference,
         user_text: submittedAnswer,
@@ -782,7 +789,9 @@ export function useListeningDictationSession() {
       const canonical = validateGrade(await coreOperationRequest({
         accountId: user?.id, method: 'POST', path, input: body,
         acknowledged: (reply: any) => !!validateGrade(reply),
-      }, (headers: Record<string, string>) => window.api.postWith(path, body, headers)));
+      }, (headers: Record<string, string>) => boundedExamSave(
+        (signal: AbortSignal) => window.api.postWith(path, body, headers, { signal }), EXAM_READ_DEADLINE_MS,
+      )));
       if (sectionRunRef.current !== run || accountRef.current !== user?.id) return;
       const next = [...results];
       next[sentenceIndex] = {
@@ -803,7 +812,7 @@ export function useListeningDictationSession() {
     if (!section || !attempt || !user?.id || !params) return;
     if (classItem) {
       audioRef.current?.pause?.();
-      await drillPlayback.current().catch(() => {});
+      await boundedExamFlush([drillPlayback.current()], EXAM_PRE_SUBMIT_DEADLINE_MS);
     }
     const totalTime = dictationTotalSeconds(results);
     const requestId = dictationRequestId();
