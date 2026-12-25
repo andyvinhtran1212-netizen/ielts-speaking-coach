@@ -754,6 +754,20 @@
 }
 .cw-write[disabled] { opacity: 1; color: var(--av-text-secondary); }
 
+/* Một câu được sửa khác nhau ở hai máy: hai bản đủ chữ, mỗi bản một nút. */
+.cw-clash {
+  margin: 0 0 var(--av-space-4);
+  padding: var(--av-space-3) var(--av-space-4);
+  border: 1px solid var(--av-warning);
+  border-radius: var(--av-radius-md);
+  background: var(--av-warning-soft);
+  color: var(--av-text-primary);
+}
+.cw-clash a { color: inherit; text-decoration: underline; }
+.cw-versions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--av-space-4); }
+.cw-version { min-width: 0; }
+.cw-version .cw-diff { margin: 0 0 var(--av-space-3); white-space: pre-wrap; overflow-wrap: anywhere; }
+
 /* Thanh nộp DÍNH đáy: mười ô nhập dài hơn một màn, và nút nộp nằm tít cuối là
    thứ học viên phải cuộn đi tìm mỗi lần muốn biết còn thiếu mấy câu. */
 .cw-bar {

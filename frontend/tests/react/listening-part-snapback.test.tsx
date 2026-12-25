@@ -238,6 +238,8 @@ describe.each([['the old player', false], ['the exam room', true]])('Listening P
     fireEvent.error(before);
     fireEvent.click(await screen.findByRole('button', { name: 'Reload audio' }));
     await waitFor(() => expect(currentTag()).not.toBe(before));
+    // Let the effects of the render that swapped the tag finish, as a real download would, before it loads.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(loads().currentTime).toBe(0);
     pick(1);
     await staysOn(1);

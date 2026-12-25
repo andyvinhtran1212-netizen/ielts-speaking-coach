@@ -20,9 +20,10 @@
 import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
+import { LearnerFrame } from '@/components/learner/learner-frame';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
@@ -30,7 +31,7 @@ import { Select } from '@/components/ui/select';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getBrowserJson } from '@/lib/browser-api';
 import { openClassAssignment } from '@/lib/class-assignment-open';
-import { assignedCardLabel } from '@/lib/course-hub-model.mjs';
+import { assignedCardLabel, LESSONS_HASH } from '@/lib/course-hub-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { av2FontClass } from '@/styles/av2/fonts';
@@ -39,10 +40,13 @@ import {
   ACTION_LABELS,
   STALE_NOTE,
   ALL,
+  CLOSED_FOLD_FROM,
   GROUPS,
   applyFilters,
   bandCopy,
+  closedFoldLabel,
   filtersSearch,
+  hasManyClasses,
   isFiltering,
   lateCopy,
   normalizeAssigned,
@@ -61,6 +65,7 @@ import {
 } from './assigned-v2-model';
 import { openSelfPractice, selfPracticeError } from './assigned-v2-open';
 import styles from './assigned-v2.module.css';
+import { TeacherNote } from './teacher-note';
 
 const CLASS_HREF = liveHref({ href: '/course/class', today: null });
 const ACTIVATE_HREF = liveHref({ href: '/activate', today: null });
@@ -85,10 +90,12 @@ type Phase =
   | { kind: 'error' }
   | { kind: 'ready'; assigned: Assigned; owner: string };
 
-function Row({ entry, opening, onOpen }: {
-  entry: AssignedItem; opening: string | null; onOpen: (entry: AssignedItem) => void;
+function Row({ entry, named, opening, onOpen }: {
+  entry: AssignedItem; named: boolean; opening: string | null; onOpen: (entry: AssignedItem) => void;
 }) {
   const { row } = entry;
+  const className = named ? row.assignment.cohortName?.trim() : null;
+  const titleId = useId();
   const due = vnDateTime(row.assignment.dueAt);
   const submitted = vnDateTime(row.submittedAt);
   const late = lateCopy(row);
@@ -97,8 +104,9 @@ function Row({ entry, opening, onOpen }: {
   return (
     <li className={styles.row}>
       <div className={styles.rowText}>
-        <span className={styles.skill}>{skillLabel(row.assignment.skill)}</span>
-        <span className={styles.title}>{row.assignment.title}</span>
+        <span className={styles.skill}>{skillLabel(row.assignment.skill)}{className ? ` · ${className}` : null}</span>
+        <span className={styles.title} id={titleId}>{row.assignment.title}</span>
+        <TeacherNote text={row.assignment.instructions} titleId={titleId} />
         <span className={styles.meta}>
           <span className={entry.group === 'overdue' ? styles.overdue : styles.state}>{statusCopy(entry)}</span>
           {submitted ? <span> · nộp {submitted}</span> : null}
@@ -112,6 +120,7 @@ function Row({ entry, opening, onOpen }: {
           variant="secondary"
           size="sm"
           className={styles.action}
+          aria-describedby={titleId}
           loading={opening === row.itemId}
           loadingLabel="Đang mở…"
           onClick={() => onOpen(entry)}
@@ -123,8 +132,37 @@ function Row({ entry, opening, onOpen }: {
   );
 }
 
-function Groups({ items, opening, onOpen }: {
-  items: readonly AssignedItem[]; opening: string | null; onOpen: (entry: AssignedItem) => void;
+type Fold = { open: boolean; onToggle: () => void };
+
+/** The overdue rows; from four closed ones on, those fold behind one button (item 546). */
+function OverdueRows({ rows, named, unfolded, fold, opening, onOpen }: {
+  rows: readonly AssignedItem[]; named: boolean; unfolded: boolean; fold: Fold;
+  opening: string | null; onOpen: (entry: AssignedItem) => void;
+}) {
+  const closedId = useId();
+  const draw = (entries: readonly AssignedItem[]) => (
+    <ul className={styles.list}>
+      {entries.map((entry) => <Row key={entry.row.itemId} entry={entry} named={named} opening={opening} onOpen={onOpen} />)}
+    </ul>
+  );
+  const closed = rows.filter((entry) => !entry.accepting);
+  if (unfolded || closed.length < CLOSED_FOLD_FROM) return draw(rows);
+  const open = rows.filter((entry) => entry.accepting);
+  return (
+    <>
+      {open.length ? draw(open) : null}
+      <Button variant="text" className={styles.fold} aria-expanded={fold.open} aria-controls={closedId}
+        onClick={fold.onToggle}>
+        {fold.open ? 'Thu gọn' : closedFoldLabel(closed)}
+      </Button>
+      <div id={closedId} hidden={!fold.open}>{draw(closed)}</div>
+    </>
+  );
+}
+
+function Groups({ items, named, unfolded, fold, opening, onOpen }: {
+  items: readonly AssignedItem[]; named: boolean; unfolded: boolean; fold: Fold;
+  opening: string | null; onOpen: (entry: AssignedItem) => void;
 }) {
   return (
     <>
@@ -135,11 +173,15 @@ function Groups({ items, opening, onOpen }: {
           <section key={key} className={styles.group} aria-label={label}>
             <h2 className={styles.groupTitle}>{label} · {rows.length}</h2>
             {key === 'overdue' ? (
-              <Notice kind="warning" title={`Quá hạn · ${rows.length} bài chưa nộp`} live="none">{OVERDUE_NOTE}</Notice>
-            ) : null}
-            <ul className={styles.list}>
-              {rows.map((entry) => <Row key={entry.row.itemId} entry={entry} opening={opening} onOpen={onOpen} />)}
-            </ul>
+              <>
+                <Notice kind="warning" title={`Quá hạn · ${rows.length} bài chưa nộp`} live="none">{OVERDUE_NOTE}</Notice>
+                <OverdueRows rows={rows} named={named} unfolded={unfolded} fold={fold} opening={opening} onOpen={onOpen} />
+              </>
+            ) : (
+              <ul className={styles.list}>
+                {rows.map((entry) => <Row key={entry.row.itemId} entry={entry} named={named} opening={opening} onOpen={onOpen} />)}
+              </ul>
+            )}
           </section>
         );
       })}
@@ -147,11 +189,12 @@ function Groups({ items, opening, onOpen }: {
   );
 }
 
-function Work({ assigned, filters, onFilters, opening, onOpen }: {
-  assigned: Assigned; filters: Filters; onFilters: (filters: Filters) => void;
+function Work({ assigned, filters, onFilters, fold, opening, onOpen }: {
+  assigned: Assigned; filters: Filters; onFilters: (filters: Filters) => void; fold: Fold;
   opening: string | null; onOpen: (entry: AssignedItem) => void;
 }) {
   const { items } = assigned;
+  const skillId = useId();
   if (!items.length) {
     return (
       <section className={styles.group} aria-label="Bài được giao">
@@ -161,11 +204,15 @@ function Work({ assigned, filters, onFilters, opening, onOpen }: {
   }
   const shown = applyFilters(items, filters);
   const filtering = isFiltering(filters);
-  const clear = () => onFilters({ skill: ALL, state: ALL });
+  const clear = () => {
+    onFilters({ skill: ALL, state: ALL });
+    // "Bỏ lọc" goes away with the filters, so focus moves to the first of them.
+    document.getElementById(skillId)?.focus();
+  };
   return (
     <>
       <div className={styles.filters} role="group" aria-label="Lọc bài được giao">
-        <Select label="Kỹ năng" options={skillOptions(items)} value={filters.skill}
+        <Select id={skillId} label="Kỹ năng" options={skillOptions(items)} value={filters.skill}
           onChange={(skill) => onFilters({ ...filters, skill })} className={styles.filter} />
         <Select label="Trạng thái" options={stateOptions(items)} value={filters.state}
           onChange={(state) => onFilters({ ...filters, state })} className={styles.filter} />
@@ -174,7 +221,7 @@ function Work({ assigned, filters, onFilters, opening, onOpen }: {
           {filtering ? <> · <button type="button" className={styles.clear} onClick={clear}>Bỏ lọc</button></> : null}
         </p>
       </div>
-      {shown.length ? <Groups items={shown} opening={opening} onOpen={onOpen} /> : (
+      {shown.length ? <Groups items={shown} named={hasManyClasses(items)} unfolded={filters.state === 'overdue'} fold={fold} opening={opening} onOpen={onOpen} /> : (
         <section className={styles.group} aria-label="Không có bài nào khớp bộ lọc">
           <p className={styles.groupTitle}>Không có bài nào khớp bộ lọc</p>
           <p className={styles.meta}>Thử chọn kỹ năng khác, hoặc bỏ lọc để xem cả {items.length} bài.</p>
@@ -185,14 +232,30 @@ function Work({ assigned, filters, onFilters, opening, onOpen }: {
   );
 }
 
-function Repractice({ assigned }: { assigned: Assigned }) {
-  // FR-102: G04's class-source re-practice grants; empty (or not shipped) → hidden.
-  if (assigned.degraded.has('repractice') || !assigned.repractice.length) return null;
+function Repractice({ assigned, onRetry }: { assigned: Assigned; onRetry: () => void }) {
+  // FR-102: the learner's re-practice grants, with or without a class; none → hidden.
+  if (assigned.degraded.has('repractice')) {
+    return (
+      <Notice kind="warning" title="Chưa tải được khoá luyện lại." live="none"
+        action={<Button variant="secondary" size="sm" onClick={onRetry}>Thử lại</Button>} />
+    );
+  }
+  if (!assigned.repractice.length) return null;
   return (
     <section className={styles.group} aria-label="Khoá được cấp quyền luyện lại">
       <h2 className={styles.groupTitle}>Khoá được cấp quyền luyện lại</h2>
       <ul className={styles.list}>
-        {assigned.repractice.map((grant) => <li key={grant.key} className={styles.row}><span className={styles.title}>{grant.title}</span></li>)}
+        {assigned.repractice.map((grant) => (
+          <li key={grant.key} className={styles.row}>
+            <span className={styles.title}>{grant.title}</span>
+            {grant.code ? (
+              <Button href={`/course?course=${encodeURIComponent(grant.code)}${LESSONS_HASH}`} variant="secondary" size="sm"
+                className={styles.action} aria-label={`Xem bài học: ${grant.title}`}>
+                Xem bài học
+              </Button>
+            ) : null}
+          </li>
+        ))}
       </ul>
       <p className={styles.meta}>{REPRACTICE_NOTE}</p>
     </section>
@@ -215,6 +278,9 @@ export function AssignedV2({ accountId }: { accountId: string }) {
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   const [filters, setFilters] = useState<Filters>({ skill: ALL, state: ALL });
   const [opening, setOpening] = useState<string | null>(null);
+  // Kept here, by account, so a data reload does not fold the rows again.
+  const [foldOpenFor, setFoldOpenFor] = useState<string | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const accountRef = useRef(accountId);
   accountRef.current = accountId;
   const openingRef = useRef<symbol | null>(null);
@@ -292,63 +358,78 @@ export function AssignedV2({ accountId }: { accountId: string }) {
     }
   }, [accountId, clearOpening, router]);
 
+  // "Thử tải lại" goes away with the error, so focus moves to the page heading.
+  const retry = () => {
+    void load();
+    headingRef.current?.focus();
+  };
+  const fold: Fold = {
+    open: foldOpenFor === accountId,
+    onToggle: () => setFoldOpenFor((current) => (current === accountId ? null : accountId)),
+  };
+
   const count = useMemo(() => (owned && !owned.degraded.has('items') ? openCount(owned.items) : 0), [owned]);
 
   let body: React.ReactNode;
-  if (phase.kind === 'error' || owned?.degraded.has('items')) {
-    // A failed read is never an empty "no work" answer (FR-103).
+  if (phase.kind === 'error' || owned?.degraded.has('items') || (owned?.stale && !owned.items.length)) {
+    // A failed or partly failed read is never an empty "no work" answer (FR-103).
     body = (
       <>
         <Notice kind="error" title="Chưa tải được bài được giao." live="alert"
-          action={<Button variant="secondary" size="sm" onClick={() => void load()}>Thử tải lại</Button>}>
+          action={<Button variant="secondary" size="sm" onClick={retry}>Thử tải lại</Button>}>
           Bài bạn đã nộp không mất.
         </Notice>
-        {owned ? <Repractice assigned={owned} /> : null}
+        {owned ? <Repractice assigned={owned} onRetry={() => void load()} /> : null}
       </>
     );
   } else if (!owned) {
     body = <PageState kind="loading" title="Đang tải bài được giao…" />;
-  } else if (!owned.hasClass) {
+  } else if (!owned.hasClass && !owned.items.length) {
     body = (
-      <section className={styles.group} aria-label="Bài được giao">
-        <p className={styles.empty}>
-          Bạn chưa vào lớp nào. Bài được giao chỉ có ở lớp offline: giáo viên hoặc admin cấp mã để bạn vào khoá của lớp.
-        </p>
-        <div className={styles.actions}>
-          <Button href={PRACTICE_HREF} variant="primary" size="sm">Luyện tập</Button>
-          {LIBRARY_HREF ? <Button href={LIBRARY_HREF} variant="secondary" size="sm">Thư viện</Button> : null}
-          {ACTIVATE_HREF ? <Button href={ACTIVATE_HREF} variant="secondary" size="sm">Nhập mã kích hoạt của lớp</Button> : null}
-        </div>
-      </section>
+      <>
+        <section className={styles.group} aria-label="Bài được giao">
+          <p className={styles.empty}>
+            Bạn chưa vào lớp nào. Bài được giao chỉ có ở lớp offline: giáo viên hoặc admin cấp mã để bạn vào khoá của lớp.
+          </p>
+          <div className={styles.actions}>
+            <Button href={PRACTICE_HREF} variant="primary" size="sm">Luyện tập</Button>
+            {LIBRARY_HREF ? <Button href={LIBRARY_HREF} variant="secondary" size="sm">Thư viện</Button> : null}
+            {ACTIVATE_HREF ? <Button href={ACTIVATE_HREF} variant="secondary" size="sm">Nhập mã kích hoạt của lớp</Button> : null}
+          </div>
+        </section>
+        <Repractice assigned={owned} onRetry={() => void load()} />
+      </>
     );
   } else {
     body = (
       <>
         {owned.stale ? <Notice kind="info" live="none">{STALE_NOTE}</Notice> : null}
-        <Work assigned={owned} filters={filters} onFilters={changeFilters} opening={opening}
+        <Work assigned={owned} filters={filters} onFilters={changeFilters} fold={fold} opening={opening}
           onOpen={(entry) => void open(entry)} />
-        <Repractice assigned={owned} />
-        <Grading />
+        <Repractice assigned={owned} onRetry={() => void load()} />
+        {owned.hasClass ? <Grading /> : null}
       </>
     );
   }
 
   return (
-    <div className={`av2-root ${av2FontClass} ${styles.page}`}>
-      <main className={styles.main} aria-busy={!owned && phase.kind !== 'error' ? true : undefined}>
-        <header className={styles.header}>
-          <h1 className={styles.heading}>Lộ trình</h1>
-          <p className={styles.lead}>
-            Bài giáo viên giao cho lớp của bạn. Khoá và bài học nằm ở thẻ “Các khoá và bài học”.
-          </p>
-        </header>
-        <nav className={styles.cards} aria-label="Lộ trình">
-          <a className={styles.card} href="/course">Các khoá và bài học</a>
-          <a className={styles.card} href="/course/assigned" aria-current="page">{assignedCardLabel(count)}</a>
-          {owned?.hasClass && CLASS_HREF ? <a className={styles.card} href={CLASS_HREF}>Buổi học và tài liệu lớp</a> : null}
-        </nav>
-        {body}
-      </main>
+    <div className={`av2-root av2-body ${av2FontClass} ${styles.page}`}>
+      <LearnerFrame>
+        <div className={styles.main} aria-busy={!owned && phase.kind !== 'error' ? true : undefined}>
+          <header className={styles.header}>
+            <h1 className={styles.heading} ref={headingRef} tabIndex={-1}>Lộ trình</h1>
+            <p className={styles.lead}>
+              Bài giáo viên giao cho bạn. Khoá và bài học nằm ở thẻ “Các khoá và bài học”.
+            </p>
+          </header>
+          <nav className={styles.cards} aria-label="Lộ trình">
+            <a className={styles.card} href="/course">Các khoá và bài học</a>
+            <a className={styles.card} href="/course/assigned" aria-current="page">{assignedCardLabel(count)}</a>
+            {owned?.hasClass && CLASS_HREF ? <a className={styles.card} href={CLASS_HREF}>Buổi học và tài liệu lớp</a> : null}
+          </nav>
+          {body}
+        </div>
+      </LearnerFrame>
     </div>
   );
 }

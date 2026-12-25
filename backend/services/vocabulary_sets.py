@@ -210,8 +210,13 @@ def answer_session(db, row, user_id, client_id, payload, raw_answers):
             card_id = row["items"][a["index"]]["card_id"]
             p = old.get(card_id, {})
             rating = a["rating"] or ("good" if a["correct"] else "again")
-            srs = update_srs(SimpleNamespace(interval_days=p.get("interval_days", 0), ease_factor=p.get("ease_factor", 2.5),
-                                            lapse_count=p.get("lapse_count", 0), review_count=p.get("review_count", 0)), rating)
+            srs = update_srs(
+                SimpleNamespace(interval_days=p.get("interval_days", 0), ease_factor=p.get("ease_factor", 2.5),
+                                lapse_count=p.get("lapse_count", 0), review_count=p.get("review_count", 0)),
+                rating,
+                last_reviewed_at=p.get("last_reviewed_at"),
+                next_review_at=p.get("next_review_at"),
+            )
             changes.append({"card_id": card_id, "expected_version": p.get("version", 0), **srs,
                             "familiar": rating in ("good", "easy") if mode == "flashcards" else p.get("familiar", False),
                             "recall_attempts": p.get("recall_attempts", 0) + (mode != "flashcards"),

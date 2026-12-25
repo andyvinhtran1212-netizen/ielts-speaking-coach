@@ -270,3 +270,17 @@ export function submitOutcomeAfter({ acknowledged, retries, maxRetries = 3 }) {
   if (acknowledged) return 'confirmed';
   return retries >= maxRetries ? 'unconfirmed_manual' : 'unconfirmed';
 }
+
+/**
+ * Where the learner goes after leaving the room in the new UI: back to the
+ * class screens when the page was opened from there, else the Writing page.
+ * @param {string} referrer
+ * @param {string} origin
+ */
+export function writingRoomReturnHref(referrer, origin) {
+  try {
+    const from = new URL(referrer);
+    if (from.origin === origin && /^\/course(\/|$)/.test(from.pathname)) return '/course/assigned';
+  } catch { /* no referrer */ }
+  return '/writing/dashboard';
+}

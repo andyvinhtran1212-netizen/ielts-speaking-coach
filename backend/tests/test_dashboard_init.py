@@ -168,10 +168,11 @@ def _vocab(vocab_id, *, user_id="u-1", session_id=None,
     }
 
 
-def _review(*, user_id="u-1", next_review_at=None):
+def _review(*, user_id="u-1", vocabulary_id=None, next_review_at=None):
     return {
         "user_id": user_id,
         "id": f"rev-{next_review_at}",
+        "vocabulary_id": vocabulary_id,
         "next_review_at": next_review_at or _today_iso(),
     }
 
@@ -199,8 +200,8 @@ def test_returns_complete_payload_shape():
         _vocab("v2", session_id="s1"),
     ]
     c.rows["flashcard_reviews"] = [
-        _review(next_review_at=_days_ago_iso(0)),
-        _review(next_review_at=_days_ago_iso(1)),
+        _review(vocabulary_id="v1", next_review_at=_days_ago_iso(0)),
+        _review(vocabulary_id="v2", next_review_at=_days_ago_iso(1)),
     ]
     payload = dashboard_aggregator.get_dashboard_payload(c, "u-1")
 
@@ -415,8 +416,8 @@ def test_concurrent_matches_sync_and_builds_own_client_per_section():
             _vocab("v2", session_id="s1"),
         ]
         c.rows["flashcard_reviews"] = [
-            _review(next_review_at=_days_ago_iso(0)),
-            _review(next_review_at=_days_ago_iso(1)),
+            _review(vocabulary_id="v1", next_review_at=_days_ago_iso(0)),
+            _review(vocabulary_id="v2", next_review_at=_days_ago_iso(1)),
         ]
 
     factory, calls = _make_factory(configure)

@@ -31,6 +31,10 @@ one still runs; any failure makes the exit code non-zero.
    With the flag on, this step erases for real: the cron needs no
    ``--erase``, which only the manual ``python -m jobs.account_data_sweep``
    takes.
+9. Owner pending-order digest (D-489, ``services.owner_order_digest``): sends
+   counts-only summary email directly via Resend in VN windows 08:00–09:59 and
+   17:00–18:59 (skipped under ``--no-mail`` or unconfigured transport). Wrapped
+   separately so digest errors never fail steps 1–8.
 
 Login-event retention (G04-T16) is added by that task. Logs carry counts
 only: no e-mail, name, amount or order code.
@@ -123,6 +127,12 @@ def account_data() -> None:
     account_data_sweep.run()
 
 
+def send_owner_digest(*, no_mail: bool = False) -> None:
+    from database import supabase_admin
+    from services import owner_order_digest
+    asyncio.run(owner_order_digest.send_if_due(supabase_admin, no_mail=no_mail))
+
+
 def run(*, no_mail: bool = False) -> int:
     steps: list[tuple[str, Callable[[], None]]] = [
         ("expire_orders", expire_orders),
@@ -142,6 +152,11 @@ def run(*, no_mail: bool = False) -> int:
         except Exception as exc:
             failed += 1
             logger.error("[enroll] sweep step=%s failed: %s", name, type(exc).__name__)
+    # Step 9 runs independently and never alters the exit code of steps 1–8 (D2).
+    try:
+        send_owner_digest(no_mail=no_mail)
+    except Exception as exc:
+        logger.error("[enroll] sweep step=owner_order_digest failed: %s", type(exc).__name__)
     return 1 if failed else 0
 
 
