@@ -105,7 +105,7 @@ def _visible_assignments_for(user_id: str, account_name: str, now: datetime,
 
     Today may reconcile the class ledger under FR-078. With `read_only`,
     existing hand-ins are reflected in the reply without updating the ledger."""
-    from routers.class_student import _student_for_user, _visible_assignments
+    from routers.class_student import _due_sort_key, _student_for_user, _visible_assignments, _visible_writing_gives
     from services.class_membership_service import active_cohort_ids_for_student
     from database import supabase_admin
 
@@ -113,13 +113,15 @@ def _visible_assignments_for(user_id: str, account_name: str, now: datetime,
     if not student:
         return False, [], False
     cohort_ids = active_cohort_ids_for_student(supabase_admin, student)
+    # Writing given to the learner personally belongs to no class.
+    personal, personal_stale = _visible_writing_gives(student["id"], None, now)
     if not cohort_ids:
-        return False, [], False
+        return False, sorted(personal, key=_due_sort_key), personal_stale
     options = {"reconcile_student_only": True} if reconcile_student_only else {}
     if read_only:
         options = {"read_only": True}
     rows, stale = _visible_assignments(student, now, cohort_ids, **options)
-    return True, rows, bool(stale)
+    return True, sorted([*rows, *personal], key=_due_sort_key), bool(stale or personal_stale)
 
 
 def build_assigned(rows: List[Dict[str, Any]], now: datetime) -> Dict[str, Any]:
@@ -224,6 +226,45 @@ def _listening_resume_href(row: Dict[str, Any], test_id: str, scope: Dict[str, s
     return _launch("listening_test", id=test_id, **scope)
 
 
+def _student_ids(sb, user_id: str) -> List[str]:
+    return [str(r["id"]) for r in (
+        sb.table("students").select("id").eq("user_id", user_id).execute().data or [])]
+
+
+def _writing_draft(sb, user_id: str) -> Optional[Tuple[Optional[datetime], Dict[str, Any]]]:
+    """The newest unsubmitted Writing draft as (updated_at, the skill hub's
+    resume row). Submit deletes the draft row (routers/writing_student), so a
+    row with words is unsubmitted."""
+    student_ids = _student_ids(sb, user_id)
+    if not student_ids:
+        return None
+    rows = (
+        sb.table("writing_drafts").select("assignment_id, word_count, updated_at")
+        .in_("student_id", student_ids).gt("word_count", 0)
+        .order("updated_at", desc=True).limit(1).execute()
+    ).data or []
+    if not rows or not rows[0].get("assignment_id"):
+        return None
+    draft = rows[0]
+    assignment_id = str(draft["assignment_id"])
+    title = "Bản nháp Writing"
+    assignment = (sb.table("writing_assignments").select("id, prompt_id, status")
+                  .eq("id", assignment_id).limit(1)
+                  .execute()).data or []
+    if not assignment or assignment[0].get("status") in ("submitted", "graded", "delivered"):
+        return None
+    prompt_id = assignment[0].get("prompt_id")
+    if prompt_id:
+        prompt = (sb.table("writing_prompts").select("title, task_type").eq("id", prompt_id)
+                  .limit(1).execute()).data or []
+        if prompt:
+            title = prompt[0].get("title") or _TASK_LABELS.get(prompt[0].get("task_type"), title)
+    updated = _parse_ts(draft.get("updated_at"))
+    href = f"/writing/dashboard?{urlencode({'view': 'all', 'assignment_id': assignment_id})}"
+    return updated, {"kind": "writing", "title": title, "state": "draft", "href": href,
+                     "updated_at": _iso(updated) if updated else None}
+
+
 def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
     from services.reading_deadline import drop_expired_reading
 
@@ -287,6 +328,13 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
                     query["section"] = str(r["section_num"])
                 href = _launch("listening_dictation", **query, **scope)
             items.append(_resume_item(kind, title, r, href))
+    # D-153: the newest assigned Writing draft. A failed read raises like the
+    # sources above, so the whole part is `degraded` (FR-026).
+    draft = _writing_draft(sb, user_id)
+    if draft:
+        updated, row = draft
+        items.append({"kind": row["kind"], "title": row["title"], "progress": None,
+                      "href": row["href"], "expires_at": None, "_started": updated})
     items.sort(key=lambda item: item.pop("_started") or datetime.min.replace(tzinfo=timezone.utc),
                reverse=True)
     return items[:RESUME_LIMIT]

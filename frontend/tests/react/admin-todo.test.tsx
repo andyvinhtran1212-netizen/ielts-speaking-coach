@@ -12,6 +12,12 @@ vi.mock('client-only', () => ({}));
 // Item 396: the 5xx card reads /admin/error-logs/stats on its own (tested in
 // admin-todo-backend-5xx-396); keep it off the /admin/attention transport mock here.
 vi.mock('@/lib/admin-error-logs-api', () => ({ getAdminErrorLogStats: vi.fn(async () => null) }));
+// Item 156: the AI grader 1h card reads /admin/ai/*?window=1h on its own (tested in
+// admin-todo-ai-grader-1h); keep it off the /admin/attention transport mock here.
+vi.mock('@/lib/admin-ai-api', () => ({
+  getAdminAiFailures1h: vi.fn(async () => null),
+  getAdminAiUsage1h: vi.fn(async () => null),
+}));
 const auth = vi.hoisted(() => ({ id: 'admin-a' }));
 vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: 'signed-in', user: { id: auth.id } }),

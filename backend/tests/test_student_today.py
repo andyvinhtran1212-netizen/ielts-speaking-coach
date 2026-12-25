@@ -57,6 +57,9 @@ class _Q:
         return self
 
     def gt(self, f, v):
+        if isinstance(v, int):
+            self.filters.append(lambda r: r.get(f) is not None and r[f] > v)
+            return self
         self.filters.append(lambda r: r.get(f) is not None and st._parse_ts(r[f]) > st._parse_ts(v))
         return self
 
@@ -360,6 +363,47 @@ def test_resume_keeps_live_in_progress_only_newest_first_cap_four():
     assert all("_started" not in i for i in items)
 
 
+def _draft_tables(*, words=80, status="in_progress", updated=timedelta(minutes=30), sessions=()):
+    """u-1 has one assigned essay with a draft; u-2 has a longer, newer one."""
+    return {
+        "students": [{"id": "st-1", "user_id": "u-1"}, {"id": "st-2", "user_id": "u-2"}],
+        "writing_assignments": [{"id": "wa-1", "prompt_id": "p1", "status": status},
+                                {"id": "wa-2", "prompt_id": "p1", "status": "in_progress"}],
+        "writing_prompts": [{"id": "p1", "title": "Cities and cars", "task_type": "task2"}],
+        "writing_drafts": [
+            {"assignment_id": "wa-1", "student_id": "st-1", "word_count": words, "updated_at": _iso(NOW - updated)},
+            {"assignment_id": "wa-2", "student_id": "st-2", "word_count": 300, "updated_at": _iso(NOW)},
+        ],
+        "sessions": [
+            {"id": f"s{minutes}", "user_id": "u-1", "status": "in_progress", "part": 1,
+             "started_at": _iso(NOW - timedelta(minutes=minutes)),
+             "resume_expires_at": _iso(NOW + timedelta(hours=5))}
+            for minutes in sessions
+        ],
+    }
+
+
+def test_resume_lists_the_assigned_writing_draft_in_time_order():
+    """D-153: the draft takes its place by its last edit."""
+    items = st.build_resume(_DB(_draft_tables(sessions=(10, 60))), "u-1", NOW)
+    assert [i["kind"] for i in items] == ["speaking", "writing", "speaking"]
+    assert items[1] == {"kind": "writing", "title": "Cities and cars", "progress": None, "expires_at": None,
+                        "href": "/writing/dashboard?view=all&assignment_id=wa-1"}
+
+
+@pytest.mark.parametrize("minutes,kept", [(25, True), (90, False)])
+def test_resume_with_a_draft_still_stops_at_four(minutes, kept):
+    tables = _draft_tables(updated=timedelta(minutes=minutes), sessions=(10, 20, 30, 40))
+    items = st.build_resume(_DB(tables), "u-1", NOW)
+    assert len(items) == 4 and ("writing" in [i["kind"] for i in items]) is kept
+
+
+@pytest.mark.parametrize("over", [{"words": 0}, {"status": "submitted"}, {"status": "graded"},
+                                  {"status": "delivered"}])
+def test_resume_leaves_out_an_empty_or_submitted_draft(over):
+    assert st.build_resume(_DB(_draft_tables(**over)), "u-1", NOW) == []
+
+
 def test_homework_resume_links_keep_the_class_item():
     # Codex on #2604: without class_item the dictation player (and the drill
     # path of the listening player) looks only for standalone attempts.
@@ -527,10 +571,16 @@ def test_empty_cursor_uses_seven_day_window():
 
 
 def test_new_results_failure_is_degraded(monkeypatch):
-    db = _DB({"users": [{"id": "u-1"}]}, fail={"writing_essays", "students"})
+    db = _DB({"users": [{"id": "u-1"}], "students": [{"id": "st-1", "user_id": "u-1"}]}, fail={"writing_essays"})
     out = _run_today(db, monkeypatch)
     assert out["degraded"] == ["new_results"]
     assert out["new_results"] == [] and out["new_results_cursor"] is None
+
+
+def test_a_failed_student_read_degrades_both_parts_that_use_it(monkeypatch):
+    # D-153: the Writing draft of the resume part is found through `students` too.
+    out = _run_today(_DB({"users": [{"id": "u-1"}]}, fail={"students"}), monkeypatch)
+    assert out["degraded"] == ["resume", "new_results"]
 
 
 def test_get_today_writes_nothing(monkeypatch):
@@ -827,6 +877,26 @@ def test_resume_view_preserves_read_failure_state(monkeypatch, api):
     assert db.updates == []
 
 
+def test_resume_view_answers_with_the_writing_draft(monkeypatch, api):
+    client, student_home = api
+    db = _DB(_draft_tables())
+    monkeypatch.setattr(student_home, "thread_supabase_admin", lambda: db)
+    res = client.get("/api/student/today?view=resume", headers={"Authorization": "Bearer x"})
+    assert res.status_code == 200, res.text
+    assert [(i["kind"], i["href"]) for i in res.json()["resume"]] == [
+        ("writing", "/writing/dashboard?view=all&assignment_id=wa-1")]
+    assert db.updates == []
+
+
+@pytest.mark.parametrize("table", ["students", "writing_drafts", "writing_assignments", "writing_prompts"])
+def test_a_failed_draft_read_degrades_the_resume_part(monkeypatch, api, table):
+    client, student_home = api
+    tables = _draft_tables(sessions=(10,))
+    monkeypatch.setattr(student_home, "thread_supabase_admin", lambda: _DB(tables, fail={table}))
+    res = client.get("/api/student/today?view=resume", headers={"Authorization": "Bearer x"})
+    assert res.json() == {"resume": [], "degraded": ["resume"]}
+
+
 def test_seen_route_rejects_future_and_naive(monkeypatch, api):
     client, student_home = api
     db = _DB({"users": [{"id": "u-1"}]})
@@ -980,6 +1050,7 @@ def test_assigned_wrapper_runs_the_real_imports(monkeypatch):
     row = {"assignment": {"due_at": None}, "item_id": "a"}
     monkeypatch.setattr(class_student, "_visible_assignments",
                         lambda student, now, ids: calls.setdefault("ids", ids) and ([row], False))
+    monkeypatch.setattr(class_student, "_visible_writing_gives", lambda *_a: ([], False))
     assert st._visible_assignments_for("u-1", "A", NOW) == (True, [row], False)
     assert calls == {"student": "s1", "ids": ["c1"]}
 
@@ -990,6 +1061,7 @@ def test_assigned_wrapper_no_active_class(monkeypatch):
 
     monkeypatch.setattr(class_student, "_student_for_user", lambda *_a: {"id": "s1", "cohort_id": None})
     monkeypatch.setattr(class_membership_service, "active_cohort_ids_for_student", lambda *_a: [])
+    monkeypatch.setattr(class_student, "_visible_writing_gives", lambda *_a: ([], False))
     assert st._visible_assignments_for("u-1", "A", NOW) == (False, [], False)
 
 
