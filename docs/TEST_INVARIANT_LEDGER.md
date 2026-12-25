@@ -1543,6 +1543,15 @@ The gate of `review_reading_test_attempt` moved, unchanged, into `_require_readi
 |---|---|
 | `backend/tests/test_admin_exam_preview.py::test_the_builders_authorise_nothing_themselves`: `"_fetch_attempt_owned" in rd and "is_sealed" in rd` (the Reading half; the Listening half was retired with D-178) | `backend/tests/test_reading_review_recheck.py::test_the_review_keeps_its_own_gate_and_its_admin_bypass` asserts 403 other user, 409 confidence pending, 403 sealed mock, 409 not submitted, and the admin bypass; `test_same_gate_as_the_review_for_admins_too` asserts the same gate without the bypass on recheck |
 
+## Programme form whose attempt is closed — 2026-12-26 (PROGRAMME-FORM-ROOM-TAB-SUBMIT-1 / D-1330 / item 1028)
+
+A closed attempt (410, or submitted / abandoned) now locks the form, so choices and text boxes lock in different ways. Replacement: `frontend/tests/react/programme-form-closed-attempt.test.tsx`, which renders `ProgrammeFormRunner` with and without the room.
+
+| Existing check | Disposition |
+|---|---|
+| `frontend/tests/listening-programmes-next-behavior.test.mjs` "programme runner autosaves…": `disabled={submitting \|\| revealing}` in the source | Retired. "answers are locked while a submit is running" presses the button and reads the controls |
+| `frontend/tests/react/listening-programme-submit-reconcile.test.tsx` "a submit that landed navigates to the result…" (room) | Same assertions; the fixture reports `submitted` only once the POST has gone out, because a room that opens on a submitted attempt now closes |
+
 ## LIS-BROWSE-MCQ-DEAD-LINK-1 (D-1205, item 931 A4) — MCQ readiness uses `_validate_mcq_payload`
 
 `_exercise_is_ready` (`backend/routers/listening/student_fulltest.py`) previously accepted any non-empty `payload.questions` list for `mcq`, advertising dead "Trắc nghiệm" links for exam-shaped questions (`q_num`/`prompt`) that fail the standalone MCQ player. It now reuses `_validate_mcq_payload`:

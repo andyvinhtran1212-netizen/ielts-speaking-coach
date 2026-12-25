@@ -293,7 +293,8 @@ describe('exam room', () => {
   }
 
   it('a submit that landed navigates to the result without the error box', async () => {
-    readBack = async (url) => url === ATTEMPT_URL ? { attempt_id: ATTEMPT, status: 'submitted', answers: [] } : { attempt_id: ATTEMPT, answers: [] };
+    // Open when the room takes the write right, submitted once the POST has gone out.
+    readBack = async () => ({ attempt_id: ATTEMPT, status: posts('/submit').length ? 'submitted' : 'in_progress', answers: [] });
     await confirmSubmit();
     await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
     expect(String(assign.mock.calls[0][0])).toContain(`/listening/programmes/result/${ATTEMPT}`);

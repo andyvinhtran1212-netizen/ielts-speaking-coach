@@ -126,6 +126,8 @@ export interface ProgrammeFormRoomProps {
   /** FR-003: a check-answer request is running. */
   revealing: boolean;
   onSubmit(): Promise<void>;
+  /** The attempt is closed on the server: why, and the way to its result when it was submitted. */
+  closed?: { text: string; onOpenResult?(): void };
   flush(): Promise<{ unsaved: number }>;
   losesWork(): boolean;
   /** Writes every current answer into the local copy and reads it back. */
@@ -251,10 +253,29 @@ function AskPanel({ ask, onAskChoice }: Pick<ProgrammeFormRoomProps, 'ask' | 'on
   );
 }
 
+/** Every answer has just locked and this sits below the last one: bring it into view, its action focused. */
+function ClosedNotice({ closed, active, lessonHref }: { closed: NonNullable<ProgrammeFormRoomProps['closed']>; active: boolean; lessonHref: string }) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const activeRef = useRef(active);
+  useEffect(() => {
+    const action = activeRef.current ? boxRef.current?.querySelector<HTMLElement>('button, a') : null;
+    if (!action) return;
+    action.scrollIntoView?.({ block: 'center' });
+    action.focus({ preventScroll: true });
+  }, []);
+  return (
+    <div ref={boxRef} className={styles.closed}>
+      {closed.onOpenResult
+        ? <Notice live="alert" action={<Button onClick={closed.onOpenResult}>Xem kết quả</Button>}>{closed.text}</Notice>
+        : <Notice kind="warning" action={<Button variant="secondary" href={lessonHref}>Về bài học</Button>}>{closed.text}</Notice>}
+    </div>
+  );
+}
+
 export function ProgrammeFormRoom(props: ProgrammeFormRoomProps) {
   const {
     active, embedded, title, attemptId, ownerKey, exitHref, saveState, resaveWaiting, lastSavedAt, onRetrySave, sections, questions,
-    currentQ, onJump, revealing, onSubmit, flush, losesWork, secureCopy, session, reloadFromServer, onWriteRightChange,
+    currentQ, onJump, revealing, onSubmit, closed, flush, losesWork, secureCopy, session, reloadFromServer, onWriteRightChange,
     ask, onAskChoice, audio, audioExtras, progress, body,
   } = props;
 
@@ -314,6 +335,7 @@ export function ProgrammeFormRoom(props: ProgrammeFormRoomProps) {
             </p>
           </div>
           {body}
+          {closed ? <ClosedNotice closed={closed} active={active} lessonHref={exitHref} /> : null}
         </div>
       </div>
     </div>
@@ -341,6 +363,7 @@ export function ProgrammeFormRoom(props: ProgrammeFormRoomProps) {
           // is this surface's. Esc or the stay button closes the box, focus back on the button.
           label: 'Hoàn thành và xem lại',
           onSubmit,
+          disabledReason: closed ? 'Lượt làm đã đóng.' : undefined,
           // FR-003: the box stays usable; the confirm waits for the check to finish.
           extraWarning: revealing ? <span role="status">Đang đối chiếu, chờ một chút.</span> : undefined,
         } : undefined}
