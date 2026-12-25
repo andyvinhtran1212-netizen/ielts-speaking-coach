@@ -225,8 +225,8 @@ async def update_vocab(
         raise HTTPException(400, "Không có trường nào để cập nhật.")
     # Mục 931 A1: clear cached TTS audio only when the spoken text truly changes.
     if "example" in patch or "headword" in patch:
-        prev_res = (
-            supabase_admin.table("vocab_cards")
+        prev_res = await asyncio.to_thread(
+            lambda: supabase_admin.table("vocab_cards")
             .select("id, headword, example")
             .eq("id", str(vocab_id))
             .limit(1)

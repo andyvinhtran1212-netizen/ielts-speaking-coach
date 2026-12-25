@@ -327,11 +327,9 @@ export function AdminWritingQueue() {
     } catch (caught) {
       if (profileId.current !== account || currentViewKey.current !== view || mutationSequence.current !== operationId) return;
       const errText = messageOf(caught);
-      const isPostSubmitReadbackError = (
-        errText.includes('Yêu cầu đã được tiếp nhận')
-        || errText.includes('vẫn còn ở mục Chờ trả')
-        || errText.includes('Máy chủ không xác nhận đầy đủ kết quả trả bài')
-      );
+      // The `try` above throws plain Errors only AFTER the POST answered; a failed
+      // POST is an API error (carries `status`) or a fetch TypeError/AbortError.
+      const isPostSubmitReadbackError = caught instanceof Error && caught.name === 'Error' && !('status' in caught);
       if (action.kind === 'deliver' && !isPostSubmitReadbackError) {
         const reloaded = await loadQueue(filters, true);
         if (profileId.current !== account || currentViewKey.current !== view || mutationSequence.current !== operationId) return;
