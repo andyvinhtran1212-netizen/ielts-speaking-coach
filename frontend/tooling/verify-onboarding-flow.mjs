@@ -176,6 +176,9 @@ async function wizardSnapshot(page) {
   };
 }
 
+// Derive exam date relative to runtime clock (Mục 999 / D-1283) so this flow never expires.
+const FUTURE_EXAM_DATE = new Date(Date.now() + 100 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
 async function runParityLeg(path, legacy) {
   const leg = await fixture({
     profile: authMe(),
@@ -186,7 +189,7 @@ async function runParityLeg(path, legacy) {
   const steps = [await wizardSnapshot(leg.page)];
 
   await leg.page.locator('#target-band').selectOption('7.0');
-  await leg.page.locator('#exam-date').fill('2027-04-05');
+  await leg.page.locator('#exam-date').fill(FUTURE_EXAM_DATE);
   await leg.page.locator('.btn-primary').click();
   if (legacy) {
     await leg.page.locator('#level-cards [data-value="upper_intermediate"]').click();
@@ -253,7 +256,7 @@ await wizard.page.getByRole('heading', { name: /Chào mừng/ }).waitFor();
 await wizard.page.getByRole('button', { name: 'Tiếp theo →' }).click();
 check('bước 1 chặn dữ liệu thiếu bằng alert rõ ràng', await wizard.page.locator('.ob-error-banner[role="alert"]').isVisible());
 await wizard.page.getByLabel('Mục tiêu band score').selectOption('7.0');
-await wizard.page.getByLabel(/Ngày thi dự kiến/).fill('2027-04-05');
+await wizard.page.getByLabel(/Ngày thi dự kiến/).fill(FUTURE_EXAM_DATE);
 await wizard.page.getByRole('button', { name: 'Tiếp theo →' }).click();
 const level = wizard.page.getByRole('radio', { name: /Trên trung cấp/ });
 await level.focus();
@@ -280,7 +283,7 @@ check('click lặp chỉ ghi một PATCH; mất ACK vẫn reconcile canonical tr
 check('payload giữ đúng năm field đã kiểm chứng',
   JSON.stringify(wizard.writes[0]) === JSON.stringify({
     target_band: 7,
-    exam_date: '2027-04-05',
+    exam_date: FUTURE_EXAM_DATE,
     self_level: 'upper_intermediate',
     preferred_topics: ['technology'],
     onboarding_completed: true,

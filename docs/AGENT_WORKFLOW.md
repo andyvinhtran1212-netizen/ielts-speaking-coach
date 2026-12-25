@@ -102,6 +102,23 @@ git diff --check
 
 Migration numbers: see `backend/migrations/register.tsv`.
 
+### Re-running browser suites at a future date (Ubuntu + `libfaketime`)
+
+To catch date-dependent browser regressions without changing CI, **build once at the real clock**, then run the Next server, fixture server, and browser tests together on **Ubuntu** with a **relative offset** `FAKETIME="+Nd"` (never an absolute `"@YYYY-MM-DD HH:MM:SS"` timestamp, which makes each spawned process restart from zero and drift apart):
+
+```bash
+# Example on Ubuntu with `apt-get install -y faketime`:
+# 1) Build once at real clock:
+npm --prefix frontend run build
+# 2) Compute day offset (e.g. +7 for 2027-01-01, +18 for 2027-01-12 from 2026-12-25)
+#    and verify both Node and browser clocks match before running Playwright / verify-*.mjs:
+FAKETIME="+7d" faketime -f "+7d" node -e "console.log(new Date().toISOString())"
+# For WebKit, assert `await page.evaluate(() => new Date().toISOString())` before trusting results.
+LD_PRELOAD=/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1 FAKETIME="+7d" \
+  npx --prefix frontend playwright test
+# Repeat with the same env for the Speaking regression suite and frontend/tooling/verify-*-flow.mjs.
+```
+
 Use the relevant browser journey under `frontend/tooling/verify-*-flow.mjs` or
 the configured Playwright suite for UI changes. Follow the environment and
 server setup in `.github/workflows/next-native-browser.yml`. The fixture modal
