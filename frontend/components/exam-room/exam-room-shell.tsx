@@ -383,7 +383,12 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   const spoken = choosingAtTimeUp
     ? [strings.timeUpChoiceTitle, timeUpChoice?.costNote].filter(Boolean).join('. ')
     : outcomeText ?? (timeUp ? strings.timeUp : '');
-  useEffect(() => { if (spoken && !submitOpen) setAnnounce(spoken); }, [spoken, submitOpen, attemptKey]);
+  const lastSpoken = useRef('');
+  useEffect(() => {
+    if (spoken && !submitOpen) { lastSpoken.current = spoken; setAnnounce(spoken); }
+    // The paper opened again (the device clock was wrong): the old sentence goes, so the real end is heard.
+    else if (!spoken && lastSpoken.current) { const old = lastSpoken.current; lastSpoken.current = ''; setAnnounce((current) => (current === old ? '' : current)); }
+  }, [spoken, submitOpen, attemptKey]);
   // The page is held to one screen, each column scrolling on its own, only while the
   // columns are the whole room. With a result or a choice above them the page scrolls.
   const fill = layout.kind === 'single' && Boolean(layout.fill);
