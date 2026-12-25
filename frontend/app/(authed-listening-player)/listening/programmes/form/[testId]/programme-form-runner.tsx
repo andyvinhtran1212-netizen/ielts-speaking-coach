@@ -22,6 +22,8 @@ import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
 import type { ExamRoomSession } from '@/components/exam-room/types';
 import type { ProgrammeAskItem } from './programme-form-room';
 import { createProgrammeLocalCopyStore, safeLocalStorage, type ProgrammeDraftStore, type ProgrammeLocalCopyStore } from './programme-form-room-store';
+import { attemptOutcome, dropAttemptCopies, forgetSubmit, readNotedAttempt, readSubmitMark, rememberSubmit, type AttemptOutcome, type SubmitMark } from './programme-submit-mark';
+import previousSubmit from './programme-previous-submit.module.css';
 
 // FR-001/UIBASE-0056 FR-003: the room, its tokens and its fonts load only when
 // the flag is on, so the flag-off page loads the same assets as before.
@@ -37,7 +39,7 @@ interface Question { supplement?: components['schemas']['SourceSupplementalQuest
 type SourceAudio = ApiGetJson<'/api/listening/source-collections/80-days/days/{day_number}/audio'>;
 interface FormData { questionClips?: SourceAudio['question_clips']; audioVariants?: SourceAudio['variants']; audioLoadError?: boolean; title: string; programmeId: string; lessonId: string; replayPolicy: string; audioUrl: string; questions: Question[]; guidanceAvailable: boolean; sourceDay?: number; sourceBlocks: ListeningSourceBlockWire[]; audioGranularity?: string }
 type FeedbackItem = NonNullable<ListeningGuidedStateWire['items']>[number];
-type LoadState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; form: FormData; attemptId: string };
+type LoadState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'submitted'; mark: SubmitMark } | { status: 'unchecked' } | { status: 'ready'; form: FormData; attemptId: string };
 interface FormScope { active: boolean; controller: AbortController }
 function row(value: unknown): Record<string, unknown> { return value && typeof value === 'object' ? value as Record<string, unknown> : {}; }
 function questionLabel(question: Question | undefined) { return question?.source_display_number || String(question?.q_num || ''); }
@@ -61,10 +63,12 @@ function feedbackResponseFields(question: Question, item: FeedbackItem | undefin
 interface SupplementScope { supplements?: components['schemas']['SourceSupplementalQuestion'][]; sourceBlocks?: ListeningSourceBlockWire[]; manifest?: string }
 export function ProgrammeFormRunner({ testId, active = true, embedded = false, supplements, sourceBlocks, manifest }: { testId: string; active?: boolean; embedded?: boolean } & SupplementScope) {
   const { status, user } = useAuth();
-  return <ProgrammeFormView key={JSON.stringify([status, user?.id ?? null, testId])} testId={testId} status={status} userId={user?.id ?? null} active={active} embedded={embedded} supplements={supplements} sourceBlocks={sourceBlocks} manifest={manifest} />;
+  // Item 963: "Kiểm tra lại" and "Làm lượt mới" open the form from the start again.
+  const [round, setRound] = useState(0);
+  return <ProgrammeFormView key={JSON.stringify([status, user?.id ?? null, testId, round])} reopened={round > 0} onReopen={() => setRound((value) => value + 1)} testId={testId} status={status} userId={user?.id ?? null} active={active} embedded={embedded} supplements={supplements} sourceBlocks={sourceBlocks} manifest={manifest} />;
 }
 
-function ProgrammeFormView({ testId, status, userId, active, embedded, supplements, sourceBlocks, manifest }: { testId: string; status: AuthStatus; userId: string | null; active: boolean; embedded: boolean } & SupplementScope) {
+function ProgrammeFormView({ testId, status, userId, active, embedded, supplements, sourceBlocks, manifest, reopened, onReopen }: { reopened: boolean; onReopen(): void; testId: string; status: AuthStatus; userId: string | null; active: boolean; embedded: boolean } & SupplementScope) {
   const params = useSearchParams();
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [answers, setAnswers] = useState<Record<number, string>>({});
@@ -105,6 +109,9 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   const baseRef = useRef<Record<number, string | null>>({});
   const saveStatusTracker = useRef(createProgrammeSaveStatusTracker());
   const submitLock = useRef(false);
+  // Item 963: pressing "Kiểm tra lại" removed that button, so the screen after it takes the focus.
+  const previousHeadingRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { if (reopened) previousHeadingRef.current?.focus(); }, [reopened, state.status]);
   // PROGRAMME-FORM-ONLINE-RESAVE-1: failed answers go again by themselves. The page
   // without the room re-saves only when the network returns; it never says it is retrying.
   const sessionLostRef = useRef(false);
@@ -215,9 +222,24 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       const ready = await whenGlobalReady(() => !!window.api?.getWith && !!window.api?.postWith, 'window.api (programme form)');
       if (!active || !current(scope)) return;
       if (!ready) throw new Error('API chưa sẵn sàng');
+      // Item 963: a submit was sent and its reply never came. Read that attempt before the
+      // create below, which would open an empty one. True: the form must not open now.
+      const mark = readSubmitMark(userId, testId);
+      const heldBack = async (noted: SubmitMark) => {
+        const outcome = await readNotedAttempt(noted.attemptId, apiOpts(scope));
+        if (!active || !current(scope)) return true;
+        if (outcome === 'unknown') { setState({ status: 'unchecked' }); return true; }
+        if (outcome === 'submitted') { dropAttemptCopies(userId, noted.attemptId); setState({ status: 'submitted', mark: noted }); return true; }
+        // Still open: the note stays, the submit may reach the server after this read.
+        if (outcome === 'closed') forgetSubmit(userId, testId, noted.attemptId);
+        return false;
+      };
+      if (mark && await heldBack(mark)) return;
       const attempt = row(await window.api.postWith<unknown>(`/api/listening/tests/${encodeURIComponent(testId)}/attempts?standalone=true`, {}, undefined, apiOpts(scope)));
       if (!active || !current(scope)) return;
       const attemptId = String(attempt.attempt_id || '');
+      // Another attempt although the noted one was open: its submit landed in between.
+      if (mark && attemptId !== mark.attemptId && readSubmitMark(userId, testId)?.attemptId === mark.attemptId && await heldBack(mark)) return;
       const test = row(await window.api.getWith<ListeningProgrammePlayerWire>(`/api/listening/tests/${encodeURIComponent(testId)}?attempt_id=${encodeURIComponent(attemptId)}`, undefined, apiOpts(scope)));
       if (!active || !current(scope)) return;
       if (test.scoring_policy !== 'report_only') throw new Error('Bài này không thuộc chương trình report-only.');
@@ -425,7 +447,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   // LIS-PROGRAMME-SUBMIT-RECONCILE-1: one read of this attempt (never the create POST).
   // Only a reply for this exact attempt counts: submitted, in_progress (open) or abandoned
   // (closed). A reply without the id or a known status confirms nothing ('unknown').
-  async function readSubmitOutcome(scope: FormScope): Promise<'submitted' | 'open' | 'closed' | 'unknown' | 'stale'> {
+  async function readSubmitOutcome(scope: FormScope): Promise<AttemptOutcome | 'stale'> {
     if (state.status !== 'ready') return 'stale';
     let attempt: Record<string, unknown>;
     try {
@@ -434,8 +456,10 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       return current(scope) ? 'unknown' : 'stale';
     }
     if (!current(scope)) return 'stale';
-    if (String(attempt.attempt_id || '') !== state.attemptId) return 'unknown';
-    return attempt.status === 'submitted' ? 'submitted' : attempt.status === 'in_progress' ? 'open' : attempt.status === 'abandoned' ? 'closed' : 'unknown';
+    const outcome = attemptOutcome(attempt, state.attemptId);
+    // The result opens next, or there is nothing left to submit: item 963's note is done with.
+    if (outcome === 'submitted' || outcome === 'closed') forgetSubmit(userId || '', testId, state.attemptId);
+    return outcome;
   }
   function openSubmittedResult() {
     if (state.status !== 'ready') return;
@@ -479,8 +503,10 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       if (!current(scope)) return false;
       savedState(tracker.finishFlush(operation.token));
       flushed = true;
+      rememberSubmit(userId || '', testId, { attemptId: state.attemptId, programmeId: state.form.programmeId });
       await window.api.postWith(`/api/listening/tests/attempts/${state.attemptId}/submit`, {}, undefined, apiOpts(scope));
       if (!current(scope)) return false;
+      forgetSubmit(userId || '', testId, state.attemptId);
       draftStore.current?.clear();
       window.location.assign(listeningProgrammeResultHref(state.form.programmeId, state.attemptId, params || undefined));
       return true;
@@ -627,6 +653,15 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
     finally { if (current(scope)) setAudioRetrying(false); }
   }
 
+  if (state.status === 'submitted' || state.status === 'unchecked') {
+    const Heading = embedded ? 'h2' : 'h1';
+    const heading = (text: string) => <Heading tabIndex={-1} ref={previousHeadingRef}>{text}</Heading>;
+    const screen = `programme-runner programme-state shell ${previousSubmit.screen}`;
+    if (state.status === 'unchecked') return <Container className={screen}>{heading('Chưa kiểm được bài trước')}<p role="alert">Lần nộp trước chưa có phản hồi, nên cần kiểm lại trước khi mở bài. Câu trả lời của bạn vẫn được giữ.</p><div className={previousSubmit.actions}><button type="button" className={`${previousSubmit.action} ${previousSubmit.primary}`} onClick={onReopen}>Kiểm tra lại</button><a className={previousSubmit.action} href="/listening">Về trang Luyện nghe</a></div></Container>;
+    const { attemptId, programmeId } = state.mark;
+    const settled = () => forgetSubmit(userId || '', testId, attemptId);
+    return <Container className={screen}>{heading('Bài trước của bạn đã nộp xong')}<p role="status">Bạn có thể xem kết quả, hoặc làm lại từ đầu bằng một lượt mới.</p><div className={previousSubmit.actions}><a className={`${previousSubmit.action} ${previousSubmit.primary}`} href={listeningProgrammeResultHref(programmeId, attemptId, params || undefined)} onClick={settled}>Xem kết quả</a><button type="button" className={previousSubmit.action} onClick={() => { settled(); onReopen(); }}>Làm lượt mới</button></div></Container>;
+  }
   if (state.status === 'loading') return <Container className="programme-runner programme-state shell" role="status">Đang chuẩn bị bài nghe…</Container>;
   if (state.status === 'error') return <Container className="programme-runner programme-state shell is-error" role="alert"><p>{state.message}</p><a href="/listening">Về trang Luyện nghe</a></Container>;
   const lessonHref = state.form.programmeId === 'ielts-80-days-listening'
