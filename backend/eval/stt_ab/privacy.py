@@ -10,6 +10,10 @@ from pathlib import Path
 _URL_SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.\-]*://", re.IGNORECASE)
 
 
+class SttAbError(ValueError):
+    """Refusal whose message is safe to print: no path, transcript or provider text."""
+
+
 def default_repo_root() -> Path:
     """Return the repository root (parent of ``backend/``)."""
     return Path(__file__).resolve().parents[3]
@@ -20,7 +24,7 @@ def ensure_outside_repo(path: Path | str, repo_root: Path | None = None) -> Path
     root = Path(os.path.realpath(str(repo_root or default_repo_root())))
     resolved = Path(os.path.realpath(str(path)))
     if resolved == root or root in resolved.parents:
-        raise ValueError("Output directory must be outside the code repository (after realpath).")
+        raise SttAbError("Output directory must be outside the code repository (after realpath).")
     return resolved
 
 
@@ -36,9 +40,9 @@ def validate_local_audio_path(raw_path: str) -> Path:
     """Accept only local filesystem paths; reject URLs (http/https/s3/gs/file/data)."""
     text = str(raw_path or "").strip()
     if not text:
-        raise ValueError("Empty audio path in manifest.")
+        raise SttAbError("Empty audio path in manifest.")
     if _URL_SCHEME_RE.match(text) or text.lower().startswith("data:"):
-        raise ValueError("URL audio paths are forbidden; supply a local file path.")
+        raise SttAbError("URL audio paths are forbidden; supply a local file path.")
     return Path(os.path.realpath(text))
 
 

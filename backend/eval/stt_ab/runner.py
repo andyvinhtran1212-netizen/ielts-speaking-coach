@@ -18,8 +18,9 @@ from eval.stt_ab.ledger import (
     turn_key,
 )
 from eval.stt_ab.metrics import evaluate_ab_report, render_report_markdown
-from eval.stt_ab.privacy import ensure_private_dir, validate_local_audio_path
+from eval.stt_ab.privacy import SttAbError, ensure_private_dir, validate_local_audio_path
 from services import (
+    ai_failure_log,
     ai_model_overrides,
     ai_pricing,
     ai_usage_logger,
@@ -32,6 +33,9 @@ _STT_LEDGER_FILE = "stt_ab_ledger.jsonl"
 _REGRADE_LEDGER_FILE = "regrade_ledger.jsonl"
 _REPORT_JSON_FILE = "report.json"
 _REPORT_MD_FILE = "report.md"
+# Reserved for one grading call until the first real cost is known. Deliberately high:
+# the plan caps 180 calls at 20 USD, about 0.11 USD each.
+_REGRADE_RESERVE_USD = 0.11
 
 
 @dataclass(frozen=True)
@@ -59,7 +63,7 @@ def load_manifest(path: Path | str) -> list[SampleSpec]:
     if src.suffix.lower() == ".json":
         parsed = json.loads(raw)
         if not isinstance(parsed, list):
-            raise ValueError("JSON manifest must be a list of sample objects.")
+            raise SttAbError("JSON manifest must be a list of sample objects.")
         items = parsed
     else:
         items = [json.loads(line) for line in raw.splitlines() if line.strip()]
@@ -69,18 +73,22 @@ def load_manifest(path: Path | str) -> list[SampleSpec]:
     for item in items:
         sid = str(item.get("sample_id") or "").strip()
         if not sid:
-            raise ValueError("Manifest entry missing sample_id.")
+            raise SttAbError("Manifest entry missing sample_id.")
         if sid in seen_ids:
-            raise ValueError("Duplicate sample_id in manifest.")
+            raise SttAbError("Duplicate sample_id in manifest.")
         seen_ids.add(sid)
         audio_path = validate_local_audio_path(str(item.get("audio_path") or ""))
+        try:
+            part = int(item.get("part") or 1)
+        except (TypeError, ValueError):
+            raise SttAbError("Manifest entry has an invalid part.") from None
         ref_raw = item.get("reference")
         reference = None if ref_raw is None else str(ref_raw)
         specs.append(
             SampleSpec(
                 sample_id=sid,
                 audio_path=audio_path,
-                part=int(item.get("part") or 1),
+                part=part,
                 bad_audio=bool(item.get("bad_audio", False)),
                 reference=reference,
                 question=str(item.get("question") or ""),
@@ -93,12 +101,12 @@ def stt_price_usd(model: str, duration_seconds: float) -> float:
     """Compute STT cost strictly from ``services.ai_pricing``; refuse unpriced models."""
     rate = ai_pricing.unit_rate("openai", model, "audio_second")
     if rate is None:
-        raise ValueError("Unpriced STT model in ai_pricing.py.")
+        raise SttAbError("Unpriced STT model in ai_pricing.py.")
     cost, _version = ai_pricing.estimate_unit_cost(
         "openai", model, "audio_second", max(0.0, float(duration_seconds))
     )
     if cost is None:
-        raise ValueError("Could not estimate cost for STT model.")
+        raise SttAbError("Could not estimate cost for STT model.")
     return float(cost)
 
 
@@ -108,6 +116,12 @@ def build_no_retry_client(api_key: str | None = None):
 
     key = api_key or os.environ.get("OPENAI_API_KEY") or getattr(whisper.settings, "OPENAI_API_KEY", "")
     return AsyncOpenAI(api_key=key, max_retries=0, timeout=120.0)
+
+
+def _refuse_fixture_mode() -> None:
+    """Fixture mode answers every sample the same way, so every criterion would pass."""
+    if provider_fixtures.fixture_mode_enabled():
+        raise SttAbError("Fixture mode is enabled; refusing to run STT A/B harness.")
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -123,9 +137,9 @@ def _error_code(exc: Exception) -> str:
     return type(exc).__name__
 
 
-def _is_timeout_error(exc: Exception) -> bool:
-    name = type(exc).__name__.lower()
-    return isinstance(exc, TimeoutError) or "timeout" in name
+def _may_have_been_billed(exc: Exception) -> bool:
+    """Only an HTTP error status proves the provider refused the call without billing it."""
+    return getattr(exc, "status_code", None) is None
 
 
 def _save_report(out_dir: Path, report: dict[str, Any]) -> None:
@@ -150,9 +164,8 @@ async def run_stt_ab(
 ) -> dict[str, Any]:
     """Run interleaved sequential A/B transcription through ``whisper.transcribe_from_bytes``."""
     if max_usd is None or max_usd <= 0:
-        raise ValueError("--max-usd is required and must be > 0.")
-    if provider_fixtures.fixture_mode_enabled():
-        raise RuntimeError("Fixture mode is enabled; refusing to run STT A/B harness.")
+        raise SttAbError("--max-usd is required and must be > 0.")
+    _refuse_fixture_mode()
 
     # Verify both models exist in ai_pricing before spending a cent.
     stt_price_usd(baseline_model, 1.0)
@@ -162,18 +175,23 @@ async def run_stt_ab(
     ledger_path = safe_dir / _STT_LEDGER_FILE
     existing_rows = read_jsonl(ledger_path)
     done = completed_keys(existing_rows)
-    spent = cumulative_spent_usd(existing_rows)
+    spent = cumulative_spent_usd(existing_rows) + cumulative_spent_usd(
+        read_jsonl(safe_dir / _REGRADE_LEDGER_FILE)
+    )
     stopped_reason: str | None = None
 
     prober = probe_duration_fn or (lambda b, m: whisper._probe_duration_seconds(audio_bytes=b, model=m))
     # Pre-validate audio bytes, hashes, and measurable durations before any provider call.
     loaded: list[tuple[SampleSpec, bytes, str, float]] = []
     for sample in samples:
-        audio_bytes = sample.audio_path.read_bytes()
+        try:
+            audio_bytes = sample.audio_path.read_bytes()
+        except OSError:
+            raise SttAbError(f"Sample {sample.sample_id}: audio file is not readable.") from None
         audio_hash = _sha256_bytes(audio_bytes)
         dur = float(prober(audio_bytes, baseline_model) or 0.0)
         if dur <= 0.0:
-            raise ValueError("Cannot measure audio duration for sample; refusing call.")
+            raise SttAbError(f"Sample {sample.sample_id}: cannot measure audio duration; refusing call.")
         loaded.append((sample, audio_bytes, audio_hash, dur))
 
     # Build interleaved sequential schedule: alternate (baseline, candidate) vs (candidate, baseline).
@@ -239,8 +257,9 @@ async def run_stt_ab(
             except Exception as exc:
                 elapsed_ms = int((time.monotonic() - started) * 1000)
                 code = _error_code(exc)
-                # Condition 3: timeouts are charged full estimated cost.
-                charged = est_cost if _is_timeout_error(exc) else 0.0
+                # Condition 3: a timeout, a dropped connection or a reply we could not use
+                # is charged in full because the provider may have billed it.
+                charged = est_cost if _may_have_been_billed(exc) else 0.0
                 # Condition 7: print only sample_id and error code, never raw message/transcript.
                 print(f"[stt_ab] sample_id={sample.sample_id} model={model} round={r_idx} error_code={code}")
                 row = {
@@ -284,12 +303,19 @@ async def run_regrade(
     *,
     samples: list[SampleSpec],
     out_dir: Path | str,
+    max_usd: float | None,
     baseline_model: str = "whisper-1",
     candidate_model: str = "gpt-transcribe",
     grader_fn=None,
     repo_root: Path | None = None,
 ) -> dict[str, Any]:
-    """Grade 3 transcripts per sample (2 baseline + 1 candidate) with zero Supabase calls."""
+    """Grade 3 transcripts per sample (2 baseline + 1 candidate) with zero Supabase calls.
+
+    ``max_usd`` covers transcription and grading together, across every run on ``out_dir``.
+    """
+    if max_usd is None or max_usd <= 0:
+        raise SttAbError("--max-usd is required and must be > 0.")
+    _refuse_fixture_mode()
     from services import claude_grader
 
     safe_dir = ensure_private_dir(out_dir, repo_root=repo_root)
@@ -311,24 +337,40 @@ async def run_regrade(
             )
 
     in_memory_usage: list[dict[str, Any]] = []
+    pending_usage: list[Any] = []
+    spent = cumulative_spent_usd(stt_rows) + cumulative_spent_usd(existing_regrade)
+    known_costs = [float(r["charged_usd"]) for r in existing_regrade if r.get("charged_usd")]
+    stopped_reason: str | None = None
     grade_impl = grader_fn or claude_grader.grade_response
 
     # Condition 6: replace model overrides + usage logger with in-memory stubs (0 Supabase).
     orig_get_override = ai_model_overrides.get_override
     orig_ovr_client = ai_model_overrides._client
     orig_usage_write = ai_usage_logger._write
+    orig_usage_write_async = ai_usage_logger._write_async
     orig_usage_sched = ai_usage_logger.schedule_usage_log
+    orig_failure_record = ai_failure_log.record
 
     ai_model_overrides.get_override = lambda _feature, _s=None: None
     ai_model_overrides._client = lambda: (_ for _ in ()).throw(
         RuntimeError("Supabase client forbidden in stt_ab --regrade")
     )
     ai_usage_logger._write = lambda row: (in_memory_usage.append(dict(row)) or True)
-    ai_usage_logger.schedule_usage_log = lambda coro: coro.close()  # type: ignore[return-value]
+
+    async def _keep_usage(row: dict[str, Any]) -> bool:
+        in_memory_usage.append(dict(row))
+        return True
+
+    ai_usage_logger._write_async = _keep_usage
+    ai_usage_logger.schedule_usage_log = pending_usage.append  # type: ignore[assignment]
+    # ai_failure_log holds its own reference to schedule_usage_log, so stub it by name.
+    ai_failure_log.record = lambda **_kwargs: None
 
     rows = list(existing_regrade)
     try:
         for sample in samples:
+            if stopped_reason:
+                break
             for stt_model, r_idx in ((baseline_model, 0), (baseline_model, 1), (candidate_model, 0)):
                 key = (sample.sample_id, stt_model, r_idx)
                 if key in done:
@@ -336,6 +378,11 @@ async def run_regrade(
                 transcript = transcripts.get(key)
                 if transcript is None:
                     continue
+                reserve = max(known_costs, default=_REGRADE_RESERVE_USD)
+                if spent + reserve > max_usd + 1e-12:
+                    stopped_reason = "dừng vì chạm trần"
+                    break
+                usage_before = len(in_memory_usage)
                 try:
                     result = await grade_impl(
                         question=sample.question,
@@ -362,6 +409,16 @@ async def run_regrade(
                         "overall_band": None,
                         "grader_model": "",
                     }
+                while pending_usage:
+                    await pending_usage.pop(0)
+                costs = [u.get("cost_usd_est") for u in in_memory_usage[usage_before:]]
+                known = sum(float(c) for c in costs if c is not None)
+                # No usable price for this call: count the reserve, never zero.
+                charged = known if known > 0 else reserve
+                if known > 0:
+                    known_costs.append(known)
+                row["charged_usd"] = charged
+                spent += charged
                 append_jsonl(regrade_path, row)
                 rows.append(row)
                 if row["status"] == "success":
@@ -370,15 +427,20 @@ async def run_regrade(
         ai_model_overrides.get_override = orig_get_override
         ai_model_overrides._client = orig_ovr_client
         ai_usage_logger._write = orig_usage_write
+        ai_usage_logger._write_async = orig_usage_write_async
+        ai_failure_log.record = orig_failure_record
+        for coro in pending_usage:
+            coro.close()
         ai_usage_logger.schedule_usage_log = orig_usage_sched
 
-    spent = cumulative_spent_usd(stt_rows)
     report = evaluate_ab_report(
         samples=[s.to_meta() for s in samples],
         stt_rows=stt_rows,
         regrade_rows=rows,
         baseline_model=baseline_model,
         candidate_model=candidate_model,
+        stopped_reason=stopped_reason,
+        max_usd=max_usd,
         cumulative_usd=spent,
     )
     report["in_memory_usage_count"] = len(in_memory_usage)
@@ -406,7 +468,7 @@ def recompute_report(
         baseline_model=baseline_model,
         candidate_model=candidate_model,
         max_usd=max_usd,
-        cumulative_usd=cumulative_spent_usd(stt_rows),
+        cumulative_usd=cumulative_spent_usd(stt_rows) + cumulative_spent_usd(regrade_rows),
     )
     _save_report(safe_dir, report)
     return report

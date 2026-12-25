@@ -198,7 +198,7 @@ def test_condition_1_fixture_mode_refused_sample_id_filename_and_interleaving(mo
 
     # Fixture mode enabled -> MUST refuse immediately with 0 calls.
     monkeypatch.setattr(provider_fixtures, "fixture_mode_enabled", lambda: True)
-    with pytest.raises(RuntimeError, match="Fixture mode"):
+    with pytest.raises(ValueError, match="Fixture mode"):
         asyncio.run(
             run_stt_ab(
                 samples=[sample],
@@ -398,6 +398,7 @@ def test_condition_6_regrade_zero_supabase_mismatch_exclusion_and_self_noise(mon
         run_regrade(
             samples=[s1, s2],
             out_dir=out_dir,
+            max_usd=5.0,
             grader_fn=_fake_grader,
             repo_root=repo_root,
         )
@@ -450,3 +451,197 @@ def test_condition_7_privacy_0700_symlink_url_and_cli_exit_codes(tmp_path: Path)
     rep = evaluate_ab_report(samples=s, stt_rows=r)
     assert len(rep["delete_after"]) == 10
     assert rep["delete_after"] in render_report_markdown(rep)
+
+
+def _run(samples, out_dir, repo_root, *, max_usd, rounds=1, client=None):
+    client = client or _FakeSTTClient(lambda *_a: asyncio.sleep(0, result=_fake_resp("hello world", 60.0)))
+    report = asyncio.run(
+        run_stt_ab(
+            samples=samples,
+            out_dir=out_dir,
+            max_usd=max_usd,
+            rounds=rounds,
+            probe_duration_fn=lambda _b, _m: 60.0,
+            client_factory=lambda: client,
+            repo_root=repo_root,
+        )
+    )
+    return client, report
+
+
+def test_run_after_truncated_tail_keeps_every_later_row(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(provider_fixtures, "fixture_mode_enabled", lambda: False)
+    repo_root, out_dir = tmp_path / "repo", tmp_path / "out"
+    repo_root.mkdir()
+    samples = [_make_sample(tmp_path, f"T{i}", ref="hello world") for i in range(3)]
+    ledger = out_dir / "stt_ab_ledger.jsonl"
+
+    first, _ = _run(samples, out_dir, repo_root, max_usd=0.011)
+    with ledger.open("a", encoding="utf-8") as fh:
+        fh.write('{"sample_id":"CRASH')
+    second, _ = _run(samples, out_dir, repo_root, max_usd=0.016)
+    third, report = _run(samples, out_dir, repo_root, max_usd=1.0)
+    assert len(first.calls) + len(second.calls) + len(third.calls) == 6
+    assert len(read_jsonl(ledger)) == 6
+    assert report["cumulative_usd"] == pytest.approx(3 * (0.006 + 0.0045))
+
+    # A whole row that only lost its newline is kept, not deleted.
+    ledger.write_text(ledger.read_text(encoding="utf-8").rstrip("\n"), encoding="utf-8")
+    fourth, _ = _run(samples, out_dir, repo_root, max_usd=1.0, rounds=2)
+    assert len(fourth.calls) == 6
+    assert len(read_jsonl(ledger)) == 12
+
+
+def test_report_counts_measured_samples_not_listed_ones():
+    ref = " ".join(f"w{i}" for i in range(100))
+    samples, rows = _synthetic_ledger_rows(60, base_text=ref, cand_text=ref)
+    measured = {f"S{i:03d}" for i in range(5)}
+    rep = evaluate_ab_report(samples=samples, stt_rows=[r for r in rows if r["sample_id"] in measured])
+    assert rep["sample_counts"]["listed_samples"] == 60
+    assert rep["sample_counts"]["total_samples"] == 5
+    assert "ĐẠT" not in {c["status"] for c in rep["criteria"]}
+
+    # 60 samples heard once each are not the required three rounds.
+    once = evaluate_ab_report(samples=samples, stt_rows=[r for r in rows if r["round_idx"] == 0])
+    assert "ĐẠT" not in {c["status"] for c in once["criteria"]}
+
+
+def test_band_criteria_need_sixty_graded_pairs():
+    ref = " ".join(f"w{i}" for i in range(100))
+    samples, rows = _synthetic_ledger_rows(60, base_text=ref, cand_text=ref)
+    regrade = [
+        {"sample_id": s["sample_id"], "stt_model": m, "round_idx": 0, "status": "success",
+         "overall_band": 6.5, "grader_model": "g"}
+        for s in samples[:3] for m in ("whisper-1", "gpt-transcribe")
+    ]
+    rep = evaluate_ab_report(samples=samples, stt_rows=rows, regrade_rows=regrade)
+    status = {c["id"]: c["status"] for c in rep["criteria"]}
+    assert {status[k] for k in ("band_mae", "band_within_half", "band_boundary_6_7")} == {"CHƯA ĐỦ MẪU"}
+
+
+def test_only_an_http_refusal_is_free(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(provider_fixtures, "fixture_mode_enabled", lambda: False)
+    repo_root, out_dir = tmp_path / "repo", tmp_path / "out"
+    repo_root.mkdir()
+
+    class _Refused(Exception):
+        status_code = 429
+
+    async def _fail(model, _f, _kw):
+        raise _Refused("no") if model == "whisper-1" else ConnectionError("dropped")
+
+    _, report = _run([_make_sample(tmp_path, "E1")], out_dir, repo_root, max_usd=1.0, client=_FakeSTTClient(_fail))
+    assert report["cumulative_usd"] == pytest.approx(stt_price_usd("gpt-transcribe", 60.0))
+
+
+def test_regrade_refuses_fixture_mode_and_missing_cap(monkeypatch, tmp_path: Path):
+    calls: list = []
+
+    async def _grader(**kw):
+        calls.append(kw)
+        return {"overall_band": 6.0, "model_used": "g"}
+
+    sample = _make_sample(tmp_path, "F1")
+    monkeypatch.setattr(provider_fixtures, "fixture_mode_enabled", lambda: False)
+    with pytest.raises(ValueError, match="max-usd"):
+        asyncio.run(run_regrade(samples=[sample], out_dir=tmp_path / "o", max_usd=None, grader_fn=_grader))
+    monkeypatch.setattr(provider_fixtures, "fixture_mode_enabled", lambda: True)
+    with pytest.raises(ValueError, match="Fixture mode"):
+        asyncio.run(run_regrade(samples=[sample], out_dir=tmp_path / "o", max_usd=1.0, grader_fn=_grader))
+    assert calls == []
+
+
+def test_regrade_cap_covers_transcription_and_survives_restart(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(provider_fixtures, "fixture_mode_enabled", lambda: False)
+    repo_root, out_dir = tmp_path / "repo", tmp_path / "out"
+    repo_root.mkdir()
+    samples = [_make_sample(tmp_path, f"G{i}") for i in range(2)]
+    _run(samples, out_dir, repo_root, max_usd=1.0, rounds=2)  # 0.042 USD
+    calls: list = []
+
+    async def _grader(**kw):
+        calls.append(kw)
+        # The path claude_grader takes: schedule a coroutine that writes one usage row.
+        ai_usage_logger.schedule_usage_log(ai_usage_logger._insert_async({"cost_usd_est": 0.05}))
+        return {"overall_band": 6.0, "model_used": "g"}
+
+    def _regrade(cap):
+        return asyncio.run(
+            run_regrade(samples=samples, out_dir=out_dir, max_usd=cap, grader_fn=_grader, repo_root=repo_root)
+        )
+
+    rep = _regrade(0.21)  # 0.042 + 2 * 0.05 fits; the first call reserves 0.11.
+    assert len(calls) == 3
+    assert rep["in_memory_usage_count"] == 3
+    assert rep["stopped_reason"] == "dừng vì chạm trần"
+    assert rep["cumulative_usd"] == pytest.approx(0.192)
+    _regrade(0.21)
+    assert len(calls) == 3
+    assert _regrade(1.0)["cumulative_usd"] == pytest.approx(0.342)
+    assert len(calls) == 6
+
+
+def test_regrade_through_real_grader_never_reaches_supabase(monkeypatch, tmp_path: Path):
+    """Real grade_response with every provider refusing: usage and failure logs stay in memory."""
+    import sys
+
+    monkeypatch.setattr(provider_fixtures, "fixture_mode_enabled", lambda: False)
+    repo_root, out_dir = tmp_path / "repo", tmp_path / "out"
+    repo_root.mkdir()
+    sample = _make_sample(tmp_path, "D1")
+    _run([sample], out_dir, repo_root, max_usd=1.0, rounds=2)
+    touched: list[str] = []
+
+    class _Watch:
+        def table(self, name):
+            touched.append(name)
+            raise RuntimeError("no database here")
+
+        rpc = table
+
+    async def _async_client():
+        return _Watch()
+
+    for name, module in list(sys.modules.items()):
+        if name.split(".")[0] in {"services", "routers", "database"}:
+            for attr, value in (("supabase_admin", _Watch()), ("get_supabase_async", _async_client)):
+                if attr in vars(module):
+                    monkeypatch.setattr(module, attr, value)
+
+    from services.grading_providers.claude import ClaudeProvider
+    from services.grading_providers.gemini import GeminiProvider
+    from services import claude_grader
+
+    async def _refuse(*_a, **_k):
+        raise RuntimeError("provider refused")
+
+    monkeypatch.setattr(ClaudeProvider, "invoke", _refuse)
+    monkeypatch.setattr(GeminiProvider, "invoke", _refuse)
+
+    async def _go():
+        report = await run_regrade(
+            samples=[sample], out_dir=out_dir, max_usd=5.0,
+            grader_fn=claude_grader.grade_response, repo_root=repo_root,
+        )
+        for task in [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]:
+            await asyncio.wait_for(task, 5)
+        return report
+
+    asyncio.run(_go())
+    rows = read_jsonl(out_dir / "regrade_ledger.jsonl")
+    assert [r["status"] for r in rows] == ["error"] * 3
+    assert touched == []
+
+
+def test_cli_never_prints_audio_path(capsys, monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(provider_fixtures, "fixture_mode_enabled", lambda: False)
+    manifest = tmp_path / "m.jsonl"
+    row = {"sample_id": "M9", "audio_path": str(tmp_path / "real-student-name.webm")}
+    manifest.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    code = cli_main.main(["run", "--manifest", str(manifest), "--out-dir", str(tmp_path / "o"), "--max-usd", "1"])
+    out = capsys.readouterr()
+    assert code != 0
+    assert "M9" in out.err
+    assert "real-student-name" not in out.err + out.out
+    assert cli_main.main(["report", "--manifest", str(tmp_path / "real-list.jsonl"), "--out-dir", str(tmp_path / "o")]) != 0
+    assert "real-list" not in capsys.readouterr().err

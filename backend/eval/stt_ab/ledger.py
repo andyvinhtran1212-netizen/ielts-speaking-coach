@@ -46,9 +46,31 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def _drop_truncated_tail(path: Path) -> None:
+    """Remove a half-written last line so the next row starts on its own line.
+
+    Appending straight after it would glue two rows together: the new row (and the
+    money it records) becomes unreadable, and the run after that cannot start.
+    """
+    if not path.is_file():
+        return
+    data = path.read_bytes()
+    if not data or data.endswith(b"\n"):
+        return
+    keep = data.rfind(b"\n") + 1
+    try:
+        json.loads(data[keep:].decode("utf-8"))
+    except ValueError:
+        os.truncate(path, keep)
+    else:  # Only the newline was lost; the row itself is whole.
+        with path.open("ab") as handle:
+            handle.write(b"\n")
+
+
 def append_jsonl(path: Path, row: dict[str, Any]) -> None:
     """Append one JSON row and flush+fsync immediately so crashes never lose cost."""
     line = json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n"
+    _drop_truncated_tail(path)
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:
         data = line.encode("utf-8")

@@ -7,6 +7,7 @@ import asyncio
 import sys
 from pathlib import Path
 
+from eval.stt_ab.privacy import SttAbError
 from eval.stt_ab.runner import load_manifest, recompute_report, run_regrade, run_stt_ab
 
 
@@ -57,13 +58,18 @@ def main(argv: list[str] | None = None) -> int:
                 run_regrade(
                     samples=samples,
                     out_dir=args.out_dir,
+                    max_usd=args.max_usd,
                     baseline_model=args.baseline,
                     candidate_model=args.candidate,
                 )
             )
         return 0
-    except Exception as exc:
+    except SttAbError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    except Exception as exc:
+        # Raw messages can hold a file name, a transcript or provider text.
+        print(f"ERROR: {type(exc).__name__}", file=sys.stderr)
         return 2
 
 

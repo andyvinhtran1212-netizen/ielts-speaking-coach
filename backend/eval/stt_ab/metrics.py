@@ -15,6 +15,8 @@ from eval.stt_ab.privacy import retention_delete_date
 _UM_VARIANTS = frozenset({"um", "umm", "uhm"})
 _UH_VARIANTS = frozenset({"uh", "er", "erm"})
 _FILLER_LIKE_MARKER_RE = re.compile(r"\[like\]|\(like\)|filler:like|\blike\*", re.IGNORECASE)
+_MIN_SAMPLES = 60
+_REQUIRED_ROUNDS = 3
 _FILLER_LIKE_SENTINEL = "__filler_like__"
 
 _CONTRACTIONS: dict[str, str] = {
@@ -124,6 +126,15 @@ def normalize_text(text: str, *, preserve_like_marker: bool = False) -> list[str
 
 def levenshtein_distance(ref: list[str], hyp: list[str]) -> int:
     """Exact token-level Levenshtein edit distance."""
+    # Words shared at both ends never change the distance; skipping them keeps long
+    # transcripts that mostly agree cheap.
+    start = 0
+    while start < len(ref) and start < len(hyp) and ref[start] == hyp[start]:
+        start += 1
+    end_r, end_h = len(ref), len(hyp)
+    while end_r > start and end_h > start and ref[end_r - 1] == hyp[end_h - 1]:
+        end_r, end_h = end_r - 1, end_h - 1
+    ref, hyp = ref[start:end_r], hyp[start:end_h]
     n, m = len(ref), len(hyp)
     if n == 0:
         return m
@@ -255,6 +266,23 @@ def _latest_turn_rows(ledger_rows: list[dict[str, Any]]) -> list[dict[str, Any]]
     return list(by_key.values())
 
 
+def _measured_sample_ids(
+    latest_rows: list[dict[str, Any]],
+    samples_by_id: dict[str, dict[str, Any]],
+    models: tuple[str, ...],
+) -> set[str]:
+    """Samples with every required round succeeded on every model."""
+    rounds: dict[tuple[str, str], set[int]] = {}
+    for row in latest_rows:
+        if row.get("status") == "success":
+            key = (str(row.get("sample_id", "")), str(row.get("model", "")))
+            rounds.setdefault(key, set()).add(int(row.get("round_idx", 0)))
+    return {
+        sid for sid in samples_by_id
+        if all(len(rounds.get((sid, model), ())) >= _REQUIRED_ROUNDS for model in models)
+    }
+
+
 def _model_stats(
     rows: list[dict[str, Any]],
     all_rows_for_errors: list[dict[str, Any]],
@@ -359,11 +387,15 @@ def evaluate_ab_report(
 ) -> dict[str, Any]:
     """Build complete spec 0051 T005 A/B report from saved ledger rows (zero API calls)."""
     samples_by_id = {str(s["sample_id"]): s for s in samples}
-    n_samples = len(samples)
-    n_refs = sum(1 for s in samples if s.get("reference") is not None and normalize_text(str(s["reference"])))
-    n_bad = sum(1 for s in samples if bool(s.get("bad_audio")))
-
     latest = _latest_turn_rows(stt_rows)
+    # Count what was measured, not what the manifest lists: a run stopped by the cap
+    # after a few samples must not pass on the strength of the other 50-odd names.
+    measured_ids = _measured_sample_ids(latest, samples_by_id, (baseline_model, candidate_model))
+    measured = [s for s in samples if str(s["sample_id"]) in measured_ids]
+    n_samples = len(measured)
+    n_refs = sum(1 for s in measured if s.get("reference") is not None and normalize_text(str(s["reference"])))
+    n_bad = sum(1 for s in measured if bool(s.get("bad_audio")))
+
     base = _model_stats(latest, stt_rows, samples_by_id, baseline_model)
     cand = _model_stats(latest, stt_rows, samples_by_id, candidate_model)
     regrade = _regrade_stats(regrade_rows or [], baseline_model, candidate_model)
@@ -400,7 +432,7 @@ def evaluate_ab_report(
 
     # 3-5. Band agreement (only scored when regrade ran)
     ab_sum = regrade["candidate_vs_baseline"]
-    if n_samples < 60 or ab_sum["n"] == 0:
+    if ab_sum["n"] < _MIN_SAMPLES:
         band_mae_status = "CHƯA ĐỦ MẪU"
         band_half_status = "CHƯA ĐỦ MẪU"
         band_cross_status = "CHƯA ĐỦ MẪU"
@@ -432,7 +464,7 @@ def evaluate_ab_report(
     ])
 
     # 8. Duration unknown == 0
-    if n_samples < 60:
+    if n_samples < _MIN_SAMPLES:
         dur_status = "CHƯA ĐỦ MẪU"
     else:
         dur_status = "ĐẠT" if cand["duration_unknown"] == 0 else "KHÔNG ĐẠT"
@@ -449,14 +481,14 @@ def evaluate_ab_report(
         ("latency_p95", "latency_p95_ms", "Độ trễ p95 <= whisper-1 + 20%"),
     ):
         bp, cp = base[key], cand[key]
-        if n_samples < 60 or bp is None or cp is None:
+        if n_samples < _MIN_SAMPLES or bp is None or cp is None:
             st = "CHƯA ĐỦ MẪU"
         else:
             st = "ĐẠT" if cp <= bp * 1.20 + 1e-9 else "KHÔNG ĐẠT"
         criteria.append({"id": cid, "label": label, "status": st, "value": cp})
 
     # 11. Provider errors == 0
-    if n_samples < 60:
+    if n_samples < _MIN_SAMPLES:
         err_status = "CHƯA ĐỦ MẪU" if cand["error_count"] == 0 else "KHÔNG ĐẠT"
     else:
         err_status = "ĐẠT" if cand["error_count"] == 0 else "KHÔNG ĐẠT"
@@ -471,6 +503,7 @@ def evaluate_ab_report(
         "baseline_model": baseline_model,
         "candidate_model": candidate_model,
         "sample_counts": {
+            "listed_samples": len(samples),
             "total_samples": n_samples,
             "with_reference": n_refs,
             "bad_audio": n_bad,
@@ -500,7 +533,7 @@ def render_report_markdown(report: dict[str, Any]) -> str:
         "",
         f"- Model mốc: `{report['baseline_model']}`",
         f"- Model mới: `{report['candidate_model']}`",
-        f"- Số mẫu: `{report['sample_counts']['total_samples']}` (có tham chiếu: `{report['sample_counts']['with_reference']}`, audio xấu: `{report['sample_counts']['bad_audio']}`)",
+        f"- Số mẫu đo đủ {_REQUIRED_ROUNDS} lượt ở cả hai model: `{report['sample_counts']['total_samples']}` trên `{report['sample_counts']['listed_samples']}` mẫu trong danh sách (có tham chiếu: `{report['sample_counts']['with_reference']}`, audio xấu: `{report['sample_counts']['bad_audio']}`)",
         f"- Chi phí cộng dồn: `{report['cumulative_usd']:.6f}` USD (trần: `{report['max_usd']}` USD)",
         f"- Ngày phải xoá dữ liệu: `{report['delete_after']}` (30 ngày theo spec 0051)",
     ]
