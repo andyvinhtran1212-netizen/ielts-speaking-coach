@@ -47,6 +47,16 @@ export function PracticeSessionBoot() {
   const bootOnce = useRef<(() => Promise<any>) | null>(null);
   const ownerUserId = useRef<string | null>(null);
   const started = useRef(false);
+  const leftAfterStart = useRef(false);
+
+  // Next keeps this page alive after an in-app navigation, refs included, but
+  // practice.js was torn down. Coming back needs a fresh load. The empty
+  // dependency list matters: an auth refresh must never reload the page and
+  // drop recordings that are not sent yet.
+  useEffect(() => {
+    if (leftAfterStart.current) window.location.reload();
+    return () => { if (started.current) leftAfterStart.current = true; };
+  }, []);
 
   useEffect(() => {
     if (status === 'initial-loading') return;
@@ -130,7 +140,9 @@ export function PracticeSessionBoot() {
                 || /[\u0000-\u001f\u007f]/.test(destination)) {
               throw new Error('unsafe-practice-navigation');
             }
-            router.push(destination);
+            // A finished session has nothing to go back to: Back must skip it.
+            if (/^\/(result|speaking\/full-test\/result)\?/.test(destination)) router.replace(destination);
+            else router.push(destination);
           },
         };
         await (window as any).PracticeApp.init(bootstrap);

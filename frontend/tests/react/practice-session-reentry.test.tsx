@@ -1,8 +1,8 @@
 // SPEAKING-ROOM-REENTRY-1: coming back to a Speaking session page. The real
 // public controller and page shell run; only the session read is supplied.
 import { readFileSync } from 'node:fs';
-import { StrictMode } from 'react';
-import { cleanup, render, waitFor } from '@testing-library/react';
+import { Activity, StrictMode } from 'react';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { PracticeSubmissionBridge } from '@/app/(authed-practice)/practice/session/practice-submission-bridge';
@@ -78,22 +78,42 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function Page() {
+function Page({ mode }: { mode: 'visible' | 'hidden' }) {
   return (
-    <StrictMode><AuthProvider>
+    <StrictMode><AuthProvider><Activity mode={mode}>
       <PracticePageShell player={player.controller} />
       <PracticeFullTestBridge />
       <PracticeSessionBoot />
-    </AuthProvider></StrictMode>
+    </Activity></AuthProvider></StrictMode>
   );
 }
 const state = () => player.controller.getStateSnapshot();
 const roomOff = () => { win().__AVER_RUNTIME_CONFIG__ = { examRoomSurfaces: [] }; };
 
+it.each(['on', 'off'])('room %s: coming back to a started session loads the page again', async (room) => {
+  if (room === 'off') roomOff();
+  const view = render(<Page mode="visible" />);
+  await waitFor(() => expect(state()).toBe('prep'));
+  view.rerender(<Page mode="hidden" />);
+  expect(reload).not.toHaveBeenCalled();
+  view.rerender(<Page mode="visible" />);
+  await waitFor(() => expect(reload).toHaveBeenCalled()); // StrictMode replays effects, so not "once"
+});
+
+it('auth refreshes and re-renders during a session never reload the page', async () => {
+  const view = render(<Page mode="visible" />);
+  await waitFor(() => expect(state()).toBe('prep'));
+  act(() => notify('TOKEN_REFRESHED', session('owner-A')));
+  act(() => notify('SIGNED_IN', session('owner-A')));
+  view.rerender(<Page mode="visible" />);
+  expect(reload).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+});
+
 it.each(['on', 'off'])('room %s: a finished session goes to its result page and shows no error', async (room) => {
   if (room === 'off') roomOff();
   runtime.bootstrap = new PracticeBootstrapError('session_closed', '', { destination: '/result?id=session-one' });
-  render(<Page />);
+  render(<Page mode="visible" />);
   await waitFor(() => expect(replace).toHaveBeenCalledWith('/result?id=session-one'));
   expect(state()).not.toBe('error');
   expect(reportError).not.toHaveBeenCalled();
@@ -101,7 +121,21 @@ it.each(['on', 'off'])('room %s: a finished session goes to its result page and 
 
 it('a session that cannot be opened shows the reason', async () => {
   runtime.bootstrap = new PracticeBootstrapError('session_not_found', 'Không tìm thấy bài nói này.', { status: 404 });
-  render(<Page />);
+  render(<Page mode="visible" />);
   await waitFor(() => expect(state()).toBe('error'));
   expect(document.getElementById('state-error')!.textContent).toContain('Không tìm thấy bài nói này.');
+});
+
+it('result pages replace the finished session in history; other pages are pushed', async () => {
+  const init = vi.spyOn(win().PracticeApp, 'init');
+  render(<Page mode="visible" />);
+  await waitFor(() => expect(init).toHaveBeenCalled());
+  const { navigate } = init.mock.calls[0][0] as any;
+  runtime.router.push.mockReset(); runtime.router.replace.mockReset();
+  navigate('/result?id=1');
+  navigate('/speaking/full-test/result?p1=1');
+  expect(runtime.router.replace.mock.calls).toEqual([['/result?id=1'], ['/speaking/full-test/result?p1=1']]);
+  navigate('/speaking');
+  navigate('/practice/session?session_id=2');
+  expect(runtime.router.push.mock.calls).toEqual([['/speaking'], ['/practice/session?session_id=2']]);
 });
