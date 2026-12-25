@@ -128,6 +128,21 @@ describe('exam mode (English only, ink bar)', () => {
     expect(container.firstElementChild?.getAttribute('lang')).toBe('en');
   });
 
+  it('a finished test leaves without asking, still saves first, and a proctor lock still holds', async () => {
+    const assign = stubAssign();
+    const beforeLeave = vi.fn(() => Promise.resolve());
+    const { unmount } = exam({ finished: true, leaveLocked: true, beforeLeave });
+    fireEvent.click(screen.getByRole('button', { name: 'Leave test' }));
+    expect(beforeLeave).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
+    unmount();
+    exam({ finished: true, beforeLeave });
+    fireEvent.click(screen.getByRole('button', { name: 'Leave test' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/tests'));
+    expect(beforeLeave).toHaveBeenCalledTimes(1);
+  });
+
   it('"Abandon test" only when the page passes it (self-selected tests)', () => {
     exam();
     expect(screen.queryByRole('button', { name: 'Abandon test' })).toBeNull();

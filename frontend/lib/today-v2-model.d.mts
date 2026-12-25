@@ -1,7 +1,7 @@
 export type TodayState = 'learning' | 'first_day' | 'order_pending' | 'no_course';
 export type TodayBanner = 'expiring' | 'expired' | 'out_of_credits' | 'credits_upcoming';
 export type TodayResume = {
-  kind: 'speaking' | 'reading' | 'listening' | 'dictation';
+  kind: 'speaking' | 'reading' | 'listening' | 'dictation' | 'writing';
   title: string; href: string; progress: { done: number; total: number } | null;
 };
 export type TodayResult = { kind: 'writing' | 'speaking'; title: string; href: string; key: string; returnedAt: string };

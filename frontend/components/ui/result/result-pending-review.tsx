@@ -9,8 +9,10 @@ export type ResultPendingReviewProps = {
   reviewMode?: 'ai_instant' | 'teacher_review' | null;
   /** When the essay was handed in, already formatted. */
   submittedAt?: string;
-  /** Where "Quay lại" goes. */
+  /** Where the back link goes. */
   backHref?: string;
+  /** Text of the back link. */
+  backLabel?: string;
   className?: string;
 };
 
@@ -19,7 +21,7 @@ export type ResultPendingReviewProps = {
  * no feedback (RESULTSHEET-0065 FR-052). Renders nothing for a status that is
  * not waiting.
  */
-export function ResultPendingReview({ status, reviewMode, submittedAt, backHref, className }: ResultPendingReviewProps) {
+export function ResultPendingReview({ status, reviewMode, submittedAt, backHref, backLabel = 'Quay lại', className }: ResultPendingReviewProps) {
   const progress = pendingProgress({ status, reviewMode });
   if (!progress) return null;
   const { steps, currentIndex, note } = progress;
@@ -38,7 +40,7 @@ export function ResultPendingReview({ status, reviewMode, submittedAt, backHref,
       </ol>
       <p className={styles.pendingNote}>{note}</p>
       {submittedAt ? <p className={styles.pendingMeta}>Đã nộp: {submittedAt}</p> : null}
-      {backHref ? <a className={styles.back} href={backHref}>Quay lại</a> : null}
+      {backHref ? <a className={styles.back} href={backHref}>{backLabel}</a> : null}
     </section>
   );
 }

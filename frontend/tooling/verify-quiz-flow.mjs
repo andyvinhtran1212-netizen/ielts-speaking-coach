@@ -288,9 +288,12 @@ const drillRun = await fixture({ progressFailures: 1, endDelayMs: 150, drill: tr
 await drillRun.page.goto(`${BASE}/quiz?bank=bank-1`, { waitUntil: 'domcontentloaded' });
 await drillRun.page.locator('[data-exam-room][data-surface="drill"][data-mode="practice"]').waitFor();
 const bar = drillRun.page.locator('header').first();
-check('drill: thanh trên có Thoát, tên bài và "Câu 1"',
+// 390px wide: the bar holds the exit and the title, the count has its own line under it.
+const counter = drillRun.page.getByText(/^Câu \d+ · Đã thuộc \d+\/\d+$/);
+check('drill: thanh trên có Thoát và tên bài; "Câu 1" có dòng riêng, không nằm cuối tiêu đề',
   await bar.getByRole('button', { name: /Thoát/ }).count() === 1
-    && (await bar.innerText()).includes('Fixture Quick-Check') && /Câu 1 · Đã thuộc 0\/2/.test(await bar.innerText()),
+    && (await bar.innerText()).includes('Fixture Quick-Check') && !/Câu/.test(await bar.innerText())
+    && await counter.isVisible() && (await counter.innerText()) === 'Câu 1 · Đã thuộc 0/2',
   await bar.innerText());
 let drillAnswered = 0;
 let drillWrong = false;
@@ -299,7 +302,7 @@ const counters = [];
 for (let guard = 0; guard < 8; guard += 1) {
   await drillRun.page.getByText(ROOM_PROMPT).or(drillRun.page.getByRole('heading', ROOM_SUMMARY)).first().waitFor();
   if (await drillRun.page.getByRole('heading', ROOM_SUMMARY).count()) break;
-  counters.push((/Câu (\d+)/.exec(await bar.innerText()) || [])[1]);
+  counters.push((/Câu (\d+)/.exec(await counter.innerText()) || [])[1]);
   const prompt = await drillRun.page.getByText(ROOM_PROMPT).innerText();
   if (prompt.includes('Choose alpha')) {
     await drillRun.page.getByRole('button', { name: drillWrong ? 'Correct choice' : 'Distractor' }).click();

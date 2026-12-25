@@ -371,3 +371,34 @@ def test_a_failed_read_back_after_an_update_says_saved_not_retry(db, monkeypatch
     monkeypatch.setattr(notes, "_get", flaky)
     assert _status(_patch, nid, body="Đã sửa") == (503, "care_note_saved_unreadable")
     assert _row(db, nid)["body"] == "Đã sửa"   # the change is stored
+
+
+def test_503_errors_carry_error_code_through_safe_detail(db, monkeypatch):
+    from services.errors import safe_detail
+
+    # _unavailable() must survive safe_detail() intact.
+    db.fail = {notes.TABLE}
+    with pytest.raises(HTTPException) as unavail:
+        _add(f"u-{U_LAN}", body="Test 503")
+    assert unavail.value.status_code == 503
+    assert unavail.value.detail["error_code"] == "care_notes_unavailable"
+    assert safe_detail(503, unavail.value.detail) == unavail.value.detail
+
+    # SavedUnreadable must also survive safe_detail() intact.
+    db.fail = set()
+    nid = _add(f"u-{U_LAN}")["id"]
+    real_get = notes._get
+    calls = {"n": 0}
+
+    def flaky(i):
+        calls["n"] += 1
+        if calls["n"] > 1:
+            raise RuntimeError("read failed")
+        return real_get(i)
+
+    monkeypatch.setattr(notes, "_get", flaky)
+    with pytest.raises(HTTPException) as unread:
+        _patch(nid, body="Đã sửa 503")
+    assert unread.value.status_code == 503
+    assert unread.value.detail["error_code"] == "care_note_saved_unreadable"
+    assert safe_detail(503, unread.value.detail) == unread.value.detail
