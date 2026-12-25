@@ -238,7 +238,7 @@ def test_import_csv_happy_path():
 
 
 def test_import_csv_rejects_non_utf8():
-    """Latin-1-only bytes → 400 from decode guard."""
+    """Latin-1-only bytes → 400 from decode guard with Vietnamese Excel hint."""
     bad_bytes = b"student_code,full_name\nS010,T\xe9st\n"  # 0xe9 invalid utf-8 mid-byte
     with patch("routers.admin_students.require_admin", new=AsyncMock(return_value=_ADMIN_USER)):
         r = _client().post(
@@ -247,7 +247,66 @@ def test_import_csv_rejects_non_utf8():
             headers=_ADMIN_AUTH,
         )
     assert r.status_code == 400
-    assert "UTF-8" in r.json()["detail"]
+    assert "Tệp chưa đúng bảng mã" in r.json()["detail"]
+    assert "CSV UTF-8" in r.json()["detail"]
+
+
+def test_import_csv_excel_bom_semicolon_blank_and_extra_cols_through_route():
+    """End-to-end route test covering Excel BOM, ';', blank rows, decimal comma, dates, extra cols."""
+    csv_bytes = (
+        "\ufeffstudent_code;full_name;target_band;target_date\r\n"
+        ";;;\r\n"
+        "S010;Test One;6,5;03/02/2027;\r\n"
+        "\r\n"
+        "S011;Test Two;7;3/2/2027;extra_val\r\n"
+        "S012;Test Three;65;2027-02-30\r\n"
+        "S013;Test Four;8;3/2/2027\r\n"
+    ).encode("utf-8")
+    with patch("routers.admin_students.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("services.student_service.create_student") as mock_create:
+        r = _client().post(
+            "/admin/students/import",
+            files={"file": ("students.csv", BytesIO(csv_bytes), "text/csv")},
+            headers=_ADMIN_AUTH,
+        )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["imported"] == 2
+    assert [e["row"] for e in body["errors"]] == [5, 6]
+    assert [e["code"] for e in body["errors"]] == ["S011", "S012"]
+    created = [c.kwargs["data"] for c in mock_create.call_args_list]
+    assert created[0]["student_code"] == "S010"
+    assert created[0]["target_band"] == 6.5
+    assert created[0]["target_date"] == "2027-02-03"
+    assert created[1]["student_code"] == "S013"
+    assert created[1]["target_date"] == "2027-02-03"
+
+
+def test_import_csv_offloads_bulk_import_to_thread():
+    csv_bytes = b"\xef\xbb\xbfstudent_code;full_name\r\nS010;Test Student\r\n"
+    fake_to_thread = AsyncMock(return_value={"imported": 1, "errors": []})
+    with patch("routers.admin_students.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_students.asyncio.to_thread", new=fake_to_thread):
+        r = _client().post(
+            "/admin/students/import",
+            files={"file": ("students.csv", BytesIO(csv_bytes), "text/csv")},
+            headers=_ADMIN_AUTH,
+        )
+    assert r.status_code == 200, r.text
+    assert r.json() == {"imported": 1, "errors": []}
+    fake_to_thread.assert_awaited_once()
+    assert fake_to_thread.await_args.kwargs["csv_content"].startswith("student_code;full_name")
+
+
+def test_import_csv_rejects_bom_only_file():
+    with patch("routers.admin_students.require_admin", new=AsyncMock(return_value=_ADMIN_USER)):
+        r = _client().post(
+            "/admin/students/import",
+            files={"file": ("empty.csv", BytesIO(b"\xef\xbb\xbf\r\n"), "text/csv")},
+            headers=_ADMIN_AUTH,
+        )
+    assert r.status_code == 400
+    assert "Tệp CSV trống" in r.json()["detail"]
 
 
 # ── WF-1 — list_students attaches cohort_name (batched, no N+1) ──────────────
