@@ -26,6 +26,7 @@ import {
   formatWritingDate,
   regradeRequestCopy,
   regradeStatusText,
+  writingBandLabel,
   writingTipPreview,
 } from '@/lib/writing-result-model.mjs';
 
@@ -291,7 +292,7 @@ function Delivered({ view, essayId, accountId, fromMyClass, onReload }: {
   const [panel, setPanel] = useState<PanelId>('essay');
 
   useEffect(() => {
-    document.title = hideScores ? 'Phân tích bài viết' : `Phân tích bài viết — Band ${feedback.overall_band_score ?? '—'}`;
+    document.title = hideScores ? 'Phân tích bài viết' : `Phân tích bài viết — ${writingBandLabel(feedback, null)}`;
   }, [feedback.overall_band_score, hideScores]);
 
   const panels: Array<TabItem & { id: PanelId; title: string; body: ReactNode }> = [

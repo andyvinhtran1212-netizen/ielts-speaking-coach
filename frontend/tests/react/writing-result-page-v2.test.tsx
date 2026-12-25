@@ -92,7 +92,7 @@ it('draws the whole sheet: source, band, criteria, fixes with a learn link, one 
   expect(within(criteria).getByText('Mới bàn một vế')).toBeTruthy();
   const fixes = screen.getByRole('region', { name: '2 việc nên sửa trước' });
   expect(within(fixes).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/grammar/error-clinic/subject-verb-agreement', '/vocabulary/hub']);
-  expect(document.title).toBe('Phân tích bài viết — Band 6');
+  expect(document.title).toBe('Phân tích bài viết — Band 6.0');
 });
 
 it('numbers only the mistakes found in the essay, keeps the essay text intact and says how many are left', async () => {

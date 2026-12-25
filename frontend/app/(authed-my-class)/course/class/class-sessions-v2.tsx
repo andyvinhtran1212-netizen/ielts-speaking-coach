@@ -347,7 +347,7 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
     openingRef.current = request;
     setOpening(entry.row.itemId);
     try {
-      if (entry.action === 'self_practice') await openSelfPractice(entry.row.itemId, { router, isCurrent });
+      if (entry.action === 'self_practice') await openSelfPractice(entry.row.itemId, { accountId: owner, router, isCurrent });
       else await openClassAssignment(entry.row, { router, isCurrent });
     } catch (caught) {
       if (!isCurrent()) return;

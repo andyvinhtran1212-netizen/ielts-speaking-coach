@@ -233,6 +233,33 @@ it('hub: failed personal numbers never read as zero', async () => {
   expect(table('Bộ từ của lớp').getAllByRole('row')).toHaveLength(3);
 });
 
+it('hub: a learner without a class is not told about "your class"; the exam lists stay one click away', async () => {
+  replies['/api/vocabulary-sets'] = { sets: [], courses: [], cohorts: [], sessions: [] };
+  replies['/api/flashcards/due/count'] = { count: 0 };
+  await open('/vocabulary/hub');
+  expect(await screen.findByText(/^Hôm nay không còn từ nào đến hạn ôn\. .* trong Thư viện từ bên dưới\.$/)).toBeTruthy();
+  expect(screen.queryByRole('heading', { name: 'Bộ từ của lớp' })).toBeNull();
+  expect(screen.queryByText('Lớp của bạn chưa có bộ từ nào')).toBeNull();
+  expect(screen.getAllByRole('link').filter((link) => link.getAttribute('href') === '/vocabulary/exam')).toHaveLength(1);
+});
+
+it('hub: the class block stays for a class without sets, for open sets without a class and for a failed read', async () => {
+  const cohort = { id: 'h1', name: 'Lớp tối', course_id: 'k1' };
+  replies['/api/vocabulary-sets'] = { sets: [], courses: [], cohorts: [cohort], sessions: [] };
+  await open('/vocabulary/hub');
+  expect(await screen.findByText('Lớp của bạn chưa có bộ từ nào')).toBeTruthy();
+  cleanup();
+
+  replies['/api/vocabulary-sets'] = { sets: [{ ...SET, library: true, course_ids: [] }], courses: [], cohorts: [], sessions: [] };
+  await open('/vocabulary/hub');
+  expect(await screen.findByRole('link', { name: 'Mở bộ từ: Giáo dục' })).toBeTruthy();
+  cleanup();
+
+  replies['/api/vocabulary-sets'] = new Error('500');
+  await open('/vocabulary/hub');
+  expect(await screen.findByText('Chưa tải được bộ từ của lớp.')).toBeTruthy();
+});
+
 it('hub: the course filter narrows the class sets', async () => {
   await open('/vocabulary/hub');
   fireEvent.change(await screen.findByRole('combobox', { name: 'Khoá học' }), { target: { value: 'k2' } });
