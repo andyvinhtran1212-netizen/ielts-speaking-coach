@@ -283,7 +283,7 @@ it.each([['room on', ['listening']], ['room off', []]])('409 attempt_guarded fro
   (window as any).__AVER_RUNTIME_CONFIG__.examRoomSurfaces = surfaces;
   await openPage('&class_item=ci-1&from=my-class');
   fireEvent.click(screen.getByRole('button', { name: 'Start test' }));
-  expect(await screen.findByText('You already have this test open.')).toBeTruthy();
+  expect(await screen.findByText('You have an unfinished attempt at this test in your own practice (1 question answered). Submit or discard it first, then start the class work.')).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Open that attempt' }).getAttribute('href')).toBe('/listening/test/session?id=paper-a');
   expect(screen.getByRole('link', { name: '← Back' }).getAttribute('href')).toBe('/course/assigned');
   expect(screen.queryByText(/kết nối/)).toBeNull();
