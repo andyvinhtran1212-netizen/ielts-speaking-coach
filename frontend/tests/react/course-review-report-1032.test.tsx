@@ -9,6 +9,7 @@ vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: vi.fn(async () 
 
 import { CourseBehavior } from '@/app/(authed)/course/exercises/course-behavior';
 import { CourseShell } from '@/app/(authed)/course/exercises/page-shell';
+import { DEFAULT_REQUEST_TIMEOUT_MS } from '@/lib/request-with-timeout.mjs';
 
 const MCQ = { qid: 'Q1', type: 'mcq', subtype: 'A1', skill: 'X', item_key: 'k1', prompt: 'Câu 1?', options: ['a', 'b'], answer: 0, explain: 'x', points: 1 };
 const ESSAY = { qid: 'W1', type: 'writing', prompt: 'Viết', points: 1, item_key: 'w1' };
@@ -123,4 +124,19 @@ it.each([['reading', 'cr-back'], ['listening', 'cl-back']])('while the exercise 
   expect(verdicts()).toBe(2);
   expect(shown()).toContain('cx-done');
   expect(shown()).not.toContain(`cx-${part}`);
+});
+
+it('a handed-in reading that never answers gives the way back after the deadline', async () => {
+  await open([MCQ, ESSAY]);
+  await waitFor(() => expect(el('cx-report').dataset.crReady).toBe('1'));
+  post = () => new Promise(() => {});
+  vi.useFakeTimers();
+  try {
+    await press('cx-reading-open');
+    expect(shown()).toEqual(['cx-reading']);
+    expect(document.getElementById('cr-back')).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS); });
+    await press('cr-back');
+    expect(shown()).toEqual(['cx-done', 'cx-report']);
+  } finally { vi.useRealTimers(); }
 });

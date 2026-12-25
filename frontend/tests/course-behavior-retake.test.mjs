@@ -357,7 +357,6 @@ describe('cổng hoàn thành bài nhiều phần', () => {
     const reviewHub = functionBody('renderReviewHub');
     assert.match(SRC, /readingDone \? 'Xem lại bài đọc đã nộp'/);
     assert.match(SRC, /listeningDone \? 'Xem lại bài nghe đã nộp'/);
-    assert.match(SRC, /await reading\.review\(\)/);
     assert.match(SRC, /await listening\.review\(\)/);
     assert.match(SRC, /const sectionAssignmentItem = requestedItem \|\| runner\.mastery\?\.item_id \|\| null/);
     assert.match(SRC, /assignmentItemId: sectionAssignmentItem/);

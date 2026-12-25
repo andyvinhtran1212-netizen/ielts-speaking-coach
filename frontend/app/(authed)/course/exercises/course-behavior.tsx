@@ -18,6 +18,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { fixLink } from '@/lib/fix-link-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import {
   listeningOpenError,
   listeningRevealError,
@@ -1117,7 +1118,8 @@ export function CourseBehavior() {
         box.hidden = false;
         box.innerHTML = '<p class="cx-empty">Đang tải bài đọc đã nộp…</p>';
         try {
-          await reading.review();
+          // Nothing else is on screen now: a read that never answers must end too.
+          await withDeadline(reading.review());
           if (disposed) return;
           renderReading();
         } catch (err: any) {

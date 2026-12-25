@@ -1554,3 +1554,4 @@ The gate of `review_reading_test_attempt` moved, unchanged, into `_require_readi
 | Existing check | Disposition |
 |---|---|
 | `frontend/tests/course-behavior-retake.test.mjs`: source has `renderVerdict()` within 180 characters of `cr-back` and `cl-back` | Retired. `frontend/tests/react/course-review-report-1032.test.tsx` presses both buttons: an open exercise asks the server for the verdict again; a handed-in one shows its summary and report |
+| `frontend/tests/course-behavior-retake.test.mjs`: source has `await reading.review()` | Retired: the read now has a deadline. `course-review-report-1032.test.tsx` opens a handed-in reading, lets it fail and lets it hang, and checks what the learner sees and the way back |
