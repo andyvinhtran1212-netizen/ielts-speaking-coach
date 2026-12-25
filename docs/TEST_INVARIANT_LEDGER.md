@@ -1535,6 +1535,15 @@ The gate of `review_reading_test_attempt` moved, unchanged, into `_require_readi
 |---|---|
 | `backend/tests/test_admin_exam_preview.py::test_the_builders_authorise_nothing_themselves`: `"_fetch_attempt_owned" in rd and "is_sealed" in rd` (the Reading half; the Listening half was retired with D-178) | `backend/tests/test_reading_review_recheck.py::test_the_review_keeps_its_own_gate_and_its_admin_bypass` asserts 403 other user, 409 confidence pending, 403 sealed mock, 409 not submitted, and the admin bypass; `test_same_gate_as_the_review_for_admins_too` asserts the same gate without the bypass on recheck |
 
+## NEXT-NATIVE-SPLIT-1 (D-1277, item 994) — the required browser check is a verdict job
+
+"Next-native browser regression" now runs in two parallel parts and a last job decides. GitHub counts a skipped required check as passed, so the last job uses `always()`, not `!cancelled()`.
+
+| Changed check (`frontend/tests/workflow-required-checks-report.test.mjs`) | Now |
+|---|---|
+| `browser-regression` has `if: ${{ !cancelled() }}`, at least 100 guarded steps, and a first step that reports the skip | `browser-regression` has `if: ${{ always() }}` and needs both parts; each part keeps the `changes` gate and guards every step |
+| (new) which results are green | `frontend/tests/next-native-gate.test.mjs` runs the verdict over every combination of event, gate output and part result, runs each step's shell, and compares what ran with the `verify-*.mjs` files |
+
 ## LIS-BROWSE-MCQ-DEAD-LINK-1 (D-1205, item 931 A4) — MCQ readiness uses `_validate_mcq_payload`
 
 `_exercise_is_ready` (`backend/routers/listening/student_fulltest.py`) previously accepted any non-empty `payload.questions` list for `mcq`, advertising dead "Trắc nghiệm" links for exam-shaped questions (`q_num`/`prompt`) that fail the standalone MCQ player. It now reuses `_validate_mcq_payload`:
