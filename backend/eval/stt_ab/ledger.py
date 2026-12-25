@@ -1,0 +1,77 @@
+"""Append-only fsynced JSONL ledger helpers for STT A/B harness (Condition 3)."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+TurnKey = tuple[str, str, str, int]
+
+
+def turn_key(sample_id: str, audio_hash: str, model: str, round_idx: int) -> TurnKey:
+    """Canonical idempotency key for one transcription turn."""
+    return (str(sample_id), str(audio_hash), str(model), int(round_idx))
+
+
+def row_turn_key(row: dict[str, Any]) -> TurnKey:
+    return turn_key(
+        row.get("sample_id", ""),
+        row.get("audio_hash", ""),
+        row.get("model", ""),
+        int(row.get("round_idx", 0)),
+    )
+
+
+def read_jsonl(path: Path) -> list[dict[str, Any]]:
+    """Read JSONL ledger rows, tolerating a truncated final line after a crash."""
+    if not path.is_file():
+        return []
+    raw_lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    rows: list[dict[str, Any]] = []
+    for idx, line in enumerate(raw_lines):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            obj = json.loads(stripped)
+        except json.JSONDecodeError:
+            if idx == len(raw_lines) - 1:
+                # Truncated final line from an interrupted write: safely ignore.
+                break
+            raise
+        if isinstance(obj, dict):
+            rows.append(obj)
+    return rows
+
+
+def append_jsonl(path: Path, row: dict[str, Any]) -> None:
+    """Append one JSON row and flush+fsync immediately so crashes never lose cost."""
+    line = json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n"
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        data = line.encode("utf-8")
+        view = memoryview(data)
+        written = 0
+        while written < len(data):
+            written += os.write(fd, view[written:])
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def cumulative_spent_usd(rows: list[dict[str, Any]]) -> float:
+    """Sum ``charged_usd`` across every recorded row from all runs (incl. retries/timeouts)."""
+    total = 0.0
+    for row in rows:
+        try:
+            total += float(row.get("charged_usd") or 0.0)
+        except (TypeError, ValueError):
+            continue
+    return total
+
+
+def completed_keys(rows: list[dict[str, Any]]) -> set[TurnKey]:
+    """Only ``status == 'success'`` turns are skipped on resume; errors may retry."""
+    return {row_turn_key(r) for r in rows if r.get("status") == "success"}
