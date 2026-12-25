@@ -19,16 +19,16 @@
 // draws the same frame). This component drops the mark as soon as the wait is
 // over (`waiting` false: v2 shows, or the legacy tree is the answer) and when
 // it unmounts, so the mark never outlives /home.
-import dynamic from 'next/dynamic';
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 
+import { lazyPage } from '@/components/learner/lazy-page';
 import { useLearnerV2HintWait, useLocationSearch } from '@/components/learner/skill-hub/use-learner-v2';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { clearLearnerV2PrehydrateHint } from '@/lib/auth/learner-v2-prehydrate-script.mjs';
 
-const loadToday = () => import('./today-v2');
-const TodayV2 = dynamic(loadToday, { ssr: false });
-const WaitingFrame = dynamic(() => import('@/components/learner/learner-v2-waiting-frame'), { ssr: false });
+const loadToday = () => import('./today-v2').then((m) => m.default);
+const TodayV2 = lazyPage(loadToday);
+const WaitingFrame = lazyPage(() => import('@/components/learner/learner-v2-waiting-frame').then((m) => m.LearnerV2WaitingFrame));
 
 function wantsClassicHome(search: string): boolean {
   try {
@@ -65,9 +65,10 @@ export function HomeTreeSwitch({ children }: { children: ReactNode }) {
   }, [waiting]);
   useEffect(() => () => clearLearnerV2PrehydrateHint(), []);
 
-  // Preload Today's chunk as soon as the wait starts, not after /auth/me.
+  // Preload Today's chunk as soon as the wait starts, not after /auth/me. A
+  // failure is reported by the page itself when it mounts and tries again.
   useEffect(() => {
-    if (waiting) void loadToday();
+    if (waiting) loadToday().catch(() => {});
   }, [waiting]);
 
   // Keyed by account for v2 and by transition epoch for v1: leaving an active

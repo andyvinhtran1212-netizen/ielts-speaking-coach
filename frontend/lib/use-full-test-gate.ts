@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import {
   DEFAULT_FULL_TEST_MIN_VIEWPORT_PX,
@@ -69,7 +69,9 @@ export function useFullTestGate(options?: {
     narrowDuringAttempt: false,
   }));
 
-  useEffect(() => {
+  // Before paint: measured after it, the phone notice pushed the page down one
+  // frame later (V2-LOAD-SETTLE-1).
+  useLayoutEffect(() => {
     const outerWindow = resolveOuterViewportWindow(window, preferOuterViewport);
     const evaluate = () => {
       const targetWindow = resolveOuterViewportWindow(window, preferOuterViewport);

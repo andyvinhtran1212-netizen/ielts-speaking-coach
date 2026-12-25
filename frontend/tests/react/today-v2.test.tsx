@@ -865,8 +865,8 @@ vi.mock('@/lib/auth/auth-me-single-flight.mjs', () => ({
   getAuthMeProfile: (id: string | null) => (id && profile.current?.id === id ? profile.current : null),
   subscribeAuthMeProfile: () => () => {},
 }));
-vi.mock('next/dynamic', () => ({
-  default: () => function LazyToday({ accountId }: { accountId: string }) {
+vi.mock('@/components/learner/lazy-page', () => ({
+  lazyPage: () => function LazyToday({ accountId }: { accountId: string }) {
     return <p>new tree for {accountId}</p>;
   },
 }));

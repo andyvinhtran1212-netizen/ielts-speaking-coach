@@ -7,8 +7,8 @@ vi.mock('client-only', () => ({}));
 vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => ({ status: 'signed-in', user: { id: 'A', email: 'a@x.test' } }) }));
 vi.mock('@/components/learner/learner-frame', () => ({ LearnerFrame: ({ children }: { children: unknown }) => children }));
-vi.mock('next/dynamic', () => ({
-  default: () => function ProfileV2Stub() { return <p>Cây Hồ sơ mới</p>; },
+vi.mock('@/components/learner/lazy-page', () => ({
+  lazyPage: () => function LazyStub({ title }: { title?: string }) { return <p>{title ?? 'Cây Hồ sơ mới'}</p>; },
 }));
 
 const state = vi.hoisted(() => ({
