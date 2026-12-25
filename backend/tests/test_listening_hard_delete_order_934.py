@@ -211,3 +211,14 @@ def test_hard_delete_reports_storage_remove_failures_without_failing_response():
     assert res["deleted"] is True
     assert res["cascade_count"]["storage_files_removed"] == 2
     assert res["cascade_count"]["storage_files_failed"] == ["audio/s1.mp3"]
+
+
+def test_hard_delete_package_child_immutable_keeps_all_audio():
+    class _Mig295Error(Exception):
+        code = "55000"
+
+    db = _FakeDB(delete_error=_Mig295Error("listening_package_child_immutable"))
+    with pytest.raises(_Mig295Error, match="listening_package_child_immutable"):
+        _run_delete(db)
+    assert db.removed_paths == []
+    assert [e for e in db.events if e[0] == "storage_remove"] == []
