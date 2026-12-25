@@ -8,6 +8,7 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { normalizeTextSize, TEXT_SIZE_STORAGE_KEY, type ListeningTextSize } from '@/lib/listening-text-size.mjs';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
 import { coreOperationRequest } from '@/lib/core-operation-intent.mjs';
+import { startErrorMessage } from '@/lib/class-start-error.mjs';
 import { corePlayerRouteRetired } from '@/lib/core-player-affinity.mjs';
 import { CorePlayerRetiredNotice, reportRetiredCorePlayerAttempt } from '@/components/core-player-retired-notice';
 import { noteTemplateTree } from '@/lib/note-template-tree.mjs';
@@ -1504,6 +1505,7 @@ export function ListeningTestSession() {
     if (!params) return;
     stopSampleCheck();
     setPhase('loading');
+    let created = false;
     try {
       const path = withQuery(`/api/listening/tests/${encodeURIComponent(params.testId)}/attempts`, [['class_item', params.classItem]]);
       const body = { renderer_affinity_protocol: 'claim-v1', purpose: params.sittingId || admissionRequired ? 'mock_delivery' : params.classItem ? 'assigned_practice' : 'practice', ...(params.sittingId ? { mock_sitting_id: params.sittingId } : {}) };
@@ -1511,6 +1513,7 @@ export function ListeningTestSession() {
         accountId: user?.id, method: 'POST', path, input: body, fresh: opts?.forceFresh === true || resumeAvailable,
         acknowledged: (reply: any) => typeof reply?.attempt_id === 'string' && !!reply.attempt_id,
       }, (headers: Record<string, string>) => window.api.postWith(path, body, headers));
+      created = true;
       const affinity = await claimNextRenderer(String(started.attempt_id));
       if (!affinity) return;
       const readInProgress = async () => {
@@ -1532,7 +1535,10 @@ export function ListeningTestSession() {
       setTestData(confirmedTest); setAdmissionRequired(false);
       const ownedAttempt = { ...canonical, renderer_affinity: affinity };
       await enterAttempt(ownedAttempt, listeningAnswersFromRows(canonical.answers), true, confirmedTest);
-    } catch (caught: any) { setError('Không thể bắt đầu bài Listening. Kiểm tra kết nối và thử lại.'); setPhase('error'); }
+    } catch (caught: any) {
+      setError(startErrorMessage(created ? null : caught, params.classItem, 'Không thể bắt đầu bài Listening. Kiểm tra kết nối và thử lại.'));
+      setPhase('error');
+    }
   }, [admissionRequired, claimNextRenderer, enterAttempt, params, resumePath, resumeAvailable, stopSampleCheck, user?.id]);
 
   const startFreshIfAllowed = useCallback((opts?: { forceFresh?: boolean }) => {
