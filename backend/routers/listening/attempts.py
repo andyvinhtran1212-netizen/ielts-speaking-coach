@@ -676,7 +676,10 @@ async def start_listening_test_attempt(
         query = query.eq("user_id", user["id"]).eq("test_id", test_id).eq("status", "in_progress")
         if standalone:
             query = query.is_("class_assignment_item_id", "null").is_("sitting_id", "null")
-        if test_row.get("test_type") == "drill" or (test_row.get("test_type") == "practice" and not sitting_id):
+        if test_row.get("test_type") == "drill" or (
+            test_row.get("test_type") == "practice"
+            and not (body and body.mock_sitting_id)
+        ):
             query = (query.eq("class_assignment_item_id", class_item) if class_item
                      else query.is_("class_assignment_item_id", "null"))
             query = query.is_("sitting_id", "null")
@@ -2220,6 +2223,50 @@ async def get_listening_test_attempt(
         raise HTTPException(403, "Kết quả đang chờ giám khảo duyệt.")
     from fastapi.encoders import jsonable_encoder
     from starlette.responses import JSONResponse
+    scoring_policy = attempt.get("scoring_policy") or "diagnostic"
+    if attempt.get("status") == "submitted" and scoring_policy == "diagnostic":
+        from services import mock_correction_service
+
+        grading = attempt.get("grading_details") or []
+
+        def _check_envelope():
+            return mock_correction_service.capture_required_envelope(
+                "listening", attempt, grading
+            )
+
+        try:
+            envelope = await run_in_threadpool(_check_envelope)
+        except Exception as exc:
+            logger.warning(
+                "[listening] attempt reread check failed attempt=%s err=%s",
+                attempt_id,
+                type(exc).__name__,
+            )
+            envelope = {
+                "attempt_id": attempt["id"],
+                "post_test_capture_required": True,
+                "question_states": [
+                    {
+                        "question_number": int(row.get("q_num") or 0),
+                        "blank": not bool(str(row.get("user_answer") or "").strip()),
+                    }
+                    for row in grading
+                ],
+                "result_withheld": True,
+            }
+        if envelope:
+            return JSONResponse(jsonable_encoder({
+                "attempt_id":                 attempt["id"],
+                "test_id":                    attempt["test_id"],
+                "status":                     attempt["status"],
+                "scoring_policy":             scoring_policy,
+                "started_at":                 attempt.get("started_at"),
+                "submitted_at":               attempt.get("submitted_at"),
+                "answers":                    attempt.get("answers") or [],
+                "post_test_capture_required": envelope["post_test_capture_required"],
+                "question_states":            envelope["question_states"],
+                "result_withheld":            envelope["result_withheld"],
+            }), headers={"Cache-Control": "private, no-store"})
     # EXAMLISTENP-0069 FR-012: the practice room re-reads this under the write
     # lock, so a browser or proxy must never answer it from a cache.
     return JSONResponse(jsonable_encoder({
@@ -2232,7 +2279,7 @@ async def get_listening_test_attempt(
         "answers":         attempt.get("answers") or [],
         "grading_details": attempt.get("grading_details") or [],
         "trap_analytics":  attempt.get("trap_analytics") or {},
-        "scoring_policy":  attempt.get("scoring_policy") or "diagnostic",
+        "scoring_policy":  scoring_policy,
         "result_summary":  attempt.get("result_summary") or {},
         "started_at":      attempt.get("started_at"),
         "submitted_at":    attempt.get("submitted_at"),

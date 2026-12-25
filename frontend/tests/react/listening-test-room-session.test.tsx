@@ -164,3 +164,45 @@ it('redirects already_submitted room completion with from=my-class and class_ite
     if (origLocationDesc) Object.defineProperty(window, 'location', origLocationDesc);
   }
 });
+
+// Mục 925 · D-1198: đọc lại lượt Listening dùng chung cách trả với lúc nộp.
+it('treats a reread submitted payload without score fields as submitted and never renders 0', async () => {
+  const assign = vi.fn();
+  const origLocationDesc = Object.getOwnPropertyDescriptor(window, 'location');
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    value: { ...window.location, pathname: '/listening/test/session', search: '?id=paper-a&from=my-class&class_item=ci-room', hash: '', assign },
+  });
+  try {
+    api.postWith.mockImplementation(async (path: string) => {
+      if (!path.endsWith('/submit')) return { renderer_affinity: 'next' };
+      throw new TypeError('Failed to fetch');
+    });
+    api.getWith.mockImplementation(async (path: string) => {
+      if (path.endsWith('/review-flags')) return { attempt_id: 'attempt-a', protocol: 'question-cas-v1', review_flags: [] };
+      if (path.includes('/in-progress')) return { attempt: attempt() };
+      return {
+        attempt_id: 'attempt-a',
+        test_id: 'paper-a',
+        status: 'submitted',
+        scoring_policy: 'diagnostic',
+        started_at: '2026-12-25T01:00:00Z',
+        submitted_at: '2026-12-25T01:05:00Z',
+        answers: [],
+        post_test_capture_required: true,
+        question_states: [{ question_number: 1, blank: true }],
+        result_withheld: true,
+      };
+    });
+    await submitInRoom('/listening/test/session?id=paper-a&from=my-class&class_item=ci-room');
+    await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+    await waitFor(() => {
+      expect(assign).toHaveBeenCalledWith('/listening/review?attempt_id=attempt-a&from=my-class&class_item=ci-room');
+    });
+    expect(screen.queryByRole('heading', { name: 'Kết quả' })).toBeNull();
+    expect(screen.queryByText(/^0$/)).toBeNull();
+    expect(screen.queryByText(/0\s*\/\s*1/)).toBeNull();
+  } finally {
+    if (origLocationDesc) Object.defineProperty(window, 'location', origLocationDesc);
+  }
+});
