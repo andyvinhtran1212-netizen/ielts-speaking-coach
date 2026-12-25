@@ -29,11 +29,13 @@ import asyncio
 import logging
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlencode
 
 from services import student_today as today
 from services.cambridge_access_gate import is_cambridge_paper, learner_cambridge_cohort_status
+from services.listening_blackeye import is_blackeye
 from services.speaking_topic_label import topic_label
 
 logger = logging.getLogger(__name__)
@@ -547,6 +549,79 @@ def _speaking_history(sb, user_id: str) -> List[Dict[str, Any]]:
     return out
 
 
+def _round_half_up_pct(value: Any) -> int:
+    try:
+        raw = Decimal(str(value if value is not None else 0))
+        if not raw.is_finite():
+            return 0
+        return int((raw * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    except (InvalidOperation, ValueError, TypeError):
+        return 0
+
+
+def _dictation_history(sb, user_id: str) -> List[Dict[str, Any]]:
+    """Recent submitted dictation sessions for the Listening hub (Mục 1023 · D-1325).
+
+    Reads 3x HISTORY_LIMIT so skipped deleted/Black Eye/malformed rows leave the
+    list full. Never selects or returns source sentences, typed text or `results`.
+    """
+    rows = (
+        sb.table("dictation_sessions")
+        .select("id, test_id, section_num, accuracy, total_sentences, completed_at, class_assignment_item_id")
+        .eq("user_id", user_id)
+        .order("completed_at", desc=True)
+        .limit(HISTORY_LIMIT * 3)
+        .execute()
+    ).data or []
+    test_ids = sorted({str(r["test_id"]) for r in rows if r.get("test_id")})
+    tests: Dict[str, Dict[str, Any]] = {}
+    if test_ids:
+        tests = {
+            str(t["id"]): t
+            for t in (
+                sb.table("listening_tests")
+                .select("id, title, programme_id, metadata")
+                .in_("id", test_ids)
+                .execute()
+            ).data or []
+        }
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        if len(out) >= HISTORY_LIMIT:
+            break
+        # Deleted tests set test_id=NULL (even if recreated with the same external code); skip.
+        test = tests.get(str(r.get("test_id") or ""))
+        if not test:
+            continue
+        try:
+            if is_blackeye(test):
+                continue
+        except Exception:
+            logger.warning("[skill-hub] skipping dictation row with unreadable test metadata")
+            continue
+        name = (test.get("title") or "").strip() or "Bài nghe"
+        section_num = r.get("section_num")
+        title = f"{name} · Section {section_num}" if section_num else name
+        total_sentences = int(r.get("total_sentences") or 0)
+        kind = (
+            f"Chép chính tả · chính xác {_round_half_up_pct(r.get('accuracy'))}%"
+            if total_sentences > 0
+            else "Chép chính tả"
+        )
+        params = {"test_id": str(r["test_id"]), "session_id": str(r["id"])}
+        if r.get("class_assignment_item_id"):
+            params["class_item"] = str(r["class_assignment_item_id"])
+        out.append({
+            "submitted_at": r.get("completed_at"),
+            "title": title,
+            "kind": kind,
+            "source": "auto",
+            "result": _result(),
+            "href": f"/listening/dictation/session?{urlencode(params)}",
+        })
+    return out
+
+
 def _history_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
     if skill == "speaking":
         return _speaking_history(sb, user_id)
@@ -638,6 +713,11 @@ def _history_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
             "result": result,
             "href": today.review_href(skill, r["id"], test_type),
         })
+    if skill == "listening":
+        epoch = datetime.min.replace(tzinfo=timezone.utc)
+        out = out + _dictation_history(sb, user_id)
+        out.sort(key=lambda item: today._parse_ts(item.get("submitted_at")) or epoch, reverse=True)
+        out = out[:HISTORY_LIMIT]
     return out
 
 
