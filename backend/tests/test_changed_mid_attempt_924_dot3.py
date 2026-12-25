@@ -40,7 +40,7 @@ if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
 from routers import auth, grading, mock_exams, reading_student, sessions
-from services import activation_gate, credits, maintenance_guard
+from services import activation_gate, credits, maintenance_guard, mock_exam_service
 from services.class_assignment_service import reconcile_test_attempts
 from tests._fake_db_909 import block_network
 from tests._full_schema_924 import drop_template, full_db, pg_ready
@@ -132,15 +132,18 @@ def _measure_sample_speaking() -> dict:
         mp.setattr(maintenance_guard, "in_maintenance", lambda: False)
         mp.setattr(credits, "acharge_plan", AsyncMock(return_value=SimpleNamespace(metered=False)))
         # Replace Whisper & Claude grading with zero-AI fakes
-        mp.setattr(grading, "transcribe_from_bytes", AsyncMock(return_value={"text": "Fictional spoken answer one.", "words": [], "duration": 2.0}))
-        mp.setattr(
-            grading.claude_grader,
-            "grade_response",
-            lambda *_a, **_kw: {
-                "overall_band": 6.5, "band_fc": 6.5, "band_lr": 6.5, "band_gra": 6.5, "band_p": 6.5,
-                "feedback": "Fictional feedback.",
-            },
-        )
+        mp.setattr(grading, "transcribe_from_bytes", AsyncMock(return_value={"transcript": "Fictional spoken answer one about a town and a small park near the river.", "duration_seconds": 20.0, "confidence": 0.95, "segments": [], "words": [], "transcript_model": "whisper-1", "language": "en"}))
+        grader = AsyncMock(return_value={
+            "overall_band": 6.5, "band_fc": 6.5, "band_lr": 6.5, "band_gra": 6.5, "band_p": 6.5,
+            "fc_feedback": "Bia.", "lr_feedback": "Bia.", "gra_feedback": "Bia.", "p_feedback": "Bia.",
+            "strengths": [], "improvements": [], "corrections": [],
+            "grammar_issues": [], "vocabulary_issues": [], "pronunciation_issues": [],
+        })
+        mp.setattr(grading.claude_grader, "grade_response", grader)
+        # Ba lệnh phụ này cũng gọi ra ngoài nếu để nguyên.
+        mp.setattr(grading, "get_judge", lambda: SimpleNamespace(judge=AsyncMock(return_value=None)))
+        mp.setattr(grading, "get_grammar_check_service", lambda: SimpleNamespace(check=AsyncMock(return_value=None)))
+        mp.setattr(grading.ai_usage_logger, "schedule_usage_log", lambda coro: coro.close())
 
         app = FastAPI(dependencies=[Depends(activation_gate.require_active_learner)])
         app.include_router(sessions.router)
@@ -187,7 +190,9 @@ def _measure_sample_speaking() -> dict:
             reconcile_test_attempts(db, rows_ca)
             done = fetchval("SELECT submitted_at IS NOT NULL FROM public.class_assignment_items WHERE id = $1", item_id)
             teacher = "có (sổ lớp ghi đã nộp)" if done else "không (sổ lớp vẫn ghi chưa nộp)"
-            score = 2 if (nop_r.status_code == 200 and resp_count >= 1) else None
+            # "Chấm theo đề nào": câu hỏi mà máy chấm nhận được ở cả hai lần lưu.
+            asked = {call.kwargs["question"] for call in grader.await_args_list}
+            score = None if nop_r.status_code != 200 else (2 if asked == {"Cau hoi bia V1?"} else 0)
             return {
                 "resp": {"luu": save_r, "mo_lai": reopen_r, "nop": nop_r, "xem_ket_qua": result_r},
                 "kept": resp_count >= 1,
@@ -223,7 +228,7 @@ def _measure_sample_mock_exam() -> dict:
         execute(
             "INSERT INTO public.mock_exams(id, code, title, status, is_open, exam_mode, active_section, "
             "reading_test_id, reading_minutes, writing_minutes, total_minutes, cohort_id) "
-            "VALUES ($1, 'MOCK924', 'Mock Bia 924', 'published', true, 'sequential', 'reading', $2, 60, 60, 150, $3)",
+            "VALUES ($1, 'MOCK924', 'Mock Bia 924', 'published', true, 'sequential', 'not_started', $2, 60, 60, 150, $3)",
             exam_id, r_test_id, UUID(COHORT_ID),
         )
         execute(
@@ -248,7 +253,9 @@ def _measure_sample_mock_exam() -> dict:
             sit = client.post("/api/mock-exams/MOCK924/sittings", json={})
             assert sit.status_code == 200, sit.text
             sitting_id = sit.json().get("sitting_id") or sit.json()["id"]
-            assert client.post(f"/api/mock-exams/sittings/{sitting_id}/sections/reading/start").status_code in (200, 409)
+            # Thi lần lượt: giám thị mở phần cho cả phòng (đồng hồ chung), học viên không tự bắt đầu.
+            opened = mock_exam_service.advance_section(str(exam_id), USER_ID, expected_section="not_started")
+            assert fetchval("SELECT reading_started_at IS NOT NULL FROM public.mock_exams WHERE id = $1", exam_id), opened
 
             start_r = client.post("/api/reading/test/R-MOCK-924/attempts", json={"mock_sitting_id": sitting_id})
             assert start_r.status_code == 200, start_r.text
@@ -286,7 +293,12 @@ def _measure_sample_mock_exam() -> dict:
                 json={"q_num": 1, "user_answer": "alpha"},
             )
             reopen_r = client.get(f"/api/mock-exams/sittings/{sitting_id}")
-            resumed = reopen_r.status_code == 200 and reopen_r.json().get("reading_attempt_id") == attempt_id
+            resumed = reopen_r.status_code == 200 and reopen_r.json()["sitting"]["reading_attempt_id"] == attempt_id
+            # Phòng thi chỉ nộp khi hết giờ của phần, nên cho đồng hồ chung chạy hết.
+            execute("UPDATE public.mock_exams SET reading_started_at = now() - interval '61 minutes' WHERE id = $1", exam_id)
+            # Trang thi nộp bài Reading trước, rồi mới báo phần thi đã xong.
+            paper_r = client.post(f"/api/reading/test/attempts/{attempt_id}/submit", json={})
+            assert paper_r.status_code == 200, paper_r.text
             nop_r = client.post(
                 f"/api/mock-exams/sittings/{sitting_id}/sections/reading/submit",
                 json={},
@@ -306,16 +318,34 @@ def _measure_sample_mock_exam() -> dict:
             }
 
 
+def _label(cmd: str, m: dict, event: str) -> str:
+    """``label`` của 1B, thêm một luật của phòng thi: kết quả chờ giám khảo duyệt thì chưa cho xem."""
+    resp = m["resp"][cmd]
+    if cmd == "xem_ket_qua" and resp.status_code == 403 and "chờ giám khảo duyệt" in resp.text:
+        return "Cố ý"
+    return label(cmd, m, event)
+
+
+def _measured(m: dict, event: str) -> dict:
+    return {cmd: (m["resp"][cmd].status_code, _label(cmd, m, event)) for cmd in CMDS}
+
+
 def test_sample_speaking_dot3_past_due_postgres():
     m = _measure_sample_speaking()
-    assert m["kept"]
-    assert {c: label(c, m, SAMPLE_SPEAKING_EVENT) for c in CMDS}["nop"] in {"Giữ", "Nói sai", "Kẹt", "Mất công", "Chấm sai đề"}
+    assert m["kept"] and m["resumed"] and m["score"] == 2
+    assert m["teacher"].startswith("không (")  # quá hạn: phiên vẫn chấm, sổ lớp không ghi
+    assert _measured(m, SAMPLE_SPEAKING_EVENT) == {
+        "luu": (200, "Giữ"), "mo_lai": (200, "Giữ"), "nop": (200, "Nói sai"), "xem_ket_qua": (200, "Giữ"),
+    }
 
 
 def test_sample_mock_exam_dot3_reading_edit_postgres():
     m = _measure_sample_mock_exam()
-    assert m["kept"]
+    assert m["kept"] and m["resumed"]
     assert m["score"] == 2  # Snapshot keeps V1 answer key
+    assert _measured(m, SAMPLE_MOCK_EVENT) == {
+        "luu": (200, "Giữ"), "mo_lai": (200, "Giữ"), "nop": (200, "Giữ"), "xem_ket_qua": (403, "Cố ý"),
+    }
 
 
 def _collect_dot3_sample_tsv() -> str:
@@ -344,7 +374,7 @@ def _collect_dot3_sample_tsv() -> str:
                     cham_theo_de={2: "cũ", None: "chưa nộp"}.get(m["score"], f"mới (điểm {m['score']}/2)"),
                     giao_vien_thay=m["teacher"], man_viet_hien_de="không áp dụng",
                     spec_quyet_dinh="mẫu Đợt 3 đo thật trên full_db() + TEST_PG_URL",
-                    tep_dong=locs[cmd], ket_luan=label(cmd, m, event),
+                    tep_dong=locs[cmd], ket_luan=_label(cmd, m, event),
                 ))
     else:
         reason = "SHMMNI=32: máy đội không có TEST_PG_URL; bản mẫu 1 Speaking + 1 Thi thử chờ trạm chạy trên Postgres thật"

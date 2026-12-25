@@ -55,7 +55,8 @@ CREATE TABLE public.questions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), ses
   order_num int, part int, created_at timestamptz DEFAULT now());
 CREATE TABLE public.responses(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), session_id uuid, question_id uuid, user_id uuid,
   transcript text, feedback text, audio_url text, overall_band numeric,
-  band_fc numeric, band_lr numeric, band_gra numeric, band_p numeric, created_at timestamptz DEFAULT now());
+  band_fc numeric, band_lr numeric, band_gra numeric, band_p numeric, recorded_at timestamptz DEFAULT now(),
+  created_at timestamptz DEFAULT now());
 CREATE TABLE public.access_codes(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), code text UNIQUE, is_used boolean DEFAULT false,
   used_by uuid, used_at timestamptz, created_at timestamptz DEFAULT now(), expires_at timestamptz,
   is_revoked boolean DEFAULT false, max_uses int DEFAULT 1, permissions text[] DEFAULT '{}');
@@ -129,8 +130,14 @@ class FakeStorage:
     def remove(self, paths):
         self.removed.extend(paths)
 
+    def upload(self, path, file, file_options=None):
+        return {"path": path}
+
     def create_signed_url(self, path, _ttl):
         return {"signedURL": f"https://example.test/{path}"}
+
+    def create_signed_urls(self, paths, _ttl):
+        return [{"path": p, "signedURL": f"https://example.test/{p}", "error": None} for p in paths]
 
 
 @contextmanager

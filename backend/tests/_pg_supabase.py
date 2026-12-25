@@ -56,6 +56,10 @@ class _Not:
         self._q._where.append((f"{_ident(column)} IS NOT NULL", None))
         return self._q
 
+    def in_(self, column, values):
+        self._q._where.append((f"NOT ({_ident(column)} = ANY({{}}))", _value(list(values))))
+        return self._q
+
 
 def _split_top_level(text: str) -> list[str]:
     parts, buf, depth = [], [], 0
@@ -103,10 +107,18 @@ class _Query:
         self._update, self._count = None, None
         self._insert, self._upsert, self._delete = None, None, False
         self._single, self._maybe_single = False, False
+        self._inner: dict[str, list] = {}
 
     def select(self, columns="*", count=None):
-        cols = [c.strip() for c in columns.split(",")]
-        self._cols = ", ".join(_select_item(c) for c in cols) if columns.strip() != "*" else "*"
+        cols = []
+        for item in _split_top_level(columns):
+            embed = re.fullmatch(r"(\w+)!inner\([\w, *]*\)", item)
+            if embed:
+                # Chỉ lọc theo bảng nối; khoá của bảng nối không có trong dòng trả về.
+                self._inner[_ident(embed[1])] = []
+            else:
+                cols.append(item)
+        self._cols = ", ".join("*" if c == "*" else _select_item(c) for c in cols) or "*"
         self._count = count
         return self
 
@@ -130,6 +142,10 @@ class _Query:
         value = _value(value)
         if isinstance(value, str):
             value = JsonText(value)  # a filter on a jsonb column carries JSON text, as in a PostgREST URL
+        embed, _, child_column = column.partition(".")
+        if child_column:
+            self._inner[embed].append((f"e.{_ident(child_column)} {op} {{}}", value))
+            return self
         self._where.append((f"{_ident(column)} {op} {{}}", value))
         return self
 
@@ -258,9 +274,25 @@ class _Query:
     def execute(self):
         return self._c.run(self._execute())
 
+    async def _join_inner(self, con):
+        """``bảng!inner(...)``: giữ dòng có ít nhất một dòng nối khớp bộ lọc, theo khoá ngoại thật."""
+        for embed, filters in self._inner.items():
+            link = await con.fetchval(
+                "SELECT CASE WHEN c.conrelid = $1::regclass THEN format('e.%I = %I.%I', fa.attname, c.conrelid::regclass, ka.attname) "
+                "ELSE format('e.%I = %I.%I', ka.attname, c.confrelid::regclass, fa.attname) END FROM pg_constraint c "
+                "JOIN pg_attribute ka ON ka.attrelid = c.conrelid AND ka.attnum = c.conkey[1] "
+                "JOIN pg_attribute fa ON fa.attrelid = c.confrelid AND fa.attnum = c.confkey[1] "
+                "WHERE c.contype = 'f' AND cardinality(c.conkey) = 1 AND ((c.conrelid = $1::regclass AND c.confrelid = $2::regclass) "
+                "OR (c.conrelid = $2::regclass AND c.confrelid = $1::regclass)) LIMIT 1", self._table, embed)
+            assert link, f"Không có khoá ngoại giữa {self._table} và {embed}"
+            where = " AND ".join([link, *(template for template, _ in filters)])
+            self._where.append((f"EXISTS (SELECT 1 FROM {embed} e WHERE {where})", tuple(v for _, v in filters)))
+        self._inner = {}
+
     async def _execute(self):
         con, args = self._c.con, []
         try:
+            await self._join_inner(con)
             if self._insert is not None:
                 batch = self._insert if isinstance(self._insert, list) else [self._insert]
                 if not batch:
