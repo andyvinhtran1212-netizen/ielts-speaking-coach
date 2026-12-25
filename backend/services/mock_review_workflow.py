@@ -123,6 +123,8 @@ def compute_overall(final_bands: dict, skills: tuple = _SKILLS) -> float:
     `skills` defaults to all four (a full 4-skill mock). An LRW-only exam (no
     speaking component) passes the 3 seated skills, so the admin isn't forced to
     invent a Speaking band. For 4 skills this is exactly overall_from_criteria."""
+    if not skills:
+        raise ValidationError("Bài thi này không có kỹ năng nào phải chấm.")
     missing = [s for s in skills if final_bands.get(s) is None]
     if missing:
         raise ValidationError(f"final_bands missing skill(s): {', '.join(missing)}")
