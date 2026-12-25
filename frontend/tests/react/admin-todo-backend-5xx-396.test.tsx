@@ -5,6 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const errorLogsApi = vi.hoisted(() => ({ getAdminErrorLogStats: vi.fn() }));
 vi.mock('client-only', () => ({}));
 vi.mock('@/lib/admin-error-logs-api', () => errorLogsApi);
+vi.mock('@/lib/admin-ai-api', () => ({
+  getAdminAiFailures1h: vi.fn(async () => null),
+  getAdminAiUsage1h: vi.fn(async () => null),
+}));
 
 import { AdminTodo } from '@/app/(authed-admin)/(overview)/admin/admin-todo';
 import { QUEUE_ROWS } from '@/lib/admin-todo-model.mjs';

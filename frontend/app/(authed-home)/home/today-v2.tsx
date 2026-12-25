@@ -26,6 +26,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 import { LearnerFrame } from '@/components/learner/learner-frame';
+import { usePhone } from '@/components/learner/practice-list/use-phone';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
@@ -279,14 +280,15 @@ function Credits({ today }: { today: Today }) {
 }
 
 /** Height of the sticky phone bar, which covers the end of the viewport. */
-function bottomBarHeight(at: Element): number {
-  if (!window.matchMedia?.('(max-width: 767px)').matches) return 0;
+function bottomBarHeight(at: Element, phone: boolean): number {
+  if (!phone) return 0;
   return Number.parseFloat(getComputedStyle(at).getPropertyValue('--av2-bottombar-h')) || 0;
 }
 
 function NewResults({ today, watch, onSeen }: { today: Today; watch: string | null; onSeen: () => void }) {
   const shown = !today.degraded.has('new_results') && today.newResults.length > 0;
   const watchedRow = useRef<HTMLLIElement>(null);
+  const phone = usePhone();
   // Seen means the last row not seen yet was on screen: below the first screen,
   // results the learner never scrolled to must come back next time. Nothing is
   // seen in a hidden tab, so the watch starts again when the tab is shown.
@@ -305,13 +307,14 @@ function NewResults({ today, watch, onSeen }: { today: Today; watch: string | nu
       if (typeof IntersectionObserver !== 'function') { seen(); return; }
       observer = new IntersectionObserver((entries) => {
         if (!document.hidden && entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.5)) seen();
-      }, { threshold: 0.5, rootMargin: `0px 0px -${bottomBarHeight(row as Element)}px 0px` });
+      }, { threshold: 0.5, rootMargin: `0px 0px -${bottomBarHeight(row as Element, phone)}px 0px` });
       observer.observe(row as Element);
     }
     document.addEventListener('visibilitychange', start);
     start();
     return stop;
-  }, [shown, watch, onSeen]);
+    // Turning the device can bring the bottom bar in: watch again with its height.
+  }, [shown, watch, onSeen, phone]);
   if (today.degraded.has('new_results')) {
     return <Section title="Vừa có kết quả"><BlockError title="Vừa có kết quả" /></Section>;
   }
@@ -686,12 +689,11 @@ export function TodayV2({ accountId }: { accountId: string }) {
           <>
             <Returning today={t} opening={opening} onOpen={(row) => void open(row)} />
             <Banner today={t} />
-            {/* A failed class read falls back to an empty class on the server, so
-                the state can read no_course for a class learner: the block's own
-                warning shows first, never a bare "no course" (FR-026). */}
-            {t.degraded.has('assigned') ? (
-              <Assigned today={t} opening={opening} onOpen={(row) => void open(row)} />
-            ) : null}
+            {/* Work a teacher gave this learner personally belongs to no class, so it
+                shows here too. A failed class read falls back to an empty class on the
+                server, so the state can read no_course for a class learner: the block's
+                own warning shows first, never a bare "no course" (FR-026). */}
+            <Assigned today={t} opening={opening} onOpen={(row) => void open(row)} />
             {t.state === 'order_pending' ? <OrderPending today={t} /> : <NoCourse today={t} />}
           </>
         )}

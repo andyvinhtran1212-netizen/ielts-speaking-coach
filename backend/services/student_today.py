@@ -105,7 +105,7 @@ def _visible_assignments_for(user_id: str, account_name: str, now: datetime,
 
     Today may reconcile the class ledger under FR-078. With `read_only`,
     existing hand-ins are reflected in the reply without updating the ledger."""
-    from routers.class_student import _student_for_user, _visible_assignments
+    from routers.class_student import _due_sort_key, _student_for_user, _visible_assignments, _visible_writing_gives
     from services.class_membership_service import active_cohort_ids_for_student
     from database import supabase_admin
 
@@ -113,13 +113,15 @@ def _visible_assignments_for(user_id: str, account_name: str, now: datetime,
     if not student:
         return False, [], False
     cohort_ids = active_cohort_ids_for_student(supabase_admin, student)
+    # Writing given to the learner personally belongs to no class.
+    personal, personal_stale = _visible_writing_gives(student["id"], None, now)
     if not cohort_ids:
-        return False, [], False
+        return False, sorted(personal, key=_due_sort_key), personal_stale
     options = {"reconcile_student_only": True} if reconcile_student_only else {}
     if read_only:
         options = {"read_only": True}
     rows, stale = _visible_assignments(student, now, cohort_ids, **options)
-    return True, rows, bool(stale)
+    return True, sorted([*rows, *personal], key=_due_sort_key), bool(stale or personal_stale)
 
 
 def build_assigned(rows: List[Dict[str, Any]], now: datetime) -> Dict[str, Any]:
@@ -224,7 +226,48 @@ def _listening_resume_href(row: Dict[str, Any], test_id: str, scope: Dict[str, s
     return _launch("listening_test", id=test_id, **scope)
 
 
+def _student_ids(sb, user_id: str) -> List[str]:
+    return [str(r["id"]) for r in (
+        sb.table("students").select("id").eq("user_id", user_id).execute().data or [])]
+
+
+def _writing_draft(sb, user_id: str) -> Optional[Tuple[Optional[datetime], Dict[str, Any]]]:
+    """The newest unsubmitted Writing draft as (updated_at, the skill hub's
+    resume row). Submit deletes the draft row (routers/writing_student), so a
+    row with words is unsubmitted."""
+    student_ids = _student_ids(sb, user_id)
+    if not student_ids:
+        return None
+    rows = (
+        sb.table("writing_drafts").select("assignment_id, word_count, updated_at")
+        .in_("student_id", student_ids).gt("word_count", 0)
+        .order("updated_at", desc=True).limit(1).execute()
+    ).data or []
+    if not rows or not rows[0].get("assignment_id"):
+        return None
+    draft = rows[0]
+    assignment_id = str(draft["assignment_id"])
+    title = "Bản nháp Writing"
+    assignment = (sb.table("writing_assignments").select("id, prompt_id, status")
+                  .eq("id", assignment_id).limit(1)
+                  .execute()).data or []
+    if not assignment or assignment[0].get("status") in ("submitted", "graded", "delivered"):
+        return None
+    prompt_id = assignment[0].get("prompt_id")
+    if prompt_id:
+        prompt = (sb.table("writing_prompts").select("title, task_type").eq("id", prompt_id)
+                  .limit(1).execute()).data or []
+        if prompt:
+            title = prompt[0].get("title") or _TASK_LABELS.get(prompt[0].get("task_type"), title)
+    updated = _parse_ts(draft.get("updated_at"))
+    href = f"/writing/dashboard?{urlencode({'view': 'all', 'assignment_id': assignment_id})}"
+    return updated, {"kind": "writing", "title": title, "state": "draft", "href": href,
+                     "updated_at": _iso(updated) if updated else None}
+
+
 def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
+    from services.reading_deadline import drop_expired_reading
+
     items: List[Dict[str, Any]] = []
     for kind, table, extra in _RESUME_SOURCES:
         q = (
@@ -236,11 +279,16 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
         )
         if table in _RESUME_HAS_SITTING_ID:
             q = q.is_("sitting_id", "null")
+        # Fetch extra Reading candidates before dropping past-deadline attempts so
+        # newer expired rows do not crowd out an older still-open attempt (#433).
+        fetch_limit = RESUME_LIMIT * 3 if kind == "reading" else RESUME_LIMIT
         rows = (
             q.order("started_at", desc=True)
-            .limit(RESUME_LIMIT)
+            .limit(fetch_limit)
             .execute()
         ).data or []
+        if kind == "reading":
+            rows = drop_expired_reading(sb, rows, now)
         if kind == "speaking":
             for r in rows:
                 part = r.get("part")
@@ -280,6 +328,13 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
                     query["section"] = str(r["section_num"])
                 href = _launch("listening_dictation", **query, **scope)
             items.append(_resume_item(kind, title, r, href))
+    # D-153: the newest assigned Writing draft. A failed read raises like the
+    # sources above, so the whole part is `degraded` (FR-026).
+    draft = _writing_draft(sb, user_id)
+    if draft:
+        updated, row = draft
+        items.append({"kind": row["kind"], "title": row["title"], "progress": None,
+                      "href": row["href"], "expires_at": None, "_started": updated})
     items.sort(key=lambda item: item.pop("_started") or datetime.min.replace(tzinfo=timezone.utc),
                reverse=True)
     return items[:RESUME_LIMIT]
@@ -901,7 +956,7 @@ def _returning_sources() -> List[Tuple[str, str]]:
 
 def _returning_select_cols(table: str, ts_col: str) -> str:
     if table == "sessions":
-        return f"id, {ts_col}, sitting_id, part, status"
+        return f"id, {ts_col}, sitting_id, part, status, last_accessed_at, audio_purged_at, content_purged_at"
     if table in ("reading_test_attempts", "listening_test_attempts"):
         return f"id, user_id, test_id, {ts_col}, sitting_id, status, class_assignment_item_id"
     if table == "writing_self_practice_sessions":
@@ -924,14 +979,37 @@ def _capture_pending(skill: str, row: Dict[str, Any]) -> bool:
         return True
 
 
-def _returning_last(table: str, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def _speaking_hidden(user_id: Optional[str], row: Dict[str, Any], now: Optional[datetime]) -> bool:
+    """True when a completed Speaking session is hidden by retention policy.
+
+    Only called once after confirming the learner is returning (7..180d away),
+    so regular learners never run this lookup. Fails closed (omits link) on error.
+    """
+    from services import retention, retention_policy
+
+    try:
+        ref_now = now or datetime.now(timezone.utc)
+        window = retention_policy.content_window(user_id, ref_now) if user_id else retention_policy.DEFAULT_WINDOW
+        return bool(retention.is_hidden(row, ref_now, retention.RetentionPolicy(window=window)))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[today] returning speaking retention check failed: %s", exc.__class__.__name__)
+        return True
+
+
+def _returning_last(
+    table: str,
+    row: Dict[str, Any],
+    *,
+    user_id: Optional[str] = None,
+    now: Optional[datetime] = None,
+) -> Optional[Dict[str, Any]]:
     if table == "sessions":
         if row.get("sitting_id") is not None or not row.get("id"):
             return None
         part = row.get("part")
         link = (
             f"/result?{urlencode({'id': str(row['id'])})}"
-            if row.get("status") == "completed"
+            if row.get("status") == "completed" and not _speaking_hidden(user_id, row, now)
             else None
         )
         return {
@@ -1029,7 +1107,7 @@ def build_returning(sb: Any, user_id: str, now: datetime) -> Optional[Dict[str, 
     return {
         "days_away": days_away,
         "last_day": best_day.isoformat(),
-        "last": _returning_last(best_table, best_row),
+        "last": _returning_last(best_table, best_row, user_id=user_id, now=now),
     }
 
 
