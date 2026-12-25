@@ -152,7 +152,8 @@ def test_one_part_http_error_still_assesses_and_saves_siblings(monkeypatch, fail
     out = _call()
 
     assert set(called) == {"r1", "r2", "r3"}
-    assert [r[0] for r in saved] == [f"r{p}" for p in (1, 2, 3) if p != failing_part]
+    # The parts save from separate threads, so the save order is not fixed.
+    assert sorted(r[0] for r in saved) == [f"r{p}" for p in (1, 2, 3) if p != failing_part]
     assert list(out["samples"].keys()) == ["part1", "part2", "part3"]
     assert out["samples"][f"part{failing_part}"] is None
     assert out["samples_assessed"] == 2

@@ -504,7 +504,8 @@ def test_unreadable_audience_list_is_a_503_never_a_500_or_an_open_gate(
         with pytest.raises(HTTPException) as error:
             asyncio.run(call)
         assert error.value.status_code == 503
-        assert "danh sách thí sinh" in error.value.detail
+        assert error.value.detail["error_code"] == "audience_unavailable"
+        assert "danh sách thí sinh" in error.value.detail["message"]
 
 
 def test_state_of_a_sitting_with_unreadable_audience_is_a_503(fake_db, svc, flag_on, monkeypatch):
