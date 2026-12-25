@@ -41,6 +41,9 @@ export interface ReadingRoomOptionsState {
   onTheme?(value: string): void;
 }
 
+/** The attempt ended outside this tab: what is known, and where to go. */
+export interface ReadingRoomOver { submitted: boolean; resultsHref: string | null }
+
 /** A local answer that differs from the saved one and was never sent on its own. */
 export interface ReadingAskItem { qNum: number; local: string; saved: string }
 
@@ -55,6 +58,7 @@ export interface ReadingExamRoomProps {
   attemptKey: string;
   ownerKey: string;
   exitHref: string;
+  over?: ReadingRoomOver | null;
   timer: ExamRoomTimer;
   saveStatus: ExamRoomSaveStatus;
   sections: ExamRoomSection[];
@@ -79,6 +83,23 @@ export interface ReadingExamRoomProps {
   /** Preview strip, review-flag status and other notes at the top of the passage. */
   notes?: ReactNode;
   options: ReadingRoomOptionsState;
+}
+
+/** Same words as the Listening room. In a mock test the page around it moves on by itself: no way out from here. */
+function OverNotice({ over, backHref, embedded }: { over: ReadingRoomOver; backHref: string; embedded: boolean }) {
+  return (
+    <Notice
+      kind="warning"
+      lang="en"
+      live="alert"
+      action={embedded ? undefined : <>
+        {over.resultsHref ? <Button size="sm" href={over.resultsHref}>View results</Button> : null}
+        <Button size="sm" variant="secondary" href={backHref}>Back</Button>
+      </>}
+    >
+      {over.submitted ? 'This test was submitted in another tab or device.' : 'This test attempt is no longer open.'}
+    </Notice>
+  );
 }
 
 function AskPanel({ ask, onAskChoice }: Pick<ReadingExamRoomProps, 'ask' | 'onAskChoice'>) {
@@ -133,7 +154,7 @@ function ReadingRoomOptions({ options, buttonRef }: { options: ReadingRoomOption
 
 export function ReadingExamRoom(props: ReadingExamRoomProps) {
   const {
-    title, subtitle, isFullTest, embedded, preview, attemptKey, ownerKey, exitHref, timer, saveStatus, sections, questions,
+    title, subtitle, isFullTest, embedded, preview, attemptKey, ownerKey, exitHref, over = null, timer, saveStatus, sections, questions,
     currentQ, onJump, onToggleFlag, flagsReady, passage, questionPane, submit, flush, losesWork, session, secureCopy,
     reloadFromServer, onWriteRightChange, ask, onAskChoice, clockRefreshFailed, onRetryClockRefresh, notes, options,
   } = props;
@@ -156,7 +177,7 @@ export function ReadingExamRoom(props: ReadingExamRoomProps) {
           {READING_START_UNREACHABLE_COPY}
         </Notice>
       ) : null}
-      <AskPanel ask={ask} onAskChoice={onAskChoice} />
+      <AskPanel ask={over ? [] : ask} onAskChoice={onAskChoice} />
       {passage}
     </>
   );
@@ -169,7 +190,10 @@ export function ReadingExamRoom(props: ReadingExamRoomProps) {
         embeddedNavigator
         isFullTest={isFullTest}
         toolbar={toolbar}
-        notices={options.open ? <ReadingRoomOptions options={options} buttonRef={optionsButton} /> : null}
+        notices={over || options.open ? <>
+          {over ? <OverNotice over={over} backHref={exitHref} embedded={embedded} /> : null}
+          {options.open ? <ReadingRoomOptions options={options} buttonRef={optionsButton} /> : null}
+        </> : null}
         attemptKey={attemptKey}
         title={`Reading · ${title}`}
         subtitle={subtitle}
@@ -182,8 +206,8 @@ export function ReadingExamRoom(props: ReadingExamRoomProps) {
         onToggleFlag={onToggleFlag}
         flagsReady={flagsReady}
         layout={{ kind: 'split', left: layoutLeft, right: questionPane, leftLabel: 'Reading passage', rightLabel: 'Questions', leftKey: subtitle }}
-        submit={preview || embedded ? undefined : submit}
-        exit={{ href: exitHref, flush, losesWork }}
+        submit={preview || embedded || over ? undefined : submit}
+        exit={{ href: exitHref, flush, losesWork: over ? () => false : losesWork }}
         ownerKey={ownerKey}
         onSessionExpired={{ saveLocalCopy: secureCopy, returnUrl: typeof window === 'undefined' ? '/' : `${window.location.pathname}${window.location.search}` }}
         session={session}

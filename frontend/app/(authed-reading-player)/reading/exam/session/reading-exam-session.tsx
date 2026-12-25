@@ -935,6 +935,8 @@ export function ReadingExamSession() {
   const [mockFlushed, setMockFlushed] = useState(false);
   const [replacedAttemptId, setReplacedAttemptId] = useState<string | null>(null);
   const [closedAttemptId, setClosedAttemptId] = useState<string | null>(null);
+  // Set only when this tab read the attempt again and found it over: a submit sent by this tab also closes the attempt.
+  const [closedElsewhere, setClosedElsewhere] = useState<{ attemptId: string; how: 'reviewable' | 'submitted' | 'unknown' } | null>(null);
   const [previewFlags, setPreviewFlags] = useState<Set<number>>(() => new Set());
   const [remaining, setRemaining] = useState(0);
   const clockOffsetMsRef = useRef(0);
@@ -1078,6 +1080,8 @@ export function ReadingExamSession() {
   const allowNarrowSectionEntry = phoneGate.decision === 'allowed' || mockSectionPermitted;
   const guarded = roomOn && !params?.adminPreview && !params?.mockEmbed;
   guardedRef.current = guarded;
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
   const isAttemptClosed = Boolean(attempt?.attempt_id && closedAttemptId === attempt.attempt_id);
   const writeAllowed = (!guarded || canWrite) && !isAttemptClosed;
   const uncalibratedSlowBoot = (guarded && slowBootUnsampledRef.current) || clockRefreshState !== 'idle';
@@ -1702,6 +1706,23 @@ export function ReadingExamSession() {
   }, [anonHeaders, attempt, params?.share]);
 
   /**
+   * How an attempt that is no longer in progress ended. 409 with a code = submitted, still waiting for the confidence
+   * step; 409 in words = never submitted. 403 is both "sealed" and "not yours", so like no answer it proves nothing.
+   */
+  const readClosedAttempt = useCallback(async (): Promise<'reviewable' | 'submitted' | 'unknown'> => {
+    if (!attempt) return 'unknown';
+    try {
+      const review: any = await boundedExamSave((signal: AbortSignal) => window.api.getWith<any>(
+        `/api/reading/test/attempts/${encodeURIComponent(attempt.attempt_id)}/review`,
+        params?.share ? anonHeaders() : undefined, { noRedirect: true, signal },
+      ), EXAM_READ_DEADLINE_MS);
+      return review?.status === 'submitted' ? 'reviewable' : 'unknown';
+    } catch (caught: any) {
+      return caught?.status === 409 && typeof caught?.detail?.code === 'string' ? 'submitted' : 'unknown';
+    }
+  }, [anonHeaders, attempt, params?.share]);
+
+  /**
    * Canonical state of this attempt, read from the boot payload without exposing review content (FR-010):
    * `in_progress` = the server still lists it as in progress (a submit may be sent), `not_in_progress` = it is not listed
    * (already submitted, held back by the confidence step or a sealed mock, or abandoned: never POST again),
@@ -2125,6 +2146,11 @@ export function ReadingExamSession() {
       canWriteRef.current = false;
       setClosedAttemptId(attempt.attempt_id);
       setCanWrite(false);
+      const how = await readClosedAttempt();
+      // This tab's own submit reports for itself, and the learner may have moved on meanwhile.
+      if (activeAttemptIdRef.current !== attempt.attempt_id || submittingRef.current
+        || phaseRef.current !== 'inprogress' || submitOutcomeRef.current !== 'idle') return;
+      setClosedElsewhere({ attemptId: attempt.attempt_id, how });
       return;
     }
     recordClockSample(fresh.server_now, sentAt, receivedAt);
@@ -2143,7 +2169,7 @@ export function ReadingExamSession() {
     serverAnswersRef.current = server;
     answersRef.current = next;
     setAnswers(next);
-  }, [anonHeaders, attempt, params, passwordHeaders, recordClockSample]);
+  }, [anonHeaders, attempt, params, passwordHeaders, readClosedAttempt, recordClockSample]);
 
   // FR-014: after sign-in again, the device copy is compared with the server by value (planLocalCopyReplay).
   useEffect(() => {
@@ -2887,6 +2913,16 @@ export function ReadingExamSession() {
           : lastSavedAt ? { state: 'saved', lastSavedAt } : { state: 'idle' };
     const preview = !!params.adminPreview;
     const isFullTest = roomFullTest && !params.classItem;
+    const over = closedElsewhere && closedElsewhere.attemptId === attempt?.attempt_id && isAttemptClosed && submitOutcome === 'idle'
+      ? {
+        submitted: closedElsewhere.how !== 'unknown',
+        resultsHref: closedElsewhere.how === 'reviewable' && !params.mockEmbed
+          ? readingReviewHref(closedElsewhere.attemptId, {
+            anonId: params.share ? anonCapability() || null : null, from: params.from, sittingId: params.sittingId, classItem: params.classItem,
+          })
+          : null,
+      }
+      : null;
     return (
       <ReadingWriteContext.Provider value={writeAllowed && !timeChecking}><ExamImageProvider {...imageRoom}>
         <ReadingExamRoom
@@ -2898,8 +2934,9 @@ export function ReadingExamSession() {
           attemptKey={attempt?.attempt_id || `preview:${test.test_id}`}
           ownerKey={params.share ? 'share-capability' : user?.id || 'anon'}
           exitHref={backHref}
-          timer={preview || params.mockEmbed || uncalibratedSlowBoot ? null : { kind: 'countdown', remainingSeconds: remaining, onExpire: () => {} }}
-          saveStatus={saveStatus}
+          over={over}
+          timer={preview || params.mockEmbed || uncalibratedSlowBoot || over ? null : { kind: 'countdown', remainingSeconds: remaining, onExpire: () => {} }}
+          saveStatus={over ? { state: 'idle' } : saveStatus}
           sections={sections}
           questions={roomQuestions}
           currentQ={currentQuestion}
