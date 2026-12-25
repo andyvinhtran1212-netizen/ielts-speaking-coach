@@ -132,7 +132,64 @@ def compute_overall(final_bands: dict, skills: tuple = _SKILLS) -> float:
     return ielts_round(sum(vals) / len(vals))
 
 
-def _unconvertible_skills(sitting_id: UUID | str) -> set:
+_BATCH_CHUNK_SIZE = 100
+_BATCH_PAGE_SIZE = 1000
+
+
+def _batch_select_by_ids(
+    table: str,
+    columns: str,
+    id_col: str,
+    ids: Iterable,
+    *,
+    label: str,
+) -> Optional[dict[str, dict]]:
+    """Load rows for ``ids`` in small chunks and full pages.
+
+    Returns ``{str(row[id_col]): row}`` on success, or ``None`` if reading this
+    batch fails (logging exactly ONE warning line so callers fall back to
+    per-row reads for only the failed batch; Mục 985 · D-1265).
+    """
+    unique_ids = sorted({str(v) for v in ids if v})
+    if not unique_ids:
+        return {}
+    out: dict[str, dict] = {}
+    try:
+        for i in range(0, len(unique_ids), _BATCH_CHUNK_SIZE):
+            chunk = unique_ids[i : i + _BATCH_CHUNK_SIZE]
+            offset = 0
+            while True:
+                rows = (
+                    supabase_admin.table(table)
+                    .select(columns)
+                    .in_(id_col, chunk)
+                    .range(offset, offset + _BATCH_PAGE_SIZE - 1)
+                    .execute()
+                ).data or []
+                for row in rows:
+                    if isinstance(row, dict) and row.get(id_col) is not None:
+                        out[str(row[id_col])] = row
+                if len(rows) < _BATCH_PAGE_SIZE:
+                    break
+                offset += _BATCH_PAGE_SIZE
+        return out
+    except Exception:  # noqa: BLE001 — single-batch fallback keeps semantics unchanged
+        logger.warning(
+            "[mock-review] bulk %s preload failed; falling back to per-row reads",
+            label,
+            exc_info=True,
+        )
+        return None
+
+
+def _unconvertible_skills(
+    sitting_id: UUID | str,
+    *,
+    sittings_by_id: Optional[dict[str, dict]] = None,
+    listening_by_id: Optional[dict[str, dict]] = None,
+    reading_by_id: Optional[dict[str, dict]] = None,
+    essay_bands_by_id: Optional[dict[str, Optional[float]]] = None,
+) -> set:
     """Skills whose raw score has NO published band — legitimately blank.
 
     The Cambridge tables bottom out at 10/40 (Listening) and 4/40 (Reading
@@ -160,34 +217,50 @@ def _unconvertible_skills(sitting_id: UUID | str) -> set:
     value) showed the examiner no band to enter. Two sources of truth, and this
     one was wrong (Codex review, PR #779).
     """
-    row = supabase_admin.table("mock_exam_sittings").select(
-        "listening_attempt_id, reading_attempt_id",
-    ).eq("id", str(sitting_id)).limit(1).execute()
-    if not row.data:
-        return set()
-    s = row.data[0]
+    sid_key = str(sitting_id)
+    if sittings_by_id is not None:
+        s = sittings_by_id.get(sid_key)
+        if not s:
+            return set()
+    else:
+        row = supabase_admin.table("mock_exam_sittings").select(
+            "listening_attempt_id, reading_attempt_id",
+        ).eq("id", sid_key).limit(1).execute()
+        if not row.data:
+            return set()
+        s = row.data[0]
 
     out: set = set()
-    for skill, col, table in (
-        ("listening", "listening_attempt_id", "listening_test_attempts"),
-        ("reading",   "reading_attempt_id",   "reading_test_attempts"),
+    for skill, col, table, preloaded in (
+        ("listening", "listening_attempt_id", "listening_test_attempts", listening_by_id),
+        ("reading",   "reading_attempt_id",   "reading_test_attempts",   reading_by_id),
     ):
         aid = s.get(col)
         if not aid:
             continue
-        a = supabase_admin.table(table).select("score, band_estimate").eq(
-            "id", str(aid),
-        ).limit(1).execute().data
-        if not a:
-            continue
+        if preloaded is not None:
+            attempt = preloaded.get(str(aid))
+            if not attempt:
+                continue
+        else:
+            a = supabase_admin.table(table).select("score, band_estimate").eq(
+                "id", str(aid),
+            ).limit(1).execute().data
+            if not a:
+                continue
+            attempt = a[0]
         # No attempt row / no score is NOT "unconvertible" — that is missing data,
         # and silently blanking it would hide a broken attach.
-        if a[0].get("score") is None:
+        if attempt.get("score") is None:
             continue
-        if a[0].get("band_estimate") is None:
+        if attempt.get("band_estimate") is None:
             out.add(skill)
 
-    if not _writing_band_derivable(sitting_id):
+    if not _writing_band_derivable(
+        sitting_id,
+        sittings_by_id=sittings_by_id,
+        essay_bands_by_id=essay_bands_by_id,
+    ):
         out.add("writing")
     return out
 
@@ -304,7 +377,12 @@ def _strip_unreviewed_writing_drafts(
     return out
 
 
-def _writing_band_derivable(sitting_id: UUID | str) -> bool:
+def _writing_band_derivable(
+    sitting_id: UUID | str,
+    *,
+    sittings_by_id: Optional[dict[str, dict]] = None,
+    essay_bands_by_id: Optional[dict[str, Optional[float]]] = None,
+) -> bool:
     """True when a Writing band can be COMPUTED for this sitting.
 
     Mirrors sync_writing_band_for_essay's own precondition exactly — both tasks
@@ -313,23 +391,34 @@ def _writing_band_derivable(sitting_id: UUID | str) -> bool:
     pending (too short) or admin-skipped carries no band, and that sitting is
     just as underivable as one with no essays at all.
     """
-    row = supabase_admin.table("mock_exam_sittings").select(
-        "essay_task1_id, essay_task2_id",
-    ).eq("id", str(sitting_id)).limit(1).execute()
-    if not row.data:
-        return False
-    s = row.data[0]
+    sid_key = str(sitting_id)
+    if sittings_by_id is not None:
+        s = sittings_by_id.get(sid_key)
+        if not s:
+            return False
+    else:
+        row = supabase_admin.table("mock_exam_sittings").select(
+            "essay_task1_id, essay_task2_id",
+        ).eq("id", sid_key).limit(1).execute()
+        if not row.data:
+            return False
+        s = row.data[0]
     t1, t2 = s.get("essay_task1_id"), s.get("essay_task2_id")
     if not t1 or not t2:
         return False
     if _blind_trial_active():
         if not _both_tasks_reviewed_from_map(t1, t2, _reviewed_essay_statuses([t1, t2])):
             return False
-    bands = _essay_bands([t1, t2])
+    bands = essay_bands_by_id if essay_bands_by_id is not None else _essay_bands([t1, t2])
     return bands.get(str(t1)) is not None and bands.get(str(t2)) is not None
 
 
-def _required_skills(sitting_id: UUID | str) -> tuple:
+def _required_skills(
+    sitting_id: UUID | str,
+    *,
+    sittings_by_id: Optional[dict[str, dict]] = None,
+    exams_by_id: Optional[dict[str, dict]] = None,
+) -> tuple:
     """The skills the admin must band for this sitting.
 
     Listening/Reading are required only when the exam actually configures a
@@ -338,15 +427,27 @@ def _required_skills(sitting_id: UUID | str) -> tuple:
     Listening band). Writing is always required. Speaking is required only
     when the exam defines a speaking component (mirrors the sitting-side
     reconciliation)."""
-    s = supabase_admin.table("mock_exam_sittings").select(
-        "mock_exam_id, assigned_skills, writing_not_applicable_at",
-    ).eq("id", str(sitting_id)).limit(1).execute()
-    if not s.data:
-        return _SKILLS
-    sitting = s.data[0]
+    sid_key = str(sitting_id)
+    if sittings_by_id is not None:
+        sitting = sittings_by_id.get(sid_key)
+        if not sitting:
+            return _SKILLS
+    else:
+        s = supabase_admin.table("mock_exam_sittings").select(
+            "mock_exam_id, assigned_skills, writing_not_applicable_at",
+        ).eq("id", sid_key).limit(1).execute()
+        if not s.data:
+            return _SKILLS
+        sitting = s.data[0]
+    exam_id = sitting.get("mock_exam_id")
+    if exams_by_id is not None:
+        exam = exams_by_id.get(str(exam_id))
+        if not exam:
+            return _SKILLS
+        return _required_skills_for(exam, sitting)
     e = supabase_admin.table("mock_exams").select(
         _REQUIRED_SKILLS_EXAM_COLS,
-    ).eq("id", str(sitting["mock_exam_id"])).limit(1).execute()
+    ).eq("id", str(exam_id)).limit(1).execute()
     if not e.data:
         return _SKILLS
     return _required_skills_for(e.data[0], sitting)
@@ -556,6 +657,13 @@ def save_final_bands(
     examiner_comment_vi: Optional[str] = None,
     per_skill_notes: Optional[dict] = None,
     retest_flags: Optional[dict] = None,
+    *,
+    review: Optional[dict] = None,
+    sittings_by_id: Optional[dict[str, dict]] = None,
+    exams_by_id: Optional[dict[str, dict]] = None,
+    listening_by_id: Optional[dict[str, dict]] = None,
+    reading_by_id: Optional[dict[str, dict]] = None,
+    essay_bands_by_id: Optional[dict[str, Optional[float]]] = None,
 ) -> dict:
     """Persist the admin's 4 skill bands + computed overall. Status → 'reviewed'.
 
@@ -573,7 +681,7 @@ def save_final_bands(
     anything is written — the same rule as set_retest_flags_for_sitting
     (PC-J213); a false flag for such a skill is still ignored.
     """
-    review = get_review(review_id)
+    review = review if review is not None else get_review(review_id)
     if not review:
         raise NotFoundError(f"Review {review_id} not found")
     if review["status"] == "released":
@@ -583,14 +691,33 @@ def save_final_bands(
         raise ConflictError(
             f"Review {review_id} đã công bố — không thể sửa band. Thu hồi trước nếu cần."
         )
-    skills = _required_skills(review["sitting_id"])
+    if sittings_by_id is not None or exams_by_id is not None:
+        skills = _required_skills(
+            review["sitting_id"],
+            sittings_by_id=sittings_by_id,
+            exams_by_id=exams_by_id,
+        )
+    else:
+        skills = _required_skills(review["sitting_id"])
     # A skill whose raw score falls below the published Cambridge table has NO
     # band — demanding one would make the examiner invent a number. Those may be
     # left blank; the overall then goes blank too rather than being averaged over
     # a hole. Every other blank is still an error: Writing/Speaking are the
     # examiner's own judgement, so a gap there is a forgotten entry, not a
     # missing table row (2026-07-15).
-    blankable = _unconvertible_skills(review["sitting_id"])
+    if any(
+        m is not None
+        for m in (sittings_by_id, listening_by_id, reading_by_id, essay_bands_by_id)
+    ):
+        blankable = _unconvertible_skills(
+            review["sitting_id"],
+            sittings_by_id=sittings_by_id,
+            listening_by_id=listening_by_id,
+            reading_by_id=reading_by_id,
+            essay_bands_by_id=essay_bands_by_id,
+        )
+    else:
+        blankable = _unconvertible_skills(review["sitting_id"])
     missing = [s for s in skills if final_bands.get(s) is None]
     forgotten = [s for s in missing if s not in blankable]
     if forgotten:
@@ -769,22 +896,79 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
     """Chốt band for many claimed reviews from the values the console would
     pre-fill — the admin stops opening 13 rows to confirm 13 computed numbers.
 
-    save_final_bands stays the ONLY gate: it re-derives required/blankable
-    skills, refuses a band it would have to invent, and always recomputes the
-    overall itself. This adds no authority — it supplies the same values the
-    form would have submitted, for reviews this admin already claimed.
+    Mục 985 · D-1265:
+      - Batch-preload static reference rows ONCE (sittings, exams, L/R attempts,
+        current writing essay bands) in small chunks and full pages.
+      - Still read each student's review row FRESH immediately before writing,
+        compute suggested bands from that fresh row, and pass that exact row
+        into save_final_bands so each student costs 1 review read + 1 guarded
+        update (no stale batch review overwriting concurrent admin edits).
+      - If any batch preload fails, log ONE warning and fall back to per-row
+        reads ONLY for that failed table.
 
     Deliberately does NOT touch retest_flags or examiner_comment_vi: both are
     per-student judgement, and passing None leaves whatever the admin set.
 
     Returns {saved: [sitting_id], skipped: [{sitting_id, reason}]}.
     """
+    sids = [str(s) for s in sitting_ids]
+    sittings_by_id = _batch_select_by_ids(
+        "mock_exam_sittings",
+        "id, mock_exam_id, assigned_skills, writing_not_applicable_at, "
+        "listening_attempt_id, reading_attempt_id, essay_task1_id, essay_task2_id",
+        "id",
+        sids,
+        label="sittings",
+    )
+    exams_by_id: Optional[dict[str, dict]] = None
+    listening_by_id: Optional[dict[str, dict]] = None
+    reading_by_id: Optional[dict[str, dict]] = None
+    essay_bands_by_id: Optional[dict[str, Optional[float]]] = None
+    if sittings_by_id is not None:
+        exams_by_id = _batch_select_by_ids(
+            "mock_exams",
+            f"id, {_REQUIRED_SKILLS_EXAM_COLS}",
+            "id",
+            (s.get("mock_exam_id") for s in sittings_by_id.values()),
+            label="exams",
+        )
+        listening_by_id = _batch_select_by_ids(
+            "listening_test_attempts",
+            "id, score, band_estimate",
+            "id",
+            (s.get("listening_attempt_id") for s in sittings_by_id.values()),
+            label="listening attempts",
+        )
+        reading_by_id = _batch_select_by_ids(
+            "reading_test_attempts",
+            "id, score, band_estimate",
+            "id",
+            (s.get("reading_attempt_id") for s in sittings_by_id.values()),
+            label="reading attempts",
+        )
+        essay_ids = [
+            eid
+            for s in sittings_by_id.values()
+            for eid in (s.get("essay_task1_id"), s.get("essay_task2_id"))
+            if eid
+        ]
+        essay_rows = _batch_select_by_ids(
+            "writing_feedback_current",
+            "essay_id, overall_band_score",
+            "essay_id",
+            essay_ids,
+            label="writing essay bands",
+        )
+        if essay_rows is not None:
+            essay_bands_by_id = {
+                eid: row.get("overall_band_score") for eid, row in essay_rows.items()
+            }
+
     saved: list = []
     skipped: list = []
-    for sid in sitting_ids:
-        sid = str(sid)
+    for sid in sids:
         try:
-            review = get_review_for_sitting(sid)
+            review = get_review_for_sitting(sid, sittings_by_id=sittings_by_id)
             if not review:
                 skipped.append({"sitting_id": sid, "reason": "Chưa có hồ sơ duyệt."})
                 continue
@@ -802,8 +986,18 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
             # Message-only pre-check — save_final_bands refuses these anyway, but
             # it says "missing skill(s): speaking"; the admin needs to know WHICH
             # row to open and why, not the field name.
-            skills = _required_skills(review["sitting_id"])
-            blankable = _unconvertible_skills(review["sitting_id"])
+            skills = _required_skills(
+                review["sitting_id"],
+                sittings_by_id=sittings_by_id,
+                exams_by_id=exams_by_id,
+            )
+            blankable = _unconvertible_skills(
+                review["sitting_id"],
+                sittings_by_id=sittings_by_id,
+                listening_by_id=listening_by_id,
+                reading_by_id=reading_by_id,
+                essay_bands_by_id=essay_bands_by_id,
+            )
             forgotten = [s for s in skills if bands.get(s) is None and s not in blankable]
             if forgotten:
                 skipped.append({
@@ -812,7 +1006,17 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
                               % ", ".join(s.capitalize() for s in forgotten),
                 })
                 continue
-            save_final_bands(review["id"], admin_id, bands)
+            save_final_bands(
+                review["id"],
+                admin_id,
+                bands,
+                review=review,
+                sittings_by_id=sittings_by_id,
+                exams_by_id=exams_by_id,
+                listening_by_id=listening_by_id,
+                reading_by_id=reading_by_id,
+                essay_bands_by_id=essay_bands_by_id,
+            )
             saved.append(sid)
         except PermissionError:
             skipped.append({
@@ -1284,13 +1488,17 @@ def get_review(review_id: UUID) -> Optional[dict]:
     return _strip_unreviewed_writing_drafts([response.data[0]])[0]
 
 
-def get_review_for_sitting(sitting_id: UUID) -> Optional[dict]:
+def get_review_for_sitting(
+    sitting_id: UUID,
+    *,
+    sittings_by_id: Optional[dict[str, dict]] = None,
+) -> Optional[dict]:
     response = supabase_admin.table("mock_exam_reviews").select("*").eq(
         "sitting_id", str(sitting_id),
     ).limit(1).execute()
     if not response.data:
         return None
-    return _strip_unreviewed_writing_drafts([response.data[0]])[0]
+    return _strip_unreviewed_writing_drafts([response.data[0]], sittings_by_id)[0]
 
 
 def resolve_display_names(user_ids: Iterable[str]) -> dict:
