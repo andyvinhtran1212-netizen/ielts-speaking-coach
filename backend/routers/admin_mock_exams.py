@@ -480,6 +480,10 @@ async def update_exam(
         return await _assignment_write(exam_id, svc.admin_update_exam, exam_id, patch, admin["id"])
     except svc.NotFoundError as e:
         raise HTTPException(404, str(e))
+    except svc.SittingConflictError as e:
+        raise HTTPException(409, str(e))
+    except svc.LiveEditCheckUnavailableError as e:
+        raise HTTPException(503, str(e))
     except ValueError as e:
         raise HTTPException(400, str(e))
 

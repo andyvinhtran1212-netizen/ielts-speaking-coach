@@ -151,7 +151,7 @@ MOCK_EXPECTED: dict[str, dict[str, tuple[int, str]]] = {
     "A. Quá giờ làm bài (hôm sau)": {**_MOCK_KEEP, "luu": (409, "Cố ý")},
     "D. Học viên rời lớp": dict(_MOCK_KEEP),
     "D. Lớp bị cất": dict(_MOCK_KEEP),
-    "E. Kỳ thi thử bị ẩn (status='draft', is_open=false)": {**_MOCK_KEEP, "luu": (409, "Kẹt"), "nop": (409, "Kẹt")},
+    "E. Kỳ thi thử bị ẩn (status='draft', is_open=false)": dict(_MOCK_KEEP),
     "F. Sửa đề giữa lượt (Reading)": dict(_MOCK_KEEP),
     "G. Mã hết hạn hoặc bị thu hồi": dict(_MOCK_KEEP),
     # Lưu và nộp bài Reading nằm trong ACTIVATION_EXEMPT_ROUTES; nộp phần thi thì không.
@@ -509,9 +509,12 @@ def _measure_mock(event: str, last_second: str | None = None) -> dict:
                     execute("UPDATE public.cohorts SET is_active = false, archived_at = now() WHERE id = $1", UUID(COHORT_ID))
                     assert fetchval("SELECT is_active FROM public.cohorts WHERE id = $1", UUID(COHORT_ID)) is False
                 elif event == "E. Kỳ thi thử bị ẩn (status='draft', is_open=false)":
-                    execute("UPDATE public.mock_exams SET status = 'draft', is_open = false WHERE id = $1", exam_id)
-                    assert fetchval("SELECT status FROM public.mock_exams WHERE id = $1", exam_id) == "draft"
-                    assert fetchval("SELECT is_open FROM public.mock_exams WHERE id = $1", exam_id) is False
+                    with pytest.raises(mock_exam_service.SittingConflictError):
+                        mock_exam_service.admin_update_exam(
+                            str(exam_id), {"status": "draft", "is_open": False}, USER_ID,
+                        )
+                    assert fetchval("SELECT status FROM public.mock_exams WHERE id = $1", exam_id) == "published"
+                    assert fetchval("SELECT is_open FROM public.mock_exams WHERE id = $1", exam_id) is True
                 elif event == "F. Sửa đề giữa lượt (Reading)":
                     for k in KEY_V2:
                         execute(
