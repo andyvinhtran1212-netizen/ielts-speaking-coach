@@ -108,7 +108,7 @@ check('card giữ đúng player và dictation destination',
   (await page.locator('[data-test-id="form-draft"] .ls-drill-cta').first().getAttribute('href'))
       === '/core-player/launch?surface=listening_test&id=form-draft'
     && (await page.locator('[data-test-id="form-draft"] .ls-drill-cta').nth(1).getAttribute('href'))
-      === '/core-player/launch?surface=listening_dictation&test_id=form-draft');
+      === '/core-player/launch?surface=listening_dictation&test_id=form-draft&from=drill');
 
 await page.getByRole('button', { name: 'Đã luyện', exact: true }).click();
 check('lọc Đã luyện chỉ giữ attempt đã submitted',

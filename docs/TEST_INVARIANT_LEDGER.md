@@ -1542,3 +1542,11 @@ The gate of `review_reading_test_attempt` moved, unchanged, into `_require_readi
 | Existing check | Disposition |
 |---|---|
 | `backend/tests/test_listening_overview.py`: `({"exercise_type": "mcq", "segments": [], "payload": {"questions": [1]}}, True)` | Intentionally flipped to `False`, with added cases for exam-shaped MCQ (`False`), valid standalone MCQ (`True`), and `/browse` returning `available_modes: []` with `practice_test_id` for an openable parent test |
+
+## DICTATION-BACK-TO-LIST-1 (D-1246, item 967) — dictation links carry the list they come from
+
+The dictation links of the three Listening lists now pass `from`. Per `TESTPOLICY-0057`, three source checks were retired:
+
+| Retired source check | Replacement (renders the lists) |
+|---|---|
+| `admitCorePlayer('listening_dictation', …)` text in `frontend/tests/listening-tests-next-behavior.test.mjs`, `listening-mini-test-next-behavior.test.mjs`, `listening-skills-next-behavior.test.mjs` | `frontend/tests/react/listening-w5b-behavior.test.tsx` checks the rendered link of each list, including its `from`; `frontend/tests/react/listening-dictation-retry-wrong.test.tsx` checks where "back" goes |

@@ -313,7 +313,7 @@ function ListeningMiniTestLibrary({ accountKey }: { accountKey: string | null })
                     </a>
                     <a
                       className="lt-card-cta secondary"
-                      href={admitCorePlayer('listening_dictation', { test_id: test.id })}
+                      href={admitCorePlayer('listening_dictation', { test_id: test.id, from: 'mini' })}
                     >
                       Chép chính tả
                     </a>

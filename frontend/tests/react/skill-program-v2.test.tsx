@@ -278,4 +278,14 @@ describe('ChuongTrinhKyNang v2 (G08-T26 PR 1)', () => {
     expect(dayLink.getAttribute('href')).toContain('/listening/ielts/80-days/54');
     expect(screen.getByRole('link', { name: 'Giao diện cũ' }).getAttribute('href')).toContain('?view=all');
   });
+
+  it('listening skills: the dictation link names this list as the way back', async () => {
+    mocks.pathname = '/listening/skills';
+    mocks.apiGetWith.mockImplementationOnce(async () => ({
+      items: [{ id: 'dr-1', test_id: 'L1-T1', title: 'Bài luyện 1', test_type: 'drill', drill_type: 'form', level: 'L1', task: 'T1', user_attempt_count: 0, user_submitted_attempt_count: 0 }],
+    }) as any);
+    render(<SkillProgramV2 kind="listening-skills" />);
+    const link = await screen.findByRole('link', { name: 'Chép chính tả: Bài luyện 1' });
+    expect(link.getAttribute('href')).toBe('/core-player/launch?surface=listening_dictation&test_id=dr-1&from=drill');
+  });
 });

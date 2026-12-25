@@ -164,6 +164,8 @@ it('full tests: open first, then new, then done; each row says what the click do
   const go = openRow.getByRole('link', { name: 'Làm tiếp: Đề đang làm' });
   expect(go.getAttribute('href')).toContain('id=t-open');
 
+  expect(openRow.getByRole('link', { name: 'Chép chính tả: Đề đang làm' }).getAttribute('href')).toBe('/core-player/launch?surface=listening_dictation&test_id=t-open&from=full');
+
   const doneRow = within(rowOf('Đề đã nộp'));
   expect(doneRow.getByRole('link', { name: 'Làm lại: Đề đã nộp' })).toBeTruthy();
   expect(doneRow.getAllByRole('cell').some((cell) => cell.textContent?.includes('30/40'))).toBe(true);

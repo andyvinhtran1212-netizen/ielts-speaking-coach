@@ -2,6 +2,7 @@ import { corePlayerUrl } from './core-player-affinity.mjs';
 import { coreInputDigest } from './core-operation-intent.mjs';
 import { isPureFiller } from './dictation-filler-policy.mjs';
 import { spellingVariantOf } from './dictation-variants.mjs';
+import { listeningLibraryHref } from './listening-test-controller.mjs';
 
 const SAFE_AUDIO_PROTOCOLS = new Set(['https:', 'http:']);
 const DICTATION_RENDERERS = new Set(['legacy', 'next']);
@@ -133,6 +134,25 @@ function safeAudioUrl(value) {
   throw new Error('invalid-dictation-audio');
 }
 
+// The lists dictation is opened from. Anything else in `from` counts as absent.
+const DICTATION_ORIGINS = new Set(['full', 'mini', 'drill']);
+
+/** @param {unknown} from @returns {'full' | 'mini' | 'drill' | null} */
+export function dictationOrigin(from) {
+  return DICTATION_ORIGINS.has(from) ? from : null;
+}
+
+/**
+ * Where "back" goes: the class, the list dictation was opened from, or Listening.
+ * @param {{ classItem?: string | null, from?: string | null }} [params]
+ */
+export function dictationBack({ classItem = null, from = null } = {}) {
+  if (classItem) return { href: '/course/assigned', label: 'Về lớp của tôi', short: 'Về lớp của tôi' };
+  const origin = dictationOrigin(from);
+  if (origin) return { href: listeningLibraryHref(origin), label: 'Về danh sách đề', short: 'Về danh sách đề' };
+  return { href: '/listening', label: 'Quay lại Listening', short: 'Về Listening' };
+}
+
 export function dictationParams(search) {
   const params = new URLSearchParams(search || '');
   if (['test_id', 'section', 'session_id', 'class_item'].some((key) => params.getAll(key).length > 1)) throw new Error('invalid-dictation-query');
@@ -147,7 +167,10 @@ export function dictationParams(search) {
   }
   const classItem = text(params.get('class_item'));
   if (classItem && (!testId || !/^[0-9a-f-]{36}$/i.test(classItem))) throw new Error('invalid-class-item');
-  return Object.freeze({ testId, section, ...(sessionId ? { sessionId } : {}), ...(classItem ? { classItem } : {}) });
+  const from = params.getAll('from').length === 1 ? dictationOrigin(params.get('from')) : null;
+  return Object.freeze({
+    testId, section, ...(sessionId ? { sessionId } : {}), ...(classItem ? { classItem } : {}), ...(from ? { from } : {}),
+  });
 }
 
 export function dictationRendererHref(renderer, search) {
@@ -157,6 +180,7 @@ export function dictationRendererHref(renderer, search) {
     test_id: params.testId,
     ...(params.section == null ? {} : { section: params.section }),
     ...(params.classItem ? { class_item: params.classItem } : {}),
+    ...(params.from ? { from: params.from } : {}),
   });
 }
 

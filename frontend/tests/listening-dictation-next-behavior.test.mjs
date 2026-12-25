@@ -5,12 +5,12 @@ import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
-  dictationParams, dictationReceiptKey, dictationRendererHref, dictationRequestId,
+  dictationBack, dictationParams, dictationReceiptKey, dictationRendererHref, dictationRequestId,
   formatDictationTime, isDictationCanonicalMismatch, isMissingReceipt, normalizeDictationAttempt,
   normalizeDictationAttemptReport, normalizeDictationBundle, normalizeDictationGrade, normalizeDictationReceipt,
   normalizeDictationReport, reconcileDictationReceiptWithAttempt, topDictationWords,
 } from '../lib/listening-dictation-controller.mjs';
-import { CORE_PLAYER_AFFINITY_POLICY } from '../lib/core-player-affinity.mjs';
+import { CORE_PLAYER_AFFINITY_POLICY, resolveCorePlayerAdmission } from '../lib/core-player-affinity.mjs';
 
 const FRONTEND = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const CLIENT = readFileSync(path.join(FRONTEND, 'app', '(authed-listening-dictation)', 'listening', 'dictation', 'session', 'listening-dictation-session.tsx'), 'utf8');
@@ -32,6 +32,21 @@ describe('native Listening Dictation model', () => {
     assert.deepEqual(dictationParams('?test_id=t%2F1&section=2'), { testId: 't/1', section: 2 });
     assert.throws(() => dictationParams('?section=2'), /missing-dictation-test/);
     assert.throws(() => dictationParams('?test_id=t&section=0'), /invalid-dictation-section/);
+  });
+
+  test('keeps the list it was opened from, and only that', () => {
+    for (const from of ['full', 'mini', 'drill']) {
+      assert.deepEqual(dictationParams(`?test_id=t&from=${from}`), { testId: 't', section: null, from });
+    }
+    for (const query of ['from=mock', 'from=https://evil.test', 'from=', 'from=mini&from=mini', 'from=full&from=drill']) {
+      assert.deepEqual(dictationParams(`?test_id=t&${query}`), { testId: 't', section: null });
+    }
+    assert.equal(dictationRendererHref('next', '?test_id=t&section=2&from=mini'), '/listening/dictation/session?test_id=t&section=2&from=mini');
+    assert.equal(dictationRendererHref('next', '?test_id=t&section=3&from=elsewhere'), '/listening/dictation/session?test_id=t&section=3');
+    assert.deepEqual(['full', 'mini', 'drill', 'elsewhere', null].map((from) => dictationBack({ from }).href),
+      ['/listening/tests', '/listening/mini-test', '/listening/skills', '/listening', '/listening']);
+    assert.equal(dictationBack({ from: 'mini', classItem: 'c1' }).href, '/course/assigned');
+    assert.equal(resolveCorePlayerAdmission('listening_dictation', { test_id: 't', from: 'drill' }), '/listening/dictation/session?test_id=t&from=drill');
   });
 
   test('normalizes authored text as data, safe audio and exact timing windows', () => {

@@ -11,6 +11,7 @@ import { coreOperationHeaders, coreOperationRequest } from '@/lib/core-operation
 import { corePlayerRouteRetired } from '@/lib/core-player-affinity.mjs';
 import { CorePlayerRetiredNotice, reportRetiredCorePlayerAttempt } from '@/components/core-player-retired-notice';
 import {
+  dictationBack,
   dictationParams,
   dictationReceiptKey,
   dictationRendererHref,
@@ -475,7 +476,7 @@ export function useListeningDictationSession() {
           setRetiredAttempt(true);
           return;
         }
-        window.location.replace(dictationRendererHref(affinity, `?test_id=${encodeURIComponent(testId)}&section=${selected.section_num}${classQuery}`));
+        window.location.replace(dictationRendererHref(affinity, `?test_id=${encodeURIComponent(testId)}&section=${selected.section_num}${classQuery}${params?.from ? `&from=${params.from}` : ''}`));
         return;
       }
       const pinnedSection = {
@@ -976,7 +977,8 @@ export function ListeningDictationSession() {
     opCounts, canRestartSection, canRetryWrong, policyVersion, retryActiveIdx, retryTiming, retryHints,
     retryResult, retryAttemptsExhausted, retryShowResult, retryPassedCount, retryStillWrong,
   } = useListeningDictationSession();
-  if (retiredAttempt) return <CorePlayerRetiredNotice backHref={classItem ? '/course/assigned' : '/listening'} className="dict-next-shell" />;
+  const back = dictationBack(params ?? {});
+  if (retiredAttempt) return <CorePlayerRetiredNotice backHref={back.href} className="dict-next-shell" />;
   if (phase === 'loading') return <main className="dict-next-shell"><p className="dict-next-state">Đang tải bài chép chính tả…</p></main>;
   if (phase === 'error') {
     if (cambridgeBlocked) {
@@ -984,8 +986,8 @@ export function ListeningDictationSession() {
         <main className="dict-next-shell">
           <CambridgeCohortNotice
             skill="listening"
-            backHref={classItem ? '/course/assigned' : '/listening'}
-            backLabel={classItem ? '← Về lớp của tôi' : '← Quay lại Listening'}
+            backHref={back.href}
+            backLabel={`← ${back.label}`}
           />
         </main>
       );
@@ -995,7 +997,7 @@ export function ListeningDictationSession() {
 
   return <main className="dict-next-shell">
     <header className="dict-next-hero">
-      <a href={classItem ? "/course/assigned" : "/listening"}>{classItem ? "← Về lớp của tôi" : "← Quay lại Listening"}</a><p className="dict-next-eyebrow">LUYỆN NGHE CHỦ ĐỘNG</p>
+      <a href={back.href}>← {back.label}</a><p className="dict-next-eyebrow">LUYỆN NGHE CHỦ ĐỘNG</p>
       <h1>Chép chính tả <span>·</span> {bundle?.title || 'Bài nghe'}</h1>
       <p>Nghe và gõ lại từng câu, sau đó đối chiếu từng từ với transcript. Bạn có thể tua và nghe lại tự do.</p>
       {phase !== 'picker' ? <p data-dictation-policy={policyVersion}>{learnerDictationPolicyLabel(policyVersion)}</p> : null}
@@ -1080,7 +1082,7 @@ export function ListeningDictationSession() {
         <a href="/course/assigned">Về lớp của tôi</a>
         <a href={assignedDictationPath}>Xem các phần chép chính tả</a>
       </div> : null}
-      {!classItem ? <div className="dict-next-actions"><button type="button" disabled={!canRestartSection || (!params?.testId && !report?.test_id)} onClick={restartSection}>Làm lại section</button>{bundle.sections.length > 1 ? <button type="button" onClick={openPicker}>Chọn section khác</button> : null}<a href="/listening">Về Listening</a></div> : null}
+      {!classItem ? <div className="dict-next-actions"><button type="button" disabled={!canRestartSection || (!params?.testId && !report?.test_id)} onClick={restartSection}>Làm lại section</button>{bundle.sections.length > 1 ? <button type="button" onClick={openPicker}>Chọn section khác</button> : null}<a href={back.href}>{back.short}</a></div> : null}
     </section> : null}
 
     {flagIndex != null ? <div className="dict-next-modal" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target) setFlagIndex(null); }}><section role="dialog" aria-modal="true" aria-labelledby="flag-title"><h2 id="flag-title">Báo lỗi — câu {flagIndex + 1}</h2><p>Chọn loại lỗi hoặc mô tả cụ thể để đội nội dung kiểm tra.</p><p className="dict-next-reference"><span>Transcript đã lưu</span>{flagContext(flagIndex)?.reference}</p><div className="dict-next-flag-options">{[['audio_unclear', 'Audio khó nghe'], ['transcript_wrong', 'Transcript sai'], ['timing_wrong', 'Cắt đoạn sai']].map(([value, label]) => <button className={flagCategory === value ? 'is-selected' : ''} type="button" onClick={() => setFlagCategory(value)} key={value}>{label}</button>)}</div><textarea autoFocus aria-label="Mô tả lỗi" value={flagNote} onChange={(event) => setFlagNote(event.target.value)} placeholder="Mô tả thêm…" />{flagError ? <p role="alert" className="dict-next-inline-error">{flagError}</p> : null}<div className="dict-next-actions"><button type="button" onClick={() => setFlagIndex(null)}>Hủy</button><button className="is-primary" type="button" disabled={flagging} onClick={() => void submitFlag()}>{flagging ? 'Đang gửi…' : 'Gửi báo lỗi'}</button></div></section></div> : null}

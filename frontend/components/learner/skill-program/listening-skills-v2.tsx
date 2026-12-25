@@ -50,7 +50,7 @@ function drillRow(drill: SkillsPage['drills'][number], historyUnavailable: boole
       ...(status && submitted && drill.latestAttemptId
         ? [{ label: 'Xem chữa bài', href: listeningReviewHref(drill.latestAttemptId, 'drill') }]
         : []),
-      { label: 'Chép chính tả', href: admitCorePlayer('listening_dictation', { test_id: drill.id }) },
+      { label: 'Chép chính tả', href: admitCorePlayer('listening_dictation', { test_id: drill.id, from: 'drill' }) },
     ],
   };
 }

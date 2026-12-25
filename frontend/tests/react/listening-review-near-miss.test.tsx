@@ -89,7 +89,7 @@ describe('ListeningReviewWorkspace near-miss spelling UI (D-105)', () => {
     // the near-miss section instead of the generic dictation hub.
     const dictationLink = within(summaryContainer).getByRole('link', { name: /Luyện chép chính tả/ });
     expect(dictationLink.getAttribute('href')).toBe(
-      `/core-player/launch?surface=listening_dictation&test_id=${FORM_ID}&section=1`);
+      `/core-player/launch?surface=listening_dictation&test_id=${FORM_ID}&section=1&from=full`);
     expect(liveHrefMock).toHaveBeenCalledWith({ href: '/listening/dictation/session', today: null });
 
     for (const qNum of [1, 2]) {
@@ -194,13 +194,13 @@ describe('ListeningReviewWorkspace near-miss spelling UI (D-105)', () => {
     it('opens the section with the most near-misses (section=2)', async () => {
       const link = await linkFor('from=full', twoSections((q) => (q === 1 ? '1' : '2')));
       expect(link?.getAttribute('href')).toBe(
-        `/core-player/launch?surface=listening_dictation&test_id=${FORM_ID}&section=2`);
+        `/core-player/launch?surface=listening_dictation&test_id=${FORM_ID}&section=2&from=full`);
     });
 
     it('takes the smaller section on a tie', async () => {
       const link = await linkFor('from=mini', twoSections((q) => (q === 2 ? '2' : '1')));
       expect(link?.getAttribute('href')).toBe(
-        `/core-player/launch?surface=listening_dictation&test_id=${FORM_ID}&section=1`);
+        `/core-player/launch?surface=listening_dictation&test_id=${FORM_ID}&section=1&from=mini`);
     });
 
     it.each(['mock', 'my-class'])('shows no link from=%s', async (from) => {
@@ -213,10 +213,10 @@ describe('ListeningReviewWorkspace near-miss spelling UI (D-105)', () => {
 
     it('drops section when it is not a section of this paper', async () => {
       const link = await linkFor('from=full', twoSections(() => 'abc'));
-      expect(link?.getAttribute('href')).toBe(`/core-player/launch?surface=listening_dictation&test_id=${FORM_ID}`);
+      expect(link?.getAttribute('href')).toBe(`/core-player/launch?surface=listening_dictation&test_id=${FORM_ID}&from=full`);
       cleanup();
       const missing = await linkFor('from=full', twoSections(() => '7'));
-      expect(missing?.getAttribute('href')).toBe(`/core-player/launch?surface=listening_dictation&test_id=${FORM_ID}`);
+      expect(missing?.getAttribute('href')).toBe(`/core-player/launch?surface=listening_dictation&test_id=${FORM_ID}&from=full`);
     });
 
     it('shows no link when the dictation session route is not live', async () => {

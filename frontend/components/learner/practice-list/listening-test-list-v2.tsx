@@ -111,7 +111,7 @@ function testRow(
     },
     links: [
       ...(reviewId ? [{ label: 'Xem chữa bài', href: listeningReviewHref(reviewId, from) }] : []),
-      { label: 'Chép chính tả', href: admitCorePlayer('listening_dictation', { test_id: test.id }) },
+      { label: 'Chép chính tả', href: admitCorePlayer('listening_dictation', { test_id: test.id, from }) },
     ],
   };
 }

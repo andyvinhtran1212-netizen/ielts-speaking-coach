@@ -434,7 +434,7 @@ function ListeningSkillsLibrary({ accountKey }: { accountKey: string | null }) {
                           </a>
                           <a
                             className="ls-drill-cta secondary"
-                            href={admitCorePlayer('listening_dictation', { test_id: drill.id })}
+                            href={admitCorePlayer('listening_dictation', { test_id: drill.id, from: 'drill' })}
                           >
                             Chép chính tả
                           </a>
