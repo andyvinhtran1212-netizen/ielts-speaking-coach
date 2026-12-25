@@ -161,7 +161,8 @@ def stuck_list_paragraphs(html):
 def test_grammar_rendered_lists_have_zero_stuck_paragraphs():
     # Use the public loader's exact HTML, including learning-block processing;
     # a source-only heuristic misses quoted lists and lists resuming after blanks.
-    assert len(grammar_service.articles_by_slug) == 137
+    # 137 prior + task1-map-grammar restored from archive (#157).
+    assert len(grammar_service.articles_by_slug) == 138
     failures = []
     for article in grammar_service.articles_by_slug.values():
         path = f"{article['category']}/{article['slug']}.md"

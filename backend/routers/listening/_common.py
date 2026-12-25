@@ -8,6 +8,7 @@ tests patch ``routers.listening``, never this module (see __init__.py).
 
 from __future__ import annotations
 
+from services import listening_test_grader
 from services.listening_test_grader import score_fields as listening_score_fields
 
 import asyncio
@@ -1011,6 +1012,10 @@ def _assemble_listening_review(
             "correct":       g.get("correct"),
             **({"self_check": True} if g.get("self_check") else {}),
             "alternatives":  g.get("alternatives") or [],
+            # LIS-REVIEW-ACCEPTED-FORM-1: right only through the extra written
+            # forms, so the page can say why it differs from the key.
+            "accepted_form": (type_by_q.get(q) != "keep_change"
+                              and listening_test_grader.accepted_by_extra_forms(g)),
             "user_answer":   g.get("user_answer") or "",
             "expected":      g.get("expected") or "",
             "question_type": type_by_q.get(q),

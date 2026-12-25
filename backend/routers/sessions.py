@@ -589,7 +589,7 @@ async def create_session(
 ):
     """
     Tạo session mới. Yêu cầu tài khoản đã được kích hoạt (is_active=true).
-    Giới hạn MAX_SESSIONS_PER_USER_PER_DAY session mỗi ngày.
+    Không giới hạn số session mỗi ngày, trừ khi MAX_SESSIONS_PER_USER_PER_DAY > 0.
     """
     auth_user = await get_supabase_user(authorization)
     user_id = auth_user["id"]
@@ -691,11 +691,68 @@ async def create_session(
                 ),
             )
 
+    # Check Full Test Speaking credits before consuming daily quota or calling RPC.
+    # C6: check existing client_session_id BEFORE checking credit balance; fail-open on read error.
+    if body.mode == "test_full" and body.part == 1 and not body.sitting_id:
+        skip_credit_preflight = False
+        if body.client_session_id:
+            try:
+                skip_credit_preflight = await run_in_threadpool(
+                    _owned_session_exists, user_id, body.client_session_id,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "[sessions] client_session_id lookup failed before credit preflight user=%s: %s",
+                    user_id, type(exc).__name__,
+                )
+                skip_credit_preflight = True
+        if not skip_credit_preflight:
+            from services import credits
+            try:
+                preflight = await run_in_threadpool(
+                    credits.check_full_test_credits,
+                    user_id,
+                    class_assignment_item_id=body.class_assignment_item_id,
+                    sitting_id=body.sitting_id,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "[sessions] full test credit preflight failed user=%s: %s",
+                    user_id, type(exc).__name__,
+                )
+                preflight = {"metered": False}
+            if preflight.get("metered") and int(preflight["balance"]) < int(preflight["required"]):
+                balance = int(preflight["balance"])
+                required = int(preflight["required"])
+                credit_source = preflight["credit_source"]
+                msg = (
+                    f"Full Test cần {required} lượt chấm AI, bạn còn {balance} lượt Speaking. "
+                    + (
+                        "Liên hệ giáo viên để được cấp thêm."
+                        if credit_source == "class"
+                        else "Xem khoá học và lượt AI để bổ sung lượt."
+                    )
+                )
+                if balance >= 1:
+                    msg += " Bạn vẫn luyện từng Part được."
+                raise HTTPException(
+                    status_code=402,
+                    detail={
+                        "error_code": "insufficient_credits",
+                        "credit_source": credit_source,
+                        "balance": balance,
+                        "required": required,
+                        "message": msg,
+                    },
+                )
+
     # Create session — L7: the daily-cap count-then-insert is done atomically in
     # fn_create_session_daily_capped (migration 126) under a per-user advisory
     # lock, so concurrent POST /sessions can't both slip under the daily cap.
-    # Admins bypass the cap via an effectively-unlimited ceiling.
-    max_daily = 2_000_000_000 if is_admin else settings.MAX_SESSIONS_PER_USER_PER_DAY
+    # The RPC needs a ceiling, so "no cap" (setting <= 0, the default) and the
+    # admin bypass both pass an effectively-unlimited one.
+    daily_cap = settings.MAX_SESSIONS_PER_USER_PER_DAY
+    max_daily = 2_000_000_000 if is_admin or daily_cap <= 0 else daily_cap
     affinity_aware = body.renderer_affinity_protocol == "claim-v1"
     new_session_affinity = None if affinity_aware else "legacy"
     rpc_name = (
@@ -1127,6 +1184,20 @@ async def get_session_stats(
         include_student_assignments=True,
     )
 
+    # Canonical Speaking attempt count + latest band (SPK-FULLTEST-ONE-NUMBER-1 / D-518).
+    from services.speaking_session_links import learner_speaking_summary
+
+    try:
+        speaking_summary = await asyncio.to_thread(
+            learner_speaking_summary, supabase_admin, user_id,
+        )
+        attempts_count = speaking_summary["attempts_count"]
+        latest_band = speaking_summary["latest_band"]
+    except Exception as exc:  # noqa: BLE001 — C3: keep route healthy with nulls
+        logger.warning("[sessions] speaking summary failed: %s", type(exc).__name__)
+        attempts_count = None
+        latest_band = None
+
     last_session = sessions[0] if sessions else None
 
     return {
@@ -1139,6 +1210,8 @@ async def get_session_stats(
             "last_part":      last_session.get("part") if last_session else None,
             "last_mode":      last_session.get("mode") if last_session else None,
             "last_session_at": last_session.get("started_at") if last_session else None,
+            "attempts_count": attempts_count,
+            "latest_band":    latest_band,
         },
     }
 
@@ -1184,6 +1257,29 @@ async def claim_renderer_affinity(
     if affinity not in {"legacy", "next"}:
         raise HTTPException(500, "Session chưa có renderer hợp lệ")
     return {"session_id": str(session_id), "renderer_affinity": affinity}
+
+class FullTestCreditsResponse(BaseModel):
+    metered: bool
+    required: int | None = None
+    balance: int | None = None
+    credit_source: Literal["online", "class"] | None = None
+
+
+@router.get("/full-test-credits", response_model=FullTestCreditsResponse)
+async def get_full_test_credits(authorization: str | None = Header(default=None)):
+    """Preflight Speaking Full Test credit balance for the logged-in learner."""
+    auth_user = await get_supabase_user(authorization)
+    user_id = auth_user["id"]
+    from services import credits
+    try:
+        return await run_in_threadpool(credits.check_full_test_credits, user_id)
+    except Exception as exc:
+        logger.warning(
+            "[sessions] GET /full-test-credits failed user=%s: %s",
+            user_id, type(exc).__name__,
+        )
+        return {"metered": False}
+
 
 @router.get("/{session_id}", response_model=SessionDetailResponse)
 async def get_session(
