@@ -3,6 +3,7 @@
 // block of the Tổng quan tab from GET /admin/learners/{ref}/overview (G09-T04).
 // A block the API could not read is null; a field with no source yet is null
 // too and reads "chưa có", never 0 or "Đang ổn".
+import { balanceCards, userIdFromRef } from './admin-credits-model.mjs';
 import { NOT_YET, formatDay, profileHref } from './admin-learners-model.mjs';
 import { internalHref } from './internal-href.mjs';
 
@@ -18,12 +19,10 @@ const TAB_IDS = PROFILE_TABS.map((t) => t.id);
 
 /**
  * What a tab not built in this task waits on, in plain words.
+ * All five tabs are now built (AI cost shipped in mục 426 · D-463).
  * @type {Record<string, string>}
  */
-export const TAB_PENDING = {
-  // Khoá và quyền is built (quyền, hạn, gia hạn, cấp khoá); only the AI cost is still missing.
-  'khoa-va-quyen': 'Chi phí AI của học viên sẽ hiện ở đây khi có API chi phí.',
-};
+export const TAB_PENDING = {};
 
 /** @returns {string} a tab id; an unknown or missing `?tab=` is Tổng quan. */
 export function parseTab(search = '') {
@@ -240,6 +239,58 @@ export function sideView(side) {
     carried: s.credits_carried
       ? `trong đó ${s.credits_carried.amount} lượt chuyển từ khoá trước, dùng tới ${formatDay(s.credits_carried.expires_at)}`
       : '',
+  };
+}
+
+/**
+ * Right column courses and credits from G04 (`GET /admin/users/{id}/access`
+ * and `GET /admin/users/{id}/credits`; mục 136 · D-474).
+ * Reuses `balanceCards` so a legacy class code without a credit pool keeps
+ * `balance: null` and is never displayed as 0.
+ * @param {any} access
+ * @param {any} credits
+ * @param {string} [learnerRef]
+ * @param {string | null} [userId]
+ */
+export function learnerCreditsSide(access, credits, learnerRef = '', userId = null) {
+  const cards = balanceCards(access);
+  const courses = cards.map((card) => ({
+    key: card.key,
+    title: card.title,
+    text: [card.title, card.stateText, card.expires].filter(Boolean).join(' · '),
+    balance: card.balance,
+    balanceText: card.balance === null ? 'Không có kho lượt' : `${card.balance.toLocaleString('vi-VN')} lượt`,
+    carryText: card.carryText,
+  }));
+  const carried = cards
+    .filter((card) => card.carryText)
+    .map((card) => (cards.length > 1 ? `${card.title}: ${card.carryText}` : card.carryText));
+  const rawBalance = credits && typeof credits.balance === 'number' && Number.isFinite(credits.balance)
+    ? credits.balance
+    : null;
+  const legacyOnly = cards.length > 0 && cards.every((card) => card.balance === null);
+  let creditsText;
+  if (legacyOnly && (rawBalance === null || rawBalance === 0)) {
+    creditsText = 'Không có kho lượt';
+  } else if (rawBalance === null) {
+    creditsText = 'Chưa có';
+  } else {
+    creditsText = `${rawBalance.toLocaleString('vi-VN')} lượt`;
+  }
+  const cleanUserId = typeof userId === 'string' && userId.trim() ? userId.trim() : null;
+  let creditsHref = null;
+  if (cleanUserId) {
+    const cleanRef = typeof learnerRef === 'string' ? learnerRef.trim() : '';
+    const hrefRef = userIdFromRef(cleanRef) === cleanUserId.toLowerCase() ? cleanRef : `u-${cleanUserId}`;
+    creditsHref = `/admin/credits?ref=${encodeURIComponent(hrefRef)}`;
+  }
+  return {
+    courses,
+    emptyCoursesText: courses.length ? '' : 'Không có khoá',
+    creditsBalance: legacyOnly && (rawBalance === null || rawBalance === 0) ? null : rawBalance,
+    creditsText,
+    carried,
+    creditsHref,
   };
 }
 

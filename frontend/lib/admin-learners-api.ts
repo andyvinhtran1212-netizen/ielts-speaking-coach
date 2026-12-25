@@ -151,6 +151,23 @@ export function getLearnerAttempts(
   );
 }
 
+// Chi phí AI của học viên (ADMINIA-0074 FR-026; mục 426; D-463).
+export type LearnerAiCostWire = ApiGetJson<'/admin/learners/{ref}/ai-cost'>;
+export type AiCostWindowDays = LearnerAiCostWire['window_days'];
+
+export function getLearnerAiCost(
+  ref: string,
+  windowDays: AiCostWindowDays = 30,
+  signal?: AbortSignal,
+) {
+  const query = new URLSearchParams({ window: String(windowDays) });
+  return getBrowserJsonAt(
+    '/admin/learners/{ref}/ai-cost',
+    `${refPath(ref)}/ai-cost?${query.toString()}`,
+    signal,
+  );
+}
+
 export function resolveLearnerGoal(ref: string, use: 'admin' | 'learner', seen: GoalSeenWire) {
   return postBrowserJsonAt('/admin/learners/{ref}/goal/resolve', `${refPath(ref)}/goal/resolve`, { use, seen });
 }
