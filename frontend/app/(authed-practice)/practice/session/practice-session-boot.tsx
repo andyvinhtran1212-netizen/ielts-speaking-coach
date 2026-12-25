@@ -13,7 +13,7 @@ import {
   PracticeBootstrapError,
   readPracticeSessionId,
 } from '@/lib/practice-session-bootstrap.mjs';
-import { withDeadline } from '@/lib/request-with-timeout.mjs';
+import { DEFAULT_REQUEST_TIMEOUT_MS, withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 
@@ -69,7 +69,10 @@ export function PracticeSessionBoot() {
     const restore = hideSiteChrome();
     showSiteChrome.current = restore;
     void loadExamRoom().catch(() => { /* reported when the boot asks for it */ });
-    return () => { showSiteChrome.current = null; restore(); };
+    // A server that never answers must not leave the learner on "Đang tải…"
+    // without a way out. A room that opens later hides the menu itself.
+    const tooLong = window.setTimeout(() => showSiteChrome.current?.(), DEFAULT_REQUEST_TIMEOUT_MS);
+    return () => { window.clearTimeout(tooLong); showSiteChrome.current = null; restore(); };
   }, []);
 
   // Next keeps this page alive after an in-app navigation, refs included, but

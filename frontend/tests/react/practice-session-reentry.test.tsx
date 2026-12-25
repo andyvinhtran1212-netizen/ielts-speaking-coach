@@ -12,6 +12,7 @@ import { PracticeSessionBoot } from '@/app/(authed-practice)/practice/session/pr
 import { AuthProvider } from '@/lib/auth/auth-provider';
 import { installPracticePlayerController } from '@/lib/practice-player-lifecycle.mjs';
 import { PracticeBootstrapError } from '@/lib/practice-session-bootstrap.mjs';
+import { DEFAULT_REQUEST_TIMEOUT_MS } from '@/lib/request-with-timeout.mjs';
 
 const runtime = vi.hoisted(() => ({ router: { push: vi.fn(), replace: vi.fn() }, bootstrap: null as any, frame: null as any }));
 vi.mock('next/navigation', () => ({ useRouter: () => runtime.router }));
@@ -153,6 +154,35 @@ it('a session that cannot be opened shows the reason under the site menu', async
   await waitFor(() => expect(state()).toBe('error'));
   expect(document.getElementById('state-error')!.textContent).toContain('Không tìm thấy bài nói này.');
   expect(menu().style.display).toBe('');
+});
+
+it('room on: a server that never answers gives the menu back, and a late answer still opens the room without it', async () => {
+  let answer = (_: unknown) => {};
+  const late = runtime.bootstrap;
+  runtime.bootstrap = new Promise((resolve) => { answer = resolve; });
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    render(<Page mode="visible" />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS - 1000); });
+    expect(menu().style.display).toBe('none');
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(menu().style.display).toBe('');
+    await act(async () => { answer(late); });
+    await waitFor(() => expect(document.body.textContent).toContain('Leave test'));
+    expect(menu().style.display).toBe('none');
+    await act(async () => { await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS); });
+    expect(menu().style.display).toBe('none');
+  } finally { vi.useRealTimers(); }
+});
+
+it('a room that is open keeps the menu hidden', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    render(<Page mode="visible" />);
+    await waitFor(() => expect(document.body.textContent).toContain('Leave test'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS); });
+    expect(menu().style.display).toBe('none');
+  } finally { vi.useRealTimers(); }
 });
 
 it('room off: the menu stays and the player is told so', async () => {
