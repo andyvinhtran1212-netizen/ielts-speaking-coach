@@ -243,7 +243,8 @@ function QueueRow({ row, data, at, busy, onReload, now }: {
   const waited = waitedText(q.oldestAt, now);
   let shown: string = none ? 'Không có' : (q.count ?? 0).toLocaleString('vi-VN');
   if (row.key === 'writing_review' && !none) {
-    shown = `Writing ${shown} · AI lỗi cần chấm tay ${q.aiFailed == null ? 'chưa có' : q.aiFailed.toLocaleString('vi-VN')}`;
+    const mockPart = q.mock != null && q.mock > 0 ? ` · trong đó ${q.mock.toLocaleString('vi-VN')} bài thi thử` : '';
+    shown = `Writing ${shown}${mockPart} · AI lỗi cần chấm tay ${q.aiFailed == null ? 'chưa có' : q.aiFailed.toLocaleString('vi-VN')}`;
   }
   const overdue = q.overdue && !data.thresholdsFailed;
   return (

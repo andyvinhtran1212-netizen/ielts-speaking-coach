@@ -30,7 +30,7 @@ test('a failed or missing source is an error with no count, never 0', () => {
     incident_groups_open: undefined,
     enrollments_reported: ok('7'),
   }));
-  assert.deepEqual(data.queues.writing_review, { state: 'error', count: null, oldestAt: null, overdue: false, aiFailed: null });
+  assert.deepEqual(data.queues.writing_review, { state: 'error', count: null, oldestAt: null, overdue: false, aiFailed: null, mock: null });
   assert.equal(data.queues.regrade_new.count, 4);
   assert.equal(data.queues.regrade_new.overdue, true);
   assert.equal(data.queues.feedback_open.state, 'unavailable');
