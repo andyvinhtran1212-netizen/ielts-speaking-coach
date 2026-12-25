@@ -173,11 +173,16 @@ def test_step0_no_jwt_scoped_backend_client_names_listening_tests():
         if path.name in {"listening_source_collection.py", "listening_package_import.py"} and \
                 path.parent.name == "services":
             continue  # takes `db` from routers/listening*.py, which pass supabase_admin
+        if path == BACKEND / "services" / "student_skill_hub.py":
+            continue  # takes `sb` from routers/student_home.py; its factory is checked below
         assert "supabase_admin" in text, path.name
     source_router = (BACKEND / "routers" / "listening_source_collection.py").read_text(encoding="utf-8")
     assert re.findall(r"service\.\w+\((\w+)", source_router) and set(
         re.findall(r"service\.(?:published_package|source_lessons|source_forms)\((\w+)", source_router)) == {
         "supabase_admin"}
+    # The skill hub is built from a per-thread service_role client factory.
+    home_router = (BACKEND / "routers" / "student_home.py").read_text(encoding="utf-8")
+    assert re.findall(r"get_skill_hub_concurrent\(\s*(\w+)", home_router) == ["thread_supabase_admin"]
 
 
 # ── PostgreSQL execution ────────────────────────────────────────────────────
