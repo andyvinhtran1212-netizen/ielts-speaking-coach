@@ -1321,22 +1321,14 @@ async def admin_delete_map_image(
     exercise_id: str,
     authorization: str | None = Header(default=None),
 ):
-    """Sprint 13.5.6 — remove the generated map image so the admin can
-    regenerate with a different model or a refined description. Both
-    the Storage object and the payload metadata are cleared.
+    """Mục 941 · D-1215 — unlink the map image metadata from the exercise payload
+    so the admin can upload a replacement. The Storage object is intentionally
+    kept because in-progress/historical attempt snapshots may still reference it.
     """
     await require_admin(authorization)
     exercise = _fetch_exercise_or_404(exercise_id)
     payload = dict(exercise.get("payload") or {})
     storage_path = payload.get("map_image_storage_path")
-
-    if storage_path:
-        try:
-            supabase_admin.storage.from_(
-                settings.LISTENING_IMAGES_BUCKET
-            ).remove([storage_path])
-        except Exception as exc:                                              # pragma: no cover
-            logger.warning("[map_image] storage delete failed for %s: %s", storage_path, exc)
 
     cleared = False
     # Sprint 13.5.9.3 — clear the new manual-upload tags too so a
@@ -1358,12 +1350,14 @@ async def admin_delete_map_image(
             cleared = True
 
     if cleared:
-        (
+        res = (
             supabase_admin.table("listening_exercises")
             .update({"payload": payload})
             .eq("id", exercise_id)
             .execute()
         )
+        if not res.data:
+            raise HTTPException(404, "Exercise not found.")
 
     return {"deleted": True, "had_image": bool(storage_path)}
 

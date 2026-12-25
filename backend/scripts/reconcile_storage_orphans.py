@@ -18,6 +18,7 @@ báo cáo săn lỗi #47): danh sách tham chiếu được đọc TRƯỚC khi 
 nên một file vừa được nội dung tham chiếu trong lúc quét vẫn có thể bị coi là
 mồ côi. Chỉ bật lại khi có bước xác minh lại tham chiếu ngay trước khi xoá,
 đồng bộ với luồng ghi.
+Tệp "mồ côi" ở `listening-images` và `reading-images` có thể còn được bản chép lượt làm (`mock_paper_attempt_snapshots.marking_rows`) trỏ tới; muốn bật `--delete` thì phải tính bảng đó.
 
 Run:  cd backend && venv/bin/python scripts/reconcile_storage_orphans.py
 """
