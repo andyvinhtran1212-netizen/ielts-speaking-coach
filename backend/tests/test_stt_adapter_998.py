@@ -372,3 +372,74 @@ def test_admin_regrade_returns_vietnamese_502_on_unknown_and_stt_failure(monkeyp
         assert "nhận dạng giọng nói" in exc.value.detail
     assert len(logged_calls) == 1
     assert len(logged_calls[0]) == 2
+
+
+def test_whisper_1_failure_without_fallback_keeps_sdk_retries_and_leaves_no_attempts(monkeypatch):
+    import httpx
+    from openai import InternalServerError
+
+    monkeypatch.setattr(whisper.settings, "WHISPER_STT_MODEL", "whisper-1")
+    monkeypatch.setattr(whisper.settings, "STT_FALLBACK_MODEL", "")
+    monkeypatch.setattr("services.provider_fixtures.fixture_mode_enabled", lambda: False)
+    hits = {"n": 0}
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        hits["n"] += 1
+        return httpx.Response(503, json={"error": {"message": "down"}}, headers={"retry-after-ms": "1"})
+
+    client = _make_mock_openai_client(_handler)
+    monkeypatch.setattr(whisper, "_get_client", lambda: client)
+    with pytest.raises(InternalServerError) as exc:
+        asyncio.run(whisper.transcribe_from_bytes(b"fake-audio", filename="a.webm"))
+    assert hits["n"] == 3
+    assert not hasattr(exc.value, "stt_attempts")
+
+
+def test_exhausted_budget_records_only_the_call_that_was_made(monkeypatch):
+    monkeypatch.setattr(whisper.settings, "WHISPER_STT_MODEL", "gpt-transcribe")
+    monkeypatch.setattr(whisper.settings, "STT_FALLBACK_MODEL", "whisper-1")
+    monkeypatch.setattr(whisper, "_STT_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr("services.provider_fixtures.fixture_mode_enabled", lambda: False)
+    called: list[str] = []
+
+    async def _hang(**kwargs):
+        called.append(kwargs["model"])
+        await asyncio.sleep(5)
+
+    client = SimpleNamespace(audio=SimpleNamespace(transcriptions=SimpleNamespace(create=_hang)))
+    monkeypatch.setattr(whisper, "_get_client", lambda: client)
+    with pytest.raises(TimeoutError) as exc:
+        asyncio.run(whisper.transcribe_from_bytes(b"fake-audio", filename="a.webm"))
+    assert called == ["gpt-transcribe"]
+    assert [a["model"] for a in exc.value.stt_attempts] == ["gpt-transcribe"]
+
+
+def test_admin_regrade_keeps_the_kill_switch_answer(monkeypatch):
+    from routers.admin import sessions as admin_sessions
+    from services.rate_limit import PaidAIQuotaRefused
+
+    monkeypatch.setenv("AI_KILL_SWITCH", "1")
+    monkeypatch.setattr("services.provider_fixtures.fixture_mode_enabled", lambda: False)
+    monkeypatch.setattr(admin_sessions, "supabase_admin", SimpleNamespace(
+        storage=SimpleNamespace(from_=lambda _b: SimpleNamespace(download=lambda _p: b"audio"))))
+    monkeypatch.setattr(admin_sessions, "recording_path", lambda _r: "u1/s1/q1.webm")
+    with pytest.raises(PaidAIQuotaRefused) as exc:
+        asyncio.run(admin_sessions._run_regrade_response(
+            {"id": "resp-1", "session_id": "sess-1", "question_id": "q-1", "transcript": ""},
+            {"part": 2, "mode": "practice", "user_id": "u1"}, "Describe a book", "admin@example.com"))
+    assert exc.value.status_code == 503
+
+
+def test_word_timestamp_flag_warns_once_for_models_without_it(monkeypatch, caplog):
+    monkeypatch.setattr(whisper, "_word_timestamps_warned", False)
+    monkeypatch.setattr(whisper.settings, "WHISPER_STT_MODEL", "gpt-transcribe")
+    monkeypatch.setattr(whisper.settings, "SPEAKING_WORD_TIMESTAMPS_ENABLED", True)
+    monkeypatch.setattr("services.provider_fixtures.fixture_mode_enabled", lambda: False)
+    monkeypatch.setattr(whisper, "_probe_duration_seconds", lambda **_k: 3.0)
+    client = SimpleNamespace(audio=SimpleNamespace(transcriptions=SimpleNamespace(
+        create=AsyncMock(return_value=SimpleNamespace(text="hi")))))
+    monkeypatch.setattr(whisper, "_get_client", lambda: client)
+    caplog.set_level(logging.WARNING)
+    for _ in range(2):
+        asyncio.run(whisper.transcribe_from_bytes(b"fake", filename="a.webm"))
+    assert caplog.text.count("[stt] word_timestamps_ignored") == 1

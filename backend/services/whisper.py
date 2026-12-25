@@ -155,6 +155,18 @@ def _should_fallback_stt(exc: Exception) -> bool:
     return isinstance(exc, (APITimeoutError, APIConnectionError, TimeoutError, asyncio.TimeoutError))
 
 
+_word_timestamps_warned = False
+
+
+def _warn_word_timestamps_ignored_once(model: str) -> None:
+    """FR-005: one warning per process when the word-timestamp flag cannot apply."""
+    global _word_timestamps_warned
+    if _word_timestamps_warned:
+        return
+    _word_timestamps_warned = True
+    logger.warning("[stt] word_timestamps_ignored model=%s", model)
+
+
 async def _create_with_budget(
     client,
     req_kwargs: dict,
@@ -201,6 +213,8 @@ async def _run_stt_with_fallback(
 
     async def _invoke(model: str, cap: STTCapability):
         use_words = want_words and cap.supports_timestamp_granularities
+        if want_words and not use_words:
+            _warn_word_timestamps_ignored_once(model)
         kwargs = _build_transcription_kwargs(model, file_factory(), want_words=use_words)
         started = time.monotonic()
         try:
@@ -223,7 +237,8 @@ async def _run_stt_with_fallback(
         elapsed_ms = int((time.monotonic() - started) * 1000)
         dur: float = getattr(resp, "duration", 0.0) or 0.0
         if dur <= 0:
-            dur = probe_duration_fn(model)
+            # ffprobe is a blocking subprocess: keep it off the event loop.
+            dur = await asyncio.to_thread(probe_duration_fn, model)
         dur_rounded = round(dur, 2)
         attempts.append({
             "model": model,
@@ -238,7 +253,10 @@ async def _run_stt_with_fallback(
         resp, used_words, dur = await _invoke(primary_model, primary_cap)
         return primary_model, primary_cap, resp, used_words, dur, attempts
     except Exception as primary_exc:
-        if not fallback_model or fallback_model == primary_model or not _should_fallback_stt(primary_exc):
+        if not use_fallback_budget:
+            # No fallback configured: a failed call leaves no ledger row, as before 998.
+            raise
+        if fallback_model == primary_model or not _should_fallback_stt(primary_exc):
             setattr(primary_exc, "stt_attempts", attempts)
             raise
         try:
@@ -247,6 +265,13 @@ async def _run_stt_with_fallback(
             logger.error(
                 "[stt] fallback_skipped primary=%s fallback=%s reason=%s",
                 primary_model, fallback_model, fb_guard_exc,
+            )
+            setattr(primary_exc, "stt_attempts", attempts)
+            raise primary_exc
+        if deadline_mono - time.monotonic() <= 0:
+            logger.error(
+                "[stt] fallback_skipped primary=%s fallback=%s reason=deadline_exhausted",
+                primary_model, fallback_model,
             )
             setattr(primary_exc, "stt_attempts", attempts)
             raise primary_exc
@@ -280,17 +305,15 @@ def record_stt_usage_attempts(
     Failed primary attempts always record ``audio_seconds=0.0`` (zero cost) and
     ``status="error"`` with ``error_code`` so one recording is never billed twice.
     """
-    rows = attempts or (
-        [{
-            "model": fallback_model,
-            "status": "success",
-            "error_code": None,
-            "latency_ms": fallback_latency_ms,
-            "audio_seconds": fallback_audio_seconds,
-        }]
-        if fallback_model
-        else []
-    )
+    # A paid call is always recorded; a result without its model name is logged
+    # by the caller and lands here as "unknown" (unpriced), never dropped.
+    rows = attempts or [{
+        "model": fallback_model or "unknown",
+        "status": "success",
+        "error_code": None,
+        "latency_ms": fallback_latency_ms,
+        "audio_seconds": fallback_audio_seconds,
+    }]
     for att in rows:
         is_error = att.get("status") == "error"
         extra: dict = {

@@ -598,6 +598,9 @@ async def _run_regrade_response(
         except ModelRetiredError as e:
             logger.error("[admin] regrade STT model retired response=%s: %s", response_id, e)
             raise HTTPException(502, f"Response {response_id}: dịch vụ nhận dạng giọng nói tạm ngừng.") from None
+        except HTTPException:
+            # e.g. the AI kill switch's 503 with its own error_code.
+            raise
         except Exception as e:
             logger.error("[admin] regrade STT failed response=%s: %s", response_id, e)
             failed_attempts = getattr(e, "stt_attempts", None)
