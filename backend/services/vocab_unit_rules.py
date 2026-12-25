@@ -14,7 +14,25 @@ from functools import lru_cache
 from typing import Any
 from urllib.parse import urlparse
 
+from services.listening_test_grader import _SPELLING_PAIRS
+
 GRADER_VERSION = "vocab-unit-rules-v2"
+
+# 1016 (D-1310): exclude 3 meaning/POS-distinct pairs on the vocab side;
+# NEVER modify `_SPELLING_PAIRS` in listening_test_grader.py.
+EXCLUDED_SPELLING_PAIRS = frozenset(
+    {
+        ("practise", "practice"),
+        ("licence", "license"),
+        ("metre", "meter"),
+    }
+)
+_VOCAB_SPELLING_MAP: dict[str, str] = {}
+for _uk, _us in _SPELLING_PAIRS:
+    if (_uk.lower(), _us.lower()) in EXCLUDED_SPELLING_PAIRS:
+        continue
+    _VOCAB_SPELLING_MAP[_uk.lower()] = _uk.lower()
+    _VOCAB_SPELLING_MAP[_us.lower()] = _uk.lower()
 MASTERY_DIMENSIONS = (
     "meaning_recall",
     "usage_control",
@@ -127,6 +145,20 @@ def _normalise_answer_1015(value: str) -> str:
     folded = fold_device_chars(value).casefold()
     folded = re.sub(r"[^\w'\-]+", " ", folded, flags=re.UNICODE)
     return re.sub(r"\s+", " ", folded).strip()
+
+
+def _strip_diacritics(value: str) -> str:
+    decomposed = unicodedata.normalize("NFD", value)
+    without_marks = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+    return unicodedata.normalize("NFC", without_marks)
+
+
+def _normalise_answer_1016(value: str, *, strip_accents: bool) -> str:
+    """1016 normalisation: 1015 + optional diacritic strip + per-token UK/US map."""
+    folded = _normalise_answer_1015(value)
+    if strip_accents:
+        folded = _strip_diacritics(folded)
+    return " ".join(_VOCAB_SPELLING_MAP.get(tok, tok) for tok in folded.split())
 
 
 def _contains_phrase(answer: str, phrase: str) -> bool:
@@ -272,11 +304,22 @@ def grade_response(task: dict[str, Any], response: dict[str, Any]) -> dict[str, 
     if not isinstance(key, dict):
         raise VocabUnitRuleError("Task chưa có answer key hợp lệ")
 
-    # 1015: score full sentence under legacy rules and 1015 rules, take max.
+    # 1015 + 1016: score full sentence under legacy, 1015, and 1016 rules, take max.
     # Punctuation-only answers stay strictly on legacy rules.
+    # Tasks with `options` do NOT strip diacritics (protects Vietnamese choices).
     score = _score_with_normaliser(task, answer, key, _normalise_answer)
     if not _task_is_punctuation_only(key):
         score = max(score, _score_with_normaliser(task, answer, key, _normalise_answer_1015))
+        strip_accents = not bool(task.get("options"))
+        score = max(
+            score,
+            _score_with_normaliser(
+                task,
+                answer,
+                key,
+                lambda v, _sa=strip_accents: _normalise_answer_1016(v, strip_accents=_sa),
+            ),
+        )
 
     correct = score == 1.0
     return {

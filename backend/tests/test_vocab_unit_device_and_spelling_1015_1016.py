@@ -75,3 +75,58 @@ def test_1015_forbidden_phrase_with_curly_quote_never_lowers_score():
     res = rules.grade_response(task, {"answer": answer})
     assert res["score"] >= legacy_score
     assert res["score"] == 1.0
+
+
+# ── 1016 (VOCAB-SPELLING-ACCENT-1 · D-1318) ──────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "accepted,typed",
+    [
+        ("colour", "color"),
+        ("color", "colour"),
+        ("colour scheme", "color scheme"),
+        ("organisation", "organization"),
+        ("grey", "gray"),
+        ("café", "cafe"),
+        ("café", "cafe\u0301"),
+        ("résumé", "resume"),
+    ],
+)
+def test_1016_accepts_uk_us_spelling_and_diacritics_for_typed_tasks(accepted, typed):
+    task = {
+        "task_type": "controlled_gap",
+        "answer_key": {"accepted": [accepted], "match": "exact"},
+    }
+    res = rules.grade_response(task, {"answer": typed})
+    assert res["correct"] is True and res["score"] == 1.0
+
+
+@pytest.mark.parametrize(
+    "accepted,typed",
+    [
+        ("practise", "practice"),
+        ("licence", "license"),
+        ("metre", "meter"),
+        ("programme", "program"),
+        ("grey-haired", "gray-haired"),
+    ],
+)
+def test_1016_keeps_excluded_pairs_program_and_hyphenated_wrong(accepted, typed):
+    task = {
+        "task_type": "controlled_gap",
+        "answer_key": {"accepted": [accepted], "match": "exact"},
+    }
+    res = rules.grade_response(task, {"answer": typed})
+    assert res["correct"] is False and res["score"] == 0.0
+
+
+def test_1016_task_with_options_does_not_strip_vietnamese_diacritics():
+    task = {
+        "task_type": "meaning_recall",
+        "options": ["mất", "mật"],
+        "answer_key": {"accepted": ["mất"], "match": "exact"},
+    }
+    assert rules.grade_response(task, {"answer": "mất"})["correct"] is True
+    assert rules.grade_response(task, {"answer": "mật"})["correct"] is False
+    assert rules.grade_response(task, {"answer": "mat"})["correct"] is False
