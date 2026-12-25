@@ -2,6 +2,8 @@
 
 // "Dùng đề của bạn": type a topic, or paste questions. The two ways of the old
 // page's topic box, for either way of practising; same request, same parser.
+// The parser keeps a cue card whole only in Part 2, so a card pasted elsewhere
+// moves the form there; a learner who then picks another Part is only warned.
 import { useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -40,6 +42,18 @@ export function validOwnTopic(value: unknown): value is OwnTopic {
 const detector = () => (window as unknown as { CueCardDetector?: Detector }).CueCardDetector;
 const isCueCard = (text: string) => detector()?.detectCueCard(text).isCueCard === true;
 
+/** The parser keeps this many lines in Part 1 and 3. */
+const LINES_USED = 10;
+const PROMPT_LINE = /^(?:[-•*–—·]\s*|\d+[.)]\s*)?you\s+should\s+(?:say|mention|include|describe)\b/i;
+const CARD_OPENING = /^(?:describe|talk about|tell me about)\b/i;
+const linesOf = (text: string) => text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+/** A cue card, or one the parser would miss (bullets lost in the paste). */
+function looksLikeCard(text: string) {
+  const lines = linesOf(text);
+  return isCueCard(text) || lines.some((line) => PROMPT_LINE.test(line))
+    || (CARD_OPENING.test(lines[0] ?? '') && /you\s+should\s+say/i.test(text));
+}
+
 export function OwnTopicDialog({ accountId, open, part, mode, modeLabel, onClose }: {
   accountId: string; open: boolean;
   /** The Part the list is filtered to; where an empty form starts. */
@@ -49,6 +63,13 @@ export function OwnTopicDialog({ accountId, open, part, mode, modeLabel, onClose
   const [own, setOwn] = useState<OwnTopic>(EMPTY);
   const [missing, setMissing] = useState(false);
   const [draftNote, setDraftNote] = useState('');
+  // Kept out of `own`: a draft must hold exactly its four keys.
+  /** The Part the form was on before a pasted card moved it to Part 2. */
+  const [movedFrom, setMovedFrom] = useState<OwnTopic['part'] | null>(null);
+  /** The learner chose a Part after such a move: theirs stands until the box is empty. */
+  const [partKept, setPartKept] = useState(false);
+  /** The last text looked at with the parser loaded, or the one a draft brought back. */
+  const judged = useRef('');
   const draft = useRef<TabDraft<OwnTopic> | null>(null);
   const { busy, failure, start, discard } = useSpeakingStart(accountId);
 
@@ -62,6 +83,7 @@ export function OwnTopicDialog({ accountId, open, part, mode, modeLabel, onClose
     const saved = handle.read();
     if (saved.restored && saved.value && (saved.value.topic.trim() || saved.value.questions.trim())) {
       setOwn(saved.value);
+      judged.current = saved.value.questions;
       setDraftNote('Đã khôi phục nháp trong tab này.');
     }
     return () => { live = false; draft.current = null; handle.dispose(); };
@@ -82,10 +104,55 @@ export function OwnTopicDialog({ accountId, open, part, mode, modeLabel, onClose
       : 'Trình duyệt này chưa lưu được nháp. Giữ trang mở để không mất phần bạn vừa gõ.');
   };
 
+  const becameCard = (text: string, before: string) => (
+    own.part !== 2 && !partKept && isCueCard(text) && !isCueCard(before)
+  );
+  const editQuestions = (questions: string) => {
+    if (!questions.trim()) {
+      judged.current = questions;
+      setMovedFrom(null);
+      setPartKept(false);
+      edit({ questions, part: movedFrom ?? own.part });
+      return;
+    }
+    const moves = becameCard(questions, judged.current);
+    if (detector()) judged.current = questions;
+    if (moves) setMovedFrom(own.part);
+    edit(moves ? { questions, part: 2 } : { questions });
+  };
+  const choosePart = (part: OwnTopic['part']) => {
+    if (movedFrom !== null) setPartKept(true);
+    setMovedFrom(null);
+    judged.current = own.questions;
+    edit({ part });
+  };
+
+  // The parser can load after the paste: look once more at the text that is there.
+  const judgeAgain = useRef(() => {});
+  useEffect(() => {
+    judgeAgain.current = () => { if (own.questions !== judged.current) editQuestions(own.questions); };
+  });
+  useEffect(() => {
+    if (!open || detector()) return undefined;
+    const abort = new AbortController();
+    void whenGlobalReady(() => Boolean(detector()), 'window.CueCardDetector (own questions)', {
+      signal: abort.signal, report: () => {}, // "Bắt đầu luyện" waits for it too, and reports.
+    }).then((ready) => { if (ready && !abort.signal.aborted) judgeAgain.current(); });
+    return () => abort.abort();
+  }, [open]);
+
   const byTopic = own.kind === 'topic';
   // Anything but a full cue card in Part 2: only its first line is used, to write the card.
   const writesCard = !byTopic && own.part === 2 && own.questions.trim() !== '' && !isCueCard(own.questions);
   const tooLong = writesCard && cueCardLengthWarning(own.questions, 2).state === 'visible';
+  let note = tooLong ? 'Đoạn này chưa đủ dạng thẻ đề Part 2, nên chỉ câu đầu được dùng để soạn thẻ.' : '';
+  if (!byTopic && own.part === 2 && movedFrom !== null && isCueCard(own.questions)) {
+    note = 'Đây là thẻ đề Part 2, nên buổi luyện chuyển sang Part 2.';
+  } else if (!byTopic && own.part !== 2) {
+    if (looksLikeCard(own.questions)) {
+      note = `Đoạn này giống thẻ đề Part 2. Ở Part ${own.part}, mỗi dòng sẽ thành một câu hỏi riêng.`;
+    } else if (linesOf(own.questions).length > LINES_USED) note = `Chỉ ${LINES_USED} câu đầu được dùng.`;
+  }
 
   const begin = () => {
     if (!(byTopic ? own.topic : own.questions).trim()) { setMissing(true); return; }
@@ -99,6 +166,7 @@ export function OwnTopicDialog({ accountId, open, part, mode, modeLabel, onClose
       return;
     }
     const raw = own.questions;
+    const before = judged.current;
     void start({
       slot: 'custom',
       intent: { mode, part: own.part, raw },
@@ -106,10 +174,11 @@ export function OwnTopicDialog({ accountId, open, part, mode, modeLabel, onClose
         if (!await whenGlobalReady(() => Boolean(detector()), 'window.CueCardDetector (own questions)')) {
           throw new Error('Trang chưa sẵn sàng. Vui lòng tải lại trang.');
         }
-        const questions = await detector()!.parseCustomQuestionsByPart(raw, own.part);
+        // Pressed before the parser loaded: the card in the box has not moved the Part yet.
+        const part = becameCard(raw, before) ? 2 : own.part;
+        const questions = await detector()!.parseCustomQuestionsByPart(raw, part);
         if (!questions?.length) throw new Error('Không tìm thấy câu hỏi hợp lệ.');
-        const card = (questions[0] as { type?: string } | null)?.type === 'cue_card';
-        return { body: { mode, part: card ? 2 : own.part, topic: 'Custom questions' }, questions };
+        return { body: { mode, part, topic: 'Custom questions' }, questions };
       },
     });
   };
@@ -136,7 +205,7 @@ export function OwnTopicDialog({ accountId, open, part, mode, modeLabel, onClose
           legend="Phần thi"
           value={String(own.part)}
           options={PART_OPTIONS}
-          onChange={(value) => edit({ part: Number(value) as OwnTopic['part'] })}
+          onChange={(value) => choosePart(Number(value) as OwnTopic['part'])}
         />
         <Tabs
           label="Cách nhập đề"
@@ -166,13 +235,11 @@ export function OwnTopicDialog({ accountId, open, part, mode, modeLabel, onClose
               error={missing ? 'Nhập ít nhất một câu hỏi.' : undefined}
               maxLength={QUESTIONS_MAX}
               value={own.questions}
-              onChange={(questions) => edit({ questions })}
+              onChange={editQuestions}
             />
           )}
         </Tabs>
-        {tooLong ? (
-          <p role="status" className={styles.note}>Đoạn này chưa đủ dạng thẻ đề Part 2, nên chỉ câu đầu được dùng để soạn thẻ.</p>
-        ) : null}
+        {note ? <p role="status" className={styles.note}>{note}</p> : null}
         <p role="status" className={styles.note}>{draftNote}</p>
         <StartFailureNotice failure={failure} onDiscard={(slot) => { void discard(slot); }} />
       </div>
