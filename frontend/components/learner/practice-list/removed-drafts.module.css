@@ -1,0 +1,32 @@
+/* Same look as the block of unsent text in "Bài viết của tôi" (writing-essays). */
+.block {
+  margin-bottom: var(--av2-space-9);
+  padding: var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+.block .title { margin: 0; font-size: var(--av2-fs-20); color: var(--av2-ink); }
+.block .hint { margin: var(--av2-space-2) 0 0; color: var(--av2-ink); }
+.draft { margin-top: var(--av2-space-4); }
+.summary {
+  min-height: var(--av2-control-md);
+  padding: var(--av2-space-4) 0;
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-15);
+  font-weight: var(--av2-fw-strong);
+  cursor: pointer;
+}
+.text {
+  display: block;
+  width: 100%;
+  padding: var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+  color: var(--av2-ink);
+  font: var(--av2-fw-regular) var(--av2-fs-16) / var(--av2-lh-body) var(--av2-font-sans);
+  resize: vertical;
+}
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--av2-space-4) var(--av2-space-7); margin-top: var(--av2-space-4); }
+.block .status { margin: 0; font-size: var(--av2-fs-14); color: var(--av2-ink); }

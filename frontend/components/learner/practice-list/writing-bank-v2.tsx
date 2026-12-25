@@ -22,10 +22,12 @@ import {
   filterPromptBank, promptBankDifficulties, promptBankDifficultyLabel, promptBankFacetCounts,
   promptBankFilterFromUrl, promptBankTaskCounts, promptBankTopics,
 } from '@/lib/writing-prompt-bank-model.mjs';
+import { removedPromptDrafts } from '@/lib/writing-removed-drafts';
 import { normalizeSelfPracticeEligibility } from '@/lib/writing-self-practice-model.mjs';
 
 import { FilterBar, FilterChoices, FilterSelect, ListError, ListLoading, NoMatch, PagedList, PracticeList, PracticeListFrame } from './practice-list';
 import listStyles from './practice-list.module.css';
+import { RemovedDrafts } from './removed-drafts';
 import { useListLoad } from './use-list-load';
 import { useListQuery } from './use-list-query';
 import styles from './writing-bank-v2.module.css';
@@ -132,7 +134,12 @@ export function WritingBankV2({ accountId }: { accountId: string }) {
   } else if (!state.data.enabled) {
     body = <PageState kind="empty" title="Kho đề chưa mở" body="Kho đề Writing hiện chưa được bật." />;
   } else if (!state.data.prompts.length) {
-    body = <PageState kind="empty" title="Chưa có đề nào" body="Đề mới sẽ hiện ở đây khi được phát hành." />;
+    body = (
+      <>
+        <RemovedDrafts drafts={removedPromptDrafts(state.data)} />
+        <PageState kind="empty" title="Chưa có đề nào" body="Đề mới sẽ hiện ở đây khi được phát hành." />
+      </>
+    );
   } else {
     const { prompts, eligibility, essays } = state.data;
     const taskCounts = promptBankTaskCounts(prompts);
@@ -211,6 +218,7 @@ export function WritingBankV2({ accountId }: { accountId: string }) {
             <FilterSelect label="Độ khó" value={valueOf(difficulty)} options={options(difficulties, facets.difficulties)} onChange={chip('difficulty')} />
           ) : null}
         </FilterBar>
+        <RemovedDrafts drafts={removedPromptDrafts(state.data)} />
         {matches.length ? (
           <div onClick={openPrompt}>
             <PagedList

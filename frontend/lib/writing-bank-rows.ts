@@ -7,7 +7,7 @@ import { vnDateCopy } from '@/lib/skill-hub-model.mjs';
 import { PROMPT_BANK_TOPICS, promptBankDifficultyLabel } from '@/lib/writing-prompt-bank-model.mjs';
 import { selfPracticeLockedBankText, type normalizeSelfPracticeEligibility } from '@/lib/writing-self-practice-model.mjs';
 
-export type ActiveSession = { promptId: string; wordCount: number; updatedAt: string | null };
+export type ActiveSession = { sessionId: string; promptId: string; status: string; wordCount: number; updatedAt: string | null };
 export type Eligibility = Omit<NonNullable<ReturnType<typeof normalizeSelfPracticeEligibility>>, 'activeSessions'>
   & { activeSessions: ActiveSession[] };
 

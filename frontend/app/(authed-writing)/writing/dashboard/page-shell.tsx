@@ -252,6 +252,7 @@ export function WritingShell() {
             </nav>
             <div id="pb-topic-filters" className="pb-chip-row hidden" role="group" aria-label="Lọc theo chủ đề"></div>
             <div id="pb-difficulty-filters" className="pb-chip-row hidden" role="group" aria-label="Lọc theo độ khó"></div>
+            <div id="pb-removed-drafts"></div>
             <div id="pb-list" className="space-y-3"></div>
           </section>
           <div id="writing-delivered-notice" className="wd-submit-notice wd-delivered-notice is-success hidden" role="status"></div>
