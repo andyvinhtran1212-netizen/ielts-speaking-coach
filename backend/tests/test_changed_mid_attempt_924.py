@@ -971,20 +971,20 @@ def _reading_room(monkeypatch, before_start: str | None = None):
         test_id, passage_id = uuid4(), uuid4()
         execute("INSERT INTO public.users(id, email) VALUES ($1, 'hv924r@example.test')", UUID(USER_ID))
         execute(
-            "INSERT INTO public.reading_tests(id, test_id, title, status, is_public, public_practice_enabled, exam_only) "
-            "VALUES ($1, 'R-BIA-924', 'Reading Bia 924', 'published', true, true, false)",
+            "INSERT INTO public.reading_tests(id, test_id, title, status, is_public, public_practice_enabled, exam_only, time_limit_minutes, passage_count, total_questions) "
+            "VALUES ($1, 'R-BIA-924', 'Reading Bia 924', 'published', true, true, false, 60, 1, 2)",
             test_id,
         )
         execute(
-            "INSERT INTO public.reading_passages(id, test_id, passage_order, body_markdown, title) "
-            "VALUES ($1, $2, 1, 'Fictional passage text.', 'Passage 1')",
+            "INSERT INTO public.reading_passages(id, test_id, passage_order, library, slug, body_markdown, title) "
+            "VALUES ($1, $2, 1, 'l3_test', 'p1-bia-924', 'Fictional passage text.', 'Passage 1')",
             passage_id, test_id,
         )
         for qn, ans in ((1, "alpha"), (2, "beta")):
             execute(
-                "INSERT INTO public.reading_questions(passage_id, q_num, question_type, prompt, answer, order_num) "
-                "VALUES ($1, $2, 'completion', $3, $4::jsonb, $2)",
-                passage_id, qn, f"Cau {qn}", ans,
+                "INSERT INTO public.reading_questions(passage_id, q_num, question_type, prompt, skill_tag, answer) "
+                "VALUES ($1, $2, 'short_answer', $3, 'detail', $4::jsonb)",
+                passage_id, qn, f"Cau {qn}", {"answer": ans},
             )
         if before_start:
             execute(before_start)
@@ -992,12 +992,13 @@ def _reading_room(monkeypatch, before_start: str | None = None):
             if name.split(".")[0] in {"routers", "services", "database"} and getattr(module, "supabase_admin", None) is not None:
                 mp.setattr(module, "supabase_admin", db)
         mp.setattr(reading_student, "_require_auth", AsyncMock(return_value={"id": USER_ID}))
+        mp.setattr(reading_student, "_optional_auth", AsyncMock(return_value={"id": USER_ID}))
         mp.setattr(reading_student, "get_supabase_user", AsyncMock(return_value={"id": USER_ID}))
         app = FastAPI()
         app.include_router(reading_student.router)
         client = TestClient(app, raise_server_exceptions=False)
         with block_network():
-            start = client.post(f"/api/reading/test/{test_id}/attempts", json={})
+            start = client.post("/api/reading/test/R-BIA-924/attempts", json={})
             assert start.status_code == 200, start.text
             attempt_id = start.json().get("attempt_id") or start.json()["id"]
             room = SimpleNamespace(
@@ -1024,7 +1025,7 @@ def test_self_check_4_snapshot_decides_reading_label(monkeypatch, snapshot, labe
         for qn, ans in ((1, "delta"), (2, "omega")):
             room.execute(
                 "UPDATE public.reading_questions SET answer = $1::jsonb WHERE passage_id = $2 AND q_num = $3",
-                ans, room.passage_id, qn,
+                {"answer": ans}, room.passage_id, qn,
             )
         submitted = room.client.post(f"{room.one}/submit", json={})
         print("KQ_READING", snapshot, submitted.status_code, submitted.text[:160])

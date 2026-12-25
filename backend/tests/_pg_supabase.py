@@ -164,7 +164,7 @@ class _Query:
                 col, op, val = parts[0], parts[1], ".".join(parts[2:])
             else:
                 raise APIError({"code": "XX000", "message": f"Unsupported or_ clause: {raw!r}"})
-            col_sql = _ident(col)
+            col_sql = _select_item(col)  # nhận cả cột->khoá
             if op == "is":
                 assert val in ("null", "true", "false"), f"Unsupported is value in or_: {val!r}"
                 clauses.append(f"{col_sql} IS {'NOT ' if negated else ''}{val.upper()}")

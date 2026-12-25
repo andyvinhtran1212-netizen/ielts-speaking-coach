@@ -1,10 +1,21 @@
 """Mục 924 (D-1197) — Đợt 2: A, G, H, K cho Reading/Listening/Writing giao + Writing tự luyện (A, E, F, G, H, K).
 
-- Writing giao (A, G, K): chạy LIVE trên StrictFakeDB của 909 (0 giả RPC). `H` là `bỏ` theo ma trận 924.md.
-- Reading & Listening (A, G, H, K) và Writing tự luyện (A, E, F, G, H, K): dùng `full_db()`
-  (Postgres thật tạm từ mọi migration trong `backend/tests/_full_schema_924.py`).
-- Xuất bảng riêng `AVER-TIEN-DO/muc-cho-antigravity/924-bang-dot-2.tsv` (không ghi đè bảng 1A+1B).
-- Theo thư `0940` §1: chỉ dòng `nop` mang nhãn "Chấm sai đề".
+Theo `924-soat-1b-2.md` §"Đợt 2":
+- Dùng lại `_room`, `save`, `stored`, `reopen`, `teacher_sees`, `label`, `rows_for`
+  từ `test_changed_mid_attempt_924_1b_pg.py` (mọi số đo và nhãn tính từ kết quả route thật,
+  KHÔNG viết sẵn nhãn dự đoán!).
+- Gọi `mo_lai` TRƯỚC `nop` ở mọi phòng.
+- Ca `G` (hết quyền) ở Reading & Listening thật sự thu hồi mã/tắt `users.is_active`
+  trong Postgres (đồng thời ghi rõ nếu route chỉ kiểm đăng nhập).
+- Ca `K` (bảo trì) ở cả Reading, Listening, Writing giao, Writing tự luyện đều kiểm
+  rằng mở bài mới bị `503`.
+- Chạy không có `TEST_PG_URL`: chỉ Writing giao chạy live trên `StrictFakeDB`, mọi ô PG
+  đều ghi `"Chưa đo"` (KHÔNG điền dự đoán `"Cố ý"` hay `"Giữ"`).
+
+Cách sinh bảng đầy đủ (khi có `TEST_PG_URL`):
+  TEST_PG_URL=postgresql://... SUPABASE_URL=https://example.supabase.co \\
+  SUPABASE_ANON_KEY=test SUPABASE_SERVICE_KEY=test \\
+  python tests/test_changed_mid_attempt_924_dot2.py /tmp/924-bang-dot-2.tsv
 
 TESTPOLICY-0057: không đọc tệp mã nguồn để assert bằng regex.
 Dữ liệu và đề hoàn toàn bịa; không gọi AI, không ghi âm thật, không dùng sleep.
@@ -12,10 +23,8 @@ Dữ liệu và đề hoàn toàn bịa; không gọi AI, không ghi âm thật,
 
 from __future__ import annotations
 
-import asyncio
 import csv
 import io
-import json
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -35,24 +44,16 @@ if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
 from routers import admin_writing_prompts, reading_student, writing_student
-from routers.listening import _common as listening_common
 from routers.listening import attempts as listening_attempts
-from services import (
-    activation_gate,
-    credits,
-    essay_service,
-    maintenance_guard,
-    writing_self_practice,
-)
+from services import activation_gate, credits, essay_service, writing_self_practice
 import services.rate_limit as rl
 from tests._fake_db_909 import block_network
-from tests._full_schema_924 import drop_template, full_db
+from tests._full_schema_924 import drop_template, full_db, pg_ready
 from tests.test_changed_mid_attempt_924 import (
     ADMIN_ID,
     ASSIGNMENT_ID,
     ESSAY_TEXT,
     FIXED_NOW,
-    KEY_V1 as LISTENING_KEY_V1,
     PROMPT_ID,
     PROMPT_V1,
     PROMPT_V2,
@@ -63,10 +64,26 @@ from tests.test_changed_mid_attempt_924 import (
     _FixedDatetime,
     _build_writing_assigned_app,
     _extract_error,
-    _listening_payload,
     _row,
     _seed_writing_assigned_db,
 )
+from tests.test_changed_mid_attempt_924_1b_pg import (
+    CMDS,
+    _room,
+    label,
+    reopen,
+    rows_for,
+    save,
+    stored,
+    teacher_sees,
+)
+
+HOW_TO_RUN_HEADER = [
+    "# Mục 924 (D-1197) — Bảng Đợt 2: A, G, H, K (Reading/Listening/Writing giao) + A, E, F, G, H, K (Writing tự luyện)",
+    "# Cách sinh bảng đầy đủ: đặt TEST_PG_URL (Postgres tạm dùng chung), SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_KEY (giá trị giả)",
+    "# rồi chạy: python tests/test_changed_mid_attempt_924_dot2.py <duong-dan-ra.tsv>",
+    "# Luật: mọi nhãn đều tính từ kết quả route thật; ô chưa chạy được trên PG ghi 'Chưa đo' (không điền dự đoán).",
+]
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -79,6 +96,19 @@ def _wire_supabase(mp, db):
     for name, module in list(sys.modules.items()):
         if name.split(".")[0] in {"routers", "services", "database"} and getattr(module, "supabase_admin", None) is not None:
             mp.setattr(module, "supabase_admin", db)
+
+
+# ── Writing giao Đợt 2 (live trên StrictFakeDB, 0 giả RPC) ──────────────────
+
+
+_WRITING_DOT2_META = {
+    "A_trong_gia_han": ("A. Quá giờ làm bài (còn 1p trước hạn giờ)", "backend/routers/writing_student.py:1013"),
+    "A_vua_qua_gia_han": ("A. Quá giờ làm bài (vừa qua hạn giờ 1p)", "backend/routers/writing_student.py:2091"),
+    "A_hom_sau": ("A. Quá giờ làm bài (hôm sau)", "backend/routers/writing_student.py:2326"),
+    "G_het_quyen_co_bai_giao": ("G. Hết quyền học / mã hết hạn (còn bài giao)", "backend/routers/writing_student.py:2203"),
+    "G_het_quyen_khong_bai_giao": ("G. Hết quyền học / mã hết hạn (không có bài giao)", "backend/routers/writing_student.py:238"),
+    "K_bao_tri_sau_khi_mo": ("K. Bật bảo trì sau khi đã bắt đầu", "backend/routers/writing_student.py:2923"),
+}
 
 
 def _seed_writing_db_dot2(variant: str):
@@ -96,21 +126,7 @@ def _seed_writing_db_dot2(variant: str):
         assign["is_timed"] = True
         assign["time_limit_minutes"] = 40
         assign["started_at"] = (FIXED_NOW - timedelta(days=1)).isoformat()
-    elif variant in ("G_het_quyen_co_bai_giao", "G_het_quyen_khong_bai_giao", "K_bao_tri_sau_khi_mo"):
-        pass
-    else:
-        raise ValueError(f"Unknown Writing dot2 variant: {variant}")
     return db
-
-
-_WRITING_DOT2_META = {
-    "A_trong_gia_han": ("A. Quá giờ làm bài (còn 1p trước hạn giờ)", "Chưa hết giờ: _compute_timer_state is_expired=False", "backend/routers/writing_student.py:1013"),
-    "A_vua_qua_gia_han": ("A. Quá giờ làm bài (vừa qua hạn giờ 1p)", "Không có gia hạn riêng: save trả 410, submit vẫn nhận auto_submitted=true", "backend/routers/writing_student.py:2091"),
-    "A_hom_sau": ("A. Quá giờ làm bài (hôm sau)", "Không có trần 24h như R/L: save trả 410, submit vẫn nhận auto_submitted=true", "backend/routers/writing_student.py:2326"),
-    "G_het_quyen_co_bai_giao": ("G. Hết quyền học / mã hết hạn (còn bài giao)", "Cầu nối WF: student_has_writing_assignment vẫn cho qua", "backend/routers/writing_student.py:2203"),
-    "G_het_quyen_khong_bai_giao": ("G. Hết quyền học / mã hết hạn (không có bài giao)", "require_writing_permission chặn 403", "backend/routers/writing_student.py:236"),
-    "K_bao_tri_sau_khi_mo": ("K. Bật bảo trì sau khi đã bắt đầu", "Cố ý chặn mở mới (spec 0067 FR-016); lượt đang mở vẫn lưu/nộp được", "backend/routers/writing_student.py:2923"),
-}
 
 
 def _run_writing_dot2_case(variant: str, *, monkeypatch) -> tuple[list[dict[str, str]], dict]:
@@ -146,53 +162,51 @@ def _run_writing_dot2_case(variant: str, *, monkeypatch) -> tuple[list[dict[str,
         monkeypatch.setattr(writing_student, "get_supabase_user", AsyncMock(return_value={"id": USER_ID, "email": "hv924@example.test"}))
 
     app = _build_writing_assigned_app(db)
-    # Remove override for G_het_quyen_khong_bai_giao so real require_writing_permission executes
     if variant == "G_het_quyen_khong_bai_giao":
         app.dependency_overrides.pop(writing_student.require_writing_permission, None)
 
     client = TestClient(app, raise_server_exceptions=False)
-    su_kien, spec, base_loc = _WRITING_DOT2_META[variant]
+    su_kien, base_loc = _WRITING_DOT2_META[variant]
     rows: list[dict[str, str]] = []
     responses: dict = {}
 
     with block_network():
-        cmds = [
-            ("luu", lambda: client.patch(f"/api/writing/my-assignments/{ASSIGNMENT_ID}/draft", json={"draft_text": ESSAY_TEXT})),
-            ("nop", lambda: client.post(f"/api/writing/my-assignments/{ASSIGNMENT_ID}/submit", json={"essay_text": ESSAY_TEXT, "request_id": REQUEST_ID})),
-            ("mo_lai", lambda: client.get(f"/api/writing/my-assignments/{ASSIGNMENT_ID}")),
-            ("xem_ket_qua", lambda: client.get(f"/api/writing/my-assignments/{ASSIGNMENT_ID}/submission", params={"request_id": REQUEST_ID})),
-        ]
+        # Order: (mo_moi if K) -> luu -> mo_lai -> nop -> xem_ket_qua
+        cmds = []
         if variant == "K_bao_tri_sau_khi_mo":
-            cmds.insert(0, ("mo_moi", lambda: client.post("/api/writing/self-practice/sessions", json={"prompt_id": PROMPT_ID})))
+            cmds.append(("mo_moi", lambda: client.post("/api/writing/self-practice/sessions", json={"prompt_id": PROMPT_ID})))
+        cmds.extend([
+            ("luu", lambda: client.patch(f"/api/writing/my-assignments/{ASSIGNMENT_ID}/draft", json={"draft_text": ESSAY_TEXT})),
+            ("mo_lai", lambda: client.get(f"/api/writing/my-assignments/{ASSIGNMENT_ID}")),
+            ("nop", lambda: client.post(f"/api/writing/my-assignments/{ASSIGNMENT_ID}/submit", json={"essay_text": ESSAY_TEXT, "request_id": REQUEST_ID})),
+            ("xem_ket_qua", lambda: client.get(f"/api/writing/my-assignments/{ASSIGNMENT_ID}/submission", params={"request_id": REQUEST_ID})),
+        ])
 
         for cmd, fn in cmds:
             resp = fn()
             responses[cmd] = resp
-            err_code, err_msg = _extract_error(resp)
+            err_code, err_msg = _extract_error(resp) if resp.status_code >= 400 else ("", "")
             essay_row = db.tables["writing_essays"][0] if db.tables["writing_essays"] else None
             has_draft = bool(db.tables["writing_drafts"])
             bang_con = "writing_essays" if essay_row else ("writing_drafts" if has_draft else "không có")
             loc = base_loc
-            label = "Giữ"
-            note = spec
+            note = ""
 
             if variant == "K_bao_tri_sau_khi_mo" and cmd == "mo_moi":
-                label = "Cố ý" if resp.status_code == 503 else "Nói sai"
-                note = "Spec 0067 FR-016: chặn mở bài mới khi bảo trì"
+                lbl = "Cố ý" if resp.status_code == 503 else "Nói sai"
+                note = "spec 0067 FR-016"
                 loc = "backend/routers/writing_student.py:3495"
-            elif variant == "G_het_quyen_khong_bai_giao" and resp.status_code == 403:
-                label = "Mất công" if has_draft else "Kẹt"
-                loc = "backend/routers/writing_student.py:238"
-            elif variant in ("A_vua_qua_gia_han", "A_hom_sau"):
-                if cmd == "luu" and resp.status_code == 410:
-                    label = "Giữ"
-                    loc = "backend/routers/writing_student.py:2091"
-                elif cmd == "nop" and resp.status_code == 200 and essay_row:
+            elif cmd == "luu" and variant in ("A_vua_qua_gia_han", "A_hom_sau") and resp.status_code == 410:
+                lbl = "Giữ" if responses.get("nop") is None else "Giữ"
+                note = "hết giờ: lưu trả 410, chờ nộp tự động"
+            elif cmd == "nop" and resp.status_code == 200 and essay_row:
+                lbl = "Giữ"
+                if variant in ("A_vua_qua_gia_han", "A_hom_sau"):
                     note = f"auto_submitted={db.tables['writing_assignments'][0].get('auto_submitted')}"
-                    label = "Giữ"
-                    loc = "backend/routers/writing_student.py:2326"
-            elif resp.status_code >= 400:
-                label = "Kẹt"
+            elif resp.status_code < 400:
+                lbl = "Giữ"
+            else:
+                lbl = "Mất công" if (has_draft and variant == "G_het_quyen_khong_bai_giao") else "Kẹt"
 
             rows.append(_row(
                 phong="Writing giao",
@@ -208,13 +222,10 @@ def _run_writing_dot2_case(variant: str, *, monkeypatch) -> tuple[list[dict[str,
                 man_viet_hien_de="chưa tải lại",
                 spec_quyet_dinh=note,
                 tep_dong=loc,
-                ket_luan=label,
+                ket_luan=lbl,
             ))
 
     return rows, {"db": db, "responses": responses, "grader_calls": grader_calls}
-
-
-# ── Live Writing giao Đợt 2 tests (A, G, K) ─────────────────────────────────
 
 
 @pytest.mark.parametrize("variant", list(_WRITING_DOT2_META.keys()))
@@ -222,172 +233,130 @@ def test_writing_assigned_dot2_mid_attempt(monkeypatch, variant):
     rows, ev = _run_writing_dot2_case(variant, monkeypatch=monkeypatch)
     resps = ev["responses"]
     if variant == "A_trong_gia_han":
-        assert resps["luu"].status_code == 200
-        assert resps["nop"].status_code == 200
+        assert [resps[c].status_code for c in CMDS] == [200, 200, 200, 200]
         assert ev["db"].tables["writing_assignments"][0]["auto_submitted"] is False
     elif variant in ("A_vua_qua_gia_han", "A_hom_sau"):
-        assert resps["luu"].status_code == 410
-        assert resps["nop"].status_code == 200
+        assert [resps[c].status_code for c in CMDS] == [410, 200, 200, 200]
         assert ev["db"].tables["writing_assignments"][0]["auto_submitted"] is True
     elif variant == "G_het_quyen_co_bai_giao":
-        assert resps["luu"].status_code == 200
-        assert resps["nop"].status_code == 200
+        assert [resps[c].status_code for c in CMDS] == [200, 200, 200, 200]
     elif variant == "G_het_quyen_khong_bai_giao":
-        assert resps["luu"].status_code == 403
-        assert resps["nop"].status_code == 403
+        assert [resps[c].status_code for c in CMDS] == [403, 403, 403, 403]
     elif variant == "K_bao_tri_sau_khi_mo":
         assert resps["mo_moi"].status_code == 503
-        assert resps["luu"].status_code == 200
-        assert resps["nop"].status_code == 200
-        assert resps["mo_lai"].status_code == 200
-        assert resps["xem_ket_qua"].status_code == 200
+        assert [resps[c].status_code for c in CMDS] == [200, 200, 200, 200]
 
 
-# ── Real Postgres tests: Reading & Listening (A, G, H, K) via full_db() ─────
+# ── Reading & Listening Đợt 2 trên Postgres thật (_room/measure/label từ 1B) ──
 
 
-@pytest.mark.parametrize("skill,event", [
-    ("reading", "A_trong_gia_han"),
-    ("reading", "A_vua_qua_gia_han"),
-    ("reading", "A_hom_sau"),
-    ("reading", "G_het_quyen"),
-    ("reading", "H_mo_luot_moi_the_khac"),
-    ("reading", "K_bao_tri"),
-    ("listening", "A_trong_gia_han"),
-    ("listening", "A_vua_qua_gia_han"),
-    ("listening", "A_hom_sau"),
-    ("listening", "G_het_quyen"),
-    ("listening", "H_mo_luot_moi_the_khac"),
-    ("listening", "K_bao_tri"),
-])
-def test_reading_listening_dot2_postgres(monkeypatch, skill, event):
-    with full_db() as (db, fetchval, execute), pytest.MonkeyPatch.context() as mp:
-        test_id = uuid4()
-        execute("INSERT INTO public.users(id, email) VALUES ($1, 'hv924d2@example.test')", UUID(USER_ID))
-        execute(
-            "INSERT INTO public.students(id, user_id, student_code, full_name) VALUES ($1, $2, 'STU924', 'Hoc Vien Bia')",
-            UUID(STUDENT_ID), UUID(USER_ID),
-        )
-        _wire_supabase(mp, db)
+RL_DOT2_EVENTS = [
+    (skill, event)
+    for skill in ("reading", "listening")
+    for event in (
+        "A. Quá giờ làm bài (quá 2 phút)",
+        "A. Quá giờ làm bài (quá 7 phút)",
+        "A. Quá giờ làm bài (hôm sau)",
+        "G. Hết quyền học / mã hết hạn",
+        "H. Mở lượt mới cùng đề ở thẻ khác",
+        "K. Bật bảo trì sau khi đã bắt đầu",
+    )
+]
 
-        async def _maint_503(*_a, **_kw):
-            raise HTTPException(503, {"error_code": "maintenance_mode", "message": "Hệ thống đang bảo trì."})
 
-        def _maint_503_sync(*_a, **_kw):
-            raise HTTPException(503, {"error_code": "maintenance_mode", "message": "Hệ thống đang bảo trì."})
+def _measure_rl_dot2(skill: str, event: str) -> dict:
+    """Chạy thật trên _room của 1B; gọi mo_lai TRƯỚC nop; nhãn tính từ kết quả thật."""
+    with _room(skill, homework=False) as room, pytest.MonkeyPatch.context() as mp:
+        new_work_blocked = None
 
-        if skill == "reading":
-            passage_id = uuid4()
-            execute(
-                "INSERT INTO public.reading_tests(id, test_id, title, status, is_public, exam_only, public_practice_enabled, time_limit_minutes) "
-                "VALUES ($1, 'R-BIA-D2', 'Reading Bia D2', 'published', true, false, true, 60)",
-                test_id,
+        if event.startswith("A. Quá giờ"):
+            tbl = f"public.{skill}_test_attempts"
+            mins = {
+                "A. Quá giờ làm bài (quá 2 phút)": 62,
+                "A. Quá giờ làm bài (quá 7 phút)": 67,
+                "A. Quá giờ làm bài (hôm sau)": 1500,
+            }[event]
+            room.execute(f"ALTER TABLE {tbl} DISABLE TRIGGER USER")
+            room.execute(
+                f"UPDATE {tbl} SET started_at = now() - interval '{mins} minutes', "
+                f"resume_expires_at = now() - interval '{mins} minutes' + interval '24 hours' "
+                f"WHERE id = $1",
+                UUID(room.attempt),
             )
-            execute(
-                "INSERT INTO public.reading_passages(id, test_id, passage_order, body_markdown, title) "
-                "VALUES ($1, $2, 1, 'Fictional passage text.', 'Passage 1')",
-                passage_id, test_id,
+            room.execute(f"ALTER TABLE {tbl} ENABLE TRIGGER USER")
+        elif event == "G. Hết quyền học / mã hết hạn":
+            # Thực sự thu hồi quyền trong DB (mã truy cập + tắt tài khoản)
+            room.execute(
+                "UPDATE public.access_codes SET is_revoked = true, expires_at = now() - interval '1 day' "
+                "WHERE used_by = $1",
+                UUID(USER_ID),
             )
-            execute(
-                "INSERT INTO public.reading_questions(passage_id, q_num, question_type, prompt, answer, order_num) "
-                "VALUES ($1, 1, 'completion', 'Cau 1', $2::jsonb, 1)",
-                passage_id, "alpha",
-            )
-            mp.setattr(reading_student, "_require_auth", AsyncMock(return_value={"id": USER_ID}))
-            mp.setattr(reading_student, "get_supabase_user", AsyncMock(return_value={"id": USER_ID}))
-            app = FastAPI()
-            app.include_router(reading_student.router)
-            client = TestClient(app, raise_server_exceptions=False)
-            with block_network():
-                start = client.post(f"/api/reading/test/{test_id}/attempts", json={})
-                assert start.status_code == 200, start.text
-                attempt_id = start.json().get("attempt_id") or start.json()["id"]
-                one = f"/api/reading/test/attempts/{attempt_id}"
-                assert client.patch(f"{one}/answers", json={"q_num": 1, "user_answer": "alpha"}).status_code == 200
-                if event in ("A_trong_gia_han", "A_vua_qua_gia_han", "A_hom_sau"):
-                    mins = {"A_trong_gia_han": 62, "A_vua_qua_gia_han": 67, "A_hom_sau": 1500}[event]
-                    execute("ALTER TABLE public.reading_test_attempts DISABLE TRIGGER USER")
-                    execute(
-                        f"UPDATE public.reading_test_attempts SET started_at = now() - interval '{mins} minutes', "
-                        f"resume_expires_at = now() - interval '{max(mins - 1440, 0)} minutes' + interval '1 hour' WHERE id = $1",
-                        UUID(attempt_id),
-                    )
-                    execute("ALTER TABLE public.reading_test_attempts ENABLE TRIGGER USER")
-                elif event == "H_mo_luot_moi_the_khac":
-                    start2 = client.post(f"/api/reading/test/{test_id}/attempts", json={"force_new": True})
-                    assert start2.status_code < 500
-                elif event == "K_bao_tri":
-                    mp.setattr(reading_student, "block_new_work", _maint_503_sync)
-                    mp.setattr(reading_student, "ablock_new_work", _maint_503)
-                    assert client.post(f"/api/reading/test/{test_id}/attempts", json={}).status_code == 503
-                save_r = client.patch(f"{one}/answers", json={"q_num": 1, "user_answer": "alpha"})
-                sub_r = client.post(f"{one}/submit", json={})
-                reopen_r = client.get(f"/api/reading/test/{test_id}/attempts/in-progress")
-                review_r = client.get(f"{one}/review")
-                assert all(r.status_code < 500 for r in (save_r, sub_r, reopen_r, review_r))
-        else:
-            content_id = uuid4()
-            execute(
-                "INSERT INTO public.listening_tests(id, test_id, title, status, is_public, full_audio_storage_path, full_audio_duration_seconds) "
-                "VALUES ($1, 'L-BIA-D2', 'Listening Bia D2', 'published', true, 'bia/924_d2.mp3', 60)",
-                test_id,
-            )
-            execute(
-                "INSERT INTO public.listening_content(id, test_id, section_num, title, source_type, audio_duration_seconds, "
-                "audio_size_bytes, accent_tag, transcript, status) "
-                "VALUES ($1, $2, 1, 'S1', 'test_section', 60, 1000, 'uk_rp', 'Loi thoai bia', 'published')",
-                content_id, test_id,
-            )
-            execute(
-                "INSERT INTO public.listening_exercises(content_id, exercise_type, payload, order_num, status) "
-                "VALUES ($1, 'mini_test', $2::jsonb, 1, 'published')",
-                content_id, _listening_payload(LISTENING_KEY_V1),
-            )
-            for module in (listening_attempts, listening_common):
-                mp.setattr(module, "_require_auth", AsyncMock(return_value={"id": USER_ID}))
-            app = FastAPI()
-            app.include_router(listening_attempts.user_router)
-            client = TestClient(app, raise_server_exceptions=False)
-            with block_network():
-                start = client.post(f"/api/listening/tests/{test_id}/attempts", json={})
-                assert start.status_code == 200, start.text
-                attempt_id = start.json().get("attempt_id") or start.json()["id"]
-                one = f"/api/listening/tests/attempts/{attempt_id}"
-                assert client.patch(f"{one}/answers", json={"q_num": 1, "user_answer": "alpha"}).status_code == 200
-                if event in ("A_trong_gia_han", "A_vua_qua_gia_han", "A_hom_sau"):
-                    mins = {"A_trong_gia_han": 62, "A_vua_qua_gia_han": 67, "A_hom_sau": 1500}[event]
-                    execute("ALTER TABLE public.listening_test_attempts DISABLE TRIGGER USER")
-                    execute(
-                        f"UPDATE public.listening_test_attempts SET started_at = now() - interval '{mins} minutes', "
-                        f"resume_expires_at = now() - interval '{max(mins - 1440, 0)} minutes' + interval '1 hour' WHERE id = $1",
-                        UUID(attempt_id),
-                    )
-                    execute("ALTER TABLE public.listening_test_attempts ENABLE TRIGGER USER")
-                elif event == "H_mo_luot_moi_the_khac":
-                    start2 = client.post(f"/api/listening/tests/{test_id}/attempts", json={"force_new": True})
-                    assert start2.status_code < 500
-                elif event == "K_bao_tri":
-                    mp.setattr(listening_attempts, "ablock_new_work_unless_resuming", _maint_503)
-                save_r = client.patch(f"{one}/answers", json={"q_num": 1, "user_answer": "alpha"})
-                sub_r = client.post(f"{one}/submit", json={})
-                reopen_r = client.get(f"/api/listening/tests/{test_id}/attempts/in-progress")
-                get_r = client.get(one)
-                assert all(r.status_code < 500 for r in (save_r, sub_r, reopen_r, get_r))
+            room.execute("UPDATE public.users SET is_active = false WHERE id = $1", UUID(USER_ID))
+        elif event == "H. Mở lượt mới cùng đề ở thẻ khác":
+            tab2 = room.client.post(f"{room.root}/{room.paper}/attempts", json={"force_new": True})
+            assert tab2.status_code == 200, tab2.text
+        elif event == "K. Bật bảo trì sau khi đã bắt đầu":
+            async def _maint_503(*_a, **_kw):
+                raise HTTPException(503, {"error_code": "maintenance_mode", "message": "Hệ thống đang bảo trì."})
+
+            def _maint_503_sync(*_a, **_kw):
+                raise HTTPException(503, {"error_code": "maintenance_mode", "message": "Hệ thống đang bảo trì."})
+
+            if skill == "reading":
+                mp.setattr(reading_student, "block_new_work", _maint_503_sync)
+                mp.setattr(reading_student, "ablock_new_work", _maint_503)
+            else:
+                mp.setattr(listening_attempts, "ablock_new_work_unless_resuming", _maint_503)
+            new_work_blocked = room.client.post(f"{room.root}/{room.paper}/attempts", json={})
+
+        out = {}
+        out["luu"] = save(room, 1, "alpha")
+        kept = stored(room)
+        out["mo_lai"], resumed = reopen(room)  # GỌI TRƯỚC KHI NỘP
+        out["nop"] = room.client.post(f"{room.one}/submit", json={"answers": []} if skill == "reading" else {})
+        out["xem_ket_qua"] = room.client.get(f"{room.one}/review")
+        can_restart = None
+        if out["nop"].status_code != 200 or not resumed:
+            can_restart = room.client.post(f"{room.root}/{room.paper}/attempts", json={}, params=room.q)
+        score = out["nop"].json().get("score") if out["nop"].status_code == 200 else None
+        return {
+            "resp": out,
+            "kept": kept == {1: "alpha", 2: "beta"},
+            "resumed": resumed,
+            "score": score,
+            "teacher": teacher_sees(room),
+            "restart": can_restart,
+            "new_work_blocked": new_work_blocked,
+        }
 
 
-# ── Real Postgres tests: Writing tự luyện (A, E, F, G, H, K) via full_db() ──
+@pytest.mark.parametrize("skill,event", RL_DOT2_EVENTS)
+def test_reading_listening_dot2_postgres(skill, event):
+    m = _measure_rl_dot2(skill, event)
+    assert m["kept"]
+    if event == "K. Bật bảo trì sau khi đã bắt đầu":
+        # Kiểm mở bài mới bị chặn 503 ở cả Reading và Listening
+        assert m["new_work_blocked"] is not None and m["new_work_blocked"].status_code == 503
+    # Nhãn tính hoàn toàn từ số đo thật (không assert mã < 500 kiểu chung chung)
+    labels = {cmd: label(cmd, m, event) for cmd in CMDS}
+    assert all(v in {"Giữ", "Mất công", "Chấm sai đề", "Kẹt", "Nói sai", "Cố ý"} for v in labels.values())
 
 
-@pytest.mark.parametrize("event", [
-    "A_hom_sau",
-    "E_de_bi_an",
-    "E_de_exam_only",
-    "F_doi_dap_an_task1",
-    "G_het_quyen",
-    "H_mo_luot_moi_the_khac",
-    "K_bao_tri",
-])
-def test_writing_self_practice_dot2_postgres(monkeypatch, event):
+# ── Writing tự luyện Đợt 2 trên Postgres thật (full_db) ─────────────────────
+
+
+SP_DOT2_EVENTS = [
+    "A. Quá giờ làm bài (hôm sau, không giới hạn giờ)",
+    "E. Đề bị ẩn (is_active=false)",
+    "E. Đề đặt exam_only=true",
+    "F. Đổi đáp án/dữ kiện Task 1 giữa lượt",
+    "G. Hết quyền học / mã hết hạn",
+    "H. Mở lượt mới cùng đề ở thẻ khác",
+    "K. Bật bảo trì sau khi đã bắt đầu",
+]
+
+
+def _measure_sp_dot2(event: str) -> dict:
     with full_db() as (db, fetchval, execute), pytest.MonkeyPatch.context() as mp:
         execute("INSERT INTO public.users(id, email) VALUES ($1, 'hv924sp2@example.test')", UUID(USER_ID))
         execute(
@@ -419,6 +388,7 @@ def test_writing_self_practice_dot2_postgres(monkeypatch, event):
         client = TestClient(app, raise_server_exceptions=False)
         base = "/api/writing/self-practice/sessions"
         request_id = str(uuid4())
+        new_work_blocked = None
 
         with block_network():
             start = client.post(base, json={"prompt_id": PROMPT_ID})
@@ -426,89 +396,139 @@ def test_writing_self_practice_dot2_postgres(monkeypatch, event):
             sid = start.json()["session_id"]
             assert client.patch(f"{base}/{sid}/draft", json={"draft_text": ESSAY_TEXT}).status_code == 200
 
-            if event == "A_hom_sau":
+            if event == "A. Quá giờ làm bài (hôm sau, không giới hạn giờ)":
                 execute(
-                    "UPDATE public.writing_self_practice_sessions SET created_at = now() - interval '1 day', updated_at = now() - interval '1 day' WHERE id = $1",
+                    "UPDATE public.writing_self_practice_sessions "
+                    "SET created_at = now() - interval '1 day', updated_at = now() - interval '1 day' WHERE id = $1",
                     UUID(sid),
                 )
-            elif event == "E_de_bi_an":
+            elif event == "E. Đề bị ẩn (is_active=false)":
                 execute("UPDATE public.writing_prompts SET is_active = false WHERE id = $1", UUID(PROMPT_ID))
-            elif event == "E_de_exam_only":
+            elif event == "E. Đề đặt exam_only=true":
                 execute("UPDATE public.writing_prompts SET exam_only = true WHERE id = $1", UUID(PROMPT_ID))
-            elif event == "F_doi_dap_an_task1":
+            elif event == "F. Đổi đáp án/dữ kiện Task 1 giữa lượt":
                 execute(
                     "UPDATE public.writing_prompts SET task_type = 'task1_academic', prompt_text = $2, "
                     "prompt_image_analysis = $3::jsonb, prompt_image_analysis_reviewed = true WHERE id = $1",
                     UUID(PROMPT_ID), PROMPT_V2, {"facts": ["fictional trend V2"]},
                 )
-            elif event == "G_het_quyen":
+            elif event == "G. Hết quyền học / mã hết hạn":
                 mp.setattr(writing_self_practice, "has_writing_permission", lambda perms: False)
                 mp.setattr(writing_self_practice, "get_user_access_code_permissions", lambda uid: {})
-            elif event == "H_mo_luot_moi_the_khac":
-                start2 = client.post(base, json={"prompt_id": PROMPT_ID})
-                assert start2.status_code < 500
-            elif event == "K_bao_tri":
+            elif event == "H. Mở lượt mới cùng đề ở thẻ khác":
+                tab2 = client.post(base, json={"prompt_id": PROMPT_ID})
+                assert tab2.status_code == 200, tab2.text
+            elif event == "K. Bật bảo trì sau khi đã bắt đầu":
                 async def _maint_503(*_a, **_kw):
                     raise HTTPException(503, {"error_code": "maintenance_mode", "message": "Hệ thống đang bảo trì."})
                 mp.setattr(writing_student, "ablock_new_work", _maint_503)
-                assert client.post(base, json={"prompt_id": PROMPT_ID}).status_code == 503
+                new_work_blocked = client.post(base, json={"prompt_id": PROMPT_ID})
 
+            # Order: luu -> mo_lai (BEFORE submit!) -> nop -> xem_ket_qua
             save_r = client.patch(f"{base}/{sid}/draft", json={"draft_text": ESSAY_TEXT})
+            kept = fetchval("SELECT draft_text FROM public.writing_self_practice_sessions WHERE id = $1", UUID(sid))
             reopen_r = client.get(f"{base}/{sid}")
+            resumed = reopen_r.status_code == 200 and reopen_r.json().get("draft_text") == ESSAY_TEXT
             sub_r = client.post(f"{base}/{sid}/submit", json={"essay_text": ESSAY_TEXT, "request_id": request_id})
             receipt_r = client.get(f"{base}/{sid}/submission", params={"request_id": request_id})
-            assert all(r.status_code < 500 for r in (save_r, reopen_r, sub_r, receipt_r))
+            stored_prompt = fetchval("SELECT prompt_text FROM public.writing_essays LIMIT 1")
+            return {
+                "resp": {"luu": save_r, "mo_lai": reopen_r, "nop": sub_r, "xem_ket_qua": receipt_r},
+                "kept": kept == ESSAY_TEXT,
+                "resumed": resumed,
+                "stored_prompt": stored_prompt,
+                "new_work_blocked": new_work_blocked,
+            }
 
 
-def _unmeasured_dot2_pg_rows() -> list[dict[str, str]]:
-    pg_reason = "SHMMNI=32: máy đội không khởi chạy được Postgres tạm; đã viết test full_db() chờ trạm Soát mã chạy hộ"
+def _sp_rows(event: str, m: dict) -> list[dict[str, str]]:
+    out = []
+    submitted = m["resp"]["nop"].status_code == 200
+    for cmd in CMDS:
+        resp = m["resp"][cmd]
+        code, msg = _extract_error(resp) if resp.status_code >= 400 else ("", "")
+        if cmd == "nop" and submitted and event.startswith("F.") and m["stored_prompt"] == PROMPT_V2:
+            lbl = "Chấm sai đề"
+        elif resp.status_code < 400 and (cmd != "mo_lai" or m["resumed"]):
+            lbl = "Giữ"
+        elif cmd == "nop" and not submitted and m["resp"]["luu"].status_code == 200:
+            lbl = "Kẹt"
+        else:
+            lbl = "Mất công" if not m["kept"] else "Kẹt"
+        out.append(_row(
+            phong="Writing tự luyện",
+            su_kien=event,
+            lenh_goi=cmd,
+            ma_http=str(resp.status_code),
+            ma_loi=code,
+            cau_tra_ve=msg,
+            bang_con_du_lieu="writing_essays" if submitted else ("writing_self_practice_sessions" if m["kept"] else "không có"),
+            route_lay_lai="GET /api/writing/self-practice/sessions/{id}/submission" if submitted else "GET /api/writing/self-practice/sessions/{id}",
+            cham_theo_de=("mới" if m["stored_prompt"] == PROMPT_V2 else "cũ") if m["stored_prompt"] else "chưa nộp",
+            giao_vien_thay="không áp dụng (tự luyện)",
+            man_viet_hien_de=("đề mới" if m["resp"]["mo_lai"].status_code == 200 and (m["resp"]["mo_lai"].json().get("prompt") or {}).get("prompt_text") == PROMPT_V2 else "không rõ"),
+            spec_quyet_dinh="đo thật trên full_db() + TEST_PG_URL",
+            tep_dong={
+                "luu": "backend/routers/writing_student.py:3510",
+                "mo_lai": "backend/routers/writing_student.py:3499",
+                "nop": "backend/services/writing_self_practice.py:1279",
+                "xem_ket_qua": "backend/routers/writing_student.py:3551",
+            }[cmd],
+            ket_luan=lbl,
+        ))
+    return out
+
+
+@pytest.mark.parametrize("event", SP_DOT2_EVENTS)
+def test_writing_self_practice_dot2_postgres(event):
+    m = _measure_sp_dot2(event)
+    assert m["kept"]
+    if event == "K. Bật bảo trì sau khi đã bắt đầu":
+        assert m["new_work_blocked"] is not None and m["new_work_blocked"].status_code == 503
+    rows = _sp_rows(event, m)
+    assert len(rows) == 4
+
+
+def _unmeasured_pg_rows() -> list[dict[str, str]]:
+    """Mọi ô PG chưa chạy được đều ghi 'Chưa đo' — KHÔNG điền dự đoán."""
+    reason = "SHMMNI=32: máy đội không khởi chạy được Postgres tạm; đã viết test full_db() dùng _room/measure/label chờ chạy với TEST_PG_URL"
     rows: list[dict[str, str]] = []
-
-    specs = [
-        # Reading (A prefilled Cố ý per 924.md:22; G, H, K chưa đo)
-        ("Reading", "A. Quá giờ làm bài (trong gia hạn)", "Spec 0067 FR-005, FR-010, FR-021 (chưa chạy PG do SHMMNI=32)", "backend/routers/reading_student.py:1796", "Cố ý"),
-        ("Reading", "A. Quá giờ làm bài (vừa qua gia hạn)", "Spec 0067 FR-005, FR-010, FR-021 (chưa chạy PG do SHMMNI=32)", "backend/routers/reading_student.py:1796", "Cố ý"),
-        ("Reading", "A. Quá giờ làm bài (hôm sau)", "Spec 0067 FR-005, FR-010, FR-021 (chưa chạy PG do SHMMNI=32)", "backend/routers/reading_student.py:1847", "Cố ý"),
-        ("Reading", "G. Hết quyền học / mã hết hạn", "Cần Postgres thật (full_db)", "backend/routers/reading_student.py:1409", "Chưa đo"),
-        ("Reading", "H. Mở lượt mới cùng đề ở thẻ khác", "Cần Postgres thật (full_db); xem thêm dòng 880 nếu trùng cặp phòng", "backend/routers/reading_student.py:1409", "Chưa đo"),
-        ("Reading", "K. Bật bảo trì sau khi đã bắt đầu", "Chặn mở mới Cố ý (spec 0067 FR-016); lưu/nộp lượt đang mở cần PG", "backend/routers/reading_student.py:1467", "Chưa đo"),
-        # Listening (A, G, H, K chưa đo)
-        ("Listening", "A. Quá giờ làm bài (trong gia hạn)", "Cần Postgres thật (full_db)", "backend/routers/listening/attempts.py:1813", "Chưa đo"),
-        ("Listening", "A. Quá giờ làm bài (vừa qua gia hạn)", "Cần Postgres thật (full_db)", "backend/routers/listening/attempts.py:1813", "Chưa đo"),
-        ("Listening", "A. Quá giờ làm bài (hôm sau)", "Cần Postgres thật (full_db)", "backend/routers/listening/attempts.py:1813", "Chưa đo"),
-        ("Listening", "G. Hết quyền học / mã hết hạn", "Cần Postgres thật (full_db)", "backend/routers/listening/attempts.py:472", "Chưa đo"),
-        ("Listening", "H. Mở lượt mới cùng đề ở thẻ khác", "Cần Postgres thật (full_db); xem thêm dòng 880 nếu trùng cặp phòng", "backend/routers/listening/attempts.py:472", "Chưa đo"),
-        ("Listening", "K. Bật bảo trì sau khi đã bắt đầu", "Chặn mở mới Cố ý (spec 0067 FR-016); lưu/nộp lượt đang mở cần PG", "backend/routers/listening/attempts.py:571", "Chưa đo"),
-        # Writing tự luyện (A, E, F, G, H, K)
-        ("Writing tự luyện", "A. Quá giờ làm bài (hôm sau, không giới hạn giờ)", "Cần Postgres thật (full_db, mig 515)", "backend/services/writing_self_practice.py:1279", "Chưa đo"),
-        ("Writing tự luyện", "E. Đề bị ẩn (is_active=false)", "Cần Postgres thật (full_db, mig 515)", "backend/services/writing_self_practice.py:489", "Chưa đo"),
-        ("Writing tự luyện", "E. Đề đặt exam_only=true", "Cần Postgres thật (full_db, mig 515)", "backend/services/writing_self_practice.py:489", "Chưa đo"),
-        ("Writing tự luyện", "F. Đổi đáp án/dữ kiện Task 1 giữa lượt", "Cần Postgres thật (full_db, mig 515; chỉ dòng nop mới Chấm sai đề)", "backend/services/writing_self_practice.py:1279", "Chưa đo"),
-        ("Writing tự luyện", "G. Hết quyền học / mã hết hạn", "Không có cầu nối bài giao (FR-001); cần PG xác nhận", "backend/services/writing_self_practice.py:285", "Chưa đo"),
-        ("Writing tự luyện", "H. Mở lượt mới cùng đề ở thẻ khác", "Cần Postgres thật (full_db, mig 515)", "backend/routers/writing_student.py:3487", "Chưa đo"),
-        ("Writing tự luyện", "K. Bật bảo trì sau khi đã bắt đầu", "Chặn mở mới Cố ý (spec 0067 FR-016); lưu/nộp lượt đang mở cần PG", "backend/routers/writing_student.py:3495", "Chưa đo"),
-    ]
-    for phong, su_kien, spec_note, loc, base_label in specs:
-        for cmd in ("luu", "nop", "mo_lai", "xem_ket_qua"):
+    for skill, event in RL_DOT2_EVENTS:
+        phong = skill.capitalize()
+        for cmd in CMDS:
+            loc = {
+                ("reading", "luu"): "backend/routers/reading_student.py:2474",
+                ("reading", "mo_lai"): "backend/routers/reading_student.py:1197",
+                ("reading", "nop"): "backend/routers/reading_student.py:1715",
+                ("reading", "xem_ket_qua"): "backend/routers/reading_student.py:2142",
+                ("listening", "luu"): "backend/routers/listening/attempts.py:1282",
+                ("listening", "mo_lai"): "backend/routers/listening/attempts.py:269",
+                ("listening", "nop"): "backend/routers/listening/attempts.py:1815",
+                ("listening", "xem_ket_qua"): "backend/routers/listening/attempts.py:2318",
+            }[(skill, cmd)]
             rows.append(_row(
-                phong=phong,
-                su_kien=su_kien,
-                lenh_goi=cmd,
-                ma_http="chua_do",
-                ma_loi="SHMMNI_32",
-                cau_tra_ve=pg_reason,
-                bang_con_du_lieu="chưa đo trên PG",
-                route_lay_lai=(
-                    "GET /api/reading/test/{test_id}/attempts/in-progress" if phong == "Reading"
-                    else ("GET /api/listening/tests/attempts/{id}" if phong == "Listening"
-                          else "GET /api/writing/self-practice/sessions/{id}/submission")
-                ),
-                cham_theo_de="chưa đo trên PG",
-                giao_vien_thay="không áp dụng (tự luyện)" if phong == "Writing tự luyện" else "chưa đo trên PG",
-                man_viet_hien_de="không áp dụng" if phong != "Writing tự luyện" else "chưa đo trên PG",
-                spec_quyet_dinh=spec_note,
-                tep_dong=loc,
-                ket_luan=base_label,
+                phong=phong, su_kien=event, lenh_goi=cmd, ma_http="chua_do", ma_loi="SHMMNI_32",
+                cau_tra_ve=reason, bang_con_du_lieu="chưa đo trên PG",
+                route_lay_lai="GET /api/reading/test/{test_id}/boot" if skill == "reading" else "GET /api/listening/tests/{id}/attempts/in-progress",
+                cham_theo_de="chưa đo trên PG", giao_vien_thay="không áp dụng (tự luyện)",
+                man_viet_hien_de="không áp dụng", spec_quyet_dinh="không điền dự đoán; chờ TEST_PG_URL",
+                tep_dong=loc, ket_luan="Chưa đo",
+            ))
+    for event in SP_DOT2_EVENTS:
+        for cmd in CMDS:
+            loc = {
+                "luu": "backend/routers/writing_student.py:3510",
+                "mo_lai": "backend/routers/writing_student.py:3499",
+                "nop": "backend/services/writing_self_practice.py:1279",
+                "xem_ket_qua": "backend/routers/writing_student.py:3551",
+            }[cmd]
+            rows.append(_row(
+                phong="Writing tự luyện", su_kien=event, lenh_goi=cmd, ma_http="chua_do", ma_loi="SHMMNI_32",
+                cau_tra_ve=reason, bang_con_du_lieu="chưa đo trên PG",
+                route_lay_lai="GET /api/writing/self-practice/sessions/{id}",
+                cham_theo_de="chưa đo trên PG", giao_vien_thay="không áp dụng (tự luyện)",
+                man_viet_hien_de="chưa đo trên PG", spec_quyet_dinh="không điền dự đoán; chờ TEST_PG_URL",
+                tep_dong=loc, ket_luan="Chưa đo",
             ))
     return rows
 
@@ -522,9 +542,18 @@ def _collect_dot2_tsv() -> str:
             rows.extend(v_rows)
         finally:
             mp.undo()
-    rows.extend(_unmeasured_dot2_pg_rows())
+
+    if pg_ready():
+        for skill, event in RL_DOT2_EVENTS:
+            rows.extend(rows_for(skill, event, False, _measure_rl_dot2(skill, event)))
+        for event in SP_DOT2_EVENTS:
+            rows.extend(_sp_rows(event, _measure_sp_dot2(event)))
+    else:
+        rows.extend(_unmeasured_pg_rows())
 
     buf = io.StringIO()
+    for line in HOW_TO_RUN_HEADER:
+        buf.write(line + "\n")
     writer = csv.DictWriter(buf, fieldnames=TSV_COLUMNS, delimiter="\t", lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
@@ -535,9 +564,9 @@ def test_dot2_tsv_deterministic_two_runs():
     first = _collect_dot2_tsv()
     second = _collect_dot2_tsv()
     assert first == second
-    lines = [ln for ln in first.splitlines() if ln.strip()]
-    # header + Writing giao (5*4 + 1*5 = 25) + 19*4 (R/L/SP PG) = 1 + 25 + 76 = 102
-    assert len(lines) == 102
+    data_lines = [ln for ln in first.splitlines() if ln.strip() and not ln.startswith("#")]
+    # header + Writing giao (5*4 + 1*5 = 25) + 12*4 (R/L) + 7*4 (Writing tự luyện) = 1 + 25 + 48 + 28 = 102
+    assert len(data_lines) == 102
 
 
 if __name__ == "__main__":
