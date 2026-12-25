@@ -3,6 +3,8 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  START_BANDS,
+  bandOptions,
   goalPayload,
   hasActiveOnlineCourse,
   hasClass,
@@ -53,5 +55,24 @@ describe('start flow model', () => {
     assert.deepEqual(goalPayload({ band: '6.5', examDate: '' }), { target_band: 6.5 });
     assert.deepEqual(goalPayload({ band: '9.5', examDate: '2027-03-01' }), { exam_date: '2027-03-01' });
     assert.deepEqual(goalPayload({ band: '7.0', examDate: '2027-13-45' }), { target_band: 7 });
+  });
+
+  test('against a saved goal: only what changed, and an emptied date is null', () => {
+    const saved = { band: '6.5', examDate: '2027-03-20' };
+    assert.deepEqual(goalPayload(saved, saved), {});
+    assert.deepEqual(goalPayload({ band: '6.5', examDate: '' }, saved), { exam_date: null });
+    assert.deepEqual(goalPayload({ band: '7.0', examDate: '2027-04-01' }, saved), { target_band: 7, exam_date: '2027-04-01' });
+    assert.deepEqual(goalPayload({ band: '', examDate: '2027-03-20' }, saved), {});
+    assert.deepEqual(goalPayload({ band: '9.0', examDate: '' }, { band: '9.0', examDate: '' }), {});
+    assert.deepEqual(goalPayload({ band: '6.5', examDate: '12027-03-20' }, saved), {});
+  });
+
+  test('band choices: a saved band outside them joins in order; null leaves the blank out', () => {
+    const values = (saved, empty) => bandOptions(saved, empty).map((o) => o.value);
+    assert.deepEqual(bandOptions('', 'Chưa biết')[0], { value: '', label: 'Chưa biết' });
+    assert.deepEqual(values('', 'x'), ['', ...START_BANDS]);
+    assert.deepEqual(values('9.0', null), [...START_BANDS, '9.0']);
+    assert.deepEqual(values('3.5', null), ['3.5', ...START_BANDS]);
+    assert.deepEqual(values('6.5', null), [...START_BANDS]);
   });
 });
