@@ -101,7 +101,7 @@ check('card giữ đúng player origin và dictation destination',
   (await page.locator('[data-test-id="mini-draft"] .lt-card-cta').first().getAttribute('href'))
       === '/core-player/launch?surface=listening_test&id=mini-draft&from=mini'
     && (await page.locator('[data-test-id="mini-draft"] .lt-card-cta').nth(1).getAttribute('href'))
-      === '/core-player/launch?surface=listening_dictation&test_id=mini-draft');
+      === '/core-player/launch?surface=listening_dictation&test_id=mini-draft&from=mini');
 
 await page.getByRole('button', { name: 'Đã luyện', exact: true }).click();
 check('lọc Đã luyện chỉ giữ attempt đã submitted',
