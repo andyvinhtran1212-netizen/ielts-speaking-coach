@@ -57,17 +57,57 @@ class _Not:
         return self._q
 
 
+def _split_top_level(text: str) -> list[str]:
+    parts, buf, depth = [], [], 0
+    for ch in text:
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and depth:
+            depth -= 1
+        if ch == "," and depth == 0:
+            item = "".join(buf).strip()
+            if item:
+                parts.append(item)
+            buf = []
+        else:
+            buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _sql_param(value):
+    if isinstance(value, dict) or (isinstance(value, list) and any(isinstance(x, dict) for x in value)):
+        return json.dumps(value), "::jsonb"
+    return _value(value), ""
+
+
 class _Query:
     def __init__(self, client, table):
         self._c, self._table = client, _ident(table)
         self._cols, self._where, self._order, self._limit = "*", [], [], None
         self._offset = 0
         self._update, self._count = None, None
+        self._insert, self._upsert, self._delete = None, None, False
+        self._single, self._maybe_single = False, False
 
-    def select(self, columns, count=None):
+    def select(self, columns="*", count=None):
         cols = [c.strip() for c in columns.split(",")]
         self._cols = ", ".join(_ident(c) for c in cols) if columns.strip() != "*" else "*"
         self._count = count
+        return self
+
+    def insert(self, values):
+        self._insert = values
+        return self
+
+    def upsert(self, values, on_conflict=None, ignore_duplicates=False):
+        self._upsert = (values, on_conflict, bool(ignore_duplicates))
+        return self
+
+    def delete(self):
+        self._delete = True
         return self
 
     def update(self, values):
@@ -93,6 +133,45 @@ class _Query:
     def lte(self, c, v):
         return self._op(c, "<=", v)
 
+    def gte(self, c, v):
+        return self._op(c, ">=", v)
+
+    def or_(self, expr: str):
+        clauses = []
+        group_vals = []
+        for raw in _split_top_level(expr):
+            negated = False
+            parts = raw.split(".", 3)
+            if len(parts) == 4 and parts[1] == "not":
+                col, op, val = parts[0], parts[2], parts[3]
+                negated = True
+            elif len(parts) >= 3:
+                col, op, val = parts[0], parts[1], ".".join(parts[2:])
+            else:
+                raise APIError({"code": "XX000", "message": f"Unsupported or_ clause: {raw!r}"})
+            col_sql = _ident(col)
+            if op == "is":
+                assert val in ("null", "true", "false"), f"Unsupported is value in or_: {val!r}"
+                clauses.append(f"{col_sql} IS {'NOT ' if negated else ''}{val.upper()}")
+            elif op == "in":
+                assert val.startswith("(") and val.endswith(")"), f"Unsupported in value in or_: {val!r}"
+                items = [_value(x.strip().strip('"')) for x in val[1:-1].split(",") if x.strip()]
+                clauses.append(f"{'NOT ' if negated else ''}({col_sql} = ANY({{}}))")
+                group_vals.append(items)
+            else:
+                ops = {"eq": "=", "neq": "<>", "lt": "<", "gt": ">", "lte": "<=", "gte": ">=", "ilike": "ILIKE"}
+                if op not in ops:
+                    raise APIError({"code": "XX000", "message": f"Unsupported or_ op: {op!r}"})
+                sql_op = ops[op]
+                if negated:
+                    clauses.append(f"NOT ({col_sql} {sql_op} {{}})")
+                else:
+                    clauses.append(f"{col_sql} {sql_op} {{}}")
+                group_vals.append(_value(val))
+        if clauses:
+            self._where.append(("(" + " OR ".join(clauses) + ")", tuple(group_vals)))
+        return self
+
     def ilike(self, c, v):
         return self._op(c, "ILIKE", v)
 
@@ -101,16 +180,29 @@ class _Query:
         return self
 
     def is_(self, c, value):
-        assert value == "null"
-        self._where.append((f"{_ident(c)} IS NULL", None))
+        assert value in ("null", "true", "false"), f"Unsupported is_ value: {value!r}"
+        self._where.append((f"{_ident(c)} IS {value.upper()}", None))
         return self
 
     @property
     def not_(self):
         return _Not(self)
 
-    def order(self, column, desc=False):
-        self._order.append(f"{_ident(column)} {'DESC' if desc else 'ASC'}")
+    def order(self, column, desc=False, nullsfirst=None):
+        clause = f"{_ident(column)} {'DESC' if desc else 'ASC'}"
+        if nullsfirst is True:
+            clause += " NULLS FIRST"
+        elif nullsfirst is False:
+            clause += " NULLS LAST"
+        self._order.append(clause)
+        return self
+
+    def single(self):
+        self._single = True
+        return self
+
+    def maybe_single(self):
+        self._maybe_single = True
         return self
 
     def limit(self, n):
@@ -124,12 +216,29 @@ class _Query:
     def _sql_where(self, args):
         parts = []
         for template, value in self._where:
-            if value is None and "{}" not in template:
+            if "{}" not in template:
                 parts.append(template)
+            elif isinstance(value, tuple):
+                rendered = template
+                for item in value:
+                    args.append(item)
+                    rendered = rendered.replace("{}", f"${len(args)}", 1)
+                parts.append(rendered)
             else:
                 args.append(value)
                 parts.append(template.format(f"${len(args)}"))
         return (" WHERE " + " AND ".join(parts)) if parts else ""
+
+    def _finish_single(self, data, count=None):
+        if self._single:
+            if len(data) != 1:
+                raise APIError({"code": "PGRST116", "message": f"Expected 1 row, got {len(data)}"})
+            return _Result(data[0], count)
+        if self._maybe_single:
+            if len(data) > 1:
+                raise APIError({"code": "PGRST116", "message": f"Expected <= 1 row, got {len(data)}"})
+            return _Result(data[0] if data else None, count)
+        return _Result(data, count)
 
     def execute(self):
         return self._c.run(self._execute())
@@ -137,15 +246,76 @@ class _Query:
     async def _execute(self):
         con, args = self._c.con, []
         try:
+            if self._insert is not None:
+                batch = self._insert if isinstance(self._insert, list) else [self._insert]
+                if not batch:
+                    return _Result([])
+                cols = [_ident(k) for k in batch[0].keys()]
+                row_sqls = []
+                for item in batch:
+                    placeholders = []
+                    for col in cols:
+                        val, cast = _sql_param(item.get(col))
+                        args.append(val)
+                        placeholders.append(f"${len(args)}{cast}")
+                    row_sqls.append("(" + ", ".join(placeholders) + ")")
+                rows = await con.fetch(
+                    f"INSERT INTO {self._table} ({', '.join(cols)}) VALUES {', '.join(row_sqls)} "
+                    f"RETURNING to_jsonb({self._table})::text AS j",
+                    *args,
+                )
+                return self._finish_single([json.loads(r["j"]) for r in rows])
+            if self._upsert is not None:
+                payload, on_conflict, ignore_duplicates = self._upsert
+                batch = payload if isinstance(payload, list) else [payload]
+                if not batch:
+                    return _Result([])
+                cols = [_ident(k) for k in batch[0].keys()]
+                row_sqls = []
+                for item in batch:
+                    placeholders = []
+                    for col in cols:
+                        val, cast = _sql_param(item.get(col))
+                        args.append(val)
+                        placeholders.append(f"${len(args)}{cast}")
+                    row_sqls.append("(" + ", ".join(placeholders) + ")")
+                conflict_cols = [_ident(c.strip()) for c in (on_conflict or "").split(",") if c.strip()]
+                if conflict_cols:
+                    target = f"({', '.join(conflict_cols)})"
+                    if ignore_duplicates:
+                        action = "DO NOTHING"
+                    else:
+                        upd_cols = [c for c in cols if c not in conflict_cols]
+                        action = (
+                            "DO UPDATE SET " + ", ".join(f"{c} = EXCLUDED.{c}" for c in upd_cols)
+                            if upd_cols else "DO NOTHING"
+                        )
+                    conflict_sql = f" ON CONFLICT {target} {action}"
+                else:
+                    conflict_sql = ""
+                rows = await con.fetch(
+                    f"INSERT INTO {self._table} ({', '.join(cols)}) VALUES {', '.join(row_sqls)}"
+                    f"{conflict_sql} RETURNING to_jsonb({self._table})::text AS j",
+                    *args,
+                )
+                return self._finish_single([json.loads(r["j"]) for r in rows])
+            if self._delete:
+                where = self._sql_where(args)
+                rows = await con.fetch(
+                    f"DELETE FROM {self._table} t{where} RETURNING to_jsonb(t)::text AS j",
+                    *args,
+                )
+                return self._finish_single([json.loads(r["j"]) for r in rows])
             if self._update is not None:
                 sets = []
                 for column, value in self._update.items():
-                    args.append(_value(value))
-                    sets.append(f"{column} = ${len(args)}")
+                    val, cast = _sql_param(value)
+                    args.append(val)
+                    sets.append(f"{column} = ${len(args)}{cast}")
                 where = self._sql_where(args)
                 rows = await con.fetch(f"UPDATE {self._table} t SET {', '.join(sets)}{where} "
                                        f"RETURNING to_jsonb(t)::text AS j", *args)
-                return _Result([json.loads(r["j"]) for r in rows])
+                return self._finish_single([json.loads(r["j"]) for r in rows])
             where = self._sql_where(args)
             order = (" ORDER BY " + ", ".join(self._order)) if self._order else ""
             count = None
@@ -156,7 +326,7 @@ class _Query:
                 limit += f" OFFSET {self._offset}"
             rows = await con.fetch(f"SELECT to_jsonb(s)::text AS j FROM (SELECT {self._cols} FROM {self._table}"
                                    f"{where}{order}{limit}) s", *args)
-            return _Result([json.loads(r["j"]) for r in rows], count)
+            return self._finish_single([json.loads(r["j"]) for r in rows], count)
         except APIError:
             raise
         except Exception as exc:
