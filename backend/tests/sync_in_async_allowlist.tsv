@@ -41,10 +41,8 @@ routers/admin/sessions.py::admin_list_sessions::db.execute	3	G5	Existing inline 
 routers/admin/vocab.py::admin_patch_d1_question::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/sessions.py::admin_rebuild_summary::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/sessions.py::admin_rebuild_summary::routers.admin.sessions._regrade_compute_session_bands	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/sessions.py::admin_rebuild_summary::routers.admin.sessions._regrade_incomplete_response_ids	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/sessions.py::admin_regrade_response::db.execute	3	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/sessions.py::admin_regrade_response::routers.admin.sessions._regrade_compute_session_bands	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/sessions.py::admin_regrade_response::routers.admin.sessions._regrade_incomplete_response_ids	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/sessions.py::admin_regrade_session::db.execute	4	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/sessions.py::admin_regrade_session::routers.admin.sessions._regrade_compute_session_bands	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/sessions.py::admin_regrade_session::routers.admin.sessions._regrade_incomplete_response_ids	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
