@@ -160,11 +160,10 @@ describe.each(PAGES)('$page prompt bank', ({ page, settled, view }) => {
   it("still opens with today's turns used up, and when the bank is empty", async () => {
     replies[BANK] = { enabled: true, prompts: [] };
     replies[ELIGIBILITY] = eligibility([session()], { used: 3, remaining: 0 });
-    // The old page hides the tab of an empty bank, so its block is in a hidden panel.
+    // The old page hides the tab button of an empty bank; a link to the bank still shows it.
     mount();
-    await screen.findByText(TITLE);
-    openRow(screen.getByText(TITLE).closest('section')!.querySelector('details')!);
-    await waitFor(() => expect(Array.from(document.querySelectorAll('textarea')).some((area) => area.value === TEXT)).toBe(true));
+    openRow(await row());
+    await waitFor(() => expect(box()?.value).toBe(TEXT));
   });
 
   it('a failed read can be tried again from the keyboard', async () => {
