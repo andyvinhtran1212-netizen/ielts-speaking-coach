@@ -800,6 +800,18 @@ async def grade_response_endpoint(
             raise
         except Exception as e:
             logger.error("[grading] Whisper thất bại: %s", e)
+            failed_attempts = getattr(e, "stt_attempts", None)
+            if failed_attempts:
+                from services.whisper import record_stt_usage_attempts
+                record_stt_usage_attempts(
+                    ai_usage_logger,
+                    attempts=failed_attempts,
+                    user_id=user_id,
+                    session_id=session_id,
+                    operation="transcribe_response",
+                    resource_type="question",
+                    resource_id=question_id,
+                )
             _mark_session_error(session_id, "stt_failed", "whisper", str(e))
             credit_release_reason = "stt_failed"
             # Mục 28 (B4): don't leak the provider name or the raw exception to the
@@ -811,7 +823,9 @@ async def grade_response_endpoint(
         transcript: str       = stt.get("transcript", "").strip()
         duration_sec: float   = stt.get("duration_seconds", 0.0)
         confidence: float     = stt.get("confidence", 0.0)
-        transcript_model: str = stt.get("transcript_model", "whisper-1")
+        transcript_model: str = stt.get("transcript_model") or ""
+        if not transcript_model:
+            logger.error("[stt] missing transcript_model in STT result session=%s", session_id)
         stt_segments: list    = stt.get("segments", [])
         # audit #8 — measured pause/rate from word timestamps (None unless the
         # SPEAKING_WORD_TIMESTAMPS_ENABLED flag produced a `words` list).
@@ -822,21 +836,20 @@ async def grade_response_endpoint(
             len(transcript), duration_sec, confidence, len(stt_segments),
         )
 
-        # Log Whisper usage (best-effort)
-        ai_usage_logger.schedule_usage_log(ai_usage_logger.log_whisper_async(
+        # Log Whisper usage (best-effort; one row per attempt, failed primary = 0s/0$)
+        from services.whisper import record_stt_usage_attempts
+        record_stt_usage_attempts(
+            ai_usage_logger,
+            attempts=stt.get("attempts") or [],
             user_id=user_id,
             session_id=session_id,
-            model=transcript_model,
-            audio_seconds=duration_sec,
-            feature="speaking_stt",
             operation="transcribe_response",
-            latency_ms=stt_latency_ms,
-            # The response row is created only after the duration/reliability
-            # gates below.  At STT time the question is the stable resource
-            # available for correlation; session_id keeps the attempt context.
             resource_type="question",
             resource_id=question_id,
-        ))
+            fallback_model=transcript_model,
+            fallback_audio_seconds=duration_sec,
+            fallback_latency_ms=stt_latency_ms,
+        )
 
         # Reject known short takes before archival; paid STT usage stays logged.
         step = "duration_check"

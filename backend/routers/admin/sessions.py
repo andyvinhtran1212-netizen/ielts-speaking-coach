@@ -598,17 +598,37 @@ async def _run_regrade_response(
         except ModelRetiredError as e:
             logger.error("[admin] regrade STT model retired response=%s: %s", response_id, e)
             raise HTTPException(502, f"Response {response_id}: dịch vụ nhận dạng giọng nói tạm ngừng.") from None
+        except Exception as e:
+            logger.error("[admin] regrade STT failed response=%s: %s", response_id, e)
+            failed_attempts = getattr(e, "stt_attempts", None)
+            if failed_attempts:
+                from services.whisper import record_stt_usage_attempts
+                record_stt_usage_attempts(
+                    ai_usage_logger,
+                    attempts=failed_attempts,
+                    user_id=user_id,
+                    session_id=resp["session_id"],
+                    operation="admin_retranscribe_response",
+                    resource_type="response",
+                    resource_id=response_id,
+                )
+            raise HTTPException(502, f"Response {response_id}: dịch vụ nhận dạng giọng nói tạm ngừng. Vui lòng thử lại.") from None
         transcript = stt.get("transcript", "").strip()
-        ai_usage_logger.schedule_usage_log(ai_usage_logger.log_whisper_async(
+        transcript_model = stt.get("transcript_model") or ""
+        if not transcript_model:
+            logger.error("[stt] missing transcript_model in admin regrade response=%s", response_id)
+        from services.whisper import record_stt_usage_attempts
+        record_stt_usage_attempts(
+            ai_usage_logger,
+            attempts=stt.get("attempts") or [],
             user_id=user_id,
             session_id=resp["session_id"],
-            model=stt.get("transcript_model", "whisper-1"),
-            audio_seconds=stt.get("duration_seconds", 0.0),
-            feature="speaking_stt",
             operation="admin_retranscribe_response",
             resource_type="response",
             resource_id=response_id,
-        ))
+            fallback_model=transcript_model,
+            fallback_audio_seconds=stt.get("duration_seconds", 0.0),
+        )
         if not transcript:
             raise HTTPException(422, f"Response {response_id}: Whisper không nhận dạng được giọng nói")
         word_count = len(transcript.split())

@@ -29,16 +29,18 @@ Test:
 """
 
 from dataclasses import dataclass
+import asyncio
 import io
 import logging
 import math
 import os
 import subprocess
 import tempfile
+import time
 import uuid
 
 import httpx
-from openai import AsyncOpenAI
+from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
 
 from config import settings
 from services.model_retirement import ModelRetiredError, guard_model
@@ -127,6 +129,189 @@ _STT_TIMEOUT_SECONDS = 120.0
 def _stt_model() -> str:
     """The configured STT model (audit 2026-07-02, finding #5). Default whisper-1."""
     return (getattr(settings, "WHISPER_STT_MODEL", "") or "whisper-1").strip()
+
+
+def _fallback_stt_model() -> str:
+    """Optional single-shot fallback STT model (default empty = disabled)."""
+    return (getattr(settings, "STT_FALLBACK_MODEL", "") or "").strip()
+
+
+def _error_code_for_stt(exc: Exception) -> str:
+    if isinstance(exc, APIStatusError):
+        return f"http_{exc.status_code}"
+    if isinstance(exc, (APITimeoutError, TimeoutError, asyncio.TimeoutError)):
+        return "timeout"
+    if isinstance(exc, APIConnectionError):
+        return "connection_error"
+    return type(exc).__name__
+
+
+def _should_fallback_stt(exc: Exception) -> bool:
+    """Fallback once on transient 5xx / timeout / connection errors; never on 4xx or config errors."""
+    if isinstance(exc, (ModelRetiredError, UnknownSTTModelError, ValueError)):
+        return False
+    if isinstance(exc, APIStatusError):
+        return exc.status_code >= 500
+    return isinstance(exc, (APITimeoutError, APIConnectionError, TimeoutError, asyncio.TimeoutError))
+
+
+async def _create_with_budget(
+    client,
+    req_kwargs: dict,
+    *,
+    use_fallback_budget: bool,
+    deadline_mono: float,
+):
+    if not use_fallback_budget:
+        return await client.audio.transcriptions.create(**req_kwargs)
+    remaining = deadline_mono - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("STT fallback deadline exhausted")
+    call_client = (
+        client.with_options(max_retries=0, timeout=remaining)
+        if hasattr(client, "with_options")
+        else client
+    )
+    return await asyncio.wait_for(
+        call_client.audio.transcriptions.create(**req_kwargs),
+        timeout=remaining,
+    )
+
+
+async def _run_stt_with_fallback(
+    client,
+    primary_model: str,
+    primary_cap: STTCapability,
+    file_factory,
+    *,
+    want_words: bool,
+    probe_duration_fn,
+) -> tuple[str, STTCapability, object, bool, float, list[dict]]:
+    """Run primary STT, falling back at most once to ``STT_FALLBACK_MODEL``.
+
+    When ``STT_FALLBACK_MODEL`` is set, both attempts run with ``max_retries=0``
+    and share a single 120 s wall-clock deadline. Never falls back on 4xx or
+    invalid/retired fallback models. Failed attempts are recorded with
+    ``audio_seconds=0.0`` and ``status="error"`` (never double-billed).
+    """
+    fallback_model = _fallback_stt_model()
+    use_fallback_budget = bool(fallback_model)
+    deadline_mono = time.monotonic() + _STT_TIMEOUT_SECONDS
+    attempts: list[dict] = []
+
+    async def _invoke(model: str, cap: STTCapability):
+        use_words = want_words and cap.supports_timestamp_granularities
+        kwargs = _build_transcription_kwargs(model, file_factory(), want_words=use_words)
+        started = time.monotonic()
+        try:
+            resp = await _create_with_budget(
+                client,
+                kwargs,
+                use_fallback_budget=use_fallback_budget,
+                deadline_mono=deadline_mono,
+            )
+        except Exception as exc:
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            attempts.append({
+                "model": model,
+                "status": "error",
+                "error_code": _error_code_for_stt(exc),
+                "latency_ms": elapsed_ms,
+                "audio_seconds": 0.0,
+            })
+            raise
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        dur: float = getattr(resp, "duration", 0.0) or 0.0
+        if dur <= 0:
+            dur = probe_duration_fn(model)
+        dur_rounded = round(dur, 2)
+        attempts.append({
+            "model": model,
+            "status": "success",
+            "error_code": None,
+            "latency_ms": elapsed_ms,
+            "audio_seconds": dur_rounded,
+        })
+        return resp, use_words, dur_rounded
+
+    try:
+        resp, used_words, dur = await _invoke(primary_model, primary_cap)
+        return primary_model, primary_cap, resp, used_words, dur, attempts
+    except Exception as primary_exc:
+        if not fallback_model or fallback_model == primary_model or not _should_fallback_stt(primary_exc):
+            setattr(primary_exc, "stt_attempts", attempts)
+            raise
+        try:
+            fb_cap = _guard_stt_model(fallback_model)
+        except Exception as fb_guard_exc:
+            logger.error(
+                "[stt] fallback_skipped primary=%s fallback=%s reason=%s",
+                primary_model, fallback_model, fb_guard_exc,
+            )
+            setattr(primary_exc, "stt_attempts", attempts)
+            raise primary_exc
+        logger.warning(
+            "[stt] fallback_attempt primary=%s fallback=%s error=%s",
+            primary_model, fallback_model, _error_code_for_stt(primary_exc),
+        )
+        try:
+            resp, used_words, dur = await _invoke(fallback_model, fb_cap)
+            return fallback_model, fb_cap, resp, used_words, dur, attempts
+        except Exception as fb_exc:
+            setattr(fb_exc, "stt_attempts", attempts)
+            raise
+
+
+def record_stt_usage_attempts(
+    ai_usage_logger,
+    *,
+    attempts: list[dict],
+    user_id: str | None,
+    session_id: str | None,
+    operation: str,
+    resource_type: str,
+    resource_id: str | None,
+    fallback_model: str | None = None,
+    fallback_audio_seconds: float = 0.0,
+    fallback_latency_ms: int | None = None,
+) -> None:
+    """Schedule one AI usage ledger row per STT attempt (no grading_events writes).
+
+    Failed primary attempts always record ``audio_seconds=0.0`` (zero cost) and
+    ``status="error"`` with ``error_code`` so one recording is never billed twice.
+    """
+    rows = attempts or (
+        [{
+            "model": fallback_model,
+            "status": "success",
+            "error_code": None,
+            "latency_ms": fallback_latency_ms,
+            "audio_seconds": fallback_audio_seconds,
+        }]
+        if fallback_model
+        else []
+    )
+    for att in rows:
+        is_error = att.get("status") == "error"
+        extra: dict = {
+            "feature": "speaking_stt",
+            "operation": operation,
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+        }
+        if att.get("latency_ms") is not None:
+            extra["latency_ms"] = att["latency_ms"]
+        if is_error:
+            extra["status"] = "error"
+            if att.get("error_code"):
+                extra["error_code"] = att["error_code"]
+        ai_usage_logger.schedule_usage_log(ai_usage_logger.log_whisper_async(
+            user_id=user_id,
+            session_id=session_id,
+            model=att["model"],
+            audio_seconds=0.0 if is_error else float(att.get("audio_seconds") or 0.0),
+            **extra,
+        ))
 
 
 def _response_format_for(model: str) -> str:
@@ -292,23 +477,28 @@ async def transcribe_audio(audio_file_path: str) -> dict:
     enforce_ai_kill_switch("speaking_stt")
 
     model = _stt_model()
-    _guard_stt_model(model)
+    cap = _guard_stt_model(model)
 
     client = _get_client()
 
     logger.info("Whisper: bắt đầu transcribe %s", audio_file_path)
 
     with open(audio_file_path, "rb") as f:
-        req_kwargs = _build_transcription_kwargs(model, f)
-        response = await client.audio.transcriptions.create(**req_kwargs)
+        def _file_arg():
+            f.seek(0)
+            return f
+
+        used_model, _used_cap, response, _used_words, duration_seconds, attempts = await _run_stt_with_fallback(
+            client,
+            model,
+            cap,
+            _file_arg,
+            want_words=False,
+            probe_duration_fn=lambda m: _probe_duration_seconds(path=audio_file_path, model=m),
+        )
 
     # ── Extract transcript ─────────────────────────────────────────────────────
     transcript = response.text.strip() if response.text else ""
-
-    # ── Extract duration (ffprobe fallback for non-verbose_json models) ─────────
-    duration_seconds: float = getattr(response, "duration", 0.0) or 0.0
-    if duration_seconds <= 0:
-        duration_seconds = _probe_duration_seconds(path=audio_file_path, model=model)
 
     # ── Extract language ───────────────────────────────────────────────────────
     language: str = getattr(response, "language", "en") or "en"
@@ -320,15 +510,16 @@ async def transcribe_audio(audio_file_path: str) -> dict:
     # Map to [0, 1]: confidence = exp(avg_logprob), clamped to [0, 1].
     segments: list[dict] = _extract_segments(raw_segments)
     confidence: float = _estimate_confidence(raw_segments)
-    _log_missing_reliability_signal(model, segments)
+    _log_missing_reliability_signal(used_model, segments)
 
     result = {
         "transcript":        transcript,
         "duration_seconds":  round(duration_seconds, 2),
         "language":          language,
         "confidence":        round(confidence, 4),
-        "transcript_model":  model,
+        "transcript_model":  used_model,
         "segments":          segments,
+        "attempts":          attempts,
     }
 
     logger.info(
@@ -375,37 +566,38 @@ async def transcribe_from_bytes(audio_bytes: bytes, filename: str = "audio.webm"
     cap = _guard_stt_model(model)
 
     client = _get_client()
-    buffer = io.BytesIO(audio_bytes)
 
     # audit #8 — request word-level timestamps when enabled (verbose_json only).
     # MUST include "segment" too: the API returns ONLY the requested granularities,
     # so asking for word alone would drop response.segments — which the reliability
     # pipeline (classify_reliability / transcript_logprobs) depends on.
-    want_words = settings.SPEAKING_WORD_TIMESTAMPS_ENABLED and cap.supports_timestamp_granularities
-    req_kwargs = _build_transcription_kwargs(model, (filename, buffer), want_words=want_words)
-    response = await client.audio.transcriptions.create(**req_kwargs)
+    want_words = bool(settings.SPEAKING_WORD_TIMESTAMPS_ENABLED)
+    used_model, _used_cap, response, used_words, duration_seconds, attempts = await _run_stt_with_fallback(
+        client,
+        model,
+        cap,
+        lambda: (filename, io.BytesIO(audio_bytes)),
+        want_words=want_words,
+        probe_duration_fn=lambda m: _probe_duration_seconds(audio_bytes=audio_bytes, model=m),
+    )
 
     transcript = response.text.strip() if response.text else ""
-    duration_seconds: float = getattr(response, "duration", 0.0) or 0.0
-    if duration_seconds <= 0:
-        # Non-verbose_json models don't return duration — recover it from the
-        # audio bytes so the FC signal + duration guards still work.
-        duration_seconds = _probe_duration_seconds(audio_bytes=audio_bytes, model=model)
     language: str = getattr(response, "language", "en") or "en"
     raw_segments = getattr(response, "segments", None)
     segments: list[dict] = _extract_segments(raw_segments)
     confidence: float = _estimate_confidence(raw_segments)
-    _log_missing_reliability_signal(model, segments)
-    words: list[dict] = _extract_words(getattr(response, "words", None)) if want_words else []
+    _log_missing_reliability_signal(used_model, segments)
+    words: list[dict] = _extract_words(getattr(response, "words", None)) if used_words else []
 
     result = {
         "transcript":        transcript,
         "duration_seconds":  round(duration_seconds, 2),
         "language":          language,
         "confidence":        round(confidence, 4),
-        "transcript_model":  model,
+        "transcript_model":  used_model,
         "segments":          segments,
         "words":             words,
+        "attempts":          attempts,
     }
 
     logger.info(
