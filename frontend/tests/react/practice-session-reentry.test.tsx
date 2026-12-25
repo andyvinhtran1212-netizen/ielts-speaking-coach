@@ -13,7 +13,7 @@ import { AuthProvider } from '@/lib/auth/auth-provider';
 import { installPracticePlayerController } from '@/lib/practice-player-lifecycle.mjs';
 import { PracticeBootstrapError } from '@/lib/practice-session-bootstrap.mjs';
 
-const runtime = vi.hoisted(() => ({ router: { push: vi.fn(), replace: vi.fn() }, bootstrap: null as any }));
+const runtime = vi.hoisted(() => ({ router: { push: vi.fn(), replace: vi.fn() }, bootstrap: null as any, frame: null as any }));
 vi.mock('next/navigation', () => ({ useRouter: () => runtime.router }));
 vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: any) => <a href={href} {...rest}>{children}</a> }));
 vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
@@ -21,6 +21,13 @@ vi.mock('@/lib/practice-session-bootstrap.mjs', async (original) => ({
   ...await original<typeof import('@/lib/practice-session-bootstrap.mjs')>(),
   loadPracticeBootstrap: vi.fn(async () => { if (runtime.bootstrap instanceof Error) throw runtime.bootstrap; return runtime.bootstrap; }),
 }));
+
+// The room chunk: real by default, held or refused by a test that needs it.
+vi.mock('@/app/(authed-practice)/practice/session/practice-exam-room-frame', async (original) => {
+  const real = await original<any>();
+  await runtime.frame;
+  return real;
+});
 
 const script = readFileSync('public/js/practice.js', 'utf8');
 const session = (id: string) => ({ user: { id, email: null } });
@@ -81,14 +88,35 @@ afterEach(() => {
 function Page({ mode }: { mode: 'visible' | 'hidden' }) {
   return (
     <StrictMode><AuthProvider><Activity mode={mode}>
+      {/* @ts-ignore: the site menu is a custom element. */}
+      <aver-chrome />
       <PracticePageShell player={player.controller} />
       <PracticeFullTestBridge />
       <PracticeSessionBoot />
     </Activity></AuthProvider></StrictMode>
   );
 }
+const menu = () => document.querySelector<HTMLElement>('aver-chrome')!;
 const state = () => player.controller.getStateSnapshot();
 const roomOff = () => { win().__AVER_RUNTIME_CONFIG__ = { examRoomSurfaces: [] }; };
+
+// First in the file: the module factory above waits for `runtime.frame` once.
+it('room on: the old menu is gone before the room arrives and the player waits for the room', async () => {
+  let arrive = () => {};
+  runtime.frame = new Promise<void>((resolve) => { arrive = resolve; });
+  const init = vi.spyOn(win().PracticeApp, 'init');
+  render(<Page mode="visible" />);
+  expect(menu().style.display).toBe('none');
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+  expect(init).not.toHaveBeenCalled();
+  expect(state()).not.toBe('prep');
+  await act(async () => { arrive(); });
+  await waitFor(() => expect(state()).toBe('prep'));
+  expect(init).toHaveBeenCalledTimes(1);
+  expect(init).toHaveBeenCalledWith(expect.objectContaining({ examRoomMode: true }));
+  await waitFor(() => expect(document.body.textContent).toContain('Leave test'));
+  expect(menu().style.display).toBe('none');
+});
 
 it.each(['on', 'off'])('room %s: coming back to a started session loads the page again', async (room) => {
   if (room === 'off') roomOff();
@@ -119,11 +147,30 @@ it.each(['on', 'off'])('room %s: a finished session goes to its result page and 
   expect(reportError).not.toHaveBeenCalled();
 });
 
-it('a session that cannot be opened shows the reason', async () => {
+it('a session that cannot be opened shows the reason under the site menu', async () => {
   runtime.bootstrap = new PracticeBootstrapError('session_not_found', 'Không tìm thấy bài nói này.', { status: 404 });
   render(<Page mode="visible" />);
   await waitFor(() => expect(state()).toBe('error'));
   expect(document.getElementById('state-error')!.textContent).toContain('Không tìm thấy bài nói này.');
+  expect(menu().style.display).toBe('');
+});
+
+it('room off: the menu stays and the player is told so', async () => {
+  roomOff();
+  const init = vi.spyOn(win().PracticeApp, 'init');
+  render(<Page mode="visible" />);
+  expect(menu().style.display).toBe('');
+  await waitFor(() => expect(state()).toBe('prep'));
+  expect(init).toHaveBeenCalledWith(expect.objectContaining({ examRoomMode: false }));
+  expect(menu().style.display).toBe('');
+});
+
+it('leaving the page gives the menu back', () => {
+  const view = render(<Page mode="visible" />);
+  const element = menu();
+  expect(element.style.display).toBe('none');
+  view.unmount();
+  expect(element.style.display).toBe('');
 });
 
 it('result pages replace the finished session in history; other pages are pushed', async () => {

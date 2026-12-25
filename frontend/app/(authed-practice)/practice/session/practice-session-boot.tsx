@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 
 import { useAuth } from '@/lib/auth/auth-provider';
@@ -13,6 +13,7 @@ import {
   PracticeBootstrapError,
   readPracticeSessionId,
 } from '@/lib/practice-session-bootstrap.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 
@@ -41,6 +42,16 @@ function showBootFailure(message: string) {
   document.getElementById('state-error')?.classList.add('active');
 }
 
+const loadExamRoom = () => import('./practice-exam-room-frame');
+
+/** Hides the site menu a room replaces; returns the way to give it back. */
+function hideSiteChrome() {
+  const hidden = Array.from(document.querySelectorAll<HTMLElement>('aver-chrome'))
+    .map((element) => ({ element, display: element.style.display }));
+  hidden.forEach(({ element }) => { element.style.display = 'none'; });
+  return () => { hidden.forEach(({ element, display }) => { element.style.display = display; }); };
+}
+
 export function PracticeSessionBoot() {
   const router = useRouter();
   const { status, user } = useAuth();
@@ -48,6 +59,18 @@ export function PracticeSessionBoot() {
   const ownerUserId = useRef<string | null>(null);
   const started = useRef(false);
   const leftAfterStart = useRef(false);
+  const showSiteChrome = useRef<(() => void) | null>(null);
+
+  // The room takes the menu's place once it opens. Hide the menu before the
+  // first paint and fetch the room now, so the learner never sees the question
+  // under the old menu.
+  useLayoutEffect(() => {
+    if (!examRoomEnabled('speaking')) return undefined;
+    const restore = hideSiteChrome();
+    showSiteChrome.current = restore;
+    void loadExamRoom().catch(() => { /* reported when the boot asks for it */ });
+    return () => { showSiteChrome.current = null; restore(); };
+  }, []);
 
   // Next keeps this page alive after an in-app navigation, refs included, but
   // practice.js was torn down. Coming back needs a fresh load. The empty
@@ -119,13 +142,18 @@ export function PracticeSessionBoot() {
     void bootOnce.current()
       .then(async (bootstrap) => {
         if (!active || started.current) return;
-        started.current = true;
         // EXAMSPEAK-0072 FR-002: the only place the Speaking flag is decided.
         // practice.js reads `bootstrap.examRoomMode === true`; the page shell
         // reads the same value from the player view.
         const examRoomMode = examRoomEnabled('speaking');
+        if (examRoomMode) {
+          await withDeadline(loadExamRoom());
+          if (!active || started.current) return;
+        }
+        started.current = true;
         const player = (window as any).PracticePlayer;
         if (examRoomMode && typeof player?.updateView === 'function') {
+          showSiteChrome.current = null; // The room is up: an error now shows inside it.
           player.updateView('frame', { examRoomMode: true });
         }
         bootstrap = {
@@ -153,6 +181,7 @@ export function PracticeSessionBoot() {
           window.location.replace(error.destination);
           return;
         }
+        showSiteChrome.current?.();
         if (error instanceof PracticeBootstrapError
             && error.code === 'renderer_affinity_mismatch'
             && error.renderer_affinity) {
