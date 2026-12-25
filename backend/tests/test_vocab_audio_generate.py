@@ -8,12 +8,14 @@ gate, require_admin, queues a BackgroundTask), and the job's stamp + reload.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi.testclient import TestClient
 
 import services.tts_audio as ta
 import routers.admin_vocab as av
+from services import model_retirement
 
 _ADMIN_AUTH = {"Authorization": "Bearer fake.admin.jwt"}
 _ADMIN_USER = {"id": "00000000-0000-0000-0000-00000000aaaa", "email": "admin@x"}
@@ -28,7 +30,15 @@ def _client():
 # ── engine dispatch + per-engine path ─────────────────────────────────────
 
 
-def test_synth_sync_openai_uses_openai_client():
+def test_synth_sync_openai_uses_openai_client(monkeypatch):
+    # tts-1 is refused from its shutdown date on, so pin a day before it.
+    class _BeforeTts1Retirement(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            target = datetime(2026, 12, 8, tzinfo=timezone.utc)
+            return target.replace(tzinfo=None) if tz is None else target.astimezone(tz)
+
+    monkeypatch.setattr(model_retirement, "datetime", _BeforeTts1Retirement)
     fake_client = MagicMock()
     fake_client.audio.speech.create.return_value = MagicMock(content=b"ID3-openai")
     with patch("config.settings.OPENAI_API_KEY", "sk-x"), \

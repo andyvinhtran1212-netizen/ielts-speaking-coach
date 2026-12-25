@@ -1174,6 +1174,13 @@ def test_successful_tts1_primary_and_fallback_log_catalog_estimate_cost(monkeypa
 
 
 def test_missing_pricing_and_capped_budget_block_both_tts_and_admin_before_connect_while_cache_stays_readable(monkeypatch):
+    class _BeforeTts1Retirement(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            target = datetime(2026, 12, 8, 0, 0, tzinfo=timezone.utc)
+            return target.replace(tzinfo=None) if tz is None else target.astimezone(tz)
+
+    monkeypatch.setattr(mr, "datetime", _BeforeTts1Retirement)
     connect_async = MagicMock(side_effect=AssertionError("async realtime.connect must not run"))
     connect_sync = MagicMock(side_effect=AssertionError("sync realtime.connect must not run"))
     speech_async = AsyncMock(side_effect=AssertionError("tts-1 async must not run"))
