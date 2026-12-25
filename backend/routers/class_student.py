@@ -1457,6 +1457,114 @@ def _paged_items_of(table: str, apply_filters, columns: str = "*") -> list:
         start += _PAGE
 
 
+class ClassLateNoteResponse(BaseModel):
+    late: bool
+    due_at: Optional[str] = None
+
+
+_LATE_NOTE_SOURCES: dict[str, tuple[str, str, str]] = {
+    "reading": ("reading_test_attempts", "submitted", "submitted_at"),
+    "listening": ("listening_test_attempts", "submitted", "submitted_at"),
+    "speaking": ("sessions", "completed", "completed_at"),
+}
+
+
+def _compute_late_note_sync(user_id: str, kind: str, attempt_id: str) -> ClassLateNoteResponse:
+    """Mục 929 · D-1202: chỉ đọc để báo kết quả nộp sau hạn không được lớp ghi nhận."""
+    if kind == "writing":
+        return ClassLateNoteResponse(late=False, due_at=None)
+    table, done_status, ts_col = _LATE_NOTE_SOURCES[kind]
+    rows = (
+        supabase_admin.table(table)
+        .select(f"id, user_id, status, {ts_col}, class_assignment_item_id, sitting_id")
+        .eq("id", attempt_id)
+        .limit(1)
+        .execute()
+        .data
+    ) or []
+    if not rows or str(rows[0].get("user_id") or "") != user_id:
+        raise HTTPException(status_code=404, detail="Không tìm thấy lượt làm bài.")
+    attempt = rows[0]
+    if attempt.get("sitting_id"):
+        return ClassLateNoteResponse(late=False, due_at=None)
+    if attempt.get("status") != done_status:
+        return ClassLateNoteResponse(late=False, due_at=None)
+    item_id = attempt.get("class_assignment_item_id")
+    if not item_id:
+        return ClassLateNoteResponse(late=False, due_at=None)
+    submitted_dt = _at(attempt.get(ts_col))
+    if submitted_dt is None:
+        return ClassLateNoteResponse(late=False, due_at=None)
+
+    item_rows = (
+        supabase_admin.table("class_assignment_items")
+        .select("id, assignment_id, submitted_at")
+        .eq("id", item_id)
+        .limit(1)
+        .execute()
+        .data
+    ) or []
+    if not item_rows:
+        return ClassLateNoteResponse(late=False, due_at=None)
+    item = item_rows[0]
+    if item.get("submitted_at"):
+        return ClassLateNoteResponse(late=False, due_at=None)
+
+    assignment_rows = (
+        supabase_admin.table("class_assignments")
+        .select("id, due_at, status")
+        .eq("id", item["assignment_id"])
+        .limit(1)
+        .execute()
+        .data
+    ) or []
+    if not assignment_rows:
+        return ClassLateNoteResponse(late=False, due_at=None)
+    due_raw = assignment_rows[0].get("due_at")
+    due_dt = _at(due_raw)
+    if due_dt is None:
+        return ClassLateNoteResponse(late=False, due_at=None)
+    if submitted_dt <= due_dt:
+        return ClassLateNoteResponse(late=False, due_at=due_raw)
+
+    others = _paged_items_of(
+        table,
+        lambda q: (
+            q.eq("user_id", user_id)
+            .eq("class_assignment_item_id", item_id)
+            .eq("status", done_status)
+        ),
+        columns=f"id, {ts_col}",
+    )
+    for other in others:
+        if str(other.get("id") or "") == str(attempt_id):
+            continue
+        other_dt = _at(other.get(ts_col))
+        if other_dt is not None and other_dt <= due_dt:
+            return ClassLateNoteResponse(late=False, due_at=due_raw)
+    return ClassLateNoteResponse(late=True, due_at=due_raw)
+
+
+@router.get("/late-note", response_model=ClassLateNoteResponse)
+async def get_class_late_note(
+    kind: Literal["reading", "listening", "speaking", "writing"],
+    attempt_id: str,
+    response: Response,
+    authorization: str | None = Header(default=None),
+):
+    """Báo lượt làm bài lớp có nộp sau hạn mà chưa được ghi nhận vào sổ lớp hay không."""
+    response.headers["Cache-Control"] = "private, no-store"
+    auth_user = await get_supabase_user(authorization)
+    user_id = str(auth_user["id"])
+    try:
+        return await asyncio.to_thread(_compute_late_note_sync, user_id, kind, attempt_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("[class] late-note read failed user=%s kind=%s: %s", user_id, kind, exc)
+        raise HTTPException(status_code=500, detail="Không kiểm tra được hạn nộp bài lớp.") from exc
+
+
 def _reread_items(student_id: str, item_ids: list) -> list:
     """Re-read the student's items after a reconciliation wrote to them.
 

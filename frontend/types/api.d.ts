@@ -3397,6 +3397,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/class/late-note": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Class Late Note
+         * @description Báo lượt làm bài lớp có nộp sau hạn mà chưa được ghi nhận vào sổ lớp hay không.
+         */
+        get: operations["get_class_late_note_api_class_late_note_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/advanced-vocab/hints/{code}": {
         parameters: {
             query?: never;
@@ -18936,6 +18956,13 @@ export interface components {
              * @enum {string}
              */
             renderer_affinity: "legacy" | "next";
+        };
+        /** ClassLateNoteResponse */
+        ClassLateNoteResponse: {
+            /** Late */
+            late: boolean;
+            /** Due At */
+            due_at?: string | null;
         };
         /** ClassWeekOut */
         ClassWeekOut: {
@@ -36163,6 +36190,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_class_late_note_api_class_late_note_get: {
+        parameters: {
+            query: {
+                kind: "reading" | "listening" | "speaking" | "writing";
+                attempt_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassLateNoteResponse"];
                 };
             };
             /** @description Validation Error */
