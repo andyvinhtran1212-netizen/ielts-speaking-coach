@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, Suspense, createContext, type ComponentProps, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, Suspense, createContext, type ComponentProps, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
@@ -35,7 +35,6 @@ import { formatReadingPassage } from '@/lib/reading-passage-presentation.mjs';
 import {
   addSpan,
   buildScopeRanges,
-  clearHighlightStore,
   findSpanIndexAt,
   nodeOffsetToCharOffset,
   rangeToOffsets,
@@ -47,11 +46,13 @@ import {
   type HighlightSpan,
   type HighlightStore,
 } from '@/lib/reading-highlight-model.mjs';
+import { clearReadingMarks, type ReadingNote } from '@/lib/reading-notes-model.mjs';
 import { numberedBlankPattern, plainDiagramPrompt } from '@/lib/numbered-blank.mjs';
 import { examResultNextStepSummaryVi, examResultOutcomes } from '@/lib/exam-result-outcomes.mjs';
 import { fetchNextReadingTest, type NextReadingTestLink } from '@/lib/next-library-item.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { useMockEmbedAnswers } from '@/lib/use-mock-embed-answers';
+import { collectFlush } from '@/lib/exam-room/collect-flush.mjs';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import { useUnsavedAnswersLeaveGuard } from '@/lib/use-unsaved-answers-leave-guard';
 import { clockTime } from '@/lib/exam-room/submit-guard.mjs';
@@ -64,8 +65,11 @@ import { useFullTestGate, useLiveMockSectionAuthorization } from '@/lib/use-full
 import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
 import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
 import type * as ReadingRoomModule from './reading-exam-room';
+import { ReadingPassageNotes, useReadingNotes, type ReadingPassageNotesHandle } from './reading-passage-notes';
+import noteStyles from './reading-passage-notes.module.css';
 import type { ReadingAskItem } from './reading-exam-room';
 import { readingResultBandCell } from '@/lib/reading-result-band';
+import { focusQuestionControl, questionFocusMode, questionFrame } from '@/lib/focus-question-control.mjs';
 
 type AnswerMap = Map<number, string>;
 type SaveState = Map<number, 'pending' | 'retrying' | 'failed'>;
@@ -81,6 +85,8 @@ function lazyReadingRoomPiece<P extends object>(load: () => Promise<ComponentTyp
 }
 const ReadingExamRoom = lazyReadingRoomPiece<ComponentProps<typeof ReadingRoomModule.ReadingExamRoom>>(
   () => import('./reading-exam-room').then((m) => m.ReadingExamRoom));
+const ReadingRoomScreen = lazyReadingRoomPiece<ComponentProps<typeof ReadingRoomModule.ReadingRoomScreen>>(
+  () => import('./reading-exam-room').then((m) => m.ReadingRoomScreen));
 const ReadingRoomPassword = lazyReadingRoomPiece<ComponentProps<typeof ReadingRoomModule.ReadingRoomPassword>>(
   () => import('./reading-exam-room').then((m) => m.ReadingRoomPassword));
 const ReadingRoomPrestart = lazyReadingRoomPiece<ComponentProps<typeof ReadingRoomModule.ReadingRoomPrestart>>(
@@ -145,6 +151,8 @@ type Attempt = {
   /** EXAMREAD-0067 FR-005: past the time limit plus grace; a missing field means not overdue. */
   submit_deadline_passed?: boolean;
 };
+
+const NO_NOTES: ReadingNote[] = [];
 
 /**
  * The attempt is over for this tab: submitted here or elsewhere, confirmed,
@@ -345,7 +353,7 @@ function QuestionControl({ question, value, onChange, includePrompt = true }: {
   }
 
   if (type === 'mcq_single') {
-    return <div className="exam-q__options">{options.map((option) => {
+    return <div className="exam-q__options" role="radiogroup" aria-label={`Answer ${question.q_num}`}>{options.map((option) => {
       const answer = optionValue(option);
       const prefix = optionPrefix(option);
       return <label className="exam-q__option" key={answer}>
@@ -692,7 +700,7 @@ function GroupedMcqRun({ run, answers, saveStates, flagged, flagReady, onAnswer,
     const ordered = options.map(optionValue).filter((option) => next.has(option)).slice(0, choose);
     run.forEach((question, index) => onAnswer(question.q_num, ordered[index] || ''));
   };
-  return <article className={`exam-q exam-q--grouped-mcq${selected.size ? ' is-answered' : ''}`} id={`q-${first.q_num}`}>
+  return <article className={`exam-q exam-q--grouped-mcq${selected.size ? ' is-answered' : ''}`} id={`q-${first.q_num}`} data-q-group={run.map((question) => question.q_num).join(' ')}>
     <div className="exam-grouped-mcq__numbers" aria-label={`Questions ${first.q_num} to ${run.at(-1)?.q_num}`}>
       {run.map((question, index) => <span className="exam-q__num" id={index ? `q-${question.q_num}` : undefined} key={question.q_num}>{question.q_num}</span>)}
     </div>
@@ -917,6 +925,7 @@ export function ReadingExamSession() {
     x: number;
     y: number;
     canHighlight: boolean;
+    canNote: boolean;
     clearTarget: { scopeKey: string; offset: number } | null;
   } | null>(null);
   const [highlightVersion, setHighlightVersion] = useState(0);
@@ -977,6 +986,16 @@ export function ReadingExamSession() {
   const questionSaveSeqRef = useRef<Map<number, number>>(new Map());
   const coordinatorRef = useRef<any>(null);
   const collectionFrozenRef = useRef(false);
+  const roomFlushRef = useRef<{ done: Promise<boolean>; cancel: () => void } | null>(null);
+  // Only the new mock room asks for a second send; the old one flushes as before.
+  const flushForRoom = useCallback((resend: boolean): Promise<boolean> | undefined => {
+    roomFlushRef.current?.cancel();
+    roomFlushRef.current = null;
+    if (!resend || !coordinatorRef.current) return coordinatorRef.current?.flush?.();
+    roomFlushRef.current = collectFlush(coordinatorRef.current);
+    return roomFlushRef.current.done;
+  }, []);
+  useEffect(() => () => roomFlushRef.current?.cancel(), []);
   const ownerRef = useRef<string | null>(null);
   const bootKeyRef = useRef<string | null>(null);
   const autoSubmittedRef = useRef(false);
@@ -988,6 +1007,8 @@ export function ReadingExamSession() {
   const closedAttemptIdRef = useRef<string | null>(null);
   const highlightRangesRef = useRef<Range[]>([]);
   const passageScopeRef = useRef<HTMLElement | null>(null);
+  const passageNotesRef = useRef<ReadingPassageNotesHandle | null>(null);
+  const selectionToolsRef = useRef<HTMLDivElement | null>(null);
   const questionScopeRef = useRef<HTMLElement | null>(null);
   const setPassageScopeEl = useCallback((el: HTMLElement | null) => {
     const prev = passageScopeRef.current;
@@ -1893,6 +1914,15 @@ export function ReadingExamSession() {
 
   secureCopyRef.current = secureCopy;
 
+  // FR-014: leaving the page (reload, closed tab) while an answer is not on the server yet,
+  // e.g. offline, keeps it on this device; "Continue" compares it with the server and sends it.
+  useEffect(() => {
+    if (!roomOn || phase === 'results' || phase === 'sealed') return undefined;
+    const keepCopy = () => { secureCopyRef.current?.(); };
+    window.addEventListener('pagehide', keepCopy);
+    return () => window.removeEventListener('pagehide', keepCopy);
+  }, [phase, roomOn]);
+
   // FR-015: answers that failed while this tab was read-only are retried once it is the writer again
   // (the frame reads the attempt from the server first, `reloadFromServer`).
   useEffect(() => {
@@ -2022,22 +2052,27 @@ export function ReadingExamSession() {
       // Freeze before reading the coordinator snapshot. Any edit handled before
       // this message is part of the flush; no edit handled after it can create
       // a new debounce behind the ACK that releases the server sweep.
-      collectionFrozenRef.current = true;
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-      document.body.inert = true;
-      try { await coordinatorRef.current?.flush?.(); } catch {}
+      // `stay`: the learner only opened "Leave test" and may close it again, so
+      // the answers are saved and the paper stays open.
+      const stay = event.data?.stay === true;
+      if (!stay) {
+        collectionFrozenRef.current = true;
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        document.body.inert = true;
+      }
+      try { await flushForRoom(event.data?.resend === true); } catch {}
       const unsaved = coordinatorRef.current?.snapshot?.().size ?? saveStates.size;
-      if (unsaved === 0) setMockFlushed(true);
+      if (unsaved === 0 && !stay) setMockFlushed(true);
       if (event.source) {
         (event.source as WindowProxy).postMessage(
-          { type: 'mock-flushed', section: 'reading', unsaved },
+          { type: 'mock-flushed', section: 'reading', unsaved, ...(stay ? { stay } : {}) },
           window.location.origin,
         );
       }
     };
     window.addEventListener('message', handler);
     return () => window.removeEventListener('message', handler);
-  }, [params?.mockEmbed, saveStates.size]);
+  }, [flushForRoom, params?.mockEmbed, saveStates.size]);
 
   useEffect(() => {
     if (phase !== 'inprogress' || !attempt || params?.mockEmbed || uncalibratedSlowBoot) return undefined;
@@ -2095,7 +2130,9 @@ export function ReadingExamSession() {
   const total = test?.total_questions || test?.questions.length || 0;
   const backHref = params?.adminPreview ? '/admin/mock-exams#test-library' : readingLibraryHref(params?.from, params?.sittingId);
 
-  const jumpToQuestion = (qNum: number) => {
+  // Only the ordinary palette's number, Next and Previous buttons pass `focusMode`.
+  // Part labels and the exam room only scroll.
+  const jumpToQuestion = (qNum: number, focusMode?: 'any' | 'text' | null) => {
     const target = (test?.questions || []).find((question) => question.q_num === qNum);
     if (!target) return;
     setCurrentQuestion(qNum);
@@ -2104,15 +2141,27 @@ export function ReadingExamSession() {
     jumpFrameRef.current = requestAnimationFrame(() => {
       jumpFrameRef.current = null;
       document.getElementById(`q-${qNum}`)?.scrollIntoView?.({ block: 'center' });
+      focusQuestionControl(questionFrame(qNum), qNum, focusMode);
     });
   };
 
-  const moveQuestion = (offset: number) => {
+  const moveQuestion = (offset: number, focusMode?: 'any' | 'text' | null) => {
     const ordered = test?.questions || [];
     const index = Math.max(0, ordered.findIndex((question) => question.q_num === currentQuestion));
     const next = ordered[index + offset];
-    if (next) jumpToQuestion(next.q_num);
+    if (next) jumpToQuestion(next.q_num, focusMode);
   };
+
+  const { scopes: noteScopes, change: changeNotes } = useReadingNotes({
+    owner: params?.adminPreview ? 'preview' : attempt?.attempt_id ?? null,
+    persist: !params?.adminPreview,
+    finished: attemptFinished,
+    active: roomOn && phase === 'inprogress',
+    storage: safeHighlightStorage,
+  });
+  // Time up, submitting, or another tab holds the attempt: notes can be read, not changed.
+  const notesReadOnly = !writeAllowed || phase !== 'inprogress' || submitOutcome !== 'idle'
+    || (!params?.adminPreview && !params?.mockEmbed && !uncalibratedSlowBoot && remaining <= 0);
 
   const isHighlightAttemptClosed = Boolean(
     attempt?.attempt_id
@@ -2165,7 +2214,7 @@ export function ReadingExamSession() {
       || phase === 'sealed';
 
     if (replacedAttemptId) {
-      clearHighlightStore(storage, replacedAttemptId);
+      clearReadingMarks(storage, replacedAttemptId);
       if (highlightLoadedAttemptRef.current === replacedAttemptId) {
         highlightLoadedAttemptRef.current = null;
         highlightStoreRef.current = {};
@@ -2177,7 +2226,7 @@ export function ReadingExamSession() {
     }
 
     if (prevId && prevId !== currId && isCanonicalPhase) {
-      clearHighlightStore(storage, prevId);
+      clearReadingMarks(storage, prevId);
       if (highlightLoadedAttemptRef.current === prevId) {
         highlightLoadedAttemptRef.current = null;
         highlightStoreRef.current = {};
@@ -2188,7 +2237,7 @@ export function ReadingExamSession() {
     if (!currId) return;
 
     if (attemptFinished) {
-      clearHighlightStore(storage, currId);
+      clearReadingMarks(storage, currId);
       highlightStoreRef.current = {};
       highlightRangesRef.current = [];
       highlightLoadedAttemptRef.current = null;
@@ -2270,8 +2319,14 @@ export function ReadingExamSession() {
   }, []);
 
   const offerHighlight = (event: ReactMouseEvent<HTMLElement>) => {
+    offerSelectionTools(event.currentTarget, { x: event.clientX, y: event.clientY + 10 });
+  };
+
+  const offerSelectionTools = (container: HTMLElement | null, at: { x: number; y: number }) => {
     const selection = window.getSelection();
-    if (isHighlightAttemptClosed || !(CSS as any).highlights || !(window as any).Highlight || !selection || !currentPassageKey) {
+    const canPaint = Boolean(typeof CSS !== 'undefined' && (CSS as any).highlights && (window as any).Highlight);
+    // The room's notes do not need the highlight API (Safari before 17.2): only the highlight buttons do.
+    if (isHighlightAttemptClosed || (!canPaint && !roomOn) || !selection || !currentPassageKey) {
       pendingHighlightRef.current = null;
       setSelectionMenu(null);
       return;
@@ -2287,7 +2342,7 @@ export function ReadingExamSession() {
 
     if (hasNonCollapsed) {
       const range = selection.getRangeAt(0);
-      if (!event.currentTarget.contains(range.commonAncestorContainer)) {
+      if (container && !container.contains(range.commonAncestorContainer)) {
         pendingHighlightRef.current = null;
         setSelectionMenu(null);
         return;
@@ -2337,11 +2392,14 @@ export function ReadingExamSession() {
       : null;
     const existingEntry = highlightStoreRef.current[scopeKey];
     const clearTarget =
-      anchorOffset !== null && existingEntry && findSpanIndexAt(existingEntry.spans, anchorOffset) !== -1
+      canPaint && anchorOffset !== null && existingEntry && findSpanIndexAt(existingEntry.spans, anchorOffset) !== -1
         ? { scopeKey, offset: anchorOffset }
         : null;
 
-    if (!pendingSpan && !clearTarget) {
+    const canNote = roomOn && scopeKind === 'p' && Boolean(pendingSpan) && !notesReadOnly;
+    const canHighlight = canPaint && Boolean(pendingSpan);
+
+    if (!canHighlight && !canNote && !clearTarget) {
       pendingHighlightRef.current = null;
       setSelectionMenu(null);
       return;
@@ -2349,11 +2407,83 @@ export function ReadingExamSession() {
 
     pendingHighlightRef.current = pendingSpan ? { scopeKey, span: pendingSpan, scopeKind } : null;
     setSelectionMenu({
-      x: Math.min(window.innerWidth - 190, Math.max(12, event.clientX)),
-      y: Math.min(window.innerHeight - 54, Math.max(12, event.clientY + 10)),
-      canHighlight: Boolean(pendingSpan),
+      x: Math.min(window.innerWidth - 190, Math.max(12, at.x)),
+      y: Math.min(window.innerHeight - 54, Math.max(12, at.y)),
+      canHighlight,
+      canNote,
       clearTarget,
     });
+  };
+
+  // Selecting with a finger ends without a mouse event. The room waits until the handles rest, then
+  // puts the bar under the words: the phone's own menu sits above them.
+  const offerSelectionToolsRef = useRef(offerSelectionTools);
+  offerSelectionToolsRef.current = offerSelectionTools;
+  useEffect(() => {
+    if (!roomOn || phase !== 'inprogress') return undefined;
+    let touch = window.matchMedia?.('(pointer: coarse)')?.matches ?? false;
+    let timer: number | undefined;
+    const onPointer = (event: PointerEvent) => { touch = event.pointerType === 'touch'; };
+    const onSelection = () => {
+      window.clearTimeout(timer);
+      if (!touch) return;
+      timer = window.setTimeout(() => {
+        const selection = window.getSelection();
+        // A tap on the bar may drop the selection first: the bar then still works on the words it was opened for.
+        if (!selection || selection.isCollapsed || !selection.rangeCount) return;
+        const node = selection.getRangeAt(0).commonAncestorContainer;
+        if (!passageScopeRef.current?.contains(node) && !questionScopeRef.current?.contains(node)) return;
+        const box = selection.getRangeAt(0).getBoundingClientRect?.();
+        offerSelectionToolsRef.current(null, { x: box?.left ?? 12, y: (box?.bottom ?? 0) + 28 });
+      }, 250);
+    };
+    document.addEventListener('pointerdown', onPointer, true);
+    document.addEventListener('selectionchange', onSelection);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('pointerdown', onPointer, true);
+      document.removeEventListener('selectionchange', onSelection);
+    };
+  }, [phase, roomOn]);
+
+  // The room's bar is wider than the old one and wraps on a phone: keep all of it inside the window.
+  useLayoutEffect(() => {
+    const bar = selectionToolsRef.current;
+    if (!roomOn || !selectionMenu || !bar) return;
+    const box = bar.getBoundingClientRect();
+    bar.style.left = `${Math.max(12, Math.min(selectionMenu.x, window.innerWidth - box.width - 12))}px`;
+    bar.style.top = `${Math.max(12, Math.min(selectionMenu.y, window.innerHeight - box.height - 12))}px`;
+  }, [roomOn, selectionMenu]);
+
+  // The room's bar belongs to the words it was opened for. Pressing anything else (the Questions tab,
+  // the question list) or scrolling moves on from them, so it closes rather than float over an answer.
+  useEffect(() => {
+    if (!roomOn || !selectionMenu) return undefined;
+    const openedAt = performance.now();
+    const close = () => { pendingHighlightRef.current = null; setSelectionMenu(null); };
+    const onPress = (event: Event) => {
+      if (!selectionToolsRef.current?.contains(event.target as Node)) close();
+    };
+    // Enter or Space on a tab is a click without a pointer; a mouse click follows the drag that opened the bar.
+    const onClick = (event: MouseEvent) => { if (event.detail === 0) onPress(event); };
+    // Selecting near the edge scrolls the text, and that last scroll can arrive just after the bar opens.
+    const onScroll = () => { if (performance.now() - openedAt > 150) close(); };
+    document.addEventListener('pointerdown', onPress, true);
+    document.addEventListener('click', onClick, true);
+    document.addEventListener('scroll', onScroll, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPress, true);
+      document.removeEventListener('click', onClick, true);
+      document.removeEventListener('scroll', onScroll, true);
+    };
+  }, [roomOn, selectionMenu]);
+
+  const startNote = () => {
+    const pending = pendingHighlightRef.current;
+    window.getSelection()?.removeAllRanges();
+    pendingHighlightRef.current = null;
+    setSelectionMenu(null);
+    if (pending?.scopeKind === 'p') passageNotesRef.current?.begin(pending.span);
   };
 
   const applyHighlight = () => {
@@ -2420,10 +2550,11 @@ export function ReadingExamSession() {
   const hasAnyHighlights = highlightVersion >= 0
     && Object.values(highlightStoreRef.current).some((entry) => entry.spans.length > 0);
   const selectionToolbar = selectionMenu ? (
-    <div className="reading-next-selection-tools" style={{ left: selectionMenu.x, top: selectionMenu.y }} role="toolbar" aria-label="Selected text tools">
+    <div ref={selectionToolsRef} className={roomOn ? `reading-next-selection-tools ${noteStyles.tools}` : 'reading-next-selection-tools'} style={{ left: selectionMenu.x, top: selectionMenu.y }} role="toolbar" aria-label="Selected text tools">
       {selectionMenu.canHighlight ? <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={applyHighlight}>Highlight</button> : null}
+      {selectionMenu.canNote && !notesReadOnly ? <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={startNote}>Note</button> : null}
       {selectionMenu.clearTarget ? <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={clearSingleHighlight}>Clear</button> : null}
-      {hasAnyHighlights ? <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={clearHighlights}>Clear all</button> : null}
+      {hasAnyHighlights ? <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={clearHighlights}>{roomOn ? 'Clear all highlights' : 'Clear all'}</button> : null}
     </div>
   ) : null;
 
@@ -2493,6 +2624,7 @@ export function ReadingExamSession() {
         backHref={backHref}
         backLabel="Back to Reading"
         practiceHref="/practice"
+        blockFrame={ReadingRoomScreen}
         loadingFallback={<ReadingRoomState kind="loading" backHref={backHref} />}
       >
         <ReadingRoomPrestart
@@ -2533,6 +2665,7 @@ export function ReadingExamSession() {
             backHref={backHref}
             backLabel="Back to Reading"
             practiceHref="/practice"
+            blockFrame={ReadingRoomScreen}
             loadingFallback={<ReadingRoomState kind="loading" backHref={backHref} />}
           >
             {prestartCard}
@@ -2583,9 +2716,18 @@ export function ReadingExamSession() {
           onJump={jumpToQuestion}
           onToggleFlag={toggleFlag}
           flagsReady={flagReady}
-          passage={<div ref={setPassageScopeEl} className="reading-room-palette" data-room-palette={roomFullTest ? 'default' : displayTheme} onMouseUp={offerHighlight}><PassageView key={currentPassageKey} passage={currentPassage} html={activePassageHtml} /></div>}
+          passage={<ReadingPassageNotes
+            key={`${attempt?.attempt_id ?? 'preview'}:${currentPassageKey}`}
+            ref={passageNotesRef}
+            scopeRef={passageScopeRef}
+            ready={Boolean(activePassageHtml)}
+            palette={roomFullTest ? 'default' : displayTheme}
+            notes={noteScopes[readingHighlightScopeKey('p', currentPassageKey)] ?? NO_NOTES}
+            readOnly={notesReadOnly}
+            onChange={(edit) => changeNotes(readingHighlightScopeKey('p', currentPassageKey), edit)}
+          ><div ref={setPassageScopeEl} className="reading-room-palette" data-room-palette={roomFullTest ? 'default' : displayTheme} onMouseUp={offerHighlight}><PassageView key={currentPassageKey} passage={currentPassage} html={activePassageHtml} /></div></ReadingPassageNotes>}
           questionPane={<div ref={setQuestionScopeEl} id="exam-questions" className="reading-room-palette" data-room-palette={roomFullTest ? 'default' : displayTheme} onMouseUp={offerHighlight}>
-            <div className="exam-questions__part-heading"><strong>Part {currentPart}</strong>{questions.length ? ` — Questions ${questions[0].q_num}–${questions.at(-1)?.q_num}` : ''}</div>
+            <div className="exam-questions__part-heading"><strong>Passage {currentPart}</strong>{questions.length ? ` — Questions ${questions[0].q_num}–${questions.at(-1)?.q_num}` : ''}</div>
             <div className="reading-next-question-group">{questionRuns.map((run) => <QuestionRun
               key={`${run[0].question_type || 'question'}-${run[0].q_num}`}
               run={run}
@@ -2623,27 +2765,8 @@ export function ReadingExamSession() {
           onAskChoice={chooseAsk}
           clockRefreshFailed={clockRefreshState === 'failed'}
           onRetryClockRefresh={() => runSlowBootCalibration()}
-          toolbar={<button className="exam-tool" type="button" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((open) => !open)}>Options</button>}
+          options={{ open: settingsOpen, onOpen: setSettingsOpen, size: displaySize, onSize: setDisplaySize, theme: displayTheme, onTheme: isFullTest ? undefined : setDisplayTheme }}
           notes={<>
-            {params.mockEmbed ? <nav aria-label="Passages and questions" className="reading-next-embed-nav">
-              {passages.map((_: unknown, index: number) => {
-                const first = test.questions.find((question) => Number(question.passage_order || 1) === index + 1);
-                return <button key={index} type="button" aria-current={currentPart === index + 1 ? 'true' : undefined}
-                  onClick={() => (first ? jumpToQuestion(first.q_num) : setCurrentPart(index + 1))}>Passage {index + 1}</button>;
-              })}
-              {roomQuestions.map((question) => <button key={question.q} type="button" aria-label={`Question ${question.q}`}
-                aria-current={currentQuestion === question.q ? 'true' : undefined} onClick={() => jumpToQuestion(question.q)}>{question.q}</button>)}
-            </nav> : null}
-            {settingsOpen ? <aside className="exam-settings" aria-label="Reading display options">
-              <label className="reading-next-setting-field"><span>Text size</span>{' '}
-                <select value={displaySize} onChange={(event) => setDisplaySize(event.target.value)}>
-                  <option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option>
-                </select></label>
-              {isFullTest ? null : <label className="reading-next-setting-field"><span>Colour theme</span>{' '}
-                <select value={displayTheme} onChange={(event) => setDisplayTheme(event.target.value)}>
-                  <option value="default">Default</option><option value="cream">Black on cream</option><option value="dark">White on black</option><option value="yellow-on-blue">Yellow on blue</option>
-                </select></label>}
-            </aside> : null}
             {preview ? <p role="status"><strong>Admin preview</strong> — preview only. Answers stay in this tab and no test attempt or result is saved.{' '}
               <a href={`/reading/review?admin_test_id=${encodeURIComponent(test.test_id)}`}>Review answers</a>{' '}
               <a href={backHref}>Back to tests</a></p> : null}
@@ -2826,7 +2949,7 @@ export function ReadingExamSession() {
                   aria-current={currentQuestion === question.q_num ? 'step' : undefined}
                   key={question.q_num}
                   type="button"
-                  onClick={() => jumpToQuestion(question.q_num)}
+                  onClick={(event) => jumpToQuestion(question.q_num, questionFocusMode(event))}
                 >{question.q_num}</button>)}</div>
               </div>;
             })}
@@ -2854,8 +2977,8 @@ export function ReadingExamSession() {
           <div className="exam-palette__actions">
             <label className="reading-next-review-toggle"><input type="checkbox" checked={flagged.has(currentQuestion)} disabled={phase !== 'inprogress' || (!params?.adminPreview && !flagApi.ready)} onChange={() => toggleFlag(currentQuestion)} /> Review</label>
             <div className="exam-palette__nav" role="group" aria-label="Previous or next question">
-              <button className="exam-palette__nav-btn" type="button" disabled={currentQuestion === test.questions[0]?.q_num} onClick={() => moveQuestion(-1)}>← Previous</button>
-              <button className="exam-palette__nav-btn" type="button" disabled={currentQuestion === test.questions.at(-1)?.q_num} onClick={() => moveQuestion(1)}>Next →</button>
+              <button className="exam-palette__nav-btn" type="button" disabled={currentQuestion === test.questions[0]?.q_num} onClick={(event) => moveQuestion(-1, questionFocusMode(event))}>← Previous</button>
+              <button className="exam-palette__nav-btn" type="button" disabled={currentQuestion === test.questions.at(-1)?.q_num} onClick={(event) => moveQuestion(1, questionFocusMode(event))}>Next →</button>
             </div>
             {params?.adminPreview ? <a className="exam-btn exam-btn--primary" href={`/reading/review?admin_test_id=${encodeURIComponent(test.test_id)}`}>Review answers</a> : !params?.mockEmbed ? <button className="exam-btn exam-btn--primary" type="button" disabled={phase === 'submitting'} onClick={() => setSubmitOpen(true)}>{phase === 'submitting' ? 'Submitting…' : 'Submit'}</button> : null}
           </div>

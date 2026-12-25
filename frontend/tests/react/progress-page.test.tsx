@@ -20,7 +20,15 @@ vi.mock('@/components/learner/learner-frame', () => ({ useLearnerMe: () => state
 const urls: string[] = [];
 const patches: unknown[] = [];
 const DATA: Record<string, unknown> = {
-  '/sessions': { sessions: [{ id: 's1', status: 'completed', overall_band: 6 }, { id: 's2', status: 'completed', overall_band: 5.5 }], total: 12, page: 1, page_size: 5, total_pages: 3 },
+  '/sessions/stats': {
+    sessions: [{ id: 's1', status: 'completed', overall_band: 5.0 }],
+    summary: {
+      total_sessions: 14, avg_band_30d: 6.0, current_streak: 2,
+      last_topic: 'Work', last_part: 3, last_mode: 'test_full',
+      last_session_at: '2026-12-20T10:00:00Z',
+      attempts_count: 12, latest_band: 6.0,
+    },
+  },
   '/api/writing/my-essays': { essays: [
     { id: 'e2', status: 'grading', overall_band_score: null },
     { id: 'e1', status: 'delivered', overall_band_score: 6.5 },
@@ -123,7 +131,7 @@ describe('/progress', () => {
     expect(screen.getByRole('heading', { name: 'Grammar' })).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Lịch sử buổi luyện' }).getAttribute('href')).toBe('/speaking#history');
     expect(screen.getByRole('link', { name: 'Xem Grammar' }).getAttribute('href')).toBe('/quiz/progress?skill_area=grammar');
-    expect(urls).toContain('/sessions?status=completed&page=1&page_size=5');
+    expect(urls).toContain('/sessions/stats?limit=1');
     expect(urls).toContain('/api/student/skill-hub?skill=listening');
     expect(urls).toContain('/api/student/skill-hub?skill=reading');
     expect(urls).toContain('/api/quiz/progress?skill_area=vocab');
@@ -231,7 +239,7 @@ describe('/progress', () => {
   });
 
   it('410 content_expired on a row says the view period is over, no error code', async () => {
-    state.expired = new Set(['/sessions']);
+    state.expired = new Set(['/sessions/stats']);
     await mount();
     expect(screen.getByText('Bài này đã hết thời hạn xem.')).toBeTruthy();
     expect(document.body.textContent).not.toContain('content_expired');
@@ -246,6 +254,69 @@ describe('/progress', () => {
     expect(patches).toEqual([{ target_band: 6.5, exam_date: '2027-05-02' }]);
     expect(urls.filter((u) => u === '/auth/profile')).toHaveLength(2); // PATCH, then the canonical read
     expect(screen.getByText('Đã lưu mục tiêu.')).toBeTruthy();
+  });
+
+  describe('the band choices (item 579)', () => {
+    const TEN = ['4.0', '4.5', '5.0', '5.5', '6.0', '6.5', '7.0', '7.5', '8.0', '8.5'];
+    const select = () => screen.getByLabelText('Band muốn đạt') as HTMLSelectElement;
+    const choices = () => [...select().options].map((o) => o.value).filter(Boolean);
+    const shown = () => select().selectedOptions[0]?.textContent;
+    const withBand = async (band: number | null) => {
+      state.me = { status: 'ready', me: { id: 'A', target_band: band, exam_date: '2027-03-20' } };
+      state.profile = PROFILE({ target_band: band });
+      await mount();
+    };
+    const save = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+      await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    };
+
+    it.each([4, 5, 8, 8.5])('a saved %s is shown among the ten choices', async (band) => {
+      await withBand(band);
+      expect(shown()).toBe(band.toFixed(1));
+      expect(choices()).toEqual(TEN);
+    });
+
+    it.each([[9, [...TEN, '9.0']], [3.5, ['3.5', ...TEN]]])('a saved %s outside them is added in order', async (band, expected) => {
+      await withBand(band);
+      expect(shown()).toBe(band.toFixed(1));
+      expect(choices()).toEqual(expected);
+    });
+
+    it.each([null, 0, -1, 9.5])('%s is not a goal: "Chưa đặt", nothing added', async (band) => {
+      await withBand(band);
+      expect(shown()).toBe('Chưa đặt');
+      expect(choices()).toEqual(TEN);
+    });
+
+    it('8.0 can be chosen and is sent', async () => {
+      await withBand(null);
+      fireEvent.change(select(), { target: { value: '8.0' } });
+      await save();
+      expect(patches).toEqual([{ target_band: 8, exam_date: '2027-03-20' }]);
+      expect(shown()).toBe('8.0');
+    });
+
+    it('changing only the date does not send the added band back', async () => {
+      await withBand(9);
+      fireEvent.change(screen.getByLabelText('Ngày thi dự kiến'), { target: { value: '2027-05-02' } });
+      await save();
+      expect(patches).toEqual([{ exam_date: '2027-05-02' }]);
+      expect(shown()).toBe('9.0');
+    });
+
+    it('trying another band keeps the saved one to go back to; once saved, it is gone', async () => {
+      await withBand(9);
+      fireEvent.change(select(), { target: { value: '7.0' } });
+      expect(choices()).toContain('9.0');
+      fireEvent.change(select(), { target: { value: '9.0' } });
+      expect(shown()).toBe('9.0');
+      fireEvent.change(select(), { target: { value: '7.0' } });
+      await save();
+      expect(patches).toEqual([{ target_band: 7, exam_date: '2027-03-20' }]);
+      expect(shown()).toBe('7.0');
+      expect(choices()).toEqual(TEN);
+    });
   });
 
   it('emptying a saved date sends exam_date: null, clears it after reload, and shows saved', async () => {
