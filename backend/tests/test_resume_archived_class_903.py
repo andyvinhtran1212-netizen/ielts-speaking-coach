@@ -119,7 +119,7 @@ def _class_tables() -> dict[str, list[dict]]:
         ],
         "class_assignments": [
             {"id": "ca-arch", "cohort_id": "c-arch"},
-            {"id": "ca-legacy", "cohort_id": "c-legacy"},
+            {"id": "ca-legacy", "cohort_id": "c-legacy", "status": "published"},
             {"id": "ca-open", "cohort_id": "c-open"},
         ],
         "class_assignment_items": [

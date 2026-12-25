@@ -212,11 +212,15 @@ def archived_class_item_ids(db, item_ids) -> set[str]:
 
 def resume_class_item_state(
     db, item_ids, *, now: Optional[datetime] = None,
-) -> tuple[set[str], dict[str, dict[str, Any]]]:
+) -> tuple[set[str], dict[str, dict[str, Any]], set[str]]:
     """Mục 927 · D-1200: extend the 903 3-read batch with class due metadata.
 
-    Returns ``(archived_item_ids, due_meta_by_item_id)`` where each entry in
-    ``due_meta_by_item_id`` carries ``{"class_due_at": str, "class_closed": bool}``.
+    Returns ``(archived_item_ids, due_meta_by_item_id, refused_item_ids)`` where
+    each entry in ``due_meta_by_item_id`` carries
+    ``{"class_due_at": str, "class_closed": bool}``. ``refused_item_ids`` are the
+    items whose assignment takes no work now, handed in or not: class dictation
+    cannot be reopened there (``validate_class_item_for_test``), so callers drop
+    its Resume row even when ``due_meta_by_item_id`` has no entry for the item.
     Adds at most 1 batched read of ``student_cohort_memberships`` when there is
     at least one non-archived, open, unsubmitted class item with a deadline.
     Omits entries when: no deadline, already submitted (retake), assignment not
@@ -225,7 +229,7 @@ def resume_class_item_state(
     """
     items_by_id, assignments_by_id, archived_cohorts = _load_resume_class_context(db, item_ids)
     if not items_by_id:
-        return set(), {}
+        return set(), {}, set()
 
     from services.class_assignment_service import (
         is_accepting_submissions,
@@ -234,6 +238,7 @@ def resume_class_item_state(
 
     ref_now = now or datetime.now(timezone.utc)
     archived_items: set[str] = set()
+    refused_items: set[str] = set()
     candidates: list[tuple[str, str, str, dict[str, Any]]] = []
     for item_id, item in items_by_id.items():
         assignment = assignments_by_id.get(str(item["assignment_id"]))
@@ -243,6 +248,8 @@ def resume_class_item_state(
         if cohort_id in archived_cohorts:
             archived_items.add(item_id)
             continue
+        if not is_accepting_submissions(assignment, now=ref_now):
+            refused_items.add(item_id)
         due_at = assignment.get("due_at")
         if not due_at or item.get("submitted_at"):
             continue
@@ -254,7 +261,7 @@ def resume_class_item_state(
         candidates.append((item_id, student_id, cohort_id, assignment))
 
     if not candidates:
-        return archived_items, {}
+        return archived_items, {}, refused_items
 
     student_ids = list(dict.fromkeys(sid for _, sid, _, _ in candidates))
     cohort_ids = list(dict.fromkeys(cid for _, _, cid, _ in candidates))
@@ -281,9 +288,9 @@ def resume_class_item_state(
             continue
         due_meta[item_id] = {
             "class_due_at": str(assignment["due_at"]),
-            "class_closed": not is_accepting_submissions(assignment, now=ref_now),
+            "class_closed": item_id in refused_items,
         }
-    return archived_items, due_meta
+    return archived_items, due_meta, refused_items
 
 
 def require_class_item_accepts_work(db, item_id: Optional[str], *,

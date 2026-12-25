@@ -168,6 +168,7 @@ def _base_tables() -> dict[str, list[dict]]:
             {"id": "it-open", "assignment_id": "ca-open", "student_id": STUDENT_ID, "submitted_at": None},
             {"id": "it-overdue", "assignment_id": "ca-overdue", "student_id": STUDENT_ID, "submitted_at": None},
             {"id": "it-retake", "assignment_id": "ca-overdue", "student_id": STUDENT_ID, "submitted_at": PAST_DUE},
+            {"id": "it-redo", "assignment_id": "ca-open", "student_id": STUDENT_ID, "submitted_at": PAST_PUB},
             {"id": "it-nodue", "assignment_id": "ca-nodue", "student_id": STUDENT_ID, "submitted_at": None},
             {"id": "it-bad-due", "assignment_id": "ca-bad-due", "student_id": STUDENT_ID, "submitted_at": None},
             {"id": "it-closed", "assignment_id": "ca-closed", "student_id": STUDENT_ID, "submitted_at": None},
@@ -194,11 +195,11 @@ def _base_tables() -> dict[str, list[dict]]:
 
 def test_resume_class_item_state_all_cases_and_read_counts():
     db_empty = _DB(_base_tables())
-    assert cas.resume_class_item_state(db_empty, [], now=NOW) == (set(), {})
+    assert cas.resume_class_item_state(db_empty, [], now=NOW) == (set(), {}, set())
     assert db_empty.reads == []
 
     db = _DB(_base_tables())
-    archived, due = cas.resume_class_item_state(
+    archived, due, refused = cas.resume_class_item_state(
         db,
         [
             "it-open", "it-overdue", "it-retake", "it-nodue",
@@ -207,6 +208,8 @@ def test_resume_class_item_state_all_cases_and_read_counts():
         now=NOW,
     )
     assert archived == {"it-arch"}
+    # Whether the class still takes work does not depend on an earlier hand-in.
+    assert refused == {"it-overdue", "it-retake", "it-bad-due", "it-closed", "it-sched", "it-left"}
     assert due == {
         "it-open": {"class_due_at": FUTURE_DUE, "class_closed": False},
         "it-overdue": {"class_due_at": PAST_DUE, "class_closed": True},
@@ -281,24 +284,26 @@ def test_build_resume_and_skill_hub_due_fields_and_dictation_drop():
         assert TodayResumeItem(**item).class_due_at is None
         assert TodayResumeItem(**item).class_closed is None
 
-    # Dictation: overdue dropped, open kept with due fields, retake kept without due fields
+    # Dictation: overdue dropped (also when the item is already handed in), open kept
+    # with due fields, handed in with time left kept without due fields
     tables_dict = _base_tables()
     tables_dict["dictation_attempts"] = [
         _attempt("d-overdue", 1, item_id="it-overdue", section_num=1),
         _attempt("d-open", 2, item_id="it-open", section_num=2),
         _attempt("d-retake", 3, item_id="it-retake", section_num=3),
+        _attempt("d-redo", 4, item_id="it-redo", section_num=4),
     ]
     t_dict = st.build_resume(_DB(tables_dict), USER_ID, NOW)
     h_dict = hub._resume_for(_DB(tables_dict), USER_ID, "listening", NOW)
     for rows, model_cls in ((t_dict, TodayResumeItem), (h_dict, SkillHubResumeItem)):
         hrefs = [r["href"] for r in rows]
-        assert not any("class_item=it-overdue" in h for h in hrefs)
+        assert not any("class_item=it-overdue" in h or "class_item=it-retake" in h for h in hrefs)
         open_row = next(r for r in rows if "class_item=it-open" in r["href"])
-        retake_row = next(r for r in rows if "class_item=it-retake" in r["href"])
+        redo_row = next(r for r in rows if "class_item=it-redo" in r["href"])
         assert open_row["class_due_at"] == FUTURE_DUE
         assert open_row["class_closed"] is False
-        assert "class_due_at" not in retake_row
-        assert "class_closed" not in retake_row
+        assert "class_due_at" not in redo_row
+        assert "class_closed" not in redo_row
         for r in rows:
             model_cls(**r)
 

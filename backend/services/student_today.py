@@ -357,7 +357,7 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
         )
 
     # Single batched archived-class + due-state lookup across all four sources (#903, #927).
-    archived_items, class_due_by_item = resume_class_item_state(sb, all_class_items, now=now)
+    archived_items, class_due_by_item, refused_items = resume_class_item_state(sb, all_class_items, now=now)
 
     items: List[Dict[str, Any]] = []
     for kind, rows in raw_by_kind:
@@ -405,8 +405,9 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
                 continue
             class_item_id = str(r.get("class_assignment_item_id") or "")
             class_due = class_due_by_item.get(class_item_id) if class_item_id else None
-            # Mục 927 · D-1200: overdue class dictation is a dead end — drop it.
-            if kind == "dictation" and class_due and class_due.get("class_closed"):
+            # Mục 927 · D-1200: class dictation past its deadline is a dead end,
+            # also when the listening part was already handed in. Drop it.
+            if kind == "dictation" and class_item_id in refused_items:
                 continue
             title = titles.get(test_id) or {"reading": "Bài Reading", "listening": "Bài Listening",
                                             "dictation": "Chép chính tả"}[kind]
