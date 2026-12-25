@@ -211,6 +211,32 @@ it.each([['new room', ['mock']], ['classic frame', []]])('Mock Writing, %s: asks
   expect(box.value).toBe('The chart shows');
 });
 
+it.each([['new room', ['mock']], ['classic frame', []]])('Mock Writing, %s: a read that never answers gives the button back', async (_name, on) => {
+  surfaces(...on);
+  const state = {
+    sitting: { id: 'sit-1', user_id: 'learner-1', status: 'lrw_in_progress', writing_submission: {} },
+    exam: { reading_title: 'Mock', writing_minutes: 60, review_sla_days: 3, writing_task1: { title: 'Chart', prompt_text: 'Describe the chart.', prompt_image_url: '/chart.png' } },
+    exam_mode: 'sequential', active_section: 'writing', collected_section: null, section_time_left_seconds: 3000, section_duration_seconds: 3600,
+  };
+  let silent = false;
+  const get = vi.fn(async () => (silent ? new Promise(() => {}) : state));
+  const post = vi.fn(async () => ({}));
+  Object.assign(window, { api: { get, getWith: get, post, postWith: post } });
+  window.history.replaceState(null, '', '/mock-exam?sitting=sit-1');
+  render(<MockExamRunner />);
+  const chart = await picture('Task 1 chart or illustration');
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    silent = true;
+    await failThenPress(chart);
+    const button = screen.getByRole('button', { name: 'Load the picture again' });
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
+    expect(button.getAttribute('aria-disabled')).toBeNull();
+    expect(screen.getByText('This picture still did not load. Check your connection, then try again.')).toBeTruthy();
+  } finally { vi.useRealTimers(); }
+});
+
 // ---- Writing ---------------------------------------------------------------
 
 it('Writing: asks the assignment for the chart, in Vietnamese, and keeps the text', async () => {

@@ -1019,7 +1019,8 @@ export function MockExamRunner() {
   const refreshImage = useCallback(async (): Promise<string | null> => {
     const id = currentSittingRef.current;
     if (!id) return null;
-    const payload = await apiRef.current.get(`/api/mock-exams/sittings/${encodeURIComponent(id)}`, undefined, REQUEST_DEADLINE_MS);
+    // The classic frame's own read has no limit; a read that never answers would keep the button waiting for good.
+    const payload = await bounded((own) => apiRef.current.get(`/api/mock-exams/sittings/${encodeURIComponent(id)}`, own));
     if (id !== currentSittingRef.current) return null;
     return (normalizeMockExamState(payload, id) as MockState).exam.writingTask1?.promptImageUrl ?? null;
   }, []);
