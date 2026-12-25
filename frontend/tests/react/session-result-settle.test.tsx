@@ -106,6 +106,24 @@ describe.each(TREES)('%s', (_name, Page) => {
     expect(bandShown()).toBe(true);
   });
 
+  it('re-reads that never answer: the page stops waiting and offers the way to finish', async () => {
+    saved.detail.mockResolvedValueOnce(OPEN).mockImplementation(() => new Promise(() => {}));
+    await mount();
+    await settle(2000 + 15_000); await settle(4000 + 15_000); await settle(8000 + 15_000);
+    expect(screen.queryByText(WAITING)).toBeNull();
+    expect(screen.getByText(WARNING)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Hoàn tất bài nói' })).toBeTruthy();
+  });
+
+  it('recordings that never answer do not hold back the band', async () => {
+    saved.detail.mockResolvedValueOnce(OPEN).mockResolvedValueOnce(CLOSED);
+    saved.audio.mockResolvedValueOnce([]).mockImplementation(() => new Promise(() => {}));
+    await mount();
+    await settle(2000); await settle(15_000);
+    expect(bandShown()).toBe(true);
+    expect(screen.queryByText(WAITING)).toBeNull();
+  });
+
   it('an unanswered question: the warning at once, no re-read and no link', async () => {
     saved.detail.mockResolvedValue({ ...OPEN, responses: OPEN.responses.slice(0, 1) });
     await mount();

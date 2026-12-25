@@ -35,6 +35,7 @@ import { getSessionAudioUrls, getSessionDetail } from '@/lib/session-api';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { normalizeMyClassResponse } from '@/lib/my-class-model.mjs';
 import { resultExits } from '@/lib/result-next-step-model.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { speakingRateLimitNotice, type SpeakingRateLimitNotice } from '@/lib/speaking-error-notice.mjs';
 import {
   awaitsCompletion,
@@ -2773,14 +2774,18 @@ export function useSessionResult() {
           if (disposed) return;
           let latest: any = null;
           try {
-            latest = await getSessionDetail(sessionId, controller.signal);
+            // A read that never answers must not hold the page on "Đang tổng hợp kết quả…".
+            latest = await withDeadline(getSessionDetail(sessionId, controller.signal));
           } catch (caught) {
             if (isAbort(caught)) throw caught;
             console.warn('[result] quiet re-read failed; keeping the shown result', caught);
           }
           if (disposed) return;
           if (latest?.status !== 'completed' || latest.question_lookup_failed === true || latest.response_lookup_failed === true) continue;
-          const latestAudio = await readAudio();
+          const latestAudio = await withDeadline(readAudio()).catch((caught) => {
+            if (isAbort(caught)) throw caught;
+            return [] as any[];
+          });
           if (!disposed) setResultState({ key: requestKey, value: buildSessionResult(latest, categories, latestAudio) });
           return;
         }
