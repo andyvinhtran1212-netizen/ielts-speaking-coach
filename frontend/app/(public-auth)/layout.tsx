@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 import { NextPageViewBeacon } from '@/components/next-page-view-beacon';
 import { SupabaseRuntimeBoundary } from '@/components/supabase-runtime-boundary';
+import { BOOT_FAILURE_SCRIPT } from '@/lib/boot-failure-script.mjs';
 
 const ANTI_FLASH = `
 (function () {
@@ -23,7 +24,7 @@ const SUPABASE_ANON = 'sb_publishable_hvevBST9lgIWRd5ITHtUpA_SYjiX6Ao';
 export default function PublicAuthLayout({ children }: { children: ReactNode }) {
   return (
     <>
-      <script dangerouslySetInnerHTML={{ __html: ANTI_FLASH }} />
+      <script dangerouslySetInnerHTML={{ __html: `${ANTI_FLASH}\n${BOOT_FAILURE_SCRIPT}` }} />
       <link rel="stylesheet" href="/css/aver-design/tokens.css" />
       <link rel="stylesheet" href="/css/aver-design/components.css" />
       <link rel="stylesheet" href="/css/login-next.css" />

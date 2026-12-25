@@ -37,6 +37,7 @@ import { AuthProvider } from '@/lib/auth/auth-provider';
 // ADMINIA-0074 G09-T08: a tiny client loader; AdminFrame and its CSS load
 // only in the browser and only when the flag is on.
 import { AdminFrameLoader } from '@/components/admin/admin-frame-loader';
+import { BOOT_FAILURE_SCRIPT } from '@/lib/boot-failure-script.mjs';
 import { LV2_PREHYDRATE_SCRIPT } from '@/lib/auth/learner-v2-prehydrate-script.mjs';
 
 type PageStylesheet =
@@ -64,6 +65,9 @@ const ANTI_FLASH = `
   }
 })();
 `.trim();
+
+// PAGE-BOOT-FILE-FAIL-1: same tag and nonce; still two inline scripts.
+const HEAD_SCRIPT = `${ANTI_FLASH}\n${BOOT_FAILURE_SCRIPT}`;
 
 // SEC-CSP-NONCE step 1 (PC-J38): proxy.ts puts a per-request nonce in
 // `x-nonce` and a Report-Only `script-src 'nonce-…' 'strict-dynamic'` on these
@@ -204,7 +208,7 @@ export async function AuthedShell({
       {authGated && <meta name="aver-auth-gated" content="1" />}
       <script
         nonce={nonce}
-        dangerouslySetInnerHTML={{ __html: learnerV2Prehydrate ? `${ANTI_FLASH}\n${LV2_PREHYDRATE_SCRIPT}` : ANTI_FLASH }}
+        dangerouslySetInnerHTML={{ __html: learnerV2Prehydrate ? `${HEAD_SCRIPT}\n${LV2_PREHYDRATE_SCRIPT}` : HEAD_SCRIPT }}
         suppressHydrationWarning
       />
 

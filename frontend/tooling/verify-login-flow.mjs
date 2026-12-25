@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { chromium } from 'playwright';
 
+import { BOOT_FAILURE_ID } from '../lib/boot-failure-script.mjs';
+
 const BASE = process.argv[2] || 'http://localhost:3011';
 const API = 'https://api.login-fixture.invalid';
 const results = [];
@@ -452,6 +454,36 @@ await ready.context.close();
     check('sau logout /login signed-out, không gửi session cũ tới /auth/me', reads.length === readsBeforeReturn);
   }
   check('journey PKCE thật không có lỗi JS', errors.length === 0, errors.join(' | '));
+  await context.close();
+}
+
+// PAGE-BOOT-FILE-FAIL-1 (D-1337): the notice for a start file that did not load. It reads React's internal keys, so
+// these two checks are the alarm for a React upgrade that renames them: a dead page must show it, and a page that
+// runs must not, even though a file failed there too. The full matrix is verify-boot-failure-flow.mjs.
+{
+  const { context, page } = await fixture({ session: false, profile: {} });
+  const notice = page.locator(`#${BOOT_FAILURE_ID}`);
+  await page.goto(`${BASE}/login`);
+  await page.getByRole('button', { name: 'Đăng nhập bằng Google' }).waitFor();
+  await page.evaluate(() => new Promise((done) => {
+    const script = document.createElement('script');
+    script.src = '/_next/static/chunks/fixture-missing.js';
+    script.onerror = done;
+    document.head.append(script);
+  }));
+  await page.waitForTimeout(1_800);
+  check('trang đã chạy, một tệp mã hỏng: không có khung báo', await notice.count() === 0);
+
+  const first = await page.evaluate(async () => {
+    const html = await (await fetch('/login')).text();
+    return new DOMParser().parseFromString(html, 'text/html').querySelector('script[src*="/_next/static/"]:not([nomodule])').getAttribute('src');
+  });
+  const file = new URL(first, BASE).pathname;
+  await page.route((url) => url.pathname === file, (route) => route.abort('connectionreset'));
+  await page.reload();
+  await notice.waitFor({ timeout: 10_000 }).catch(() => {});
+  check('tệp mã đầu trang hỏng: có đúng một khung báo với nút tải lại',
+    await notice.count() === 1 && await notice.getByRole('button', { name: 'Tải lại trang' }).count() === 1);
   await context.close();
 }
 
