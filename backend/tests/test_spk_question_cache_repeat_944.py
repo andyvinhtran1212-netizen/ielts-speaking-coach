@@ -293,3 +293,141 @@ def test_full_test_part1_groups_duplicate_and_single_topics_without_repeats():
     assert [(t, c) for t, c, _ in calls_one] == [("Food", 9)]
     assert len(res_one) == 9
     assert len({r["question_text"] for r in res_one}) == 9
+
+
+# ── Admin paths end to end: only the AI call, the cache table and the DB are fake ──
+
+
+class _AdminDB:
+    """`topics` / `topic_questions` / `question_cache` with recorded writes."""
+
+    def __init__(self, part: int, *, has_questions: bool, cached: dict[int, object]):
+        self.part = part
+        self.has_questions = has_questions
+        self.cached = cached
+        self.saved: list[dict] = []
+        self.deleted = False
+        self.cache_reads = 0
+
+    def table(self, name: str):
+        return _AdminQuery(self, name)
+
+
+class _AdminQuery:
+    def __init__(self, db: _AdminDB, name: str):
+        self.db, self.name, self.op, self.rows, self.filters = db, name, "select", [], {}
+
+    def select(self, *_args, **_kwargs):
+        return self
+
+    def eq(self, column, value):
+        self.filters[column] = value
+        return self
+
+    def _same(self, *_args, **_kwargs):
+        return self
+
+    in_ = ilike = gte = order = limit = neq = is_ = _same
+
+    def insert(self, rows):
+        self.op, self.rows = "insert", rows if isinstance(rows, list) else [rows]
+        return self
+
+    def update(self, *_args, **_kwargs):
+        self.op = "update"
+        return self
+
+    def delete(self):
+        self.op = "delete"
+        return self
+
+    def execute(self):
+        db = self.db
+        if self.name == "question_cache":
+            if self.op == "insert":
+                return SimpleNamespace(data=self.rows)
+            db.cache_reads += 1
+            hit = db.cached.get(self.filters["part"])
+            return SimpleNamespace(data=[{"questions": hit}] if hit else [])
+        if self.name == "topics":
+            return SimpleNamespace(data=[{"id": "t-1", "title": "Hometown", "part": db.part}], count=1)
+        if self.op == "insert":
+            db.saved.extend(self.rows)
+            return SimpleNamespace(data=[{**row, "id": f"new-{i}"} for i, row in enumerate(self.rows)])
+        if self.op == "delete":
+            db.deleted = True
+            return SimpleNamespace(data=[])
+        old = [{"id": "old-1", "part": db.part, "question_text": "Old?"}] if db.has_questions else []
+        return SimpleNamespace(data=old, count=len(old))
+
+
+_OLD_CUE = {"question_text": "Old cue", "cue_card_bullets": ["a", "b", "c"], "cue_card_reflection": "and"}
+_CACHED = {
+    1: [_q(f"Cached {i}?") for i in range(7)],
+    2: _OLD_CUE,
+    3: [_q(f"Cached {i}?", "opinion") for i in range(5)],
+}
+
+
+def _run_admin(monkeypatch, part: int, *, replace: bool, short: bool = False, bulk: bool = False):
+    from routers.admin import topics as admin_topics
+
+    db = _AdminDB(part, has_questions=replace, cached=_CACHED)
+    calls: list[type] = []
+
+    async def fake_ai(_prompt: str, *, expect=None, **_kwargs):
+        calls.append(expect)
+        if expect is dict:
+            return {"question_text": "New cue", "cue_card_bullets": ["x", "y", "z"], "cue_card_reflection": "and"}
+        return [_q(f"New {i}?") for i in range(1 if short else 7)]
+
+    monkeypatch.setattr(gemini, "supabase_admin", db)
+    monkeypatch.setattr(admin_common, "supabase_admin", db)
+    monkeypatch.setattr(admin_topics, "supabase_admin", db)
+    monkeypatch.setattr(gemini, "_call_gemini", fake_ai)
+    monkeypatch.setattr(admin_topics, "require_admin", AsyncMock(return_value={"id": "admin-1"}))
+    if bulk:
+        body = admin_topics.BulkGenerateTopicsRequest(topic_ids=["t-1"], mode="replace_all")
+        result = asyncio.run(admin_topics.bulk_generate_topic_questions(body, authorization="Bearer fake"))
+    else:
+        result = asyncio.run(
+            admin_common._generate_questions_for_topic("t-1", "admin-1", replace_existing=replace)
+        )
+    return db, calls, result
+
+
+@pytest.mark.parametrize("bulk", [False, True], ids=["one", "bulk"])
+@pytest.mark.parametrize("part,count,ai_calls", [(1, 7, 1), (2, 6, 2), (3, 5, 1)])
+def test_admin_replace_ignores_cache_for_every_part(monkeypatch, part, count, ai_calls, bulk):
+    db, calls, result = _run_admin(monkeypatch, part, replace=True, bulk=bulk)
+    assert len(calls) == ai_calls
+    assert db.cache_reads == 0
+    assert len(db.saved) == count
+    assert all(row["question_text"].startswith("New") for row in db.saved)
+    assert db.deleted
+    if bulk:
+        assert result["success_ids"] == ["t-1"]
+
+
+@pytest.mark.parametrize("bulk", [False, True], ids=["one", "bulk"])
+@pytest.mark.parametrize("part", [1, 2, 3])
+def test_admin_replace_keeps_old_set_when_ai_is_short_for_every_part(monkeypatch, part, bulk):
+    if bulk:
+        db, _calls, result = _run_admin(monkeypatch, part, replace=True, short=True, bulk=True)
+        assert result["failed_ids"] == ["t-1"]
+        assert result["errors"][0]["status_code"] == 502
+    else:
+        with pytest.raises(HTTPException) as exc:
+            _run_admin(monkeypatch, part, replace=True, short=True)
+        assert exc.value.status_code == 502
+        db = admin_common.supabase_admin
+    assert db.saved == []
+    assert not db.deleted
+
+
+@pytest.mark.parametrize("part,count", [(1, 7), (2, 6), (3, 5)])
+def test_admin_generate_when_empty_still_uses_cache(monkeypatch, part, count):
+    db, calls, _result = _run_admin(monkeypatch, part, replace=False)
+    assert calls == []
+    assert len(db.saved) == count
+    assert all(row["question_text"].startswith(("Cached", "Old cue")) for row in db.saved)
