@@ -27,6 +27,9 @@ class StudentAssignedItem(BaseModel):
     # Amendment 6 (T30c, FR-123): `class_assignments.lesson_id`, null when the
     # work is not tied to a class session and always for Writing gives.
     lesson_id: str | None = None
+    # Item 1022 (D-1324): true only when a listening assignment with required
+    # dictation has a submitted listening attempt and incomplete dictation.
+    dictation_left: bool = False
 
 
 class AssignedRepractice(BaseModel):

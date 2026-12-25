@@ -16,6 +16,7 @@ export type AssignedItem = {
   action: AssignedAction;
   accepting: boolean;
   selfPractice: boolean;
+  dictationLeft: boolean;
 };
 
 export type Repractice = { key: string; code: string | null; title: string };
@@ -83,6 +84,7 @@ function item(value: unknown): AssignedItem | null {
     action: action as AssignedAction,
     accepting: raw.accepting,
     selfPractice: raw.self_practice_available,
+    dictationLeft: raw.dictation_left === true,
   };
 }
 
@@ -127,19 +129,23 @@ export function skillLabel(skill: string): string {
 }
 
 /**
- * The status in words (FR-097, FR-099; item 609). A course hand-in that still
- * owes its essay part says so whatever its `course_action` is.
+ * The status in words (FR-097, FR-099; item 609, item 1022). A course hand-in
+ * that still owes its essay part or a listening drill that still owes required
+ * dictation says so.
  */
 export function statusCopy(entry: AssignedItem): string {
   const essayLeft = awaitingWriting(entry.row);
+  const dictationLeft = entry.dictationLeft;
   switch (entry.group) {
     case 'overdue': {
       const status = entry.row.courseAction === 'expired_pending' ? 'Đang thu bài'
         : entry.accepting ? 'Quá hạn' : 'Không còn nhận bài';
-      return essayLeft ? `${status} · chưa hoàn tất · còn phần tự luận` : status;
+      if (essayLeft) return `${status} · chưa hoàn tất · còn phần tự luận`;
+      return dictationLeft ? `${status} · chưa hoàn tất · còn phần chép chính tả` : status;
     }
     case 'todo':
       if (essayLeft) return 'Chưa hoàn tất · còn phần tự luận';
+      if (dictationLeft) return 'Đã nộp phần nghe · còn phần chép chính tả';
       if (entry.row.courseAction === 'retake') return 'Chưa đạt · cần ôn lại';
       if (entry.row.courseAction === 'retry_full') return 'Chưa đạt · làm lại toàn bộ';
       return entry.row.state === 'opened' || entry.row.courseAction === 'continue' ? 'Đang làm' : 'Chưa làm';

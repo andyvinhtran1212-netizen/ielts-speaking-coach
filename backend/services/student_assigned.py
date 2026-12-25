@@ -202,15 +202,21 @@ def decorate(rows: List[Dict[str, Any]], now: datetime,
 
 
 _LESSON_CHUNK = 200
+_DICTATION_CHUNK = 100
 
 
-def _lesson_links(rows: List[Dict[str, Any]]) -> Tuple[Dict[str, Optional[str]], bool]:
+def _lesson_links(
+    rows: List[Dict[str, Any]],
+    skill_drill_out: Optional[Dict[str, Optional[Dict[str, Any]]]] = None,
+) -> Tuple[Dict[str, Optional[str]], bool]:
     """FR-123 (amendment 6, T30c): `{assignment_id: lesson_id}` from the
     `class_assignments.lesson_id` column (mig 177), for the class rows already
     in the list and the caller's own classes only. Writing gives live in
     `writing_assignments`, which has no lesson column, so they are skipped
     (always null). `content_config.lesson_id` (a grammar lesson code) is never
-    read here. Returns `(links, ok)`; a failed read is `({}, False)`."""
+    read here. Also extracts `skill_drill` into `skill_drill_out` when passed
+    (item 1022) without returning raw config to the browser. Returns
+    `(links, ok)`; a failed read is `({}, False)`."""
     ids: List[str] = []
     cohorts: Set[str] = set()
     for row in rows:
@@ -229,27 +235,109 @@ def _lesson_links(rows: List[Dict[str, Any]]) -> Tuple[Dict[str, Optional[str]],
         for start in range(0, len(ids), _LESSON_CHUNK):
             chunk = ids[start:start + _LESSON_CHUNK]
             data = (
-                supabase_admin.table("class_assignments").select("id, lesson_id")
+                supabase_admin.table("class_assignments")
+                .select("id, lesson_id, skill_drill:content_config->skill_drill")
                 .in_("id", chunk).in_("cohort_id", sorted(cohorts)).execute().data
             ) or []
             for r in data:
+                aid = str(r.get("id"))
                 lesson = r.get("lesson_id")
-                links[str(r.get("id"))] = str(lesson) if lesson else None
+                links[aid] = str(lesson) if lesson else None
+                if skill_drill_out is not None:
+                    drill = r.get("skill_drill")
+                    skill_drill_out[aid] = drill if isinstance(drill, dict) else None
     except Exception as exc:
         logger.warning("[student-assigned] lesson link read failed: %s", exc)
+        if skill_drill_out is not None:
+            skill_drill_out.clear()
         return {}, False
     return links, True
 
 
-def with_lesson_ids(items: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], bool]:
+def with_lesson_ids(
+    items: List[Dict[str, Any]],
+    skill_drill_out: Optional[Dict[str, Optional[Dict[str, Any]]]] = None,
+) -> Tuple[List[Dict[str, Any]], bool]:
     """Adds `lesson_id` (str | None) to every row; `ok` is False when the read failed."""
-    links, ok = _lesson_links(items)
+    if skill_drill_out is not None:
+        links, ok = _lesson_links(items, skill_drill_out=skill_drill_out)
+    else:
+        links, ok = _lesson_links(items)
     out = []
     for row in items:
         assignment = row.get("assignment") or {}
         lesson = None if _skill(row) == "writing" else links.get(str(assignment.get("id") or ""))
         out.append({**row, "lesson_id": lesson})
     return out, ok
+
+
+def _dictation_left_ids(
+    items: List[Dict[str, Any]],
+    skill_drill_by_assignment: Dict[str, Optional[Dict[str, Any]]],
+) -> Set[str]:
+    """Item 1022 (D-1324): item ids of unsubmitted listening assignments with
+    required dictation (non-empty `sections`) that already have a submitted
+    listening attempt while `listening_drill_homework.completed_at(...)` is
+    still None. Runs zero reads when no row qualifies; on error logs a warning
+    and returns an empty set without adding to `degraded`."""
+    eligible: Dict[str, Dict[str, Any]] = {}
+    for row in items:
+        if _skill(row) != "listening" or row.get("submitted_at"):
+            continue
+        item_id = str(row.get("item_id") or "")
+        assignment_id = str((row.get("assignment") or {}).get("id") or "")
+        if not item_id or not assignment_id:
+            continue
+        drill = skill_drill_by_assignment.get(assignment_id)
+        if not isinstance(drill, dict) or not drill.get("dictation_required"):
+            continue
+        if not (drill.get("sections") or []):
+            continue
+        eligible[item_id] = drill
+    if not eligible:
+        return set()
+    from database import supabase_admin
+    from services import listening_drill_homework
+    from services.class_assignment_service import _at, _paged
+
+    eligible_ids = sorted(eligible)
+    earliest_at: Dict[str, Tuple[datetime, str]] = {}
+    try:
+        for offset in range(0, len(eligible_ids), _DICTATION_CHUNK):
+            chunk = eligible_ids[offset:offset + _DICTATION_CHUNK]
+            attempts = _paged(
+                supabase_admin,
+                "listening_test_attempts",
+                "id,class_assignment_item_id,submitted_at",
+                lambda q, c=chunk: q.in_("class_assignment_item_id", c).eq("status", "submitted"),
+            )
+            for attempt in attempts:
+                iid = str(attempt.get("class_assignment_item_id") or "")
+                if iid not in eligible:
+                    continue
+                raw_ts = attempt.get("submitted_at")
+                parsed = _at(raw_ts)
+                if parsed is None:
+                    continue
+                if iid not in earliest_at or parsed < earliest_at[iid][0]:
+                    earliest_at[iid] = (parsed, str(raw_ts))
+        if not earliest_at:
+            return set()
+        dictation_by_item = listening_drill_homework.evidence_by_item(
+            supabase_admin, sorted(earliest_at),
+        )
+    except Exception as exc:
+        logger.warning("[student-assigned] dictation check failed: %s", exc)
+        return set()
+
+    left: Set[str] = set()
+    for iid, (_parsed, listening_at) in earliest_at.items():
+        assignment = {"skill": "listening", "content_config": {"skill_drill": eligible[iid]}}
+        if listening_drill_homework.completed_at(
+            assignment, listening_at, dictation_by_item.get(iid, []),
+        ) is None:
+            left.add(iid)
+    return left
 
 
 def _cohort_names(cohort_ids: List[str]) -> Dict[str, str]:
@@ -295,9 +383,15 @@ def get_assigned(user_id: str, account_name: str, now: datetime) -> Dict[str, An
         logger.warning("[student-assigned] list read failed user=%s: %s", user_id, exc)
         degraded.append("items")
     else:
-        items, links_ok = with_lesson_ids(items)
+        skill_drill_by_assignment: Dict[str, Optional[Dict[str, Any]]] = {}
+        items, links_ok = with_lesson_ids(items, skill_drill_out=skill_drill_by_assignment)
         if not links_ok:
             degraded.append("lesson_links")
+        dictation_left = _dictation_left_ids(items, skill_drill_by_assignment)
+        items = [
+            {**row, "dictation_left": str(row.get("item_id") or "") in dictation_left}
+            for row in items
+        ]
         items = with_cohort_names(items)
     repractice: List[Dict[str, str]] = []
     try:
