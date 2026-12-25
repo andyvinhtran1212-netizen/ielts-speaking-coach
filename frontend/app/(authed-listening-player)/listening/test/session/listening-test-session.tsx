@@ -667,6 +667,8 @@ export function ListeningTestSession() {
   // Only a mock sitting is timed; the copy of an ordinary test must not mention a timer.
   const timedByMock = Boolean(params?.sittingId || params?.mockEmbed);
   const [phase, setPhase] = useState<ListeningPhase>('loading');
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
   // D-442: the attempt is pinned to the removed legacy page; show the notice, never navigate there.
   const [retiredAttempt, setRetiredAttempt] = useState(false);
   const [error, setError] = useState('');
@@ -1167,6 +1169,97 @@ export function ListeningTestSession() {
     restored.clear(); for (const [q, value] of shown) restored.set(q, value);
   }, [leaseRequest, params, resumePath, setDivergenceList, user?.id]);
 
+  const clearRoomRetry = useCallback(() => {
+    const pending = roomRetryRef.current;
+    if (pending.timer) clearTimeout(pending.timer);
+    if (pending.online) window.removeEventListener('online', pending.online);
+    roomRetryRef.current = {};
+  }, []);
+
+  const readAttemptStatus = useCallback(async (attemptId: string): Promise<{ status?: string; signin?: boolean; httpStatus?: number }> => {
+    const path = `/api/listening/tests/attempts/${encodeURIComponent(attemptId)}`;
+    try {
+      if (typeof window.api?.getWith === 'function') {
+        return await boundedExamSave((signal: AbortSignal) => window.api.getWith<any>(path, {}, { noRedirect: true, signal }), EXAM_READ_DEADLINE_MS) as any;
+      }
+      return await boundedExamSave(() => window.api.get<any>(path), EXAM_READ_DEADLINE_MS) as any;
+    } catch (caught: any) {
+      const httpStatus = Number(caught?.status);
+      if (httpStatus === 401) {
+        setRoomSession('expired');
+        return { status: 'unknown', signin: true, httpStatus: 401 };
+      }
+      return Number.isFinite(httpStatus) ? { status: 'unknown', httpStatus } : { status: 'unknown' };
+    }
+  }, []);
+
+  // Every way this tab learns that its attempt is over ends here. The refs move first: the caller
+  // may hand this tab the write right in the same tick.
+  const applyClosedElsewhere = useCallback((attemptId: string, nextClosed: ClosedElsewhereState) => {
+    closedElsewhereRef.current = nextClosed;
+    collectionFrozenRef.current = true;
+    canWriteRef.current = false;
+    coordinatorRef.current?.dispose?.();
+    clearRoomRetry();
+    // No lease request may follow: one still in flight turns stale, one still scheduled is dropped.
+    leaseGenRef.current += 1;
+    if (leaseRetryRef.current) { clearTimeout(leaseRetryRef.current); leaseRetryRef.current = null; }
+    if (leaseOnlineRef.current) { window.removeEventListener('online', leaseOnlineRef.current); leaseOnlineRef.current = null; }
+    leaseRef.current.lost = true; leaseRef.current.token = null;
+    if (leaseStateRef.current === 'pending') { moveLease('failed'); leaseReadyRef.current.resolve(); }
+    setLeaseLost(false); setLeaseStopped(false);
+    audioRef.current?.pause();
+    setPlaying(false);
+    stopBuffering();
+    setAudioPromptOpen(false);
+    if (examRoomRef.current && user?.id) {
+      clearLocalCopy(roomStorage(), { surface: 'listening', ownerKey: user.id, attemptKey: attemptId });
+    }
+    setSaveStates(new Map());
+    setNothingSavedVisible(false);
+    setSubmitBlocked('');
+    setRoomNotice('');
+    setSubmitOpen(false);
+    setClosedElsewhere(nextClosed);
+  }, [clearRoomRetry, moveLease, stopBuffering, user?.id]);
+  // Closes the page when `truth` says the attempt was submitted or abandoned.
+  const closeFromTruth = useCallback((target: Attempt, truth: { status?: string }): boolean => {
+    const currentParams = paramsRef.current;
+    const sittingId = target.mock_sitting_id || currentParams?.sittingId || null;
+    const outcome = listeningSubmitOutcome({
+      attemptId: target.attempt_id, sittingId, reply: null, error: { status: 422 }, reread: truth,
+    });
+    if (outcome.next === 'results') {
+      applyClosedElsewhere(target.attempt_id, {
+        message: LISTENING_SUBMITTED_ELSEWHERE_MESSAGE,
+        resultsHref: sittingId
+          ? null
+          : listeningReviewHref(target.attempt_id, currentParams?.from || null, { classItem: currentParams?.classItem || null }),
+      });
+      return true;
+    }
+    if (outcome.next === 'back') {
+      applyClosedElsewhere(target.attempt_id, { message: outcome.message || LISTENING_ABANDONED_MESSAGE, resultsHref: null });
+      return true;
+    }
+    return false;
+  }, [applyClosedElsewhere]);
+  // Taking the write right or a refused lease: asks the server again every time, because a kept
+  // "unknown" would leave "Reload" stuck for good. `left` = another attempt or no page any more.
+  const closeIfOver = useCallback(async (): Promise<'closed' | 'open' | 'unknown' | 'left'> => {
+    if (closedElsewhereRef.current) return 'closed';
+    // The caller's own request may have outlived its attempt already.
+    const left = () => !attempt || !user?.id || submitOwnerRef.current !== `${user.id}:${attempt.attempt_id}`;
+    if (!attempt || left()) return 'left';
+    const truth = await readAttemptStatus(attempt.attempt_id);
+    if (left()) return 'left';
+    if (closedElsewhereRef.current) return 'closed';
+    // This tab's own submit (or the mock frame collecting the paper) also ends the attempt.
+    if (nonRoomSubmittingRef.current || collectionFrozenRef.current || phaseRef.current !== 'inprogress') return 'unknown';
+    if (closeFromTruth(attempt, truth)) return 'closed';
+    return truth?.status === 'in_progress' ? 'open' : 'unknown';
+  }, [attempt, closeFromTruth, readAttemptStatus, user?.id]);
+
   // A renewal that runs out of time is cancelled and its late answer dropped: after the submit
   // the server answers "closed", which must not read as "another tab took the test".
   const renewLease = useCallback(async (deadlineMs = EXAM_READ_DEADLINE_MS) => {
@@ -1180,11 +1273,14 @@ export function ListeningTestSession() {
       lease.ttl = Number(reply?.expires_in_seconds) || lease.ttl;
     } catch (caught: any) {
       const kind = classifyLeaseError(caught).kind;
-      if (kind === 'lost' || kind === 'closed') markLeaseLost();
+      if (kind === 'closed') {
+        const now = await closeIfOver();
+        if (now !== 'closed' && now !== 'left') markLeaseLost();
+      } else if (kind === 'lost') markLeaseLost();
       else if (caught?.status === 401) setRoomSession('expired');
       else if (kind !== 'transient') throw caught;
     }
-  }, [attempt, leaseRequest, markLeaseLost]);
+  }, [attempt, closeIfOver, leaseRequest, markLeaseLost]);
 
   useEffect(() => {
     if (!attempt || !leaseGuarded || leaseLost || closedElsewhere || phase === 'results' || phase === 'sealed') return undefined;
@@ -1267,57 +1363,12 @@ export function ListeningTestSession() {
     });
   }, [attempt, saveAnswer, saveGuarded, user?.id]);
 
-  const clearRoomRetry = useCallback(() => {
-    const pending = roomRetryRef.current;
-    if (pending.timer) clearTimeout(pending.timer);
-    if (pending.online) window.removeEventListener('online', pending.online);
-    roomRetryRef.current = {};
-  }, []);
-
-  const readAttemptStatus = useCallback(async (attemptId: string): Promise<{ status?: string; signin?: boolean; httpStatus?: number }> => {
-    const path = `/api/listening/tests/attempts/${encodeURIComponent(attemptId)}`;
-    try {
-      if (typeof window.api?.getWith === 'function') {
-        return await boundedExamSave((signal: AbortSignal) => window.api.getWith<any>(path, {}, { noRedirect: true, signal }), EXAM_READ_DEADLINE_MS) as any;
-      }
-      return await boundedExamSave(() => window.api.get<any>(path), EXAM_READ_DEADLINE_MS) as any;
-    } catch (caught: any) {
-      const httpStatus = Number(caught?.status);
-      if (httpStatus === 401) {
-        setRoomSession('expired');
-        return { status: 'unknown', signin: true, httpStatus: 401 };
-      }
-      return Number.isFinite(httpStatus) ? { status: 'unknown', httpStatus } : { status: 'unknown' };
-    }
-  }, []);
-
   useEffect(() => {
     coordinatorRef.current?.dispose?.();
     if (!attempt || phase === 'results' || phase === 'sealed' || closedElsewhere) return undefined;
     let active = true;
     const innerSave = examRoom ? saveAnswerInRoom : saveAnswer;
     let coordinator: ReturnType<typeof createListeningSaveCoordinator> | null = null;
-    const applyClosedElsewhere = (nextClosed: ClosedElsewhereState) => {
-      closedElsewhereRef.current = nextClosed;
-      collectionFrozenRef.current = true;
-      canWriteRef.current = false;
-      coordinator?.dispose();
-      coordinatorRef.current?.dispose?.();
-      clearRoomRetry();
-      audioRef.current?.pause();
-      setPlaying(false);
-      stopBuffering();
-      setAudioPromptOpen(false);
-      if (examRoomRef.current && user?.id) {
-        clearLocalCopy(roomStorage(), { surface: 'listening', ownerKey: user.id, attemptKey: attempt.attempt_id });
-      }
-      setSaveStates(new Map());
-      setNothingSavedVisible(false);
-      setSubmitBlocked('');
-      setRoomNotice('');
-      setSubmitOpen(false);
-      setClosedElsewhere(nextClosed);
-    };
     const handleSave422 = (caught: any): Promise<boolean> => {
       if (closedElsewhereRef.current) return Promise.resolve(true);
       if (saveRereadRef.current?.attemptId === attempt.attempt_id) {
@@ -1326,35 +1377,12 @@ export function ListeningTestSession() {
       const promise = (async () => {
         const truth = await readAttemptStatus(attempt.attempt_id);
         if (!active) return false;
-        const currentParams = paramsRef.current;
-        const sittingId = attempt.mock_sitting_id || currentParams?.sittingId || null;
-        const outcome = listeningSubmitOutcome({
-          attemptId: attempt.attempt_id,
-          sittingId,
-          reply: null,
-          error: { status: 422 },
-          reread: truth,
-        });
-        if (outcome.next === 'results') {
-          applyClosedElsewhere({
-            message: LISTENING_SUBMITTED_ELSEWHERE_MESSAGE,
-            resultsHref: sittingId
-              ? null
-              : listeningReviewHref(attempt.attempt_id, currentParams?.from || null, { classItem: currentParams?.classItem || null }),
-          });
-          return true;
-        }
-        if (outcome.next === 'back') {
-          applyClosedElsewhere({
-            message: outcome.message || LISTENING_ABANDONED_MESSAGE,
-            resultsHref: null,
-          });
-          return true;
-        }
+        if (closeFromTruth(attempt, truth)) return true;
+        const sittingId = attempt.mock_sitting_id || paramsRef.current?.sittingId || null;
         const rawDetail = caught?.detail ?? caught?.payload?.detail;
         const hasString422Detail = typeof rawDetail === 'string' && rawDetail.trim().length > 0;
         if (Boolean(sittingId) && truth?.httpStatus === 403 && hasString422Detail) {
-          applyClosedElsewhere({
+          applyClosedElsewhere(attempt.attempt_id, {
             message: LISTENING_CLOSED_ELSEWHERE_MESSAGE,
             resultsHref: null,
           });
@@ -2310,8 +2338,10 @@ export function ListeningTestSession() {
     if (divergencesRef.current.length) { setSubmitBlocked('Choose which answer to keep for each highlighted question before submitting.'); return; }
     // An idle tab may hold an expired token: renew first (a replaced token ends the attempt's write right).
     if (leaseRef.current.guarded) await renewLease(EXAM_PRE_SUBMIT_DEADLINE_MS).catch(() => {});
+    if (closedElsewhereRef.current) return;
     if (leaseRef.current.lost) { setSubmitBlocked('Another tab is editing this test. Select “Use this tab” before submitting.'); return; }
     const [clean] = await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]);
+    if (closedElsewhereRef.current) return;
     if (!clean) {
       setSubmitBlocked('Some answers have not been saved. Check your connection, select “Retry”, then submit again to avoid losing answers.');
       return;
@@ -2444,6 +2474,10 @@ export function ListeningTestSession() {
       setRoomNotice('');
     } catch (caught: any) {
       if (caught instanceof LeaseStale || stale()) return; // an older request answering late changes nothing
+      if (classifyLeaseError(caught).kind === 'closed') {
+        const now = await closeIfOver();
+        if (now === 'closed' || now === 'left' || stale()) return;
+      }
       if (caught?.status === 401) setRoomSession('expired');
       if (initial) {
         // Saves wait with a retriable failure; take the lease again shortly.
@@ -2481,7 +2515,7 @@ export function ListeningTestSession() {
       if (again) void applyLeaseRef.current(false);
       else setLeaseResuming(false);
     }
-  }, [acquireLease, attempt, clearLeaseOnline, markLeaseLost, moveLease, writeRoomCopy]);
+  }, [acquireLease, attempt, clearLeaseOnline, closeIfOver, markLeaseLost, moveLease, writeRoomCopy]);
   applyLeaseRef.current = applyLease;
   const takeOverLease = useCallback(() => applyLease(false), [applyLease]);
 
@@ -2523,7 +2557,11 @@ export function ListeningTestSession() {
     const payload = await window.api.getWith<any>(resumePath(params), {}, { noRedirect: true });
     const receivedAt = Date.now();
     const canonical = normalizeListeningResume(payload);
-    if (!canonical || canonical.attempt_id !== attempt.attempt_id) return;
+    if (!canonical || canonical.attempt_id !== attempt.attempt_id) {
+      // Unknown: reject, so the room says so and offers "Reload" instead of opening old answers for editing.
+      if (await closeIfOver() === 'unknown') throw new Error('attempt-status-unknown');
+      return;
+    }
     clockOffsetMsRef.current = clockOffsetMs(canonical.server_now, sentAt, receivedAt, clockOffsetMsRef.current);
     const restored = listeningAnswersFromRows(canonical.answers);
     const canonicalStored = listeningStoredValuesFromRows(canonical.answers);
@@ -2534,7 +2572,7 @@ export function ListeningTestSession() {
     answersRef.current = restored;
     setAnswers(new Map(restored));
     coordinatorRef.current?.seed?.(restored);
-  }, [attempt, keepUnsent, params, resumePath]);
+  }, [attempt, closeIfOver, keepUnsent, params, resumePath]);
   useEffect(() => {
     leaseUnmountedRef.current = false;
     return () => {
@@ -2643,6 +2681,7 @@ export function ListeningTestSession() {
     const receivedAt = Date.now();
     const canonical = normalizeListeningResume(payload);
     if (!canonical || canonical.attempt_id !== attempt.attempt_id) {
+      if (await closeIfOver() === 'closed') return;
       throw new Error('attempt-not-in-progress');
     }
     clockOffsetMsRef.current = clockOffsetMs(canonical.server_now, sentAt, receivedAt, clockOffsetMsRef.current);
@@ -2681,7 +2720,7 @@ export function ListeningTestSession() {
         }
       }
     }
-  }, [attempt, duration, keepUnsent, params, resolveAudioOffset, resumePath, testData]);
+  }, [attempt, closeIfOver, duration, keepUnsent, params, resolveAudioOffset, resumePath, testData]);
 
   const nonRoomGuardEnabled = Boolean(
     !examRoom
