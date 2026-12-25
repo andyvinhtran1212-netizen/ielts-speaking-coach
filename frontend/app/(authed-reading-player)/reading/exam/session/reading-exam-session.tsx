@@ -53,7 +53,7 @@ import { fetchNextReadingTest, type NextReadingTestLink } from '@/lib/next-libra
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { useMockEmbedAnswers } from '@/lib/use-mock-embed-answers';
 import { collectFlush } from '@/lib/exam-room/collect-flush.mjs';
-import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { useExamRoomFlag } from '@/lib/exam-room/use-exam-room-flag';
 import { useUnsavedAnswersLeaveGuard } from '@/lib/use-unsaved-answers-leave-guard';
 import { clockTime } from '@/lib/exam-room/submit-guard.mjs';
 import { clearLocalCopy, localCopyExpiry, planLocalCopyReplay, readLocalCopy, removeAckedFromCopy, writeLocalCopy } from '@/lib/exam-room/local-copy.mjs';
@@ -1072,11 +1072,12 @@ export function ReadingExamSession() {
   const writeAllowed = (!guarded || canWrite) && !isAttemptClosed;
   const uncalibratedSlowBoot = (guarded && slowBootUnsampledRef.current) || clockRefreshState !== 'idle';
 
+  // The link and the saved choices are read at once; the page starts (`params`) only when the room is known.
+  const roomFlag = useExamRoomFlag('reading');
+  const linkRef = useRef<ReturnType<typeof readingExamParams> | null>(null);
   useEffect(() => {
     try {
-      const parsed = readingExamParams(window.location.search);
-      setParams(parsed);
-      setRoomOn(examRoomEnabled('reading'));
+      linkRef.current = readingExamParams(window.location.search);
       setDisplaySize(localStorage.getItem('ielts-text-size') || 'medium');
       setDisplayTheme(localStorage.getItem('ielts-exam-theme') || 'default');
     } catch {
@@ -1084,6 +1085,11 @@ export function ReadingExamSession() {
       leaveForParent('/reading/test');
     }
   }, []);
+  useEffect(() => {
+    if (roomFlag === null || !linkRef.current) return;
+    setRoomOn(roomFlag);
+    setParams(linkRef.current);
+  }, [roomFlag]);
 
   useEffect(() => {
     document.body.dataset.textSize = displaySize;

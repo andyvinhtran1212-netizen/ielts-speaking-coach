@@ -16,7 +16,7 @@ import type { ListeningSourceBlockWire, ListeningSourceResponseFieldWire } from 
 import { readSourceGapAnswers, writeSourceGapAnswers, displaySourceAnswer, displaySourceReferenceAnswer } from '@/lib/listening-source-responses.mjs';
 import { listeningProgrammeLessonHref, listeningProgrammeResultHref } from '@/lib/listening-library-context.mjs';
 import { createProgrammeAnswerDraftStore, createProgrammeAnswerWriteQueue, createProgrammeResaveSchedule, createProgrammeSaveStatusTracker, isTransientSaveError, LISTENING_PRACTICE_SURFACE, migrateLegacyProgrammeDraft, PROGRAMME_RESAVE_DELAYS_MS, programmeAnswerFlushEntries, programmeUnconfirmedEntries, resolveLegacyDraftChoice } from '@/lib/listening-programme-answer-queue.mjs';
-import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { useExamRoomFlag } from '@/lib/exam-room/use-exam-room-flag';
 import { clearForeignLocalCopies, clearLocalCopy, planLocalCopyReplay, readLocalCopy, removeAckedFromCopy } from '@/lib/exam-room/local-copy.mjs';
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
 import type { ExamRoomSession } from '@/components/exam-room/types';
@@ -61,10 +61,19 @@ function feedbackResponseFields(question: Question, item: FeedbackItem | undefin
 interface SupplementScope { supplements?: components['schemas']['SourceSupplementalQuestion'][]; sourceBlocks?: ListeningSourceBlockWire[]; manifest?: string }
 export function ProgrammeFormRunner({ testId, active = true, embedded = false, supplements, sourceBlocks, manifest }: { testId: string; active?: boolean; embedded?: boolean } & SupplementScope) {
   const { status, user } = useAuth();
-  return <ProgrammeFormView key={JSON.stringify([status, user?.id ?? null, testId])} testId={testId} status={status} userId={user?.id ?? null} active={active} embedded={embedded} supplements={supplements} sourceBlocks={sourceBlocks} manifest={manifest} />;
+  // The view starts its write right and its re-send schedule from the flag, so it
+  // mounts only when the flag is known.
+  const roomOn = useExamRoomFlag(LISTENING_PRACTICE_SURFACE);
+  if (roomOn === null) return <ProgrammeFormLoading embedded={embedded} />;
+  return <ProgrammeFormView roomOn={roomOn} key={JSON.stringify([status, user?.id ?? null, testId])} testId={testId} status={status} userId={user?.id ?? null} active={active} embedded={embedded} supplements={supplements} sourceBlocks={sourceBlocks} manifest={manifest} />;
 }
 
-function ProgrammeFormView({ testId, status, userId, active, embedded, supplements, sourceBlocks, manifest }: { testId: string; status: AuthStatus; userId: string | null; active: boolean; embedded: boolean } & SupplementScope) {
+function ProgrammeFormLoading({ embedded }: { embedded: boolean }) {
+  const Container = embedded ? 'section' : 'main';
+  return <Container className="programme-runner programme-state shell" role="status">Đang chuẩn bị bài nghe…</Container>;
+}
+
+function ProgrammeFormView({ roomOn, testId, status, userId, active, embedded, supplements, sourceBlocks, manifest }: { roomOn: boolean; testId: string; status: AuthStatus; userId: string | null; active: boolean; embedded: boolean } & SupplementScope) {
   const params = useSearchParams();
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [answers, setAnswers] = useState<Record<number, string>>({});
@@ -89,10 +98,9 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   const pending = useRef<Record<number, number>>({});
   const saveQueue = useRef<ReturnType<typeof createProgrammeAnswerWriteQueue> | null>(null);
   const draftStore = useRef<ProgrammeDraftStore | null>(null);
-  // EXAMLISTENP-0069 FR-001: read once per page load; off keeps every DOM node, string and request as before.
+  // EXAMLISTENP-0069 FR-001: `roomOn` is decided once per page load; off keeps every DOM node, string and request as before.
   // The 80-day lesson page (`embedded`) uses the room too, in the shell's `bare` mode:
   // no second top bar (FR-011); only the active runner holds the box and the lock.
-  const [roomOn] = useState(() => examRoomEnabled(LISTENING_PRACTICE_SURFACE));
   // Page without the room: the notice sits below the last question, often off screen, and the
   // submit button that had the focus is now disabled. Bring its action into view and focus it.
   const submitNoticeRef = useRef<HTMLDivElement>(null);
@@ -679,7 +687,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
     finally { if (current(scope)) setAudioRetrying(false); }
   }
 
-  if (state.status === 'loading') return <Container className="programme-runner programme-state shell" role="status">Đang chuẩn bị bài nghe…</Container>;
+  if (state.status === 'loading') return <ProgrammeFormLoading embedded={embedded} />;
   if (state.status === 'error') return <Container className="programme-runner programme-state shell is-error" role="alert"><p>{state.message}</p><a href="/listening">Về trang Luyện nghe</a></Container>;
   const lessonHref = state.form.programmeId === 'ielts-80-days-listening'
     ? programmeLessonPath(state.form.programmeId, state.form.lessonId, state.form.sourceDay)
