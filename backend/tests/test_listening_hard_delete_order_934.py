@@ -172,6 +172,24 @@ def test_hard_delete_policy_block_returns_409_and_keeps_all_audio():
     assert [e for e in db.events if e[0] == "storage_remove"] == []
 
 
+@pytest.mark.parametrize(("reason", "status", "says_archive"), [
+    ("history_preservation", 409, True),
+    ("protected_dependency", 409, False),
+    ("verification_unavailable", 503, False),
+])
+def test_hard_delete_policy_block_names_the_actual_reason(reason, status, says_archive):
+    error = Exception('mock_paper_policy:{"reason": "%s", "operation": "delete"}' % reason)
+    db = _FakeDB(delete_error=error)
+    with pytest.raises(HTTPException) as err:
+        _run_delete(db)
+    assert err.value.status_code == status
+    assert ("lưu trữ" in err.value.detail) is says_archive
+    assert ("có người làm nên" in err.value.detail) is says_archive
+    assert "Tệp nghe vẫn còn nguyên." in err.value.detail
+    assert reason not in err.value.detail
+    assert db.removed_paths == []
+
+
 def test_hard_delete_other_db_error_keeps_all_audio():
     db = _FakeDB(delete_error=RuntimeError("connection reset"))
     with pytest.raises(RuntimeError, match="connection reset"):

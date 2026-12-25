@@ -32,6 +32,7 @@ from services.class_assignment_service import (
 )
 from services import listening_fulltest_import
 from services import listening_drill_import
+from services.mock_paper_policy import database_policy_error
 
 from ._common import _upload_audio_to_bucket, admin_router, logger, require_admin
 
@@ -533,6 +534,24 @@ def _is_mock_paper_policy_block(exc: Exception) -> bool:
     )
 
 
+def _policy_block_reply(exc: Exception) -> tuple[int, str]:
+    """What the admin can do next depends on why the trigger refused.
+
+    A live dependency (mock exam, unfinished attempt) also blocks archiving a
+    published test, so that case must not send the admin to "Lưu trữ".
+    """
+    policy = database_policy_error(exc)
+    reason = policy.detail["reason"] if policy else None
+    if reason == "verification_unavailable":
+        return 503, "Chưa kiểm tra được đề có đang được dùng không nên chưa xoá. Hãy thử lại. Tệp nghe vẫn còn nguyên."
+    if reason == "protected_dependency":
+        return 409, (
+            "Đề đang nằm trong kỳ thi hoặc bài giao, hoặc có người đang làm dở, nên chưa xoá hẳn được. "
+            "Hãy gỡ đề khỏi nơi đang dùng hoặc đợi lượt làm dở kết thúc. Tệp nghe vẫn còn nguyên."
+        )
+    return 409, "Đề đã có người làm nên không xoá hẳn được. Hãy lưu trữ đề. Tệp nghe vẫn còn nguyên."
+
+
 @admin_router.delete("/tests/{test_id}/hard")
 async def admin_hard_delete_listening_test(
     test_id: str,
@@ -631,10 +650,8 @@ async def admin_hard_delete_listening_test(
                 "[listening] hard-delete blocked by mock_paper_policy for test=%s: %s",
                 test_id, exc,
             )
-            raise HTTPException(
-                409,
-                "Đề đã có người làm nên không xoá hẳn được. Hãy lưu trữ đề. Tệp nghe vẫn còn nguyên.",
-            ) from exc
+            status, message = _policy_block_reply(exc)
+            raise HTTPException(status, message) from exc
         logger.warning("[listening] hard-delete DB delete failed for test=%s: %s", test_id, exc)
         raise
 
