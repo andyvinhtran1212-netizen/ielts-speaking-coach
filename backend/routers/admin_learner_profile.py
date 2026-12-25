@@ -98,7 +98,7 @@ async def resolve_learner_goal(ref: str, body: GoalResolveIn, authorization: str
     except Exception as exc:
         logger.exception("learner goal: resolve failed")
         raise HTTPException(503, {"code": "goal_write_failed",
-                                  "message": "Chưa lưu được mục tiêu. Không có thay đổi nào được ghi; thử lại."}) from exc
+                                  "message": "Máy chủ chưa xác nhận được việc lưu."}) from exc
     # Canonical read-back: the goal as now stored, not the value sent. The
     # write is already committed, so any failure from here on says so.
     try:
@@ -107,7 +107,7 @@ async def resolve_learner_goal(ref: str, body: GoalResolveIn, authorization: str
     except Exception as exc:
         logger.exception("learner goal: read-back failed")
         raise HTTPException(503, {"code": "goal_saved_unreadable",
-                                  "message": "Đã lưu mục tiêu nhưng chưa đọc lại được. Tải lại trang."}) from exc
+                                  "message": "Chưa đọc lại được mục tiêu sau khi ghi."}) from exc
     return {"goal": goal}
 
 

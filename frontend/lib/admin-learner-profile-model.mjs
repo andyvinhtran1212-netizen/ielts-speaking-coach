@@ -145,10 +145,11 @@ export function goalConfirmText(view, use) {
   return `Ghi band ${row.band}, ngày thi ${row.date} (${row.source.toLowerCase()}) vào cả hồ sơ lớp và trang Tài khoản của học viên? Giá trị cũ ghi vào Nhật ký hệ thống.`;
 }
 
-// Only a 409 refusal says for sure that nothing was written. A 5xx reaches the
-// client as `internal_error` (safe_detail() drops the route's own code), and a
-// network failure says nothing, so the write may have committed: say the
-// outcome is unknown and let the reload show the canonical goal.
+// Only a 409 refusal says for sure that nothing was written. On 5xx,
+// safe_detail() forwards deliberate {code, message} dicts with error_code=code
+// (and sanitizes everything else to internal_error); a network failure says
+// nothing, so the write may have committed: say the outcome is unknown and let
+// the reload show the canonical goal.
 const GOAL_REFUSED = new Set(['goal_changed', 'learner_not_linked', 'no_conflict']);
 /** The API's own sentence for a refused write; outcome-unknown wording otherwise. */
 export function goalErrorText(caught) {

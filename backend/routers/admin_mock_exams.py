@@ -530,7 +530,11 @@ async def advance_section(
     except svc.SittingConflictError as e:
         raise HTTPException(409, str(e))
     except svc.MockExamError as e:
-        raise HTTPException(503, str(e))
+        raise safe_error(
+            e, status_code=503, error_code="mock_advance_failed",
+            message="Chưa chuyển được phần thi. Bạn tải lại trang để xem kỳ thi đang ở phần nào rồi thử lại.",
+            context="admin_mock_exams.advance_section",
+        )
     return out
 
 
@@ -586,7 +590,11 @@ async def collect_section(
             # SYNCHRONOUSLY precisely so a dead database is a real error here rather
             # than a 202 followed by a background sweep that collects nothing
             # (Codex review, PR #844).
-            raise HTTPException(503, str(e))
+            raise safe_error(
+                e, status_code=503, error_code="mock_collect_preflight_failed",
+                message="Chưa thu được bài vì chưa đọc được danh sách bài. Bạn thử lại sau giây lát.",
+                context="admin_mock_exams.collect_section",
+            )
         # Close admissions synchronously — the pause must hold from the moment the
         # request is accepted, not from whenever the queued sweep happens to run.
         marked = svc.mark_section_collected(exam_id, info["section"])

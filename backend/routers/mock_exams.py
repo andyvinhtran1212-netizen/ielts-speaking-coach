@@ -39,6 +39,7 @@ from services import essay_service
 from services import mock_exam_modes
 from services import mock_exam_service as svc
 from services import mock_review_workflow as review_wf
+from services.errors import safe_error
 from services.writing_image_access import attach_signed_image_urls
 
 logger = logging.getLogger(__name__)
@@ -89,7 +90,10 @@ def _raise_for(e: Exception):
             and e.detail.get("code") == "maintenance":
         raise e  # FR-016: the maintenance answer keeps its 503 body and Retry-After, never a 400
     if isinstance(e, svc.AudienceUnavailableError):
-        raise HTTPException(503, str(e))
+        raise safe_error(
+            e, status_code=503, error_code="audience_unavailable",
+            message=svc._AUDIENCE_UNAVAILABLE_MESSAGE, context="mock_exams",
+        )
     if isinstance(e, svc.NotFoundError):
         raise HTTPException(404, str(e))
     if isinstance(e, (svc.WindowClosedError, svc.NotEligibleError, PermissionError)):
@@ -149,7 +153,10 @@ async def list_open(authorization: str | None = Header(default=None)):
     try:
         return {"exams": await asyncio.to_thread(svc.list_open_exams, user["id"])}
     except svc.AudienceUnavailableError as e:
-        raise HTTPException(503, str(e))
+        raise safe_error(
+            e, status_code=503, error_code="audience_unavailable",
+            message=svc._AUDIENCE_UNAVAILABLE_MESSAGE, context="mock_exams",
+        )
 
 
 @router.get("/my-sittings")
@@ -177,7 +184,10 @@ async def get_sitting_state(
     try:
         return await asyncio.to_thread(_sitting_state_sync, sitting_id, user["id"])
     except svc.AudienceUnavailableError as e:
-        raise HTTPException(503, str(e))
+        raise safe_error(
+            e, status_code=503, error_code="audience_unavailable",
+            message=svc._AUDIENCE_UNAVAILABLE_MESSAGE, context="mock_exams",
+        )
 
 
 def _sitting_state_sync(sitting_id: str, user_id) -> dict:

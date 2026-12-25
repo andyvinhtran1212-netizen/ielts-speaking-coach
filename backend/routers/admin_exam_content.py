@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from routers.admin import require_admin
 from services import exam_content_service as svc
 from services import listening_blackeye as blackeye
+from services.errors import safe_error
 from starlette.concurrency import run_in_threadpool
 
 
@@ -249,7 +250,11 @@ async def set_status(
     except svc.ActiveMockExamError as e:
         raise HTTPException(409, str(e))
     except svc.LifecycleLookupError as e:
-        raise HTTPException(503, str(e))
+        raise safe_error(
+            e, status_code=503, error_code="content_lifecycle_check_failed",
+            message="Chưa kiểm tra được đề này có đang được giao hoặc dùng cho kỳ thi nào không, nên chưa đổi. Bạn thử lại sau giây lát.",
+            context="admin_exam_content.set_status",
+        )
     except ValueError as e:
         raise HTTPException(422, str(e))
     except LookupError as e:

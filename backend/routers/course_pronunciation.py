@@ -17,6 +17,14 @@ router = APIRouter(prefix="/api/quiz/course/pronunciation", tags=["course-pronun
 
 
 def _raise(exc: course_pronunciation.CoursePronunciationError) -> None:
+    if exc.status_code >= 500:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={
+                "error_code": "course_pronunciation_failed",
+                "message": exc.message,
+            },
+        ) from exc
     raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
 
