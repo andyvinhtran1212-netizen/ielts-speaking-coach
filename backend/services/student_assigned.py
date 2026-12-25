@@ -333,9 +333,15 @@ def _dictation_left_ids(
     left: Set[str] = set()
     for iid, (_parsed, listening_at) in earliest_at.items():
         assignment = {"skill": "listening", "content_config": {"skill_drill": eligible[iid]}}
-        if listening_drill_homework.completed_at(
-            assignment, listening_at, dictation_by_item.get(iid, []),
-        ) is None:
+        try:
+            finished = listening_drill_homework.completed_at(
+                assignment, listening_at, dictation_by_item.get(iid, []),
+            )
+        except Exception as exc:
+            # `skill_drill` is free-form JSON: one malformed config must not fail the list.
+            logger.warning("[student-assigned] dictation config unreadable item=%s: %s", iid, exc)
+            continue
+        if finished is None:
             left.add(iid)
     return left
 

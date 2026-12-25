@@ -940,6 +940,26 @@ def test_dictation_read_error_keeps_list_open_and_not_degraded(monkeypatch, capl
     assert "dictation check failed" in caplog.text
 
 
+@pytest.mark.parametrize("sections", [5, [{"section": 1}], [[1]]])
+def test_malformed_dictation_config_only_drops_its_own_flag(monkeypatch, sections):
+    def assignment(item_id, value):
+        return {"id": f"a-{item_id}", "cohort_id": "c1", "lesson_id": None,
+                "skill_drill": {"dictation_required": True, "sections": value}}
+
+    db = _DictationDB({
+        "class_assignments": [assignment("bad", sections), assignment("good", [1])],
+        "listening_test_attempts": [
+            {"id": f"att-{i}", "class_assignment_item_id": i, "status": "submitted",
+             "submitted_at": "2026-11-20T09:00:00Z"} for i in ("bad", "good")
+        ],
+        "dictation_sessions": [],
+    })
+    due = NOW + timedelta(days=1)
+    out = _get_with_db(monkeypatch, [_listening_item("bad", due=due), _listening_item("good", due=due)], db)
+    assert {k: v["dictation_left"] for k, v in _by_id(out).items()} == {"bad": False, "good": True}
+    assert out["degraded"] == []
+
+
 def test_route_returns_dictation_left_boolean(monkeypatch, api):
     db = _DictationDB({
         "class_assignments": [
