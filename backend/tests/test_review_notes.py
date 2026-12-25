@@ -20,6 +20,7 @@ from tests._route_inventory import iter_app_routes
 import asyncio
 import copy
 import inspect
+import logging
 import uuid
 
 import pytest
@@ -277,13 +278,64 @@ def test_the_save_verb_passes_the_cors_preflight():
     assert verbs <= set(app_main._CORS_METHODS) and "PATCH" in verbs and "PUT" not in verbs
 
 
-def test_note_bodies_are_never_logged():
-    src = inspect.getsource(RN)
-    assert "logger" not in src and "logging" not in src and "print(" not in src
-    # The service logs only the exception type of a failed flag read.
-    calls = [line.strip() for line in inspect.getsource(svc).splitlines() if "logger." in line]
-    assert calls == ['logger.warning("[review_notes] my_flagged_q_nums read failed: %s", type(exc).__name__)']
-    assert "print(" not in inspect.getsource(svc)
+@pytest.mark.parametrize("scenario", ["normal", "missing_table", "other_db_error"])
+def test_note_bodies_are_never_logged(db, monkeypatch, caplog, capsys, scenario):
+    sentinel = "PRIVATE-REVIEW-NOTE-SENTINEL-9f3a7c"
+    monkeypatch.setattr(RN, "_missing_table_warned", False)
+
+    if scenario != "normal":
+        orig_table = db.table
+
+        def failing_table(name):
+            if name == "review_notes":
+                if scenario == "missing_table":
+                    raise _missing_table_error()
+                raise RuntimeError(f"db error echoing {sentinel}")
+            return orig_table(name)
+
+        db.table = failing_table
+
+    with caplog.at_level(logging.DEBUG):
+        if scenario == "normal":
+            saved = _put(q_num=3, body=sentinel)
+            assert saved["body"] == sentinel
+            listed = _get()
+            assert [n["body"] for n in listed["notes"]] == [sentinel]
+        elif scenario == "missing_table":
+            assert _get() == {"notes": [], "available": False}
+            with pytest.raises(HTTPException) as exc:
+                _put(q_num=3, body=sentinel)
+            assert exc.value.status_code == 409
+        else:
+            with pytest.raises(RuntimeError):
+                _get()
+            with pytest.raises(RuntimeError):
+                _put(q_num=3, body=sentinel)
+
+    captured = capsys.readouterr()
+    for text in (caplog.text, captured.out, captured.err):
+        assert sentinel not in text
+    for rec in caplog.records:
+        assert sentinel not in rec.getMessage()
+        assert sentinel not in repr(rec.args)
+
+
+def test_my_flagged_q_nums_read_failure_logs_only_exception_type(caplog, capsys):
+    secret = "FLAG-READ-SECRET-SENTINEL-8b2d4e"
+
+    class _Broken:
+        def table(self, _name):
+            raise RuntimeError(f"db down: {secret}")
+
+    with caplog.at_level(logging.DEBUG):
+        assert svc.my_flagged_q_nums(_Broken(), attempt_id=A1, user_id=USER) == []
+
+    captured = capsys.readouterr()
+    assert len(caplog.records) == 1
+    assert caplog.records[0].getMessage() == "[review_notes] my_flagged_q_nums read failed: RuntimeError"
+    assert secret not in caplog.text
+    assert secret not in captured.out
+    assert secret not in captured.err
 
 
 # ── flag once per (attempt, question, sender) ─────────────────────────────
@@ -449,3 +501,71 @@ def test_both_review_routes_return_my_flagged_q_nums(monkeypatch):
 
     assert called_skills == [(str(aid), uid), (str(aid), uid)]
     assert ListeningAttemptReviewResponse().my_flagged_q_nums == []
+
+
+# ── REVIEW-NOTES-UNAVAILABLE-1 (#106 / D-464) ─────────────────────────────
+
+
+def _missing_table_error():
+    return RuntimeError("Could not find the table 'public.review_notes' in the schema cache (PGRST205)")
+
+
+def test_missing_review_notes_table_returns_unavailable_warns_once_and_skips_error_logs(db, monkeypatch):
+    from unittest.mock import MagicMock
+    import main as app_main
+
+    monkeypatch.setattr(RN, "_missing_table_warned", False)
+    warn_spy = MagicMock()
+    err_log_spy = MagicMock()
+    monkeypatch.setattr(RN.logger, "warning", warn_spy)
+    monkeypatch.setattr(app_main, "_insert_error_log_safely", err_log_spy)
+
+    orig_table = db.table
+
+    def failing_table(name):
+        if name == "review_notes":
+            raise _missing_table_error()
+        return orig_table(name)
+
+    db.table = failing_table
+
+    assert _get() == {"notes": [], "available": False}
+    with pytest.raises(HTTPException) as exc:
+        _put(q_num=3, body="note")
+    assert exc.value.status_code == 409
+    assert exc.value.detail == {"error": "review_notes_unavailable"}
+    assert exc.value.headers == {"Cache-Control": "private, no-store"}
+
+    # Warned strictly once across both GET and PATCH requests; error_logs untouched.
+    assert warn_spy.call_count == 1
+    assert warn_spy.call_args[0] == ("[review-notes] table missing (mig 421 not applied?)",)
+    assert err_log_spy.call_count == 0
+
+    # Ownership check still runs BEFORE hitting review_notes when table is missing.
+    with pytest.raises(HTTPException) as exc_other:
+        _get(attempt_id=A_OTHER)
+    assert exc_other.value.status_code == 403
+    with pytest.raises(HTTPException) as exc_unknown:
+        _get(attempt_id=str(uuid.uuid4()))
+    assert exc_unknown.value.status_code == 404
+
+
+def test_non_missing_table_error_still_raises_500(db, monkeypatch):
+    monkeypatch.setattr(RN, "_missing_table_warned", False)
+    orig_table = db.table
+
+    def boom_table(name):
+        if name == "review_notes":
+            raise RuntimeError("connection reset")
+        return orig_table(name)
+
+    db.table = boom_table
+
+    with pytest.raises(RuntimeError, match="connection reset"):
+        _get()
+    with pytest.raises(RuntimeError, match="connection reset"):
+        _put(q_num=3, body="note")
+
+
+def test_present_review_notes_table_returns_available_true(db):
+    assert _get() == {"notes": [], "available": True}

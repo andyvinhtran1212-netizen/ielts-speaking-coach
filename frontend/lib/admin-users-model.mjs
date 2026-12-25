@@ -1,3 +1,5 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
 const ROLES = new Set(['admin', 'instructor', 'student']);
 const CODE_TYPES = new Set(['mass', 'direct', 'staff']);
 const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -211,14 +213,14 @@ function userSortValue(user, field) {
 }
 
 export function selectUsers(users, filters, sort) {
-  const search = text(filters?.search).trim().toLocaleLowerCase('vi');
+  const search = foldVietnamese(text(filters?.search));
   const role = text(filters?.role);
   const direction = sort?.order === 'asc' ? 1 : -1;
   const field = text(sort?.field) || 'created_at';
   return [...users].filter((user) => {
     if (role && user.role !== role) return false;
     if (!search) return true;
-    return `${user.email} ${user.display_name}`.toLocaleLowerCase('vi').includes(search);
+    return foldVietnamese(`${user.email} ${user.display_name}`).includes(search);
   }).sort((left, right) => {
     const a = userSortValue(left, field);
     const b = userSortValue(right, field);
@@ -239,7 +241,7 @@ export function quotaLabel(quota) {
 }
 
 export function selectCodes(codes, filters, sort) {
-  const search = text(filters?.search).trim().toLocaleLowerCase('vi');
+  const search = foldVietnamese(text(filters?.search));
   const type = text(filters?.type);
   const status = text(filters?.status);
   const cohort = text(filters?.cohort);
@@ -252,8 +254,8 @@ export function selectCodes(codes, filters, sort) {
     if (status === 'revoked' && !code.is_revoked) return false;
     if (cohort && code.cohort_id !== cohort) return false;
     if (!search) return true;
-    return code.code.toLocaleLowerCase('vi').includes(search)
-      || code.assigned_users.some((user) => user.email.toLocaleLowerCase('vi').includes(search));
+    return foldVietnamese(code.code).includes(search)
+      || code.assigned_users.some((user) => foldVietnamese(user.email).includes(search));
   }).sort((left, right) => {
     if (field === 'status') return (codeStatusRank(left) - codeStatusRank(right)) * direction;
     const a = left[field] ? new Date(left[field]).getTime() : null;

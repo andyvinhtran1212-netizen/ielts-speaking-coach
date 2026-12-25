@@ -49,7 +49,8 @@ function questionNumbers(test: any) {
   return test.questions.map((question: any) => question.qNum);
 }
 
-export function ListeningPracticeRun() {
+/** The signed-in account and the practice test named by the link; shared by both trees. */
+export function usePracticeRunTarget() {
   const searchParams = useSearchParams();
   const { status, user } = useAuth();
   const params = useMemo(() => {
@@ -66,6 +67,11 @@ export function ListeningPracticeRun() {
     if (status === 'signed-out') window.location.replace('/login');
   }, [status]);
 
+  return { status, user, params };
+}
+
+export function ListeningPracticeRun() {
+  const { status, user, params } = usePracticeRunTarget();
   if (status !== 'signed-in' || !user?.id) {
     return <main className="lpr-next-shell"><p className="lpr-next-state">Đang xác thực…</p></main>;
   }
@@ -81,7 +87,8 @@ export function ListeningPracticeRun() {
   return <PracticeWorkspace accountId={user.id} testId={params.testId} key={`${user.id}:${params.testId}`} />;
 }
 
-function PracticeWorkspace({ accountId, testId }: { accountId: string; testId: string }) {
+/** One practice run: attempt, checks and submit with their reconciliation; shared by both trees. */
+export function usePracticeRun({ accountId, testId }: { accountId: string; testId: string }) {
   const [phase, setPhase] = useState<Phase>('loading');
   const [error, setError] = useState('');
   const [cambridgeBlocked, setCambridgeBlocked] = useState(false);
@@ -383,6 +390,21 @@ function PracticeWorkspace({ accountId, testId }: { accountId: string; testId: s
     }
   };
 
+  return {
+    phase, error, cambridgeBlocked, test, windowsUnavailable, attemptId, index, answer, setAnswer, verdicts,
+    result, wrongTries, settled, wholeClip, setWholeClip, busy, inlineError, pendingCheck, summary,
+    submitRetrySafe, nextPractice, audioRef, activeQuestion, activeWindow, looping, restartPractice,
+    sendCheck, checkAnswer, finish, next, onAnswerKey,
+  };
+}
+
+function PracticeWorkspace(target: { accountId: string; testId: string }) {
+  const {
+    phase, error, cambridgeBlocked, test, windowsUnavailable, index, answer, setAnswer, verdicts,
+    result, wrongTries, settled, wholeClip, setWholeClip, busy, inlineError, pendingCheck, summary,
+    submitRetrySafe, nextPractice, audioRef, activeQuestion, activeWindow, looping, restartPractice,
+    sendCheck, checkAnswer, finish, next, onAnswerKey,
+  } = usePracticeRun(target);
   if (phase === 'loading') return <main className="lpr-next-shell"><p className="lpr-next-state" role="status">Đang tải bài luyện…</p></main>;
   if (phase === 'error' && cambridgeBlocked) {
     return (

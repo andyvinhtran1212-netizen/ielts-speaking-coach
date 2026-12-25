@@ -526,6 +526,8 @@ describe('ReadingExamSession non-room submit()', () => {
   });
 
   it('includes unsynced cleared answer ("") in exam-room submitRoom retry via readingSubmitAnswers', async () => {
+    // The room loads through next/dynamic: compiling it on a busy machine can outlast the 1 s of findByRole.
+    await import('@/app/(authed-reading-player)/reading/exam/session/reading-exam-room');
     vi.useFakeTimers({ shouldAdvanceTime: true });
     Object.assign(window, {
       __AVER_RUNTIME_CONFIG__: { environment: 'production', examRoomSurfaces: ['reading'] },
@@ -563,7 +565,9 @@ describe('ReadingExamSession non-room submit()', () => {
                 { q_num: 1, user_answer: 'old-saved' },
                 { q_num: 3, user_answer: 'keep-3' },
               ]),
-              started_at: new Date(Date.now() - (60 * 60_000 - 2_000)).toISOString(),
+              // One minute left, not two seconds: the fake clock also follows the real one, and on a busy
+              // machine the paper expired and submitted before Q1 was cleared.
+              started_at: new Date(Date.now() - 59 * 60_000).toISOString(),
             },
           };
         }
@@ -578,6 +582,9 @@ describe('ReadingExamSession non-room submit()', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
       await screen.findByLabelText('Reading passage');
       await waitFor(() => expect(screen.getByLabelText('Answer 1').closest('fieldset')?.disabled).toBe(false));
+      // The frame opens its fieldset one step before the page gives this tab the write right; until then the field is
+      // read-only and the page drops the edit. Wait for the field itself.
+      await waitFor(() => expect((screen.getByLabelText('Answer 1') as HTMLInputElement).readOnly).toBe(false));
 
       const q1 = screen.getByLabelText('Answer 1') as HTMLInputElement;
       expect(q1.value).toBe('old-saved');
@@ -586,7 +593,7 @@ describe('ReadingExamSession non-room submit()', () => {
 
       // Time expires inside the 5-minute grace window -> auto submitRoom(true) hits 503 reading_reimport_in_progress.
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(2_500);
+        await vi.advanceTimersByTimeAsync(60_500);
       });
       await waitFor(() => expect(submitAttempts).toBe(1));
 
