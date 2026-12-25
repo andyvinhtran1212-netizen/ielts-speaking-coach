@@ -121,6 +121,7 @@ function Group({ title, note, collapsed, onToggle, children }: {
           <button type="button" className={styles.toggle} aria-expanded={!collapsed}
             aria-controls={bodyId} onClick={onToggle}>
             {title}
+            <span aria-hidden="true" className={styles.mark}>{collapsed ? '+' : '−'}</span>
           </button>
         </h2>
       )}

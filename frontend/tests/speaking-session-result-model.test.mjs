@@ -958,3 +958,35 @@ describe('grammarPracticeIndex', () => {
     assert.equal(grammarPracticeIndex({ banks: 'bad' }).size, 0);
   });
 });
+
+describe('"Cần cải thiện" (item 1032)', () => {
+  // Practice feedback is the shape that carries `grammar_issues`, even empty.
+  const improvements = (...answers) => buildSessionResult({
+    id: 's1', status: 'completed', overall_band: 6,
+    questions: answers.map((_, i) => question(`q${i}`)),
+    responses: answers.map((answer, i) => response(`q${i}`, answer.feedback, answer.extra)),
+  }).improvements;
+  const advice = { grammar_issues: [], vocabulary_issues: [], improvements: ['Kéo dài câu trả lời'] };
+  const mistake = { ...advice, grammar_issues: ['Thiếu mạo từ'] };
+  const failed = { feedback: null, extra: { grading_status: 'failed' } };
+
+  test('practice with no mistake listed shows the suggestions the grader did send', () => {
+    assert.deepEqual(improvements({ feedback: advice }), ['Kéo dài câu trả lời']);
+    // Blank mistakes are no mistakes; an answer that could not be graded changes nothing.
+    assert.deepEqual(improvements({ feedback: { ...advice, grammar_issues: ['  '], vocabulary_issues: [''] } }), ['Kéo dài câu trả lời']);
+    assert.deepEqual(improvements(failed, { feedback: advice }), ['Kéo dài câu trả lời']);
+  });
+
+  test('practice with mistakes lists those, not mixed with the suggestions', () => {
+    assert.deepEqual(improvements({ feedback: mistake }, { feedback: advice }), ['Thiếu mạo từ']);
+  });
+
+  test('nothing from the grader, or every grade failed, leaves the list empty', () => {
+    assert.deepEqual(improvements({ feedback: { grammar_issues: [], vocabulary_issues: [], improvements: [] } }), []);
+    assert.deepEqual(improvements(failed), []);
+  });
+
+  test('feedback of a test keeps the suggestions', () => {
+    assert.deepEqual(improvements({ feedback: { improvements: ['Kéo dài câu trả lời'] } }), ['Kéo dài câu trả lời']);
+  });
+});

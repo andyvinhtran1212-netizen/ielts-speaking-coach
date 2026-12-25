@@ -46,6 +46,7 @@ import {
   applyFilters,
   bandCopy,
   closedFoldLabel,
+  courseScoreCopy,
   filtersSearch,
   hasManyClasses,
   isFiltering,
@@ -102,7 +103,7 @@ function Row({ entry, named, opening, onOpen }: {
   const due = vnDateTime(row.assignment.dueAt);
   const submitted = vnDateTime(row.submittedAt);
   const late = lateCopy(row);
-  const band = bandCopy(entry);
+  const result = bandCopy(entry) ?? courseScoreCopy(entry);
   const label = entry.action === 'none' ? null : ACTION_LABELS[entry.action];
   return (
     <li className={styles.row}>
@@ -113,7 +114,7 @@ function Row({ entry, named, opening, onOpen }: {
         <span className={styles.meta}>
           <span className={entry.group === 'overdue' ? styles.overdue : styles.state}>{statusCopy(entry)}</span>
           {submitted ? <span> · nộp {submitted}</span> : null}
-          {band ? <span> · {band}</span> : null}
+          {result ? <span> · {result}</span> : null}
           {late ? <span className={styles.late}>{late}</span> : null}
         </span>
         <span className={styles.meta}>{due ? `Hạn ${due}` : 'Không có hạn nộp'}</span>

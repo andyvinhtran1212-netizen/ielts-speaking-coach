@@ -924,7 +924,9 @@ export function buildSessionResult(session, categoriesPayload = null, audioItems
     overall,
     bands,
     strengths: lists.strengths,
-    improvements: isPractice ? lists.weaknesses : lists.improvements,
+    // Practice lists the mistakes found; with none, the grader's own suggestions
+    // (the "fix first" block above reads them too), never an empty block.
+    improvements: isPractice && lists.weaknesses.length ? lists.weaknesses : lists.improvements,
     takeaway: isCompleted && isPractice ? lists.takeaway : '',
     cards: isSealed ? [] : responseCards(questions, responses, audioUrlMap, isContentPurged),
     grammarResources: grammarResources(responses, categoriesPayload),

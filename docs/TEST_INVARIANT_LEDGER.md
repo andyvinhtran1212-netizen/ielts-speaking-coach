@@ -1548,3 +1548,9 @@ The gate of `review_reading_test_attempt` moved, unchanged, into `_require_readi
 | Existing check | Disposition |
 |---|---|
 | `frontend/tests/speaking-session-result-native-route.test.mjs`: source contains "trạng thái canonical là completed" | Retired: the copy changed on purpose. `frontend/tests/react/session-result-settle.test.tsx` renders both trees and checks that an open session shows the warning and no band |
+
+## RESULT-LIST-SMALL-1 (D-1334, item 1032) — going back from a course part is checked by behaviour
+
+| Existing check | Disposition |
+|---|---|
+| `frontend/tests/course-behavior-retake.test.mjs`: source has `renderVerdict()` within 180 characters of `cr-back` and `cl-back` | Retired. `frontend/tests/react/course-review-report-1032.test.tsx` presses both buttons: an open exercise asks the server for the verdict again; a handed-in one shows its summary and report |

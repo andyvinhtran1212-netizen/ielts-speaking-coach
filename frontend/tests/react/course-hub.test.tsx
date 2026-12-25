@@ -98,10 +98,14 @@ it('online only: the class group folds to one line that opens with aria-expanded
   const group = await screen.findByRole('region', { name: 'Khoá của lớp' });
   const toggle = within(group).getByRole('button', { name: 'Khoá của lớp' });
   expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(toggle.textContent).toBe('Khoá của lớp+');
   expect(within(group).queryByText(/Bạn chưa vào lớp nào/)).toBeNull();
   fireEvent.click(toggle);
   expect(toggle.getAttribute('aria-expanded')).toBe('true');
   expect(within(group).getByText(/Bạn chưa vào lớp nào/)).toBeTruthy();
+  expect(toggle.textContent).toBe('Khoá của lớp−');
+  // A group that is always open has nothing to press.
+  expect(screen.getByRole('heading', { name: 'Khoá online của bạn' }).textContent).toBe('Khoá online của bạn');
   // The flow note stays under the group (FR-036).
   expect(within(group).getByText('Speaking: AI chấm và trả ngay. Writing: AI chấm, giáo viên duyệt rồi mới trả')).toBeTruthy();
 });

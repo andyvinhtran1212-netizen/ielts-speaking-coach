@@ -1003,6 +1003,8 @@ export function CourseBehavior() {
         const pronunciationBox = $('cx-pronunciation'); if (pronunciationBox) pronunciationBox.hidden = true;
         $('cx-q')!.hidden = true;
         $('cx-next')!.hidden = true;
+        // The report opens by itself on the summary; it must not stay under the essay.
+        $('cx-report')!.hidden = true;
         const done = $('cx-done')!;
         done.hidden = false;
         // Mở lại màn viết thì về BƯỚC MỘT. "Đã đọc lại rồi" là chuyện của lượt
@@ -1060,6 +1062,9 @@ export function CourseBehavior() {
             : '')
           + '</div></div></div>';
         window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+        // Same request as "Xem lại bài trắc nghiệm", one tap earlier: the score is
+        // what the learner came for. The button then only scrolls to it.
+        if (runner.total) void showReport({ scroll: false });
       }
 
       function renderExpiryPending(answersOmitted = false) {
@@ -1106,6 +1111,8 @@ export function CourseBehavior() {
           : (lastVerdict?.sections || [])
             .some((row: any) => row.key === 'reading' && row.completed === true);
         if (!completed || reading.revealed) return renderReading();
+        $('cx-done')!.hidden = true;
+        $('cx-report')!.hidden = true;
         const box = $('cx-reading')!;
         box.hidden = false;
         box.innerHTML = '<p class="cx-empty">Đang tải bài đọc đã nộp…</p>';
@@ -1679,6 +1686,8 @@ export function CourseBehavior() {
         if (t.id === 'cx-pronunciation-open') return void openPronunciation();
         if (t.id === 'cr-back') {
           $('cx-reading')!.hidden = true;
+          // Review-only has no verdict frame to draw into, only the hub.
+          if (runner.reviewOnly) return renderReviewHub();
           $('cx-done')!.hidden = false;
           void renderVerdict();
           window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
@@ -1687,6 +1696,7 @@ export function CourseBehavior() {
         if (t.id === 'cr-check') return void revealReading();
         if (t.id === 'cl-back') {
           $('cx-listening')!.hidden = true;
+          if (runner.reviewOnly) return renderReviewHub();
           $('cx-done')!.hidden = false;
           void renderVerdict();
           window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });

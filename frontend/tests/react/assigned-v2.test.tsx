@@ -676,3 +676,22 @@ it('the card "Các khoá và bài học" opens the page instead of bouncing back
   await screen.findByRole('region', { name: 'Cần làm' });
   expect(screen.getByRole('link', { name: 'Các khoá và bài học' }).getAttribute('href')).toBe('/course?view=all');
 });
+
+it('1032: a returned course exercise says its percentage, never a band and never before release', async () => {
+  const done = { skill: 'course', submitted: PAST };
+  mount(payload([
+    item('pass', 'returned', 'result', { ...done, score: 79.6, passed_at: PAST }),
+    item('fail', 'returned', 'result', { ...done, score: 45 }),
+    item('none', 'returned', 'result', done),
+    item('grammar', 'returned', 'result', { ...done, skill: 'grammar', score: 90 }),
+    item('waiting', 'awaiting_review', 'review_submitted', { ...done, score: 88, passed_at: PAST }),
+  ]));
+  const returned = await screen.findByRole('region', { name: 'Đã trả' });
+  const text = (id: string) => screen.getAllByRole('listitem').find((li) => li.textContent?.includes(`Bài ${id}`))!.textContent!;
+  expect(text('pass')).toContain('· 80% · đã đạt');
+  expect(text('fail')).toMatch(/· 45%(?! · đã đạt)/);
+  expect(text('none')).not.toContain('%');
+  expect(text('grammar')).not.toContain('%');
+  expect(text('waiting')).not.toMatch(/%|đã đạt/);
+  expect(returned.textContent).not.toContain('Band');
+});

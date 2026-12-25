@@ -182,6 +182,16 @@ export function bandCopy(entry: AssignedItem): string | null {
   return typeof band === 'number' ? `Band ${formatBand(band)}` : null;
 }
 
+/**
+ * "80% · đã đạt" for a returned course exercise, rounded as in the legacy tree.
+ * Only in "Đã trả": a row still waiting for release must not show its score.
+ */
+export function courseScoreCopy(entry: AssignedItem): string | null {
+  const { row } = entry;
+  if (entry.group !== 'returned' || row.assignment.skill !== 'course' || typeof row.score !== 'number') return null;
+  return `${Math.round(row.score)}%${row.passedAt ? ' · đã đạt' : ''}`;
+}
+
 function time(value: string | null | undefined, fallback: number): number {
   const parsed = Date.parse(value || '');
   return Number.isFinite(parsed) ? parsed : fallback;
