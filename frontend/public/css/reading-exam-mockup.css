@@ -490,4 +490,5 @@
 .review-context-bank li, .review-context-template li { margin-block: 5px; }
 .review-context-bank b { margin-right: 6px; }
 .review-context-template table { width: 100%; border-collapse: collapse; }
-.review-context-template th, .review-context-template td { padding: 8px; border: 1px solid var(--exam-border-default); text-align: left; }
+/* Break only at spaces: a wide table keeps its longest words and scrolls inside its own frame. */
+.review-context-template th, .review-context-template td { padding: 8px; border: 1px solid var(--exam-border-default); text-align: left; overflow-wrap: normal; }
