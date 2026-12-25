@@ -223,6 +223,22 @@ async def update_vocab(
     patch = body.model_dump(exclude_unset=True)
     if not patch:
         raise HTTPException(400, "Không có trường nào để cập nhật.")
+    # Mục 931 A1: clear cached TTS audio only when the spoken text truly changes.
+    if "example" in patch or "headword" in patch:
+        prev_res = (
+            supabase_admin.table("vocab_cards")
+            .select("id, headword, example")
+            .eq("id", str(vocab_id))
+            .limit(1)
+            .execute()
+        )
+        if not prev_res.data:
+            raise HTTPException(404, "Không tìm thấy từ vựng.")
+        prev_row = prev_res.data[0]
+        if "example" in patch and str(patch.get("example") or "") != str(prev_row.get("example") or ""):
+            patch["audio_example"] = None
+        if "headword" in patch and str(patch.get("headword") or "") != str(prev_row.get("headword") or ""):
+            patch["audio_headword"] = None
     # Keep topic_id in sync when the category changes (the topic spine relies on
     # topic_id; a category edit must re-point the card to the matching topic).
     if "category" in patch:
