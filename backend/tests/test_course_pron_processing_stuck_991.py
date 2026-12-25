@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import threading
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -252,11 +253,54 @@ def test_two_concurrent_retries_call_azure_once(monkeypatch):
         r1 = await asyncio.gather(t1, return_exceptions=True)
         return r1[0], r2[0]
 
-    r1, r2 = asyncio.run(_run())
+    r1, r2 = asyncio.run(asyncio.wait_for(_run(), 15))
     oks = [r for r in (r1, r2) if isinstance(r, dict)]
     errs = [r for r in (r1, r2) if isinstance(r, cp.CoursePronunciationError)]
     assert len(oks) == 1 and oks[0]["status"] == "completed"
     assert len(errs) == 1 and errs[0].status_code == 409
+    assert azure["n"] == 1
+
+
+def test_two_tabs_reading_the_same_abandoned_row_claim_it_once(monkeypatch):
+    """Both tabs read the abandoned row before either claims it: only the
+    ``updated_at`` compare-and-set can stop the second Azure run."""
+    db = _FakeDB([_stale_row(timedelta(minutes=6))])
+
+    async def _slow_grade():
+        await asyncio.sleep(0.2)
+        return [{
+            "pronunciation_score": 88.0,
+            "accuracy_score": 88.0,
+            "fluency_score": 88.0,
+            "completeness_score": 88.0,
+            "short_summary": [],
+            "raw_payload": {},
+        }]
+
+    azure, _refresh, rec = _setup(monkeypatch, db, grade_fn=_slow_grade)
+    real_read = cp._existing_by_client
+    both_read = threading.Barrier(2)
+    reads = iter(range(100))
+
+    def _read_together(client_id, user_id):
+        row = real_read(client_id, user_id)
+        if next(reads) < 2:
+            both_read.wait(timeout=5)
+        return row
+
+    monkeypatch.setattr(cp, "_existing_by_client", _read_together)
+
+    async def _run():
+        return await asyncio.gather(
+            *(cp.submit(user_id="u1", bank_id="b1", client_id="cid-1", recordings=[rec]) for _ in range(2)),
+            return_exceptions=True,
+        )
+
+    results = asyncio.run(asyncio.wait_for(_run(), 15))
+    done = [r for r in results if isinstance(r, dict)]
+    refused = [r for r in results if isinstance(r, cp.CoursePronunciationError)]
+    assert len(done) == 1 and done[0]["status"] == "completed"
+    assert [r.status_code for r in refused] == [409]
     assert azure["n"] == 1
 
 
@@ -286,7 +330,7 @@ def test_late_old_run_completion_does_not_overwrite_new_completed_and_refreshes_
         release_old.set()
         return await t_old
 
-    out = asyncio.run(_run())
+    out = asyncio.run(asyncio.wait_for(_run(), 15))
     assert out["status"] == "completed"
     assert out["pronunciation_score"] == 91.0
     assert db.rows[0]["pronunciation_score"] == 91.0
@@ -322,7 +366,7 @@ def test_late_old_run_completion_while_new_run_processing_returns_409_no_failed_
         assert db.rows[0]["status"] == "processing"
         assert db.rows[0]["updated_at"] == new_ts
 
-    asyncio.run(_run())
+    asyncio.run(asyncio.wait_for(_run(), 15))
 
 
 def test_late_old_run_failure_does_not_overwrite_new_processing_or_completed(monkeypatch):
@@ -354,7 +398,7 @@ def test_late_old_run_failure_does_not_overwrite_new_processing_or_completed(mon
             assert db.rows[0]["status"] == new_status
             assert db.rows[0]["updated_at"] == new_ts
 
-        asyncio.run(_run())
+        asyncio.run(asyncio.wait_for(_run(), 15))
 
 
 def test_retry_after_completed_refreshes_course_completion_with_zero_azure_calls(monkeypatch):
