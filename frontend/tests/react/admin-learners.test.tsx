@@ -64,9 +64,11 @@ describe('AdminLearners', () => {
     render(<AdminLearners />);
     await screen.findByText('Người u-1');
     expect(api.getWith).toHaveBeenCalledWith('/admin/learners?role=user%2Cstudent&page=1', undefined, undefined);
-    expect(within(table()).getByText('Chưa có tài khoản')).toBeTruthy();
+    // Mục 945: Dạng, Khoá và hạn, Lượt chấm còn all say it for a person without an account.
+    expect(within(table()).getAllByText('Chưa có tài khoản')).toHaveLength(3);
     expect(within(table()).getByText('Chưa có hồ sơ học viên')).toBeTruthy();
-    expect(within(table()).getAllByText('chưa có').length).toBeGreaterThan(0);
+    expect(within(table()).getAllByText('Xem trong hồ sơ').length).toBeGreaterThan(0);
+    expect(within(table()).queryByText('chưa có')).toBeNull();
     expect(screen.getByRole('link', { name: 'Người u-1' }).getAttribute('href')).toBe('/admin/learners/u-1');
     expect(screen.getByText('3 người · sắp theo tên')).toBeTruthy();
   });
