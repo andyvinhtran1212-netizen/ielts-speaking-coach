@@ -18,6 +18,7 @@ import {
   normalizeWritingQueueFilters,
   normalizeWritingQueuePage,
   shouldPollWritingQueue,
+  summarizePartialBulkDeliverFailure,
   writingMockMinimum,
   writingQueueApiQuery,
   writingQueueDestination,
@@ -114,6 +115,7 @@ export function AdminWritingQueue() {
   const cohortSequence = useRef(0);
   const mutationAccount = useRef('');
   const mutationSequence = useRef(0);
+  const lastLoadedPageRef = useRef<{ key: string; normalized: { rows: QueueRow[]; malformedCount: number; returnedCount: number; total: number; totalComplete: boolean; limit: number; offset: number } } | null>(null);
   const profileId = useRef(profile.id); profileId.current = profile.id;
   const viewKey = `${keyedFetch}\u0000${page}\u0000${pageSize}`;
   currentViewKey.current = viewKey;
@@ -137,6 +139,7 @@ export function AdminWritingQueue() {
       if (requestId !== queueSequences.current.get(key) || profileId.current !== account) return null;
       if (!normalized) throw new Error('Danh sách bài viết không đúng định dạng.');
       if (isCurrentView()) {
+        lastLoadedPageRef.current = { key, normalized };
         setSnapshot({ key, rows: normalized.rows, malformed: normalized.malformedCount, returned: normalized.returnedCount, total: normalized.total, totalComplete: normalized.totalComplete });
         setSelected(new Set());
       }
@@ -322,7 +325,30 @@ export function AdminWritingQueue() {
       if (profileId.current !== account || mutationSequence.current !== operationId) return;
       if (currentViewKey.current === view) setConfirm(null);
     } catch (caught) {
-      if (profileId.current === account && currentViewKey.current === view && mutationSequence.current === operationId) setBanner({ kind: 'error', text: messageOf(caught) });
+      if (profileId.current !== account || currentViewKey.current !== view || mutationSequence.current !== operationId) return;
+      const errText = messageOf(caught);
+      const isPostSubmitReadbackError = (
+        errText.includes('Yêu cầu đã được tiếp nhận')
+        || errText.includes('vẫn còn ở mục Chờ trả')
+        || errText.includes('Máy chủ không xác nhận đầy đủ kết quả trả bài')
+      );
+      if (action.kind === 'deliver' && !isPostSubmitReadbackError) {
+        const reloaded = await loadQueue(filters, true);
+        if (profileId.current !== account || currentViewKey.current !== view || mutationSequence.current !== operationId) return;
+        const pageMeta = lastLoadedPageRef.current?.key === view && reloaded ? lastLoadedPageRef.current.normalized : null;
+        const summary = summarizePartialBulkDeliverFailure({
+          requestedIds: action.ids,
+          reloadedPage: pageMeta,
+          isReviewedView: filters.lane === 'reviewed',
+          isPageOne: page === 1,
+          errorText: errText,
+        });
+        if (summary.remainingIds !== null) setSelected(new Set(summary.remainingIds));
+        if (summary.closeConfirm) setConfirm(null);
+        setBanner({ kind: 'error', text: summary.text });
+        return;
+      }
+      setBanner({ kind: 'error', text: errText });
     } finally {
       if (mutationSequence.current === operationId && mutationAccount.current === account) mutationAccount.current = '';
       if (profileId.current === account && mutationSequence.current === operationId) setBusyId(null);

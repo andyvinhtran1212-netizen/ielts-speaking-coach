@@ -237,3 +237,51 @@ export function writingQueueDestination(row, filters) {
     ? 'status' : 'grade';
   return writingNavigationHref(path, { ...filters, from: 'queue', essayId: row.id, mocklane: filters?.lane === 'mock' });
 }
+
+/**
+ * Mục 931 A2 · D-1205: summarize a bulk-deliver failure after reloading the queue.
+ * Never claims essays were "delivered" — only reports how many are no longer in Chờ trả.
+ */
+export function summarizePartialBulkDeliverFailure({
+  requestedIds,
+  reloadedPage,
+  isReviewedView,
+  isPageOne,
+  errorText,
+}) {
+  const ids = Array.isArray(requestedIds) ? requestedIds : [];
+  const n = ids.length;
+  const base = typeof errorText === 'string' && errorText.trim() ? errorText.trim() : 'Có lỗi khi trả bài.';
+  if (!reloadedPage) {
+    return {
+      text: `Chưa rõ kết quả trả ${n} bài vì không đọc lại được hàng chờ. Hãy tải lại trước khi thao tác tiếp. (${base})`,
+      remainingIds: null,
+      closeConfirm: true,
+    };
+  }
+  const present = new Set((reloadedPage.rows || []).map((row) => row.id));
+  const remainingIds = ids.filter((id) => present.has(id));
+  const canCount = Boolean(
+    isReviewedView
+    && isPageOne
+    && reloadedPage.totalComplete
+    && reloadedPage.malformedCount === 0
+    && reloadedPage.total === (reloadedPage.rows || []).length,
+  );
+  if (!canCount) {
+    return {
+      text: `Có lỗi khi trả bài, chưa đếm được số bài đã rời mục Chờ trả. Hãy tải lại trang để kiểm tra. (${base})`,
+      remainingIds,
+      closeConfirm: true,
+    };
+  }
+  const removed = n - remainingIds.length;
+  if (removed === 0) {
+    return { text: base, remainingIds, closeConfirm: false };
+  }
+  return {
+    text: `Có lỗi giữa chừng. ${removed} trong ${n} bài không còn ở mục Chờ trả; ${remainingIds.length} bài còn lại vẫn chọn sẵn, bấm lại để trả tiếp. (${base})`,
+    remainingIds,
+    closeConfirm: true,
+  };
+}
