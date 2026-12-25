@@ -80,6 +80,7 @@ import {
 import { isReviewCaptureRequired, reviewCaptureEnvelope } from '@/lib/review-capture-model.mjs';
 import { MockPostTestCapture, type CaptureEnvelope } from '@/components/mock-post-test-capture';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
+import { learnerPaperTitle } from '@/lib/learner-paper-title.mjs';
 
 import pickStyles from './evidence-pick.module.css';
 
@@ -839,7 +840,9 @@ export function ReadingReviewWorkspace() {
           params.anonId ? { 'X-Reading-Anon': params.anonId } : undefined,
           { noRedirect: true, signal: controller.signal },
         );
-        const normalized = normalizeReadingReview(raw);
+        const paper = normalizeReadingReview(raw);
+        const normalized = params.adminTestId || params.from === 'admin'
+          ? paper : { ...paper, title: learnerPaperTitle(paper.title, 'Chữa bài Reading') };
         if (requestRef.current !== requestId || controller.signal.aborted) return;
         if (!params.adminTestId && normalized.attemptId !== params.attemptId) {
           throw new Error('Mã bài làm trong phản hồi không khớp yêu cầu.');

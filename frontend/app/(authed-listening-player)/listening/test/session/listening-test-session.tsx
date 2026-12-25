@@ -45,6 +45,7 @@ import {
   normalizeListeningTest,
   validListeningQNum,
 } from '@/lib/listening-test-controller.mjs';
+import { learnerPaperTitle } from '@/lib/learner-paper-title.mjs';
 import { agreedToClose, answeredRows, otherOpenAttempt, refusedStart, startOverWarning, startPlan, type OtherOpenAttempt } from '@/lib/other-open-attempt.mjs';
 import { reconcileReadingReload } from '@/lib/reading-exam-controller.mjs';
 import { clockOffsetMs } from '@/lib/server-clock.mjs';
@@ -2106,6 +2107,7 @@ export function ListeningTestSession() {
     return row ? listeningPicture(row.exercise?.payload) || null : null;
   }, [attemptId, attemptSittingId, params]);
   const imageRoom = { refresh: refreshImage, closed: phase !== 'inprogress' || Boolean(closedElsewhere) };
+  const paperTitle = params?.adminPreview ? testData?.title || 'Listening Test' : learnerPaperTitle(testData?.title, 'Listening Test');
   const imageScope = `${user?.id || ''}:${attemptId || ''}`;
 
   const allQuestions = useMemo(() => listeningQuestions(testData), [testData]);
@@ -2842,7 +2844,7 @@ export function ListeningTestSession() {
       startWarning={startWarning}
       askAgain={askAgain}
       startBlocked={plan?.kind === 'blocked'}
-      title={testData?.title || 'Listening Test'}
+      title={paperTitle}
       practice={practice}
       isFullTest={fullTest}
       adminPreview={!!params?.adminPreview}
@@ -2983,7 +2985,7 @@ export function ListeningTestSession() {
     <header className="exam-topbar listening-next-topbar" role="banner">
       <div className="exam-topbar__left">
         <div className="exam-topbar__candidate">Aver Learning <b>{params?.adminPreview ? 'Admin preview' : user?.email || 'Candidate'}</b></div>
-        <div className="exam-topbar__section">{practice ? 'IELTS Listening Practice' : 'IELTS Listening'} · {testData?.title || 'Listening Test'}</div>
+        <div className="exam-topbar__section">{practice ? 'IELTS Listening Practice' : 'IELTS Listening'} · {paperTitle}</div>
       </div>
       <div className="listening-next-audio-state" aria-live="polite" hidden={!['inprogress', 'submitting'].includes(phase)}>
         <strong>{practice ? (playing ? 'Practice audio playing' : 'Practice audio ready') : audioEnded ? 'Audio has ended' : audioError ? 'Audio interrupted — reload audio' : buffering ? 'Audio is loading (slow connection)…' : playing ? 'Audio is Playing' : playbackStarted ? 'Audio paused' : 'Audio ready'}</strong>
@@ -3028,7 +3030,7 @@ export function ListeningTestSession() {
         >
           <section className="ft-prestart">
             <p className="eyebrow">{practice ? 'LISTENING PRACTICE' : 'FULL LISTENING TEST'}</p>
-            <h1>{testData.title}</h1><p>{sections.length} parts · {total} questions</p>
+            <h1>{paperTitle}</h1><p>{sections.length} parts · {total} questions</p>
             <div className="ft-rules"><ul><li>Your answers are saved automatically.</li><li>Reloading the page resumes your current attempt.</li><li>{practice ? 'You can pause, seek and replay the practice audio.' : 'The recording plays once. You cannot rewind or restart it.'}</li></ul></div>
             {soundCheckSection}
             {resumeAvailable ? <p className="ft-resume-note">You have an unfinished attempt with {answers.size} saved answers. Resume to keep your answers and audio position.</p> : null}

@@ -1,5 +1,6 @@
 import { admitCorePlayer } from './core-player-affinity.mjs';
 import { planLocalCopyReplay } from './exam-room/local-copy.mjs';
+import { learnerPaperTitle } from './learner-paper-title.mjs';
 import { countWords } from './writing-word-count.mjs';
 
 export const MOCK_SECTION_ORDER = Object.freeze(['listening', 'reading', 'writing']);
@@ -107,7 +108,7 @@ function normalizeExam(raw) {
     listeningTestId: nullableText(exam.listening_test_id),
     examTitle: text(exam.exam_title),
     readingTestCode: nullableText(exam.reading_test_code),
-    readingTitle: text(exam.reading_title),
+    readingTitle: learnerPaperTitle(text(exam.reading_title)),
     writingTask1: normalizePrompt(exam.writing_task1),
     writingTask2: normalizePrompt(exam.writing_task2),
     // Slots the exam set, from its prompt ids. null = a server without the field.

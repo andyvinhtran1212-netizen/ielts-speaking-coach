@@ -78,6 +78,7 @@ import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { postBrowserJsonAtWith } from '@/lib/browser-api';
+import { learnerPaperTitle } from '@/lib/learner-paper-title.mjs';
 
 type Phase = 'loading' | 'ready' | 'capture' | 'empty' | 'error';
 
@@ -596,7 +597,9 @@ export function ListeningReviewWorkspace() {
         if (!ready) throw new Error('Không thể kết nối lớp dữ liệu.');
         const path = reviewDataUrl!;
         const raw = await window.api.getWith(path, undefined, { noRedirect: true, signal: controller.signal });
-        const normalized = normalizeListeningReview(raw);
+        const paper = normalizeListeningReview(raw);
+        const normalized = params.adminTestId || params.from === 'admin'
+          ? paper : { ...paper, title: learnerPaperTitle(paper.title, 'Chữa bài Listening') };
         if (requestRef.current !== requestId || controller.signal.aborted) return;
         if (!params.adminTestId && normalized.attemptId !== params.attemptId) {
           throw new Error('Mã bài làm trong phản hồi không khớp yêu cầu.');

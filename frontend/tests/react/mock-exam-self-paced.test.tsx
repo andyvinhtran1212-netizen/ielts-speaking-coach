@@ -144,6 +144,14 @@ describe('entry screen (FR-014, FR-016)', () => {
     expect(onStart).toHaveBeenCalledWith('reading');
   });
 
+  it('on a narrow screen the Start button is locked and says why (item 1031)', () => {
+    const onStart = vi.fn();
+    render(<MockExamRoom {...props({ state: entryState(), view: 'retake-menu', section: null, onStart, startLocked: true })} />);
+    const start = screen.getByRole('button', { name: 'Start test' }) as HTMLButtonElement;
+    expect(start.disabled).toBe(true);
+    expect(screen.getByText('Use a computer or a tablet held sideways to start this section.')).toBeTruthy();
+  });
+
   it('a short window adds a warning with the close time', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-11-23T03:00:00Z'));

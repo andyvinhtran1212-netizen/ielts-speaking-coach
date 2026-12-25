@@ -29,6 +29,7 @@ import {
   reconcileReadingReload,
   readingReviewHref,
 } from '@/lib/reading-exam-controller.mjs';
+import { learnerPaperTitle } from '@/lib/learner-paper-title.mjs';
 import { agreedToClose, answeredRows, otherOpenAttempt, refusedStart, startOverWarning, startPlan, type OtherOpenAttempt } from '@/lib/other-open-attempt.mjs';
 import { corePlayerRouteRetired, corePlayerUrl } from '@/lib/core-player-affinity.mjs';
 import { CorePlayerRetiredNotice, reportRetiredCorePlayerAttempt } from '@/components/core-player-retired-notice';
@@ -1201,7 +1202,7 @@ export function ReadingExamSession() {
     const other = params.share ? null : otherOpenAttempt(payload);
     if (normalized.inProgress && !await claimAttempt(normalized.inProgress.attempt_id)) return;
     recordClockSample(normalized.inProgress?.server_now, sentAt, receivedAt, !params.mockEmbed && !params.adminPreview);
-    setTest(normalized.test);
+    setTest({ ...normalized.test, title: learnerPaperTitle(normalized.test.title, 'Reading Test') });
     setCurrentPart(Number(normalized.test.passages[0]?.passage_order || 1));
     setCurrentQuestion(Number(normalized.test.questions[0]?.q_num || 1));
     if (normalized.inProgress) {
