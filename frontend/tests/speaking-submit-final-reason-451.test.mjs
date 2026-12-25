@@ -67,7 +67,7 @@ describe('SPK-SUBMIT-FINAL-REASON-1 (#451 / D-513) controller', () => {
           detail: { error: 'rate_limit_exceeded', message: 'Đã đạt giới hạn 200 lượt chấm trong ngày. Vui lòng thử lại sau.' },
         }),
         expectedCode: 'rate_limited',
-        expectedMessage: 'Đã đạt giới hạn 200 lượt chấm trong ngày. Vui lòng thử lại sau. Bản ghi vẫn còn trên máy này.',
+        expectedMessage: 'Đã đạt giới hạn 200 lượt chấm trong ngày. Vui lòng thử lại sau. Bản ghi chỉ còn ở trang này; tải lại hay đóng trang là mất.',
       },
     ];
 
@@ -222,7 +222,7 @@ describe('SPK-SUBMIT-FINAL-REASON-1 (#451 / D-513) practice.js behavior', () => 
     for (const part of [1, 2]) {
       for (const tc of [
         { code: 'session_expired', message: 'Phiên này không nhận thêm bản ghi (đã nộp hoặc đã quá 24 giờ), nên câu vừa ghi chưa gửi được. Các câu đã gửi vẫn được lưu.' },
-        { code: 'rate_limited', message: 'Đã đạt giới hạn 200 lượt. Bản ghi vẫn còn trên máy này.' },
+        { code: 'rate_limited', message: 'Đã đạt giới hạn 200 lượt. Bản ghi chỉ còn ở trang này; tải lại hay đóng trang là mất.' },
       ]) {
         const ev = await runUpload(tc, part);
         const shown = part === 2 ? ev.p2[0] : ev.recErr[0];
@@ -261,7 +261,7 @@ describe('SPK-SUBMIT-FINAL-REASON-1 (#451 / D-513) practice.js behavior', () => 
   test('sheet handles credits_exhausted, session_expired (C3), no_answer (C4), and network fallback', async () => {
     const credit = await runSheet({
       code: 'credits_exhausted',
-      message: 'Bạn đã hết lượt chấm AI. Liên hệ giáo viên để được cấp thêm. Bản ghi vẫn còn trên máy này.',
+      message: 'Bạn đã hết lượt chấm AI. Liên hệ giáo viên để được cấp thêm. Bản ghi chỉ còn ở trang này; tải lại hay đóng trang là mất.',
     }, null);
     assert.ok(credit.slot.error.includes('Liên hệ giáo viên'));
     assert.equal(credit.slot.retryBlob, credit.blob);

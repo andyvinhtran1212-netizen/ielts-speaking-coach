@@ -1873,8 +1873,8 @@
         var retryMessage = explicitStop
           ? err.message
           : (err && err.code === 'ambiguous_commit'
-               ? 'Chưa thể xác nhận bản ghi đã được lưu. Bản ghi vẫn còn trên máy này; hãy bấm “' + retryLabel + '” để kiểm tra và thử lại.'
-               : 'Máy chủ chưa nhận bản ghi này. Bản ghi vẫn còn trên máy này; hãy bấm “' + retryLabel + '” để thử lại.');
+               ? 'Chưa thể xác nhận bản ghi đã được lưu. Bản ghi chỉ còn ở trang này, đừng tải lại hay đóng trang; hãy bấm “' + retryLabel + '” để kiểm tra và thử lại.'
+               : 'Máy chủ chưa nhận bản ghi này. Bản ghi chỉ còn ở trang này, đừng tải lại hay đóng trang; hãy bấm “' + retryLabel + '” để thử lại.');
         if (err && (err.code === 'credits_exhausted' || err.code === 'no_entitlement')) {
           _handlePersistFailure({ message: retryMessage, skipRetryHint: true });
         } else if (err && (
