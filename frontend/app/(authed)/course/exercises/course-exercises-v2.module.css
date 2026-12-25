@@ -2,7 +2,9 @@
    modules write plain class names (cx-, cr-, cl-, cp-, cw-, sl-), so each rule
    is scoped to `.work`; the old stylesheets are not loaded in this tree.
    Flat, ruled layout, tokens only. */
-.work { display: grid; gap: var(--av2-space-8); min-width: 0; overflow-wrap: anywhere; }
+/* One screen tall at least: loading, a question and a finished stage differ in
+   height, and the footer must not jump in and out of view between them. */
+.work { display: grid; gap: var(--av2-space-8); align-content: start; min-width: 0; min-height: 100vh; overflow-wrap: anywhere; }
 .work [hidden] { display: none !important; }
 .work > * { min-width: 0; }
 

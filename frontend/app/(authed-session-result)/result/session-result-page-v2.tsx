@@ -309,7 +309,7 @@ export function SessionResultPageV2() {
           <RetryNotice title="Chưa tải được kết quả." onRetry={reload}>{error}</RetryNotice>
           <div className={sheet.actions}><Button href="/speaking" variant="secondary">Quay lại Speaking</Button></div>
         </>
-      ) : !result ? <PageState kind="loading" title="Đang tải kết quả" />
+      ) : !result ? <div className={page.opening}><PageState kind="loading" title="Đang tải kết quả" /></div>
         : (
           <Ready key={requestKey || ''} view={result} sessionId={sessionId} requestKey={requestKey || ''}
             vocabBankEnabled={vocabBankEnabled} learnerV2Enabled={learnerV2Enabled} />

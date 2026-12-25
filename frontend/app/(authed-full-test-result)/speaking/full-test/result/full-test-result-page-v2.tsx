@@ -156,7 +156,7 @@ export function FullTestResultPageV2() {
           <RetryNotice title="Chưa tải được kết quả." onRetry={reload}>{error}</RetryNotice>
           <div className={sheet.actions}><Button href="/speaking" variant="secondary">Quay lại Speaking</Button></div>
         </>
-      ) : !result ? <PageState kind="loading" title="Đang tổng hợp kết quả" />
+      ) : !result ? <div className={page.opening}><PageState kind="loading" title="Đang tổng hợp kết quả" /></div>
         : result.sealed ? (
           <PageState kind="empty" label="Chưa công bố" title="Kết quả chưa được công bố"
             body="Bài thi đang được niêm phong. Điểm và nhận xét chỉ xuất hiện sau khi giám khảo công bố."

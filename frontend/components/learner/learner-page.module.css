@@ -77,3 +77,7 @@
   .row { flex-direction: column; align-items: stretch; }
   .action { text-align: left; }
 }
+
+/* While a long page loads: keeps the footer below the screen, so it is not
+   pushed out of view when the content lands. */
+.opening { min-height: 100vh; }
