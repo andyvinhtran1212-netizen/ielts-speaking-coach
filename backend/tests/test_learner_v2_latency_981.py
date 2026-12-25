@@ -123,6 +123,39 @@ def test_prefetch_banks_have_writing_batches_and_paginates():
     assert len(memo) == 15
 
 
+class _UnstableQuery(_Query):
+    """Like Postgres: without ORDER BY two pages may come back in different orders."""
+
+    _ordered = False
+
+    def order(self, *_a: Any, **_k: Any) -> "_Query":
+        self._ordered = True
+        return self
+
+    def execute(self) -> _Res:
+        if not self._ordered and self._range and self._range[0] > 0:
+            rows = self._db.rows[self._table]
+            self._db.rows = {**self._db.rows, self._table: rows[::-1]}
+        return super().execute()
+
+
+def test_prefetch_pages_are_ordered_so_no_bank_or_session_is_skipped():
+    class _DB(_FakeDB):
+        def table(self, name: str) -> _Query:
+            return _UnstableQuery(self, name)
+
+    questions = [{"bank_id": "bank-0", "type": "writing"} for _ in range(1001)]
+    questions.append({"bank_id": "bank-14", "type": "writing"})
+    memo: dict[str, bool | None] = {}
+    qc.prefetch_banks_have_writing(["bank-0", "bank-14"], memo, db=_DB({"quiz_questions": questions}))
+    assert memo == {"bank-0": True, "bank-14": True}
+
+    sessions = [{"id": f"s{i}", "class_assignment_item_id": "i-1"} for i in range(1001)]
+    sessions.append({"id": "last", "class_assignment_item_id": "i-2"})
+    grouped = rp.prefetch_expired_course_sessions(["i-1", "i-2"], db=_DB({"quiz_sessions": sessions}))
+    assert [row["id"] for row in grouped["i-2"]] == ["last"]
+
+
 def test_prefetch_banks_have_writing_failure_fills_nothing(monkeypatch: pytest.MonkeyPatch):
     db_fail = _FakeDB({"quiz_questions": []}, fail_tables={"quiz_questions"})
     memo: dict[str, bool | None] = {}

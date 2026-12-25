@@ -11,6 +11,7 @@ module (see __init__.py).
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 import logging
 import re
@@ -853,6 +854,7 @@ def prefetch_banks_have_writing(
                     .select("bank_id")
                     .in_("bank_id", chunk)
                     .eq("type", "writing")
+                    .order("id")  # stable pages: an unordered range can skip a bank
                 )
                 if hasattr(q, "range"):
                     rows = list(q.range(start, start + page_size - 1).execute().data or [])

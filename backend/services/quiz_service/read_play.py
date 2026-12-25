@@ -202,6 +202,7 @@ def prefetch_expired_course_sessions(
                     client.table("quiz_sessions")
                     .select("id, class_assignment_item_id, bank_id, user_id, kind, created_at, ended_at, ended_by")
                     .in_("class_assignment_item_id", chunk)
+                    .order("id")  # stable pages: an unordered range can skip a session
                 )
                 if hasattr(q, "range"):
                     rows = list(q.range(start, start + page_size - 1).execute().data or [])
