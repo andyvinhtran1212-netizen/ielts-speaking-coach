@@ -4,15 +4,15 @@
 // are filtered by the server. "Dạng luyện" and the search box are not, so when
 // either is set the whole filtered catalogue is read first: the count and the
 // pages are then about every exercise, not only the ones already loaded.
-import { useEffect } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 
 import {
   ACCENT_LABELS, MODE_LINKS, listeningAccentLabel, normalizeItems, type ListeningContent,
 } from '@/app/(authed-listening)/listening/browse/listening-browse-behavior';
 import { PageState } from '@/components/ui/page-state';
+import { getBrowserJson } from '@/lib/browser-api';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
-import type { ListeningContentListWire } from '@/lib/listening-programmes-api';
-import { PRACTICE_PAGE_SIZE, foldText, oneOf, pageOf, readPage } from '@/lib/practice-list-model.mjs';
+import { PRACTICE_PAGE_SIZE, foldText, oneOf, pageOf, readPage, searchRows } from '@/lib/practice-list-model.mjs';
 
 import {
   FilterBar, FilterSelect, ListError, ListLoading, NoMatch, PagedList, PracticeList, PracticeListFrame,
@@ -38,7 +38,7 @@ async function readPageOf(filters: ServerFilters, limit: number, offset: number,
   if (filters.section) query.set('ielts_section', filters.section);
   query.set('limit', String(limit));
   query.set('offset', String(offset));
-  const payload = await window.api.getWith<ListeningContentListWire>(`/api/listening/content?${query}`, undefined, { signal });
+  const payload = await getBrowserJson('/api/listening/content', query, signal);
   const raw: unknown[] = Array.isArray(payload?.items) ? payload.items : [];
   const seen = raw.length ? offset + raw.length : 0;
   const total = Number(payload?.total);
@@ -121,23 +121,38 @@ export function ListeningBrowseV2({ accountId }: { accountId: string }) {
   );
 
   const filtered = Boolean(filters.accent || filters.cefr || filters.section || wholeList);
-  const matches = state.status !== 'ready' || !wholeList ? null : state.data.items.filter((item) => (
-    (!mode || item.availableModes?.includes(mode))
-    && (!text || foldText(`${item.title} ${item.description}`).includes(text))
-  ));
-  const total = matches ? matches.length : state.status === 'ready' ? state.data.total : null;
+  const matches = state.status !== 'ready' || !wholeList ? null
+    : searchRows(state.data.items, text, (item) => item.title, (item) => item.description)
+      .filter((item) => !mode || item.availableModes?.includes(mode));
+  // Turning a page reads the server again: the count already known for these filters stays meanwhile.
+  const known = useRef<{ key: string; total: number } | null>(null);
+  const knownTotal = !wholeList && known.current?.key === filterKey ? known.current.total : null;
+  const total = matches ? matches.length : state.status === 'ready' ? state.data.total : knownTotal;
   const paged = matches ? pageOf(matches, wantedPage) : {
     page: wantedPage,
     totalPages: Math.max(1, Math.ceil((total ?? 0) / PRACTICE_PAGE_SIZE)),
     items: state.status === 'ready' ? state.data.items : [],
   };
+  const readTotal = state.status === 'ready' && !wholeList ? state.data.total : null;
+  useEffect(() => {
+    if (readTotal !== null) known.current = { key: filterKey, total: readTotal };
+  }, [readTotal, filterKey]);
   // An old link to a page that no longer exists opens the last one (server paging only; local paging clamps).
   const { update } = query;
   const pastEnd = Boolean(total) && !matches && wantedPage > paged.totalPages;
   useEffect(() => {
     if (pastEnd) update({ page: paged.totalPages });
   }, [pastEnd, paged.totalPages, update]);
+  const chosen = [
+    MODE_LINKS.find(([value]) => value === mode)?.[1],
+    filters.accent && listeningAccentLabel(filters.accent),
+    filters.cefr,
+    filters.section && `Section ${filters.section}`,
+  ].filter((label): label is string => Boolean(label));
   const clear = () => query.update(CLEAR, { reset: true });
+  let unread: ReactNode = null;
+  if (state.status === 'loading') unread = <ListLoading title="Đang tải kho bài nghe" />;
+  if (state.status === 'error') unread = <ListError title="Chưa tải được kho bài nghe." onRetry={retry} />;
 
   return (
     <PracticeListFrame
@@ -153,6 +168,7 @@ export function ListeningBrowseV2({ accountId }: { accountId: string }) {
         count={total === null ? '' : filtered ? `${total} bài khớp` : `${total} bài`}
         filtered={filtered}
         clearPatch={CLEAR}
+        sheet={{ activeLabels: chosen, matches: total, noun: 'bài' }}
       >
         <FilterSelect
           label="Dạng luyện"
@@ -179,8 +195,7 @@ export function ListeningBrowseV2({ accountId }: { accountId: string }) {
           onChange={(value) => query.update({ section: value })}
         />
       </FilterBar>
-      {state.status === 'loading' ? <ListLoading title="Đang tải kho bài nghe" /> : null}
-      {state.status === 'error' ? <ListError title="Chưa tải được kho bài nghe." onRetry={retry} /> : null}
+      {total ? null : unread}
       {total === 0 && !filtered ? (
         <PageState kind="empty" title="Chưa có bài nghe nào" body="Bài mới sẽ hiện ở đây khi được phát hành." />
       ) : null}
@@ -188,8 +203,14 @@ export function ListeningBrowseV2({ accountId }: { accountId: string }) {
         <NoMatch title="Không có bài nghe nào khớp bộ lọc." body="Thử bỏ bớt một điều kiện hoặc tìm bằng từ khác." onClear={clear} />
       ) : null}
       {total && !pastEnd ? (
-        <PagedList query={query} page={paged.page} totalPages={paged.totalPages} totalLabel={`${total} bài`}>
-          <PracticeList
+        <PagedList
+          query={query}
+          page={paged.page}
+          totalPages={paged.totalPages}
+          totalLabel={`${total} bài`}
+          busy={state.status !== 'ready'}
+        >
+          {unread ?? <PracticeList
             label="Kho bài nghe"
             titleLabel="Tên bài nghe"
             columns={[
@@ -201,7 +222,7 @@ export function ListeningBrowseV2({ accountId }: { accountId: string }) {
             actionLabel="Dạng luyện"
             actionWidth="300px"
             rows={paged.items.map(contentRow)}
-          />
+          />}
         </PagedList>
       ) : null}
     </PracticeListFrame>

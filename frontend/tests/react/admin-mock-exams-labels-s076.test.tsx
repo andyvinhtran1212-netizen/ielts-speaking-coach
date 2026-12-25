@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MOCK_WORKFLOW_STEPS } from '@/components/admin/mock-workflow';
 
 vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(''),
@@ -46,18 +47,29 @@ describe('K-D52-S076-MOCK-EXAMS-LABELS — localized AdminMockExams copy', () =>
     expect(screen.getByText('Hiệu quả chữa bài')).toBeTruthy();
     expect(screen.getByText('Tạo bản nháp, gắn nội dung, giao đúng lớp và chuyển đề sang phòng thi trực tiếp.')).toBeTruthy();
     expect(screen.getByText('Phòng trực tiếp')).toBeTruthy();
-    expect(screen.getByText('Thu bài & đối chiếu')).toBeTruthy();
-    expect(screen.getByText('Công bố kết quả chuẩn')).toBeTruthy();
-    expect(screen.getByText('Publish, giao lớp và chuyển đề sang phòng thi từ danh sách chuẩn.')).toBeTruthy();
+    expect(screen.getByText('Quét thu & đối chiếu')).toBeTruthy();
+    expect(screen.getByText('Công bố kết quả đã duyệt')).toBeTruthy();
+    expect(screen.getByText('Tạo, phát hành và quản lý đề đã tạo')).toBeTruthy();
+    expect(screen.getByText('Phát hành, giao lớp và chuyển đề sang phòng thi từ danh sách chính thức.')).toBeTruthy();
+    expect(screen.getAllByText('Phát hành & giao').length).toBeGreaterThanOrEqual(2);
+
+    const workflow = screen.getByRole('navigation', { name: 'Quy trình vận hành đề thi' });
+    for (const [number, label, description] of MOCK_WORKFLOW_STEPS) {
+      expect(within(workflow).getByText(number)).toBeTruthy();
+      expect(within(workflow).getByText(label)).toBeTruthy();
+      expect(within(workflow).getByText(description)).toBeTruthy();
+    }
+    const currentSteps = Array.from(workflow.querySelectorAll('.aop-workflow__step.is-current b')).map((el) => el.textContent);
+    expect(currentSteps).toEqual(['01', '02']);
 
     expect(await screen.findByText('1 đề đã phát hành không tải được tiến độ; không chuyển phần khi thiếu dữ liệu.')).toBeTruthy();
     expect(screen.getByText('1 đề sai định dạng hoặc trùng mã đã bị loại khỏi màn hình.')).toBeTruthy();
 
     expect(screen.getByRole('button', { name: 'Publish & sẵn sàng giao' })).toBeTruthy();
     expect(screen.getAllByText('Đã publish').length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText('Không có snapshot tiến độ; thao tác chuyển phần đã bị khóa.')).toBeTruthy();
+    expect(screen.getByText('Không có dữ liệu tiến độ đã tải; thao tác chuyển phần đã bị khóa.')).toBeTruthy();
 
-    expect(screen.queryByText(/Correction performance|phòng thi live|Phòng live|Sweep & đối chiếu|Công bố canonical|danh sách canonical|sai contract|snapshot thiếu/)).toBeNull();
+    expect(screen.queryByText(/Correction performance|phòng thi live|Phòng live|Publish & gán lớp|Sweep & đối chiếu|Công bố canonical|Công bố kết quả chuẩn|danh sách canonical|danh sách chuẩn|Tạo, publish và quản lý|Publish & giao|Không có snapshot tiến độ|backend xác nhận|Claim hồ sơ|sai contract|snapshot thiếu/)).toBeNull();
   });
 
   it('shows localized contract and stale-refresh errors without English jargon', async () => {

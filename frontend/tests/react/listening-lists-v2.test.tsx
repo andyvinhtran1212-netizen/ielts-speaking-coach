@@ -1,6 +1,6 @@
 // UIBASE-0056 lane B1 (item 485): the five Listening lists choose the old or
 // the v2 tree, and the v2 tree shows the same server facts with URL filters.
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ComponentType } from 'react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
@@ -53,6 +53,9 @@ beforeEach(() => {
     auth: { getSession: async () => ({ data: { session: { access_token: 'tok' } } }) },
   });
   Element.prototype.scrollIntoView = vi.fn();
+  // jsdom has no modal dialogs.
+  HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
   Object.defineProperty(window, 'api', {
     configurable: true,
     value: {
@@ -68,7 +71,7 @@ beforeEach(() => {
         }
         const url = new URL(path, 'http://x');
         const reply = replies[url.pathname];
-        const value = typeof reply === 'function' ? (reply as (u: URL) => unknown)(url) : reply;
+        const value = typeof reply === 'function' ? await (reply as (u: URL) => unknown)(url) : reply;
         if (value instanceof Error) throw value;
         return value ?? {};
       }),
@@ -78,6 +81,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   window.localStorage.clear();
   window.history.replaceState(null, '', '/');
   setAuthMeAccount(null);
@@ -163,7 +167,7 @@ it('full tests: open first, then new, then done; each row says what the click do
   const doneRow = within(rowOf('Đề đã nộp'));
   expect(doneRow.getByRole('link', { name: 'Làm lại: Đề đã nộp' })).toBeTruthy();
   expect(doneRow.getAllByRole('cell').some((cell) => cell.textContent?.includes('30/40'))).toBe(true);
-  expect(doneRow.getByRole('link', { name: 'Xem chữa bài: Đề đã nộp' }).getAttribute('href')).toBe('/listening/review?attempt_id=att-9');
+  expect(doneRow.getByRole('link', { name: 'Xem chữa bài: Đề đã nộp' }).getAttribute('href')).toBe('/listening/review?attempt_id=att-9&from=full');
   expect(within(rowOf('Đề địa lý')).getByRole('link', { name: 'Làm bài: Đề địa lý' })).toBeTruthy();
 });
 
@@ -292,6 +296,40 @@ it('browse: one server page at a time, server filters, and honest words when no 
   expect(within(rowOf('Bài nghe 1')).getByText('Chưa có dạng luyện nào cho bài này.')).toBeTruthy();
 });
 
+it('browse: turning a page keeps the list, its count and the keyboard focus while the next page loads or fails', async () => {
+  let release = () => {};
+  replies['/api/listening/content'] = (url: URL) => {
+    const offset = Number(url.searchParams.get('offset'));
+    if (offset === 10) return new Promise((resolve) => { release = () => resolve(contentReply(url)); });
+    return offset === 20 ? new Error('offline') : contentReply(url);
+  };
+  open(ListeningBrowsePage, '/listening/browse');
+  const list = (await screen.findByRole('table', { name: 'Kho bài nghe' })).parentElement as HTMLElement;
+  fireEvent.click(screen.getByRole('link', { name: 'Trang sau' }));
+  expect(within(list).getByText('Đang tải kho bài nghe')).toBeTruthy();
+  expect(document.activeElement).toBe(list);
+  expect(screen.getByText('23 bài')).toBeTruthy();
+  await waitFor(() => expect(apiCalls().at(-1)).toContain('offset=10'));
+  release();
+  await within(list).findByRole('table', { name: 'Kho bài nghe' });
+  expect(document.activeElement).toBe(list);
+  fireEvent.click(screen.getByRole('link', { name: 'Trang sau' }));
+  expect(await within(list).findByText('Chưa tải được kho bài nghe.')).toBeTruthy();
+  expect(document.activeElement).toBe(list);
+});
+
+it('clearing the filters moves the focus to the filter bar, not to the top of the document', async () => {
+  replies['/api/listening/content'] = { items: [], total: 0 };
+  open(ListeningBrowsePage, '/listening/browse?cefr=B2');
+  await screen.findByText('Không có bài nghe nào khớp bộ lọc.');
+  const buttons = await screen.findAllByRole('button', { name: 'Xoá bộ lọc' });
+  expect(buttons.length).toBe(2);
+  buttons[1].focus();
+  fireEvent.click(buttons[1]);
+  await screen.findByText('Chưa có bài nghe nào');
+  expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Bộ lọc' }));
+});
+
 it('browse: ?mode= counts the whole catalogue, not only the first page', async () => {
   replies['/api/listening/content'] = contentReply;
   open(ListeningBrowsePage, '/listening/browse?mode=dictation');
@@ -306,6 +344,128 @@ it('browse: a page past the end opens the last page', async () => {
   open(ListeningBrowsePage, '/listening/browse?page=99');
   await screen.findByText('Bài nghe 23');
   expect(window.location.search).toBe('?page=3');
+});
+
+// ── phone: the filters behind "Bộ lọc" (item 561) ─────────────────────────────
+
+/** `turn(false)` is the phone rotated to 768px or more. */
+function phone() {
+  let matches = true;
+  const listeners = new Set<() => void>();
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    get matches() { return query === '(max-width: 767px)' && matches; },
+    addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+    removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+  }));
+  return (value: boolean) => act(() => { matches = value; listeners.forEach((fn) => fn()); });
+}
+const filterButton = () => screen.getByRole('button', { name: /^Bộ lọc/ });
+const sheet = () => within(screen.getByRole('dialog', { name: 'Bộ lọc' }));
+const WAYS_OUT: Array<[string, () => void]> = [
+  ['the "Xem" button', () => fireEvent.click(sheet().getByRole('button', { name: /^Xem \d+ bài$/ }))],
+  ['the ✕ button', () => fireEvent.click(sheet().getByRole('button', { name: 'Đóng bộ lọc' }))],
+  ['Escape', () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })],
+];
+
+it.each(WAYS_OUT)('phone, quick practice: the trap is counted, the group and status are not, and %s keeps the choice', async (_, close) => {
+  phone();
+  practiceReplies();
+  open(ListeningPracticePage, '/listening/practice');
+  await screen.findByText('Bẫy tên');
+  expect(screen.queryByRole('group', { name: 'Nhóm bài' })).toBeNull();
+  expect(filterButton().textContent).toBe('Bộ lọc');
+  fireEvent.change(screen.getByRole('combobox', { name: 'Trạng thái' }), { target: { value: 'doing' } });
+  expect(filterButton().textContent).toBe('Bộ lọc');
+  fireEvent.click(filterButton());
+  fireEvent.change(sheet().getByRole('combobox', { name: 'Loại bẫy' }), { target: { value: 'Số' } });
+  expect(sheet().getByRole('button', { name: 'Xem 1 bài' })).toBeTruthy();
+  close();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(document.activeElement).toBe(filterButton());
+  expect(filterButton().textContent).toBe('Bộ lọc · 1 đang chọn');
+  expect(titles('Bài luyện nhanh, nhóm Theo bẫy')).toEqual(['Bẫy số']);
+  const params = new URLSearchParams(window.location.search);
+  expect([params.get('trap'), params.get('status')]).toEqual(['Số', 'doing']);
+});
+
+it('phone, quick practice: another group loads behind the open sheet, and the page names the group', async () => {
+  phone();
+  practiceReplies();
+  let release = () => {};
+  const answer = replies['/api/listening/tests'] as (url: URL) => unknown;
+  replies['/api/listening/tests'] = (url: URL) => (url.searchParams.get('practice_group') === 'curated'
+    ? new Promise((resolve) => { release = () => resolve(answer(url)); })
+    : answer(url));
+  open(ListeningPracticePage, '/listening/practice');
+  await screen.findByText('Bẫy tên');
+  fireEvent.click(filterButton());
+  fireEvent.click(sheet().getByRole('button', { name: 'Bài soạn riêng (1)' }));
+  // Not read yet: neither "0" nor "Không có bài nào khớp".
+  expect(sheet().getByRole('button', { name: 'Xem kết quả' })).toBeTruthy();
+  expect(sheet().queryByText('Không có bài nào khớp.')).toBeNull();
+  await waitFor(() => expect(apiCalls().at(-1)).toContain('practice_group=curated'));
+  release();
+  fireEvent.click(await sheet().findByRole('button', { name: 'Xem 1 bài' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(titles('Bài luyện nhanh, nhóm Bài soạn riêng')).toEqual(['Bản đồ']);
+  expect(screen.getByText('Bài soạn riêng:')).toBeTruthy();
+});
+
+it('phone, browse: every choice is counted and named; clearing in the sheet keeps the search', async () => {
+  phone();
+  replies['/api/listening/content'] = contentReply;
+  open(ListeningBrowsePage, '/listening/browse?mode=dictation&accent=uk_rp&cefr=B2&section=1&q=nghe');
+  await screen.findByText('Bài nghe 21');
+  expect(screen.queryByRole('combobox')).toBeNull();
+  expect(filterButton().textContent).toBe('Bộ lọc · 4 đang chọn');
+  expect(screen.getByText(/· UK RP · B2 · Section 1$/)).toBeTruthy();
+  fireEvent.click(filterButton());
+  fireEvent.click(sheet().getByRole('button', { name: 'Xoá bộ lọc' }));
+  expect(await sheet().findByRole('button', { name: 'Xem 23 bài' })).toBeTruthy();
+  expect(window.location.search).toBe('?q=nghe');
+});
+
+it('phone, browse: with no match the sheet says so and its button only closes', async () => {
+  phone();
+  replies['/api/listening/content'] = contentReply;
+  open(ListeningBrowsePage, '/listening/browse?q=zzz');
+  await screen.findByText('Không có bài nghe nào khớp bộ lọc.');
+  fireEvent.click(filterButton());
+  expect(sheet().getByRole('status').textContent).toBe('Không có bài nào khớp.');
+  expect(sheet().getByRole('button', { name: 'Đóng' })).toBeTruthy();
+});
+
+it('phone, browse: a failed read behind the sheet does not say that nothing matches', async () => {
+  phone();
+  replies['/api/listening/content'] = (url: URL) => (url.searchParams.get('cefr_level') ? new Error('offline') : contentReply(url));
+  open(ListeningBrowsePage, '/listening/browse');
+  await screen.findByText('Bài nghe 1');
+  fireEvent.click(filterButton());
+  fireEvent.change(sheet().getByRole('combobox', { name: 'Trình độ' }), { target: { value: 'C1' } });
+  await screen.findByText('Chưa tải được kho bài nghe.');
+  expect(sheet().getByRole('status').textContent).toBe('');
+  expect(sheet().getByRole('button', { name: 'Xem kết quả' })).toBeTruthy();
+});
+
+it('turning the phone to 768px or more closes the sheet and puts the filters back', async () => {
+  const turn = phone();
+  replies['/api/listening/content'] = contentReply;
+  open(ListeningBrowsePage, '/listening/browse');
+  await screen.findByText('Bài nghe 1');
+  fireEvent.click(filterButton());
+  turn(false);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Bộ lọc/ })).toBeNull();
+  expect(screen.getAllByRole('combobox')).toHaveLength(4);
+});
+
+it('phone: full tests keep their status buttons on the page', async () => {
+  phone();
+  replies['/api/listening/tests'] = { items: FULL_TESTS };
+  open(ListeningTestsPage, '/listening/tests');
+  await screen.findByText('Đề đang làm');
+  expect(screen.queryByRole('button', { name: /^Bộ lọc/ })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Chưa làm' })).toBeTruthy();
 });
 
 const ANALYTICS = {
@@ -328,7 +488,39 @@ it('analytics: figures, weakest kind with its link, and review links only for su
   expect(screen.getByText('2 lượt làm trong 1 ngày có luyện')).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Xem chữa bài: Mini 4' }).getAttribute('href')).toBe('/listening/review?attempt_id=r1');
   expect(screen.queryByRole('link', { name: 'Xem chữa bài: Mini 5' })).toBeNull();
-  expect(document.getElementById('recent-list')?.scrollIntoView).toHaveBeenCalled();
+  // The jump runs in an effect, which a busy machine can leave for after the heading is on the page.
+  await waitFor(() => expect(document.getElementById('recent-list')?.scrollIntoView).toHaveBeenCalled());
+});
+
+const TYPES = { window_days: 90, tentative_questions: 0, degraded: false, items: [
+  { type: 'map_labelling', questions: 24, tests: 4, accuracy: 0.41, enough_data: true, weak: true, practice_skill: 'map' },
+  { type: 'matching', questions: 5, tests: 1, accuracy: null, enough_data: false },
+] };
+
+it.each([['phone', true], ['wide screen', false]] as const)('analytics on a %s: every figure of both tables can be read', async (_name, phone) => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: phone && query === '(max-width: 767px)', addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  }));
+  try {
+    replies['/api/listening/analytics'] = { ...ANALYTICS, by_question_type: TYPES };
+    open(ListeningAnalyticsPage, '/listening/analytics');
+    const modes = await screen.findByRole('region', { name: 'Theo loại bài' });
+    const types = screen.getByRole('region', { name: 'Theo dạng câu' });
+    for (const region of [modes, types]) expect(within(region).queryAllByRole('table')).toHaveLength(phone ? 0 : 1);
+    const row = (region: HTMLElement, name: string) => within(region).getAllByRole(phone ? 'listitem' : 'row')
+      .find((item) => item.textContent?.includes(name))!;
+    const mini = row(modes, 'Mini').textContent!;
+    for (const figure of ['3', '40%', '67%']) expect(mini).toContain(figure);
+    const links = within(types).getAllByRole('link');
+    expect(links).toHaveLength(1);
+    const weak = links[0].closest(phone ? 'li' : 'tr')!.textContent!;
+    for (const figure of ['24', '41%', 'Hay sai']) expect(weak).toContain(figure);
+    const few = within(types).getByText('Chưa đủ bài').closest(phone ? 'li' : 'tr')!.textContent!;
+    expect(few).toContain('5');
+    expect(few).toContain('chưa có');
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it('analytics: the range is on the URL and reads that range', async () => {

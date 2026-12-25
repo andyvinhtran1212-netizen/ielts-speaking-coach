@@ -17,6 +17,7 @@ export const SIGNED_OUT_SESSION_KEY = 'aver-signed-out-session';
 
 // supabase-js default storage keys: sb-<project-ref>-auth-token[-suffix].
 const SUPABASE_AUTH_STORAGE_KEY = /^sb-.+-auth-token(?:-code-verifier|-user)?$/;
+const SUPABASE_SESSION_KEY = /^sb-.+-auth-token$/;
 
 // When privacy settings deny Web Storage, the window.sessionStorage /
 // window.localStorage getters themselves throw SecurityError. Every helper
@@ -74,27 +75,69 @@ export function clearPersistedAuthSession(storage) {
   } catch (e) { /* storage unavailable: nothing persisted to clear */ }
 }
 
+/**
+ * True while a supabase-js session is still stored: a null session then means
+ * the network or the auth library failed, not a sign-out. Unreadable storage
+ * counts as no session.
+ */
+export function hasPersistedAuthSession(storage) {
+  try {
+    const store = persistentStorage(storage);
+    for (let i = 0; i < store.length; i += 1) {
+      if (SUPABASE_SESSION_KEY.test(store.key(i) || '')) return true;
+    }
+  } catch (e) { /* storage unavailable */ }
+  return false;
+}
+
 const WRITING_LOCAL_DRAFT_PREFIX = 'aver:writing-local-draft:v1:';
-// Item 626: answers typed in an Advanced Vocabulary lesson, kept in localStorage.
+/** Unsent answers of /course/grammar-lesson (lib/grammar-lesson-unsent.mjs). */
+export const UNSENT_GRAMMAR_PREFIX = 'av-grammar-lesson-unsent:';
+/** Writing kept on the device by the same lesson (lib/grammar-lesson-draft.mjs). */
+export const GRAMMAR_DRAFT_PREFIX = 'av-grammar-lesson-draft:';
+/** Unsent answers of an Advanced Vocabulary lesson, kept in localStorage (lib/advanced-vocab-local-draft.mjs, item 626). */
 const ADVANCED_VOCAB_DRAFT_PREFIX = 'aver:advanced-vocab-draft:v1:';
 
-function removeByPrefix(resolveStore, prefix) {
+/**
+ * Remove every tab-scoped Writing local draft on explicit logout (H98), and
+ * the unsent grammar-lesson answers with them, the writing kept in
+ * localStorage and the Advanced Vocabulary answers included. A session that merely ends does not come through here.
+ */
+export function clearWritingLocalDrafts(storage, deviceStorage) {
   try {
-    const store = resolveStore();
+    const store = tabStorage(storage);
     const keys = [];
     for (let i = 0; i < store.length; i += 1) {
       const key = store.key(i);
-      if (key && key.startsWith(prefix)) keys.push(key);
+      if (key && (key.startsWith(WRITING_LOCAL_DRAFT_PREFIX) || key.startsWith(UNSENT_GRAMMAR_PREFIX))) keys.push(key);
+    }
+    keys.forEach((key) => store.removeItem(key));
+  } catch (e) { /* storage unavailable: logout must proceed */ }
+  clearGrammarDrafts(null, deviceStorage);
+  try {
+    const store = persistentStorage(deviceStorage);
+    const keys = [];
+    for (let i = 0; i < store.length; i += 1) {
+      const key = store.key(i);
+      if (key && key.startsWith(ADVANCED_VOCAB_DRAFT_PREFIX)) keys.push(key);
     }
     keys.forEach((key) => store.removeItem(key));
   } catch (e) { /* storage unavailable: logout must proceed */ }
 }
 
 /**
- * Remove every unsent answer kept on this device on explicit logout: Writing
- * text of this tab (H98) and Advanced Vocabulary answers of this browser.
+ * Remove the grammar-lesson writing kept on this device: all of it on an
+ * explicit logout (null), every other account's when `accountId` signs in.
+ * Decided from the key alone, never reading the text.
  */
-export function clearWritingLocalDrafts(storage, persistent) {
-  removeByPrefix(() => tabStorage(storage), WRITING_LOCAL_DRAFT_PREFIX);
-  removeByPrefix(() => persistentStorage(persistent), ADVANCED_VOCAB_DRAFT_PREFIX);
+export function clearGrammarDrafts(accountId, storage) {
+  try {
+    const store = persistentStorage(storage);
+    const keys = [];
+    for (let i = 0; i < store.length; i += 1) {
+      const key = store.key(i);
+      if (key && key.startsWith(GRAMMAR_DRAFT_PREFIX) && !(accountId && key.startsWith(`${GRAMMAR_DRAFT_PREFIX}${accountId}:`))) keys.push(key);
+    }
+    keys.forEach((key) => store.removeItem(key));
+  } catch (e) { /* storage unavailable: auth must proceed */ }
 }
