@@ -530,20 +530,6 @@ def _is_session_ever_completed(session: dict) -> bool:
     )
 
 
-def _call_incomplete_ids(session_id: str, *, ignore_unanswered: bool) -> list[str]:
-    if not ignore_unanswered:
-        return _regrade_incomplete_response_ids(session_id)
-    try:
-        return _regrade_incomplete_response_ids(session_id, ignore_unanswered=True)
-    except TypeError:
-        # Backward-compat for 1-arg monkeypatches in older tests (743/787).
-        return [
-            item
-            for item in _regrade_incomplete_response_ids(session_id)
-            if not (isinstance(item, str) and item.endswith(":missing_response"))
-        ]
-
-
 def _regrade_incomplete_response_ids(
     session_id: str,
     *,
@@ -811,10 +797,12 @@ def _update_session_if_unpurged(
         res = _build_query(fallback_update).execute()
     if res and res.data:
         return True
-    if expected_status is not None and retry_on_status_change:
+    if expected_status is not None:
         fresh = _reread_session_for_write(session_id)
         if fresh and not fresh.get("content_purged_at"):
-            return False
+            if retry_on_status_change:
+                return False
+            raise HTTPException(409, _STATUS_CHANGED_CONFLICT_DETAIL)
     raise HTTPException(409, _CONTENT_PURGED_DETAIL)
 
 
@@ -845,7 +833,7 @@ def _commit_repaired_session_sync(
             _assert_content_available(fresh)
         effective = {**base_session, **fresh}
         ever_completed = _is_session_ever_completed(effective)
-        incomplete_ids = _call_incomplete_ids(
+        incomplete_ids = _regrade_incomplete_response_ids(
             session_id, ignore_unanswered=ever_completed
         )
         effective_failed_count = len(incomplete_ids) or extra_failed_count
@@ -1135,7 +1123,7 @@ async def admin_regrade_response(
     session_updated = False
     ever_completed_init = _is_session_ever_completed(session)
     incomplete_ids = await asyncio.to_thread(
-        _call_incomplete_ids, session_id, ignore_unanswered=ever_completed_init
+        _regrade_incomplete_response_ids, session_id, ignore_unanswered=ever_completed_init
     )
     all_band_vals = [bands.get("overall_band")] + [
         bands.get(k) for k in ("band_fc", "band_lr", "band_gra", "band_p")
@@ -1302,7 +1290,7 @@ async def admin_regrade_session(
     except Exception:
         extra_meta = {}
 
-    wrote, _ever_c, incomplete_after, repaired_completed_at, effective_session = await asyncio.to_thread(
+    wrote, ever_completed, incomplete_after, repaired_completed_at, effective_session = await asyncio.to_thread(
         _commit_repaired_session_sync,
         session_id,
         session,
@@ -1317,8 +1305,15 @@ async def admin_regrade_session(
         ),
     )
 
+    if ever_completed:
+        # An unanswered question never blocks a session the learner finished.
+        failed_ids = [item for item in failed_ids if not item.endswith(":missing_response")]
+        partial_failure = len(failed_ids) > 0
+
     # Only a canonical-complete result may record/replace the class ledger entry.
-    if wrote and not partial_failure and not incomplete_after:
+    # A finished session whose rows all still hold a band is complete even when one
+    # regrade call failed: the band just written comes from those rows.
+    if wrote and not incomplete_after and (ever_completed or not partial_failure):
         await asyncio.to_thread(
             _record_repaired_class_handin,
             effective_session,

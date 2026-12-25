@@ -324,12 +324,6 @@ async def test_analysis_failed_without_completed_at_still_uses_743_rule(monkeypa
         completed_at=None,
         overall_band=None,
         case="one_failed",
-        resume_expires_at="2020-01-01T00:00:00+00:00",
-    ) if False else _make_session_db(
-        status="analysis_failed",
-        completed_at=None,
-        overall_band=None,
-        case="one_failed",
     )
     db.tables["sessions"][0]["resume_expires_at"] = "2020-01-01T00:00:00+00:00"
     _wire(monkeypatch, db)
@@ -353,3 +347,63 @@ async def test_full_test_three_part_rebuild_keeps_completed(monkeypatch):
     assert by_id["p1"]["status"] == "completed" and by_id["p1"]["error_code"] is None
     assert by_id["p2"]["status"] == "completed" and by_id["p2"]["error_code"] == "grading_failed"
     assert by_id["p3"]["status"] == "completed" and by_id["p3"]["error_code"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("button", ["rebuild_summary", "regrade_session", "regrade_response"])
+async def test_blank_question_on_finished_session_still_updates_class_ledger(monkeypatch, button):
+    db = _make_session_db(case="one_unanswered", class_assignment_item_id="item-1")
+    handins: list = []
+    synced: list = []
+    _wire(monkeypatch, db, handins=handins)
+    monkeypatch.setattr(admin_sessions, "sync_class_item_score", lambda _db, sid: synced.append(sid))
+    result = await _invoke(button)
+    assert handins == [("s1", 6.0, "2026-12-20T01:15:00+00:00")]
+    assert synced == ["s1"]
+    if button == "regrade_session":
+        assert result["ok"] is True
+        assert result["partial_failure"] is False
+        assert result["failed"] == 0
+
+
+@pytest.mark.asyncio
+async def test_full_regrade_with_one_failed_call_keeps_ledger_in_step(monkeypatch):
+    """The failed call left its row with the old band, so the written band is complete."""
+    db = _make_session_db(case="one_unanswered", class_assignment_item_id="item-1")
+    synced: list = []
+    _wire(monkeypatch, db, handins=[])
+    monkeypatch.setattr(admin_sessions, "sync_class_item_score", lambda _db, sid: synced.append(sid))
+
+    async def _one_call_fails(resp, *_a, **_k):
+        if resp["id"] == "s1-r2":
+            raise admin_sessions.HTTPException(502, "provider down")
+        db.tables["responses"][0].update(overall_band=7.0, feedback=_fb(7.0))
+        return {"overall_band": 7.0, "re_transcribed": False}
+
+    monkeypatch.setattr(admin_sessions, "_run_regrade_response", _one_call_fails)
+    result = await admin_sessions.admin_regrade_session("s1", force=True, authorization="Bearer x")
+    sess = db.tables["sessions"][0]
+    assert sess["status"] == "completed"
+    assert sess["error_code"] is None
+    assert sess["overall_band"] == 6.5
+    assert synced == ["s1"]
+    # Staff still learn that one call failed.
+    assert result["partial_failure"] is True
+    assert result["failed"] == 1
+
+
+@pytest.mark.asyncio
+async def test_status_changing_twice_tells_staff_to_retry(monkeypatch):
+    db = _make_session_db(status="analysis_failed", completed_at=None, case="one_unanswered")
+    _wire(monkeypatch, db)
+
+    def _flip(d: _FakeDB):
+        s = d.tables["sessions"][0]
+        s["status"] = "submitted" if s["status"] == "analysis_failed" else "analysis_failed"
+        d.on_session_update = _flip
+
+    db.on_session_update = _flip
+    with pytest.raises(admin_sessions.HTTPException) as exc:
+        await _invoke("rebuild_summary")
+    assert exc.value.status_code == 409
+    assert exc.value.detail == admin_sessions._STATUS_CHANGED_CONFLICT_DETAIL
