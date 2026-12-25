@@ -12,10 +12,7 @@ Nhân ra từ bản mẫu đã qua soát (`924-soat-dot-3-mau.md`, tree `c599d3a
      nộp bài Reading trước rồi mới nộp phần thi.
   7. Cột `cham_theo_de` của Speaking đọc từ tập câu hỏi máy chấm thực sự nhận được.
   8. Ghim đúng `(ma_http, nhan)` của cả 4 lệnh (`luu`, `mo_lai`, `nop`, `xem_ket_qua`) cho toàn bộ 24 ô.
-     Hai ô mẫu đã đo trên Postgres thật bởi Xưởng (`924-bang-dot-3-mau.tsv`); 22 ô còn lại được suy từ
-     mã route thật và cần chạy lại với `TEST_PG_URL` để xác nhận lần cuối.
-
-TESTPOLICY-0057: không đọc tệp mã nguồn để assert bằng regex.
+     Cả 24 ô đã đo trên Postgres dựng từ mọi migration, 25/12/2026.
 Dữ liệu và âm thanh hoàn toàn bịa; 0 AI thật.
 """
 
@@ -42,9 +39,10 @@ if str(BACKEND_DIR) not in sys.path:
 if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
+import main
 from routers import auth, grading, mock_exams, reading_student, sessions
 from services import activation_gate, credits, maintenance_guard, mock_exam_service
-from services.class_assignment_service import reconcile_test_attempts
+from services.class_assignment_service import reconcile_ledger_from_sessions, reconcile_test_attempts
 from tests._fake_db_909 import block_network
 from tests._full_schema_924 import drop_template, full_db, pg_ready
 from tests.test_changed_mid_attempt_924 import (
@@ -58,6 +56,7 @@ from tests.test_changed_mid_attempt_924 import (
     _row,
 )
 from tests.test_changed_mid_attempt_924_1b_pg import CMDS, label
+from tests.test_changed_mid_attempt_924_dot2 import _end_access
 
 pytestmark = pytest.mark.usefixtures("live_activation_gate")
 
@@ -113,30 +112,22 @@ MOCK_LOCS = {
     "xem_ket_qua": "backend/routers/mock_exams.py:432",
 }
 
-# Pinned (status_code, label) per command for every cell (no wildcard labels).
-# PG-verified by Xưởng in `924-bang-dot-3-mau.tsv`:
-#   - Speaking / "B. Quá hạn nộp của bài giao"
-#   - Thi thử  / "F. Sửa đề giữa lượt (Reading)"
-# The remaining 22 cells are pinned from current route code and MUST be
-# confirmed by running this file with TEST_PG_URL.
+# (mã HTTP, nhãn) của từng lệnh, đo trên Postgres 25/12/2026. Đổi số ở đây nghĩa là
+# hành vi của sản phẩm đã đổi.
 _SPK_KEEP = {"luu": (200, "Giữ"), "mo_lai": (200, "Giữ"), "nop": (200, "Giữ"), "xem_ket_qua": (200, "Giữ")}
 _MOCK_KEEP = {"luu": (200, "Giữ"), "mo_lai": (200, "Giữ"), "nop": (200, "Giữ"), "xem_ket_qua": (403, "Cố ý")}
 
 SPEAKING_EXPECTED: dict[str, dict[str, tuple[int, str]]] = {
-    # PG-verified sample:
     "B. Quá hạn nộp của bài giao": {
         "luu": (200, "Giữ"), "mo_lai": (200, "Giữ"), "nop": (200, "Nói sai"), "xem_ket_qua": (200, "Giữ"),
     },
-    # Derived from route code (verify on TEST_PG_URL):
     "C. Gỡ bài giao: lưu trữ": {
         "luu": (200, "Giữ"), "mo_lai": (200, "Giữ"), "nop": (200, "Giữ"), "xem_ket_qua": (200, "Giữ"),
     },
     "C. Gỡ bài giao: xoá": {
         "luu": (200, "Giữ"), "mo_lai": (200, "Giữ"), "nop": (200, "Nói sai"), "xem_ket_qua": (200, "Giữ"),
     },
-    "D. Học viên rời lớp": {
-        "luu": (200, "Giữ"), "mo_lai": (200, "Giữ"), "nop": (200, "Nói sai"), "xem_ket_qua": (200, "Giữ"),
-    },
+    "D. Học viên rời lớp": dict(_SPK_KEEP),
     "D. Lớp bị cất": {
         "luu": (409, "Cố ý"), "mo_lai": (200, "Cố ý"), "nop": (409, "Cố ý"), "xem_ket_qua": (200, "Cố ý"),
     },
@@ -148,41 +139,27 @@ SPEAKING_EXPECTED: dict[str, dict[str, tuple[int, str]]] = {
         "luu": (403, "Kẹt"), "mo_lai": (200, "Giữ"), "nop": (200, "Giữ"), "xem_ket_qua": (200, "Giữ"),
     },
     "G. Tài khoản bị khoá": {
-        "luu": (403, "Kẹt"), "mo_lai": (403, "Kẹt"), "nop": (403, "Kẹt"), "xem_ket_qua": (403, "Kẹt"),
+        "luu": (403, "Cố ý"), "mo_lai": (403, "Cố ý"), "nop": (403, "Cố ý"), "xem_ket_qua": (403, "Cố ý"),
     },
     "H. Mở lượt mới cùng đề ở thẻ khác": dict(_SPK_KEEP),
     "K. Bật bảo trì sau khi đã bắt đầu": dict(_SPK_KEEP),
 }
 
 MOCK_EXPECTED: dict[str, dict[str, tuple[int, str]]] = {
-    # Derived from route code (verify on TEST_PG_URL):
-    "A. Quá giờ làm bài (trong gia hạn)": dict(_MOCK_KEEP),
-    "A. Quá giờ làm bài (vừa qua gia hạn)": dict(_MOCK_KEEP),
-    "A. Quá giờ làm bài (hôm sau)": dict(_MOCK_KEEP),
+    "A. Quá giờ làm bài (trong gia hạn)": {**_MOCK_KEEP, "luu": (409, "Cố ý")},
+    "A. Quá giờ làm bài (vừa qua gia hạn)": {**_MOCK_KEEP, "luu": (409, "Cố ý")},
+    "A. Quá giờ làm bài (hôm sau)": {**_MOCK_KEEP, "luu": (409, "Cố ý")},
     "D. Học viên rời lớp": dict(_MOCK_KEEP),
-    "D. Lớp bị cất": {
-        "luu": (200, "Nói sai"), "mo_lai": (200, "Cố ý"), "nop": (200, "Nói sai"), "xem_ket_qua": (403, "Cố ý"),
-    },
-    "E. Kỳ thi thử bị ẩn (status='draft', is_open=false)": dict(_MOCK_KEEP),
-    # PG-verified sample:
+    "D. Lớp bị cất": dict(_MOCK_KEEP),
+    "E. Kỳ thi thử bị ẩn (status='draft', is_open=false)": {**_MOCK_KEEP, "luu": (409, "Kẹt"), "nop": (409, "Kẹt")},
     "F. Sửa đề giữa lượt (Reading)": dict(_MOCK_KEEP),
     "G. Mã hết hạn hoặc bị thu hồi": dict(_MOCK_KEEP),
-    "G. Tài khoản bị khoá": {
-        "luu": (403, "Kẹt"), "mo_lai": (403, "Kẹt"), "nop": (403, "Kẹt"), "xem_ket_qua": (403, "Kẹt"),
-    },
+    # Lưu và nộp bài Reading nằm trong ACTIVATION_EXEMPT_ROUTES; nộp phần thi thì không.
+    "G. Tài khoản bị khoá": {**_MOCK_KEEP, "mo_lai": (403, "Cố ý"), "nop": (403, "Cố ý")},
     "H. Mở lượt mới cùng đề ở thẻ khác": dict(_MOCK_KEEP),
-    "I. Giám thị thu bài (collected_section)": {
-        "luu": (200, "Giữ"), "mo_lai": (200, "Giữ"), "nop": (409, "Kẹt"), "xem_ket_qua": (403, "Cố ý"),
-    },
-    "I. Giám thị huỷ lượt (fn_void_sitting)": {
-        "luu": (200, "Giữ"), "mo_lai": (200, "Giữ"), "nop": (409, "Kẹt"), "xem_ket_qua": (403, "Cố ý"),
-    },
+    "I. Giám thị thu bài (collected_section)": {**_MOCK_KEEP, "luu": (422, "Cố ý")},
+    "I. Giám thị huỷ lượt (fn_void_sitting)": {**_MOCK_KEEP, "luu": (409, "Cố ý"), "nop": (409, "Cố ý")},
     "K. Bật bảo trì sau khi đã bắt đầu": dict(_MOCK_KEEP),
-}
-
-PG_VERIFIED_CELLS = {
-    ("Speaking", "B. Quá hạn nộp của bài giao"),
-    ("Thi thử", "F. Sửa đề giữa lượt (Reading)"),
 }
 
 FAKE_WAV = b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
@@ -213,6 +190,12 @@ class _FailedLogCatcher(logging.Handler):
 def _drop_pg_template():
     yield
     drop_template()
+
+
+def _real_error_answers(app: FastAPI) -> None:
+    """Cùng bộ dịch lỗi với main.py: trigger từ chối thì học viên nhận 409, không phải 500."""
+    for kind, handler in main.app.exception_handlers.items():
+        app.add_exception_handler(kind, handler)
 
 
 def _wire_supabase(mp, db):
@@ -260,7 +243,7 @@ def _measure_speaking(event: str) -> dict:
         lg.addHandler(catcher)
     try:
         with full_db() as (db, fetchval, execute), pytest.MonkeyPatch.context() as mp:
-            _seed_learner(execute, ["speaking"])
+            _seed_learner(execute, ["practice_single", "practice_part", "practice_full"])
             assignment_id, item_id, topic_id = uuid4(), uuid4(), uuid4()
             execute(
                 "INSERT INTO public.topics(id, title, category, part, is_active) "
@@ -307,6 +290,7 @@ def _measure_speaking(event: str) -> dict:
             app = FastAPI(dependencies=[Depends(activation_gate.require_active_learner)])
             app.include_router(sessions.router)
             app.include_router(grading.router)
+            _real_error_answers(app)
             client = TestClient(app, raise_server_exceptions=False, headers={"Authorization": "Bearer bia"})
 
             with block_network():
@@ -367,15 +351,8 @@ def _measure_speaking(event: str) -> dict:
                     execute("UPDATE public.questions SET question_text = 'Cau hoi bia V2?' WHERE id = $1", q_id)
                     assert fetchval("SELECT question_text FROM public.questions WHERE id = $1", q_id) == "Cau hoi bia V2?"
                 elif event == "G. Mã hết hạn hoặc bị thu hồi":
-                    execute(
-                        "UPDATE public.access_codes SET is_used = false, used_by = NULL, "
-                        "expires_at = now() - interval '1 minute' WHERE used_by = $1",
-                        UUID(USER_ID),
-                    )
-                    assert fetchval(
-                        "SELECT count(*) = 0 FROM public.access_codes WHERE used_by = $1 AND is_used = true",
-                        UUID(USER_ID),
-                    ) is True
+                    _end_access(execute, event)
+                    assert fetchval("SELECT bool_and(is_revoked) FROM public.access_codes") is True
                 elif event == "G. Tài khoản bị khoá":
                     execute("UPDATE public.users SET is_active = false WHERE id = $1", UUID(USER_ID))
                     assert fetchval("SELECT is_active FROM public.users WHERE id = $1", UUID(USER_ID)) is False
@@ -402,6 +379,8 @@ def _measure_speaking(event: str) -> dict:
                     teacher = "không (dòng bài giao đã xoá)"
                 else:
                     rows_ca = db.table("class_assignments").select("*").execute().data
+                    # Hai lệnh vá sổ mà trang bài giao của giáo viên chạy mỗi lần mở.
+                    reconcile_ledger_from_sessions(db, [r["id"] for r in rows_ca])
                     reconcile_test_attempts(db, rows_ca)
                     done = fetchval("SELECT submitted_at IS NOT NULL FROM public.class_assignment_items WHERE id = $1", item_id)
                     teacher = "có (sổ lớp ghi đã nộp)" if done else "không (sổ lớp vẫn ghi chưa nộp)"
@@ -429,7 +408,7 @@ def _measure_speaking(event: str) -> dict:
             lg.removeHandler(catcher)
 
 
-def _measure_mock(event: str) -> dict:
+def _measure_mock(event: str, last_second: str | None = None) -> dict:
     """Measure one Thi thử event on full_db() using real sitting + Reading routes."""
     catcher = _FailedLogCatcher()
     attached = [logging.getLogger(name) for name in _WATCHED_LOGGERS]
@@ -478,6 +457,7 @@ def _measure_mock(event: str) -> dict:
             app = FastAPI(dependencies=[Depends(activation_gate.require_active_learner)])
             app.include_router(mock_exams.router)
             app.include_router(reading_student.router)
+            _real_error_answers(app)
             client = TestClient(app, raise_server_exceptions=False, headers={"Authorization": "Bearer bia"})
 
             with block_network():
@@ -543,15 +523,8 @@ def _measure_mock(event: str) -> dict:
                     ))
                     assert raw_q1["answer"] == KEY_V2[0]["answer"]
                 elif event == "G. Mã hết hạn hoặc bị thu hồi":
-                    execute(
-                        "UPDATE public.access_codes SET is_used = false, used_by = NULL, "
-                        "expires_at = now() - interval '1 minute' WHERE used_by = $1",
-                        UUID(USER_ID),
-                    )
-                    assert fetchval(
-                        "SELECT count(*) = 0 FROM public.access_codes WHERE used_by = $1 AND is_used = true",
-                        UUID(USER_ID),
-                    ) is True
+                    _end_access(execute, event)
+                    assert fetchval("SELECT bool_and(is_revoked) FROM public.access_codes") is True
                 elif event == "G. Tài khoản bị khoá":
                     execute("UPDATE public.users SET is_active = false WHERE id = $1", UUID(USER_ID))
                     assert fetchval("SELECT is_active FROM public.users WHERE id = $1", UUID(USER_ID)) is False
@@ -581,7 +554,11 @@ def _measure_mock(event: str) -> dict:
                         "UPDATE public.mock_exams SET reading_started_at = now() - interval '61 minutes' WHERE id = $1",
                         exam_id,
                     )
-                client.post(f"/api/reading/test/attempts/{attempt_id}/submit", json={})
+                # Trang gửi mọi câu đang có trên màn kèm lệnh nộp (reading-exam.js, submitAttempt).
+                on_screen = [{"q_num": k["q_num"], "user_answer": k["answer"]} for k in KEY_V1]
+                if last_second is not None:
+                    on_screen[-1]["user_answer"] = last_second
+                client.post(f"/api/reading/test/attempts/{attempt_id}/submit", json={"answers": on_screen})
                 nop_r = client.post(f"/api/mock-exams/sittings/{sitting_id}/sections/reading/submit", json={})
                 result_r = client.get(f"/api/mock-exams/sittings/{sitting_id}/result")
                 kept_n = fetchval(
@@ -602,16 +579,44 @@ def _measure_mock(event: str) -> dict:
             lg.removeHandler(catcher)
 
 
-def _label(cmd: str, m: dict, event: str) -> str:
-    """``label`` của 1B, thêm luật phòng thi: kết quả chờ giám khảo duyệt thì chưa cho xem."""
-    resp = m["resp"][cmd]
-    if cmd == "xem_ket_qua" and resp.status_code == 403 and "chờ giám khảo duyệt" in resp.text:
+GATE = ("chú thích đầu services/activation_gate.py (W-03)", "backend/services/activation_gate.py:334")
+SECTION = ("migration 306 fn_mock_section_valid: hết giờ thì khoá ô; câu cuối đi kèm lệnh nộp",
+           "backend/migrations/306_mock_paper_policy_and_admission.sql:401")
+COLLECT = ("bài đã được giám thị thu", "backend/routers/reading_student.py:2482")
+VOID = ("lượt đã huỷ thì ngừng nhận bài", "backend/services/mock_exam_service.py:2300")
+SEALED = ("kết quả chờ giám khảo duyệt", "backend/routers/mock_exams.py:432")
+CLASS_CLOSED = ("spec 0030 FR-004", "")
+# (phòng, đầu tên sự kiện, lệnh, mã) đã có chỗ quyết định: từ chối là cố ý.
+INTENDED = {
+    ("Thi thử", "A.", "luu", 409): SECTION,
+    ("Thi thử", "I. Giám thị thu bài", "luu", 422): COLLECT,
+    ("Thi thử", "I. Giám thị huỷ lượt", "luu", 409): VOID,
+    ("Thi thử", "I. Giám thị huỷ lượt", "nop", 409): VOID,
+}
+
+
+def _decision(phong: str, cmd: str, m: dict, event: str) -> tuple[str, str]:
+    """(chỗ quyết định, tệp:dòng) khi máy chủ từ chối có chủ ý; ("", "") khi không."""
+    code = m["resp"][cmd].status_code
+    if event == "G. Tài khoản bị khoá" and code == 403:
+        return GATE
+    if phong == "Thi thử" and cmd == "xem_ket_qua" and code == 403:
+        return SEALED
+    if phong == "Speaking" and event == "D. Lớp bị cất" and label(cmd, m, event) == "Cố ý":
+        return CLASS_CLOSED
+    return next((why for (p, e, c, k), why in INTENDED.items()
+                 if (p, c, k) == (phong, cmd, code) and event.startswith(e)), ("", ""))
+
+
+def _label(phong: str, cmd: str, m: dict, event: str) -> str:
+    if _decision(phong, cmd, m, event)[0]:
         return "Cố ý"
-    return label(cmd, m, event)
+    # spec 0030 FR-004 chỉ chặn mở lượt thi thử MỚI khi lớp đóng; lượt đang thi đi tiếp như thường.
+    return label(cmd, m, "" if phong == "Thi thử" else event)
 
 
-def _measured(m: dict, event: str) -> dict[str, tuple[int, str]]:
-    return {cmd: (m["resp"][cmd].status_code, _label(cmd, m, event)) for cmd in CMDS}
+def _measured(phong: str, m: dict, event: str) -> dict[str, tuple[int, str]]:
+    return {cmd: (m["resp"][cmd].status_code, _label(phong, cmd, m, event)) for cmd in CMDS}
 
 
 @pytest.mark.parametrize("event", SPEAKING_EVENTS)
@@ -619,7 +624,7 @@ def test_speaking_dot3_postgres(event: str):
     m = _measure_speaking(event)
     assert not m["failed_logs"], m["failed_logs"]
     assert m["kept"]
-    assert _measured(m, event) == SPEAKING_EXPECTED[event]
+    assert _measured("Speaking", m, event) == SPEAKING_EXPECTED[event]
 
 
 @pytest.mark.parametrize("event", MOCK_EVENTS)
@@ -627,7 +632,15 @@ def test_mock_exam_dot3_postgres(event: str):
     m = _measure_mock(event)
     assert not m["failed_logs"], m["failed_logs"]
     assert m["kept"]
-    assert _measured(m, event) == MOCK_EXPECTED[event]
+    assert _measured("Thi thử", m, event) == MOCK_EXPECTED[event]
+
+
+def test_answer_typed_in_the_last_second_travels_with_the_submit():
+    """Hết giờ thì lệnh lưu bị 409, nhưng câu gõ giây cuối đi kèm lệnh nộp và được chấm."""
+    m = _measure_mock("A. Quá giờ làm bài (trong gia hạn)", last_second="sai")
+    assert m["resp"]["luu"].status_code == 409
+    assert m["resp"]["nop"].status_code == 200
+    assert m["score"] == 1
 
 
 def _collect_dot3_tsv() -> str:
@@ -635,13 +648,9 @@ def _collect_dot3_tsv() -> str:
     if pg_ready():
         for event in SPEAKING_EVENTS:
             m = _measure_speaking(event)
-            note = (
-                "mẫu Đợt 3 đo thật trên full_db() + TEST_PG_URL"
-                if ("Speaking", event) in PG_VERIFIED_CELLS
-                else "Đợt 3 nhân ra; đo thật trên full_db() + TEST_PG_URL"
-            )
             for cmd in CMDS:
                 resp = m["resp"][cmd]
+                spec, where = _decision("Speaking", cmd, m, event)
                 code, msg = _extract_error(resp) if resp.status_code >= 400 else ("", "")
                 rows.append(_row(
                     phong="Speaking", su_kien=event, lenh_goi=cmd, ma_http=str(resp.status_code),
@@ -650,18 +659,14 @@ def _collect_dot3_tsv() -> str:
                     route_lay_lai="GET /sessions/{id}",
                     cham_theo_de={2: "cũ", None: "chưa nộp"}.get(m["score"], f"mới ({m['asked']})"),
                     giao_vien_thay=m["teacher"], man_viet_hien_de="không áp dụng",
-                    spec_quyet_dinh=note,
-                    tep_dong=SPEAKING_LOCS[cmd], ket_luan=_label(cmd, m, event),
+                    spec_quyet_dinh=spec,
+                    tep_dong=where or SPEAKING_LOCS[cmd], ket_luan=_label("Speaking", cmd, m, event),
                 ))
         for event in MOCK_EVENTS:
             m = _measure_mock(event)
-            note = (
-                "mẫu Đợt 3 đo thật trên full_db() + TEST_PG_URL"
-                if ("Thi thử", event) in PG_VERIFIED_CELLS
-                else "Đợt 3 nhân ra; đo thật trên full_db() + TEST_PG_URL"
-            )
             for cmd in CMDS:
                 resp = m["resp"][cmd]
+                spec, where = _decision("Thi thử", cmd, m, event)
                 code, msg = _extract_error(resp) if resp.status_code >= 400 else ("", "")
                 rows.append(_row(
                     phong="Thi thử", su_kien=event, lenh_goi=cmd, ma_http=str(resp.status_code),
@@ -670,8 +675,8 @@ def _collect_dot3_tsv() -> str:
                     route_lay_lai="GET /api/mock-exams/sittings/{id}",
                     cham_theo_de={2: "cũ", None: "chưa nộp"}.get(m["score"], f"mới (điểm {m['score']}/2)"),
                     giao_vien_thay=m["teacher"], man_viet_hien_de="không áp dụng",
-                    spec_quyet_dinh=note,
-                    tep_dong=MOCK_LOCS[cmd], ket_luan=_label(cmd, m, event),
+                    spec_quyet_dinh=spec,
+                    tep_dong=where or MOCK_LOCS[cmd], ket_luan=_label("Thi thử", cmd, m, event),
                 ))
     else:
         reason = "SHMMNI=32: máy đội không có TEST_PG_URL; chờ trạm chạy trên Postgres thật"

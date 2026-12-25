@@ -390,7 +390,12 @@ class _Rpc:
     async def _execute(self):
         self._c.rpcs.append(self._name)
         names = [_ident(k) for k in self._params]
-        args = [_value(v) for v in self._params.values()]
+        types = await self._c.con.fetch(
+            "SELECT p.proargnames AS names, p.proargtypes::oid[]::regtype[]::text[] AS types FROM pg_proc p "
+            "WHERE p.proname = $1 AND pg_function_is_visible(p.oid)", self._name)
+        text_args = {n for t in types for n, k in zip(t["names"] or [], t["types"]) if k == "text"}
+        # Tham số kiểu text thì giữ nguyên chữ, kể cả khi chữ trông như uuid (fn_void_sitting.p_admin_id).
+        args = [v if k in text_args and isinstance(v, str) else _value(v) for k, v in self._params.items()]
         call = ", ".join(f"{n} => ${i}" for i, n in enumerate(names, start=1))
         try:
             is_set = await self._c.con.fetchval(
