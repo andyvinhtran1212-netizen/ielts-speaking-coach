@@ -314,27 +314,31 @@ export function planLegacyDraftMigration(legacy, serverAnswers) {
  *   unknown base, EXAMROOM-0066 FR-035 amendment 1 (c)). The current server
  *   value is never recorded as their base, so `planLocalCopyReplay` lists
  *   them under `ask` and never re-sends them without the learner's choice.
- * - A question the new copy already holds is skipped: that entry was written
- *   by the new path, after the legacy draft, and replay already handles it.
- * - The legacy key is removed only once the new key reads back with every
+ * - A question the new copy already holds with the same value is skipped. With
+ *   another value neither side is known to be newer (after a room rollback the
+ *   legacy draft is), so it goes to `conflict`: replay still handles the copy,
+ *   the legacy key keeps only these answers, and the learner is asked.
+ * - Otherwise the legacy key is removed only once the new key reads back with every
  *   answer to ask about, or when nothing differs. If the new write fails,
  *   the legacy key stays exactly as it was.
  *
  * @param {Storage | null | undefined} storage
  * @param {{ attemptId: string, ownerKey: string, ownedByCurrentUser: boolean, serverAnswers: Record<number | string, string | null | undefined>, surface?: string, now?: number }} input
- * @returns {{ ask: { qNum: number, local: string, saved: string }[], legacyCleared: boolean }}
+ * @returns {{ ask: { qNum: number, local: string, saved: string }[], conflict: { qNum: number, local: string, saved: string }[], legacyCleared: boolean }}
  */
 export function migrateLegacyProgrammeDraft(storage, {
   attemptId, ownerKey, ownedByCurrentUser, serverAnswers, surface = LISTENING_PRACTICE_SURFACE, now = Date.now(),
 }) {
-  if (!storage || !ownedByCurrentUser || !attemptId || !ownerKey) return { ask: [], legacyCleared: false };
+  if (!storage || !ownedByCurrentUser || !attemptId || !ownerKey) return { ask: [], conflict: [], legacyCleared: false };
   const legacy = createProgrammeAnswerDraftStore(storage, attemptId);
   const values = legacy.load();
-  if (!Object.keys(values).length) return { ask: [], legacyCleared: false };
+  if (!Object.keys(values).length) return { ask: [], conflict: [], legacyCleared: false };
   const scope = { surface, ownerKey, attemptKey: attemptId };
   const existing = readLocalCopy(storage, { ...scope, now });
-  const ask = planLegacyDraftMigration(values, serverAnswers).ask
-    .filter(({ qNum }) => !existing || !Object.prototype.hasOwnProperty.call(existing.answers, String(qNum)));
+  const held = (/** @type {number} */ qNum) => existing?.answers[String(qNum)];
+  const differing = planLegacyDraftMigration(values, serverAnswers).ask;
+  const ask = differing.filter(({ qNum }) => !held(qNum));
+  const conflict = differing.filter(({ qNum, local }) => held(qNum) && held(qNum)?.value !== local);
   if (ask.length) {
     const written = writeLocalCopy(storage, {
       ...scope,
@@ -342,10 +346,15 @@ export function migrateLegacyProgrammeDraft(storage, {
       expiresAt: existing?.expiresAt ?? localCopyExpiry({ now }),
       now,
     });
-    if (!written) return { ask, legacyCleared: false };
+    if (!written) return { ask, conflict, legacyCleared: false };
   }
-  legacy.clear();
-  return { ask, legacyCleared: true };
+  if (!conflict.length) {
+    legacy.clear();
+    return { ask, conflict, legacyCleared: true };
+  }
+  const kept = new Set(conflict.map(({ qNum }) => qNum));
+  for (const [qNum, value] of Object.entries(values)) if (!kept.has(Number(qNum))) legacy.clearIfCurrent(Number(qNum), value);
+  return { ask, conflict, legacyCleared: false };
 }
 
 /**
