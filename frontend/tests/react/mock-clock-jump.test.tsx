@@ -330,3 +330,53 @@ it('self-paced: "Submit section" with time left hands in at once, as before', as
   expect(server.handed[0].left).toBeGreaterThan(200);
   expect(server.handed[0].body.task1_text).toBe('mine');
 });
+
+/** Every state read hangs from now on, except the ones let through. */
+function holdReads(pick: (index: number) => boolean) {
+  const api = (window as any).api;
+  const { get } = api;
+  let index = 0;
+  const read = async (...args: any[]) => {
+    index += 1;
+    if (pick(index)) await new Promise(() => {});
+    return get(...args);
+  };
+  Object.assign(api, { get: read, getWith: read });
+}
+
+describe.each([['old room', false], ['new room', true]])('%s: the question about the time gets no answer', (_name, room) => {
+  it('the clock had jumped and the real end comes meanwhile: the poll answers instead, and it is handed in once', async () => {
+    const server = fakeServer('sequential', ['writing'], 12);
+    await open('writing', room);
+    type('every word');
+    await pass(500);
+    jump(7);
+    holdReads((index) => index <= 2); // the read after the jump and the question
+    await pass(40 * SECOND);
+    expect(server.handed).toHaveLength(1);
+    expect(server.handed[0].left).toBeLessThanOrEqual(5);
+    expect(server.handed[0].body.task1_text).toBe('every word');
+    await pass(60 * SECOND);
+    expect(server.handed).toHaveLength(1);
+  });
+
+  it('it is given up after five seconds and asked again, not held for good', async () => {
+    const server = fakeServer('self-paced', ['writing'], 7);
+    await open('writing', room);
+    type('every word');
+    holdReads((index) => index <= 2); // the question at 7 s and the poll at 8 s
+    await pass(20 * SECOND);
+    expect(server.handed).toHaveLength(1);
+    expect(server.handed[0].body.task1_text).toBe('every word');
+  });
+});
+
+it('the last read already said the time is up: it is handed in without asking again', async () => {
+  const server = fakeServer('sequential', ['writing'], 12);
+  await open('writing', false);
+  type('every word');
+  await pass(8_500); // the poll at 8 s says four seconds
+  holdReads(() => true);
+  await pass(4 * SECOND);
+  expect(server.order).toEqual(['submit']);
+});

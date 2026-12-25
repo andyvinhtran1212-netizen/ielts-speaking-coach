@@ -238,19 +238,19 @@ it('(c) back while the retries still run: nothing sent twice, and one more send 
   await advance(2_000);
   server.network = false;
   await fire('offline');
-  await advance(4_000); // time up at 4 s; the retries are due at 6, 11 and 21 s
+  await advance(4_000); // submit at 4 s; the retries are due at 6, 11 and 21 s
   server.network = true;
   server.submitStatus = 503;
   await fire('online');
   await advance(14_000);
-  expect(server.sends.map((s) => Math.floor(s.at))).toEqual([11]); // the first two tries only asked for the time, offline
+  expect(server.sends.map((s) => Math.floor(s.at))).toEqual([4, 6, 11]);
 
   await advance(1_500);
-  expect(server.sends).toHaveLength(2);
+  expect(server.sends).toHaveLength(4);
   await advance(9_000);
-  expect(server.sends).toHaveLength(3);
+  expect(server.sends).toHaveLength(5);
   await advance(60_000);
-  expect(server.sends).toHaveLength(3);
+  expect(server.sends).toHaveLength(5);
   expect(text()).toMatch(NOT_SUBMITTED);
 });
 
@@ -383,13 +383,13 @@ it('an outage only the state reads notice, with no browser event: each one earns
   await advance(9_000);
   server.network = false;
   await advance(40_000);
-  expect(server.sends).toHaveLength(0);
+  expect(server.sends).toHaveLength(4);
   expect(text()).toContain(WAITING);
 
   server.network = true;
   server.submitStatus = 503;
   await advance(30_000);
-  expect(server.sends).toHaveLength(1);
+  expect(server.sends).toHaveLength(5);
   expect(text()).toMatch(NOT_SUBMITTED);
 
   server.network = false;
@@ -398,7 +398,7 @@ it('an outage only the state reads notice, with no browser event: each one earns
   server.network = true;
   server.submitStatus = null;
   await advance(20_000);
-  expect(server.sends).toHaveLength(2);
+  expect(server.sends).toHaveLength(6);
   expect(server.kept.task1).toBe('Every last word');
 });
 

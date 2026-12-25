@@ -134,6 +134,8 @@ interface WritingBridge {
 const POLL_MS = 8_000;
 /** The server refuses a section handed in with more time than this left (`_EARLY_SUBMIT_GRACE_SECONDS`). */
 const TIME_UP_GRACE_SECONDS = 5;
+/** The question about the time before a timed submit waits this long, in both rooms: a silent server must not hold the submit. */
+const TIME_CHECK_DEADLINE_MS = 5_000;
 /** After the device clock jumped, a failed state read is tried again this often. */
 const CLOCK_REREAD_MS = 5_000;
 const WARN_SECONDS = 120;
@@ -827,8 +829,8 @@ export function MockExamRunner() {
   const clockRereadAtRef = useRef(0);
   /** The section whose submit was started by the end of its time. Every retry of it asks the server for the time first. */
   const timeUpSubmitRef = useRef<Section | null>(null);
-  /** The question put to the server before such a submit; an answer that is no longer the one waited for is dropped. */
-  const timeCheckRef = useRef<object | null>(null);
+  /** The question put to the server before such a submit; `answer` takes the state another read brought meanwhile. A question no longer waited for is dropped. */
+  const timeCheckRef = useRef<{ readonly answer: (state: MockState) => void } | null>(null);
   /** The section whose paper this tab has locked to hand in: there is no way back from that, so no more questions. */
   const handInStartedRef = useRef<Section | null>(null);
   const timerSubmitTriggeredRef = useRef<Section | null>(null);
@@ -1474,16 +1476,25 @@ export function MockExamRunner() {
       return;
     }
     // The end of the time was read on this device, whose clock may have jumped. Ask the server before anything is
-    // locked or sent; a question that fails counts as a failed try and is put again by the next one.
+    // locked or sent; a question that fails counts as a failed try and is put again by the next one. When the last
+    // read itself said the time is up, that is the server's own number and there is nothing to ask.
     let timeError: unknown = null;
-    if (timeUpSubmitRef.current === section && handInStartedRef.current !== section) {
+    const known = timerAnchorRef.current;
+    const saidTimeUp = known?.state.activeSection === section && known.seconds <= TIME_UP_GRACE_SECONDS;
+    if (timeUpSubmitRef.current === section && handInStartedRef.current !== section && !saidTimeUp) {
       if (timeCheckRef.current) return;
-      const question = {};
+      let answer: (state: MockState) => void = () => {};
+      const meanwhile = new Promise<MockState>((resolve) => { answer = resolve; });
+      const question = { answer };
       timeCheckRef.current = question;
       // "Try again" shows at once that it is working.
       if (examRoomRef.current && manualRetryRef.current === section) setSubmitTrack({ section, retries: attempt, error: null });
       let fresh: MockState | null = null;
-      try { fresh = await loadState(); } catch (caught) { timeError = caught ?? new Error('mock-state-unavailable'); }
+      try {
+        fresh = await (withDeadline(Promise.race([loadState(), meanwhile]), {
+          timeoutMs: TIME_CHECK_DEADLINE_MS, message: 'Request timed out.',
+        }) as Promise<MockState>);
+      } catch (caught) { timeError = caught ?? new Error('mock-state-unavailable'); }
       if (timeCheckRef.current !== question) return;
       timeCheckRef.current = null;
       if (fresh) {
@@ -1604,11 +1615,12 @@ export function MockExamRunner() {
     return () => window.clearInterval(interval);
   }, [activeSection, clockWatch, loadState, noteAuthError, state]);
 
-  // Any state read that says there is time left opens the paper again, not only the one the submit asked for: the
-  // connection may be back for one read and gone for the next.
+  // Any state read answers the question about the time, not only the one the submit sent: that one may hang, or the
+  // connection may be back for one read and gone for the next. Time left opens the paper again.
   useEffect(() => {
     if (!activeSection || timeUpSubmitRef.current !== activeSection || handInStartedRef.current === activeSection) return;
-    if (state?.sectionTimeLeftSeconds == null || state.sectionTimeLeftSeconds <= TIME_UP_GRACE_SECONDS) return;
+    if (state?.sectionTimeLeftSeconds == null) return;
+    if (state.sectionTimeLeftSeconds <= TIME_UP_GRACE_SECONDS) { timeCheckRef.current?.answer(state); return; }
     timeCheckRef.current = null;
     reopenSection(activeSection);
   }, [activeSection, reopenSection, state]);
