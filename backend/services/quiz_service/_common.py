@@ -823,6 +823,58 @@ def course_hand_in_score(*, has_mcq: bool, clean, total) -> float | None:
     return round(int(clean or 0) / int(total) * 100, 1)
 
 
+def prefetch_banks_have_writing(
+    bank_ids: Iterable[str | None],
+    memo: dict[str, bool | None],
+    *,
+    db=None,
+    chunk_size: int = 100,
+    page_size: int = 1000,
+) -> None:
+    """Batch-populate ``memo[bank_id]`` for whether each bank has a ``type='writing'`` question.
+
+    Paginates so >1000 matching rows never truncate a bank near the end.
+    On ANY error, fills NOTHING into ``memo`` so ``bank_has_writing`` falls back
+    to per-bank reads (preserving ``None`` -> ``homework_stale``).
+    NEVER cached across requests (see ``bank_has_writing`` docstring).
+    """
+    missing = sorted({str(bid) for bid in bank_ids if bid and str(bid) not in memo})
+    if not missing:
+        return
+    client = db or supabase_admin
+    found: set[str] = set()
+    try:
+        for i in range(0, len(missing), chunk_size):
+            chunk = missing[i:i + chunk_size]
+            start = 0
+            while True:
+                q = (
+                    client.table("quiz_questions")
+                    .select("bank_id")
+                    .in_("bank_id", chunk)
+                    .eq("type", "writing")
+                )
+                if hasattr(q, "range"):
+                    rows = list(q.range(start, start + page_size - 1).execute().data or [])
+                else:
+                    rows = list(q.execute().data or [])
+                for row in rows:
+                    bid = row.get("bank_id")
+                    if bid:
+                        found.add(str(bid))
+                if not hasattr(q, "range") or len(rows) < page_size:
+                    break
+                start += page_size
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "[quiz] prefetch bank_has_writing failed (%d banks): %s — falling back to per-bank reads",
+            len(missing), exc,
+        )
+        return
+    for bid in missing:
+        memo[bid] = bid in found
+
+
 def bank_has_writing(bank_id: str | None, *, memo: dict | None = None) -> bool | None:
     """Bộ đề này có câu TỰ LUẬN không; ``None`` khi chưa đọc được.
 

@@ -35,6 +35,7 @@ from routers.auth import get_supabase_user
 from services.maintenance_guard import MAINTENANCE_RESPONSES, ablock_new_work_unless_resuming
 from services.quiz_service import (
     bank_has_writing,
+    prefetch_banks_have_writing,
     course_assignment_action_with_session_truth,
     course_start_archive_refused,
     course_item_handins,
@@ -274,7 +275,8 @@ def _display_config(cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def _decorate(item: Dict[str, Any], assignment: Dict[str, Any], now: datetime,
-              writing_memo: Dict[str, bool | None] | None = None) -> Dict[str, Any]:
+              writing_memo: Dict[str, bool | None] | None = None,
+              session_memo: Dict[str, list[Dict[str, Any]]] | None = None) -> Dict[str, Any]:
     """Attach the two derived states the UI needs. Both come from timestamps, so
     they stay correct without any job keeping them so."""
     due_raw = assignment.get("due_at")
@@ -291,6 +293,7 @@ def _decorate(item: Dict[str, Any], assignment: Dict[str, Any], now: datetime,
     course_action = (course_assignment_action_with_session_truth(
         item, assignment, now=now, writing_expected=writing_expected,
         bank_id=str(assignment.get("content_id") or ""), db=supabase_admin,
+        session_memo=session_memo,
     ) if assignment.get("skill") == "course" else None)
 
     return {
@@ -711,7 +714,31 @@ def _visible_assignments(student: Dict[str, Any], now: datetime,
     # và một lượt đọc là đủ cho cả trang.
     _t_dec = perf_counter()
     writing_memo: Dict[str, bool | None] = {}
-    out = [_decorate(i, by_id[i["assignment_id"]], now, writing_memo)
+    visible_course_pairs = [
+        (i, by_id[i["assignment_id"]])
+        for i in items
+        if i["assignment_id"] in by_id and by_id[i["assignment_id"]].get("skill") == "course"
+    ]
+    if visible_course_pairs:
+        prefetch_banks_have_writing(
+            [a.get("content_id") for _, a in visible_course_pairs],
+            writing_memo,
+        )
+    expired_retry_item_ids = [
+        str(i["id"])
+        for i, a in visible_course_pairs
+        if i.get("id")
+        and i.get("timed_expires_at")
+        and isinstance((i.get("mastery") or {}).get("attempts"), list)
+        and (i.get("mastery") or {}).get("attempts")
+    ]
+    session_memo: Dict[str, list[Dict[str, Any]]] = {}
+    if expired_retry_item_ids:
+        from services.quiz_service.read_play import prefetch_expired_course_sessions
+        session_memo = prefetch_expired_course_sessions(
+            expired_retry_item_ids, db=supabase_admin,
+        )
+    out = [_decorate(i, by_id[i["assignment_id"]], now, writing_memo, session_memo=session_memo)
            for i in items if i["assignment_id"] in by_id]
     server_timing.record_detail("assigned_decorate", (perf_counter() - _t_dec) * 1000)
     out = [row for row in out
