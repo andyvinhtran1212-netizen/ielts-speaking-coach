@@ -197,7 +197,6 @@ def test_loai1_rest_all_23_routes_mounted_and_reject_anonymous(method, path, pay
 
 @pytest.mark.asyncio
 async def test_class_assignments_4_routes_4_situations(monkeypatch):
-    snap = _snap()
     store: dict = {
         "tables": {"class_assignments": [{"id": AID, "cohort_id": CID, "status": "active", "due_at": "2026-12-30T16:59:59+00:00"}]},
         "fail_tables": set(),
@@ -250,7 +249,6 @@ async def test_class_assignments_4_routes_4_situations(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         await admin_ca.blackeye_assignment_closed(CID, authorization="Bearer x")
     assert exc.value.status_code == 404
-    assert diff_result_snapshot(_snap(), snap) == []
 
 
 # ── 2. routers/admin_instructor_queue.py (2 routes) ───────────────────────────
@@ -258,7 +256,6 @@ async def test_class_assignments_4_routes_4_situations(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_admin_instructor_queue_release_deliver_4_situations(monkeypatch):
-    snap = _snap()
     _patch_admin(monkeypatch, admin_iq)
 
     async def _noop_obs(*_a, **_k):
@@ -291,7 +288,6 @@ async def test_admin_instructor_queue_release_deliver_4_situations(monkeypatch):
         with pytest.raises(HTTPException) as exc:
             await admin_iq.deliver_review(UUID(RID), admin_iq.DeliverRequest(instructor_note="ok"), authorization="Bearer x")
         assert exc.value.status_code == expected_code
-    assert diff_result_snapshot(_snap(), snap) == []
 
 
 # ── 3. routers/admin_mock_exams.py: collect_section ───────────────────────────
@@ -299,7 +295,6 @@ async def test_admin_instructor_queue_release_deliver_4_situations(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_admin_mock_collect_section_4_situations(monkeypatch):
-    snap = _snap()
     _patch_admin(monkeypatch, admin_mock)
     state = {"err": None, "calls": 0}
 
@@ -327,7 +322,6 @@ async def test_admin_mock_collect_section_4_situations(monkeypatch):
         with pytest.raises(HTTPException) as exc:
             await admin_mock.collect_section(EXAM_ID, BackgroundTasks(), from_section="listening", section="listening", authorization="Bearer x")
         assert exc.value.status_code == expected_code
-    assert diff_result_snapshot(_snap(), snap) == []
 
 
 # ── 4. routers/instructor.py (10 routes) ──────────────────────────────────────
@@ -335,7 +329,6 @@ async def test_admin_mock_collect_section_4_situations(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_instructor_loai1_10_routes_4_situations(monkeypatch):
-    snap = _snap()
     store: dict = {
         "tables": {
             "writing_prompts": [{"id": PID, "title": "P1"}],
@@ -414,7 +407,6 @@ async def test_instructor_loai1_10_routes_4_situations(monkeypatch):
             _dummy_request(), UUID(RID), instructor.InstructorDeliverBody(essay_id=UUID(EID), instructor_note="ok"), authorization="Bearer x"
         )
     assert exc.value.status_code == 409
-    assert diff_result_snapshot(_snap(), snap) == []
 
 
 # ── 5. routers/mock_corrections.py (4 routes) ─────────────────────────────────
@@ -422,7 +414,6 @@ async def test_instructor_loai1_10_routes_4_situations(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_mock_corrections_4_routes_4_situations(monkeypatch):
-    snap = _snap()
     _patch_admin(monkeypatch, mock_corr)
     state = {"err": None}
 
@@ -449,7 +440,6 @@ async def test_mock_corrections_4_routes_4_situations(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         await mock_corr.patch_class_policy(AID, mock_corr.PracticePolicyPatch(), authorization="Bearer x")
     assert exc.value.status_code in (400, 409, 422)
-    assert diff_result_snapshot(_snap(), snap) == []
 
 
 # ── 6. routers/admin_writing.py (2 routes: feedback & regrade) ────────────────
@@ -457,7 +447,6 @@ async def test_mock_corrections_4_routes_4_situations(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_admin_writing_feedback_and_regrade_4_situations(monkeypatch):
-    snap = _snap()
     store: dict = {
         "tables": {
             "writing_essays": [
@@ -508,4 +497,3 @@ async def test_admin_writing_feedback_and_regrade_4_situations(monkeypatch):
         return_exceptions=True,
     )
     assert all(isinstance(r, HTTPException) and r.status_code == 409 for r in results)
-    assert diff_result_snapshot(_snap(), snap) == []

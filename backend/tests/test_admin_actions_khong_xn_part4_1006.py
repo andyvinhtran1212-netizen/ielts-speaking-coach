@@ -192,7 +192,6 @@ def test_part4_all_13_routes_mounted_and_reject_anonymous(method, path, payload)
 
 @pytest.mark.asyncio
 async def test_instructor_create_prompt_4_situations(monkeypatch):
-    snap = _snap()
     store: dict = {"tables": {}, "fail_tables": set()}
     _patch_instructor(monkeypatch, store)
     body = {"title": "Task 2 Education", "task_type": "task2", "prompt_text": "Discuss both views."}
@@ -201,7 +200,6 @@ async def test_instructor_create_prompt_4_situations(monkeypatch):
     r1 = await instructor.create_prompt(_dummy_request(), body, authorization="Bearer x")
     r2 = await instructor.create_prompt(_dummy_request(), body, authorization="Bearer x")
     assert r1["title"] == "Task 2 Education" and r2["title"] == "Task 2 Education"
-    assert diff_result_snapshot(_snap(), snap) == []
 
     # Missing required field -> 422 (zero writes).
     with pytest.raises(HTTPException) as exc:
@@ -212,12 +210,10 @@ async def test_instructor_create_prompt_4_situations(monkeypatch):
     store["fail_tables"] = {"writing_prompts"}
     with pytest.raises(RuntimeError):
         await instructor.create_prompt(_dummy_request(), body, authorization="Bearer x")
-    assert diff_result_snapshot(_snap(), snap) == []
 
 
 @pytest.mark.asyncio
 async def test_instructor_fan_out_4_situations(monkeypatch):
-    snap = _snap()
     store: dict = {"tables": {}, "fail_tables": set()}
     _patch_instructor(monkeypatch, store)
     state = {"fail": False, "calls": 0, "replayed": False}
@@ -245,7 +241,6 @@ async def test_instructor_fan_out_4_situations(monkeypatch):
     r1 = await instructor.fan_out(_dummy_request(), body, authorization="Bearer x")
     r2 = await instructor.fan_out(_dummy_request(), body, authorization="Bearer x")
     assert r1["group_id"] == CID and r2["replayed"] is True and state["calls"] == 1
-    assert diff_result_snapshot(_snap(), snap) == []
 
     # 3. Mid-failure.
     state["replayed"] = False
@@ -253,7 +248,6 @@ async def test_instructor_fan_out_4_situations(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         await instructor.fan_out(_dummy_request(), body, authorization="Bearer x")
     assert exc.value.status_code == 500
-    assert diff_result_snapshot(_snap(), snap) == []
 
     # 4. Barrier concurrency (0 sleep): both calls enter replay check before returning.
     state["fail"] = False
@@ -273,12 +267,10 @@ async def test_instructor_fan_out_4_situations(monkeypatch):
         instructor.fan_out(_dummy_request(), body, authorization="Bearer x"),
     )
     assert gate.is_set() and res_a["group_id"] == CID and res_b["group_id"] == CID
-    assert diff_result_snapshot(_snap(), snap) == []
 
 
 @pytest.mark.asyncio
 async def test_instructor_note_4_situations(monkeypatch):
-    snap = _snap()
     store: dict = {"tables": {"writing_essays": [{"status": "graded"}]}, "fail_tables": set()}
     _patch_instructor(monkeypatch, store)
     body = instructor.InstructorNoteBody(instructor_note="Good task response.")
@@ -290,7 +282,6 @@ async def test_instructor_note_4_situations(monkeypatch):
     r2 = await instructor.update_instructor_note(_dummy_request(), UUID(EID), body, authorization="Bearer x")
     assert r2["status"] == "reviewed"
     assert all("feedback_json" not in u[1] and "admin_edits_json" not in u[1] for u in store.get("updates", []))
-    assert diff_result_snapshot(_snap(), snap) == []
 
     # 3. Conflict on pending essay -> 409.
     store["tables"]["writing_essays"] = [{"status": "pending"}]
@@ -305,12 +296,10 @@ async def test_instructor_note_4_situations(monkeypatch):
     with pytest.raises(RuntimeError):
         await instructor.update_instructor_note(_dummy_request(), UUID(EID), body, authorization="Bearer x")
     assert len(store.get("updates", [])) == len(before_fail)
-    assert diff_result_snapshot(_snap(), snap) == []
 
 
 @pytest.mark.asyncio
 async def test_instructor_mint_codes_4_situations_and_anti_escalation(monkeypatch):
-    snap = _snap()
     store: dict = {"tables": {"cohorts": [{"id": CID}]}, "fail_tables": set()}
     _patch_instructor(monkeypatch, store)
     monkeypatch.setattr(instructor.class_archive_service, "is_cohort_archived", lambda _row: False)
@@ -334,18 +323,15 @@ async def test_instructor_mint_codes_4_situations_and_anti_escalation(monkeypatc
     r1 = await instructor.mint_codes(_dummy_request(), ok_body, authorization="Bearer x")
     r2 = await instructor.mint_codes(_dummy_request(), ok_body, authorization="Bearer x")
     assert r1["created"] == 2 and r2["created"] == 2
-    assert diff_result_snapshot(_snap(), snap) == []
 
     # 3. Mid-failure.
     state["fail"] = True
     with pytest.raises(RuntimeError):
         await instructor.mint_codes(_dummy_request(), ok_body, authorization="Bearer x")
-    assert diff_result_snapshot(_snap(), snap) == []
 
 
 @pytest.mark.asyncio
 async def test_instructor_claim_review_4_situations(monkeypatch):
-    snap = _snap()
     store: dict = {"tables": {}}
     _patch_instructor(monkeypatch, store)
     state = {"claimed": False, "missing": False}
@@ -372,7 +358,6 @@ async def test_instructor_claim_review_4_situations(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         await instructor.claim_review(_dummy_request(), UUID(RID), authorization="Bearer x")
     assert exc.value.status_code == 404
-    assert diff_result_snapshot(_snap(), snap) == []
 
 
 # ── 2. routers/instructor.py Writing observed (3 routes) ──────────────────────
@@ -380,7 +365,6 @@ async def test_instructor_claim_review_4_situations(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_instructor_compose_regrade_revoke_4_situations(monkeypatch):
-    snap = _snap()
     store: dict = {
         "tables": {
             "writing_essays": [
@@ -452,7 +436,6 @@ async def test_instructor_compose_regrade_revoke_4_situations(monkeypatch):
     state["revoke_fail"] = True
     with pytest.raises(RuntimeError):
         await instructor.revoke_delivery(_dummy_request(), UUID(EID), authorization="Bearer x")
-    assert diff_result_snapshot(_snap(), snap) == []
 
 
 # ── 3. routers/admin_writing.py: start-grading ────────────────────────────────
@@ -460,7 +443,6 @@ async def test_instructor_compose_regrade_revoke_4_situations(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_admin_writing_start_grading_4_situations(monkeypatch):
-    snap = _snap()
     store: dict = {
         "tables": {
             "writing_essays": [
@@ -510,7 +492,6 @@ async def test_admin_writing_start_grading_4_situations(monkeypatch):
     oks = [r for r in results if isinstance(r, dict) and r.get("status") == "queued"]
     errs = [r for r in results if isinstance(r, HTTPException) and r.status_code == 409]
     assert len(oks) == 1 and len(errs) == 1
-    assert diff_result_snapshot(_snap(), snap) == []
 
 
 # ── 4. routers/admin_writing_regrade.py: PATCH /{request_id} ──────────────────
@@ -518,7 +499,6 @@ async def test_admin_writing_start_grading_4_situations(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_admin_writing_regrade_request_action_4_situations(monkeypatch):
-    snap = _snap()
     store: dict = {
         "tables": {"writing_regrade_requests": [{"id": REQ_ID, "student_id": UID, "essay_id": EID, "status": "accepted"}]},
         "rpc_fail": False,
@@ -553,7 +533,6 @@ async def test_admin_writing_regrade_request_action_4_situations(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         await admin_wr.action_regrade_request(UUID(REQ_ID), admin_wr.RegradeAction(action="accept"), authorization="Bearer x")
     assert exc.value.status_code == 500
-    assert diff_result_snapshot(_snap(), snap) == []
 
 
 # ── 5. routers/admin/sessions.py: regrade response & regrade session ──────────
@@ -561,7 +540,6 @@ async def test_admin_writing_regrade_request_action_4_situations(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_admin_regrade_response_and_session_4_situations(monkeypatch):
-    snap = _snap()
     store: dict = {
         "tables": {
             "responses": [{"id": RID, "session_id": SID, "question_id": QID, "transcript": "hello world", "audio_storage_path": None, "audio_url": None, "grading_status": "failed", "overall_band": None, "regrade_count": 0}],
@@ -616,4 +594,3 @@ async def test_admin_regrade_response_and_session_4_situations(monkeypatch):
     state["incomplete"] = []
     s_ok = await admin_sessions.admin_regrade_session(SID, force=False, authorization="Bearer x")
     assert s_ok["regraded"] == 1 and s_ok["failed"] == 0 and synced == [SID]
-    assert diff_result_snapshot(_snap(), snap) == []

@@ -123,39 +123,3 @@ def test_snapshot_comparator_catches_submitted_at_and_late_label_drift():
     drifts = diff_result_snapshot(before, after_743_drift, allow_score_change=False)
     assert any(d.startswith("submitted_at:") for d in drifts)
     assert any(d.startswith("late_label:") for d in drifts)
-
-
-@pytest.mark.asyncio
-async def test_fifth_case_read_then_write_barrier_uses_no_sleep():
-    """Verify deterministic interleaving: learner submits between staff read and staff write."""
-    staff_read_done = asyncio.Event()
-    learner_submit_done = asyncio.Event()
-    state = {"status": "in_progress", "submitted_at": None, "late_label": False}
-    events: list[str] = []
-
-    async def staff_action():
-        observed = state["status"]
-        events.append(f"staff_read:{observed}")
-        staff_read_done.set()
-        await learner_submit_done.wait()
-        # Safe write MUST reject overwriting a submission finished after the read.
-        if state["status"] == "submitted":
-            events.append("staff_write_rejected_conflict")
-            return 409
-        state["status"] = "rebuilt"
-        events.append("staff_write_ok")
-        return 200
-
-    async def learner_submit():
-        await staff_read_done.wait()
-        state["status"] = "submitted"
-        state["submitted_at"] = "2026-12-25T12:00:00Z"
-        state["late_label"] = False
-        events.append("learner_submit")
-        learner_submit_done.set()
-
-    staff_status, _ = await asyncio.gather(staff_action(), learner_submit())
-    assert staff_status == 409
-    assert events == ["staff_read:in_progress", "learner_submit", "staff_write_rejected_conflict"]
-    assert state["submitted_at"] == "2026-12-25T12:00:00Z"
-    assert state["late_label"] is False

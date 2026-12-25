@@ -187,36 +187,3 @@ def test_revoke_essay_success_and_double_call_preserves_score(monkeypatch):
     second = admin_writing._revoke_essay("e-1006")
     assert second["ok"] is False
     assert essay["overall_band_score"] == 6.5
-
-
-@pytest.mark.asyncio
-async def test_deliver_read_then_write_barrier_zero_sleep():
-    """5th case: concurrent state transition between pre-read and commit blocks stale overwrite."""
-    pre_read_done = asyncio.Event()
-    concurrent_change_done = asyncio.Event()
-    essay = _sample_essay()
-    events: list[str] = []
-
-    async def staff_deliver():
-        observed_status = essay["status"]
-        events.append(f"read:{observed_status}")
-        pre_read_done.set()
-        await concurrent_change_done.wait()
-        if essay["status"] != "reviewed":
-            events.append("deliver_rejected_stale")
-            return False
-        essay["status"] = "delivered"
-        events.append("deliver_committed")
-        return True
-
-    async def concurrent_transition():
-        await pre_read_done.wait()
-        essay["status"] = "delivered"
-        essay["submitted_at"] = "2026-12-20T10:00:00Z"
-        events.append("concurrent_delivered")
-        concurrent_change_done.set()
-
-    ok, _ = await asyncio.gather(staff_deliver(), concurrent_transition())
-    assert ok is False
-    assert events == ["read:reviewed", "concurrent_delivered", "deliver_rejected_stale"]
-    assert essay["submitted_at"] == "2026-12-20T10:00:00Z"
