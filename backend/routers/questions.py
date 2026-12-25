@@ -361,25 +361,54 @@ async def generate_questions(
     try:
         if part == 1:
             if is_full_test:
-                # 3 topics × 3 questions = 9 total; each row tagged with subtopic
+                # 3 topics × 3 questions = 9 total; each row tagged with subtopic.
+                # Mục 944 · D-1218: group duplicate topics (case/whitespace-insensitive)
+                # and request 3 * occurrences in one call, sharing used_texts across groups
+                # so neither AI output nor fallbacks repeat across topics.
                 subtopics = [t.strip() for t in topic.split("|||") if t.strip()]
                 if len(subtopics) < 3:
                     fallback = subtopics[0] if subtopics else topic
                     subtopics = (subtopics + [fallback] * 3)[:3]
+                groups: dict[str, list[tuple[int, str]]] = {}
+                for idx, st in enumerate(subtopics):
+                    key = " ".join(st.split()).lower()
+                    groups.setdefault(key, []).append((idx, st))
+                by_slot: dict[int, list[dict]] = {}
+                used_texts: set[str] = set()
+                for slots in groups.values():
+                    lead_topic = slots[0][1]
+                    needed = 3 * len(slots)
+                    qs = await generate_part1_questions(
+                        lead_topic,
+                        count=needed,
+                        user_id=user_id,
+                        exclude_texts=used_texts,
+                    )
+                    for q in qs:
+                        used_texts.add(q["question_text"])
+                    for chunk_idx, (slot_idx, st_label) in enumerate(slots):
+                        chunk = qs[chunk_idx * 3 : (chunk_idx + 1) * 3]
+                        by_slot[slot_idx] = [
+                            {
+                                "question_text": q["question_text"],
+                                "question_type": q.get("question_type", "personal"),
+                                "subtopic": st_label,
+                            }
+                            for q in chunk
+                        ]
                 rows = []
                 order = 1
-                for st in subtopics:
-                    qs = await generate_part1_questions(st, count=3, user_id=user_id)
-                    for q in qs[:3]:
+                for slot_idx in range(len(subtopics)):
+                    for item in by_slot.get(slot_idx, []):
                         rows.append({
                             "session_id": session_id,
                             "part": 1,
                             "order_num": order,
-                            "question_text": q["question_text"],
-                            "question_type": q.get("question_type", "personal"),
+                            "question_text": item["question_text"],
+                            "question_type": item["question_type"],
                             "cue_card_bullets": None,
                             "cue_card_reflection": None,
-                            "subtopic": st,
+                            "subtopic": item["subtopic"],
                         })
                         order += 1
             else:

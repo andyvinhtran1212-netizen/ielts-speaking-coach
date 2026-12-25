@@ -517,47 +517,73 @@ async def _generate_questions_for_topic(
     part = topic["part"]
 
     rows: list[dict] = []
+    from services.gemini import InsufficientQuestionsError
 
-    if part == 1:
-        qs = await generate_part1_questions(title, count=7, user_id=user_id)
-        for i, q in enumerate(qs):
+    try:
+        if part == 1:
+            qs = await generate_part1_questions(
+                title,
+                count=7,
+                user_id=user_id,
+                fresh=replace_existing,
+                reject_fallback=replace_existing,
+            )
+            for i, q in enumerate(qs):
+                rows.append({
+                    "topic_id": topic_id,
+                    "part": 1,
+                    "order_num": i + 1,
+                    "question_text": q["question_text"],
+                    "question_type": q.get("question_type", "personal"),
+                })
+        elif part == 2:
+            cuecard = await generate_part2_cuecard(title, user_id=user_id, fresh=replace_existing)
             rows.append({
                 "topic_id": topic_id,
-                "part": 1,
-                "order_num": i + 1,
-                "question_text": q["question_text"],
-                "question_type": q.get("question_type", "personal"),
+                "part": 2,
+                "order_num": 1,
+                "question_text": cuecard["question_text"],
+                "question_type": "cuecard",
+                "cue_card_bullets": cuecard.get("cue_card_bullets"),
+                "cue_card_reflection": cuecard.get("cue_card_reflection"),
             })
-    elif part == 2:
-        cuecard = await generate_part2_cuecard(title, user_id=user_id)
-        rows.append({
-            "topic_id": topic_id,
-            "part": 2,
-            "order_num": 1,
-            "question_text": cuecard["question_text"],
-            "question_type": "cuecard",
-            "cue_card_bullets": cuecard.get("cue_card_bullets"),
-            "cue_card_reflection": cuecard.get("cue_card_reflection"),
-        })
-        p3qs = await generate_part3_questions(title, count=5, user_id=user_id)
-        for i, q in enumerate(p3qs):
-            rows.append({
-                "topic_id": topic_id,
-                "part": 3,
-                "order_num": i + 1,
-                "question_text": q["question_text"],
-                "question_type": q.get("question_type", "opinion"),
-            })
-    elif part == 3:
-        qs = await generate_part3_questions(title, count=5, user_id=user_id)
-        for i, q in enumerate(qs):
-            rows.append({
-                "topic_id": topic_id,
-                "part": 3,
-                "order_num": i + 1,
-                "question_text": q["question_text"],
-                "question_type": q.get("question_type", "opinion"),
-            })
+            p3qs = await generate_part3_questions(
+                title,
+                count=5,
+                user_id=user_id,
+                fresh=replace_existing,
+                reject_fallback=replace_existing,
+            )
+            for i, q in enumerate(p3qs):
+                rows.append({
+                    "topic_id": topic_id,
+                    "part": 3,
+                    "order_num": i + 1,
+                    "question_text": q["question_text"],
+                    "question_type": q.get("question_type", "opinion"),
+                })
+        elif part == 3:
+            qs = await generate_part3_questions(
+                title,
+                count=5,
+                user_id=user_id,
+                fresh=replace_existing,
+                reject_fallback=replace_existing,
+            )
+            for i, q in enumerate(qs):
+                rows.append({
+                    "topic_id": topic_id,
+                    "part": 3,
+                    "order_num": i + 1,
+                    "question_text": q["question_text"],
+                    "question_type": q.get("question_type", "opinion"),
+                })
+    except InsufficientQuestionsError as exc:
+        logger.warning("[admin] AI returned insufficient questions topic=%s: %s", topic_id, exc)
+        raise HTTPException(
+            502,
+            "AI trả thiếu câu hỏi; bộ câu hỏi cũ vẫn được giữ nguyên. Vui lòng thử lại.",
+        ) from None
 
     if rows:
         if replace_existing:

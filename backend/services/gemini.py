@@ -272,13 +272,30 @@ _PART3_FALLBACK_QUESTIONS = [
 ]
 
 
-async def generate_part1_questions(topic: str, count: int = 3,
-                                   user_id: str | None = None) -> list[dict]:
+class InsufficientQuestionsError(RuntimeError):
+    """Raised when AI cannot supply enough unique questions without fallback padding."""
+
+
+def _norm_question_text(text: str) -> str:
+    return " ".join(str(text or "").split()).lower()
+
+
+async def generate_part1_questions(
+    topic: str,
+    count: int = 3,
+    user_id: str | None = None,
+    *,
+    fresh: bool = False,
+    exclude_texts: set[str] | None = None,
+    reject_fallback: bool = False,
+) -> list[dict]:
     """
     Tạo câu hỏi Part 1 IELTS Speaking về topic cho sẵn.
 
-    Guarantees exactly `count` results — retries Gemini once if the first call
-    yields fewer than needed, then pads with safe fallbacks.
+    Guarantees up to `count` unique results — retries Gemini once if the first call
+    yields fewer than needed, then pads with unused fallbacks.
+    Skips cache read when `fresh=True`. Never caches sets containing fallback items.
+    Raises `InsufficientQuestionsError` when `reject_fallback=True` and padding was needed.
 
     Returns list of:
         {
@@ -286,18 +303,31 @@ async def generate_part1_questions(topic: str, count: int = 3,
             "question_type":  "personal" | "opinion" | "comparison" | "time" | "place"
         }
     """
-    cached = _cache_get(part=1, topic=topic)
-    if cached is not None and len(cached) >= count:
-        return cached[:count]
+    excluded = {_norm_question_text(t) for t in (exclude_texts or ()) if str(t or "").strip()}
 
-    def _validate(questions) -> list[dict]:
-        return [
-            q for q in (questions or [])
-            if isinstance(q, dict)
-            and isinstance(q.get("question_text"), str)
-            and q["question_text"].strip()
-            and isinstance(q.get("question_type"), str)
-        ]
+    def _dedup(questions, seen: set[str]) -> list[dict]:
+        out: list[dict] = []
+        for q in (questions or []):
+            if not (
+                isinstance(q, dict)
+                and isinstance(q.get("question_text"), str)
+                and q["question_text"].strip()
+                and isinstance(q.get("question_type"), str)
+            ):
+                continue
+            key = _norm_question_text(q["question_text"])
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(q)
+        return out
+
+    if not fresh:
+        cached = _cache_get(part=1, topic=topic)
+        if cached is not None:
+            cached_unique = _dedup(cached, set(excluded))
+            if len(cached_unique) >= count:
+                return cached_unique[:count]
 
     def _build_prompt(n: int) -> str:
         return f"""You are an experienced IELTS Speaking examiner.
@@ -320,8 +350,9 @@ Return ONLY a valid JSON array — no markdown, no explanation, nothing else:
   ...
 ]"""
 
+    seen = set(excluded)
     # First attempt
-    valid = _validate(await _call_gemini(_build_prompt(count), user_id=user_id, expect=list))
+    valid = _dedup(await _call_gemini(_build_prompt(count), user_id=user_id, expect=list), seen)
 
     # Retry if we got fewer than needed
     if len(valid) < count:
@@ -331,26 +362,44 @@ Return ONLY a valid JSON array — no markdown, no explanation, nothing else:
             topic, len(valid), count, deficit,
         )
         try:
-            extra = _validate(await _call_gemini(_build_prompt(deficit), user_id=user_id, expect=list))
+            extra = _dedup(await _call_gemini(_build_prompt(deficit), user_id=user_id, expect=list), seen)
             valid = valid + extra
         except Exception as exc:
             logger.warning("[gemini] Part 1 retry failed for topic=%r: %s", topic, exc)
 
-    # Pad with safe defaults if still short
+    # Pad with safe defaults if still short (never duplicate across session)
+    used_fallback = False
     if len(valid) < count:
         pad_needed = count - len(valid)
         logger.warning(
             "[gemini] Part 1 topic=%r: still %d short after retry — padding with defaults",
             topic, pad_needed,
         )
-        valid = valid + _PART1_FALLBACK_QUESTIONS[:pad_needed]
+        used_fallback = True
+        for fb in _PART1_FALLBACK_QUESTIONS:
+            if len(valid) >= count:
+                break
+            key = _norm_question_text(fb["question_text"])
+            if key not in seen:
+                seen.add(key)
+                valid.append(fb)
 
     result = valid[:count]
-    _cache_set(part=1, topic=topic, questions=result)
+    if reject_fallback and (used_fallback or len(result) < count):
+        raise InsufficientQuestionsError(
+            f"Part 1 topic={topic!r} returned fewer than {count} unique AI questions"
+        )
+    if not used_fallback:
+        _cache_set(part=1, topic=topic, questions=result)
     return result
 
 
-async def generate_part2_cuecard(topic: str, user_id: str | None = None) -> dict:
+async def generate_part2_cuecard(
+    topic: str,
+    user_id: str | None = None,
+    *,
+    fresh: bool = False,
+) -> dict:
     """
     Tạo cue card Part 2 IELTS Speaking.
 
@@ -366,9 +415,10 @@ async def generate_part2_cuecard(topic: str, user_id: str | None = None) -> dict
         cue_card_bullets:    ["Where you went", "Who you went with", "What you did there"]
         cue_card_reflection: "and explain why this trip was so memorable to you."
     """
-    cached = _cache_get(part=2, topic=topic)
-    if cached is not None:
-        return cached
+    if not fresh:
+        cached = _cache_get(part=2, topic=topic)
+        if cached is not None:
+            return cached
 
     prompt = f"""You are an experienced IELTS Speaking examiner.
 
@@ -399,8 +449,15 @@ Rules:
     return cuecard
 
 
-async def generate_part3_questions(topic: str, count: int = 3,
-                                   user_id: str | None = None) -> list[dict]:
+async def generate_part3_questions(
+    topic: str,
+    count: int = 3,
+    user_id: str | None = None,
+    *,
+    fresh: bool = False,
+    exclude_texts: set[str] | None = None,
+    reject_fallback: bool = False,
+) -> list[dict]:
     """
     Tạo câu hỏi Part 3 IELTS Speaking — abstract, analytical, discussion-based.
 
@@ -410,9 +467,37 @@ async def generate_part3_questions(topic: str, count: int = 3,
             "question_type":  "opinion" | "comparison" | "prediction" | "cause_effect" | "solution"
         }
     """
-    cached = _cache_get(part=3, topic=topic)
-    if cached is not None and len(cached) >= count:
-        return cached[:count]
+    excluded = {_norm_question_text(t) for t in (exclude_texts or ()) if str(t or "").strip()}
+
+    def _filter(raw, seen: set[str]) -> list[dict]:
+        result = []
+        for q in (raw or []):
+            if not isinstance(q, dict):
+                continue
+            text = q.get("question_text", "")
+            qtype = q.get("question_type", "")
+            if not isinstance(text, str) or not text.strip() or not isinstance(qtype, str):
+                continue
+            word_count = len(text.split())
+            if word_count > 20:
+                logger.warning(
+                    "[warn] Part 3 question too long (%d words), skipping: %r",
+                    word_count, text,
+                )
+                continue
+            key = _norm_question_text(text)
+            if key in seen:
+                continue
+            seen.add(key)
+            result.append(q)
+        return result
+
+    if not fresh:
+        cached = _cache_get(part=3, topic=topic)
+        if cached is not None:
+            cached_unique = _filter(cached, set(excluded))
+            if len(cached_unique) >= count:
+                return cached_unique[:count]
 
     prompt = f"""You are an experienced IELTS Speaking examiner.
 
@@ -440,28 +525,9 @@ Return ONLY a valid JSON array — no markdown, no explanation:
   ...
 ]"""
 
+    seen = set(excluded)
     questions: list[dict] = await _call_gemini(prompt, user_id=user_id, expect=list)
-
-    def _filter(raw) -> list[dict]:
-        result = []
-        for q in (raw or []):
-            if not isinstance(q, dict):
-                continue
-            text = q.get("question_text", "")
-            qtype = q.get("question_type", "")
-            if not isinstance(text, str) or not isinstance(qtype, str):
-                continue
-            word_count = len(text.split())
-            if word_count > 20:
-                logger.warning(
-                    "[warn] Part 3 question too long (%d words), skipping: %r",
-                    word_count, text,
-                )
-                continue
-            result.append(q)
-        return result
-
-    valid = _filter(questions)
+    valid = _filter(questions, seen)
 
     # Retry once for the deficit when filtering removed questions
     if len(valid) < count:
@@ -472,29 +538,35 @@ Return ONLY a valid JSON array — no markdown, no explanation:
         )
         try:
             extra_raw = await _call_gemini(prompt, user_id=user_id, expect=list)
-            existing_texts = {q["question_text"] for q in valid}
-            for q in _filter(extra_raw):
-                if q["question_text"] not in existing_texts:
-                    valid.append(q)
-                    existing_texts.add(q["question_text"])
+            for q in _filter(extra_raw, seen):
+                valid.append(q)
                 if len(valid) >= count:
                     break
         except Exception as exc:
             logger.warning("[gemini] Part 3 retry failed for topic=%r: %s", topic, exc)
 
     # Pad with safe defaults if still short
+    used_fallback = False
     if len(valid) < count:
         pad_needed = count - len(valid)
         logger.warning(
             "[gemini] Part 3 topic=%r: still %d short after retry — padding with defaults",
             topic, pad_needed,
         )
-        existing_texts = {q["question_text"] for q in valid}
+        used_fallback = True
         for fb in _PART3_FALLBACK_QUESTIONS:
             if len(valid) >= count:
                 break
-            if fb["question_text"] not in existing_texts:
+            key = _norm_question_text(fb["question_text"])
+            if key not in seen:
+                seen.add(key)
                 valid.append(fb)
 
-    _cache_set(part=3, topic=topic, questions=valid[:count])
-    return valid[:count]
+    result = valid[:count]
+    if reject_fallback and (used_fallback or len(result) < count):
+        raise InsufficientQuestionsError(
+            f"Part 3 topic={topic!r} returned fewer than {count} unique AI questions"
+        )
+    if not used_fallback:
+        _cache_set(part=3, topic=topic, questions=result)
+    return result
