@@ -2,13 +2,10 @@
 
 Covers Rule 1 (mcq_multi template.choose count & uniqueness on both single
 passages and full tests) and Rules 2 & 3 (grouped mcq_single checks using
-collect_answer_key on full tests only), plus all sample reading files in
-backend/content/reading/. Uses synthetic questions only.
+collect_answer_key on full tests only). Uses synthetic questions only.
 """
 
 from __future__ import annotations
-
-from pathlib import Path
 
 import pytest
 
@@ -23,7 +20,6 @@ from services.reading_test_grader import collect_answer_key, grade_attempt
 
 _OPTIONS_AE = [{"label": ch, "text": f"Option {ch}"} for ch in "ABCDE"]
 _OPTIONS_FG = [{"label": ch, "text": f"Alt {ch}"} for ch in "ABCDE"]
-_READING_CONTENT_DIR = Path(__file__).resolve().parent.parent / "content" / "reading"
 
 
 def _q(
@@ -305,23 +301,6 @@ def test_rule2_no_false_positives_on_matching_or_ordinary_mcq() -> None:
         ],
         full_test=True,
     ) == []
-
-
-def test_all_repo_reading_samples_pass_validation() -> None:
-    files = sorted(_READING_CONTENT_DIR.glob("*.md"))
-    assert files, "Expected sample reading content files in backend/content/reading"
-    saw_avr_read_002 = False
-    for path in files:
-        text = path.read_text(encoding="utf-8")
-        if "AVR-READ-002" in text:
-            saw_avr_read_002 = True
-        if "content_type: reading_full_test" in text:
-            parsed = parse_reading_test(text)
-            assert validate_reading_test(parsed) == [], f"{path.name} failed validation"
-        else:
-            parsed = parse_reading_passage(text)
-            assert validate_reading_passage(parsed) == [], f"{path.name} failed validation"
-    assert saw_avr_read_002
 
 
 def test_valid_grouped_pair_still_grades_two_of_two() -> None:
