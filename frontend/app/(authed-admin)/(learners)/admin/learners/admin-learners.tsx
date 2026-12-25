@@ -298,7 +298,7 @@ export function AdminLearners() {
       ) : null}
       {data?.sources_failed?.length ? (
         <p className="la-warning" role="status">
-          Chưa đọc được: {data.sources_failed.join(', ')}. Ô liên quan ghi “chưa có” hoặc “không đọc được”, không phải trống.
+          Chưa đọc được: {data.sources_failed.join(', ')}. Ô liên quan ghi “chưa rõ”, “không đọc được” hoặc “xem trong hồ sơ”, không phải trống.
         </p>
       ) : null}
       {data?.undecided?.length ? (

@@ -40,8 +40,8 @@ describe('LearnerAiCost (mục 426)', () => {
 
     const rows = within(screen.getByRole('table')).getAllByRole('row').slice(1);
     expect(rows.map((r) => within(r).getByRole('rowheader').textContent)).toEqual([
-      'writing_grading',
-      'speaking_grading',
+      'Chấm Writing',
+      'Chấm Speaking',
       'Không rõ tính năng',
     ]);
     expect(screen.queryByText(/chưa có giá/i)).toBeNull();
@@ -188,6 +188,45 @@ describe('LearnerAiCost (mục 426)', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.getByText('9,25 USD · 12 lượt')).toBeTruthy();
     expect(screen.queryByText(/old_window|0,11 USD/)).toBeNull();
+  });
+
+  it('maps known AI feature codes to Vietnamese labels and leaves unknown codes untouched', async () => {
+    api.getWith.mockResolvedValue({
+      window_days: 30,
+      total_usd: 1.0,
+      unpriced_calls: 0,
+      by_feature: [
+        { feature: 'question_generation', calls: 1, cost_usd: 0.12, unpriced_calls: 0 },
+        { feature: 'speaking_stt', calls: 1, cost_usd: 0.11, unpriced_calls: 0 },
+        { feature: 'pronunciation', calls: 1, cost_usd: 0.1, unpriced_calls: 0 },
+        { feature: 'off_topic_judge', calls: 1, cost_usd: 0.09, unpriced_calls: 0 },
+        { feature: 'writing_prompt_analysis', calls: 1, cost_usd: 0.08, unpriced_calls: 0 },
+        { feature: 'vocabulary_feedback', calls: 1, cost_usd: 0.07, unpriced_calls: 0 },
+        { feature: 'listening_gist', calls: 1, cost_usd: 0.06, unpriced_calls: 0 },
+        { feature: 'question_tts', calls: 1, cost_usd: 0.05, unpriced_calls: 0 },
+        { feature: 'speaking_question_tts', calls: 1, cost_usd: 0.04, unpriced_calls: 0 },
+        { feature: 'mystery_feature_x', calls: 1, cost_usd: 0.03, unpriced_calls: 0 },
+      ],
+    });
+
+    render(<LearnerAiCost learnerRef={U} />);
+    await screen.findByText('1,00 USD · 10 lượt');
+    const labels = within(screen.getByRole('table'))
+      .getAllByRole('row')
+      .slice(1)
+      .map((r) => within(r).getByRole('rowheader').textContent);
+    expect(labels).toEqual([
+      'Sinh câu hỏi Speaking',
+      'Chép lời Speaking',
+      'Chấm phát âm',
+      'Kiểm lạc đề Speaking',
+      'Phân tích đề Writing',
+      'Nhận xét từ vựng',
+      'Nghe ý chính',
+      'Đọc câu hỏi Speaking',
+      'Đọc câu hỏi Speaking',
+      'mystery_feature_x',
+    ]);
   });
 
   it('aborts the old learner request and never leaks numbers after learnerRef changes', async () => {

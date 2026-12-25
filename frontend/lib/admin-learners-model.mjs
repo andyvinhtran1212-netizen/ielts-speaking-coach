@@ -97,14 +97,21 @@ export function kindText(row) {
   if (row.account_state === 'none') return 'Chưa có tài khoản';
   if (row.profile_state === 'none') return 'Chưa có hồ sơ học viên';
   const labels = { offline: 'Lớp offline', online: 'Khoá online', both: 'Cả hai', none: 'Chưa có khoá' };
-  return row.kind ? labels[row.kind] || NOT_YET : NOT_YET;
+  return row.kind ? labels[row.kind] || 'Chưa rõ' : 'Chưa rõ';
 }
 
 export function coursesText(row) {
-  if (!Array.isArray(row.courses)) return NOT_YET;
+  if (row.account_state === 'none') return 'Chưa có tài khoản';
+  if (!Array.isArray(row.courses)) return 'Xem trong hồ sơ';
   if (!row.courses.length) return 'Không có khoá';
   return row.courses.map((c) => [c.title || c.name || c.code, c.expires_at ? `hết hạn ${formatDay(c.expires_at)}` : '']
     .filter(Boolean).join(' · ')).join('; ');
+}
+
+function coursesCsv(row) {
+  if (row.account_state === 'none') return 'Chưa có tài khoản';
+  if (!Array.isArray(row.courses)) return 'Chưa tải (xem hồ sơ)';
+  return coursesText(row);
 }
 
 export function cohortsText(row) {
@@ -114,7 +121,13 @@ export function cohortsText(row) {
 }
 
 export function creditsText(row) {
-  return Number.isInteger(row.credits_left) ? String(row.credits_left) : NOT_YET;
+  if (row.account_state === 'none') return 'Chưa có tài khoản';
+  return Number.isInteger(row.credits_left) ? String(row.credits_left) : 'Xem trong hồ sơ';
+}
+
+function creditsCsv(row) {
+  if (row.account_state === 'none') return 'Chưa có tài khoản';
+  return Number.isInteger(row.credits_left) ? String(row.credits_left) : 'Chưa tải (xem hồ sơ)';
 }
 
 export function attentionText(row) {
@@ -159,8 +172,8 @@ export function lastActiveCsv(iso) {
 /** FR-035: CSV of the visible columns only, for the selected rows. */
 export const CSV_COLUMNS = Object.freeze([
   ['Học viên', (r) => r.name], ['Email', (r) => r.email || ''], ['Mã học viên', (r) => r.student_code || ''],
-  ['Dạng', kindText], ['Khoá và hạn', coursesText], ['Lớp', cohortsText],
-  ['Lượt chấm còn', creditsText], ['Hoạt động gần nhất', (r) => lastActiveCsv(r.last_active_at)],
+  ['Dạng', kindText], ['Khoá và hạn', coursesCsv], ['Lớp', cohortsText],
+  ['Lượt chấm còn', creditsCsv], ['Hoạt động gần nhất', (r) => lastActiveCsv(r.last_active_at)],
   ['Cần chú ý', attentionText],
 ]);
 
@@ -216,7 +229,7 @@ export function summaryLines(summary) {
   return {
     where: [
       Array.isArray(s.cohorts) ? (s.cohorts.length ? s.cohorts.map((c) => c.name || 'Lớp không tên').join(', ') : 'Không thuộc lớp') : 'Không đọc được lớp',
-      Array.isArray(s.courses) ? (s.courses.length ? s.courses.map((c) => c.title || c.name || c.code).join(', ') : 'Không có khoá') : `Khoá: ${NOT_YET}`,
+      ...(Array.isArray(s.courses) ? [s.courses.length ? s.courses.map((c) => c.title || c.name || c.code).join(', ') : 'Không có khoá'] : []),
     ].join(' · '),
     status: s.status?.level === 'ok' ? 'Đang ổn' : s.status?.level === 'attention'
       ? `Cần chú ý: ${(s.status.reasons || []).map((r) => r.text).join(' · ')}` : 'Chưa xác định được (một nguồn chưa đọc được)',

@@ -336,14 +336,32 @@ export function formatBackend5xxCard(backend5xx, locale = 'vi-VN') {
   };
 }
 
-const AI_GRADER_FEATURE_LABELS = {
+export const AI_GRADER_FEATURE_LABELS = Object.freeze({
   speaking_grading: 'Speaking',
   writing_grading: 'Writing',
   course_writing: 'Soát bài tự luận',
   advanced_vocab_rewrite: 'Từ vựng nâng cao',
   question_generation: 'Sinh câu hỏi Speaking',
   listening_audit: 'Kiểm duyệt Listening',
-};
+});
+
+export const AI_FEATURE_LABELS = Object.freeze({
+  ...AI_GRADER_FEATURE_LABELS,
+  speaking_grading: 'Chấm Speaking',
+  writing_grading: 'Chấm Writing',
+  speaking_stt: 'Chép lời Speaking',
+  pronunciation: 'Chấm phát âm',
+  off_topic_judge: 'Kiểm lạc đề Speaking',
+  writing_prompt_analysis: 'Phân tích đề Writing',
+  vocabulary_feedback: 'Nhận xét từ vựng',
+  listening_gist: 'Nghe ý chính',
+  question_tts: 'Đọc câu hỏi Speaking',
+  speaking_question_tts: 'Đọc câu hỏi Speaking',
+});
+
+export function aiFeatureLabel(feature) {
+  return AI_FEATURE_LABELS[feature] || feature;
+}
 
 function aiGraderFeatureLabel(feature) {
   return AI_GRADER_FEATURE_LABELS[feature] || feature;
