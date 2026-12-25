@@ -14,13 +14,14 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
-from routers import reading_student
+from routers import auth, reading_student
 from routers.listening import _common as listening_common
 from routers.listening import attempts as listening_attempts
 from routers.listening import student_fulltest as listening_player
+from services.activation_gate import require_active_learner
 from services.class_assignment_service import reconcile_test_attempts
 from tests._fake_db_909 import block_network
 from tests._full_schema_924 import drop_template, full_db
@@ -136,11 +137,14 @@ def _room(skill: str, homework: bool, before_start: str | None = None):
             if hasattr(module, "_is_admin"):
                 mp.setattr(module, "_is_admin", AsyncMock(return_value=False))
         mp.setattr(reading_student, "_optional_auth", AsyncMock(return_value=user))
-        app = FastAPI()
+        # Cửa kiểm tài khoản gắn ở main.py, không nằm trong route: thiếu nó thì
+        # ca "tài khoản bị khoá" luôn xanh mà không đo gì.
+        mp.setattr(auth, "get_supabase_user", AsyncMock(return_value=user))
+        app = FastAPI(dependencies=[Depends(require_active_learner)])
         app.include_router(reading_student.router)
         app.include_router(listening_attempts.user_router)
         app.include_router(listening_player.user_router)
-        client = TestClient(app, raise_server_exceptions=False)
+        client = TestClient(app, raise_server_exceptions=False, headers={"Authorization": "Bearer bia"})
         q = {"class_item": str(item_id)} if item_id else {}
         paper = "R-BIA-924" if skill == "reading" else str(test_id)
         root = "/api/reading/test" if skill == "reading" else "/api/listening/tests"

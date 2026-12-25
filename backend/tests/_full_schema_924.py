@@ -57,7 +57,7 @@ CREATE TABLE public.responses(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), ses
   transcript text, feedback text, audio_url text, overall_band numeric, created_at timestamptz DEFAULT now());
 CREATE TABLE public.access_codes(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), code text UNIQUE, is_used boolean DEFAULT false,
   used_by uuid, used_at timestamptz, created_at timestamptz DEFAULT now(), expires_at timestamptz,
-  is_revoked boolean DEFAULT false, max_uses int DEFAULT 1);
+  is_revoked boolean DEFAULT false, max_uses int DEFAULT 1, permissions text[] DEFAULT '{}');
 CREATE TABLE public.topics(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), title text, category text, part int,
   is_active boolean DEFAULT true, created_at timestamptz DEFAULT now());
 CREATE TABLE public.question_cache(id uuid PRIMARY KEY DEFAULT gen_random_uuid());
