@@ -213,6 +213,8 @@ def test_missing_verb_with_singular_subject_not_subject_verb_agreement() -> None
     ("Sai mệnh đề điều kiện", "conditionals"),
     ("Dùng sai mệnh đề if", "conditionals"),
     ("Thiếu mệnh đề chính sau mệnh đề if", "conditionals"),
+    ("Thiếu mệnh đề chính sau 'if'", "conditionals"),
+    ("Sai mệnh đề ‘if’", "conditionals"),
     ("Mệnh đề if thiếu chủ ngữ", "missing-subjects"),
     # A comment naming both keeps the relative-clause article.
     ("Sai mệnh đề quan hệ và câu điều kiện", "relative-clauses"),

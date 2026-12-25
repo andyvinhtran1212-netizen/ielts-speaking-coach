@@ -214,7 +214,11 @@ def _match_specific_issue(issue_lower: str) -> str | None:
     # A comment naming both keeps today's relative-clause article.
     if "câu điều kiện" in bare and re.search(r"(mệnh đề|đại từ) quan hệ", bare):
         return "relative-clauses"
-    if re.search(r"câu điều kiện|mệnh đề (điều kiện|if\b)", bare) and not re.search(
+    if (
+        re.search(r"câu điều kiện|mệnh đề (điều kiện|if\b)", bare)
+        # 'if' in quotes names the clause here; it is not a sentence by the student.
+        or re.search(rf"mệnh đề (chính )?(sau |với )?[{_QUOTE_CHAR}]if[{_QUOTE_CHAR}]", issue_lower)
+    ) and not re.search(
         r"(thiếu|sai) (chủ ngữ|động từ|giới từ|liên từ|đại từ|danh từ|trật tự)", bare
     ):
         return "conditionals"
