@@ -69,6 +69,22 @@ def test_easy_increases_ease_factor_cap_3_0():
     assert r.ease_factor >= 3.0 - 1e-6
 
 
+@pytest.mark.parametrize("rating, low, high", [("again", 1.3, 1.31), ("hard", 1.3, 1.31), ("easy", 2.99, 3.0)])
+def test_ease_limits_survive_the_real_column(rating, low, high):
+    """Mục 987: ease_factor is a REAL column with CHECK 1.3..3.0, so the value must
+    still be inside the limits after rounding to 32 bits."""
+    import struct
+
+    update_srs = _import_update_srs()
+    r = _Review()
+    for _ in range(20):
+        out = update_srs(r, rating)
+        stored = struct.unpack("f", struct.pack("f", out["ease_factor"]))[0]
+        assert 1.3 <= stored <= 3.0
+        r = _Review(stored, out["interval_days"], out["review_count"], out["lapse_count"])
+    assert low <= r.ease_factor <= high
+
+
 # ── next_review_at correctness ───────────────────────────────────────────────
 
 

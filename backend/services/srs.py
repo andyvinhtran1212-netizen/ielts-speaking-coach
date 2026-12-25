@@ -9,12 +9,13 @@ sequential walk.
 
 Algorithm (matches docs/history/root/PHASE_D_WAVE_2_PLAN.md §4):
 
-    rating='again' →  interval=0, ease=max(1.3, e-0.2),     lapse++
-    rating='hard'  →  interval=max(1, int(i * 1.2)),        ease=max(1.3, e-0.15)
+    rating='again' →  interval=0, ease=max(floor, e-0.2),    lapse++
+    rating='hard'  →  interval=max(1, int(i * 1.2)),        ease=max(floor, e-0.15)
     rating='good'  →  interval=max(1, int(i * e)),          ease unchanged
     rating='easy'  →  interval=max(1, int(i * e * 1.3)),    ease=min(3.0, e+0.15)
 
-ease_factor floor 1.3 / cap 3.0 mirror the CHECK constraint in migration 027.
+ease_factor stays within the CHECK of migration 027 (1.3 to 3.0). The floor sits
+one step above 1.3 on purpose: see _EASE_FLOOR.
 review_count always increments by 1; lapse_count only on 'again'.
 
 Interval is capped at _INTERVAL_CAP days (~100 years, same number Anki uses)
@@ -36,7 +37,13 @@ VALID_RATINGS = ("again", "hard", "good", "easy")
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 STUDY_DAY_ROLLOVER_HOUR_VN = 4
 
-_EASE_FLOOR = 1.3
+# Not 1.3 (mục 987): flashcard_reviews.ease_factor is REAL, which stores 1.3 as
+# 1.29999995, and the CHECK (ease_factor >= 1.3) of migration 027 then rejects the
+# row, so a word that reached the floor could never be saved again. 1.3000001 is
+# stored as a value just above 1.3. The page keeps its own floor of 1.3
+# (flashcard-study-model.mjs), so do not add a case that reaches the floor to the
+# shared srs-real-gap-cases.json: it compares both sides to one part in a billion.
+_EASE_FLOOR = 1.3000001
 _EASE_CAP = 3.0
 _INTERVAL_CAP = 36500  # days — matches Anki's default upper bound.
 
