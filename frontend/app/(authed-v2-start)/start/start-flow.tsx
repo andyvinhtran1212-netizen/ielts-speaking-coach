@@ -203,8 +203,10 @@ export function StartFlow() {
           body="Bạn vẫn vào trang chính được; trang này sẽ hiện lại lần sau."
           action={(
             <>
-              <Button variant="primary" onClick={() => setRetry((n) => n + 1)} disabled={signingOut}>Thử lại</Button>
-              <Button href={HOME} variant="secondary" disabled={signingOut}>Vào trang chính</Button>
+              <div className={styles.choices}>
+                <Button variant="primary" onClick={() => setRetry((n) => n + 1)} disabled={signingOut}>Thử lại</Button>
+                <Button href={HOME} variant="secondary" disabled={signingOut}>Vào trang chính</Button>
+              </div>
               {account}
             </>
           )}

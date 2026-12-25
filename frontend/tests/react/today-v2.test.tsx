@@ -213,6 +213,15 @@ it('a broken part fails only its own block (FR-026)', async () => {
   expect(within(resume).getByRole('link', { name: 'Làm tiếp' }).getAttribute('href')).toBe('/core-player/launch?surface=listening_test&id=lt1');
 });
 
+it('D-153: "Làm tiếp khi rảnh" lists an assigned Writing draft with its own label', async () => {
+  const href = '/writing/dashboard?view=all&assignment_id=wa-1';
+  mount(payload({ resume: [{ kind: 'writing', title: 'Cities and cars', href, progress: null }] }));
+  const block = await screen.findByRole('region', { name: 'Làm tiếp khi rảnh' });
+  expect(within(block).getByText('Cities and cars')).toBeTruthy();
+  expect(within(block).getByText('Writing · bản nháp')).toBeTruthy();
+  expect(within(block).getByRole('link', { name: 'Làm tiếp' }).getAttribute('href')).toBe(href);
+});
+
 it('credits: one total, two rows by kind, hidden for a legacy class code (FR-024)', async () => {
   const view = mount(payload({ credits: { total: 5, by_kind: { online: 3, class: 2 } } }));
   const block = await screen.findByRole('region', { name: 'Lượt chấm AI' });
@@ -248,7 +257,7 @@ class FakeObserver {
   static live: FakeObserver[] = [];
   watched: Element[] = [];
   off = false;
-  constructor(private readonly notify: (entries: unknown[], self: unknown) => void) { FakeObserver.live.push(this); }
+  constructor(private readonly notify: (entries: unknown[], self: unknown) => void, readonly options?: IntersectionObserverInit) { FakeObserver.live.push(this); }
   observe(target: Element) { this.watched.push(target); }
   unobserve() {}
   disconnect() { this.off = true; }
@@ -271,7 +280,14 @@ const TWO_RESULTS = payload({
   ],
   new_results_cursor: { seen_until: '2026-11-23T01:00:00Z', seen_key: 'writing:e2' },
 });
-const resultRows = async () => within(await screen.findByRole('region', { name: 'Vừa có kết quả' })).getAllByRole('listitem');
+const resultRows = async () => {
+  const rows = within(await screen.findByRole('region', { name: 'Vừa có kết quả' })).getAllByRole('listitem');
+  // The rows are drawn before the effect that watches them runs.
+  if (window.IntersectionObserver as unknown === FakeObserver) {
+    await waitFor(() => expect(FakeObserver.live.some((o) => !o.off && o.watched.some((el) => rows.includes(el as HTMLElement)))).toBe(true));
+  }
+  return rows;
+};
 
 it('sends the seen cursor once, only when the last result has been on screen (FR-078, Scenario 5)', async () => {
   watchViewport();
@@ -286,6 +302,32 @@ it('sends the seen cursor once, only when the last result has been on screen (FR
   expect(post).toHaveBeenCalledTimes(1);
   expect(post).toHaveBeenCalledWith('/api/student/today/seen',
     { seen_until: '2026-11-23T01:00:00Z', seen_key: 'writing:e2' });
+});
+
+it('turning the device to phone width watches again above the bottom bar; what was seen is sent once', async () => {
+  let phone = false;
+  const listeners = new Set<() => void>();
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    get matches() { return query === '(max-width: 767px)' && phone; },
+    media: query,
+    addEventListener: (_: string, listener: () => void) => listeners.add(listener),
+    removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+  }));
+  const turn = (toPhone: boolean) => act(() => { phone = toPhone; listeners.forEach((listener) => listener()); });
+  const watching = () => FakeObserver.live.filter((observer) => !observer.off);
+  watchViewport();
+  mount(TWO_RESULTS);
+  const [, last] = await resultRows();
+  // jsdom does not inherit custom properties: the shell's value goes on the row itself.
+  last.style.setProperty('--av2-bottombar-h', '64px');
+  expect(watching().map((observer) => observer.options?.rootMargin)).toEqual(['0px 0px -0px 0px']);
+  turn(true);
+  expect(watching().map((observer) => observer.options?.rootMargin)).toEqual(['0px 0px -64px 0px']);
+  expect(post).not.toHaveBeenCalled();
+  scrollTo(last);
+  turn(false);
+  scrollTo(last);
+  expect(post).toHaveBeenCalledTimes(1);
 });
 
 it('a browser that cannot watch the viewport marks the results seen at once', async () => {
@@ -914,4 +956,14 @@ it.each(OPEN_FAILURES)('assigned: a %s failure on open gives learner copy and fr
   else expect(window.showToast).not.toHaveBeenCalled();
   fireEvent.click(button);
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+});
+
+// WRITING-PERSONAL-GIVE-HIDDEN-V2-1: work given to one learner belongs to no class.
+it.each(['no_course', 'order_pending'])('%s: work given personally shows above the state block', async (state) => {
+  mount(payload({ state, assigned_due_soon: 1, assigned: [row('rieng', { due: '2026-11-23T10:00:00Z' })],
+    ...(state === 'order_pending' ? { orders_open: [{ order_code: 'AV1', product_name: 'IELTS 6.5', status: 'pending' }] } : {}) }));
+  const work = await screen.findByRole('region', { name: 'Bài được giao, hạn hôm nay và ngày mai' });
+  expect(within(work).getByText('Bài rieng')).toBeTruthy();
+  const all = [...document.querySelectorAll('section')];
+  expect(all.indexOf(work as HTMLElement)).toBeLessThan(all.length - 1);
 });
