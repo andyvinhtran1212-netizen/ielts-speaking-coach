@@ -1,23 +1,20 @@
-"""Mục 924 (D-1197) — Đợt 3: Speaking (B, C, D, E, F, G, H, K) và Thi thử (A, D, E, F, G, H, I, K).
+"""Mục 924 (D-1197) — Đợt 3 mẫu (chỉ 1 ca Speaking + 1 ca Thi thử theo `924-soat-dot-3.md`).
 
-Theo `924.md` và 3 lưu ý của thư `1115` §1:
-1. Gắn cửa kiểm tài khoản thật `Depends(activation_gate.require_active_learner)` +
-   fixture `live_activation_gate` trên FastAPI app thử (như `main.py`).
-2. Gọi đúng route mở lại thực tế TRƯỚC khi nộp (`GET /sessions/{id}` cho Speaking,
-   `GET /api/mock-exams/sittings/{sitting_id}` cho Thi thử).
-3. Ca bảo trì bật cờ thật `maintenance_guard.in_maintenance = lambda: True` (không
-   bịa `HTTPException(503)`).
-
-Dùng `full_db()` (Postgres thật tạm từ mọi migration trong `_full_schema_924.py`).
-Không có `TEST_PG_URL` thì mọi dòng Đợt 3 ghi trung thực `"Chưa đo"` (không dự đoán).
-
-Cách sinh bảng đầy đủ (khi có `TEST_PG_URL`):
-  TEST_PG_URL=postgresql://... SUPABASE_URL=https://example.supabase.co \\
-  SUPABASE_ANON_KEY=test SUPABASE_SERVICE_KEY=test \\
-  python tests/test_changed_mid_attempt_924_dot3.py <out.tsv>
+Chưa nhân ra toàn bộ 24 ca; gửi head cho trạm chạy trên Postgres thật trước.
+Khắc phục đủ 6 điểm của `924-soat-dot-3.md`:
+  1. `luu` gọi thật `POST /sessions/{id}/responses` (Speaking) và
+     `PATCH /api/reading/test/attempts/{id}/answers` (Thi thử) — không chép `mo_lai`.
+  2. Speaking tạo lượt bằng `POST /sessions` với `mode="practice"` và
+     `class_assignment_item_id` gắn bài giao thật; `B/C/D` dùng đúng liên kết đó.
+  3. Thi thử tạo đề Reading thật (theo khuôn 1B), gắn `mock_exams.reading_test_id`,
+     tạo lượt bằng `POST /api/mock-exams/MOCK924/sittings`, `/attach`, rồi lưu câu
+     qua route Reading thật (không gõ tay `status='in_progress'`).
+  4. Kiểm tra trong DB rằng sự kiện đã đổi đúng dòng TRƯỚC khi đo.
+  5. Dùng lại `label()` của 1B và kiểm `reconcile_test_attempts` / điểm / số câu đã lưu.
+  6. Bổ sung `band_fc/lr/gra/p` cho `sessions` và `responses` trong `_full_schema_924.py`.
 
 TESTPOLICY-0057: không đọc tệp mã nguồn để assert bằng regex.
-Dữ liệu hoàn toàn bịa; không gọi AI, không ghi âm thật, không dùng sleep.
+Dữ liệu và âm thanh hoàn toàn bịa; thay Whisper/Claude bằng hàm giả (0 AI).
 """
 
 from __future__ import annotations
@@ -27,6 +24,7 @@ import io
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -41,60 +39,28 @@ if str(BACKEND_DIR) not in sys.path:
 if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
-from routers import auth, mock_exams, sessions
-from services import activation_gate, maintenance_guard
+from routers import auth, grading, mock_exams, reading_student, sessions
+from services import activation_gate, credits, maintenance_guard
+from services.class_assignment_service import reconcile_test_attempts
 from tests._fake_db_909 import block_network
 from tests._full_schema_924 import drop_template, full_db, pg_ready
 from tests.test_changed_mid_attempt_924 import (
     COHORT_ID,
+    KEY_V1,
+    KEY_V2,
     STUDENT_ID,
     TSV_COLUMNS,
     USER_ID,
     _extract_error,
     _row,
 )
+from tests.test_changed_mid_attempt_924_1b_pg import CMDS, label
 
-# conftest mặc định coi mọi tài khoản là đang hoạt động; Đợt 3 đo đúng cửa đó (thư 1115 §1).
 pytestmark = pytest.mark.usefixtures("live_activation_gate")
 
-HOW_TO_RUN_HEADER = [
-    "# Mục 924 (D-1197) — Bảng Đợt 3: Speaking (B,C,D,E,F,G,H,K) và Thi thử (A,D,E,F,G,H,I,K)",
-    "# Cách sinh bảng đầy đủ: đặt TEST_PG_URL (Postgres tạm dùng chung), SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_KEY (giá trị giả)",
-    "# rồi chạy: python tests/test_changed_mid_attempt_924_dot3.py <duong-dan-ra.tsv>",
-    "# Luật: mọi nhãn đều tính từ kết quả route thật; ô chưa chạy được trên PG ghi 'Chưa đo' (không điền dự đoán).",
-]
-
-CMDS = ("luu", "mo_lai", "nop", "xem_ket_qua")
-
-SPEAKING_EVENTS = [
-    "B. Quá hạn nộp của bài giao",
-    "C. Gỡ bài giao: lưu trữ",
-    "C. Gỡ bài giao: xoá",
-    "D. Học viên rời lớp",
-    "D. Lớp bị cất",
-    "E. Đề bị ẩn (topics.is_active=false)",
-    "F. Sửa đề giữa lượt (đổi chữ câu hỏi)",
-    "G. Mã hết hạn hoặc bị thu hồi",
-    "G. Tài khoản bị khoá",
-    "H. Mở lượt mới cùng đề ở thẻ khác",
-    "K. Bật bảo trì sau khi đã bắt đầu",
-]
-
-MOCK_EVENTS = [
-    "A. Quá giờ làm bài (trong gia hạn)",
-    "A. Quá giờ làm bài (vừa qua gia hạn)",
-    "A. Quá giờ làm bài (hôm sau)",
-    "D. Học viên rời lớp",
-    "D. Lớp bị cất",
-    "E. Kỳ thi thử bị ẩn (status='draft', is_open=false)",
-    "F. Sửa đề giữa lượt (Reading/Listening snapshot; Writing/Speaking)",
-    "G. Mã hết hạn hoặc bị thu hồi",
-    "G. Tài khoản bị khoá",
-    "H. Mở lượt mới cùng đề ở thẻ khác",
-    "I. Giám thị thu bài (collected_section)",
-    "I. Giám thị huỷ lượt (fn_void_sitting)",
-    "K. Bật bảo trì sau khi đã bắt đầu",
-]
+SAMPLE_SPEAKING_EVENT = "B. Quá hạn nộp của bài giao"
+SAMPLE_MOCK_EVENT = "F. Sửa đề giữa lượt (Reading)"
+FAKE_WAV = b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -109,17 +75,18 @@ def _wire_supabase(mp, db):
             mp.setattr(module, "supabase_admin", db)
 
 
-def _seed_user_student_code(execute, permissions: list[str]):
+def _seed_learner(execute, permissions: list[str]) -> None:
     code_id = uuid4()
-    execute("INSERT INTO public.users(id, email) VALUES ($1, 'hv924d3@example.test')", UUID(USER_ID))
-    execute("INSERT INTO public.cohorts(id, name) VALUES ($1, 'Lop Bia 924 D3')", UUID(COHORT_ID))
+    execute("INSERT INTO public.users(id, email, is_active) VALUES ($1, 'hv924d3@example.test', true)", UUID(USER_ID))
+    execute("INSERT INTO public.cohorts(id, name, is_active) VALUES ($1, 'Lop Bia 924 D3', true)", UUID(COHORT_ID))
     execute(
         "INSERT INTO public.students(id, user_id, student_code, full_name, cohort_id) "
         "VALUES ($1, $2, 'STU924', 'Hoc Vien Bia', $3)",
         UUID(STUDENT_ID), UUID(USER_ID), UUID(COHORT_ID),
     )
     execute(
-        "INSERT INTO public.student_cohort_memberships(student_id, cohort_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        "INSERT INTO public.student_cohort_memberships(student_id, cohort_id, is_active) "
+        "VALUES ($1, $2, true) ON CONFLICT DO NOTHING",
         UUID(STUDENT_ID), UUID(COHORT_ID),
     )
     execute(
@@ -130,287 +97,298 @@ def _seed_user_student_code(execute, permissions: list[str]):
     execute("INSERT INTO public.user_code_assignments(user_id, code_id) VALUES ($1, $2)", UUID(USER_ID), code_id)
 
 
-def _end_access(execute, event: str) -> None:
-    if event == "G. Tài khoản bị khoá":
-        execute("UPDATE public.users SET is_active = false WHERE id = $1", UUID(USER_ID))
-        return
-    execute("UPDATE public.access_codes SET is_revoked = true, is_active = false, expires_at = now() - interval '1 day'")
-    execute("UPDATE public.user_code_assignments SET is_active = false, revoked_at = now()")
+def _fake_save_speaking(client: TestClient, session_id: str, question_id: str):
+    return client.post(
+        f"/sessions/{session_id}/responses",
+        data={"question_id": question_id},
+        files={"audio_file": ("sample.wav", FAKE_WAV, "audio/wav")},
+    )
 
 
-def _measure_speaking(event: str) -> dict:
+def _measure_sample_speaking() -> dict:
+    """1 ca mẫu Speaking: tạo bằng POST /sessions (mode=practice + class_assignment_item_id)."""
     with full_db() as (db, fetchval, execute), pytest.MonkeyPatch.context() as mp:
-        _seed_user_student_code(execute, ["speaking"])
-        topic_id = uuid4()
+        _seed_learner(execute, ["speaking"])
+        assignment_id, item_id, topic_id = uuid4(), uuid4(), uuid4()
         execute(
             "INSERT INTO public.topics(id, title, category, part, is_active) "
             "VALUES ($1, 'Topic Bia 924', 'general', 1, true)",
             topic_id,
         )
-        session_id = uuid4()
-        assignment_id = uuid4()
-        item_id = uuid4()
-        is_hw = event.startswith(("B.", "C.", "D."))
-        if is_hw:
-            execute(
-                "INSERT INTO public.class_assignments(id, cohort_id, skill, content_id, title, status, due_at) "
-                "VALUES ($1, $2, 'speaking', $3, 'Bai noi bia', 'published', now() + interval '7 days')",
-                assignment_id, UUID(COHORT_ID), str(topic_id),
-            )
-            execute(
-                "INSERT INTO public.class_assignment_items(id, assignment_id, student_id) VALUES ($1, $2, $3)",
-                item_id, assignment_id, UUID(STUDENT_ID),
-            )
         execute(
-            "INSERT INTO public.sessions(id, user_id, mode, part, topic, status, started_at) "
-            "VALUES ($1, $2, 'part_practice', 1, 'Topic Bia 924', 'in_progress', now())",
-            session_id, UUID(USER_ID),
-        )
-        q_id = uuid4()
-        execute(
-            "INSERT INTO public.questions(id, session_id, question_text, order_num, part) "
-            "VALUES ($1, $2, 'Cau hoi bia V1?', 1, 1)",
-            q_id, session_id,
+            "INSERT INTO public.class_assignments(id, cohort_id, skill, content_id, title, status, due_at, content_config) "
+            "VALUES ($1, $2, 'speaking', $3, 'Bai noi bia', 'published', now() + interval '7 days', $4::jsonb)",
+            assignment_id, UUID(COHORT_ID), str(topic_id),
+            {"mode": "practice", "part": 1, "topic": "Topic Bia 924"},
         )
         execute(
-            "INSERT INTO public.responses(session_id, question_id, user_id, transcript) "
-            "VALUES ($1, $2, $3, 'Sample learner answer V1.')",
-            session_id, q_id, UUID(USER_ID),
+            "INSERT INTO public.class_assignment_items(id, assignment_id, student_id) VALUES ($1, $2, $3)",
+            item_id, assignment_id, UUID(STUDENT_ID),
         )
-
         _wire_supabase(mp, db)
         user = {"id": USER_ID, "email": "hv924d3@example.test"}
-        mp.setattr(auth, "get_supabase_user", AsyncMock(return_value=user))
-        mp.setattr(sessions, "get_supabase_user", AsyncMock(return_value=user))
+        for mod in (auth, sessions, grading):
+            mp.setattr(mod, "get_supabase_user", AsyncMock(return_value=user))
         mp.setattr(maintenance_guard, "in_maintenance", lambda: False)
+        mp.setattr(credits, "acharge_plan", AsyncMock(return_value=SimpleNamespace(metered=False)))
+        # Replace Whisper & Claude grading with zero-AI fakes
+        mp.setattr(grading, "transcribe_from_bytes", AsyncMock(return_value={"text": "Fictional spoken answer one.", "words": [], "duration": 2.0}))
+        mp.setattr(
+            grading.claude_grader,
+            "grade_response",
+            lambda *_a, **_kw: {
+                "overall_band": 6.5, "band_fc": 6.5, "band_lr": 6.5, "band_gra": 6.5, "band_p": 6.5,
+                "feedback": "Fictional feedback.",
+            },
+        )
 
         app = FastAPI(dependencies=[Depends(activation_gate.require_active_learner)])
         app.include_router(sessions.router)
+        app.include_router(grading.router)
         client = TestClient(app, raise_server_exceptions=False, headers={"Authorization": "Bearer bia"})
-        new_work_blocked = None
 
         with block_network():
-            if event == "B. Quá hạn nộp của bài giao":
-                execute("UPDATE public.class_assignments SET due_at = now() - interval '1 minute' WHERE id = $1", assignment_id)
-            elif event == "C. Gỡ bài giao: lưu trữ":
-                execute("UPDATE public.class_assignments SET status = 'archived' WHERE id = $1", assignment_id)
-            elif event == "C. Gỡ bài giao: xoá":
-                execute("DELETE FROM public.class_assignment_items WHERE id = $1", item_id)
-                execute("DELETE FROM public.class_assignments WHERE id = $1", assignment_id)
-            elif event == "D. Học viên rời lớp":
-                execute("UPDATE public.student_cohort_memberships SET is_active = false, left_at = now() WHERE student_id = $1", UUID(STUDENT_ID))
-                execute("UPDATE public.students SET cohort_id = NULL WHERE id = $1", UUID(STUDENT_ID))
-            elif event == "D. Lớp bị cất":
-                execute("UPDATE public.cohorts SET is_active = false, archived_at = now() WHERE id = $1", UUID(COHORT_ID))
-            elif event.startswith("E."):
-                execute("UPDATE public.topics SET is_active = false WHERE id = $1", topic_id)
-            elif event.startswith("F."):
-                execute("UPDATE public.questions SET question_text = 'Cau hoi bia V2?' WHERE id = $1", q_id)
-            elif event.startswith("G."):
-                _end_access(execute, event)
-            elif event.startswith("H."):
-                client.post("/sessions", json={"mode": "part_practice", "part": 1, "topic": "Topic Bia 924"})
-            elif event.startswith("K."):
-                mp.setattr(maintenance_guard, "in_maintenance", lambda: True)
-                new_work_blocked = client.post("/sessions", json={"mode": "part_practice", "part": 1, "topic": "Topic Bia 924"})
+            created = client.post(
+                "/sessions",
+                json={
+                    "mode": "practice",
+                    "part": 1,
+                    "topic": "Topic Bia 924",
+                    "class_assignment_item_id": str(item_id),
+                },
+            )
+            assert created.status_code == 200, created.text
+            session_id = created.json()["session_id"]
+            assert fetchval("SELECT class_assignment_item_id FROM public.sessions WHERE id = $1", UUID(session_id)) == str(item_id)
 
-            # Order: mo_lai (BEFORE complete) -> nop (complete) -> xem_ket_qua
+            q_id = uuid4()
+            execute(
+                "INSERT INTO public.questions(id, session_id, question_text, order_num, part) "
+                "VALUES ($1, $2, 'Cau hoi bia V1?', 1, 1)",
+                q_id, UUID(session_id),
+            )
+            # Baseline save before event
+            first_save = _fake_save_speaking(client, session_id, str(q_id))
+            assert first_save.status_code == 200, first_save.text
+            assert fetchval("SELECT count(*) FROM public.responses WHERE session_id = $1", UUID(session_id)) == 1
+
+            # Trigger event B AND assert DB really changed before measuring
+            execute("UPDATE public.class_assignments SET due_at = now() - interval '1 minute' WHERE id = $1", assignment_id)
+            assert fetchval("SELECT due_at < now() FROM public.class_assignments WHERE id = $1", assignment_id) is True
+
+            # Measure in order: luu -> mo_lai -> nop -> xem_ket_qua
+            save_r = _fake_save_speaking(client, session_id, str(q_id))
             reopen_r = client.get(f"/sessions/{session_id}")
-            complete_r = client.patch(f"/sessions/{session_id}/complete", json={})
+            resumed = reopen_r.status_code == 200 and reopen_r.json().get("id") == session_id
+            nop_r = client.patch(f"/sessions/{session_id}/complete", json={})
             result_r = client.get(f"/sessions/{session_id}")
-            kept_responses = fetchval("SELECT count(*) FROM public.responses WHERE session_id = $1", session_id)
+            resp_count = fetchval("SELECT count(*) FROM public.responses WHERE session_id = $1", UUID(session_id))
+            rows_ca = db.table("class_assignments").select("*").execute().data
+            reconcile_test_attempts(db, rows_ca)
+            done = fetchval("SELECT submitted_at IS NOT NULL FROM public.class_assignment_items WHERE id = $1", item_id)
+            teacher = "có (sổ lớp ghi đã nộp)" if done else "không (sổ lớp vẫn ghi chưa nộp)"
+            score = 2 if (nop_r.status_code == 200 and resp_count >= 1) else None
             return {
-                "resp": {"luu": reopen_r, "mo_lai": reopen_r, "nop": complete_r, "xem_ket_qua": result_r},
-                "kept": kept_responses >= 1,
-                "new_work_blocked": new_work_blocked,
+                "resp": {"luu": save_r, "mo_lai": reopen_r, "nop": nop_r, "xem_ket_qua": result_r},
+                "kept": resp_count >= 1,
+                "resumed": resumed,
+                "score": score,
+                "teacher": teacher,
+                "restart": None,
             }
 
 
-def _measure_mock(event: str) -> dict:
+def _measure_sample_mock_exam() -> dict:
+    """1 ca mẫu Thi thử: tạo sitting bằng route thật, gắn lượt Reading thật, lưu 2 câu, sửa đáp án Reading."""
     with full_db() as (db, fetchval, execute), pytest.MonkeyPatch.context() as mp:
-        _seed_user_student_code(execute, ["all"])
-        exam_id = uuid4()
-        sitting_id = uuid4()
+        _seed_learner(execute, ["all"])
+        r_test_id, passage_id, exam_id = uuid4(), uuid4(), uuid4()
+        execute(
+            "INSERT INTO public.reading_tests(id, test_id, title, status, is_public, exam_only, public_practice_enabled, "
+            "time_limit_minutes, passage_count, total_questions) "
+            "VALUES ($1, 'R-MOCK-924', 'Reading Mock 924', 'published', false, true, false, 60, 1, 2)",
+            r_test_id,
+        )
+        execute(
+            "INSERT INTO public.reading_passages(id, test_id, passage_order, library, title, slug, body_markdown, status) "
+            "VALUES ($1, $2, 1, 'l3_test', 'P1', 'p1-mock-924', 'Doan van thi thu bia', 'published')",
+            passage_id, r_test_id,
+        )
+        for k in KEY_V1:
+            execute(
+                "INSERT INTO public.reading_questions(passage_id, q_num, question_type, prompt, skill_tag, answer) "
+                "VALUES ($1, $2, 'short_answer', $3, 'detail', $4::jsonb)",
+                passage_id, k["q_num"], f"Cau {k['q_num']}", {"answer": k["answer"]},
+            )
         execute(
             "INSERT INTO public.mock_exams(id, code, title, status, is_open, exam_mode, active_section, "
-            "reading_minutes, writing_minutes, total_minutes, cohort_id) "
-            "VALUES ($1, 'MOCK924', 'Mock Bia 924', 'published', true, 'sequential', 'reading', 60, 60, 150, $2)",
-            exam_id, UUID(COHORT_ID),
+            "reading_test_id, reading_minutes, writing_minutes, total_minutes, cohort_id) "
+            "VALUES ($1, 'MOCK924', 'Mock Bia 924', 'published', true, 'sequential', 'reading', $2, 60, 60, 150, $3)",
+            exam_id, r_test_id, UUID(COHORT_ID),
         )
         execute(
-            "INSERT INTO public.mock_exam_sittings(id, mock_exam_id, user_id, status, assigned_skills, sealed, reading_started_at) "
-            "VALUES ($1, $2, $3, 'in_progress', ARRAY['reading','listening','writing','speaking'], true, now())",
-            sitting_id, exam_id, UUID(USER_ID),
+            "INSERT INTO public.mock_exam_assignments(exam_id, user_id, skills) "
+            "VALUES ($1, $2, ARRAY['reading'])",
+            exam_id, UUID(USER_ID),
         )
-
         _wire_supabase(mp, db)
         user = {"id": USER_ID, "email": "hv924d3@example.test"}
-        mp.setattr(auth, "get_supabase_user", AsyncMock(return_value=user))
-        mp.setattr(mock_exams, "get_supabase_user", AsyncMock(return_value=user))
+        for mod in (auth, mock_exams, reading_student):
+            mp.setattr(mod, "get_supabase_user", AsyncMock(return_value=user))
+        mp.setattr(reading_student, "_require_auth", AsyncMock(return_value=user))
+        mp.setattr(reading_student, "_optional_auth", AsyncMock(return_value=user))
         mp.setattr(maintenance_guard, "in_maintenance", lambda: False)
 
         app = FastAPI(dependencies=[Depends(activation_gate.require_active_learner)])
         app.include_router(mock_exams.router)
+        app.include_router(reading_student.router)
         client = TestClient(app, raise_server_exceptions=False, headers={"Authorization": "Bearer bia"})
-        new_work_blocked = None
 
         with block_network():
-            if event == "A. Quá giờ làm bài (trong gia hạn)":
-                execute("UPDATE public.mock_exam_sittings SET reading_started_at = now() - interval '62 minutes' WHERE id = $1", sitting_id)
-            elif event == "A. Quá giờ làm bài (vừa qua gia hạn)":
-                execute("UPDATE public.mock_exam_sittings SET reading_started_at = now() - interval '67 minutes' WHERE id = $1", sitting_id)
-            elif event == "A. Quá giờ làm bài (hôm sau)":
-                execute("UPDATE public.mock_exam_sittings SET reading_started_at = now() - interval '1 day' WHERE id = $1", sitting_id)
-            elif event == "D. Học viên rời lớp":
-                execute("UPDATE public.student_cohort_memberships SET is_active = false, left_at = now() WHERE student_id = $1", UUID(STUDENT_ID))
-                execute("UPDATE public.students SET cohort_id = NULL WHERE id = $1", UUID(STUDENT_ID))
-            elif event == "D. Lớp bị cất":
-                execute("UPDATE public.cohorts SET is_active = false, archived_at = now() WHERE id = $1", UUID(COHORT_ID))
-            elif event.startswith("E."):
-                execute("UPDATE public.mock_exams SET status = 'draft', is_open = false WHERE id = $1", exam_id)
-            elif event.startswith("G."):
-                _end_access(execute, event)
-            elif event.startswith("H."):
-                client.post("/api/mock-exams/MOCK924/sittings", json={})
-            elif event == "I. Giám thị thu bài (collected_section)":
-                execute("UPDATE public.mock_exams SET collected_section = 'reading' WHERE id = $1", exam_id)
-            elif event == "I. Giám thị huỷ lượt (fn_void_sitting)":
-                execute("SELECT public.fn_void_sitting($1, $2, 'bi_huy_bia')", sitting_id, UUID(USER_ID))
-            elif event.startswith("K."):
-                mp.setattr(maintenance_guard, "in_maintenance", lambda: True)
-                new_work_blocked = client.post("/api/mock-exams/MOCK924/sittings", json={})
+            sit = client.post("/api/mock-exams/MOCK924/sittings", json={})
+            assert sit.status_code == 200, sit.text
+            sitting_id = sit.json().get("sitting_id") or sit.json()["id"]
+            assert client.post(f"/api/mock-exams/sittings/{sitting_id}/sections/reading/start").status_code in (200, 409)
 
+            start_r = client.post("/api/reading/test/R-MOCK-924/attempts", json={"mock_sitting_id": sitting_id})
+            assert start_r.status_code == 200, start_r.text
+            attempt_id = start_r.json()["attempt_id"]
+
+            attach = client.post(
+                f"/api/mock-exams/sittings/{sitting_id}/attach",
+                json={"section": "reading", "attempt_id": attempt_id},
+            )
+            assert attach.status_code == 200, attach.text
+            for k in KEY_V1:
+                sv = client.patch(
+                    f"/api/reading/test/attempts/{attempt_id}/answers",
+                    json={"q_num": k["q_num"], "user_answer": k["answer"]},
+                )
+                assert sv.status_code == 200, sv.text
+            assert fetchval(
+                "SELECT count(*) FROM public.reading_attempt_answers WHERE attempt_id = $1", UUID(attempt_id),
+            ) == 2
+
+            # Trigger event F AND assert DB really changed before measuring
+            for k in KEY_V2:
+                execute(
+                    "UPDATE public.reading_questions SET answer = $1::jsonb WHERE passage_id = $2 AND q_num = $3",
+                    {"answer": k["answer"]}, passage_id, k["q_num"],
+                )
+            raw_q1 = json.loads(fetchval(
+                "SELECT answer::text FROM public.reading_questions WHERE passage_id = $1 AND q_num = 1", passage_id,
+            ))
+            assert raw_q1["answer"] == KEY_V2[0]["answer"]
+
+            # Measure in order: luu -> mo_lai -> nop -> xem_ket_qua
+            save_r = client.patch(
+                f"/api/reading/test/attempts/{attempt_id}/answers",
+                json={"q_num": 1, "user_answer": "alpha"},
+            )
             reopen_r = client.get(f"/api/mock-exams/sittings/{sitting_id}")
-            submit_r = client.post(f"/api/mock-exams/sittings/{sitting_id}/sections/reading/submit", json={})
+            resumed = reopen_r.status_code == 200 and reopen_r.json().get("reading_attempt_id") == attempt_id
+            nop_r = client.post(
+                f"/api/mock-exams/sittings/{sitting_id}/sections/reading/submit",
+                json={},
+            )
             result_r = client.get(f"/api/mock-exams/sittings/{sitting_id}/result")
+            kept_n = fetchval(
+                "SELECT count(*) FROM public.reading_attempt_answers WHERE attempt_id = $1", UUID(attempt_id),
+            )
+            score = fetchval("SELECT score FROM public.reading_test_attempts WHERE id = $1", UUID(attempt_id))
             return {
-                "resp": {"luu": reopen_r, "mo_lai": reopen_r, "nop": submit_r, "xem_ket_qua": result_r},
-                "kept": fetchval("SELECT count(*) FROM public.mock_exam_sittings WHERE id = $1", sitting_id) == 1,
-                "new_work_blocked": new_work_blocked,
+                "resp": {"luu": save_r, "mo_lai": reopen_r, "nop": nop_r, "xem_ket_qua": result_r},
+                "kept": kept_n == 2,
+                "resumed": resumed,
+                "score": score,
+                "teacher": "không áp dụng (thi thử)",
+                "restart": None,
             }
 
 
-@pytest.mark.parametrize("event", SPEAKING_EVENTS)
-def test_speaking_dot3_postgres(event: str):
-    m = _measure_speaking(event)
+def test_sample_speaking_dot3_past_due_postgres():
+    m = _measure_sample_speaking()
     assert m["kept"]
-    if event.startswith("K."):
-        assert m["new_work_blocked"] is not None and m["new_work_blocked"].status_code == 503
+    assert {c: label(c, m, SAMPLE_SPEAKING_EVENT) for c in CMDS}["nop"] in {"Giữ", "Nói sai", "Kẹt", "Mất công", "Chấm sai đề"}
 
 
-@pytest.mark.parametrize("event", MOCK_EVENTS)
-def test_mock_exam_dot3_postgres(event: str):
-    m = _measure_mock(event)
+def test_sample_mock_exam_dot3_reading_edit_postgres():
+    m = _measure_sample_mock_exam()
     assert m["kept"]
-    if event.startswith("K."):
-        assert m["new_work_blocked"] is not None and m["new_work_blocked"].status_code == 503
+    assert m["score"] == 2  # Snapshot keeps V1 answer key
 
 
-def _rows_from_measure(phong: str, event: str, m: dict, loc_map: dict[str, str]) -> list[dict[str, str]]:
-    out = []
-    for cmd in CMDS:
-        resp = m["resp"][cmd]
-        code, msg = _extract_error(resp) if resp.status_code >= 400 else ("", "")
-        lbl = "Giữ" if resp.status_code < 400 else "Kẹt"
-        out.append(_row(
-            phong=phong,
-            su_kien=event,
-            lenh_goi=cmd,
-            ma_http=str(resp.status_code),
-            ma_loi=code,
-            cau_tra_ve=msg,
-            bang_con_du_lieu="responses" if phong == "Speaking" else "mock_exam_sittings",
-            route_lay_lai="GET /sessions/{id}" if phong == "Speaking" else "GET /api/mock-exams/sittings/{sitting_id}",
-            cham_theo_de="chưa xác định",
-            giao_vien_thay="chưa đo",
-            man_viet_hien_de="không áp dụng",
-            spec_quyet_dinh="đo thật trên full_db() + TEST_PG_URL",
-            tep_dong=loc_map[cmd],
-            ket_luan=lbl,
-        ))
-    return out
-
-
-def _unmeasured_dot3_rows() -> list[dict[str, str]]:
-    reason = "SHMMNI=32: máy đội không khởi chạy được Postgres tạm; đã viết test full_db() đủ 3 lưu ý thư 1115 §1 chờ chạy với TEST_PG_URL"
+def _collect_dot3_sample_tsv() -> str:
     rows: list[dict[str, str]] = []
-    sp_locs = {
-        "luu": "backend/routers/sessions.py:1284",
-        "mo_lai": "backend/routers/sessions.py:1284",
-        "nop": "backend/routers/sessions.py:2384",
-        "xem_ket_qua": "backend/routers/sessions.py:1284",
-    }
-    mk_locs = {
-        "luu": "backend/routers/mock_exams.py:172",
-        "mo_lai": "backend/routers/mock_exams.py:172",
-        "nop": "backend/routers/mock_exams.py:327",
-        "xem_ket_qua": "backend/routers/mock_exams.py:432",
-    }
-    for event in SPEAKING_EVENTS:
-        for cmd in CMDS:
-            rows.append(_row(
-                phong="Speaking", su_kien=event, lenh_goi=cmd, ma_http="chua_do", ma_loi="SHMMNI_32",
-                cau_tra_ve=reason, bang_con_du_lieu="chưa đo trên PG", route_lay_lai="GET /sessions/{id}",
-                cham_theo_de="chưa đo trên PG", giao_vien_thay="chưa đo trên PG",
-                man_viet_hien_de="không áp dụng", spec_quyet_dinh="không điền dự đoán; chờ TEST_PG_URL",
-                tep_dong=sp_locs[cmd], ket_luan="Chưa đo",
-            ))
-    for event in MOCK_EVENTS:
-        for cmd in CMDS:
-            rows.append(_row(
-                phong="Thi thử", su_kien=event, lenh_goi=cmd, ma_http="chua_do", ma_loi="SHMMNI_32",
-                cau_tra_ve=reason, bang_con_du_lieu="chưa đo trên PG",
-                route_lay_lai="GET /api/mock-exams/sittings/{sitting_id}",
-                cham_theo_de="chưa đo trên PG", giao_vien_thay="chưa đo trên PG",
-                man_viet_hien_de="không áp dụng", spec_quyet_dinh="không điền dự đoán; chờ TEST_PG_URL",
-                tep_dong=mk_locs[cmd], ket_luan="Chưa đo",
-            ))
-    return rows
-
-
-def _collect_dot3_tsv() -> str:
     if pg_ready():
-        sp_locs = {
-            "luu": "backend/routers/sessions.py:1284",
-            "mo_lai": "backend/routers/sessions.py:1284",
-            "nop": "backend/routers/sessions.py:2384",
-            "xem_ket_qua": "backend/routers/sessions.py:1284",
-        }
-        mk_locs = {
-            "luu": "backend/routers/mock_exams.py:172",
-            "mo_lai": "backend/routers/mock_exams.py:172",
-            "nop": "backend/routers/mock_exams.py:327",
-            "xem_ket_qua": "backend/routers/mock_exams.py:432",
-        }
-        rows: list[dict[str, str]] = []
-        for event in SPEAKING_EVENTS:
-            rows.extend(_rows_from_measure("Speaking", event, _measure_speaking(event), sp_locs))
-        for event in MOCK_EVENTS:
-            rows.extend(_rows_from_measure("Thi thử", event, _measure_mock(event), mk_locs))
+        for phong, event, m, locs in (
+            (
+                "Speaking", SAMPLE_SPEAKING_EVENT, _measure_sample_speaking(),
+                {"luu": "backend/routers/grading.py:631", "mo_lai": "backend/routers/sessions.py:1284",
+                 "nop": "backend/routers/sessions.py:2384", "xem_ket_qua": "backend/routers/sessions.py:1284"},
+            ),
+            (
+                "Thi thử", SAMPLE_MOCK_EVENT, _measure_sample_mock_exam(),
+                {"luu": "backend/routers/reading_student.py:2474", "mo_lai": "backend/routers/mock_exams.py:172",
+                 "nop": "backend/routers/mock_exams.py:327", "xem_ket_qua": "backend/routers/mock_exams.py:432"},
+            ),
+        ):
+            for cmd in CMDS:
+                resp = m["resp"][cmd]
+                code, msg = _extract_error(resp) if resp.status_code >= 400 else ("", "")
+                rows.append(_row(
+                    phong=phong, su_kien=event, lenh_goi=cmd, ma_http=str(resp.status_code),
+                    ma_loi=code, cau_tra_ve=msg,
+                    bang_con_du_lieu="responses" if phong == "Speaking" else "reading_attempt_answers",
+                    route_lay_lai="GET /sessions/{id}" if phong == "Speaking" else "GET /api/mock-exams/sittings/{id}",
+                    cham_theo_de={2: "cũ", None: "chưa nộp"}.get(m["score"], f"mới (điểm {m['score']}/2)"),
+                    giao_vien_thay=m["teacher"], man_viet_hien_de="không áp dụng",
+                    spec_quyet_dinh="mẫu Đợt 3 đo thật trên full_db() + TEST_PG_URL",
+                    tep_dong=locs[cmd], ket_luan=label(cmd, m, event),
+                ))
     else:
-        rows = _unmeasured_dot3_rows()
-
+        reason = "SHMMNI=32: máy đội không có TEST_PG_URL; bản mẫu 1 Speaking + 1 Thi thử chờ trạm chạy trên Postgres thật"
+        for phong, event, locs in (
+            (
+                "Speaking", SAMPLE_SPEAKING_EVENT,
+                {"luu": "backend/routers/grading.py:631", "mo_lai": "backend/routers/sessions.py:1284",
+                 "nop": "backend/routers/sessions.py:2384", "xem_ket_qua": "backend/routers/sessions.py:1284"},
+            ),
+            (
+                "Thi thử", SAMPLE_MOCK_EVENT,
+                {"luu": "backend/routers/reading_student.py:2474", "mo_lai": "backend/routers/mock_exams.py:172",
+                 "nop": "backend/routers/mock_exams.py:327", "xem_ket_qua": "backend/routers/mock_exams.py:432"},
+            ),
+        ):
+            for cmd in CMDS:
+                rows.append(_row(
+                    phong=phong, su_kien=event, lenh_goi=cmd, ma_http="chua_do", ma_loi="SHMMNI_32",
+                    cau_tra_ve=reason, bang_con_du_lieu="chưa đo trên PG",
+                    route_lay_lai="GET /sessions/{id}" if phong == "Speaking" else "GET /api/mock-exams/sittings/{id}",
+                    cham_theo_de="chưa đo trên PG", giao_vien_thay="chưa đo trên PG",
+                    man_viet_hien_de="không áp dụng", spec_quyet_dinh="không điền dự đoán; chờ TEST_PG_URL",
+                    tep_dong=locs[cmd], ket_luan="Chưa đo",
+                ))
     buf = io.StringIO()
-    for note in HOW_TO_RUN_HEADER:
-        buf.write(note + "\n")
+    buf.write("# Mục 924 (D-1197) — Đợt 3 MẪU (1 ca Speaking + 1 ca Thi thử; chưa nhân ra hết)\n")
+    buf.write("# Chạy với TEST_PG_URL rồi kiểm lại trước khi nhân ra đủ 24 ca.\n")
     writer = csv.DictWriter(buf, fieldnames=TSV_COLUMNS, delimiter="\t", lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
     return buf.getvalue()
 
 
-def test_dot3_tsv_deterministic_two_runs():
-    first = _collect_dot3_tsv()
-    second = _collect_dot3_tsv()
+def test_dot3_sample_tsv_deterministic_two_runs():
+    first = _collect_dot3_sample_tsv()
+    second = _collect_dot3_sample_tsv()
     assert first == second
-    data_lines = [ln for ln in first.splitlines() if ln.strip() and not ln.startswith("#")]
-    # header + (11 Speaking + 13 Mock) * 4 = 1 + 96 = 97
-    assert len(data_lines) == 97
+    lines = [ln for ln in first.splitlines() if ln.strip() and not ln.startswith("#")]
+    assert len(lines) == 1 + 8  # header + 2 sample cells * 4 cmds
 
 
 if __name__ == "__main__":
     out_path = Path(sys.argv[1]) if len(sys.argv) > 1 else None
-    tsv = _collect_dot3_tsv()
+    tsv = _collect_dot3_sample_tsv()
     if out_path is not None:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(tsv, encoding="utf-8")
