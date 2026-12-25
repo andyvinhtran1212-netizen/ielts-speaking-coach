@@ -294,7 +294,7 @@ def test_student_fulltest_catalogue_and_player_offloop(monkeypatch):
         monkeypatch.setattr(cambridge_access_gate, "hidden_cambridge_ids", lambda *_a, **_k: (gate.hit("cam_hidden", hold=False), set())[1])
         monkeypatch.setattr(cambridge_access_gate, "require_active_cohort_for_cambridge", lambda *_a, **_k: gate.hit("cam_req", hold=False))
         monkeypatch.setattr(lis_ft, "fetch_all", lambda *_a, **_k: (gate.hit("fetch_all", hold=False), [])[1])
-        monkeypatch.setattr(lis_ft, "_select_reviewable_latest_attempt_ids", lambda *_a: {})
+        monkeypatch.setattr(lis_ft, "_select_reviewable_latest_attempt_ids", lambda *_a, **_k: {})
         monkeypatch.setattr(lis_ft.blackeye, "is_blackeye", lambda *_a: False)
         monkeypatch.setattr(lis_ft, "_assert_listening_exam_content_allowed", lambda *_a, **_k: (gate.hit("allow", hold=False), {"attempt_purpose": "delivery"})[1])
         monkeypatch.setattr(mock_paper_policy, "owned_delivery_snapshot", lambda *_a, **_k: (gate.hit("snap", hold=False), (None, None))[1])
