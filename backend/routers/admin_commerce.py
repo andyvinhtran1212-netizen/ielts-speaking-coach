@@ -32,6 +32,7 @@ from database import supabase_admin
 from models.admin_credits import AdminCreditAdjustResponse, AdminUserAccessResponse, AdminUserCreditsResponse
 from routers.admin import require_admin
 from services import credits
+from services import enrollment_order_counts as eoc
 from services import enrollment_orders as eo
 from services import entitlements as ent
 from services import learner_attention
@@ -340,17 +341,12 @@ def _sanitize_mail_error_code(raw: object) -> Optional[str]:
 
 
 def _outbox_order_count(build) -> int:
-    query = supabase_admin.table("learner_email_outbox").select("id", count="exact").like("dedupe_key", "order:%")
-    return int(build(query).limit(1).execute().count or 0)
+    return eoc._outbox_order_count(supabase_admin, build)
 
 
 def _count_emails_stuck(now: datetime) -> int:
-    pending_cutoff = (now - timedelta(minutes=_EMAILS_STUCK_MINUTES)).isoformat()
-    failed = _outbox_order_count(lambda q: q.eq("status", "failed"))
-    skipped_total = _outbox_order_count(lambda q: q.eq("status", "skipped"))
-    skipped_benign = _outbox_order_count(lambda q: q.eq("status", "skipped").eq("last_error_code", "no_longer_applies"))
-    pending_stuck = _outbox_order_count(lambda q: q.eq("status", "pending").lt("next_attempt_at", pending_cutoff))
-    return failed + max(0, skipped_total - skipped_benign) + pending_stuck
+    # Admin /counts route keeps its existing skipped-excluding-no_longer_applies semantics.
+    return eoc.count_emails_stuck(supabase_admin, now, include_skipped=True, hide_test=False)
 
 
 _MISSING_TABLE_CODES = frozenset({"42P01", "PGRST205"})
@@ -467,16 +463,7 @@ def _count_open_alerts() -> tuple[list[dict], list[dict]]:
 
 
 def _count_orders_overdue(now: datetime) -> int:
-    overdue_cutoff = (now - timedelta(minutes=_ORDERS_OVERDUE_MINUTES)).isoformat()
-    res = (
-        supabase_admin.table("enrollment_orders")
-        .select("id", count="exact")
-        .eq("status", "awaiting_transfer")
-        .lt("pay_by", overdue_cutoff)
-        .limit(1)
-        .execute()
-    )
-    return int(res.count or 0)
+    return eoc.count_orders_overdue(supabase_admin, now)
 
 
 def _today_summary(now: datetime, open_count: int) -> dict:
@@ -864,11 +851,7 @@ def _window_summary(now: datetime, *, days: int = 7, hide_test: bool = False) ->
 def order_counts(*, days: int = 7, hide_test: bool = False) -> dict:
     now = datetime.now(timezone.utc)
     counts: dict[str, object] = {status: _count(status=status) for status in eo.STATUSES}
-    res = (
-        supabase_admin.table("enrollment_orders").select("id", count="exact").eq("status", "expired")
-        .not_.is_("late_transfer_reported_at", "null").limit(1).execute()
-    )
-    counts["expired_late_reported"] = int(res.count or 0)
+    counts["expired_late_reported"] = eoc.count_expired_late_reported(supabase_admin, hide_test=False)
     try:
         counts["emails_stuck"] = _count_emails_stuck(now)
         counts["emails_stuck_lookup_failed"] = False
@@ -1124,7 +1107,12 @@ async def confirm(body: ConfirmOrder, order_id: str = Path(pattern=_UUID),
         }
         raise _error(409, exc.status, messages[exc.status]) from None
     status = result.get("status")
-    order = await _reload(order_id)
+    try:
+        order = await _reload(order_id)
+    except HTTPException as exc:
+        # The confirm has committed: a failed re-read must not look like a refusal.
+        logger.warning("[enroll] %s, order reload failed: http %s", status, exc.status_code)
+        order = None
     if status == "confirmed":
         logger.info("[enroll] confirmed credits=%s reopened=%s", result.get("credits_granted"),
                     bool(result.get("reopened")))

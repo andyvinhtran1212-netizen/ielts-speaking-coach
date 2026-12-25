@@ -217,6 +217,115 @@ def skill_balances(items, features_by_product: dict, now: datetime) -> dict[str,
     }
 
 
+def speaking_cluster_parts(settings_obj=None) -> frozenset[int]:
+    """Return Speaking parts that bill per cluster (single source of truth, C4)."""
+    cfg = settings if settings_obj is None else settings_obj
+    raw = str(getattr(cfg, "CREDIT_SPEAKING_CLUSTER_PARTS", "") or "")
+    return frozenset(int(p) for p in (x.strip() for x in raw.split(",")) if p.isdigit())
+
+
+def speaking_full_test_required_credits(settings_obj=None) -> int:
+    """Compute required AI credits for one Speaking Full Test from live constants.
+
+    Note (C5): when ``CREDIT_COST_SPEAKING_UNIT > 1``, the reserve RPC requires
+    ONE entitlement holding ``>= p_cost``, whereas ``skill_balance`` sums across
+    entitlements. Current default is ``1``, so the sum matches reserve semantics.
+    """
+    import math
+    from routers import questions as speaking_questions
+
+    cfg = settings if settings_obj is None else settings_obj
+    cluster_parts = speaking_cluster_parts(cfg)
+    cluster_size = max(1, int(getattr(cfg, "CREDIT_SPEAKING_CLUSTER_SIZE", 3) or 3))
+    unit_cost = max(1, int(getattr(cfg, "CREDIT_COST_SPEAKING_UNIT", 1) or 1))
+    counts = (
+        (1, int(speaking_questions._FULL_TEST_PART1_COUNT)),
+        (2, 1),
+        (3, int(speaking_questions._FULL_TEST_PART3_COUNT)),
+    )
+    units = 0
+    for part, count in counts:
+        if part in cluster_parts:
+            units += math.ceil(count / cluster_size)
+        else:
+            units += count
+    return units * unit_cost
+
+
+def check_full_test_credits(
+    user_id: UUID | str,
+    *,
+    class_assignment_item_id: str | None = None,
+    sitting_id: str | None = None,
+    now: datetime | None = None,
+) -> dict:
+    """Preflight Speaking Full Test credits using ``charge_plan`` and ``skill_balance``.
+
+    Returns ``{"metered": False}`` when unmetered, or when ``reason == 'class'``
+    (C1: class-work RPC checks course-scoped credits, so global balance would overcount).
+    ``credit_source`` (C2): ``'class'`` iff the learner has at least one Speaking
+    entitlement (including 0-balance rows) and ALL of them are ``class``/``repractice``;
+    otherwise (including zero Speaking entitlements) ``'online'``.
+    """
+    from routers import me_access
+
+    uid = str(user_id)
+    session_ctx: dict = {}
+    if sitting_id:
+        session_ctx["sitting_id"] = sitting_id
+    if class_assignment_item_id:
+        session_ctx["class_assignment_item_id"] = class_assignment_item_id
+    plan = charge_plan(uid, "speaking_grading", session=session_ctx or None)
+    if not plan.metered or plan.reason == "class":
+        return {"metered": False}
+
+    required = speaking_full_test_required_credits()
+    ts = now or datetime.now(timezone.utc)
+    raw_balance = me_access.fetch_credit_balance(uid)
+    raw_items = raw_balance.get("items")
+    items = raw_items if isinstance(raw_items, list) else []
+
+    ent_rows = ent.fetch_entitlement_rows(uid)
+    active_ent_rows = [r for r in ent_rows if isinstance(r, dict) and r.get("status") != "revoked"]
+    product_ids = {
+        str(r["product_id"]) for r in active_ent_rows if r.get("product_id")
+    } | {
+        str(i["product_id"]) for i in items if isinstance(i, dict) and i.get("product_id")
+    }
+    products = ent.fetch_products(product_ids)
+    features_by_product = {
+        pid: list(p.get("features") or []) for pid, p in products.items()
+    }
+    balance = skill_balance(items, features_by_product, "speaking", ts)
+
+    speaking_kinds: list[str] = []
+    for row in active_ent_rows:
+        pid = str(row.get("product_id") or "")
+        prod = products.get(pid)
+        if prod and "speaking" in (prod.get("features") or ()):
+            speaking_kinds.append(str(prod.get("kind") or ""))
+    if not speaking_kinds:
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            pid = str(item.get("product_id") or "")
+            prod = products.get(pid)
+            if prod and "speaking" in (prod.get("features") or ()):
+                speaking_kinds.append(str(prod.get("kind") or ""))
+
+    credit_source = (
+        "class"
+        if speaking_kinds and all(k in ("class", "repractice") for k in speaking_kinds)
+        else "online"
+    )
+    return {
+        "metered": True,
+        "required": required,
+        "balance": balance,
+        "credit_source": credit_source,
+    }
+
+
 # ── charge_plan ───────────────────────────────────────────────────────────
 
 

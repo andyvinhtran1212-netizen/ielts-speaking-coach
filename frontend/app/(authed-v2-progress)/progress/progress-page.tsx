@@ -50,7 +50,7 @@ type RowState =
   | { kind: 'error'; expired: boolean; retrying?: boolean };
 
 type SkillPath =
-  | '/sessions'
+  | '/sessions/stats'
   | '/api/writing/my-essays'
   | '/api/student/skill-hub'
   | '/api/quiz/progress';
@@ -60,7 +60,7 @@ type Skill = {
 };
 
 const SKILLS: readonly Skill[] = [
-  { id: 'speaking', name: 'Speaking', path: '/sessions', query: { status: 'completed', page: '1', page_size: '5' }, build: speakingRow, href: liveHref({ href: '/speaking#history', today: null }), linkLabel: 'Lịch sử buổi luyện' },
+  { id: 'speaking', name: 'Speaking', path: '/sessions/stats', query: { limit: '1' }, build: speakingRow, href: liveHref({ href: '/speaking#history', today: null }), linkLabel: 'Lịch sử buổi luyện' },
   { id: 'writing', name: 'Writing', path: '/api/writing/my-essays', query: null, build: writingRow, href: liveHref({ href: '/writing/dashboard', today: null }), linkLabel: 'Xem bài Writing' },
   { id: 'listening', name: 'Listening', path: '/api/student/skill-hub', query: { skill: 'listening' }, build: listeningRow, href: liveHref({ href: '/listening', today: null }), linkLabel: 'Xem Listening' },
   { id: 'reading', name: 'Reading', path: '/api/student/skill-hub', query: { skill: 'reading' }, build: readingRow, href: liveHref({ href: SKILL_HUB_HREFS.reading, today: '/reading/test' }), linkLabel: 'Mở Reading' },
@@ -69,7 +69,16 @@ const SKILLS: readonly Skill[] = [
 ];
 
 const TARGET_BAND_HINT = 'Band mục tiêu giúp cá nhân hoá nhận xét bài Speaking và gợi ý luyện tập hằng ngày; thang chấm điểm IELTS không thay đổi theo mục này.';
-const BAND_OPTIONS = [{ value: '', label: 'Chưa đặt' }, ...START_BANDS.map((b) => ({ value: b, label: b }))];
+/**
+ * The choices of "Band muốn đạt". A goal saved elsewhere (a teacher can set any band up to 9)
+ * joins them, so it is shown and can be chosen again; it is never sent back from here.
+ */
+function bandOptions(savedBand: string) {
+  const saved = Number(savedBand);
+  const extra = saved > 0 && saved <= 9 && !START_BANDS.includes(savedBand) ? [savedBand] : [];
+  const bands = [...START_BANDS, ...extra].sort((a, b) => Number(a) - Number(b));
+  return [{ value: '', label: 'Chưa đặt' }, ...bands.map((b) => ({ value: b, label: b }))];
+}
 const INITIAL_ROWS: Record<SkillId, RowState> = {
   speaking: { kind: 'loading' }, writing: { kind: 'loading' }, listening: { kind: 'loading' }, reading: { kind: 'loading' }, vocab: { kind: 'loading' }, grammar: { kind: 'loading' },
 };
@@ -205,7 +214,7 @@ function GoalBlock({ me, onGoalSaved }: { me: unknown; onGoalSaved?: (profile: u
   return (
     <>
       <div className={styles.fields}>
-        <Select label="Band muốn đạt" hint={TARGET_BAND_HINT} options={BAND_OPTIONS} value={band} onChange={(value) => { setBand(value); setNote(null); }} />
+        <Select label="Band muốn đạt" hint={TARGET_BAND_HINT} options={bandOptions(saved.band)} value={band} onChange={(value) => { setBand(value); setNote(null); }} />
         <div className={styles.dateField}>
           <label htmlFor={dateId} className={styles.label}>Ngày thi dự kiến</label>
           <input
