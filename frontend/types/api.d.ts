@@ -11005,9 +11005,8 @@ export interface paths {
         /**
          * Admin List Dictation Reports
          * @description Admin: list dictation sessions (newest first), filter theo external test
-         *     id và/hoặc học viên (user_query ilike email/tên). Mỗi item kèm danh tính
-         *     học viên (audit 2026-07-17: list từng trả user_id trần — admin không biết
-         *     "học viên nào"). Returns {items, total, limit, offset}.
+         *     id và/hoặc học viên (user_query accent-insensitive email/tên). Mỗi item kèm
+         *     danh tính học viên (audit 2026-07-17). Returns {items, total, limit, offset}.
          */
         get: operations["admin_list_dictation_reports_admin_listening_dictation_reports_get"];
         put?: never;
