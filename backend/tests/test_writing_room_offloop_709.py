@@ -52,7 +52,10 @@ class _LoopGate:
         deadline = time.monotonic() + 2.0
         while not self.entered.is_set():
             if task.done():
-                return await task
+                res = await task
+                assert self.tids, "Expected at least one recorded thread hit"
+                assert all(tid != self.loop_tid for _lbl, tid in self.tids), self.tids
+                return res
             assert time.monotonic() < deadline, "Sync call never entered worker thread"
             await asyncio.sleep(0.005)
         # Sibling coroutine runs freely while the worker thread is blocked.

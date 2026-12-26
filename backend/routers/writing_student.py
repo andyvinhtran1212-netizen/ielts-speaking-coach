@@ -2128,7 +2128,7 @@ def _save_draft_and_transition_sync(
     }
     try:
         if use_revision:
-            # Off the event loop; the revision check keeps the order safe.
+            # The revision check stays inside the same single write statement off-loop.
             saved = _write_draft_revision(payload, base_updated_at)
         else:
             r = (
@@ -2235,7 +2235,7 @@ async def upsert_my_draft(
         str(assignment_id),
         student_id,
         body.draft_text,
-        use_revision=("base_updated_at" in body.model_fields_set),
+        use_revision="base_updated_at" in body.model_fields_set,
         base_updated_at=body.base_updated_at,
     )
 
@@ -2328,6 +2328,81 @@ def _handle_lost_submit_race_sync(
         f"Không thể nộp — trạng thái bài là '{cur}' "
         f"(có thể đã được nộp ở tab khác).",
     )
+
+
+def _claim_schedule_and_cleanup_sync(
+    *,
+    assignment_id: str,
+    student_id: str,
+    essay_id: str,
+    claim_payload: dict,
+    level: int,
+    grading_tier: str,
+    eta_default,
+    credit_hold,
+) -> tuple[str, str | None, int | None]:
+    """Run SAGA 2 (claim + recovery) and SAGA 3 (schedule + draft cleanup) atomically off-loop."""
+    claim_recovered = False
+    claim_resp = None
+    try:
+        claim_resp = _claim_assignment_for_submit_sync(
+            assignment_id=assignment_id,
+            student_id=student_id,
+            claim_payload=claim_payload,
+        )
+    except Exception as exc:
+        logger.error(
+            "[writing-student] atomic claim+link failed "
+            "essay=%s assignment=%s: %s",
+            essay_id, assignment_id, exc,
+        )
+        recovered = _recover_claim_after_transport_error(
+            assignment_id=assignment_id,
+            student_id=student_id,
+            essay_id=essay_id,
+        )
+        if not recovered:
+            _rollback_orphan_essay(essay_id)
+            return ("transport_error", None, None)
+        logger.warning(
+            "[writing-student] recovered committed claim after transport "
+            "error assignment=%s essay=%s",
+            assignment_id, essay_id,
+        )
+        claim_recovered = True
+
+    if not claim_recovered and not claim_resp.data:
+        logger.warning(
+            "[writing-student] submit lost race, rolling back "
+            "essay=%s assignment=%s",
+            essay_id, assignment_id,
+        )
+        _rollback_orphan_essay(essay_id)
+        return ("lost_race", None, None)
+
+    job_id = None
+    eta = eta_default
+    try:
+        job_info = essay_service.schedule_grading_job(
+            essay_id=essay_id,
+            analysis_level=level,
+            selected_model=essay_service.default_grading_model(level),
+            grading_tier=grading_tier,
+        )
+        job_id = job_info["job_id"]
+        eta = job_info["eta_seconds"]
+    except Exception as exc:
+        logger.error(
+            "[writing-student] schedule grading job failed "
+            "essay=%s: %s — assignment is linked, manual regrade required",
+            essay_id, exc,
+        )
+        if credit_hold is not None:
+            logger.warning("[credits] decision=hold_without_job essay=%s reservation=%s",
+                           essay_id, credit_hold.reservation_id)
+
+    _delete_draft_best_effort_sync(assignment_id)
+    return ("claimed", job_id, eta)
 
 
 def _delete_draft_best_effort_sync(assignment_id: str) -> None:
@@ -2573,72 +2648,49 @@ async def submit_my_assignment(
                 course_ids=credit_plan.course_ids, kinds=credit_plan.kinds,
                 credit_source=credit_plan.credit_source,
             )
+        except asyncio.CancelledError:
+            try:
+                await asyncio.shield(asyncio.to_thread(_rollback_orphan_essay, essay_id))
+            except Exception:
+                pass
+            raise
         except _CREDIT_ERRORS as exc:
             await asyncio.to_thread(_rollback_orphan_essay, essay_id)
             raise _writing_credit_http_error(exc) from None
 
-    # SAGA 2 — atomic claim + link in a single UPDATE.  The `.in_()`
-    # filter on the current status is the "did I win the race" gate;
-    # an empty `data` response means another tab beat us.
+    # SAGA 2 + SAGA 3 — atomic claim+link, grading schedule, and draft cleanup
+    # in one worker-thread call so cancellation cannot split claim from schedule.
     now_iso = datetime.now(timezone.utc).isoformat()
-    claim_recovered = False
-    try:
-        claim_payload = {
-            "status":         "submitted",
-            "submitted_at":   now_iso,
-            "auto_submitted": auto_submitted_flag,
-            "essay_id":       essay_id,
-        }
-        if body.request_id is not None:
-            claim_payload.update({
-                "student_submit_request_id": str(body.request_id),
-                "student_submit_text_sha256": submit_text_sha256,
-            })
-        claim_resp = await asyncio.to_thread(
-            _claim_assignment_for_submit_sync,
-            assignment_id=str(assignment_id),
-            student_id=student_id,
-            claim_payload=claim_payload,
-        )
-    except Exception as exc:
-        # The UPDATE round-trip itself blew up — this may be a transient DB
-        # failure OR a committed update whose response was lost. Read canonical
-        # state before deciding whether orphan rollback is safe.
-        logger.error(
-            "[writing-student] atomic claim+link failed "
-            "essay=%s assignment=%s: %s",
-            essay_id, assignment_id, exc,
-        )
-        recovered = await asyncio.to_thread(
-            _recover_claim_after_transport_error,
-            assignment_id=assignment_id,
-            student_id=student_id,
-            essay_id=essay_id,
-        )
-        if not recovered:
-            await credits.release_if_open(credit_hold, "request_failed")
-            await asyncio.to_thread(_rollback_orphan_essay, essay_id)
-            raise HTTPException(500, "Không nộp được bài. Vui lòng thử lại.")
-        logger.warning(
-            "[writing-student] recovered committed claim after transport "
-            "error assignment=%s essay=%s",
-            assignment_id, essay_id,
-        )
-        claim_recovered = True
+    claim_payload = {
+        "status":         "submitted",
+        "submitted_at":   now_iso,
+        "auto_submitted": auto_submitted_flag,
+        "essay_id":       essay_id,
+    }
+    if body.request_id is not None:
+        claim_payload.update({
+            "student_submit_request_id": str(body.request_id),
+            "student_submit_text_sha256": submit_text_sha256,
+        })
 
-    if not claim_recovered and not claim_resp.data:
-        # Lost the race (or the row drifted out of an active state
-        # between resolve and claim).  Roll the orphan essay back so
-        # the moderation queue isn't poisoned by a row that points
-        # at no assignment.  Then re-fetch fresh status so the
-        # student sees what happened.
-        logger.warning(
-            "[writing-student] submit lost race, rolling back "
-            "essay=%s assignment=%s",
-            essay_id, assignment_id,
-        )
+    outcome, job_id, eta = await asyncio.to_thread(
+        _claim_schedule_and_cleanup_sync,
+        assignment_id=str(assignment_id),
+        student_id=student_id,
+        essay_id=essay_id,
+        claim_payload=claim_payload,
+        level=level,
+        grading_tier=grading_tier,
+        eta_default=row_info.get("eta_seconds"),
+        credit_hold=credit_hold,
+    )
+
+    if outcome == "transport_error":
         await credits.release_if_open(credit_hold, "request_failed")
-        await asyncio.to_thread(_rollback_orphan_essay, essay_id)
+        raise HTTPException(500, "Không nộp được bài. Vui lòng thử lại.")
+
+    if outcome == "lost_race":
+        await credits.release_if_open(credit_hold, "request_failed")
         try:
             return await asyncio.to_thread(
                 _handle_lost_submit_race_sync,
@@ -2655,53 +2707,12 @@ async def submit_my_assignment(
                 "Không thể nộp — trạng thái bài là 'unknown' "
                 "(có thể đã được nộp ở tab khác).",
             )
-        raise HTTPException(
-            409,
-            "Không thể nộp — trạng thái bài là 'unknown' "
-            "(có thể đã được nộp ở tab khác).",
-        )
 
-    # SAGA 3 — schedule grading AFTER the link is committed. Failure
-    # here does NOT fail the request: assignment is correctly linked
-    # to a real essay row, the student sees "submitted", and admin
-    # can manually re-queue grading via the existing admin tools.
-    # This is the load-bearing trade-off of the SAGA: we'd rather
-    # leave the student in a "graded later" limbo than refuse the
-    # submission after they've already lost their typed essay.
-    job_id  = None
-    eta     = row_info.get("eta_seconds")
-    try:
-        job_info = await asyncio.to_thread(
-            essay_service.schedule_grading_job,
-            essay_id       = essay_id,
-            analysis_level = level,
-            selected_model = essay_service.default_grading_model(level),
-            grading_tier   = grading_tier,
-        )
-        job_id = job_info["job_id"]
-        eta    = job_info["eta_seconds"]
+    if job_id is not None:
         background_tasks.add_task(
             essay_service._bg_grade_essay,
             essay_id, job_id,
         )
-    except Exception as exc:
-        logger.error(
-            "[writing-student] schedule grading job failed "
-            "essay=%s: %s — assignment is linked, manual regrade required",
-            essay_id, exc,
-        )
-        if credit_hold is not None:
-            # CR+SA nit 1 on 9d69881a: the credit stays held with no job. An
-            # admin re-queue within the TTL commits it; otherwise the expiry
-            # sweep refunds it and that later grade is free. Logged so the
-            # two can be reconciled.
-            logger.warning("[credits] decision=hold_without_job essay=%s reservation=%s",
-                           essay_id, credit_hold.reservation_id)
-
-    # Delete the draft now that it's been promoted to an essay.
-    # Best-effort — a stale draft after submit is recoverable, but
-    # showing it in the dashboard would be confusing.
-    await asyncio.to_thread(_delete_draft_best_effort_sync, str(assignment_id))
 
     return {
         "essay_id":      essay_id,

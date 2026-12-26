@@ -126,7 +126,7 @@ class _FakeDB:
 
 
 def test_submit_my_assignment_keeps_loop_responsive_and_preserves_saga_order(monkeypatch):
-    db = _FakeDB(sleep_s=0.3)
+    db = _FakeDB(sleep_s=0.0)
     app = FastAPI()
     app.include_router(ws.router)
 
@@ -176,7 +176,11 @@ def test_submit_my_assignment_keeps_loop_responsive_and_preserves_saga_order(mon
                     headers={"Authorization": "Bearer tok"},
                 )
             )
+            deadline = time.monotonic() + 2.0
             while not entered_create.is_set():
+                if submit_task.done():
+                    break
+                assert time.monotonic() < deadline, "create_essay_row_only was never entered"
                 await asyncio.sleep(0.005)
             await asyncio.sleep(0.01)
             sibling_finished.set()
@@ -288,5 +292,52 @@ def test_submit_my_assignment_lost_race_raises_409_when_not_replayable(monkeypat
 
     res = asyncio.run(_run())
     assert res.status_code == 409, res.text
+    assert rolled_back == [EID]
+    assert scheduled == []
+
+
+def test_submit_my_assignment_cancel_during_credit_reserve_rolls_back_orphan(monkeypatch):
+    db = _FakeDB(sleep_s=0.0)
+    app = FastAPI()
+    app.include_router(ws.router)
+    rolled_back: list[str] = []
+    scheduled: list[str] = []
+
+    monkeypatch.setattr(ws, "supabase_admin", db)
+    monkeypatch.setattr(ws, "get_supabase_user", AsyncMock(return_value={"id": UID, "user_metadata": {}}))
+    monkeypatch.setattr(ws, "fetch_linked_student", lambda *_a: {"id": SID, "user_id": UID, "full_name": "Lan"})
+    monkeypatch.setattr(ws.activation_gate, "ensure_account_active", lambda _u: None)
+    monkeypatch.setattr(ws, "get_user_access_code_permissions", lambda _u: ["writing"])
+    monkeypatch.setattr(ws, "student_has_writing_assignment", lambda _s: True)
+    monkeypatch.setattr(ws, "_require_class_accepts_work", lambda _a: None)
+    monkeypatch.setattr(ws, "_assignment_grading_tier", lambda _a: "standard")
+    monkeypatch.setattr(ws, "bind_owned_attempt", lambda *_a, **_k: None)
+    from types import SimpleNamespace
+    monkeypatch.setattr(
+        credits, "acharge_plan",
+        AsyncMock(return_value=SimpleNamespace(metered=True, course_ids=["c-1"], kinds=["writing"], credit_source="course")),
+    )
+    monkeypatch.setattr(ws.essay_service, "create_essay_row_only", lambda **_k: {"essay_id": EID, "eta_seconds": 30})
+    monkeypatch.setattr(ws.essay_service, "schedule_grading_job", lambda **k: scheduled.append(k["essay_id"]) or {"job_id": JID})
+    monkeypatch.setattr(ws, "_rollback_orphan_essay", lambda eid: rolled_back.append(eid))
+
+    async def _cancel_reserve(*_a, **_k):
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(ws.essay_service, "reserve_writing_credit", _cancel_reserve)
+
+    async def _run():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return await client.post(
+                f"/api/writing/my-assignments/{AID}/submit",
+                json={"essay_text": db.draft_text},
+                headers={"Authorization": "Bearer tok"},
+            )
+
+    try:
+        asyncio.run(_run())
+    except asyncio.CancelledError:
+        pass
     assert rolled_back == [EID]
     assert scheduled == []
