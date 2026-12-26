@@ -115,7 +115,7 @@ def test_listening_safe_extra_keeps_allowlisted_shapes_and_drops_bad_keys_or_val
         "api_request_id": valid_uuid,
         "api_ref": valid_fb_id,
         "digest": "1984321098",
-        "filename": "/_next/static/chunks/app/layout-1a2b3c.js",
+        "filename": "next_static_script",
     }
 
     # Verify migration-stats reads Listening's kept implementation/release instead of untagged.
@@ -299,3 +299,39 @@ def test_malformed_urls_filename_bounds_control_chars_request_id_and_error_prefi
     assert resp3.status_code == 200
     assert fake.rows[0]["message"] == "Listening client error: TypeError"
     assert fake.rows[0]["request_id"] == valid_fb_id
+
+
+def test_right_shape_but_unknown_client_text_is_never_stored(client):
+    """Synthetic strings that pass every shape check must still be dropped."""
+    http, fake = client
+    resp = http.post(
+        "/api/error-logs",
+        json={
+            "message": "SyntheticLearnerError: synthetic",
+            "url": "/listening/tests",
+            "extra": {
+                "type": "synthetic_learner_name",
+                "filename": "/_next/static/synthetic-learner-name.js",
+                "implementation": "next",
+            },
+        },
+    )
+    assert resp.status_code == 200
+    row = fake.rows[0]
+    assert "synthetic" not in json.dumps(row).lower()
+    assert row["message"] == "Listening client error"
+    assert row["extra"] == {"implementation": "next", "filename": "next_static_script"}
+
+
+@pytest.mark.parametrize("event_type", sorted(mod._LISTENING_EVENT_TYPES))
+def test_known_event_types_stay_traceable(event_type):
+    assert mod._listening_safe_extra({"type": event_type}) == {"type": event_type}
+
+
+def test_known_messages_stay_traceable():
+    assert mod._listening_safe_message("Uncaught TypeError: x") == "Listening client error: TypeError"
+    assert (
+        mod._listening_safe_message("MOCK/LISTENING: no answer save has reached the server")
+        == "Listening client error: no_answer_save_reached_server"
+    )
+    assert mod._listening_safe_message("MOCK/LISTENING: synthetic") == "Listening client error"

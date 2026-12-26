@@ -105,7 +105,29 @@ class ErrorReportRequest(BaseModel):
 
 _ALLOWED_LEVELS = ("error", "warning", "info")
 
-_LISTENING_EXTRA_TYPE_RE = re.compile(r"^[a-z]+(?:_[a-z0-9]+)+$")
+# Fixed vocabularies: a value that merely has the right shape is still client text.
+_LISTENING_EVENT_TYPES = frozenset({
+    "auth_signout_revoke_failed",
+    "core_player_legacy_retired",
+    "learner_frame_profile_failed",
+    "review_notes_load_failed",
+    "review_v2_profile_failed",
+    "route_script_load_failed",
+    "supabase_runtime_bootstrap_failed",
+    "unhandled_promise_rejection",
+})
+_LISTENING_ERROR_NAMES = frozenset({
+    "AbortError", "AggregateError", "ChunkLoadError", "DOMException", "DataCloneError",
+    "EvalError", "HydrationError", "InvalidStateError", "NetworkError", "NotAllowedError",
+    "NotFoundError", "NotReadableError", "NotSupportedError", "QuotaExceededError",
+    "RangeError", "ReferenceError", "SecurityError", "SyntaxError", "TimeoutError",
+    "TypeError", "URIError",
+})
+# Messages written by our own code, matched whole and stored as a constant.
+_LISTENING_KNOWN_MESSAGES = {
+    "MOCK/LISTENING: no answer save has reached the server": "no_answer_save_reached_server",
+}
+_LISTENING_FILENAME_GROUP = "next_static_script"
 _LISTENING_HEX_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 _LISTENING_UUID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
@@ -115,7 +137,7 @@ _LISTENING_DIGEST_RE = re.compile(r"^[0-9]{1,20}$")
 _LISTENING_FILENAME_RE = re.compile(r"^/_next/static/[A-Za-z0-9/_.-]+\.js$")
 _LISTENING_SEG_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _LISTENING_ERROR_NAME_RE = re.compile(
-    r"^([A-Z][A-Za-z]{1,39}(?:Error|Exception))(?=:|\s|$)"
+    r"^(?:Uncaught (?:\(in promise\) )?)?([A-Z][A-Za-z]{1,39})(?=:|\s|$)"
 )
 _LISTENING_IMPLEMENTATIONS = frozenset({"next", "legacy"})
 _LISTENING_ENVIRONMENTS = frozenset({"production", "staging", "preview", "development"})
@@ -211,7 +233,7 @@ def _listening_safe_extra(extra: object) -> dict[str, str | int] | None:
     safe: dict[str, str | int] = {}
     for key, value in extra.items():
         if key == "type":
-            if isinstance(value, str) and len(value) <= 64 and _LISTENING_EXTRA_TYPE_RE.fullmatch(value):
+            if isinstance(value, str) and value in _LISTENING_EVENT_TYPES:
                 safe[key] = value
         elif key == "implementation":
             if isinstance(value, str) and value in _LISTENING_IMPLEMENTATIONS:
@@ -233,9 +255,8 @@ def _listening_safe_extra(extra: object) -> dict[str, str | int] | None:
                 safe[key] = value
         elif key == "filename":
             if isinstance(value, str):
-                cleaned = _clean_next_static_filename(value)
-                if cleaned is not None:
-                    safe[key] = cleaned
+                if _clean_next_static_filename(value) is not None:
+                    safe[key] = _LISTENING_FILENAME_GROUP
     return safe or None
 
 
@@ -267,8 +288,11 @@ def _listening_route_pattern(url: str | None) -> str:
 
 
 def _listening_safe_message(message: str | None) -> str:
+    known = _LISTENING_KNOWN_MESSAGES.get(message or "")
+    if known:
+        return f"Listening client error: {known}"
     match = _LISTENING_ERROR_NAME_RE.match(message or "")
-    if match:
+    if match and match.group(1) in _LISTENING_ERROR_NAMES:
         return f"Listening client error: {match.group(1)}"
     return "Listening client error"
 
