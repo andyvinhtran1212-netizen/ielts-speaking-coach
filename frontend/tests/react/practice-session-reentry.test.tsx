@@ -1,7 +1,7 @@
 // SPEAKING-ROOM-REENTRY-1: coming back to a Speaking session page. The real
 // public controller and page shell run; only the session read is supplied.
 import { readFileSync } from 'node:fs';
-import { Activity, Fragment, StrictMode } from 'react';
+import { Activity, StrictMode } from 'react';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -23,11 +23,12 @@ vi.mock('@/lib/practice-session-bootstrap.mjs', async (original) => ({
   loadPracticeBootstrap: vi.fn(async () => { if (runtime.bootstrap instanceof Error) throw runtime.bootstrap; return runtime.bootstrap; }),
 }));
 
-// The room chunk: real by default, held or refused by a test that needs it.
-vi.mock('@/app/(authed-practice)/practice/session/practice-exam-room-frame', async (original) => {
-  const real = await original<any>();
-  await runtime.frame;
-  return real;
+// The room chunk is always the real one. A test that needs it late holds the boot's wait for it:
+// holding the module itself is not steady, since the page asks for it twice at the same time and
+// Vitest may give the second request the real module while a mock factory is still waiting.
+vi.mock('@/lib/request-with-timeout.mjs', async (original) => {
+  const real = await original<typeof import('@/lib/request-with-timeout.mjs')>();
+  return { ...real, withDeadline: (work: any, options?: any) => real.withDeadline(Promise.all([work, runtime.frame]).then(([value]) => value), options) };
 });
 
 const script = readFileSync('public/js/practice.js', 'utf8');
@@ -41,6 +42,7 @@ const submit = vi.fn();
 const reportError = vi.fn();
 
 beforeEach(() => {
+  runtime.frame = null;
   window.sessionStorage.clear();
   window.localStorage.clear();
   replace.mockReset(); reload.mockReset(); submit.mockReset();
@@ -86,30 +88,26 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function Page({ mode, strict = true }: { mode: 'visible' | 'hidden'; strict?: boolean }) {
-  const Mode = strict ? StrictMode : Fragment;
+function Page({ mode }: { mode: 'visible' | 'hidden' }) {
   return (
-    <Mode><AuthProvider><Activity mode={mode}>
+    <StrictMode><AuthProvider><Activity mode={mode}>
       {/* @ts-ignore: the site menu is a custom element. */}
       <aver-chrome />
       <PracticePageShell player={player.controller} />
       <PracticeFullTestBridge />
       <PracticeSessionBoot />
-    </Activity></AuthProvider></Mode>
+    </Activity></AuthProvider></StrictMode>
   );
 }
 const menu = () => document.querySelector<HTMLElement>('aver-chrome')!;
 const state = () => player.controller.getStateSnapshot();
 const roomOff = () => { win().__AVER_RUNTIME_CONFIG__ = { examRoomSurfaces: [] }; };
 
-// First in the file: the module factory above waits for `runtime.frame` once.
-// Not strict: its replayed effect asks for the chunk twice at the same time, and while a
-// factory is waiting Vitest may hand the second request the real module.
 it('room on: the old menu is gone before the room arrives and the player waits for the room', async () => {
   let arrive = () => {};
   runtime.frame = new Promise<void>((resolve) => { arrive = resolve; });
   const init = vi.spyOn(win().PracticeApp, 'init');
-  render(<Page mode="visible" strict={false} />);
+  render(<Page mode="visible" />);
   expect(menu().style.display).toBe('none');
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
   expect(init).not.toHaveBeenCalled();
