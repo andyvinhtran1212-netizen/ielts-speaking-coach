@@ -6,6 +6,7 @@ import { signOutFromShell } from '@/lib/auth/shell-sign-out';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
 
 import { ThemeChoiceGroup } from '../theme-choice';
+import { showsEmailLine } from './account-name';
 import { useLearnerShellPanel } from './learner-panel';
 import { ACCOUNT_LINKS, ADMIN_SWITCH, INSTRUCTOR_SWITCH } from './learner-sections';
 import styles from './learner-shell.module.css';
@@ -128,7 +129,7 @@ export function AccountMenu({ user, canSwitchToAdmin, canSwitchToInstructor = fa
             <div className={styles.accountHead}>
               <p className={styles.accountName}>{user.name}</p>
               {canSwitchToAdmin ? <span className={styles.adminTag}>Admin</span> : null}
-              <p className={styles.accountEmail}>{user.email}</p>
+              {showsEmailLine(user) ? <p className={styles.accountEmail}>{user.email}</p> : null}
             </div>
             <ul className={styles.accountList}>
               {ACCOUNT_LINKS.map((link) => (

@@ -8,6 +8,7 @@ import { cx } from '../cx';
 import { Icon } from '../icon/icon';
 import { ThemeChoiceGroup } from '../theme-choice';
 import { ThemeMenu } from '../theme-menu';
+import { showsEmailLine } from './account-name';
 import {
   ENV_LABEL, LEARNER_VIEW_HREF, ROLE_LABEL, STAFF_HOME,
   type StaffEnvironment, type StaffRole, type StaffRoleSwitch, type StaffUser,
@@ -83,7 +84,7 @@ function StaffAccountMenu({
         <div id={menuId} className={styles.accountMenu} data-account-menu="" role="dialog" aria-label="Tài khoản">
           <div className={styles.accountHead}>
             <p className={styles.accountName}>{user.name}</p>
-            <p className={styles.accountEmail}>{user.email}</p>
+            {showsEmailLine(user) ? <p className={styles.accountEmail}>{user.email}</p> : null}
           </div>
           <ul className={styles.accountList}>
             <li className={styles.phoneOnly}><a href={LEARNER_VIEW_HREF} className={styles.accountItem}>Xem như học viên</a></li>

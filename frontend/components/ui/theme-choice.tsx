@@ -24,21 +24,23 @@ export function ThemeChoiceGroup({ legend = 'Giao diện', className }: ThemeCho
   return (
     <fieldset className={cx(styles.group, className)}>
       <legend className={styles.legend}>{legend}</legend>
-      <div className={styles.segments}>
-        {THEME_CHOICES.map((option) => (
-          <label key={option.id} className={styles.segment}>
-            <input
-              type="radio"
-              name={name}
-              value={option.id}
-              checked={choice === option.id}
-              onChange={() => setChoice(option.id)}
-              className={styles.radio}
-            />
-            <Icon name={option.icon} size={16} />
-            {option.label}
-          </label>
-        ))}
+      <div className={styles.segmentsBox}>
+        <div className={styles.segments}>
+          {THEME_CHOICES.map((option) => (
+            <label key={option.id} className={styles.segment}>
+              <input
+                type="radio"
+                name={name}
+                value={option.id}
+                checked={choice === option.id}
+                onChange={() => setChoice(option.id)}
+                className={styles.radio}
+              />
+              <Icon name={option.icon} size={16} className={styles.segmentIcon} />
+              {option.label}
+            </label>
+          ))}
+        </div>
       </div>
       {choice === 'system' ? <p className={styles.note}>Máy đang đặt {DEVICE_WORD[device]}.</p> : null}
     </fieldset>

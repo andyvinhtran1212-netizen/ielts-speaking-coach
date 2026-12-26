@@ -56,9 +56,12 @@
 /* Radio group variant. */
 .group { margin: 0; padding: 0; border: 0; min-width: 0; }
 .legend { padding: 0; margin-bottom: var(--av2-space-4); font-weight: var(--av2-fw-strong); }
+/* One control, one row: measured on its own box, because it sits in a 288px menu as well as on a page. */
+.segmentsBox { container-type: inline-size; }
 .segments {
   display: inline-flex;
-  flex-wrap: wrap;
+  max-width: 100%;
+  box-sizing: border-box;
   border: var(--av2-rule-w) solid var(--av2-ink);
   border-radius: var(--av2-radius);
 }
@@ -77,6 +80,12 @@
   cursor: pointer;
 }
 .segment:last-child { border-right: 0; }
+/* Too narrow for three icons and full padding: drop the icons, keep the words. */
+@container (max-width: 311.98px) {
+  .segments { display: flex; }
+  .segment { flex: 1 1 auto; justify-content: center; padding: 0 var(--av2-space-4); text-align: center; }
+  .segment .segmentIcon { display: none; }
+}
 .segment:has(.radio:checked) { background: var(--av2-ink); color: var(--av2-paper); }
 .segment:has(.radio:focus-visible) { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); z-index: 1; }
 .radio {
