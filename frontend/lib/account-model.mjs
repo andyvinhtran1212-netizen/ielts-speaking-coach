@@ -105,12 +105,18 @@ export function normalizeMyCourses(raw) {
   const bySkill = bySkillRaw && int(bySkillRaw.writing) !== null && int(bySkillRaw.speaking) !== null
     ? { writing: int(bySkillRaw.writing), speaking: int(bySkillRaw.speaking) }
     : null;
+  const total = int(credits.total);
   return {
     online: rows.filter((c) => c.kind === 'online').sort(byUrgency),
     // `kind: null` is G04's class membership or a legacy class code: a class
     // course, never an online purchase (online rows always carry `kind`).
     classes: rows.filter((c) => c.kind === 'class' || c.kind === 'repractice' || c.kind === null).sort(byUrgency),
-    total: int(credits.total),
+    total,
+    // Nothing this learner has was ever given credits, so a printed 0 would read
+    // as "used up" (0063 FR-024). Revoked rows count, and an absent field is not
+    // null: both keep the number.
+    noCreditSource: total === 0 && raw.items.length > 0
+      && raw.items.every((row) => row?.kind === null && row.credits === null),
     byKind: { online: int(byKind.online), class: int(byKind.class) },
     bySkill,
     contentVisibleUntil: typeof raw.content_visible_until === 'string' ? raw.content_visible_until : null,
