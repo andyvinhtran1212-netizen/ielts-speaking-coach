@@ -189,6 +189,7 @@ export function normalizeListeningResume(payload) {
     renderer_affinity: rendererAffinity,
     // LISTENLEASE-0105 FR-009: a guarded attempt must always open in the guard-aware room.
     write_guarded: attempt.write_guarded === true,
+    ...('server_now' in attempt ? { server_now: attempt.server_now } : {}),
     ...('attempt_purpose' in attempt ? { attempt_purpose: attempt.attempt_purpose } : {}),
     ...('mock_sitting_id' in attempt ? { mock_sitting_id: attempt.mock_sitting_id } : {}),
     ...('paper_revision' in attempt ? { paper_revision: attempt.paper_revision } : {}),
@@ -217,6 +218,25 @@ export function listeningAnswersFromRows(rows) {
   return answers;
 }
 
+/**
+ * Exact server-stored `user_answer` per question for CAS `base_value` tracking.
+ * Unlike `listeningAnswersFromRows` (which omits cleared `""` rows so the UI
+ * counts them as unanswered), `fn_upsert_listening_answer_cas` persists cleared
+ * rows with `user_answer: ""` and compares via `IS DISTINCT FROM` (`"" != NULL`).
+ * @param {Array<{ q_num?: unknown, user_answer?: unknown }> | null | undefined} rows
+ * @returns {Map<number, string>}
+ */
+export function listeningStoredValuesFromRows(rows) {
+  const stored = new Map();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const qNum = Number(row?.q_num);
+    if (!Number.isInteger(qNum) || qNum < 1 || qNum > 40) continue;
+    if (row?.user_answer === null || row?.user_answer === undefined) continue;
+    stored.set(qNum, String(row.user_answer));
+  }
+  return stored;
+}
+
 export function listeningQuestions(test) {
   const rows = [];
   for (const section of test?.sections || []) {
@@ -240,10 +260,11 @@ export function isPracticeListeningTest(test) {
   return ['mini', 'drill', 'practice'].includes(String(test?.test_type || 'full'));
 }
 
-export function listeningResumeOffsetSeconds(startedAt, now = Date.now()) {
+export function listeningResumeOffsetSeconds(startedAt, now = Date.now(), offsetMs = 0) {
   const started = Date.parse(String(startedAt || ''));
   if (!Number.isFinite(started)) throw new Error('invalid-listening-start-time');
-  return Math.max(0, Math.floor((now - started) / 1000));
+  const serverNow = now + (Number.isFinite(offsetMs) ? offsetMs : 0);
+  return Math.max(0, Math.floor((serverNow - started) / 1000));
 }
 
 /** @param {string | null | undefined} from @param {string | null | undefined} [sittingId] */
@@ -302,6 +323,8 @@ export function createListeningSaveCoordinator({
   const retryResolvers = new Map();
   const inflight = new Map();
   const inflightGenerations = new Map();
+  const activeWrites = new Map();
+  const needsConfirmAfterOlder = new Set();
   const confirmedGenerations = new Map();
   const statuses = new Map();
   const listeners = new Set();
@@ -328,13 +351,32 @@ export function createListeningSaveCoordinator({
     writeChain = run.then(() => undefined, () => undefined);
     return run;
   };
+  // Writes on the wire, not those still waiting in the chain. Only a keepalive
+  // write can overtake another one.
+  const hasActiveWrite = (qNum, matches) => {
+    for (const entry of activeWrites.get(qNum) || []) if (matches(entry)) return true;
+    return false;
+  };
+  const send = async (qNum, generation, keepalive) => {
+    const entry = { generation };
+    if (!activeWrites.has(qNum)) activeWrites.set(qNum, new Set());
+    activeWrites.get(qNum).add(entry);
+    try {
+      return await boundedExamSave((signal) => save(qNum, values.get(qNum) || '', { keepalive, signal }), requestTimeoutMs);
+    } finally {
+      const writes = activeWrites.get(qNum);
+      writes?.delete(entry);
+      if (writes?.size === 0) activeWrites.delete(qNum);
+    }
+  };
 
   async function persist(qNum, generation, attempt = 0, keepalive = false) {
     if (disposed || generations.get(qNum) !== generation) return null;
     cancelTimer(retryTimers, qNum);
+    needsConfirmAfterOlder.delete(qNum);
     const operation = () => {
       if ((!keepalive && disposed) || generations.get(qNum) !== generation) return null;
-      return boundedExamSave((signal) => save(qNum, values.get(qNum) || '', { keepalive, signal }), requestTimeoutMs);
+      return send(qNum, generation, keepalive);
     };
     // A pagehide keepalive is the fail-safe for a regular request the browser
     // may cancel during unload, so it must leave immediately instead of waiting
@@ -344,7 +386,12 @@ export function createListeningSaveCoordinator({
     inflightGenerations.set(qNum, generation);
     try {
       const result = await promise;
-      if (generations.get(qNum) === generation) {
+      if (generations.get(qNum) === generation && !disposed && hasActiveWrite(qNum, (entry) => entry.generation < generation)) {
+        // An older value is still on its way and could land after this one: keep
+        // the question open, and send the newest value again once it is over.
+        needsConfirmAfterOlder.add(qNum);
+        setStatus(qNum, 'pending');
+      } else if (generations.get(qNum) === generation) {
         confirmedGenerations.set(qNum, generation);
         setStatus(qNum, null);
       }
@@ -367,6 +414,10 @@ export function createListeningSaveCoordinator({
       return null;
     } finally {
       if (inflight.get(qNum) === promise) inflight.delete(qNum);
+      const newest = generations.get(qNum);
+      if (!disposed && needsConfirmAfterOlder.has(qNum) && !hasActiveWrite(qNum, (entry) => entry.generation <= newest)) {
+        void persist(qNum, newest);
+      }
     }
   }
 
@@ -376,6 +427,7 @@ export function createListeningSaveCoordinator({
     values.set(normalizedQ, String(value ?? ''));
     const generation = (generations.get(normalizedQ) || 0) + 1;
     generations.set(normalizedQ, generation);
+    needsConfirmAfterOlder.delete(normalizedQ);
     setStatus(normalizedQ, 'pending');
     cancelTimer(debounceTimers, normalizedQ);
     cancelTimer(retryTimers, normalizedQ);
@@ -449,6 +501,7 @@ export function createListeningSaveCoordinator({
     for (const qNum of retryTimers.keys()) cancelTimer(retryTimers, qNum);
     debounceTimers.clear();
     retryTimers.clear();
+    needsConfirmAfterOlder.clear();
     listeners.clear();
   }
 
@@ -490,7 +543,35 @@ export function listeningAudioPolicy(test, context = {}) {
 }
 
 export const LISTENING_SUBMIT_AUTO_RETRIES = 3;
-export const LISTENING_ABANDONED_MESSAGE = 'This attempt was abandoned and was not submitted.';
+export const LISTENING_ABANDONED_MESSAGE =
+  'Lượt làm này đã bị huỷ nên không nộp được. Hãy mở lại bài để làm lượt mới.';
+
+/**
+ * Fixed learner-facing Vietnamese copy for terminal/manual Listening submit
+ * failures so raw backend details (such as English Black Eye errors) are never
+ * shown directly.
+ *
+ * @param {unknown} status
+ * @returns {string}
+ */
+export function listeningSubmitCopy(status) {
+  const code = typeof status === 'number' || (typeof status === 'string' && status.trim() !== '')
+    ? Number(status)
+    : NaN;
+  if (code === 410) {
+    return 'Lượt làm này đã quá 24 giờ nên không nộp được nữa (mã 410). Hãy mở lại bài để làm lượt mới.';
+  }
+  if (code === 404) {
+    return 'Không tìm thấy lượt làm này trên máy chủ (mã 404). Hãy mở lại bài từ danh sách.';
+  }
+  if (code === 403) {
+    return 'Bạn không còn quyền nộp bài này, ví dụ lớp đã lưu trữ (mã 403). Hãy hỏi giáo viên.';
+  }
+  if (Number.isInteger(code) && code >= 400 && code <= 499) {
+    return `Máy chủ chưa nhận bài nộp (mã ${code}). Hãy bấm Thử lại; nếu vẫn lỗi, chụp màn hình gửi giáo viên.`;
+  }
+  return 'Máy chủ chưa nhận bài nộp. Hãy bấm Thử lại; nếu vẫn lỗi, chụp màn hình gửi giáo viên.';
+}
 
 /**
  * EXAMLISTENT-0070 FR-010: submit state (EXAMROOM-0066 FR-034) derived from
@@ -510,7 +591,7 @@ export const LISTENING_ABANDONED_MESSAGE = 'This attempt was abandoned and was n
  *
  * Listening never closes an attempt on a timer, so 'closed_unconfirmed' and
  * 'expired_unsubmitted' are never returned; a 24 h resume expiry (HTTP 410
- * from `require_resume_active`) is 'expired' with the server message.
+ * from `require_resume_active`) is 'expired' with fixed Vietnamese copy.
  *
  * @param {{
  *   attemptId: string,
@@ -542,10 +623,16 @@ export function listeningSubmitOutcome({ attemptId, sittingId, reply, error, rer
     if (reread.status === 'in_progress') {
       // 409: a save landed after the server read the answers; submit again.
       if (status === 409) return submitState('idle', 'resubmit');
-      if (status === 422) return submitState('unconfirmed_manual', 'manual', { message: errorMessage(error) });
+      if (status === 422) {
+        return submitState('unconfirmed_manual', 'manual', {
+          message: listeningSubmitCopy(hasStatus ? status : undefined),
+        });
+      }
       // A lost or failed submit on an open attempt keeps retrying below.
     } else {
-      return submitState('unconfirmed_manual', 'manual', { message: errorMessage(error) });
+      return submitState('unconfirmed_manual', 'manual', {
+        message: listeningSubmitCopy(hasStatus ? status : undefined),
+      });
     }
   }
 
@@ -565,7 +652,9 @@ export function listeningSubmitOutcome({ attemptId, sittingId, reply, error, rer
 
   // Already submitted (422 replay) or changed under us (409): read the truth.
   if (hasStatus && (status === 409 || status === 422) && !reread) return submitState('unconfirmed', 'reread');
-  if (status === 410) return submitState('expired', 'back', { message: errorMessage(error) });
+  if (status === 410) {
+    return submitState('expired', 'back', { message: listeningSubmitCopy(410) });
+  }
   // Wait for the `online` event only while offline: a POST cut off on a live
   // connection may never see one (CR #2557), so it backs off and re-reads.
   if (!hasStatus || online === false) return transient(autoRetries, online === false ? 'online' : null);
@@ -574,7 +663,9 @@ export function listeningSubmitOutcome({ attemptId, sittingId, reply, error, rer
   if (status === 401) return submitState('unconfirmed_manual', 'manual', { waitFor: 'signin' });
   if ([408, 425, 429].includes(status) || status >= 500) return transient(autoRetries, null);
   // Any other refusal is deterministic: no automatic retry, no full-page error.
-  return submitState('unconfirmed_manual', 'manual', { message: errorMessage(error) });
+  return submitState('unconfirmed_manual', 'manual', {
+    message: listeningSubmitCopy(hasStatus ? status : undefined),
+  });
 }
 
 function transient(autoRetries, waitFor) {
@@ -588,13 +679,6 @@ function submitState(outcome, next, extra = {}) {
   return Object.freeze({
     outcome, next, waitFor: null, message: null, sealed: false, clearLocalCopy: false, ...extra,
   });
-}
-
-function errorMessage(error) {
-  const detail = error?.detail;
-  if (typeof detail === 'string' && detail.trim()) return detail;
-  if (typeof detail?.message === 'string' && detail.message.trim()) return detail.message;
-  return typeof error?.message === 'string' && error.message.trim() ? error.message : null;
 }
 
 export const LISTENING_NOTHING_SAVED_AFTER_MS = 45000;

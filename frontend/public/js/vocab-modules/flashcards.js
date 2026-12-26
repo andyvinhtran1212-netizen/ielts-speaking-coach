@@ -74,10 +74,10 @@ const HTML = /* html */ `
   <!-- Create Stack Modal -->
   <div data-fc-modal class="modal-backdrop">
     <div class="modal">
-      <h2>Tạo stack mới</h2>
+      <h2>Tạo nhóm mới</h2>
 
       <div class="modal-section">
-        <label class="modal-label" for="m-name">Tên stack</label>
+        <label class="modal-label" for="m-name">Tên nhóm</label>
         <input id="m-name" class="modal-input" type="text" maxlength="50"
                placeholder="VD: Business words from January" />
       </div>
@@ -262,7 +262,7 @@ export async function mount(container, opts = {}) {
     } catch (err) {
       if (disposed || err?.name === 'AbortError') return;
       console.error('[flashcards] list_stacks', err);
-      showError('Không tải được danh sách stacks. Thử lại sau.');
+      showError('Không tải được danh sách nhóm. Thử lại sau.');
       return;
     }
 
@@ -291,9 +291,9 @@ export async function mount(container, opts = {}) {
       <div class="flex items-center justify-between mb-5">
         <div>
           <h2 class="fc-stacks-title">Bộ từ đã lưu</h2>
-          <p class="text-sm text-slate-400">3 nhóm tự động + ${manuals.length} nhóm cá nhân</p>
+          <p class="text-sm text-slate-400">${autos.length} nhóm tự động${manuals.length ? ` + ${manuals.length} nhóm cá nhân` : ''}</p>
         </div>
-        <button data-action="open-stack-modal" class="btn-primary">+ Tạo stack mới</button>
+        <button data-action="open-stack-modal" class="btn-primary">+ Tạo nhóm mới</button>
       </div>
       ${cardsHtml}
     `);
@@ -361,7 +361,7 @@ export async function mount(container, opts = {}) {
   function openStack(stackEl) {
     const id = stackEl.getAttribute('data-stack-id');
     if (Number(stackEl.getAttribute('data-card-count')) === 0) {
-      toast('Stack chưa có thẻ nào.', 'error');
+      toast('Nhóm chưa có thẻ nào.', 'error');
       return;
     }
     navigateToStudy(id);
@@ -369,7 +369,7 @@ export async function mount(container, opts = {}) {
 
   async function deleteStack(stackId) {
     if (!stackId) return;
-    if (!confirm('Xóa stack này? (Tiến độ ôn tập của các thẻ vẫn được giữ)')) return;
+    if (!confirm('Xóa nhóm này? (Tiến độ ôn tập của các thẻ vẫn được giữ)')) return;
     try {
       const res = await fetch(BASE + '/api/flashcards/stacks/' + encodeURIComponent(stackId), {
         method: 'DELETE',
@@ -378,17 +378,17 @@ export async function mount(container, opts = {}) {
       });
       if (disposed) return;
       if (res.status === 204 || res.ok) {
-        toast('Đã xóa stack.', 'success');
+        toast('Đã xóa nhóm.', 'success');
         renderStacks();
       } else {
         const err = await res.json().catch(() => ({}));
         if (disposed) return;
-        toast(err.detail || 'Không xóa được stack.', 'error');
+        toast(err.detail || 'Không xóa được nhóm.', 'error');
       }
     } catch (err) {
       if (disposed || err?.name === 'AbortError') return;
       console.error('[flashcards] delete', err);
-      toast('Không xóa được stack.', 'error');
+      toast('Không xóa được nhóm.', 'error');
     }
   }
 
@@ -523,7 +523,7 @@ export async function mount(container, opts = {}) {
         setFcPreviewHtml('<span class="text-xs text-slate-500">Không có thẻ nào khớp bộ lọc.</span>');
       } else {
         setFcPreviewHtml(
-          `<span class="preview-count">${count} thẻ</span> sẽ được thêm vào stack.` +
+          `<span class="preview-count">${count} thẻ</span> sẽ được thêm vào nhóm.` +
           (words.length ? `<div class="preview-words">${esc(words.slice(0, 10).join(', '))}…</div>` : ''));
       }
       const name = $('#m-name').value.trim();
@@ -551,7 +551,7 @@ export async function mount(container, opts = {}) {
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         if (disposed) return;
-        toast(err.detail || 'Không tạo được stack.', 'error');
+        toast(err.detail || 'Không tạo được nhóm.', 'error');
         $('[data-fc-save]').disabled = false;
         return;
       }
@@ -567,7 +567,7 @@ export async function mount(container, opts = {}) {
     } catch (err) {
       if (disposed || err?.name === 'AbortError') return;
       console.error('[flashcards] save', err);
-      toast('Không tạo được stack.', 'error');
+      toast('Không tạo được nhóm.', 'error');
       $('[data-fc-save]').disabled = false;
     }
   }

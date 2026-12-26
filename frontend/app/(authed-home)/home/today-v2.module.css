@@ -14,7 +14,11 @@
   margin: 0 auto;
   padding: 0;
   display: grid;
-  gap: var(--av2-space-6);
+  gap: var(--av2-space-9);
+}
+
+@media (min-width: 768px) {
+  .main { gap: var(--av2-space-10); }
 }
 
 .header {
@@ -22,23 +26,26 @@
   gap: var(--av2-space-2);
 }
 
-.heading {
+.heading.heading {
   margin: 0;
   font-family: var(--av2-font-serif);
-  font-size: var(--av2-fs-24);
+  font-size: var(--av2-fs-40);
   line-height: var(--av2-lh-tight);
   font-weight: var(--av2-fw-strong);
   color: var(--av2-ink);
 }
 
+/* `home.css` gives every `section` a 48px bottom margin; the grid gap of
+   `.main` is the only space between blocks here. */
 .block {
+  margin: 0;
   display: grid;
   gap: var(--av2-space-3);
   padding-top: var(--av2-space-4);
   border-top: var(--av2-rule-w) solid var(--av2-rule);
 }
 
-.blockTitle {
+.blockTitle.blockTitle {
   margin: 0;
   font-size: var(--av2-fs-16);
   font-weight: var(--av2-fw-strong);
@@ -61,7 +68,14 @@
   min-height: var(--av2-row);
 }
 
+/* The title gives way, never the action: a button stays on one line. */
+.row > :is(a, button) {
+  flex: none;
+  white-space: nowrap;
+}
+
 .rowText {
+  flex: 1;
   display: grid;
   gap: var(--av2-space-1);
   min-width: 0;
@@ -112,6 +126,13 @@
   font-size: var(--av2-fs-14);
 }
 
+/* A link on its own line, not one inside a sentence. */
+.standalone {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--av2-control-md);
+}
+
 .link.link:focus-visible {
   outline: var(--av2-focus);
   outline-offset: var(--av2-focus-offset);
@@ -132,6 +153,10 @@
 }
 
 @media (max-width: 767px) {
+  .heading.heading {
+    font-size: var(--av2-fs-24);
+  }
+
   .main {
     padding: 0;
   }
@@ -139,5 +164,22 @@
   .row {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .rowText {
+    flex: none;
+    max-width: 100%;
+  }
+
+  /* Mục 354 (D-374): on a phone a long title shows two lines then "…"
+     instead of one cut line. ≥768 keeps the one-line rule above. */
+  .itemTitle {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
   }
 }

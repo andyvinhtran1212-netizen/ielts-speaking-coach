@@ -30,6 +30,7 @@ export const EXAM_ROOM_STRINGS_VI = Object.freeze({
   /** @param {string} t */
   savedAt: (t) => `Đã lưu lúc ${t}`,
   notSaved: 'Chưa lưu được, đang thử lại',
+  notSavedStopped: 'Chưa lưu được',
   retry: 'Thử lưu lại',
 
   /** @param {number} n @param {number} total */
@@ -94,6 +95,7 @@ export const EXAM_ROOM_STRINGS_VI = Object.freeze({
   back: 'Quay lại',
 
   otherTab: 'Bài này đang mở ở tab khác.',
+  otherTabOnceAudioWarning: 'Chuyển sang tab này sẽ dừng bài nghe ở tab kia và phát tiếp theo thời gian đã trôi của lượt làm. Phần âm thanh bị lỡ hoặc đã qua sẽ không nghe lại được.',
   useThisTab: 'Dùng tab này',
   otherTabStuck: 'Tab kia không phản hồi. Bạn đóng tab đó rồi bấm Tải lại.',
   reload: 'Tải lại',

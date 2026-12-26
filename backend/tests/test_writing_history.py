@@ -43,8 +43,12 @@ def _mock_db_returning(rows: list[dict] | None = None, *, raises: Exception | No
     """Build a mock supabase_admin whose chained query returns `rows`
     (or raises on .execute() if `raises` is set)."""
     mock_db = MagicMock()
-    # R2a soft-delete: the service now chains .eq().is_("writing_essays.deleted_at","null").order().limit()
-    chain = mock_db.table.return_value.select.return_value.eq.return_value.is_.return_value.order.return_value.limit.return_value
+    # The shared history filter (_graded_history_essays) chains eq/is_ calls
+    # before .order().limit(); the filters themselves are exercised against
+    # a filtering fake in the WR-HISTORY-SITTING-FILTER-1 tests below.
+    chain = mock_db.table.return_value.select.return_value
+    for method in ("eq", "is_", "order", "limit"):
+        getattr(chain, method).return_value = chain
     if raises is not None:
         chain.execute.side_effect = raises
     else:
@@ -699,3 +703,109 @@ def test_trajectory_task2_excludes_task1_sitting_undelivered_and_self():
     only_five = [r for r in rows if r["essay_id"].startswith("ok-")]
     with patch("services.writing_history.supabase_admin", _FakeTrajectoryDB(only_five)):
         assert get_band_trajectory("student-uuid", task_type="task2", exclude_essay_id="ok-0") is None
+
+
+# ── D-380 WR-HISTORY-SITTING-FILTER-1 ───────────────────────────────
+#
+# get_recurring_patterns and get_sentence_structure_history follow the same
+# rule as get_band_trajectory: delivered self-practice essays only. The
+# _FakeTrajectoryDB above really applies eq / is_ on the joined essay.
+
+
+def _history_row(
+    essay_id: str,
+    mistake_type: str,
+    *,
+    sitting_id: str | None = None,
+    status: str = "delivered",
+    deleted_at: str | None = None,
+    student_id: str = "student-uuid",
+    created_at: str = "2026-12-10T00:00:00Z",
+) -> dict:
+    return {
+        "essay_id": essay_id,
+        "created_at": created_at,
+        "feedback_json": {"mistakeAnalysis": [
+            {"mistakeType": mistake_type, "original": f"{essay_id} text", "criterion": "Grammatical Range"},
+        ]},
+        "writing_essays": {
+            "student_id": student_id,
+            "essay_text": "One. Two. Three. Four. Five.",
+            "sitting_id": sitting_id,
+            "status": status,
+            "deleted_at": deleted_at,
+        },
+    }
+
+
+def _practice_rows(n: int, mistake_type: str = "Run-on sentence") -> list[dict]:
+    return [
+        _history_row(f"ok-{i}", mistake_type, created_at=f"2026-12-{10 - i:02d}T00:00:00Z")
+        for i in range(n)
+    ]
+
+
+def _leaky_rows(mistake_type: str = "Comma splice") -> list[dict]:
+    # Newer than every practice row, so without the filter they would fill
+    # the window and dominate the patterns.
+    return [
+        _history_row("mock-a", mistake_type, sitting_id="sitting-1", created_at="2026-12-20T00:00:00Z"),
+        _history_row("mock-b", mistake_type, sitting_id="sitting-1", created_at="2026-12-20T01:00:00Z"),
+        _history_row("graded-a", mistake_type, status="graded", created_at="2026-12-21T00:00:00Z"),
+        _history_row("reviewed-a", mistake_type, status="reviewed", created_at="2026-12-22T00:00:00Z"),
+        _history_row("other-student", mistake_type, student_id="someone-else", created_at="2026-12-23T00:00:00Z"),
+        _history_row("deleted-a", mistake_type, deleted_at="2026-12-23T00:00:00Z", created_at="2026-12-23T01:00:00Z"),
+    ]
+
+
+def test_recurring_patterns_skip_mock_sitting_and_undelivered_essays():
+    db = _FakeTrajectoryDB(_practice_rows(5) + _leaky_rows())
+    with patch("services.writing_history.supabase_admin", db):
+        result = get_recurring_patterns("student-uuid")
+
+    assert result is not None
+    assert result["essays_analyzed"] == 5
+    assert [p["mistakeType"] for p in result["patterns"]] == ["Run-on sentence"]
+    assert "sitting_id" in db.last_table.select_cols
+    assert "status" in db.last_table.select_cols
+
+
+def test_sentence_structure_history_skips_mock_sitting_and_undelivered_essays():
+    db = _FakeTrajectoryDB(_practice_rows(5) + _leaky_rows())
+    with patch("services.writing_history.supabase_admin", db):
+        result = get_sentence_structure_history("student-uuid")
+
+    assert result is not None
+    assert result["essays_analyzed"] == 5
+    assert [i["pattern"] for i in result["common_issues"]] == ["Run-on sentence"]
+    examples = [e for issue in result["common_issues"] for e in issue["examples"]]
+    assert all(e.startswith("ok-") for e in examples)
+
+
+def test_history_below_threshold_once_mock_and_undelivered_essays_are_left_out():
+    # 4 delivered practice essays + mock/undelivered ones used to reach 5.
+    rows = _practice_rows(4) + _leaky_rows()
+    with patch("services.writing_history.supabase_admin", _FakeTrajectoryDB(rows)):
+        assert get_recurring_patterns("student-uuid") is None
+        assert get_sentence_structure_history("student-uuid") is None
+        assert get_band_trajectory("student-uuid") is None
+
+
+def test_delivered_practice_essays_still_feed_every_history_block():
+    rows = [
+        {**_history_row(f"ok-{i}", "Run-on sentence", created_at=f"2026-12-{10 - i:02d}T00:00:00Z"), **_row(6.0)}
+        for i in range(5)
+    ]
+    with patch("services.writing_history.supabase_admin", _FakeTrajectoryDB(rows)):
+        assert get_recurring_patterns("student-uuid")["essays_analyzed"] == 5
+        assert get_sentence_structure_history("student-uuid")["essays_analyzed"] == 5
+        assert get_band_trajectory("student-uuid")["essays_analyzed"] == 5
+
+
+def test_observation_quote_rule_is_sent_only_with_sentence_structure_history():
+    ss = {"common_issues": [], "complexity_indicator": "balanced", "essays_analyzed": 5}
+    rule = "Ngoặc kép ở ô này chỉ dùng cho chữ chép nguyên văn"
+    assert rule in format_history_for_prompt(None, None, ss)
+    patterns = {"essays_analyzed": 5, "patterns": [
+        {"mistakeType": "Article", "count": 2, "examples": ["a apple"], "criterion": "GRA"}]}
+    assert rule not in format_history_for_prompt(patterns)

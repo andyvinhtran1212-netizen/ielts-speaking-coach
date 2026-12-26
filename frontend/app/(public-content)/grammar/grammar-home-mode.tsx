@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
+import { Icon } from '@/components/ui/icon/icon';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { grammarLoginHref, grammarMode, grammarModeHref } from '@/lib/grammar-navigation-context.mjs';
 import { articleUrl } from './grammar-cards';
@@ -42,6 +43,15 @@ export function normalizeWeakAreas(items: unknown): DashboardArticle[] {
 
 export const GROUPS_SECTION_ID = 'groups-section';
 const GROUPS_SECTION_HASH = `#${GROUPS_SECTION_ID}`;
+export const WEAK_AREAS_SECTION_ID = 'diem-can-cung-co';
+const WEAK_AREAS_SECTION_HASH = `#${WEAK_AREAS_SECTION_ID}`;
+
+function scrollIntoViewRespectingMotion(el: Element | null) {
+  if (!el || typeof el.scrollIntoView !== 'function') return;
+  const reducedMotion = typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  el.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
+}
 
 export function GrammarModeSwitcher({ reference, learning }: { reference: ReactNode; learning: ReactNode }) {
   const params = useSearchParams();
@@ -80,10 +90,34 @@ export function GrammarModeSwitcher({ reference, learning }: { reference: ReactN
   }, [mode]);
 
   useEffect(() => {
+    if (mode !== 'reference') return;
+    const revealWeakAreas = () => {
+      setMode('learning', WEAK_AREAS_SECTION_HASH);
+    };
+    const onClick = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target?.closest(`a[href="${WEAK_AREAS_SECTION_HASH}"]`)) return;
+      event.preventDefault();
+      revealWeakAreas();
+    };
+    const onHashChange = () => {
+      if (window.location.hash === WEAK_AREAS_SECTION_HASH) revealWeakAreas();
+    };
+    onHashChange();
+    document.addEventListener('click', onClick);
+    window.addEventListener('hashchange', onHashChange);
+    return () => {
+      document.removeEventListener('click', onClick);
+      window.removeEventListener('hashchange', onHashChange);
+    };
+  }, [mode]);
+
+  useEffect(() => {
     if (mode !== 'reference' || !pendingGroupsScroll.current) return;
     const frame = window.requestAnimationFrame(() => {
       pendingGroupsScroll.current = false;
-      document.getElementById(GROUPS_SECTION_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      scrollIntoViewRespectingMotion(document.getElementById(GROUPS_SECTION_ID));
     });
     return () => window.cancelAnimationFrame(frame);
   }, [mode]);
@@ -100,10 +134,10 @@ export function GrammarModeSwitcher({ reference, learning }: { reference: ReactN
     <div>
       <div className={`gw-mode-switch ${s.modeSwitch}`} role="tablist" aria-label="Chế độ Grammar Wiki">
         <button id="grammar-mode-reference" type="button" role="tab" aria-controls="grammar-panel-reference" className={s.modeTab} aria-selected={mode === 'reference'} tabIndex={mode === 'reference' ? 0 : -1} onKeyDown={handleKeyDown} onClick={() => setMode('reference')}>
-          <span aria-hidden="true">⌕</span><strong>Tra cứu</strong><small>Tìm câu trả lời ngay</small>
+          <span aria-hidden="true"><Icon name="search" size={20} /></span><strong>Tra cứu</strong><small>Tìm câu trả lời ngay</small>
         </button>
         <button id="grammar-mode-learning" type="button" role="tab" aria-controls="grammar-panel-learning" className={s.modeTab} aria-selected={mode === 'learning'} tabIndex={mode === 'learning' ? 0 : -1} onKeyDown={handleKeyDown} onClick={() => setMode('learning')}>
-          <span aria-hidden="true">↗</span><strong>Học &amp; luyện</strong><small>Đi theo lộ trình của bạn</small>
+          <span aria-hidden="true"><Icon name="route" size={20} /></span><strong>Học &amp; luyện</strong><small>Đi theo lộ trình của bạn</small>
         </button>
       </div>
       <div id="grammar-panel-reference" role="tabpanel" aria-labelledby="grammar-mode-reference" className={`gw-mode-panel ${s.panel}`} hidden={mode !== 'reference'}>{reference}</div>
@@ -112,11 +146,23 @@ export function GrammarModeSwitcher({ reference, learning }: { reference: ReactN
   );
 }
 
-function ArticleList({ title, items, empty }: { title: string; items?: DashboardArticle[]; empty: string }) {
+function ArticleList({
+  id,
+  title,
+  items,
+  empty,
+  limit = 4,
+}: {
+  id?: string;
+  title: string;
+  items?: DashboardArticle[];
+  empty: string;
+  limit?: number;
+}) {
   return (
-    <section className={`gw-learning-card ${s.card}`}>
+    <section id={id} className={`gw-learning-card ${s.card}`}>
       <h3 className={s.cardTitle}>{title}</h3>
-      {items?.length ? <ul>{items.slice(0, 4).map((item) => (
+      {items?.length ? <ul>{items.slice(0, limit).map((item) => (
         <li key={item.slug}><Link href={articleUrl(item.category, item.slug, 'learning')}>{item.title}<span>→</span></Link></li>
       ))}</ul> : <p className={s.cardEmpty}>{empty}</p>}
     </section>
@@ -124,9 +170,44 @@ function ArticleList({ title, items, empty }: { title: string; items?: Dashboard
 }
 
 export function GrammarLearningDashboard() {
+  const params = useSearchParams();
+  const mode = grammarMode(params || undefined);
   const [state, setState] = useState<'loading' | 'guest' | 'ready' | 'error'>('loading');
   const [dashboard, setDashboard] = useState<Dashboard>({});
   const [roadmap, setRoadmap] = useState<Roadmap>({});
+  const pendingWeakAreasScroll = useRef(false);
+  const [hashTick, setHashTick] = useState(0);
+
+  useEffect(() => {
+    const syncHash = () => {
+      if (window.location.hash === WEAK_AREAS_SECTION_HASH) {
+        pendingWeakAreasScroll.current = true;
+        setHashTick((n) => n + 1);
+      } else {
+        pendingWeakAreasScroll.current = false;
+      }
+    };
+    syncHash();
+    window.addEventListener('hashchange', syncHash);
+    return () => window.removeEventListener('hashchange', syncHash);
+  }, [mode]);
+
+  useEffect(() => {
+    if (mode !== 'learning' || state !== 'ready' || !pendingWeakAreasScroll.current) return;
+    if (window.location.hash !== WEAK_AREAS_SECTION_HASH) {
+      pendingWeakAreasScroll.current = false;
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      if (window.location.hash !== WEAK_AREAS_SECTION_HASH) {
+        pendingWeakAreasScroll.current = false;
+        return;
+      }
+      pendingWeakAreasScroll.current = false;
+      scrollIntoViewRespectingMotion(document.getElementById(WEAK_AREAS_SECTION_ID));
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [mode, state, hashTick]);
 
   useEffect(() => {
     let disposed = false;
@@ -169,7 +250,7 @@ export function GrammarLearningDashboard() {
       <div className={`gw-learning-grid ${s.grid}`}>
         <ArticleList title="Vừa xem" items={dashboard.recently_viewed} empty="Chưa có lịch sử đọc." />
         <ArticleList title="Đã lưu" items={dashboard.saved_articles} empty="Lưu bài để quay lại nhanh." />
-        <ArticleList title="Điểm cần củng cố" items={normalizeWeakAreas(dashboard.weak_areas)} empty="Chưa có lỗi lặp lại đủ để kết luận." />
+        <ArticleList id={WEAK_AREAS_SECTION_ID} title="Điểm cần củng cố" items={normalizeWeakAreas(dashboard.weak_areas)} limit={5} empty="Chưa có lỗi lặp lại đủ để kết luận." />
       </div>
     </div>
   );

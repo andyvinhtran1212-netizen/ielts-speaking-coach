@@ -26,11 +26,12 @@ for the caller's own items (FR-103 exception, HOLD patch approved 23/11).
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from services.class_assignment_service import is_accepting_submissions
 from services import student_today
+from services.granted_courses import read_repractice_courses
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +70,34 @@ def accepting_for(row: Dict[str, Any], now: datetime) -> bool:
         {"id": assignment.get("id"), "status": "published", "due_at": assignment.get("due_at")},
         now=now,
     )
+
+
+# An overdue task the server still accepts stops being "act on it now" after
+# this many days; Today folds it into its "older overdue" count (item 191).
+OVERDUE_OLD_DAYS = 14
+
+
+def classify_overdue(row: Dict[str, Any], now: datetime) -> Optional[str]:
+    """Where an overdue row stands: ``open`` | ``old`` | ``closed``; None when
+    the row is not overdue at all.
+
+    - ``closed``: overdue and the server no longer takes a hand-in.
+    - ``old``: overdue, still accepted, due more than OVERDUE_OLD_DAYS ago.
+    - ``open``: overdue, still accepted, recent enough to act on.
+
+    Pure, and the one rule Today (``student_today.build_assigned``) and the
+    /home class strip (``/api/class/me`` progress) both read, so the two pages
+    cannot drift on what "overdue but still submittable" means. The caller
+    decides whether a row with a hand-in on record counts as work at all.
+    """
+    due = student_today._parse_ts((row.get("assignment") or {}).get("due_at"))
+    if not (bool(row.get("is_missing")) or (due is not None and due < now)):
+        return None
+    if not accepting_for(row, now):
+        return "closed"
+    if due is not None and due < now - timedelta(days=OVERDUE_OLD_DAYS):
+        return "old"
+    return "open"
 
 
 def group_for(row: Dict[str, Any], accepting: bool) -> str:
@@ -223,6 +252,35 @@ def with_lesson_ids(items: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], 
     return out, ok
 
 
+def _cohort_names(cohort_ids: List[str]) -> Dict[str, str]:
+    """`{cohort_id: name}` for the classes already in the caller's list, in one
+    read. A failed read names nothing: the list still stands without it."""
+    if not cohort_ids:
+        return {}
+    from database import supabase_admin
+    try:
+        data = (
+            supabase_admin.table("cohorts").select("id, name")
+            .in_("id", cohort_ids).execute().data
+        ) or []
+    except Exception as exc:
+        logger.warning("[student-assigned] class name read failed: %s", exc)
+        return {}
+    return {str(r.get("id")): r["name"] for r in data if r.get("name")}
+
+
+def with_cohort_names(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Sets `assignment.cohort_name` on every row, Writing gives included
+    (item 609); None when the class has no name or could not be read."""
+    names = _cohort_names(sorted({
+        str(row["assignment"]["cohort_id"]) for row in items
+        if (row.get("assignment") or {}).get("cohort_id")}))
+    return [{**row, "assignment": {
+        **(row.get("assignment") or {}),
+        "cohort_name": names.get(str((row.get("assignment") or {}).get("cohort_id") or "")),
+    }} for row in items]
+
+
 def get_assigned(user_id: str, account_name: str, now: datetime) -> Dict[str, Any]:
     """The whole payload. A failed list read lands in `degraded` (the page says
     the list could not be read) rather than an empty "no work" answer."""
@@ -240,10 +298,18 @@ def get_assigned(user_id: str, account_name: str, now: datetime) -> Dict[str, An
         items, links_ok = with_lesson_ids(items)
         if not links_ok:
             degraded.append("lesson_links")
+        items = with_cohort_names(items)
+    repractice: List[Dict[str, str]] = []
+    try:
+        repractice = [{"code": row["course_code"], "title": row["title"]}
+                      for row in read_repractice_courses(user_id, now)]
+    except Exception as exc:
+        logger.warning("[student-assigned] re-practice grants read failed user=%s: %s", user_id, exc)
+        degraded.append("repractice")
     return {
         "has_class": has_class,
         "items": items,
-        "repractice": [],
+        "repractice": repractice,
         "homework_stale": bool(stale),
         "degraded": degraded,
     }

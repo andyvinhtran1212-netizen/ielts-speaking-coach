@@ -3,14 +3,20 @@
 // and the frame's ThresholdsProvider read it. No threshold number lives here:
 // every value, range and unit comes from GET /admin/settings/thresholds.
 
-/** The seven tabs of FR-080, in the sheet's order. `pending` = why it is not open yet. */
+/**
+ * The seven tabs of FR-080, in the sheet's order. `pending` = why it is not open
+ * yet, in admin-facing words with no team codes (D-411). What each waits on:
+ * payment Q20 + G04 order config; email G09-T23b + G04 sender; legal Q21;
+ * features G09-T23b; trial GOI-11; notices G09-T23b.
+ */
 export const SETTINGS_TABS = Object.freeze([
-  { id: 'payment', label: 'Thanh toán', pending: 'Chưa mở: tài khoản nhận học phí chờ quyết định Q20 và cấu hình đơn đăng ký của G04.' },
-  { id: 'email', label: 'Thư gửi học viên', pending: 'Chưa mở: cần API đọc và ghi loại thư (G09-T23b) và địa chỉ gửi của G04.' },
-  { id: 'legal', label: 'Nội dung pháp lý', pending: 'Chưa mở: nội dung pháp lý chính thức còn chờ (Q21).' },
-  { id: 'features', label: 'Tính năng', pending: 'Chưa mở: bật/tắt công tắc phải ghi vào nhật ký cài đặt kèm lý do, việc này cần thêm ở máy chủ (G09-T23b).' },
-  { id: 'trial', label: 'Chấm thử miễn phí', pending: 'Chưa mở: thẻ này do phần Chấm thử miễn phí (GOI-11) dựng.' },
-  { id: 'notices', label: 'Thông báo hệ thống', pending: 'Chưa mở: cần API lịch bảo trì và dải thông báo có kiểm trùng kỳ thi (G09-T23b).' },
+  { id: 'payment', label: 'Thanh toán', pending: 'Chưa mở: tài khoản nhận học phí và cấu hình đơn đăng ký đang đặt ở máy chủ, chưa sửa được tại đây.' },
+  { id: 'email', label: 'Thư gửi học viên', pending: 'Chưa mở: hệ thống chưa có chỗ đọc và sửa các loại thư gửi học viên và địa chỉ gửi.' },
+  { id: 'legal', label: 'Nội dung pháp lý', pending: 'Chưa mở: nội dung pháp lý chính thức chưa chốt.' },
+  { id: 'features', label: 'Tính năng', pending: 'Chưa mở: máy chủ chưa có chỗ bật/tắt tính năng kèm ghi nhật ký và lý do.' },
+  { id: 'trial', label: 'Chấm thử miễn phí', pending: 'Chưa mở: phần Chấm thử miễn phí chưa làm.' },
+  { id: 'notices', label: 'Thông báo hệ thống', pending: 'Chưa mở: hệ thống chưa có lịch bảo trì và dải thông báo.' },
+  { id: 'starters', label: 'Đề khởi đầu', pending: null },
   { id: 'thresholds', label: 'Ngưỡng vận hành', pending: null },
 ]);
 export const DEFAULT_SETTINGS_TAB = 'thresholds';
@@ -180,4 +186,119 @@ export function thresholdMap(items) {
   const map = {};
   for (const row of Array.isArray(items) ? items : []) map[row.key] = row.value ?? null;
   return map;
+}
+
+// ── Đề khởi đầu (LEARNERCORE-0063 FR-126, ADMIN-LEARNER-STARTERS-UI-1) ────────
+
+export const STARTER_ID_FIELD = Object.freeze({
+  speaking: 'topic_id',
+  writing: 'prompt_id',
+  listening: 'test_uuid',
+  reading: 'test_uuid',
+});
+export const STARTER_LABELS = Object.freeze({
+  speaking: 'Speaking',
+  writing: 'Writing',
+  listening: 'Listening',
+  reading: 'Reading',
+});
+export const STARTER_WRITING_NOTE = 'Writing chưa có ngân hàng đề tự luyện, nên chưa đặt đề khởi đầu được.';
+export const STARTER_UNAVAILABLE_WARNING = 'Khối đang ẩn với học viên vì đề không còn mở tự luyện.';
+export const STARTER_UNKNOWN_NOTE = 'Chưa kiểm được đề.';
+export const STARTER_TRUNCATED_NOTE = 'Chỉ hiện 200 đề mới nhất, gõ để tìm.';
+export const STARTER_READONLY_NOTE = 'Giáo viên chỉ xem; chỉ quản trị viên mới đổi được đề khởi đầu.';
+
+/** @param {string} skill @param {Record<string, string> | null | undefined} value */
+export function starterEntryId(skill, value) {
+  const field = STARTER_ID_FIELD[skill];
+  if (!field || !value || typeof value !== 'object') return null;
+  const id = value[field];
+  return typeof id === 'string' && id.trim() ? id.trim() : null;
+}
+
+/** @param {Array<{skill:string, value:Record<string,string>|null}>} items */
+export function starterDraftsOf(items) {
+  /** @type {Record<string, string | null>} */
+  const drafts = {};
+  for (const row of Array.isArray(items) ? items : []) {
+    if (row.skill === 'writing') continue;
+    drafts[row.skill] = starterEntryId(row.skill, row.value);
+  }
+  return drafts;
+}
+
+/**
+ * Only skills whose selected id differs from the server value.
+ * @param {Array<{skill:string, value:Record<string,string>|null, title:string|null}>} items
+ * @param {Record<string, string | null>} drafts
+ * @param {Record<string, Array<{id:string, title:string}>>} [candidatesBySkill]
+ */
+export function starterChanges(items, drafts, candidatesBySkill = {}) {
+  const changes = [];
+  for (const row of Array.isArray(items) ? items : []) {
+    if (row.skill === 'writing' || !(row.skill in (drafts || {}))) continue;
+    const fromId = starterEntryId(row.skill, row.value);
+    const toId = drafts[row.skill] ? String(drafts[row.skill]).trim() : null;
+    if (fromId === toId) continue;
+    const field = STARTER_ID_FIELD[row.skill];
+    const toCandidate = toId
+      ? (candidatesBySkill[row.skill] || []).find((c) => c.id === toId)
+      : null;
+    changes.push({
+      skill: row.skill,
+      label: STARTER_LABELS[row.skill] ?? row.skill,
+      fromId,
+      toId,
+      fromTitle: fromId ? (row.title || fromId) : 'Chưa đặt',
+      toTitle: toId ? (toCandidate?.title || toId) : 'Chưa đặt',
+      value: toId ? { [field]: toId } : null,
+    });
+  }
+  return changes;
+}
+
+/** @param {Array<{skill:string, value:Record<string,string>|null}>} changes @param {string} reason */
+export function starterPatchBody(changes, reason) {
+  return {
+    changes: changes.map((c) => ({ skill: c.skill, value: c.value })),
+    reason: String(reason ?? '').trim(),
+  };
+}
+
+const STARTER_REFUSED = new Set([
+  'starter_paper_unavailable',
+  'starter_unsupported',
+  'invalid_value',
+  'unknown_skill',
+  'duplicate_skill',
+  'reason_required',
+]);
+
+/**
+ * Maps PATCH /admin/settings/learner-starters errors per U2/U3:
+ * - `no_changes` is informational (`isInfo: true`)
+ * - other 422s name the skill and explicitly state nothing was saved
+ * - 503/network are treated as uncertain and trigger reload
+ * @returns {{ text: string, skill: string | null, refused: boolean, isInfo: boolean }}
+ */
+export function starterSaveError(caught) {
+  const err = /** @type {any} */ (caught) || {};
+  if (err.code === 'no_changes' && err.message) {
+    return { text: err.message, skill: null, refused: true, isInfo: true };
+  }
+  if (STARTER_REFUSED.has(err.code) && err.message) {
+    const skill = err.detail && typeof err.detail === 'object' && typeof err.detail.skill === 'string'
+      ? err.detail.skill
+      : null;
+    const prefix = skill && STARTER_LABELS[skill]
+      ? `Chưa lưu kỹ năng nào (${STARTER_LABELS[skill]}): `
+      : 'Chưa lưu kỹ năng nào: ';
+    return { text: `${prefix}${err.message}`, skill, refused: true, isInfo: false };
+  }
+  return {
+    text: `Chưa chắc các đề khởi đầu đã được lưu (${err.message || 'lỗi không xác định'}). Đã tải lại danh sách để xem trạng thái hiện tại.`,
+    skill: null,
+    refused: false,
+    isInfo: false,
+  };
 }

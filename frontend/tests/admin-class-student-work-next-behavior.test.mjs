@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { normalizeStudentWork, studentWorkAction } from '../lib/admin-class-student-work-model.mjs';
+import { normalizeStudentWork, studentWorkAction, studentWorkNoActionText } from '../lib/admin-class-student-work-model.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
@@ -42,7 +42,16 @@ describe('admin class student work model', () => {
   });
 
   test('opens canonical reports for both partial and completed Advanced Vocabulary work', () => {
-    assert.deepEqual(studentWorkAction({ artifact_kind: 'session', artifact_id: 'a/b' }), { kind: 'external', label: 'Nghe bài', href: '/admin/speaking/sessions?session=a%2Fb' });
+    assert.deepEqual(studentWorkAction({ artifact_kind: 'session', artifact_id: 'a/b' }, 'cohort-1'), {
+      kind: 'external',
+      label: 'Nghe bài',
+      href: '/admin/speaking/sessions?session=a%2Fb&view=class&cohort=cohort-1',
+    });
+    assert.deepEqual(studentWorkAction({ artifact_kind: 'session', artifact_id: 'a/b' }), {
+      kind: 'external',
+      label: 'Nghe bài',
+      href: '/admin/speaking/sessions?session=a%2Fb&view=class',
+    });
     assert.deepEqual(studentWorkAction({ has_writing: true }), { kind: 'writing', label: 'Xem tự luận' });
     assert.deepEqual(studentWorkAction({ bank_id: 'bank', artifact_id: 'attempt' }), { kind: 'report', label: 'Xem từng câu' });
     const runtime = { kind: 'advanced_vocab' };
@@ -52,6 +61,29 @@ describe('admin class student work model', () => {
     assert.deepEqual(studentWorkAction({ artifact_kind: 'grammar_diagnostic', artifact_id: 'grammar/1' }), {
       kind: 'external', label: 'Xem hồ sơ Grammar', href: '/admin/grammar-diagnostic?session=grammar%2F1',
     });
+  });
+
+  // The nine artifact kinds migration 312 allows.
+  test('every stored artifact kind opens its page, its report or nothing', () => {
+    const act = (kind, extra = {}) => studentWorkAction({ artifact_kind: kind, artifact_id: 'x/1', status: 'submitted', ...extra }, 'c1');
+    const report = { kind: 'report', label: 'Xem từng câu' };
+    assert.deepEqual(act('session'), { kind: 'external', label: 'Nghe bài', href: '/admin/speaking/sessions?session=x%2F1&view=class&cohort=c1' });
+    assert.deepEqual(act('reading_attempt'), { kind: 'external', label: 'Xem bài làm', href: '/reading/review?attempt_id=x%2F1&from=admin' });
+    assert.deepEqual(act('listening_attempt'), { kind: 'external', label: 'Xem bài làm', href: '/listening/review?attempt_id=x%2F1&from=admin' });
+    assert.deepEqual(act('grammar_diagnostic'), { kind: 'external', label: 'Xem hồ sơ Grammar', href: '/admin/grammar-diagnostic?session=x%2F1' });
+    assert.deepEqual(act('grammar_lesson_attempt'), { kind: 'external', label: 'Xem từng câu', href: '/admin/grammar-lessons?attempt=x%2F1' });
+    assert.deepEqual(act('quiz_session', { bank_id: 'b' }), report);
+    assert.deepEqual(act('advanced_vocab_progress', { bank_id: 'b' }), report);
+    assert.deepEqual(act('course_writing', { bank_id: 'b', has_writing: true }), { kind: 'writing', label: 'Xem tự luận' });
+    assert.equal(act('writing_assignment'), null);
+  });
+
+  test('a row with nothing to open says why', () => {
+    assert.equal(studentWorkNoActionText('no-account'), 'Chưa có bài để mở');
+    assert.equal(studentWorkNoActionText('missing'), 'Chưa nộp bài');
+    assert.equal(studentWorkNoActionText('pending'), 'Chưa nộp bài');
+    assert.equal(studentWorkNoActionText('submitted'), 'Đã nộp, chưa tìm thấy bài làm');
+    assert.equal(studentWorkNoActionText('late'), 'Đã nộp, chưa tìm thấy bài làm');
   });
 });
 
@@ -67,7 +99,6 @@ describe('admin class student work integration', () => {
   });
 
   test('routes real artifacts to the existing canonical review surfaces', () => {
-    assert.match(UI, /studentWorkAction\(item\)/);
     assert.match(UI, /target="_blank" rel="noopener noreferrer"/);
     assert.match(UI, /onOpenAssignment\(assignmentFrom\(item\)/);
     assert.match(UI, /content_config: item\.content_config/);
@@ -83,7 +114,6 @@ describe('admin class student work integration', () => {
     assert.match(UI, /Chưa được giao bài nào/);
     assert.match(UI, /data\.homework_stale/);
     assert.match(UI, /data\.discarded_item_count > 0/);
-    assert.match(UI, /Chưa có bài để mở/);
     assert.doesNotMatch(UI, /dangerouslySetInnerHTML|\.innerHTML|window\.confirm|alert\(/);
   });
 

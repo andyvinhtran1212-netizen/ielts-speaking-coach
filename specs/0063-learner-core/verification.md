@@ -73,7 +73,7 @@ Mọi dòng ở trạng thái `PENDING`: spec đang `draft`, chưa có dòng mã
 | FR-108 | kind=test; ref=planned pytest duplicate flag same attempt and question 409 already_flagged, parallel requests leave one row, report and rating unchanged (T31) | PENDING |
 | FR-109 | kind=test; ref=planned pytest my_flagged_q_nums for the caller only; node feedback-widgets 409 turns the button to "Đã báo lỗi" (T31) | PENDING |
 | FR-110 | kind=test; ref=planned PG migration test runs twice, raises when duplicate attempt-anchored flag rows exist, applies with several attempt-less practice flags by one learner, rollback drops both indexes; review_notes RLS denies anon and authenticated; archive script on a real duplicate fixture then preflight passes and both indexes build (T31, HOLD patch) | PENDING |
-| FR-111 | kind=test; ref=planned React skill-hub flag on draws the shared hub for each of the four pages, flag off draws the current page; /reading flag off still lands on /reading/vocab (T25) | PENDING |
+| FR-111 | kind=test; ref=planned React skill-hub flag on draws the shared hub for each of the four pages (`/reading?hub=1` for Reading), flag off draws the current page; `/reading` and `/reading?hub=1` flag off land on `/reading/test` (T25 / D-221) | PENDING |
 | FR-112 | kind=test; ref=planned pytest resume per skill and starter only when nothing exists and admin set one; React starter copy and credit note (T25) | PENDING |
 | FR-113 | kind=test; ref=planned pytest suggestions source order, cap 3, empty when no source (T25) | PENDING |
 | FR-114 | kind=test; ref=planned pytest catalog groups with done null on first visit; React "Tất cả đề" link via liveHref (T25) | PENDING |
@@ -98,7 +98,7 @@ Tài khoản QA và dữ liệu thử; không bật cờ cho học viên thật.
 2. **Tắt khẩn.** Given cờ bật cho QA. When tắt `runtime_flags('learner_v2')`, tải lại sau 15 giây. Then giao diện cũ.
 3. **Một khối hỏng** (dữ liệu giả ở test React, không gây lỗi thật trên staging).
 4. **Chưa có khoá / đơn chờ / hết lượt** (gói 3, 3b, 3c): chỉ chạy trên staging sau G07-T26 và G04 có dữ liệu thử; trước đó là test React với dữ liệu giả.
-5. **Vừa có kết quả.** Given bài Writing thử của QA được trả. When mở `/home`, tải lại. Then lần đầu có khối, lần sau không.
+5. **Vừa có kết quả.** Given bài Writing thử của QA được trả. When mở `/home`, cuộn tới hết khối "Vừa có kết quả", rồi tải lại. Then lần đầu có khối, lần sau không.
 6. **Bật cờ theo người.** Given admin. When bật rồi tắt cờ cho QA. Then `/auth/me` đổi đúng, tài khoản khác không đổi.
 
 7. **Lộ trình** (bản sửa đổi 1). Given QA chỉ lớp, cờ bật. When mở `/course`. Then URL đổi sang trang bài được giao. Given QA chỉ online (khi G04 có dữ liệu thử). Then nhóm lớp thu gọn, dòng khoá có "còn X ngày"; ảnh 1280px và 390px.

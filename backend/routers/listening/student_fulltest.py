@@ -37,6 +37,7 @@ from services.class_assignment_service import (
 )
 from services import cambridge_access_gate
 from services import test_data_visibility
+from services.supabase_paging import fetch_all
 from services.active_player_lifecycle import (
     is_active_player_expired_error,
     is_resume_active,
@@ -59,8 +60,8 @@ from models.listening_programmes import (
 
 from ._common import (
     _EXERCISE_TYPES, _fetch_attempt_or_404, _is_standalone_authoring_exercise,
-    _require_auth, _sign_map_image_url, _student_audio_url_for_test, admin_router,
-    logger, require_admin, user_router,
+    _require_auth, _sign_map_image_url, _student_audio_url_for_test,
+    _validate_mcq_payload, admin_router, logger, require_admin, user_router,
 )
 from .admin_audit import _sign_programme_visual_url
 
@@ -172,7 +173,7 @@ def _exercise_is_ready(row: dict) -> bool:
 
         dictation   listening-dictation.js  needs segments[].length  > 0
         true_false  listening-tf.js         needs payload.statements[] > 0
-        mcq         listening-mcq.js        needs payload.questions[]  > 0
+        mcq         listening-mcq.js        must pass _validate_mcq_payload
         gist        _grade_and_save_gist    needs payload.model_answer
 
     Advertising a mode whose page then shows "chưa được phân câu" is the same
@@ -199,7 +200,11 @@ def _exercise_is_ready(row: dict) -> bool:
     if etype == "true_false":
         return _filled_list(payload.get("statements"))
     if etype == "mcq":
-        return _filled_list(payload.get("questions"))
+        try:
+            _validate_mcq_payload(payload)
+            return True
+        except HTTPException:
+            return False
     if etype == "programme_form":
         return (payload.get("variant") == "programme_form_v1"
                 and _filled_list(payload.get("questions")))
@@ -903,47 +908,48 @@ async def archive_listening_package(
     return await _change_listening_package_status(package_id, "archive", body, authorization)
 
 
+from services.mock_exam_service import (
+    is_sitting_result_visible,
+    load_sitting_visibility_by_id,
+)
+
+
 def _select_reviewable_latest_attempt_ids(
     submitted_candidates_by_test: dict[str, list[tuple[tuple[float, float, int], dict]]],
+    *,
+    sittings_by_id: dict[str, dict] | None = None,
 ) -> dict[str, str]:
     """Return newest review-eligible submitted attempt ID per test, failing closed.
 
-    Excludes still-sealed 4-skill mock sittings (403 on /review) and attempts
-    still pending post-test confidence capture (409 on /review) so library
-    CTAs never send learners to a blocked screen when an older reviewable
-    attempt exists (or hide the CTA otherwise).
+    Excludes still-sealed or voided mock sittings, sittings whose status cannot
+    be read, and attempts still pending post-test confidence capture (409 on
+    /review) so library CTAs never send learners to a blocked screen when an
+    older reviewable attempt exists (or hide the CTA otherwise).
     """
     if not submitted_candidates_by_test:
         return {}
 
     sitting_ids = sorted({
-        str(att["sitting_id"])
+        str(att["sitting_id"]).strip()
         for items in submitted_candidates_by_test.values()
         for _, att in items
-        if att.get("sitting_id")
+        if att.get("sitting_id") is not None and str(att.get("sitting_id")).strip()
     })
-    sittings_by_id: dict[str, dict] = {}
-    if sitting_ids:
+    resolved_sittings: dict[str, dict] = dict(sittings_by_id) if sittings_by_id is not None else {}
+    if sitting_ids and sittings_by_id is None:
         try:
-            sit_rows = (
-                supabase_admin.table("mock_exam_sittings")
-                .select("id,mock_exam_id,sealed")
-                .in_("id", sitting_ids)
-                .execute().data
-            ) or []
-            sittings_by_id = {str(r["id"]): r for r in sit_rows if r.get("id")}
+            resolved_sittings = load_sitting_visibility_by_id(sitting_ids, db=supabase_admin)
         except Exception as exc:
             logger.warning("[listening] mock_exam_sittings check failed (fail-closed): %s", exc)
-            sittings_by_id = {}
+            resolved_sittings = {}
 
     unsealed_by_test: dict[str, list[tuple[tuple[float, float, int], dict]]] = {}
     for tid, items in submitted_candidates_by_test.items():
         valid = []
         for rank, att in items:
             sid = att.get("sitting_id")
-            if sid:
-                sitting = sittings_by_id.get(str(sid))
-                if not sitting or bool(sitting.get("sealed")):
+            if sid is not None and str(sid).strip():
+                if not is_sitting_result_visible(resolved_sittings.get(str(sid).strip())):
                     continue
             valid.append((rank, att))
         if valid:
@@ -984,15 +990,22 @@ def _select_reviewable_latest_attempt_ids(
         exp_attempt_ids = sorted({str(att["id"]).strip() for att in exp_attempts})
         if exp_attempt_ids:
             try:
-                cap_rows = (
-                    supabase_admin.table("mock_post_test_captures")
-                    .select("listening_attempt_id")
-                    .in_("listening_attempt_id", exp_attempt_ids)
-                    .execute().data
-                ) or []
-                captured_ids = {str(r["listening_attempt_id"]) for r in cap_rows if r.get("listening_attempt_id")}
+                for batch_start in range(0, len(exp_attempt_ids), 200):
+                    batch = exp_attempt_ids[batch_start:batch_start + 200]
+                    cap_rows = (
+                        supabase_admin.table("mock_post_test_captures")
+                        .select("listening_attempt_id")
+                        .in_("listening_attempt_id", batch)
+                        .execute().data
+                    ) or []
+                    captured_ids.update(
+                        str(r["listening_attempt_id"])
+                        for r in cap_rows
+                        if r.get("listening_attempt_id")
+                    )
             except Exception as exc:
                 logger.warning("[listening] captures check failed (fail-closed): %s", exc)
+                captured_ids = set()
                 capture_lookup_failed = True
 
         try:
@@ -1032,12 +1045,15 @@ def _select_reviewable_latest_attempt_ids(
         })
         if exp_item_ids:
             try:
-                item_rows = (
-                    supabase_admin.table("class_assignment_items")
-                    .select("id,assignment_id")
-                    .in_("id", exp_item_ids)
-                    .execute().data
-                ) or []
+                item_rows: list[dict] = []
+                for batch_start in range(0, len(exp_item_ids), 200):
+                    batch = exp_item_ids[batch_start:batch_start + 200]
+                    item_rows.extend((
+                        supabase_admin.table("class_assignment_items")
+                        .select("id,assignment_id")
+                        .in_("id", batch)
+                        .execute().data
+                    ) or [])
                 assignment_ids = sorted({str(r["assignment_id"]) for r in item_rows if r.get("assignment_id")})
                 assignments_by_id: dict[str, dict] = {}
                 if assignment_ids:
@@ -1196,24 +1212,50 @@ async def list_published_listening_tests(
     user_submitted_count: dict[str, int] = {}
     submitted_candidates_by_test: dict[str, list[tuple[tuple[float, float, int], dict]]] = {}
     in_progress_latest_by_test: dict[str, tuple[tuple[float, int], dict]] = {}
+    attempts_lookup_failed = False
+    sittings_by_id: dict[str, dict] = {}
     if test_ids:
         try:
-            attempt_query = (
-                supabase_admin.table("listening_test_attempts")
-                .select(
-                    "id,test_id,score,status,grading_details,"
-                    "submitted_at,created_at,resume_expires_at,sitting_id,class_assignment_item_id"
+            def _build_user_attempts_query():
+                q = (
+                    supabase_admin.table("listening_test_attempts")
+                    .select(
+                        "id,test_id,score,status,grading_details,"
+                        "submitted_at,created_at,resume_expires_at,sitting_id,class_assignment_item_id"
+                    )
+                    .eq("user_id", user["id"])
+                    .in_("test_id", test_ids)
+                    .order("created_at")
+                    .order("id")
                 )
-                .eq("user_id", user["id"])
-                .in_("test_id", test_ids)
+                if selected_type == "drill":
+                    q = q.is_("class_assignment_item_id", "null").is_("sitting_id", "null")
+                return q
+
+            att_rows = await run_in_threadpool(
+                fetch_all,
+                _build_user_attempts_query,
+                label="listening_tests_user_attempts",
             )
-            if selected_type == "drill":
-                attempt_query = attempt_query.is_("class_assignment_item_id", "null").is_("sitting_id", "null")
-            att_res = attempt_query.execute()
-            for idx, att in enumerate(att_res.data or []):
+            sitting_ids = sorted({
+                str(att["sitting_id"]).strip()
+                for att in att_rows
+                if att.get("sitting_id") is not None and str(att.get("sitting_id")).strip()
+            })
+            if sitting_ids:
+                sittings_by_id = await run_in_threadpool(
+                    load_sitting_visibility_by_id,
+                    sitting_ids,
+                    db=supabase_admin,
+                )
+            for idx, att in enumerate(att_rows):
                 tid = att.get("test_id")
                 if not tid:
                     continue
+                sid = att.get("sitting_id")
+                if sid is not None and str(sid).strip():
+                    if not is_sitting_result_visible(sittings_by_id.get(str(sid).strip())):
+                        continue
                 user_count[tid] = user_count.get(tid, 0) + 1
                 status = att.get("status")
                 if (
@@ -1243,12 +1285,21 @@ async def list_published_listening_tests(
                         if prev is None or att["score"] > prev:
                             user_best[tid] = att["score"]
                             user_score_fields[tid] = fields
-        except Exception as exc:                                             # pragma: no cover
+        except Exception as exc:
             logger.warning("[listening] attempts lookup failed: %s", exc)
+            # A failure part-way through must not leave half-counted numbers that look real.
+            attempts_lookup_failed = True
+            user_best.clear()
+            user_score_fields.clear()
+            user_count.clear()
+            user_submitted_count.clear()
+            submitted_candidates_by_test.clear()
+            in_progress_latest_by_test.clear()
 
     user_latest_attempt_ids = await run_in_threadpool(
         _select_reviewable_latest_attempt_ids,
         submitted_candidates_by_test,
+        sittings_by_id=sittings_by_id,
     )
 
     out_items: list[dict] = []
@@ -1295,6 +1346,7 @@ async def list_published_listening_tests(
         "total":  total,
         "limit":  limit,
         "offset": offset,
+        "attempts_lookup_failed": attempts_lookup_failed,
     }
 
 

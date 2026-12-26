@@ -1,7 +1,7 @@
 // Pure helpers for /progress (LEARNERCORE-0063 FR-061, FR-077).
 //
 // One row per skill, built only from APIs that already exist:
-//   Speaking  GET /sessions?status=completed&page=1&page_size=5
+//   Speaking  GET /sessions/stats?limit=1
 //   Writing   GET /api/writing/my-essays
 //   Listening GET /api/student/skill-hub?skill=listening
 //   Reading   GET /api/student/skill-hub?skill=reading
@@ -19,29 +19,85 @@ const isBand = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
 const formatBand = (v) => `Band ${v.toFixed(1)}`;
 const count = (v) => (Number.isInteger(v) && v >= 0 ? v : 0);
 
-/** `GET /sessions` (paged or legacy list) → row facts. */
+/** `GET /sessions/stats?limit=1` → row facts. */
 export function speakingRow(raw) {
-  const sessions = Array.isArray(raw) ? raw : Array.isArray(raw?.sessions) ? raw.sessions : null;
-  if (!sessions) return null;
-  const graded = sessions.filter((s) => s && s.status === 'completed');
-  const done = Array.isArray(raw) ? graded.length : count(raw.total);
-  const latest = graded.find((s) => isBand(s.overall_band));
+  const summary = raw && typeof raw === 'object' && raw.summary && typeof raw.summary === 'object'
+    ? raw.summary
+    : null;
+  if (!summary) return null;
+  if (!Number.isInteger(summary.attempts_count) || summary.attempts_count < 0) return null;
+  const done = summary.attempts_count;
+  const latestBand = isBand(summary.latest_band) ? summary.latest_band : null;
   return {
     done: done ? `${done} buổi đã chấm` : 'Chưa có buổi nào',
-    result: latest ? formatBand(latest.overall_band) : done ? 'Chưa có band' : null,
+    result: latestBand !== null ? formatBand(latestBand) : done ? 'Chưa có band' : null,
   };
 }
 
 const PENDING_WRITING = new Set(['submitted', 'grading', 'graded', 'reviewed']);
+const WRITING_TASK_GROUPS = {
+  task1_academic: 'Task 1',
+  task1_general: 'Task 1',
+  task2: 'Task 2',
+};
 
-/** `GET /api/writing/my-essays` → row facts. */
+function parseEssayCreatedAt(value) {
+  if (typeof value !== 'string' || !value.trim()) return Number.NEGATIVE_INFINITY;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : Number.NEGATIVE_INFINITY;
+}
+
+/**
+ * `GET /api/writing/my-essays` → row facts.
+ *
+ * Groups delivered banded essays into Task 1 (`task1_academic`, `task1_general`)
+ * and Task 2 (`task2`) and selects the newest essay per group by `created_at`
+ * descending (falling back to input order when `created_at` is absent or tied),
+ * so out-of-order arrays still resolve the newest band deterministically while
+ * minimal fixtures without timestamps keep working.
+ */
 export function writingRow(raw) {
   const essays = Array.isArray(raw?.essays) ? raw.essays : null;
   if (!essays) return null;
   const sent = essays.filter((e) => e && typeof e.status === 'string' && e.status !== 'draft');
-  const latestBand = sent.find((e) => e.status === 'delivered' && isBand(e.overall_band_score));
+  const deliveredBanded = sent
+    .filter((e) => e.status === 'delivered' && isBand(e.overall_band_score))
+    .map((essay, index) => ({
+      essay,
+      index,
+      time: parseEssayCreatedAt(essay.created_at),
+      group:
+        typeof essay.task_type === 'string' && Object.hasOwn(WRITING_TASK_GROUPS, essay.task_type)
+          ? WRITING_TASK_GROUPS[essay.task_type]
+          : null,
+    }))
+    .sort((a, b) => (a.time !== b.time ? (b.time > a.time ? 1 : -1) : a.index - b.index));
+
+  const latestOverall = deliveredBanded[0] ?? null;
+  const latestTask2Index = deliveredBanded.findIndex((item) => item.group === 'Task 2');
+  const latestTask1Index = deliveredBanded.findIndex((item) => item.group === 'Task 1');
+  const latestUntypedIndex = deliveredBanded.findIndex((item) => item.group === null);
+
+  const latestTask2 = latestTask2Index !== -1 ? deliveredBanded[latestTask2Index].essay : null;
+  const latestTask1 = latestTask1Index !== -1 ? deliveredBanded[latestTask1Index].essay : null;
+  const untypedShadowsTaskGroups =
+    latestUntypedIndex !== -1
+    && !(latestTask2 && latestTask1 && latestTask2Index < latestUntypedIndex && latestTask1Index < latestUntypedIndex);
+
+  let result = null;
+  if (latestOverall) {
+    if (untypedShadowsTaskGroups) {
+      result = formatBand(latestOverall.essay.overall_band_score);
+    } else if (latestTask2 && latestTask1) {
+      result = `Task 2 ${formatBand(latestTask2.overall_band_score)} · Task 1 ${formatBand(latestTask1.overall_band_score)}`;
+    } else if (latestTask2) {
+      result = `${formatBand(latestTask2.overall_band_score)} (Task 2)`;
+    } else if (latestTask1) {
+      result = `${formatBand(latestTask1.overall_band_score)} (Task 1)`;
+    }
+  }
+
   const pending = sent.filter((e) => PENDING_WRITING.has(e.status)).length;
-  let result = latestBand ? formatBand(latestBand.overall_band_score) : null;
   if (pending) result = result ? `${result} · ${pending} bài đang chấm` : 'Đang chấm';
   return {
     done: sent.length ? `${sent.length} bài đã nộp` : 'Chưa nộp bài nào',

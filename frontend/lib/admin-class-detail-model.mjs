@@ -1,3 +1,5 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
 function object(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
@@ -33,6 +35,7 @@ export function normalizeRosterPayload(value, cohortId) {
       name: text(row.name) || 'Học viên chưa đặt tên',
       user_id: nullableText(row.user_id),
       sessions: nullableNumber(row.sessions),
+      sessions_completed: nullableNumber(row.sessions_completed),
       last_active: nullableText(row.last_active),
       ai_cost_usd: nullableNumber(row.ai_cost_usd),
     };
@@ -67,12 +70,12 @@ export function normalizeCourseOptions(value) {
 }
 
 export function selectRoster(members, filters = {}) {
-  const query = text(filters.search).trim().toLocaleLowerCase('vi-VN');
+  const query = foldVietnamese(text(filters.search));
   const account = text(filters.account) || 'all';
   return (Array.isArray(members) ? members : []).filter((member) => {
     if (account === 'activated' && !member.user_id) return false;
     if (account === 'unactivated' && member.user_id) return false;
-    return !query || `${member.name} ${member.student_code || ''}`.toLocaleLowerCase('vi-VN').includes(query);
+    return !query || foldVietnamese(`${member.name} ${member.student_code || ''}`).includes(query);
   });
 }
 
@@ -255,6 +258,99 @@ export function selectProgressRows(students, options = {}) {
   return filtered.map((item) => item.row);
 }
 
+function formatReminderDayMonth(value) {
+  const date = value instanceof Date ? value : new Date(value ?? Date.now());
+  if (Number.isNaN(date.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    day: '2-digit',
+    month: '2-digit',
+  }).formatToParts(date);
+  const day = parts.find((part) => part.type === 'day')?.value || '';
+  const month = parts.find((part) => part.type === 'month')?.value || '';
+  return day && month ? `${day}/${month}` : '';
+}
+
+function reminderStudentLabel(row) {
+  const rawName = text(row?.name).trim();
+  if (rawName && rawName !== 'Học viên chưa đặt tên') return rawName;
+  const code = text(row?.student_code).trim();
+  if (code) return code;
+  return '(chưa có tên)';
+}
+
+/**
+ * @param {{ degraded?: string[], students?: Array<{ homework?: unknown }> } | null | undefined} progress
+ * @param {string | null | undefined} progressError
+ * @returns {boolean}
+ */
+export function isProgressHomeworkComplete(progress, progressError) {
+  if (progressError || !progress) return false;
+  const degraded = Array.isArray(progress.degraded) ? progress.degraded : [];
+  if (degraded.includes('homework') || degraded.includes('homework_stale')) return false;
+  const students = Array.isArray(progress.students) ? progress.students : [];
+  if (!students.length || students.every((row) => row?.homework == null)) return false;
+  return true;
+}
+
+/**
+ * Build a chat-ready reminder summary for active students with unsubmitted homework.
+ * @param {string | Array<Record<string, any>>} rowsOrClassName
+ * @param {Array<Record<string, any>> | { className?: string, now?: Date | string | number }} [maybeRows]
+ * @param {{ now?: Date | string | number } | Date | string | number} [options]
+ * @returns {{ text: string, count: number }}
+ */
+export function buildUnsubmittedReminder(rowsOrClassName, maybeRows = undefined, options = undefined) {
+  const firstIsRows = Array.isArray(rowsOrClassName);
+  const firstOptions = firstIsRows && maybeRows && !Array.isArray(maybeRows) && typeof maybeRows === 'object'
+    ? maybeRows
+    : {};
+  const secondOptions = !firstIsRows && options && typeof options === 'object' && !(options instanceof Date)
+    ? options
+    : {};
+  const rawRows = firstIsRows ? rowsOrClassName : (Array.isArray(maybeRows) ? maybeRows : []);
+  const className = firstIsRows ? text(firstOptions.className).trim() : text(rowsOrClassName).trim();
+  const rawNow = firstIsRows
+    ? firstOptions.now
+    : (options instanceof Date || typeof options === 'string' || typeof options === 'number'
+      ? options
+      : secondOptions.now);
+
+  const lines = [];
+  for (const row of rawRows) {
+    if (!row || typeof row !== 'object') continue;
+    if (row.activated === false) continue;
+    const unsubmitted = unsubmittedHomeworkCount(row.homework);
+    if (unsubmitted == null || unsubmitted <= 0) continue;
+    const missing = Math.max(0, Math.trunc(nullableNumber(row.homework?.missing) || 0));
+    const overdueSuffix = missing > 0 ? ` (${missing} quá hạn)` : '';
+    lines.push(`• ${reminderStudentLabel(row)}: ${unsubmitted} bài chưa nộp${overdueSuffix}`);
+  }
+
+  if (!lines.length) return { text: '', count: 0 };
+
+  const dayMonth = formatReminderDayMonth(rawNow ?? new Date());
+  const dateSuffix = dayMonth ? ` (${dayMonth})` : '';
+  const classPrefix = className
+    ? (/^lớp\s+/i.test(className) ? `${className} — ` : `Lớp ${className} — `)
+    : '';
+  const header = classPrefix ? `${classPrefix}nhắc nộp bài${dateSuffix}` : `Nhắc nộp bài${dateSuffix}`;
+  return {
+    text: `${header}\n${lines.join('\n')}`,
+    count: lines.length,
+  };
+}
+
+/**
+ * @param {string | Array<Record<string, any>>} rowsOrClassName
+ * @param {Array<Record<string, any>> | { className?: string, now?: Date | string | number }} [maybeRows]
+ * @param {{ now?: Date | string | number } | Date | string | number} [options]
+ * @returns {string}
+ */
+export function reminderText(rowsOrClassName, maybeRows = undefined, options = undefined) {
+  return buildUnsubmittedReminder(rowsOrClassName, maybeRows, options).text;
+}
+
 export function normalizeStudentOptions(value) {
   if (!Array.isArray(value)) return null;
   return value.map((item) => {
@@ -332,4 +428,40 @@ export function normalizeScopedRepeatErrorsPayload(value) {
     if (!normalized || !normalized.items.length) return null;
     return { ...normalized, cohort_name: cohortName };
   }).filter(Boolean);
+}
+
+/**
+ * Build the post-assign status/warning banner from `POST /admin/cohorts/{id}/students`
+ * or `POST /admin/cohorts/{id}/students/bulk` (CLASS-LATE-JOINER-BACKFILL-1 / D-294).
+ *
+ * @param {string} baseText
+ * @param {unknown} response
+ * @returns {{ kind: 'success' | 'warning'; text: string }}
+ */
+export function formatLateJoinerAssignBanner(baseText, response) {
+  const row = object(response);
+  const failed = row.backfill_failed === true;
+  const partial = row.backfill_partial === true;
+  const rawCount = nullableNumber(row.backfilled);
+  const backfilled = rawCount != null && Number.isInteger(rawCount) && rawCount > 0 ? rawCount : 0;
+
+  if (failed) {
+    return {
+      kind: 'warning',
+      text: `${baseText} Chưa thêm được bài đang mở. Dùng nút Bù ở từng bài.`,
+    };
+  }
+  if (partial) {
+    return {
+      kind: 'warning',
+      text: `${baseText} Đã thêm bài sổ lớp; bài Writing đang mở hãy bù ở màn Writing.`,
+    };
+  }
+  if (backfilled > 0) {
+    return {
+      kind: 'success',
+      text: `${baseText} Đã thêm ${backfilled} bài đang mở cho học viên.`,
+    };
+  }
+  return { kind: 'success', text: baseText };
 }

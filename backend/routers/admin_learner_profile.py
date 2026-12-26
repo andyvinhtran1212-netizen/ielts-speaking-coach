@@ -29,15 +29,17 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Callable
 
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query, Response
 
+from database import supabase_admin
 from models.admin_learner_profile import (AttemptSkill, AttemptState, GoalResolveIn, GoalResolveOut, LearnerAiCost,
                                           LearnerAttempts, LearnerLog, LearnerOverview, LogSource)
 from routers.admin import require_admin
 from routers.admin_learners import _person, _thresholds
 from services import admin_learner_attempts, admin_learner_cost, admin_learner_log
 from services import admin_learner_profile as profile
-from services import learner_care_notes as care_notes
+from services import learner_care_notes as care_notes, speaking_progress_4w, test_data_visibility
+from services.errors import safe_error
 
 logger = logging.getLogger(__name__)
 
@@ -55,20 +57,23 @@ async def _block(name: str, fn: Callable[[], Any], failed: list[str]) -> Any:
 
 @router.get("/admin/learners/{ref}/overview", response_model=LearnerOverview)
 async def get_learner_overview(ref: str, authorization: str | None = Header(default=None)):
-    await require_admin(authorization)
+    admin = await require_admin(authorization)
     person = await _person(ref)
     thresholds = await _thresholds()
+    hide = await asyncio.to_thread(test_data_visibility.hide_for, email=admin.get("email"), is_admin=True)
     now = datetime.now(timezone.utc)
     failed: list[str] = []
+    alert_failed: list[str] = []
     alerts, goal, continuity, assigned, scores, due_notes = await asyncio.gather(
-        _block("alerts", lambda: profile.alerts(person, thresholds, now=now), failed),
+        _block("alerts", lambda: profile.alerts(person, thresholds, now=now, failed_sources=alert_failed, hide_test=hide), failed),
         _block("goal", lambda: profile.goal(person), failed),
         _block("continuity", lambda: profile.continuity(person, now=now), failed),
         _block("assigned", lambda: profile.assigned(person, now=now), failed),
         _block("scores", lambda: profile.scores(person), failed),
         _block("care_notes", lambda: care_notes.due(person), failed),
     )
-    if (assigned and assigned["undecided"]) or (alerts and alerts["undecided"]):
+    failed.extend(alert_failed)
+    if (assigned and assigned["undecided"]) or (alerts and "late_streak" in alerts["undecided"]):
         failed.append("assignments")
     return {"alerts": alerts, "goal": goal, "continuity": continuity, "assigned": assigned,
             "scores": scores, "side": profile.side(due_notes), "sources_failed": sorted(set(failed))}
@@ -143,3 +148,35 @@ async def get_learner_attempts(ref: str, skill: AttemptSkill | None = None, stat
                                        cursor=cursor)
     except admin_learner_attempts.BadCursor:
         raise HTTPException(422, {"code": "bad_cursor", "message": "Trang bài làm không hợp lệ. Tải lại từ đầu."})
+
+
+@router.get("/admin/learners/{ref}/speaking-progress-4w", response_model=speaking_progress_4w.Progress4wResponse)
+async def get_learner_speaking_progress_4w(
+    ref: str,
+    response: Response,
+    authorization: str | None = Header(default=None),
+):
+    await require_admin(authorization)
+    response.headers["Cache-Control"] = "private, no-store"
+    person = await _person(ref)
+    now = datetime.now(timezone.utc)
+    if not person.user_id:
+        return speaking_progress_4w.empty_response(now, no_account=True)
+    try:
+        return await asyncio.to_thread(speaking_progress_4w.compute, supabase_admin, person.user_id, now)
+    except speaking_progress_4w.ProgressReadError as exc:
+        raise safe_error(
+            exc.cause,
+            status_code=503,
+            error_code="speaking_insights_unavailable",
+            message="Không tải được tiến bộ Speaking.",
+            context="admin_learner_profile.speaking_progress_4w",
+        ) from exc.cause
+    except Exception as exc:  # noqa: BLE001
+        raise safe_error(
+            exc,
+            status_code=503,
+            error_code="speaking_insights_unavailable",
+            message="Không tải được tiến bộ Speaking.",
+            context="admin_learner_profile.speaking_progress_4w",
+        ) from exc

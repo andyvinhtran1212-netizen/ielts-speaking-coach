@@ -4,6 +4,9 @@
 // the ones the caller injects, so each rule is covered by `node --test`.
 
 import { localCopyKey, UNTIMED_TTL_MS } from './exam-room/local-copy.mjs';
+import { isUsableCopy } from './writing-draft-recovery.mjs';
+import { clearLocalDraft, keepLocalDraft, readLocalDraft } from './writing-local-draft.mjs';
+import { countWords } from './writing-word-count.mjs';
 
 /** FR-004: the word minimum of the Task open in the editor (never the assignment type). @param {unknown} taskType */
 export function wordTargetFor(taskType) {
@@ -190,10 +193,9 @@ export function writingCopyKey({ ownerKey, assignmentId }) {
 export function writeWritingCopy(storage, { ownerKey, assignmentId, text, baseText, baseSavedAt = null, now = Date.now() }) {
   if (!storage || !ownerKey || !assignmentId || typeof text !== 'string') return false;
   try {
-    const trimmed = text.trim();
     const record = {
       v: 1, surface: 'writing', ownerKey, attemptKey: assignmentId,
-      text, wordCount: trimmed ? trimmed.split(/\s+/).length : 0,
+      text, wordCount: countWords(text),
       savedAt: now, expiresAt: now + UNTIMED_TTL_MS, baseText, baseSavedAt,
     };
     const key = writingCopyKey({ ownerKey, assignmentId });
@@ -228,6 +230,36 @@ export function removeWritingCopy(storage, scope) {
 }
 
 /**
+ * The copy to recover from when an assignment opens, including the one the old
+ * editor kept in this tab (writing-local-draft.mjs). The tab copy becomes the
+ * room's own copy: typed on the server version read now → same base, so it is
+ * used without asking; otherwise its base is unknown, so the learner chooses
+ * (FR-009). When both exist the newer one is used and the other text stays in
+ * the tab slot. The tab copy is cleared only after the new one was read back.
+ * @param {{ storage: Storage | null | undefined, tabStorage: Storage | null | undefined, scope: WritingCopyScope, serverText: string, serverUpdatedAt: unknown, now?: number }} args
+ */
+export function recoverableWritingCopy({ storage, tabStorage, scope, serverText, serverUpdatedAt, now = Date.now() }) {
+  const { ownerKey, assignmentId } = scope;
+  const own = readWritingCopy(storage, scope);
+  const tab = readLocalDraft(tabStorage, ownerKey, assignmentId, now);
+  if (!tab) return own;
+  const ownUsable = isUsableCopy(own, { ownerKey, assignmentId, now });
+  if (ownUsable && Number(own.savedAt) >= tab.savedAt) return own;
+  if (!ownUsable && tab.text === serverText) {
+    clearLocalDraft(tabStorage, ownerKey, assignmentId);
+    return null;
+  }
+  const baseText = tab.base !== null && tab.base === serverUpdatedAt ? serverText : null;
+  if (!writeWritingCopy(storage, { ownerKey, assignmentId, text: tab.text, baseText, now: tab.savedAt })) {
+    // Not kept in the new place: the tab copy stays and is still offered now.
+    return { ownerKey, attemptKey: assignmentId, text: tab.text, baseText, savedAt: tab.savedAt, expiresAt: now + UNTIMED_TTL_MS };
+  }
+  if (ownUsable) keepLocalDraft(tabStorage, { accountId: ownerKey, assignmentId, text: own.text, base: null, now: Number(own.savedAt) });
+  else clearLocalDraft(tabStorage, ownerKey, assignmentId);
+  return readWritingCopy(storage, scope);
+}
+
+/**
  * FR-006: how a submit attempt ended, and what the learner sees next.
  * `confirmed` only on a matching ack or a reconciled request. Everything else
  * is `unconfirmed` until the third failed retry, then `unconfirmed_manual`.
@@ -237,4 +269,18 @@ export function removeWritingCopy(storage, scope) {
 export function submitOutcomeAfter({ acknowledged, retries, maxRetries = 3 }) {
   if (acknowledged) return 'confirmed';
   return retries >= maxRetries ? 'unconfirmed_manual' : 'unconfirmed';
+}
+
+/**
+ * Where the learner goes after leaving the room in the new UI: back to the
+ * class screens when the page was opened from there, else the Writing page.
+ * @param {string} referrer
+ * @param {string} origin
+ */
+export function writingRoomReturnHref(referrer, origin) {
+  try {
+    const from = new URL(referrer);
+    if (from.origin === origin && /^\/course(\/|$)/.test(from.pathname)) return '/course/assigned';
+  } catch { /* no referrer */ }
+  return '/writing/dashboard';
 }

@@ -4,7 +4,7 @@
 //   npx playwright test -c playwright.reading-native.config.js tests/reading-native/exam-room.spec.js
 // Every API call is answered by the fixture; nothing reaches a backend or staging.
 const { test, expect } = require('@playwright/test');
-const { ATTEMPT, cors, installReadingHarness } = require('./reading-native-harness');
+const { ATTEMPT, cors, installReadingHarness, testBundle } = require('./reading-native-harness');
 
 const ROOM = '/reading/exam/session?test_id=RD-NATIVE-1&exam_room=on';
 const ANSWERS = `/api/reading/test/attempts/${ATTEMPT}/answers`;
@@ -59,10 +59,14 @@ function fixture(options = {}) {
       return true;
     }
     if (method === 'POST' && url.pathname === SUBMIT) {
-      state.submits.push(request.postDataJSON());
+      const body = request.postDataJSON();
+      state.submits.push(body);
       if (state.submitStatus !== 200) {
         await route.fulfill({ status: state.submitStatus, json: { detail: 'fixture' }, headers: cors });
         return true;
+      }
+      for (const row of body?.answers || []) {
+        if (row.q_num != null) state.answers.set(row.q_num, row.user_answer);
       }
       await route.fulfill({ json: state.submitReply, headers: cors });
       return true;
@@ -73,8 +77,17 @@ function fixture(options = {}) {
 }
 
 async function open(page, options = {}) {
-  const { state, handleApi } = fixture(options.fixture);
-  page.on('dialog', async (dialog) => { state.dialogs.push(dialog.message()); await dialog.dismiss(); });
+  const seededAnswers = new Map();
+  for (const row of options.inProgress?.answers || []) {
+    if (row.q_num != null) seededAnswers.set(row.q_num, row.user_answer);
+  }
+  const { state, handleApi } = fixture({ answers: seededAnswers, ...options.fixture });
+  page.on('dialog', async (dialog) => { 
+    // The browser's own "leave this page?" while an answer is unsaved is wanted (FR-019 is about ours).
+    if (dialog.type() === 'beforeunload') { await dialog.accept(); return; }
+    state.dialogs.push(dialog.message());
+    await dialog.dismiss();
+  });
   const harness = await installReadingHarness(page, { route: ROOM, handleApi, inProgress: options.inProgress ?? null });
   return { ...harness, state };
 }
@@ -231,10 +244,12 @@ test.describe('in the room', () => {
     await page.getByRole('alertdialog', { name: 'Submit test?' }).getByRole('button', { name: 'Submit', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Kết quả' })).toBeVisible();
     expect(state.submits).toHaveLength(1);
-    expect(state.submits[0].answers).toEqual([
-      { q_num: 1, user_answer: 'first idea' },
-      { q_num: 2, user_answer: 'TRUE' },
-      { q_num: 3, user_answer: 'A' },
+    // D-208 (#3295): submitRoom sends only un-ACKed or server-diverged deltas via readingSubmitAnswers after flush.
+    expect(state.submits[0].answers).toEqual([]);
+    expect([...state.answers.entries()].sort((a, b) => a[0] - b[0])).toEqual([
+      [1, 'first idea'],
+      [2, 'TRUE'],
+      [3, 'A'],
     ]);
     expect(state.dialogs).toEqual([]);
   });
@@ -293,7 +308,9 @@ test.describe('connection, session, time and sealed', () => {
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await expect(page.locator('[data-exam-room][data-surface="reading"]')).toBeVisible();
     await expect.poll(() => state.submits.length, { timeout: 30_000 }).toBe(1);
-    expect(state.submits[0].answers).toContainEqual({ q_num: 1, user_answer: 'late' });
+    // D-208 (#3295): Q1 is already persisted in inProgress.answers so submitRoom sends no duplicate delta.
+    expect(state.submits[0].answers).toEqual([]);
+    expect(state.answers.get(1)).toBe('late');
     await expect(page.getByRole('heading', { name: 'Kết quả' })).toBeVisible({ timeout: 15_000 });
   });
 
@@ -304,7 +321,7 @@ test.describe('connection, session, time and sealed', () => {
       inProgress: { attempt_id: ATTEMPT, started_at: started, time_limit_minutes: 60, answers: [{ q_num: 1, user_answer: 'late' }], submit_deadline_passed: false },
     });
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
-    await expect(page.getByText(/We have not confirmed your submission yet/)).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('[data-outcome]').getByText(/We have not confirmed your submission yet/)).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText('Your answers have been saved and submitted.')).toHaveCount(0);
     expect(state.submits.length).toBeGreaterThanOrEqual(1);
   });
@@ -320,7 +337,9 @@ test.describe('connection, session, time and sealed', () => {
     await page.getByRole('alertdialog').getByRole('button', { name: 'Submit', exact: true }).click();
     await handBack;
     expect(state.submits).toHaveLength(1);
-    expect(state.submits[0].answers).toContainEqual({ q_num: 1, user_answer: 'first idea' });
+    // D-208 (#3295): Q1 is flushed and ACKed before submit so submitRoom sends no duplicate delta.
+    expect(state.submits[0].answers).toEqual([]);
+    expect(state.answers.get(1)).toBe('first idea');
   });
 });
 
@@ -346,5 +365,175 @@ test.describe('two tabs (FR-015)', () => {
     await expect(other.getByText('This test is open in another tab.')).toHaveCount(0, { timeout: 15_000 });
     await expect(other.getByLabel('Answer 1')).toBeEditable();
     await expect(page.getByText('This test is open in another tab.')).toBeVisible({ timeout: 15_000 });
+  });
+});
+
+/** What the server would send for the attempt in progress, built from what the fixture stored. */
+const progress = (state) => ({
+  attempt_id: ATTEMPT, started_at: state.startedAt, time_limit_minutes: 60, submit_deadline_passed: false,
+  answers: [...state.answers].map(([q_num, user_answer]) => ({ q_num, user_answer })),
+});
+
+test.describe('leaving and coming back (ROOM-READING C6)', () => {
+  test('every text in the room uses the new UI fonts, and the passage title is not page-sized', async ({ page }) => {
+    await enter(page);
+    const other = await page.locator('[data-exam-room]').evaluate((room) => {
+      const walker = document.createTreeWalker(room, NodeFilter.SHOW_TEXT);
+      const found = [];
+      while (walker.nextNode()) {
+        const el = walker.currentNode.parentElement;
+        const text = walker.currentNode.textContent.trim();
+        if (text && el.offsetParent && !/^"?Source S/.test(getComputedStyle(el).fontFamily)) found.push(text);
+      }
+      return found;
+    });
+    expect(other).toEqual([]);
+    await expect(page.locator('.exam-passage__title')).toHaveCSS('font-size', '24px');
+    // The bar and the question column name the same thing.
+    await expect(page.locator('.exam-questions__part-heading')).toContainText('Passage 1');
+  });
+
+  test('Options > Text size changes the passage, the questions and the answer box, as in the old player', async ({ page }) => {
+    await enter(page);
+    const paper = [page.getByText('Paragraph A explains'), page.locator('.exam-q__prompt').first(), page.locator('.exam-q__option-text').first(), page.getByLabel('Answer 1')];
+    await page.getByRole('button', { name: 'Options' }).click();
+    for (const [choice, size] of [['small', '16px'], ['medium', '17px'], ['large', '19px']]) {
+      await page.getByLabel('Text size').selectOption(choice);
+      for (const part of paper) await expect(part).toHaveCSS('font-size', size);
+    }
+    await page.reload();
+    await expect.poll(() => page.evaluate(() => document.body.dataset.textSize)).toBe('large');
+  });
+
+  test('FR-014: an answer typed offline survives a reload and is saved after "Continue"', async ({ page }) => {
+    const inProgress = progress({ startedAt: new Date().toISOString(), answers: new Map([[1, 'saved']]) });
+    const { state } = await open(page, { inProgress });
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(page.getByLabel('Answer 1')).toHaveValue('saved');
+    state.saveFails = true;
+    await page.getByLabel('Answer 1').fill('typed offline');
+    await expect.poll(() => state.saves.length).toBeGreaterThan(0);
+    await page.reload();
+    expect(state.answers.get(1)).toBe('saved');
+    state.saveFails = false;
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(page.getByLabel('Answer 1')).toHaveValue('typed offline');
+    await expect.poll(() => state.answers.get(1), { timeout: 15_000 }).toBe('typed offline');
+    expect(state.attempts).toBe(0);
+  });
+
+  test('FR-014: a value typed inside the save delay and left at once is kept too', async ({ page }) => {
+    const { state } = await open(page, { inProgress: progress({ startedAt: new Date().toISOString(), answers: new Map() }) });
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(page.getByLabel('Answer 1')).toBeEditable();
+    state.saveFails = true;
+    await page.getByLabel('Answer 1').fill('last word');
+    await page.reload();
+    state.saveFails = false;
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect.poll(() => state.answers.get(1), { timeout: 15_000 }).toBe('last word');
+  });
+
+  test('an attempt begun in the old player continues in the room: same attempt, same answers', async ({ page }) => {
+    const old = fixture({ startedAt: new Date().toISOString() });
+    let started = false;
+    const handleApi = async (call) => {
+      if (call.request.method() === 'POST' && call.url.pathname === STARTED) started = true;
+      if (started && call.url.pathname === '/api/reading/test/RD-NATIVE-1/boot') {
+        await call.route.fulfill({ json: { test: testBundle(), in_progress: { ...progress(old.state), renderer_affinity: 'next' } }, headers: cors });
+        return true;
+      }
+      return old.handleApi(call);
+    };
+    await installReadingHarness(page, { handleApi, examRooms: [] });
+    await page.getByRole('button', { name: 'Start test' }).click();
+    await expect(page.locator('[data-exam-room]')).toHaveCount(0);
+    await page.getByLabel('Answer 1').fill('from the old player');
+    await expect.poll(() => old.state.answers.get(1)).toBe('from the old player');
+
+    await page.goto(ROOM);
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(page.locator('[data-exam-room][data-surface="reading"]')).toBeVisible();
+    await expect(page.getByLabel('Answer 1')).toHaveValue('from the old player');
+    await page.getByLabel('Answer 1').fill('finished in the room');
+    await expect.poll(() => old.state.answers.get(1)).toBe('finished in the room');
+    expect(old.state.attempts).toBe(1);
+  });
+});
+
+// Turning on Reading alone also changes what a mock test shows inside its frame: the real
+// runner (old look) with the real embedded player.
+test.describe('mock room off, Reading room on (ROOM-READING C6)', () => {
+  const SITTING = '22222222-2222-4222-8222-222222222222';
+  const SITTING_PATH = `/api/mock-exams/sittings/${SITTING}`;
+
+  test('offline, time up, submit once, then the next section', async ({ page }) => {
+    const { state, handleApi } = fixture({ startedAt: new Date().toISOString() });
+    page.on('dialog', async (dialog) => { if (dialog.type() !== 'beforeunload') state.dialogs.push(dialog.message()); await dialog.accept(); });
+    const sectionCalls = [];
+    const current = {
+      sitting: {
+        id: SITTING, mock_exam_id: 'exam-1', user_id: '00000000-0000-4000-8000-0000000000bb', status: 'registered', sealed: true,
+        listening_attempt_id: null, reading_attempt_id: null,
+        listening_submitted_at: null, reading_submitted_at: null, writing_submitted_at: null, writing_submission: {},
+      },
+      exam: {
+        listening_test_id: null, reading_test_code: 'RD-NATIVE-1', reading_title: 'Mock fixture',
+        writing_task1: null, writing_task2: { prompt: 'Discuss both views.' }, speaking_topic_set: { part1: ['Work'] },
+        total_minutes: 120, reading_minutes: 60, writing_minutes: 60, review_sla_days: 3,
+      },
+      exam_mode: 'sequential', assigned_skills: null, active_section: 'reading', collected_section: null,
+      section_time_left_seconds: 600, section_duration_seconds: 600,
+    };
+    state.submitReply = { received: true, sealed: true };
+    const mockApi = async (call) => {
+      const { route, request, url } = call;
+      if (url.pathname.startsWith(SITTING_PATH)) {
+        const action = url.pathname.slice(SITTING_PATH.length);
+        if (request.method() === 'POST' && action.startsWith('/sections/')) sectionCalls.push(action);
+        if (action === '/sections/reading/submit') {
+          current.sitting.reading_submitted_at = new Date().toISOString();
+          current.collected_section = 'reading';
+          current.section_time_left_seconds = 0;
+        }
+        await route.fulfill({ json: request.method() === 'GET' && !action ? current : { ok: true }, headers: cors });
+        return true;
+      }
+      if (request.method() === 'POST' && url.pathname === STARTED) current.sitting.reading_attempt_id = ATTEMPT;
+      return handleApi(call);
+    };
+    await installReadingHarness(page, { route: `/mock-exam?sitting=${SITTING}`, handleApi: mockApi, examRooms: ['reading'] });
+
+    const paper = page.frameLocator('iframe');
+    await expect(paper.locator('[data-exam-room][data-surface="reading"]')).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('[data-exam-room][data-surface="mock"]')).toHaveCount(0);
+    await expect(paper.getByRole('button', { name: /^(Submit|Leave test|Abandon test)$/ })).toHaveCount(0);
+    await paper.getByLabel('Answer 1').fill('saved online');
+    await expect.poll(() => state.answers.get(1)).toBe('saved online');
+
+    state.saveFails = true;
+    await page.context().setOffline(true);
+    await paper.getByLabel('Answer 1').fill('typed offline');
+    await page.waitForTimeout(1200);
+    expect(state.answers.get(1)).toBe('saved online');
+    state.saveFails = false;
+    await page.context().setOffline(false);
+    await expect.poll(() => state.answers.get(1), { timeout: 20_000 }).toBe('typed offline');
+
+    // Time runs out with an edit still inside the save delay.
+    current.section_time_left_seconds = 2;
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.waitForTimeout(1000);
+    await paper.getByLabel('Answer 1').fill('last second');
+    await expect.poll(() => sectionCalls, { timeout: 20_000 }).toEqual(['/sections/reading/submit']);
+    expect(state.answers.get(1)).toBe('last second');
+    expect(state.submits).toHaveLength(1);
+    expect(state.attempts).toBe(1);
+    await expect(page.locator('iframe')).toHaveCount(0);
+
+    Object.assign(current, { active_section: 'writing', collected_section: null, section_time_left_seconds: 600, section_duration_seconds: 600 });
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(page.getByLabel('Answer for Task 1')).toBeVisible({ timeout: 15_000 });
+    expect(state.dialogs).toEqual([]);
   });
 });

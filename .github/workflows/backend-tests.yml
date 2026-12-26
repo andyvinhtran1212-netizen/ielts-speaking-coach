@@ -64,12 +64,16 @@ env:
     tests/test_activate_rate_limit.py
     tests/test_staging_clone_preflight_postgres.py
 
-# CI queue (23/11): a new push or a base-branch merge on a PR cancels that
-# PR's older run of this workflow instead of leaving it queued. Push, schedule
-# and dispatch runs get a group of their own (run_id), so a staging/main SHA
-# that the promotion gate needs is never cancelled or replaced.
+# A new push or a base-branch merge on a PR cancels that PR's older run.
+# Pushes to staging share one group and are not cancelled while running: GitHub
+# keeps the running run and the newest waiting one and drops the ones between.
+# So only the tip of a merge window is sure to have a full run, and a release
+# cut must be that tip; the promotion gate refuses a SHA whose run was dropped.
+# Do not re-run an older staging run while a newer push is waiting: the re-run
+# takes the waiting slot. Pushes to main, schedule and dispatch runs get a
+# group per run_id and are never dropped.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref == 'refs/heads/staging' && 'push-staging' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -84,7 +88,7 @@ jobs:
   # failure here fail CLOSED: an empty/missing output runs every heavy job.
   changes:
     name: Changed paths (CI gate)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -93,6 +97,8 @@ jobs:
     # steps = passed required checks). `ready_for_review` runs everything.
     outputs:
       run_tests: ${{ github.event_name != 'pull_request' && 'true' || github.event.pull_request.draft && 'false' || steps.filter.outputs.run_tests }}
+      run_backend: ${{ github.event_name != 'pull_request' && 'true' || github.event.pull_request.draft && 'false' || (steps.filter.outputs.run_tests == 'false' && 'false') || steps.filter.outputs.run_backend }}
+      run_pg17: ${{ github.event_name != 'pull_request' && 'true' || github.event.pull_request.draft && 'false' || (steps.filter.outputs.run_tests == 'false' && 'false') || steps.filter.outputs.run_pg17 }}
     steps:
       # On pull_request the action lists the PR files through the API (renames
       # count both old and new path), so no checkout is needed.
@@ -124,13 +130,59 @@ jobs:
               - 'specs/0019-grammar-audit-remediation/source-scope.json'
               # test_migration_332_staff_security_audit.py
               - 'specs/0032-admin-aal2-staff-guard/rollout.md'
+            # D-407: backend pytest runs on anything outside frontend/, plus the
+            # exact frontend/ paths that backend pytest reads directly.
+            run_backend:
+              - '!frontend/**'
+              - 'frontend/CLAUDE.md'
+              - 'frontend/lib/admin-grammar-revision-model.ts'
+              - 'frontend/next.config.ts'
+              - 'frontend/package.json'
+              - 'frontend/package-lock.json'
+              - 'frontend/public/assets/advanced-vocab/**'
+              - 'frontend/public/js/**'
+              - 'frontend/public/templates/**'
+              - 'frontend/templates/**'
+              - 'frontend/tests/fixtures/**'
+              - 'frontend/tooling/advanced-vocab-legacy-table.mjs'
+              - 'frontend/tooling/write-flows/fixtures/**'
+              - 'frontend/tsconfig.json'
+            # D-407: PG17 advisory shards still run on every push to main/staging;
+            # on PRs they run only when migrations, RLS/PG17 tests, clone scripts,
+            # DB/guard core, requirements, or this workflow change.
+            run_pg17:
+              - '.github/workflows/backend-tests.yml'
+              - 'backend/database.py'
+              - 'backend/migrations/**'
+              - 'backend/requirements.txt'
+              - 'backend/scripts/ci_pytest_pg17_shard_weights.json'
+              - 'backend/scripts/ci_pytest_shards.py'
+              - 'backend/scripts/sql/**'
+              - 'backend/scripts/staging_clone_*'
+              - 'backend/services/staff_guard.py'
+              - 'backend/tests/*_postgres.py'
+              - 'backend/tests/conftest.py'
+              - 'backend/tests/test_activate_rate_limit.py'
+              - 'backend/tests/test_blackeye_admission_postgres.py'
+              - 'backend/tests/test_blackeye_grants_postgres.py'
+              - 'backend/tests/test_blackeye_package_import_postgres.py'
+              - 'backend/tests/test_class_action_log_postgres.py'
+              - 'backend/tests/test_client_write_invariant_postgres.py'
+              - 'backend/tests/test_exercise_book_postgres.py'
+              - 'backend/tests/test_migration_*.py'
+              - 'backend/tests/test_mock_paper_policy_postgres.py'
+              - 'backend/tests/test_mock_private_draft_postgres.py'
+              - 'backend/tests/test_rls_*.py'
+              - 'backend/tests/test_staging_clone_preflight_postgres.py'
 
       - name: Report
         env:
           EVENT: ${{ github.event_name }}
           RUN: ${{ github.event_name != 'pull_request' && 'true' || github.event.pull_request.draft && 'false' || steps.filter.outputs.run_tests }}
+          RUN_BACKEND: ${{ github.event_name != 'pull_request' && 'true' || github.event.pull_request.draft && 'false' || (steps.filter.outputs.run_tests == 'false' && 'false') || steps.filter.outputs.run_backend }}
+          RUN_PG17: ${{ github.event_name != 'pull_request' && 'true' || github.event.pull_request.draft && 'false' || (steps.filter.outputs.run_tests == 'false' && 'false') || steps.filter.outputs.run_pg17 }}
         run: |
-          echo "event=$EVENT run_tests=${RUN:-<empty, heavy jobs run>}"
+          echo "event=$EVENT run_tests=${RUN:-<empty, run>} run_backend=${RUN_BACKEND:-<empty, run>} run_pg17=${RUN_PG17:-<empty, run>}"
 
   # PC-J14 / BL-14: the serial job ran 9–15 min of pytest (10–16.5 min total)
   # against its 25-minute budget. The suite now runs as four file shards in
@@ -142,7 +194,7 @@ jobs:
   # test exactly once (`scripts/ci_pytest_shards.py verify`).
   backend-shard:
     name: Backend pytest shard ${{ matrix.shard }}/4
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     # Full pytest plus PG/audio setup and cleanup exceeded 10 minutes in PR1563.
     # A slow Ubuntu mirror has made the ffmpeg install take 8–11 min,
     # cancelling the exact-SHA staging push run that the promotion gate
@@ -172,7 +224,7 @@ jobs:
     services:
       postgres:
         # Empty image = service not started (no PG pull on a docs-only PR).
-        image: ${{ (github.event_name == 'push' || needs.changes.outputs.run_tests != 'false') && 'postgres:16' || '' }}
+        image: ${{ (github.event_name == 'push' || (needs.changes.outputs.run_tests != 'false' && needs.changes.outputs.run_backend != 'false')) && 'postgres:16' || '' }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: aver_ux_ci
@@ -183,7 +235,7 @@ jobs:
 
     env:
       # 'true' unless every file this PR changes is a skippable spec (job `changes`).
-      RUN_TESTS: ${{ (github.event_name == 'push' || needs.changes.outputs.run_tests != 'false') }}
+      RUN_TESTS: ${{ (github.event_name == 'push' || (needs.changes.outputs.run_tests != 'false' && needs.changes.outputs.run_backend != 'false')) }}
       # Trỏ chốt vào service ở trên. `REQUIRE_PG=1` biến "không nối được" thành
       # ĐỎ thay vì "bỏ qua": ở CI thì thiếu Postgres là hỏng hạ tầng, không phải
       # một lời miễn trừ.
@@ -226,11 +278,33 @@ jobs:
 
       - name: Install audio validation tools
         if: env.RUN_TESTS == 'true'
+        timeout-minutes: 8
         run: |
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install --yes --no-install-recommends ffmpeg
+          # #412 / D-445 + #3521 (item 401) + #462 / D-524: skip apt when ffmpeg, ffprobe, and DejaVuSans.ttf already exist; support runners without sudo.
+          if ! (command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1 && test -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf); then
+            SUDO="sudo"
+            command -v sudo >/dev/null 2>&1 || SUDO=""
+            # Drop broken third-party Microsoft apt repo on GitHub runners (403).
+            $SUDO rm -f /etc/apt/sources.list.d/microsoft-prod.list* /etc/apt/sources.list.d/microsoft*.list* /etc/apt/sources.list.d/microsoft*.sources* || true
+            download_audio_pkgs() {
+              $SUDO timeout -k 10 "$1" sh -c 'apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update && apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install --yes --no-install-recommends --download-only ffmpeg fonts-dejavu-core'
+            }
+            if ! download_audio_pkgs 120; then
+              if [ -f /etc/apt/apt-mirrors.txt ]; then
+                $SUDO sed -i 's|http://azure.archive.ubuntu.com/ubuntu/|https://archive.ubuntu.com/ubuntu/|' /etc/apt/apt-mirrors.txt
+              fi
+              download_audio_pkgs 180
+            fi
+            $SUDO apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install --yes --no-install-recommends --no-download ffmpeg fonts-dejavu-core
+          fi
           ffmpeg -version
           ffprobe -version
+          # Item 401: the Speaking PDF font/text tests must run here, not skip.
+          test -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+
+      - name: Install PDF test reader (CI only, not in requirements.txt)
+        if: env.RUN_TESTS == 'true'
+        run: python -m pip install pypdf==7.4.2
 
       - name: Run pytest shard
         if: env.RUN_TESTS == 'true'
@@ -268,11 +342,11 @@ jobs:
   # proves the shards ran each collected test exactly once.
   backend-pg17:
     name: Backend PG17 migration/privilege tests (advisory) ${{ matrix.shard }}/3
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 30
     continue-on-error: true
     needs: changes
-    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.run_tests != 'false') }}
+    if: ${{ !cancelled() && (github.event_name == 'push' || (needs.changes.outputs.run_tests != 'false' && needs.changes.outputs.run_pg17 != 'false')) }}
     strategy:
       # Every shard must report, so one red shard never hides another.
       fail-fast: false
@@ -329,12 +403,32 @@ jobs:
       # disposable loopback SCRAM clusters they start themselves, so they need
       # PG 17.6+ server and client binaries, not the service container.
       - name: Install PostgreSQL 17 binaries for the clone tests
+        timeout-minutes: 8
         run: |
-          sudo apt-get install -y postgresql-common
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo sed -i 's/^#*[[:space:]]*create_main_cluster.*/create_main_cluster = false/' \
+          SUDO="sudo"
+          command -v sudo >/dev/null 2>&1 || SUDO=""
+          # Drop broken third-party Microsoft apt repo on GitHub runners (403; pgdg script runs apt-get update).
+          $SUDO rm -f /etc/apt/sources.list.d/microsoft-prod.list* /etc/apt/sources.list.d/microsoft*.list* /etc/apt/sources.list.d/microsoft*.sources* || true
+          download_pg_common() {
+            $SUDO timeout -k 10 "$1" sh -c 'apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update && apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y --no-install-recommends --download-only postgresql-common'
+          }
+          if ! download_pg_common 60; then
+            if [ -f /etc/apt/apt-mirrors.txt ]; then
+              $SUDO sed -i 's|http://azure.archive.ubuntu.com/ubuntu/|https://archive.ubuntu.com/ubuntu/|' /etc/apt/apt-mirrors.txt
+            fi
+            download_pg_common 90
+          fi
+          $SUDO apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y --no-install-recommends --no-download postgresql-common
+          $SUDO timeout -k 10 60 /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y || $SUDO timeout -k 10 60 /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          $SUDO sed -i 's/^#*[[:space:]]*create_main_cluster.*/create_main_cluster = false/' \
             /etc/postgresql-common/createcluster.conf
-          sudo apt-get install -y --no-install-recommends postgresql-17
+          download_pg17() {
+            $SUDO timeout -k 10 "$1" apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y --no-install-recommends --download-only postgresql-17
+          }
+          if ! download_pg17 60; then
+            download_pg17 90
+          fi
+          $SUDO apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y --no-install-recommends --no-download postgresql-17
           /usr/lib/postgresql/17/bin/postgres --version
           echo "STAGING_CLONE_PG_BIN=/usr/lib/postgresql/17/bin" >> "$GITHUB_ENV"
 
@@ -362,11 +456,11 @@ jobs:
   # suite exactly once (the serial job ran 1,999 at PC-J582).
   backend-pg17-verify:
     name: Backend PG17 shard parity (advisory)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
     continue-on-error: true
     needs: [changes, backend-pg17]
-    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.run_tests != 'false') }}
+    if: ${{ !cancelled() && (github.event_name == 'push' || (needs.changes.outputs.run_tests != 'false' && needs.changes.outputs.run_pg17 != 'false')) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -415,8 +509,8 @@ jobs:
     name: Backend pytest collection + anchor drift
     needs: changes
     # Non-matrix job: a job-level skip still reports this exact required name.
-    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.run_tests != 'false') }}
-    runs-on: ubuntu-24.04
+    if: ${{ !cancelled() && (github.event_name == 'push' || (needs.changes.outputs.run_tests != 'false' && needs.changes.outputs.run_backend != 'false')) }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -457,6 +551,11 @@ jobs:
         run: |
           python backend/scripts/verify_anchor_drift.py
 
+      - name: Check PostgREST schema references against migrations
+        working-directory: .
+        run: |
+          python backend/scripts/check_schema_refs.py
+
   backend:
     name: Backend (pytest + anchor drift)
     needs: [changes, backend-shard, backend-collect]
@@ -464,8 +563,8 @@ jobs:
     # neither red nor green on the PR and on the promotion gate.
     # Exception: a PR touching no gated path (the shards ran empty and the
     # collection was skipped) skips it; push runs always have RUN = true.
-    if: ${{ always() && (github.event_name == 'push' || needs.changes.outputs.run_tests != 'false') }}
-    runs-on: ubuntu-24.04
+    if: ${{ always() && (github.event_name == 'push' || (needs.changes.outputs.run_tests != 'false' && needs.changes.outputs.run_backend != 'false')) }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -512,7 +611,7 @@ jobs:
     needs: changes
     # Non-matrix job: a job-level skip still reports this exact required name.
     if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.run_tests != 'false') }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
 
     # Most frontend tests are pure node:test contracts. Browser contracts also resolve

@@ -21,6 +21,7 @@ import {
   buildFullTestP1Map, escHtml, fmtRelTime,
   historyHasActiveFilters, modeBadgeForSession, resolveSpeakingHistoryAction, roundHalf,
 } from '@/lib/speaking-stats.mjs';
+import { topicLabel } from '@/lib/speaking-topic-label.mjs';
 
 const $ = (id: string) => document.getElementById(id);
 
@@ -55,7 +56,7 @@ function renderStats(summary: any) {
   if (summary?.last_session_at) {
     const d = new Date(summary.last_session_at);
     set('stat-last-date', d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' }));
-    set('stat-last-topic', summary.last_topic || '—');
+    set('stat-last-topic', topicLabel(summary.last_topic) || '—');
   } else {
     set('stat-last-date', '—');
   }
@@ -65,6 +66,34 @@ function renderStats(summary: any) {
   const none = (summary?.total_sessions ?? 0) === 0;
   $('dashboard-empty')?.classList.toggle('hidden', !none);
   $('charts-section')?.classList.toggle('hidden', none);
+}
+
+function showStatsError(hasCache: boolean) {
+  const errEl = $('stats-error');
+  if (hasCache) {
+    if (errEl) {
+      errEl.setAttribute('role', 'status');
+      errEl.classList.remove('hidden');
+      errEl.textContent = 'Chưa cập nhật được số liệu mới. Đang hiện số liệu lần trước, tải lại trang để thử lại.';
+    }
+    return;
+  }
+
+  for (const id of ['stat-band', 'stat-total', 'stat-last-date', 'stat-streak']) {
+    const el = $(id);
+    if (el) el.textContent = '—';
+  }
+  for (const id of ['stat-band-sub', 'stat-last-topic']) {
+    const el = $(id);
+    if (el) el.textContent = '—';
+  }
+  $('dashboard-empty')?.classList.add('hidden');
+  $('charts-section')?.classList.add('hidden');
+  if (errEl) {
+    errEl.setAttribute('role', 'alert');
+    errEl.classList.remove('hidden');
+    errEl.textContent = 'Không tải được số liệu. Kiểm tra kết nối rồi tải lại trang.';
+  }
 }
 
 // ── Lịch sử ─────────────────────────────────────────────────────────────────
@@ -142,7 +171,7 @@ function renderHistory(sessions: any[], total: number | undefined, st: HistorySt
               <td class="px-5 py-3.5 text-xs" style="color:var(--av-text-secondary);">${date}${retentionChip ? '<br>' + retentionChip : ''}</td>
               <td class="px-5 py-3.5 text-xs font-semibold" style="color:var(--av-primary);">Part ${s.part || '?'}</td>
               <td class="px-5 py-3.5 text-xs">${modeBadge}</td>
-              <td class="px-5 py-3.5 text-xs max-w-[200px] truncate" style="color:var(--av-text-secondary);">${escHtml(s.topic || '—')}</td>
+              <td class="px-5 py-3.5 text-xs max-w-[200px] truncate" style="color:var(--av-text-secondary);">${escHtml(topicLabel(s.topic) || '—')}</td>
               <td class="px-5 py-3.5 text-center">${band}</td>
               <td class="px-5 py-3.5 text-center">${viewBtn}</td>
             </tr>`;
@@ -214,6 +243,7 @@ async function loadHistory(st: HistoryState, dead: () => boolean) {
     renderHistoryPagination(currentPage, totalPages);
     renderHistoryFilterInfo(total, filtered);
   } catch (err: any) {
+    if (dead()) return; // Lượt cũ hỏng muộn không được che kết quả của lượt mới.
     console.warn('Could not load sessions:', err && err.message);
     // Lỗi tải KHÔNG đồng nghĩa “chưa có session”. Hiện trạng thái lỗi riêng để
     // người học không hiểu nhầm lịch sử của mình đã bị mất.
@@ -245,14 +275,17 @@ const grammarUrl = (slug?: string, category?: string) =>
  *
  * Khuôn mỗi mục giống hệt nhau ở bản legacy nên gom thành `fillSection`:
  * đổ vào danh sách, rồi ẩn khung nếu không đổ được gì. Lưu ý ẩn khung là
- * THÊM `hidden`, không bao giờ gỡ — khung mặc định đã hiện trong vỏ (bản đầu
- * của tôi gỡ `hidden` khỏi `grammar-focus-wrap`, sai chiều).
+ * THÊM `hidden` khi không có mục nào — khung mặc định đã hiện trong vỏ, và mỗi
+ * lần đổ lại đều đặt về mặc định đó trước.
  */
 function fillSection(listId: string, wrapId: string, items: any[] | undefined,
                      make: (item: any) => HTMLElement | null) {
   const list = $(listId);
   const wrap = $(wrapId);
   if (!list || !wrap) return;
+  // Trang hiện lại thì hàm này chạy lại trên khung cũ: đổ mới, không nối thêm.
+  list.replaceChildren();
+  wrap.classList.remove('hidden');
   if (items?.length) {
     items.forEach((it) => {
       const el = make(it);
@@ -280,6 +313,7 @@ async function loadGrammarDashboard(api: any, dead: () => boolean) {
   try {
     data = await api.get('/api/grammar/dashboard-data');
   } catch (err: any) {
+    if (dead()) return;
     // Khu ngữ pháp là PHỤ — hỏng thì ẩn cả khu, đúng như legacy. Ẩn mỗi spinner
     // sẽ để lại một khung rỗng không bao giờ có nội dung.
     loading?.classList.add('hidden');
@@ -289,16 +323,15 @@ async function loadGrammarDashboard(api: any, dead: () => boolean) {
   }
   if (dead()) return;
   loading?.classList.add('hidden');
+  $('grammar-dashboard-section')?.classList.remove('hidden');
 
   const hasAny = (data?.grammar_focus_this_week?.length > 0)
     || (data?.weak_areas?.length > 0)
     || (data?.recently_viewed?.length > 0)
     || (data?.saved_articles?.length > 0);
-  if (!hasAny) {
-    empty?.classList.remove('hidden');
-    return;
-  }
-  content?.classList.remove('hidden');
+  empty?.classList.toggle('hidden', hasAny);
+  content?.classList.toggle('hidden', !hasAny);
+  if (!hasAny) return;
 
   // Mục "tập trung tuần này" phẳng hoá trước: mỗi item có thể mang nhiều bài,
   // và khi không có bài nào thì chính cái tag trở thành một pill.
@@ -377,17 +410,37 @@ function writeDashCache(uid: string | undefined, data: any) {
 
 export function SpeakingStats() {
   const { status, user } = useAuth();
-  const ranRef = useRef(false);
+  const uid = user?.id;
+  // Effect dưới CHẠY LẠI được: Next giữ trang khi học viên sang trang khác
+  // (`cacheComponents`), dọn effect lúc ẩn và chạy lại lúc hiện. Những gì phải
+  // còn nguyên qua lần đó nằm trong ref; DOM (ô lọc, bảng) thì Next tự giữ.
+  const historyRef = useRef<HistoryState>({
+    search: '', sort: 'newest', date_from: '', date_to: '', page: 1, page_size: 20,
+  });
+  const accountRef = useRef<string | null>(null);
+  const reloadingRef = useRef(false);
+  const mountedOnceRef = useRef(false);
+  const loadedOnceRef = useRef(false);
 
+  // Chỉ cuộn tới #history ở lần tải đầu, không kéo trang mỗi lần nó hiện lại.
   useEffect(() => {
+    if (mountedOnceRef.current) return;
+    mountedOnceRef.current = true;
     if (typeof window !== 'undefined' && window.location.hash === '#history') {
       document.getElementById('history')?.scrollIntoView?.();
     }
   }, []);
 
   useEffect(() => {
-    if (status !== 'signed-in' || ranRef.current) return;
-    ranRef.current = true;
+    if (status !== 'signed-in' || !uid || reloadingRef.current) return;
+    // Người khác đăng nhập: số liệu trên trang do mã ghi thẳng vào DOM, nên tải
+    // lại cả trang thay vì xoá từng chỗ. Không tải gì của họ vào trang cũ.
+    if (accountRef.current && accountRef.current !== uid) {
+      reloadingRef.current = true;
+      window.location.reload();
+      return;
+    }
+    accountRef.current = uid;
 
     let dead = false;
     const isDead = () => dead;
@@ -398,9 +451,7 @@ export function SpeakingStats() {
       cleanups.push(() => el.removeEventListener(ev, fn));
     };
 
-    const st: HistoryState = {
-      search: '', sort: 'newest', date_from: '', date_to: '', page: 1, page_size: 20,
-    };
+    const st = historyRef.current;
 
     (async () => {
       const ok = await whenGlobalReady(
@@ -409,7 +460,6 @@ export function SpeakingStats() {
       );
       if (dead || !ok) return;
       const api = (window as any).api;
-      const uid = (user as any)?.id;
 
       // Vẽ NGAY bản cache (nếu còn hạn), rồi làm mới nền.
       const cached = readDashCache(uid);
@@ -426,24 +476,34 @@ export function SpeakingStats() {
       // Khu ngữ pháp fetch riêng — hỏng nó không được kéo sập số liệu.
       loadGrammarDashboard(api, isDead);
 
+      const hasCache = Boolean(cached?.summary);
       try {
         const agg = await api.get('/api/dashboard/init');
         if (dead) return;
         if (agg?.summary) {
+          const errEl = $('stats-error');
+          if (errEl) {
+            errEl.classList.add('hidden');
+            errEl.textContent = '';
+          }
           renderStats(agg.summary);
           renderCharts(agg.sessions || []);
           writeDashCache(uid, agg);
+        } else if (agg !== null) {
+          showStatsError(hasCache);
         }
+        // agg === null (401): api.js đã mở hộp phiên hết hạn tại chỗ hoặc chuyển trang.
       } catch {
-        // Không có số liệu ⇒ vẫn phải giải quyết khung xương, nếu không nó
-        // nhấp nháy mãi. `{}` cho mọi ô về '—'/0 và mở khối "chưa có gì".
-        if (!dead) renderStats({});
+        // Không gọi renderStats({}) — giữ cache nếu có hoặc hiện trạng thái lỗi thay vì giả người mới.
+        if (!dead) showStatsError(hasCache);
       }
 
       await loadHistory(st, isDead);
-      if (!dead && typeof window !== 'undefined' && window.location.hash === '#history') {
+      if (dead) return; // Trang đã ẩn: gắn nút lúc này là gắn đôi khi nó hiện lại.
+      if (!loadedOnceRef.current && window.location.hash === '#history') {
         document.getElementById('history')?.scrollIntoView?.();
       }
+      loadedOnceRef.current = true;
 
       // ── Lọc + phân trang ────────────────────────────────────────────────
       on($('hf-apply'), 'click', () => {
@@ -476,7 +536,9 @@ export function SpeakingStats() {
       dead = true;
       cleanups.forEach((fn) => fn());
     };
-  }, [status, user]);
+    // `uid`, không phải `user`: mỗi tín hiệu đăng nhập (kể cả lúc quay lại tab)
+    // tạo một đối tượng `user` mới cho cùng một người.
+  }, [status, uid]);
 
   return null;
 }

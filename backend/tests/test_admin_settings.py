@@ -158,8 +158,10 @@ def test_every_plan_row_is_listed_once_with_a_sane_range():
     assert {"score_gap_review_band", "score_gap_publish_min_papers"}.isdisjoint(keys)  # GOI-12 not open
     for t in ops_thresholds.EDITABLE:
         assert t.min <= t.max
-        assert (t.default is None) == t.nullable, t.key
+        assert (t.default is None) == t.nullable or t.key == "band_drop_tenths", t.key
         assert t.default is None or t.min <= t.default <= t.max, t.key
+    band_drop = ops_thresholds.BY_KEY["band_drop_tenths"]
+    assert (band_drop.default, band_drop.min, band_drop.max, band_drop.nullable) == (5, 3, 20, True)
     assert {t.key for t in ops_thresholds.THRESHOLDS if t.fixed} == {
         "audio_retention_days", "content_retention_after_expiry_days"}
 
@@ -241,6 +243,10 @@ async def _test_set_many_merges_logs_and_refreshes_the_cache(db):
     # A nullable row goes back to null ("tắt lý do") and stays null.
     values = await ops_thresholds.set_many([("too_fast_sec_per_question", None)], "Tắt lại", "admin-1")
     assert values["too_fast_sec_per_question"] is None
+    values = await ops_thresholds.set_many([("band_drop_tenths", None)], "Tắt điểm tụt", "admin-1")
+    assert values["band_drop_tenths"] is None
+    values = await ops_thresholds.set_many([("band_drop_tenths", 10)], "Đặt lại điểm tụt", "admin-1")
+    assert values["band_drop_tenths"] == 10
 
 
 # ── Router ──────────────────────────────────────────────────────────────────

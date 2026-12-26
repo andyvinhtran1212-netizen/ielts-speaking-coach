@@ -5,9 +5,15 @@ import 'server-only';
 
 import { cache } from 'react';
 import { getPublicJson } from '@/lib/backend';
-import { emptySiteInfo, normalizeSiteInfo, type SiteInfo } from '@/lib/site-info-model.mjs';
+import {
+  AVER_FALLBACK_CONTACT_EMAIL,
+  emptySiteInfo,
+  normalizeSiteInfo,
+  resolveContactEmail,
+  type SiteInfo,
+} from '@/lib/site-info-model.mjs';
 
-export type { ContactRow, SiteContact, SiteEnroll, SiteInfo } from '@/lib/site-info-model.mjs';
+export type { ContactRow, OperatorRow, SiteContact, SiteEnroll, SiteInfo, SiteOperator } from '@/lib/site-info-model.mjs';
 
 export const getSiteInfo = cache(async (): Promise<SiteInfo> => {
   try {
@@ -17,3 +23,11 @@ export const getSiteInfo = cache(async (): Promise<SiteInfo> => {
   }
   return emptySiteInfo();
 });
+
+export async function getFallbackContactEmail(): Promise<string> {
+  try {
+    return resolveContactEmail(await getSiteInfo());
+  } catch {
+    return AVER_FALLBACK_CONTACT_EMAIL;
+  }
+}

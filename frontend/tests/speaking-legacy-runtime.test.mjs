@@ -123,4 +123,35 @@ describe('Legacy Speaking canonical runtime', () => {
     assert.match(PAGE, /practice legacy persistence runtime unavailable/);
     assert.match(PAGE, /PracticeLegacyRuntime/);
   });
+
+  test('SPK-UPLOAD-RETRY-METRIC-1: forwards retained full-test retry metric once per session:question to win.aver.reportError', async () => {
+    const reports = [];
+    const win = fakeWindow();
+    win.aver = { reportError: (msg, extra) => reports.push({ msg, extra }) };
+    win.api.upload = () => Promise.reject(Object.assign(new Error('gone'), {
+      status: 410,
+      detail: { code: 'session_expired' },
+    }));
+    const runtime = mountLegacySpeakingRuntime(win);
+    runtime.fullTest.restore({ ownerId: 'user-a', currentSessionId: 'legacy-p1', responses: [] });
+    await assert.rejects(runtime.fullTest.submitAnswer({
+      sessionId: 'legacy-p1',
+      questionId: 'legacy-q1',
+      part: 1,
+      blob: new Blob(['audio'], { type: 'audio/webm' }),
+    }));
+    await assert.rejects(runtime.fullTest.retryFailed());
+
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].msg, 'speaking upload kept for retry');
+    assert.deepEqual(reports[0].extra, {
+      type: 'speaking_upload_retry_kept',
+      surface: 'full_test',
+      part: 1,
+      mode: 'test_full',
+      status: 410,
+      code: 'session_expired',
+    });
+    runtime.destroy();
+  });
 });

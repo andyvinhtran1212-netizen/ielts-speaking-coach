@@ -82,9 +82,9 @@ async def test_grade_essay_returns_valid_result(grader):
     assert result.cost_usd is not None
     assert result.grading_duration_ms >= 0
     # Default flipped to v2 (config.py, 2026-07-10 audit finding #1) → stamps
-    # "v2.3". v1-stamping is still covered explicitly by
+    # "v2.4". v1-stamping is still covered explicitly by
     # test_grade_essay_picks_up_version_change_without_restart below.
-    assert result.prompt_version == "v2.3"
+    assert result.prompt_version == "v2.4"
 
 
 @pytest.mark.asyncio
@@ -404,8 +404,8 @@ async def test_grade_essay_picks_up_version_change_without_restart(
     monkeypatch.setattr(settings, "WRITING_PROMPT_VERSION", "v1")
     with patch.object(grader, "_call_with_retry", return_value=(json_payload, usage)):
         result_v1 = await grader.grade_essay(config)
-    assert result_v1.prompt_version == "v1.1", (
-        f"Expected v1.1, got {result_v1.prompt_version}"
+    assert result_v1.prompt_version == "v1.2", (
+        f"Expected v1.2, got {result_v1.prompt_version}"
     )
 
     # Flip env var (simulates Railway env update without redeploy).
@@ -418,8 +418,8 @@ async def test_grade_essay_picks_up_version_change_without_restart(
     # mistakeAnalysis minimum below band 8.5;
     # the env-flip behaviour pinned by this test is independent of which
     # specific stamp v2 maps to today.
-    assert result_v2.prompt_version == "v2.3", (
-        f"Expected v2.3 after env flip, got {result_v2.prompt_version}. "
+    assert result_v2.prompt_version == "v2.4", (
+        f"Expected v2.4 after env flip, got {result_v2.prompt_version}. "
         f"Likely regression: grader cached loader at __init__."
     )
 
@@ -447,10 +447,10 @@ async def test_grade_essay_stamp_matches_loader_used(
 
     # Stamp must equal the v2 loader's PROMPT_VERSION property — not
     # whatever the env happens to read at stamping time. The current
-    # stamp is "v2.3" (grounding + mistake minimum); the
+    # stamp is "v2.4" (grounding + mistake minimum); the
     # property-equality assertion above survives any future bump.
     assert result.prompt_version == wpl.get_prompt_loader(version="v2").PROMPT_VERSION
-    assert result.prompt_version == "v2.3"
+    assert result.prompt_version == "v2.4"
 
 
 def test_build_user_prompt_injects_trajectory_when_present(grader):
@@ -1251,8 +1251,8 @@ async def test_claude_transferable_prompt_example_is_rejected_then_re_asked(writ
     claude_rows = [r for r in state.rows if r["service"] == "claude"]
     assert [r["status"] for r in claude_rows] == ["invalid_response", "success"]
     assert claude_rows[0]["error_code"] == "ungrounded_feedback"
-    assert claude_rows[0]["metadata"]["error_detail"].startswith(
-        "Unsupported essay citations at criteriaFeedback.lexicalResource.feedback")
+    assert claude_rows[0]["metadata"]["error_detail"] == (
+        "Unsupported essay citations at criteriaFeedback.lexicalResource.feedback:ATT0")
     assert [r["usage_event_id"] for r in claude_rows] == [
         "writing:test:pass1:anthropic:1", "writing:test:pass1:anthropic:2"]
     assert "transferable" not in json.dumps(state.rows, default=str)
@@ -1306,7 +1306,7 @@ async def test_claude_repair_rows_carry_essay_id_and_name_failed_citations(writi
     claude_rows = [r for r in state.rows if r["service"] == "claude"]
     assert [r["metadata"]["essay_id"] for r in claude_rows] == ["essay-abc", "essay-abc"]
     assert claude_rows[0]["metadata"]["error_detail"] == (
-        "Unsupported essay citations at criteriaFeedback.lexicalResource.feedback")
+        "Unsupported essay citations at criteriaFeedback.lexicalResource.feedback:ATT0")
     assert "grounding_dropped" not in claude_rows[1]["metadata"]
 
 

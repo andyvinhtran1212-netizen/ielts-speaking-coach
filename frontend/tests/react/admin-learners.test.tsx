@@ -104,6 +104,27 @@ describe('AdminLearners', () => {
     expect(await screen.findByText(/Bỏ qua 1 người chưa có hồ sơ học viên: Người u-3/)).toBeTruthy();
   });
 
+  it('surfaces a yellow warning banner when bulk assign returns backfill_partial=true (D-294)', async () => {
+    api.post.mockResolvedValueOnce({
+      ok: true,
+      cohort_id: C,
+      assigned: 2,
+      backfilled: 4,
+      backfill_failed: false,
+      backfill_partial: true,
+    });
+    render(<AdminLearners />);
+    await screen.findByText('Người u-1');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn tất cả trên trang' }));
+    const bar = screen.getByRole('toolbar');
+    await waitFor(() => expect(within(bar).getByRole('option', { name: 'Tue–Thu 19:30' })).toBeTruthy());
+    fireEvent.change(within(bar).getByRole('combobox', { name: 'Lớp cần gán' }), { target: { value: C } });
+    await act(async () => { fireEvent.click(within(bar).getByRole('button', { name: 'Gán' })); });
+    const warn = await screen.findByRole('alert');
+    expect(warn.className).toContain('is-warning');
+    expect(warn.textContent).toContain('Đã thêm bài sổ lớp; bài Writing đang mở hãy bù ở màn Writing.');
+  });
+
   it.each([null, { ok: true, cohort_id: 'another-class', assigned: 2 }])(
     'keeps the selected learners if class assignment is unconfirmed (%j)', async (reply) => {
       api.post.mockResolvedValueOnce(reply).mockResolvedValueOnce({ ok: true, cohort_id: C, assigned: 0 });
@@ -342,8 +363,11 @@ describe('AdminLearners', () => {
     render(<AdminLearners />);
     await screen.findByText('HV 1');
 
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn tất cả trên trang' }));
-    const bar = screen.getByRole('toolbar', { name: 'Thao tác với người đã chọn' });
+    // Testing Library queries over the whole page visit all 501 rows (seconds on a busy machine): look in the head and the toolbar only.
+    const head = document.querySelector('thead') as HTMLElement;
+    fireEvent.click(within(head).getByRole('checkbox', { name: 'Chọn tất cả trên trang' }));
+    const bar = document.querySelector('[role="toolbar"][aria-label="Thao tác với người đã chọn"]') as HTMLElement;
+    expect(bar).toBeTruthy();
     await waitFor(() => expect(within(bar).getByRole('option', { name: 'Tue–Thu 19:30' })).toBeTruthy());
     fireEvent.change(within(bar).getByRole('combobox', { name: 'Lớp cần gán' }), { target: { value: C } });
 

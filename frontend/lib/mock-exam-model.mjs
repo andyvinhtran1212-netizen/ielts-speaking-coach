@@ -1,5 +1,6 @@
 import { admitCorePlayer } from './core-player-affinity.mjs';
 import { planLocalCopyReplay } from './exam-room/local-copy.mjs';
+import { countWords } from './writing-word-count.mjs';
 
 export const MOCK_SECTION_ORDER = Object.freeze(['listening', 'reading', 'writing']);
 export const MOCK_LIVE_STATUSES = Object.freeze(['registered', 'lrw_in_progress']);
@@ -353,8 +354,7 @@ export function mockWritingTimeAllocation(durationSeconds, fallbackMinutes = 60)
 }
 
 export function mockWordCount(value) {
-  const trimmed = String(value || '').trim();
-  return trimmed ? trimmed.split(/\s+/u).length : 0;
+  return countWords(typeof value === 'string' ? value : value == null ? '' : String(value));
 }
 
 export function parseLocalWritingDraft(raw) {
@@ -408,6 +408,20 @@ export function isMockSubmitSettled(state, section) {
   }
   if (terminal || submittedAtFor(state, section) || state.activeSection !== section) return true;
   return state.collectedSection === section;
+}
+
+/**
+ * Whether the reply to a Writing submit shows this exact text was kept. The
+ * submit is idempotent: once the section is closed, the server answers with the
+ * paper it already holds, which can be an older draft. A reply without the text
+ * says nothing either way and counts as kept.
+ * @param {any} reply
+ * @param {{ task1_text: string, task2_text: string }} body
+ */
+export function keptFinalWriting(reply, body) {
+  const paper = reply?.writing_submission;
+  if (!paper || typeof paper !== 'object') return true;
+  return (paper.task1?.text ?? '') === body.task1_text && (paper.task2?.text ?? '') === body.task2_text;
 }
 
 /**

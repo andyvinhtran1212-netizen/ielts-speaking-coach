@@ -1,6 +1,10 @@
 export type Skill = 'speaking' | 'writing' | 'listening' | 'reading';
 export type SkillHubBlock = 'credits' | 'resume' | 'suggestions' | 'catalog' | 'history';
-export type SkillHubCredits = { total: number; metering: 'metered' | 'not_metered' | 'unknown' };
+export type SkillHubCredits = {
+  total: number;
+  skillTotal?: number | null;
+  metering: 'metered' | 'not_metered' | 'unknown';
+};
 export type SkillHubResume = { kind: string; title: string; state: string; href: string; updatedAt: string | null };
 export type SkillHubStarterSession = { mode: 'practice'; part: 1 | 2 | 3; topic: string };
 export type SkillHubStarter = {
@@ -39,6 +43,13 @@ export function sourceCopy(source: string): string;
 export function resultCopy(result: SkillHubResult | null): string;
 export function vnDateCopy(value: unknown): string | null;
 export function catalogMetaCopy(group: SkillHubGroup): string;
+/** The v2 screens behind /speaking and /writing/dashboard, besides the hub. */
+export type SkillSubScreen =
+  | 'writing-bank' | 'writing-essays'
+  | 'speaking-full-test' | 'speaking-topics' | 'speaking-history';
+export function skillScreen(
+  skill: Skill, search: string | null | undefined, built?: readonly SkillSubScreen[],
+): 'hub' | 'classic' | SkillSubScreen;
 export function wantsClassicView(search: string): boolean;
 export function readingFallbackHref(search: string): string;
 export function hrefPath(href: string): string;

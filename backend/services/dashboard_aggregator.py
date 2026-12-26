@@ -38,6 +38,7 @@ Design rules:
 from __future__ import annotations
 
 import asyncio
+from services.flashcard_due import count_due_vocab
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
@@ -408,15 +409,7 @@ def _build_recent_vocab_updates(sb, user_id: str, *, limit: int) -> List[Dict[st
 # (routers/flashcards.py:1074-1095).  Already _user_sb-based; duplicated here
 # for the same self-containment reason.
 def _build_flashcard_due_count(sb, user_id: str) -> int:
-    now_iso = datetime.now(timezone.utc).isoformat()
-    res = (
-        sb.table("flashcard_reviews")
-        .select("id", count="exact")
-        .lte("next_review_at", now_iso)
-        .limit(1)
-        .execute()
-    )
-    return int(res.count or 0)
+    return count_due_vocab(sb, user_id)
 
 
 # ── Util ─────────────────────────────────────────────────────────────────────

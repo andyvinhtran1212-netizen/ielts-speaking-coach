@@ -42,7 +42,9 @@ Friday) is cut from a fixed commit instead of the moving branch:
 
 1. Pick a commit `S` that was a staging tip and has green exact-SHA staging
    evidence (all integrated push checks and a live Staging release smoke that
-   really ran, not one that finished as superseded).
+   really ran, not one that finished as superseded). Take the last tip of a
+   merge window: runs of earlier pushes in the window may have been dropped
+   from the queue, and the gate refuses such a commit.
 2. Push `release/<S>` from this repository, naming the commit (7 to 40 lower-case
    hex characters; the head must start with that prefix). Never move the branch.
 3. Open the promotion PR with head `release/<S>` and base `main`. The **Staging
@@ -91,7 +93,8 @@ recommended answer.
 **Always required**
 
 1. A pinned cut `release/<S>` and a green **Staging promotion gate** (exact-SHA
-   integrated checks and a live staging smoke that really ran).
+   integrated checks — including `Production-mode build` green on the exact cut
+   SHA — and a live staging smoke that really ran).
 2. Staging log read for `S`: every HTTP 5xx and every traceback on Railway
    staging since the previous production cut is explained or fixed. The read
    covers the time the delta has actually been on staging; there is no fixed

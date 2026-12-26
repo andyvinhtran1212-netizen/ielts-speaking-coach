@@ -16,13 +16,15 @@ from services.listening_test_grader import score_fields as listening_score_field
 import asyncio
 import hashlib
 import json
+import threading
 import time
 import uuid
 from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 from fastapi import (
-    APIRouter, File, Header, HTTPException, Query,
+    APIRouter, File, Header, HTTPException, Path, Query, Response,
     UploadFile,
 )
 from postgrest.exceptions import APIError
@@ -32,6 +34,7 @@ from models.listening_blackeye import (
     BlackEyeUnitPublic, BlackEyeSaveAck, BlackEyeInProgress,
 )
 from services import listening_blackeye as blackeye
+from services.analytics import fire_event
 from starlette.concurrency import run_in_threadpool
 from config import settings
 from database import supabase_admin
@@ -293,6 +296,7 @@ async def get_in_progress_listening_attempt(
     """
     test_id = str(test_id)  # FastAPI already rejected a non-UUID (422)
     user = await _require_auth(authorization)
+    test_type = None  # known only where the drill check reads it
     if standalone and (class_item or sitting_id):
         raise HTTPException(422, "standalone cannot be combined with class_item or sitting_id")
     target = await run_in_threadpool(blackeye.test_identity, supabase_admin, test_id, missing_status=None)
@@ -339,7 +343,8 @@ async def get_in_progress_listening_attempt(
     elif not sitting_id:
         test_query = supabase_admin.table("listening_tests").select("test_type").eq("id", test_id).limit(1)
         kind = (await run_in_threadpool(test_query.execute)).data or []
-        if kind and kind[0].get("test_type") == "drill":
+        test_type = kind[0].get("test_type") if kind else None
+        if test_type == "drill":
             query = query.is_("class_assignment_item_id", "null")
 
 
@@ -361,6 +366,15 @@ async def get_in_progress_listening_attempt(
     from services.mock_paper_policy import guard_owned_attempt, attempt_receipt
     guard_owned_attempt(supabase_admin, "listening", row, purpose="resume")
     from services.mock_attempt_flags import review_flag_state
+    answers = [
+        a for a in (row.get("answers") or [])
+        if str(a.get("user_answer") or "").strip()
+    ]
+    if row.get("sitting_id") is None:
+        # D-417: a resume offer, measured before building a resume card (kho 75).
+        # Black Eye returned above; programme report_only attempts resume via
+        # POST /attempts and never reach here.
+        _record_resume_offered(user["id"], row, test_type, len(answers))
     return {
         "attempt": {
             **attempt_receipt(row),
@@ -369,18 +383,67 @@ async def get_in_progress_listening_attempt(
             "started_at": row.get("started_at") or row.get("created_at"),
             # Only answers with real content — a blank row is not progress and
             # would make the resume screen overstate what was recovered.
-            "answers": [
-                a for a in (row.get("answers") or [])
-                if str(a.get("user_answer") or "").strip()
-            ],
+            "answers": answers,
             "renderer_affinity": row.get("renderer_affinity"),
             "resume_expires_at": row.get("resume_expires_at"),
             "playback_started_at": row.get("playback_started_at"),
             # LISTENLEASE-0105 FR-009: a guarded attempt always opens in the
             # guard-aware room, whatever the page-load room flag says.
             "write_guarded": await run_in_threadpool(_attempt_write_guarded, str(row["id"])),
+            "server_now": datetime.now(timezone.utc).isoformat(),
         }
     }
+
+
+# D-417: the resume-offer event is written OFF the learner's response path.
+# A small dedicated pool runs the INSERT; at most _RESUME_EVENT_MAX_INFLIGHT
+# writes may be queued or running, and an event over that bound is dropped
+# (analytics is best-effort, a resume is not).
+_RESUME_EVENT_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="lis-resume-event")
+_RESUME_EVENT_MAX_INFLIGHT = 32
+_RESUME_EVENT_INFLIGHT: set[Future] = set()
+_RESUME_EVENT_LOCK = threading.Lock()
+
+
+def _record_resume_offered(user_id: str, row: dict, test_type: str | None, answered: int) -> None:
+    """D-417 LIS-RESUME-EVENT-1: queue one analytics row per resume offer (no PII).
+
+    Returns at once and never changes the response: building the payload,
+    queueing and the write itself are all best-effort. Each GET is one event,
+    so a measure must count distinct (user, attempt).
+    """
+    try:
+        started = row.get("started_at") or row.get("created_at")
+        since_start = None
+        if started:
+            begun = datetime.fromisoformat(str(started).replace("Z", "+00:00"))
+            since_start = max(0, int((datetime.now(timezone.utc) - begun).total_seconds()))
+        payload = {
+            "attempt_id": str(row["id"]),
+            "test_id": str(row.get("test_id") or ""),
+            **({"test_type": test_type} if test_type else {}),
+            "class_item": bool(row.get("class_assignment_item_id")),
+            "answered": answered,
+            "since_start_s": since_start,
+            "has_playback_anchor": bool(row.get("playback_started_at")),
+        }
+        with _RESUME_EVENT_LOCK:
+            if len(_RESUME_EVENT_INFLIGHT) >= _RESUME_EVENT_MAX_INFLIGHT:
+                logger.debug("[listening] resume event dropped: %d writes in flight",
+                             len(_RESUME_EVENT_INFLIGHT))
+                return
+            future = _RESUME_EVENT_POOL.submit(fire_event, "listening_resume_offered", payload, user_id)
+            _RESUME_EVENT_INFLIGHT.add(future)
+        future.add_done_callback(_resume_event_done)
+    except Exception as exc:  # noqa: BLE001 — analytics must never break a resume
+        logger.debug("[listening] resume event skipped: %s", exc)
+
+
+def _resume_event_done(future: Future) -> None:
+    with _RESUME_EVENT_LOCK:
+        _RESUME_EVENT_INFLIGHT.discard(future)
+    if not future.cancelled() and future.exception() is not None:
+        logger.debug("[listening] resume event failed: %s", future.exception())
 
 
 def _has_resumable_programme_attempt(user_id: str, test_id: str) -> bool:
@@ -432,17 +495,20 @@ async def start_listening_test_attempt(
         raise HTTPException(422, "standalone cannot be combined with class_item")
 
     # Verify the test is published + has audio.
-    test_res = (
-        supabase_admin.table("listening_tests")
-        .select("id,test_id,status,exam_only,is_public,public_practice_enabled,full_audio_storage_path,"
-                "assembled_audio_storage_path,scoring_policy,content_package_id,test_type,programme_id,metadata")
-        .eq("id", test_id)
-        .limit(1)
-        .execute()
-    )
-    if not test_res.data or test_res.data[0].get("status") != "published":
-        raise HTTPException(404, "Test bundle not found or not published")
-    test_row = test_res.data[0]
+    def _load_published_test():
+        res = (
+            supabase_admin.table("listening_tests")
+            .select("id,test_id,status,exam_only,is_public,public_practice_enabled,full_audio_storage_path,"
+                    "assembled_audio_storage_path,scoring_policy,content_package_id,test_type,programme_id,metadata")
+            .eq("id", test_id)
+            .limit(1)
+            .execute()
+        )
+        if not res.data or res.data[0].get("status") != "published":
+            raise HTTPException(404, "Test bundle not found or not published")
+        return res.data[0]
+
+    test_row = await asyncio.to_thread(_load_published_test)
     if blackeye.is_blackeye(test_row):
         # FR-016: Black Eye start is resume-or-create; only a CREATE is refused.
         await ablock_new_work_unless_resuming(lambda: _has_blackeye_attempt(user["id"], test_id))
@@ -456,9 +522,17 @@ async def start_listening_test_attempt(
         return JSONResponse(jsonable_encoder(result), headers={"Cache-Control": "private, no-store"})
     if body and body.blackeye_binding is not None:
         raise HTTPException(422, "Black Eye binding does not match target.")
-    decision = _assert_listening_exam_content_allowed(test_row, user.get("id"), class_item,
-        purpose=body.purpose if body and body.purpose else "delivery",
-        sitting_id=body.mock_sitting_id if body else None, allow_admission=True)
+    def _check_exam_content_allowed():
+        return _assert_listening_exam_content_allowed(
+            test_row,
+            user.get("id"),
+            class_item,
+            purpose=body.purpose if body and body.purpose else "delivery",
+            sitting_id=body.mock_sitting_id if body else None,
+            allow_admission=True,
+        )
+
+    decision = await asyncio.to_thread(_check_exam_content_allowed)
     await run_in_threadpool(
         cambridge_access_gate.require_active_cohort_for_cambridge,
         supabase_admin,
@@ -473,13 +547,23 @@ async def start_listening_test_attempt(
         if standalone or class_item:
             raise HTTPException(422, "mock_delivery cannot be combined with standalone or class_item")
         from services.mock_paper_policy import admit_mock_attempt
+        from services.mock_attempt_flags import review_flag_state
         admit_start()
-        admitted = admit_mock_attempt(supabase_admin, "listening", test_id, user["id"],
-            decision["mock_sitting_id"], affinity_protocol=body.renderer_affinity_protocol if body else None)
+        admitted = await asyncio.to_thread(
+            admit_mock_attempt,
+            supabase_admin,
+            "listening",
+            test_id,
+            user["id"],
+            decision["mock_sitting_id"],
+            affinity_protocol=body.renderer_affinity_protocol if body else None,
+        )
         bind_owned_attempt({"id": admitted["attempt_id"], "test_id": test_id,
             "user_id": user["id"], "status": admitted["status"]}, started=not admitted.get("acquired_existing"))
-        from services.mock_attempt_flags import review_flag_state
-        return {**admitted, **review_flag_state(supabase_admin, "listening", {"id": admitted["attempt_id"]})}
+        flags = await asyncio.to_thread(
+            review_flag_state, supabase_admin, "listening", {"id": admitted["attempt_id"]},
+        )
+        return {**admitted, **flags}
 
     # FR-016 maintenance: the mock_delivery branch above is part of a running
     # sitting and already returned. Standalone programme forms resume-or-create,
@@ -499,7 +583,8 @@ async def start_listening_test_attempt(
 
     if class_item:
         try:
-            validate_class_item_for_test(
+            await asyncio.to_thread(
+                validate_class_item_for_test,
                 supabase_admin, user["id"], class_item,
                 skill="listening", test_id=test_id,
             )
@@ -515,8 +600,8 @@ async def start_listening_test_attempt(
     admit_start()
     affinity_aware = body is not None and body.renderer_affinity_protocol == "claim-v1"
     if standalone and test_row.get("scoring_policy") == "report_only":
-        try:
-            acquired = supabase_admin.rpc(
+        def _acquire_programme_attempt():
+            return supabase_admin.rpc(
                 "fn_acquire_listening_programme_attempt_v2",
                 {
                     "p_test_id": test_id,
@@ -526,6 +611,9 @@ async def start_listening_test_attempt(
                     ),
                 },
             ).execute()
+
+        try:
+            acquired = await asyncio.to_thread(_acquire_programme_attempt)
         except Exception as exc:
             if "listening_programme_new_starts_paused" in str(exc):
                 raise HTTPException(
@@ -558,13 +646,19 @@ async def start_listening_test_attempt(
             "renderer_affinity": acquired_row.get("attempt_renderer_affinity"),
         }
         bind_owned_attempt(observation_row, started=created)
-        canonical = _fetch_attempt_or_404(attempt_id, user["id"])
         from services.mock_paper_policy import attempt_receipt, guard_owned_attempt
         from services.mock_attempt_flags import review_flag_state
-        guard_owned_attempt(supabase_admin, "listening", canonical, purpose="resume")
+
+        def _load_guarded_programme_attempt():
+            canonical = _fetch_attempt_or_404(attempt_id, user["id"])
+            guard_owned_attempt(supabase_admin, "listening", canonical, purpose="resume")
+            flags = review_flag_state(supabase_admin, "listening", canonical)
+            return canonical, flags
+
+        canonical, flags = await asyncio.to_thread(_load_guarded_programme_attempt)
         return {
             **attempt_receipt(canonical),
-            **review_flag_state(supabase_admin, "listening", canonical),
+            **flags,
             "attempt_id": attempt_id,
             "status": observation_row["status"],
             "started_at": acquired_row.get("attempt_started_at"),
@@ -594,50 +688,68 @@ async def start_listening_test_attempt(
     # attempt, so refuse here and leave it open; legacy attempts restart as
     # before. The bulk UPDATE below also requires "not guarded" so an attempt
     # that becomes guarded after this check is left alone too.
-    column_known, guarded_open = await asyncio.to_thread(_open_guarded_attempts, _open_scope)
-    if guarded_open:
-        raise _lease_conflict("attempt_guarded")
-    abandon_query = _open_scope(
-        supabase_admin.table("listening_test_attempts").update({"status": "abandoned"}))
-    if column_known:
-        abandon_query = abandon_query.is_("write_guard_at", "null")
-    abandoned_result = abandon_query.execute()
-    if column_known and (await asyncio.to_thread(_open_guarded_attempts, _open_scope))[1]:
-        raise _lease_conflict("attempt_guarded")
-    note_abandoned_exam_attempts(abandoned_result, test_id=test_id, user_id=user["id"])
-
-    attempt_id = str(uuid.uuid4())
-    started_at = datetime.now(timezone.utc).isoformat()
-    expires_at = resume_expires_at(started_at)
-    payload = {
-        "id":      attempt_id,
-        "test_id": test_id,
-        "user_id": user["id"],
-        "attempt_purpose": decision["attempt_purpose"],
-        "status":  "in_progress",
-        "answers": [],
-        "scoring_policy": test_row.get("scoring_policy") or "diagnostic",
-        "started_at": started_at,
-        "resume_expires_at": expires_at,
-    }
-    if affinity_aware:
-        payload["renderer_affinity"] = None
-    # Class homework: stamp WHICH task this is being done for, so the ledger
-    # never has to work it out afterwards (mig 181).
-    if class_item:
-        payload["class_assignment_item_id"] = class_item
-    inserted = (
-        supabase_admin.table("listening_test_attempts")
-        .insert(payload)
-        .execute()
-    )
-    bind_owned_attempt(payload, started=True)
     from services.mock_paper_policy import attempt_receipt
     from services.mock_attempt_flags import review_flag_state
-    canonical = inserted.data[0] if inserted.data else payload
+
+    def _abandon_and_insert_start():
+        column_known, guarded_open = _open_guarded_attempts(_open_scope)
+        if guarded_open:
+            raise _lease_conflict("attempt_guarded")
+        abandon_query = _open_scope(
+            supabase_admin.table("listening_test_attempts").update({"status": "abandoned"}))
+        if column_known:
+            abandon_query = abandon_query.is_("write_guard_at", "null")
+        abandoned_result = abandon_query.execute()
+        if column_known and _open_guarded_attempts(_open_scope)[1]:
+            # Exact legacy behavior (C3): do not record abandoned evidence when
+            # the second lease check refuses before INSERT.
+            raise _lease_conflict("attempt_guarded")
+
+        new_attempt_id = str(uuid.uuid4())
+        new_started_at = datetime.now(timezone.utc).isoformat()
+        new_expires_at = resume_expires_at(new_started_at)
+        new_payload = {
+            "id":      new_attempt_id,
+            "test_id": test_id,
+            "user_id": user["id"],
+            "attempt_purpose": decision["attempt_purpose"],
+            "status":  "in_progress",
+            "answers": [],
+            "scoring_policy": test_row.get("scoring_policy") or "diagnostic",
+            "started_at": new_started_at,
+            "resume_expires_at": new_expires_at,
+        }
+        if affinity_aware:
+            new_payload["renderer_affinity"] = None
+        # Class homework: stamp WHICH task this is being done for, so the ledger
+        # never has to work it out afterwards (mig 181).
+        if class_item:
+            new_payload["class_assignment_item_id"] = class_item
+        try:
+            inserted = (
+                supabase_admin.table("listening_test_attempts")
+                .insert(new_payload)
+                .execute()
+            )
+        except Exception as insert_exc:
+            # C3: surface abandoned_result so the event loop still calls
+            # note_abandoned_exam_attempts before re-raising the INSERT error.
+            return abandoned_result, None, insert_exc
+        canonical = inserted.data[0] if inserted.data else new_payload
+        return abandoned_result, (new_payload, canonical, new_attempt_id, new_started_at, new_expires_at), None
+
+    abandoned_result, created_bundle, insert_exc = await asyncio.to_thread(_abandon_and_insert_start)
+    note_abandoned_exam_attempts(abandoned_result, test_id=test_id, user_id=user["id"])
+    if insert_exc is not None:
+        raise insert_exc
+    payload, canonical, attempt_id, started_at, expires_at = created_bundle
+    bind_owned_attempt(payload, started=True)
+    # Run review_flag_state AFTER bind_owned_attempt (F1 / C4 order): if it raises,
+    # both note_abandoned_exam_attempts and bind_owned_attempt have already fired.
+    flags = await asyncio.to_thread(review_flag_state, supabase_admin, "listening", canonical)
     return {
         **attempt_receipt(canonical),
-        **review_flag_state(supabase_admin, "listening", canonical),
+        **flags,
         "attempt_id": attempt_id,
         "status": "in_progress",
         "started_at": started_at,
@@ -1010,6 +1122,10 @@ def _raise_not_open(attempt_id: str, user_id: str) -> None:
     raise HTTPException(422, "Attempt đã submit hoặc abandoned — không thể edit.")
 
 
+def _is_blank_cas_base(value: Any) -> bool:
+    return value is None or value == ""
+
+
 def _save_guarded_answer(attempt_id: str, attempt: dict, body: TestAttemptAnswerPatchRequest) -> dict:
     token = _parse_lease_token(body.lease_token, strict=True)
     if token is not None:
@@ -1017,7 +1133,7 @@ def _save_guarded_answer(attempt_id: str, attempt: dict, body: TestAttemptAnswer
             raise HTTPException(422, "base_value là bắt buộc khi lưu có lease_token.")
         if body.base_value is not None and not isinstance(body.base_value, str):
             raise HTTPException(422, "base_value phải là chuỗi hoặc null.")
-    res = supabase_admin.rpc("fn_upsert_listening_answer_cas", {
+    rpc_params = {
         "p_attempt_id":  attempt_id,
         "p_user_id":     str(attempt.get("user_id")),
         "p_q_num":       body.q_num,
@@ -1025,8 +1141,26 @@ def _save_guarded_answer(attempt_id: str, attempt: dict, body: TestAttemptAnswer
         "p_base_value":  body.base_value,
         "p_token":       token,
         "p_ttl_seconds": _lease_ttl_seconds(),
-    }).execute()
+    }
+    res = supabase_admin.rpc("fn_upsert_listening_answer_cas", rpc_params).execute()
     out = res.data or {}
+    # Migration 512 persists cleared answers as "" while untouched questions are
+    # NULL (`"" IS DISTINCT FROM NULL`). Both represent an unanswered state; if
+    # the sole mismatch is None vs "", re-execute the atomic row-locked CAS once
+    # against the exact blank stored representation so no non-blank concurrent
+    # write can ever be overwritten.
+    if (
+        not out.get("ok")
+        and out.get("reason") == "answer_conflict"
+        and _is_blank_cas_base(body.base_value)
+        and _is_blank_cas_base(out.get("stored_value"))
+        and body.base_value != out.get("stored_value")
+    ):
+        res = supabase_admin.rpc(
+            "fn_upsert_listening_answer_cas",
+            {**rpc_params, "p_base_value": out.get("stored_value")},
+        ).execute()
+        out = res.data or {}
     if out.get("ok"):
         _log_lease(attempt_id, body.q_num, "ok")
         return out
@@ -1616,10 +1750,16 @@ async def check_listening_practice_answer(
                 # canonical correctness can be asserted.
                 raise HTTPException(409, "Bài làm vừa thay đổi. Hãy tải lại để kiểm tra đáp án đã lưu.")
 
+    # D-368: the flag's value at the time of the call; a flip mid-attempt is
+    # accepted (the submit marks with the value at submit time).
+    # D-376 rides the same flag: both rule sets on or off together.
+    number_forms = bool(settings.LISTENING_ANSWER_NUMBER_FORMS_ENABLED)
+
     def _grade(ans_text: str) -> bool:
         merged = [a for a in stored if a.get("q_num") != body.q_num]
         merged.append({"q_num": body.q_num, "user_answer": ans_text})
-        res = grader.grade_attempt(merged, answer_key)
+        res = grader.grade_attempt(merged, answer_key, number_forms=number_forms,
+                                   answer_forms=number_forms and grader.answer_forms_allowed(attempt))
         row = next((r for r in res["per_question"] if r.get("q_num") == body.q_num), None)
         return bool(row and row.get("correct"))
 
@@ -1687,7 +1827,7 @@ async def submit_listening_test_attempt(
     from services import listening_test_grader as grader
 
     user = await _require_auth(authorization)
-    attempt = _fetch_attempt_or_404(attempt_id, user["id"])
+    attempt = await asyncio.to_thread(_fetch_attempt_or_404, attempt_id, user["id"])
     bind_owned_attempt(attempt)
     if await run_in_threadpool(blackeye.attempt_is_blackeye, supabase_admin, attempt):
         from fastapi.encoders import jsonable_encoder
@@ -1697,10 +1837,15 @@ async def submit_listening_test_attempt(
                             headers={"Cache-Control": "private, no-store"})
     if attempt.get("status") == "submitted":
         if (attempt.get("scoring_policy") or "diagnostic") == "report_only":
-            exercise_rows = _practice_exercise_payloads(attempt["test_id"])
-            report = grader.grade_report_only_attempt(
-                attempt.get("answers") or [], exercise_rows, source_required=_source_required_for_test(attempt["test_id"]),
-            )
+            def _replay_report_only():
+                exercise_rows = _practice_exercise_payloads(attempt["test_id"])
+                return grader.grade_report_only_attempt(
+                    attempt.get("answers") or [],
+                    exercise_rows,
+                    source_required=_source_required_for_test(attempt["test_id"]),
+                )
+
+            report = await asyncio.to_thread(_replay_report_only)
             stored_summary = attempt.get("result_summary") or {}
             stored_details = attempt.get("grading_details") or []
             if stored_summary:
@@ -1716,7 +1861,9 @@ async def submit_listening_test_attempt(
         # Lost-ACK reconciliation for the 4-skill mock parent. Retrying a
         # committed sealed submit must return the same opaque receipt; normal
         # attempts keep the historical 422 and never expose a second result.
-        if _mock_sealed(attempt):
+        def _replay_sealed_receipt():
+            if not _mock_sealed(attempt):
+                return None
             receipt = {
                 "received": True, "sitting_id": attempt["sitting_id"], "sealed": True
             }
@@ -1727,6 +1874,10 @@ async def submit_listening_test_attempt(
             if capture:
                 receipt.update(capture)
             return receipt
+
+        sealed_receipt = await asyncio.to_thread(_replay_sealed_receipt)
+        if sealed_receipt is not None:
+            return sealed_receipt
         raise HTTPException(422, "Attempt đã submit rồi — không thể submit lại.")
     if attempt.get("status") != "in_progress":
         raise HTTPException(422, "Attempt status không hợp lệ.")
@@ -1736,10 +1887,10 @@ async def submit_listening_test_attempt(
     await asyncio.to_thread(
         require_class_attempt_accepts_work, supabase_admin, attempt, surface="listening")
     # An answer PATCH (fn_upsert_listening_answer) can commit while the gate
-    # above awaits. Grade the answers of this re-read (the last await before
-    # grading), and bind both finalize UPDATEs to exactly that array: a save
-    # landing after it misses the CAS and the submit 409s, never a grade that
-    # drops the answer.
+    # above awaits. Safety after this re-read comes from the conditional CAS
+    # UPDATE below (status='in_progress' + exact graded answers JSON +
+    # resume_expires_at > now + lease/guard token): a save landing after it
+    # misses the CAS and the submit 409s, never dropping the answer.
     attempt = await asyncio.to_thread(_fetch_attempt_or_404, attempt_id, user["id"])
     if attempt.get("status") != "in_progress":
         raise HTTPException(409, "Attempt đã thay đổi; hãy tải lại trạng thái.")
@@ -1756,53 +1907,112 @@ async def submit_listening_test_attempt(
         _require_current_lease_token(attempt, lease_bind)
     graded_answers = attempt.get("answers") or []
 
-    # Pull the test's exercises + extract the answer key.
+    # Block (1): guard, marking snapshot, sections/exercises, and source_required in one thread.
     test_id = attempt["test_id"]
+    is_report_only = (attempt.get("scoring_policy") or "diagnostic") == "report_only"
     from services.mock_paper_policy import load_marking_snapshot, guard_owned_attempt
-    guard_owned_attempt(supabase_admin, "listening", attempt, purpose="submit")
-    marking_snapshot = load_marking_snapshot(supabase_admin, "listening", attempt)
-    if marking_snapshot is not None:
-        from types import SimpleNamespace
-        ex_res = SimpleNamespace(data=marking_snapshot["marking_rows"])
-    else:
-        sec_res = (
-            supabase_admin.table("listening_content")
-            .select("id")
-            .eq("test_id", test_id)
-            .execute()
-        )
-        section_ids = [r["id"] for r in (sec_res.data or [])]
-        if not section_ids:
-            raise HTTPException(500, "Test bundle thiếu section rows.")
 
-        ex_res = (
-            supabase_admin.table("listening_exercises")
-            .select("payload")
-            .in_("content_id", section_ids)
-            .execute()
-        )
-    if (attempt.get("scoring_policy") or "diagnostic") == "report_only":
-        report = grader.grade_report_only_attempt(
-            graded_answers, ex_res.data or [], source_required=_source_required_for_test(test_id),
-        )
-        summary = {
-            key: report[key] for key in (
-                "checked_count", "correct_count", "unscored_count",
-                "blank_count", "technical_error_count", "completion_count",
-                "item_count",
+    def _prepare_submit_inputs():
+        guard_owned_attempt(supabase_admin, "listening", attempt, purpose="submit")
+        marking_snapshot = load_marking_snapshot(supabase_admin, "listening", attempt)
+        if marking_snapshot is not None:
+            ex_rows = marking_snapshot["marking_rows"] or []
+        else:
+            sec_res = (
+                supabase_admin.table("listening_content")
+                .select("id")
+                .eq("test_id", test_id)
+                .execute()
             )
-        }
+            section_ids = [r["id"] for r in (sec_res.data or [])]
+            if not section_ids:
+                raise HTTPException(500, "Test bundle thiếu section rows.")
+            ex_rows = (
+                supabase_admin.table("listening_exercises")
+                .select("payload")
+                .in_("content_id", section_ids)
+                .execute()
+            ).data or []
+        source_required = _source_required_for_test(test_id) if is_report_only else False
+        return ex_rows, source_required
+
+    ex_rows, source_required = await asyncio.to_thread(_prepare_submit_inputs)
+    if is_report_only:
+        def _finalize_report_only():
+            report = grader.grade_report_only_attempt(
+                graded_answers, ex_rows, source_required=source_required,
+            )
+            summary = {
+                key: report[key] for key in (
+                    "checked_count", "correct_count", "unscored_count",
+                    "blank_count", "technical_error_count", "completion_count",
+                    "item_count",
+                )
+            }
+            # C2: compute now_iso inside the worker thread immediately before UPDATE.
+            now_iso = datetime.now(timezone.utc).isoformat()
+            finalized = (
+                supabase_admin.table("listening_test_attempts")
+                .update({
+                    "status": "submitted",
+                    "score": None,
+                    "band_estimate": None,
+                    "grading_details": report["per_question"],
+                    "trap_analytics": {},
+                    "result_summary": summary,
+                    "submitted_at": now_iso,
+                    **_lease_end_columns(guarded_submit),
+                })
+                .eq("id", attempt_id)
+                .eq("status", "in_progress")
+                .eq("answers", json.dumps(graded_answers))
+                .gt("resume_expires_at", now_iso)
+            )
+            if lease_bind is not None:
+                finalized = finalized.eq("write_lease_token_sha256", _lease_digest(lease_bind))
+            elif legacy_bound:
+                finalized = finalized.is_("write_guard_at", "null")
+            finalized = finalized.execute()
+            if not finalized.data:
+                fresh = _fetch_attempt_or_404(attempt_id, user["id"])
+                if fresh.get("status") == "in_progress":
+                    require_resume_active(fresh)
+                    _raise_if_lease_replaced(fresh, lease_bind)
+                    if legacy_bound:
+                        _raise_if_became_guarded(fresh)
+                raise HTTPException(409, "Attempt đã thay đổi; hãy tải lại trạng thái.")
+            return {
+                "attempt_id": attempt_id,
+                "scoring_policy": "report_only",
+                "status": "submitted",
+                **report,
+            }
+
+        return await asyncio.to_thread(_finalize_report_only)
+
+    from services import mock_correction_service
+    answer_key = await run_in_threadpool(_listening_answer_key_for_attempt, attempt, ex_rows)
+
+    new_forms = bool(settings.LISTENING_ANSWER_NUMBER_FORMS_ENABLED)
+    result = grader.grade_attempt(
+        graded_answers, answer_key, number_forms=new_forms,
+        answer_forms=new_forms and grader.answer_forms_allowed(attempt))
+
+    # C1: keep the CAS finalize UPDATE together with finalize_item_observations,
+    # _mock_sealed, and capture_required_envelope in ONE worker thread so a
+    # mid-flight cancel cannot leave a submitted row without item observations.
+    # C2: compute now_iso inside the worker thread immediately before UPDATE.
+    def _finalize_and_observe_diagnostic(holder: dict[str, Any]):
         now_iso = datetime.now(timezone.utc).isoformat()
         finalized = (
             supabase_admin.table("listening_test_attempts")
             .update({
-                "status": "submitted",
-                "score": None,
-                "band_estimate": None,
-                "grading_details": report["per_question"],
-                "trap_analytics": {},
-                "result_summary": summary,
-                "submitted_at": now_iso,
+                "status":          "submitted",
+                "score":           result["score"],
+                "grading_details": result["per_question"],
+                "trap_analytics":  result["trap_analytics"],
+                "band_estimate":   result["band_estimate"],
+                "submitted_at":    now_iso,
                 **_lease_end_columns(guarded_submit),
             })
             .eq("id", attempt_id)
@@ -1823,95 +2033,56 @@ async def submit_listening_test_attempt(
                 if legacy_bound:
                     _raise_if_became_guarded(fresh)
             raise HTTPException(409, "Attempt đã thay đổi; hãy tải lại trạng thái.")
-        return {
-            "attempt_id": attempt_id,
-            "scoring_policy": "report_only",
+
+        holder["row"] = finalized.data[0]
+        submitted_attempt = {
+            **attempt,
             "status": "submitted",
-            **report,
-        }
-    from services import mock_correction_service
-    from services.mock_paper_policy import frozen_answer_key
-    answer_key = frozen_answer_key(supabase_admin, "listening", attempt)
-    if answer_key is None:
-        answer_key = grader.collect_answer_key(ex_res.data or [])
-        from services import mock_correction_service
-        answer_key = mock_correction_service.apply_scoring_overrides(
-            "listening", test_id, answer_key
-        )
-
-    result = grader.grade_attempt(graded_answers, answer_key)
-    now_iso = datetime.now(timezone.utc).isoformat()
-
-    finalized = (
-        supabase_admin.table("listening_test_attempts")
-        .update({
-            "status":          "submitted",
-            "score":           result["score"],
+            "score": result["score"],
             "grading_details": result["per_question"],
-            "trap_analytics":  result["trap_analytics"],
-            "band_estimate":   result["band_estimate"],
-            "submitted_at":    now_iso,
-            **_lease_end_columns(guarded_submit),
-        })
-        .eq("id", attempt_id)
-        .eq("status", "in_progress")
-        .eq("answers", json.dumps(graded_answers))
-        .gt("resume_expires_at", now_iso)
-    )
-    if lease_bind is not None:
-        finalized = finalized.eq("write_lease_token_sha256", _lease_digest(lease_bind))
-    elif legacy_bound:
-        finalized = finalized.is_("write_guard_at", "null")
-    finalized = finalized.execute()
-    if not finalized.data:
-        fresh = _fetch_attempt_or_404(attempt_id, user["id"])
-        if fresh.get("status") == "in_progress":
-            require_resume_active(fresh)
-            _raise_if_lease_replaced(fresh, lease_bind)
-            if legacy_bound:
-                _raise_if_became_guarded(fresh)
-        raise HTTPException(409, "Attempt đã thay đổi; hãy tải lại trạng thái.")
+            "trap_analytics": result["trap_analytics"],
+            "band_estimate": result["band_estimate"],
+            "submitted_at": now_iso,
+        }
+        performance_finalized = mock_correction_service.finalize_item_observations(
+            "listening", submitted_attempt, result["per_question"]
+        )
+        # Sealed 4-skill mock: grade + persist above (the admin's draft), but never
+        # expose the score to the student until the sitting is released.
+        if _mock_sealed(attempt):
+            receipt = {"received": True, "sitting_id": attempt["sitting_id"], "sealed": True}
+            capture = mock_correction_service.capture_required_envelope(
+                "listening", submitted_attempt, result["per_question"]
+            )
+            if capture:
+                receipt.update(capture)
+            return receipt
 
-    note_persisted_exam_result(finalized.data[0], expected_questions=answer_key)
-    submitted_attempt = {
-        **attempt,
-        "status": "submitted",
-        "score": result["score"],
-        "grading_details": result["per_question"],
-        "trap_analytics": result["trap_analytics"],
-        "band_estimate": result["band_estimate"],
-        "submitted_at": now_iso,
-    }
-    performance_finalized = mock_correction_service.finalize_item_observations(
-        "listening", submitted_attempt, result["per_question"]
-    )
-    # Sealed 4-skill mock: grade + persist above (the admin's draft), but never
-    # expose the score to the student until the sitting is released.
-    if _mock_sealed(attempt):
-        receipt = {"received": True, "sitting_id": attempt["sitting_id"], "sealed": True}
         capture = mock_correction_service.capture_required_envelope(
             "listening", submitted_attempt, result["per_question"]
         )
         if capture:
-            receipt.update(capture)
-        return receipt
+            capture["performance_finalized"] = performance_finalized
+            return capture
 
-    capture = mock_correction_service.capture_required_envelope(
-        "listening", submitted_attempt, result["per_question"]
-    )
-    if capture:
-        capture["performance_finalized"] = performance_finalized
-        return capture
+        return {
+            "attempt_id":        attempt_id,
+            **grader.score_fields(result["score"], result["per_question"]),
+            "band_estimate":     result["band_estimate"],
+            "section_breakdown": result["section_breakdown"],
+            "trap_analytics":    result["trap_analytics"],
+            "per_question":      result["per_question"],
+            "performance_finalized": performance_finalized,
+        }
 
-    return {
-        "attempt_id":        attempt_id,
-        **grader.score_fields(result["score"], result["per_question"]),
-        "band_estimate":     result["band_estimate"],
-        "section_breakdown": result["section_breakdown"],
-        "trap_analytics":    result["trap_analytics"],
-        "per_question":      result["per_question"],
-        "performance_finalized": performance_finalized,
-    }
+    holder: dict[str, Any] = {}
+    try:
+        return await asyncio.to_thread(_finalize_and_observe_diagnostic, holder)
+    finally:
+        # C1/C4: note_persisted_exam_result stays on the event loop and runs
+        # even if post-finalize steps (_mock_sealed / capture_required_envelope) raise.
+        if "row" in holder:
+            note_persisted_exam_result(holder["row"], expected_questions=answer_key)
 
 
 class ListeningAttemptAbandonResponse(BaseModel):
@@ -2068,6 +2239,78 @@ async def get_listening_test_attempt(
     }), headers={"Cache-Control": "private, no-store"})
 
 
+def _listening_answer_key_for_attempt(attempt: dict, exercise_rows: list[dict] | None = None) -> list[dict]:
+    """The answer key the final submit grades with (and recheck reuses).
+
+    A frozen mock snapshot wins; otherwise the test's current exercise rows
+    with scoring overrides applied — the path that produced
+    ``grading_details``. ``exercise_rows`` lets submit pass the rows it already
+    read; recheck reads them here. The practice-feedback path does not use this.
+    """
+    from services import listening_test_grader as grader
+    from services import mock_correction_service
+    from services.mock_paper_policy import frozen_answer_key
+    answer_key = frozen_answer_key(supabase_admin, "listening", attempt)
+    if answer_key is not None:
+        return answer_key
+    test_id = attempt["test_id"]
+    if exercise_rows is None:
+        sec_res = (supabase_admin.table("listening_content").select("id")
+                   .eq("test_id", test_id).execute())
+        section_ids = [r["id"] for r in (sec_res.data or [])]
+        if not section_ids:
+            raise HTTPException(500, "Test bundle thiếu section rows.")
+        ex_res = (supabase_admin.table("listening_exercises").select("payload")
+                  .in_("content_id", section_ids).execute())
+        exercise_rows = ex_res.data or []
+    answer_key = grader.collect_answer_key(exercise_rows)
+    return mock_correction_service.apply_scoring_overrides("listening", test_id, answer_key)
+
+
+def _listening_review_gate(attempt_id: str, user_id: str, *, allow_admin: bool) -> tuple[dict, bool]:
+    """Who may see a submitted attempt's answers. Sync: call via run_in_threadpool.
+
+    Order is the review contract: fetch (admin: any attempt; else owner-only
+    404) → Black Eye (non-owner 404; owner gets ``(attempt, True)``) → 409 not
+    submitted → 403 sealed mock (admin exempt) → 409 confidence capture
+    pending (admin exempt). Returns ``(attempt, is_blackeye)``.
+    """
+    no_store = {"Cache-Control": "private, no-store"}
+    if allow_admin:
+        res = supabase_admin.table("listening_test_attempts").select("*").eq(
+            "id", attempt_id,
+        ).limit(1).execute()
+        if not res.data:
+            raise HTTPException(404, "Attempt not found", headers=no_store)
+        attempt = res.data[0]
+    else:
+        attempt = _fetch_attempt_or_404(attempt_id, user_id)
+    if attempt.get("user_id") != user_id:
+        target = blackeye.test_identity(supabase_admin, attempt["test_id"], missing_status=None)
+        if blackeye.is_blackeye(target):
+            raise HTTPException(404, "Attempt not found", headers=no_store)
+    if blackeye.attempt_is_blackeye(supabase_admin, attempt):
+        if attempt.get("user_id") != user_id:
+            raise HTTPException(404, "Attempt not found", headers=no_store)
+        return attempt, True
+    if attempt.get("status") != "submitted":
+        raise HTTPException(409, "Chưa có chữa bài — attempt chưa submit.")
+    if not allow_admin and _mock_sealed(attempt):
+        raise HTTPException(
+            403, "Kết quả đang chờ giám khảo duyệt — chưa thể xem chữa bài.")
+    if not allow_admin:
+        from services import mock_correction_service
+        capture = mock_correction_service.capture_required_envelope(
+            "listening", attempt, attempt.get("grading_details") or []
+        )
+        if capture:
+            raise HTTPException(
+                409, mock_correction_service.capture_required_detail(capture),
+                headers=no_store,
+            )
+    return attempt, False
+
+
 @user_router.get(
     "/tests/attempts/{attempt_id}/review",
     response_model=BlackEyeActivityReview | ListeningAttemptReviewResponse,
@@ -2093,41 +2336,14 @@ async def get_listening_test_attempt_review(
     user = await _require_auth(authorization)
     attempt_id = str(attempt_id)
     is_admin = await _is_admin(authorization)
-    if is_admin:
-        res = supabase_admin.table("listening_test_attempts").select("*").eq(
-            "id", attempt_id,
-        ).limit(1).execute()
-        if not res.data:
-            raise HTTPException(404, "Attempt not found", headers={"Cache-Control": "private, no-store"})
-        attempt = res.data[0]
-    else:
-        attempt = _fetch_attempt_or_404(attempt_id, user["id"])
-    if attempt.get("user_id") != user["id"]:
-        target = await run_in_threadpool(blackeye.test_identity, supabase_admin, attempt["test_id"], missing_status=None)
-        if blackeye.is_blackeye(target):
-            raise HTTPException(404, "Attempt not found", headers={"Cache-Control": "private, no-store"})
-    if await run_in_threadpool(blackeye.attempt_is_blackeye, supabase_admin, attempt):
+    attempt, is_blackeye = await run_in_threadpool(
+        _listening_review_gate, attempt_id, user["id"], allow_admin=is_admin)
+    if is_blackeye:
         from fastapi.encoders import jsonable_encoder
         from starlette.responses import JSONResponse
-        if attempt.get("user_id") != user["id"]:
-            raise HTTPException(404, "Attempt not found", headers={"Cache-Control": "private, no-store"})
         result = await run_in_threadpool(blackeye.review, supabase_admin, attempt)
         return JSONResponse(jsonable_encoder(result),
                             headers={"Cache-Control": "private, no-store"})
-    if attempt.get("status") != "submitted":
-        raise HTTPException(409, "Chưa có chữa bài — attempt chưa submit.")
-    if not is_admin and _mock_sealed(attempt):
-        raise HTTPException(
-            403, "Kết quả đang chờ giám khảo duyệt — chưa thể xem chữa bài.")
-
-    if not is_admin:
-        from services import mock_correction_service
-        if mock_correction_service.capture_required_envelope(
-            "listening", attempt, attempt.get("grading_details") or []
-        ):
-            raise HTTPException(
-                409, "Hãy hoàn tất confidence trước khi xem đáp án và chữa bài."
-            )
 
     review = _assemble_listening_review(
         attempt,
@@ -2139,7 +2355,97 @@ async def get_listening_test_attempt_review(
     from services.review_notes import my_flagged_q_nums
     review["my_flagged_q_nums"] = await asyncio.to_thread(
         my_flagged_q_nums, supabase_admin, attempt_id=attempt_id, user_id=user["id"])
+    # LIS-REVIEW-RETRY-FIRST-1 (D-178): the recheck route is owner-only with no
+    # admin bypass, so "Thử lại câu sai trước" is offered only when the caller
+    # owns the attempt. An admin reading a learner's review gets False whatever
+    # URL they came from; an admin's own still-sealed mock gets False too.
+    retry_allowed = (
+        attempt.get("user_id") == user["id"]
+        and (review.get("scoring_policy") or attempt.get("scoring_policy") or "diagnostic") != "report_only")
+    if retry_allowed and is_admin:
+        retry_allowed = not await run_in_threadpool(_mock_sealed, attempt)
+    review["retry_allowed"] = bool(retry_allowed)
     return review
+
+
+# LIS-REVIEW-RETRY-FIRST-1 (D-178): typed-answer kinds a learner may re-try on
+# the review page. Allow-list, not deny-list: the gap-fill / short-answer
+# template kinds the importers emit (listening_convert._MARKER_TO_TYPE, shared
+# by the drill importer). Anything else — mcq_3option, mcq_letter_label
+# (plan_label), matching, mcq_multi, keep_change, "unknown", None — is 422.
+_RECHECK_TYPED_KINDS = frozenset({
+    "form_completion", "table_completion", "notes_completion",
+    "sentence_completion", "summary_completion", "flow_chart_completion",
+    "short_answer",
+})
+
+
+class ListeningRecheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    user_answer: str = Field(max_length=200)
+
+
+class ListeningRecheckResponse(BaseModel):
+    q_num: int
+    correct: bool
+
+
+def _recheck_listening_answer(attempt: dict, q_num: int, user_answer: str) -> dict:
+    """Sync: mark one re-typed answer against the submit-path key. Writes nothing."""
+    if (attempt.get("scoring_policy") or "diagnostic") == "report_only":
+        raise HTTPException(422, "Bài này không chấm từng câu.")
+    answer_key = _listening_answer_key_for_attempt(attempt)
+    row = next((ak for ak in answer_key if ak.get("q_num") == q_num), None)
+    if row is None:
+        raise HTTPException(404, "Question not found")
+    self_check = {ak.get("q_num") for ak in answer_key if ak.get("scoring") == "self_check"}
+    group_key = row.get("group_key")
+    if group_key and any(ak.get("q_num") in self_check for ak in answer_key
+                         if ak.get("group_key") == group_key):
+        self_check.add(q_num)
+    policy = row.get("response_policy")
+    if (q_num in self_check or group_key
+            or row.get("template_kind") not in _RECHECK_TYPED_KINDS
+            or (policy is not None and policy.get("kind") == "option_id")):
+        raise HTTPException(422, "Chỉ thử lại được câu gõ chữ.")
+    from services import listening_test_grader as grader
+    # D-368: re-check with the rules that marked THIS attempt, read from its
+    # stored row, never the current flag: an old attempt keeps the old rules so
+    # "Thử lại" never calls right what the score still counts wrong.
+    stored_row = next((r for r in (attempt.get("grading_details") or [])
+                       if isinstance(r, dict) and r.get("q_num") == q_num), None)
+    correct, _alternatives = grader.check_answer(
+        row, user_answer, **grader.row_rule_flags(stored_row))
+    return {"q_num": q_num, "correct": bool(correct)}
+
+
+@user_router.post(
+    "/tests/attempts/{attempt_id}/questions/{q_num}/recheck",
+    response_model=ListeningRecheckResponse,
+)
+async def recheck_listening_review_answer(
+    attempt_id: uuid.UUID,
+    body: ListeningRecheckRequest,
+    response: Response,
+    q_num: int = Path(ge=1, le=200),
+    authorization: str | None = Header(default=None),
+):
+    """LIS-REVIEW-RETRY-FIRST-1: re-mark one typed answer on the review page.
+
+    Read-only — the attempt, its score and grading_details never change. Same
+    gate as the review minus the admin bypass (owner-only; 409 not submitted;
+    403 sealed mock; 409 confidence pending); Black Eye, report-only and any
+    non-typed question are 422. Marks against the key the submit graded with
+    (frozen snapshot, else current rows + overrides), so an answer edited after
+    submit is re-marked on the new key. Returns only ``{q_num, correct}``.
+    """
+    response.headers["Cache-Control"] = "private, no-store"
+    user = await _require_auth(authorization)
+    attempt, is_blackeye = await run_in_threadpool(
+        _listening_review_gate, str(attempt_id), user["id"], allow_admin=False)
+    if is_blackeye:
+        raise HTTPException(422, "Chỉ thử lại được câu gõ chữ.")
+    return await run_in_threadpool(_recheck_listening_answer, attempt, q_num, body.user_answer)
 
 
 @user_router.get("/source-collections/blackeye-v5-upper/units/U1", response_model=BlackEyeUnitPublic)

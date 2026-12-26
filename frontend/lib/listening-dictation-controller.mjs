@@ -1,6 +1,7 @@
 import { corePlayerUrl } from './core-player-affinity.mjs';
 import { coreInputDigest } from './core-operation-intent.mjs';
 import { isPureFiller } from './dictation-filler-policy.mjs';
+import { spellingVariantOf } from './dictation-variants.mjs';
 
 const SAFE_AUDIO_PROTOCOLS = new Set(['https:', 'http:']);
 const DICTATION_RENDERERS = new Set(['legacy', 'next']);
@@ -33,6 +34,9 @@ export function dictationPolicyLabel(version) {
 
 export function dictationErrorMessage(error) {
   const message = typeof error?.message === 'string' ? error.message : '';
+  if (message === 'empty-dictation-sections') {
+    return 'Bài này chưa có lời bài nghe nên chưa chép chính tả được. Bạn vẫn làm bài nghe này như bình thường.';
+  }
   return /^invalid-dictation-|^dictation-/.test(message)
     ? 'Không xác minh được dữ liệu chấm đã lưu. Hãy tải lại hoặc mở lại liên kết bài.'
     : message;
@@ -89,10 +93,19 @@ export function dictationDisplaySegments(grade, side) {
   const segments = grade[`${side}_segments`];
   const spanKey = side === 'reference' ? 'expected_span' : 'actual_span';
   const operations = new Map(grade.diff.filter((op) => op[spanKey]).map((op) => [op[spanKey].segment_index, op]));
-  return segments.map((segment, index) => ({ ...segment,
-    op: segment.kind === 'lexical' ? operations.get(index)?.op : null,
-    filler: operations.get(index)?.filler === true,
-  }));
+  return segments.map((segment, index) => {
+    const operation = operations.get(index);
+    const variant = segment.kind === 'lexical'
+      && operation?.op === 'wrong'
+      && Boolean(operation.expected_span && operation.actual_span)
+      && spellingVariantOf(operation.expected, operation.actual);
+    return {
+      ...segment,
+      op: segment.kind === 'lexical' ? operation?.op : null,
+      filler: operation?.filler === true,
+      variant,
+    };
+  });
 }
 
 function text(value) {
@@ -233,7 +246,7 @@ export function normalizeDictationBundle(payload) {
     return Object.freeze({
       section_num: sectionNum,
       title: text(section.title) || `Section ${sectionNum}`,
-      cue_start: Number.isFinite(Number(section.cue_start)) ? Math.max(0, Number(section.cue_start)) : null,
+      cue_start: section.cue_start != null && Number.isFinite(Number(section.cue_start)) ? Math.max(0, Number(section.cue_start)) : null,
       sentences: Object.freeze(sentences),
       timings: Object.freeze(timings),
       hints: Object.freeze(hints),
@@ -613,10 +626,62 @@ export function topDictationWords(map, limit = 8) {
     .slice(0, limit);
 }
 
+/**
+ * DICT-TOTAL-TIME-CAP-1 (D-344): one sentence counts at most 10 minutes, so a
+ * session left open for hours or days does not inflate the "Thời gian" total.
+ */
+export const DICTATION_SENTENCE_TIME_CAP_SECONDS = 600;
+
+function cappedSentenceSeconds(value) {
+  return Math.min(DICTATION_SENTENCE_TIME_CAP_SECONDS, Math.max(0, Math.round(value)));
+}
+
+/** Seconds spent on the sentence being graded, capped at the source before it is sent. */
+export function dictationSentenceSeconds(startedAtMs, nowMs = Date.now()) {
+  const start = Number(startedAtMs);
+  const now = Number(nowMs);
+  if (!Number.isFinite(start) || start <= 0 || !Number.isFinite(now)) return 0;
+  return cappedSentenceSeconds((now - start) / 1000);
+}
+
+/**
+ * The section total: the sum of each sentence's time, each capped at 600 s
+ * (a restored sentence saved before the cap still counts 600 here). Null
+ * sentences count 0; when no sentence has a time the total is null.
+ */
+export function dictationTotalSeconds(results) {
+  if (!Array.isArray(results)) return null;
+  let total = 0;
+  let counted = false;
+  for (const row of results) {
+    const value = row?.time_seconds;
+    if (value === null || value === undefined || value === '') continue;
+    const seconds = Number(value);
+    if (!Number.isFinite(seconds)) continue;
+    total += cappedSentenceSeconds(seconds);
+    counted = true;
+  }
+  return counted ? total : null;
+}
+
+/**
+ * Sentences for the completion payload. The server compares each one with the
+ * saved grade (409 on a mismatch), so `time_seconds` goes out exactly as saved,
+ * never re-capped here.
+ */
+export function dictationCompletionSentences(results) {
+  return (Array.isArray(results) ? results : []).map((result, index) => ({
+    sentence_idx: index, user_transcript: result?.user_text || '',
+    listen_count: result?.listen_count || 0, time_seconds: result?.time_seconds || 0,
+  }));
+}
+
 export function formatDictationTime(seconds) {
   if (seconds === null || seconds === undefined || seconds === '') return '—';
   const value = Number(seconds);
   if (!Number.isFinite(value) || value < 0) return '—';
+  const hours = Math.floor(value / 3600);
+  if (hours) return `${hours} giờ ${Math.floor((value % 3600) / 60)} phút`;
   const minutes = Math.floor(value / 60);
   const rest = Math.round(value % 60);
   return minutes ? `${minutes} phút ${rest} giây` : `${rest} giây`;

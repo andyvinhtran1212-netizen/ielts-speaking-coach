@@ -5,16 +5,28 @@ package re-exports every name; tests patch ``routers.admin``, never this module
 (see __init__.py).
 """
 
+import asyncio
+import base64
 from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
+import json
+import secrets
+import time
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Response
 from starlette.concurrency import run_in_threadpool
 import uuid as _uuid
-from typing import Any, Literal
+from typing import Any, Literal, Union
 from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import text
+from config import settings
 from database import supabase_admin
+from services import class_archive_service, class_membership_service, test_data_visibility
 from services.errors import clip_user_value, clip_user_values, new_ref, safe_error
 
 from routers.admin import (  # noqa: E402 — defined above this block in the package
+    _actor_id,
+    _db_engine,
     logger,
     router,
     require_admin,
@@ -107,6 +119,614 @@ async def admin_set_vocab_flag(
     action = "enabled" if payload.enabled else "disabled"
     logger.info("[admin] vocab flag %s for user %s", action, user_id)
     return {"ok": True, "message": f"Vocab bank {action} for user {user_id}."}
+
+
+# ── VOCAB FLAG BULK (VOCAB-FLAG-BULK-COHORT-1 / #234 / D-257) ────────────────
+
+_BULK_USER_CHUNK = 100
+_BULK_COHORT_PAGE_SIZE = 500
+_BULK_ALLOWED_ROLES = frozenset({"user", "student"})
+_BULK_RECEIPT_TTL_SECONDS = 600
+_DEV_BULK_RECEIPT_KEY = secrets.token_bytes(32)
+_BULK_CONFLICT_DETAIL = (
+    "Danh sách học viên sẽ thay đổi đã thay đổi hoặc bản xem trước đã hết hạn. "
+    "Vui lòng xem trước lại."
+)
+
+# Single-transaction write-boundary validation + atomic jsonb_set UPDATE.
+# Lock order is always cohorts -> student_cohort_memberships -> students -> users
+# (each ordered by id in one pass) to prevent deadlocks across concurrent bulk
+# runs while blocking concurrent cohort archive, first-membership insert (via
+# 337's FOR SHARE guard), membership removal, student archive, role change, or
+# flag edits until the batch either commits atomically or rolls back with 409.
+_LOCK_ELIGIBLE_COHORTS_SQL = text(
+    """
+    SELECT c.id::text AS id
+      FROM public.cohorts c
+     WHERE c.is_active IS TRUE
+       AND c.archived_at IS NULL
+       AND (
+             CAST(:all_cohorts AS boolean)
+             OR c.id = ANY(CAST(:cohort_ids AS uuid[]))
+           )
+     ORDER BY c.id
+       FOR NO KEY UPDATE
+    """
+)
+
+_LOCK_ACTIVE_MEMBERSHIPS_SQL = text(
+    """
+    SELECT scm.cohort_id::text AS cohort_id, scm.student_id::text AS student_id
+      FROM public.student_cohort_memberships scm
+     WHERE scm.cohort_id = ANY(CAST(:cohort_ids AS uuid[]))
+       AND scm.is_active IS TRUE
+     ORDER BY scm.id
+       FOR SHARE
+    """
+)
+
+_LOCK_STUDENTS_SQL = text(
+    """
+    SELECT s.id::text AS id, s.user_id::text AS user_id
+      FROM public.students s
+     WHERE (
+             s.id = ANY(CAST(:membership_student_ids AS uuid[]))
+             OR s.cohort_id = ANY(CAST(:legacy_cohort_ids AS uuid[]))
+           )
+       AND s.user_id IS NOT NULL
+       AND s.archived_at IS NULL
+     ORDER BY s.id
+       FOR SHARE
+    """
+)
+
+_LOCK_USERS_SQL = text(
+    """
+    SELECT u.id::text AS id,
+           u.role AS role,
+           u.email AS email,
+           CASE WHEN jsonb_typeof(u.feature_flags) = 'object'
+                THEN COALESCE((u.feature_flags->'vocab_enabled') = 'true'::jsonb, false)
+                ELSE false
+           END AS vocab_enabled
+      FROM public.users u
+     WHERE u.id = ANY(CAST(:user_ids AS uuid[]))
+     ORDER BY u.id
+       FOR NO KEY UPDATE
+    """
+)
+
+_BATCH_SET_VOCAB_ENABLED_SQL = text(
+    """
+    UPDATE public.users u
+       SET feature_flags = jsonb_set(
+             CASE WHEN jsonb_typeof(u.feature_flags) = 'object'
+                  THEN u.feature_flags ELSE '{}'::jsonb END,
+             '{vocab_enabled}',
+             to_jsonb(CAST(:enabled AS boolean)),
+             true
+           )
+     WHERE u.id = ANY(CAST(:user_ids AS uuid[]))
+       AND (
+             CASE WHEN jsonb_typeof(u.feature_flags) = 'object'
+                  THEN COALESCE((u.feature_flags->'vocab_enabled') = 'true'::jsonb, false)
+                  ELSE false
+             END
+           ) IS DISTINCT FROM CAST(:enabled AS boolean)
+    RETURNING u.id::text AS id
+    """
+)
+
+
+class VocabFlagBulkPayload(BaseModel):
+    cohort_ids: list[_uuid.UUID] | Literal["all_cohorts"]
+    enabled: bool
+    dry_run: bool = True
+    expected_count: int | None = Field(default=None, ge=0)
+    preview_receipt: str | None = Field(default=None, min_length=1, max_length=1024)
+
+    @model_validator(mode="after")
+    def _validate_request(self) -> "VocabFlagBulkPayload":
+        if isinstance(self.cohort_ids, list):
+            cleaned = list(dict.fromkeys(self.cohort_ids))
+            if not cleaned:
+                raise ValueError("cohort_ids must not be empty")
+            if len(cleaned) > 200:
+                raise ValueError("cohort_ids exceeds maximum of 200")
+            self.cohort_ids = cleaned
+        if not self.dry_run:
+            if self.expected_count is None:
+                raise ValueError("expected_count is required when dry_run is false")
+            if not self.preview_receipt or not self.preview_receipt.strip():
+                raise ValueError("preview_receipt is required when dry_run is false")
+            self.preview_receipt = self.preview_receipt.strip()
+        return self
+
+
+class VocabFlagBulkDryRunOut(BaseModel):
+    targets: int
+    already: int
+    will_change: int
+    no_account: int
+    global_enabled: bool
+    preview_receipt: str
+
+
+class VocabFlagBulkWriteOut(BaseModel):
+    changed: int
+    failed: int
+
+
+class _BulkPreviewConflict(Exception):
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class _BulkReceiptKeyUnavailable(RuntimeError):
+    """Raised only when the receipt signing key is unavailable in staging/prod."""
+
+
+def _bulk_receipt_key() -> bytes:
+    secret = (settings.SUPABASE_SERVICE_KEY or "").strip()
+    if not secret:
+        if (settings.ENVIRONMENT or "").lower() in ("production", "staging"):
+            raise _BulkReceiptKeyUnavailable("SUPABASE_SERVICE_KEY is not configured")
+        return _DEV_BULK_RECEIPT_KEY
+    return hmac.new(
+        secret.encode("utf-8"),
+        b"vocab-flag-bulk-receipt-v1",
+        hashlib.sha256,
+    ).digest()
+
+
+def _b64url_encode(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _b64url_decode(encoded: str) -> bytes:
+    pad = "=" * (-len(encoded) % 4)
+    return base64.urlsafe_b64decode((encoded + pad).encode("ascii"))
+
+
+def _hash_bulk_cohorts(cohort_ids: list[str] | Literal["all_cohorts"]) -> str:
+    canonical = "all_cohorts" if cohort_ids == "all_cohorts" else sorted(cohort_ids)
+    encoded = json.dumps(canonical, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _hash_bulk_target_ids(user_ids: list[str]) -> str:
+    canonical = "\n".join(sorted(user_ids)).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def _mint_bulk_receipt(
+    *,
+    actor_id: str | None,
+    cohort_ids: list[str] | Literal["all_cohorts"],
+    enabled: bool,
+    target_ids: list[str],
+    now: float | None = None,
+) -> str:
+    issued_at = int(time.time() if now is None else now)
+    body = {
+        "v": 1,
+        "actor": str(actor_id or ""),
+        "cohorts_hash": _hash_bulk_cohorts(cohort_ids),
+        "enabled": bool(enabled),
+        "count": len(target_ids),
+        "target_hash": _hash_bulk_target_ids(target_ids),
+        "exp": issued_at + _BULK_RECEIPT_TTL_SECONDS,
+    }
+    payload_bytes = json.dumps(body, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    payload_b64 = _b64url_encode(payload_bytes)
+    sig = hmac.new(_bulk_receipt_key(), f"v1.{payload_b64}".encode("ascii"), hashlib.sha256).digest()
+    return f"v1.{payload_b64}.{_b64url_encode(sig)}"
+
+
+def _verify_bulk_receipt_claims(
+    receipt: str,
+    *,
+    actor_id: str | None,
+    cohort_ids: list[str] | Literal["all_cohorts"],
+    enabled: bool,
+    expected_count: int,
+    now: float | None = None,
+) -> dict[str, Any]:
+    cleaned = receipt.strip()
+    if not cleaned.isascii():
+        raise _BulkPreviewConflict("non_ascii_receipt")
+    parts = cleaned.split(".")
+    if len(parts) != 3 or parts[0] != "v1":
+        raise _BulkPreviewConflict("malformed_receipt")
+    _, payload_b64, sig_b64 = parts
+    try:
+        expected_sig = hmac.new(
+            _bulk_receipt_key(), f"v1.{payload_b64}".encode("ascii"), hashlib.sha256,
+        ).digest()
+        sig_ok = hmac.compare_digest(sig_b64, _b64url_encode(expected_sig))
+    except (UnicodeEncodeError, TypeError) as exc:
+        raise _BulkPreviewConflict("malformed_signature") from exc
+    if not sig_ok:
+        raise _BulkPreviewConflict("invalid_signature")
+    try:
+        body = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+    except Exception as exc:
+        raise _BulkPreviewConflict("unreadable_payload") from exc
+    if not isinstance(body, dict) or body.get("v") != 1:
+        raise _BulkPreviewConflict("invalid_version")
+    current_time = int(time.time() if now is None else now)
+    exp = body.get("exp")
+    if not isinstance(exp, int) or isinstance(exp, bool) or exp <= current_time:
+        raise _BulkPreviewConflict("expired_receipt")
+    if body.get("actor") != str(actor_id or ""):
+        raise _BulkPreviewConflict("actor_mismatch")
+    if not hmac.compare_digest(str(body.get("cohorts_hash") or ""), _hash_bulk_cohorts(cohort_ids)):
+        raise _BulkPreviewConflict("cohorts_mismatch")
+    if body.get("enabled") is not bool(enabled):
+        raise _BulkPreviewConflict("operation_mismatch")
+    if body.get("count") != expected_count or isinstance(body.get("count"), bool):
+        raise _BulkPreviewConflict("count_mismatch")
+    target_hash = body.get("target_hash")
+    if not isinstance(target_hash, str) or len(target_hash) != 64:
+        raise _BulkPreviewConflict("invalid_target_hash")
+    return body
+
+
+async def _apply_bulk_vocab_in_transaction(
+    *,
+    cohort_ids: list[str] | Literal["all_cohorts"],
+    enabled: bool,
+    expected_count: int,
+    expected_target_hash: str,
+    receipt_exp: int,
+    engine: Any | None = None,
+) -> int:
+    """Re-verify cohort/membership/student/user eligibility and apply jsonb_set
+    inside ONE PostgreSQL transaction.
+
+    Raises ``_BulkPreviewConflict`` before committing on any stale/expired/
+    out-of-scope change set so the transaction rolls back with zero writes.
+    """
+    db_engine = _db_engine if engine is None else engine
+    if db_engine is None:
+        raise RuntimeError("DATABASE_URL is not configured")
+
+    all_cohorts = cohort_ids == "all_cohorts"
+    cohort_uuid_params = [] if all_cohorts else [_uuid.UUID(cid) for cid in cohort_ids]
+
+    async with db_engine.begin() as conn:
+        cohort_rows = (
+            await conn.execute(
+                _LOCK_ELIGIBLE_COHORTS_SQL,
+                {"all_cohorts": all_cohorts, "cohort_ids": cohort_uuid_params},
+            )
+        ).all()
+        active_cohort_ids = list(dict.fromkeys(str(r[0]) for r in cohort_rows if r and r[0]))
+
+        candidate_user_ids: dict[str, None] = {}
+        if active_cohort_ids:
+            active_cohort_uuids = [_uuid.UUID(cid) for cid in active_cohort_ids]
+            membership_rows = (
+                await conn.execute(
+                    _LOCK_ACTIVE_MEMBERSHIPS_SQL,
+                    {"cohort_ids": active_cohort_uuids},
+                )
+            ).all()
+            cohorts_with_memberships = {
+                str(r[0]) for r in membership_rows if r and r[0]
+            }
+            membership_student_ids = list(dict.fromkeys(
+                str(r[1]) for r in membership_rows if r and r[1]
+            ))
+
+            legacy_cohort_ids = [
+                cid for cid in active_cohort_ids if cid not in cohorts_with_memberships
+            ]
+            if membership_student_ids or legacy_cohort_ids:
+                student_rows = (
+                    await conn.execute(
+                        _LOCK_STUDENTS_SQL,
+                        {
+                            "membership_student_ids": [_uuid.UUID(sid) for sid in membership_student_ids],
+                            "legacy_cohort_ids": [_uuid.UUID(cid) for cid in legacy_cohort_ids],
+                        },
+                    )
+                ).all()
+                for r in student_rows:
+                    if r and r[1]:
+                        candidate_user_ids.setdefault(str(r[1]), None)
+
+        to_change: list[str] = []
+        if candidate_user_ids:
+            user_rows = (
+                await conn.execute(
+                    _LOCK_USERS_SQL,
+                    {"user_ids": [_uuid.UUID(uid) for uid in candidate_user_ids]},
+                )
+            ).all()
+            found_users = {str(r[0]): r for r in user_rows if r and r[0]}
+            for uid in candidate_user_ids:
+                row = found_users.get(uid)
+                if row is None:
+                    continue
+                role = str(row[1] or "").strip().lower()
+                if role not in _BULK_ALLOWED_ROLES:
+                    continue
+                if test_data_visibility.is_test_email(row[2]):
+                    continue
+                current = row[3] is True
+                if current != enabled:
+                    to_change.append(uid)
+
+        if int(time.time()) >= receipt_exp:
+            raise _BulkPreviewConflict("expired_at_write_boundary")
+        if len(to_change) != expected_count or not hmac.compare_digest(
+            expected_target_hash,
+            _hash_bulk_target_ids(to_change),
+        ):
+            raise _BulkPreviewConflict("stale_change_set")
+
+        if not to_change:
+            return 0
+
+        updated_rows = (
+            await conn.execute(
+                _BATCH_SET_VOCAB_ENABLED_SQL,
+                {
+                    "user_ids": [_uuid.UUID(uid) for uid in to_change],
+                    "enabled": enabled,
+                },
+            )
+        ).all()
+        updated_ids = {str(r[0]) for r in updated_rows if r and r[0]}
+        if updated_ids != set(to_change):
+            raise _BulkPreviewConflict("update_count_mismatch")
+        return len(updated_ids)
+
+
+def _fetch_bulk_cohorts(db, cohort_ids: list[str] | Literal["all_cohorts"]) -> list[str]:
+    rows: list[dict] = []
+    if cohort_ids == "all_cohorts":
+        offset = 0
+        while True:
+            page = (
+                db.table("cohorts")
+                .select("id, is_active, archived_at")
+                .eq("is_active", True)
+                .order("id")
+                .range(offset, offset + _BULK_COHORT_PAGE_SIZE - 1)
+                .execute()
+                .data
+            ) or []
+            rows.extend(page)
+            if len(page) < _BULK_COHORT_PAGE_SIZE:
+                break
+            offset += _BULK_COHORT_PAGE_SIZE
+    else:
+        for offset in range(0, len(cohort_ids), _BULK_USER_CHUNK):
+            chunk = cohort_ids[offset:offset + _BULK_USER_CHUNK]
+            rows.extend(
+                (
+                    db.table("cohorts")
+                    .select("id, is_active, archived_at")
+                    .eq("is_active", True)
+                    .in_("id", chunk)
+                    .order("id")
+                    .execute()
+                    .data
+                )
+                or []
+            )
+    return list(dict.fromkeys(
+        str(row["id"])
+        for row in rows
+        if (
+            isinstance(row, dict)
+            and row.get("id")
+            and row.get("is_active") is not False
+            and not class_archive_service.is_cohort_archived(row)
+        )
+    ))
+
+
+def _resolve_bulk_vocab_targets(
+    db, cohort_ids: list[str] | Literal["all_cohorts"], enabled: bool,
+) -> tuple[dict[str, int], list[str]]:
+    resolved_cohorts = _fetch_bulk_cohorts(db, cohort_ids)
+    no_account_students: set[str] = set()
+    candidate_user_ids: dict[str, None] = {}
+    for cid in resolved_cohorts:
+        students = class_membership_service.active_students_for_cohort(
+            db, cid, columns="id, user_id, archived_at",
+        )
+        for student in students:
+            if not isinstance(student, dict):
+                continue
+            if student.get("archived_at") is not None:
+                continue
+            uid = str(student.get("user_id") or "").strip()
+            if not uid:
+                sid = str(student.get("id") or "")
+                if sid:
+                    no_account_students.add(sid)
+                continue
+            candidate_user_ids.setdefault(uid, None)
+
+    user_ids = list(candidate_user_ids.keys())
+    found_users: dict[str, dict] = {}
+    for offset in range(0, len(user_ids), _BULK_USER_CHUNK):
+        chunk = user_ids[offset:offset + _BULK_USER_CHUNK]
+        rows = (
+            db.table("users")
+            .select("id, role, email, feature_flags")
+            .in_("id", chunk)
+            .execute()
+            .data
+        ) or []
+        for row in rows:
+            if isinstance(row, dict) and row.get("id"):
+                found_users[str(row["id"])] = row
+
+    missing_account = 0
+    already = 0
+    to_change: list[str] = []
+    for uid in user_ids:
+        user_row = found_users.get(uid)
+        if user_row is None:
+            missing_account += 1
+            continue
+        role = str(user_row.get("role") or "").strip().lower()
+        if role not in _BULK_ALLOWED_ROLES:
+            continue
+        if test_data_visibility.is_test_email(user_row.get("email")):
+            continue
+        flags = user_row.get("feature_flags")
+        current = isinstance(flags, dict) and flags.get("vocab_enabled") is True
+        if current == enabled:
+            already += 1
+        else:
+            to_change.append(uid)
+
+    counts = {
+        "targets": already + len(to_change),
+        "already": already,
+        "will_change": len(to_change),
+        "no_account": len(no_account_students) + missing_account,
+    }
+    return counts, to_change
+
+
+def _bulk_vocab_flag_dry_run_sync(
+    admin_id: str | None,
+    cohort_ids: list[str] | Literal["all_cohorts"],
+    enabled: bool,
+) -> dict[str, Any]:
+    counts, to_change = _resolve_bulk_vocab_targets(supabase_admin, cohort_ids, enabled)
+    receipt = _mint_bulk_receipt(
+        actor_id=admin_id,
+        cohort_ids=cohort_ids,
+        enabled=enabled,
+        target_ids=to_change,
+    )
+    logger.info(
+        "[admin] vocab flag bulk dry_run enabled=%s targets=%d already=%d will_change=%d no_account=%d",
+        enabled, counts["targets"], counts["already"], counts["will_change"], counts["no_account"],
+    )
+    return {
+        **counts,
+        "global_enabled": bool(settings.VOCAB_BANK_FEATURE_FLAG_ENABLED),
+        "preview_receipt": receipt,
+    }
+
+
+def _write_bulk_vocab_audit_sync(
+    admin_id: str | None,
+    cohort_ids: list[str] | Literal["all_cohorts"],
+    enabled: bool,
+    changed: int,
+    failed: int,
+) -> None:
+    try:
+        supabase_admin.table("governance_audit").insert({
+            "action": "vocab_flag_bulk",
+            "admin_id": admin_id,
+            "detail": json.dumps(
+                {
+                    "enabled": enabled,
+                    "cohort_ids": cohort_ids,
+                    "changed": changed,
+                    "failed": failed,
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            ),
+        }).execute()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[admin] vocab flag bulk audit write failed: %s", exc.__class__.__name__)
+
+
+@router.post(
+    "/vocab/flag-bulk",
+    response_model=Union[VocabFlagBulkDryRunOut, VocabFlagBulkWriteOut],
+)
+async def admin_set_vocab_flag_bulk(
+    payload: VocabFlagBulkPayload,
+    authorization: str | None = Header(default=None),
+):
+    """Preview or bulk-toggle vocab_enabled for active learners across cohorts."""
+    admin = await require_admin(authorization)
+    admin_id = _actor_id(admin)
+    cohort_arg: list[str] | Literal["all_cohorts"] = (
+        payload.cohort_ids
+        if payload.cohort_ids == "all_cohorts"
+        else [str(cid) for cid in payload.cohort_ids]
+    )
+    if payload.dry_run:
+        try:
+            return await asyncio.to_thread(
+                _bulk_vocab_flag_dry_run_sync, admin_id, cohort_arg, payload.enabled,
+            )
+        except _BulkReceiptKeyUnavailable as exc:
+            logger.warning("[admin] vocab flag bulk preview unavailable: %s", exc.__class__.__name__)
+            raise HTTPException(
+                503,
+                "Chưa cấu hình khóa xác nhận bản xem trước, thử lại sau.",
+            ) from None
+
+    expected_count = int(payload.expected_count)
+    try:
+        claims = _verify_bulk_receipt_claims(
+            payload.preview_receipt or "",
+            actor_id=admin_id,
+            cohort_ids=cohort_arg,
+            enabled=payload.enabled,
+            expected_count=expected_count,
+        )
+    except _BulkPreviewConflict as conflict:
+        logger.info("[admin] vocab flag bulk preview rejected: %s", conflict.reason)
+        raise HTTPException(409, _BULK_CONFLICT_DETAIL) from None
+    except _BulkReceiptKeyUnavailable as exc:
+        logger.warning("[admin] vocab flag bulk receipt key unavailable: %s", exc.__class__.__name__)
+        raise HTTPException(
+            503,
+            "Chưa cấu hình khóa xác nhận bản xem trước, thử lại sau.",
+        ) from None
+
+    if _db_engine is None:
+        logger.warning("[admin] vocab flag bulk atomic db engine unavailable")
+        raise HTTPException(
+            503,
+            "Chưa cấu hình kết nối cơ sở dữ liệu để cập nhật hàng loạt, thử lại sau.",
+        )
+
+    try:
+        changed = await _apply_bulk_vocab_in_transaction(
+            cohort_ids=cohort_arg,
+            enabled=payload.enabled,
+            expected_count=expected_count,
+            expected_target_hash=str(claims["target_hash"]),
+            receipt_exp=int(claims["exp"]),
+        )
+    except _BulkPreviewConflict as conflict:
+        logger.info("[admin] vocab flag bulk rolled back: %s", conflict.reason)
+        raise HTTPException(409, _BULK_CONFLICT_DETAIL) from None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[admin] vocab flag bulk transaction failed: %s", exc.__class__.__name__)
+        raise HTTPException(
+            503,
+            "Chưa cập nhật được hàng loạt, đã hoàn tác toàn bộ. Thử lại sau.",
+        ) from None
+
+    failed = 0
+    await asyncio.to_thread(
+        _write_bulk_vocab_audit_sync, admin_id, cohort_arg, payload.enabled, changed, failed,
+    )
+    logger.info(
+        "[admin] vocab flag bulk applied enabled=%s changed=%d failed=%d",
+        payload.enabled, changed, failed,
+    )
+    return {"changed": changed, "failed": failed}
 
 
 # ── POST /admin/vocab/backfill-enrichment ─────────────────────────────────────

@@ -3,6 +3,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const nav = vi.hoisted(() => ({ pathname: '/terms' }));
 vi.mock('next/navigation', () => ({ usePathname: () => nav.pathname }));
+vi.mock('@/lib/site-info', async () => {
+  const { AVER_FALLBACK_CONTACT_EMAIL, emptySiteInfo } = await import('@/lib/site-info-model.mjs');
+  return {
+    getSiteInfo: vi.fn(async () => emptySiteInfo()),
+    getFallbackContactEmail: vi.fn(async () => AVER_FALLBACK_CONTACT_EMAIL),
+  };
+});
+vi.mock('@/components/ui/shell/site-operator-footer-slot', () => ({ SiteOperatorFooterSlot: () => null }));
+vi.mock('@/app/(public-v2)/contact/contact-operator-section', () => ({ ContactOperatorSection: () => null }));
 
 import AboutPage, { metadata as aboutMeta } from '@/app/(public-v2)/about/page';
 import ContactPage, { metadata as contactMeta } from '@/app/(public-v2)/contact/page';
@@ -175,6 +184,92 @@ it('/terms exposes #hoan-tien on the Refund article while preserving #dieu-4 and
   expect(refundAnchor).toBeTruthy();
   expect(section?.contains(refundAnchor!)).toBe(true);
   expect(container.querySelectorAll('#hoan-tien')).toHaveLength(1);
+});
+
+// LEGAL-31-CREDIT-SCOPE-1 (D-221) + CREDIT-TERMS-3-1-TAIL-1 (D-337): clause 3.1
+// scopes credits to the skills of each course, and its tail no longer promises
+// a fixed carry-over (CREDIT_CARRY_* are env values, not captured on the order).
+it('/terms clause 3.1 scopes credits per course skill and defers expiry and carry-over to the course page', () => {
+  const { container } = render(<TermsPage />);
+  const section = container.querySelector('#dieu-3');
+  expect(section).toBeTruthy();
+  const text = section?.textContent ?? '';
+  expect(text).toContain(
+    'Lượt của khoá nào chỉ dùng cho kỹ năng có trong khoá đó; khoá có cả Writing và Speaking thì hai kỹ năng dùng chung.',
+  );
+  expect(text).toContain(
+    'Hạn dùng lượt ghi ở trang khoá lúc bạn đặt đơn và không muộn hơn ngày khoá hết hạn. Khi đăng ký lại, phần lượt được chuyển và thời gian bảo lưu theo trang khoá lúc bạn đăng ký lại.',
+  );
+  const page = container.textContent ?? '';
+  expect(page).not.toContain('dùng chung một kho lượt');
+  expect(page).not.toContain('tối đa 2 tháng');
+  expect(page).not.toContain('toàn bộ lượt');
+});
+
+// REFUND-TERMS-A5-1 (D-302/D-304): Article 4 "Hoàn tiền" clauses 4.1 and 4.2
+// and clause 7.1 carry the approved wording verbatim.
+it('/terms#hoan-tien shows the approved refund wording in 4.1, 4.2 and 7.1', () => {
+  const { container } = render(<TermsPage />);
+  const refund = container.querySelector('#dieu-4')?.textContent ?? '';
+  expect(refund).toContain(
+    'Trong 7 ngày kể từ ngày đơn được xác nhận (ngày bạn nhận thư báo đã mở khoá), nếu bạn chưa nộp bài Writing hoặc Speaking nào để AI chấm trên tài khoản kể từ ngày đó, bạn được hoàn 100% số tiền chúng tôi đã nhận cho đơn. Đã nộp từ 1 bài để chấm, hoặc đã quá 7 ngày, thì học phí không được hoàn. Khoá của lớp offline và khoá mở bằng mã kích hoạt do admin cấp không thuộc điều này. Học phí không tự hoàn khi bạn xoá tài khoản; muốn được hoàn, hãy gửi yêu cầu theo mục 4.2 trước khi xoá.',
+  );
+  expect(refund).toContain(
+    'Gửi yêu cầu qua trang Liên hệ, ghi mã đơn (AVER-…). Không gửi số tài khoản trong yêu cầu đầu tiên. Chúng tôi trả lời trong 3 ngày làm việc; nếu đồng ý hoàn, chúng tôi hỏi số tài khoản nhận tiền trong thư trả lời và chuyển khoản trong 7 ngày làm việc kể từ khi nhận được số tài khoản. Khi hoàn tiền, quyền học khoá và các lượt chấm đi kèm chấm dứt.',
+  );
+  const termination = container.querySelector('#dieu-7')?.textContent ?? '';
+  expect(termination).toContain(
+    'Bạn có thể xoá tài khoản bất cứ lúc nào trong Cài đặt. Xoá tài khoản không tự hoàn học phí; xem Điều 4.',
+  );
+  expect(refund).toContain('Mục này nói về các trường hợp và cách yêu cầu hoàn tiền.');
+  expect(refund).not.toContain('Chính sách chưa chốt.');
+  // The whole page is still marked as a draft until legal review.
+  expect(container.textContent ?? '').toContain('Bản tạm, đang chờ duyệt pháp lý.');
+});
+
+// AGE-18-ONLINE (D-336): clause 2.5 states the 18+ rule for online courses,
+// verbatim from chu-18-tuoi-20261220.md (sha 79340aaf), approved 21/12.
+it('/terms clause 2.5 shows the approved 18+ wording after 2.4, without renumbering', () => {
+  const { container } = render(<TermsPage />);
+  const article = container.querySelector('#dieu-2')?.textContent ?? '';
+  expect(article).toContain('2.5');
+  expect(article).toContain('Độ tuổi người học.');
+  expect(article).toContain('Khoá học online hiện chỉ dành cho người học từ đủ 18 tuổi trở lên. Điều này không áp dụng cho khoá của lớp offline (mục 2.4).');
+  expect(article.indexOf('2.4')).toBeLessThan(article.indexOf('2.5'));
+  expect(container.querySelector('#dieu-4')?.textContent ?? '').toContain('4.1');
+});
+
+// ORDER-SOURCE-UTM-1 (D-306): clause 1.4 of /privacy carries the approved
+// usage-data and 13-month retention wording verbatim.
+it('/privacy clause 1.4 shows the approved usage-data and 13-month retention wording', () => {
+  const { container } = render(<PrivacyPage />);
+  const collected = container.querySelector('#dieu-1')?.textContent ?? '';
+  expect(collected).toContain('1.4');
+  expect(collected).toContain('Dữ liệu sử dụng');
+  expect(collected).toContain(
+    'Chúng tôi ghi trang bạn xem, trang dẫn bạn tới (chỉ tên miền) và mã chiến dịch trên đường dẫn (utm), kèm một mã ngẫu nhiên lưu trên trình duyệt trong 30 ngày, để biết người học tìm đến khoá qua kênh nào. Mã ngẫu nhiên chỉ dùng khi bạn chưa đăng nhập. Khi bạn đã đăng nhập, lượt xem được ghi kèm tài khoản để cải thiện bài học, và bị xoá khi bạn xoá tài khoản. Không dùng cookie quảng cáo, không chia sẻ cho bên thứ ba. Dữ liệu này được giữ 13 tháng.',
+  );
+  // The whole page is still marked as a draft until legal review.
+  expect(container.textContent ?? '').toContain('Bản tạm, đang chờ duyệt pháp lý.');
+});
+
+// PRIVACY-42-HOLD-1 (D-425): the 4.2 wording from 1a6be042e (D-336 câu 5) may
+// reach prod only after its 3 conditions; the 23/12 release is cut from
+// staging, so clause 4.2 of /privacy is back to a title-only clause like the
+// other clauses still being written. The wording is kept in PR text for later.
+it('/privacy clause 4.2 is title-only, like the other clauses without wording yet', () => {
+  const { container } = render(<PrivacyPage />);
+  const clauses = Array.from(container.querySelectorAll('#dieu-4 li'));
+  const clause42 = clauses.find((li) => li.querySelector('span')?.textContent === '4.2');
+  expect(clause42?.querySelector('p')?.textContent).toBe('Thông tin tài khoản.');
+  expect(container.textContent ?? '').not.toContain('giữ 10 năm làm chứng từ');
+  // 4.1 next to it keeps its wording.
+  const clause41 = clauses.find((li) => li.querySelector('span')?.textContent === '4.1');
+  expect(clause41?.querySelector('p')?.textContent).toBe(
+    'Bài viết và bản ghi âm. Bản ghi âm Speaking giữ tối đa 60 ngày kể từ lúc nộp rồi xoá. Bài làm: giữ 45 ngày sau khi khoá hết hạn.',
+  );
+  // The whole page is still marked as a draft until legal review.
+  expect(container.textContent ?? '').toContain('Bản tạm, đang chờ duyệt pháp lý.');
 });
 
 it('the phone table of contents opens and closes, and picking an entry closes it', () => {

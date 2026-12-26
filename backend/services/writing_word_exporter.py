@@ -13,6 +13,7 @@ from __future__ import annotations
 import io
 import re
 from datetime import datetime, timezone
+from typing import Literal
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -21,6 +22,10 @@ from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 
 from models.writing_feedback import WritingFeedback
+from services.writing_band_consistency import (
+    strip_attained_band_sentences,
+    strip_prose_tree,
+)
 from services.writing_render import (
     COLOR_BLUE, COLOR_BODY, COLOR_BORDER, COLOR_GRAY_BG, COLOR_GREEN,
     COLOR_GREEN_BG, COLOR_MUTED, COLOR_RED, COLOR_RED_BG, COLOR_SUBHEADING,
@@ -92,6 +97,7 @@ def render_essay_to_docx(
     student_name: str,
     student_code: str,
     hide_scores: bool = False,
+    audience: Literal["student", "staff", "admin", "teacher"] = "staff",
 ) -> tuple[bytes, str]:
     """Build .docx bytes + suggested filename for one essay's feedback.
 
@@ -100,6 +106,9 @@ def render_essay_to_docx(
     the 72pt overall band block AND the per-criterion Criteria Breakdown table.
     The qualitative narrative (Overall Band Score summary, Key Takeaways,
     per-section feedback) is kept. Default False = full export (admin path).
+
+    WR-HIDE-AI-PROB-1 — when audience == "student", the internal AI detection
+    section ("AI Content Analysis" / likelihood) is omitted.
     """
     doc = Document()
     _build_document(
@@ -110,6 +119,7 @@ def render_essay_to_docx(
         task_type=task_type,
         student_name=student_name,
         hide_scores=hide_scores,
+        audience=audience,
     )
     buf = io.BytesIO()
     doc.save(buf)
@@ -135,6 +145,7 @@ def _build_document(
     task_type: str,
     student_name: str,
     hide_scores: bool = False,
+    audience: Literal["student", "staff", "admin", "teacher"] = "staff",
 ) -> None:
     # 2.1 Title
     title = doc.add_heading(_TASK_LABELS.get(task_type, "Writing Analysis"), level=1)
@@ -164,15 +175,26 @@ def _build_document(
     # before the next section). The visual band display is the big
     # 72pt block above; this heading just anchors the section.
     doc.add_heading("Overall Band Score", level=2)
-    if feedback.overallBandScoreSummary:
+    summary_text = (
+        strip_attained_band_sentences(feedback.overallBandScoreSummary)
+        if hide_scores and audience == "student"
+        else feedback.overallBandScoreSummary
+    )
+    if summary_text:
         s_para = doc.add_paragraph()
-        s_run = s_para.add_run(feedback.overallBandScoreSummary)
+        s_run = s_para.add_run(summary_text)
         s_run.italic = True
         s_run.font.color.rgb = _RGB_BODY
 
     # 2.2 Key Takeaways: 1×2
     doc.add_heading("Key Takeaways", level=2)
-    _build_takeaways_table(doc, _build_takeaways_ctx(_takeaways_dict(feedback)))
+    takeaways_raw = _takeaways_dict(feedback)
+    if hide_scores and audience == "student":
+        takeaways_raw = strip_prose_tree(
+            takeaways_raw,
+            strip_fn=lambda s: strip_attained_band_sentences(s, empty_fallback=""),
+        )
+    _build_takeaways_table(doc, _build_takeaways_ctx(takeaways_raw))
 
     # 2.3 Criteria Breakdown: 2×2 grid — the per-criterion band scores;
     # omit entirely when hidden (mirrors the FE hiding the 4 sub-band cards).
@@ -342,14 +364,15 @@ def _build_document(
         for pt in counterargument.get("points", []):
             doc.add_paragraph(str(pt), style="List Bullet")
 
-    # AI Content Analysis (kept from prior render).
-    ai = _extract_ai_content(feedback.aiContentAnalysis)
-    if ai:
-        doc.add_heading("AI Content Analysis", level=2)
-        if ai.get("likelihood") is not None:
-            _kv_paragraph(doc, "Likelihood AI-generated:", f"{ai['likelihood']}%")
-        if ai.get("explanation"):
-            doc.add_paragraph(ai["explanation"])
+    # AI Content Analysis (admin/teacher staff export only; hidden from student).
+    if audience != "student":
+        ai = _extract_ai_content(feedback.aiContentAnalysis)
+        if ai:
+            doc.add_heading("AI Content Analysis", level=2)
+            if ai.get("likelihood") is not None:
+                _kv_paragraph(doc, "Likelihood AI-generated:", f"{ai['likelihood']}%")
+            if ai.get("explanation"):
+                doc.add_paragraph(ai["explanation"])
 
     # 2.7 Improved Essay (Band 8.0+)
     improved = _extract_improved_essay_text(feedback.improvedEssay)

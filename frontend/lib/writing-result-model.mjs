@@ -1,3 +1,6 @@
+import { parseReviewVocabEntry } from './review-vocab-save.mjs';
+import { countWords } from './writing-word-count.mjs';
+
 export const WRITING_TASK_LABELS = Object.freeze({
   task1_academic: 'Task 1 (Academic)',
   task1_general: 'Task 1 (General)',
@@ -14,8 +17,7 @@ export function formatWritingDate(value) {
 }
 
 export function countWritingWords(value) {
-  const text = String(value || '').trim();
-  return text ? text.split(/\s+/).length : 0;
+  return countWords(typeof value === 'string' ? value : value == null ? '' : String(value));
 }
 
 export function classifyWritingResult(payload) {
@@ -205,6 +207,36 @@ export function writingTipPreview(markdown, limit = 110) {
   return text.length > limit ? `${text.slice(0, limit).trim()}…` : text;
 }
 
+// WR-REGRADE-ONLINE-COPY-1 (D-336 P5 a): an online buyer's essay asks Aver,
+// not a teacher, and is answered within 3 calendar days. "Online" = the essay
+// carries a review_mode ('ai_instant' / 'teacher_review'; the class flow
+// stores null) or its credit came from an online course. Class or unknown
+// essays keep the teacher copy. "3 ngày" must change if the internal regrade
+// alert (`regrade_hours`) is ever set above 72 hours.
+export function isOnlineWritingEssay(essay) {
+  const mode = essay?.review_mode;
+  return (typeof mode === 'string' && mode !== '') || essay?.credit_source === 'online';
+}
+
+export function regradeRequestCopy(essay) {
+  if (isOnlineWritingEssay(essay)) {
+    return {
+      online: true,
+      button: 'Gửi thắc mắc về điểm cho Aver',
+      buttonTitle: 'Gửi thắc mắc về điểm của bài này cho Aver',
+      note: 'Trả lời trong 3 ngày · Mỗi bài được gửi 1 lần',
+      reviewer: 'Aver',
+    };
+  }
+  return {
+    online: false,
+    button: 'Yêu cầu chấm lại',
+    buttonTitle: 'Yêu cầu giáo viên chấm lại bài này',
+    note: null,
+    reviewer: 'giáo viên',
+  };
+}
+
 export function regradeStatusText(request) {
   if (!request) return '';
   if (request.status === 'pending') {
@@ -222,4 +254,63 @@ export function regradeStatusText(request) {
 export function selectWritingResultView(resultState, requestKey) {
   if (resultState?.key === requestKey && resultState.value) return resultState.value;
   return { kind: 'loading' };
+}
+
+const LEXICAL_ORIGINAL_FIELDS = ['originalWord', 'original', 'word', 'from'];
+const LEXICAL_UPGRADE_FIELDS = ['suggestedUpgrade', 'upgrade', 'suggestion', 'upgraded', 'to', 'improved'];
+
+function lexicalWordArray(value) {
+  if (Array.isArray(value)) return value;
+  if (!value || typeof value !== 'object') return null;
+  if (Array.isArray(value.wordsToUpgrade)) return value.wordsToUpgrade;
+  if (Array.isArray(value.upgrades)) return value.upgrades;
+  if (Array.isArray(value.suggestions)) return value.suggestions;
+  return null;
+}
+
+/**
+ * Extract up to `limit` (default 8) deduplicated upgrade vocabulary entries
+ * round-robin from `lexicalAnalysis` for the Writing result save box.
+ * @param {unknown} lexicalValue
+ * @param {number} [limit=8]
+ * @returns {Array<{ entry: import('./review-vocab-save.mjs').ParsedReviewVocabEntry, original: string }>}
+ */
+export function writingUpgradeSaveRows(lexicalValue, limit = 8) {
+  const rawWords = lexicalWordArray(lexicalValue);
+  if (!Array.isArray(rawWords) || rawWords.length === 0 || limit <= 0) return [];
+
+  const items = [];
+  for (const item of rawWords) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const origRaw = LEXICAL_ORIGINAL_FIELDS.map((k) => item[k]).find((v) => typeof v === 'string' && v.trim());
+    const original = origRaw ? origRaw.trim() : '';
+    let candidates = [];
+    if (Array.isArray(item.suggestions) && item.suggestions.length > 0) {
+      candidates = item.suggestions;
+    } else {
+      const single = LEXICAL_UPGRADE_FIELDS.map((k) => item[k]).find((v) => typeof v === 'string' && v.trim());
+      if (single) candidates = [single];
+    }
+    if (candidates.length > 0) items.push({ original, candidates });
+  }
+
+  if (items.length === 0) return [];
+  const maxRounds = Math.max(...items.map((it) => it.candidates.length));
+  const rows = [];
+  const seen = new Set();
+
+  for (let round = 0; round < maxRounds; round += 1) {
+    for (const item of items) {
+      if (rows.length >= limit) return rows;
+      const rawCandidate = item.candidates[round];
+      if (typeof rawCandidate !== 'string') continue;
+      const entry = parseReviewVocabEntry(rawCandidate);
+      if (!entry.headword) continue;
+      const dedupKey = entry.headword.toLowerCase();
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
+      rows.push({ entry, original: item.original });
+    }
+  }
+  return rows;
 }

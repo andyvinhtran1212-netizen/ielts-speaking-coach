@@ -22,10 +22,10 @@
   gap: var(--av2-space-4);
 }
 
-.heading {
+.heading.heading {
   margin: 0;
   font-family: var(--av2-font-serif);
-  font-size: var(--av2-fs-24);
+  font-size: var(--av2-fs-40);
   line-height: var(--av2-lh-tight);
   font-weight: var(--av2-fw-strong);
   color: var(--av2-ink);
@@ -40,7 +40,7 @@
 .tab {
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
+  min-height: var(--av2-control-md);
   padding: 0 var(--av2-space-7);
   border: var(--av2-rule-w) solid var(--av2-rule);
   border-radius: var(--av2-radius);
@@ -68,7 +68,7 @@
   border-top: var(--av2-rule-w) solid var(--av2-rule);
 }
 
-.blockTitle {
+.blockTitle.blockTitle {
   margin: 0;
   font-size: var(--av2-fs-16);
   font-weight: var(--av2-fw-strong);
@@ -89,6 +89,12 @@
   justify-content: space-between;
   gap: var(--av2-space-6);
   min-height: var(--av2-row);
+}
+
+/* The title gives way, never the action: a button stays on one line. */
+.row > :is(a, button) {
+  flex: none;
+  white-space: nowrap;
 }
 
 .rowText {
@@ -144,13 +150,70 @@
 }
 
 .link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--av2-control-md);
   color: var(--av2-link);
   text-decoration: underline;
   font-size: var(--av2-fs-14);
   justify-self: start;
 }
 
+/* SPEAKING-CARDS-HUB-V2-1 (D-300): local v1 -> v2 token bridge for the three
+   reused Speaking tracking cards inside .av2-root without editing their modules. */
+.speakingTracking:has(.speakingCards:empty) {
+  display: none;
+}
+
+/* A card keeps a screen-reader table, which stays as wide as its text: clip it
+   here or a 360 px page scrolls sideways. */
+.speakingCards {
+  position: relative;
+  overflow-x: clip;
+  display: grid;
+  gap: var(--av2-space-6);
+  --av-surface-card: var(--av2-surface);
+  --av-text-primary: var(--av2-ink);
+  --av-text-secondary: var(--av2-muted);
+  --av-text-muted: var(--av2-muted);
+  --av-border-subtle: var(--av2-rule);
+  --av-border-default: var(--av2-control-border);
+  --av-primary: var(--av2-link);
+  --av-primary-border: var(--av2-control-border);
+  --av-error: var(--av2-danger);
+  --av-radius-lg: var(--av2-radius);
+  --av-radius-md: var(--av2-radius);
+  --av-font-sans: var(--av2-font-sans);
+}
+
+/* The cards' own size; their one class loses to `.av2-root h2`. */
+.speakingCards.speakingCards h2 {
+  font-size: 1.0625rem;
+}
+
+/* The cards' links look like the hub's own .link; the old pages keep the cards' style. */
+.speakingCards.speakingCards a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--av2-control-md);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--av2-link);
+  font: var(--av2-fw-regular, 400) var(--av2-fs-14) / var(--av2-lh-body) var(--av2-font-sans);
+  text-decoration: underline;
+}
+
+.speakingCards > section {
+  margin-bottom: 0;
+}
+
 @media (max-width: 767px) {
+  .heading.heading {
+    font-size: var(--av2-fs-24);
+  }
+
   .main {
     padding: var(--av2-space-7) var(--av2-space-7) calc(var(--av2-space-11) + var(--av2-bottombar-h, 0px));
   }

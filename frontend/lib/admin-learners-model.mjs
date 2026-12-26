@@ -24,6 +24,7 @@ export const ATTENTION_OPTIONS = Object.freeze([
   { value: 'any', label: 'Có ít nhất một lý do' },
   { value: 'late_streak', label: 'Trễ liên tiếp' },
   { value: 'inactive', label: 'Không hoạt động' },
+  { value: 'band_drop', label: 'Điểm tụt' },
   { value: 'expiring', label: 'Khoá sắp hết hạn', needsCourses: true },
   { value: 'low_credits', label: 'Còn ít lượt chấm', needsCourses: true },
 ]);

@@ -3,11 +3,21 @@
 .header { display: grid; gap: var(--av2-space-2); }
 .kicker.kicker { margin: 0; font-size: var(--av2-fs-13); letter-spacing: 0.08em; text-transform: uppercase; color: var(--av2-muted); }
 .stage.stage { margin: 0; font-size: var(--av2-fs-14); color: var(--av2-muted); }
-.heading { margin: 0; font-family: var(--av2-font-serif); font-size: var(--av2-fs-24); line-height: var(--av2-lh-tight); font-weight: var(--av2-fw-strong); }
+/* Doubled class: base.css `.av2-root h1` outranks a single one. */
+.heading.heading { margin: 0; font-family: var(--av2-font-serif); font-size: var(--av2-fs-40); line-height: var(--av2-lh-tight); font-weight: var(--av2-fw-strong); }
+@media (max-width: 767px) { .heading.heading { font-size: var(--av2-fs-24); } }
 .body { min-width: 0; font-size: var(--av2-fs-16); line-height: var(--av2-lh-body); overflow-wrap: anywhere; }
 .body h2, .body h3 { font-family: var(--av2-font-serif); line-height: var(--av2-lh-tight); }
 .body img, .body table { max-width: 100%; }
 .body pre { overflow-x: auto; }
+/* A Markdown table (`renderLessonBody`): only its frame scrolls. Cells break between words, and a
+   column aligned in the Markdown (`align`) keeps its alignment. */
+.body :global(.lesson-table) { overflow-x: auto; margin: var(--av2-space-4) 0; }
+.body :global(.lesson-table) table { border-collapse: collapse; min-width: 100%; max-width: none; }
+.body :global(.lesson-table) th, .body :global(.lesson-table) td { min-width: 96px; padding: var(--av2-space-2) var(--av2-space-3); border-bottom: var(--av2-rule-w) solid var(--av2-rule); vertical-align: top; overflow-wrap: normal; }
+.body :global(.lesson-table) th { font-weight: var(--av2-fw-strong); }
+.body :global(.lesson-table) th:not([align]) { text-align: left; }
 .cta { display: grid; gap: var(--av2-space-4); border: var(--av2-rule-w) solid var(--av2-ink); padding: var(--av2-space-5); background: var(--av2-surface); }
+.ctaStatus { justify-self: start; display: inline-flex; padding: var(--av2-space-1) var(--av2-space-2); font-size: var(--av2-fs-12); font-weight: var(--av2-fw-strong); color: var(--av2-muted); border: var(--av2-rule-w) solid var(--av2-rule); border-radius: var(--av2-radius); }
 .ctaText.ctaText { margin: 0; font-size: var(--av2-fs-14); }
-.ctaLink { justify-self: start; }
+.ctaLink { display: flex; flex-wrap: wrap; gap: var(--av2-space-3); justify-self: start; }

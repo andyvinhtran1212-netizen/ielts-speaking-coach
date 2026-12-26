@@ -24,8 +24,20 @@ export function speakingSessionFilterKey(filters) {
   return [filters.email, filters.mode, filters.status, filters.error, filters.dateFrom, filters.dateTo].join('\u0000');
 }
 
-/** @param {Record<string, string>} filters @param {string | null | undefined} sessionId */
-export function speakingSessionSearch(filters, sessionId = null) {
+export function normalizeSpeakingSessionView(input = {}) {
+  const rawView = typeof input?.get === 'function' ? input.get('view') : input?.view;
+  const rawCohort = typeof input?.get === 'function' ? input.get('cohort') : input?.cohort;
+  const view = rawView === 'class' ? 'class' : '';
+  const cohort = view === 'class' && typeof rawCohort === 'string' ? rawCohort.trim() : '';
+  return {
+    isClassView: view === 'class',
+    view,
+    cohort,
+  };
+}
+
+/** @param {Record<string, string>} filters @param {string | null | undefined} sessionId @param {{ view?: string, cohort?: string } | null | undefined} viewState */
+export function speakingSessionSearch(filters, sessionId = null, viewState = null) {
   const params = new URLSearchParams();
   if (filters.email) params.set('email', filters.email);
   if (filters.mode) params.set('mode', filters.mode);
@@ -33,8 +45,20 @@ export function speakingSessionSearch(filters, sessionId = null) {
   if (filters.error) params.set('error', filters.error);
   if (filters.dateFrom) params.set('from', filters.dateFrom);
   if (filters.dateTo) params.set('to', filters.dateTo);
+  if (viewState?.view === 'class') {
+    params.set('view', 'class');
+    if (viewState.cohort) params.set('cohort', viewState.cohort);
+  }
   if (sessionId) params.set('session', sessionId);
   return params.toString();
+}
+
+// Keep synced with _needs_regrade in backend/routers/admin/sessions.py
+export function speakingResponseNeedsRepair(response) {
+  if (!response || typeof response !== 'object') return false;
+  if (response.gradingStatus === 'failed' || response.grading_status === 'failed') return true;
+  const band = response.overallBand !== undefined ? response.overallBand : response.overall_band;
+  return band == null;
 }
 
 function normalizeSessionRow(raw) {
@@ -52,6 +76,8 @@ function normalizeSessionRow(raw) {
     status: nullableText(row.status),
     startedAt: nullableText(row.started_at),
     completedAt: nullableText(row.completed_at),
+    resumeExpiresAt: nullableText(row.resume_expires_at),
+    resumeActive: typeof row.resume_active === 'boolean' ? row.resume_active : null,
     overallBand: finite(row.overall_band),
     bandFc: finite(row.band_fc),
     bandLr: finite(row.band_lr),

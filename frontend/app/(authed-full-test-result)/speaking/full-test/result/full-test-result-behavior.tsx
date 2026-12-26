@@ -28,7 +28,7 @@ function statusOf(caught: unknown) {
   return Number.isFinite(status) ? status : null;
 }
 
-function formatBand(value: unknown) {
+export function formatBand(value: unknown) {
   if (value == null || value === '') return '—';
   const number = Number(value);
   return Number.isFinite(number) ? number.toFixed(1) : '—';
@@ -198,7 +198,8 @@ function PronunciationSummary({ data }: { data: any }) {
   );
 }
 
-function ResultContent({ view, requestKey }: { view: any; requestKey: string }) {
+/** "Tải 3 PDF": one file per Part, saying exactly how many came down. */
+export function useFullTestPdfs(view: any) {
   const [pdfBusy, setPdfBusy] = useState(false);
   const [toast, setToast] = useState('');
   const inFlight = useRef(false);
@@ -274,6 +275,12 @@ function ResultContent({ view, requestKey }: { view: any; requestKey: string }) 
     }
   };
 
+  return { pdfBusy, toast, downloadPdfs };
+}
+
+function ResultContent({ view, requestKey }: { view: any; requestKey: string }) {
+  const { pdfBusy, toast, downloadPdfs } = useFullTestPdfs(view);
+
   return (
     <main className="av-w-page py-10 space-y-8" data-request-key={requestKey}>
       {!view.chainVerified ? (
@@ -283,7 +290,7 @@ function ResultContent({ view, requestKey }: { view: any; requestKey: string }) 
       ) : null}
 
       <section className="card ftr-hero p-8 text-center fade-up fade-up-1">
-        <p className="eyebrow mb-3">Overall Band Score</p>
+        <p className="eyebrow mb-3">Band tổng quan</p>
         <div className="band-hero mb-2">{formatBand(view.overallBand)}</div>
         <p className="ftr-hero-sub text-sm">Điểm canonical tổng hợp từ ba Part đã hoàn thành</p>
         <div className="mt-8 space-y-4 text-left max-w-md mx-auto">
@@ -358,7 +365,8 @@ function ResultContent({ view, requestKey }: { view: any; requestKey: string }) 
   );
 }
 
-export function FullTestResultBehavior() {
+/** Session, the saved three-Part summary and the page heading, for both trees. */
+export function useFullTestResult() {
   const { status, user } = useAuth();
   const searchParams = useSearchParams();
   const p1 = searchParams?.get('p1')?.trim() || searchParams?.get('session_id')?.trim() || '';
@@ -368,6 +376,7 @@ export function FullTestResultBehavior() {
   const [rawResultState, setRawResultState] = useState<KeyedState<any> | null>(null);
   const [categoriesState, setCategoriesState] = useState<KeyedState<GrammarCategoriesWire | null> | null>(null);
   const [errorState, setErrorState] = useState<KeyedState<string> | null>(null);
+  const [reloadVersion, setReloadVersion] = useState(0);
   const rawResult = rawResultState?.key === requestKey ? rawResultState.value : null;
   const categories = categoriesState?.key === requestKey ? categoriesState.value : null;
   const result = rawResult ? buildFullTestResult(rawResult, categories) : null;
@@ -437,7 +446,7 @@ export function FullTestResultBehavior() {
       disposed = true;
       controller.abort();
     };
-  }, [requestKey, p1, p2, p3, user?.id]);
+  }, [requestKey, p1, p2, p3, user?.id, reloadVersion]);
 
   const loading = status === 'initial-loading'
     || (status === 'signed-in' && Boolean(requestKey) && !result && !error);
@@ -447,6 +456,15 @@ export function FullTestResultBehavior() {
   useEffect(() => {
     document.title = `${heading} · Aver Learning`;
   }, [heading]);
+
+  return {
+    requestKey, result, error, loading, heading, date,
+    reload: () => setReloadVersion((value) => value + 1),
+  };
+}
+
+export function FullTestResultBehavior() {
+  const { requestKey, result, error, loading, heading, date } = useFullTestResult();
 
   return (
     <>

@@ -1,4 +1,5 @@
 import { normalizeListeningTestList } from './admin-listening-content-model.mjs';
+import { foldVietnamese } from './vi-fold.mjs';
 
 const TEST_TYPES = new Set(['all', 'full', 'mini', 'drill', 'practice']);
 const TEST_STATUSES = new Set(['draft', 'published', 'archived']);
@@ -14,7 +15,7 @@ export const LISTENING_AUDIT_TYPE_LABEL = Object.freeze({
   all: 'Mọi loại', full: 'Full test', mini: 'Lesson / Mini', drill: 'Skill drill', practice: 'Luyện nhanh',
 });
 export const LISTENING_AUDIT_HEALTH_LABEL = Object.freeze({
-  all: 'Mọi live health', error: 'Có lỗi', warning: 'Có cảnh báo', clean: 'Sạch', lookup: 'Lookup failed', unverified: 'Chưa xác minh',
+  all: 'Mọi trạng thái trực tiếp', error: 'Có lỗi', warning: 'Có cảnh báo', clean: 'Sạch', lookup: 'Không tra được', unverified: 'Chưa xác minh',
 });
 export const LISTENING_AUDIT_SAVED_LABEL = Object.freeze({
   all: 'Mọi full-audit', pending: 'Chưa chạy full audit', passed: 'Đã đạt', has_issues: 'Có lỗi đã lưu', fixed: 'Đã đánh dấu sửa',
@@ -139,11 +140,11 @@ export function classifyListeningAudit(state) {
 
 export function filterListeningAuditRows(rows, filters = {}) {
   const value = normalizeListeningAuditFilters(filters);
-  const query = value.search.toLocaleLowerCase('vi');
+  const query = foldVietnamese(value.search);
   return (Array.isArray(rows) ? rows : []).filter((row) => {
     const health = classifyListeningAudit(row.audit);
     const saved = ['ready', 'unverified'].includes(row.audit?.phase) ? row.audit.value.saved.status : null;
-    const searchMatches = !query || `${row.test.testId} ${row.test.title}`.toLocaleLowerCase('vi').includes(query);
+    const searchMatches = !query || foldVietnamese(`${row.test.testId} ${row.test.title}`).includes(query);
     return searchMatches && (value.type === 'all' || row.test.type === value.type)
       && (value.health === 'all' || health === value.health)
       && (value.saved === 'all' || saved === value.saved);

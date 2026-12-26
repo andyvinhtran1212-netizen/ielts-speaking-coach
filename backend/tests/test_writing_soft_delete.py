@@ -101,7 +101,9 @@ _EXPECTED = {
     "routers/admin_writing_cohorts.py":    1,   # cohort essays
     "services/student_service.py":         1,   # student history
     "routers/admin_writing_regrade.py":    1,   # regrade-request list
-    "services/writing_history.py":         3,   # recurring / trajectory / sentence-structure
+    # services/writing_history.py: the three history queries share one filter
+    # helper since D-380; covered by behaviour in test_writing_history.py
+    # (_leaky_rows includes a deleted essay for all three functions).
 }
 
 

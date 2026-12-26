@@ -135,7 +135,7 @@ def learner_cambridge_cohort_status(
     try:
         students = (
             db.table("students")
-            .select("id,cohort_id,is_active,archived_at")
+            .select("id,cohort_id,archived_at")
             .eq("user_id", str(user_id))
             .execute()
             .data
@@ -151,7 +151,7 @@ def learner_cambridge_cohort_status(
 
     try:
         for student in students:
-            if student.get("is_active") is False or student.get("archived_at") is not None:
+            if student.get("archived_at") is not None:
                 continue
             candidate_ids = active_cohort_ids_for_student(db, student, include_archived=False)
             if not candidate_ids:

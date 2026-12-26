@@ -1,3 +1,4 @@
+import { isAdminFrameV2 } from '@/lib/admin-frame-redirect';
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
@@ -12,7 +13,7 @@ export const metadata: Metadata = {
 };
 
 export default function AdminListeningPage() {
-  if (process.env.ADMIN_FRAME_V2 === '1') {
+  if (isAdminFrameV2()) {
     return (
       <aver-admin-chrome active="listening">
         <AdminAccessGate>

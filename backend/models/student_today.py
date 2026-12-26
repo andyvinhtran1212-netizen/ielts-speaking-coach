@@ -12,7 +12,7 @@ class TodayStudent(BaseModel):
 
 
 class TodayResumeItem(BaseModel):
-    kind: Literal["speaking", "reading", "listening", "dictation"]
+    kind: Literal["speaking", "reading", "listening", "dictation", "writing"]
     title: str
     progress: Optional[dict[str, int]] = None
     href: str
@@ -46,6 +46,18 @@ class TodayRepeatError(BaseModel):
     total_errors: int
 
 
+class TodayReturningLast(BaseModel):
+    skill: Literal["speaking", "reading", "listening", "writing"]
+    title: str
+    review_href: Optional[str] = None
+
+
+class TodayReturning(BaseModel):
+    days_away: int = Field(ge=7)
+    last_day: str
+    last: Optional[TodayReturningLast] = None
+
+
 class StudentTodayResumeResponse(BaseModel):
     resume: list[TodayResumeItem]
     degraded: list[Literal["resume"]]
@@ -56,6 +68,18 @@ class TodayCompletedCourse(BaseModel):
     course_name: str
     lesson_count: int
     href: str
+
+
+class TodayCredits(BaseModel):
+    total: int
+    by_kind: dict[str, int] = Field(default_factory=dict)
+    by_skill: dict[str, int] = Field(default_factory=dict)
+    # D-311: populated only when the entire usable balance belongs to one skill.
+    skill_total: Optional[int] = None
+    upcoming_balance: int = 0
+    upcoming_from: Optional[str] = None
+    has_source: bool = True
+    metered: bool = False
 
 
 class StudentTodayResponse(BaseModel):
@@ -70,18 +94,22 @@ class StudentTodayResponse(BaseModel):
     assigned_overdue_old: int = 0
     resume: list[TodayResumeItem] = Field(default_factory=list)
     state: Literal["learning", "first_day", "order_pending", "no_course"]
-    banner: Optional[Literal["expiring", "expired", "out_of_credits"]] = None
+    # TODAY-ONLINE-NO-LESSONS-1 (D-337): the caller is in an active class
+    # cohort. Not derived from `access` (legacy classes have no access row).
+    has_class: bool = False
+    banner: Optional[Literal["expiring", "expired", "out_of_credits", "credits_upcoming"]] = None
     access: list[dict[str, Any]] = Field(default_factory=list)
-    credits: Optional[dict[str, Any]] = None
+    credits: Optional[TodayCredits] = None
     orders_open: list[dict[str, Any]] = Field(default_factory=list)
     goal: Optional[TodayGoal] = None
     new_results: list[TodayNewResult] = Field(default_factory=list)
     new_results_cursor: Optional[TodaySeenCursor] = None
     repeat_error: Optional[TodayRepeatError] = None
+    returning: Optional[TodayReturning] = None
     trial_today_left: Optional[int] = None
     open_surveys: list[dict[str, Any]] = Field(default_factory=list)
     mock_exams: list[dict[str, Any]] = Field(default_factory=list)
-    degraded: list[str] = Field(default_factory=list)
+    degraded: list[Literal["assigned", "resume", "goal", "new_results", "access", "course_state", "returning"]] = Field(default_factory=list)
 
 
 class TodaySeenRequest(BaseModel):

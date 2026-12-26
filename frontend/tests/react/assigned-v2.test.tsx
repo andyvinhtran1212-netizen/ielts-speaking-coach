@@ -3,6 +3,7 @@
 // groups, empty groups hidden, the overdue strip with its count, the button by
 // `action`, filters and "Bỏ lọc", the query keeps the choice, flag off renders
 // the legacy tree; plus the T30b button.
+import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Activity } from 'react';
@@ -11,6 +12,11 @@ import { AssignedV2 } from '@/app/(authed-my-class)/course/assigned/assigned-v2'
 import { selfPracticeHref } from '@/app/(authed-my-class)/course/assigned/assigned-v2-open';
 
 const push = vi.fn();
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
+// The real frame is covered by course-frame-517.test.tsx.
+vi.mock('@/components/learner/learner-frame', () => ({
+  LearnerFrame: ({ children }: { children: ReactNode }) => <main>{children}</main>,
+}));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 const admission = vi.hoisted(() => vi.fn(async (_surface: string, query: Record<string, string>) => `/practice/session?session_id=${query.session_id}`));
 vi.mock('@/lib/core-player-affinity.mjs', async (original) => ({
@@ -99,7 +105,7 @@ it('reads /api/student/assigned exactly once and writes nothing on load (FR-095)
   expect(get.mock.calls[0][0]).toBe('/api/student/assigned');
   expect(post).not.toHaveBeenCalled();
   expect(
-    screen.getByText('Bài giáo viên giao cho lớp của bạn. Khoá và bài học nằm ở thẻ “Các khoá và bài học”.'),
+    screen.getByText('Bài giáo viên giao cho bạn. Khoá và bài học nằm ở thẻ “Các khoá và bài học”.'),
   ).toBeTruthy();
   expect(screen.queryByText(/thẻ bên cạnh/)).toBeNull();
 });
@@ -246,6 +252,31 @@ it('re-practice block hidden when empty, shown with the sheet sentence; grading 
   const block = await screen.findByRole('region', { name: 'Khoá được cấp quyền luyện lại' });
   expect(within(block).getByText('Course 1')).toBeTruthy();
   expect(within(block).getByText(/không phải bài được giao/)).toBeTruthy();
+});
+
+const GRANTS = [{ code: 'RP 1/a', title: 'Luyện lại 6.5' }];
+const REPRACTICE = 'Khoá được cấp quyền luyện lại';
+
+it.each([
+  ['with assigned work', [item('x', 'todo', 'start')], true],
+  ['without assigned work', [], true],
+  ['without a class', [], false],
+])('D-681 %s: each re-practice course has a link to its lessons', async (_label, items, hasClass) => {
+  mount(payload(items as ReturnType<typeof item>[], { has_class: hasClass, repractice: GRANTS }));
+  const block = await screen.findByRole('region', { name: REPRACTICE });
+  expect(within(block).getByRole('link', { name: /^Xem bài học/ }).getAttribute('href')).toBe('/course?course=RP%201%2Fa#bai-hoc');
+});
+
+it.each([true, false])('D-681: a failed grant read is said with a retry, the rest stays (class: %s)', async (hasClass) => {
+  mount(payload(hasClass ? [item('x', 'todo', 'start')] : [], { has_class: hasClass, degraded: ['repractice'] }));
+  expect(await screen.findByText('Chưa tải được khoá luyện lại.')).toBeTruthy();
+  expect(screen.queryByRole('region', { name: REPRACTICE })).toBeNull();
+  if (hasClass) expect(screen.getByRole('region', { name: 'Cần làm' })).toBeTruthy();
+  else expect(screen.getByText(/Bạn chưa vào lớp nào\./)).toBeTruthy();
+  get.mockResolvedValue(payload([], { has_class: hasClass, repractice: GRANTS }));
+  fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+  expect(await screen.findByRole('region', { name: REPRACTICE })).toBeTruthy();
+  expect(screen.queryByText('Chưa tải được khoá luyện lại.')).toBeNull();
 });
 
 // ── "Tự luyện bài này" (T30b, FR-100) ─────────────────────────────────────────
@@ -406,6 +437,16 @@ it('a load is dropped when the account changes or the page unmounts', async () =
   release(payload([item('x', 'todo', 'start')]));
 });
 
+it('explains where Writing/Speaking and auto-graded results appear without promising notifications (D-167)', async () => {
+  mount(payload([item('x', 'todo', 'start')]));
+  const gradingSection = await screen.findByRole('region', { name: 'Bài của lớp được chấm thế nào' });
+  const steps = within(gradingSection).getAllByRole('listitem').map((el) => el.textContent);
+  expect(steps).toHaveLength(4);
+  expect(steps[0]).toBe('Bạn nộp bài trước hạn.');
+  expect(steps[3]).toBe('Kết quả Writing và Speaking hiện ở mục "Vừa có kết quả" trên trang Hôm nay; phần chấm tự động có điểm ngay khi bạn nộp.');
+  expect(gradingSection.textContent).not.toMatch(/bạn nhận thông báo/i);
+});
+
 // ── /course/assigned switch (FR-095) ──────────────────────────────────────────
 
 const auth = vi.hoisted(() => ({ status: 'signed-in', user: { id: 'learner-1', email: null } }));
@@ -443,4 +484,81 @@ it('flag on for this account only: the new tree', async () => {
   render(<AssignedTreeSwitch><p>legacy my class</p></AssignedTreeSwitch>);
   expect(screen.getByText('new tree for learner-1')).toBeTruthy();
   expect(screen.queryByText('legacy my class')).toBeNull();
+});
+
+const OVERDUE_NOTE_TEXT = 'Bài nào còn nhận sẽ có nút làm bài và được ghi "Nộp trễ" kèm số ngày; bài đã đóng hiện "Không còn nhận bài".';
+
+it('ASSIGNED-OVERDUE-NOTE-COPY-1 (D-439): the overdue note promises nothing per skill, rows agree', async () => {
+  mount(payload([
+    item('essay', 'overdue', 'start', { skill: 'writing', due: PAST, accepting: true }),
+    item('audio', 'overdue', 'self_practice', { skill: 'listening', due: PAST, accepting: false }),
+  ]));
+  const overdue = await screen.findByRole('region', { name: 'Quá hạn' });
+  expect(overdue.textContent).toContain(OVERDUE_NOTE_TEXT);
+  expect(overdue.textContent).not.toContain('Bài Writing vẫn nộp được');
+  expect(overdue.textContent).not.toContain('Giáo viên vẫn nhận bài nộp trễ');
+  const rows = within(overdue).getAllByRole('listitem');
+  const byTitle = (id: string) => rows.find((li) => li.textContent?.includes(`Bài ${id}`))!;
+  expect(within(byTitle('essay')).getByText('Quá hạn')).toBeTruthy();
+  expect(within(byTitle('essay')).queryByText('Không còn nhận bài')).toBeNull();
+  expect(within(byTitle('audio')).getByText('Không còn nhận bài')).toBeTruthy();
+});
+
+it('D-439: two overdue Writing rows follow their own accepting flag, and the closed one promises nothing', async () => {
+  mount(payload([
+    item('open-essay', 'overdue', 'start', { skill: 'writing', due: PAST, accepting: true }),
+    item('shut-essay', 'overdue', 'none', { skill: 'writing', due: PAST, accepting: false }),
+  ]));
+  const overdue = await screen.findByRole('region', { name: 'Quá hạn' });
+  expect(overdue.textContent).toContain(OVERDUE_NOTE_TEXT);
+  expect(overdue.textContent).not.toMatch(/Writing vẫn nộp được/);
+  const rows = within(overdue).getAllByRole('listitem');
+  const byTitle = (id: string) => rows.find((li) => li.textContent?.includes(`Bài ${id}`))!;
+  const open = byTitle('open-essay');
+  const shut = byTitle('shut-essay');
+  expect(within(open).getByRole('button', { name: 'Làm bài' })).toBeTruthy();
+  expect(within(open).queryByText('Không còn nhận bài')).toBeNull();
+  expect(within(shut).getByText('Không còn nhận bài')).toBeTruthy();
+  expect(within(shut).queryByRole('button')).toBeNull();
+  expect(shut.textContent).not.toMatch(/nộp được|Nộp trễ|Làm bài/);
+});
+
+// CLASS-OPEN-ERROR-COPY-1 (D-365): a failed open shows learner copy, never the
+// raw error; an aborted open shows nothing and the button works again.
+const OPEN_FAILURES: Array<[string, () => unknown, string | null]> = [
+  ['network', () => new TypeError('Failed to fetch'),
+    'Không mở được bài: Không kết nối được máy chủ. Bạn kiểm tra mạng rồi thử lại nhé.'],
+  ['502', () => Object.assign(new Error('HTTP 502'), { status: 502 }),
+    'Không mở được bài: Máy chủ đang gặp sự cố, bạn thử lại sau ít phút.'],
+  ['abort', () => new DOMException('The operation was aborted.', 'AbortError'), null],
+];
+
+it.each(OPEN_FAILURES)('a %s failure on open gives learner copy and frees the button', async (_name, error, toast) => {
+  mount(payload([item('soon', 'todo', 'start')]));
+  const todo = await screen.findByRole('region', { name: 'Cần làm' });
+  post.mockImplementation(async () => { throw error(); });
+  fireEvent.click(within(todo).getByRole('button', { name: 'Làm bài' }));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  const button = await within(todo).findByRole('button', { name: 'Làm bài' });
+  await waitFor(() => expect(button.getAttribute('aria-disabled')).not.toBe('true'));
+  if (toast) expect(window.showToast).toHaveBeenCalledWith(toast, 'error', { timeout: 6000 });
+  else expect(window.showToast).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+});
+
+// WRITING-PERSONAL-GIVE-HIDDEN-V2-1: work given to one learner belongs to no class.
+it('a learner without a class still sees work given personally, not "no class"', async () => {
+  mount(payload([item('rieng', 'todo', 'start', {
+    skill: 'writing', state: 'pending', assignment: { cohort_id: null, cohort_name: null, title: 'Task 2: Du lịch' },
+  })], { has_class: false }));
+  expect(await screen.findByText('Task 2: Du lịch')).toBeTruthy();
+  expect(screen.queryByText(/Bạn chưa vào lớp nào/)).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Bài của lớp được chấm thế nào' })).toBeNull();
+});
+
+it.each([true, false])('an empty list from a failed read is an error, never "no work" (has_class: %s)', async (hasClass) => {
+  mount(payload([], { has_class: hasClass, homework_stale: true }));
+  expect(await screen.findByText('Chưa tải được bài được giao.')).toBeTruthy();
+  expect(screen.queryByText(/Bạn chưa vào lớp nào|Giáo viên chưa giao bài nào/)).toBeNull();
 });

@@ -4,7 +4,9 @@
 .page { padding-top: var(--av2-space-10); }
 
 .intro { max-width: 640px; }
-.intro h1 { margin: 0 0 var(--av2-space-3); }
+/* Doubled class: base.css `.av2-root h1` is as strong as a single one. */
+.intro.intro h1 { margin: 0 0 var(--av2-space-3); font-size: var(--av2-fs-40); }
+@media (max-width: 767px) { .intro.intro h1 { font-size: var(--av2-fs-24); } }
 .intro p { margin: 0 0 var(--av2-space-3); font-size: var(--av2-fs-16); }
 
 .section {
@@ -88,6 +90,7 @@
 }
 
 .alert { flex-basis: 100%; }
+.alert:empty { display: none; }
 
 .viewLink {
   display: inline-flex;
@@ -135,4 +138,6 @@
 
 @media (max-width: 720px) {
   .row, .chooser { grid-template-columns: minmax(0, 1fr); gap: var(--av2-space-4); }
+  .viewLink { min-height: var(--av2-control-md); }
+  .rowTitle a { display: inline-flex; align-items: center; min-height: var(--av2-control-md); }
 }

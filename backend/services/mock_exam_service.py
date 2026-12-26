@@ -43,6 +43,7 @@ from config import settings
 from database import supabase_admin
 from services import mock_exam_modes
 from services.errors import clip_user_value
+from services.writing_word_count import writing_word_count
 from services.listening_test_grader import scored_question_count, score_mode, self_check_count
 
 logger = logging.getLogger(__name__)
@@ -158,41 +159,46 @@ def _parse_ts(value) -> Optional[datetime]:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
-def _retake_assigned_exam_ids(user_id: str) -> set:
-    """Exam ids this user is assigned to for retake AND is currently inside the
-    window for (locked out before open_from / after open_until)."""
+def _retake_assignments_by_exam(user_id: str) -> dict[str, dict]:
+    """Assignments (keyed by exam_id str) for this user that are currently
+    inside their window (locked out before open_from / after open_until)."""
     rows = supabase_admin.table("mock_exam_assignments").select(
-        "exam_id, open_from, open_until",
+        "exam_id, open_from, open_until, skills",
     ).eq("user_id", str(user_id)).execute().data or []
     now = _now()
-    out = set()
+    out: dict[str, dict] = {}
     for a in rows:
         of, ou = _parse_ts(a.get("open_from")), _parse_ts(a.get("open_until"))
         if of and now < of:
             continue
         if ou and now > ou:
             continue
-        out.add(a["exam_id"])
+        out[str(a["exam_id"])] = a
     return out
 
 
-def list_open_exams(user_id: str) -> list[dict]:
-    """Exams the student can enter right now — powers the full-test entry page
-    (card metadata only, no content). Sequential: published + live-open +
-    cohort-eligible. Retake: published + the student has an assignment inside
-    its window (no cohort / no shared is_open)."""
+def list_open_exams_context(user_id: str) -> dict:
+    """Open exams plus the single-read assignment/audience context used to
+    decide them, so callers like ``student_tests.build_assigned_exams`` do not
+    re-query ``mock_exam_assignments`` or ``mock_exam_audiences``."""
     resp = supabase_admin.table("mock_exams").select(
         "id, code, title, total_minutes, cohort_id, review_sla_days, "
         "exam_mode, is_open, active_section",
     ).eq("status", "published").execute()
-    assigned = _retake_assigned_exam_ids(user_id)
+    assignments_by_exam = _retake_assignments_by_exam(user_id)
     # FR-014 (flag on): an exam with audience rows is listed only for a
     # selected learner on its list; the others keep the gates below.
+    audience_enabled = audiences_learner_enabled()
     audience_exams: set = set()
     my_audience: dict = {}
-    if audiences_learner_enabled():
+    if audience_enabled:
         audience_exams = _exams_with_audience([e["id"] for e in (resp.data or [])])
         my_audience = _audience_rows_for_user(user_id) if audience_exams else {}
+    audience_by_exam: dict[str, dict] = {
+        exam_id: picked
+        for exam_id, rows in my_audience.items()
+        if (picked := _pick_audience(rows)) is not None
+    }
     # C3 — the student may only be seated at one exam at a time. Report WHICH
     # sitting is holding them rather than letting them press a button that will
     # only 409: the entry page can then send them back to the exam they are
@@ -209,19 +215,20 @@ def list_open_exams(user_id: str) -> list[dict]:
         # promises, to precisely the student who is mid-exam
         # (Codex review, PR #841). Only ever relaxes the gate for the one
         # person who already has a sitting on that exam.
-        is_mine = mine_exam_id is not None and str(e["id"]) == mine_exam_id
-        if str(e["id"]) in audience_exams:
-            row = _pick_audience(my_audience.get(str(e["id"]), []))
+        eid = str(e["id"])
+        is_mine = mine_exam_id is not None and eid == mine_exam_id
+        if eid in audience_exams:
+            aud_row = audience_by_exam.get(eid)
             if not is_mine:
-                if row is None:
+                if aud_row is None:
                     continue
                 if is_retake(e):
-                    if not _audience_window_open(row):
+                    if not _audience_window_open(aud_row):
                         continue
                 elif not e.get("is_open") or (e.get("active_section") or "not_started") == "done":
                     continue
         elif is_retake(e):
-            if e["id"] not in assigned and not is_mine:
+            if eid not in assignments_by_exam and not is_mine:
                 continue
         elif not is_mine:
             if not e.get("is_open"):
@@ -236,15 +243,29 @@ def list_open_exams(user_id: str) -> list[dict]:
                 continue
         row = {k: v for k, v in e.items()
                if k not in ("cohort_id", "is_open", "active_section")}
-        blocked = bool(live and str(live.get("mock_exam_id")) != str(e["id"]))
+        blocked = bool(live and str(live.get("mock_exam_id")) != eid)
         row["blocked_by_sitting_id"] = str(live["id"]) if blocked else None
         # Their own in-progress sitting on THIS exam — the entry page turns the
         # button into "tiếp tục" instead of "bắt đầu".
         row["my_sitting_id"] = (
-            str(live["id"]) if live and str(live.get("mock_exam_id")) == str(e["id"]) else None
+            str(live["id"]) if live and str(live.get("mock_exam_id")) == eid else None
         )
         out.append(row)
-    return out
+    return {
+        "open_rows": out,
+        "assignments_by_exam": assignments_by_exam,
+        "audience_enabled": audience_enabled,
+        "audience_exams": audience_exams,
+        "audience_by_exam": audience_by_exam,
+    }
+
+
+def list_open_exams(user_id: str) -> list[dict]:
+    """Exams the student can enter right now — powers the full-test entry page
+    (card metadata only, no content). Sequential: published + live-open +
+    cohort-eligible. Retake: published + the student has an assignment inside
+    its window (no cohort / no shared is_open)."""
+    return list_open_exams_context(user_id)["open_rows"]
 
 
 _BAND_SKILLS = ("listening", "reading", "writing", "speaking")
@@ -268,13 +289,26 @@ def overall_readiness(final_bands: Optional[dict]) -> dict:
     }
 
 
-def list_my_sittings(user_id: str) -> list[dict]:
-    """The caller's own mock sittings — powers the student home: what to resume
-    and which results are RELEASED. A released sitting carries its overall band +
-    released_at (from the review) so the home can show a result tile without a
-    second fetch. Voided sittings are excluded; newest first."""
+_PUBLIC_SITTING_KEYS = (
+    "sitting_id",
+    "mock_exam_id",
+    "code",
+    "title",
+    "status",
+    "released",
+    "overall",
+    "released_at",
+    "overall_min_skills",
+    "banded_skill_count",
+)
+
+
+def list_my_sittings_context(user_id: str) -> list[dict]:
+    """Caller's own mock sittings including internal fields needed by
+    ``student_tests.build_assigned_exams`` (``assigned_skills`` and
+    ``writing_not_applicable_at``). Voided sittings are excluded; newest first."""
     rows = (supabase_admin.table("mock_exam_sittings")
-            .select("id, mock_exam_id, status, created_at")
+            .select("id, mock_exam_id, status, created_at, assigned_skills, writing_not_applicable_at")
             .eq("user_id", str(user_id)).neq("status", "void")
             .order("created_at", desc=True).execute()).data or []
     if not rows:
@@ -299,17 +333,27 @@ def list_my_sittings(user_id: str) -> list[dict]:
         fb = rvw.get("final_bands") or {}
         released = r.get("status") == "released"
         out.append({
-            "sitting_id":   r["id"],
-            "mock_exam_id": r.get("mock_exam_id"),
-            "code":         ex.get("code"),
-            "title":        ex.get("title"),
-            "status":       r.get("status"),
-            "released":     released,
-            "overall":      fb.get("overall") if released else None,
-            "released_at":  rvw.get("released_at"),
+            "sitting_id":                r["id"],
+            "mock_exam_id":              r.get("mock_exam_id"),
+            "code":                      ex.get("code"),
+            "title":                     ex.get("title"),
+            "status":                    r.get("status"),
+            "assigned_skills":           r.get("assigned_skills"),
+            "writing_not_applicable_at": r.get("writing_not_applicable_at"),
+            "released":                  released,
+            "overall":                   fb.get("overall") if released else None,
+            "released_at":               rvw.get("released_at"),
             **overall_readiness(fb if released else None),
         })
     return out
+
+
+def list_my_sittings(user_id: str) -> list[dict]:
+    """The caller's own mock sittings — powers the student home: what to resume
+    and which results are RELEASED. A released sitting carries its overall band +
+    released_at (from the review) so the home can show a result tile without a
+    second fetch. Voided sittings are excluded; newest first."""
+    return [{k: r[k] for k in _PUBLIC_SITTING_KEYS} for r in list_my_sittings_context(user_id)]
 
 
 def get_published_exam(code: str) -> Optional[dict]:
@@ -421,14 +465,97 @@ def sealed_sitting_ids(sitting_ids, *, db=None) -> set[str]:
             .execute()
         )
         rows = resp.data or []
+        unsealed = {
+            str(row["id"])
+            for row in rows
+            if isinstance(row, dict) and row.get("id") is not None and row.get("sealed") is False
+        }
     except Exception:
         return set(ids)
-    unsealed = {
-        str(row["id"])
-        for row in rows
-        if row.get("id") is not None and row.get("sealed") is False
-    }
     return {sid for sid in ids if sid not in unsealed}
+
+
+def load_sitting_visibility_by_id(
+    sitting_ids,
+    *,
+    db=None,
+) -> dict[str, dict]:
+    """Batch-read ``id, mock_exam_id, sealed, status`` for ``mock_exam_sittings``.
+
+    Raises on read error so callers can fail closed and report lookup failure
+    explicitly instead of returning partial counts.
+    """
+    ids = sorted({str(s).strip() for s in (sitting_ids or []) if s is not None and str(s).strip()})
+    if not ids:
+        return {}
+    client = db if db is not None else supabase_admin
+    out: dict[str, dict] = {}
+    for batch_start in range(0, len(ids), 200):
+        batch = ids[batch_start:batch_start + 200]
+        rows = (
+            client.table("mock_exam_sittings")
+            .select("id,mock_exam_id,sealed,status")
+            .in_("id", batch)
+            .execute().data
+        ) or []
+        for row in rows:
+            if isinstance(row, dict) and row.get("id") is not None:
+                out[str(row["id"])] = row
+    return out
+
+
+def is_sitting_result_visible(sitting: dict | None) -> bool:
+    """True only when a sitting row exists, has ``sealed is False``, and is not void."""
+    if not isinstance(sitting, dict):
+        return False
+    if sitting.get("sealed") is not False:
+        return False
+    if str(sitting.get("status") or "").strip().lower() == "void":
+        return False
+    return True
+
+
+_DEFAULT_IS_SEALED = is_sealed
+_DEFAULT_SEALED_SITTING_IDS = sealed_sitting_ids
+
+
+def resolve_sealed_sitting_ids_fail_closed(sitting_ids, *, db=None) -> set[str]:
+    """Batch fail-closed seal check honoring caller ``db`` overrides and test stubs."""
+    import inspect
+
+    ids = sorted({str(s).strip() for s in (sitting_ids or []) if s is not None and str(s).strip()})
+    if not ids:
+        return set()
+    try:
+        fn = sealed_sitting_ids
+        if fn is _DEFAULT_SEALED_SITTING_IDS:
+            return fn(ids, db=db)
+        try:
+            sig = inspect.signature(fn)
+            accepts_db = "db" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            )
+        except (TypeError, ValueError):
+            accepts_db = False
+        raw = fn(ids, db=db) if (db is not None and accepts_db) else fn(ids)
+        return {str(s) for s in (raw or set())}
+    except Exception:  # noqa: BLE001
+        return set(ids)
+
+
+def is_sitting_sealed_fail_closed(sitting_id, *, db=None) -> bool:
+    """Single-sitting fail-closed seal check honoring caller ``db`` overrides and test stubs."""
+    if sitting_id is None or not str(sitting_id).strip():
+        return False
+    sid = str(sitting_id).strip()
+    try:
+        if sealed_sitting_ids is not _DEFAULT_SEALED_SITTING_IDS:
+            return sid in resolve_sealed_sitting_ids_fail_closed([sid], db=db)
+        if is_sealed is not _DEFAULT_IS_SEALED:
+            return bool(is_sealed(sid))
+        return sid in sealed_sitting_ids([sid], db=db)
+    except Exception:  # noqa: BLE001
+        return True
 
 
 _SEALED_SESSION_BAND_COLS = ("overall_band", "band_fc", "band_lr", "band_gra", "band_p")
@@ -1423,7 +1550,7 @@ def _attempt_has_answers(domain_table: str, attempt_id) -> bool:
 
 
 def _word_count(text: str) -> int:
-    return len((text or "").split())
+    return writing_word_count(text)
 
 
 def submit_writing(
@@ -1884,17 +2011,24 @@ def writing_task_states(sitting: dict, delivered: set) -> list:
     out = []
     for task in ("task1", "task2"):
         eid = ids[task]
+        is_delivered = bool(eid and str(eid) in delivered)
         blob = ws.get(task) or {}
-        wc = blob.get("word_count")
+        raw_text = blob.get("text")
+        has_text = isinstance(raw_text, str) and bool(raw_text.strip())
+        wc = (
+            _word_count(raw_text)
+            if (not is_delivered and has_text)
+            else blob.get("word_count")
+        )
         minimum = _WRITING_MIN_WORDS[task]
         # Did the student actually write anything? The essay id is NOT the test:
         # _promote_writing_essays is best-effort and returns without stamping one
         # (e.g. no students row), so text can sit on the sitting with no essay.
         # Calling that "missing" would tell the student they never submitted work
         # the row itself has captured (Codex review, PR #777).
-        wrote = bool(str(blob.get("text") or "").strip()) or bool(wc)
+        wrote = has_text or bool(wc)
 
-        if eid and str(eid) in delivered:
+        if is_delivered:
             state = "delivered"
         elif not wrote:
             state = "missing"
@@ -1910,17 +2044,21 @@ def writing_task_states(sitting: dict, delivered: set) -> list:
             "min_words":  minimum,
             # only a readable essay gets an id — an unreadable one would be a
             # dead-end link (writing-result.html gates on 'delivered').
-            "essay_id":   str(eid) if (eid and str(eid) in delivered) else None,
+            "essay_id":   str(eid) if is_delivered else None,
         })
     return out
 
 
 def writing_meets_min_words(essay: dict) -> bool:
     """True if the essay is long enough to auto-grade (Task 1 ≥150, Task 2 ≥250
-    words). A missing/zero word_count fails the gate (held for admin decision)."""
+    words). Recounts essay_text under the canonical IELTS rule when present so
+    pre-existing pending rows cannot qualify via a stale punctuation-inflated
+    word_count; falls back to word_count when essay_text is absent."""
     tt = str(essay.get("task_type") or "")
     key = "task1" if tt.startswith("task1") else "task2"
-    return int(essay.get("word_count") or 0) >= _WRITING_MIN_WORDS[key]
+    essay_text = essay.get("essay_text")
+    wc = _word_count(essay_text) if isinstance(essay_text, str) else int(essay.get("word_count") or 0)
+    return wc >= _WRITING_MIN_WORDS[key]
 
 
 def claim_mock_writing_grading(
@@ -1952,7 +2090,7 @@ def claim_mock_writing_grading(
         return result
     try:
         rows = supabase_admin.table("writing_essays").select(
-            "id, task_type, word_count, status",
+            "id, task_type, essay_text, word_count, status",
         ).in_("id", ids).execute().data or []
     except Exception:  # noqa: BLE001
         logger.exception("[mock-exam] auto-grade: essay lookup failed ids=%s", ids)
@@ -1996,7 +2134,7 @@ def skip_mock_writing_grading(essay_id: str, *, admin_id: str) -> dict:
     call from publishing a gradeable or in-flight Writing task with no feedback."""
     try:
         rows = (supabase_admin.table("writing_essays")
-                .select("id, sitting_id, status, task_type, word_count")
+                .select("id, sitting_id, status, task_type, essay_text, word_count")
                 .eq("id", str(essay_id)).limit(1).execute()).data
     except Exception as exc:  # noqa: BLE001
         raise MockExamError(f"Lỗi truy vấn bài viết: {exc}")
@@ -2207,8 +2345,20 @@ def submit_section(
         # section's own clock hitting 0 — but it's a plain authenticated API
         # call, so enforce that server-side too (a small grace absorbs
         # client/server timing skew, not enough to game "who submits first").
+        #
+        # EXCEPT while the invigilator is collecting the section. Only Writing
+        # gets past the guard above in that state, and the pause refuses its
+        # drafts, so with time left on the clock this check also refused the one
+        # request still carrying the newest text (item 568). Once the sweep has
+        # completed there is nothing left to wait for and the check applies again.
+        being_collected = (
+            exam.get("collected_section") == section
+            and exam.get("collection_sweep_completed_section") != section
+        )
         remaining = section_time_remaining_seconds(exam, section)
-        if remaining is None or remaining > _EARLY_SUBMIT_GRACE_SECONDS:
+        if not being_collected and (
+            remaining is None or remaining > _EARLY_SUBMIT_GRACE_SECONDS
+        ):
             raise SittingConflictError(
                 f"Chưa hết giờ phần {section} — không thể nộp sớm."
             )
@@ -3334,7 +3484,11 @@ def _grade_and_finalize_listening(attempt_id: str) -> None:
             answer_key = mock_correction_service.apply_scoring_overrides(
                 "listening", test_id, answer_key
             )
-        result = grader.grade_attempt(attempt.get("answers") or [], answer_key)
+        new_forms = bool(settings.LISTENING_ANSWER_NUMBER_FORMS_ENABLED)
+        result = grader.grade_attempt(
+            attempt.get("answers") or [], answer_key,
+            number_forms=new_forms,
+            answer_forms=new_forms and grader.answer_forms_allowed(attempt))
         update.update({
             "score":           result["score"],
             "grading_details": result["per_question"],
@@ -4186,13 +4340,16 @@ def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
     including the paths that find no retake work — this is the only timer the
     mock subsystem has, and a stranded SEQUENTIAL sitting has nothing else that
     would ever come back for it (Codex review, PR #853)."""
-    def _done(collected: int, touched: int) -> dict:
+    def _done(collected: int, touched: int, *, read_failed: bool = False) -> dict:
         reconcile_stalled_sittings()
         # ...and free the seats held by rows that will never progress, so the
         # admin console stops listing phantom "registered" students and nobody
         # is locked out of a future exam by one.
         retire_abandoned_sittings()
-        return {"collected": collected, "sittings": touched}
+        summary = {"collected": collected, "sittings": touched}
+        if read_failed:
+            summary["read_failed"] = True
+        return summary
 
     # Narrow at the DATABASE, not in Python. The old sweep pulled EVERY
     # registered/lrw_in_progress sitting across every exam, then did one
@@ -4207,7 +4364,7 @@ def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
         }
     except Exception:  # noqa: BLE001
         logger.exception("[retake-reaper] exam lookup failed")
-        return _done(0, 0)
+        return _done(0, 0, read_failed=True)
     if not retake_exams:
         return _done(0, 0)
 
@@ -4229,7 +4386,7 @@ def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
             ))
     except Exception:  # noqa: BLE001
         logger.exception("[retake-reaper] lookup failed")
-        return _done(0, 0)
+        return _done(0, 0, read_failed=True)
 
     # FR-014: which sittings run back to back, from one read of the audience
     # rows for the whole sweep. Unreadable: skip this sweep rather than reap a
@@ -4241,7 +4398,7 @@ def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
             added_index = _audience_added_index({str(r["mock_exam_id"]) for r in rows})
     except AudienceUnavailableError:
         logger.exception("[retake-reaper] audience flag or lookup failed")
-        return _done(0, 0)
+        return _done(0, 0, read_failed=True)
 
     now = _now()
     # Retake has a clock per sitting, but all due papers for one exam/section

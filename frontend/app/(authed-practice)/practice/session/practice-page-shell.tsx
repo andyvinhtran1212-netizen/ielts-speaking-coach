@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { flushSync } from 'react-dom';
 import {
   Suspense,
   lazy,
@@ -9,16 +10,29 @@ import {
   useId,
   useLayoutEffect,
   useRef,
+  useState,
   useSyncExternalStore,
+  type KeyboardEvent,
   type MouseEvent,
+  type MutableRefObject,
   type ReactNode,
 } from 'react';
 
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
+import { SpeakingPrepFocus } from '@/components/speaking/prep-focus-reminder';
+import { getBrowserJsonAt } from '@/lib/browser-api';
+import type { ApiGetJson } from '@/lib/openapi-contract';
+import {
+  buildSpeakingVocabHintsPath,
+  normalizeSpeakingTopicKey,
+  shouldShowSpeakingVocabHints,
+  type SpeakingTopicVocabMatch,
+} from '@/lib/speaking-topic-vocab-hints.mjs';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
 import { useFullTestGate } from '@/lib/use-full-test-gate';
 import { micState, type MicState } from './mic-status';
 import { speakingRoomSlots } from './practice-exam-room';
+import { topicLabel } from '@/lib/speaking-topic-label.mjs';
 
 // EXAMSPEAK-0072: the focus bar, with the "Bản in" styles and fonts it brings,
 // loads only when the `speaking` flag is on, so the flag-off page loads exactly
@@ -45,7 +59,9 @@ type PracticeMethod =
   | 'playQuestion'
   | 'replayAudio'
   | 'resetRecording'
+  | 'reRecordRejectedAnswer'
   | 'retryFullTestSubmissions'
+  | 'retryNextPart'
   | 'retryP2Submission'
   | 'retryResumeCompletion'
   | 'revealQuestionText'
@@ -67,6 +83,23 @@ function callPractice(method: PracticeMethod, ...args: unknown[]) {
   const app = (window as any).PracticeApp;
   if (!app || typeof app[method] !== 'function') return;
   app[method](...args);
+}
+
+function normalizeActivationKey(key: string): 'Enter' | ' ' | null {
+  if (key === 'Enter') return 'Enter';
+  if (key === ' ' || key === 'Spacebar') return ' ';
+  return null;
+}
+
+function preHandoffKeyFromEvent(event: {
+  key: string;
+  repeat: boolean;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+}): 'Enter' | ' ' | null {
+  if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return null;
+  return normalizeActivationKey(event.key);
 }
 
 function Icon({ name, className = '' }: { name: string; className?: string }) {
@@ -150,6 +183,181 @@ function ScorePills({ bands }: { bands: any[] }) {
       <span style={{ fontSize: 20, fontWeight: 700 }}>{band.display}</span>
     </div>
   ))}</>;
+}
+
+type VocabHintsResponse = ApiGetJson<'/api/advanced-vocab/hints/{code}'>;
+type VocabHintItem = NonNullable<VocabHintsResponse['items']>[number];
+type VocabHintsPayload = Omit<VocabHintsResponse, 'items'> & {
+  items: VocabHintItem[];
+};
+
+function SpeakingVocabHints({
+  match,
+  topicKey,
+  cache,
+  stopAudioRef,
+}: {
+  match: SpeakingTopicVocabMatch | null;
+  topicKey: string;
+  cache: Map<string, VocabHintsPayload>;
+  stopAudioRef?: MutableRefObject<(() => void) | null>;
+}) {
+  const path = buildSpeakingVocabHintsPath(match, 6);
+  const [state, setState] = useState<{
+    path: string | null;
+    loading: boolean;
+    error: boolean;
+    payload: VocabHintsPayload | null;
+  }>(() => ({
+    path,
+    loading: Boolean(path && !cache.has(path)),
+    error: false,
+    payload: path ? cache.get(path) ?? null : null,
+  }));
+  const [playingHeadword, setPlayingHeadword] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const stopAudio = useCallback(() => {
+    const audio = audioRef.current;
+    if (audio) {
+      try {
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load?.();
+      } catch {
+        // Ignore media teardown errors in headless/DOM environments.
+      }
+      audioRef.current = null;
+    }
+    setPlayingHeadword(null);
+  }, []);
+
+  useEffect(() => {
+    if (!stopAudioRef) return;
+    stopAudioRef.current = stopAudio;
+    return () => {
+      if (stopAudioRef.current === stopAudio) stopAudioRef.current = null;
+    };
+  }, [stopAudio, stopAudioRef]);
+
+  useEffect(() => () => stopAudio(), [stopAudio]);
+
+  useEffect(() => {
+    stopAudio();
+    if (!path) {
+      setState({ path: null, loading: false, error: false, payload: null });
+      return;
+    }
+    const cached = cache.get(path);
+    if (cached) {
+      setState({ path, loading: false, error: false, payload: cached });
+      return;
+    }
+    const api = typeof window !== 'undefined' ? window.api : undefined;
+    if (!api || typeof api.getWith !== 'function') {
+      setState({ path, loading: false, error: true, payload: null });
+      return;
+    }
+    const controller = new AbortController();
+    setState({ path, loading: true, error: false, payload: null });
+    Promise.resolve(
+      getBrowserJsonAt('/api/advanced-vocab/hints/{code}', path, controller.signal, {
+        noRedirect: true,
+      }),
+    )
+      .then((payload) => {
+        if (controller.signal.aborted) return;
+        if (payload && Array.isArray(payload.items)) {
+          const normalized: VocabHintsPayload = { ...payload, items: payload.items };
+          cache.set(path, normalized);
+          setState({ path, loading: false, error: false, payload: normalized });
+        } else {
+          setState({ path, loading: false, error: true, payload: null });
+        }
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setState({ path, loading: false, error: true, payload: null });
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [cache, path, topicKey, stopAudio]);
+
+  if (!match || !path) return null;
+
+  const togglePlay = (item: VocabHintItem) => {
+    if (!item.audio_headword) return;
+    if (playingHeadword === item.headword) {
+      stopAudio();
+      return;
+    }
+    stopAudio();
+    if (typeof Audio !== 'function') return;
+    const audio = new Audio(item.audio_headword);
+    audioRef.current = audio;
+    setPlayingHeadword(item.headword);
+    audio.onended = () => {
+      if (audioRef.current === audio) setPlayingHeadword(null);
+    };
+    audio.onerror = () => {
+      if (audioRef.current === audio) setPlayingHeadword(null);
+    };
+    const maybePromise = audio.play?.();
+    if (maybePromise && typeof maybePromise.catch === 'function') {
+      maybePromise.catch(() => {
+        if (audioRef.current === audio) setPlayingHeadword(null);
+      });
+    }
+  };
+
+  const title = state.payload?.title || match.code;
+  const items = state.payload?.items ?? [];
+
+  return (
+    <details className="card practice-vocab-hints mb-5" data-speaking-vocab-hints={match.code}>
+      <summary className="practice-vocab-hints__summary">
+        <span>Từ vựng gợi ý · {title} (band 7+)</span>
+      </summary>
+      <div className="practice-vocab-hints__body">
+        <p className="practice-vocab-hints__disclaimer">
+          Gợi ý, không bắt buộc dùng. Chỉ chọn từ bạn đã hiểu.
+        </p>
+        {state.loading ? (
+          <p className="practice-vocab-hints__status">Đang tải gợi ý từ vựng…</p>
+        ) : state.error ? (
+          <p className="practice-vocab-hints__status">Chưa tải được gợi ý từ vựng lúc này.</p>
+        ) : (
+          <ul className="practice-vocab-hints__list">
+            {items.map((item) => (
+              <li className="practice-vocab-hints__item" key={item.headword}>
+                <div className="practice-vocab-hints__item-main">
+                  <div className="practice-vocab-hints__head-row">
+                    <strong className="practice-vocab-hints__headword">{item.headword}</strong>
+                    {item.part_of_speech ? (
+                      <span className="practice-vocab-hints__pos">({item.part_of_speech})</span>
+                    ) : null}
+                  </div>
+                  <p className="practice-vocab-hints__meaning">{item.meaning_vi}</p>
+                </div>
+                {item.audio_headword ? (
+                  <button
+                    type="button"
+                    className="practice-vocab-hints__play"
+                    aria-label={`Nghe phát âm ${item.headword}`}
+                    aria-pressed={playingHeadword === item.headword}
+                    onClick={() => togglePlay(item)}
+                  >
+                    {playingHeadword === item.headword ? '■' : '▶'}
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </details>
+  );
 }
 
 function isPrepTimerZero(prepTimer: unknown): boolean {
@@ -490,6 +698,14 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
   const p2RetryAudioRef = useRef<HTMLAudioElement>(null);
   const p2bRef = useRef<HTMLDivElement>(null);
   const p2NotesRef = useRef<HTMLTextAreaElement>(null);
+  const p2cStopBtnRef = useRef<HTMLButtonElement>(null);
+  const focusInP2bRef = useRef(false);
+  const preHandoffActivationKeysRef = useRef<Set<'Enter' | ' '>>(new Set());
+  const blockCarriedStopClickRef = useRef(false);
+  const stopClickClearTimerRef = useRef<number | null>(null);
+  const stopHintAudioRef = useRef<(() => void) | null>(null);
+  const [prepRecordingRequested, setPrepRecordingRequested] = useState(false);
+  const [p2SpeakStarting, setP2SpeakStarting] = useState(false);
   const prevP2bStateRef = useRef<{
     active: boolean;
     prepExpired: boolean;
@@ -501,12 +717,28 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
     micState: 'unknown',
     notesRevision: undefined,
   });
+  const prevP2bLiveRef = useRef<{ active: boolean; notesRevision: unknown }>({
+    active: false,
+    notesRevision: undefined,
+  });
+  const prepResetTimerRef = useRef<number | null>(null);
+  const earlySkippedRef = useRef(false);
+  const [p2PrepAnnouncement, setP2PrepAnnouncement] = useState('');
+  const clearPrepResetTimer = useCallback(() => {
+    if (prepResetTimerRef.current !== null) {
+      window.clearTimeout(prepResetTimerRef.current);
+      prepResetTimerRef.current = null;
+    }
+  }, []);
   const subscribe = useCallback(
     (listener: () => void) => player.subscribeState(listener),
     [player],
   );
   const getSnapshot = useCallback(() => player.getStateSnapshot(), [player]);
   const activeState = useSyncExternalStore(subscribe, getSnapshot, getSnapshot) || 'loading';
+  const prevActiveStateRef = useRef(activeState);
+  const activeStateRef = useRef(activeState);
+  activeStateRef.current = activeState;
   const subscribeView = useCallback(
     (listener: () => void) => player.subscribeView(listener),
     [player],
@@ -560,6 +792,39 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
   const examRoom = examRoomMode ? speakingRoomSlots(view, activeState) : null;
   const room = examRoom?.slots ?? null;
   const fullTestGate = useFullTestGate({ attemptActive: true });
+  const hintsCacheRef = useRef<Map<string, VocabHintsPayload>>(new Map());
+  const explicitSessionMode = typeof view.frame.sessionMode === 'string' ? view.frame.sessionMode : '';
+  const explicitExamRoomMode = typeof view.frame.examRoomSessionMode === 'string' ? view.frame.examRoomSessionMode : '';
+  const isMockSitting = Boolean(view.frame.sittingId);
+  const isTestOrClass = view.frame.fullTestMode === true
+    || view.frame.testModeBannerVisible === true
+    || view.frame.isClassAssignment === true
+    || isMockSitting
+    || explicitSessionMode === 'test_full'
+    || explicitSessionMode === 'test_part'
+    || explicitExamRoomMode === 'test_full'
+    || explicitExamRoomMode === 'test_part';
+  const effectiveMode = isTestOrClass
+    ? 'test'
+    : (explicitSessionMode || explicitExamRoomMode || 'practice');
+  const badgePartMatch = /^Part\s+([123])\b/i.exec(String(view.prep.partBadge || ''));
+  const derivedPart = typeof view.frame.sessionPart === 'number'
+    ? view.frame.sessionPart
+    : (activeState === 'p2a' || activeState === 'p2b'
+      ? 2
+      : (badgePartMatch ? Number(badgePartMatch[1]) : null));
+  const prepTopic = activeState === 'prep'
+    ? (view.prep.topic || view.frame.sessionTopic || '')
+    : (activeState === 'p2a' || activeState === 'p2b'
+      ? (view.part2.topic || view.frame.sessionTopic || '')
+      : '');
+  const normalizedTopicKey = normalizeSpeakingTopicKey(prepTopic);
+  const vocabHintMatch = shouldShowSpeakingVocabHints({
+    part: derivedPart,
+    mode: effectiveMode,
+    isClassAssignment: view.frame.isClassAssignment === true,
+    topic: prepTopic,
+  });
   const p2CueQuestion = String(view.part2.question || view.part2.prepQuestion || '');
   const p2bQuestion = String(view.part2.prepQuestion || view.part2.question || '');
   const p2HasCueCard = Boolean(p2CueQuestion || view.part2.bullets.length > 0 || view.part2.reflection);
@@ -567,6 +832,91 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
   const currentMicState = micState(view.mic?.state);
   const prepExpired = isPrepTimerZero(view.part2.prepTimer);
   const notesRevision = view.part2.notesRevision;
+  const prepQuestionKey = `${String(view.prep.topic || '')}\0${String(view.prep.questionText || '')}`;
+  const prevPrepQuestionKeyRef = useRef(prepQuestionKey);
+  const prevP2NotesRevisionRef = useRef(notesRevision);
+
+  useEffect(() => {
+    const stopHandler = (phase?: string) => {
+      stopHintAudioRef.current?.();
+      if (phase === 'prep') setPrepRecordingRequested(true);
+      if (phase === 'p2') setP2SpeakStarting(true);
+    };
+    const clearHandler = (phase?: string) => {
+      if (phase === 'prep') setPrepRecordingRequested(false);
+      if (phase === 'p2') setP2SpeakStarting(false);
+    };
+    (window as any).__averStopSpeakingVocabHintAudio = stopHandler;
+    (window as any).__averClearSpeakingVocabHintVeto = clearHandler;
+    return () => {
+      if ((window as any).__averStopSpeakingVocabHintAudio === stopHandler) {
+        delete (window as any).__averStopSpeakingVocabHintAudio;
+      }
+      if ((window as any).__averClearSpeakingVocabHintVeto === clearHandler) {
+        delete (window as any).__averClearSpeakingVocabHintVeto;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const questionChanged = prevPrepQuestionKeyRef.current !== prepQuestionKey;
+    prevPrepQuestionKeyRef.current = prepQuestionKey;
+    const isBlockedMic = currentMicState === 'denied'
+      || currentMicState === 'not_found'
+      || currentMicState === 'busy'
+      || currentMicState === 'unsupported';
+    const isRecorderStarting = Boolean((window as any).PracticeRecorder?.isStarting?.());
+    if (activeState !== 'prep' || (questionChanged && view.prep.inlineRecordingVisible !== true)) {
+      setPrepRecordingRequested(false);
+    } else if (
+      !isRecorderStarting
+      && view.recording.substate !== 'recording'
+      && view.prep.inlineRecordingVisible !== true
+      && (view.recording.errorVisible === true || isBlockedMic)
+    ) {
+      setPrepRecordingRequested(false);
+    }
+  }, [
+    activeState,
+    currentMicState,
+    prepQuestionKey,
+    view.prep.inlineRecordingVisible,
+    view.recording.errorVisible,
+    view.recording.substate,
+  ]);
+
+  useEffect(() => {
+    const revisionChanged = prevP2NotesRevisionRef.current !== notesRevision;
+    prevP2NotesRevisionRef.current = notesRevision;
+    const isBlockedMic = currentMicState === 'denied'
+      || currentMicState === 'not_found'
+      || currentMicState === 'busy'
+      || currentMicState === 'unsupported';
+    const isRecorderStarting = Boolean((window as any).PracticeRecorder?.isStarting?.());
+    if (activeState !== 'p2b' || revisionChanged) {
+      setP2SpeakStarting(false);
+    } else if (!isRecorderStarting && (isBlockedMic || Boolean(view.frame.errorMessage))) {
+      setP2SpeakStarting(false);
+    }
+  }, [activeState, currentMicState, notesRevision, view.frame.errorMessage]);
+
+  const showPrepVocabHints = activeState === 'prep'
+    && !prepRecordingRequested
+    && view.prep.inlineRecordingVisible !== true
+    && view.recording.substate !== 'recording';
+  const showPrepFocus = activeState === 'prep'
+    && view.prep.isFirstQuestion === true
+    && view.prep.focusEligible === true
+    && !examRoomMode
+    && view.frame.fullTestMode !== true
+    && !isMockSitting;
+  const focusSessionId = typeof view.frame.sessionId === 'string' && view.frame.sessionId
+    ? view.frame.sessionId
+    : null;
+  const showP2bVocabHints = activeState === 'p2b'
+    && !prepExpired
+    && !p2SpeakStarting
+    && view.recording.substate !== 'recording';
   const speakNotesRef = useRef(view.part2.speakNotes);
   speakNotesRef.current = view.part2.speakNotes;
 
@@ -607,6 +957,117 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
       ?? p2bRef.current?.querySelector<HTMLElement>('[data-room-slot="part2-prep"]');
     micBox?.scrollIntoView?.({ block: 'nearest' });
   }, [activeState, currentMicState, examRoomMode, notesRevision, player, prepExpired]);
+  useEffect(() => () => clearPrepResetTimer(), [clearPrepResetTimer]);
+
+  const prepTimerText = view.part2.prepTimer;
+  useEffect(() => {
+    if (activeState !== 'p2b') {
+      clearPrepResetTimer();
+      prevP2bLiveRef.current = { active: false, notesRevision };
+      earlySkippedRef.current = false;
+      setP2PrepAnnouncement('');
+      return;
+    }
+    const prev = prevP2bLiveRef.current;
+    const entered = !prev.active || prev.notesRevision !== notesRevision;
+    prevP2bLiveRef.current = { active: true, notesRevision };
+    if (entered) {
+      clearPrepResetTimer();
+      earlySkippedRef.current = false;
+      const nextMsg = prepTimerText === '0:30'
+        ? 'Còn 30 giây.'
+        : prepTimerText === '0:10'
+          ? 'Còn 10 giây. Sau đó máy tự bắt đầu ghi âm.'
+          : 'Bắt đầu 1 phút chuẩn bị. Hết giờ máy sẽ tự ghi âm.';
+      if (prev.active) {
+        // Re-entering prep inside p2b (notesRevision reset): keep timer in a ref so ordinary
+        // prepTimerText ticks (e.g. '0:59') before timeout fires do not cancel the announcement.
+        setP2PrepAnnouncement('');
+        prepResetTimerRef.current = window.setTimeout(() => {
+          prepResetTimerRef.current = null;
+          if (!earlySkippedRef.current) setP2PrepAnnouncement(nextMsg);
+        }, 0);
+        return;
+      }
+      setP2PrepAnnouncement(nextMsg);
+      return;
+    }
+    if (earlySkippedRef.current) return;
+    if (prepTimerText === '0:30') {
+      clearPrepResetTimer();
+      setP2PrepAnnouncement('Còn 30 giây.');
+    } else if (prepTimerText === '0:10') {
+      clearPrepResetTimer();
+      setP2PrepAnnouncement('Còn 10 giây. Sau đó máy tự bắt đầu ghi âm.');
+    }
+  }, [activeState, clearPrepResetTimer, notesRevision, prepTimerText]);
+
+  const clearBlockTimer = useCallback(() => {
+    if (stopClickClearTimerRef.current !== null) {
+      window.clearTimeout(stopClickClearTimerRef.current);
+      stopClickClearTimerRef.current = null;
+    }
+  }, []);
+
+  const suppressCarriedStopClick = useCallback(() => {
+    blockCarriedStopClickRef.current = true;
+    clearBlockTimer();
+    stopClickClearTimerRef.current = window.setTimeout(() => {
+      blockCarriedStopClickRef.current = false;
+      stopClickClearTimerRef.current = null;
+    }, 0);
+  }, [clearBlockTimer]);
+
+  useEffect(() => {
+    const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (activeStateRef.current !== 'p2b') return;
+      const key = preHandoffKeyFromEvent(event);
+      if (key) {
+        preHandoffActivationKeysRef.current.add(key);
+      }
+    };
+    const onWindowKeyUp = (event: globalThis.KeyboardEvent) => {
+      const key = normalizeActivationKey(event.key);
+      if (!key) return;
+      preHandoffActivationKeysRef.current.delete(key);
+      if (event.target !== p2cStopBtnRef.current) {
+        blockCarriedStopClickRef.current = false;
+      }
+    };
+    const onWindowBlur = () => {
+      preHandoffActivationKeysRef.current.clear();
+      blockCarriedStopClickRef.current = false;
+      clearBlockTimer();
+    };
+    window.addEventListener('keydown', onWindowKeyDown, true);
+    window.addEventListener('keyup', onWindowKeyUp);
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      window.removeEventListener('keydown', onWindowKeyDown, true);
+      window.removeEventListener('keyup', onWindowKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
+      clearBlockTimer();
+    };
+  }, [clearBlockTimer]);
+
+  useEffect(() => {
+    const prevState = prevActiveStateRef.current;
+    prevActiveStateRef.current = activeState;
+    if (prevState === 'p2b' && activeState === 'p2c') {
+      if (focusInP2bRef.current) {
+        focusInP2bRef.current = false;
+        p2cStopBtnRef.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (activeState !== 'p2b') {
+      focusInP2bRef.current = false;
+    }
+    if (activeState !== 'p2b' && activeState !== 'p2c') {
+      preHandoffActivationKeysRef.current.clear();
+      blockCarriedStopClickRef.current = false;
+    }
+  }, [activeState]);
   const showLegacyNarrowNotice = !examRoom
     && (view.frame.fullTestMode === true || view.frame.examRoomSessionMode === 'test_full')
     && !['loading', 'error', 'completion', 'test-results'].includes(activeState)
@@ -631,6 +1092,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
           <h2 className="text-lg font-bold">Đã xảy ra lỗi</h2>
           <p id="error-msg" className="practice-error-msg text-sm text-center max-w-xs">{view.frame.errorMessage}</p>
           {view.frame.retryResumeCompletionVisible && <button type="button" className="btn-primary px-5 py-2.5 text-sm font-semibold" onClick={() => callPractice('retryResumeCompletion')}>Thử hoàn tất lại</button>}
+          {view.frame.retryNextPartVisible && <button type="button" className="btn-primary px-5 py-2.5 text-sm font-semibold" disabled={view.frame.writeLocked} onClick={() => callPractice('retryNextPart')}>Thử lại</button>}
           <Link href={returnHref} className="btn-ghost px-5 py-2.5 text-sm font-semibold inline-block" onClick={guardUnsentRecording}>{returnLabel}</Link>
         </div>
 
@@ -662,9 +1124,10 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
           </div>
           <div className="flex items-center gap-2 mb-4 flex-wrap">
             <span id="prep-part-badge" className="ds-badge ds-badge-teal">{view.prep.partBadge}</span>
-            <span id="prep-topic" className="practice-prep-topic text-sm font-medium">{view.prep.topic}</span>
+            <span id="prep-topic" className="practice-prep-topic text-sm font-medium">{topicLabel(view.prep.topic)}</span>
             <span id="prep-q-counter" className="practice-prep-counter ml-auto text-xs font-semibold">{view.prep.counter}</span>
           </div>
+          {showPrepFocus ? <SpeakingPrepFocus sessionId={focusSessionId} eligible={showPrepFocus} /> : null}
           <div id="prep-mode-toggle" className="practice-mode-toggle flex gap-1 mb-4 p-1 rounded-xl" style={{ display: view.prep.modeToggleVisible ? '' : 'none' }}>
             <button id="prep-mode-visual" type="button" className="practice-mode-toggle__btn flex-1 py-1.5 text-xs font-semibold rounded-lg" onClick={() => callPractice('setQMode', 'visual')}><Icon name="eye" />Visual</button>
             <button id="prep-mode-listening" type="button" className="practice-mode-toggle__btn flex-1 py-1.5 text-xs font-semibold rounded-lg" onClick={() => callPractice('setQMode', 'listening')}><Icon name="volume-2" />Listening</button>
@@ -688,15 +1151,16 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
             <div id="prep-cue-bullets" className="mb-3">{view.prep.cueBullets.map((bullet: string, index: number) => <div className="ds-cue-bullet" key={`${index}:${bullet}`}>{bullet}</div>)}</div>
             <p id="prep-cue-reflection" className="practice-cue-card__reflection text-sm italic">{view.prep.cueReflection}</p>
           </div>
+          {showPrepVocabHints ? <SpeakingVocabHints match={vocabHintMatch} topicKey={normalizedTopicKey} cache={hintsCacheRef.current} stopAudioRef={stopHintAudioRef} /> : null}
           <p id="prep-instruction" className="practice-prep-instruction text-xs text-center mb-6">{view.prep.instruction}</p>
           {room?.prepMic}
-          <button id="prep-start-btn" type="button" className="btn-primary practice-icon-btn w-full py-4 text-base" style={{ display: view.prep.startButtonVisible ? '' : 'none' }} onClick={() => callPractice('goToRecording')}><Icon name="mic" />Bắt đầu ghi âm</button>
+          <button id="prep-start-btn" type="button" className="btn-primary practice-icon-btn w-full py-4 text-base" style={{ display: view.prep.startButtonVisible ? '' : 'none' }} disabled={view.frame.writeLocked} onClick={() => callPractice('goToRecording')}><Icon name="mic" />Bắt đầu ghi âm</button>
           <div id="inline-rec-section" style={{ display: view.prep.inlineRecordingVisible ? '' : 'none', marginTop: 16 }}>
             {room?.recorder}
-            <div id="rec-error" className="ds-callout practice-error-callout" style={{ display: view.recording.errorVisible ? '' : 'none' }}>{view.recording.error}</div>
+            <div id="rec-error" role="alert" className="ds-callout practice-error-callout" style={{ display: view.recording.errorVisible ? '' : 'none' }}>{view.recording.error}</div>
             <div id="rec-idle" style={{ display: view.recording.substate === 'idle' ? '' : 'none' }}>
               <div className="text-center py-4"><div className="ds-rec-ring practice-rec-ring--idle mb-3"><Icon name="mic" className="practice-rec-ring__icon" /></div><p className="practice-rec-idle-label text-sm font-medium mb-1">Sẵn sàng ghi âm</p></div>
-              <button type="button" className="btn-primary practice-icon-btn w-full py-4 text-base" onClick={() => callPractice('startRecording')}><Icon name="mic" />Bắt đầu ghi âm</button>
+              <button type="button" className="btn-primary practice-icon-btn w-full py-4 text-base" disabled={view.frame.writeLocked} onClick={() => callPractice('startRecording')}><Icon name="mic" />Bắt đầu ghi âm</button>
             </div>
             <div id="rec-recording" style={{ display: view.recording.substate === 'recording' ? '' : 'none' }}>
               <div className="text-center mb-4"><div className="flex items-center justify-center gap-3 mb-2"><span className="practice-rec-dot" /><span id="rec-timer" className="practice-rec-timer text-5xl font-extrabold tabular-nums">{view.recording.timer}</span></div><p className="practice-rec-hint text-xs">Đang ghi âm — nói rõ ràng vào microphone</p></div>
@@ -744,8 +1208,8 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
                     </button>
                   )}
                   <div className="av-slot__actions">
-                    {!view.sheet.locked ? <button type="button" className={`btn ${slot.recording ? 'btn-danger' : 'btn-secondary'}`} disabled={slot.busy} onClick={() => callPractice('sheetToggleRecording', slot.index)}>{slot.recordLabel}</button> : null}
-                    {slot.canRetry ? <button type="button" className="btn btn-primary" disabled={slot.busy} onClick={() => callPractice('sheetRetrySubmission', slot.index)}>Gửi lại bản ghi</button> : null}
+                    {!view.sheet.locked ? <button type="button" className={`btn ${slot.recording ? 'btn-danger' : 'btn-secondary'}`} disabled={slot.busy || (view.frame.writeLocked && !slot.recording)} onClick={() => callPractice('sheetToggleRecording', slot.index)}>{slot.recordLabel}</button> : null}
+                    {slot.canRetry ? <button type="button" className="btn btn-primary" disabled={slot.busy} onClick={() => callPractice('sheetRetrySubmission', slot.index)}>{slot.retryLabel || 'Gửi lại bản ghi'}</button> : null}
                     {slot.canReview ? <button type="button" className="btn btn-ghost" onClick={() => callPractice('sheetReview', slot.index)}>Xem nhận xét</button> : null}
                     {slot.band !== null ? <span className="av-slot__band">{Number(slot.band).toFixed(1)}</span> : null}
                   </div>
@@ -758,17 +1222,30 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
         </div>
 
         <div id="state-p2a" className={stateClass('p2a', 'state block-state flex-1 av-w-read py-6 practice-stage practice-stage--part2')}>
-          <div className="flex items-center gap-2 mb-5"><span className="ds-badge ds-badge-teal">Part 2</span><span id="p2a-topic" className="practice-p2a-topic text-sm">{view.part2.topic}</span></div>
+          <div className="flex items-center gap-2 mb-5"><span className="ds-badge ds-badge-teal">Part 2</span><span id="p2a-topic" className="practice-p2a-topic text-sm">{topicLabel(view.part2.topic)}</span></div>
           <div className="card practice-card--cue p-5 mb-5"><p className="practice-cue-card__label text-xs font-bold uppercase tracking-wider mb-3">Cue Card</p><p id="p2a-question" className="practice-p2a-question text-base font-semibold mb-4">{view.part2.question}</p><ul id="p2a-bullets" className="space-y-2 mb-3" style={{ listStyle: 'none', padding: 0, margin: 0 }}>{view.part2.bullets.map((bullet: string, index: number) => <li className="ds-cue-bullet" key={`${index}:${bullet}`}>{bullet}</li>)}</ul><p id="p2a-reflection" className="practice-p2a-reflection text-sm">{view.part2.reflection}</p></div>
+          {activeState === 'p2a' ? <SpeakingVocabHints match={vocabHintMatch} topicKey={normalizedTopicKey} cache={hintsCacheRef.current} stopAudioRef={stopHintAudioRef} /> : null}
           <p className="practice-prep-instruction text-xs text-center mb-5">Đọc cue card kỹ, sau đó nhấn nút để bắt đầu 1 phút chuẩn bị.</p>
           <div id="p2a-submit-retry" className="ds-callout practice-error-callout mb-4" style={{ display: view.part2.retryVisible ? '' : 'none' }}><p id="p2a-submit-retry-msg" className="text-sm mb-3">{view.part2.retryMessage}</p><audio ref={p2RetryAudioRef} id="p2a-submit-retry-audio" src={view.part2.retryPlaybackUrl || undefined} controls preload="metadata" style={{ width: '100%', marginBottom: 12 }} /><div className="flex gap-3"><button type="button" className="btn-ghost py-3 text-sm font-semibold" style={{ flex: 1 }} onClick={() => callPractice('discardP2SubmissionRetry')}>Ghi lại</button><button type="button" className="btn-primary py-3 text-sm font-bold" style={{ flex: 2 }} onClick={() => callPractice('retryP2Submission')}>Gửi lại bản ghi</button></div></div>
           <div data-p2a-too-short-msg="" className="ds-callout practice-warning-callout text-sm mb-4" role={view.part2.tooShortMessage ? 'alert' : undefined} style={{ display: view.part2.tooShortMessage ? '' : 'none' }}><span aria-hidden="true">⚠</span><span>{view.part2.tooShortMessage}</span></div>
           {room?.part2Cue}
-          <button id="p2a-start-btn" type="button" className="btn-primary practice-icon-btn w-full py-4 text-sm font-bold" style={{ display: view.part2.startVisible ? '' : 'none' }} onClick={() => callPractice('startP2Prep')}><Icon name="play" />Bắt đầu 1 phút chuẩn bị</button>
+          <button id="p2a-start-btn" type="button" className="btn-primary practice-icon-btn w-full py-4 text-sm font-bold" style={{ display: view.part2.startVisible ? '' : 'none' }} disabled={view.frame.writeLocked} onClick={() => callPractice('startP2Prep')}><Icon name="play" />Bắt đầu 1 phút chuẩn bị</button>
         </div>
 
-        <div id="state-p2b" className={stateClass('p2b', 'state block-state flex-1 av-w-read py-6 practice-stage practice-stage--part2')} ref={p2bRef}>
-          <p className="practice-prep-eyebrow text-xs font-bold uppercase tracking-wider text-center mb-3">Thời gian chuẩn bị</p><p id="p2b-timer" className="practice-prep-timer text-6xl font-extrabold tabular-nums text-center mb-6" style={{ color: view.part2.prepUrgent ? '#ef4444' : '#f97316' }}>{view.part2.prepTimer}</p>
+        <div id="state-p2b" className={stateClass('p2b', 'state block-state flex-1 av-w-read py-6 practice-stage practice-stage--part2')}
+          ref={p2bRef}
+          onFocus={() => {
+            focusInP2bRef.current = true;
+          }}
+          onBlur={(event) => {
+            const related = event.relatedTarget as Node | null;
+            if (related !== null && !p2bRef.current?.contains(related)) {
+              focusInP2bRef.current = false;
+            }
+          }}
+        >
+          <p className="practice-prep-eyebrow text-xs font-bold uppercase tracking-wider text-center mb-3">Thời gian chuẩn bị</p><p id="p2b-timer" role={activeState === 'p2b' ? 'timer' : undefined} className="practice-prep-timer text-6xl font-extrabold tabular-nums text-center mb-6" data-urgent={String(Boolean(view.part2.prepUrgent))}>{view.part2.prepTimer}</p>
+          <p data-p2b-live="" className="sr-only" aria-live="polite" aria-atomic="true">{activeState === 'p2b' ? p2PrepAnnouncement : ''}</p>
           <div className="card p-4 mb-4">
             <p className="practice-card-eyebrow text-xs font-bold uppercase tracking-wider mb-2">Thẻ đề</p>
             <Part2CueCard
@@ -778,13 +1255,26 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
             />
           </div>
           <div className="card p-4 mb-5"><p className="practice-card-eyebrow text-xs font-bold uppercase tracking-wider mb-2">Ghi chú của bạn</p><textarea ref={p2NotesRef} key={view.part2.notesRevision} id="p2b-notes" rows={4} className="practice-p2b-notes" placeholder="Ghi nhanh ý chính, từ vựng quan trọng..." /></div>
+          {showP2bVocabHints ? <SpeakingVocabHints match={vocabHintMatch} topicKey={normalizedTopicKey} cache={hintsCacheRef.current} stopAudioRef={stopHintAudioRef} /> : null}
           {room?.part2Prep}
-          <button type="button" className="btn-ghost w-full py-3 text-sm font-semibold" onClick={() => callPractice('startP2SpeakingEarly')}>Bỏ qua → Bắt đầu nói ngay</button>
+          <button
+            type="button"
+            className="btn-ghost w-full py-3 text-sm font-semibold"
+            disabled={view.frame.writeLocked}
+            onClick={() => {
+              clearPrepResetTimer();
+              earlySkippedRef.current = true;
+              flushSync(() => {
+                setP2PrepAnnouncement('');
+              });
+              callPractice('startP2SpeakingEarly');
+            }}
+          >Bỏ qua → Bắt đầu nói ngay</button>
         </div>
 
         <div id="state-p2c" className={stateClass('p2c', 'state block-state flex-1 av-w-read py-6 practice-stage practice-stage--part2')}>
           {room?.part2Speaking}
-          <div className="practice-p2c-timer-box text-center mb-6"><div className="flex items-center justify-center gap-3 mb-2"><span className="practice-rec-dot" /><span id="p2c-timer" className="practice-rec-timer text-5xl font-extrabold tabular-nums" style={{ color: view.part2.speakUrgent ? '#ef4444' : '#fff' }}>{view.part2.speakTimer}</span></div><p className="practice-rec-hint text-xs">Đang ghi âm — nói về chủ đề trên cue card</p><p data-p2c-min-hint="" className="practice-p2c-min-hint text-xs mt-2" role={view.part2.speakMinHint ? 'status' : undefined} aria-live="polite" style={{ display: view.part2.speakMinHint ? '' : 'none' }}>{view.part2.speakMinHint}</p></div>
+          <div className="practice-p2c-timer-box text-center mb-6"><div className="flex items-center justify-center gap-3 mb-2"><span className="practice-rec-dot" /><span id="p2c-timer" role={activeState === 'p2c' ? 'timer' : undefined} className="practice-rec-timer text-5xl font-extrabold tabular-nums" data-urgent={String(Boolean(view.part2.speakUrgent))}>{view.part2.speakTimer}</span></div><p className="practice-rec-hint text-xs">Đang ghi âm — nói về chủ đề trên cue card</p><p data-p2c-min-hint="" className="practice-p2c-min-hint text-xs mt-2" style={{ display: view.part2.speakMinHint ? '' : 'none' }}>{view.part2.speakMinHint}</p></div>
           {(p2HasCueCard || p2SpeakNotes) ? (
             <details data-p2c-reference="" className="card practice-p2c-reference p-4 mb-5" open>
               <summary className="practice-p2c-reference__toggle text-xs font-bold uppercase tracking-wider">Thẻ đề &amp; ghi chú</summary>
@@ -809,7 +1299,52 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
             </details>
           ) : null}
           <canvas id="p2c-canvas" width="600" height="56" className="practice-rec-canvas practice-rec-canvas--p2c" />
-          <button type="button" className="btn-danger practice-icon-btn practice-p2c-stop w-full py-4 text-sm font-bold" onClick={() => callPractice('stopP2SpeakingEarly')}><Icon name="square" />Dừng sớm</button>
+          <button
+            ref={p2cStopBtnRef}
+            type="button"
+            className="btn-danger practice-icon-btn practice-p2c-stop w-full py-4 text-sm font-bold"
+            onPointerDown={() => {
+              blockCarriedStopClickRef.current = false;
+            }}
+            onMouseDown={() => {
+              blockCarriedStopClickRef.current = false;
+            }}
+            onKeyDown={(event: KeyboardEvent<HTMLButtonElement>) => {
+              const key = normalizeActivationKey(event.key);
+              if (!key) return;
+              if (event.repeat || preHandoffActivationKeysRef.current.has(key)) {
+                event.preventDefault();
+                suppressCarriedStopClick();
+                return;
+              }
+              blockCarriedStopClickRef.current = false;
+            }}
+            onKeyUp={(event: KeyboardEvent<HTMLButtonElement>) => {
+              const key = normalizeActivationKey(event.key);
+              if (!key) return;
+              if (preHandoffActivationKeysRef.current.has(key)) {
+                preHandoffActivationKeysRef.current.delete(key);
+                if (key === ' ') {
+                  event.preventDefault();
+                  suppressCarriedStopClick();
+                } else {
+                  blockCarriedStopClickRef.current = false;
+                }
+              }
+            }}
+            onClick={(event) => {
+              if (
+                blockCarriedStopClickRef.current
+                || (event.detail === 0 && preHandoffActivationKeysRef.current.size > 0)
+              ) {
+                blockCarriedStopClickRef.current = false;
+                return;
+              }
+              callPractice('stopP2SpeakingEarly');
+            }}
+          >
+            <Icon name="square" />Dừng sớm
+          </button>
         </div>
 
         <div id="state-processing" className={stateClass('processing', 'state flex-1 items-center justify-center flex-col gap-6 px-6 text-center')}><div className="spinner" /><div><p id="processing-text" className="practice-processing-text text-base font-semibold">{view.processing.text}</p><p className="practice-processing-sub text-xs mt-2">Vui lòng không đóng trang này</p></div></div>
@@ -828,8 +1363,18 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
         </div>
 
         <div id="state-completion" className={stateClass('completion', 'state flex-1 items-center justify-center flex-col gap-0 px-6 text-center practice-stage practice-stage--completion')}>
-          <div className="practice-completion-check"><Icon name="check" /></div><p className="practice-completion-eyebrow">Đã ghi nhận đủ 3 Part</p><h2 id="completion-title" className="practice-completion-title">{view.completion.title}</h2><p id="completion-desc" className="practice-completion-desc">{view.completion.description}</p>
+          <div className="practice-completion-check"><Icon name="check" /></div>{view.completion.eyebrowVisible !== false ? <p className="practice-completion-eyebrow">Đã ghi nhận đủ 3 Part</p> : null}<h2 id="completion-title" className="practice-completion-title">{view.completion.title}</h2><p id="completion-desc" className="practice-completion-desc">{view.completion.description}</p>
+          {Array.isArray(view.completion.rejectedItems) && view.completion.rejectedItems.length > 0 ? (
+            <ul id="completion-rejected-list" className="practice-completion-rejected-list">
+              {view.completion.rejectedItems.map((item: { sessionId: string; questionId: string; label: string }) => (
+                <li key={`${item.sessionId}:${item.questionId}`}>{item.label}</li>
+              ))}
+            </ul>
+          ) : null}
           <div id="completion-submit-status" className={`practice-completion-submit-status is-${view.completion.statusTone}`} role="status" aria-live="polite">{view.completion.statusText}</div>
+          {view.completion.reRecordVisible ? (
+            <button id="completion-rerecord-btn" type="button" className="btn-primary practice-icon-btn practice-completion-retry" onClick={() => callPractice('reRecordRejectedAnswer')}>Ghi lại câu này</button>
+          ) : null}
           <button id="completion-retry-btn" type="button" disabled={view.completion.retryDisabled} className="btn-primary practice-icon-btn practice-completion-retry" style={{ display: view.completion.retryVisible ? '' : 'none' }} onClick={() => callPractice('retryFullTestSubmissions')}>{view.completion.retryLabel}</button>
           <div id="completion-info" className="practice-completion-info" style={{ display: view.completion.infoVisible ? '' : 'none' }}><div className="practice-completion-info__row"><div className="practice-completion-info__icon"><Icon name="clock" /></div><div><p className="practice-completion-info__title">Kết quả sẽ có trong ít phút</p><p className="practice-completion-info__desc">Thường trong vòng 10–15 phút, band score và nhận xét đầy đủ sẽ xuất hiện tại <strong>Lịch sử buổi luyện</strong> trên Dashboard.</p></div></div><div className="practice-completion-info__row"><div className="practice-completion-info__icon"><Icon name="check-circle-2" /></div><div><p className="practice-completion-info__title">Bạn không cần ngồi chờ ở đây</p><p className="practice-completion-info__desc">Hệ thống sẽ xử lý phần còn lại. Bạn có thể quay lại hoặc luyện thêm ngay bây giờ.</p></div></div></div>
           <div id="completion-ctas" className="practice-completion-ctas" style={{ display: view.completion.ctasVisible ? '' : 'none' }}>{view.completion.resultUrl ? (<><a data-completion-result-link="true" href={view.completion.resultUrl} className="practice-completion-cta practice-completion-cta--primary">Xem kết quả tổng hợp</a><a href="/speaking#history" className="practice-completion-cta practice-completion-cta--ghost">Lịch sử buổi luyện</a><a href="/speaking" className="practice-completion-cta practice-completion-cta--ghost">Quay lại</a></>) : (<><a href="/speaking" className="practice-completion-cta practice-completion-cta--primary">Quay lại</a><a href="/speaking#history" className="practice-completion-cta practice-completion-cta--ghost">Lịch sử buổi luyện</a></>)}</div>
@@ -846,6 +1391,15 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
     </>
   );
 
+  // Practice Part 2 under the minimum (D-069): the same box with and without the room.
+  const earlyStopDialog = (
+    <Part2EarlyStopDialog
+      open={Boolean(view.part2.earlyStopDialogVisible)}
+      spokenText={view.part2.earlyStopSpokenText || ''}
+      minText={view.part2.earlyStopMinText || ''}
+    />
+  );
+
   if (examRoom) {
     // While the room chunk loads, the page body stays mounted (same ids for
     // practice.js), without the legacy header.
@@ -853,6 +1407,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
       <Suspense fallback={<main className="flex-1 flex flex-col" data-exam-room-loading>{body}</main>}>
         <PracticeExamRoom view={view} activeState={activeState} mode={examRoom.mode} returnHref={returnHref}>
           {body}
+          {earlyStopDialog}
         </PracticeExamRoom>
       </Suspense>
     );
@@ -865,11 +1420,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
       <main className="flex-1 flex flex-col">
         {showLegacyNarrowNotice ? <FullTestNarrowNotice open minWidth={fullTestGate.minViewportPx} /> : null}
         {body}
-        <Part2EarlyStopDialog
-          open={Boolean(view.part2.earlyStopDialogVisible)}
-          spokenText={view.part2.earlyStopSpokenText || ''}
-          minText={view.part2.earlyStopMinText || ''}
-        />
+        {earlyStopDialog}
       </main>
     </>
   );

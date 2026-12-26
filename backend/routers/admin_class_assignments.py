@@ -77,7 +77,11 @@ from services.class_assignment_service import (
     reconcile_ledger_from_sessions,
     reconcile_test_attempts,
 )
-from services.class_membership_service import student_is_active_in_cohort
+from services.class_membership_service import (
+    left_before_due,
+    left_memberships_for_cohort,
+    student_is_active_in_cohort,
+)
 from models.listening_blackeye import BlackEyeActivityReview
 from services import listening_blackeye as blackeye
 
@@ -434,8 +438,9 @@ async def list_assignments(
             reconcile_failed = True
             logger.warning("[class] ledger reconcile failed (%s): %s", what, exc)
 
+    degraded: list[str] = []
     try:
-        progress = progress_for_assignments(supabase_admin, rows)
+        progress = progress_for_assignments(supabase_admin, rows, degraded=degraded)
     except Exception as exc:
         # Say so rather than rendering zeros: "0 đã nộp" is a claim about the
         # class that a failed query has not earned.
@@ -447,6 +452,8 @@ async def list_assignments(
     }
     if reconcile_failed:
         result["reconcile_failed"] = True
+    if degraded:
+        result["degraded"] = degraded
     return result
 
 
@@ -1567,7 +1574,14 @@ def _course_writing_count(bank_id: str | None) -> tuple[int, bool]:
         return 0, False
 
 
-def _hand_in_status(item: dict, student: dict, due, sealed: bool) -> str:
+def _hand_in_status(
+    item: dict,
+    student: dict,
+    due,
+    sealed: bool,
+    *,
+    left_at=None,
+) -> str:
     """Một lượt nộp đang ở trạng thái nào — MỘT luật cho mọi mặt đọc.
 
     Bảng tổng kết và ngăn kéo học viên trả lời cùng một câu hỏi về cùng một
@@ -1575,24 +1589,52 @@ def _hand_in_status(item: dict, student: dict, due, sealed: bool) -> str:
     chỗ trôi khỏi nhau, và cái trôi ở đây không kêu: hai màn cùng nói về em ấy,
     một màn bảo "chưa nộp", màn kia bảo "nộp trễ".
 
-    `no-account` đứng trước mọi thứ: em ấy CHƯA TỪNG thấy bài. Lẫn nó vào
-    "chưa nộp" là nhắc nhầm người.
+    `no-account` đứng trước missing/pending: em ấy CHƯA TỪNG thấy bài. Lẫn nó vào
+    "chưa nộp" là nhắc nhầm người. Học viên đã rời/chuyển lớp (hoặc bị lưu trữ)
+    trước hạn — hay ở bài không có hạn — mà chưa nộp thì trả `left` (D-315);
+    rời sau hạn vẫn giữ `missing`/`no-account`; đã nộp vẫn giữ `submitted`/`late`.
     """
+    is_left = bool(left_at) and left_before_due(left_at, due)
     if not student.get("user_id"):
-        return "no-account"
+        return "left" if is_left else "no-account"
     submitted_at = _at(item.get("submitted_at"))
     if submitted_at:
         return "late" if (due and submitted_at > due) else "submitted"
+    if is_left:
+        return "left"
     return "missing" if sealed else "pending"
 
 
-def _advanced_vocab_assignment_tally(assignment: dict) -> dict:
+def _advanced_vocab_assignment_tally(
+    assignment: dict,
+    *,
+    report: dict | None = None,
+    left_map: dict[str, str] | None = None,
+    degraded: list[str] | None = None,
+) -> dict:
     """Project the dedicated six-part ledger into the shared tally contract."""
-    from services import advanced_vocab_service
+    if report is None:
+        from services import advanced_vocab_service
 
-    report = advanced_vocab_service.assignment_results(
-        assignment_id=str(assignment["id"]),
-    )
+        report = advanced_vocab_service.assignment_results(
+            assignment_id=str(assignment["id"]),
+        )
+    local_degraded = list(degraded or [])
+    if left_map is None:
+        cohort_id = str(assignment.get("cohort_id") or "")
+        sids = [
+            str(e["item"]["student_id"])
+            for e in report["students"]
+            if e.get("item", {}).get("student_id")
+        ]
+        try:
+            left_map = left_memberships_for_cohort(supabase_admin, cohort_id, sids)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[class] advanced vocab left membership lookup failed asg=%s: %s",
+                           assignment.get("id"), exc)
+            left_map = {}
+            if "membership" not in local_degraded:
+                local_degraded.append("membership")
     labels = {
         "vocabulary": "Từ vựng",
         "practice_1": "Luyện nhận diện",
@@ -1607,6 +1649,9 @@ def _advanced_vocab_assignment_tally(assignment: dict) -> dict:
     for evidence in report["students"]:
         item = evidence["item"]
         student = evidence["student"]
+        sid = str(item.get("student_id") or "")
+        row_left_at = left_map.get(sid) if sid else None
+        status_ = _hand_in_status(item, student, due, sealed, left_at=row_left_at)
         completed = {
             row.get("stage") for row in evidence["stages"]
             if row.get("status") == "completed"
@@ -1614,20 +1659,22 @@ def _advanced_vocab_assignment_tally(assignment: dict) -> dict:
         completed.update(row.get("section") for row in evidence["sections"])
         started = bool(completed or evidence["practice_attempts"]
                        or evidence.get("listening_attempts") or item.get("opened_at"))
-        course_state = ("no_account" if not student.get("user_id") else
+        course_state = ("left" if status_ == "left" else
+                        "no_account" if not student.get("user_id") else
                         "completed" if item.get("submitted_at") else
                         "in_progress" if started else "untouched")
         rows.append({
             "student_id": item.get("student_id"),
             "name": student.get("full_name") or "",
             "student_code": student.get("student_code"),
-            "status": _hand_in_status(item, student, due, sealed),
+            "status": status_,
+            "left_at": row_left_at if status_ == "left" else None,
             "submitted_at": item.get("submitted_at"),
             "score": None,
             "flags": [],
             "flag_level": None,
             "course_state": course_state,
-            "next_action": (None if course_state in ("completed", "no_account") else
+            "next_action": (None if course_state in ("completed", "no_account", "left") else
                             "Tiếp tục bài self-paced" if started else "Mở bài"),
             "pass_pct": None,
             "near_pass_pct": None,
@@ -1646,9 +1693,9 @@ def _advanced_vocab_assignment_tally(assignment: dict) -> dict:
             "writing_expected": False,
         })
     order = {"missing": 0, "pending": 1, "no-account": 2,
-             "late": 3, "submitted": 4}
+             "late": 3, "submitted": 4, "left": 5}
     rows.sort(key=lambda row: (order.get(row["status"], 9), row["name"].lower()))
-    return {
+    out_payload: dict[str, Any] = {
         "advanced_vocab": True,
         "score_policy": "none",
         "writing_total": 0,
@@ -1659,11 +1706,12 @@ def _advanced_vocab_assignment_tally(assignment: dict) -> dict:
         "sealed": sealed,
         "students": rows,
         "counts": {
-            "total": len(rows),
+            "total": sum(row["status"] != "left" for row in rows),
             "submitted": sum(row["status"] in ("submitted", "late") for row in rows),
             "late": sum(row["status"] == "late" for row in rows),
             "missing": sum(row["status"] == "missing" for row in rows),
             "no_account": sum(row["status"] == "no-account" for row in rows),
+            "left": sum(row["status"] == "left" for row in rows),
             "flagged": 0,
             "completed": sum(row["course_state"] == "completed" for row in rows),
             "near_pass": 0,
@@ -1672,6 +1720,9 @@ def _advanced_vocab_assignment_tally(assignment: dict) -> dict:
             "untouched": sum(row["course_state"] == "untouched" for row in rows),
         },
     }
+    if local_degraded:
+        out_payload["degraded"] = local_degraded
+    return out_payload
 
 
 @router.get("/{cohort_id}/assignments/{assignment_id}/tally")
@@ -1707,7 +1758,30 @@ async def assignment_tally(
         # Do not run the generic course reconciler or infer a one-section quiz
         # from imported practice rows.  This task is complete only when its
         # dedicated six-part evidence ledger says so.
-        return _advanced_vocab_assignment_tally(assignment)
+        from services import advanced_vocab_service
+
+        report = await run_in_threadpool(
+            advanced_vocab_service.assignment_results,
+            assignment_id=str(assignment["id"]),
+        )
+        av_sids = [
+            str(e["item"]["student_id"])
+            for e in report["students"]
+            if e.get("item", {}).get("student_id")
+        ]
+        av_degraded: list[str] = []
+        try:
+            av_left = await run_in_threadpool(
+                left_memberships_for_cohort, supabase_admin, cohort_id, av_sids,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[class] advanced vocab left membership lookup failed asg=%s: %s",
+                           assignment_id, exc)
+            av_left = {}
+            av_degraded.append("membership")
+        return _advanced_vocab_assignment_tally(
+            assignment, report=report, left_map=av_left, degraded=av_degraded,
+        )
 
     # Vá sổ trước khi đếm: Reading/Listening không có móc hoàn thành, nên bài đã
     # nộp chỉ vào sổ khi có ai đó đọc. Đây chính là lúc con số sai sẽ bị nhìn.
@@ -1773,6 +1847,17 @@ async def assignment_tally(
                         "id, full_name, student_code, user_id",
                         lambda q, c=chunk: q.in_("id", c)):
             students[s["id"]] = s
+
+    degraded: list[str] = []
+    try:
+        left_map = await run_in_threadpool(
+            left_memberships_for_cohort, supabase_admin, cohort_id, sids,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[class] tally left membership lookup failed asg=%s: %s",
+                       assignment_id, exc)
+        left_map = {}
+        degraded.append("membership")
 
     due = _at(assignment.get("due_at"))
     now = datetime.now(timezone.utc)
@@ -1918,7 +2003,9 @@ async def assignment_tally(
     out = []
     for it in items:
         s = students.get(it["student_id"]) or {}
-        status_ = _hand_in_status(it, s, due, sealed)
+        row_left_at = left_map.get(str(it["student_id"])) if it.get("student_id") else None
+        status_ = _hand_in_status(it, s, due, sealed, left_at=row_left_at)
+        is_left = status_ == "left"
         course_summary = None
         if assignment.get("skill") == "course":
             try:
@@ -1934,18 +2021,23 @@ async def assignment_tally(
                 # ném lần hai y hệt và thoát khỏi khối except.
                 course_summary = unavailable_course_admin_summary(
                     it, assignment, required_sections=course_sections)
-            if not s.get("user_id"):
+            if is_left:
+                course_summary = {**course_summary, "state": "left", "flags": [], "next_action": None}
+            elif not s.get("user_id"):
                 # Chưa kích hoạt = chưa từng có quyền mở bài. Đếm em ấy vào
                 # "chưa mở" sẽ biến vấn đề tài khoản thành vấn đề học tập.
                 course_summary = {**course_summary, "state": "no_account", "flags": []}
-        flags = ((course_summary or {}).get("flags")
-                 if course_summary is not None
-                 else flags_by_session.get(it.get("artifact_id"))) or []
+        flags = [] if is_left else (
+            (course_summary or {}).get("flags")
+            if course_summary is not None
+            else flags_by_session.get(it.get("artifact_id"))
+        ) or []
         out.append({
             "student_id":   it["student_id"],
             "name":         s.get("full_name") or "",
             "student_code": s.get("student_code"),
             "status":       status_,
+            "left_at":      row_left_at if is_left else None,
             "submitted_at": it.get("submitted_at"),
             "score":        it.get("score"),
             # Cờ đi KÈM DÒNG, không nằm ở một bảng thứ hai: giáo viên đang đọc
@@ -2002,7 +2094,8 @@ async def assignment_tally(
             "writing_expected": writing_total > 0,
         })
     # Chưa nộp lên đầu: đó là danh sách việc cần làm của giáo viên.
-    _ORDER = {"missing": 0, "pending": 1, "no-account": 2, "late": 3, "submitted": 4}
+    # Học viên đã rời lớp trước hạn xếp cuối (D-315).
+    _ORDER = {"missing": 0, "pending": 1, "no-account": 2, "late": 3, "submitted": 4, "left": 5}
     out.sort(key=lambda r: (_ORDER.get(r["status"], 9), r["name"].lower()))
 
     result = {
@@ -2014,11 +2107,12 @@ async def assignment_tally(
         "sealed": sealed,
         "students": out,
         "counts": {
-            "total":     len(out),
+            "total":     sum(1 for r in out if r["status"] != "left"),
             "submitted": sum(1 for r in out if r["status"] in ("submitted", "late")),
             "late":      sum(1 for r in out if r["status"] == "late"),
             "missing":   sum(1 for r in out if r["status"] == "missing"),
             "no_account": sum(1 for r in out if r["status"] == "no-account"),
+            "left":      sum(1 for r in out if r["status"] == "left"),
             # Đếm riêng, KHÔNG cộng vào "đã nộp": một bài nộp rồi mà chấm hỏng
             # vẫn là đã nộp. Trộn hai con số sẽ khiến giáo viên tưởng em ấy chưa
             # làm bài, trong khi lỗi nằm ở phía hệ thống.
@@ -2036,6 +2130,8 @@ async def assignment_tally(
         result["homework_stale"] = True
     if sections_shape_unknown:
         result["sections_shape_unknown"] = True
+    if degraded:
+        result["degraded"] = degraded
     return result
 
 
@@ -2938,7 +3034,11 @@ async def create_assignment(
         content_id = body.content_id
         content_config = {
             "test_title": rows[0].get("title"),
-            "delivery_mode": body.delivery_mode,
+            # A class-linked attempt is admitted only through `assigned_practice`,
+            # even on a public paper (attempt trigger, mig 306/316). `standard`
+            # says which papers may be given, checked above; storing it would
+            # leave every recipient with a Start button that answers 404.
+            "delivery_mode": "assigned_practice",
             "correction_policy": {
                 "web_explanation_mode": body.web_explanation_mode,
                 "post_test_capture_required": body.post_test_capture_required,
@@ -2949,9 +3049,6 @@ async def create_assignment(
     if body.listening_skill_drill:
         content_config["skill_drill"] = await run_in_threadpool(
             _prepare_listening_drill, rows[0], content_id, body.dictation_required)
-        # The attempt trigger requires class-linked admission even for a
-        # public paper. This setting only scopes the give, not the paper.
-        content_config["delivery_mode"] = "assigned_practice"
 
     if assigned_dictation and body.dictation_mode != "none":
         content_config["skill_drill"] = await run_in_threadpool(

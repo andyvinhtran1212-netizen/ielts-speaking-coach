@@ -38,6 +38,7 @@ export const EXAM_ROOM_STRINGS_EN = Object.freeze({
   /** @param {string} t */
   savedAt: (t) => `Saved at ${t}`,
   notSaved: 'Not saved. Retrying…',
+  notSavedStopped: 'Not saved',
   retry: 'Retry',
 
   // Navigator (FR-006, FR-007)
@@ -108,6 +109,7 @@ export const EXAM_ROOM_STRINGS_EN = Object.freeze({
 
   // Other tab (FR-017)
   otherTab: 'This test is open in another tab.',
+  otherTabOnceAudioWarning: 'Switching to this tab stops the recording in the other tab and resumes from the elapsed test time here. Any missed or remaining audio after the elapsed time cannot be replayed.',
   useThisTab: 'Use this tab',
   otherTabStuck: 'The other tab is not responding. Close it, then select Reload.',
   reload: 'Reload',

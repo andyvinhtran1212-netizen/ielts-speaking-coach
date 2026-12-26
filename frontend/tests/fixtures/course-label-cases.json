@@ -1,0 +1,23 @@
+{
+  "_comment": "COURSE-LABEL-NO-DOUBLE-1 (D-362): shared cases for frontend/lib/course-label.mjs courseLabel and backend/services/course_label.py course_label. Read by frontend/tests/react/course-label.test.tsx and backend/tests/test_course_label.py.",
+  "cases": [
+    {"title": "IELTS Nền tảng", "capital": true, "out": "Khoá IELTS Nền tảng"},
+    {"title": "IELTS Nền tảng", "capital": false, "out": "khoá IELTS Nền tảng"},
+    {"title": "Khoá IELTS Nền tảng", "capital": true, "out": "Khoá IELTS Nền tảng"},
+    {"title": "Khoá IELTS Nền tảng", "capital": false, "out": "Khoá IELTS Nền tảng"},
+    {"title": "Khóa Writing 6.5", "capital": true, "out": "Khóa Writing 6.5"},
+    {"title": "khoá luyện đề", "capital": true, "out": "khoá luyện đề"},
+    {"title": "KHOÁ CẤP TỐC", "capital": false, "out": "KHOÁ CẤP TỐC"},
+    {"title": "Kho\u0301a NFD", "capital": true, "out": "Khóa NFD"},
+    {"title": "Khoa\u0301 NFD", "capital": false, "out": "Khoá NFD"},
+    {"title": "   Khoá có khoảng trắng đầu  ", "capital": true, "out": "Khoá có khoảng trắng đầu"},
+    {"title": "  Listening 7.0 ", "capital": false, "out": "khoá Listening 7.0"},
+    {"title": "Khoáng sản và từ vựng", "capital": true, "out": "Khoá Khoáng sản và từ vựng"},
+    {"title": "Khoá", "capital": false, "out": "Khoá"},
+    {"title": "Khoá: Speaking", "capital": true, "out": "Khoá: Speaking"},
+    {"title": "", "capital": true, "out": "Khoá học"},
+    {"title": "", "capital": false, "out": "khoá học"},
+    {"title": "   ", "capital": false, "out": "khoá học"},
+    {"title": null, "capital": true, "out": "Khoá học"}
+  ]
+}

@@ -2,7 +2,7 @@
 // switch. Cases from plan.md "T14": the four states, the three banners, one
 // broken block, N = 0, overdue first, legacy class code without credits, goal
 // without an exam date, every null source hides its block, and the seen call
-// only after "Vừa có kết quả" rendered.
+// only after the last row of "Vừa có kết quả" was on screen.
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -59,7 +59,10 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   push.mockReset();
+  // /home now remembers the learner_v2 hint (HOME-V2-NO-FLASH-1); start each test without one.
+  window.localStorage.clear();
 });
 
 it('reads /api/student/today exactly once and writes nothing on load', async () => {
@@ -74,6 +77,28 @@ it('N = 0 says there is nothing due, never "0 việc" (FR-020)', async () => {
   mount(payload());
   expect(await screen.findByRole('heading', { name: 'Hôm nay không có bài đến hạn.' })).toBeTruthy();
   expect(document.body.textContent).not.toMatch(/0 việc/);
+});
+
+const LESSON = { title: 'Bài 3: Mở bài Task 2', href: '/course/lesson?id=l3', course_name: 'IELTS 6.5',
+  stage_no: 1, lesson_no: 3, lesson_count: 24, video_seconds: 720, practice_items: 8, resume_seconds: null };
+
+// TODAY-V2-DEGRADED-HEADING-1 (D-631): work that failed to load is never "nothing due" or a short count.
+it.each([
+  ['assigned failed, nothing counted', { degraded: ['assigned'] }],
+  ['assigned failed, a next lesson known', { degraded: ['assigned'], next_lesson: LESSON }],
+  ['course read failed, no next lesson', { degraded: ['course_state'] }],
+  ['course read failed, no next lesson, work due', { degraded: ['course_state'], assigned_due_soon: 2 }],
+])('the heading only greets when %s', async (_label, over) => {
+  mount(payload(over));
+  expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Chào Minh Anh.');
+});
+
+it('a failed course read with a known next lesson, or another failed part, keeps the usual heading', async () => {
+  mount(payload({ degraded: ['course_state', 'credits'], next_lesson: LESSON }));
+  expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Chào Minh Anh. Hôm nay bạn có 1 việc.');
+  cleanup();
+  mount(payload({ degraded: ['credits'] }));
+  expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Hôm nay không có bài đến hạn.');
 });
 
 it('N counts due-soon work before the cap plus the next lesson (FR-020, FR-021)', async () => {
@@ -122,7 +147,7 @@ it('repeat_error renders distinct-session frequency, review link, and hides when
   expect(within(block).getByText('Hiện tại hoàn thành vs Quá khứ đơn')).toBeTruthy();
   expect(within(block).getByText('Gặp ở 1 trên 4 bài gần đây.')).toBeTruthy();
   expect(within(block).getByRole('link', { name: 'Ôn 10 phút' }).getAttribute('href')).toBe('/grammar/tenses/present-perfect-vs-past');
-  expect(within(block).getByRole('link', { name: 'Xem cả 2 lỗi' }).getAttribute('href')).toBe('/progress');
+  expect(within(block).getByRole('link', { name: 'Xem cả 2 lỗi' }).getAttribute('href')).toBe('/grammar?mode=learning#diem-can-cung-co');
   view.unmount();
 
   mount(payload({ repeat_error: null }));
@@ -188,6 +213,15 @@ it('a broken part fails only its own block (FR-026)', async () => {
   expect(within(resume).getByRole('link', { name: 'Làm tiếp' }).getAttribute('href')).toBe('/core-player/launch?surface=listening_test&id=lt1');
 });
 
+it('D-153: "Làm tiếp khi rảnh" lists an assigned Writing draft with its own label', async () => {
+  const href = '/writing/dashboard?view=all&assignment_id=wa-1';
+  mount(payload({ resume: [{ kind: 'writing', title: 'Cities and cars', href, progress: null }] }));
+  const block = await screen.findByRole('region', { name: 'Làm tiếp khi rảnh' });
+  expect(within(block).getByText('Cities and cars')).toBeTruthy();
+  expect(within(block).getByText('Writing · bản nháp')).toBeTruthy();
+  expect(within(block).getByRole('link', { name: 'Làm tiếp' }).getAttribute('href')).toBe(href);
+});
+
 it('credits: one total, two rows by kind, hidden for a legacy class code (FR-024)', async () => {
   const view = mount(payload({ credits: { total: 5, by_kind: { online: 3, class: 2 } } }));
   const block = await screen.findByRole('region', { name: 'Lượt chấm AI' });
@@ -218,17 +252,106 @@ it('every null source hides its block (FR-026, FR-077)', async () => {
   expect(document.body.textContent).not.toMatch(/(^|\s)—(\s|$)/);
 });
 
-it('sends the seen cursor once, only after "Vừa có kết quả" rendered (FR-078)', async () => {
-  mount(payload({
-    new_results: [{ kind: 'writing', title: 'Writing Task 2', returned_at: '2026-11-23T01:00:00Z',
-      key: 'writing:e2', href: '/writing/result?essay_id=e2' }],
-    new_results_cursor: { seen_until: '2026-11-23T01:00:00Z', seen_key: 'writing:e2' },
-  }));
-  const block = await screen.findByRole('region', { name: 'Vừa có kết quả' });
-  expect(within(block).getByRole('link', { name: 'Mở phiếu' }).getAttribute('href')).toBe('/writing/result?essay_id=e2');
-  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+// Scenario 5 (D-633): a stand-in for the browser's viewport watcher.
+class FakeObserver {
+  static live: FakeObserver[] = [];
+  watched: Element[] = [];
+  off = false;
+  constructor(private readonly notify: (entries: unknown[], self: unknown) => void, readonly options?: IntersectionObserverInit) { FakeObserver.live.push(this); }
+  observe(target: Element) { this.watched.push(target); }
+  unobserve() {}
+  disconnect() { this.off = true; }
+  show(target: Element, intersectionRatio: number) {
+    if (this.off || !this.watched.includes(target)) return;
+    act(() => this.notify([{ target, isIntersecting: intersectionRatio > 0, intersectionRatio }], this));
+  }
+}
+/** `row` is on screen by `ratio`: every live observer that watches it is told. */
+const scrollTo = (row: Element, ratio = 1) => FakeObserver.live.forEach((observer) => observer.show(row, ratio));
+function watchViewport() {
+  FakeObserver.live = [];
+  vi.stubGlobal('IntersectionObserver', FakeObserver);
+}
+
+const TWO_RESULTS = payload({
+  new_results: [
+    { kind: 'writing', title: 'Writing Task 2', returned_at: '2026-11-23T01:00:00Z', key: 'writing:e2', href: '/writing/result?essay_id=e2' },
+    { kind: 'writing', title: 'Writing Task 1', returned_at: '2026-11-22T01:00:00Z', key: 'writing:e1', href: '/writing/result?essay_id=e1' },
+  ],
+  new_results_cursor: { seen_until: '2026-11-23T01:00:00Z', seen_key: 'writing:e2' },
+});
+const resultRows = async () => {
+  const rows = within(await screen.findByRole('region', { name: 'Vừa có kết quả' })).getAllByRole('listitem');
+  // The rows are drawn before the effect that watches them runs.
+  if (window.IntersectionObserver as unknown === FakeObserver) {
+    await waitFor(() => expect(FakeObserver.live.some((o) => !o.off && o.watched.some((el) => rows.includes(el as HTMLElement)))).toBe(true));
+  }
+  return rows;
+};
+
+it('sends the seen cursor once, only when the last result has been on screen (FR-078, Scenario 5)', async () => {
+  watchViewport();
+  mount(TWO_RESULTS);
+  const [first, last] = await resultRows();
+  expect(post).not.toHaveBeenCalled();
+  scrollTo(first);
+  scrollTo(last, 0.3);
+  expect(post).not.toHaveBeenCalled();
+  scrollTo(last, 0.5);
+  scrollTo(last);
+  expect(post).toHaveBeenCalledTimes(1);
   expect(post).toHaveBeenCalledWith('/api/student/today/seen',
     { seen_until: '2026-11-23T01:00:00Z', seen_key: 'writing:e2' });
+});
+
+it('turning the device to phone width watches again above the bottom bar; what was seen is sent once', async () => {
+  let phone = false;
+  const listeners = new Set<() => void>();
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    get matches() { return query === '(max-width: 767px)' && phone; },
+    media: query,
+    addEventListener: (_: string, listener: () => void) => listeners.add(listener),
+    removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+  }));
+  const turn = (toPhone: boolean) => act(() => { phone = toPhone; listeners.forEach((listener) => listener()); });
+  const watching = () => FakeObserver.live.filter((observer) => !observer.off);
+  watchViewport();
+  mount(TWO_RESULTS);
+  const [, last] = await resultRows();
+  // jsdom does not inherit custom properties: the shell's value goes on the row itself.
+  last.style.setProperty('--av2-bottombar-h', '64px');
+  expect(watching().map((observer) => observer.options?.rootMargin)).toEqual(['0px 0px -0px 0px']);
+  turn(true);
+  expect(watching().map((observer) => observer.options?.rootMargin)).toEqual(['0px 0px -64px 0px']);
+  expect(post).not.toHaveBeenCalled();
+  scrollTo(last);
+  turn(false);
+  scrollTo(last);
+  expect(post).toHaveBeenCalledTimes(1);
+});
+
+it('a browser that cannot watch the viewport marks the results seen at once', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined);
+  mount(TWO_RESULTS);
+  await resultRows();
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+});
+
+it('a row of the account that left never marks its results seen, and the next account marks its own', async () => {
+  watchViewport();
+  const view = mount(TWO_RESULTS);
+  const [, oldLast] = await resultRows();
+  get.mockResolvedValue(payload({
+    new_results: [{ kind: 'speaking', title: 'Speaking Part 2', returned_at: '2026-11-23T02:00:00Z', key: 'speaking:s9', href: '/result?id=s9' }],
+    new_results_cursor: { seen_until: '2026-11-23T02:00:00Z', seen_key: 'speaking:s9' },
+  }));
+  view.rerender(<TodayV2 accountId="learner-2" />);
+  scrollTo(oldLast);
+  await screen.findByText('Speaking Part 2');
+  scrollTo(oldLast);
+  expect(post).not.toHaveBeenCalled();
+  scrollTo((await resultRows())[0]);
+  expect(post.mock.calls.map((call) => call[1])).toEqual([{ seen_until: '2026-11-23T02:00:00Z', seen_key: 'speaking:s9' }]);
 });
 
 it('no new results: no seen call', async () => {
@@ -263,7 +386,192 @@ it('three banners: out of credits, expiring, expired (FR-029)', async () => {
   }
 });
 
-it('first_day renders the learning layout from the server state (FR-019)', async () => {
+it('D-325: the out-of-credits banner keeps its words and links to /account', async () => {
+  mount(payload({ banner: 'out_of_credits' }));
+  expect(await screen.findByText('Bạn đã dùng hết lượt chấm AI.')).toBeTruthy();
+  const body = document.body.textContent ?? '';
+  expect(body).toContain('Bài Writing và Speaking mới chưa được chấm cho tới khi có thêm lượt.');
+  expect(body).toContain('Luyện Listening, Reading, từ vựng và ngữ pháp vẫn không tính lượt.');
+  expect(screen.getByRole('link', { name: 'Xem khoá học và lượt AI' }).getAttribute('href')).toBe('/account');
+});
+
+it('D-325: the expiring and expired banners get no /account credits link', async () => {
+  for (const banner of ['expiring', 'expired'] as const) {
+    const view = mount(payload({ banner }));
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('link', { name: 'Xem khoá học và lượt AI' })).toBeNull();
+    view.unmount();
+  }
+});
+
+it('TODAY-ACCESS-RENEW-1: expiring & expired banners show course title, VN dd/mm date, +N courses, and Đăng ký lại CTA', async () => {
+  // 1) Expiring banner with 17:30Z (-> 29/11 VN next day), backend days_left, soonest course + "và 1 khoá khác", and renew link.
+  const expiringView = mount(payload({
+    state: 'learning',
+    banner: 'expiring',
+    access: [
+      {
+        kind: 'online', state: 'active', title: 'Speaking 7.0', product_slug: 'speaking-70',
+        expires_at: '2026-12-02T10:00:00Z', days_left: 9, can_renew: true,
+      },
+      {
+        kind: 'online', state: 'active', title: 'Writing 6.5', product_slug: 'writing-65',
+        expires_at: '2026-11-28T17:30:00Z', days_left: 6, can_renew: true,
+      },
+      {
+        kind: 'online', state: 'revoked', title: 'Khoá hoàn tiền', product_slug: 'refunded',
+        expires_at: '2026-11-24T05:00:00Z', days_left: 1, can_renew: true,
+      },
+    ],
+  }));
+  expect(
+    await screen.findByText('Khoá Writing 6.5 hết hạn ngày 29/11 (còn 6 ngày) và 1 khoá khác.'),
+  ).toBeTruthy();
+  const expiringRenew = screen.getByRole('link', { name: 'Đăng ký lại' });
+  expect(expiringRenew.getAttribute('href')).toBe('/courses/writing-65/enroll');
+  expiringView.unmount();
+
+  // 2) Expired banner under state='no_course' (online-only learner whose course expired) shows title, VN date, and renew link.
+  const expiredView = mount(payload({
+    state: 'no_course',
+    banner: 'expired',
+    access: [
+      {
+        kind: 'online', state: 'expired', title: 'IELTS 6.0', product_slug: 'ielts-6',
+        expires_at: '2026-11-20T17:30:00Z', days_left: 0, can_renew: true,
+      },
+    ],
+  }));
+  expect(await screen.findByText('Khoá IELTS 6.0 đã hết hạn ngày 21/11.')).toBeTruthy();
+  const expiredRenew = screen.getByRole('link', { name: 'Đăng ký lại' });
+  expect(expiredRenew.getAttribute('href')).toBe('/courses/ielts-6/enroll');
+  expiredView.unmount();
+
+  // 3) Missing product_slug -> omits button while keeping the banner copy.
+  const noSlugView = mount(payload({
+    state: 'learning',
+    banner: 'expiring',
+    access: [
+      {
+        kind: 'online', state: 'active', title: 'Ngữ pháp nền tảng', product_slug: null,
+        expires_at: '2026-11-27T08:00:00Z', days_left: 4, can_renew: true,
+      },
+    ],
+  }));
+  expect(await screen.findByText('Khoá Ngữ pháp nền tảng hết hạn ngày 27/11 (còn 4 ngày).')).toBeTruthy();
+  expect(screen.queryByRole('link', { name: 'Đăng ký lại' })).toBeNull();
+  noSlugView.unmount();
+
+  // COURSE-LABEL-NO-DOUBLE-1 (D-362): a title that already starts with "Khoá" is not doubled.
+  const prefixedView = mount(payload({
+    state: 'learning',
+    banner: 'expiring',
+    access: [
+      {
+        kind: 'online', state: 'active', title: 'Khóa Speaking cấp tốc', product_slug: null,
+        expires_at: '2026-11-27T08:00:00Z', days_left: 4, can_renew: true,
+      },
+    ],
+  }));
+  expect(await screen.findByText('Khóa Speaking cấp tốc hết hạn ngày 27/11 (còn 4 ngày).')).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/Kho[áa]\s+Kh[oó]/);
+  prefixedView.unmount();
+
+  // 4) Revoked or can_renew=false -> omits renew button.
+  const revokedOnlyView = mount(payload({
+    state: 'no_course',
+    banner: 'expired',
+    access: [
+      {
+        kind: 'online', state: 'revoked', title: 'Khoá đã thu hồi', product_slug: 'revoked-slug',
+        expires_at: '2026-11-20T08:00:00Z', days_left: 0, can_renew: true,
+      },
+    ],
+  }));
+  await screen.findByText('Khoá học của bạn đã hết hạn.');
+  expect(screen.queryByRole('link', { name: 'Đăng ký lại' })).toBeNull();
+  expect(screen.queryByText(/Khoá đã thu hồi/)).toBeNull();
+  revokedOnlyView.unmount();
+
+  // 5) 'access' in degraded -> hides banner completely without page error.
+  mount(payload({
+    state: 'learning',
+    banner: 'expiring',
+    degraded: ['access'],
+    access: [
+      {
+        kind: 'online', state: 'active', title: 'Writing 6.5', product_slug: 'writing-65',
+        expires_at: '2026-11-28T17:30:00Z', days_left: 6, can_renew: true,
+      },
+    ],
+  }));
+  expect(await screen.findByRole('heading', { name: 'Hôm nay không có bài đến hạn.' })).toBeTruthy();
+  expect(screen.queryByText(/hết hạn/)).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Đăng ký lại' })).toBeNull();
+  expect(screen.queryByText('Chưa tải được việc hôm nay')).toBeNull();
+});
+
+it('RENEW-CREDITS-USABLE-FROM-1: credits_upcoming banner prints VN usable date, links to /account, and shows no renew CTA', async () => {
+  const view = mount(payload({
+    state: 'learning',
+    banner: 'credits_upcoming',
+    credits: {
+      total: 0,
+      by_kind: { online: 0 },
+      upcoming_balance: 10,
+      upcoming_from: '2026-11-28T17:30:00Z', // 29/11 in Asia/Ho_Chi_Minh
+    },
+  }));
+  expect(await screen.findByText('Lượt của kỳ mới (10) dùng được từ 29/11.')).toBeTruthy();
+  const accountLink = screen.getByRole('link', { name: 'Xem tài khoản' });
+  expect(accountLink.getAttribute('href')).toBe('/account');
+  expect(screen.queryByRole('link', { name: 'Đăng ký lại' })).toBeNull();
+  expect(screen.queryByText('Bạn đã dùng hết lượt chấm AI.')).toBeNull();
+  view.unmount();
+
+  mount(payload({
+    state: 'learning',
+    banner: 'credits_upcoming',
+    degraded: ['access'],
+    credits: { total: 0, by_kind: { online: 0 }, upcoming_balance: 10, upcoming_from: '2026-11-28T17:30:00Z' },
+  }));
+  expect(await screen.findByRole('heading', { name: 'Hôm nay không có bài đến hạn.' })).toBeTruthy();
+  expect(screen.queryByText(/Lượt của kỳ mới/)).toBeNull();
+});
+
+it('first_day renders the FirstDay block with primary CTA to next_lesson.href, while learning keeps NextLesson (FR-019, TODAY-FIRST-DAY-1)', async () => {
+  const lesson = {
+    title: 'Bốn tiêu chí chấm Writing',
+    href: '/course/learn/W1/B01',
+    course_name: 'Writing for IELTS',
+    stage_no: 1,
+    lesson_no: 1,
+    lesson_count: 24,
+    video_seconds: 720,
+    practice_items: 3,
+    resume_seconds: 0,
+  };
+
+  const firstDayView = mount(payload({ state: 'first_day', next_lesson: lesson }));
+  expect(await screen.findByRole('heading', { name: 'Chào Minh Anh. Hôm nay bạn có 1 việc.' })).toBeTruthy();
+  const firstBlock = screen.getByRole('region', { name: 'Bài đầu tiên' });
+  expect(within(firstBlock).getByText('Khoá Writing for IELTS đã mở.')).toBeTruthy();
+  expect(within(firstBlock).getByText('Chặng 1 · Bài 1 trên 24')).toBeTruthy();
+  expect(within(firstBlock).getByText('Bốn tiêu chí chấm Writing')).toBeTruthy();
+  expect(within(firstBlock).getByText('Video 12 phút · 3 câu luyện')).toBeTruthy();
+  const startLink = within(firstBlock).getByRole('link', { name: 'Bắt đầu bài 1' });
+  expect(startLink.getAttribute('href')).toBe('/course/learn/W1/B01');
+  expect(within(firstBlock).getByRole('link', { name: 'Xem cả lộ trình' }).getAttribute('href')).toBe('/course');
+  expect(screen.queryByRole('region', { name: 'Bài tiếp theo trong lộ trình' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Chưa có bài nào được giao' })).toBeNull();
+  firstDayView.unmount();
+
+  const learningView = mount(payload({ state: 'learning', next_lesson: lesson }));
+  const nextBlock = await screen.findByRole('region', { name: 'Bài tiếp theo trong lộ trình' });
+  expect(within(nextBlock).getByRole('link', { name: 'Bắt đầu bài' }).getAttribute('href')).toBe('/course/learn/W1/B01');
+  expect(screen.queryByRole('region', { name: 'Bài đầu tiên' })).toBeNull();
+  learningView.unmount();
+
   mount(payload({ state: 'first_day' }));
   expect(await screen.findByRole('heading', { name: 'Hôm nay không có bài đến hạn.' })).toBeTruthy();
 });
@@ -388,6 +696,21 @@ it('a failed load shows one notice with a retry that calls the API again', async
   expect(get).toHaveBeenCalledTimes(2);
 });
 
+it.each([
+  ['a failed load', Object.assign(new Error('HTTP 500'), { status: 500 }), 'Chưa tải được việc hôm nay'],
+  ['a session open on another device', Object.assign(new Error('HTTP 409'), { status: 409, code: 'session_not_current' }),
+    'Tài khoản đang mở ở một thiết bị khác.'],
+])('%s keeps the page heading "Hôm nay"', async (_name, error, notice) => {
+  get = vi.fn().mockRejectedValue(error);
+  post = vi.fn();
+  Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith: get, post } });
+  render(<TodayV2 accountId="learner-1" />);
+  // Still loading: the page has no name yet, so nothing is announced too early.
+  expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+  expect((await screen.findByRole('alert')).textContent).toContain(notice);
+  expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual(['Hôm nay']);
+});
+
 it('a response outside the contract is an error, not a blank page', async () => {
   mount({ state: 'unknown' });
   expect(await screen.findByText('Chưa tải được việc hôm nay')).toBeTruthy();
@@ -486,6 +809,39 @@ it('TODAY-EMPTY-DAY-ACTIONS-1: shows EmptyDay actions for empty class, hides whe
   expect(secondaryPractice.className).toMatch(/secondary/);
 });
 
+// TODAY-ONLINE-NO-LESSONS-1 (D-337): copy chosen by `has_class` plus a live
+// online course, never by `access.kind` alone.
+const ONLINE_LIVE = { kind: 'online', state: 'active', title: 'IELTS 6.5', product_slug: 'ielts-65', expires_at: '2027-01-30T00:00:00Z', days_left: 42 };
+
+it('TODAY-ONLINE-NO-LESSONS-1: an online-only buyer with an empty day sees course copy and no "Bài được giao"', async () => {
+  mount(payload({ has_class: false, access: [ONLINE_LIVE] }));
+  const block = await screen.findByRole('region', { name: 'Khoá của bạn chưa có bài mới' });
+  expect(within(block).getByText('Trong lúc chờ, bạn vẫn luyện tập được.')).toBeTruthy();
+  expect(within(block).getByRole('link', { name: 'Luyện tập' }).getAttribute('href')).toBe('/practice');
+  expect(within(block).queryByRole('link', { name: 'Bài được giao' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Chưa có bài nào được giao' })).toBeNull();
+});
+
+it('TODAY-ONLINE-NO-LESSONS-1: a failed lesson read shows a retry state, never "chưa có bài mới"', async () => {
+  mount(payload({ has_class: false, access: [ONLINE_LIVE], degraded: ['course_state'] }));
+  const block = await screen.findByRole('region', { name: 'Bài tiếp theo trong lộ trình' });
+  expect(within(block).getByText(/Phần này chưa tải được/)).toBeTruthy();
+  expect(screen.queryByRole('region', { name: 'Khoá của bạn chưa có bài mới' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Chưa có bài nào được giao' })).toBeNull();
+});
+
+it.each([
+  ['a class learner', { has_class: true, access: [] }],
+  ['a learner with both a class and an online course', { has_class: true, access: [ONLINE_LIVE] }],
+  ['an older backend without has_class', { access: [ONLINE_LIVE] }],
+  ['an online course that has expired', { has_class: false, access: [{ ...ONLINE_LIVE, state: 'expired' }] }],
+])('TODAY-ONLINE-NO-LESSONS-1: %s keeps the class copy and "Bài được giao"', async (_name, over) => {
+  mount(payload(over));
+  const block = await screen.findByRole('region', { name: 'Chưa có bài nào được giao' });
+  expect(within(block).getByRole('link', { name: 'Bài được giao' }).getAttribute('href')).toBe('/course/assigned');
+  expect(screen.queryByRole('region', { name: 'Khoá của bạn chưa có bài mới' })).toBeNull();
+});
+
 it('TODAY-EMPTY-DAY-ACTIONS-1: hides EmptyDay completely when PRACTICE, ASSIGNED, and LIBRARY are all null', async () => {
   vi.resetModules();
   try {
@@ -576,4 +932,38 @@ it('HomePage keeps <aver-chrome active="home"> only in legacy fallback when lear
   render(<HomePage />);
   expect(document.querySelector('aver-chrome')).toBeNull();
   expect(screen.getByText('new tree for learner-1')).toBeTruthy();
+});
+
+// CLASS-OPEN-ERROR-COPY-1 (D-365): a failed open shows learner copy, never the
+// raw error; an aborted open shows nothing and the button works again.
+const OPEN_FAILURES: Array<[string, () => unknown, string | null]> = [
+  ['network', () => new TypeError('Failed to fetch'),
+    'Không mở được bài: Không kết nối được máy chủ. Bạn kiểm tra mạng rồi thử lại nhé.'],
+  ['502', () => Object.assign(new Error('HTTP 502'), { status: 502 }),
+    'Không mở được bài: Máy chủ đang gặp sự cố, bạn thử lại sau ít phút.'],
+  ['abort', () => new DOMException('The operation was aborted.', 'AbortError'), null],
+];
+
+it.each(OPEN_FAILURES)('assigned: a %s failure on open gives learner copy and frees the button', async (_name, error, toast) => {
+  mount(payload({ assigned_due_soon: 1, assigned: [row('soon', { due: '2026-11-24T10:00:00Z' })] }));
+  const block = await screen.findByRole('region', { name: 'Bài được giao, hạn hôm nay và ngày mai' });
+  post.mockImplementation(async () => { throw error(); });
+  fireEvent.click(within(block).getByRole('button', { name: 'Làm bài' }));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  const button = await within(block).findByRole('button', { name: 'Làm bài' });
+  await waitFor(() => expect(button.getAttribute('aria-disabled')).not.toBe('true'));
+  if (toast) expect(window.showToast).toHaveBeenCalledWith(toast, 'error', { timeout: 6000 });
+  else expect(window.showToast).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+});
+
+// WRITING-PERSONAL-GIVE-HIDDEN-V2-1: work given to one learner belongs to no class.
+it.each(['no_course', 'order_pending'])('%s: work given personally shows above the state block', async (state) => {
+  mount(payload({ state, assigned_due_soon: 1, assigned: [row('rieng', { due: '2026-11-23T10:00:00Z' })],
+    ...(state === 'order_pending' ? { orders_open: [{ order_code: 'AV1', product_name: 'IELTS 6.5', status: 'pending' }] } : {}) }));
+  const work = await screen.findByRole('region', { name: 'Bài được giao, hạn hôm nay và ngày mai' });
+  expect(within(work).getByText('Bài rieng')).toBeTruthy();
+  const all = [...document.querySelectorAll('section')];
+  expect(all.indexOf(work as HTMLElement)).toBeLessThan(all.length - 1);
 });

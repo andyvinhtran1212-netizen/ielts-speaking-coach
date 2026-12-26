@@ -74,7 +74,7 @@ check('admin gate và canonical list/aggregate dùng cùng filter', listQueries.
 await page.waitForTimeout(700);
 check('response scope cũ không ghi đè list hoặc aggregate mới', await page.getByText('Old response', { exact: true }).count() === 0 && await page.getByText('old aggregate', { exact: true }).count() === 0 && await page.getByText('Brighton', { exact: true }).count() === 1);
 check('malformed row/trend bị báo nhưng total backend được giữ', await page.getByText(/Đã loại 1 dòng/).count() === 1 && await page.getByText(/Đã loại 1 mục trend/).count() === 1 && await page.getByText(/75 phiên/).count() >= 1);
-check('lookup failure hiện rõ, không giả thành association rỗng', await page.getByText('Lookup học viên thất bại', { exact: true }).count() === 1 && await page.getByText('⚠ Lookup failed', { exact: true }).count() === 1);
+check('lookup failure hiện rõ, không giả thành association rỗng', await page.getByText('Lookup học viên thất bại', { exact: true }).count() === 1 && await page.getByText('⚠ Không tra được', { exact: true }).count() === 1);
 check('accuracy có chữ đi kèm, không chỉ dựa vào màu', await page.getByText('Cao', { exact: true }).count() >= 1 && await page.getByText('Đang cải thiện', { exact: true }).count() >= 1);
 check('sidebar trỏ route native', await page.evaluate(() => [...(document.querySelector('aver-admin-chrome')?.shadowRoot?.querySelectorAll('a') || [])].find((link) => link.textContent?.includes('Báo cáo chép chính tả'))?.getAttribute('href') === '/admin/listening/dictation'));
 check('báo cáo không còn escape sang HTML đã retire', await page.getByRole('link', { name: /HTML rollback/ }).count() === 0);

@@ -10,13 +10,16 @@ import {
   defaultVietnamDueDate,
   dueParts,
   homeworkDraft,
+  isOverdueAssignment,
   normalizeActionLog,
   normalizeAssignmentsPayload,
   normalizeCatalog,
   normalizeQuestions,
+  openDuplicateOf,
   selectAssignments,
   validateHomeworkDraft,
 } from '../lib/admin-class-homework-model.mjs';
+import { studentArtifactHref } from '../lib/admin-class-student-work-model.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
@@ -85,7 +88,7 @@ describe('admin class homework model — canonical truth', () => {
     assert.equal(payload.reconcile_failed, true);
     assert.equal(payload.assignments.length, 3);
     assert.equal(payload.assignments[0].progress, null);
-    assert.deepEqual(payload.assignments[1].progress, { assigned: 3, submitted: 1, late: 0, missing: 0, no_account: 0 });
+    assert.deepEqual(payload.assignments[1].progress, { assigned: 3, submitted: 1, late: 0, missing: 0, no_account: 0, left: 0 });
     assert.equal(payload.assignments[1].timed_started_at, '2026-09-15T01:00:00Z');
     assert.equal(payload.assignments[2].progress, null);
     assert.equal(normalizeAssignmentsPayload({ assignments: null }), null);
@@ -102,9 +105,16 @@ describe('admin class homework model — canonical truth', () => {
       { id: '2', title: 'Đề nghe', status: 'published', due_at: '2026-08-10T00:00:00Z', skill: 'listening', content_config: {} },
       { id: '3', title: 'Đã đóng', status: 'archived', due_at: null, skill: 'speaking', content_config: {} },
     ];
-    assert.deepEqual(assignmentSummary(rows, now), { open: 1, dueSoon: 1, closed: 1 });
+    assert.deepEqual(assignmentSummary(rows, now), { open: 1, dueSoon: 1, overdue: 1, closed: 1 });
     assert.deepEqual(selectAssignments(rows, { search: 'ngu phap' }, now).map((row) => row.id), ['1']);
     assert.deepEqual(selectAssignments(rows, { status: 'due-soon' }, now).map((row) => row.id), ['1']);
+    assert.deepEqual(selectAssignments(rows, { status: 'overdue' }, now).map((row) => row.id), ['2']);
+    assert.equal(isOverdueAssignment({ status: 'archived', due_at: '2026-08-10T00:00:00Z' }, now), false);
+    assert.equal(isOverdueAssignment({ status: 'published', due_at: null }, now), false);
+    assert.equal(isOverdueAssignment({ status: 'published', due_at: 'not-a-date' }, now), false);
+    assert.equal(isOverdueAssignment({ status: 'published', due_at: '2026-08-11T23:59:59Z' }, now), true);
+    assert.equal(isOverdueAssignment({ status: 'published', due_at: '2026-08-12T00:00:00Z' }, now), false);
+    assert.equal(assignmentSummary([{ status: 'published', due_at: '2026-08-12T00:00:00Z' }], now).dueSoon, 1);
   });
 
   test('uses the 19:00 Vietnam cutoff and round-trips a Vietnam due time', () => {
@@ -292,7 +302,7 @@ describe('admin class homework model — canonical truth', () => {
       id: 'draft-r', title: 'Draft', status: 'draft', exam_only: true, cohort_ids: [],
     }] }, 'exam', 'reading', 'class-5')[0];
     assert.equal(draftPaper.ready, false);
-    assert.equal(draftPaper.reason, 'Đề đang draft hoặc chưa sẵn sàng');
+    assert.equal(draftPaper.reason, 'Đề đang là bản nháp hoặc chưa sẵn sàng');
 
     const locked = normalizeCatalog({ items: [{
       id: 'cam-r', title: 'Cambridge 18', status: 'published', exam_only: true,
@@ -347,8 +357,8 @@ describe('admin class homework — integration contracts', () => {
     assert.match(UI, /onOpenSubmissions\?\.\(assignment\)/);
     assert.match(SUBMISSIONS, /\/assignments\/\$\{encodeURIComponent\(assignment\.id\)\}\/tally/);
     assert.doesNotMatch(UI, /pages\/admin\/classes\/index\.html\?cohort_id|markingHref/);
-    assert.match(SUBMISSIONS, /artifact_kind === 'reading_attempt'/);
-    assert.match(SUBMISSIONS, /artifact_kind === 'listening_attempt'/);
+    assert.equal(studentArtifactHref('reading_attempt', 'r1'), '/reading/review?attempt_id=r1&from=admin');
+    assert.equal(studentArtifactHref('listening_attempt', 'l1'), '/listening/review?attempt_id=l1&from=admin');
   });
 
   test('leaves Reading/Listening scope + assignment atomicity to one backend write', () => {
@@ -433,4 +443,28 @@ test('exam dictation modes use the assignment JSON path without enabling the pub
     draft.deliveryMode = 'standard';
     assert.equal(validateHomeworkDraft(draft, selected).body.dictation_mode, undefined);
   }
+});
+
+test('openDuplicateOf (#122): warns on matching open Reading, Listening exam/drill, and Grammar lesson; ignores non-matches', () => {
+  const rows = [
+    { id: 'r1', title: 'Cam 18 Reading', skill: 'reading', status: 'published', content_id: 'rt-1', content_config: {}, due_at: '2026-12-30T12:00:00Z' },
+    { id: 'l1', title: 'Full Listening 1', skill: 'listening', status: 'published', content_id: 'lt-1', content_config: {}, due_at: null },
+    { id: 'd1', title: 'Listening Drill 2', skill: 'listening', status: 'published', content_id: 'dr-2', content_config: { listening_skill_drill: true }, due_at: null },
+    { id: 'g1', title: 'Grammar B05', skill: 'grammar', status: 'published', content_id: null, content_config: { assignment_type: 'grammar_lesson', lesson_id: 'M30-B05' }, due_at: null },
+    { id: 'arch', title: 'Archived Reading', skill: 'reading', status: 'archived', content_id: 'rt-old', content_config: {}, due_at: null },
+    { id: 'diag', title: 'Diagnostic', skill: 'grammar', status: 'published', content_id: null, content_config: {}, due_at: null },
+  ];
+  assert.equal(openDuplicateOf(rows, { kind: 'daily', skill: 'reading', contentId: 'rt-1' })?.id, 'r1');
+  assert.equal(openDuplicateOf(rows, { kind: 'daily', skill: 'listening', contentId: 'lt-1' })?.id, 'l1');
+  assert.equal(openDuplicateOf(rows, { kind: 'daily', skill: 'listening', contentId: 'dr-2' })?.id, 'd1');
+  assert.equal(openDuplicateOf(rows, { kind: 'daily', skill: 'grammar_lesson', contentId: 'M30-B05' })?.id, 'g1');
+  // Non-matches:
+  assert.equal(openDuplicateOf(rows, { kind: 'daily', skill: 'reading', contentId: 'rt-old' }), null);
+  assert.equal(openDuplicateOf(rows, { kind: 'daily', skill: 'listening', contentId: 'rt-1' }), null);
+  assert.equal(openDuplicateOf(null, { kind: 'daily', skill: 'reading', contentId: 'rt-1' }), null);
+  assert.equal(openDuplicateOf(rows, { kind: 'daily', skill: 'speaking', contentId: 'rt-1' }), null);
+  assert.equal(openDuplicateOf(rows, { kind: 'daily', skill: 'course', contentId: 'rt-1' }), null);
+  assert.equal(openDuplicateOf(rows, { kind: 'daily', skill: 'grammar', contentId: 'M30-B05' }), null);
+  assert.equal(openDuplicateOf(rows, { kind: 'daily', skill: 'reading', contentId: '' }), null);
+  assert.equal(openDuplicateOf(rows, { kind: 'lesson', skill: 'reading', contentId: 'rt-1' }), null);
 });

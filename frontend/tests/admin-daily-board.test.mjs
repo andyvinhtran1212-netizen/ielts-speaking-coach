@@ -18,28 +18,35 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { studentArtifactHref } from '../lib/admin-class-student-work-model.mjs';
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SUB = readFileSync(join(HERE, '..', 'app', '(authed-admin)', '(classes)', 'admin', 'classes', '[cohortId]', 'admin-class-submissions.tsx'), 'utf8');
 // LEGACYJS-0075 W4b: admin-speaking-sessions.js is deleted; the Next sessions
 // page and its model own the deep link and the feedback report.
 const SESS = readFileSync(join(HERE, '..', 'app', '(authed-admin)', '(speaking-sessions)', 'admin', 'speaking', 'sessions', 'admin-speaking-sessions.tsx'), 'utf8');
 const SESS_MODEL = readFileSync(join(HERE, '..', 'lib', 'admin-speaking-sessions-model.mjs'), 'utf8');
-const ARTIFACT = SUB.slice(SUB.indexOf('function openArtifact'), SUB.indexOf('function InlineMd'));
 const WRITING = SUB.slice(SUB.indexOf('function WritingReport'), SUB.indexOf('function evidenceText'));
 
 describe('mở thẳng bài làm từ bảng tổng kết', () => {
   test('có phiên thì mở trang phiên Speaking theo ?session=', () => {
-    assert.match(ARTIFACT, /if \(row\.artifact_kind === 'session' && row\.artifact_id\) return `\/admin\/speaking\/sessions\?session=\$\{encodeURIComponent\(row\.artifact_id\)\}`;/);
     assert.match(SUB, /grammarLesson \? 'Xem từng câu' : 'Nghe & xem'/);
   });
   test('chưa có bài thì KHÔNG có liên kết dẫn tới trang trống', () => {
-    assert.match(ARTIFACT, /return null;\s*\}\s*$/);
+    for (const [kind, id] of [[null, null], ['session', null], ['reading_attempt', ''], ['listening_attempt', undefined], ['course_writing', 'w1'], [null, 'x1']]) {
+      assert.equal(studentArtifactHref(kind, id, 'lop-1'), null, `${kind} ${id}`);
+    }
     assert.match(SUB, /\{href && <a className="adm-btn-secondary adm-btn-sm" href=\{href\}/);
   });
   test('mỗi kỹ năng mở ở trang của nó, không đoán từ id', () => {
-    for (const kind of ['session', 'reading_attempt', 'listening_attempt', 'grammar_diagnostic', 'grammar_lesson_attempt']) {
-      assert.match(ARTIFACT, new RegExp(`row\\.artifact_kind === '${kind}' && row\\.artifact_id`), kind);
-    }
+    const expected = {
+      session: '/admin/speaking/sessions?session=a%2Fb&view=class&cohort=lop-1',
+      reading_attempt: '/reading/review?attempt_id=a%2Fb&from=admin',
+      listening_attempt: '/listening/review?attempt_id=a%2Fb&from=admin',
+      grammar_diagnostic: '/admin/grammar-diagnostic?session=a%2Fb',
+      grammar_lesson_attempt: '/admin/grammar-lessons?attempt=a%2Fb',
+    };
+    for (const [kind, href] of Object.entries(expected)) assert.equal(studentArtifactHref(kind, 'a/b', 'lop-1'), href, kind);
   });
 });
 

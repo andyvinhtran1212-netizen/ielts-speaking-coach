@@ -33,7 +33,13 @@ from services.feature_flags import is_flashcard_enabled
 from services.errors import clip_user_value
 from services.pg_search import ilike_eq_any_filter, ilike_or_filter
 from services.rate_limit import enforce_flashcard_rate_limit
-from services.srs import update_srs
+from services.flashcard_due import (
+    count_due_vocab as _service_count_due_vocab,
+    fetch_all_due_reviews as _fetch_all_due_reviews,
+    fetch_eligible_due_vocab as _fetch_eligible_due_vocab,
+    ordered_due_vocab_ids as _ordered_due_vocab_ids,
+)
+from services.srs import due_cutoff, update_srs
 from services import kp_evidence
 
 logger = logging.getLogger(__name__)
@@ -297,81 +303,23 @@ def _count_struggling_vocab(sb) -> int:
     return len(rows)
 
 
-_DUE_REVIEW_PAGE = 1000
-_VOCAB_ID_CHUNK = 200
-
-
-def _fetch_all_due_reviews(sb, now_iso: str) -> list[dict]:
-    """Read every due flashcard_reviews row earliest-first without a 1000-row cap."""
-    rows: list[dict] = []
-    offset = 0
-    while True:
-        page = (
-            sb.table("flashcard_reviews")
-            .select("vocabulary_id, next_review_at")
-            .lte("next_review_at", now_iso)
-            .order("next_review_at", desc=False)
-            .order("id", desc=False)
-            .range(offset, offset + _DUE_REVIEW_PAGE - 1)
-            .execute()
-        ).data or []
-        rows.extend(page)
-        if len(page) < _DUE_REVIEW_PAGE:
-            return rows
-        offset += len(page)
-
-
-def _ordered_due_vocab_ids(review_rows: list[dict]) -> list[str]:
-    return list(dict.fromkeys(r["vocabulary_id"] for r in review_rows if r.get("vocabulary_id")))
-
-
-def _fetch_eligible_due_vocab(sb, vocab_ids: list[str], *, fields: str) -> list[dict]:
-    rows: list[dict] = []
-    for start in range(0, len(vocab_ids), _VOCAB_ID_CHUNK):
-        chunk = vocab_ids[start : start + _VOCAB_ID_CHUNK]
-        page = (
-            sb.table("user_vocabulary")
-            .select(fields)
-            .in_("id", chunk)
-            .eq("is_archived", False)
-            .eq("is_skipped", False)
-            .eq("is_pending", False)
-            .neq("source_type", "needs_review")
-            .execute()
-        ).data or []
-        rows.extend(page)
-    return rows
-
-
-def _count_due_vocab(sb) -> int:
-    """Shared sync count of eligible flashcards due at or before now (UTC)."""
-    now_iso = datetime.now(timezone.utc).isoformat()
+def _count_due_vocab(sb, user_id: str) -> int:
+    """Shared sync count of eligible flashcards due in the current VN study day."""
     try:
-        due_reviews = _fetch_all_due_reviews(sb, now_iso)
+        return _service_count_due_vocab(sb, user_id)
     except Exception as e:
-        logger.warning("[flashcards] due-review count failed: %s", e)
+        logger.warning("[flashcards] due-vocab count failed: %s", e)
         return 0
 
-    vocab_ids = _ordered_due_vocab_ids(due_reviews)
-    if not vocab_ids:
-        return 0
 
-    try:
-        rows = _fetch_eligible_due_vocab(sb, vocab_ids, fields="id")
-    except Exception as e:
-        logger.warning("[flashcards] due-vocab count resolve failed: %s", e)
-        return 0
-    return len(rows)
-
-
-def _fetch_due_vocab_cards(sb) -> list[dict]:
+def _fetch_due_vocab_cards(sb, user_id: str) -> list[dict]:
     """Fetch all eligible due vocabulary rows ordered earliest next_review_at first."""
-    now_iso = datetime.now(timezone.utc).isoformat()
-    review_rows = _fetch_all_due_reviews(sb, now_iso)
+    cutoff_iso = due_cutoff().isoformat()
+    review_rows = _fetch_all_due_reviews(sb, user_id, cutoff_iso)
     vocab_ids = _ordered_due_vocab_ids(review_rows)
     if not vocab_ids:
         return []
-    fetched = _fetch_eligible_due_vocab(sb, vocab_ids, fields=_VOCAB_FIELDS)
+    fetched = _fetch_eligible_due_vocab(sb, user_id, vocab_ids, fields=_VOCAB_FIELDS)
     by_id = {v["id"]: v for v in fetched if v.get("id")}
     return [by_id[vid] for vid in vocab_ids if vid in by_id]
 
@@ -417,16 +365,17 @@ class ReviewRequest(BaseModel):
 
 def _filter_due_rows(rows: list[dict], *, now: datetime, limit: int | None = None) -> list[dict]:
     """
-    Filter `rows` to only those whose next_review_at is <= now (UTC), sorted
-    ascending so the earliest-due card pops first.  `limit` is applied AFTER
-    the sort so pagination respects the same ordering as the index in
-    migration 027 (user_id, next_review_at).
+    Filter `rows` to only those whose next_review_at is <= due_cutoff(now)
+    (04:00 VN study-day rollover), sorted ascending so the earliest-due card
+    pops first.  `limit` is applied AFTER the sort so pagination respects the
+    same ordering as the index in migration 027 (user_id, next_review_at).
 
     Pure function — no DB I/O — so test_due_queue.py can pin the contract
     with synthetic rows and a fixed `now`.  Rows missing `next_review_at`
     are dropped rather than treated as "always due" so a malformed record
     can't poison the queue.
     """
+    cutoff = due_cutoff(now)
     parsed: list[tuple[datetime, dict]] = []
     for row in rows:
         raw = row.get("next_review_at")
@@ -438,7 +387,7 @@ def _filter_due_rows(rows: list[dict], *, now: datetime, limit: int | None = Non
             continue
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
-        if dt <= now:
+        if dt <= cutoff:
             parsed.append((dt, row))
     parsed.sort(key=lambda pair: pair[0])
     out = [row for _, row in parsed]
@@ -585,7 +534,7 @@ async def list_stacks(authorization: str | None = Header(default=None)):
     # rows (those are AI grammar verdicts triaged on the My Vocab page).
     # The stack now represents vocab the user has LAPSED on during flashcard
     # study — i.e. SRS struggle, where re-study is the right intervention.
-    due_count = await run_in_threadpool(_count_due_vocab, sb)
+    due_count = await run_in_threadpool(_count_due_vocab, sb, user_id)
     all_count = _count_user_vocab(sb)
     recent_count = min(_RECENT_LIMIT, all_count)
     needs_review_count = _count_struggling_vocab(sb)
@@ -847,7 +796,7 @@ async def get_stack(
         if not _is_auto_stack_id(stack_id):
             raise HTTPException(404, "Stack not found.")
         if stack_id == "auto:due":
-            count = await run_in_threadpool(_count_due_vocab, sb)
+            count = await run_in_threadpool(_count_due_vocab, sb, auth_user["id"])
         elif stack_id == "auto:all_vocab":
             count = _count_user_vocab(sb)
         elif stack_id == "auto:recent":
@@ -992,7 +941,7 @@ async def list_cards_in_stack(
                 raise HTTPException(404, "Stack not found.")
 
             if stack_id == "auto:due":
-                vocab_rows = await run_in_threadpool(_fetch_due_vocab_cards, sb)
+                vocab_rows = await run_in_threadpool(_fetch_due_vocab_cards, sb, auth_user["id"])
             elif stack_id == "auto:needs_review":
                 # PR-B redefine: this stack now represents SRS struggle —
                 # vocab the user has lapsed on at least once during flashcard
@@ -1215,6 +1164,7 @@ async def get_due_cards(
 
     limit = max(1, min(int(limit or 20), 100))
     now = datetime.now(timezone.utc)
+    cutoff_iso = due_cutoff(now).isoformat()
 
     # Primary: scheduled-review queue.
     try:
@@ -1222,7 +1172,7 @@ async def get_due_cards(
             sb.table("flashcard_reviews")
             .select("vocabulary_id, interval_days, ease_factor, review_count, "
                     "lapse_count, last_reviewed_at, next_review_at")
-            .lte("next_review_at", now.isoformat())
+            .lte("next_review_at", cutoff_iso)
             .order("next_review_at", desc=False)
             .limit(limit)
             .execute()
@@ -1270,7 +1220,7 @@ async def get_due_count(authorization: str | None = Header(default=None)):
     auth_user = await get_supabase_user(authorization)
     _require_flashcards_enabled(auth_user["id"])
     sb = _user_sb(_bearer_token(authorization))
-    return {"count": await run_in_threadpool(_count_due_vocab, sb)}
+    return {"count": await run_in_threadpool(_count_due_vocab, sb, auth_user["id"])}
 
 
 def _load_review_receipt(sb, user_id: str, client_review_id: str) -> dict | None:
@@ -1378,7 +1328,7 @@ async def submit_review(
     try:
         existing = (
             sb.table("flashcard_reviews")
-            .select("interval_days, ease_factor, review_count, lapse_count")
+            .select("interval_days, ease_factor, review_count, lapse_count, last_reviewed_at, next_review_at")
             .eq("vocabulary_id", vocab_id)
             .limit(1)
             .execute()
@@ -1402,7 +1352,12 @@ async def submit_review(
     r.lapse_count   = cur["lapse_count"]
 
     try:
-        new_state = update_srs(r, body.rating)
+        new_state = update_srs(
+            r,
+            body.rating,
+            last_reviewed_at=cur.get("last_reviewed_at"),
+            next_review_at=cur.get("next_review_at"),
+        )
     except ValueError as ve:
         # Pydantic already rejected unknown ratings, but a future caller
         # bypassing the model still gets a 422 here rather than 500.
@@ -1489,10 +1444,9 @@ async def get_stats(authorization: str | None = Header(default=None)):
             logger.warning("[flashcards] stats %s count failed: %s", table, e)
             return 0
 
-    now_iso = datetime.now(timezone.utc).isoformat()
     return {
         "total_vocab":     _count("user_vocabulary", is_archived=False),
         "total_reviewed":  _count("flashcard_reviews"),
-        "due_now":         _count("flashcard_reviews", next_review_at__lte=now_iso),
+        "due_now":         await run_in_threadpool(_count_due_vocab, sb, auth_user["id"]),
         "manual_stacks":   _count("flashcard_stacks"),
     }

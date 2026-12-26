@@ -21,6 +21,7 @@ import asyncio
 import copy
 import json
 import logging
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
@@ -29,6 +30,7 @@ from fastapi import HTTPException
 
 from config import settings
 from database import supabase_admin
+from services.writing_word_count import writing_word_count
 from models.writing_feedback import (
     GraderConfig,
     GradingResult,
@@ -344,7 +346,7 @@ def _now() -> str:
 
 
 def _word_count(text: str) -> int:
-    return len(text.split())
+    return writing_word_count(text)
 
 
 def _ensure_student_exists(student_id: str) -> None:
@@ -706,10 +708,21 @@ def _settle_writing_credit_after_grade(
             credits.commit_for_resource(WRITING_CREDIT_RESOURCE, essay_id)
 
         rows = (
-            supabase_admin.table("writing_essays").select("review_mode")
+            supabase_admin.table("writing_essays").select("review_mode, sitting_id")
             .eq("id", essay_id).limit(1).execute()
         ).data or []
         if rows and rows[0].get("review_mode") == "ai_instant":
+            sitting_id = rows[0].get("sitting_id")
+            if sitting_id is not None and str(sitting_id).strip():
+                from services import mock_exam_service
+
+                if mock_exam_service.is_sitting_sealed_fail_closed(sitting_id, db=supabase_admin):
+                    logger.info(
+                        "[credits] skipping ai_instant delivery for sealed mock essay=%s sitting=%s (reason=mock_sealed)",
+                        essay_id,
+                        sitting_id,
+                    )
+                    return
             if credits.deliver_writing_essay_instant(essay_id) == "delivered":
                 writing_assignment_status_sync.mark_assignment_delivered(essay_id)
     except Exception as exc:  # noqa: BLE001
@@ -727,6 +740,55 @@ def _settle_writing_credit_after_grade(
 # so it can be GC'd without ever touching a kept version.
 
 MAX_VERSIONS = 3   # mirrors the DB CHECK(version BETWEEN 1 AND 3)
+_ORPHAN_GC_GRACE_SECONDS = 300
+_COMPOSE_POINTER_LEASE_SECONDS = 60
+
+
+def _read_current_version(essay_id: str) -> Any:
+    cvr = (
+        supabase_admin.table("writing_essays")
+        .select("current_version").eq("id", essay_id).limit(1).execute()
+    ).data or [{}]
+    return cvr[0].get("current_version")
+
+
+def _is_orphan_gc_eligible(created_at_raw: Any, *, now_dt: datetime) -> bool:
+    """Fail-closed age gate for orphan GC: only rows older than the in-flight
+    grace window may be reclaimed so a concurrent writer between INSERT and
+    pointer CAS can never have its row swept out from under it."""
+    if not isinstance(created_at_raw, str):
+        return False
+    text = created_at_raw.strip()
+    if not text:
+        return False
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        created_dt = datetime.fromisoformat(text)
+    except ValueError:
+        return False
+    if created_dt.tzinfo is None:
+        created_dt = created_dt.replace(tzinfo=timezone.utc)
+    else:
+        created_dt = created_dt.astimezone(timezone.utc)
+    return (now_dt - created_dt).total_seconds() >= _ORPHAN_GC_GRACE_SECONDS
+
+
+def _reachable_versions_from_rows(rows: list[dict], current_version: Any) -> set[int]:
+    if not rows:
+        return set()
+    # `version` is NOT NULL in the DB; guard anyway so a malformed row can't crash budgeting.
+    parent_of = {
+        r["version"]: r.get("parent_version")
+        for r in rows
+        if r.get("version") is not None
+    }
+    v = current_version or 1
+    live: set[int] = set()
+    while v is not None and v in parent_of and v not in live:
+        live.add(v)
+        v = parent_of[v]
+    return live
 
 
 def _ancestor_versions(essay_id: str) -> set[int]:
@@ -741,18 +803,11 @@ def _ancestor_versions(essay_id: str) -> set[int]:
     ).data or []
     if not rows:
         return set()
-    # `version` is NOT NULL in the DB; guard anyway so a malformed row can't crash budgeting.
-    parent_of = {r["version"]: r.get("parent_version") for r in rows if r.get("version") is not None}
     cvr = (
         supabase_admin.table("writing_essays")
         .select("current_version").eq("id", essay_id).limit(1).execute()
     ).data or [{}]
-    v = cvr[0].get("current_version") or 1
-    live: set[int] = set()
-    while v is not None and v in parent_of and v not in live:
-        live.add(v)
-        v = parent_of[v]
-    return live
+    return _reachable_versions_from_rows(rows, cvr[0].get("current_version"))
 
 
 def live_version_count(essay_id: str) -> int:
@@ -762,18 +817,40 @@ def live_version_count(essay_id: str) -> int:
 
 
 def _gc_orphan_versions(essay_id: str, live: set[int]) -> None:
-    """Delete writing_feedback rows NOT in the LIVE ancestor chain (orphans).
-    Frees version-number slots so max(LIVE)+1 stays ≤ MAX_VERSIONS. The linear
-    chain guarantees every kept version is in `live`, so this never removes a
-    compare-able version."""
+    """Delete expired writing_feedback rows NOT in the LIVE ancestor chain.
+    Frees version-number slots so max(LIVE)+1 stays ≤ MAX_VERSIONS. Reads
+    writing_essays.current_version AFTER writing_feedback, skips rows without
+    an id or within the in-flight grace window (< 120s), and fences each delete
+    by primary-key id and fresh current-pointer reachability."""
     # version-management: read ALL versions from base (incl orphans) to GC.
     rows = (
         supabase_admin.table("writing_feedback")
-        .select("version").eq("essay_id", essay_id).execute()
+        .select("id, version, parent_version, created_at")
+        .eq("essay_id", essay_id).execute()
     ).data or []
-    for v in [r["version"] for r in rows if r["version"] not in live]:
-        supabase_admin.table("writing_feedback").delete().eq(
-            "essay_id", essay_id).eq("version", v).execute()
+    if not rows:
+        return
+    protected = set(live) | _reachable_versions_from_rows(
+        rows, _read_current_version(essay_id)
+    )
+    now_dt = datetime.now(timezone.utc)
+    for r in [r for r in rows if r.get("version") not in protected]:
+        ver = r.get("version")
+        row_id = r.get("id")
+        if row_id is None or (isinstance(row_id, str) and not row_id.strip()):
+            continue
+        if not _is_orphan_gc_eligible(r.get("created_at"), now_dt=now_dt):
+            continue
+        if ver in _ancestor_versions(essay_id):
+            continue
+        (
+            supabase_admin.table("writing_feedback")
+            .delete()
+            .eq("id", str(row_id))
+            .eq("essay_id", essay_id)
+            .eq("version", ver)
+            .execute()
+        )
 
 
 def _source_for_tier(grading_tier) -> str:
@@ -805,9 +882,56 @@ def normalize_reviewed_feedback(feedback: WritingFeedback) -> WritingFeedback:
     return WritingFeedback(**payload)
 
 
+_STALE_VERSION_MESSAGE = (
+    "Bài viết đã có bản nhận xét mới hơn ở tab hoặc phiên khác. "
+    "Vui lòng tải lại bài trước khi lưu."
+)
+
+
+def revision_from_feedback_row(feedback_row: Any) -> Optional[str]:
+    """Return the composed-edit revision token (edited_at or mixed_at) for a
+    composed feedback row, or None for AI/missing rows."""
+    if not isinstance(feedback_row, dict) or feedback_row.get("source") != "composed":
+        return None
+    prov = feedback_row.get("provenance")
+    if not isinstance(prov, dict):
+        return None
+    for key in ("edited_at", "mixed_at"):
+        val = prov.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return None
+
+
+def _stale_version_conflict(current_version: Optional[int] = None) -> HTTPException:
+    norm_ver = (
+        current_version
+        if isinstance(current_version, int) and not isinstance(current_version, bool) and current_version >= 1
+        else None
+    )
+    return HTTPException(
+        status_code=409,
+        detail={
+            "error_code": "stale_version",
+            "message": _STALE_VERSION_MESSAGE,
+            "current_version": norm_ver,
+        },
+    )
+
+
+def _is_unique_violation(exc: BaseException) -> bool:
+    code = getattr(exc, "code", None)
+    if code == "23505":
+        return True
+    text = f"{exc!r} {exc}".lower()
+    return "23505" in text or "duplicate key" in text or "writing_feedback_essay_id_version_key" in text
+
+
 def upsert_composed_version(
     essay_id: str, feedback, *, edited_by: str | None = None,
     provenance: dict | None = None,
+    expected_version: int | None = None,
+    expected_revision: str | None = None,
 ) -> int:
     """GV-1c — apply a human edit as a COMPOSED version so `current_version` is
     the single source of truth (retires the admin_edits_json overlay). F2 reuses
@@ -824,8 +948,8 @@ def upsert_composed_version(
     F2 mix passes {block_sources, base_version, mixed_by, mixed_at}.
 
     Raises HTTPException(409) when a NEW composed version is needed but the
-    3-version budget is full (an edit IS a version; the admin compares/regrades
-    instead).
+    3-version budget is full, or when `expected_version` / `expected_revision`
+    detects a concurrent edit (`stale_version`).
     """
     row = {
         "essay_id":      essay_id,
@@ -840,7 +964,11 @@ def upsert_composed_version(
         supabase_admin.table("writing_essays")
         .select("current_version").eq("id", essay_id).limit(1).execute()
     ).data or [{}]
-    cur = cvr[0].get("current_version") or 1
+    raw_cur = cvr[0].get("current_version")
+    cur = raw_cur or 1
+    if expected_version is not None and cur != expected_version:
+        raise _stale_version_conflict(raw_cur)
+
     # Read the CURRENT version row from base — its source decides create-vs-update
     # (the view hides non-current). Also pull prompt_version/model_used so a NEW
     # composed row inherits them (both NOT NULL, no default). version-management.
@@ -856,10 +984,29 @@ def upsert_composed_version(
     if cur_source == "composed":
         # in-place update of the human-owned composed version — no new slot.
         # `row` omits prompt_version/model_used, so the existing values are kept.
-        supabase_admin.table("writing_feedback").update(row).eq(
-            "essay_id", essay_id).eq("version", cur).execute()
+        upd_q = (
+            supabase_admin.table("writing_feedback")
+            .update(row)
+            .eq("essay_id", essay_id)
+            .eq("version", cur)
+        )
+        if expected_revision is not None:
+            clean_rev = expected_revision.strip() if isinstance(expected_revision, str) else ""
+            if not clean_rev or any(ch in clean_rev for ch in ('"', "\\", "\n", "\r", "\x00")):
+                raise _stale_version_conflict(cur)
+            upd_q = upd_q.or_(
+                f'provenance->>edited_at.eq."{clean_rev}",'
+                f'provenance->>mixed_at.eq."{clean_rev}"'
+            )
+        upd_res = upd_q.execute()
+        if not upd_res.data:
+            raise _stale_version_conflict(cur)
         note_writing_mutation(essay_id)
         return cur
+
+    if expected_revision is not None:
+        # Caller expected a composed revision token, but current version is AI/uncomposed.
+        raise _stale_version_conflict(cur)
 
     # current is AI (or no feedback yet) → mint a new composed version. Inherit the
     # NOT-NULL stamp columns from the current version (stamp prompt_version
@@ -870,8 +1017,10 @@ def upsert_composed_version(
     row["model_used"] = "composed"
     live = _ancestor_versions(essay_id)
     if live:
-        _gc_orphan_versions(essay_id, live)          # reclaim slots first
+        _gc_orphan_versions(essay_id, live)          # reclaim expired orphans first
         live = _ancestor_versions(essay_id)
+        if not live:
+            raise _stale_version_conflict(_read_current_version(essay_id))
         if len(live) >= MAX_VERSIONS:
             raise HTTPException(
                 409,
@@ -881,11 +1030,65 @@ def upsert_composed_version(
         row["version"], row["parent_version"] = max(live) + 1, cur
     else:
         row["version"], row["parent_version"] = 1, None
-    supabase_admin.table("writing_feedback").insert(row).execute()
+    owned_row_id = str(uuid.uuid4())
+    row["id"] = owned_row_id
+    insert_started_mono = time.monotonic()
+    row["created_at"] = _now()
+    try:
+        ins_res = supabase_admin.table("writing_feedback").insert(row).execute()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if _is_unique_violation(exc):
+            raise _stale_version_conflict(_read_current_version(essay_id) or cur) from None
+        raise
+    ins_rows = ins_res.data or []
+    if ins_rows and isinstance(ins_rows[0], dict) and ins_rows[0].get("id"):
+        owned_row_id = str(ins_rows[0]["id"])
+    if time.monotonic() - insert_started_mono >= _COMPOSE_POINTER_LEASE_SECONDS:
+        # 60s pre-CAS cutoff + 120s PostgREST HTTP timeout = 180s << 300s GC
+        # grace window, ensuring ptr_q.execute() never overlaps orphan GC.
+        supabase_admin.table("writing_feedback").delete().eq(
+            "id", owned_row_id
+        ).eq("essay_id", essay_id).eq("version", row["version"]).execute()
+        raise _stale_version_conflict(_read_current_version(essay_id))
     note_writing_mutation(essay_id)
-    # advance the pointer LAST (ordered best-effort, mirrors the grade path).
-    supabase_admin.table("writing_essays").update(
-        {"current_version": row["version"]}).eq("id", essay_id).execute()
+    # advance the pointer LAST under current_version CAS so a concurrent writer
+    # or GC cannot leave a dangling pointer or silently clobber a newer version.
+    ptr_q = (
+        supabase_admin.table("writing_essays")
+        .update({"current_version": row["version"]})
+        .eq("id", essay_id)
+    )
+    if raw_cur is None:
+        ptr_q = ptr_q.is_("current_version", "null")
+    else:
+        ptr_q = ptr_q.eq("current_version", cur)
+    ptr_res = ptr_q.execute()
+    if not ptr_res.data:
+        # Fence cleanup strictly by row ownership (`id = owned_row_id`): if a
+        # concurrent save GC'd our expired row, inserted its own row at the
+        # same (essay_id, version), and won the pointer CAS, deleting by
+        # (essay_id, version) alone would wipe the winner's live feedback row.
+        supabase_admin.table("writing_feedback").delete().eq(
+            "id", owned_row_id
+        ).eq("essay_id", essay_id).eq("version", row["version"]).execute()
+        raise _stale_version_conflict(_read_current_version(essay_id))
+    # version-management: post-CAS existence check ensuring our promoted row
+    # still backs current_version (defense against extreme process-pause races).
+    still_there = (
+        supabase_admin.table("writing_feedback")
+        .select("id")
+        .eq("id", owned_row_id)
+        .eq("essay_id", essay_id)
+        .limit(1)
+        .execute()
+    ).data or []
+    if not still_there:
+        supabase_admin.table("writing_essays").update(
+            {"current_version": cur}
+        ).eq("id", essay_id).eq("current_version", row["version"]).execute()
+        raise _stale_version_conflict(_read_current_version(essay_id))
     return row["version"]
 
 
@@ -961,7 +1164,14 @@ def get_live_versions(essay_id: str) -> list[dict]:
     return out
 
 
-def compose_version(essay_id: str, *, base_version: int, picks: dict, mixed_by: str) -> int:
+def compose_version(
+    essay_id: str,
+    *,
+    base_version: int,
+    picks: dict,
+    mixed_by: str,
+    expected_current_version: int | None = None,
+) -> int:
     """F2 mix ($0, NO AI call): assemble a composed version from per-criterion
     picks. `picks` maps each of the 4 criteria → the version to take it from;
     each pick copies that version's WHOLE criteriaFeedback.<crit> sub-object
@@ -972,6 +1182,15 @@ def compose_version(essay_id: str, *, base_version: int, picks: dict, mixed_by: 
     budget (Option A) + advance inherited.
     """
     _guard_blind_version_access(essay_id)
+    if expected_current_version is not None:
+        cvr = (
+            supabase_admin.table("writing_essays")
+            .select("current_version").eq("id", essay_id).limit(1).execute()
+        ).data or [{}]
+        raw_cur = cvr[0].get("current_version")
+        cur = raw_cur or 1
+        if cur != expected_current_version:
+            raise _stale_version_conflict(raw_cur)
     live = _ancestor_versions(essay_id)
     needed = {base_version, *picks.values()}
     if not live or not needed.issubset(live):
@@ -1007,7 +1226,10 @@ def compose_version(essay_id: str, *, base_version: int, picks: dict, mixed_by: 
         "mixed_by":      mixed_by,
         "mixed_at":      _now(),
     }
-    return upsert_composed_version(essay_id, feedback, provenance=provenance)
+    upsert_kwargs: dict[str, Any] = {"provenance": provenance}
+    if expected_current_version is not None:
+        upsert_kwargs["expected_version"] = expected_current_version
+    return upsert_composed_version(essay_id, feedback, **upsert_kwargs)
 
 
 def _fence_running_job_for_persist(
@@ -1355,6 +1577,8 @@ async def _bg_grade_essay(
                 version, parent = cur + 1, cur
             else:
                 version, parent = 1, None
+            feedback_row.setdefault("id", str(uuid.uuid4()))
+            feedback_row.setdefault("created_at", _now())
             feedback_row["version"]        = version
             feedback_row["source"]         = _source_for_tier(result.grading_tier)
             feedback_row["parent_version"] = parent
@@ -1855,7 +2079,7 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
         ).data or []
     except Exception as exc:  # noqa: BLE001
         logger.error("[writing-reaper] candidate query failed: %s", exc)
-        return summary
+        return {**summary, "read_failed": True}
 
     summary["candidates"] = len(candidates)
     for job in candidates:
@@ -2277,6 +2501,46 @@ def _enrich_essay_queue_rows(rows: list[dict], *, scope_snapshot: bool = False) 
         from services.writing_self_practice import fetch_self_practice_flags_by_essay_ids
         sp_map = fetch_self_practice_flags_by_essay_ids([str(eid) for eid in essay_ids])
 
+    # WR-WORD-COUNT-RULE-1 (Codex P2): pre-existing pending essays whose stored
+    # word_count was inflated by standalone punctuation are held by the auto-grade
+    # gate (writing_meets_min_words recounts essay_text). Recount pending rows so
+    # the admin queue shows the accurate count and exposes "Bỏ qua", while keeping
+    # delivered/graded historical counts untouched.
+    pending_word_counts: dict[str, int] = {}
+    pending_lookup_ids: list[str] = []
+    for e in rows:
+        if e.get("status") != "pending" or not e.get("id"):
+            continue
+        eid_str = str(e["id"])
+        if isinstance(e.get("essay_text"), str):
+            pending_word_counts[eid_str] = _word_count(e["essay_text"])
+        else:
+            pending_lookup_ids.append(eid_str)
+    if pending_lookup_ids:
+        try:
+            pr = (
+                supabase_admin.table("writing_essays")
+                .select("id, essay_text")
+                .in_("id", pending_lookup_ids)
+                .execute()
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[essays] pending word_count refresh lookup failed", exc_info=True)
+            raise HTTPException(
+                503,
+                "Không đọc được nội dung bài chờ chấm để xác minh số từ. Vui lòng thử lại.",
+            ) from exc
+        for prow in (pr.data or []):
+            peid = prow.get("id")
+            ptext = prow.get("essay_text")
+            if peid and isinstance(ptext, str):
+                pending_word_counts[str(peid)] = _word_count(ptext)
+        if any(eid not in pending_word_counts for eid in pending_lookup_ids):
+            raise HTTPException(
+                503,
+                "Không xác minh được đầy đủ số từ bài chờ chấm. Vui lòng tải lại.",
+            )
+
     has_unreviewed_mock = any(
         e.get("sitting_id") is not None and e.get("status") == "graded"
         for e in rows
@@ -2284,6 +2548,9 @@ def _enrich_essay_queue_rows(rows: list[dict], *, scope_snapshot: bool = False) 
     hide_unreviewed_mock_band = is_mock_blind_trial_active() if has_unreviewed_mock else False
 
     for e in rows:
+        eid_str = str(e["id"])
+        if e.get("status") == "pending" and eid_str in pending_word_counts:
+            e["word_count"] = pending_word_counts[eid_str]
         stu = students_map.get(e["student_id"]) or {}
         if not scope_snapshot:
             e["student_full_name"] = stu.get("full_name")
@@ -2464,68 +2731,16 @@ def is_mock_blind_grading_active(essay: dict, *, now: Optional[datetime] = None)
     return is_mock_blind_trial_active(now=now)
 
 
-_BLIND_BAND_MENTION_RE = None
-
-
 def _strip_band_claims(text: object, *, empty_fallback: str = "") -> str:
     """Remove sentences/lines containing numeric AI band scores while keeping qualitative notes."""
-    global _BLIND_BAND_MENTION_RE
-    if not isinstance(text, str) or not text.strip():
-        return empty_fallback
-    import re
-    from services.gemini_writing_grader import MISSING_IMAGE_CAVEAT_MARKER, summary_flags_missing_image
-    from services.writing_band_consistency import _SENTENCE_START, _WARNING, _as_sentence, _without_stale_claim
+    from services.writing_band_consistency import strip_band_claims_text
 
-    if _BLIND_BAND_MENTION_RE is None:
-        _BLIND_BAND_MENTION_RE = re.compile(
-            r"(?:\b(?:ielts\s*)?(?:overall\s*)?(?:band|score|điểm(?:\s*số)?)\s*(?:score\s*)?"
-            r"(?:is|are|was|were|around|at|of|là|đạt|khoảng|tầm|=|:|\s){0,3}\s*[0-9](?:\.[05])?\b"
-            r"|\b[0-9](?:\.[05])?\s*/\s*9(?:\.0)?\b)",
-            re.IGNORECASE,
-        )
-
-    body = text.strip()
-    leading = []
-    while summary_flags_missing_image(body):
-        body = body.lstrip()[len(_WARNING):]
-        marker = body.index(MISSING_IMAGE_CAVEAT_MARKER)
-        start = max(
-            (match.end() for match in _SENTENCE_START.finditer(body[:marker])), default=0
-        )
-        if body[:start].strip():
-            leading.append(_as_sentence(body[:start]))
-        marker_end = marker + len(MISSING_IMAGE_CAVEAT_MARKER)
-        end = re.search(r"[.!?](?:\s|$)|[\r\n]", body[marker_end:])
-        body = body[marker_end + end.end():].lstrip() if end else ""
-    body = " ".join(part for part in [*leading, body] if part)
-
-    def _clean_line(line: str) -> str:
-        parts = [s for s in re.split(r"(?<=[.!?])[ \t]+", line) if s.strip()]
-        kept: list[str] = []
-        changed = False
-        for sentence in parts:
-            cleaned = _without_stale_claim(sentence, -1.0)
-            if cleaned is None or not cleaned.strip():
-                changed = True
-                continue
-            if _BLIND_BAND_MENTION_RE.search(cleaned):
-                changed = True
-                continue
-            if cleaned.strip() != sentence.strip():
-                changed = True
-            kept.append(cleaned.strip())
-        if not changed:
-            return line
-        return " ".join(kept)
-
-    paragraphs = re.split(r"\r?\n[ \t]*\r?\n", body)
-    cleaned_paragraphs: list[str] = []
-    for paragraph in paragraphs:
-        lines = re.split(r"\r?\n", paragraph)
-        cleaned_lines = [c for c in (_clean_line(ln) for ln in lines) if c.strip()]
-        if cleaned_lines:
-            cleaned_paragraphs.append("\n".join(cleaned_lines))
-    return "\n\n".join(cleaned_paragraphs) if cleaned_paragraphs else empty_fallback
+    return strip_band_claims_text(
+        text,
+        empty_fallback=empty_fallback,
+        keep_caveat=False,
+        keep_target_advice=False,
+    )
 
 
 def _redact_summary_text(summary: object) -> str:
@@ -2535,22 +2750,13 @@ def _redact_summary_text(summary: object) -> str:
 
 def _redact_prose_tree(value: object) -> object:
     """Recursively strip AI band claims from nested criterion/summary strings."""
-    if isinstance(value, str):
-        return _strip_band_claims(value, empty_fallback="")
-    if isinstance(value, list):
-        out = []
-        for item in value:
-            redacted = _redact_prose_tree(item)
-            if isinstance(redacted, str) and not redacted.strip():
-                continue
-            out.append(redacted)
-        return out
-    if isinstance(value, dict):
-        return {
-            key: (None if key == "bandScore" else _redact_prose_tree(val))
-            for key, val in value.items()
-        }
-    return value
+    from services.writing_band_consistency import strip_prose_tree
+
+    return strip_prose_tree(
+        value,
+        strip_fn=lambda s: _strip_band_claims(s, empty_fallback=""),
+        null_keys=("bandScore",),
+    )
 
 
 def _redact_feedback_scores(feedback: dict) -> dict:
@@ -2676,7 +2882,7 @@ def get_essay_review_meta(
     try:
         rows = (
             client.table("writing_essays")
-            .select("id, status, sitting_id, admin_review_started_at, self_practice_committed")
+            .select("id, status, sitting_id, admin_review_started_at, current_version, self_practice_committed")
             .eq("id", essay_id)
             .is_("deleted_at", "null")
             .limit(1)
@@ -2687,7 +2893,7 @@ def get_essay_review_meta(
             raise
         rows = (
             client.table("writing_essays")
-            .select("id, status, sitting_id, admin_review_started_at")
+            .select("id, status, sitting_id, admin_review_started_at, current_version")
             .eq("id", essay_id)
             .is_("deleted_at", "null")
             .limit(1)
@@ -2759,6 +2965,8 @@ def get_essay_with_feedback(essay_id: str) -> dict:
     essay = dict(er.data[0])
     if essay.get("self_practice_committed") is False:
         raise HTTPException(404, "Essay not found")
+    if essay.get("status") == "pending" and isinstance(essay.get("essay_text"), str):
+        essay["word_count"] = _word_count(essay["essay_text"])
 
     # Legacy rows created before image snapshotting may borrow the source
     # prompt's current image. Once a snapshot exists it is immutable evidence:
@@ -2778,6 +2986,7 @@ def get_essay_with_feedback(essay_id: str) -> dict:
         .execute()
     )
     essay["feedback"] = fr.data[0] if fr.data else None
+    essay["current_revision"] = revision_from_feedback_row(essay["feedback"])
 
     sr = (
         supabase_admin.table("students")
@@ -2884,7 +3093,7 @@ def upsert_grade_rating(*, essay_id: str, rating: int, note: str, rated_by: str)
     payload = {
         "essay_id":         essay_id,
         "feedback_version": run["version"],
-        "grading_model":    run.get("model_used") or "gemini-2.5-pro",
+        "grading_model":    run.get("model_used") or "unknown",
         "analysis_level":   essay.get("analysis_level"),
         "grading_tier":     essay.get("grading_tier"),
         "rating":           rating,
@@ -2904,21 +3113,55 @@ def upsert_grade_rating(*, essay_id: str, rating: int, note: str, rated_by: str)
     return (r.data or [payload])[0]
 
 
-def grade_rating_summary() -> list[dict]:
+_GRADE_RATING_SUMMARY_PAGE_SIZE = 1000
+
+
+def grade_rating_summary(days: int | None = None) -> list[dict]:
     """Aggregate ratings by grading model — the upgrade-factoring view:
-    [{grading_model, n, avg_rating}], best-effort, computed in Python so it
-    works without a Postgres view/RPC."""
+    [{grading_model, n, avg_rating}], computed in Python so it works without a
+    Postgres view/RPC.
+
+    When ``days`` is given, filters ``rated_at >= now - days`` (upsert overwrites
+    ``rated_at`` on re-rate of the same (essay, version), so the window reflects
+    the latest rating timestamp). Raises HTTP 503 with code
+    ``grade_ratings_unavailable`` on read failure."""
+    cutoff = (
+        (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        if days is not None
+        else None
+    )
+    rows: list[dict] = []
+    start = 0
     try:
-        r = (
-            supabase_admin.table("writing_grade_ratings")
-            .select("grading_model, rating")
-            .execute()
-        )
+        while True:
+            query = (
+                supabase_admin.table("writing_grade_ratings")
+                .select("id, grading_model, rating")
+            )
+            if cutoff is not None:
+                query = query.gte("rated_at", cutoff)
+            page = (
+                query.order("id")
+                .range(start, start + _GRADE_RATING_SUMMARY_PAGE_SIZE - 1)
+                .execute()
+                .data
+            ) or []
+            rows.extend(page)
+            if len(page) < _GRADE_RATING_SUMMARY_PAGE_SIZE:
+                break
+            start += _GRADE_RATING_SUMMARY_PAGE_SIZE
     except Exception as exc:  # noqa: BLE001
-        logger.warning("[grade-rating] summary read failed: %s", exc)
-        return []
+        logger.error("[grade-rating] summary read failed: %s", type(exc).__name__)
+        raise HTTPException(
+            503,
+            detail={
+                "error_code": "grade_ratings_unavailable",
+                "code": "grade_ratings_unavailable",
+                "message": "Chưa đọc được bảng đánh giá.",
+            },
+        ) from None
     by_model: dict[str, list[int]] = {}
-    for row in (r.data or []):
+    for row in rows:
         by_model.setdefault(row["grading_model"], []).append(row["rating"])
     return [
         {"grading_model": m, "n": len(rs), "avg_rating": round(sum(rs) / len(rs), 2)}

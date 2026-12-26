@@ -10,8 +10,10 @@ import {
   splitListeningCardScore,
 } from '@/lib/listening-card-facts.mjs';
 import { listeningResumeCardCopy } from '@/lib/listening-resume-card.mjs';
+import { useFullTestGate } from '@/lib/use-full-test-gate';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
+import { AttemptsHistoryNotice, LISTENING_HISTORY_UNAVAILABLE_CTA, attemptsLookupFailedFor, noteAttemptsLookup, withoutAttemptHistory } from '../attempts-history-notice';
 import { ListeningTestsShell } from './page-shell';
 
 const PAGE_LIMIT = 100;
@@ -34,7 +36,7 @@ interface RawListeningTest {
   user_latest_attempt_id?: unknown;
 }
 
-interface ListeningTest {
+export interface ListeningTest {
   key: string;
   id: string;
   catalogId: string;
@@ -54,8 +56,8 @@ interface ListeningTest {
 
 type LoadState =
   | { status: 'loading' }
-  | { status: 'ready'; tests: ListeningTest[] }
-  | { status: 'error'; message: string };
+  | { status: 'ready'; tests: ListeningTest[]; historyUnavailable: boolean }
+  | { status: 'error' };
 
 function textValue(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -81,7 +83,7 @@ function themeSummary(value: unknown): string {
     .join(' · ');
 }
 
-function normalizeTests(items: unknown[]): ListeningTest[] {
+export function normalizeTests(items: unknown[]): ListeningTest[] {
   return items.flatMap((value, index) => {
     const raw: RawListeningTest = value && typeof value === 'object' ? value : {};
     const id = textValue(raw?.id);
@@ -106,7 +108,7 @@ function normalizeTests(items: unknown[]): ListeningTest[] {
   });
 }
 
-async function fetchAllTests(signal: AbortSignal): Promise<unknown[]> {
+export async function fetchAllTests(signal: AbortSignal): Promise<unknown[]> {
   const all: unknown[] = [];
   let offset = 0;
   for (let page = 0; page < MAX_PAGES; page += 1) {
@@ -120,6 +122,8 @@ async function fetchAllTests(signal: AbortSignal): Promise<unknown[]> {
       : null;
     const pageItems = Array.isArray(items) ? items : [];
     all.push(...pageItems);
+    // One page without history makes the whole list unknown until the page is reloaded.
+    noteAttemptsLookup(signal, payload);
     if (pageItems.length < PAGE_LIMIT) return all;
     offset += PAGE_LIMIT;
   }
@@ -143,6 +147,10 @@ export function ListeningTestsBehavior() {
 function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
   const [filter, setFilter] = useState<'all' | 'new' | 'done'>('all');
   const [state, setState] = useState<LoadState>({ status: 'loading' });
+  // D-328: say on the card, before the click, that a full test needs a wider
+  // screen (PHONEGATE-0081). Measured once for the whole list; no analytics.
+  const needsWiderScreen = useFullTestGate().decision === 'blocked';
+  const [retryToken, setRetryToken] = useState(0);
 
   useEffect(() => {
     if (!accountKey) {
@@ -160,17 +168,20 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
         'window.api (listening full tests)',
       );
       if (!ready || disposed) {
-        if (!disposed) setState({ status: 'error', message: 'Không tải được danh sách bài thi.' });
+        if (!disposed) setState({ status: 'error' });
         return;
       }
 
       try {
         const items = await fetchAllTests(controller.signal);
+        const historyUnavailable = attemptsLookupFailedFor(controller.signal);
         if (disposed) return;
-        setState({ status: 'ready', tests: normalizeTests(items) });
+        setState({ status: 'ready', tests: normalizeTests(withoutAttemptHistory(items, historyUnavailable)), historyUnavailable });
       } catch (caught: unknown) {
         if (disposed || (caught instanceof DOMException && caught.name === 'AbortError')) return;
-        setState({ status: 'error', message: 'Không tải được danh sách bài thi.' });
+        // The learner sees one fixed sentence; technical detail stays in the console.
+        console.warn('[listening full tests] list load failed', caught);
+        setState({ status: 'error' });
       }
     })();
 
@@ -178,10 +189,11 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
       disposed = true;
       controller.abort();
     };
-  }, [accountKey]);
+  }, [accountKey, retryToken]);
 
   const tests = state.status === 'ready' ? state.tests : [];
-  const filteredTests = tests.filter((test) => {
+  const historyUnavailable = state.status === 'ready' && state.historyUnavailable;
+  const filteredTests = historyUnavailable ? tests : tests.filter((test) => {
     const submitted = test.submittedAttemptCount > 0;
     if (filter === 'done') return submitted;
     if (filter === 'new') return !submitted;
@@ -192,10 +204,13 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
   return (
     <ListeningTestsShell totalCount={totalCount}>
       {state.status === 'loading' ? (
-        <div className="empty-state" id="state-loading" role="status">Đang tải danh sách tests…</div>
+        <div className="empty-state" id="state-loading" role="status">Đang tải danh sách Full test…</div>
       ) : null}
       {state.status === 'error' ? (
-        <div className="error-banner" id="state-error" role="alert">{state.message}</div>
+        <div className="error-banner" id="state-error" role="alert">
+          Không tải được danh sách Full test. Vui lòng thử lại.{' '}
+          <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button>
+        </div>
       ) : null}
       {state.status === 'ready' && !tests.length ? (
         <div className="empty-state" id="state-empty" role="status">
@@ -210,7 +225,7 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
               <p className="eyebrow">THƯ VIỆN FULL TEST</p>
               <h2 id="lt-library-title">Chọn đề thi</h2>
             </div>
-            <div className="lt-filter" role="group" aria-label="Lọc full test">
+            {historyUnavailable ? null : <div className="lt-filter" role="group" aria-label="Lọc full test">
               {([
                 ['all', 'Tất cả'],
                 ['new', 'Chưa làm'],
@@ -227,8 +242,9 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
                   {label}
                 </button>
               ))}
-            </div>
+            </div>}
           </div>
+          {historyUnavailable ? <AttemptsHistoryNotice /> : null}
           <p className="lt-visible-count" id="lt-visible-count" aria-live="polite">
             {filteredTests.length} đề thi
           </p>
@@ -256,9 +272,11 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
                 >
                   <div className="lt-card__head">
                     <div className="lt-card-code">FULL TEST</div>
-                    <span className={`lt-card-status${!resumable && attempted ? ' is-done' : ''}`}>
-                      {cardCopy.statusLabel}
-                    </span>
+                    {historyUnavailable ? null : (
+                      <span className={`lt-card-status${!resumable && attempted ? ' is-done' : ''}`}>
+                        {cardCopy.statusLabel}
+                      </span>
+                    )}
                   </div>
                   <h3 className="lt-card-title">{test.title}</h3>
                   <div className="lt-card-facts" aria-label="Cấu trúc đề thi">
@@ -277,9 +295,12 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
                       </span>
                     ) : null}
                     {cardCopy.resumeHint ? <span>{cardCopy.resumeHint}</span> : null}
+                    {needsWiderScreen && !resumable ? (
+                      <span className="lt-card-device">Cần máy tính hoặc máy tính bảng xoay ngang</span>
+                    ) : null}
                     {test.submittedAttemptCount > 0 ? (
                       <span><strong>{test.submittedAttemptCount}</strong> lượt làm</span>
-                    ) : !cardCopy.resumeHint ? (
+                    ) : !cardCopy.resumeHint && !historyUnavailable ? (
                       <span>Chưa làm</span>
                     ) : null}
                   </div>
@@ -288,7 +309,7 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
                       className="lt-card-cta"
                       href={admitCorePlayer('listening_test', { id: test.id, from: 'full' })}
                     >
-                      {resumable ? cardCopy.ctaLabel : <>{attempted ? 'Làm lại' : 'Bắt đầu test'}</>} <span aria-hidden="true">→</span>
+                      {historyUnavailable ? LISTENING_HISTORY_UNAVAILABLE_CTA : resumable ? cardCopy.ctaLabel : <>{attempted ? 'Làm lại' : 'Bắt đầu test'}</>} <span aria-hidden="true">→</span>
                     </a>
                     <a
                       className="lt-card-cta secondary"
@@ -296,7 +317,7 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
                     >
                       Chép chính tả
                     </a>
-                    {attempted && test.latestAttemptId ? (
+                    {!historyUnavailable && attempted && test.latestAttemptId ? (
                       <a
                         className="lt-card-cta secondary lt-card-cta--review"
                         href={`/listening/review?attempt_id=${encodeURIComponent(test.latestAttemptId)}`}

@@ -5,13 +5,22 @@
 // The page never derives `state`/`banner` itself (FR-019): it reads what
 // `GET /api/student/today` returns and only turns it into copy.
 
+import { enrollHref } from './commerce-model.mjs';
+import { courseLabel } from './course-label.mjs';
 import { normalizeClassAssignment } from './my-class-model.mjs';
 
 const STATES = new Set(['learning', 'first_day', 'order_pending', 'no_course']);
-const BANNERS = new Set(['expiring', 'expired', 'out_of_credits']);
+const BANNERS = new Set(['expiring', 'expired', 'out_of_credits', 'credits_upcoming']);
 const ORDER_STATUSES = new Set(['awaiting_transfer', 'transfer_reported', 'needs_info']);
-const RESUME_KINDS = new Set(['speaking', 'reading', 'listening', 'dictation']);
+const RESUME_KINDS = new Set(['speaking', 'reading', 'listening', 'dictation', 'writing']);
 const RESULT_KINDS = new Set(['writing', 'speaking']);
+const RETURNING_SKILLS = new Set(['speaking', 'reading', 'listening', 'writing']);
+const SKILL_HUBS = {
+  speaking: '/speaking',
+  reading: '/reading',
+  listening: '/listening',
+  writing: '/writing',
+};
 
 function objectOf(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
@@ -81,7 +90,14 @@ function normalizeCredits(value) {
   const klass = countOf(byKind.class);
   if (online !== null) rows.push({ kind: 'online', remaining: online });
   if (klass !== null) rows.push({ kind: 'class', remaining: klass });
-  return { total, rows };
+  const upcomingBalance = countOf(row.upcoming_balance) ?? 0;
+  const upcomingFrom = upcomingBalance > 0 ? textOf(row.upcoming_from) || null : null;
+  const rawBySkill = objectOf(row.by_skill);
+  const bySkill = rawBySkill && countOf(rawBySkill.writing) !== null && countOf(rawBySkill.speaking) !== null
+    ? { writing: countOf(rawBySkill.writing), speaking: countOf(rawBySkill.speaking) }
+    : null;
+  const skillTotal = countOf(row.skill_total);
+  return { total, rows, bySkill, skillTotal, upcomingBalance, upcomingFrom };
 }
 
 function normalizeOrder(value) {
@@ -94,6 +110,66 @@ function normalizeOrder(value) {
     productTitle: textOf(row.product_title) || null,
     supplementBy: textOf(row.supplement_by) || null,
   };
+}
+
+function normalizeAccessItem(value) {
+  const row = objectOf(value);
+  if (!row) return null;
+  return {
+    kind: textOf(row.kind) || null,
+    state: textOf(row.state) || null,
+    title: textOf(row.title) || null,
+    productSlug: textOf(row.product_slug) || null,
+    expiresAt: textOf(row.expires_at) || null,
+    daysLeft: countOf(row.days_left),
+    canRenew: row.can_renew === true,
+  };
+}
+
+function normalizeReturning(value) {
+  const row = objectOf(value);
+  const daysAway = countOf(row?.days_away);
+  const lastDay = textOf(row?.last_day);
+  if (!row || daysAway === null || daysAway < 7 || !lastDay) return null;
+  const rawLast = objectOf(row.last);
+  let last = null;
+  if (rawLast && RETURNING_SKILLS.has(rawLast.skill) && textOf(rawLast.title)) {
+    last = {
+      skill: rawLast.skill,
+      title: textOf(rawLast.title),
+      reviewHref: safePath(rawLast.review_href),
+    };
+  }
+  return { daysAway, lastDay, last };
+}
+
+function isDegraded(degraded, key) {
+  if (degraded instanceof Set) return degraded.has(key);
+  if (Array.isArray(degraded)) return degraded.includes(key);
+  return false;
+}
+
+/**
+ * Single next-step CTA for returning learners (TODAY-RETURNING-1 / D-235):
+ * assigned[0] -> resume[0] -> next_lesson -> skill hub of last.skill (or /practice).
+ */
+export function returningNextAction(today) {
+  const assigned = listOf(today?.assigned);
+  if (!isDegraded(today?.degraded, 'assigned') && assigned.length > 0) {
+    return { kind: 'assigned', label: 'Làm bài được giao', item: assigned[0] };
+  }
+  const resume = listOf(today?.resume);
+  if (resume.length > 0 && resume[0]?.href) {
+    return { kind: 'link', label: 'Tiếp tục bài đang dở', href: resume[0].href };
+  }
+  if (today?.nextLesson?.href) {
+    return { kind: 'link', label: lessonActionCopy(today.nextLesson), href: today.nextLesson.href };
+  }
+  const skill = today?.returning?.last?.skill;
+  if (skill && SKILL_HUBS[skill]) {
+    return { kind: 'link', label: `Luyện ${skill[0].toUpperCase()}${skill.slice(1)}`, href: SKILL_HUBS[skill] };
+  }
+  return { kind: 'link', label: 'Luyện tập', href: '/practice' };
 }
 
 function normalizeRepeatError(value) {
@@ -159,6 +235,8 @@ export function normalizeToday(value) {
   return {
     name: textOf(objectOf(row.student)?.name),
     state: row.state,
+    // null when an older backend does not send it: keep the class copy.
+    hasClass: typeof row.has_class === 'boolean' ? row.has_class : null,
     banner: row.banner ?? null,
     nextLesson,
     completedCourse: nextLesson ? null : normalizeCompletedCourse(row.completed_course),
@@ -167,6 +245,7 @@ export function normalizeToday(value) {
     dueLater: countOf(row.assigned_due_later) ?? 0,
     overdueOld: countOf(row.assigned_overdue_old) ?? 0,
     resume: listOf(row.resume).map(normalizeResume).filter(Boolean),
+    access: listOf(row.access).map(normalizeAccessItem).filter(Boolean),
     credits: normalizeCredits(row.credits),
     orders: listOf(row.orders_open).map(normalizeOrder).filter(Boolean),
     goal: normalizeGoal(row.goal),
@@ -174,6 +253,7 @@ export function normalizeToday(value) {
     seenCursor: textOf(cursor?.seen_until) && textOf(cursor?.seen_key)
       ? { seen_until: textOf(cursor.seen_until), seen_key: textOf(cursor.seen_key) } : null,
     repeatError: normalizeRepeatError(row.repeat_error),
+    returning: normalizeReturning(row.returning),
     trialTodayLeft: countOf(row.trial_today_left),
     mockExams: listOf(row.mock_exams).map(normalizeMockExam).filter(Boolean),
     degraded: new Set(degraded),
@@ -189,6 +269,22 @@ export function todayCount(today) {
 export function headingCopy(name, count) {
   const who = name || 'bạn';
   return count > 0 ? `Chào ${who}. Hôm nay bạn có ${count} việc.` : 'Hôm nay không có bài đến hạn.';
+}
+
+/**
+ * TODAY-V2-DEGRADED-HEADING-1 (D-631): the heading claims a count, or "nothing
+ * due", only when the work behind it was read. A failed assigned list, or a
+ * failed course read without a next lesson, greets the learner instead.
+ */
+export function todayHeading(today) {
+  const unread = today.degraded.has('assigned')
+    || (today.degraded.has('course_state') && !today.nextLesson);
+  return unread ? greetingCopy(today.name) : headingCopy(today.name, todayCount(today));
+}
+
+/** The heading with no claim about today's work. */
+export function greetingCopy(name) {
+  return `Chào ${name || 'bạn'}.`;
 }
 
 /** FR-070: "Mục tiêu 6.5 · còn 17 tuần tới ngày thi", or just the target. */
@@ -224,6 +320,20 @@ export function creditRows(credits) {
   return [{ kind: 'total', remaining: credits.total, label: 'Lượt chấm AI còn' }];
 }
 
+/**
+ * D-311 / CREDIT-BALANCE-BY-SKILL-1: scope line for Today's shared credit card.
+ * Single skill → "N lượt Writing" / "N lượt Speaking"; multiple → "N lượt (tổng)".
+ */
+export function creditTotalLabel(credits) {
+  if (!credits || !Number.isInteger(credits.total) || credits.total <= 0) return null;
+  const bySkill = credits.bySkill;
+  if (!bySkill || !Number.isInteger(bySkill.writing) || !Number.isInteger(bySkill.speaking)) return null;
+  if (bySkill.writing === credits.total && bySkill.speaking === 0) return `${credits.total} lượt Writing`;
+  if (bySkill.speaking === credits.total && bySkill.writing === 0) return `${credits.total} lượt Speaking`;
+  if (bySkill.writing > 0 && bySkill.speaking > 0) return `${credits.total} lượt (tổng)`;
+  return null;
+}
+
 /** True when the class source is present (class wording under the number). */
 export function hasClassCredits(credits) {
   return Boolean(credits?.rows.some((row) => row.kind === 'class'));
@@ -243,14 +353,118 @@ const VN_DATE = new Intl.DateTimeFormat('vi-VN', {
   timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric',
 });
 
+const VN_DAY_MONTH = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit',
+});
+
 /** dd/mm/yyyy in Vietnam time; null for an unreadable value. */
 export function vnDateCopy(value) {
   const time = Date.parse(textOf(value));
   return Number.isFinite(time) ? VN_DATE.format(new Date(time)) : null;
 }
 
+/** dd/mm in Vietnam time (`Asia/Ho_Chi_Minh`); null for an unreadable value. */
+export function vnDayMonthCopy(value) {
+  const raw = textOf(value);
+  const normalized = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00+07:00` : raw;
+  const time = Date.parse(normalized);
+  if (!Number.isFinite(time)) return null;
+  const parts = VN_DAY_MONTH.formatToParts(new Date(time));
+  const day = parts.find((p) => p.type === 'day')?.value;
+  const month = parts.find((p) => p.type === 'month')?.value;
+  return day && month ? `${day}/${month}` : null;
+}
+
+function parseExpiryMs(value) {
+  const raw = textOf(value);
+  if (!raw) return Number.POSITIVE_INFINITY;
+  const normalized = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00+07:00` : raw;
+  const time = Date.parse(normalized);
+  return Number.isFinite(time) ? time : Number.POSITIVE_INFINITY;
+}
+
+/** Headline copy for `credits_upcoming` banner (RENEW-CREDITS-USABLE-FROM-1 / D-285). */
+export function creditsUpcomingCopy(credits) {
+  const count = countOf(credits?.upcomingBalance) ?? 0;
+  const from = vnDayMonthCopy(credits?.upcomingFrom);
+  if (count > 0 && from) return `Lượt của kỳ mới (${count}) dùng được từ ${from}.`;
+  if (count > 0) return `Lượt của kỳ mới (${count}) chưa tới ngày bắt đầu.`;
+  if (from) return `Lượt của kỳ mới dùng được từ ${from}.`;
+  return 'Lượt của kỳ mới chưa tới ngày bắt đầu.';
+}
+
+/**
+ * Derive headline, body copy, and optional renewal href for `expiring` / `expired`
+ * banners (TODAY-ACCESS-RENEW-1 / D-273). Returns `null` when `'access'` is in
+ * `degraded` or `banner` is not an expiry banner.
+ */
+export function accessBannerView(today) {
+  if (!today || today.degraded?.has('access')) return null;
+  if (today.banner !== 'expiring' && today.banner !== 'expired') return null;
+
+  const online = listOf(today.access).filter(
+    (item) => item && item.kind === 'online' && item.state !== 'revoked' && item.title,
+  );
+
+  let candidates;
+  if (today.banner === 'expiring') {
+    const renewable = online.filter((item) => item.state !== 'expired' && item.canRenew);
+    candidates = renewable.length > 0
+      ? renewable
+      : online.filter((item) => item.state !== 'expired');
+  } else {
+    candidates = online.filter((item) => item.state === 'expired');
+  }
+
+  const body = today.banner === 'expiring'
+    ? 'Đăng ký lại trước ngày hết hạn để giữ tiến độ và lượt chấm.'
+    : 'Đăng ký lại để học tiếp bài trong lộ trình.';
+
+  if (!candidates.length) {
+    return {
+      headline: today.banner === 'expiring'
+        ? 'Khoá học của bạn sắp hết hạn.'
+        : 'Khoá học của bạn đã hết hạn.',
+      body,
+      renewHref: null,
+    };
+  }
+
+  const hasRenewAction = (item) => Boolean(item.canRenew && item.state !== 'revoked' && item.productSlug);
+  const sorted = [...candidates].sort((a, b) => {
+    const aCan = hasRenewAction(a) ? 0 : 1;
+    const bCan = hasRenewAction(b) ? 0 : 1;
+    if (aCan !== bCan) return aCan - bCan;
+    return parseExpiryMs(a.expiresAt) - parseExpiryMs(b.expiresAt);
+  });
+  const primary = sorted[0];
+  const extraCount = sorted.length - 1;
+  const more = extraCount > 0 ? ` và ${extraCount} khoá khác` : '';
+  const date = vnDayMonthCopy(primary.expiresAt);
+  const label = courseLabel(primary.title, { capital: true });
+
+  let headline;
+  if (today.banner === 'expiring') {
+    const days = primary.daysLeft !== null ? ` (còn ${primary.daysLeft} ngày)` : '';
+    headline = date
+      ? `${label} hết hạn ngày ${date}${days}${more}.`
+      : `${label} sắp hết hạn${days}${more}.`;
+  } else {
+    headline = date
+      ? `${label} đã hết hạn ngày ${date}${more}.`
+      : `${label} đã hết hạn${more}.`;
+  }
+
+  const renewHref = primary.canRenew && primary.state !== 'revoked' && primary.productSlug
+    ? enrollHref(primary.productSlug, true)
+    : null;
+
+  return { headline, body, renewHref };
+}
+
 const RESUME_LABELS = {
   speaking: 'Speaking', reading: 'Reading', listening: 'Listening', dictation: 'Chép chính tả',
+  writing: 'Writing · bản nháp',
 };
 
 export function resumeKindCopy(kind) {
@@ -314,7 +528,7 @@ export function hasAssignedWork(today) {
 
 /**
  * True when a learning/first_day screen has no course lesson, completed
- * course, or assigned work (and assigned data itself is not degraded), so the
+ * course, or assigned work (and neither assigned nor course data is degraded), so the
  * empty-day navigation fallback should appear.
  */
 export function emptyDay(today) {
@@ -325,5 +539,18 @@ export function emptyDay(today) {
     && !today.completedCourse
     && !hasAssignedWork(today)
     && !today.degraded?.has('assigned')
+    // A failed lesson/progress read is not "no lesson" (D-337 HOLD).
+    && !today.degraded?.has('course_state')
   );
+}
+
+/**
+ * TODAY-ONLINE-NO-LESSONS-1 (D-337): an empty day for a learner with no class
+ * and a live online course (active or expiring) reads as "the course has no
+ * new lesson yet", not as missing class homework.
+ */
+export function emptyDayOnlineOnly(today) {
+  return emptyDay(today)
+    && today.hasClass === false
+    && listOf(today.access).some((item) => item?.kind === 'online' && (item.state === 'active' || item.state === 'expiring'));
 }

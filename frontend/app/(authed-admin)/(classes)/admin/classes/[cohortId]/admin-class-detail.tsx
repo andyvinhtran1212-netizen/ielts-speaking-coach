@@ -4,7 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import Link from 'next/link';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import { ClassGrantExtraDialog } from '@/components/admin/class-grant-extra-dialog';
 import { ClassRepeatErrorsBlock, fetchTimedApiGet } from '@/components/admin/class-repeat-errors-block';
+import { ClassSpeakingBoards } from '@/components/admin/class-speaking-boards';
+import { CREDIT_METERING_NOTE } from '@/lib/admin-class-grant-extra-model.mjs';
 import { getAdminCourses } from '@/lib/admin-courses-api';
 import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
 import {
@@ -14,6 +17,9 @@ import {
   mergeSelectedStudentOption,
 } from '@/lib/admin-student-search.mjs';
 import {
+  buildUnsubmittedReminder,
+  formatLateJoinerAssignBanner,
+  isProgressHomeworkComplete,
   latestSkillActivity,
   lessonDraft,
   normalizeCourseOptions,
@@ -113,7 +119,7 @@ function EmptyState({ title, text, action }: { title: string; text: string; acti
   return <div className="acd-state"><strong>{title}</strong><span>{text}</span>{action}</div>;
 }
 
-export function AdminClassDetail({ cohortId }: { cohortId: string }) {
+export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: string; frameV2?: boolean }) {
   const profile = useAdminProfile();
   const [tab, setTab] = useState<DetailTab>('roster');
   const [roster, setRoster] = useState<RosterPayload | null>(null);
@@ -127,6 +133,7 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
   const [banner, setBanner] = useState<Banner>(null);
   const [busy, setBusy] = useState(false);
   const [cohortDraft, setCohortDraft] = useState<CohortDraft | null>(null);
+  const [grantExtraOpen, setGrantExtraOpen] = useState(false);
   const [memberPicker, setMemberPicker] = useState(false);
   const [students, setStudents] = useState<StudentOption[]>([]);
   const [studentSearch, setStudentSearch] = useState('');
@@ -142,8 +149,11 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
   const [progress, setProgress] = useState<ProgressPayload | null>(null);
   const [progressLoading, setProgressLoading] = useState(false);
   const [progressError, setProgressError] = useState<string | null>(null);
+  const [lastProgressFetchedAt, setLastProgressFetchedAt] = useState<Date | null>(null);
   const [progressSort, setProgressSort] = useState<'default' | 'missing_desc' | 'activity_desc' | 'activity_asc'>('default');
   const [progressFilter, setProgressFilter] = useState<'all' | 'unsubmitted'>('all');
+  const [reminderCopyStatus, setReminderCopyStatus] = useState<string | null>(null);
+  const [reminderFallbackText, setReminderFallbackText] = useState<string | null>(null);
   const [homeworkRefreshKey, setHomeworkRefreshKey] = useState(0);
   const [markingAssignment, setMarkingAssignment] = useState<SubmissionAssignment | null>(null);
   const [markingStudent, setMarkingStudent] = useState<SubmissionStudent | null>(null);
@@ -230,6 +240,7 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
       const value = await window.api.get<unknown>(`/admin/cohorts/${encodeURIComponent(cohortId)}/progress`);
       if (requestId !== progressSequence.current) return false;
       setProgress(normalizeProgressPayload(value) as ProgressPayload);
+      setLastProgressFetchedAt(new Date());
       setProgressLoading(false);
       return true;
     } catch (caught) {
@@ -241,8 +252,9 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
   }, [cohortId]);
 
   useEffect(() => {
-    setRoster(null); setRepeatErrors(null); setLessons(null); setProgress(null); setBanner(null); setHomeworkRefreshKey(0); setMarkingAssignment(null); setMarkingStudent(null); setStudentWorkSubject(null); setStudentWorkReturn(null);
+    setRoster(null); setRepeatErrors(null); setLessons(null); setProgress(null); setBanner(null); setGrantExtraOpen(false); setHomeworkRefreshKey(0); setMarkingAssignment(null); setMarkingStudent(null); setStudentWorkSubject(null); setStudentWorkReturn(null);
     setRosterError(null); setCoursesError(null); setLessonsError(null); setProgressError(null);
+    setLastProgressFetchedAt(null);
     setLessonsLoading(false); setProgressLoading(false);
     setSearch(''); setAccount('all');
     setProgressSort('default'); setProgressFilter('all');
@@ -307,8 +319,46 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
   }, [roster?.cohort.name]);
 
   const members = roster?.members || [];
+  const activeMemberIds = useMemo(
+    () => (roster ? new Set(roster.members.map((member) => member.student_id)) : null),
+    [roster],
+  );
   const visibleMembers = useMemo(() => selectRoster(members, { search, account }) as Member[], [members, search, account]);
   const visibleProgress = useMemo(() => selectProgressRows(progress?.students, { sort: progressSort, filter: progressFilter }) as ProgressRow[], [progress?.students, progressSort, progressFilter]);
+  const unsubmittedReminder = useMemo(
+    () => (progressFilter === 'unsubmitted' && !progressLoading && isProgressHomeworkComplete(progress, progressError)
+      ? buildUnsubmittedReminder(roster?.cohort.name || '', visibleProgress, { now: lastProgressFetchedAt ?? undefined })
+      : { text: '', count: 0 }),
+    [lastProgressFetchedAt, progress, progressError, progressFilter, progressLoading, roster?.cohort.name, visibleProgress],
+  );
+  const canCopyReminder = !progressLoading && unsubmittedReminder.count >= 1 && Boolean(unsubmittedReminder.text);
+
+  useEffect(() => {
+    setReminderCopyStatus(null);
+    setReminderFallbackText(null);
+  }, [cohortId, tab, progressFilter, progressSort, progress, progressError, progressLoading, lastProgressFetchedAt]);
+
+  const copyUnsubmittedReminder = async () => {
+    if (!canCopyReminder || busy || progressLoading || progressError) return;
+    const scopeAtStart = scopeRef.current;
+    const payload = unsubmittedReminder;
+    if (!payload.text || payload.count < 1) return;
+    setReminderCopyStatus(null);
+    setReminderFallbackText(null);
+    try {
+      const writeText = navigator?.clipboard?.writeText;
+      if (typeof writeText !== 'function') {
+        setReminderFallbackText(payload.text);
+        return;
+      }
+      await writeText.call(navigator.clipboard, payload.text);
+      if (scopeRef.current !== scopeAtStart) return;
+      setReminderCopyStatus(`Đã chép ${payload.count} học viên`);
+    } catch {
+      if (scopeRef.current !== scopeAtStart) return;
+      setReminderFallbackText(payload.text);
+    }
+  };
   const summary = useMemo(() => rosterSummary(members), [members]);
   const course = courses.find((item) => item.id === roster?.cohort.course_id) || null;
   const selectedStudentRow = students.find((student) => student.id === selectedStudent) || null;
@@ -329,6 +379,14 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
     url.searchParams.delete('assignment_id');
     url.searchParams.delete('student_id');
     window.history.replaceState({}, '', url);
+  };
+
+  const openProgressFromRoster = () => {
+    if (busy) return;
+    setProgressSort('activity_asc');
+    setProgressFilter('all');
+    selectTab('progress');
+    window.requestAnimationFrame(() => document.getElementById('acx-tab-progress')?.focus());
   };
 
   const openSubmissions = useCallback((assignment: ClassAssignment) => {
@@ -428,6 +486,7 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
     progressSequence.current += 1;
     setProgress(null);
     setProgressError(null);
+    setLastProgressFetchedAt(null);
     setProgressLoading(false);
     if (tab === 'progress') void loadProgress();
   };
@@ -524,14 +583,14 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
     if (!selectedStudent || busy) return;
     setBusy(true); setStudentsError('');
     try {
-      await window.api.post(`/admin/cohorts/${encodeURIComponent(cohortId)}/students`, { student_id: selectedStudent });
+      const result = await window.api.post(`/admin/cohorts/${encodeURIComponent(cohortId)}/students`, { student_id: selectedStudent });
       const canonical = await loadOverview(true);
       studentSearchSequence.current += 1;
       if (studentSearchTimer.current) { clearTimeout(studentSearchTimer.current); studentSearchTimer.current = null; }
       selectedStudentRowRef.current = null;
       setMemberPicker(false); setSelectedStudent(''); invalidateProgress();
       setBanner(canonical
-        ? { kind: 'success', text: 'Đã thêm học viên vào lớp; các lớp đang học khác được giữ nguyên.' }
+        ? (formatLateJoinerAssignBanner('Đã thêm học viên vào lớp; các lớp đang học khác được giữ nguyên.', result) as Banner)
         : { kind: 'error', text: 'Đã xếp lớp nhưng chưa đọc lại được sổ điểm danh chuẩn.' });
     } catch (caught) { setStudentsError(messageOf(caught)); }
     finally { setBusy(false); }
@@ -612,6 +671,8 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
         <div className="acx-hero-actions">
           <button className="adm-btn-secondary" type="button" onClick={() => void refreshCurrent()} disabled={busy || rosterLoading || lessonsLoading || progressLoading}>Tải lại</button>
           <button className="adm-btn-secondary" type="button" onClick={openCohortEditor} disabled={busy}>Sửa thông tin lớp</button>
+          <button className="adm-btn-secondary" type="button" onClick={() => setGrantExtraOpen(true)} disabled={busy}>Cấp thêm lượt…</button>
+          <small className="acx-hero-grant-note">{CREDIT_METERING_NOTE}</small>
         </div>
       </header>
 
@@ -631,6 +692,7 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
           key={repeatErrors.cohort_id}
           payload={repeatErrors}
           profileAction={{ kind: 'link' }}
+          frameV2={frameV2}
         />
       )}
 
@@ -658,12 +720,17 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
             <Field label="Tài khoản"><select value={account} onChange={(event) => setAccount(event.target.value)} disabled={busy}><option value="all">Tất cả</option><option value="activated">Đã kích hoạt</option><option value="unactivated">Chưa kích hoạt</option></select></Field>
             <span>{visibleMembers.length.toLocaleString('vi-VN')} / {members.length.toLocaleString('vi-VN')} học viên</span>
           </div>
+          <p className="acx-roster-progress-note">
+            <button type="button" className="acx-roster-progress-link" onClick={openProgressFromRoster} disabled={busy}>
+              Xem lần học gần nhất của cả 4 kỹ năng ở tab Tiến độ
+            </button>
+          </p>
           {!members.length ? <EmptyState title="Lớp chưa có học viên" text="Thêm hồ sơ học viên đã có để bắt đầu vận hành lớp." /> : !visibleMembers.length ? <EmptyState title="Không có học viên khớp bộ lọc" text="Thử đổi từ khoá hoặc trạng thái tài khoản." /> : (
-            <div className="acd-table-scroll" tabIndex={0} role="region" aria-label="Bảng sổ điểm danh, có thể cuộn ngang"><table className="acd-table acx-roster-table"><thead><tr><th>Học viên</th><th>Mã HV</th><th>Phiên nói</th><th>Hoạt động gần nhất</th><th>Chi phí AI</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>
+            <div className="acd-table-scroll" tabIndex={0} role="region" aria-label="Bảng sổ điểm danh, có thể cuộn ngang"><table className="acd-table acx-roster-table"><thead><tr><th>Học viên</th><th>Mã HV</th><th>Phiên nói (xong / mở)</th><th title="Tính lúc bắt đầu phiên, kể cả phiên chưa xong">Phiên nói gần nhất</th><th>Chi phí AI</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>
               {visibleMembers.map((member) => <tr key={member.student_id}>
                 <td><div className="acx-person"><strong>{member.name}</strong><span className={member.user_id ? 'is-active' : 'is-warning'}>{member.user_id ? 'Đã kích hoạt' : 'Chưa kích hoạt'}</span></div></td>
                 <td><code>{member.student_code || '—'}</code></td>
-                <td>{member.sessions == null ? <span className="acd-unknown">Không đọc được</span> : member.sessions.toLocaleString('vi-VN')}</td>
+                <td>{member.sessions == null ? <span className="acd-unknown">Không đọc được</span> : `Phiên nói: ${member.sessions_completed == null ? '—' : member.sessions_completed.toLocaleString('vi-VN')} xong / ${member.sessions.toLocaleString('vi-VN')} đã mở`}</td>
                 <td>{formatActivity(member.last_active)}</td><td>{formatMoney(member.ai_cost_usd)}</td>
                 <td><div className="acx-row-actions"><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => openStudentWork({ student_id: member.student_id, name: member.name, student_code: member.student_code, user_id: member.user_id })} disabled={busy}>Xem bài</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setConfirm({ kind: 'remove-member', member })} disabled={busy}>Gỡ khỏi lớp</button></div></td>
               </tr>)}
@@ -674,7 +741,10 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
 
       {tab === 'progress' && (
         <section id="acx-panel-progress" className="acd-workspace" role="tabpanel" aria-labelledby="acx-tab-progress">
-          <div className="acx-section-head"><div><p className="acd-eyebrow">Tín hiệu cần hành động</p><h2>Tiến độ 4 kỹ năng</h2><p>Mỗi ô giữ riêng trạng thái chưa có dữ liệu và không đọc được dữ liệu.</p></div></div>
+          <div className="acx-section-head">
+            <div><p className="acd-eyebrow">Tín hiệu cần hành động</p><h2>Tiến độ 4 kỹ năng</h2><p>Mỗi ô giữ riêng trạng thái chưa có dữ liệu và không đọc được dữ liệu.</p></div>
+            <button className="adm-btn-secondary" type="button" onClick={() => void loadProgress()} disabled={busy || progressLoading}>Làm mới tiến độ</button>
+          </div>
           {progressError && <div className={progress ? 'acd-warning' : 'acd-state is-error'} role="alert"><strong>Không đọc được tiến độ mới nhất</strong><span>{progressError}{progress ? ' Bảng dưới đây là ảnh chụp lần tải trước.' : ''}</span><button className="adm-btn-secondary" type="button" onClick={() => void loadProgress()} disabled={busy || progressLoading}>Thử lại</button></div>}
           {progress?.degraded.length ? <div className="acd-warning" role="alert">{progress.degraded.includes('homework_stale') && 'Cột bài tập có thể chưa cập nhật một số bài nộp mới nhất. '}{progress.degraded.filter((item) => item !== 'homework_stale').length > 0 && `Không đọc được: ${progress.degraded.filter((item) => item !== 'homework_stale').join(', ')}.`}</div> : null}
           {progressLoading && !progress ? <EmptyState title="Đang tính tiến độ…" text="Đang đối chiếu dữ liệu bốn kỹ năng và sổ bài tập." /> : progress && !progress.students.length ? <EmptyState title="Chưa có dữ liệu tiến độ" text="Lớp chưa có học viên trong sổ điểm danh." /> : progress ? (
@@ -684,6 +754,41 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
                 <Field label="Bài tập"><select value={progressFilter} onChange={(event) => setProgressFilter(event.target.value as 'all' | 'unsubmitted')} disabled={busy}><option value="all">Tất cả học viên</option><option value="unsubmitted">Chưa nộp bài</option></select></Field>
                 <span>{visibleProgress.length.toLocaleString('vi-VN')} / {progress.students.length.toLocaleString('vi-VN')} học viên</span>
               </div>
+              {canCopyReminder && (
+                <div className="acx-lesson-summary acx-reminder-bar">
+                  <div className="acx-reminder-actions">
+                    <button
+                      className="adm-btn-secondary"
+                      type="button"
+                      onClick={() => void copyUnsubmittedReminder()}
+                      disabled={busy}
+                    >
+                      Sao chép tin nhắc
+                    </button>
+                    {reminderCopyStatus && <strong role="status">{reminderCopyStatus}</strong>}
+                  </div>
+                  <span>Không gồm học viên chưa kích hoạt tài khoản.</span>
+                </div>
+              )}
+              {canCopyReminder && reminderFallbackText !== null && (
+                <div className="acd-state acx-reminder-fallback">
+                  <strong>Không thể tự sao chép vào bảng nhớ tạm</strong>
+                  <span>Hãy chọn và sao chép nội dung tin nhắc bên dưới:</span>
+                  <textarea
+                    className="acx-reminder-textarea"
+                    aria-label="Nội dung tin nhắc chưa nộp bài"
+                    readOnly
+                    rows={Math.min(10, Math.max(3, reminderFallbackText.split('\n').length))}
+                    value={reminderFallbackText}
+                    onFocus={(event) => event.currentTarget.select()}
+                  />
+                  <div className="acx-reminder-fallback-actions">
+                    <button className="adm-btn-secondary" type="button" onClick={() => setReminderFallbackText(null)}>
+                      Đóng khung sao chép
+                    </button>
+                  </div>
+                </div>
+              )}
               {!visibleProgress.length ? (
                 progressFilter === 'unsubmitted' && (progressError || progress.degraded.includes('homework') || progress.degraded.includes('homework_stale') || progress.students.every((row) => row.homework == null)) ? (
                   <EmptyState
@@ -720,6 +825,7 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
               )}
             </>
           ) : null}
+          <ClassSpeakingBoards cohortId={cohortId} activeMemberIds={activeMemberIds} />
         </section>
       )}
 
@@ -819,6 +925,15 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
           {lessonEditor?.error && <div className="acd-inline-error" role="alert">{lessonEditor.error}</div>}
         </form>
       </Dialog>
+
+      <ClassGrantExtraDialog
+        open={grantExtraOpen}
+        cohortId={cohortId}
+        cohortName={roster?.cohort.name || ''}
+        members={members}
+        onClose={() => setGrantExtraOpen(false)}
+        onGranted={(summaryText) => setBanner({ kind: 'success', text: summaryText })}
+      />
 
       <Dialog open={Boolean(confirm)} title={confirm?.kind === 'remove-member' ? 'Gỡ học viên khỏi lớp?' : 'Xóa buổi học?'} description={confirm?.kind === 'remove-member' ? <>Gỡ <strong>{confirm.member.name}</strong> khỏi sổ điểm danh. Tài khoản và lịch sử không bị xóa.</> : confirm?.kind === 'delete-lesson' ? <>Xóa <strong>{confirm.lesson.title}</strong>. Bài tập đã gắn vẫn tồn tại nhưng không còn liên kết buổi.</> : undefined} busy={busy} onClose={() => setConfirm(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setConfirm(null)} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="button" onClick={() => { if (confirm?.kind === 'remove-member') void removeMember(confirm.member); if (confirm?.kind === 'delete-lesson') void deleteLesson(confirm.lesson); }} disabled={busy}>{confirm?.kind === 'remove-member' ? 'Gỡ khỏi lớp' : 'Xóa buổi học'}</button></>} />
     </main>

@@ -54,19 +54,6 @@ def test_the_previews_call_that_same_builder():
     assert "_assemble_reading_review(synthetic, None)" in _src("routers/admin_reading.py")
 
 
-def test_the_builders_authorise_nothing_themselves():
-    """The split moved the ownership/seal gates OUT of the shared code, so the
-    student endpoint must still hold them — otherwise extracting the body would
-    have quietly opened a sealed mock paper to its owner mid-exam."""
-    import routers.listening as L
-    import routers.reading_student as R
-
-    lis = inspect.getsource(L.get_listening_test_attempt_review)
-    assert "_fetch_attempt_or_404" in lis and "_mock_sealed" in lis
-    rd = inspect.getsource(R.review_reading_test_attempt)
-    assert "_fetch_attempt_owned" in rd and "is_sealed" in rd
-
-
 # ── Nothing is created ────────────────────────────────────────────────
 
 

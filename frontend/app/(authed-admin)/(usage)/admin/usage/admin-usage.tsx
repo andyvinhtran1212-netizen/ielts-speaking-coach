@@ -9,6 +9,7 @@ import {
   formatUsageCost,
   formatUsageCount,
   formatUsageDate,
+  formatUsageSessionsPair,
   normalizeCodeUsagePayload,
   normalizeUsageUsersPayload,
   sortUsageRows,
@@ -20,7 +21,7 @@ import type { CodeUsagePayload, UsageUser, UsageUsersPayload } from './admin-usa
 
 const SORTS = [
   ['sessions', 'Nhiều phiên nhất'],
-  ['last_active', 'Hoạt động gần nhất'],
+  ['last_active', 'Phiên nói gần nhất'],
   ['ai_cost_usd', 'Chi phí AI cao nhất'],
   ['name', 'Tên A–Z'],
 ] as const;
@@ -40,12 +41,12 @@ function UsageTable({ rows }: { rows: UsageUser[] }) {
   return (
     <div className="aus-table-wrap">
       <table className="aus-table">
-        <thead><tr><th>Người dùng</th><th>Vai trò</th><th>Tổng phiên</th><th>Hoạt động gần nhất</th><th>Chi phí AI ước tính</th></tr></thead>
+        <thead><tr><th>Người dùng</th><th>Vai trò</th><th>Phiên nói (xong / mở)</th><th title="Tính lúc bắt đầu phiên, kể cả phiên chưa xong">Phiên nói gần nhất</th><th>Chi phí AI ước tính</th></tr></thead>
         <tbody>{rows.map((row) => <tr key={row.userId}>
           <td data-label="Người dùng"><span className="aus-mobile-label">Người dùng</span><div className="aus-person"><strong>{usageUserLabel(row)}</strong>{row.name && row.email && <span>{row.email}</span>}<code>{row.userId}</code></div></td>
           <td data-label="Vai trò"><span className="aus-mobile-label">Vai trò</span><span className="adm-chip">{roleLabel(row.role)}</span></td>
-          <td data-label="Tổng phiên" className={row.sessions == null ? 'is-unknown' : 'is-number'}><span className="aus-mobile-label">Tổng phiên</span>{formatUsageCount(row.sessions)}</td>
-          <td data-label="Hoạt động gần nhất" className={row.sessions == null ? 'is-unknown' : ''}><span className="aus-mobile-label">Hoạt động gần nhất</span>{row.sessions == null ? 'Không đọc được' : row.lastActive ? formatUsageDate(row.lastActive) : 'Chưa có phiên'}</td>
+          <td data-label="Phiên nói (xong / mở)" className={row.sessions == null ? 'is-unknown' : 'is-number'}><span className="aus-mobile-label">Phiên nói (xong / mở)</span>{row.sessions == null ? '—' : `Phiên nói: ${formatUsageSessionsPair(row.sessionsCompleted, row.sessions)}`}</td>
+          <td data-label="Phiên nói gần nhất" className={row.sessions == null ? 'is-unknown' : ''}><span className="aus-mobile-label">Phiên nói gần nhất</span>{row.sessions == null ? 'Không đọc được' : row.lastActive ? formatUsageDate(row.lastActive) : 'Chưa có phiên'}</td>
           <td data-label="Chi phí AI ước tính" className={row.aiCostUsd == null ? 'is-unknown' : 'is-number'}><span className="aus-mobile-label">Chi phí AI ước tính</span>{row.aiCostUsd == null ? 'Không đọc được' : formatUsageCost(row.aiCostUsd)}</td>
         </tr>)}</tbody>
       </table>
@@ -57,7 +58,9 @@ export function AdminUsage() {
   const profile = useAdminProfile();
   const searchParams = useSearchParams();
   const codeId = searchParams?.get('code_id')?.trim() || '';
-  const scopeKey = `${profile.id}:${codeId || 'all'}`;
+  const dateFrom = searchParams?.get('date_from')?.trim() || '';
+  const dateTo = searchParams?.get('date_to')?.trim() || '';
+  const scopeKey = `${profile.id}:${codeId || 'all'}:${dateFrom}:${dateTo}`;
   const urlQuery = searchParams?.get('q') || '';
   const urlSort = searchParams?.get('sort') || 'sessions';
   const [query, setQuery] = useState(urlQuery);
@@ -73,9 +76,16 @@ export function AdminUsage() {
     setLoading(true);
     setError(null);
     try {
-      const path = codeId
-        ? `/admin/access-codes/${encodeURIComponent(codeId)}/usage`
-        : '/admin/usage/users';
+      const basePath = '/admin/usage/users';
+      let path = basePath;
+      if (codeId) {
+        path = `/admin/access-codes/${encodeURIComponent(codeId)}/usage`;
+      } else if (dateFrom || dateTo) {
+        const params = new URLSearchParams();
+        if (dateFrom) params.set('date_from', dateFrom);
+        if (dateTo) params.set('date_to', dateTo);
+        path = `${basePath}?${params.toString()}`;
+      }
       const value = await window.api.get<unknown>(path);
       const normalized = codeId ? normalizeCodeUsagePayload(value) : normalizeUsageUsersPayload(value);
       if (!normalized) throw new Error('Dữ liệu hoạt động không đúng định dạng.');
@@ -85,7 +95,7 @@ export function AdminUsage() {
     } finally {
       if (requestId === sequence.current) setLoading(false);
     }
-  }, [codeId, scopeKey]);
+  }, [codeId, dateFrom, dateTo, scopeKey]);
 
   useEffect(() => {
     void load();
@@ -117,6 +127,7 @@ export function AdminUsage() {
     users: codePayload.aggregate.assignedUserCount,
     activeUsers: codePayload.aggregate.totalSessions == null ? null : summary.activeUsers,
     sessions: codePayload.aggregate.totalSessions,
+    sessionsCompleted: codePayload.aggregate.totalSessionsCompleted,
     aiCostUsd: codePayload.aggregate.totalAiCostUsd,
     degradedRows: summary.degradedRows,
   } : summary;
@@ -141,7 +152,7 @@ export function AdminUsage() {
         <section className="aus-summary" aria-label="Tổng quan hoạt động">
           <div><span>{codePayload ? 'Đang gắn mã' : 'Tài khoản'}</span><strong>{formatUsageCount(shownSummary.users)}</strong></div>
           <div><span>Đã từng hoạt động</span><strong>{formatUsageCount(shownSummary.activeUsers)}</strong></div>
-          <div><span>Tổng phiên Speaking</span><strong>{formatUsageCount(shownSummary.sessions)}</strong></div>
+          <div><span>Phiên nói (xong / mở)</span><strong>{shownSummary.sessions == null ? '—' : `Phiên nói: ${formatUsageSessionsPair(shownSummary.sessionsCompleted, shownSummary.sessions)}`}</strong></div>
           <div><span>Chi phí AI ước tính</span><strong>{formatUsageCost(shownSummary.aiCostUsd)}</strong></div>
         </section>
 
@@ -151,6 +162,11 @@ export function AdminUsage() {
 
         <section className="aus-directory">
           <div className="aus-directory-head"><div><p>Danh sách</p><h2>{codePayload ? 'Người dùng đang gắn mã' : 'Tất cả tài khoản'}</h2></div><div className="aus-controls"><label>Tìm người dùng<input aria-label="Tìm người dùng" type="search" value={query} onChange={(event) => updateQuery(event.target.value)} placeholder="Tên, email hoặc mã…" /></label><label>Sắp xếp<select aria-label="Sắp xếp" value={sort} onChange={(event) => updateSort(event.target.value)}>{SORTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div></div>
+          {!codePayload && (dateFrom || dateTo) ? (
+            <p className="aus-results" role="status">
+              Đang lọc theo ngày mở phiên: đếm phiên mở và phiên xong trong khoảng ngày đã chọn (hạn mức vẫn tính trên toàn lịch sử).
+            </p>
+          ) : null}
           <p className="aus-results" aria-live="polite">Hiển thị {rows.length} / {payload.rows.length} người dùng</p>
           {rows.length ? <UsageTable rows={rows} /> : <div className="aus-state is-empty"><strong>{payload.rows.length ? 'Không tìm thấy người dùng' : codePayload ? 'Mã chưa có người dùng đang gắn' : 'Chưa có tài khoản nào'}</strong><span>{payload.rows.length ? 'Thử tên, email hoặc mã khác.' : codePayload ? 'Đây là danh sách hiện tại, không phải lịch sử kích hoạt.' : 'Hệ thống chưa trả về tài khoản.'}</span></div>}
         </section>

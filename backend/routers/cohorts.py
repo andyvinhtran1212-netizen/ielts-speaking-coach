@@ -37,6 +37,7 @@ from services.class_service import list_cohorts_basic, list_cohorts_with_rollup
 from services.cohort_progress_aggregator import cohort_progress
 from services.errors import GENERIC_MESSAGE, new_ref
 from services.staff_scope import _teacher_cohorts, resolve_staff_scope, scope_as_instructor
+from services.class_assignment_service import safe_backfill_late_joiner
 from services.class_membership_service import (
     active_students_for_cohort,
     add_student,
@@ -430,7 +431,7 @@ def _archive_preview_sync(cohort_id: str) -> dict:
     return {"cohort_id": cohort_id, "counts": counts}
 
 
-_ZERO_USAGE = {"sessions": 0, "last_active": None, "ai_cost_usd": 0.0}
+_ZERO_USAGE = {"sessions": 0, "sessions_completed": 0, "last_active": None, "ai_cost_usd": 0.0}
 
 
 @router.get("/{cohort_id}/members")
@@ -606,7 +607,8 @@ async def assign_student_to_cohort(
         logger.error("[cohorts] student assignment failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi gán học viên vào lớp. Vui lòng thử lại.") from None
 
-    return {"ok": True, "student_id": body.student_id, "cohort_id": cohort_id}
+    backfill = await safe_backfill_late_joiner(supabase_admin, cohort_id, [body.student_id])
+    return {"ok": True, "student_id": body.student_id, "cohort_id": cohort_id, **backfill}
 
 
 class BulkAssignStudentsRequest(BaseModel):
@@ -658,7 +660,8 @@ async def bulk_assign_students_to_cohort(
         logger.error("[cohorts] bulk student assignment failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi gán học viên vào lớp. Vui lòng thử lại.") from None
 
-    return {"ok": True, "cohort_id": cohort_id, "assigned": assigned}
+    backfill = await safe_backfill_late_joiner(supabase_admin, cohort_id, body.student_ids)
+    return {"ok": True, "cohort_id": cohort_id, "assigned": assigned, **backfill}
 
 
 @router.delete("/{cohort_id}/students/{student_id}", status_code=204)

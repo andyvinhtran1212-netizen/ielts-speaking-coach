@@ -1,0 +1,103 @@
+.card {
+  background: var(--av-surface-card);
+  border: 1px solid var(--av-border-subtle);
+  border-radius: var(--av-radius-lg, 1rem);
+  padding: 1.25rem;
+  margin-bottom: 2.5rem;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.375rem 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.title {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 700;
+  color: var(--av-text-primary);
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--av-border-subtle);
+}
+
+.row:first-child {
+  border-top: 0;
+  padding-top: 0.25rem;
+}
+
+.row:last-child {
+  padding-bottom: 0;
+}
+
+.body {
+  display: flex;
+  flex: 1 1 16rem;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.meta {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--av-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.question {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--av-text-secondary, var(--av-text-muted));
+  overflow-wrap: anywhere;
+}
+
+.questionMissing {
+  color: var(--av-text-muted);
+  font-style: italic;
+}
+
+.link {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0.375rem 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--av-primary-border, var(--av-border-default));
+  color: var(--av-primary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--av-primary);
+  outline-offset: 2px;
+}
+
+.note {
+  margin: 0.75rem 0 0;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--av-text-muted);
+}

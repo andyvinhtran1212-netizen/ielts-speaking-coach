@@ -84,7 +84,8 @@ describe('K-D52-S076 AdminListeningContent Vietnamese labels', () => {
     expect(within(table).getByText('Chưa có thẻ chủ đề')).toBeTruthy();
     expect(within(table).getByText('Phần 3 của đề')).toBeTruthy();
     expect(within(table).getByText('Ở test bundle')).toBeTruthy();
-    expect(await within(table).findByText(/0\/4 loại · 0 block · 0\/4 published/)).toBeTruthy();
+    expect(await within(table).findByText(/0\/4 loại · 0 khối · 0\/4 đã phát hành/)).toBeTruthy();
+    expect(within(table).queryByText(/0\/4 published|0 block/)).toBeNull();
     expect(within(table).getByRole('link', { name: 'Chính tả' }).getAttribute('href')).toBe('/admin/listening/segments?content_id=c1');
 
     // Pinned controls and copy remain intact

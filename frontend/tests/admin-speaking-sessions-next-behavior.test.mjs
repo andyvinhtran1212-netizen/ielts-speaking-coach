@@ -10,7 +10,9 @@ import {
   normalizeSpeakingSessionDetail,
   normalizeSpeakingSessionFilters,
   normalizeSpeakingSessionList,
+  normalizeSpeakingSessionView,
   normalizeSummaryRebuild,
+  speakingResponseNeedsRepair,
   speakingSessionSearch,
 } from '../lib/admin-speaking-sessions-model.mjs';
 
@@ -44,6 +46,37 @@ describe('Speaking Sessions native model', () => {
     assert.equal(normalizeSpeakingSessionList({}), null);
   });
 
+  test('preserves resumeActive tri-state (true/false/null) and resumeExpiresAt on list and detail (#111)', () => {
+    const expiry = '2026-08-13T00:00:00Z';
+    const list = normalizeSpeakingSessionList([
+      { ...row, id: 's-true', status: 'in_progress', resume_active: true, resume_expires_at: expiry },
+      { ...row, id: 's-false', status: 'in_progress', resume_active: false, resume_expires_at: expiry },
+      { ...row, id: 's-null', status: 'in_progress', resume_active: null, resume_expires_at: null },
+      { ...row, id: 's-missing', status: 'in_progress' },
+    ]);
+    assert.equal(list.rows[0].resumeActive, true);
+    assert.equal(list.rows[0].resumeExpiresAt, expiry);
+    assert.equal(list.rows[1].resumeActive, false);
+    assert.equal(list.rows[1].resumeExpiresAt, expiry);
+    assert.equal(list.rows[2].resumeActive, null);
+    assert.equal(list.rows[2].resumeExpiresAt, null);
+    assert.equal(list.rows[3].resumeActive, null);
+    assert.equal(list.rows[3].resumeExpiresAt, null);
+
+    const detail = (extra) => normalizeSpeakingSessionDetail({
+      ...row,
+      p1_session_id: null, p2_session_id: null, p3_session_id: null,
+      full_test_siblings_lookup_failed: false,
+      questions: [], responses: [],
+      questions_lookup_failed: false, responses_lookup_failed: false,
+      ...extra,
+    }, 's1');
+    assert.equal(detail({ resume_active: true, resume_expires_at: expiry }).resumeActive, true);
+    assert.equal(detail({ resume_active: false, resume_expires_at: expiry }).resumeActive, false);
+    assert.equal(detail({ resume_active: null }).resumeActive, null);
+    assert.equal(detail({}).resumeActive, null);
+  });
+
   test('normalizes detail, feedback and rejects unsafe audio URL', () => {
     const result = normalizeSpeakingSessionDetail({ ...row, p1_session_id: 's1', p2_session_id: 's2', p3_session_id: 's3', full_test_siblings_lookup_failed: false, questions: [{ id: 'q1', question_text: '<script>x</script>', order_num: 1, cue_card_bullets: ['when you went'], cue_card_reflection: 'and explain why.' }], responses: [{ id: 'r1', question_id: 'q1', transcript: '<img onerror=x>', overall_band: 6, feedback: JSON.stringify({ grammar_issues: ['issue'], sample_answer: 'safe' }), audio_playback_url: 'javascript:alert(1)', audio_storage_path: 'stored', grading_status: 'completed', stt_status: 'completed' }], questions_lookup_failed: false, responses_lookup_failed: false }, 's1');
     assert.equal(result.questions[0].text, '<script>x</script>');
@@ -66,6 +99,23 @@ describe('Speaking Sessions native model', () => {
     assert.equal(normalizeSessionRegrade({ ok: true, partial_failure: false, session_id: 's1', regraded: -1, skipped: 0, failed: 0 }, 's1'), null);
     assert.equal(normalizeSummaryRebuild({ ok: true, sessions: [{ session_id: 's1', ok: true }, { session_id: 's2', ok: false, error: 'x' }] }, ['s1', 's2']).length, 2);
     assert.equal(normalizeSummaryRebuild({ ok: true, sessions: [{ session_id: 's1', ok: true }] }, ['s1', 's2']), null);
+  });
+
+  test('preserves view=class and cohort separately from date filters and detects responses needing repair', () => {
+    const viewState = normalizeSpeakingSessionView({ view: 'class', cohort: ' cohort-9 ' });
+    assert.deepEqual(viewState, { isClassView: true, view: 'class', cohort: 'cohort-9' });
+    assert.deepEqual(normalizeSpeakingSessionView({ view: 'other', cohort: 'cohort-9' }), { isClassView: false, view: '', cohort: '' });
+
+    const filters = normalizeSpeakingSessionFilters({ dateFrom: '2026-08-01' });
+    assert.equal(
+      speakingSessionSearch(filters, 's/1', viewState),
+      'from=2026-08-01&view=class&cohort=cohort-9&session=s%2F1',
+    );
+
+    assert.equal(speakingResponseNeedsRepair({ gradingStatus: 'failed', overallBand: 6.0 }), true);
+    assert.equal(speakingResponseNeedsRepair({ gradingStatus: 'awaiting_budget', overallBand: null }), true);
+    assert.equal(speakingResponseNeedsRepair({ gradingStatus: 'completed', overallBand: 6.5 }), false);
+    assert.equal(speakingResponseNeedsRepair({ gradingStatus: 'pending', overallBand: 6.0 }), false);
   });
 });
 

@@ -70,32 +70,32 @@ await page.getByRole('heading', { name: 'Audit chất lượng toàn bộ kho te
 await page.getByText('Live scan hoàn tất', { exact: true }).waitFor({ timeout: 20_000 });
 check('inventory phân trang đủ canonical total', listOffsets.length === 2 && listOffsets[0] === 0 && listOffsets[1] === 100, JSON.stringify(listOffsets));
 check('scan có đúng một GET cho từng test ban đầu', auditReads.size === 101 && [...auditReads.values()].every((count) => count === 1));
-check('lookup failure hiện riêng, không giả thành clean', await page.locator('.alqa-table').getByText('Lookup failed', { exact: true }).count() === 1 && await page.getByText(/1 test không đọc được audit/).count() === 1);
+check('lookup failure hiện riêng, không giả thành clean', await page.locator('.alqa-table').getByText('Không tra được', { exact: true }).count() === 1 && await page.getByText(/1 test không đọc được audit/).count() === 1);
 check('live error, warning và saved status tách riêng',
-  await page.locator('tr[data-test-id="test-000"] td[data-label="Live structural"]').getByText('1 lỗi', { exact: true }).count() === 1
-  && await page.locator('tr[data-test-id="test-001"] td[data-label="Live structural"]').getByText('2 cảnh báo', { exact: true }).count() === 1
-  && await page.locator('tr[data-test-id="test-003"] td[data-label="Saved full audit"]').getByText('Có lỗi đã lưu', { exact: true }).count() === 1);
+  await page.locator('tr[data-test-id="test-000"] td[data-label="Kiểm tra trực tiếp"]').getByText('1 lỗi', { exact: true }).count() === 1
+  && await page.locator('tr[data-test-id="test-001"] td[data-label="Kiểm tra trực tiếp"]').getByText('2 cảnh báo', { exact: true }).count() === 1
+  && await page.locator('tr[data-test-id="test-003"] td[data-label="Kiểm tra đã lưu"]').getByText('Có lỗi đã lưu', { exact: true }).count() === 1);
 check('hostile title được React escape', await page.getByText('Hostile <script> title', { exact: true }).count() === 1 && await page.locator('script').filter({ hasText: 'Hostile' }).count() === 0);
 check('dashboard đi tới native audit detail', await page.locator('tr[data-test-id="test-000"] a').filter({ hasText: 'Mở audit detail' }).getAttribute('href') === '/admin/listening/audit-detail?id=test-000');
 const unsupportedRow = page.locator('tr[data-test-id="test-004"]');
 check('unsupported form is unverified with historical saved audit and no retry', await unsupportedRow.getByText('Chưa xác minh', { exact: true }).count() === 1
-  && await unsupportedRow.locator('td[data-label="Saved full audit"]').getByText('Có lỗi đã lưu', { exact: true }).count() === 1
+  && await unsupportedRow.locator('td[data-label="Kiểm tra đã lưu"]').getByText('Có lỗi đã lưu', { exact: true }).count() === 1
   && await unsupportedRow.getByRole('button', { name: 'Đọc lại GET' }).count() === 0);
-await page.getByRole('combobox', { name: 'Live health' }).selectOption('unverified');
+await page.getByRole('combobox', { name: 'Trạng thái trực tiếp' }).selectOption('unverified');
 await page.getByRole('button', { name: 'Áp dụng' }).click();
 await page.waitForFunction(() => new URL(location.href).searchParams.get('health') === 'unverified');
 check('unverified filter contains only unsupported form', await page.locator('.alqa-table tbody tr').count() === 1 && await unsupportedRow.count() === 1);
 await page.getByRole('button', { name: 'Xóa lọc' }).click();
 await page.waitForFunction(() => !new URL(location.href).searchParams.has('health'));
 
-await page.getByRole('combobox', { name: 'Live health' }).selectOption('lookup');
+await page.getByRole('combobox', { name: 'Trạng thái trực tiếp' }).selectOption('lookup');
 await page.getByRole('button', { name: 'Áp dụng' }).click();
 await page.waitForFunction(() => new URL(location.href).searchParams.get('health') === 'lookup');
 check('health filter ghi vào URL và chỉ giữ lookup failure', await page.locator('.alqa-table tbody tr').count() === 1 && await page.locator('tr[data-test-id="test-002"]').count() === 1);
 await page.getByRole('button', { name: 'Xóa lọc' }).click();
 await page.waitForFunction(() => !new URL(location.href).searchParams.has('health'));
 
-await page.getByRole('button', { name: 'Retry 1 lookup failed' }).click();
+await page.getByRole('button', { name: 'Thử lại 1 mục lỗi' }).click();
 await page.getByText('Live scan hoàn tất', { exact: true }).waitFor();
 await page.waitForFunction(() => document.querySelector('.alqa-summary>div:nth-child(4) strong')?.textContent === '0');
 check('retry chỉ GET lại đúng hàng lỗi và khép lookup banner', auditReads.get(2) === 2 && [...auditReads.entries()].filter(([index, count]) => index !== 2 && count !== 1).length === 0 && await page.getByText(/test không đọc được audit/).count() === 0);

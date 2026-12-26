@@ -58,6 +58,15 @@ test('exits: three in order; one without a target is hidden, never a generic pag
   assert.equal(blankRetryLabel[0].label, 'Làm lại');
   const bare = resultExits({ skill: 'writing', hasAnnotations: false, retryHref: null, assignments: [] });
   assert.deepEqual(bare.map((e) => e.key), ['next']);
+  assert.equal(bare[0].label, 'Luyện tiếp');
+  assert.equal(bare[0].detail, 'Trang kỹ năng');
+  assert.equal(bare[0].source, 'hub');
+  const lessonExit = resultExits({ skill: 'writing', assignments: [], nextLesson: { href: '/course/lesson/2', title: 'Bài 2' } });
+  assert.equal(lessonExit[0].label, 'Bài tiếp');
+  assert.equal(lessonExit[0].source, 'lesson');
+  const assignmentExit = resultExits({ skill: 'writing', assignments: rows, assignmentHref: () => '/course/class?item=1' });
+  assert.equal(assignmentExit[0].label, 'Bài tiếp');
+  assert.equal(assignmentExit[0].source, 'assignment');
   assert.deepEqual(resultExits({ skill: 'nope' }), []);
 });
 

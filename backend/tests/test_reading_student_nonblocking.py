@@ -905,27 +905,23 @@ def test_submit_and_autosave_never_drop_an_acknowledged_answer(env, owner, submi
     anon = ANON if owner == "anon" else None
     env.answer(row["id"], 1, "TRUE")
     saved, answers_read = threading.Event(), threading.Event()
-    attempt_reads = {"n": 0}
-
-    def count_attempt_read():
-        attempt_reads["n"] += 1
 
     def is_answers_read(q):
         return q.name == "reading_attempt_answers" and q.op == "select" and not q.count
 
     env.db.hooks.append((lambda q: q.name == "reading_attempt_answers" and q.op == "upsert", saved.set))
     env.db.hooks.append((is_answers_read, answers_read.set))
-    env.db.hooks.append((lambda q: q.name == "reading_test_attempts" and q.op == "select", count_attempt_read))
-    # Unserialised interleaving: the save reads the attempt (in_progress), waits
-    # until submit has read the persisted answers, then writes while submit is
-    # held before its final UPDATE — acknowledged, yet never graded.
-    env.db.hooks.append((lambda q: q.name == "reading_test_attempts" and q.op == "select" and attempt_reads["n"] == 2,
-                         _pause_until(answers_read)))
+    # Unserialised interleaving: submit has read the persisted answers and is
+    # held before its final UPDATE; the save then reads the attempt (still
+    # in_progress) and writes — acknowledged, yet never graded.
     env.db.hooks.append((is_answers_read, _pause_until(saved)))
 
     async def scenario(client):
         submit = asyncio.create_task(_call(client, "submit", auth=submit_auth, anon=anon, attempt_id=row["id"]))
-        await asyncio.sleep(0.05)
+        # Start the save only once submit is inside its write (it has read the
+        # answers), not after a fixed sleep: on a loaded CI runner 50 ms was
+        # not always enough and the save ran first (RD-AUTOSAVE-TEST-FLAKE-1).
+        assert await asyncio.to_thread(answers_read.wait, WAIT), "submit never read the answers"
         save = asyncio.create_task(_call(client, "save", auth=save_auth, anon=anon, attempt_id=row["id"],
                                          json={"q_num": 2, "user_answer": "cat"}))
         return await submit, await save
