@@ -31,6 +31,7 @@ from services.class_assignment_service import (
 )
 from services import listening_fulltest_import
 from services import listening_drill_import
+from services.mock_paper_policy import database_policy_error
 
 from ._common import _upload_audio_to_bucket, admin_router, logger, require_admin
 
@@ -486,6 +487,70 @@ async def admin_delete_listening_test(
     return {"id": test_id, "status": "archived"}
 
 
+def _storage_path_still_referenced(path: str) -> bool:
+    """Return True if any listening_tests or listening_content row still uses `path`.
+
+    Call AFTER the test row is deleted: its own rows are gone by then, so no
+    "except this test" filter is needed. ``test_id <> x`` would also hide
+    library content that belongs to no test (``test_id IS NULL``).
+
+    Fail-safe: if the check itself raises, return True so we KEEP the file
+    (an orphan object is far less harmful than deleting live audio).
+    """
+    try:
+        t_res = (
+            supabase_admin.table("listening_tests")
+            .select("id")
+            .or_(f"full_audio_storage_path.eq.{path},assembled_audio_storage_path.eq.{path}")
+            .limit(1)
+            .execute()
+        )
+        if t_res.data:
+            return True
+        c_res = (
+            supabase_admin.table("listening_content")
+            .select("id")
+            .eq("audio_storage_path", path)
+            .limit(1)
+            .execute()
+        )
+        return bool(c_res.data)
+    except Exception as exc:  # noqa: BLE001 — fail safe: keep audio on read error
+        logger.warning(
+            "[listening] hard-delete shared-path check failed for %s (keeping file): %s",
+            path, exc,
+        )
+        return True
+
+
+def _is_mock_paper_policy_block(exc: Exception) -> bool:
+    code = str(getattr(exc, "code", "") or "").strip()
+    text = f"{exc} {getattr(exc, 'message', '')} {getattr(exc, 'details', '')}".lower()
+    return (
+        "mock_paper_policy" in text
+        or code == "23001"
+        or "restrict_violation" in text
+    )
+
+
+def _policy_block_reply(exc: Exception) -> tuple[int, str]:
+    """What the admin can do next depends on why the trigger refused.
+
+    A live dependency (mock exam, unfinished attempt) also blocks archiving a
+    published test, so that case must not send the admin to "Lưu trữ".
+    """
+    policy = database_policy_error(exc)
+    reason = policy.detail["reason"] if policy else None
+    if reason == "verification_unavailable":
+        return 503, "Chưa kiểm tra được đề có đang được dùng không nên chưa xoá. Hãy thử lại. Tệp nghe vẫn còn nguyên."
+    if reason == "protected_dependency":
+        return 409, (
+            "Đề đang nằm trong kỳ thi hoặc bài giao, hoặc có người đang làm dở, nên chưa xoá hẳn được. "
+            "Hãy gỡ đề khỏi nơi đang dùng hoặc đợi lượt làm dở kết thúc. Tệp nghe vẫn còn nguyên."
+        )
+    return 409, "Đề đã có người làm nên không xoá hẳn được. Hãy lưu trữ đề. Tệp nghe vẫn còn nguyên."
+
+
 @admin_router.delete("/tests/{test_id}/hard")
 async def admin_hard_delete_listening_test(
     test_id: str,
@@ -493,20 +558,17 @@ async def admin_hard_delete_listening_test(
 ):
     """Sprint 13.5.4 — permanently delete a Cambridge test bundle.
 
-    Cascades through FK ON DELETE CASCADE chains:
-      * listening_tests (the row itself)
-      * listening_content (FK test_id → tests.id ON DELETE CASCADE)
-      * listening_exercises (FK content_id → content.id ON DELETE CASCADE)
-      * listening_test_attempts (FK test_id → tests.id ON DELETE CASCADE)
-
-    Also performs best-effort cleanup of storage objects so audio files
-    don't orphan in the bucket:
-      * tests.full_audio_storage_path
-      * tests.assembled_audio_storage_path
-      * each section's content.audio_storage_path
-
-    Storage failures are logged but never block the DB delete — orphans
-    are a low-impact issue compared to leaving the row.
+    Order (Mục 934 · D-1208):
+      1. Read audio storage paths and cascade counts.
+      2. Delete the `listening_tests` DB row FIRST (cascades through FK
+         ON DELETE CASCADE chains: `listening_content`, `listening_exercises`,
+         `listening_test_attempts`). If `trg_mock_paper_policy` blocks the
+         delete, return 409 without touching any storage object. If no row
+         was deleted, return 404 without touching any storage object.
+      3. Only after the DB delete succeeds, remove each unreferenced audio
+         object from Storage (best-effort; shared paths and failed lookups
+         are kept). Storage failures are logged and listed in
+         `storage_files_failed` without failing the response.
 
     Distinct from the soft-delete (PATCH status='archived') endpoint
     which preserves attempt history for analytics/compliance. Use the
@@ -547,27 +609,13 @@ async def admin_hard_delete_listening_test(
         if c.get("audio_storage_path")
     ]
 
-    storage_paths = [
+    storage_paths = list(dict.fromkeys(
         p for p in (
             test.get("full_audio_storage_path"),
             test.get("assembled_audio_storage_path"),
             *content_paths,
         ) if p
-    ]
-    storage_removed = 0
-    storage_failed: list[str] = []
-    for path in storage_paths:
-        try:
-            supabase_admin.storage.from_(
-                settings.LISTENING_AUDIO_BUCKET,
-            ).remove([path])
-            storage_removed += 1
-        except Exception as exc:                                          # pragma: no cover
-            logger.warning(
-                "[listening] hard-delete storage cleanup failed for %s: %s",
-                path, exc,
-            )
-            storage_failed.append(path)
+    ))
 
     # Count cascade targets BEFORE the delete so the response is
     # auditable (after the delete the rows are gone).
@@ -588,12 +636,47 @@ async def admin_hard_delete_listening_test(
     )
     attempt_count = attempt_count_res.count or len(attempt_count_res.data or [])
 
-    (
-        supabase_admin.table("listening_tests")
-        .delete()
-        .eq("id", test_id)
-        .execute()
-    )
+    try:
+        del_res = (
+            supabase_admin.table("listening_tests")
+            .delete()
+            .eq("id", test_id)
+            .execute()
+        )
+    except Exception as exc:
+        if _is_mock_paper_policy_block(exc):
+            logger.warning(
+                "[listening] hard-delete blocked by mock_paper_policy for test=%s: %s",
+                test_id, exc,
+            )
+            status, message = _policy_block_reply(exc)
+            raise HTTPException(status, message) from exc
+        logger.warning("[listening] hard-delete DB delete failed for test=%s: %s", test_id, exc)
+        raise
+
+    if not (del_res.data or []):
+        raise HTTPException(404, "Test bundle not found")
+
+    storage_removed = 0
+    storage_failed: list[str] = []
+    for path in storage_paths:
+        if await asyncio.to_thread(_storage_path_still_referenced, path):
+            logger.info(
+                "[listening] hard-delete keeping shared/unverified storage path: %s",
+                path,
+            )
+            continue
+        try:
+            supabase_admin.storage.from_(
+                settings.LISTENING_AUDIO_BUCKET,
+            ).remove([path])
+            storage_removed += 1
+        except Exception as exc:                                          # pragma: no cover
+            logger.warning(
+                "[listening] hard-delete storage cleanup failed for %s: %s",
+                path, exc,
+            )
+            storage_failed.append(path)
 
     return {
         "deleted":          True,
