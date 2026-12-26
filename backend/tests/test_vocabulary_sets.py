@@ -30,6 +30,23 @@ def test_cloze_is_exact_case_insensitive_not_substring_or_missing_context():
     assert svc.study_items([{**CARD, "example": "We ACQUIRE skills."}], "cloze")[0]["prompt"] == "We ____ skills."
 
 
+@pytest.mark.parametrize("example, prompt", [
+    ("Every **sustainable city** needs trees.", "Every ____ city needs trees."),
+    ("A **sustainable** plan makes a **green city**.", "A ____ plan makes a green city."),
+    ("**Sustainable** roofs; 5 * 3 stays.", "____ roofs; 5 * 3 stays."),
+])
+def test_cloze_prompt_has_no_bold_marks_and_keeps_the_stored_card(example, prompt):
+    card = {**CARD, "headword": "sustainable", "example": example}
+    item = svc.study_items([card], "cloze")[0]
+    assert item["prompt"] == prompt
+    assert item["expected"] == "sustainable"
+    assert item["card"]["example"] == example
+
+
+def test_cloze_skips_a_word_that_is_only_part_of_a_bold_word():
+    assert svc.study_items([{**CARD, "example": "They **acquire**d skills."}], "cloze") == []
+
+
 def test_recall_modes_do_not_leak_answer_in_prompt():
     assert svc.study_items([{**CARD, "gloss_vi": "acquire means tiếp thu"}], "test") == []
     assert svc.study_items([{**CARD, "gloss_vi": "", "definition_en": ""}], "learn") == []
