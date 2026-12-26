@@ -216,7 +216,7 @@ function Assigned({ today, opening, onOpen }: {
       ) : null}
       {today.dueLater > 0 ? (
         <p className={styles.meta}>
-          Còn {today.dueLater} bài hạn sau ngày mai, không tính vào việc hôm nay.
+          Còn {today.dueLater} bài hạn sau ngày mai hoặc không có hạn, không tính vào việc hôm nay.
           {ASSIGNED ? <> <a className={styles.link} href={ASSIGNED}>Xem bài được giao</a></> : null}
         </p>
       ) : null}
