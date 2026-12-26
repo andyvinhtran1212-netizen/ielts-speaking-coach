@@ -24,7 +24,7 @@ Status: **approved** — anh Andy duyệt ngày 20/11/2026 lúc 16:49 (`approval
 Từ `00-QUY-UOC-CHUNG.md` mục 2 và các bản cập nhật của gói (không hỏi lại):
 
 - **Điểm 20 (17/11):** kho 549 bài mẫu và hình Task 1 mở công khai được — bỏ điều kiện chặn vì bản quyền (gói mục 10 câu 1 đóng). 19 bộ chưa có trạng thái duyệt và 3 bộ Task 1 thiếu hình: người thực thi rà và tạo luôn (G06-T19; câu 9 đóng).
-- **Điểm 22 (18/11):** câu trả lời mẫu Speaking do repo VIDEO MAKING sản xuất (kịch bản, giọng tổng hợp Kokoro, dựng video); web chỉ hiển thị video/audio và lời thoại có mốc, ghi nhãn "Giọng đọc tổng hợp" (câu 8 đóng). Minh hoạ của web là sơ đồ câu chữ, không tranh khắc.
+- **Điểm 22 (18/11):** câu trả lời mẫu Speaking do repo VIDEO MAKING sản xuất (kịch bản, giọng tổng hợp Kokoro, dựng video); web chỉ hiển thị video/audio và lời thoại có mốc, ghi nhãn "Giọng đọc tổng hợp" (câu 8 đóng). Amendment 3 (26/12/2026) mở thêm nguồn: câu trả lời mẫu do người quản trị cung cấp (FR-031). Minh hoạ của web là sơ đồ câu chữ, không tranh khắc.
 - **Điểm 23 (18/11 chiều):** Kiến thức nền theo chủ đề mở công khai và thuộc Thư viện (spec ở GOI-13: TOPICKNOW-0097, kệ `/library/background` do G13-C05 thêm vào mảng kệ); đoạn viết ngắn tính 1 lượt. Đọc kỹ gắn 20 mô đun của dàn 381 bài (CLOSEREAD-0098). Gói này không dựng hai trang đó.
 - Trang `/admin/library` thuộc G06 (G06-T20); G09 chỉ đặt mục sidebar `available:false`.
 - Script nhập ghi bản ghi lô qua `services/import_batch_log.py` của G09-T36.

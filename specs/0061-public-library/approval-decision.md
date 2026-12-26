@@ -112,7 +112,7 @@ requirement changed.
 - **Approval time:** 2026-12-26 21:41 VN (14:41 UTC)
 - **Approved text (verbatim):** `duyệt sửa spec 0061 (amendment 3): phiên được nhập bài mẫu Writing và câu trả lời mẫu Speaking lên web thật theo lô, mỗi lô anh xem trên staging rồi gõ một dòng, dòng đó là chữ ký duyệt cho cả lô; câu trả lời Speaking không bắt buộc lấy từ repo VIDEO MAKING (FR-031); admin cũng được nhập và duyệt ngay trên trang Thư viện`
 - **SHA-256 before → after:**
-  - `spec.md`: `358f895c5dc8008053916cab3f6e8f2d4c86494de9465395e28ffb83e137dc87` → `608ea5d07b6fd3a51d7724d79318fe762a798dab9520de589385fad6809b3df8`
+  - `spec.md`: `358f895c5dc8008053916cab3f6e8f2d4c86494de9465395e28ffb83e137dc87` → `d4fbd066edd882016d1c8d844c7bc06fac3d161d52dd1fa52144a4d7a29b6ac4`
   - `plan.md`: `fcbb753f0a8a54792ce522fe52d8bb88197d33fad9d7d11debb7d88e6a02cb05` → `8b2aabf1dd6327f567b7757f580e1aeda29e6586a1aca83a8c7cecae93a5992d`
   - `rollout.md`: `7fa5e502a96700bafedc923b15d2ce5c2e496c266b0b2c0d56cbef0005e37228` → `13c4a3cf0e824a73a42d04f7032f81e9004bab80affad5fd007e6a66f6cbbd9a`
   - `verification.md`: `5b45dbd5ca9093f9999a954953329e51a9926ac265f3ff3de4639766f9d45ead` → `109dc161846f841dab623482fa36d07ae3bd74f663808bf8b6655606d209ca0f`

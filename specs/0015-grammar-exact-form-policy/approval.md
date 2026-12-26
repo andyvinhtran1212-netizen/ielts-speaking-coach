@@ -39,5 +39,5 @@ paid grading or historical regrade is included in this approval change.
 - **Approval time:** 2026-12-26 21:41 VN (14:41 UTC)
 - **Approved text (verbatim):** `duyệt sửa spec 0015 FR-004: quiz nhận nháy cong, gạch nối, khoảng trắng, ký tự ẩn và số toàn chiều rộng do điện thoại tự đổi, theo dòng đã duyệt 25/12, ngoài ra không đổi ký tự nào khác`
 - **File `spec.md` SHA-256 before:** `0e25f73fc925010f24f642b0934fff47aa50607174d1ae5c3a74f3af5bfd6ab7`
-- **File `spec.md` SHA-256 after:** `bf31f0bac53d0cd98581de17162bff75a346c30430b09844cea417b84e90e842`
+- **File `spec.md` SHA-256 after:** `dc63ad0dc01142a2a9b6934634c28990b247caee692cbd2dccc9a29f9b536da7`
 - **Scope note:** Dòng này chỉ duyệt chữ của spec; không cho chạy migration, ghi dữ liệu, đổi cờ hay đổi web thật.

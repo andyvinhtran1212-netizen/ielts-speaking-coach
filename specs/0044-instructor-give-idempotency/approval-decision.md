@@ -24,5 +24,5 @@ owner's explicit authorization at the `staging` → `main` promotion.
 - **Approval time:** 2026-12-26 21:41 VN (14:41 UTC)
 - **Approved text (verbatim):** `duyệt sửa spec 0044 FR-005: giáo viên được phân vào lớp thì giao Writing cho cả lớp được, theo spec 0074 FR-113`
 - **File `spec.md` SHA-256 before:** `b6f3e0652f7f0200b9156af744d844a7a245ab13b0f752a216508c319f0b346d`
-- **File `spec.md` SHA-256 after:** `a8948cdac7d7194e108764affffc3526b04be3ac0a57bca166234164f0dbe9ff`
+- **File `spec.md` SHA-256 after:** `1674c8fb02bddd55a945053b3405fd64aefdbefcd345d98a2e8736befeffb503`
 - **Scope note:** Dòng này chỉ duyệt chữ của spec; không cho chạy migration (kể cả migration 532), ghi dữ liệu, đổi cờ hay đổi web thật.

@@ -41,7 +41,8 @@ locking and rollback rules. No deploy/migration/startup publishes any bank.
 
 - A new grading platform, question/session policy column, table or global registry.
 - Blanket strict mode for Grammar or new matching behavior for Vocab/course banks.
-- Changing credit/mastery/score formulas, fuzzy thresholds or text normalization.
+- Changing credit/mastery/score formulas, fuzzy thresholds or text normalization,
+  except the folding in the FR-004 exception (D-1309).
 - Historical regrade, credit transfer, old-source overwrite or guessed ownership.
 - Unbounded free-prose/synonym acceptance or a generic content editor/revision API.
 - Declaring the three disputed generic passive/purpose sentences ungrammatical.
