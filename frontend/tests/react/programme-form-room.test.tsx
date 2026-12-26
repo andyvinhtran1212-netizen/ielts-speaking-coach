@@ -533,6 +533,19 @@ describe('flag on', () => {
     expect(api.patchWith).not.toHaveBeenCalled();
   });
 
+  it('old page still open in another tab: its save does not drop an answer the room added meanwhile (Codex P2 #3746)', async () => {
+    let finish = () => {};
+    setup({ flag: false, answers: [] });
+    api.patchWith.mockImplementation(() => new Promise((resolve) => { finish = () => resolve({}); }));
+    const roomCopy = (value: string) => writeLocalCopy(localStorage, { ...copyScope, expiresAt: Date.now() + 60_000, answers: { 1: { value, baseValue: null } } });
+    roomCopy('A');
+    render(<ProgrammeFormRunner testId="t1" />);
+    await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+    roomCopy('B');
+    await act(async () => { finish(); });
+    expect(readLocalCopy(localStorage, copyScope)?.answers['1']?.value).toBe('B');
+  });
+
   it('room switched off: an answer the learner moved back to on the old page is not replaced by the room copy on reload', async () => {
     let refuse = true;
     setup({ flag: false, answers: [{ q_num: 1, user_answer: 'B' }] });

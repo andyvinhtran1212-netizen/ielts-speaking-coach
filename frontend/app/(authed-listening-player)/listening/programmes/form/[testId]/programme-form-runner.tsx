@@ -285,6 +285,10 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       }
       const queue = createProgrammeAnswerWriteQueue(async (qNum, value) => {
         if (!current(scope)) throw new DOMException('Programme scope ended', 'AbortError');
+        // What the room copy holds before this save leaves is older than the answer being saved here.
+        // An answer a room tab adds while the save is in flight is newer, so only this one may go.
+        const copyScope = { surface: LISTENING_PRACTICE_SURFACE, ownerKey: userId, attemptKey: attemptId };
+        const held = roomOn ? undefined : readLocalCopy(safeLocalStorage(), copyScope)?.answers[String(qNum)];
         await window.api.patchWith(`/api/listening/tests/attempts/${attemptId}/answers`, { q_num: qNum, user_answer: value }, undefined, apiOpts(scope));
         if (roomOn) {
           baseRef.current[qNum] = value;
@@ -294,12 +298,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
             retireLegacyAnswer(safeLocalStorage(), attemptId, qNum);
             if (current(scope)) setAsk((items) => items.filter((item) => item.qNum !== qNum));
           }
-        } else {
-          // Whatever the room copy still holds for this question is older than the answer just saved here.
-          const scopeKey = { surface: LISTENING_PRACTICE_SURFACE, ownerKey: userId, attemptKey: attemptId };
-          const held = readLocalCopy(safeLocalStorage(), scopeKey)?.answers[String(qNum)];
-          if (held) removeAckedFromCopy(safeLocalStorage(), { ...scopeKey, entries: [{ q: qNum, value: held.value }] });
-        }
+        } else if (held) removeAckedFromCopy(safeLocalStorage(), { ...copyScope, entries: [{ q: qNum, value: held.value }] });
         if (current(scope)) store.clearIfCurrent(qNum, value);
       });
       draftStore.current = store;
