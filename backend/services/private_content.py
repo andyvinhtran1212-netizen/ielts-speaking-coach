@@ -150,6 +150,7 @@ class PrivateContentStore:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._start_lock = threading.Lock()
+        self._next_object = 0
 
     # Request side: disk only.
 
@@ -221,10 +222,18 @@ class PrivateContentStore:
             raise
 
     def sync_once(self) -> bool:
-        """Download what the disk cache lacks. Return True when all are there."""
+        """Download what the disk cache lacks. Return True when all are there.
+
+        A pass that stops early is continued by the next one from where it
+        stopped, so a few missing objects never keep the later ones waiting.
+        """
         failures = 0
         self._verified = {sha for sha, entry in self._objects.items() if self._cached(entry)}
-        for sha, entry in self._objects.items():
+        objects = list(self._objects.items())
+        first, self._next_object = self._next_object, 0
+        for step in range(len(objects)):
+            index = (first + step) % len(objects)
+            sha, entry = objects[index]
             if self._stop.is_set():
                 return False
             if sha in self._verified:
@@ -235,6 +244,7 @@ class PrivateContentStore:
                 failures += 1
                 self._last_error = f"{type(exc).__name__}: {exc}"[:200]
                 if failures >= _MAX_CONSECUTIVE_FAILURES:
+                    self._next_object = (index + 1) % len(objects)
                     break
                 continue
             failures = 0
