@@ -6,6 +6,7 @@
 // replaces it, and stays for good when the read fails.
 import { useEffect } from 'react';
 
+import { reapplyThemeChoice } from '@/components/ui/use-theme-choice';
 import { keepForBack } from '@/lib/back-cache-channel';
 
 /** The /home class strip's rule (item 258): no second try within a minute of the last one. */
@@ -39,6 +40,7 @@ export function useTabRefresh(key: string, refresh: () => void): void {
     const onHide = (event: PageTransitionEvent) => { stored = event.persisted; };
     const onShow = (event: PageTransitionEvent) => {
       if (!event.persisted) return;
+      reapplyThemeChoice();
       stored = true;
       clearTimeout(timer);
       timer = setTimeout(() => { stored = false; refresh(); }, RESTORED_MS);

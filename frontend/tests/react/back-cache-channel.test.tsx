@@ -100,6 +100,16 @@ it('same account: the channel opens again and other tabs are heard, once each', 
   expect(FakeChannel.open()[0].posted).toContainEqual({ event: 'SIGNED_OUT', session: null });
 });
 
+it('a theme picked on the next page is on this one after Back', async () => {
+  await page('A');
+  document.documentElement.setAttribute('data-theme', 'light');
+  leave();
+  localStorage.setItem('av-theme', 'dark');
+  comeBack();
+  expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+  document.documentElement.removeAttribute('data-theme');
+});
+
 it('a page that does not ask keeps its channel, so the browser drops it as before', async () => {
   await page('A', false);
   leave();
