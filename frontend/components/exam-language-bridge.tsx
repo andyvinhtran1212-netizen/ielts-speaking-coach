@@ -13,11 +13,16 @@ export function ExamLanguageBridge() {
   useLayoutEffect(() => {
     if (!pathname || !ENGLISH_EXAM_ROUTES.has(pathname.replace(/\/$/, ''))) return;
     const root = document.documentElement;
-    const previous = root.getAttribute('lang');
-    root.lang = 'en';
+    // A browser that translates the page would turn the paper into Vietnamese and
+    // freeze the text that React updates ("Saving…", "Passage 1 of 3").
+    const exam = { lang: 'en', translate: 'no' };
+    const previous = Object.keys(exam).map((name) => [name, root.getAttribute(name)] as const);
+    for (const [name, value] of Object.entries(exam)) root.setAttribute(name, value);
     return () => {
-      if (previous === null) root.removeAttribute('lang');
-      else root.setAttribute('lang', previous);
+      for (const [name, value] of previous) {
+        if (value === null) root.removeAttribute(name);
+        else root.setAttribute(name, value);
+      }
     };
   }, [pathname]);
 

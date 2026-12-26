@@ -7,7 +7,7 @@ const route = vi.hoisted(() => ({ pathname: '/' as string | null }));
 vi.mock('next/navigation', () => ({ usePathname: () => route.pathname }));
 
 beforeEach(() => { document.documentElement.lang = 'vi'; route.pathname = '/'; });
-afterEach(() => { cleanup(); document.documentElement.removeAttribute('lang'); });
+afterEach(() => { cleanup(); for (const name of ['lang', 'translate']) document.documentElement.removeAttribute(name); });
 
 it.each(['/reading/exam/session', '/listening/test/session', '/mock-exam', '/mock-exam/'])(
   'sets English on %s and restores Vietnamese on client navigation', (pathname) => {
@@ -46,4 +46,21 @@ it('preserves a missing language attribute on cleanup', () => {
   expect(document.documentElement.lang).toBe('en');
   view.unmount();
   expect(document.documentElement.hasAttribute('lang')).toBe(false);
+});
+
+// Item 1172: a browser that translates the page would turn the paper into Vietnamese.
+const translate = () => document.documentElement.getAttribute('translate');
+
+it.each([null, 'yes'])('keeps the browser from translating across the exam routes, then gives back translate=%s', (before) => {
+  if (before) document.documentElement.setAttribute('translate', before);
+  const view = render(<StrictMode><ExamLanguageBridge /></StrictMode>);
+  expect(translate()).toBe(before);
+  for (const pathname of ['/reading/exam/session', '/listening/test/session', '/mock-exam', '/mock-exam/']) {
+    route.pathname = pathname;
+    view.rerender(<StrictMode><ExamLanguageBridge /></StrictMode>);
+    expect(translate()).toBe('no');
+  }
+  route.pathname = '/reading/review';
+  view.rerender(<StrictMode><ExamLanguageBridge /></StrictMode>);
+  expect(translate()).toBe(before);
 });

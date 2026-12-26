@@ -8,5 +8,5 @@ export const metadata: Metadata = {
 };
 
 export default function ReadingExamSessionPage() {
-  return <div lang="en" style={{ display: 'contents' }}><ReadingExamSession /></div>;
+  return <div lang="en" translate="no" className="notranslate" style={{ display: 'contents' }}><ReadingExamSession /></div>;
 }

@@ -203,7 +203,7 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
   if (s.phase === 'loading') {
     // The way out stays on screen while the assignment loads (as in the legacy modal).
     return (
-      <div id="submit-modal" className={styles.overlay} role="presentation">
+      <div id="submit-modal" translate="no" className={`${styles.overlay} notranslate`} role="presentation">
         <header className={styles.head}>
           <h1 id="modal-title" className={styles.headTitle}>Làm bài</h1>
           <Button id="modal-close" variant="secondary" aria-label="Đóng bài viết và quay lại danh sách" onClick={() => void requestClose()}>Đóng</Button>
@@ -350,9 +350,9 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
     />
   );
 
-  if (timed) return <div id="submit-modal" ref={overlayRef} className={styles.overlay} role="presentation" onKeyDown={onKeyDown}>{shell}{dialogs}</div>;
+  if (timed) return <div id="submit-modal" ref={overlayRef} translate="no" className={`${styles.overlay} notranslate`} role="presentation" onKeyDown={onKeyDown}>{shell}{dialogs}</div>;
   return (
-    <div id="submit-modal" ref={overlayRef} className={styles.overlay} role="presentation" onKeyDown={onKeyDown}>
+    <div id="submit-modal" ref={overlayRef} translate="no" className={`${styles.overlay} notranslate`} role="presentation" onKeyDown={onKeyDown}>
       <header className={styles.head}>
         <h1 id="modal-title" className={styles.headTitle}>{s.title}</h1>
         <Button id="modal-close" variant="secondary" disabled={busyClose} aria-label="Đóng bài viết và quay lại danh sách" onClick={() => void requestClose()}>Đóng</Button>

@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 
 export default function MockExamPage() {
   return (
-    <div lang="en" style={{ display: 'contents' }}>
+    <div lang="en" translate="no" className="notranslate" style={{ display: 'contents' }}>
       <Suspense fallback={<MockExamRunnerLoading />}>
         <MockExamRunner />
       </Suspense>
