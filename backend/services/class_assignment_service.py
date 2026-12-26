@@ -1299,7 +1299,8 @@ def validate_class_item_for_session(
 
 
 def validate_class_item_for_test(db, user_id: str, item_id: str,
-                                 *, skill: str, test_id: str) -> dict:
+                                 *, skill: str, test_id: str,
+                                 past_due_ok: bool = False) -> dict:
     """Check the caller may hand this paper in as that homework. Raises.
 
     Runs BEFORE the attempt row is written, because the link it authorises is
@@ -1342,7 +1343,7 @@ def validate_class_item_for_test(db, user_id: str, item_id: str,
     # Hạn nộp là TUYỆT ĐỐI. Checked here, before the work starts, and again when
     # the hand-in is recorded — because how long an answer takes is not knowable
     # in advance, and a gate only at the start cannot keep the summary final.
-    if not is_accepting_submissions(assignment):
+    if not past_due_ok and not is_accepting_submissions(assignment):
         raise DeadlinePassedError("Đã quá hạn nộp — bài tập này không còn nhận bài.")
 
     if not student_is_active_in_cohort(
