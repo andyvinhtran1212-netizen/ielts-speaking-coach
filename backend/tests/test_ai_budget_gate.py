@@ -23,6 +23,8 @@ import ast
 import collections
 from pathlib import Path
 
+import pytest
+
 BACKEND = Path(__file__).resolve().parents[1]
 SKIP_DIRS = {"tests", "venv", ".venv", "__pycache__", "node_modules"}
 ALLOWLIST_PATH = BACKEND / "tests" / "ai_budget_unguarded_allowlist.tsv"
@@ -36,6 +38,11 @@ PROVIDER_HOSTS = (
 )
 SDK_CLIENTS = {"Anthropic", "AsyncAnthropic", "OpenAI", "AsyncOpenAI"}
 GEMINI_SENDS = {"generate_content", "generate_content_async"}
+SDK_SENDS = (
+    "messages.create", "messages.stream", "completions.create", "responses.create",
+    "transcriptions.create", "speech.create", "realtime.connect",
+)
+SDK_WRAPPERS = (".with_raw_response", ".with_streaming_response")
 
 
 def _modules() -> list[Path]:
@@ -83,12 +90,13 @@ def _send_sites(tree: ast.AST, source: str) -> list[ast.AST]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
             dotted = _dotted(node)
+            for wrapper in SDK_WRAPPERS:
+                dotted = dotted.replace(wrapper, "")
             if node.attr in GEMINI_SENDS:
                 sites.append(node)
-            elif dotted.endswith(("messages.create", "transcriptions.create", "speech.create")):
+            elif dotted.endswith(SDK_SENDS):
                 sites.append(node)
-            elif names_endpoint and node.attr == "post" and dotted in (
-                    "requests.post", "client.post", "httpx.post"):
+            elif names_endpoint and node.attr == "post":
                 sites.append(node)
     return sites
 
@@ -231,6 +239,17 @@ def test_retry_defaults_inventory_is_non_empty_and_reported():
     ]
     assert len(clients_default) == 10, clients_default
     assert len(gemini_default) == 14, gemini_default
+
+
+@pytest.mark.parametrize("call", [
+    "c.messages.create()", "c.messages.stream()", "c.messages.with_raw_response.create()",
+    "c.chat.completions.create()", "c.responses.create()", "c.realtime.connect()",
+    "c.audio.speech.with_streaming_response.create()", "m.generate_content('x')",
+    "requests.post(U)", "session.post(U)", "httpx.AsyncClient().post(U)",
+])
+def test_the_scan_sees_every_known_way_to_send(call):
+    source = f"U = 'https://api.openai.com/v1'\nasync def f(c, m, session):\n    return {call}\n"
+    assert len(_send_sites(ast.parse(source), source)) == 1
 
 
 def test_the_gate_flags_an_unguarded_request():

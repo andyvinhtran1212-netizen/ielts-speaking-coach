@@ -327,3 +327,74 @@ def test_switch_on_shadow_reserves_once_and_cancel_does_not_double_settle(monkey
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(_cancel())
     assert calls == ["fn_ai_budget_reserve"]
+
+
+def _unpriced():
+    return ai_budget.estimate("google", "unpriced-model-x", input_text="p", max_tokens=10)
+
+
+@pytest.mark.parametrize("sync", [False, True])
+def test_switch_on_shadow_lets_an_unpriced_model_through(monkeypatch, sync):
+    """Shadow only observes: an estimate that cannot be computed must not block the learner."""
+    rpc_calls = []
+
+    async def _rpc(name, params):
+        rpc_calls.append(name)
+
+    async def _on():
+        return True
+
+    monkeypatch.setattr(ai_budget, "is_guard_enabled", _on)
+    monkeypatch.setattr(ai_budget, "_rpc", _rpc)
+    args = ("google", "unpriced-model-x", "f", _unpriced)
+
+    if sync:
+        with ai_budget.guard_sync(*args, request_key="u", mode="shadow") as lease:
+            decision = lease.reservation.decision
+    else:
+        async def _run():
+            async with ai_budget.guard(*args, request_key="u", mode="shadow") as lease:
+                return lease.reservation.decision
+        decision = asyncio.run(_run())
+    assert decision == "would_refuse" and rpc_calls == []
+
+
+def test_switch_on_enforce_still_refuses_an_unpriced_model(monkeypatch):
+    async def _on():
+        return True
+
+    monkeypatch.setattr(ai_budget, "is_guard_enabled", _on)
+
+    async def _run():
+        async with ai_budget.guard("google", "unpriced-model-x", "f", _unpriced,
+                                   request_key="u", mode="enforce"):
+            raise AssertionError("must not enter")
+
+    with pytest.raises(AIBudgetRefused) as err:
+        asyncio.run(_run())
+    assert err.value.reason == "config_invalid" and err.value.scope == "google"
+
+
+def test_admin_d1_batch_answers_the_kill_switch_as_paused(monkeypatch):
+    from routers import exercises
+
+    async def _admin(_authorization):
+        return {"id": "admin"}
+
+    monkeypatch.setattr(exercises, "require_admin", _admin)
+    monkeypatch.setenv("AI_KILL_SWITCH", "on")
+    body = exercises.AdminGenerateBatchRequest(words=["apple"], count=1)
+    with pytest.raises(PaidAIQuotaRefused) as err:
+        asyncio.run(exercises.admin_generate_d1_batch(body, authorization="Bearer x"))
+    assert err.value.status_code == 503 and err.value.detail["reason"] == "paused"
+
+
+def test_admin_vocab_backfill_stops_quietly_on_the_kill_switch(monkeypatch, caplog):
+    from routers.admin import vocab
+
+    monkeypatch.setenv("AI_KILL_SWITCH", "on")
+    monkeypatch.setattr(vocab, "_backfill_select_candidates",
+                        lambda *_a: [{"id": "v1", "headword": "apple"}])
+    with caplog.at_level(logging.WARNING):
+        vocab._backfill_run("job", 10)
+    assert "AI_KILL_SWITCH is on" in caplog.text

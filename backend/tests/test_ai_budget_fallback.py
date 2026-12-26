@@ -411,7 +411,6 @@ class _ScriptedOrchestrator:
     ([AIBudgetRefused("kill_switch")], 1),
     (["not json", AIBudgetRefused("monthly_cap", scope="google")], 2),
 ])
-@pytest.mark.skip(reason="1098 Commit 2 deferred: chờ 973, 982, 984, 991, 998, 1018 vào staging")
 def test_the_json_repair_rerun_reraises_a_refusal(monkeypatch, answers, calls):
     from services import claude_grader, provider_fixtures
 
@@ -522,7 +521,6 @@ def test_d1_question_generation_is_skipped_on_a_refusal(ai_budget_rpc, monkeypat
     gemini_attempt.assert_not_called()
 
 
-@pytest.mark.skip(reason="1098 Commit 2 deferred: chờ 973, 982, 984, 991, 998, 1018 vào staging")
 def test_the_shared_retry_wrapper_never_retries_a_refusal():
     from services.d1_question_generator import _call_with_retry
 
@@ -722,7 +720,6 @@ def test_whisper_with_no_measurable_duration_is_refused_before_the_request(ai_bu
     stt.audio.transcriptions.create.assert_not_called()
 
 
-@pytest.mark.skip(reason="1098 Commit 2 deferred: chờ 973, 982, 984, 991, 998, 1018 vào staging")
 def test_shadow_mode_lets_an_unmeasured_recording_through_unreserved(ai_budget_rpc, monkeypatch):
     from services import whisper
 

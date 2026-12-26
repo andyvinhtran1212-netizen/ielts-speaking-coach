@@ -4,6 +4,7 @@ CẢNH BÁO (1098 · D-1429): CHƯA ĐƯỢC BẬT chế độ chặn (``AI_BUDG
 ở bất kỳ môi trường nào, vì phần lưu bài chờ ngân sách (T006, T007) chưa có và
 cách xử lý khi đọc cờ lỗi phải quyết lại theo FR-005. Cờ ``ai_budget_guard``
 trong ``runtime_flags`` mặc định TẮT (không có dòng hoặc lỗi đọc đều là tắt).
+``AI_BUDGET_MODE`` để trống cũng là CHẶN: phải đặt ``shadow`` trước khi bật cờ.
 
 The single chokepoint between a paid provider request and the provider. Call
 sites (T004) reserve before they send and settle or release afterwards:
@@ -442,7 +443,8 @@ async def _flag_query_run(build: Callable[[Any], Any]) -> Any:
 async def is_guard_enabled() -> bool:
     """Read ``runtime_flags.ai_budget_guard`` asynchronously (15 s cache).
 
-    Missing row, DB error, or 2 s timeout logs a warning and returns ``False``.
+    A missing row returns ``False``; a DB error or a 2 s timeout also logs a
+    warning (the failure is not cached, so the next call reads again).
     Never calls sync DB on the server event loop.
     """
     from services import runtime_flags
@@ -845,7 +847,15 @@ class _Guard:
             )
             self._lease = Lease(reservation, self._provider)
             return self._lease
-        est = self._estimate() if callable(self._estimate) else self._estimate
+        try:
+            est = self._estimate() if callable(self._estimate) else self._estimate
+        except AIBudgetRefused as exc:
+            # ``estimate`` raises for a request without an upper bound. Hand it
+            # to ``reserve`` as None so AI_BUDGET_MODE decides: refused in
+            # enforce, logged and let through in shadow.
+            if exc.reason != "config_invalid":
+                raise
+            est = None
         line = BudgetLine(self._provider, self._model, est, operation=self._operation)
         self._line_no = line.line_no
         reservation = await reserve([line], **self._kwargs)

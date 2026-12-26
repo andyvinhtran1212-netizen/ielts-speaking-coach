@@ -25,8 +25,11 @@ services/grading_providers/gemini.py::invoke::self._model.generate_content_async
 services/listening_gist_grader.py::_do_call::client.messages.create	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
 services/listening_renderer.py::render_via_elevenlabs::requests.post	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
 services/listening_renderer.py::render_via_elevenlabs_with_timestamps::requests.post	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/sentence_lab_grader.py::_call_model::chat.completions.create	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
 services/tts_audio.py::_synth_elevenlabs_sync::requests.post	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
 services/tts_audio.py::_synth_openai_sync::client.audio.speech.create	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/tts_audio.py::_synth_realtime_sync_with_usage::client.realtime.connect	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/tts_audio.py::_run_ws::client.realtime.connect	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
 services/tts_audio.py::_synth_tts1_async::client.audio.speech.create	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
 services/vocab_enrichment.py::_enrich_single_chunk::model.generate_content	1	Admin Gemini path (kill switch added in Commit 1; budget guard deferred to Commit 2)
 services/vocab_extractor.py::extract_vocab::client.messages.create	1	No live caller; deferred to 1098 Commit 2
