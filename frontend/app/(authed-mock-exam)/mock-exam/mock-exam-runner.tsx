@@ -146,6 +146,8 @@ const CONNECTION_MESSAGES: Record<Exclude<ConnectionState, null>, string> = {
  * Request helpers of the runner. Flag off: the exact calls of today. Flag on
  * (EXAMMOCK-0071 FR-012): every call passes `{ noRedirect: true }`, so a 401
  * throws instead of leaving the page before the Writing copy is kept.
+ * Flag off, sends pass `{ rejectUnauthorized: true }`: the shared sign-in box
+ * still opens, but a 401 throws too, so it is never taken for a kept answer.
  */
 export const REQUEST_DEADLINE_MS = 30_000;
 /**
@@ -154,6 +156,8 @@ export const REQUEST_DEADLINE_MS = 30_000;
  * try. The server replays both.
  */
 export const HAND_IN_DEADLINE_MS = 4_000;
+/** Older page: pause before a collection the server refused with a 401 is tried again. */
+const SIGNED_OUT_RETRY_MS = 5_000;
 /** Under the 8-second poll, so one swallowed read never costs a whole collection. */
 export const STATE_DEADLINE_MS = 7_000;
 function bounded<T>(run: (signal: AbortSignal) => Promise<T>, outer?: AbortSignal, timeoutMs = REQUEST_DEADLINE_MS): Promise<T> {
@@ -165,17 +169,17 @@ function bounded<T>(run: (signal: AbortSignal) => Promise<T>, outer?: AbortSigna
 export function mockRunnerApi(noRedirect: boolean) {
   const handIns = new Map<string, { open: Set<Promise<unknown>>; owed: boolean; late: { reply: unknown; at: number } | null }>();
   const opts = (signal?: AbortSignal, keepalive?: boolean) => ({
-    ...(signal ? { signal } : {}), ...(keepalive !== undefined ? { keepalive } : {}), ...(noRedirect ? { noRedirect: true } : {}),
+    ...(signal ? { signal } : {}), ...(keepalive !== undefined ? { keepalive } : {}), ...(noRedirect ? { noRedirect: true } : { rejectUnauthorized: true }),
   });
   return {
     get<T = unknown>(path: string, signal?: AbortSignal, timeoutMs?: number): Promise<T> {
       if (noRedirect) return bounded((own) => window.api.getWith<T>(path, undefined, opts(own)), signal, timeoutMs);
-      if (signal) return window.api.getWith<T>(path, undefined, opts(signal));
+      if (signal) return window.api.getWith<T>(path, undefined, { signal });
       return window.api.get<T>(path);
     },
     post<T = unknown>(path: string, body: unknown, headers?: Record<string, string>, timeoutMs?: number): Promise<T> {
       if (noRedirect) return bounded((own) => window.api.postWith<T>(path, body, headers, opts(own)), undefined, timeoutMs);
-      return headers ? window.api.postWith<T>(path, body, headers) : window.api.post<T>(path, body);
+      return window.api.postWith<T>(path, body, headers, opts());
     },
     /**
      * A hand-in the deadline gives up on is not cancelled: on a slow line it may
@@ -183,7 +187,7 @@ export function mockRunnerApi(noRedirect: boolean) {
      * in the pause between the two.
      */
     handIn<T = unknown>(path: string, body: unknown): Promise<T> {
-      if (!noRedirect) return window.api.post<T>(path, body);
+      if (!noRedirect) return window.api.postWith<T>(path, body, undefined, opts());
       const key = `${path} ${JSON.stringify(body)}`;
       const line = handIns.get(key) || { open: new Set<Promise<unknown>>(), owed: false, late: null };
       handIns.set(key, line);
@@ -448,7 +452,7 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
       `/api/mock-exams/sittings/${encodeURIComponent(sittingId)}/writing`,
       body,
       undefined,
-      { keepalive, signal: controller.signal },
+      { keepalive, signal: controller.signal, rejectUnauthorized: true },
     ).then(() => {
       if (generation !== generationRef.current) return;
       lastSavedRef.current = { task1: body.task1_text, task2: body.task2_text };
@@ -1363,8 +1367,9 @@ export function MockExamRunner() {
         // with no passing "section submitted" before it.
         if (pendingCollectionSection === 'writing') await loadState().catch(() => {});
         if (!disposed) setFlushedCollectionKey(collectionKey);
-      } catch {
-        if (!disposed) retryTimer = window.setTimeout(() => { void drain(); }, 1_000);
+      } catch (caught) {
+        const pause = !examRoomRef.current && statusOf(caught) === 401 ? SIGNED_OUT_RETRY_MS : 1_000;
+        if (!disposed) retryTimer = window.setTimeout(() => { void drain(); }, pause);
       }
     };
     void drain();
