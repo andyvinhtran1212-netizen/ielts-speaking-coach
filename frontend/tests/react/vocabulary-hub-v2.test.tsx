@@ -334,7 +334,7 @@ it('study: a typed answer is checked once, shows the key, then moves on with foc
   expect(await screen.findByText('Chưa đúng.')).toBeTruthy();
   expect(posts).toEqual([{ path: '/api/vocabulary-sets/sessions/l/answers', body: { client_id: expect.any(String), index: 1, answer: 'enroll', rating: null } }]);
   const next = button('Câu tiếp theo');
-  expect(document.activeElement).toBe(next);
+  await waitFor(() => expect(document.activeElement).toBe(next));
   fireEvent.click(next);
   const box3 = await screen.findByRole('textbox', { name: /ôn tập/ });
   await waitFor(() => expect(document.activeElement).toBe(box3));
