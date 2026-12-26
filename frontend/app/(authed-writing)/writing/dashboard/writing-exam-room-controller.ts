@@ -15,6 +15,8 @@ import {
   clockLabel, createSaveQueue, errorStatus, isExpiredError, readWritingCopy, recoverableWritingCopy, removeWritingCopy,
   submitOutcomeAfter, wordTargetFor, writeWritingCopy, wordsBucket,
 } from '@/lib/writing-exam-room-model.mjs';
+import { createOwnTextMemory } from '@/lib/writing-own-text-paste.mjs';
+import { ungradedEssayWarning } from '@/lib/writing-short-essay.mjs';
 import { writingStructureHints } from '@/lib/writing-structure-hints.mjs';
 
 import { submitCreditNotice, type NoticeLink } from './writing-submit-credit-notice';
@@ -109,6 +111,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
   };
   const scope = { ownerKey: host.accountId, assignmentId };
   let text = '';
+  const ownText = createOwnTextMemory();
   let closed = false;
   let expiring = false;
   let submitAfterChoice = false;
@@ -525,7 +528,12 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       if (submitAfterChoice) { submitAfterChoice = false; void runSubmit(true); return; }
       if (applied.upload) requestSave();
     },
-    async onPaste(length: number): Promise<'blocked' | 'allowed'> {
+    /** On `copy` and `cut` in the essay box. */
+    onCopy: ownText.remember,
+    /** Answers at once, so the box can stop the paste. The learner's own words always go through, unlogged. */
+    onPaste(pasted: string): 'blocked' | 'allowed' {
+      if (ownText.owns(pasted)) return 'allowed';
+      const { length } = pasted;
       const blocked = length > PASTE_BLOCK_THRESHOLD;
       if (blocked) publish({ notice: { kind: 'warning', text: 'Không dán được đoạn dài ' + length + ' ký tự. Bạn hãy tự gõ bài.' } });
       if ((blocked || length > PASTE_LOG_THRESHOLD) && writeRight) {
@@ -534,12 +542,13 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       }
       return blocked ? 'blocked' : 'allowed';
     },
-    /** FR-005 step 1, 2 (short or structure), and 3: which box comes next. */
+    /** FR-005 step 1, 2 (not graded, short or structure), and 3: which box comes next. */
     async beforeSubmit(
       skipSpell = false,
       skipStructure = false,
     ): Promise<
       | { next: 'spell'; issues: Any[] }
+      | { next: 'ungraded'; title: string; body: string }
       | { next: 'short'; words: number }
       | { next: 'structure'; hints: string[] }
       | { next: 'confirm' }
@@ -550,6 +559,9 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
         try { issues = await host.runSpellCheck(text); } catch { issues = []; }
         if (issues.length) return { next: 'spell', issues };
       }
+      // The server's own count decides this one, so it comes before the Task minimum.
+      const ungraded = ungradedEssayWarning(text);
+      if (ungraded) return { next: 'ungraded', title: ungraded.title, body: ungraded.body };
       if (words < snap.target) return { next: 'short', words };
       if (!skipStructure && snap.allowSoftCheck) {
         const hints = writingStructureHints({ text, taskType: snap.taskType });

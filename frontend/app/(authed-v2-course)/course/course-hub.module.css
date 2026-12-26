@@ -59,6 +59,7 @@
 }
 
 .card:focus-visible,
+.lessonsTitle:focus-visible,
 .toggle:focus-visible,
 .link:focus-visible {
   outline: var(--av2-focus);
@@ -82,11 +83,22 @@
   gap: var(--av2-space-3);
 }
 
+/* A long one-line course title is cut inside its column, never drawn over the lessons. */
+.groups,
+.group,
+.groupBody,
+.list {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .group,
 .lessons {
   padding-top: var(--av2-space-4);
   border-top: var(--av2-rule-w) solid var(--av2-rule);
 }
+
+/* Clear of the top bar when a picked course brings its lessons into view. */
+.lessonsTitle { scroll-margin-top: 80px; }
 
 .groupTitle.groupTitle,
 .subTitle.subTitle {

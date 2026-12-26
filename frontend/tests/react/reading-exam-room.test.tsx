@@ -117,10 +117,15 @@ describe('flag on: before starting', () => {
     setup({ boot: () => (locked ? Object.assign(new Error('locked'), { status: 403 }) : { test: test(), in_progress: null }) });
     render(<ReadingExamSession />);
     const field = await screen.findByLabelText('Test password');
+    expect(field.getAttribute('aria-invalid')).toBeNull();
     expect(promptSpy).not.toHaveBeenCalled();
     fireEvent.change(field, { target: { value: 'wrong' } });
     fireEvent.click(screen.getByRole('button', { name: 'Unlock' }));
     expect(await screen.findByText('That password is not correct.')).toBeTruthy();
+    // The field itself says it is wrong and why, not only the line under it.
+    const wrong = screen.getByLabelText('Test password');
+    expect(wrong.getAttribute('aria-invalid')).toBe('true');
+    expect(document.getElementById(wrong.getAttribute('aria-describedby') ?? '')?.textContent).toBe('That password is not correct.');
     locked = false;
     fireEvent.change(screen.getByLabelText('Test password'), { target: { value: 'right' } });
     fireEvent.click(screen.getByRole('button', { name: 'Unlock' }));

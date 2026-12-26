@@ -137,6 +137,13 @@ class _Query:
             keep = [r for r in rows if not self._match(r)]
             removed = [r for r in rows if self._match(r)]
             self.fake.tables[self.name] = keep
+            if self.name == "listening_tests":
+                # Migration 066: a deleted test takes its own sections with it.
+                gone = {r.get("id") for r in removed}
+                self.fake.tables["listening_content"] = [
+                    r for r in self.fake.tables["listening_content"]
+                    if r.get("test_id") not in gone
+                ]
             return _Resp(removed)
         # select
         matched = [r for r in rows if self._match(r)]

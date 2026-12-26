@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 
 import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
+import './legacy-room-root.css';
 import { av2FontClass } from '@/styles/av2/fonts';
 
 export function LegacyRoomRoot({ children }: { children: ReactNode }) {
