@@ -141,9 +141,56 @@ describe('an extension whose answer was lost', () => {
     assert.equal(reconcileExtend(pending, { history: before, expiresAt: null }), 'unconfirmed');
   });
 
-  test('one more extend event, or a new expiry, shows the write landed', () => {
+  test('one more extend event, or a new expiry, shows the write landed for a legacy hold without requestKey', () => {
     assert.equal(reconcileExtend(pending, { history: { ...before, count: 2 }, expiresAt: '2027-01-30T10:00:00Z' }), 'landed');
     assert.equal(reconcileExtend(pending, { history: before, expiresAt: '2027-02-13T10:00:00Z' }), 'landed');
+  });
+
+  test('a keyed hold stays unconfirmed on unrelated count/expiry changes and clears only on matching request_key event', () => {
+    const keyed = unconfirmedExtend({
+      entitlementId: E1,
+      days: '14',
+      history: before,
+      expiresAt: '2027-01-30T10:00:00Z',
+      requestKey: '11111111-1111-4111-8111-111111111111',
+      reason: 'Học viên ốm',
+    });
+    // Unrelated extend event (no request_key) + new expiry: MUST NOT clear keyed hold.
+    assert.equal(
+      reconcileExtend(keyed, {
+        history: { ...before, count: 2 },
+        expiresAt: '2027-02-13T10:00:00Z',
+        events: [ev({ at: '2026-12-20T03:00:00Z', reason: 'Admin khác' })],
+      }),
+      'unconfirmed',
+    );
+    // Different request_key on the same entitlement: MUST NOT clear keyed hold.
+    assert.equal(
+      reconcileExtend(keyed, {
+        history: { ...before, count: 2 },
+        expiresAt: '2027-02-13T10:00:00Z',
+        events: [ev({ request_key: '22222222-2222-4222-8222-222222222222' })],
+      }),
+      'unconfirmed',
+    );
+    // Matching request_key on another entitlement: MUST NOT clear keyed hold.
+    assert.equal(
+      reconcileExtend(keyed, {
+        history: { ...before, count: 2 },
+        expiresAt: '2027-02-13T10:00:00Z',
+        events: [ev({ entitlement_id: E2, request_key: '11111111-1111-4111-8111-111111111111' })],
+      }),
+      'unconfirmed',
+    );
+    // Matching request_key on the same entitlement: clears the hold.
+    assert.equal(
+      reconcileExtend(keyed, {
+        history: { ...before, count: 2 },
+        expiresAt: '2027-02-13T10:00:00Z',
+        events: [ev({ request_key: '11111111-1111-4111-8111-111111111111' })],
+      }),
+      'landed',
+    );
   });
 
   test('the notice names the days and says an unchanged read proves nothing', () => {

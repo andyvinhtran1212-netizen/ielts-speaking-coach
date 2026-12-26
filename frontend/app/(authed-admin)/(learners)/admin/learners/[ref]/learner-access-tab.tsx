@@ -189,7 +189,7 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
         const byId: Record<string, UnconfirmedExtend> = {};
         for (const [id, pending] of Object.entries(held)) {
           const now = nextEntitlements.find((e) => e.entitlementId === id);
-          const state = reconcileExtend(pending, { history: extendHistory(nextEvents, id), expiresAt: now?.expiresAt ?? null });
+          const state = reconcileExtend(pending, { history: extendHistory(nextEvents, id), expiresAt: now?.expiresAt ?? null, events: nextEvents });
           if (state === 'unconfirmed') byId[id] = pending;
         }
         putUnconfirmed(userId, byId);

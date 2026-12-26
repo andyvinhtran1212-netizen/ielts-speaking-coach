@@ -3,6 +3,7 @@ export type ExtendEventWire = {
   action?: string | null;
   reason?: string | null;
   at?: string | null;
+  request_key?: string | null;
 };
 export type ExtendHistory = { count: number; lastAt: string | null; lastReason: string | null };
 export declare const BUYER_EXTEND_DAYS_MAX: number;
@@ -20,7 +21,7 @@ export declare function unconfirmedExtend(input: {
 }): UnconfirmedExtend;
 export declare function reconcileExtend(
   pending: UnconfirmedExtend | null | undefined,
-  now: { history: ExtendHistory | null | undefined; expiresAt: string | null | undefined },
+  now: { history: ExtendHistory | null | undefined; expiresAt: string | null | undefined; events?: readonly ExtendEventWire[] | null },
 ): 'landed' | 'unconfirmed';
 export declare function unconfirmedExtendText(pending: UnconfirmedExtend | null | undefined): string;
 type UnconfirmedStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;

@@ -95,9 +95,27 @@ export function unconfirmedExtend({ entitlementId, days, history, expiresAt, tok
   };
 }
 
-/** 'landed' once the access read shows the write; otherwise still 'unconfirmed'. */
-export function reconcileExtend(pending, { history, expiresAt }) {
+/**
+ * 'landed' once the access read proves the write landed; otherwise 'unconfirmed'.
+ * A keyed hold (requestKey set) is NEVER cleared by an unrelated count bump or
+ * expiry change: it clears only when the server confirms/replays that exact key
+ * (via onRelease) or an event in `events` carries the matching `request_key`.
+ * Legacy holds without a requestKey keep the existing heuristic.
+ */
+export function reconcileExtend(pending, { history, expiresAt, events } = {}) {
   if (!pending) return 'landed';
+  const key = typeof pending.requestKey === 'string' && pending.requestKey.trim() ? pending.requestKey.trim() : null;
+  if (key) {
+    const id = String(pending.entitlementId);
+    const matched = Array.isArray(events) && events.some(
+      (e) => e && typeof e === 'object'
+        && e.action === 'extend'
+        && String(e.entitlement_id ?? '') === id
+        && typeof e.request_key === 'string'
+        && e.request_key.trim() === key,
+    );
+    return matched ? 'landed' : 'unconfirmed';
+  }
   if ((Number(history?.count) || 0) > pending.count) return 'landed';
   const now = typeof expiresAt === 'string' ? expiresAt : null;
   if (now !== null && pending.expiresAt !== null && Date.parse(now) !== Date.parse(pending.expiresAt)) return 'landed';
