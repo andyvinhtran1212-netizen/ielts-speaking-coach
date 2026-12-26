@@ -437,10 +437,10 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
   }, [accountId]);
 
   const selectedOnline = owned?.online.find((row) => row.code === current) ?? null;
-  // An expired online grant does not close a course that is also granted another way.
-  const expiredSelected = (selectedOnline?.expired ?? false)
-    && !owned?.granted.some((row) => row.code === current);
-  const futureSelected = selectedOnline ? isFutureOnlineRow(selectedOnline) : false;
+  // An expired or not yet started online grant does not close a course that is also granted another way.
+  const grantedAnotherWay = owned?.granted.some((row) => row.code === current) ?? false;
+  const expiredSelected = (selectedOnline?.expired ?? false) && !grantedAnotherWay;
+  const futureSelected = selectedOnline ? isFutureOnlineRow(selectedOnline) && !grantedAnotherWay : false;
   useEffect(() => {
     // A new selection drops any lessons request of the previous one, so a late
     // answer cannot overwrite the empty, expired, or unopened state (FR-037).
@@ -468,7 +468,7 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
 
   // A link that ends in #bai-hoc asks for the lessons themselves, once: the hash is dropped so a reload stays put.
   const loaded = owned !== null;
-  const lessonsSettled = !current || (lessons.kind !== 'idle' && lessons.kind !== 'loading' && lessons.code === current);
+  const lessonsSettled = !current || futureSelected || (lessons.kind !== 'idle' && lessons.kind !== 'loading' && lessons.code === current);
   useEffect(() => {
     if (!loaded || !lessonsSettled || window.location.hash !== LESSONS_HASH) return;
     // `null`, not history.state: with Next's own state its router ignores the change and later brings the hash back.

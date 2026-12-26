@@ -644,3 +644,20 @@ it('future-only online course skips fetching lessons and avoids 403 error copy (
   expect(screen.queryByText('Chưa tải được bài học')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Thử lại' })).toBeNull();
 });
+
+it('an online term that has not started does not close a course the class already grants', async () => {
+  search.value = 'course=RP2';
+  mount(payload({
+    online: [online('RP2', { starts_at: '2099-01-01T00:00:00Z', days_left: null })], has_online: true,
+    has_class: true, class: KLASS, repractice: [RP2],
+  }));
+  await waitFor(() => expect(getWith).toHaveBeenCalledWith('/api/course/RP2/lessons', undefined, expect.anything()));
+});
+
+it('#bai-hoc on a course that has not opened: no lessons are asked for and the hash goes', async () => {
+  search.value = 'course=G2';
+  window.history.replaceState(null, '', '/course?course=G2#bai-hoc');
+  mount(payload({ online: [online('G2', { starts_at: '2099-01-01T00:00:00Z', days_left: null })], has_online: true, selected: 'G2' }));
+  await waitFor(() => expect(window.location.hash).toBe(''));
+  expect(getWith).not.toHaveBeenCalledWith('/api/course/G2/lessons', undefined, expect.anything());
+});
