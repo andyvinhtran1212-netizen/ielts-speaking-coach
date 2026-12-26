@@ -17,13 +17,36 @@ export function noteRead(key: string): void {
   attempts.set(key, Date.now());
 }
 
+// Back can bring the whole page out of the browser's cache (bfcache), and
+// AuthProvider then checks the session again. A slow check takes the page down
+// and mounts it again, which reads by itself; a quick one leaves it standing,
+// with old data. This long after the return, a page still here reads (615 B).
+const RESTORED_MS = 100;
+
 export function useTabRefresh(key: string, refresh: () => void): void {
   useEffect(() => {
+    let stored = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const onVisibility = () => {
-      if (document.visibilityState !== 'visible') return;
+      // Out of the cache the tab is "shown" too: that return is one read, below.
+      if (stored || document.visibilityState !== 'visible') return;
       if (Date.now() - (attempts.get(key) ?? 0) >= TAB_REFRESH_MIN_MS) refresh();
     };
+    const onHide = (event: PageTransitionEvent) => { stored = event.persisted; };
+    const onShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      stored = true;
+      clearTimeout(timer);
+      timer = setTimeout(() => { stored = false; refresh(); }, RESTORED_MS);
+    };
     document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onHide);
+    window.addEventListener('pageshow', onShow);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onHide);
+      window.removeEventListener('pageshow', onShow);
+    };
   }, [key, refresh]);
 }
