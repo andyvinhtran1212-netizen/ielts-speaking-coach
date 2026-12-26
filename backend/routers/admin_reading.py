@@ -925,25 +925,25 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
         _refuse_foreign_passage_slug(row, row.get("slug"), owner_test_id=owner_uuid,
                                      require_owner=True)
 
-    if parsed.test_id:
-        try:
-            active_count = await asyncio.to_thread(_count_active_reading_attempts, parsed.test_id)
-        except Exception as exc:
-            logger.error(
-                "import_reading_content L3 active-attempt check failed test_id=%s: %s",
-                parsed.test_id,
-                exc,
-            )
-            raise HTTPException(500, "Không kiểm được lượt đang làm của test. Vui lòng thử lại.")
-        if active_count > 0:
-            raise HTTPException(
-                409,
-                f"Đề đang có {active_count} người làm, hãy nhập lại sau.",
-            )
-
     lock = _import_lock(f"test:{parsed.test_id}")
     await lock.acquire()
     try:
+        if parsed.test_id:
+            try:
+                active_count = await asyncio.to_thread(_count_active_reading_attempts, parsed.test_id)
+            except Exception as exc:
+                logger.error(
+                    "import_reading_content L3 active-attempt check failed test_id=%s: %s",
+                    parsed.test_id,
+                    exc,
+                )
+                raise HTTPException(500, "Không kiểm được lượt đang làm của test. Vui lòng thử lại.")
+            if active_count > 0:
+                raise HTTPException(
+                    409,
+                    f"Đề đang có {active_count} người làm, hãy nhập lại sau.",
+                )
+
         # 1) Upsert reading_tests row by test_id (TEXT UNIQUE — mig 086).
         test_existing = (
             await asyncio.to_thread(lambda: supabase_admin.table("reading_tests")
