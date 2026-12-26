@@ -425,3 +425,260 @@ test('submitRevision() called twice concurrently sends only one POST and stays d
   assert.equal(x.srv.posts, 1);
   x.w.dispose();
 });
+
+const openLab = async (post) => {
+  const x = await make({ post });
+  x.srv.lab = { revision_done: false, max_revision_items: 6 };
+  save(x.srv, { answers: { E1: 'a', E2: 'b' } });
+  await x.w.load('b');
+  return x;
+};
+const revise = (s, b) => {
+  s.sub = { ...s.sub, items: s.sub.items.map((g) => ({
+    ...g, revision: b.answers[g.qid] ? { answer: b.answers[g.qid] } : null })) };
+  s.lab = { ...s.lab, revision_done: true };
+  return { items: s.sub.items, total: 2, clean: 2 };
+};
+
+for (const lost of [false, true]) {
+  test(`typed while the rewrite is graded is kept (${lost ? 'lost reply' : 'normal reply'})`, async () => {
+    let W;
+    const x = await openLab((s, b) => {
+      const r = revise(s, b);
+      W.writeRevision('E1', 'aa more <b>');
+      W.writeRevision('E2', 'new');
+      if (lost) throw net();
+      return r;
+    });
+    W = x.w;
+    W.writeRevision('E1', ' aa ');
+    const o = await W.submitRevision();
+    assert.equal(o.revised, true);
+    assert.equal(o.unsent, true);
+    assert.deepEqual(W.unsentItems.map((i) => [i.qid, i.text]), [['E1', 'aa more <b>'], ['E2', 'new']]);
+    const html = W.renderUnsentNotice();
+    assert.match(html, /Lượt viết lại đã chốt/);
+    assert.match(html, /Câu 1 \(viết lại\):/);
+    assert.match(html, /aa more &lt;b&gt;/);
+    await W.load('b');
+    assert.equal(W.unsentItems.length, 2);
+    W.dispose();
+  });
+}
+
+test('nothing typed after sending the rewrite: no notice', async () => {
+  const x = await openLab(revise);
+  x.w.writeRevision('E1', ' aa ');
+  assert.deepEqual(await x.w.submitRevision(), { revised: true });
+  assert.equal(x.w.renderUnsentNotice(), '');
+  x.w.dispose();
+});
+
+test('another device sent its rewrite first: this one is kept', async () => {
+  const x = await openLab((s) => { revise(s, { answers: { E1: 'other' } }); throw http(409, {}); });
+  x.w.writeRevision('E1', 'mine');
+  const o = await x.w.submitRevision().catch((e) => e);
+  assert.equal(o.recovered, true);
+  assert.equal(x.w.unsentItems[0].text, 'mine');
+  x.w.dispose();
+});
+
+test('the rewrite notice keeps what the first round had put aside', async () => {
+  let W;
+  const x = await openLab((s, b) => { const r = revise(s, b); W.writeRevision('E1', 'late'); return r; });
+  W = x.w;
+  x.storage.setItem(unsentKey(draftKey('b', 'u', 'it')), JSON.stringify({
+    source: 'submit', items: [{ qid: 'E1', index: 1, text: 'first round' }] }));
+  await W.load('b');
+  W.writeRevision('E1', 'sent');
+  await W.submitRevision();
+  assert.deepEqual(W.unsentItems.map((i) => i.text), ['first round', 'late']);
+  W.dispose();
+});
+
+test('a recovered submit carries the next step, waiting for the ledger', async () => {
+  const x = await make({
+    post: (s, b) => { save(s, b); s.in_flight = true; s.onWait = () => { s.in_flight = false; s.next = 'retry_full'; }; throw net(); },
+    get: (s) => ({ item_id: 'it', attempt_no: 1, questions: QS, submitted: !!s.sub, submission: s.sub,
+      in_flight: s.in_flight, next_action: s.next || null }),
+  });
+  fill(x.w);
+  const o = await x.w.submit();
+  assert.equal(o.recovered, true);
+  assert.equal(x.w.course.next_action, 'retry_full');
+  assert.equal(x.waits.length, 1);
+  x.w.dispose();
+});
+
+test('ledger never closes: the graded paper is still shown', async () => {
+  const x = await make({ post: (s, b) => { save(s, b); s.in_flight = true; throw net(); } });
+  fill(x.w);
+  const o = await x.w.submit();
+  assert.equal(o.recovered, true);
+  assert.equal(x.w.course, null);
+  assert.deepEqual(x.waits, [3000, 3000]);
+  x.w.dispose();
+});
+
+test('814: 404 closed refreshes state, saves revision, switches to close-only, sends empty answers next', async () => {
+  const posted = [];
+  let closed = false;
+  const x = await make({
+    post: (s, b, n) => {
+      posted.push(b);
+      if (n === 1) {
+        closed = true;
+        s.lab = { ...s.lab, revision_open: false };
+        throw http(404, 'Bài giao đã đóng — không viết lại được nữa. Bấm Chốt để xem đáp án.');
+      }
+      return revise(s, b);
+    },
+    get: (s) => (closed ? {
+      item_id: 'it',
+      attempt_no: 1,
+      questions: QS.map((q) => ({ ...q, explain: 'Ref' })),
+      submitted: true,
+      submission: s.sub,
+      in_flight: false,
+      sentence_lab: s.lab,
+    } : null),
+  });
+  x.srv.lab = { revision_done: false, revision_open: true, max_revision_items: 6 };
+  save(x.srv, { answers: { E1: 'a', E2: 'b' } });
+  await x.w.load('b');
+  x.srv.gets = 0;
+
+  x.w.writeRevision('E1', 'my late rewrite');
+  const first = await x.w.submitRevision();
+  assert.deepEqual(first, { closed: true, reason: 'closed', unsent: true });
+  assert.equal(x.srv.gets, 1);
+  assert.match(x.w.renderReviseBar(), /Chốt và xem đáp án/);
+  assert.match(x.w.renderReviseBar(), /hết hạn nộp/);
+  assert.equal(x.w.unsentItems[0].text, 'my late rewrite');
+  assert.match(x.w.renderUnsentNotice(), /lưu tạm/);
+
+  // Reload before closing: saved revision survives.
+  await x.w.load('b');
+  assert.equal(x.w.unsentItems[0].text, 'my late rewrite');
+
+  // Second submit sends empty answers and keeps unsent text readable after closing.
+  const second = await x.w.submitRevision();
+  assert.equal(second.revised, true);
+  assert.deepEqual(posted[1].answers, {});
+  assert.equal(x.w.unsentItems[0].text, 'my late rewrite');
+  assert.match(x.w.renderUnsentNotice(), /Lượt viết lại đã chốt/);
+  x.w.dispose();
+});
+
+test('814: 409 changed forces close-only even when refreshState still says revision_open=true', async () => {
+  const posted = [];
+  const x = await make({
+    post: (s, b, n) => {
+      posted.push(b);
+      if (n === 1) {
+        throw http(409, {
+          message: 'Đề của bài này đã thay đổi — không chấm lại được. Bấm Chốt để xem đáp án.',
+          changed: ['E1'],
+        });
+      }
+      return revise(s, b);
+    },
+  });
+  x.srv.lab = { revision_done: false, revision_open: true, max_revision_items: 6 };
+  save(x.srv, { answers: { E1: 'a', E2: 'b' } });
+  await x.w.load('b');
+  x.srv.gets = 0;
+
+  x.w.writeRevision('E1', 'rewrite before prompt changed');
+  const first = await x.w.submitRevision();
+  assert.deepEqual(first, { closed: true, reason: 'changed', unsent: true });
+  assert.equal(x.srv.gets, 1);
+  assert.equal(x.waits.length, 0);
+  const bar = x.w.renderReviseBar();
+  assert.match(bar, /Đề của bài này đã thay đổi nên không viết lại được nữa\. Bấm chốt để xem đáp án tham khảo\./);
+  assert.doesNotMatch(bar, /hết hạn nộp/);
+  assert.match(bar, /Chốt và xem đáp án/);
+  assert.equal(x.w.unsentItems[0].text, 'rewrite before prompt changed');
+  assert.ok(!x.w.renderResult().includes('cw-revise"'));
+
+  const second = await x.w.submitRevision();
+  assert.equal(second.revised, true);
+  assert.deepEqual(posted[1].answers, {});
+  assert.equal(x.w.unsentItems[0].text, 'rewrite before prompt changed');
+  x.w.dispose();
+});
+
+test('814: 404 closed with failed refreshState keeps text in boxes and persists for reload', async () => {
+  let failGet = false;
+  const x = await make({
+    post: () => {
+      failGet = true;
+      throw http(404, 'Bài giao đã đóng — không viết lại được nữa. Bấm Chốt để xem đáp án.');
+    },
+    get: () => { if (failGet) throw net(); },
+  });
+  x.srv.lab = { revision_done: false, revision_open: true, max_revision_items: 6 };
+  save(x.srv, { answers: { E1: 'a', E2: 'b' } });
+  await x.w.load('b');
+
+  x.w.writeRevision('E1', 'keep me in textarea');
+  await assert.rejects(() => x.w.submitRevision(), (err) => err?.status === 404);
+  assert.match(x.w.renderResult(), /keep me in textarea/);
+  assert.match(x.w.renderReviseBar(), /Gửi bài viết lại/);
+  assert.equal(x.w.unsentItems[0].text, 'keep me in textarea');
+  x.w.dispose();
+});
+
+test('814: unrelated 404 does not call refreshState or enter close-only mode', async () => {
+  const x = await make({
+    post: () => { throw http(404, 'Không tìm thấy bài đã nộp'); },
+  });
+  x.srv.lab = { revision_done: false, revision_open: true, max_revision_items: 6 };
+  save(x.srv, { answers: { E1: 'a', E2: 'b' } });
+  await x.w.load('b');
+  x.srv.gets = 0;
+
+  x.w.writeRevision('E1', 'still editable');
+  await assert.rejects(() => x.w.submitRevision(), (err) => err?.status === 404);
+  assert.equal(x.srv.gets, 0);
+  assert.match(x.w.renderReviseBar(), /Gửi bài viết lại/);
+  x.w.dispose();
+});
+
+test('814: a rewrite the server accepts later is no longer listed as unsent', async () => {
+  let offline = false;
+  const x = await make({
+    post: (s, b, n) => {
+      if (n > 1) return revise(s, b);
+      offline = true;
+      throw http(404, 'Bài giao đã đóng — không viết lại được nữa. Bấm Chốt để xem đáp án.');
+    },
+    get: () => { if (offline) throw net(); },
+  });
+  x.srv.lab = { revision_done: false, revision_open: true, max_revision_items: 6 };
+  save(x.srv, { answers: { E1: 'a', E2: 'b' } });
+  await x.w.load('b');
+  x.w.writeRevision('E1', 'mine');
+  await assert.rejects(() => x.w.submitRevision(), (err) => err?.status === 404);
+  offline = false; // the teacher extended the deadline
+  assert.deepEqual(await x.w.submitRevision(), { revised: true });
+  assert.equal(x.w.renderUnsentNotice(), '');
+  await x.w.load('b');
+  assert.equal(x.w.renderUnsentNotice(), '');
+  x.w.dispose();
+});
+
+test('814: after a reload, rewriting one sentence keeps the other saved ones', async () => {
+  const x = await make({ post: () => { throw http(409, { message: 'x', changed: ['E1'] }); } });
+  x.srv.lab = { revision_done: false, revision_open: true, max_revision_items: 6 };
+  save(x.srv, { answers: { E1: 'a', E2: 'b' } });
+  await x.w.load('b');
+  x.w.writeRevision('E1', 'one');
+  x.w.writeRevision('E2', 'two');
+  await x.w.submitRevision();
+  await x.w.load('b');
+  x.w.writeRevision('E1', 'one again');
+  await x.w.submitRevision();
+  assert.deepEqual(x.w.unsentItems.map((i) => [i.qid, i.text]).sort(), [['E1', 'one again'], ['E2', 'two']]);
+  x.w.dispose();
+});

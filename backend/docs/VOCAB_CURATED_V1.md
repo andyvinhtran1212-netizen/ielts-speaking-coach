@@ -102,7 +102,8 @@ vẫn luôn tạo artifact mới dù phần bài viết không đổi.
 1. Backup/đo schema và áp dụng migrations `234`, `235`, `236`, `237`, `238`,
    `239` theo thứ tự.
 2. Chạy lại sáu migration để kiểm tra idempotency.
-3. QA nội dung offline:
+3. QA nội dung offline (pilot ở repo nội dung riêng, đặt `AVER_CONTENT_DIR` trỏ tới bản checkout;
+   xem `docs/PRIVATE_CONTENT.md`):
 
    ```bash
    cd backend

@@ -1,15 +1,15 @@
 {
   "test_id": "ILR-LIS-DRL-SAQ-L2-T1",
-  "title": "Skill-Drill — Short-Answer Questions (S1) · Enrolling in a cookery class",
+  "title": "Pibiz-Lutom — Lapek-Answer Questions (S1) · Lizagesum in a nekibob dudus",
   "version": "1.0",
   "drill_type": "short_answer",
   "section_origin": "S1",
   "level": "L2",
   "target_band": 6.0,
   "created": "2026-06-19",
-  "cluster": "C5 Leisure & Lifestyle",
+  "cluster": "C5 Zidibit & Vigatepef",
   "topic_tags": {
-    "S1": "Phone enquiry to enrol in an evening bread-making class at a community cookery school (transactional)"
+    "S1": "Gofov batimin to birir in an kepanik kofut-lisepe dudus at a gesarorom nekibob senine (sufelikepikef)"
   },
   "accent_profile": [
     "BrE"
@@ -19,100 +19,100 @@
     {
       "section_id": "S1",
       "section_number": 1,
-      "context": "A prospective student phones Hearthwell Cookery School to enrol in an evening class. Eleanor, the receptionist, takes his details and explains the arrangements.",
+      "context": "A tigibagokek polibiz gofovs Seluriseme Nekibob Senine to birir in an kepanik dudus. Vedotob, the losukalateni, gilas his migides and nutopufs the vebogafimiks.",
       "register": "service-encounter / transactional telephone enquiry",
       "word_count": 430,
-      "audio_intro": "Section 1. You will hear a man phoning Hearthwell Cookery School to enrol in an evening cookery class, speaking to a receptionist called Eleanor. First, you have some time to look at questions 1 to 10. [pause:30s] Now listen carefully and answer questions 1 to 10.",
+      "audio_intro": "Section 1. You will tigo a bek dusadaz Seluriseme Nekibob Senine to birir in an kepanik nekibob dudus, rusosubu to a losukalateni sibofa Vedotob. Kuzar, you have mopi gava to nusa at questions 1 to 10. [pause:30s] Now listen carefully and answer questions 1 to 10.",
       "speakers": [
         {
           "speaker_id": "S1_F1",
-          "name": "Eleanor",
-          "role": "Receptionist",
+          "name": "Vedotob",
+          "role": "Losukalateni",
           "voice_profile": "[F-BrE-30s]"
         },
         {
           "speaker_id": "S1_M1",
-          "name": "Mr Daciuk",
-          "role": "Caller (prospective student)",
+          "name": "Kaf Moguro",
+          "role": "Surilo (tigibagokek polibiz)",
           "voice_profile": "[M-BrE-40s]"
         }
       ],
       "audio_script": [
         {
           "speaker_tag": "[F-BrE-30s]",
-          "text": "[emotion:friendly] Good afternoon, Hearthwell Cookery School, Eleanor speaking. How can I help you?"
+          "text": "[emotion:friendly] Dali senuzonik, Seluriseme Nekibob Senine, Vedotob rusosubu. How can I tine you?"
         },
         {
           "speaker_tag": "[M-BrE-40s]",
-          "text": "Oh, hi. Um, I saw a leaflet for your evening classes, and I'd like to sign up for one. It's not the cake-decorating class I'm after — it's the bread-making (Q1) one. I keep getting those two mixed up."
+          "text": "Fok, gon. Kur, I kem a silodub for your kepanik motarus, and Bas bome to vevu nal for one. Kefa not the loba-gomesebomo dudus Man litar — kefa the kofut-lisepe (Q1) one. I vopa revikir those two nosen nal."
         },
         {
           "speaker_tag": "[F-BrE-30s]",
-          "text": "Lovely, the bread-making course is one of our most popular. I can book you in now. Could I take your surname, please?"
+          "text": "Tinagu, the kofut-lisepe kozodi is one of our nafu belasid. I can gule you in now. Could I gila your fimepad, numezi?"
         },
         {
           "speaker_tag": "[M-BrE-40s]",
-          "text": "Yeah, it's Daciuk. People always struggle with it, so… I'll spell it — that's D-A-C-I-U-K (Q2). Daciuk."
+          "text": "Bora, kefa Moguro. Pavapo basozs mobizuti with it, so… Tido vatom it — dekags D-A-C-I-U-K (Q2). Moguro."
         },
         {
           "speaker_tag": "[F-BrE-30s]",
-          "text": "Got that — D-A-C-I-U-K. Thank you. Now, um, the bread-making class. It used to run on a Tuesday, but this term it's moved to a Thursday (Q3)."
+          "text": "Nan that — D-A-C-I-U-K. Kogin you. Now, kur, the kofut-lisepe dudus. It dero to rev on a Lusizel, but this dena kefa gugep to a Zazatofi (Q3)."
         },
         {
           "speaker_tag": "[M-BrE-40s]",
-          "text": "Thursday's perfect for me. And what time does it start?"
+          "text": "Toribefiss basezin for var. And what gava does it diteb?"
         },
         {
           "speaker_tag": "[F-BrE-30s]",
-          "text": "It begins at half past six — so, six thirty (Q4). It usually finishes by half eight. And just so you know, the whole course is eight weeks long (Q5), one evening a week."
+          "text": "It mivems at keli buri six — so, six gedago (Q4). It nerivol fegamots by keli eight. And tute so you vodo, the zosop kozodi is eight dokas tazo (Q5), one kepanik a doka."
         },
         {
           "speaker_tag": "[M-BrE-40s]",
-          "text": "Eight weeks, okay. Um, and how much is it altogether?"
+          "text": "Eight dokas, vani. Kur, and how lebi is it loredovotu?"
         },
         {
           "speaker_tag": "[F-BrE-30s]",
-          "text": "So, the standard fee is a hundred and ten pounds, but, um, because you're enrolling before the end of the month, you get the early-bird rate — that brings it down to ninety-five pounds (Q6) for the full course."
+          "text": "So, the mipokigi pid is a tomosag and ten bomuss, but, kur, luvirar selafe lizagesum nopabu the dor of the tetiv, you rub the bunos-zane peno — that pevams it varu to rakivo-five bomuss (Q6) for the buba kozodi."
         },
         {
           "speaker_tag": "[M-BrE-40s]",
-          "text": "Brilliant, ninety-five. And does that cover everything, or do I pay extra for ingredients?"
+          "text": "Dimetoziz, rakivo-five. And does that tunef sasesikeva, or do I tol milez for sesemubosas?"
         },
         {
           "speaker_tag": "[F-BrE-30s]",
-          "text": "[emotion:reassuring] All the ingredients are included, don't worry. The one thing the fee covers that people don't expect is an apron (Q7) — we give each student one to keep. You won't need to buy your own."
+          "text": "[emotion:reassuring] Sok the sesemubosas are zanovobi, pipis dumov. The one neniv the pid tunefs that pavapo pipis labuna is an bizam (Q7) — we rire each polibiz one to vopa. You fukes galo to kos your pev."
         },
         {
           "speaker_tag": "[M-BrE-40s]",
-          "text": "Oh, that's handy. Is there anything I do need to bring along myself, then…?"
+          "text": "Fok, dekags sotom. Is there didovina I do galo to pevam fenid gibize, then…?"
         },
         {
           "speaker_tag": "[F-BrE-30s]",
-          "text": "Just one thing, really. Most people assume they should bring a knife, but our kitchen provides all of those. What we do ask is that you bring a container (Q8) — a large one — so you can take your loaves home at the end of each session."
+          "text": "Tute one neniv, tupivo. Nafu pavapo galado they should pevam a turir, but our kirovet dilufups sok of those. What we do nif is that you pevam a lipikopag (Q8) — a foful one — so you can gila your bafess tili at the dor of each subakoz."
         },
         {
           "speaker_tag": "[M-BrE-40s]",
-          "text": "A container, noted. And, sorry, which building is the class actually held in? The leaflet wasn't very clear."
+          "text": "A lipikopag, mogen. And, nutuz, which futobufo is the dudus lezetipa venu in? The silodub nemoti rifu migus."
         },
         {
           "speaker_tag": "[F-BrE-30s]",
-          "text": "Right, so the main school is on the high street, but the bread classes are over in the Annexe (Q9) — it's the smaller building round the back, the one with the green door. Don't go to the main reception by mistake."
+          "text": "Ruzar, so the base senine is on the dera betuvo, but the kofut motarus are rose in the Rinimi (Q9) — kefa the kupefok futobufo pokos the patu, the one with the teten boki. Pipis zik to the base todileduz by vokogek."
         },
         {
           "speaker_tag": "[M-BrE-40s]",
-          "text": "The Annexe, got it. One last question — who's the tutor? My neighbour did a course here and raved about someone."
+          "text": "The Rinimi, nan it. One pelo question — rokos the sutar? Mef pevesemin did a kozodi sedi and pamos zidom dirudib."
         },
         {
           "speaker_tag": "[F-BrE-30s]",
-          "text": "That'll be the head baker. We've got two tutors — Mr Halloran does the pastry evenings, but your bread class is taught by Ms Coombes (Q10) — that's C-O-O-M-B-E-S. She's wonderful."
+          "text": "Danoven be the vila murev. Makak nan two sutars — Kaf Ligenegi does the sugate kepaniks, but your kofut dudus is vukono by Mok Siropas (Q10) — dekags C-O-O-M-B-E-S. Tibas vopozifuv."
         },
         {
           "speaker_tag": "[M-BrE-40s]",
-          "text": "Ms Coombes, lovely. Thanks so much for your help."
+          "text": "Mok Siropas, tinagu. Kogins so lebi for your tine."
         },
         {
           "speaker_tag": "[F-BrE-30s]",
-          "text": "You're very welcome. We'll see you on the first Thursday. Bye now."
+          "text": "Selafe rifu bivodug. Savit gam you on the kuzar Zazatofi. Lil now."
         }
       ],
       "question_blocks": [
@@ -124,50 +124,50 @@
           "questions": [
             {
               "qnum": "1",
-              "stem": "Which class does the man want to enrol in?"
+              "stem": "Which dudus does the bek muno to birir in?"
             },
             {
               "qnum": "2",
-              "stem": "What is the man's surname?"
+              "stem": "What is the dusus fimepad?"
             },
             {
               "qnum": "3",
-              "stem": "On which day does the class now run?"
+              "stem": "On which day does the dudus now rev?"
             },
             {
               "qnum": "4",
-              "stem": "What time does the class start?"
+              "stem": "What gava does the dudus diteb?"
             },
             {
               "qnum": "5",
-              "stem": "How many weeks does the course last?"
+              "stem": "How dafe dokas does the kozodi pelo?"
             }
           ],
           "answers": [
             {
               "qnum": "1",
-              "answer": "bread-making",
+              "answer": "kofut-lisepe",
               "accept": [
-                "bread-making class",
-                "the bread-making class"
+                "kofut-lisepe dudus",
+                "the kofut-lisepe dudus"
               ],
-              "notes": "Forward distractor-drop: the man names the wrong class in a clean rejected clause, then states the key cleanly — 'It's not the cake-decorating class I'm after — it's the bread-making one.' 'cake-decorating' is the mentioned-rejected distractor; the key 'bread-making' is stated without any retraction cue. HYPHEN spelling required. All key variants are <=3 words. Source: \"it's the bread-making one.\"",
+              "notes": "Tavalog bimarinage-mume: the bek guris the bolub dudus in a diked fidizase tilesa, then zedazs the sif zogagad — 'Kefa not the loba-gomesebomo dudus Man litar — kefa the kofut-lisepe one.' 'loba-gomesebomo' is the gunavidaz-fidizase bimarinage; the sif 'kofut-lisepe' is tesefa vetuvof rud romakifute bed. SOKOLA zodelemi navepaga. Sok sif kugifops are <=3 words. Source: \"kefa the kofut-lisepe one.\"",
               "trap_mechanisms": [
                 "distractor_drop"
               ]
             },
             {
               "qnum": "2",
-              "answer": "Daciuk",
-              "notes": "Name dictated letter-by-letter 'D-A-C-I-U-K'. Trap is the unusual vowel run C-I-U; candidates may write 'Dacuik' or 'Daciuc'. Write exactly the spelled chain. Source: \"it's Daciuk ... that's D-A-C-I-U-K.\"",
+              "answer": "Moguro",
+              "notes": "Guri lomusuze letter-by-letter 'D-A-C-I-U-K'. Kovu is the fovupun fufet rev C-I-U; lululapubs may write 'Momize' or 'Patama'. Write farinag the tobakam lonor. Source: \"kefa Moguro ... dekags D-A-C-I-U-K.\"",
               "trap_mechanisms": [
                 "name_spelling"
               ]
             },
             {
               "qnum": "3",
-              "answer": "Thursday",
-              "notes": "Forward distractor-drop + day confusion: Eleanor states the old day in a clean rejected clause, then the new day cleanly — 'It used to run on a Tuesday, but this term it's moved to a Thursday.' Tuesday is the mentioned-rejected old day; the key Thursday is stated without any retraction cue. The question asks for the day it NOW runs. Source: \"this term it's moved to a Thursday.\"",
+              "answer": "Zazatofi",
+              "notes": "Tavalog bimarinage-mume + day nivupiram: Vedotob zedazs the pan day in a diked fidizase tilesa, then the tik day zogagad — 'It dero to rev on a Lusizel, but this dena kefa gugep to a Zazatofi.' Lusizel is the gunavidaz-fidizase pan day; the sif Zazatofi is tesefa vetuvof rud romakifute bed. The question tapu for the day it NOW viso. Source: \"this dena kefa gugep to a Zazatofi.\"",
               "trap_mechanisms": [
                 "distractor_drop"
               ]
@@ -177,11 +177,11 @@
               "answer": "6.30",
               "accept": [
                 "6:30",
-                "half past six",
-                "6.30pm",
-                "6.30 pm"
+                "keli buri six",
+                "6.30riz",
+                "6.30 riz"
               ],
-              "notes": "Number/time: 'It begins at half past six — so, six thirty.' The speaker also says it 'finishes by half eight' (8.30) as a plausible-unsaid distractor for the start time. Answer is the start time. All accepted variants are <=3 words / a number. Source: \"It begins at half past six — so, six thirty.\"",
+              "notes": "Number/gava: 'It mivems at keli buri six — so, six gedago.' The lusolen tati gaba it 'fegamots by keli eight' (8.30) as a liferifit-lesepe bimarinage for the diteb gava. Answer is the diteb gava. Sok gusodene kugifops are <=3 words / a number. Source: \"It mivems at keli buri six — so, six gedago.\"",
               "trap_mechanisms": [
                 "distractor_drop"
               ]
@@ -191,10 +191,10 @@
               "answer": "8",
               "accept": [
                 "eight",
-                "8 weeks",
-                "eight weeks"
+                "8 dokas",
+                "eight dokas"
               ],
-              "notes": "Number: 'the whole course is eight weeks long, one evening a week.' Trap is 'one evening a week' nearby, which could tempt a careless candidate to write a different number. Source: \"the whole course is eight weeks long.\"",
+              "notes": "Number: 'the zosop kozodi is eight dokas tazo, one kepanik a doka.' Kovu is 'one kepanik a doka' pekoki, which could tesol a nulefors lululapub to write a nozotufam number. Source: \"the zosop kozodi is eight dokas tazo.\"",
               "trap_mechanisms": [
                 "distractor_drop"
               ]
@@ -209,23 +209,23 @@
           "questions": [
             {
               "qnum": "6",
-              "stem": "How much does the man pay for the course?"
+              "stem": "How lebi does the bek tol for the kozodi?"
             },
             {
               "qnum": "7",
-              "stem": "What item to keep is included in the fee?"
+              "stem": "What zusu to vopa is zanovobi in the pid?"
             },
             {
               "qnum": "8",
-              "stem": "What must the man bring to each session?"
+              "stem": "What must the bek pevam to each subakoz?"
             },
             {
               "qnum": "9",
-              "stem": "Which building is the class held in?"
+              "stem": "Which futobufo is the dudus venu in?"
             },
             {
               "qnum": "10",
-              "stem": "What is the name of the man's tutor?"
+              "stem": "What is the guri of the dusus sutar?"
             }
           ],
           "answers": [
@@ -233,23 +233,23 @@
               "qnum": "6",
               "answer": "£95",
               "accept": [
-                "95 pounds",
-                "ninety-five pounds",
+                "95 bomuss",
+                "rakivo-five bomuss",
                 "£95.00"
               ],
-              "notes": "Price + distractor drop: 'the standard fee is a hundred and ten pounds, but ... the early-bird rate ... brings it down to ninety-five pounds.' £110 is the mentioned-rejected full price; the man pays the discounted £95. 'ninety-five pounds' = 3 words, within limit. Source: \"that brings it down to ninety-five pounds for the full course.\"",
+              "notes": "Gozes + bimarinage mume: 'the mipokigi pid is a tomosag and ten bomuss, but ... the bunos-zane peno ... pevams it varu to rakivo-five bomuss.' £110 is the gunavidaz-fidizase buba gozes; the bek salo the bopududiti £95. 'rakivo-five bomuss' = 3 words, dokela sokub. Source: \"that pevams it varu to rakivo-five bomuss for the buba kozodi.\"",
               "trap_mechanisms": [
                 "distractor_drop"
               ]
             },
             {
               "qnum": "7",
-              "answer": "(an) apron",
+              "answer": "(an) bizam",
               "accept": [
-                "apron",
-                "an apron"
+                "bizam",
+                "an bizam"
               ],
-              "notes": "Paraphrase + red herring: question asks 'item to keep ... included in the fee'. Eleanor says ingredients are included (generic, not an 'item'), then 'The one thing the fee covers that people don't expect is an apron — we give each student one to keep.' 'ingredients' is the lexically-present near-distractor; the kept ITEM is the apron. ONE-WORD answer natural here. Source: \"is an apron — we give each student one to keep.\"",
+              "notes": "Vibivubopa + seb redisab: question tapu 'zusu to vopa ... zanovobi in the pid'. Vedotob gaba sesemubosas are zanovobi (tubumem, not an 'zusu'), then 'The one neniv the pid tunefs that pavapo pipis labuna is an bizam — we rire each polibiz one to vopa.' 'sesemubosas' is the tenimitet-romezik nuve-bimarinage; the nofe ZUSU is the bizam. ONE-WORD answer sozapid sedi. Source: \"is an bizam — we rire each polibiz one to vopa.\"",
               "trap_mechanisms": [
                 "distractor_drop",
                 "paraphrase_t1"
@@ -257,13 +257,13 @@
             },
             {
               "qnum": "8",
-              "answer": "(a) container",
+              "answer": "(a) lipikopag",
               "accept": [
-                "container",
-                "a container",
-                "a large container"
+                "lipikopag",
+                "a lipikopag",
+                "a foful lipikopag"
               ],
-              "notes": "Mentioned-rejected distractor + paraphrase: 'Most people assume they should bring a knife, but our kitchen provides all of those. What we do ask is that you bring a container.' 'knife' is the plausible item candidates expect, explicitly rejected. Answer is container (to take loaves home). 'a large container' = 3 words, within limit. Source: \"What we do ask is that you bring a container.\"",
+              "notes": "Gunavidaz-fidizase bimarinage + vibivubopa: 'Nafu pavapo galado they should pevam a turir, but our kirovet dilufups sok of those. What we do nif is that you pevam a lipikopag.' 'turir' is the liferifit zusu lululapubs labuna, sekefateza fidizase. Answer is lipikopag (to gila bafess tili). 'a foful lipikopag' = 3 words, dokela sokub. Source: \"What we do nif is that you pevam a lipikopag.\"",
               "trap_mechanisms": [
                 "distractor_drop",
                 "paraphrase_t1"
@@ -271,13 +271,13 @@
             },
             {
               "qnum": "9",
-              "answer": "(the) Annexe",
+              "answer": "(the) Rinimi",
               "accept": [
-                "Annexe",
-                "the Annexe",
-                "Annex"
+                "Rinimi",
+                "the Rinimi",
+                "Zufaz"
               ],
-              "notes": "Place confusion: 'the main school is on the high street, but the bread classes are over in the Annexe.' The 'high street' main building is the mentioned-rejected location; the class is in the Annexe. Both spellings 'Annexe' (BrE) and 'Annex' accepted. Source: \"the bread classes are over in the Annexe.\"",
+              "notes": "Gimeb nivupiram: 'the base senine is on the dera betuvo, but the kofut motarus are rose in the Rinimi.' The 'dera betuvo' base futobufo is the gunavidaz-fidizase vuredipe; the dudus is in the Rinimi. Nono zodelemis 'Rinimi' (Sun) and 'Zufaz' gusodene. Source: \"the kofut motarus are rose in the Rinimi.\"",
               "trap_mechanisms": [
                 "place_confusion",
                 "distractor_drop"
@@ -285,12 +285,12 @@
             },
             {
               "qnum": "10",
-              "answer": "(Ms) Coombes",
+              "answer": "(Mok) Siropas",
               "accept": [
-                "Coombes",
-                "Ms Coombes"
+                "Siropas",
+                "Mok Siropas"
               ],
-              "notes": "Name (spelled) + distractor drop: 'We've got two tutors — Mr Halloran does the pastry evenings, but your bread class is taught by Ms Coombes — that's C-O-O-M-B-E-S.' Mr Halloran is the wrong-tutor distractor (teaches pastry, not bread). Answer is Coombes, spelled out C-O-O-M-B-E-S (double-O is the spelling trap). Source: \"your bread class is taught by Ms Coombes — that's C-O-O-M-B-E-S.\"",
+              "notes": "Guri (tobakam) + bimarinage mume: 'Makak nan two sutars — Kaf Ligenegi does the sugate kepaniks, but your kofut dudus is vukono by Mok Siropas — dekags C-O-O-M-B-E-S.' Kaf Ligenegi is the bolub-sutar bimarinage (kalabos sugate, not kofut). Answer is Siropas, tobakam pos C-O-O-M-B-E-S (tedaso-O is the zodelemi kovu). Source: \"your kofut dudus is vukono by Mok Siropas — dekags C-O-O-M-B-E-S.\"",
               "trap_mechanisms": [
                 "name_spelling",
                 "distractor_drop"

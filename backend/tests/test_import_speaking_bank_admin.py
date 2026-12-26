@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import sys
 from datetime import date
 from pathlib import Path
@@ -10,6 +9,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from scripts.import_speaking_bank_admin import import_bank  # noqa: E402
+from practice_bank_samples import speaking_topic  # noqa: E402
 
 
 class _Response:
@@ -61,10 +61,7 @@ class _Session:
 
 
 def test_current_cue_card_activates_after_verified_questions_and_old_card_stays_held():
-    source = Path(__file__).parent.parent / "content/speaking_bank/2026-09-source.json"
-    bank = json.loads(source.read_text(encoding="utf-8"))
-    bank["topics"] = [next(row for row in bank["topics"] if row["source_id"] == source_id)
-                      for source_id in ("p2-001", "p2-055")]
+    bank = speaking_topic("p2-001", "p2-055")
     session = _Session()
     result = import_bank(session, "https://example.test", bank, parts={2},
                          commit=True, today=date(2026, 9, 29), progress=lambda _: None)
@@ -86,9 +83,7 @@ def test_current_cue_card_activates_after_verified_questions_and_old_card_stays_
 
 
 def test_expired_imported_topic_is_deactivated_on_rerun():
-    source = Path(__file__).parent.parent / "content/speaking_bank/2026-09-source.json"
-    bank = json.loads(source.read_text(encoding="utf-8"))
-    bank["topics"] = [next(row for row in bank["topics"] if row["source_id"] == "p2-001")]
+    bank = speaking_topic("p2-001")
     session = _Session()
     import_bank(session, "https://example.test", bank, parts={2},
                 commit=True, today=date(2026, 9, 29), progress=lambda _: None)
@@ -107,9 +102,7 @@ def test_expired_imported_topic_is_deactivated_on_rerun():
 
 
 def test_part_one_requires_explicit_approval_and_verified_audio_before_activation():
-    source = Path(__file__).parent.parent / "content/speaking_bank/2026-09-source.json"
-    bank = json.loads(source.read_text(encoding="utf-8"))
-    bank["topics"] = [next(row for row in bank["topics"] if row["source_id"] == "p1-004")]
+    bank = speaking_topic("p1-004")
     session = _Session()
     import_bank(session, "https://example.test", bank, parts={1}, commit=True,
                 today=date(2026, 9, 29), progress=lambda _: None)
@@ -131,9 +124,7 @@ def test_part_one_requires_explicit_approval_and_verified_audio_before_activatio
 
 
 def test_failed_import_never_exposes_an_incomplete_topic():
-    source = Path(__file__).parent.parent / "content/speaking_bank/2026-09-source.json"
-    bank = json.loads(source.read_text(encoding="utf-8"))
-    bank["topics"] = [next(row for row in bank["topics"] if row["source_id"] == "p2-001")]
+    bank = speaking_topic("p2-001")
 
     class _InterruptedSession(_Session):
         def request(self, method, url, **kwargs):

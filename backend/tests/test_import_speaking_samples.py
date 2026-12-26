@@ -1,7 +1,7 @@
 """G06-T13: Speaking model-answer importer (contract v1, docs/SPEAKING_SAMPLE_CONTRACT.md).
 
 Deliveries are short invented items written to a temp folder; the manifest is
-the real one in the repository; the database is a small in-memory fake.
+the real one in the repository; the question bank is invented; the database is a small in-memory fake.
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from scripts import import_speaking_samples as iss  # noqa: E402
+from practice_bank_samples import speaking_source, write_json  # noqa: E402
 
 SLUG = "a-city-you-have-been-to-and-would-like-to-visit-again-part-2"
 P1_SLUG = next(r["slug"] for r in json.loads(iss.DEFAULT_MANIFEST.read_text()) if r["part"] == 1)
@@ -59,9 +60,22 @@ def deliver(tmp_path: Path, *items: dict, extra_files: dict | None = None, liste
     return folder
 
 
+@pytest.fixture(autouse=True)
+def invented_bank(tmp_path_factory, monkeypatch):
+    bank = tmp_path_factory.mktemp("speaking_bank")
+    for name in set(iss.BANK_FILES.values()):
+        write_json(bank / name, speaking_source())
+    monkeypatch.setattr(iss, "DEFAULT_BANK", bank)
+
+
 def run_check(folder: Path):
     manifest = iss.load_manifest(iss.DEFAULT_MANIFEST)
     return iss.read_delivery(folder, manifest, iss.load_cue_cards(iss.DEFAULT_BANK))
+
+
+def test_missing_bank_stops_the_run_instead_of_dropping_cue_cards(tmp_path):
+    with pytest.raises(SystemExit, match="AVER_CONTENT_DIR"):
+        iss.load_cue_cards(tmp_path / "absent")
 
 
 def codes_of(folder: Path) -> list[str]:
@@ -80,7 +94,7 @@ def test_valid_youtube_item_builds_a_row(tmp_path):
     assert row["video_source"] == "youtube" and row["youtube_id"] == "AbCdEfGhIjK"
     assert row["duration_s"] == 6 and row["audio_path"] is None
     assert row["voice"] == "synthetic"
-    assert row["cue_card"]["prompt"].startswith("Describe a city")
+    assert row["cue_card"]["prompt"].startswith("Describe a lantern shop")
     assert row["cue_card"]["bullets"] and row["cue_card"]["reflection"]
     assert json.loads(row["source_note"]) == {"producer_ref": "abc123", "voice_model": "kokoro-test",
                                               "produced_at": "2026-11-18T09:00:00+07:00"}
