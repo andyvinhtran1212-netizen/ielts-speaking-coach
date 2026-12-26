@@ -16,6 +16,7 @@ Covers:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import sys
 import threading
 import uuid
@@ -340,6 +341,10 @@ def test_submit_d1_attempt_overlapping_same_key_retry_wins_finalize_keeps_srs(mo
     Result: SRS schedule is written EXACTLY ONCE, analytics fires EXACTLY ONCE.
     """
     from routers import exercises as exr
+
+    # Exercise the DB/RPC idempotency safety net when two overlapping requests
+    # slip past the in-process per-user lock (e.g. across workers).
+    monkeypatch.setattr(exr, "_d1_attempt_lock", lambda _uid: contextlib.nullcontext())
 
     key = uuid.UUID("11111111-2222-3333-4444-555555555555")
     store = _base_store()
