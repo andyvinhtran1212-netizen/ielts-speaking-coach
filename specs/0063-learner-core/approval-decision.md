@@ -88,4 +88,4 @@ Item WEEKLY-GOAL-SHOWS-PROGRESS-1. The new Hồ sơ let a learner set "buổi m�
 
 > duyệt sửa spec 0063 FR-090: mục tiêu là số ngày học mỗi tuần (1 đến 7), trang Tiến độ hiện số ngày đã học trong tuần
 
-This thread took the line from the item sheet 1020, where the handoff thread copied it word for word; the coordinator session confirmed the approval. `spec.md` before this change: sha256 `1c05c00e40c90236bd3b80b8cad7065754889dd0f529a6969ab0ad46e5afd096`; after: sha256 `7918f2c806f3662f927f5b507441874524a14aa9c05cbec27ef163bf505a3bfb`. The approval covers spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.
+This thread took the line from the item sheet 1020, where the handoff thread copied it word for word; the coordinator session confirmed the approval. `spec.md` before this change: sha256 `3aacec7730e9597c0ffedb6e2c43388e9e032e9e29bbf2f999961b741ea8a419`; after: sha256 `f2a0f967524d6acea878fdafabf836126e688ac876ecfaec6c088ff889068ddc`. The approval covers spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.
