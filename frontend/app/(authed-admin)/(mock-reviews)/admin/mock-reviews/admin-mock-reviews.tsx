@@ -156,7 +156,7 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
     const seq = ++releaseCheckSeqRef.current;
     setReleaseTarget(target);
     setReleaseCheck({ loading: true, unknown: false, lines: [], remaining: 0 });
-    void loadRoster(true).then((canonical) => {
+    void loadRoster(true, true).then((canonical) => {
       if (releaseCheckSeqRef.current !== seq) return;
       if (!canonical) {
         setReleaseCheck({ loading: false, unknown: true, lines: [], remaining: 0 });
@@ -165,7 +165,7 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
       const targetRows = target.kind === 'bulk'
         ? canonical.filter((row) => target.ids.includes(row.sittingId))
         : canonical.filter((row) => row.reviewId === target.id);
-      if (!targetRows.length) {
+      if (targetRows.length !== (target.kind === 'bulk' ? target.ids.length : 1)) {
         setReleaseCheck({ loading: false, unknown: true, lines: [], remaining: 0 });
         return;
       }
@@ -214,7 +214,9 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
     }
   }, [examId, profile.id]);
 
-  const loadRoster = useCallback(async (silent = false) => {
+  // `keepView`: a reread behind the release dialog must not drop the teacher's
+  // selection, nor replace a readable table with an error.
+  const loadRoster = useCallback(async (silent = false, keepView = false) => {
     if (!examId) { setLoading(false); setRosterLoaded(false); setRosterError('Chọn một kỳ thi để duyệt bài.'); return null; }
     const request = ++requestRef.current;
     const account = profile.id;
@@ -223,11 +225,11 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
       const normalized = normalizeReviewRoster(await window.api.get<unknown>(`/admin/mock-exams/${encodeURIComponent(examId)}/roster`)) as { rows: RosterRow[]; malformedCount: number } | null;
       if (request !== requestRef.current || accountRef.current !== account) return null;
       if (!normalized) throw new Error('Bảng duyệt sai contract.');
-      rowsRef.current = normalized.rows; setRows(normalized.rows); setSelected(new Set()); setRosterError(''); setRosterLoaded(true); setRosterScope(`${account}:${examId}`);
+      rowsRef.current = normalized.rows; setRows(normalized.rows); if (!keepView) setSelected(new Set()); setRosterError(''); setRosterLoaded(true); setRosterScope(`${account}:${examId}`);
       if (normalized.malformedCount) setNotice({ kind: 'warning', message: `${normalized.malformedCount} dòng sai contract/duplicate đã bị loại; chưa thể coi bảng này là đầy đủ.` });
       return normalized.rows;
     } catch (caught) {
-      if (request === requestRef.current && accountRef.current === account) { setRows([]); rowsRef.current = []; setRosterLoaded(false); setRosterError(`Không tải được bảng lớp: ${messageOf(caught)}`); setRosterScope(`${account}:${examId}`); }
+      if (!keepView && request === requestRef.current && accountRef.current === account) { setRows([]); rowsRef.current = []; setRosterLoaded(false); setRosterError(`Không tải được bảng lớp: ${messageOf(caught)}`); setRosterScope(`${account}:${examId}`); }
       return null;
     } finally { if (request === requestRef.current && accountRef.current === account) setLoading(false); }
   }, [examId, profile.id]);
@@ -406,7 +408,7 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
       const allSkips = [...ack.skipped, ...reconciliationSkips, ...missingSkips];
       setSkips(allSkips);
       const mismatchCount = kind === 'bands'
-        ? canonical.filter((row) => confirmed.includes(row.sittingId) && Array.isArray(row.bandMismatches) && row.bandMismatches.length > 0).length
+        ? canonical.filter((row) => ids.includes(row.sittingId) && Array.isArray(row.bandMismatches) && row.bandMismatches.length > 0).length
         : 0;
       const mismatchSuffix = mismatchCount > 0 ? ` ${mismatchCount} em giữ band đã chốt, khác bài chấm. Mở từng em để xem.` : '';
       setNotice({ kind: confirmed.length === ids.length && !allSkips.length && !mismatchCount ? 'success' : 'warning', message: `Máy chủ xác nhận ${confirmed.length}/${ids.length} bài đã ${kind === 'claim' ? 'nhận' : kind === 'bands' ? 'chốt band' : 'công bố'}.${allSkips.length ? ` ${allSkips.length} bài chưa được xác nhận; xem lý do bên dưới.` : ''}${mismatchSuffix}` });
