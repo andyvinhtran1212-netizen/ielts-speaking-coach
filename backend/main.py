@@ -975,6 +975,12 @@ async def startup_event():
     from services.provider_fixtures import assert_fixture_mode_safe
     assert_fixture_mode_safe()
 
+    # 1142 / D-1477: install the explicit 40-worker default I/O executor before
+    # loop_monitor and any background loop so /health/async-db reports live
+    # busy/queued counts under both asyncio and uvloop.
+    from services import io_threads
+    io_threads.install_io_executor()
+
     # A TestClient/embedded server can restart the lifespan in one interpreter;
     # rebuild the sync PostgREST pool if the preceding shutdown closed it.
     from database import init_supabase_http_client
@@ -1214,6 +1220,9 @@ async def shutdown_event():
     close_supabase_http_client()
     # USE_ASYNC_DB's client (if startup built one) has its own HTTP/1.1 pool.
     await close_supabase_async()
+    # 1142 / D-1477: non-blocking executor release (never stalls 30 s shutdown).
+    from services import io_threads
+    io_threads.shutdown_io_executor()
 
 
 @app.get("/topics", dependencies=_ACTIVE_LEARNER)
