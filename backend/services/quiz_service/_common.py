@@ -1114,9 +1114,19 @@ def _course_completion_payload(
     }
 
 
+def _parse_aware_dt(raw: str | datetime | None) -> datetime | None:
+    """Convert an ISO timestamp string or datetime into an aware UTC datetime."""
+    if isinstance(raw, datetime):
+        return raw if raw.tzinfo is not None else raw.replace(tzinfo=timezone.utc)
+    if isinstance(raw, str) and raw.strip():
+        dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+        return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+    return None
+
+
 def _ensure_course_result_receipt(
     item: dict, *, artifact_kind: str, artifact_id: str | None,
-    score: float | int | None, error_message: str, now: str | None = None,
+    score: float | int | None, error_message: str, now: str | datetime | None = None,
 ) -> None:
     """Repair the durable hand-in receipt after a terminal ledger write.
 
@@ -1127,7 +1137,8 @@ def _ensure_course_result_receipt(
     """
     if item.get("submitted_at"):
         return
-    stamp_kwargs = {"now": now} if now is not None else {}
+    now_dt = _parse_aware_dt(now)
+    stamp_kwargs = {"now": now_dt} if now_dt is not None else {}
     if artifact_id and mark_item_submitted(
         supabase_admin, item_id=item["id"], artifact_kind=artifact_kind,
         artifact_id=artifact_id, score=score, **stamp_kwargs,
@@ -1359,13 +1370,13 @@ def refresh_course_completion(
         if decision.waiting_for_quiz:
             return decision.payload
         if decision.already_settled:
-            if decision.should_submit and not item.get("submitted_at"):
+            if decision.should_submit and decision.artifact_id and not item.get("submitted_at"):
                 _ensure_course_result_receipt(
                     item,
                     artifact_kind=decision.artifact_kind or "course_writing",
                     artifact_id=decision.artifact_id,
                     score=decision.pct,
-                    now=decision.completed_at,
+                    now=_parse_aware_dt(decision.completed_at),
                     error_message="Kết quả đã chấm nhưng chưa thu được bài; hãy thử lại",
                 )
             return decision.payload
@@ -1382,12 +1393,14 @@ def refresh_course_completion(
         if not changed:
             continue
 
-        if decision.should_submit and not item.get("submitted_at"):
+        if (decision.should_submit
+                and not item.get("submitted_at")
+                and (decision.artifact_id or "quiz" in required or "writing" in required)):
             if not decision.artifact_id or not mark_item_submitted(
                 supabase_admin, item_id=item_id,
                 artifact_kind=decision.artifact_kind or "course_writing",
                 artifact_id=decision.artifact_id, score=float(decision.pct),
-                now=decision.completed_at,
+                now=_parse_aware_dt(decision.completed_at),
             ):
                 check = (supabase_admin.table("class_assignment_items")
                          .select("submitted_at").eq("id", item_id).limit(1)

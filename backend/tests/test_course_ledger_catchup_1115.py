@@ -164,19 +164,45 @@ def test_settled_mastery_passed_repairs_submitted_at_with_attempt_at(monkeypatch
         "course_pronunciation_submissions": [],
     })
     monkeypatch.setattr(qcom, "supabase_admin", db)
-    marked = []
-
-    def _mark(_db, **kw):
-        marked.append(kw)
-        db.tables["class_assignment_items"][0]["submitted_at"] = kw["now"]
-        return True
-
-    monkeypatch.setattr(qcom, "mark_item_submitted", _mark)
+    # Use the real mark_item_submitted (expects aware datetime, not ISO str!).
     payload = qcom.refresh_course_completion(user_id=USER, bank_id=BANK, item_id="i1", assignment_id=ASG)
     assert payload["passed"] is True
-    assert len(marked) == 1
-    assert marked[0]["now"] == at
-    assert marked[0]["artifact_kind"] == "quiz_session" and marked[0]["artifact_id"] == "qs-1"
+    row = db.tables["class_assignment_items"][0]
+    assert row["submitted_at"] == at
+    assert row["artifact_kind"] == "quiz_session" and row["artifact_id"] == "qs-1"
+
+
+def test_reading_listening_only_mastery_passed_does_not_500_without_artifact(monkeypatch):
+    at = "2026-12-20T10:05:00+00:00"
+    db = _DB({
+        "class_assignments": [{
+            "id": ASG, "content_id": BANK, "skill": "course",
+            "content_config": _snap_config({"reading": 5, "listening": 5}, {"reading": 50, "listening": 50}),
+        }],
+        "class_assignment_items": [{
+            "id": "i1", "assignment_id": ASG, "student_id": STU,
+            "submitted_at": None, "passed_at": at, "score": 90.0,
+            "updated_at": at,
+            "mastery": {
+                "threshold": 70,
+                "attempts": [{
+                    "phase": "run", "attempt_no": 1, "sessions": [], "completed": True,
+                    "pct": 90.0, "at": at, "next_action": "passed",
+                    "sections": {
+                        "reading": {"completed": True, "pct": 90.0, "correct": 9, "total": 10, "weight": 50},
+                        "listening": {"completed": True, "pct": 90.0, "correct": 9, "total": 10, "weight": 50},
+                    },
+                }],
+            },
+        }],
+        "course_writing_submissions": [],
+        "course_section_submissions": [],
+        "course_pronunciation_submissions": [],
+    })
+    monkeypatch.setattr(qcom, "supabase_admin", db)
+    payload = qcom.refresh_course_completion(user_id=USER, bank_id=BANK, item_id="i1", assignment_id=ASG)
+    assert payload["passed"] is True
+    assert db.writes == []
 
 
 def test_settled_mastery_retry_full_does_not_submit(monkeypatch):
@@ -400,3 +426,163 @@ def test_edited_bank_keeps_snapshot_multisection_and_blocks_attempt2_mismatch():
     )
     assert qss.reconcile_course_items(db, [ASG]) == 0
     assert db.writes == []
+
+
+def test_corrupted_snapshot_raises_reconcile_incomplete():
+    bad_cfg = {
+        "weight_policy": qcom.COURSE_WEIGHT_POLICY_HYBRID_QUESTION_COUNT_V1,
+        "section_counts": "not-a-dict",
+        "section_weights": {"quiz": 100},
+    }
+    db = _two_part_db([{
+        "id": "i1", "assignment_id": ASG, "student_id": STU,
+        "submitted_at": None, "passed_at": None, "score": None,
+        "updated_at": "2026-12-20T09:00:00+00:00", "mastery": {},
+    }], cfg=bad_cfg)
+    with pytest.raises(qss.ReconcileIncomplete):
+        qss.reconcile_course_items(db, [ASG])
+    assert db.writes == []
+
+
+def test_missing_snapshot_falls_back_to_legacy_and_missing_session_ended_at_skips():
+    # M1: two quiz sessions, second missing ended_at -> must skip item instead of using older session.
+    db_missing_ts = _two_part_db(
+        [{
+            "id": "i1", "assignment_id": ASG, "student_id": STU,
+            "submitted_at": None, "passed_at": None, "score": None,
+            "updated_at": "2026-12-20T09:00:00+00:00",
+            "mastery": {"threshold": 70, "attempts": [{
+                "phase": "run", "attempt_no": 1, "sessions": ["qs-1", "qs-2"],
+                "completed": False, "pct": None, "at": None,
+                "sections": {"quiz": {"completed": True, "pct": 80.0, "correct": 8, "total": 10}},
+            }]},
+        }],
+        writing_rows=[{
+            "id": "cw-1", "class_assignment_item_id": "i1", "attempt_no": 1,
+            "total": 10, "clean": 9, "duration_sec": 60,
+            "graded_at": "2026-12-20T10:30:00+00:00", "items": [{"ok": True}],
+        }],
+        quiz_sessions=[{"id": "qs-1", "ended_at": "2026-12-20T10:00:00+00:00"}],
+    )
+    assert qss.reconcile_course_items(db_missing_ts, [ASG]) == 0
+    assert db_missing_ts.writes == []
+
+    # Legacy item without snapshot falls back to legacy single-section reconcile.
+    db_legacy = _DB({
+        "class_assignments": [{"id": ASG, "content_id": BANK, "skill": "course", "content_config": {}}],
+        "class_assignment_items": [{
+            "id": "i1", "assignment_id": ASG, "student_id": STU,
+            "submitted_at": None, "passed_at": None, "score": None,
+            "updated_at": "2026-12-20T09:00:00+00:00", "mastery": {},
+        }],
+        "quiz_sessions": [{"id": "qs-leg", "user_id": STU, "bank_id": BANK, "class_assignment_item_id": "i1",
+                           "ended_at": "2026-12-20T10:00:00+00:00", "score": 8, "total": 10}],
+        "course_writing_submissions": [],
+        "course_section_submissions": [],
+        "course_pronunciation_submissions": [],
+    })
+    # Does not raise ReconcileIncomplete; uses legacy path cleanly.
+    qss.reconcile_course_items(db_legacy, [ASG])
+
+
+def test_sweep_uses_current_updated_at_and_skips_stamp_on_cas_conflict():
+    hist_at = "2026-12-20T10:30:00+00:00"
+    db = _two_part_db(
+        [{
+            "id": "i1", "assignment_id": ASG, "student_id": STU,
+            "submitted_at": None, "passed_at": None, "score": None,
+            "updated_at": "2026-12-20T09:00:00+00:00",
+            "mastery": {"threshold": 70, "attempts": [{
+                "phase": "run", "attempt_no": 1, "sessions": ["qs-1"],
+                "completed": False, "pct": None, "at": None,
+                "sections": {"quiz": {"completed": True, "pct": 80.0, "correct": 8, "total": 10}},
+            }]},
+        }],
+        writing_rows=[{
+            "id": "cw-1", "class_assignment_item_id": "i1", "attempt_no": 1,
+            "total": 10, "clean": 9, "duration_sec": 60,
+            "graded_at": hist_at, "items": [{"ok": True}],
+        }],
+        quiz_sessions=[{"id": "qs-1", "ended_at": "2026-12-20T10:00:00+00:00"}],
+    )
+    # Normal write: updated_at is current time (NOT hist_at), passed_at stays hist_at.
+    assert qss.reconcile_course_items(db, [ASG]) == 1
+    mastery_updates = [u for u in db.updates if u[0] == "class_assignment_items" and "mastery" in u[2]]
+    assert len(mastery_updates) == 1
+    assert mastery_updates[0][2]["passed_at"] == hist_at
+    assert mastery_updates[0][2]["updated_at"] != hist_at
+
+    # CAS conflict: simulate updated_at changing before update executes -> 0 stamps.
+    db_cas = _two_part_db(
+        [{
+            "id": "i1", "assignment_id": ASG, "student_id": STU,
+            "submitted_at": None, "passed_at": None, "score": None,
+            "updated_at": "2026-12-20T09:00:00+00:00",
+            "mastery": {"threshold": 70, "attempts": [{
+                "phase": "run", "attempt_no": 1, "sessions": ["qs-1"],
+                "completed": False, "pct": None, "at": None,
+                "sections": {"quiz": {"completed": True, "pct": 80.0, "correct": 8, "total": 10}},
+            }]},
+        }],
+        writing_rows=[{
+            "id": "cw-1", "class_assignment_item_id": "i1", "attempt_no": 1,
+            "total": 10, "clean": 9, "duration_sec": 60,
+            "graded_at": hist_at, "items": [{"ok": True}],
+        }],
+        quiz_sessions=[{"id": "qs-1", "ended_at": "2026-12-20T10:00:00+00:00"}],
+    )
+    orig_execute = _Query.execute
+
+    def _racy_execute(self):
+        if self.op == "update" and self.table == "class_assignment_items":
+            return _Res([])
+        return orig_execute(self)
+
+    with patch.object(_Query, "execute", _racy_execute):
+        assert qss.reconcile_course_items(db_cas, [ASG]) == 0
+    assert db_cas.tables["class_assignment_items"][0]["submitted_at"] is None
+
+
+def test_no_4xx_retry_in_submit_course_writing_and_save_course_section_result(monkeypatch):
+    db_w = _DB({
+        "quiz_questions": [{"bank_id": BANK, "qid": "w1", "type": "writing", "prompt": "P", "explain": "E", "order": 1}],
+        "course_writing_submissions": [],
+    })
+    monkeypatch.setattr(qsl, "supabase_admin", db_w)
+    monkeypatch.setattr(qsl, "_bank_meta_or_404", lambda *_a, **_k: {"id": BANK, "meta": {}})
+    monkeypatch.setattr(qsl, "_assignment_item_for", lambda *_a, **_k: {"id": "i1", "assignment_id": ASG, "mastery": {}})
+    monkeypatch.setattr(qsl.course_writing_grader, "grade", AsyncMock(return_value=([{"qid": "w1", "ok": True, "answer": "ok"}], "m")))
+    calls_w = {"n": 0}
+
+    def _err_400(**_kw):
+        calls_w["n"] += 1
+        raise HTTPException(400, "bad request")
+
+    monkeypatch.setattr(qsl, "refresh_course_completion", _err_400)
+    res_w = asyncio.run(qsl.submit_course_writing(user_id=USER, bank_id=BANK, answers={"w1": "Good sentence."}))
+    assert calls_w["n"] == 1 and res_w.get("completion_pending") is True
+
+    db_s = _DB({
+        "course_section_submissions": [{
+            "id": "sub-1", "class_assignment_item_id": "i1", "section": "reading",
+            "attempt_no": 1, "answers": {"q1": "a"}, "answer_key": [{"id": "q1", "answer": "a"}],
+            "total": 1, "correct": 1, "score": 100.0, "duration_sec": 10,
+            "submitted_at": "2026-12-20T09:00:00+00:00",
+        }],
+    })
+    monkeypatch.setattr(qrp, "supabase_admin", db_s)
+    item = {"id": "i1", "assignment_id": ASG, "mastery": {}}
+    monkeypatch.setattr(qrp, "_assignment_item_for_review", lambda *_a, **_k: item)
+    monkeypatch.setattr(qrp, "_assignment_item_for", lambda *_a, **_k: item)
+    calls_s = {"n": 0}
+
+    def _err_409(**_kw):
+        calls_s["n"] += 1
+        raise HTTPException(409, "conflict")
+
+    monkeypatch.setattr(qrp, "refresh_course_completion", _err_409)
+    res_s = qrp._save_course_section_result(
+        user_id=USER, bank_id=BANK, section="reading", answers={"q1": "a"},
+        answer_rows=[{"id": "q1", "answer": "a"}], duration_sec=10,
+    )
+    assert calls_s["n"] == 1 and res_s.get("completion_pending") is True

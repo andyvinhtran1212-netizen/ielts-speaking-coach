@@ -2063,7 +2063,7 @@ def _reconcile_multisection_chunk(
             results["quiz"] = dict(quiz_sec)
             sids = list((attempt or {}).get("sessions") or [])
             artifacts["quiz"] = next(iter(sids), None)
-            q_ts = _latest_timestamp([session_ended_at.get(s) for s in sids if s in session_ended_at])
+            q_ts = _latest_timestamp([session_ended_at.get(s) for s in sids])
             if q_ts is None:
                 logger.warning("[quiz] reconcile: item=%s missing quiz ended_at; skipping", item_id)
                 continue
@@ -2140,8 +2140,10 @@ def _reconcile_multisection_chunk(
             continue
 
         # Write mode: CAS on updated_at so concurrent readers write at most once.
+        # Keep attempt.at / passed_at historical, but advance updated_at to now (M2).
+        write_patch = {**decision.patch, "updated_at": _now()}
         try:
-            q = db.table("class_assignment_items").update(decision.patch).eq("id", item_id)
+            q = db.table("class_assignment_items").update(write_patch).eq("id", item_id)
             if item.get("updated_at") is not None:
                 q = q.eq("updated_at", item["updated_at"])
             changed = q.execute().data or []
