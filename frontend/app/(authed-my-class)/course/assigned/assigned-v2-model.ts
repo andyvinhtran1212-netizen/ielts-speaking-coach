@@ -110,6 +110,14 @@ export function normalizeAssigned(value: unknown): Assigned | null {
   };
 }
 
+/** Item 615: a quiet re-read over the page on screen. A failed re-practice read keeps the courses shown. */
+export function mergeAssigned(shown: Assigned, fresh: Assigned): Assigned {
+  if (!fresh.degraded.has('repractice') || shown.degraded.has('repractice')) return fresh;
+  const degraded = new Set(fresh.degraded);
+  degraded.delete('repractice');
+  return { ...fresh, repractice: shown.repractice, degraded };
+}
+
 const VN_DATE_TIME = new Intl.DateTimeFormat('vi-VN', {
   timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
 });

@@ -36,6 +36,9 @@ export function useLearnerMe(): LearnerMe {
 
 type Read = { accountId: string; result: LearnerMe };
 
+/** Longest wait for a profile that neither answers nor fails; a late answer still replaces the error. */
+export const PROFILE_WAIT_MS = 8_000;
+
 export function LearnerFrame({ children }: { children: ReactNode }) {
   const { status, user } = useAuth();
   const accountId = status === 'signed-in' ? user?.id ?? null : null;
@@ -51,6 +54,7 @@ export function LearnerFrame({ children }: { children: ReactNode }) {
       return undefined;
     }
     const abort = new AbortController();
+    const wait = window.setTimeout(() => setRead({ accountId, result: { status: 'error', me: null } }), PROFILE_WAIT_MS);
     const resolveUser = async (): Promise<AuthMeWire> => {
       const flight = (globalThis as { __averAuthMeSingleFlight?: { entry?: { promise?: Promise<unknown> } | null } })
         .__averAuthMeSingleFlight?.entry;
@@ -62,7 +66,7 @@ export function LearnerFrame({ children }: { children: ReactNode }) {
       }
       return getCurrentUser(abort.signal);
     };
-    resolveUser().then(
+    resolveUser().finally(() => window.clearTimeout(wait)).then(
       (me) => {
         if (!abort.signal.aborted) setRead({ accountId, result: { status: 'ready', me } });
       },
@@ -75,7 +79,7 @@ export function LearnerFrame({ children }: { children: ReactNode }) {
         setRead({ accountId, result: { status: 'error', me: null } });
       },
     );
-    return () => abort.abort();
+    return () => { window.clearTimeout(wait); abort.abort(); };
   }, [accountId]);
 
   const own: LearnerMe = accountId && read?.accountId === accountId ? read.result : { status: 'loading', me: null };

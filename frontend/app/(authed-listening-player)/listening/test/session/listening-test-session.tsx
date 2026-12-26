@@ -12,6 +12,7 @@ import { corePlayerRouteRetired } from '@/lib/core-player-affinity.mjs';
 import { CorePlayerRetiredNotice, reportRetiredCorePlayerAttempt } from '@/components/core-player-retired-notice';
 import { noteTemplateTree } from '@/lib/note-template-tree.mjs';
 import { examResultNextStepSummaryVi, examResultOutcomes } from '@/lib/exam-result-outcomes.mjs';
+import { listeningResultParts } from '@/lib/listening-result-parts.mjs';
 import { fetchNextListeningTest, type NextListeningTestLink } from '@/lib/next-library-item.mjs';
 import {
   createListeningSaveCoordinator,
@@ -45,6 +46,7 @@ import {
   addDivergence, classifyLeaseError, conflictIsHarmless, guardedSaveBody, leaseBody, planInitialLeaseRetry, planLeaseReplay,
   removeDivergence, renewIntervalMs, resolveDivergence,
 } from '@/lib/listening-write-lease.mjs';
+import { applyListeningSpeed, readListeningSpeed, rememberListeningSpeed } from '@/lib/listening-speed-preference.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { MockPostTestCapture } from '@/components/mock-post-test-capture';
 import { useAttemptReviewFlags } from '@/lib/use-attempt-review-flags';
@@ -589,7 +591,7 @@ export function ResultView({ result, attempt, test, from: rawFrom, sittingId, cl
   const accuracy = maxScore ? Math.round((score / maxScore) * 100) : 0;
   const fullTest = !isPracticeListeningTest(test) && maxScore === 40;
   const textBandLabel = selfCheckOnly || mixed || maxScore !== 40;
-  const sections = Object.entries(result?.section_breakdown || {}).filter(([, value]: [string, any]) => Number(value?.total || 0) > 0);
+  const parts = listeningResultParts(rows, test.sections, questionsForSection);
   return <main className="exam-result-shell listening-next-result">
     <section className="exam-result-page" aria-labelledby="listening-result-title">
       <header className="exam-result-heading"><div><p className="exam-result-eyebrow">{fullTest ? 'LISTENING · HOÀN THÀNH FULL TEST' : 'LISTENING · HOÀN THÀNH'}</p><h1 id="listening-result-title">Kết quả</h1><p>{test.title}</p></div><span className="exam-result-status">{drill?.dictation_required ? "Đã nộp phần nghe · Còn chép chính tả" : "Đã nộp"}</span></header>
@@ -604,12 +606,7 @@ export function ResultView({ result, attempt, test, from: rawFrom, sittingId, cl
         </div>}
       </section>
 
-      {!selfCheckOnly && sections.length ? <section className="exam-result-parts" aria-labelledby="listening-result-parts"><div className="exam-result-section-heading"><div><p>CHI TIẾT THEO PHẦN</p><h2 id="listening-result-parts">Kết quả từng phần</h2></div></div><div className="exam-result-part-grid">{sections.map(([key, value]: [string, any], index) => {
-        const total = Number(value?.total || 0);
-        const correct = Number(value?.correct || 0);
-        const sectionNumber = Number(String(key).match(/\d+/)?.[0]) || index + 1;
-        return <div className="exam-result-part" key={key}><div><span>Part {sectionNumber}</span><strong>{correct}/{total}</strong></div><div className="exam-result-progress" aria-label={`Part ${sectionNumber}: ${correct} đúng trên ${total} câu`}><span style={{ width: `${total ? Math.round((correct / total) * 100) : 0}%` }} /></div></div>;
-      })}</div></section> : null}
+      {!selfCheckOnly && parts.length ? <section className="exam-result-parts" aria-labelledby="listening-result-parts"><div className="exam-result-section-heading"><div><p>CHI TIẾT THEO PHẦN</p><h2 id="listening-result-parts">Kết quả từng phần</h2></div></div><div className="exam-result-part-grid">{parts.map(({ part, correct, total }) => <div className="exam-result-part" key={part}><div><span>Part {part}</span><strong>{correct}/{total}</strong></div><div className="exam-result-progress" aria-label={`Part ${part}: ${correct} đúng trên ${total} câu`}><span style={{ width: `${Math.round((correct / total) * 100)}%` }} /></div></div>)}</div></section> : null}
 
       <section className="exam-result-review-card" aria-labelledby="listening-result-review-title"><div className="exam-result-section-heading"><div><p>BẢN ĐỒ CÂU HỎI</p><h2 id="listening-result-review-title">Tổng quan {rows.length} câu</h2></div>{!selfCheckOnly && <div className="exam-result-legend" aria-label="Chú giải"><span className="is-correct" />Đúng <span className="is-wrong" />Sai <span className="is-empty" />Chưa làm</div>}</div><div className="exam-result-question-map">{rows.map((row: any) => {
         if (row.self_check) return <span aria-label={`Câu ${row.q_num}: Tự đối chiếu`} key={row.q_num}>{row.q_num}</span>;
@@ -1723,6 +1720,13 @@ export function ListeningTestSession() {
   }, [flushForRoom, leaseBlockers, params?.mockEmbed, saveStates.size]);
 
   const practice = !!testData && isPracticeListeningTest(testData);
+  // 522: only a loaded practice paper in the exam room may play at another speed; anything else is 1×.
+  const speedAllowed = examRoom && !!testData && listeningAudioPolicy(testData, { sittingId: params?.sittingId }) === 'practice';
+  useLayoutEffect(() => {
+    const speed = speedAllowed ? readListeningSpeed(user?.id) : 1;
+    practiceSpeedRef.current = speed; setPracticeSpeed(speed);
+    applyListeningSpeed(audioRef.current, speed);
+  }, [speedAllowed, testData?.id, user?.id]);
   bufferContextRef.current = {
     attemptId: attempt?.attempt_id ?? null,
     mode: testData && listeningAudioPolicy(testData, { sittingId: params?.sittingId }) === 'practice' ? 'practice' : 'exam',
@@ -1751,6 +1755,7 @@ export function ListeningTestSession() {
       bufferStatsRef.current.bufferedPctAtStart = bufferedPercent(audio);
     }
     try {
+      if (!speedAllowed) applyListeningSpeed(audio, 1);
       await audio.play();
       if (startsOver) { reachedPartRef.current = 0; setCurrentTime(audio.currentTime); }
       setPlaying(true); setPlaybackStarted(true); audioEndedRef.current = false; setAudioEnded(false);
@@ -1766,7 +1771,7 @@ export function ListeningTestSession() {
       // single-shot latch so it can never become a restart-from-zero affordance.
       if (!practice && !alreadyStarted) setPlaybackStarted(false);
     }
-  }, [audioEnded, playbackStarted, playing, practice, timedByMock]);
+  }, [audioEnded, playbackStarted, playing, practice, speedAllowed, timedByMock]);
   /** Practice only: after a seek back, the recording opens the Parts it reaches again. */
   const seekPracticeAudio = useCallback((seconds: number) => {
     reachedPartRef.current = Math.min(reachedPartRef.current, partAtTime(testData?.cue_points, seconds));
@@ -2411,7 +2416,7 @@ export function ListeningTestSession() {
       onLoadedMetadata={(event) => {
         const audio = event.currentTarget;
         audio.volume = Math.min(1, Math.max(0, volume));
-        audio.playbackRate = practiceSpeedRef.current;
+        applyListeningSpeed(audio, speedAllowed ? practiceSpeedRef.current : 1);
         setDuration(Number.isFinite(audio.duration) ? audio.duration : testData.audio_duration_seconds || 0);
         if (resumeOffset != null && !practice) { const target = Math.min(resumeOffset, Math.max(0, audio.duration - 0.25)); try { audio.currentTime = target; lastAudioPositionRef.current = target; setCurrentTime(target); } catch {} }
         // Practice audio loads again from its start.
@@ -2554,7 +2559,8 @@ export function ListeningTestSession() {
           loop: practiceLoop,
           onSpeed: (speed: number) => {
             practiceSpeedRef.current = speed; setPracticeSpeed(speed);
-            if (audioRef.current) audioRef.current.playbackRate = speed;
+            applyListeningSpeed(audioRef.current, speed);
+            rememberListeningSpeed(user?.id, speed);
           },
           onSetA: () => changePracticeLoop({ a: audioRef.current?.currentTime ?? 0 }),
           onSetB: () => {
