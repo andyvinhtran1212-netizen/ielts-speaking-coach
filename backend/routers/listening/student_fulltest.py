@@ -60,8 +60,8 @@ from models.listening_programmes import (
 
 from ._common import (
     _EXERCISE_TYPES, _fetch_attempt_or_404, _is_standalone_authoring_exercise,
-    _require_auth, _sign_map_image_url, _student_audio_url_for_test, admin_router,
-    logger, require_admin, user_router,
+    _require_auth, _sign_map_image_url, _student_audio_url_for_test,
+    _validate_mcq_payload, admin_router, logger, require_admin, user_router,
 )
 from .admin_audit import _sign_programme_visual_url
 
@@ -173,7 +173,7 @@ def _exercise_is_ready(row: dict) -> bool:
 
         dictation   listening-dictation.js  needs segments[].length  > 0
         true_false  listening-tf.js         needs payload.statements[] > 0
-        mcq         listening-mcq.js        needs payload.questions[]  > 0
+        mcq         listening-mcq.js        must pass _validate_mcq_payload
         gist        _grade_and_save_gist    needs payload.model_answer
 
     Advertising a mode whose page then shows "chưa được phân câu" is the same
@@ -200,7 +200,11 @@ def _exercise_is_ready(row: dict) -> bool:
     if etype == "true_false":
         return _filled_list(payload.get("statements"))
     if etype == "mcq":
-        return _filled_list(payload.get("questions"))
+        try:
+            _validate_mcq_payload(payload)
+            return True
+        except HTTPException:
+            return False
     if etype == "programme_form":
         return (payload.get("variant") == "programme_form_v1"
                 and _filled_list(payload.get("questions")))
