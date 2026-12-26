@@ -89,3 +89,15 @@ Item WEEKLY-GOAL-SHOWS-PROGRESS-1. The new Hồ sơ let a learner set "buổi m�
 > duyệt sửa spec 0063 FR-090: mục tiêu là số ngày học mỗi tuần (1 đến 7), trang Tiến độ hiện số ngày đã học trong tuần
 
 This thread took the line from the item sheet 1020, where the handoff thread copied it word for word; the coordinator session confirmed the approval. `spec.md` before this change: sha256 `3aacec7730e9597c0ffedb6e2c43388e9e032e9e29bbf2f999961b741ea8a419`; after: sha256 `f2a0f967524d6acea878fdafabf836126e688ac876ecfaec6c088ff889068ddc`. The approval covers spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.
+
+## Work without a deadline is named in the line under "Bài được giao" (APPROVED by Andy 2026-12-26 14:41 UTC)
+
+Item TODAY-NO-DEADLINE-HOMEWORK-1 (1145, D-1493). `assigned_due_later` already counts open work without a deadline, but the line under the block only spoke of work due after tomorrow. One requirement changes, with the same words in `plan.md`:
+
+- FR-022: the line reads "Còn n bài hạn sau ngày mai hoặc không có hạn, không tính vào việc hôm nay." The number and the server do not change.
+
+**Approved.** Andy typed this himself in the project chat on 2026-12-26 at 14:41:49 UTC (21:41 Vietnam time). The line reads:
+
+> duyệt sửa spec 0063 FR-022: dòng cuối khối bài được giao ghi "Còn n bài hạn sau ngày mai hoặc không có hạn, không tính vào việc hôm nay."
+
+The coordinator session relayed it to the item sheet; this thread read the message back by its id from the project chat. `spec.md` before this change: sha256 `f2a0f967524d6acea878fdafabf836126e688ac876ecfaec6c088ff889068ddc`; after: sha256 `e378dfa113747c230e58043580d19eaec36676036cf8967513e93978d2cae332`. The approval covers spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.
