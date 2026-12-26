@@ -235,3 +235,41 @@ def test_an_offline_learner_has_only_their_writing(db):
                                   "is_flagged": False, "deleted_at": None, "created_at": _ago(days=1)}]
     out = _attempts(f"s-{S_OFFLINE}")
     assert [(i["skill"], i["id"], i["state"]) for i in out["items"]] == [("writing", "e-duc", "submitted")]
+
+
+def test_blackeye_listening_attempts_are_excluded(db, monkeypatch):
+    _seed(db)
+    db.rows["listening_tests"].append(
+        {"id": "lt-be", "title": "Black Eye Secret", "programme_id": "blackeye", "metadata": {"blackeye": {}}},
+    )
+    db.rows["listening_test_attempts"] += [
+        {"id": "l-be", "user_id": U_LAN, "test_id": "lt-be", "status": "submitted", "score": 30,
+         "band_estimate": 7.0, "grading_details": [], "started_at": _ago(days=1), "submitted_at": _ago(days=1)},
+        {"id": "l-ok", "user_id": U_LAN, "test_id": "lt1", "status": "submitted", "score": 28,
+         "band_estimate": 6.5, "grading_details": [], "started_at": _ago(days=2), "submitted_at": _ago(days=2)},
+    ]
+
+    def _exclude(_db, q, *, key="test_id"):
+        hidden = set(admin_learner_attempts.blackeye.hidden_test_ids(_db))
+        if hidden:
+            q.filters.append(lambda r: r.get(key) is None or str(r.get(key)) not in hidden)
+        return q
+
+    monkeypatch.setattr(admin_learner_attempts.blackeye, "exclude_tests", _exclude)
+    out = _attempts(f"u-{U_LAN}", skill="listening")
+    by_id = {i["id"]: i for i in out["items"]}
+    assert "l-be" not in by_id
+    assert "Black Eye Secret" not in str(out)
+    assert by_id["l-ok"]["open_href"] == "/listening/review?attempt_id=l-ok&from=admin"
+
+
+def test_blackeye_lookup_unavailable_returns_503_instead_of_swallowing(db, monkeypatch):
+    _seed(db)
+
+    def _unavailable(_db):
+        raise HTTPException(503, "Black Eye frozen contract unavailable.")
+
+    monkeypatch.setattr(admin_learner_attempts.blackeye, "hidden_test_ids", _unavailable)
+    with pytest.raises(HTTPException) as exc:
+        _attempts(f"u-{U_LAN}")
+    assert exc.value.status_code == 503

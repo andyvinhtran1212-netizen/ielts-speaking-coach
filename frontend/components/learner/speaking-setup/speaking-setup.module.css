@@ -32,7 +32,7 @@
   cursor: pointer;
 }
 .topics > summary:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
-.fields { display: grid; gap: var(--av2-space-7); padding-top: var(--av2-space-4); }
+.topics .fields { display: grid; gap: var(--av2-space-7); padding-top: var(--av2-space-4); }
 
 .panel {
   display: grid;
@@ -80,19 +80,32 @@
   .columns { grid-template-columns: minmax(0, 1fr) 360px; }
 }
 
+/* Topic picker and history (item 554), over the shared practice list. */
+.modeBar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--av2-space-6) var(--av2-space-10); margin-bottom: var(--av2-space-8); }
+.modes { flex-flow: row wrap; gap: 0 var(--av2-space-9); }
+.modes > legend { float: left; width: 100%; }
+.modes > legend + * { clear: left; }
+.form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--av2-space-7); }
+.soon { color: var(--av2-danger); font-weight: var(--av2-fw-strong); }
+.retention { margin-bottom: var(--av2-space-7); }
+
 /* public/css/speaking.css styles every plain field on this route (`body.av-page input[type=text]:not(…)×3`,
    and a focus glow): `.fields` is repeated to outrank it, with the values of `ui/field`. */
-.fields.fields.fields.fields.fields.fields input {
-  padding: 0 var(--av2-space-6);
+.fields.fields.fields.fields.fields.fields :is(input:not([type='radio']), select, textarea) {
   border: var(--av2-rule-w) solid var(--av2-control-border);
   border-radius: var(--av2-radius);
   background: var(--av2-surface);
   color: var(--av2-ink);
   font-family: var(--av2-font-sans);
 }
-.fields.fields.fields.fields.fields.fields input::placeholder { color: var(--av2-muted); }
-.fields.fields.fields.fields.fields.fields input:focus {
-  padding: 0 calc(var(--av2-space-6) - 1px);
+.fields.fields.fields.fields.fields.fields :is(input:not([type='radio']), select) { padding: 0 var(--av2-space-6); }
+.fields.fields.fields.fields.fields.fields textarea { padding: var(--av2-space-5) var(--av2-space-6); }
+.fields.fields.fields.fields.fields.fields input[type='search'] { padding-right: calc(var(--av2-control-sm) + var(--av2-space-4)); }
+.fields.fields.fields.fields.fields.fields :is(input, textarea)::placeholder { color: var(--av2-muted); }
+.fields.fields.fields.fields.fields.fields :is(input:not([type='radio']), textarea):focus {
   border: var(--av2-rule-strong-w) solid var(--av2-ink);
   box-shadow: none;
 }
+.fields.fields.fields.fields.fields.fields select:focus { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); box-shadow: none; }
+.fields.fields.fields.fields.fields.fields :is(input:not([type='radio']), textarea)[aria-invalid='true'] { border: var(--av2-rule-strong-w) solid var(--av2-danger); }
+.fields.fields.fields.fields.fields.fields input[type='radio']:focus { box-shadow: none; }

@@ -1895,6 +1895,34 @@ async def list_my_assignments(
     }
 
 
+_ASSIGNMENT_DETAIL_KEYS = (
+    "id", "status", "deadline", "instructions",
+    "created_at", "submitted_at", "delivered_at",
+    "essay_id", "prompt_id", "cohort_id",
+    "assignment_group_id", "name", "allow_soft_check",
+    "is_timed", "time_limit_minutes", "started_at", "auto_submitted",
+    "renderer_affinity", "renderer_affinity_claimed_at",
+    "renderer_affinity_expires_at",
+)
+_ASSIGNMENT_DETAIL_PROMPT_KEYS = (
+    "id", "title", "prompt_text", "task_type", "difficulty", "prompt_image_url",
+)
+
+
+def _public_assignment_detail(assignment: dict, archive_state: dict) -> dict:
+    """Return the detail payload using the same field list as the list route."""
+    raw_prompt = assignment.get("writing_prompts")
+    public_prompt = (
+        {k: raw_prompt[k] for k in _ASSIGNMENT_DETAIL_PROMPT_KEYS if k in raw_prompt}
+        if isinstance(raw_prompt, dict)
+        else None
+    )
+    out = {k: assignment[k] for k in _ASSIGNMENT_DETAIL_KEYS if k in assignment}
+    out["writing_prompts"] = public_prompt
+    out.update(archive_state)
+    return out
+
+
 @router.get("/my-assignments/{assignment_id}")
 async def get_my_assignment(
     assignment_id: UUID,
@@ -1918,14 +1946,17 @@ async def get_my_assignment(
             "[writing-student] draft lookup failed assignment=%s: %s",
             assignment_id, exc,
         )
-        d = None
+        # Never "no draft": the editor would open empty and its first autosave
+        # would replace the stored text (saveDraftRevision retries over it).
+        raise HTTPException(503, "Chưa đọc được bản nháp của bạn. Vui lòng thử lại.") from None
 
-    assignment.update(await asyncio.to_thread(_class_archive_state, assignment))
+    archive_state = await asyncio.to_thread(_class_archive_state, assignment)
     timer = _compute_timer_state(assignment)
-    attach_signed_image_urls([assignment.get("writing_prompts")])
+    public_assignment = _public_assignment_detail(assignment, archive_state)
+    attach_signed_image_urls([public_assignment.get("writing_prompts")])
     return {
-        "assignment": assignment,
-        "draft":      (d.data[0] if (d and d.data) else None),
+        "assignment": public_assignment,
+        "draft":      (d.data[0] if d.data else None),
         "timer":      timer,
     }
 
