@@ -165,6 +165,8 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   }
   // FR-010: in the exam room a 401 never redirects mid-lesson; the shell asks to sign in again.
   function apiOpts(scope: FormScope) { return roomOn ? { signal: scope.controller.signal, noRedirect: true } : { signal: scope.controller.signal }; }
+  // 1126 PR 1: in the legacy page, writes must reject on 401 instead of resolving to null.
+  function writeApiOpts(scope: FormScope) { return roomOn ? apiOpts(scope) : { signal: scope.controller.signal, rejectUnauthorized: true }; }
   function noteError(error: unknown) {
     if (Number(row(error).status) !== 401) return;
     sessionLostRef.current = true;
@@ -245,7 +247,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       const ready = await whenGlobalReady(() => !!window.api?.getWith && !!window.api?.postWith, 'window.api (programme form)');
       if (!active || !current(scope)) return;
       if (!ready) throw new Error('API chưa sẵn sàng');
-      const attempt = row(await window.api.postWith<unknown>(`/api/listening/tests/${encodeURIComponent(testId)}/attempts?standalone=true`, {}, undefined, apiOpts(scope)));
+      const attempt = row(await window.api.postWith<unknown>(`/api/listening/tests/${encodeURIComponent(testId)}/attempts?standalone=true`, {}, undefined, writeApiOpts(scope)));
       if (!active || !current(scope)) return;
       const attemptId = String(attempt.attempt_id || '');
       const test = row(await window.api.getWith<ListeningProgrammePlayerWire>(`/api/listening/tests/${encodeURIComponent(testId)}?attempt_id=${encodeURIComponent(attemptId)}`, undefined, apiOpts(scope)));
@@ -318,7 +320,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
         confirmed.delete(qNum);
         refused.delete(qNum);
         try {
-          await window.api.patchWith(`/api/listening/tests/attempts/${attemptId}/answers`, { q_num: qNum, user_answer: value }, undefined, apiOpts(scope));
+          await window.api.patchWith(`/api/listening/tests/attempts/${attemptId}/answers`, { q_num: qNum, user_answer: value }, undefined, writeApiOpts(scope));
         } catch (error) {
           everFailed.add(qNum);
           // 401 refuses the session, not the answer.
@@ -381,7 +383,14 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       const audioUrl = String(test.audio_url || '');
       setOnceState(attempt.playback_started_at || (replayPolicy === 'once' && !audioUrl) ? 'done' : 'ready');
       setState({ status: 'ready', attemptId, form: { title: String(test.title || 'Bài luyện nghe'), programmeId: String(test.programme_id || ''), lessonId: String(test.listening_lesson_id || ''), replayPolicy, audioUrl, audioVariants, questionClips, audioLoadError, questions, guidanceAvailable: guided !== null, sourceDay, sourceBlocks: Array.isArray(test.source_blocks) ? test.source_blocks as ListeningSourceBlockWire[] : [], audioGranularity: test.audio_granularity ? String(test.audio_granularity) : undefined } });
-    })().catch((error: unknown) => { if (active && current(scope) && !(error instanceof DOMException && error.name === 'AbortError')) setState({ status: 'error', message: error instanceof Error ? error.message : 'Không tải được bài nghe.' }); });
+    })().catch((error: unknown) => {
+      if (!active || !current(scope) || (error instanceof DOMException && error.name === 'AbortError')) return;
+      noteError(error);
+      const message = Number(row(error).status) === 401
+        ? 'Phiên đăng nhập đã hết hạn. Đăng nhập lại để mở bài.'
+        : error instanceof Error ? error.message : 'Không tải được bài nghe.';
+      setState({ status: 'error', message });
+    });
     return () => { active = false; scope.controller.abort(); Object.values(pending.current).forEach(window.clearTimeout); pending.current = {}; resave.stop(); saveQueue.current = null; draftStore.current = null; submitLock.current = false; replayController.current?.dispose(); revealPromises.current.clear(); };
   }, [resave, status, testId, userId]);
 
@@ -489,7 +498,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       await queue.flush([{ qNum, value }]);
       if (!current(scope)) return;
       const result = await window.api.postWith<ListeningGuidedStateWire>(
-        `/api/listening/tests/attempts/${encodeURIComponent(state.attemptId)}/questions/${qNum}/reveal`, {}, undefined, apiOpts(scope),
+        `/api/listening/tests/attempts/${encodeURIComponent(state.attemptId)}/questions/${qNum}/reveal`, {}, undefined, writeApiOpts(scope),
       );
       if (!current(scope)) return;
       const item = (result.items || []).find((candidate) => candidate.q_num === qNum);
@@ -564,7 +573,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       if (!current(scope)) return false;
       savedState(tracker.finishFlush(operation.token));
       flushed = true;
-      await window.api.postWith(`/api/listening/tests/attempts/${state.attemptId}/submit`, {}, undefined, apiOpts(scope));
+      await window.api.postWith(`/api/listening/tests/attempts/${state.attemptId}/submit`, {}, undefined, writeApiOpts(scope));
       if (!current(scope)) return false;
       draftStore.current?.clear();
       window.location.assign(listeningProgrammeResultHref(state.form.programmeId, state.attemptId, params || undefined));
