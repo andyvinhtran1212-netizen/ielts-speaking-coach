@@ -39,6 +39,7 @@ import { createSpeakingStartController, clearSpeakingStartIntents } from '@/lib/
 import { coreOperationHeaders } from '@/lib/core-operation-intent.mjs';
 import { speakingRateLimitNotice } from '@/lib/speaking-error-notice.mjs';
 import { createLearnerTabDrafts, clearLearnerTabDraftAccount, type TabDraft } from '@/lib/learner-tab-drafts.mjs';
+import { useLearnerTabDraftsReady } from '@/lib/use-learner-tab-drafts-ready';
 import {
   CUE_CARD_HINT_DEFAULT_HTML, CUE_CARD_HINT_PART2_HTML,
   CUE_CARD_PLACEHOLDER_DEFAULT, CUE_CARD_PLACEHOLDER_PART2,
@@ -655,7 +656,11 @@ function selectPbpPart(part: number, st: State, api: any | null) {
 // ── Component ───────────────────────────────────────────────────────────────
 
 export function SpeakingBehavior() {
-  const { status, user, signOut } = useAuth();
+  const { status: authStatus, user, signOut } = useAuth();
+  // Until this tab's drafts can be read the account counts as unconfirmed: what
+  // is typed meanwhile is kept and merged with the draft (keepFreshPreparation).
+  const draftsReady = useLearnerTabDraftsReady(authStatus === 'signed-in');
+  const status = authStatus === 'signed-in' && !draftsReady ? 'initial-loading' : authStatus;
   const account = status === 'signed-in' ? user?.id || null : null;
   const statusRef = useRef(status);
   statusRef.current = status;
@@ -673,13 +678,13 @@ export function SpeakingBehavior() {
   // lại trang riêng tư từ lịch sử. Bản legacy tương ứng: `requireAuth()` đẩy về
   // `../login` khi không có phiên.
   useEffect(() => {
-    if (status === 'signed-out') {
+    if (authStatus === 'signed-out') {
       try { clearSpeakingStartIntents(window.sessionStorage); } catch { /* logout must continue */ }
       window.location.replace(LOGIN_URL);
-    } else if (status === 'signed-in' && user?.id) {
+    } else if (authStatus === 'signed-in' && user?.id) {
       try { clearSpeakingStartIntents(window.sessionStorage, user.id); } catch { /* storage may be unavailable */ }
     }
-  }, [status, user?.id]);
+  }, [authStatus, user?.id]);
 
   useEffect(() => {
     const st: State = {

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SpeakingBehavior } from '@/app/(authed-speaking)/speaking/speaking-behavior';
 import { SpeakingShell } from '@/app/(authed-speaking)/speaking/page-shell';
+import { freshDraftDocument } from '../helpers/fresh-draft-document';
 
 const support = vi.hoisted(() => ({ ok: true }));
 vi.mock('@/lib/learner-tab-draft-support.mjs', () => ({ isLearnerTabPersistenceSupported: () => support.ok }));
@@ -15,8 +16,7 @@ let getMock: ReturnType<typeof vi.fn>;
 
 describe('K-D52-S066: Speaking empty-state CTAs use distinct labels and semantic IDs', () => {
   beforeEach(() => {
-    window.sessionStorage.clear();
-    support.ok = true;
+    freshDraftDocument();support.ok = true;
     auth.status = 'signed-in';
     auth.user = { id: 'learner-s066' };
     runtime.ready.mockReset().mockResolvedValue(true);

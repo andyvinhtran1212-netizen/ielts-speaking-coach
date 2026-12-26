@@ -59,3 +59,27 @@ and `evidence/draft-chrome154-newdoc-back-20261006.json`. These qualify the
 browser lifecycle only; product FR-001–007 and live/human acceptance remain
 separate. Unmeasured versions, other engines and other operating systems remain
 explicitly unsaved and editable.
+
+## Tab lock — item 519, 2026-12-26 (D-604, D-653)
+
+A Web Lock named after the owner is now held by the document that owns the
+drafts, one claim shared by every caller in the document. The two-factor
+owner envelope stays: a copied namespace with an empty native name is still
+purged. The lock adds the case the envelope cannot see, a tab that copied both
+storage and name. This is not the earlier free-lock proposal: the owner is
+replaced on every load (storage first, then the name, then the old lock is
+released), so a duplicate that wins a race never costs the original its draft.
+
+- The wait is 500 ms and a lost request is cancelled. Sign-out or an account
+  switch during the wait drops the answer. Without Web Locks nothing is saved.
+- The lock is released on `pagehide` and claimed again on a persisted
+  `pageshow`. Chrome gives a cached page the `window.name` it had when it was
+  left, so that page reads the current owner from storage.
+- Chrome drops `window.name` when it discards a tab to save memory. Only a
+  document with `document.wasDiscarded` may take the owner from storage, and
+  only with its lock.
+- Accepted: once the original tab is gone, a duplicate may take its drafts
+  (same account, same browser).
+
+Admission does not change: Chrome 152 and 154 on macOS. The version list goes
+only after this lock has passed on staging in native Chrome.

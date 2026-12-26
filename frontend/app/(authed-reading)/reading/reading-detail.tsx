@@ -10,6 +10,7 @@ import { readingVocabReturnHref, readingVocabSearch } from '@/lib/reading-vocab-
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { clearLearnerTabDraftAccount, createLearnerTabDrafts, type TabDraft } from '@/lib/learner-tab-drafts.mjs';
+import { useLearnerTabDraftsReady } from '@/lib/use-learner-tab-drafts-ready';
 import { fetchNextReadingPractice, type NextReadingPracticeLink } from '@/lib/next-library-item.mjs';
 import {
   answerForQuestion,
@@ -403,6 +404,7 @@ export function useReadingWorkspace({ accountKey, getAccountId, detail, library,
   const [nextState, setNextState] = useState<NextPracticeState>({ status: 'idle' });
   const [nextRetryCount, setNextRetryCount] = useState(0);
   const draft = useRef<TabDraft<ReadingDraft> | null>(null);
+  const tabDraftsReady = useLearnerTabDraftsReady(library === 'vocab' && Boolean(accountKey));
   const unchecked = useRef<Record<string, string>>({});
   const currentAnswers = useRef<Record<number, string>>({});
   const currentResults = useRef<Record<number, CheckResult>>({});
@@ -431,7 +433,8 @@ export function useReadingWorkspace({ accountKey, getAccountId, detail, library,
 
   useLayoutEffect(() => {
     active.current = true;
-    if (library !== 'vocab' || !accountKey) return () => { active.current = false; };
+    // Questions open for answers only once the tab's draft can be read (draftReady).
+    if (library !== 'vocab' || !accountKey || !tabDraftsReady) return () => { active.current = false; };
     const numbers = new Set(detail.questions.map((question) => String(question.qNum)));
     const session = createLearnerTabDrafts<ReadingDraft>({
       accountId: accountKey, scope: `reading-vocab:${detail.slug}`, version,
@@ -468,7 +471,7 @@ export function useReadingWorkspace({ accountKey, getAccountId, detail, library,
       session.dispose();
       if (draft.current === session) draft.current = null;
     };
-  }, [accountKey, detail, library, version]);
+  }, [accountKey, detail, library, tabDraftsReady, version]);
 
   const persist = () => {
     const saved = draft.current?.save({ answers: unchecked.current });

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createLearnerTabDrafts, LEARNER_DRAFT_KEY } from '../lib/learner-tab-drafts.mjs';
+import { claimLearnerTabDrafts, createLearnerTabDrafts, LEARNER_DRAFT_KEY } from '../lib/learner-tab-drafts.mjs';
 import { isLearnerTabPersistenceSupported } from '../lib/learner-tab-draft-support.mjs';
+import { createFakeLocks } from './fixtures/fake-web-locks.mjs';
 
 test('measured Chrome152 and Chrome154 on macOS are admitted; unmeasured versions and engines remain unsaved', () => {
   for (const version of [152, 154]) {
@@ -13,7 +14,7 @@ test('measured Chrome152 and Chrome154 on macOS are admitted; unmeasured version
   }
 });
 
-test('Chrome154 admits persistence while purging a browser-cloned private namespace before restore', () => {
+test('Chrome154 admits persistence while purging a browser-cloned private namespace before restore', async () => {
   const oldOwner = 'aver-learner-drafts-v1:11111111-1111-4111-8111-111111111111';
   const storage = new Map([
     [LEARNER_DRAFT_KEY, JSON.stringify({schema:1,owner:oldOwner,drafts:[
@@ -21,9 +22,10 @@ test('Chrome154 admits persistence while purging a browser-cloned private namesp
     ]})],
     ['pending-start-retry','keep'],
   ]);
-  const browser = {name:'',navigator:{userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36'},
+  const browser = {name:'',navigator:{locks:createFakeLocks(),userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36'},
     crypto:{randomUUID:()=> '22222222-2222-4222-8222-222222222222'},
     sessionStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)}};
+  await claimLearnerTabDrafts(browser);
   const handle = createLearnerTabDrafts({window:browser,accountId:'A',scope:'speaking:practice',version:'v1',validate:()=>true,getAccountId:()=> 'A'});
   assert.equal(handle.read().status,'ready');
   assert.equal(handle.read().restored,false);
@@ -35,11 +37,12 @@ test('Chrome154 admits persistence while purging a browser-cloned private namesp
   assert.deepEqual(handle.read().value,{text:'own tab preparation'});
 });
 
-test('API availability never admits an unqualified browser or reads its copied draft namespace', () => {
+test('API availability never admits an unqualified browser or reads its copied draft namespace', async () => {
   let touches=0;
-  const browser={name:'',crypto:{randomUUID:()=>{touches++;return '11111111-1111-4111-8111-111111111111'}},
+  const browser={name:'',navigator:{locks:{request:async()=>{touches++}}},crypto:{randomUUID:()=>{touches++;return '11111111-1111-4111-8111-111111111111'}},
     sessionStorage:{getItem:()=>{touches++;return null},setItem:()=>{touches++},removeItem:()=>{touches++}}};
   assert.equal(isLearnerTabPersistenceSupported(browser),false);
+  await claimLearnerTabDrafts(browser);
   const h=createLearnerTabDrafts({window:browser,accountId:'A',scope:'speaking:practice',version:'v1',validate:()=>true,getAccountId:()=> 'A'});
   assert.equal(h.read().status,'unavailable');assert.equal(h.save({text:'still editable in UI'}).status,'unavailable');
   assert.equal(h.read().restored,false);assert.equal(touches,0);assert.equal(browser.name,'');

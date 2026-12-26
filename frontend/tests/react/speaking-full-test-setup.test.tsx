@@ -18,7 +18,13 @@ vi.mock('@/lib/use-full-test-gate', () => ({
   useFullTestGate: () => gate.value, useReportFullTestPhoneBlocked: () => undefined,
 }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
-const drafts = vi.hoisted(() => ({ saved: null as any, save: vi.fn(), scopes: [] as string[] }));
+const drafts = vi.hoisted(() => ({ ready: true, listeners: new Set<() => void>(), saved: null as any, save: vi.fn(), scopes: [] as string[] }));
+vi.mock('@/lib/use-learner-tab-drafts-ready', async () => {
+  const { useSyncExternalStore } = await import('react');
+  const subscribe = (listener: () => void) => { drafts.listeners.add(listener); return () => { drafts.listeners.delete(listener); }; };
+  return { useLearnerTabDraftsReady: () => useSyncExternalStore(subscribe, () => drafts.ready) };
+});
+const draftsOpen = () => act(() => { drafts.ready = true; drafts.listeners.forEach((listener) => listener()); });
 vi.mock('@/lib/learner-tab-drafts.mjs', () => ({
   createLearnerTabDrafts: ({ scope }: any) => {
     drafts.scopes.push(scope);
@@ -43,7 +49,7 @@ beforeEach(() => {
   credits = { metered: false }; part1 = [{ title: 'Home' }, { title: 'Work' }, { title: 'Food' }];
   profile.value = { status: 'ready', me: { permissions: ['practice_full'] } };
   gate.value = { ...gate.value, decision: 'allowed' };
-  drafts.saved = null; drafts.scopes = [];
+  drafts.saved = null; drafts.ready = true; drafts.scopes = [];
   window.sessionStorage.clear();
   get.mockImplementation(async (path: string) => {
     if (path === '/sessions/full-test-credits') { if (credits instanceof Error) throw credits; return credits; }
@@ -157,6 +163,21 @@ describe('SpeakingFullTest', () => {
     await waitFor(() => expect(post).toHaveBeenCalled());
     expect(post.mock.calls[0][1].topic.split('|||')[0]).toBe('Trains');
     await waitFor(() => expect(window.sessionStorage.getItem('ielts_ft_p2topic')).toBe('A park'));
+  });
+
+  it('what is typed before the tab draft can be read is kept, merged and then saved', async () => {
+    drafts.ready = false; drafts.save.mockClear();
+    drafts.saved = { topics: ['Trains', 'Old', '', ''] };
+    await open();
+    fireEvent.change(screen.getByLabelText('Part 1, chủ đề 2'), { target: { value: 'New' } });
+    fireEvent.change(screen.getByLabelText('Part 2'), { target: { value: 'A park' } });
+    expect(drafts.save).not.toHaveBeenCalled();
+    expect(screen.queryByText(/chưa lưu được nháp/)).toBeNull();
+    draftsOpen();
+    expect(drafts.save).toHaveBeenLastCalledWith({ topics: ['Trains', 'New', '', 'A park'] });
+    expect((screen.getByLabelText('Part 1, chủ đề 1') as HTMLInputElement).value).toBe('Trains');
+    expect((screen.getByLabelText('Part 1, chủ đề 2') as HTMLInputElement).value).toBe('New');
+    expect(screen.getByText('Nháp đã được lưu trong tab này.')).toBeTruthy();
   });
 
   const metered = (required: number, balance: number, credit_source = 'online') => ({ metered: true, required, balance, credit_source });

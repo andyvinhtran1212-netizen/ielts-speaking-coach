@@ -23,6 +23,7 @@ import { createLearnerTabDrafts, type TabDraft } from '@/lib/learner-tab-drafts.
 import { effectiveSpeakingPermissions, hasPermission } from '@/lib/speaking-copy.mjs';
 import { useFullTestCredits } from '@/lib/use-full-test-credits';
 import { useFullTestGate } from '@/lib/use-full-test-gate';
+import { useLearnerTabDraftsReady } from '@/lib/use-learner-tab-drafts-ready';
 import { av2FontClass } from '@/styles/av2/fonts';
 
 import { EMPTY_TOPICS, fillFullTestTopics, validFullTestDraft, type FullTestTopics } from './full-test-topics';
@@ -41,6 +42,10 @@ const MIC_COPY = { ...DEFAULT_MIC_CHECK_COPY, idleButton: { en: 'Thử micro 5 g
 
 type Draft = { topics: FullTestTopics };
 
+const savedNote = (saved: boolean) => (saved
+  ? 'Nháp đã được lưu trong tab này.'
+  : 'Trình duyệt này chưa lưu được nháp. Giữ trang mở để không mất phần bạn vừa gõ.');
+
 async function topicTitles(part: 1 | 2): Promise<string[]> {
   const rows = await window.api.get<Array<{ title?: string }> | null>(`/topics?part=${part}`);
   return (Array.isArray(rows) ? rows : []).map((row) => row?.title ?? '');
@@ -51,11 +56,15 @@ function Setup({ accountId }: { accountId: string }) {
   const [open, setOpen] = useState(false);
   const [draftNote, setDraftNote] = useState('');
   const draft = useRef<TabDraft<Draft> | null>(null);
+  const draftsReady = useLearnerTabDraftsReady(true);
+  /** Fields typed before the tab's draft could be read, by position. */
+  const early = useRef<Record<number, string>>({});
   const cancelMic = useRef<(() => void) | null>(null);
   const credits = useFullTestCredits();
   const { busy, failure, start, discard } = useSpeakingStart(accountId);
 
   useEffect(() => {
+    if (!draftsReady) return undefined;
     let live = true;
     const handle = createLearnerTabDrafts<Draft>({
       accountId, scope: 'speaking:fulltest', version: 'preparation-v1',
@@ -63,21 +72,25 @@ function Setup({ accountId }: { accountId: string }) {
     });
     draft.current = handle;
     const saved = handle.read();
-    if (saved.restored && saved.value?.topics.some((t) => t.trim())) {
+    const typed = early.current;
+    early.current = {};
+    if (Object.keys(typed).length) {
+      const next = (saved.value?.topics ?? EMPTY_TOPICS).map((t, i) => typed[i] ?? t) as FullTestTopics;
+      setTopics(next);
+      setDraftNote(savedNote(handle.save({ topics: next }).status === 'ready'));
+    } else if (saved.restored && saved.value?.topics.some((t) => t.trim())) {
       setTopics(saved.value.topics);
       setOpen(true);
       setDraftNote('Đã khôi phục nháp trong tab này.');
     }
     return () => { live = false; draft.current = null; handle.dispose(); };
-  }, [accountId]);
+  }, [accountId, draftsReady]);
 
   const edit = (index: number, text: string) => {
     const next = topics.map((t, i) => (i === index ? text : t)) as FullTestTopics;
     setTopics(next);
-    const saved = draft.current?.save({ topics: next });
-    setDraftNote(saved?.status === 'ready'
-      ? 'Nháp đã được lưu trong tab này.'
-      : 'Trình duyệt này chưa lưu được nháp. Giữ trang mở để không mất phần bạn vừa gõ.');
+    if (!draftsReady) { early.current = { ...early.current, [index]: text }; return; }
+    setDraftNote(savedNote(draft.current?.save({ topics: next }).status === 'ready'));
   };
 
   const begin = () => {

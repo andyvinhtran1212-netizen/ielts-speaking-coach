@@ -6,6 +6,7 @@ import { marked } from 'marked';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ReadingDetail } from '@/app/(authed-reading)/reading/reading-detail';
+import { freshDraftDocument } from '../helpers/fresh-draft-document';
 
 const navState = vi.hoisted(() => ({
   params: new URLSearchParams('from=skill&skill=skimming'),
@@ -127,8 +128,7 @@ async function renderSkimDetail(
 
 beforeEach(() => {
   navState.params = new URLSearchParams('from=skill&skill=skimming');
-  window.sessionStorage.clear();
-  window.name = '';
+  freshDraftDocument();
   Object.defineProperty(globalThis, 'crypto', { configurable: true, value: webcrypto });
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
   Object.defineProperty(window, 'AverFeedback', { configurable: true, value: { attachCardFlag: vi.fn() } });

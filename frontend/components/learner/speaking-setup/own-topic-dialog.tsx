@@ -12,6 +12,7 @@ import { TextArea } from '@/components/ui/text-area';
 import { TextField } from '@/components/ui/text-field';
 import { createLearnerTabDrafts, type TabDraft } from '@/lib/learner-tab-drafts.mjs';
 import { cueCardLengthWarning } from '@/lib/speaking-copy.mjs';
+import { useLearnerTabDraftsReady } from '@/lib/use-learner-tab-drafts-ready';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { PART_OPTIONS, type PracticeMode } from './practice-choices';
@@ -28,6 +29,10 @@ type Detector = {
 const EMPTY: OwnTopic = { kind: 'topic', part: 1, topic: '', questions: '' };
 const TOPIC_MAX = 120;
 const QUESTIONS_MAX = 2000;
+
+const savedNote = (saved: boolean) => (saved
+  ? 'Nháp đã được lưu trong tab này.'
+  : 'Trình duyệt này chưa lưu được nháp. Giữ trang mở để không mất phần bạn vừa gõ.');
 
 export function validOwnTopic(value: unknown): value is OwnTopic {
   const v = value as OwnTopic | null;
@@ -50,9 +55,13 @@ export function OwnTopicDialog({ accountId, open, part, mode, modeLabel, onClose
   const [missing, setMissing] = useState(false);
   const [draftNote, setDraftNote] = useState('');
   const draft = useRef<TabDraft<OwnTopic> | null>(null);
+  const draftsReady = useLearnerTabDraftsReady(true);
+  /** What was typed before the tab's draft could be read. */
+  const early = useRef<Partial<OwnTopic>>({});
   const { busy, failure, start, discard } = useSpeakingStart(accountId);
 
   useEffect(() => {
+    if (!draftsReady) return undefined;
     let live = true;
     const handle = createLearnerTabDrafts<OwnTopic>({
       accountId, scope: 'speaking:own-topic', version: 'preparation-v1',
@@ -60,12 +69,18 @@ export function OwnTopicDialog({ accountId, open, part, mode, modeLabel, onClose
     });
     draft.current = handle;
     const saved = handle.read();
-    if (saved.restored && saved.value && (saved.value.topic.trim() || saved.value.questions.trim())) {
+    const typed = early.current;
+    early.current = {};
+    if (Object.keys(typed).length) {
+      const next = { ...(saved.value ?? EMPTY), ...typed };
+      setOwn(next);
+      setDraftNote(savedNote(handle.save(next).status === 'ready'));
+    } else if (saved.restored && saved.value && (saved.value.topic.trim() || saved.value.questions.trim())) {
       setOwn(saved.value);
       setDraftNote('Đã khôi phục nháp trong tab này.');
     }
     return () => { live = false; draft.current = null; handle.dispose(); };
-  }, [accountId]);
+  }, [accountId, draftsReady]);
 
   useEffect(() => {
     if (open && [1, 2, 3].includes(part)) {
@@ -77,9 +92,8 @@ export function OwnTopicDialog({ accountId, open, part, mode, modeLabel, onClose
     const next = { ...own, ...patch };
     setOwn(next);
     setMissing(false);
-    setDraftNote(draft.current?.save(next).status === 'ready'
-      ? 'Nháp đã được lưu trong tab này.'
-      : 'Trình duyệt này chưa lưu được nháp. Giữ trang mở để không mất phần bạn vừa gõ.');
+    if (!draftsReady) { early.current = { ...early.current, ...patch }; return; }
+    setDraftNote(savedNote(draft.current?.save(next).status === 'ready'));
   };
 
   const byTopic = own.kind === 'topic';

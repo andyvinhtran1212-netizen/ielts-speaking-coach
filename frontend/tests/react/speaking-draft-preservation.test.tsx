@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { SpeakingBehavior } from '@/app/(authed-speaking)/speaking/speaking-behavior';
 import { SpeakingShell } from '@/app/(authed-speaking)/speaking/page-shell';
 import { LEARNER_DRAFT_KEY } from '@/lib/learner-tab-drafts.mjs';
+import { freshDraftDocument, holdDraftLocks } from '../helpers/fresh-draft-document';
 const support=vi.hoisted(()=>({ok:true}));
 vi.mock('@/lib/learner-tab-draft-support.mjs',()=>({isLearnerTabPersistenceSupported:()=>support.ok}));
 const auth=vi.hoisted(()=>({status:'signed-in',user:{id:'A'} as {id:string}|null}));
@@ -17,7 +18,7 @@ const edit=(id:string,value:string)=>fireEvent.input(input(id),{target:{value}})
 const mount=()=>render(<><SpeakingShell/><SpeakingBehavior/></>);
 let get:ReturnType<typeof vi.fn>, post:ReturnType<typeof vi.fn>, topics=true;
 beforeEach(()=>{
-  window.sessionStorage.clear(); window.name=''; support.ok=true; auth.status='signed-in'; auth.user={id:'A'}; topics=true;
+  freshDraftDocument(); support.ok=true; auth.status='signed-in'; auth.user={id:'A'}; topics=true;
   runtime.ready.mockReset().mockResolvedValue(true);
   get=vi.fn(async(path:string)=>path==='/auth/me'?{id:auth.user?.id,email:'a@example.com',permissions:['all']}:
     path.startsWith('/topics?')?(topics?[{title:'Approved topic',category:'Public'}]:[]):[]);
@@ -45,6 +46,14 @@ it('shows the bar for a restored draft on a fresh load before any new edit',asyn
   view=mount();await waitFor(()=>expect(input('prac-custom-q').value).toBe('restore me'));
   expect(el('speaking-draft-controls').hidden).toBe(false);expect(el('speaking-draft-notice').textContent).toBe('Đã khôi phục nháp trong tab này.');
   expect(input('speaking-draft-discard').disabled).toBe(false);expect(post).not.toHaveBeenCalled();
+});
+it('keeps what is typed while the tab lock is awaited, then saves it',async()=>{
+  const release=holdDraftLocks();mount();mode('practice');click('prac-part-2');edit('prac-custom-q','typed while waiting');
+  expect(window.sessionStorage.getItem(LEARNER_DRAFT_KEY)).toBeNull();
+  await act(async()=>release());await ready();
+  await waitFor(()=>expect(el('speaking-draft-notice').textContent).toContain('trong tab này'));
+  expect(input('prac-custom-q').value).toBe('typed while waiting');expect(el('prac-part-2').classList.contains('selected')).toBe(true);
+  expect(window.sessionStorage.getItem(LEARNER_DRAFT_KEY)).toContain('typed while waiting');
 });
 it('keeps the submitted Part when a later preparation edit precedes runtime readiness',async()=>{
   let release!:(value:boolean)=>void;

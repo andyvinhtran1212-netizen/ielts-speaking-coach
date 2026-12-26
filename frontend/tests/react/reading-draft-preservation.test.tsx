@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { ReadingDetail } from '@/app/(authed-reading)/reading/reading-detail';
 import { clearLearnerTabDraftAccount, LEARNER_DRAFT_KEY } from '@/lib/learner-tab-drafts.mjs';
+import { freshDraftDocument, holdDraftLocks } from '../helpers/fresh-draft-document';
 
 const auth = vi.hoisted(() => ({ status: 'signed-in', user: { id: 'reading-draft-owner' } as { id: string } | null }));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth }));
@@ -34,7 +35,7 @@ const ack = (number: number) => ({ results: [{ q_num: number, correct: false, ex
 
 beforeEach(() => {
   auth.status = 'signed-in'; auth.user = { id: 'reading-draft-owner' }; revision = 'original';
-  window.sessionStorage.clear(); window.name = '';
+  freshDraftDocument();
   getWith = vi.fn(async (path: string) => fixture(decodeURIComponent(path.split('/').at(-1)!)));
   post = vi.fn();
   Object.defineProperty(window, 'api', { configurable: true, value: { getWith, post } });
@@ -285,4 +286,14 @@ it('moves focus to remaining controls (or the discarded status notice if none ex
   expect(screen.queryByRole('button', { name: 'Bỏ nháp bài này' })).toBeNull();
   expect(document.activeElement).toBe(input(1));
   expect(document.activeElement).not.toBe(document.body);
+});
+
+it('opens the answers only once the tab lock is settled, so nothing typed can be lost', async () => {
+  const release = holdDraftLocks();
+  mount();
+  await screen.findByText('Article article-a');
+  expect(screen.queryByRole('textbox', { name: 'Câu 1' })).toBeNull();
+  await act(async () => release());
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Câu 1' }), { target: { value: 'kept' } });
+  expect(JSON.parse(window.sessionStorage.getItem(LEARNER_DRAFT_KEY)!).drafts[0].value.answers).toEqual({ 1: 'kept' });
 });

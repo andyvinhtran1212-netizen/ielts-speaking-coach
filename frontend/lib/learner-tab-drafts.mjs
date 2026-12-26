@@ -1,5 +1,8 @@
 // Optional same-tab drafts. window.name is a candidate tab owner, never auth.
+// A Web Lock named after the owner says which document is the real tab: a
+// duplicated tab copies the drafts and may copy the name, never the lock.
 // Native cloned-history/new-document Back support remains a release gate.
+import { acquireDraftLock } from './learner-tab-draft-lock.mjs';
 import { isLearnerTabPersistenceSupported } from './learner-tab-draft-support.mjs';
 export const LEARNER_DRAFT_KEY = 'aver:learner-tab-drafts:v1';
 const OWNER_PREFIX = 'aver-learner-drafts-v1:';
@@ -36,40 +39,192 @@ function write(browser, next) {
   if (browser.sessionStorage.getItem(LEARNER_DRAFT_KEY) !== raw) throw new Error('readback');
 }
 
+function setName(browser, owner) {
+  browser.name = owner;
+  if (browser.name !== owner) throw new Error('owner');
+}
+
+function newOwner(browser) {
+  const owner = OWNER_PREFIX + browser.crypto.randomUUID();
+  if (!OWNER.test(owner)) throw new Error('owner');
+  return owner;
+}
+
+// One claim for the whole document, shared by every caller. Moving between
+// pages inside the app keeps old pages alive, so a claim per caller would make
+// the tab lock itself out.
+//   idle: nothing asked yet, or the owner was invalidated
+//   pending: waiting for the lock; away: the page was left (Back/Forward cache)
+//   held: this document owns the drafts; unavailable: drafts cannot be kept
+const claims = new WeakMap();
+function claimOf(browser) {
+  let claim = claims.get(browser);
+  if (!claim) {
+    claim = {
+      state: 'idle', reason: null, owner: null, release: null, corrupt: false,
+      wait: null, done: null, resumable: false, watching: false, listeners: new Set(),
+    };
+    claims.set(browser, claim);
+  }
+  return claim;
+}
+
+const canClaim = browser => isLearnerTabPersistenceSupported(browser)
+  && typeof browser.navigator?.locks?.request === 'function';
+
+function settle(claim, next) {
+  Object.assign(claim, { owner: null, release: null, corrupt: false, reason: null }, next);
+  [...claim.listeners].forEach(listener => listener());
+}
+
+/** Cancels a waiting request and gives the lock back; a late grant is ignored. */
+function dropClaim(browser, state) {
+  const claim = claims.get(browser);
+  if (!claim || claim.state === 'idle') return;
+  const { wait, release } = claim;
+  if (state === 'idle') claim.resumable = false;
+  claim.wait = null;
+  claim.done = null;
+  settle(claim, { state });
+  wait?.abort();
+  release?.();
+}
+
+function watchPageCache(browser, claim) {
+  if (claim.watching || typeof browser.addEventListener !== 'function') return;
+  claim.watching = true;
+  browser.addEventListener('pagehide', () => {
+    // The next document of this tab needs the lock while this one is cached.
+    if (claim.state !== 'held' && claim.state !== 'pending') return;
+    dropClaim(browser, 'away');
+  });
+  browser.addEventListener('pageshow', (event) => {
+    if (!event.persisted || claim.state !== 'away') return;
+    void startClaim(browser);
+  });
+}
+
+/**
+ * Moves this tab's drafts to `owner`; returns the owner they end up with.
+ * Storage first: if the name changed first and storage then refused, the two
+ * owners would differ and the next load would erase the drafts.
+ */
+function adopt(browser, namespace, raw, owner) {
+  try {
+    write(browser, { ...namespace, owner });
+    setName(browser, owner);
+    return owner;
+  } catch {
+    if (browser.sessionStorage.getItem(LEARNER_DRAFT_KEY) !== raw) browser.sessionStorage.setItem(LEARNER_DRAFT_KEY, raw);
+    // The old owner stays usable only if it can still be invalidated. If logout
+    // lost both its name and storage writes, a later document must not revive it.
+    setName(browser, owner);
+    setName(browser, namespace.owner);
+    if (browser.sessionStorage.getItem(LEARNER_DRAFT_KEY) !== raw) throw new Error('readback');
+    return namespace.owner;
+  }
+}
+
+function startFresh(browser, owner) {
+  // Purge the entire copied app namespace before any domain read/write.
+  browser.sessionStorage.removeItem(LEARNER_DRAFT_KEY);
+  if (browser.sessionStorage.getItem(LEARNER_DRAFT_KEY) !== null) throw new Error('purge');
+  write(browser, { schema: 1, owner, drafts: [] });
+  setName(browser, owner);
+  return owner;
+}
+
+function readNamespace(browser) {
+  try {
+    const raw = browser.sessionStorage.getItem(LEARNER_DRAFT_KEY);
+    return { raw, namespace: decode(raw), corrupt: false };
+  } catch { return { raw: null, namespace: null, corrupt: true }; }
+}
+
+async function runClaim(browser, claim, wait) {
+  const live = () => claim.wait === wait;
+  const locks = new Map();
+  const lock = async (owner) => {
+    const release = await acquireDraftLock(browser, owner, { signal: wait.signal });
+    if (release) locks.set(owner, release);
+    return live() && Boolean(release);
+  };
+  let result = { state: 'unavailable', reason: 'storage-unavailable' };
+  try {
+    let previous = browser.name;
+    if (previous !== '' && !OWNER.test(previous)) throw new Error('unrelated-name'); // Preserve it.
+    // Two documents know they are this very tab although the name does not say
+    // so: one back from the Back/Forward cache still has the name it was left
+    // with, while a later page has moved the drafts to a newer owner; and Chrome
+    // drops the name of a tab it discarded to save memory. Storage names the
+    // owner for them; the lock still decides.
+    if (previous === '' ? browser.document?.wasDiscarded === true : claim.resumable) {
+      previous = readNamespace(browser).namespace?.owner ?? previous;
+    }
+    const ownsPrevious = previous !== '' && await lock(previous);
+    const next = newOwner(browser);
+    // Nothing is erased or renamed before the new lock is held.
+    if (live() && await lock(next)) {
+      const { raw, namespace, corrupt } = readNamespace(browser);
+      const owner = ownsPrevious && namespace?.owner === previous
+        ? adopt(browser, namespace, raw, next) : startFresh(browser, next);
+      result = { state: 'held', owner, corrupt, resumable: true };
+    }
+  } catch { /* unavailable: input stays editable and is reported as unsaved */ }
+  // Keep only the lock of the owner this document ends up with.
+  const kept = live() && result.owner ? locks.get(result.owner) : null;
+  locks.forEach((release) => { if (release !== kept) release(); });
+  if (!live()) return;
+  claim.wait = null;
+  settle(claim, { ...result, release: kept });
+}
+
+function startClaim(browser) {
+  const claim = claimOf(browser);
+  const wait = new AbortController();
+  claim.wait = wait;
+  settle(claim, { state: 'pending' });
+  watchPageCache(browser, claim);
+  claim.done = runClaim(browser, claim, wait);
+  return claim.done;
+}
+
+/** Asks once per document for this tab's drafts. Resolves when they can be read, or never will be. */
+export function claimLearnerTabDrafts(browser = globalThis.window) {
+  const claim = claimOf(browser);
+  if (!canClaim(browser) || claim.state === 'held' || claim.state === 'unavailable') return Promise.resolve();
+  return claim.state === 'idle' ? startClaim(browser) : claim.done ?? Promise.resolve();
+}
+
+/**
+ * 'settled': drafts can be opened, or this browser cannot keep them at all.
+ * 'idle': someone must call claimLearnerTabDrafts. 'waiting': the claim is on its way.
+ */
+export function learnerTabDraftsState(browser = globalThis.window) {
+  if (!canClaim(browser)) return 'settled';
+  const { state } = claimOf(browser);
+  if (state === 'idle') return 'idle';
+  return state === 'held' || state === 'unavailable' ? 'settled' : 'waiting';
+}
+
+export function subscribeLearnerTabDrafts(listener, browser = globalThis.window) {
+  const claim = claimOf(browser);
+  claim.listeners.add(listener);
+  return () => {
+    claim.listeners.delete(listener);
+    // Storage that refused once may work again: the next page asks anew.
+    if (!claim.listeners.size && claim.state === 'unavailable') claim.state = 'idle';
+  };
+}
+
 function initialize(browser, accountId) {
-  if (!isLearnerTabPersistenceSupported(browser)) throw new Error('unsupported');
-  let owner = browser.name;
-  const freshOwner = owner === '';
-  if (owner === '') {
-    const uuid = browser.crypto.randomUUID();
-    owner = OWNER_PREFIX + uuid;
-    if (!OWNER.test(owner)) throw new Error('owner');
-    browser.name = owner;
-    if (browser.name !== owner) throw new Error('owner');
-  }
-  if (!OWNER.test(owner)) throw new Error('unrelated-name'); // Preserve it.
-  if (!freshOwner) {
-    // A previously stored owner is usable only if it can still be invalidated.
-    // If logout lost both name and storage writes, a later document must not
-    // revive that read-only old owner merely because its envelope still fits.
-    const challenge = OWNER_PREFIX + browser.crypto.randomUUID();
-    if (!OWNER.test(challenge) || challenge === owner) throw new Error('owner');
-    browser.name = challenge;
-    if (browser.name !== challenge) throw new Error('owner');
-    browser.name = owner;
-    if (browser.name !== owner) throw new Error('owner');
-  }
-  let namespace, corrupt = false;
-  try { namespace = decode(browser.sessionStorage.getItem(LEARNER_DRAFT_KEY)); }
-  catch { namespace = null; corrupt = true; }
-  if (freshOwner || !namespace || namespace.owner !== owner) {
-    // Purge the entire copied app namespace before any domain read/write.
-    browser.sessionStorage.removeItem(LEARNER_DRAFT_KEY);
-    if (browser.sessionStorage.getItem(LEARNER_DRAFT_KEY) !== null) throw new Error('purge');
-    namespace = { schema: 1, owner, drafts: [] };
-    write(browser, namespace);
-  }
-  if (corrupt) throw new Error('corrupt');
+  if (!canClaim(browser)) throw new Error('unsupported');
+  const claim = claimOf(browser);
+  if (claim.state !== 'held') throw new Error(claim.reason || 'unclaimed');
+  const { owner } = claim;
+  if (claim.corrupt) { claim.corrupt = false; throw new Error('corrupt'); }
+  const namespace = decode(browser.sessionStorage.getItem(LEARNER_DRAFT_KEY));
+  if (browser.name !== owner || namespace?.owner !== owner) throw new Error('owner');
   if (namespace.drafts.some(r => r.account !== accountId)) {
     write(browser, { ...namespace, drafts: namespace.drafts.filter(r => r.account === accountId) });
   }
@@ -78,6 +233,8 @@ function initialize(browser, accountId) {
 
 export function invalidateLearnerTabDraftOwner(browser = globalThis.window) {
   try {
+    // Sign-out while the lock is still awaited: the late answer must not count.
+    if (browser) dropClaim(browser, 'idle');
     if (!browser || !OWNER.test(browser.name)) return { status: 'ready', reason: 'unrelated-owner' };
     browser.name = '';
     if (browser.name !== '') throw new Error('owner-invalidation');
@@ -87,6 +244,7 @@ export function invalidateLearnerTabDraftOwner(browser = globalThis.window) {
 
 export function clearLearnerTabDraftAccount(accountId, browser = globalThis.window) {
   try {
+    if (browser) dropClaim(browser, 'idle');
     if (!identity(accountId) || !browser || !OWNER.test(browser.name)) throw new Error('identity');
     const previousOwner = browser.name;
     // Invalidate existing handles before optional storage work. A denied clear
@@ -119,6 +277,7 @@ export function createLearnerTabDrafts({ accountId, scope, version, validate, ge
         : 'storage-unavailable';
   }
   function current() {
+    if (claims.get(browser)?.owner !== owner) throw new Error('guard');
     if (failed || disposed || getAccountId() !== accountId || browser.name !== owner) throw new Error('guard');
     const namespace = decode(browser.sessionStorage.getItem(LEARNER_DRAFT_KEY));
     if (!namespace || namespace.owner !== owner) throw new Error('guard');

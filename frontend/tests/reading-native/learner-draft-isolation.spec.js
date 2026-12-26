@@ -144,7 +144,7 @@ test('G-U03 native A logout/Back/B and storage faults never revive private draft
   expect(harness.calls.filter(call => /grade|transcri|provider|audio|record|upload/.test(call.path))).toEqual([]);
   expect(micCalls).toBe(0);
   expect(harness.pageErrors).toEqual([]);
-  const sources = ['lib/learner-tab-drafts.mjs', 'lib/learner-tab-draft-support.mjs', 'lib/auth/auth-provider.tsx', 'app/(authed-reading)/reading/reading-detail.tsx', 'app/(authed-speaking)/speaking/speaking-behavior.tsx'];
+  const sources = ['lib/learner-tab-drafts.mjs', 'lib/learner-tab-draft-lock.mjs', 'lib/learner-tab-draft-support.mjs', 'lib/auth/auth-provider.tsx', 'app/(authed-reading)/reading/reading-detail.tsx', 'app/(authed-speaking)/speaking/speaking-behavior.tsx'];
   const receipt = testInfo.outputPath('G-U03-local-native-receipt.json');
   writeFileSync(receipt, JSON.stringify({ admission, identities: [A, B], auth_cookie_changes: false, draft_key: DRAFT_KEY, faults: ['corrupt', 'quota', 'unavailable'], restored_business_writes: 0, mic_calls: micCalls, created_database_rows: [], cleanup: 'Fresh browser context disposed by Playwright; no product/data cleanup required.', source_sha256: Object.fromEntries(sources.map(file => [file, createHash('sha256').update(readFileSync(resolve(process.cwd(), file))).digest('hex')])) }, null, 2));
   await testInfo.attach('G-U03-local-native-receipt', { contentType: 'application/json', path: receipt });

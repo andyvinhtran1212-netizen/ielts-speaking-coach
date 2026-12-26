@@ -282,7 +282,7 @@ const beforePreparationRestore = sessionPostCount;
 const qualified = isLearnerTabPersistenceSupported({navigator:{userAgent:await page.evaluate(()=>navigator.userAgent)}});
 if (qualified) {
   await page.reload({waitUntil:'domcontentloaded'});
-  await page.getByText('Đã khôi phục nháp trong tab này.',{exact:true}).waitFor({state:'visible'});
+  await page.locator('#speaking-draft-notice').filter({hasText:'Đã khôi phục nháp trong tab này.'}).waitFor({state:'visible'});
   check('Speaking reload preserves raw cue, empty topic, Part2 and preparation panel without Start',
     await page.locator('#prac-custom-q').inputValue()===cue
       && await page.locator('#prac-topic-custom').inputValue()===''

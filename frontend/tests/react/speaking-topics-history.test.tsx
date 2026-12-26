@@ -14,7 +14,13 @@ vi.mock('@/components/learner/learner-frame', () => ({
   useLearnerMe: () => profile.value,
 }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
-const drafts = vi.hoisted(() => ({ saved: null as any, save: vi.fn() }));
+const drafts = vi.hoisted(() => ({ ready: true, listeners: new Set<() => void>(), saved: null as any, save: vi.fn() }));
+vi.mock('@/lib/use-learner-tab-drafts-ready', async () => {
+  const { useSyncExternalStore } = await import('react');
+  const subscribe = (listener: () => void) => { drafts.listeners.add(listener); return () => { drafts.listeners.delete(listener); }; };
+  return { useLearnerTabDraftsReady: () => useSyncExternalStore(subscribe, () => drafts.ready) };
+});
+const draftsOpen = () => act(() => { drafts.ready = true; drafts.listeners.forEach((listener) => listener()); });
 vi.mock('@/lib/learner-tab-drafts.mjs', () => ({
   createLearnerTabDrafts: () => ({
     read: () => ({ value: drafts.saved, restored: Boolean(drafts.saved), status: 'ready', reason: '' }),
@@ -51,7 +57,7 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   profile.value = { status: 'ready', me: { permissions: ['practice_part', 'practice_single'] } };
-  topics = TOPICS; history = { sessions: [], total: 0 }; requests = []; drafts.saved = null;
+  topics = TOPICS; history = { sessions: [], total: 0 }; requests = []; drafts.saved = null; drafts.ready = true;
   window.sessionStorage.clear();
   getWith.mockImplementation(async (path: string) => {
     const url = new URL(path, 'http://x');
@@ -224,6 +230,19 @@ describe('Dùng đề của bạn', () => {
     for (const bad of [null, {}, { ...drafts.saved, part: 4 }, { ...drafts.saved, topic: 'x'.repeat(121) }, { ...drafts.saved, more: 1 }]) {
       expect(validOwnTopic(bad)).toBe(false);
     }
+  });
+
+  it('keeps what was typed before the tab draft can be read, takes the rest from the draft and saves the result', async () => {
+    drafts.ready = false; drafts.save.mockClear();
+    drafts.saved = { kind: 'topic', part: 1, topic: 'Old topic', questions: 'Old question?' };
+    const box = await openOwn('?part=1');
+    fireEvent.change(within(box).getByLabelText('Chủ đề'), { target: { value: 'New topic' } });
+    expect(drafts.save).not.toHaveBeenCalled();
+    expect(within(box).queryByText(/chưa lưu được nháp/)).toBeNull();
+    draftsOpen();
+    expect((within(box).getByLabelText('Chủ đề') as HTMLInputElement).value).toBe('New topic');
+    expect(drafts.save).toHaveBeenLastCalledWith({ kind: 'topic', part: 1, topic: 'New topic', questions: 'Old question?' });
+    expect(within(box).getByText('Nháp đã được lưu trong tab này.')).toBeTruthy();
   });
 });
 

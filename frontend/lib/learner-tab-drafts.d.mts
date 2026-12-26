@@ -7,3 +7,6 @@ export function createLearnerTabDrafts<T>(options: {
 }): TabDraft<T>;
 export function clearLearnerTabDraftAccount(accountId: string, browser?: Window): { status: 'ready' | 'unavailable'; reason: string };
 export function invalidateLearnerTabDraftOwner(browser?: Window): { status: 'ready' | 'unavailable'; reason: string };
+export function claimLearnerTabDrafts(browser?: Window): Promise<void>;
+export function learnerTabDraftsState(browser?: Window): 'idle' | 'waiting' | 'settled';
+export function subscribeLearnerTabDrafts(listener: () => void, browser?: Window): () => void;

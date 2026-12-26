@@ -5,6 +5,7 @@ import { SpeakingBehavior } from '@/app/(authed-speaking)/speaking/speaking-beha
 import { SpeakingShell } from '@/app/(authed-speaking)/speaking/page-shell';
 import { AuthProvider } from '@/lib/auth/auth-provider';
 import { LEARNER_DRAFT_KEY } from '@/lib/learner-tab-drafts.mjs';
+import { freshDraftDocument } from '../helpers/fresh-draft-document';
 
 const support = vi.hoisted(() => ({ ok: true }));
 vi.mock('@/lib/learner-tab-draft-support.mjs', () => ({
@@ -30,8 +31,7 @@ let notifyAuth: (event: string, session: unknown) => void;
 let activeAccountId: string | null;
 
 beforeEach(() => {
-  window.sessionStorage.clear();
-  window.name = '';
+  freshDraftDocument();
   support.ok = true;
   activeAccountId = 'A';
   runtime.ready.mockReset().mockResolvedValue(true);

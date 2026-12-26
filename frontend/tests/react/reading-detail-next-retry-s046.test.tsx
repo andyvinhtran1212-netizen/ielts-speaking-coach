@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ReadingDetail } from '@/app/(authed-reading)/reading/reading-detail';
 import { LEARNER_DRAFT_KEY } from '@/lib/learner-tab-drafts.mjs';
+import { freshDraftDocument } from '../helpers/fresh-draft-document';
 
 const state = vi.hoisted(() => ({
   user: { id: 'reading-s046-learner', email: 'learner@example.test' },
@@ -39,8 +40,7 @@ const deferred = <T,>() => {
 
 beforeEach(() => {
   state.params = new URLSearchParams();
-  window.sessionStorage.clear();
-  window.name = '';
+  freshDraftDocument();
   Element.prototype.scrollIntoView = vi.fn();
   Object.defineProperty(window, 'AverFeedback', { configurable: true, value: { attachCardFlag: vi.fn() } });
   Object.defineProperty(window, 'renderMarkdown', { configurable: true, value: (text: string) => text });

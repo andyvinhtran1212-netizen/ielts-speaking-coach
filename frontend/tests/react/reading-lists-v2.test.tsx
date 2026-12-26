@@ -30,6 +30,7 @@ import { ReadingDetailSwitch } from '@/components/learner/reading-practice/readi
 import { LEARNER_V2_HINT_PREFIX } from '@/components/learner/skill-hub/use-learner-v2';
 import { setAuthMeAccount } from '@/lib/auth/auth-me-single-flight.mjs';
 import { LEARNER_DRAFT_KEY } from '@/lib/learner-tab-drafts.mjs';
+import { freshDraftDocument } from '../helpers/fresh-draft-document';
 
 const ARTICLE_URL = '/reading/vocab/tidal-mills';
 const ARTICLE_API = '/api/reading/vocab/tidal-mills';
@@ -80,6 +81,7 @@ function useAccount(id: string) {
 }
 
 beforeEach(() => {
+  freshDraftDocument();
   learnerV2 = true;
   holdProfile = null;
   reads = [];
