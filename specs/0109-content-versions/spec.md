@@ -1,12 +1,12 @@
 ---
 id: CONTENTVERSIONS-0109
 title: Exam content versioning, history archive, and in-place change log for Reading and Listening
-status: draft
+status: approved
 risk: high
 owner: product
 ---
 
-# Spec · Thay đề Reading/Listening tự cất bản cũ, có lịch sử và nhật ký sửa tại chỗ (`Mục 727 · D-863, D-873`) `[CHỜ XƯỞNG SOÁT & ANDY DUYỆT]`
+# Spec · Thay đề Reading/Listening tự cất bản cũ, có lịch sử và nhật ký sửa tại chỗ (`Mục 727 · D-863, D-873`)
 
 Nguồn: `AVER-TIEN-DO/muc-cho-antigravity/727.md` (`CONTENT-VERSIONS-1`, `D-863`, `D-873`, `D-895`). **Spec đi bằng một PR riêng** nền `staging` (chỉ `specs/`, có `approval-decision.md` chép nguyên dòng anh Andy và `status: approved`), vào `staging` **trước** PR V1. PR V1 chỉ chứa **migration `521`**, tệp hoàn lại và test Postgres; **không** tự áp migration khi merge — staging và production mỗi nơi cần một dòng duyệt riêng của anh Andy (duyệt spec không phải duyệt áp migration).
 
