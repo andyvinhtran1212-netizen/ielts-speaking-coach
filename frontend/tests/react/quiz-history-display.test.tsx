@@ -225,3 +225,21 @@ describe('history GET ownership through actual shared transport', () => {
     expect(redirects).toHaveLength(0);
   });
 });
+
+it('session end date is the Vietnam calendar day, "—" when missing, and keeps the paused badge (D-414)', async () => {
+  const sessions = [
+    { ...progress.recent_sessions[0], ended_at: '2026-12-18T23:30:00Z', ended_by: 'paused' },
+    { ...progress.recent_sessions[1], ended_at: null, ended_by: 'completed' },
+  ];
+  window.api.getWith = vi.fn(async (url: string) => clone(url.includes('/mistakes') ? mistakes : { ...progress, recent_sessions: sessions }));
+  render(<QuizProgressBehavior />); await screen.findByRole('heading', { name: 'Phiên gần đây' });
+  const cells = await waitFor(() => {
+    const found = document.querySelectorAll('td[data-label="Kết thúc"]');
+    expect(found.length).toBe(2);
+    return found;
+  });
+  expect(cells[0].textContent).toBe('19/12/2026 tạm dừng');
+  expect(cells[0].querySelector('.av-badge-warning')?.textContent).toBe('tạm dừng');
+  expect(cells[1].textContent).toBe('—');
+  noWrites();
+});

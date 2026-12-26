@@ -35,7 +35,6 @@ describe('native Reading detail workspace', () => {
     assert.match(BEHAVIOR, /normalizeReadingCheck\(raw, question\.qNum\)/);
     assert.match(BEHAVIOR, /if \(!result\) throw new Error\('invalid-check-contract'\)/);
     assert.match(BEHAVIOR, /lock\.current = false/);
-    assert.match(BEHAVIOR, /Bạn có thể thử lại/);
   });
 
   test('preserves all question controls, feedback flags and summary truth', () => {

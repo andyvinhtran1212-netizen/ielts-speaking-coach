@@ -78,7 +78,9 @@ test('exams_today shows only on a day with an exam or when it failed; summary co
 test('links only to live pages; text helpers', () => {
   assert.equal(liveHref('/admin/writing/queue'), '/admin/writing/queue');
   assert.equal(liveHref('/admin/classes?metering=legacy'), '/admin/classes?metering=legacy');
-  assert.equal(liveHref('/admin/speaking/grading'), null);
+  // Item 432 made /admin/speaking/grading live; a planned page still links nowhere.
+  assert.equal(liveHref('/admin/speaking/grading'), '/admin/speaking/grading');
+  assert.equal(liveHref('/admin/notifications'), null);
   assert.equal(liveHref(null), null);
   const now = new Date('2026-11-23T10:00:00Z');
   assert.equal(waitedText('2026-11-23T09:15:00Z', now), '45 phút');

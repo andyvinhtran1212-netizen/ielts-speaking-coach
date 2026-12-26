@@ -96,5 +96,65 @@ describe('PublicFooter', () => {
     expect(hrefs(footer)).toEqual(['/about', '/', '/library', '/terms', '/privacy', '/contact']);
     expect(screen.getByRole('contentinfo').textContent).toContain('© 2026 Aver Learning');
   });
+
+  it('renders identically when operator is omitted, null, or missing name', () => {
+    const baseline = render(<PublicShell><p /></PublicShell>);
+    const baselineParagraphs = baseline.container.querySelectorAll('footer p');
+    expect(baselineParagraphs).toHaveLength(1);
+    const baselineText = baseline.getByRole('contentinfo').textContent;
+    baseline.unmount();
+
+    const withEmpty = render(
+      <PublicShell operator={{ name: null, address: '123 Đường Mẫu', reg_label: 'MST', reg_no: '0312345678', phone: null, email: null }}>
+        <p />
+      </PublicShell>,
+    );
+    expect(withEmpty.container.querySelectorAll('footer p')).toHaveLength(1);
+    expect(withEmpty.getByRole('contentinfo').textContent).toBe(baselineText);
+  });
+
+  it('renders one operator paragraph below copyright with full fields, omits missing fields without dangling separators, and hides reg_no without allowed reg_label', () => {
+    const full = render(
+      <PublicShell
+        operator={{
+          name: 'Hộ kinh doanh Aver Example',
+          address: '123 Đường Mẫu, TP.HCM',
+          reg_label: 'Số GCN ĐKKD hộ kinh doanh',
+          reg_no: '41A8001234',
+          phone: '0901234567',
+          email: 'hello@example.com',
+        }}
+      >
+        <p />
+      </PublicShell>,
+    );
+    const ps = full.container.querySelectorAll('footer p');
+    expect(ps).toHaveLength(2);
+    expect(ps[0].textContent).toContain('© 2026 Aver Learning');
+    expect(ps[1].textContent).toBe(
+      'Hộ kinh doanh Aver Example · 123 Đường Mẫu, TP.HCM · Số GCN ĐKKD hộ kinh doanh: 41A8001234 · 0901234567 · hello@example.com',
+    );
+    full.unmount();
+
+    const missingAddress = render(
+      <PublicShell
+        operator={{
+          name: 'Aver Example',
+          address: null,
+          reg_label: 'Tax ID',
+          reg_no: '999999',
+          phone: null,
+          email: 'hello@example.com',
+        }}
+      >
+        <p />
+      </PublicShell>,
+    );
+    const ps2 = missingAddress.container.querySelectorAll('footer p');
+    expect(ps2).toHaveLength(2);
+    expect(ps2[1].textContent).toBe('Aver Example · hello@example.com');
+    expect(ps2[1].textContent).not.toContain('999999');
+    expect(ps2[1].textContent).not.toContain('· ·');
+  });
 });
 

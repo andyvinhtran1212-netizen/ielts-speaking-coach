@@ -3,11 +3,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  ALLOWED_OPERATOR_REG_LABELS,
   AVER_FALLBACK_CONTACT_EMAIL,
   contactRows,
   emptySiteInfo,
   firstContactChannel,
+  formatOperatorLine,
+  normalizeOperator,
   normalizeSiteInfo,
+  operatorRows,
   resolveContactEmail,
   siteText,
 } from '../lib/site-info-model.mjs';
@@ -16,12 +20,13 @@ test('a failed or missing answer is every field null and every flag false', () =
   const empty = {
     contact: { email: null, phone: null, zalo: null, reply_hours: null },
     enroll: { office_hours: null, confirm_sla: null, escalate_after: null },
+    operator: { name: null, address: null, reg_label: null, reg_no: null, phone: null, email: null },
     login_code_enabled: false,
     enroll_prelearn_chapter1: false,
     orders_open: null,
   };
   assert.deepEqual(emptySiteInfo(), empty);
-  for (const raw of [null, undefined, 'oops', [], { contact: 'x', enroll: 3 }]) {
+  for (const raw of [null, undefined, 'oops', [], { contact: 'x', enroll: 3, operator: 'bad' }]) {
     assert.deepEqual(normalizeSiteInfo(raw), empty);
   }
 });
@@ -96,4 +101,80 @@ test('firstContactChannel picks email -> phone -> zalo, skips reply_hours, and s
   assert.equal(firstContactChannel({ email: null, phone: null, zalo: null, reply_hours: '8:00–22:00' }), null);
   assert.equal(firstContactChannel(null), null);
   assert.equal(firstContactChannel({ email: 'ops@aver.vn?subject=override' })?.href, null);
+});
+
+test('SITE-OPERATOR-INFO-1: normalizeOperator trims fields and restricts reg_label to the exact allowlist', () => {
+  assert.deepEqual(ALLOWED_OPERATOR_REG_LABELS, ['MST', 'Số ĐKKD', 'Số GCN ĐKKD hộ kinh doanh']);
+  for (const label of ALLOWED_OPERATOR_REG_LABELS) {
+    assert.equal(normalizeOperator({ reg_label: `  ${label}  ` }).reg_label, label);
+  }
+  for (const bad of ['mst', 'Tax ID', 'Số thuế', 'Số GCN ĐKKD', '', '   ', 123, null]) {
+    assert.equal(normalizeOperator({ reg_label: bad }).reg_label, null);
+  }
+  assert.deepEqual(
+    normalizeSiteInfo({
+      operator: {
+        name: '  Aver Example  ',
+        address: '  123 Đường Mẫu  ',
+        reg_label: 'Số ĐKKD',
+        reg_no: ' 0312345678 ',
+        phone: '0900 XXX XXX',
+        email: '  hello@example.com  ',
+      },
+    }).operator,
+    {
+      name: 'Aver Example',
+      address: '123 Đường Mẫu',
+      reg_label: 'Số ĐKKD',
+      reg_no: '0312345678',
+      phone: null,
+      email: 'hello@example.com',
+    },
+  );
+});
+
+test('SITE-OPERATOR-INFO-1: formatOperatorLine and operatorRows omit missing fields and hide reg_no without allowed reg_label', () => {
+  assert.equal(formatOperatorLine(null), null);
+  assert.equal(formatOperatorLine({ address: '123 Đường Mẫu', reg_label: 'MST', reg_no: '0312345678' }), null);
+  assert.deepEqual(operatorRows({ name: '   ', address: '123 Đường Mẫu' }), []);
+
+  assert.equal(
+    formatOperatorLine({
+      name: 'Aver Example',
+      address: '123 Đường Mẫu',
+      reg_label: 'MST',
+      reg_no: '0312345678',
+      phone: '0901234567',
+      email: 'hello@example.com',
+    }),
+    'Aver Example · 123 Đường Mẫu · MST: 0312345678 · 0901234567 · hello@example.com',
+  );
+
+  // Missing address -> no dangling `·`
+  assert.equal(
+    formatOperatorLine({
+      name: 'Aver Example',
+      address: null,
+      reg_label: 'MST',
+      reg_no: '0312345678',
+      phone: null,
+      email: 'hello@example.com',
+    }),
+    'Aver Example · MST: 0312345678 · hello@example.com',
+  );
+
+  // Invalid or missing reg_label hides BOTH label and reg_no
+  assert.equal(
+    formatOperatorLine({ name: 'Aver Example', reg_label: 'Tax ID', reg_no: '0312345678' }),
+    'Aver Example',
+  );
+  assert.equal(
+    formatOperatorLine({ name: 'Aver Example', reg_label: null, reg_no: '0312345678' }),
+    'Aver Example',
+  );
+  // Missing reg_no hides reg_label too
+  assert.equal(
+    formatOperatorLine({ name: 'Aver Example', reg_label: 'MST', reg_no: '' }),
+    'Aver Example',
+  );
 });

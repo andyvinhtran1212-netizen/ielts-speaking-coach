@@ -37,7 +37,7 @@ from services.class_service import list_cohorts_basic, list_cohorts_with_rollup
 from services.cohort_progress_aggregator import cohort_progress
 from services.errors import GENERIC_MESSAGE, new_ref
 from services.staff_scope import _teacher_cohorts, resolve_staff_scope, scope_as_instructor
-from services.class_assignment_service import backfill_late_joiner
+from services.class_assignment_service import safe_backfill_late_joiner
 from services.class_membership_service import (
     active_students_for_cohort,
     add_student,
@@ -566,19 +566,6 @@ class AssignStudentRequest(BaseModel):
     student_id: str
 
 
-async def _safe_backfill_late_joiner(cohort_id: str, student_ids: list[str]) -> dict:
-    try:
-        return await asyncio.to_thread(
-            backfill_late_joiner, supabase_admin, cohort_id, student_ids,
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "[cohorts] late-joiner backfill failed cohort=%s: %s",
-            cohort_id, exc.__class__.__name__,
-        )
-        return {"backfilled": 0, "backfill_failed": True, "backfill_partial": False}
-
-
 @router.post("/{cohort_id}/students")
 async def assign_student_to_cohort(
     cohort_id: str,
@@ -620,7 +607,7 @@ async def assign_student_to_cohort(
         logger.error("[cohorts] student assignment failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi gán học viên vào lớp. Vui lòng thử lại.") from None
 
-    backfill = await _safe_backfill_late_joiner(cohort_id, [body.student_id])
+    backfill = await safe_backfill_late_joiner(supabase_admin, cohort_id, [body.student_id])
     return {"ok": True, "student_id": body.student_id, "cohort_id": cohort_id, **backfill}
 
 
@@ -673,7 +660,7 @@ async def bulk_assign_students_to_cohort(
         logger.error("[cohorts] bulk student assignment failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi gán học viên vào lớp. Vui lòng thử lại.") from None
 
-    backfill = await _safe_backfill_late_joiner(cohort_id, body.student_ids)
+    backfill = await safe_backfill_late_joiner(supabase_admin, cohort_id, body.student_ids)
     return {"ok": True, "cohort_id": cohort_id, "assigned": assigned, **backfill}
 
 

@@ -7,16 +7,19 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const auth = vi.hoisted(() => ({ current: { status: 'signed-out', user: null } as { status: string; user: { id: string } | null } }));
 const href = vi.hoisted(() => ({ read: vi.fn() }));
+const siteInfo = vi.hoisted(() => ({ getSiteInfo: vi.fn() }));
 const commerceApi = vi.hoisted(() => ({ getPreviewLesson: vi.fn(), getCourse: vi.fn() }));
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth.current }));
 vi.mock('@/lib/commerce-client', () => ({ fetchPreviewLearnerHref: href.read }));
 vi.mock('@/lib/commerce-api', () => commerceApi);
+vi.mock('@/lib/site-info', () => siteInfo);
 
 import PreviewLessonPage, { generateMetadata } from '@/app/(public-commerce)/courses/[slug]/preview/[lessonCode]/page';
 import { PreviewPage } from '@/app/(public-commerce)/courses/[slug]/preview/[lessonCode]/preview-page';
 import { courseRowLabel } from '@/lib/commerce-model.mjs';
 import type { CourseDetail, PreviewLesson } from '@/lib/commerce-types';
+import { normalizeSiteInfo } from '@/lib/site-info-model.mjs';
 import openCourse from '../fixtures/commerce/course-detail-open.json';
 
 const OPEN_COURSE = openCourse as unknown as CourseDetail;
@@ -34,6 +37,7 @@ beforeEach(() => {
   href.read.mockReset();
   commerceApi.getPreviewLesson.mockReset();
   commerceApi.getCourse.mockReset();
+  siteInfo.getSiteInfo.mockReset().mockResolvedValue(normalizeSiteInfo(null));
   replace.mockReset();
   Object.defineProperty(window, 'location', { configurable: true, value: { ...window.location, replace, origin: 'http://localhost' } });
   Object.defineProperty(window, 'api', { configurable: true, value: { patchWith: vi.fn(), patch: vi.fn(), getWith: vi.fn() } });
@@ -173,6 +177,38 @@ it('D-287: server PreviewLessonPage catches getCourse 5xx/null (stays 200 with l
   render(okEl);
   expect(within(screen.getByRole('navigation', { name: 'Vị trí trang' })).getByRole('link', { name: OPEN_COURSE.title })).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Đăng ký khoá này · 1.200.000 đ' }).getAttribute('href')).toBe('/login?next=%2Fcourses%2Fkhoa-a%2Fenroll');
+});
+
+const mountServerPage = async (course: CourseDetail) => {
+  commerceApi.getPreviewLesson.mockResolvedValue(LESSON);
+  commerceApi.getCourse.mockResolvedValue(course);
+  render(await PreviewLessonPage({ params: Promise.resolve({ slug: 'khoa-a', lessonCode: 'B02' }) }));
+  return within(screen.getByRole('complementary', { name: 'Học tiếp khoá này' }));
+};
+
+it('SALES-CROSS-PR-LEFTOVERS-1: orders paused hides the enroll button, says so, and leaves "Xem khoá học"', async () => {
+  siteInfo.getSiteInfo.mockResolvedValue(normalizeSiteInfo({ orders_open: false }));
+  const cta = await mountServerPage(OPEN_COURSE);
+  expect(cta.getByText('Tạm dừng nhận đơn')).toBeTruthy();
+  expect(cta.getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])).toEqual([['Xem khoá học', '/courses/khoa-a']]);
+});
+
+it.each([
+  ['orders open', () => Promise.resolve(normalizeSiteInfo({ orders_open: true }))],
+  ['not known', () => Promise.resolve(normalizeSiteInfo({}))],
+  ['a failed site-info read', () => Promise.reject(new Error('site-info down'))],
+])('SALES-CROSS-PR-LEFTOVERS-1: %s keeps the enroll button', async (_name, read) => {
+  siteInfo.getSiteInfo.mockImplementation(read);
+  const cta = await mountServerPage(OPEN_COURSE);
+  expect(cta.getByRole('link', { name: 'Đăng ký khoá này · 1.200.000 đ' })).toBeTruthy();
+  expect(cta.queryByText('Tạm dừng nhận đơn')).toBeNull();
+});
+
+it.each(['coming_soon', 'closed'] as const)('SALES-CROSS-PR-LEFTOVERS-1: a %s course keeps its own label while orders are paused', async (courseStatus) => {
+  siteInfo.getSiteInfo.mockResolvedValue(normalizeSiteInfo({ orders_open: false }));
+  const cta = await mountServerPage({ ...OPEN_COURSE, status: courseStatus });
+  expect(cta.getByText(courseRowLabel({ status: courseStatus, viewer: null }))).toBeTruthy();
+  expect(cta.queryByText('Tạm dừng nhận đơn')).toBeNull();
 });
 
 it('STAGE-HEADING-DEDUP-1: a stage title that already names the stage is not doubled; no title, no stage line', () => {

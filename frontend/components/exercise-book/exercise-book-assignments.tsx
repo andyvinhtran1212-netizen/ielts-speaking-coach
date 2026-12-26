@@ -7,8 +7,9 @@ import { useExerciseBookApi } from '@/lib/exercise-book/api-context';
 import type { LearnerActivityStatus, LearnerAssignment, LearnerAssignmentActivity } from '@/lib/exercise-book/contract';
 import { errorText, formatVnTime, readinessText } from '@/lib/exercise-book/model';
 
-import { reviewHref } from './exercise-book-runner';
-import styles from './exercise-book-v2.module.css';
+import { AssignmentsV2 } from './exercise-book-assignments-v2';
+import { reviewHref, runnerHref } from './exercise-book-links';
+import { LoadingV2, SignInV2 } from './exercise-book-states-v2';
 
 const MY_STATUS: Record<LearnerActivityStatus, string> = {
   not_started: 'Chưa làm',
@@ -17,32 +18,11 @@ const MY_STATUS: Record<LearnerActivityStatus, string> = {
   expired: 'Quá hạn',
 };
 
-export const runnerHref = (activity: Pick<LearnerAssignmentActivity, 'test_id' | 'item_id'>) =>
-  `/listening/exercise-book/tests/${encodeURIComponent(activity.test_id)}?class_item=${encodeURIComponent(activity.item_id)}`;
-
-function ActivityRow({ activity, pastDue, embedded }: { activity: LearnerAssignmentActivity; pastDue: boolean; embedded?: boolean }) {
+function ActivityRow({ activity, pastDue }: { activity: LearnerAssignmentActivity; pastDue: boolean }) {
   const reasonId = `exercise-book-reason-${activity.item_id}-${activity.activity_id}`;
   const locked = activity.readiness !== 'ready';
   const open = !locked && !pastDue && activity.my_status !== 'expired';
   const action = activity.my_status === 'in_progress' ? 'Làm tiếp' : activity.my_status === 'submitted' ? 'Làm lại' : 'Bắt đầu';
-  if (embedded) {
-    return (
-      <li className={styles.activityRow}>
-        <h3 className={styles.activityTitle}>{activity.position}. {activity.title}</h3>
-        <p className={styles.metaText}>Trạng thái: {MY_STATUS[activity.my_status]}</p>
-        {locked && <p className={styles.metaText} id={reasonId}>{readinessText(activity.readiness_reasons)}</p>}
-        {!locked && !open && <p className={styles.metaText} id={reasonId}>Đã quá hạn nộp.</p>}
-        <div className={styles.activityActions}>
-          {open
-            ? <a className={styles.primaryBtn} href={runnerHref(activity)}>{action}</a>
-            : <button type="button" className={styles.secondaryBtn} disabled aria-describedby={reasonId}>{action}</button>}
-          {activity.my_status === 'submitted' && activity.latest_attempt_id && (
-            <a className={styles.secondaryBtn} href={reviewHref(activity.latest_attempt_id)}>Xem tự đối chiếu</a>
-          )}
-        </div>
-      </li>
-    );
-  }
   return (
     <li className="programme-review-item">
       <h3>{activity.position}. {activity.title}</h3>
@@ -59,21 +39,21 @@ function ActivityRow({ activity, pastDue, embedded }: { activity: LearnerAssignm
   );
 }
 
-function AssignmentCard({ assignment, now, embedded }: { assignment: LearnerAssignment; now: number; embedded?: boolean }) {
+function AssignmentCard({ assignment, now }: { assignment: LearnerAssignment; now: number }) {
   const due = Date.parse(assignment.due_at);
   const pastDue = Number.isFinite(due) && due <= now;
   // Locked activities do not count toward completion (QA G11).
   const countable = assignment.activities.filter((activity) => activity.readiness === 'ready');
   const done = countable.filter((activity) => activity.my_status === 'submitted').length;
   return (
-    <section className={embedded ? styles.assignmentCard : 'programme-result'} aria-label={assignment.title}>
-      <h2 className={embedded ? styles.assignmentTitle : undefined}>{assignment.title}</h2>
-      <p className={embedded ? styles.metaText : undefined}>Hạn nộp: {formatVnTime(assignment.due_at)}{pastDue ? ' · đã quá hạn' : ''}</p>
-      <p className={embedded ? styles.metaText : undefined}>Đã nộp {done}/{countable.length} bài tập</p>
-      <progress className={embedded ? styles.progress : undefined} value={done} max={Math.max(countable.length, 1)} aria-label={`Đã nộp ${done} trên ${countable.length} bài tập`} />
-      <ol className={embedded ? styles.activityList : undefined} style={embedded ? undefined : { listStyle: 'none', padding: 0 }}>
+    <section className="programme-result" aria-label={assignment.title}>
+      <h2>{assignment.title}</h2>
+      <p>Hạn nộp: {formatVnTime(assignment.due_at)}{pastDue ? ' · đã quá hạn' : ''}</p>
+      <p>Đã nộp {done}/{countable.length} bài tập</p>
+      <progress value={done} max={Math.max(countable.length, 1)} aria-label={`Đã nộp ${done} trên ${countable.length} bài tập`} />
+      <ol style={{ listStyle: 'none', padding: 0 }}>
         {[...assignment.activities].sort((left, right) => left.position - right.position).map((activity) => (
-          <ActivityRow key={activity.activity_id} activity={activity} pastDue={pastDue} embedded={embedded} />
+          <ActivityRow key={activity.activity_id} activity={activity} pastDue={pastDue} />
         ))}
       </ol>
     </section>
@@ -82,20 +62,20 @@ function AssignmentCard({ assignment, now, embedded }: { assignment: LearnerAssi
 
 export function ExerciseBookAssignments({ embedded = false }: { embedded?: boolean } = {}) {
   const { status, user } = useAuth();
-  const ShellTag = embedded ? 'div' : 'main';
-  const shellClass = embedded ? styles.surface : 'programme-runner';
+  if (embedded && status === 'signed-out') return <SignInV2 title="Đăng nhập để xem bài được giao" />;
+  if (embedded && status !== 'signed-in') return <LoadingV2 title="Đang kiểm tra đăng nhập" />;
   if (status === 'signed-out') {
     return (
-      <ShellTag className={shellClass}>
-        <a className={embedded ? styles.primaryBtn : undefined} href="/login">Đăng nhập để xem bài được giao</a>
-      </ShellTag>
+      <main className="programme-runner">
+        <a href="/login">Đăng nhập để xem bài được giao</a>
+      </main>
     );
   }
   if (status !== 'signed-in') {
     return (
-      <ShellTag className={shellClass}>
-        <p className={embedded ? styles.noticeBox : undefined} role="status">Đang kiểm tra đăng nhập…</p>
-      </ShellTag>
+      <main className="programme-runner">
+        <p role="status">Đang kiểm tra đăng nhập…</p>
+      </main>
     );
   }
   return <AssignmentsSession key={user?.id || ''} embedded={embedded} />;
@@ -126,33 +106,37 @@ function AssignmentsSession({ embedded = false }: { embedded?: boolean }) {
 
   useEffect(() => { void load(null); }, [load]);
 
-  const ShellTag = embedded ? 'div' : 'main';
+  if (embedded) {
+    return (
+      <AssignmentsV2 items={items} now={now} error={error} busy={busy} hasMore={Boolean(cursor)}
+        onReload={() => void load(null)} onMore={() => void load(cursor)} />
+    );
+  }
   return (
-    <ShellTag className={embedded ? styles.surface : 'programme-runner'}>
-      <header className={embedded ? styles.header : 'programme-runner__header'}>
-        {embedded ? <p className={styles.eyebrow}>Sách bài tập</p> : null}
-        <h1 className={embedded ? styles.title : undefined}>Sách bài tập được giao</h1>
-        <p className={embedded ? styles.subtitle : undefined}>Listening · tự đối chiếu sau khi nộp, không chấm điểm tự động</p>
+    <main className="programme-runner">
+      <header className="programme-runner__header">
+        <h1>Sách bài tập được giao</h1>
+        <p>Listening · tự đối chiếu sau khi nộp, không chấm điểm tự động</p>
       </header>
       {error && (
-        <div role="alert" className={embedded ? styles.alertBox : undefined}>
+        <div role="alert">
           <p>{error}</p>
-          <div className={embedded ? styles.actionRow : undefined}>
-            <button type="button" className={embedded ? styles.secondaryBtn : undefined} disabled={busy} onClick={() => void load(null)}>Thử lại</button>
+          <div>
+            <button type="button" disabled={busy} onClick={() => void load(null)}>Thử lại</button>
           </div>
         </div>
       )}
-      {!items && !error && <p className={embedded ? styles.noticeBox : undefined} role="status">Đang tải bài được giao…</p>}
-      {items && !items.length && <p className={embedded ? styles.noticeBox : undefined}>Bạn chưa được giao bài nào trong sách bài tập.</p>}
-      {items?.map((assignment) => <AssignmentCard key={assignment.assignment_id} assignment={assignment} now={now} embedded={embedded} />)}
+      {!items && !error && <p role="status">Đang tải bài được giao…</p>}
+      {items && !items.length && <p>Bạn chưa được giao bài nào trong sách bài tập.</p>}
+      {items?.map((assignment) => <AssignmentCard key={assignment.assignment_id} assignment={assignment} now={now} />)}
       {cursor && (
-        <div className={embedded ? styles.actionRow : undefined}>
-          <button type="button" className={embedded ? styles.secondaryBtn : undefined} disabled={busy} onClick={() => void load(cursor)}>
+        <div>
+          <button type="button" disabled={busy} onClick={() => void load(cursor)}>
             {busy ? 'Đang tải…' : 'Xem thêm'}
           </button>
         </div>
       )}
-      <p className={embedded ? styles.footerNav : undefined}><a className={embedded ? styles.textAction : undefined} href="/course/assigned">Về lớp học</a></p>
-    </ShellTag>
+      <p><a href="/course/assigned">Về lớp học</a></p>
+    </main>
   );
 }

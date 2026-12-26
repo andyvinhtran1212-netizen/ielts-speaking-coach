@@ -17,6 +17,7 @@ from config import settings
 URL = "/api/public/site-info"
 FIELDS = (
     "SITE_CONTACT_EMAIL", "SITE_CONTACT_PHONE", "SITE_CONTACT_ZALO", "SITE_CONTACT_REPLY_HOURS",
+    "SITE_OPERATOR_NAME", "SITE_OPERATOR_ADDRESS", "SITE_OPERATOR_REG_NO", "SITE_OPERATOR_REG_LABEL",
     "ENROLL_OFFICE_HOURS_TEXT", "ENROLL_CONFIRM_SLA_TEXT", "ENROLL_ESCALATE_AFTER_TEXT",
 )
 ORDER_ENV_NAMES = (
@@ -71,6 +72,14 @@ def test_no_settings_every_text_is_null_and_flags_are_off(client):
     assert r.json() == {
         "contact": {"email": None, "phone": None, "zalo": None, "reply_hours": None},
         "enroll": {"office_hours": None, "confirm_sla": None, "escalate_after": None},
+        "operator": {
+            "name": None,
+            "address": None,
+            "reg_label": None,
+            "reg_no": None,
+            "phone": None,
+            "email": None,
+        },
         "login_code_enabled": False,
         "enroll_prelearn_chapter1": False,
         "orders_open": False,
@@ -92,6 +101,66 @@ def test_settings_are_served_trimmed_and_blank_is_null(client, monkeypatch, clea
     assert body["enroll"] == {"office_hours": None, "confirm_sla": "trong 4 giờ làm việc", "escalate_after": None}
     assert body["login_code_enabled"] is True
     assert body["enroll_prelearn_chapter1"] is False
+
+
+def test_operator_block_trims_reuses_contact_and_enforces_reg_label_allowlist(client, monkeypatch):
+    # Empty env -> every operator field is null
+    assert client.get(URL).json()["operator"] == {
+        "name": None,
+        "address": None,
+        "reg_label": None,
+        "reg_no": None,
+        "phone": None,
+        "email": None,
+    }
+
+    # Full trimmed values + phone/email reused from SITE_CONTACT_*
+    site_info._cache.clear()
+    monkeypatch.setattr(settings, "SITE_OPERATOR_NAME", "  Hộ kinh doanh Aver Example  ")
+    monkeypatch.setattr(settings, "SITE_OPERATOR_ADDRESS", "  123 Đường Mẫu, Quận 1, TP.HCM ")
+    monkeypatch.setattr(settings, "SITE_OPERATOR_REG_NO", "  0312345678  ")
+    monkeypatch.setattr(settings, "SITE_OPERATOR_REG_LABEL", "  MST  ")
+    monkeypatch.setattr(settings, "SITE_CONTACT_PHONE", "  0900 123 456  ")
+    monkeypatch.setattr(settings, "SITE_CONTACT_EMAIL", "  hello@example.com  ")
+    assert client.get(URL).json()["operator"] == {
+        "name": "Hộ kinh doanh Aver Example",
+        "address": "123 Đường Mẫu, Quận 1, TP.HCM",
+        "reg_label": "MST",
+        "reg_no": "0312345678",
+        "phone": "0900 123 456",
+        "email": "hello@example.com",
+    }
+
+    # Whitespace-only operator fields collapse to null
+    site_info._cache.clear()
+    monkeypatch.setattr(settings, "SITE_OPERATOR_NAME", "   ")
+    monkeypatch.setattr(settings, "SITE_OPERATOR_ADDRESS", "\t\n")
+    monkeypatch.setattr(settings, "SITE_OPERATOR_REG_NO", "   ")
+    assert client.get(URL).json()["operator"] == {
+        "name": None,
+        "address": None,
+        "reg_label": "MST",
+        "reg_no": None,
+        "phone": "0900 123 456",
+        "email": "hello@example.com",
+    }
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("MST", "MST"),
+    ("  MST  ", "MST"),
+    ("Số ĐKKD", "Số ĐKKD"),
+    ("Số GCN ĐKKD hộ kinh doanh", "Số GCN ĐKKD hộ kinh doanh"),
+    ("mst", None),
+    ("Số thuế", None),
+    ("Tax ID", None),
+    ("Số GCN ĐKKD", None),
+    ("", None),
+    ("   ", None),
+])
+def test_operator_reg_label_allowlist(client, monkeypatch, raw, expected):
+    monkeypatch.setattr(settings, "SITE_OPERATOR_REG_LABEL", raw)
+    assert client.get(URL).json()["operator"]["reg_label"] == expected
 
 
 def test_a_failed_flag_lookup_keeps_the_feature_off(client, clean):

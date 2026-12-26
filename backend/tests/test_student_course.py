@@ -81,11 +81,11 @@ class _DB:
 
 
 def _item(code, *, kind="online", state="active", days=None, expires=None, slug=None,
-          balance=None, can_renew=False, title=None):
+          balance=None, can_renew=False, title=None, renew_order_code=None):
     return {"course_code": code, "product_slug": slug or code.lower(), "title": title or f"Khoá {code}",
             "short_title": None, "kind": kind, "source": "enrollment_order", "state": state,
             "starts_at": None, "expires_at": expires, "days_left": days, "review_mode": "ai_instant",
-            "can_renew": can_renew, "renew_order_code": None,
+            "can_renew": can_renew, "renew_order_code": renew_order_code,
             "credits": {"balance": balance, "usable_from": None, "usable_until": None,
                         "carry_balance": 0, "carry_expires_at": None}}
 
@@ -108,7 +108,7 @@ def _run(monkeypatch, *, courses=None, catalog=None, klass=None, assigned=(0, Fa
 
 def test_no_class_no_course(monkeypatch):
     body = _run(monkeypatch)
-    assert body == {"online": [], "other_products": [], "class": None, "assigned_open": 0,
+    assert body == {"online": [], "other_products": [], "class": None, "repractice": [], "assigned_open": 0,
                     "has_online": False, "has_class": False, "selected": None, "degraded": []}
 
 
@@ -645,3 +645,76 @@ def test_multi_entitlement_and_duplicate_course_codes_batch_lesson_progress_read
     assert by_pair[("C2", "active")] == {"done": 0, "total": 1}
     assert by_pair[("C3", "active")] == {"done": 1, "total": 1}
     assert body["selected"] == "C3"
+
+
+def test_route_carries_open_renewal_order_code(monkeypatch):
+    """COURSE-RENEW-PENDING-ORDER-1: the order code survives the response model
+    on online rows (active or expired); class grants never carry it."""
+    from fastapi.testclient import TestClient
+    import main
+    from routers import student_home
+    from services import activation_gate
+
+    async def _user(_authorization):
+        return {"id": "u-7", "email": "a@x.test", "user_metadata": {}}
+
+    monkeypatch.setattr(student_home, "get_supabase_user", _user)
+    monkeypatch.setattr(activation_gate, "aaccount_is_active", lambda *_a, **_k: _true())
+    monkeypatch.setattr(sc, "_courses_for", lambda _u, _now: {"items": [
+        _item("EXP", state="expired", expires="2026-10-01T00:00:00Z", renew_order_code="AVER-ABC234"),
+        _item("ACT", days=3, renew_order_code="AVER-XYZ789"),
+        _item("NOO", days=20),
+        _item("CLS", kind="class", renew_order_code="AVER-CLS999"),
+    ]})
+    monkeypatch.setattr(sc, "_catalog_for", lambda: [])
+    monkeypatch.setattr(sc, "_class_for", lambda *_a: None)
+    monkeypatch.setattr(sc, "_assigned_open_for", lambda *_a: (0, False))
+    monkeypatch.setattr(sc, "_lesson_progress_for", lambda *_a: None)
+    client = TestClient(main.app, raise_server_exceptions=False)
+    res = client.get("/api/student/course", headers={"Authorization": "Bearer x"})
+    assert res.status_code == 200, res.text
+    rows = {row["course_code"]: row for row in res.json()["online"]}
+    assert set(rows) == {"EXP", "ACT", "NOO"}
+    assert rows["EXP"]["renew_order_code"] == "AVER-ABC234" and rows["EXP"]["can_renew"] is False
+    assert rows["ACT"]["renew_order_code"] == "AVER-XYZ789" and rows["ACT"]["can_renew"] is False
+    assert rows["NOO"]["renew_order_code"] is None
+    assert "renew_order_code" not in str(res.json()["class"])
+
+
+
+def test_course_route_hands_the_open_order_code_from_g04(monkeypatch, course_client):
+    """End to end through /me/access reads: an open renewal order for an
+    expired online course gives its code and turns can_renew off."""
+    from routers import courses_public, me_access
+    from services import course_outline, entitlements
+
+    expired = datetime.now(timezone.utc) - timedelta(days=3)
+    db = _DB({
+        "entitlements": [
+            {"id": "grant-a", "user_id": "u-1", "product_id": "own", "course_id": "g1",
+             "source": "enrollment_order", "expires_at": expired.isoformat(), "status": "active"},
+        ],
+        "courses": [{"id": "g1", "code": "G1"}],
+        "course_products": [
+            {"id": "own", "slug": "grammar-one", "title": "Grammar", "kind": "online",
+             "is_public": True, "status": "open"},
+        ],
+        "enrollment_orders": [
+            {"user_id": "u-1", "product_id": "own", "order_code": "AVER-ABC234", "status": "awaiting_transfer"},
+            {"user_id": "u-2", "product_id": "own", "order_code": "AVER-OTHER9", "status": "awaiting_transfer"},
+        ],
+    })
+    for module in (entitlements, me_access, courses_public, course_outline):
+        monkeypatch.setattr(module, "supabase_admin", db)
+    monkeypatch.setattr(entitlements, "fetch_legacy_code_rows", lambda _uid: [])
+    monkeypatch.setattr(me_access, "fetch_credit_balance", lambda _uid: {"total": 0, "items": []})
+    monkeypatch.setattr(sc, "_class_for", lambda *_a: None)
+    monkeypatch.setattr(sc, "_assigned_open_for", lambda *_a: (0, False))
+
+    response = course_client.get("/api/student/course", headers={"Authorization": "Bearer learner-a"})
+
+    assert response.status_code == 200, response.text
+    [row] = response.json()["online"]
+    assert row["course_code"] == "G1" and row["state"] == "expired"
+    assert row["renew_order_code"] == "AVER-ABC234"
+    assert row["can_renew"] is False

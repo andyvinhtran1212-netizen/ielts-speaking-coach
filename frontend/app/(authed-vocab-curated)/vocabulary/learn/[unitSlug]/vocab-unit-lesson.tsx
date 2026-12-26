@@ -9,8 +9,9 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { vocabDimensionLabel, vocabMasteryStateLabel } from '@/lib/learning-labels.mjs';
 import { nextCuratedUnitHref, pickNextCuratedUnit, type NextCuratedUnit } from '@/lib/vocab-unit-next.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
 
-interface Task {
+export interface Task {
   id: string;
   sequence: number;
   task_type: string;
@@ -19,7 +20,7 @@ interface Task {
   options: Array<string | { value?: string; label?: string }>;
 }
 
-interface UnitPayload {
+export interface UnitPayload {
   unit_slug: string;
   display_headword: string;
   target_level: string;
@@ -49,7 +50,7 @@ function newAttemptId(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-function text(content: Record<string, unknown>, key: string): string {
+export function text(content: Record<string, unknown>, key: string): string {
   return typeof content[key] === 'string' ? String(content[key]) : '';
 }
 
@@ -62,13 +63,13 @@ function Examples({ value }: { value: unknown }) {
   })}</div>;
 }
 
-function TaskCard({ task }: { task: Task }) {
+/** One exercise: the typed answer, the graded result and the retry id. Shared by the old and the v2 tree. */
+export function useVocabTask(task: Task) {
   const [answer, setAnswer] = useState('');
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<AttemptResult | null>(null);
   const [error, setError] = useState('');
   const retryAttempt = useRef<{ answer: string; attemptId: string } | null>(null);
-  const promptId = `vc-task-prompt-${task.id}`;
   const options = useMemo(() => Array.isArray(task.options) ? task.options.map((option) => typeof option === 'string'
     ? { value: option, label: option }
     : { value: String(option?.value || ''), label: String(option?.label || option?.value || '') }).filter((option) => option.value) : [], [task.options]);
@@ -111,13 +112,20 @@ function TaskCard({ task }: { task: Task }) {
     }
   }
 
+  return { answer, pending, result, error, options, changeAnswer, submit };
+}
+
+function TaskCard({ task }: { task: Task }) {
+  const { answer, pending, result, error, options, changeAnswer, submit } = useVocabTask(task);
+  const promptId = `vc-task-prompt-${task.id}`;
+
   return <article className="vc-task">
     <div className="vc-task-label"><span>Bước {task.sequence}</span><span>{vocabDimensionLabel(task.dimension)}</span></div>
     <h3 id={promptId}>{task.prompt}</h3>
     <form onSubmit={submit}>
       {options.length ? <div className="vc-options" role="group" aria-labelledby={promptId}>{options.map((option) => <label key={option.value}><input type="radio" name={`task-${task.id}`} value={option.value} checked={answer === option.value} disabled={pending} onChange={() => changeAnswer(option.value)} /> <span>{option.label}</span></label>)}</div>
-        : task.task_type === 'productive_transfer' ? <textarea aria-labelledby={promptId} value={answer} onChange={(event) => changeAnswer(event.target.value)} disabled={pending} maxLength={1200} rows={4} placeholder="Viết hoặc nhập câu bạn sẽ nói…" />
-          : <input aria-labelledby={promptId} value={answer} onChange={(event) => changeAnswer(event.target.value)} disabled={pending} maxLength={1200} placeholder="Câu trả lời của bạn" />}
+        : task.task_type === 'productive_transfer' ? <textarea autoCorrect="off" autoCapitalize="off" aria-labelledby={promptId} value={answer} onChange={(event) => changeAnswer(event.target.value)} disabled={pending} maxLength={1200} rows={4} placeholder="Viết hoặc nhập câu bạn sẽ nói…" />
+          : <><input {...EXAM_TEXT_INPUT_PROPS} aria-labelledby={promptId} value={answer} onChange={(event) => changeAnswer(event.target.value)} disabled={pending} maxLength={1200} placeholder="Câu trả lời của bạn" /><p className="lr-telex-hint" role="status">{hasVietnameseLetters(answer) ? TELEX_WARNING_TEXT : ''}</p></>}
       <button className="av-button av-button-primary" type="submit" disabled={!answer.trim() || pending}>{pending ? 'Đang chấm…' : 'Kiểm tra'}</button>
     </form>
     {error ? <p className="vc-task-result is-error" role="alert">{error}</p> : null}
@@ -130,7 +138,8 @@ function TaskCard({ task }: { task: Task }) {
   </article>;
 }
 
-export function VocabUnitLesson({ unitSlug }: { unitSlug: string }) {
+/** Loads one lesson for the signed-in learner. Shared by the old and the v2 tree. */
+export function useVocabUnit(unitSlug: string) {
   const { status, user } = useAuth();
   const accountKey = status === 'signed-in' ? user?.id : null;
   const searchParams = useSearchParams();
@@ -138,12 +147,15 @@ export function VocabUnitLesson({ unitSlug }: { unitSlug: string }) {
   const [unit, setUnit] = useState<UnitPayload | null>(null);
   const [nextUnit, setNextUnit] = useState<NextCuratedUnit | null>(null);
   const [error, setError] = useState('');
+  const [locked, setLocked] = useState(false);
+  const [reloadVersion, setReloadVersion] = useState(0);
 
   useEffect(() => {
     setUnit(null);
     setError('');
     if (status === 'signed-out') { window.location.replace('/login'); return; }
     setNextUnit(null);
+    setLocked(false);
     if (!accountKey) return;
     const controller = new AbortController();
     let disposed = false;
@@ -156,7 +168,7 @@ export function VocabUnitLesson({ unitSlug }: { unitSlug: string }) {
           window.api.getWith<UnitPayload>(`/api/vocabulary/units/${encodeURIComponent(unitSlug)}`, undefined, { signal: controller.signal }),
         ]);
         if (disposed) return;
-        if (me?.vocab_curated_enabled !== true) { setError('Bài học từ vựng này chưa mở cho tài khoản của bạn.'); return; }
+        if (me?.vocab_curated_enabled !== true) { setLocked(true); setError('Bài học từ vựng này chưa mở cho tài khoản của bạn.'); return; }
         setUnit(payload);
         void Promise.allSettled([
           window.api.getWith<{ pathways?: unknown[] }>('/api/vocabulary/pathways', undefined, { signal: controller.signal }),
@@ -184,7 +196,13 @@ export function VocabUnitLesson({ unitSlug }: { unitSlug: string }) {
       }
     })();
     return () => { disposed = true; controller.abort(); };
-  }, [accountKey, recommendationId, status, unitSlug]);
+  }, [accountKey, recommendationId, reloadVersion, status, unitSlug]);
+
+  return { unit, nextUnit, error, locked, reload: () => setReloadVersion((value) => value + 1) };
+}
+
+export function VocabUnitLesson({ unitSlug }: { unitSlug: string }) {
+  const { unit, nextUnit, error } = useVocabUnit(unitSlug);
 
   if (error) return <section className="vc-state is-error" role="alert"><h1>Chưa thể mở bài học</h1><p>{error}</p><Link className="av-button av-button-primary" href="/vocabulary/learn">Quay lại</Link></section>;
   if (!unit) return <section className="vc-state" aria-live="polite">Đang tải bài học từ vựng…</section>;

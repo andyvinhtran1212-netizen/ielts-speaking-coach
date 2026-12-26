@@ -231,6 +231,24 @@ describe('WRITINGSELF-0106 (D-020) dashboard & result UI', () => {
     expect(link.getAttribute('href')).toBe('/writing/dashboard?self_practice_prompt_id=prompt-99');
   });
 
+  it('WR-T1-MAP-WIKI-1 (#157): shows Task 1 grammar links in WritingNextStepsV2 only for task1_academic', () => {
+    const { rerender } = render(
+      <WritingNextStepsV2 hasAnnotations={false} essay={{ task_type: 'task1_academic' }} />,
+    );
+    const block = screen.getByLabelText('Ngôn ngữ cho Task 1');
+    expect(Array.from(block.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual([
+      '/grammar/grammar-for-writing/grammar-in-task1',
+      '/grammar/grammar-for-writing/task1-trend-grammar',
+      '/grammar/grammar-for-writing/task1-map-grammar',
+    ]);
+
+    rerender(<WritingNextStepsV2 hasAnnotations={false} essay={{ task_type: 'task2' }} />);
+    expect(screen.queryByLabelText('Ngôn ngữ cho Task 1')).toBeNull();
+
+    rerender(<WritingNextStepsV2 hasAnnotations={false} essay={{ task_type: 'task1_general' }} />);
+    expect(screen.queryByLabelText('Ngôn ngữ cho Task 1')).toBeNull();
+  });
+
   it('keeps Submit disabled, disables Kho đề cards, and flushes draft on 429 limit_reached (M7)', async () => {
     let eligCalls = 0;
     const patchCalls: Array<{ path: string; body: any }> = [];
@@ -593,6 +611,8 @@ describe('WRITINGSELF-0106 (D-020) dashboard & result UI', () => {
     pasteEv.clipboardData = { getData: () => 'a'.repeat(50) };
     // Render full WritingBehavior so setupAntiPaste listener runs cleanly on real DOM textarea
     modal.remove();
+    // These stub hooks never stop the workspace clock; it would tick after jsdom is gone (item 455).
+    clearInterval(ms.elapsedInterval);
   });
 
   it('logs exact 50-char paste into self-practice paste_events payload matching backend threshold', async () => {
@@ -1236,6 +1256,7 @@ describe('WR-T2-OUTLINE-A-1 self-practice Task 2 optional outline panel', () => 
             enabled: true,
             prompts: [
               { id: 'p-t1', task_type: 'task1_academic', title: 'Chart', prompt_text: 'Describe the chart.' },
+              { id: 'p-t1-exam', task_type: 'task1_academic', title: 'Chart Exam', prompt_text: 'Describe the exam chart.', exam_only: true },
               { id: 'p-exam', task_type: 'task2', title: 'Exam Mock', prompt_text: 'Mock prompt.', exam_only: true },
             ],
           };
@@ -1248,6 +1269,16 @@ describe('WR-T2-OUTLINE-A-1 self-practice Task 2 optional outline panel', () => 
       }),
       postWith: vi.fn(async (path: string) => {
         if (path.endsWith('/start')) return { started: true, timer: { time_limit_minutes: 40, remaining_seconds: 2400 } };
+        if (path.includes('p-t1-exam')) {
+          return {
+            session_id: 'sp-t1-exam',
+            prompt_id: 'p-t1-exam',
+            draft_text: '',
+            elapsed_seconds: 0,
+            paste_events: [],
+            prompt: { id: 'p-t1-exam', task_type: 'task1_academic', exam_only: true, title: 'Chart Exam', prompt_text: 'Describe the exam chart.' },
+          };
+        }
         return {};
       }),
       post: vi.fn(async (path: string, body: any) => {
@@ -1281,19 +1312,30 @@ describe('WR-T2-OUTLINE-A-1 self-practice Task 2 optional outline panel', () => 
     render(<><WritingShell /><WritingBehavior /></>);
     await waitFor(() => expect(document.querySelector('[data-pb-write-id="p-t1"]')).toBeTruthy());
 
-    // 1) Task 1 self-practice -> hidden
+    // 1) Task 1 self-practice -> outline hidden, Task 1 learn links visible
     fireEvent.click(document.querySelector('[data-pb-write-id="p-t1"]')!);
     await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
     expect(document.getElementById('sp-outline-panel')!.classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('modal-task1-learn')!.hidden).toBe(false);
+    expect(document.getElementById('modal-task1-learn')!.classList.contains('hidden')).toBe(false);
     fireEvent.click(document.getElementById('modal-close')!);
 
-    // 2) exam_only Task 2 -> hidden
+    // 1b) exam_only Task 1 self-practice -> Task 1 learn links hidden (exercises !sp.examOnly)
+    fireEvent.click(document.querySelector('[data-pb-write-id="p-t1-exam"]')!);
+    await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
+    expect(document.getElementById('modal-task1-learn')!.hidden).toBe(true);
+    expect(document.getElementById('modal-task1-learn')!.classList.contains('hidden')).toBe(true);
+    fireEvent.click(document.getElementById('modal-close')!);
+
+    // 2) exam_only Task 2 -> outline & Task 1 learn links hidden
     fireEvent.click(document.querySelector('[data-pb-write-id="p-exam"]')!);
     await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
     expect(document.getElementById('sp-outline-panel')!.classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('modal-task1-learn')!.hidden).toBe(true);
+    expect(document.getElementById('modal-task1-learn')!.classList.contains('hidden')).toBe(true);
     fireEvent.click(document.getElementById('modal-close')!);
 
-    // 3) Assigned essay Task 2 via assignment_id -> hidden
+    // 3) Assigned essay Task 2 via assignment_id -> outline & Task 1 learn links hidden
     cleanup();
     window.history.replaceState({}, '', '/writing/dashboard?assignment_id=a-t2');
     render(<><WritingShell /><WritingBehavior /></>);
@@ -1302,6 +1344,8 @@ describe('WR-T2-OUTLINE-A-1 self-practice Task 2 optional outline panel', () => 
       expect(document.getElementById('modal-prompt-title')!.textContent).toBe('Assigned T2');
     });
     expect(document.getElementById('sp-outline-panel')!.classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('modal-task1-learn')!.hidden).toBe(true);
+    expect(document.getElementById('modal-task1-learn')!.classList.contains('hidden')).toBe(true);
     window.history.replaceState({}, '', '/writing/dashboard?tab=prompt-bank');
   });
 

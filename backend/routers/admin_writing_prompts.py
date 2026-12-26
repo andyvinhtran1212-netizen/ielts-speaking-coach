@@ -689,51 +689,25 @@ async def soft_delete_prompt(
     prompt_id: UUID,
     authorization: str | None = Header(None),
 ):
-    """Soft delete — flips `is_active` to false rather than removing
-    the row, so old assignments / submissions referencing this prompt
-    keep their context.  PATCH with is_active=true to restore.
+    """Soft delete — flips `is_active` to false rather than removing the row.
 
-    The prompt's image columns and analysis are cleared, but a published
-    Storage object is retained as immutable evidence for historical essays
-    and in-flight submissions that snapshot its public URL. If restored,
-    the admin can attach a new image."""
+    Archiving only hides the prompt from the assignment library; its chart
+    image and reviewed answer key remain intact so in-flight assignments and
+    mock exam sittings keep working. PATCH with is_active=true to restore for
+    immediate reuse."""
     await require_admin(authorization)
 
     return await asyncio.to_thread(_soft_delete_prompt_sync, prompt_id)
 
 
 def _soft_delete_prompt_sync(prompt_id: UUID):
-    # Read the existing public_id for optimistic concurrency. The object itself
-    # is intentionally retained for historical essay snapshots.
-    existing = (
+    r = (
         supabase_admin.table("writing_prompts")
-        .select("prompt_image_url, prompt_image_public_id")
+        .update({"is_active": False})
         .eq("id", str(prompt_id))
-        .limit(1)
         .execute()
     )
-    if not existing.data:
-        raise HTTPException(404, "Prompt not found")
-
-    public_id = existing.data[0].get("prompt_image_public_id")
-
-    update_query = (
-        supabase_admin.table("writing_prompts")
-        .update({
-            "is_active":              False,
-            "prompt_image_url":       None,
-            "prompt_image_public_id": None,
-            **_ANALYSIS_CLEAR_PATCH,
-        })
-        .eq("id", str(prompt_id))
-    )
-    update_query = (
-        update_query.is_("prompt_image_public_id", "null")
-        if public_id is None
-        else update_query.eq("prompt_image_public_id", public_id)
-    )
-    r = update_query.execute()
     if not r.data:
-        raise HTTPException(409, "Prompt changed; reload before archiving")
+        raise HTTPException(404, "Prompt not found")
 
     return {"message": "Prompt deactivated", "prompt_id": str(prompt_id)}

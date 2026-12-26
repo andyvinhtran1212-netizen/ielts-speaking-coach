@@ -173,10 +173,11 @@ describe('account model', () => {
 });
 
 describe('progress model (FR-077)', () => {
-  test('Speaking: band only from a graded session that has one', () => {
-    assert.deepEqual(speakingRow({ sessions: [{ status: 'completed', overall_band: null }, { status: 'completed', overall_band: 6.5 }], total: 4 }), { done: '4 buổi đã chấm', result: 'Band 6.5' });
-    assert.deepEqual(speakingRow({ sessions: [], total: 0 }), { done: 'Chưa có buổi nào', result: null });
-    assert.deepEqual(speakingRow({ sessions: [{ status: 'completed', overall_band: null }], total: 1 }), { done: '1 buổi đã chấm', result: 'Chưa có band' });
+  test('Speaking: reads canonical attempts_count and latest_band from /sessions/stats summary', () => {
+    assert.deepEqual(speakingRow({ sessions: [], summary: { attempts_count: 4, latest_band: 6.0 } }), { done: '4 buổi đã chấm', result: 'Band 6.0' });
+    assert.deepEqual(speakingRow({ sessions: [], summary: { attempts_count: 0, latest_band: null } }), { done: 'Chưa có buổi nào', result: null });
+    assert.deepEqual(speakingRow({ sessions: [], summary: { attempts_count: 1, latest_band: null } }), { done: '1 buổi đã chấm', result: 'Chưa có band' });
+    assert.equal(speakingRow({ sessions: [], summary: { attempts_count: null, latest_band: null } }), null);
     assert.equal(speakingRow({ detail: 'x' }), null);
   });
 

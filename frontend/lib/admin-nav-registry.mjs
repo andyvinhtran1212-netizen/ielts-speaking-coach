@@ -51,7 +51,7 @@ export const ADMIN_NAV_GROUPS = Object.freeze([
   {
     id: 'grading', label: 'Chấm bài', icon: 'clipboard', items: [
       item('writing-queue', 'Writing', '/admin/writing/queue', { countKey: 'writing_review' }),
-      soon('speaking-grading', 'Speaking', { plannedHref: '/admin/speaking/grading', countKey: 'speaking_mock_pending' }),
+      item('speaking-grading', 'Speaking', '/admin/speaking/grading', { countKey: 'speaking_mock_pending' }),
       item('regrade', 'Yêu cầu chấm lại', '/admin/writing/regrade-requests', { countKey: 'regrade_new' }),
     ],
   },

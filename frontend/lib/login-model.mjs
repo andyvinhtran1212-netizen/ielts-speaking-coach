@@ -70,7 +70,12 @@ export function inactiveBuyerDestination(profile, next = null) {
 }
 
 export function normalizeAccessCode(value) {
-  return typeof value === 'string' ? value.trim().toUpperCase() : '';
+  if (typeof value !== 'string') return '';
+  return value
+    .normalize('NFKC')
+    .replace(/[\u200b-\u200d\u2060\ufeff\s\x1c-\x1f\x85]+/g, '')
+    .replace(/[\u2010-\u2015\u2212\ufe58\ufe63]/g, '-')
+    .toUpperCase();
 }
 
 const ACTIVATION_ERROR_MESSAGES = Object.freeze({
