@@ -618,7 +618,7 @@ class Settings(BaseSettings):
     # Answer-bearing lesson content kept out of the public repo
     # (services/private_content.py). The sync thread copies it from the private
     # Storage bucket to local disk. AVER_CONTENT_DIR is for local work only: the
-    # backend/content folder of a private content repo checkout.
+    # root of a private content repo checkout, as in the import scripts.
     PRIVATE_CONTENT_SYNC_ENABLED: bool = True
     AVER_CONTENT_DIR: str = ""
     WRITING_STUCK_JOB_TIMEOUT_SECONDS: int = 360        # standard tier

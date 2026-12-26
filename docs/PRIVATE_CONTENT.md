@@ -37,4 +37,5 @@ Rules for a reader:
    `[private-content] storage verified n/n`.
 
 For local work without the files in this repo, set `AVER_CONTENT_DIR` to the
-`backend/content` folder of an `aver-noi-dung` checkout.
+root of an `aver-noi-dung` checkout. The server and the import scripts read the
+same setting. `--source` above stays the `backend/content` folder inside it.

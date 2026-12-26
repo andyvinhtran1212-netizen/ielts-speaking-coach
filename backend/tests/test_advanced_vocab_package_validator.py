@@ -2586,3 +2586,19 @@ def test_restore_legacy_refuses_wrong_bytes_and_tampered_snapshot(
     snapshot.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(SystemExit, match="không khớp content_checksum"):
         sync_module.restore_legacy(write=False)
+
+
+@pytest.mark.parametrize("checkout, writes", [(None, False), ("private", True)])
+def test_core30_write_needs_the_private_content_checkout(monkeypatch, tmp_path, checkout, writes):
+    calls = []
+    monkeypatch.setattr(sync_module, "sync", lambda *args, **kwargs: calls.append(kwargs["write"]))
+    monkeypatch.setattr("sys.argv", ["sync", "--source", str(tmp_path), "--write"])
+    if checkout:
+        monkeypatch.setenv("AVER_CONTENT_DIR", str(tmp_path / checkout))
+        assert sync_module.main() == 0
+    else:
+        monkeypatch.delenv("AVER_CONTENT_DIR", raising=False)
+        with pytest.raises(SystemExit) as stop:
+            sync_module.main()
+        assert stop.value.code == 2
+    assert calls == ([True] if writes else [])

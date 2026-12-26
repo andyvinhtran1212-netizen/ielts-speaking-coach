@@ -3,7 +3,9 @@
 
 The script copies only runtime-required files into deterministic deploy paths.
 It does not modify the source package. Dry-run is the default; add ``--write``
-to update the repository snapshot.
+to update the snapshot. Lesson files go to the private content repo, so
+``--write`` needs ``AVER_CONTENT_DIR`` (docs/PRIVATE_CONTENT.md); media goes to
+this repo.
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import sys
@@ -18,12 +21,12 @@ from pathlib import Path
 
 _BACKEND = Path(__file__).resolve().parent.parent
 _REPO = _BACKEND.parent
-_CONTENT = _BACKEND / "content" / "advanced_vocab"
 _PUBLIC = _REPO / "frontend" / "public" / "assets" / "advanced-vocab"
 _EXPECTED_IDS = tuple(f"ADV-T{number:02d}" for number in range(1, 31))
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
+from scripts.private_content_dir import CONTENT_ROOT  # noqa: E402
 from services.advanced_vocab_package_validator import (  # noqa: E402
     CORE_REVIEW_IDS,
     SOURCE_MANIFEST_NAME,
@@ -31,6 +34,8 @@ from services.advanced_vocab_package_validator import (  # noqa: E402
     review_content_checksum,
     validate_package,
 )
+
+_CONTENT = CONTENT_ROOT / "backend" / "content" / "advanced_vocab"
 
 
 def _read(path: Path) -> dict:
@@ -901,6 +906,9 @@ def main() -> int:
         return 0
     if args.source is None:
         parser.error("cần --source (hoặc --restore-legacy).")
+    if args.write and not os.environ.get("AVER_CONTENT_DIR"):
+        parser.error("--write cần AVER_CONTENT_DIR trỏ tới bản checkout repo nội dung riêng "
+                     "(docs/PRIVATE_CONTENT.md); không ghi nội dung bài vào repo này.")
     sync(
         args.source.resolve(), write=args.write,
         course_source=args.course_source.resolve() if args.course_source else None,

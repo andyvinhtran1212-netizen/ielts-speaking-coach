@@ -303,6 +303,9 @@ class PrivateContentStore:
         }
 
 
-store = PrivateContentStore(
-    override_root=Path(settings.AVER_CONTENT_DIR) if settings.AVER_CONTENT_DIR else None,
-)
+def content_override_root(checkout: str) -> Path | None:
+    """``AVER_CONTENT_DIR`` names the checkout; lesson files sit at the same path as here."""
+    return Path(checkout) / "backend" / "content" if checkout else None
+
+
+store = PrivateContentStore(override_root=content_override_root(settings.AVER_CONTENT_DIR))
