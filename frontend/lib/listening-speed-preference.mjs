@@ -4,7 +4,7 @@
  * Bài thi và bài chỉ nghe một lần không đọc giá trị này; chúng luôn phát ở 1×.
  */
 
-const SPEEDS = [0.75, 1, 1.25, 1.5];
+export const LISTENING_SPEEDS = [0.75, 1, 1.25, 1.5];
 
 /** @param {string} ownerId */
 const keyFor = (ownerId) => `av-listening-speed:${ownerId}`;
@@ -18,7 +18,7 @@ export function readListeningSpeed(ownerId) {
   if (!ownerId) return 1;
   try {
     const speed = Number(globalThis.localStorage.getItem(keyFor(ownerId)));
-    return SPEEDS.includes(speed) ? speed : 1;
+    return LISTENING_SPEEDS.includes(speed) ? speed : 1;
   } catch {
     return 1;
   }
@@ -30,7 +30,7 @@ export function readListeningSpeed(ownerId) {
  * @param {number} speed
  */
 export function rememberListeningSpeed(ownerId, speed) {
-  if (!ownerId || !SPEEDS.includes(speed)) return;
+  if (!ownerId || !LISTENING_SPEEDS.includes(speed)) return;
   try {
     globalThis.localStorage.setItem(keyFor(ownerId), String(speed));
   } catch { /* Không lưu được thì bài sau bắt đầu ở 1×. */ }

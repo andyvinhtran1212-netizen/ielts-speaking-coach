@@ -86,6 +86,27 @@ describe('Listening room', () => {
     return { view, audio: audioOf(view) };
   }
 
+  it.each([[390, 664], [844, 390]])('a low phone window (%i×%i) shows the remembered speed and can go back to 1×', async (innerWidth, innerHeight) => {
+    const before = { innerWidth: window.innerWidth, innerHeight: window.innerHeight };
+    Object.assign(window, { innerWidth, innerHeight });
+    try {
+      rememberListeningSpeed('learner-1', 1.5);
+      const { audio } = await open('mini-1');
+      expect(await screen.findByRole('button', { name: /^Speed 1,5×/ })).toBeTruthy();
+      reload(audio);
+      expect(audio.playbackRate).toBe(1.5);
+      for (const expected of [0.75, 1]) {
+        fireEvent.click(await screen.findByRole('button', { name: NEXT }));
+        expect(audio.playbackRate).toBe(expected);
+      }
+      expect(screen.getAllByRole('button', { name: /^Speed 1×/ })).toHaveLength(1);
+      expect(readListeningSpeed('learner-1')).toBe(1);
+      cleanup();
+      await open('full-1', { type: 'full' });
+      expect(screen.queryByRole('button', { name: NEXT })).toBeNull();
+    } finally { Object.assign(window, before); }
+  });
+
   it('the next practice paper opens at the chosen speed and its button says so', async () => {
     const first = await open('mini-1');
     fireEvent.click(await screen.findByRole('button', { name: NEXT }));
