@@ -1,7 +1,9 @@
 /* UIBASE-0056 Tabs (ThanhPhan §6). Only var(--av2-*). */
 .tabs {
   display: flex;
-  gap: 0 var(--av2-space-9);
+  /* Each tab has 6px of its own at both sides for the focus ring; the row gives them back, so labels stay on the column. */
+  gap: 0 calc(var(--av2-space-9) - 12px);
+  margin-inline: -6px;
   border-bottom: var(--av2-rule-w) solid var(--av2-rule);
   overflow-x: auto;
 }
@@ -9,7 +11,7 @@
 .tab {
   flex: none;
   min-height: var(--av2-control-md);
-  padding: var(--av2-space-5) 0 var(--av2-space-4);
+  padding: var(--av2-space-5) 6px var(--av2-space-4);
   border: 0;
   border-bottom: 3px solid transparent;
   background: transparent;
@@ -22,7 +24,8 @@
 .tab.tab { color: var(--av2-muted); text-decoration: none; }
 .tab.tab:hover { color: var(--av2-ink); }
 .tab.active.active { color: var(--av2-ink); font-weight: var(--av2-fw-strong); border-bottom-color: var(--av2-ink); }
-.tab:focus-visible { outline: var(--av2-focus); outline-offset: calc(-1 * var(--av2-focus-offset)); }
+/* Beats `.av2-root :focus-visible` too; the whole 3px ring stays inside, since .tabs clips. */
+.tab.tab:focus-visible { outline: var(--av2-focus); outline-offset: -3px; }
 
 .panel { padding-top: var(--av2-space-7); }
 .panel:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }

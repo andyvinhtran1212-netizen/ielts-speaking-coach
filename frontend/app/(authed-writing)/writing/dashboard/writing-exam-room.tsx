@@ -176,10 +176,10 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
         data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
         data-word-target={s.target}
         onChange={(e) => controller.setText(e.target.value)}
+        onCopy={(e) => controller.onCopy(e.currentTarget)}
+        onCut={(e) => controller.onCopy(e.currentTarget)}
         onPaste={(e) => {
-          const len = (e.clipboardData?.getData('text') || '').length;
-          void controller.onPaste(len);
-          if (len > 200) e.preventDefault();
+          if (controller.onPaste(e.clipboardData?.getData('text') || '') === 'blocked') e.preventDefault();
         }}
       />
       <div id="modal-word-target" className={`${styles.counter} ${counter.warn ? styles.counterWarn : ''}`} data-exam-room-counter={counter.warn ? 'warn' : 'ok'}>

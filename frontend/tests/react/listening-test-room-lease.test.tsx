@@ -429,6 +429,49 @@ it('FR-006: the embedded flush reply hands the lease token to the mock runner', 
   }
 });
 
+it('an embedded flush with `stay` saves the answers and leaves the paper open; a plain one still locks it', async () => {
+  window.history.replaceState(null, '', '/listening/test/session?id=paper-a&mock_embed=1');
+  const posted: any[] = [];
+  const parent = { postMessage: (data: unknown) => posted.push(data) } as unknown as Window;
+  Object.defineProperty(window, 'parent', { configurable: true, value: parent });
+  const flush = (data: object) => act(async () => {
+    window.dispatchEvent(new MessageEvent('message', { data, origin: window.location.origin, source: parent }));
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  document.body.inert = false; // an earlier case may have left it locked
+  const sent = () => api.patchWith.mock.calls.map((call) => JSON.stringify(call));
+  try {
+    render(<ListeningTestSession />);
+    const input = await screen.findByLabelText('Answer 1', undefined, { timeout: 3000 }) as HTMLInputElement;
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    fireEvent.change(input, { target: { value: 'cat' } });
+    await flush({ type: 'mock-flush', stay: true });
+    expect(posted.find((m) => m?.type === 'mock-flushed')).toMatchObject({ unsaved: 0, leaseToken: 'tok-1', stay: true });
+    expect(sent().some((call) => call.includes('"cat"'))).toBe(true);
+    expect(document.body.inert).not.toBe(true);
+    // The learner stays: the next answer is taken and saved.
+    fireEvent.change(input, { target: { value: 'dog' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(input.value).toBe('dog');
+    expect(sent().some((call) => call.includes('"dog"'))).toBe(true);
+    // A submit or a collection: locked before the last save leaves, and no edit after it.
+    const reply = api.patchWith.getMockImplementation()!;
+    const lockedAtSave: boolean[] = [];
+    api.patchWith.mockImplementation((...args: any[]) => { lockedAtSave.push(document.body.inert === true); return reply(...args); });
+    fireEvent.change(input, { target: { value: 'bird' } });
+    await flush({ type: 'mock-flush' });
+    expect(document.body.inert).toBe(true);
+    expect(lockedAtSave).toEqual([true]);
+    expect(sent().at(-1)).toContain('"bird"');
+    fireEvent.change(input, { target: { value: 'too late' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(sent().some((call) => call.includes('too late'))).toBe(false);
+  } finally {
+    Object.defineProperty(window, 'parent', { configurable: true, value: window });
+    document.body.inert = false;
+  }
+});
+
 it('H42 (Codex round 9 P2): with the device copy unwritable, a cleared saved answer survives "Use this tab" and is sent as blank', async () => {
   storedAnswer = 'dog';
   const input = await openRoom() as HTMLInputElement;

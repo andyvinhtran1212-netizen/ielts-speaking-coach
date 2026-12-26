@@ -18,10 +18,14 @@
 .listening-next-audio-state span { color: var(--exam-text-muted); font-size: 11px; }
 .listening-next-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .listening-next-shell .ft-prestart, .listening-next-shell .error-banner, .listening-next-shell .empty-state { width: min(760px, 100%); margin: 24px auto 0; box-sizing: border-box; }
-.listening-next-shell .ft-prestart { display: block; padding: 32px; border: 1px solid var(--exam-border-default); border-radius: 0; background: var(--exam-surface-card); box-shadow: none; }
+.listening-next-shell .ft-prestart { display: block; padding: 32px; border: 1px solid var(--exam-border-default); border-radius: 0; background: var(--exam-surface-card); color: var(--exam-text-primary); box-shadow: none; }
 .listening-next-shell .ft-prestart h1 { margin: 6px 0 4px; font-size: clamp(24px, 4vw, 36px); }
 .listening-next-shell .ft-prestart > p { color: var(--exam-text-secondary); }
-.listening-next-shell .ft-rules { margin: 24px 0; padding: 16px 20px; border: 1px solid var(--exam-border-default); background: var(--exam-surface-sunken); }
+.listening-next-shell .ft-rules { margin: 24px 0; padding: 16px 20px; border: 1px solid var(--exam-border-default); background: var(--exam-surface-sunken); color: var(--exam-text-primary); }
+/* The paper stays light when the app is dark, so its text must not follow the app theme.
+   The new exam room (.av2-root) turns dark with the app and keeps the theme's own error colour. */
+.listening-next-shell .ft-rules p:not(.ft-audio-error) { color: var(--exam-text-primary); }
+.listening-next-shell .error-banner:not(.av2-root *) { border-color: var(--exam-critical-on-paper); color: var(--exam-critical-on-paper); }
 .listening-next-shell .ft-rules ul { margin: 0; padding-left: 22px; }
 .listening-next-shell .ft-rules li { min-height: 0; margin: 8px 0; padding: 0; }
 .listening-next-shell .ft-rules li::before { content: none; }
@@ -35,7 +39,7 @@
 .listening-next-headphones { display: grid; place-items: center; width: 30px; height: 30px; border: 2px solid var(--exam-text-primary); border-radius: 50%; font-size: 0; }
 .listening-next-headphones::before { content: "♫"; font-size: 16px; }
 .listening-next-player .ft-audio-controls { display: flex; align-items: center; justify-content: flex-end; gap: 16px; flex-wrap: wrap; }
-.listening-next-player .ft-audio-controls::after { content: none; }
+.listening-next-shell .ft-audio-controls::after, .listening-next-player .ft-audio-controls::after { content: none; }
 .listening-next-player .ft-audio-controls label { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
 .listening-next-player .ft-audio-controls select { min-height: 32px; padding: 4px 8px; border: 1px solid var(--exam-border-strong); border-radius: 2px; background: var(--exam-surface-card); color: var(--exam-text-primary); font-family: var(--exam-font-sans); font-size: 13px; }
 .listening-next-player .ft-audio-controls input[type="range"] { accent-color: var(--exam-accent); }
@@ -253,6 +257,10 @@
 @media (max-height: 260px) and (orientation: landscape) {
   .listening-next-shell .ielts-test-paper { padding-block: 4px; scroll-padding-block: 2px; }
 }
+/* iOS Safari zooms the page when a focused control is smaller than 16px. */
+@media (pointer: coarse) {
+  body.listening-next-player-page :is(input:not([type="range"], [type="checkbox"], [type="radio"]), select, textarea) { font-size: max(16px, .9375em); }
+}
 @media (max-width: 768px) {
   .listening-next-shell .ielts-table th,
   .listening-next-shell .ielts-table td { font-size: .875em; }
@@ -260,6 +268,9 @@
   .listening-next-shell .ielts-table td .ielts-gap-input { font-size: 1.0714em; }
   .listening-next-shell .ielts-table th .ielts-question-num,
   .listening-next-shell .ielts-table td .ielts-question-num { font-size: .9286em; }
+}
+@media (max-width: 768px) and (pointer: coarse) {
+  body.listening-next-player-page .ielts-table :is(th, td) .ielts-gap-input { font-size: max(16px, 1.0714em); }
 }
 @media (max-width: 480px) {
   .listening-next-shell { width: min(100% - 20px, 1040px); padding-top: 16px; }
