@@ -6,31 +6,15 @@ import { describe, test } from 'node:test';
 
 const frontend = join(dirname(fileURLToPath(import.meta.url)), '..');
 
+// /home and /speaking are rendered in tests/react/learner-route-scripts.test.tsx.
 const ROUTE_SCRIPTS = [
-  ['app/(authed-home)/layout.tsx', ['/js/speaking-debt.js']],
   ['app/(authed-instructor-compare)/layout.tsx', ['/js/writing-renderers.js']],
   ['app/(authed-listening-dictation)/layout.tsx', ['/js/components/audio-player.js']],
   ['app/(authed-listening-player)/layout.tsx', ['/js/mock-exam-hook.js']],
   ['app/(authed-listening-practice-run)/layout.tsx', ['/js/components/audio-player.js']],
   ['app/(authed-mock-exam)/layout.tsx', ['/js/speaking-debt.js']],
   ['app/(authed-session-result)/layout.tsx', ['/js/pronunciation-drilldown.js']],
-  [
-    'app/(authed-speaking)/layout.tsx',
-    [
-      '/vendor/chart.umd.min.js',
-      '/js/format.js',
-      '/js/cue-card-detector.js',
-      '/js/retention-warning.js',
-    ],
-  ],
 ];
-
-// Non-critical route libraries that may wait for the window `load` event.
-// Next's `lazyOnload` still injects them after client navigation (it loads on
-// idle once `document.readyState` is complete). Chart.js only draws after the
-// dashboard data arrives and its consumer waits for `window.Chart`
-// (UIA-1028-01: it competed with first paint on mobile /speaking).
-const LAZY_ROUTE_SCRIPTS = new Set(['/vendor/chart.umd.min.js']);
 
 const ORDERED_ROUTE_SCRIPTS = [
   ['app/(authed-admin-reading-preview)/layout.tsx', 3],
@@ -54,21 +38,12 @@ describe('route-scoped independent scripts survive App Router navigation', () =>
       for (const src of sources) {
         assert.ok(source.includes(`src="${src}"`), `${relativePath} must load ${src}`);
       }
-      const lazy = sources.filter(src => LAZY_ROUTE_SCRIPTS.has(src));
       assert.equal(
         (source.match(/strategy="afterInteractive"/g) || []).length,
-        sources.length - lazy.length,
+        sources.length,
         `${relativePath} must use Next Script for every route dependency`,
       );
-      assert.equal(
-        (source.match(/strategy="lazyOnload"/g) || []).length,
-        lazy.length,
-        `${relativePath} may defer only the listed non-critical libraries`,
-      );
-      for (const src of lazy) {
-        const tag = source.slice(source.indexOf(`src="${src}"`)).split('/>')[0];
-        assert.match(tag, /strategy="lazyOnload"/, `${src} must be the deferred script`);
-      }
+      assert.doesNotMatch(source, /strategy="lazyOnload"/);
       assert.doesNotMatch(
         source,
         /<script\s+(?:type="module"\s+)?src=/,

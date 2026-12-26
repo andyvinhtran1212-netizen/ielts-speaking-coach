@@ -1542,3 +1542,14 @@ The gate of `review_reading_test_attempt` moved, unchanged, into `_require_readi
 | Existing check | Disposition |
 |---|---|
 | `backend/tests/test_listening_overview.py`: `({"exercise_type": "mcq", "segments": [], "payload": {"questions": [1]}}, True)` | Intentionally flipped to `False`, with added cases for exam-shaped MCQ (`False`), valid standalone MCQ (`True`), and `/browse` returning `available_modes: []` with `practice_test_id` for an openable parent test |
+
+## V2-OPEN-FAIL-SILENT-1 (D-1351, item 1047) — /home and /speaking load `toast.js`
+
+Two source checks counted the scripts of these layouts. Per `TESTPOLICY-0057` they were retired for these two layouts:
+
+| Retired source check | Replacement |
+|---|---|
+| `frontend/tests/route-script-client-navigation.test.mjs`: the `(authed-home)` and `(authed-speaking)` rows, with the rule for Chart.js | `frontend/tests/react/learner-route-scripts.test.tsx` renders both layouts and checks every script with its strategy, and that no plain `<script>` is used |
+| `frontend/tests/speaking-behavior-hooks.test.mjs` "script riêng của route dùng Next Script để chạy sau client navigation" | the same test |
+
+`frontend/tooling/verify-skill-program-v2-flow.mjs` opens both pages by their own address and reads the message in the browser.

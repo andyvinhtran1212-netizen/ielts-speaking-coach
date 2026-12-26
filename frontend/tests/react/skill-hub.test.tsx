@@ -7,6 +7,7 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Activity } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -52,6 +53,7 @@ vi.mock('next/dynamic', () => ({
 }));
 
 type Body = Record<string, unknown>;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function payload(skill: string, over: Body = {}): Body {
   return {
@@ -208,7 +210,7 @@ it('a Speaking starter opens its session through POST /sessions (T25s)', async (
   const button = within(block).getByRole('button', { name: 'Bắt đầu' });
   expect(within(block).queryByRole('link')).toBeNull();
   await act(async () => { fireEvent.click(button); });
-  expect(post).toHaveBeenCalledWith('/sessions', { mode: 'practice', part: 2, topic: 'Hometown' });
+  expect(post).toHaveBeenCalledWith('/sessions', { mode: 'practice', part: 2, topic: 'Hometown', client_session_id: expect.stringMatching(UUID) });
   await waitFor(() => expect(push).toHaveBeenCalledWith('/practice/session?session_id=sess-1'));
   expect(admission).toHaveBeenCalledWith('speaking', { session_id: 'sess-1' });
 });
@@ -978,5 +980,108 @@ it('558: a Speaking starter that meets a dead network answers in Vietnamese; a c
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
   await waitFor(() => expect((screen.getByRole('button', { name: 'Bắt đầu' }) as HTMLButtonElement).disabled).toBe(false));
   expect(showToast).toHaveBeenCalledTimes(1);
+  delete (window as { showToast?: unknown }).showToast;
+});
+
+// Item 1047: the ID of a Speaking start, and the button on the way back.
+const speakingStart = (topic = 'Work', part = 1) => payload('speaking', {
+  starter: { title: topic, meta: '', href: '/speaking', session_params: { mode: 'practice', part, topic }, uses_credit: false },
+});
+const startButton = () => screen.getByRole('button', { name: 'Bắt đầu' }) as HTMLButtonElement;
+const free = () => waitFor(() => expect(startButton().disabled).toBe(false));
+/** Presses "Bắt đầu" and gives the ID it sent. */
+async function pressStart() {
+  await free();
+  const sent = post.mock.calls.length;
+  await act(async () => { fireEvent.click(startButton()); });
+  expect(post).toHaveBeenCalledTimes(sent + 1);
+  const id = (post.mock.calls[sent][1] as Body).client_session_id;
+  expect(id).toMatch(UUID);
+  return id;
+}
+const status = (code: number) => Object.assign(new Error(`HTTP ${code}`), { status: code });
+
+it.each<[string, () => Error, boolean]>([
+  ['a dead network', () => new TypeError('Failed to fetch'), true],
+  ['a cancelled request', () => new DOMException('gone', 'AbortError'), true],
+  ['502', () => status(502), true],
+  ['429', () => status(429), true],
+  ['409', () => status(409), false],
+  ['422', () => status(422), false],
+])('1047: pressing again after %s asks for the session it may have made, or a new one if refused', async (_name, failure, same) => {
+  mount('speaking', speakingStart());
+  await screen.findByRole('button', { name: 'Bắt đầu' });
+  post.mockRejectedValueOnce(failure());
+  const first = await pressStart();
+  expect(await pressStart() === first).toBe(same);
+});
+
+it('1047: a session made but not yet opened is asked for again; another part gets its own ID', async () => {
+  const view = mount('speaking', speakingStart());
+  await screen.findByRole('button', { name: 'Bắt đầu' });
+  admission.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  const first = await pressStart();
+  post.mockRejectedValueOnce(status(502));
+  expect(await pressStart()).toBe(first);
+  await free();
+  get.mockResolvedValue(speakingStart('Work', 2));
+  view.rerender(<SkillHub skill="speaking" accountId="learner-2" />);
+  await free();
+  expect(await pressStart()).not.toBe(first);
+});
+
+it('1047: Back from the player finds the button free, and the next start is a new session', async () => {
+  push.mockClear();
+  mount('speaking', speakingStart());
+  cleanup();
+  const page = (mode: 'visible' | 'hidden') => <Activity mode={mode}><SkillHub skill="speaking" accountId="learner-1" /></Activity>;
+  const view = render(page('visible'));
+  await screen.findByRole('button', { name: 'Bắt đầu' });
+  const first = await pressStart();
+  await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
+  expect((screen.getByRole('button', { name: 'Đang mở…' }) as HTMLButtonElement).disabled).toBe(true);
+  view.rerender(page('hidden'));
+  view.rerender(page('visible'));
+  expect(await pressStart()).not.toBe(first);
+});
+
+it('1047: a page the browser restores finds the button free', async () => {
+  const assign = vi.fn();
+  vi.stubGlobal('location', { ...window.location, assign });
+  mount('speaking', speakingStart());
+  await screen.findByRole('button', { name: 'Bắt đầu' });
+  admission.mockResolvedValueOnce('/pages/practice.html?session_id=sess-1');
+  const first = await pressStart();
+  await waitFor(() => expect(assign).toHaveBeenCalledWith('/pages/practice.html?session_id=sess-1'));
+  const shown = (persisted: boolean) => act(async () => {
+    window.dispatchEvent(Object.defineProperty(new Event('pageshow'), 'persisted', { value: persisted }));
+  });
+  await shown(false);
+  expect(screen.queryByRole('button', { name: 'Bắt đầu' })).toBeNull();
+  await shown(true);
+  expect(await pressStart()).not.toBe(first);
+  vi.unstubAllGlobals();
+});
+
+it('1047: a start that ends after the learner left opens nothing and says nothing', async () => {
+  push.mockClear();
+  const showToast = vi.fn();
+  Object.assign(window, { showToast });
+  mount('speaking', speakingStart());
+  cleanup();
+  const page = (mode: 'visible' | 'hidden') => <Activity mode={mode}><SkillHub skill="speaking" accountId="learner-1" /></Activity>;
+  const view = render(page('visible'));
+  await screen.findByRole('button', { name: 'Bắt đầu' });
+  let made = (_: unknown) => {};
+  post.mockImplementationOnce(() => new Promise((resolve) => { made = resolve; }));
+  const first = await pressStart();
+  view.rerender(page('hidden'));
+  await act(async () => { made({ id: 'sess-1' }); });
+  view.rerender(page('visible'));
+  await free();
+  expect(push).not.toHaveBeenCalled();
+  expect(showToast).not.toHaveBeenCalled();
+  expect(await pressStart()).toBe(first);
+  await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
   delete (window as { showToast?: unknown }).showToast;
 });

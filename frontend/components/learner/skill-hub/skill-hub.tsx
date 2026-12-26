@@ -118,21 +118,43 @@ function SkillTabs({ skill }: { skill: Skill }) {
 function StarterButton({ starter }: { starter: SkillHubStarter }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  // The ID of a session that may already exist although its answer was lost: pressing again asks
+  // for that one, not a second one.
+  const pending = useRef<{ key: string; id: string } | null>(null);
+  const run = useRef(0);
+  useEffect(() => {
+    // The router keeps this page behind the player, and so may the browser: on the way back the
+    // button is free. A start still running then no longer opens a page or reports.
+    const release = () => { run.current += 1; setBusy(false); };
+    const onShow = (event: PageTransitionEvent) => { if (event.persisted) release(); };
+    window.addEventListener('pageshow', onShow);
+    return () => { window.removeEventListener('pageshow', onShow); release(); };
+  }, []);
   const params = starter.sessionParams;
   if (!params) return <Button href={starter.href} variant="primary">Bắt đầu</Button>;
   const start = async () => {
     if (busy) return;
     setBusy(true);
+    const mine = ++run.current;
+    const key = JSON.stringify(params);
+    if (pending.current?.key !== key) pending.current = { key, id: crypto.randomUUID() };
+    const request = pending.current;
     try {
-      const created = await postBrowserJsonAt('/sessions', '/sessions', params);
+      const created = await postBrowserJsonAt('/sessions', '/sessions', { ...params, client_session_id: request.id });
       const session = created && typeof created === 'object' ? created as Record<string, unknown> : null;
       const id = typeof session?.id === 'string' && session.id.trim() ? session.id.trim()
         : typeof session?.session_id === 'string' && session.session_id.trim() ? session.session_id.trim() : '';
       if (!id) throw new Error('Máy chủ không trả về buổi học hợp lệ.');
       const destination = await resolveCorePlayerAdmissionForNavigation('speaking', { session_id: id });
+      if (run.current !== mine) return;
+      pending.current = null;
       if (destination.startsWith('/practice/session?')) router.push(destination);
       else window.location.assign(destination);
     } catch (caught) {
+      // A refused ID stays refused; a lost, cancelled, 429 or 5xx answer may still have made the session.
+      const status = Number((caught as { status?: unknown } | null)?.status);
+      if (status >= 400 && status < 500 && status !== 429 && pending.current === request) pending.current = null;
+      if (run.current !== mine) return;
       const message = learnerErrorMessage(caught);
       if (message) window.showToast?.(`Không mở được bài: ${message}`, 'error', { timeout: 6000 });
       setBusy(false);
