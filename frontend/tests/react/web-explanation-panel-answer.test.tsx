@@ -1,27 +1,29 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 import { WebExplanationPanel } from '@/components/web-explanation-panel';
-import overrides from '../../../backend/content_mock_correction/cambridge_release_overrides_v1.json';
 
 afterEach(cleanup);
 
-// The seven G-01 questions: the importer overrides item.answer without
-// rewriting the authored answer_summary. Keep expectations explicit.
-const cases = [
-  ['cambridge-13-test-1-listening-q03', 'twenty percent', '20% / 20 percent / 20'],
-  ['cambridge-15-test-3-listening-q05', 'one year', '1 year'],
-  ['cambridge-19-test-2-listening-q05', 'eleven am', '11 / 11 am / 11 a.m.'],
-  ['cambridge-19-test-3-listening-q03', 'three thirty', '3.30 / 3:30'],
-  ['cambridge-21-test-2-listening-q01', '13(th) January', '13 January / 13th January / 13 Jan / 13th Jan / 13/01'],
-  ['cambridge-21-test-2-listening-q06', '6(th) April', '6 April / 6th April / 6 Apr / 6th Apr / 06/04 / 6/04'],
-  ['cambridge-21-test-3-listening-q03', 'two hundred and fifty', '250 / £250'],
+// The importer overrides item.answer without rewriting the authored
+// answer_summary. Invented keys, one per answer shape the real overrides use.
+const cases: [string, string, string, { canonical: string; accepted_forms: string[] }][] = [
+  ['number with unit', 'forty percent', '40% / 40 percent / 40',
+    { canonical: '40%', accepted_forms: ['40%', '40 percent', '40'] }],
+  ['word swapped for a digit', 'two weeks', '2 weeks',
+    { canonical: '2 weeks', accepted_forms: ['2 weeks'] }],
+  ['clock time', 'nine pm', '9 / 9 pm / 9 p.m.',
+    { canonical: '9', accepted_forms: ['9', '9 pm', '9 p.m.'] }],
+  ['date', '4(th) May', '4 May / 4th May / 04/05',
+    { canonical: '4 May', accepted_forms: ['4 May', '4th May', '04/05'] }],
+  ['currency', 'three hundred', '300 / £300',
+    { canonical: '300', accepted_forms: ['300', '£300'] }],
 ];
 
-function adjudicatedObject(objectId: string, staleAnswer: string) {
+function adjudicatedObject([name, staleAnswer, , answer]: (typeof cases)[number]) {
   return {
-    object_id: objectId,
-    item: { answer: overrides.items[objectId as keyof typeof overrides.items].answer },
-    audit: { release_adjudication: { override_version: overrides.schema_version } },
+    object_id: `test-object-${name.replaceAll(' ', '-')}`,
+    item: { answer },
+    audit: { release_adjudication: { override_version: 'test-overrides/1.0' } },
     explanation: { answer_summary: `Đáp án chuẩn: ${staleAnswer}.` },
   };
 }
@@ -31,8 +33,9 @@ function renderPanel(object: unknown, correctionRequired = false) {
     questionNumber={1} persistenceEnabled={false} correctionRequired={correctionRequired} />);
 }
 
-it.each(cases)('%s displays the adjudicated key instead of stale prose', (objectId, staleAnswer, expected) => {
-  const { container } = renderPanel(adjudicatedObject(objectId, staleAnswer));
+it.each(cases)('%s displays the adjudicated key instead of stale prose', (...row) => {
+  const [, staleAnswer, expected] = row;
+  const { container } = renderPanel(adjudicatedObject(row));
   expect(container.querySelector('.wex-answer > p')?.textContent).toBe(expected);
   expect(container.querySelectorAll('.wex-answer > span')).toHaveLength(1);
   expect(container.textContent).not.toContain(`Đáp án chuẩn: ${staleAnswer}.`);
@@ -58,7 +61,7 @@ it.each([
 });
 
 it('keeps the key hidden until the full explanation opens in the correction flow', async () => {
-  const { container } = renderPanel(adjudicatedObject(cases[0][0], cases[0][1]), true);
+  const { container } = renderPanel(adjudicatedObject(cases[0]), true);
   expect(container.querySelector('.wex-answer')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Tôi chưa tìm được' }));
   fireEvent.click(screen.getByRole('button', { name: 'Chốt và tiếp tục' }));

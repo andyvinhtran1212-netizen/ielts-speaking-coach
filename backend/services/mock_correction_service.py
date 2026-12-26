@@ -574,6 +574,20 @@ def capture_required_envelope(skill: str, attempt: dict, grading: Iterable[dict]
     }
 
 
+def capture_required_detail(envelope: dict) -> dict:
+    """409 body of a review closed only by the pending confidence step.
+
+    ``code`` tells it apart from "not submitted" so the page can show the
+    capture form. Question numbers and blanks only: no score, no answer key.
+    """
+    return {
+        "code": "capture_required",
+        "message": "Hãy hoàn tất confidence trước khi xem đáp án và chữa bài.",
+        "attempt_id": envelope["attempt_id"],
+        "question_states": envelope["question_states"],
+    }
+
+
 def finalize_item_observations(skill: str, attempt: dict, grading: Iterable[dict]) -> bool:
     learner_id = attempt.get("user_id")
     if not learner_id:

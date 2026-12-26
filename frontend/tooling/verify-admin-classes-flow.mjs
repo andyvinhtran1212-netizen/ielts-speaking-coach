@@ -79,6 +79,12 @@ await page.route('**/*', async (route) => {
     cohorts = [row, ...cohorts];
     return json(row);
   }
+  const previewMatch = parsed.pathname.match(/^\/admin\/cohorts\/([^/]+)\/archive-preview$/);
+  if (previewMatch && method === 'GET') {
+    const row = cohorts.find((item) => item.id === previewMatch[1]);
+    if (!row) return json({ detail: 'Không tìm thấy lớp' }, 404);
+    return json({ cohort_id: row.id, counts: { active_members: row.member_count ?? 0, open_writing_gives: 1, open_class_items: 0, unused_class_codes: 2 } });
+  }
   const cohortMatch = parsed.pathname.match(/^\/admin\/cohorts\/([^/]+)$/);
   if (cohortMatch && method === 'PATCH') {
     const body = JSON.parse(request.postData() || '{}');

@@ -120,7 +120,6 @@ export function OrdersPage() {
             action={switchCode ? (
               <Button
                 variant="secondary"
-                size="sm"
                 loading={switching}
                 loadingLabel="Đang đăng xuất…"
                 onClick={() => void onSwitchAccount(switchCode)}
@@ -215,7 +214,6 @@ function OrdersContent({
             action={(
               <Button
                 variant="secondary"
-                size="sm"
                 loading={switching}
                 loadingLabel="Đang đăng xuất…"
                 onClick={() => void onSwitchAccount(missingCode)}

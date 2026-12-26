@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from services import student_today
+from services.granted_courses import granted_courses
 
 logger = logging.getLogger(__name__)
 
@@ -240,7 +241,8 @@ def build_online(
 ) -> Dict[str, Any]:
     """Online rows merged to one row per course_code (running first by
     days_left, then future-only by starts_at, then expired newest expiry first),
-    the class re-practice grants (unmerged), and the default selected course.
+    the class and re-practice grants via ``granted_courses``, and the default
+    selected course.
 
     Credits note (mig 384/385): ``next_credits`` mirrors ``credits.balance`` of
     the earliest future renewal term (the same number ``/account`` renders).
@@ -256,16 +258,11 @@ def build_online(
         return {"online": [], "repractice": [], "selected": None}
 
     online_groups: Dict[str, List[Dict[str, Any]]] = {}
-    repractice: List[Dict[str, Any]] = []
     for item in items:
         if not isinstance(item, dict) or not item.get("course_code"):
             continue
         code = str(item["course_code"])
         state = item.get("state")
-        if item.get("kind") in ("class", "repractice"):
-            if state == "active":
-                repractice.append({"course_code": code, "title": item.get("title") or code})
-            continue
         if item.get("kind") != "online" or state not in ("active", "expired"):
             continue  # revoked or unknown: not shown
         online_groups.setdefault(code, []).append(item)
@@ -382,7 +379,7 @@ def build_online(
         selected = expired[0][1]["course_code"]
     else:
         selected = None
-    return {"online": online, "repractice": repractice, "selected": selected}
+    return {"online": online, "repractice": granted_courses(items, clock), "selected": selected}
 
 
 def build_other_products(catalog: Optional[List[Dict[str, Any]]],
@@ -492,6 +489,7 @@ def assemble_course(
     user_id: str,
     now: Optional[datetime] = None,
 ) -> Dict[str, Any]:
+    clock = now or datetime.now(timezone.utc)
     degraded: List[str] = []
 
     def take(key: str, default: Any) -> Any:
@@ -503,7 +501,7 @@ def assemble_course(
         return value
 
     raw_online = take("online", None)
-    online = build_online(user_id, raw_online, now=now)
+    online = build_online(user_id, raw_online, now=clock)
     owned_slugs = [row.get("product_slug") for row in online["online"]]
     raw_items = raw_online.get("items") if isinstance(raw_online, dict) else None
     if isinstance(raw_items, list):
@@ -526,6 +524,8 @@ def assemble_course(
         "online": online["online"],
         "other_products": other,
         "class": klass,
+        # D-681: also here, because a learner can hold a grant without a class.
+        "repractice": online["repractice"],
         "assigned_open": assigned_open,
         "has_online": bool(online["online"]),
         "has_class": klass is not None,

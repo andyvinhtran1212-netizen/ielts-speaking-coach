@@ -430,12 +430,11 @@ class Settings(BaseSettings):
     WRITING_TASK1_FACTS_ENABLED: bool = False
 
     # App config
-    # speaking-daily-limit-24 — global per-account daily speaking-session cap
-    # (admins bypass; counted per UTC calendar day, resets at UTC midnight;
-    # enforced in routers/sessions.py). Env-overridable: if a
-    # MAX_SESSIONS_PER_USER_PER_DAY env var is set (e.g. on Railway) it WINS
-    # over this default, so update/remove that var to roll the production value.
-    MAX_SESSIONS_PER_USER_PER_DAY: int = 24
+    # Per-account daily speaking-session cap. 0 (default) or less = no cap: the
+    # owner removed the former 24/day limit on 2026-12-23. A positive value set
+    # in the environment (e.g. on Railway) turns a cap back on without a deploy;
+    # it counts per Vietnam day, admins bypass it (routers/sessions.py).
+    MAX_SESSIONS_PER_USER_PER_DAY: int = 0
     # COURSEACCESS-0055 FR-049 (Q18 default): days a learner_login_events row is kept.
     LOGIN_EVENTS_KEEP_DAYS: int = 90
     # G02-T04 (FR-02-003) — the Home Reading/Listening card shows a band only
@@ -485,7 +484,8 @@ class Settings(BaseSettings):
     # LIS-ANSWER-NUMBER-FORMS-1 (D-368) — Listening typed answers also match
     # across number words and digits ("fifteen" = "15"); LIS-ANSWER-FORMS-RULES-1
     # (D-376) rides the same flag (times, am/pm, titles, months, dates, money,
-    # units, hyphens; marked "answer_forms"). Applies to attempts
+    # units, hyphens; marked "answer_forms"; LIS-ANSWER-FORMS-RULES-2 adds phone digits,
+    # percent, unit names, full dates, marked "answer_forms_2"). Applies to attempts
     # checked or submitted while on; each graded row then records
     # "rules": ["number_forms"]. Old attempts are never re-marked. Default off;
     # turning it on per environment needs Andy's own approval line.
@@ -615,6 +615,12 @@ class Settings(BaseSettings):
     ROW_GROWTH_ALERT_INTERVAL_SECONDS: int = Field(default=86400, ge=3600)
     ROW_GROWTH_ALERT_STARTUP_DELAY_SECONDS: int = Field(default=600, ge=0)
     ROW_GROWTH_ALERT_THRESHOLD: int = Field(default=500, ge=1)
+    # Answer-bearing lesson content kept out of the public repo
+    # (services/private_content.py). The sync thread copies it from the private
+    # Storage bucket to local disk. AVER_CONTENT_DIR is for local work only: the
+    # backend/content folder of a private content repo checkout.
+    PRIVATE_CONTENT_SYNC_ENABLED: bool = True
+    AVER_CONTENT_DIR: str = ""
     WRITING_STUCK_JOB_TIMEOUT_SECONDS: int = 360        # standard tier
     WRITING_STUCK_JOB_TIMEOUT_DEEP_SECONDS: int = 600   # deep tier (3 passes)
     WRITING_GRADING_MAX_ATTEMPTS: int = 3

@@ -11,7 +11,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { ListeningSourceEntry } from './ielts/80-days/source-collection';
 
 type Filter = 'all' | 'new' | 'in_progress' | 'completed';
-interface Lesson {
+export interface Lesson {
   id: string;
   title: string;
   instructions: string;
@@ -25,39 +25,46 @@ interface Lesson {
 interface IeltsModeCounts { practice: number; drill: number; mini: number; full: number }
 type State = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; lessons: Lesson[]; partial: boolean };
 type OverviewState = { status: 'loading' } | { status: 'error' } | { status: 'ready'; counts: IeltsModeCounts; sourceAvailable: boolean | null };
-type LibraryProps = { programmeId: string; title: string; description: string; showIeltsModes?: boolean; embedded?: boolean };
+type LibraryProps = { programmeId: string; title: string; description: string; showIeltsModes?: boolean };
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? value as Record<string, unknown> : {};
 }
 
-function lessonState(lesson: Lesson): Exclude<Filter, 'all'> {
+export function lessonState(lesson: Lesson): Exclude<Filter, 'all'> {
   if (lesson.formCount > 0 && lesson.completed === lesson.formCount) return 'completed';
   if (lesson.completed > 0 || lesson.inProgress > 0) return 'in_progress';
   return 'new';
 }
 
-const FILTERS: Array<[Filter, string]> = [
+export const FILTERS: Array<[Filter, string]> = [
   ['all', 'Tất cả'], ['new', 'Chưa bắt đầu'], ['in_progress', 'Đang học'], ['completed', 'Đã hoàn thành'],
 ];
 
-const IELTS_MODES = [
+export const IELTS_MODES = [
   { key: 'practice', href: '/listening/practice', title: 'Luyện nhanh', contract: 'Phản hồi từng câu · không phải Full Test' },
   { key: 'drill', href: '/listening/skills', title: 'Luyện kỹ năng', contract: 'Chấm điểm bài luyện theo dạng câu hỏi' },
   { key: 'mini', href: '/listening/mini-test', title: 'Mini Test', contract: 'Một section · có điểm và band ước tính' },
   { key: 'full', href: '/listening/tests', title: 'Full Test', contract: 'Bốn section · có điểm và band ước tính' },
 ] as const;
 
-export function ListeningProgrammeLibrary(props: LibraryProps) {
+/** The signed-in account; anyone signed out goes to /login. `key` remounts per account. */
+export function useListeningAccount() {
   const { status, user } = useAuth();
   useEffect(() => {
     if (status === 'signed-out') window.location.replace('/login');
   }, [status]);
   const accountKey = status === 'signed-in' && user?.id ? user.id : null;
-  return <ProgrammeLibraryData {...props} accountKey={accountKey} key={accountKey || status} />;
+  return { accountKey, key: accountKey || status };
 }
 
-function ProgrammeLibraryData({ programmeId, title, description, showIeltsModes = false, embedded = false, accountKey }: LibraryProps & { accountKey: string | null }) {
+export function ListeningProgrammeLibrary(props: LibraryProps) {
+  const { accountKey, key } = useListeningAccount();
+  return <ProgrammeLibraryData {...props} accountKey={accountKey} key={key} />;
+}
+
+/** Lessons, mode counts, the `?filter=` and the scroll position; shared by both trees. */
+export function useProgrammeLibrary({ programmeId, showIeltsModes, accountKey }: { programmeId: string; showIeltsModes: boolean; accountKey: string | null }) {
   const [state, setState] = useState<State>({ status: 'loading' });
   const [overview, setOverview] = useState<OverviewState>({ status: 'loading' });
   const [revision, setRevision] = useState(0);
@@ -147,9 +154,19 @@ function ProgrammeLibraryData({ programmeId, title, description, showIeltsModes 
     return () => { cancelAnimationFrame(frame); window.removeEventListener('scroll', rememberScroll); window.removeEventListener('pagehide', rememberScroll); };
   }, [state.status, scrollKey]);
 
-  const ShellTag = embedded ? 'div' : 'main';
+  return { state, overview, filter, setFilter, visible, programmePath, rememberScroll, retry: () => setRevision((value) => value + 1) };
+}
+
+/** IELTS modes to offer: only those with papers once the counts are known. */
+export function openIeltsModes(overview: OverviewState) {
+  return IELTS_MODES.filter((mode) => overview.status === 'ready' ? overview.counts[mode.key] > 0 : mode.key !== 'practice');
+}
+
+function ProgrammeLibraryData({ programmeId, title, description, showIeltsModes = false, accountKey }: LibraryProps & { accountKey: string | null }) {
+  const { state, overview, filter, setFilter, visible, programmePath, rememberScroll, retry } = useProgrammeLibrary({ programmeId, showIeltsModes, accountKey });
+
   return (
-    <ShellTag className="shell listening-library">
+    <main className="shell listening-library">
       <a className="listening-back" href="/listening">← Luyện nghe</a>
       <header className="listening-library__hero">
         <p className="listening-kicker">Chương trình</p>
@@ -160,10 +177,10 @@ function ProgrammeLibraryData({ programmeId, title, description, showIeltsModes 
         <div className="listening-section-heading"><div><p className="listening-kicker">Luyện thi IELTS</p><h2 id="ielts-modes-heading">Chọn mức độ mô phỏng đề thi</h2></div><span>Điểm và band chỉ xuất hiện ở chế độ đủ điều kiện</span></div>
         {overview.status !== 'ready' ? <p className="listening-mode-note" role="status">{overview.status === 'loading' ? 'Đang tải số bài; bạn có thể mở thư viện ngay.' : 'Số lượng bài tạm thời chưa tải được; các thư viện vẫn có thể mở.'}</p> : null}
         <div className="listening-ielts-modes__grid">
-          {IELTS_MODES.filter((mode) => overview.status === 'ready' ? overview.counts[mode.key] > 0 : mode.key !== 'practice').map((mode, index) => <a href={mode.href} className="listening-ielts-mode-card" key={mode.key}><span>{String(index + 1).padStart(2, '0')}</span><div><h3>{mode.title}{overview.status === 'ready' ? <em>{overview.counts[mode.key]} bài</em> : null}</h3><p>{mode.contract}</p></div><strong aria-hidden="true">→</strong></a>)}
+          {openIeltsModes(overview).map((mode, index) => <a href={mode.href} className="listening-ielts-mode-card" key={mode.key}><span>{String(index + 1).padStart(2, '0')}</span><div><h3>{mode.title}{overview.status === 'ready' ? <em>{overview.counts[mode.key]} bài</em> : null}</h3><p>{mode.contract}</p></div><strong aria-hidden="true">→</strong></a>)}
         </div>
       </section> : null}
-      {showIeltsModes ? <ListeningSourceEntry availability={overview.status === 'ready' ? overview.sourceAvailable === null ? 'error' : overview.sourceAvailable ? 'available' : 'unavailable' : overview.status} retry={() => setRevision((value) => value + 1)} /> : null}
+      {showIeltsModes ? <ListeningSourceEntry availability={overview.status === 'ready' ? overview.sourceAvailable === null ? 'error' : overview.sourceAvailable ? 'available' : 'unavailable' : overview.status} retry={retry} /> : null}
       <nav className="listening-filter" aria-label="Lọc bài học">
         {FILTERS.map(([value, label]) => (
           <button type="button" key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>
@@ -190,6 +207,6 @@ function ProgrammeLibraryData({ programmeId, title, description, showIeltsModes 
         </div>
       </> : null}
 
-    </ShellTag>
+    </main>
   );
 }

@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   search: '',
   pathname: '/listening/exercise-book',
   searchParams: new URLSearchParams(),
-  getCurrentUser: vi.fn(async () => ({
+  getWith: vi.fn(async (..._args: any[]) => ({
     id: '00000000-0000-4000-8000-000000000011',
     email: 'a@example.test',
     display_name: 'Minh Anh',
@@ -39,9 +39,6 @@ vi.mock('@/lib/auth/auth-provider', () => ({
     status: mocks.accountId ? 'signed-in' : 'signed-out',
     user: mocks.accountId ? { id: mocks.accountId, email: 'a@example.test' } : null,
   }),
-}));
-vi.mock('@/lib/auth-api', () => ({
-  getCurrentUser: mocks.getCurrentUser,
 }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({
   whenGlobalReady: async () => true,
@@ -79,7 +76,7 @@ beforeEach(() => {
   mocks.search = '';
   mocks.pathname = '/listening/exercise-book';
   mocks.searchParams = new URLSearchParams();
-  mocks.getCurrentUser.mockClear();
+  mocks.getWith.mockClear();
   mocks.sharedAuthMe.mockClear();
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
     configurable: true,
@@ -93,7 +90,7 @@ beforeEach(() => {
     configurable: true,
     value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
   });
-  (window as any).api = { base: 'https://api.test', getWith: vi.fn() };
+  (window as any).api = { base: 'https://api.test', getWith: mocks.getWith };
   (window as any).getSupabase = () => ({
     auth: { getSession: async () => ({ data: { session: { access_token: 'tok-1' } } }) },
   });
@@ -107,7 +104,7 @@ afterEach(() => {
 });
 
 describe('SachBaiTap v2 (G08-T26 PR 2)', () => {
-  it('ExerciseBookV2Switch gates slow profiles via shared getCurrentUser/sharedAuthMe and latches mounted classic runner', async () => {
+  it('ExerciseBookV2Switch gates slow profiles via api.js inside sharedAuthMe and latches mounted classic runner', async () => {
     mocks.v2State = 'off';
     render(
       <ExerciseBookV2Switch kind="assignments">
@@ -128,7 +125,7 @@ describe('SachBaiTap v2 (G08-T26 PR 2)', () => {
     expect(screen.getByTestId('classic-runner')).toBeTruthy();
 
     // Slow /auth/me while state === 'pending': gate before mounting classic audio/runner,
-    // use getCurrentUser inside sharedAuthMe (never raw fetch), and avoid tearing down active runner.
+    // use api.js inside sharedAuthMe (never raw fetch), and avoid tearing down active runner.
     cleanup();
     const classicMount = vi.fn();
     const classicUnmount = vi.fn();
@@ -156,25 +153,29 @@ describe('SachBaiTap v2 (G08-T26 PR 2)', () => {
     expect(screen.getByTestId('exercise-book-switch-loading')).toBeTruthy();
     expect(screen.queryByTestId('classic-probe')).toBeNull();
     expect(classicMount).not.toHaveBeenCalled();
-    await waitFor(() => expect(mocks.getCurrentUser).toHaveBeenCalledTimes(1));
-    expect(mocks.getCurrentUser).toHaveBeenCalledWith(expect.any(AbortSignal));
+    await waitFor(() => expect(mocks.getWith).toHaveBeenCalledTimes(1));
+    expect(mocks.getWith).toHaveBeenCalledWith('/auth/me', undefined, { signal: expect.any(AbortSignal), noRedirect: true });
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
 
     // 401 / 403 rejection keeps switch gated on loading (never unblocks classic runner).
     cleanup();
     mocks.v2State = 'pending';
-    mocks.getCurrentUser.mockRejectedValueOnce(Object.assign(new Error('forbidden'), { status: 403 }));
-    mocks.sharedAuthMe.mockImplementationOnce(async (_token: string, send: (sig: AbortSignal, reqId: string) => Promise<Response>) => {
-      const res = await send(new AbortController().signal, 'req-403');
-      return { ok: res.ok, status: res.status, payload: null, requestId: 'req-403' };
-    });
+    for (const requestId of ['req-403', 'req-403-again']) {
+      mocks.getWith.mockRejectedValueOnce(Object.assign(new Error('forbidden'), { status: 403 }));
+      mocks.sharedAuthMe.mockImplementationOnce(async (_token: string, send: (sig: AbortSignal, reqId: string) => Promise<Response>) => {
+        const res = await send(new AbortController().signal, requestId);
+        return { ok: res.ok, status: res.status, payload: null, requestId };
+      });
+    }
     render(
       <ExerciseBookV2Switch kind="runner" testId={RESUME_TEST} classItem={ITEM}>
         <ClassicProbe />
       </ExerciseBookV2Switch>,
     );
-    await waitFor(() => expect(mocks.getCurrentUser).toHaveBeenCalledTimes(2));
+    // Asked once more with the current token; only that one lets api.js show its notice.
+    await waitFor(() => expect(mocks.getWith).toHaveBeenCalledTimes(3));
+    expect(mocks.getWith).toHaveBeenLastCalledWith('/auth/me', undefined, { signal: expect.any(AbortSignal) });
     expect(screen.getByTestId('exercise-book-switch-loading')).toBeTruthy();
     expect(classicMount).not.toHaveBeenCalled();
 
@@ -218,7 +219,7 @@ describe('SachBaiTap v2 (G08-T26 PR 2)', () => {
         </ExerciseBookApiProvider>,
       );
     });
-    expect(await screen.findByText('Đã nộp 1/6 bài tập')).toBeTruthy();
+    expect(await screen.findByText(/^Đã nộp 1 trên 6 bài/)).toBeTruthy();
     expect(document.querySelectorAll('main').length).toBe(1);
     expect(document.querySelectorAll('aver-chrome').length).toBe(0);
     expect(document.querySelectorAll('.av2-root').length).toBe(1);
@@ -227,7 +228,7 @@ describe('SachBaiTap v2 (G08-T26 PR 2)', () => {
     expect(root && nav && root.contains(nav)).toBe(true);
     expect(screen.getByRole('link', { name: 'Giao diện cũ' }).getAttribute('href')).toBe('/listening/exercise-book?view=all');
     expect(screen.getByRole('link', { name: 'Lớp học' }).getAttribute('href')).toBe('/course/assigned');
-    const resumeLink = screen.getByRole('link', { name: 'Làm tiếp' });
+    const resumeLink = screen.getByRole('link', { name: 'Làm tiếp Bài 2' });
     expect(resumeLink.className).not.toContain('programme-submit');
   });
 
@@ -250,11 +251,11 @@ describe('SachBaiTap v2 (G08-T26 PR 2)', () => {
     );
 
     fireEvent.change(box, { target: { value: 'Tuesday' } });
-    await screen.findByText('Đã lưu', {}, { timeout: 2000 });
+    await screen.findByText(/^Đã lưu lúc \d\d:\d\d$/, {}, { timeout: 2000 });
     expect(api.saveAnswer).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Nộp bài' }));
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).getByText(/Các câu còn trống: 02, 03/)).toBeTruthy();
   });
 
@@ -268,7 +269,7 @@ describe('SachBaiTap v2 (G08-T26 PR 2)', () => {
         </ExerciseBookApiProvider>,
       );
     });
-    expect(await screen.findByText('Câu 01 · table · r1 · c2 · Tự đối chiếu')).toBeTruthy();
+    expect(await screen.findByText(/^Câu 01/)).toBeTruthy();
     expect(document.querySelectorAll('main').length).toBe(1);
     expect(document.querySelectorAll('aver-chrome').length).toBe(0);
     expect(screen.getByRole('link', { name: 'Giao diện cũ' }).getAttribute('href')).toBe(

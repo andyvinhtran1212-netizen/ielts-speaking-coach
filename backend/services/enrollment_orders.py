@@ -273,9 +273,11 @@ async def confirm_order(order_id: str, *, admin_id: str, note: Optional[str], al
     """Confirm one order: RPC → read the order's user → close the previous
     term. Returns the raw RPC result (status ``confirmed`` or
     ``already_confirmed``). Raises ``InvalidArgument`` (22023, e.g. overpaid
-    without a note), ``OrdersUnavailable`` (RPC/read failure or an unknown
-    answer) or ``ConfirmRefused``. The lifecycle runs only on ``confirmed``,
-    for the user read back from the database, never from the caller."""
+    without a note), ``OrdersUnavailable`` (RPC failure or an unknown answer) or
+    ``ConfirmRefused`` (the RPC refused). The lifecycle runs only on
+    ``confirmed``, for the user read back from the database, never from the
+    caller. By then the confirm has committed, so a failure in that follow-up
+    is logged and the result still returned; the sweep closes the term later."""
     result = await arpc("fn_enrollment_order_confirm", {
         "p_admin_id": admin_id, "p_order_id": order_id, "p_note": note,
         "p_allow_expired": allow_expired,
@@ -288,10 +290,14 @@ async def confirm_order(order_id: str, *, admin_id: str, note: Optional[str], al
     if status not in ("confirmed", "already_confirmed"):
         raise OrdersUnavailable("unexpected_confirm_status")
     if status == "confirmed":
-        user_id = await asyncio.to_thread(_order_user_id, order_id)
-        if user_id is None:
-            raise ConfirmRefused("not_found")
-        await asyncio.to_thread(expire_entitlements_after_confirm, user_id)
+        try:
+            user_id = await asyncio.to_thread(_order_user_id, order_id)
+            if user_id is None:
+                logger.warning("[enroll] confirmed, lifecycle left to the sweep: order user not found")
+            else:
+                await asyncio.to_thread(expire_entitlements_after_confirm, user_id)
+        except Exception as exc:  # noqa: BLE001 - the confirm already committed
+            logger.warning("[enroll] confirmed, lifecycle left to the sweep: %s", type(exc).__name__)
     return result
 
 

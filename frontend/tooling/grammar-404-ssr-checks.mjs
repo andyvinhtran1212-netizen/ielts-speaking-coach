@@ -11,7 +11,10 @@ export function notFoundHtmlChecks(route, status, html) {
   return [
     { ok: status === 404, label: `${route}: HTTP 404 (got ${status})` },
     { ok: !html.includes('__next_error__'), label: `${route}: served HTML is not the __next_error__ shell` },
-    { ok: /<title>[^<]+<\/title>/.test(html), label: `${route}: served HTML has a <title>` },
+    {
+      ok: /<title>[^<]*Không tìm thấy trang[^<]*<\/title>/.test(html),
+      label: `${route}: served HTML <title> contains "Không tìm thấy trang"`,
+    },
     { ok: stylesheets.length >= 1, label: `${route}: served HTML links a stylesheet (${stylesheets.length})` },
     { ok: tokenSheets.length === 1, label: `${route}: tokens.css linked exactly once (${tokenSheets.length})` },
     { ok: /<meta name="robots" content="noindex/.test(html), label: `${route}: noindex` },
