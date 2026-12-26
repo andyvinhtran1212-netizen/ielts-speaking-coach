@@ -45,7 +45,14 @@ describe('K-D52-S076-CLASS-DETAIL-LABELS — localized AdminClassDetail copy', (
             };
           }
           if (path.endsWith('/lessons')) return { lessons: [] };
-          if (path.endsWith('/progress')) return { students: [], degraded: [] };
+          if (path.endsWith('/progress')) {
+            return {
+              students: [
+                { student_id: 'st-1', student_code: 'HV01', name: 'Trần Văn An', last_activity: '2026-12-05T10:00:00Z', skills: {} },
+              ],
+              degraded: [],
+            };
+          }
           if (path.endsWith('/repeat-errors')) return { cohort_id: 'cohort-s076', window_days: 30, items: [] };
           return {};
         }),
@@ -58,6 +65,15 @@ describe('K-D52-S076-CLASS-DETAIL-LABELS — localized AdminClassDetail copy', (
     const markingButton = screen.getByRole('button', { name: /Nhận bài & Chấm bài/ });
     expect(markingButton.textContent).toContain('Chọn một bài trong khu vực làm việc trực tiếp');
     expect(screen.queryByText(/Sĩ số backend|workspace native/)).toBeNull();
+    // #162: Sổ điểm danh uses "Phiên nói gần nhất" while Tiến độ keeps "Hoạt động gần nhất".
+    const rosterRegion = screen.getByRole('region', { name: /Bảng sổ điểm danh/ });
+    const rosterCol = within(rosterRegion).getByRole('columnheader', { name: 'Phiên nói gần nhất' });
+    expect(rosterCol.getAttribute('title')).toBe('Tính lúc bắt đầu phiên, kể cả phiên chưa xong');
+    expect(within(rosterRegion).queryByRole('columnheader', { name: 'Hoạt động gần nhất' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Tiến độ/ }));
+    const progressRegion = await screen.findByRole('region', { name: /Bảng tiến độ bốn kỹ năng/ });
+    expect(within(progressRegion).getByRole('columnheader', { name: 'Hoạt động gần nhất' })).toBeTruthy();
   });
 
   it('CLASS-LATE-JOINER-BACKFILL-1: shows backfilled count on success and yellow warning banner when backfill_failed', async () => {
@@ -92,7 +108,14 @@ describe('K-D52-S076-CLASS-DETAIL-LABELS — localized AdminClassDetail copy', (
             ];
           }
           if (path.endsWith('/lessons')) return { lessons: [] };
-          if (path.endsWith('/progress')) return { students: [], degraded: [] };
+          if (path.endsWith('/progress')) {
+            return {
+              students: [
+                { student_id: 'st-1', student_code: 'HV01', name: 'Trần Văn An', last_activity: '2026-12-05T10:00:00Z', skills: {} },
+              ],
+              degraded: [],
+            };
+          }
           if (path.endsWith('/repeat-errors')) return { cohort_id: 'cohort-s076', window_days: 30, items: [] };
           return {};
         }),

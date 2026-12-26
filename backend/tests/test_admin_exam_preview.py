@@ -95,7 +95,12 @@ def test_the_student_review_body_was_extracted_not_copied(monkeypatch):
     student_out = asyncio.run(R.review_reading_test_attempt(attempt_id, authorization="Bearer u1"))
     admin_out = asyncio.run(AR.admin_preview_reading_test("TST-SHARED", authorization="Bearer admin"))
 
-    assert student_out == {"sentinel": "shared-reading-builder", "preview_flag": False, "my_flagged_q_nums": [3]}
+    assert student_out == {
+        "sentinel": "shared-reading-builder",
+        "preview_flag": False,
+        "my_flagged_q_nums": [3],
+        "retry_allowed": True,
+    }
     assert admin_out == {"sentinel": "shared-reading-builder", "preview_flag": True, "preview": True}
     assert sentinel_calls == [(False, str(attempt_id)), (True, None)]
 

@@ -180,6 +180,8 @@ describe('SpeakingPlayerController — state and effect ownership', () => {
       loadingMessage: 'Đang tải...',
       errorMessage: '',
       retryResumeCompletionVisible: false,
+      retryNextPartVisible: false,
+      writeLocked: false,
       testModeBannerVisible: false,
       fullTestMode: false,
       sessionId: null,

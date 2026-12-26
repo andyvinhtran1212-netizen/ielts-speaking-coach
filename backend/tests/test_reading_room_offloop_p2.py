@@ -146,7 +146,11 @@ class _Env:
 
         def fake_capture_required(_skill, _attempt, _details):
             self.review_trace.append("capture_required_envelope")
-            return {"required": True} if self.confidence_required else None
+            return (
+                {"attempt_id": _attempt["id"], "question_states": []}
+                if self.confidence_required
+                else None
+            )
 
         def fake_assemble(attempt, attempt_id, **kwargs):
             self.review_trace.append("assemble_review")
@@ -353,8 +357,10 @@ def test_review_gate_order_sealed_403_before_confidence_409_before_assemble(env)
     )
     assert t_sealed == ["is_sealed"]
 
-    assert (r_conf.status_code, r_conf.json()["detail"]) == (
+    detail_conf = r_conf.json()["detail"]
+    assert (r_conf.status_code, detail_conf["code"], detail_conf["message"]) == (
         409,
+        "capture_required",
         "Hãy hoàn tất confidence trước khi xem đáp án và chữa bài.",
     )
     assert t_conf == ["is_sealed", "capture_required_envelope"]

@@ -3,11 +3,11 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { getCurrentUser } from '@/lib/auth-api';
 import { getBrowserJson } from '@/lib/browser-api';
 import { VocabularyAccount, VocabularyNav, VocabError, SetTile, useVocabularyResource } from '@/components/vocabulary-workspace';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { weakestKps } from '@/lib/weakest-kps.mjs';
+import { readCurrentUserShared } from './read-current-user-shared';
 
 export function VocabularyHubBehavior() {
   return <VocabularyAccount>{key => <Hub key={key} />}</VocabularyAccount>;
@@ -27,7 +27,7 @@ function shareRoleWithChrome(role: string | null, isCurrent: () => boolean) {
   });
 }
 
-type WeakVocabKpItem = {
+export type WeakVocabKpItem = {
   kpId: string;
   refSlug: string;
   title: string;
@@ -67,7 +67,7 @@ function normalizeWeakVocabItems(payload: unknown): WeakVocabKpItem[] | null {
   return out;
 }
 
-function weakVocabLookupHref(item: WeakVocabKpItem): string | null {
+export function weakVocabLookupHref(item: WeakVocabKpItem): string | null {
   return item.category
     ? `/vocabulary?cat=${encodeURIComponent(item.category)}&slug=${encodeURIComponent(item.refSlug)}`
     : null;
@@ -79,11 +79,12 @@ function ReviewSavedLink({ dueCount }: { dueCount: number }) {
     : <Link className="av-button" href="/vocabulary/flashcards">Ôn từ đã lưu</Link>;
 }
 
-function Hub() {
+/** Class sets, personal numbers and flags of the vocabulary hub; shared by both trees. */
+export function useVocabularyHub() {
   const params = useSearchParams();
   const router = useRouter();
   const requested = params?.get('view');
-  const view = requested === 'sets' || requested === 'review' || requested === 'lookup' ? requested : 'today';
+  const view: 'today' | 'sets' | 'review' | 'lookup' = requested === 'sets' || requested === 'review' || requested === 'lookup' ? requested : 'today';
   const catalog = useVocabularyResource('/api/vocabulary-sets', '/api/vocabulary-sets');
   const [course, setCourse] = useState('');
   const [stats, setStats] = useState<{ saved: number; recalled: number; quizzes: number } | null>(null);
@@ -91,6 +92,9 @@ function Hub() {
   const [weakVocab, setWeakVocab] = useState<WeakVocabState>({ status: 'loading' });
   const [flags, setFlags] = useState({ flashcards: false, d1: false, curated: false });
   const [dueCount, setDueCount] = useState(0);
+  // Whether `dueCount` is a real answer: a failed read must not read as "nothing due".
+  const [dueStatus, setDueStatus] = useState<'loading' | 'ready' | 'off' | 'error'>('loading');
+  const [personalRevision, setPersonalRevision] = useState(0);
   useEffect(() => {
     const legacy = window.location.hash;
     const target = legacy === '#vocab-topics' ? 'lookup' : legacy === '#flashcards' || legacy === '#exercises' ? 'review' : null;
@@ -103,8 +107,10 @@ function Hub() {
     const isCurrent = () => !dead;
     shareRoleWithChrome(null, isCurrent);
     (async () => {
-      if (!await whenGlobalReady(() => !!window.api?.getWith, 'Vocabulary summary') || dead) return;
-      const profileRead = getCurrentUser(controller.signal);
+      const ready = await whenGlobalReady(() => !!window.api?.getWith, 'Vocabulary summary');
+      if (dead) return;
+      if (!ready) { setDueStatus('error'); return; }
+      const profileRead = readCurrentUserShared(controller.signal);
       const summaryRead = window.api.getWith<{ skills?: { vocabulary?: { wallet_words?: number; quiz_words_mastered?: number; quiz_sessions?: number } } }>(
         '/api/student/home-summary',
         undefined,
@@ -124,20 +130,21 @@ function Hub() {
               d1: me.d1_enabled === true,
               curated: me.vocab_curated_enabled === true,
             });
-            if (flashcardsOn) {
+            if (!flashcardsOn) setDueStatus('off');
+            else {
               void getBrowserJson('/api/flashcards/due/count', undefined, controller.signal).then(
                 (payload) => {
-                  if (dead || !payload || typeof payload !== 'object') return;
-                  const count = (payload as { count?: unknown }).count;
-                  if (typeof count === 'number' && Number.isFinite(count) && count > 0) {
-                    setDueCount(Math.trunc(count));
-                  }
+                  if (dead) return;
+                  const count = payload && typeof payload === 'object' ? (payload as { count?: unknown }).count : null;
+                  if (typeof count !== 'number' || !Number.isFinite(count)) { setDueStatus('error'); return; }
+                  setDueStatus('ready');
+                  setDueCount(Math.max(0, Math.trunc(count)));
                 },
-                () => {},
+                () => { if (!dead) setDueStatus('error'); },
               );
             }
           },
-          () => {},
+          () => { if (!dead) setDueStatus('error'); },
         ),
         summaryRead.then(
           (value) => {
@@ -171,7 +178,7 @@ function Hub() {
       );
     })();
     return () => { dead = true; controller.abort(); };
-  }, []);
+  }, [personalRevision]);
   const data = catalog.data;
   const sets = data?.sets.filter(s => !course || s.library || s.course_ids.includes(course) || s.cohort_ids.some(id => data.cohorts.some(c => c.id === id && c.course_id === course))) || [];
   const available = new Set(data?.sets.map(s => s.id));
@@ -180,6 +187,21 @@ function Hub() {
   const canReviewSaved = flags.flashcards && (stats?.saved ?? 0) > 0;
   const dueSets = data?.sets.filter(s => (s.due_count ?? 0) > 0) || [];
   const names = (ids: string[], classes: string[]) => [...(data?.courses.filter(c => ids.includes(c.id)).map(c => c.name) || []), ...(data?.cohorts.filter(c => classes.includes(c.id)).map(c => c.name) || [])];
+  /** Reads the personal blocks again; the class sets have their own retry. */
+  const retryPersonal = () => {
+    setStatsError(false); setWeakVocab({ status: 'loading' }); setDueStatus('loading'); setPersonalRevision((value) => value + 1);
+  };
+  return {
+    view, catalog, data, sets, course, setCourse, stats, statsError, weakVocab, flags, dueCount, dueStatus,
+    resumable, noAssignedSets, canReviewSaved, dueSets, names, retryPersonal,
+  };
+}
+
+function Hub() {
+  const {
+    view, catalog, data, sets, course, setCourse, stats, statsError, weakVocab, flags, dueCount,
+    resumable, noAssignedSets, canReviewSaved, dueSets, names,
+  } = useVocabularyHub();
   return <main className="vs-workspace">
     <header><p className="vs-eyebrow">Vocabulary</p><h1>Học từ vựng</h1><p className="vs-meta">Bộ từ theo lớp, các cách học trong cùng một nơi.</p></header>
     <VocabularyNav active={view} />
@@ -255,7 +277,8 @@ function Hub() {
   </main>;
 }
 
-function TopicLibrary() {
+/** The open library by topic, read when it is shown. */
+export function useTopicLibrary() {
   const r = useVocabularyResource('/api/vocabulary/categories', '/api/vocabulary/categories');
   const groups = (Array.isArray(r.data) ? r.data : []).flatMap((value: unknown) => {
     if (!value || typeof value !== 'object') return [];
@@ -266,8 +289,13 @@ function TopicLibrary() {
     return [{ slug, title: typeof row.title === 'string' ? row.title : slug, count: Math.trunc(count),
       topic: typeof row.topic_id === 'string' || typeof row.topic_id === 'number' ? String(row.topic_id) : '' }];
   });
+  return { error: r.error, retry: r.retry, loaded: Boolean(r.data), groups };
+}
+
+function TopicLibrary() {
+  const { error, retry, loaded, groups } = useTopicLibrary();
   return <section className="vs-section"><h2>Thư viện theo chủ đề</h2><p className="vs-meta">Bộ sưu tập mở. Số từ tra cứu và số câu Quick Check có thể khác nhau.</p>
-    {r.error ? <VocabError message={r.error} retry={r.retry} /> : !r.data ? <p role="status">Đang tải chủ đề…</p> : !groups.length ? <p className="vs-empty">Chưa có chủ đề.</p> : <div className="vs-grid">{groups.map(g => {
+    {error ? <VocabError message={error} retry={retry} /> : !loaded ? <p role="status">Đang tải chủ đề…</p> : !groups.length ? <p className="vs-empty">Chưa có chủ đề.</p> : <div className="vs-grid">{groups.map(g => {
       const encodedSlug = encodeURIComponent(g.slug);
       const practiceHref = `/quiz?skill_area=vocab${g.topic ? `&topic_id=${encodeURIComponent(g.topic)}` : ''}`;
       return <article className="vs-tile" key={g.slug}><h3>{g.title}</h3><p>{g.count} từ tra cứu</p><div className="vs-actions"><Link className="av-button" href={`/vocabulary?cat=${encodedSlug}`}>Tra cứu chủ đề</Link><Link className="av-button" href={`/vocabulary/flashcards/study?stack=wiki:${encodedSlug}`}>Học thẻ chủ đề</Link>{g.topic && <Link className="av-button" href={practiceHref}>Quick Check</Link>}</div></article>;

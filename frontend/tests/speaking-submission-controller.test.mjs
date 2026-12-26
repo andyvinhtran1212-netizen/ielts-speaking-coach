@@ -793,7 +793,7 @@ describe('Next Speaking submission integration', () => {
   });
 
   test('SPK-ACCESS-LOST-ERROR-1 (#163): practice.js omits retry hint for class_archived and access_lost on P1/P3 and P2', async () => {
-    const start = PRACTICE.indexOf('  async function _uploadAndGrade(blob, questionId, generation, processingRun) {');
+    const start = PRACTICE.indexOf('  function _retrySubmitLabel(part) {');
     const end = PRACTICE.indexOf('  // audit #3.4', start);
     const slice = PRACTICE.slice(start, end);
 
@@ -826,31 +826,36 @@ describe('Next Speaking submission integration', () => {
     }
 
     for (const part of [1, 2]) {
+      const label = part === 2 ? 'Gửi lại bản ghi' : 'Nộp để chấm điểm';
       const archived = await runCase({ code: 'class_archived', message: 'Lớp đã lưu trữ.' }, part);
       assert.equal(archived, 'Lớp đã lưu trữ.');
-      assert.ok(!archived.includes('bấm Gửi') && !archived.includes('“Gửi”'));
+      assert.ok(!archived.includes(`bấm “${label}”`) && !archived.includes(`“${label}”`) && !archived.includes('“Gửi”'));
 
       const lost = await runCase({
         code: 'access_lost',
         message: 'Hết quyền. Hãy liên hệ giáo viên hoặc kiểm tra mã kích hoạt.',
       }, part);
       assert.equal(lost, 'Hết quyền. Hãy liên hệ giáo viên hoặc kiểm tra mã kích hoạt.');
-      assert.ok(!lost.includes('bấm Gửi') && !lost.includes('“Gửi”'));
+      assert.ok(!lost.includes(`bấm “${label}”`) && !lost.includes(`“${label}”`) && !lost.includes('“Gửi”'));
     }
 
     const authMsg = await runCase({ code: 'auth_required', message: 'Phiên đăng nhập đã hết hạn.' }, 1);
     assert.ok(authMsg.includes('Phiên đăng nhập đã hết hạn.'));
-    assert.ok(authMsg.includes('Hãy bấm “Gửi” để thử lại.'));
+    assert.ok(authMsg.includes('Hãy bấm “Nộp để chấm điểm” để thử lại.'));
 
     const ambigMsg = await runCase({ code: 'ambiguous_commit', message: 'x' }, 1);
     assert.ok(ambigMsg.includes('Chưa thể xác nhận bản ghi đã được lưu.'));
+    assert.ok(ambigMsg.includes('hãy bấm “Nộp để chấm điểm”'));
   });
 
-  test('SPK-RETRY-COPY-DEDUP-1 (#167): exact count of “Gửi” and final 404 session_unavailable', async () => {
-    const start = PRACTICE.indexOf('  async function _uploadAndGrade(blob, questionId, generation, processingRun) {');
+  test('SPK-RETRY-COPY-DEDUP-1 (#167 / #573): exact count of retry button label and final 404 session_unavailable', async () => {
+    const start = PRACTICE.indexOf('  function _retrySubmitLabel(part) {');
     const end = PRACTICE.indexOf('  // audit #3.4', start);
     const slice = PRACTICE.slice(start, end);
-    const countQuotedSend = (text) => (text.match(/“Gửi”/g) || []).length;
+    const countQuotedLabel = (text, part = 1) => {
+      const label = part === 2 ? 'Gửi lại bản ghi' : 'Nộp để chấm điểm';
+      return (text.match(new RegExp(`“${label}”`, 'g')) || []).length;
+    };
 
     async function runCase(err, part = 1) {
       const shown = { rec: [], p2: [] };
@@ -880,26 +885,27 @@ describe('Next Speaking submission integration', () => {
       return part === 2 ? shown.p2[0] : shown.rec[0];
     }
 
-    assert.equal(countQuotedSend(await runCase({ code: 'ambiguous_commit', message: 'x' })), 1);
-    assert.equal(countQuotedSend(await runCase({ status: 422, code: 'submission_rejected', message: 'x' })), 1);
+    assert.equal(countQuotedLabel(await runCase({ code: 'ambiguous_commit', message: 'x' })), 1);
+    assert.equal(countQuotedLabel(await runCase({ status: 422, code: 'submission_rejected', message: 'x' })), 1);
     assert.equal(
-      countQuotedSend(await runCase({
+      countQuotedLabel(await runCase({
         status: 500,
         code: 'response_persist_failed',
         detail: { error_code: 'response_persist_failed', message: 'Lỗi lưu phản hồi, vui lòng thử lại.' },
       })),
       1,
     );
+    assert.equal(countQuotedLabel(await runCase({ code: 'ambiguous_commit', message: 'x' }, 2), 2), 1);
     for (const part of [1, 2]) {
       const s404 = await runCase({
         status: 404,
         code: 'session_unavailable',
         message: 'Phiên học này đã kết thúc hoặc không còn tồn tại. Hãy mở lại phiên học.',
       }, part);
-      assert.equal(countQuotedSend(s404), 0);
+      assert.equal(countQuotedLabel(s404, part), 0);
       assert.ok(s404.includes('Hãy mở lại phiên học.'));
     }
-    assert.equal(countQuotedSend(await runCase({ code: 'class_archived', message: 'Lớp đã lưu trữ.' })), 0);
-    assert.equal(countQuotedSend(await runCase({ code: 'access_lost', message: 'Hết quyền.' })), 0);
+    assert.equal(countQuotedLabel(await runCase({ code: 'class_archived', message: 'Lớp đã lưu trữ.' })), 0);
+    assert.equal(countQuotedLabel(await runCase({ code: 'access_lost', message: 'Hết quyền.' })), 0);
   });
 });
