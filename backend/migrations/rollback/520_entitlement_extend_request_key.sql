@@ -1,6 +1,7 @@
--- Rollback of 520 (ADMIN-EXTEND-IDEMPOTENT-KEY-1, #415): restores the exact
--- 384 4-arg public.fn_entitlement_admin_extend(uuid, uuid, integer, text) and
--- drops the partial unique index. Keeps entitlement_events.request_key column
+-- Rollback of 520 (ADMIN-EXTEND-IDEMPOTENT-KEY-1, #415, D-1353): drops the
+-- 5-arg overload and partial unique index, restores/keeps the exact migration
+-- 518 4-arg public.fn_entitlement_admin_extend(uuid, uuid, integer, text)
+-- (preserving VN end-of-day rounding), and keeps entitlement_events.request_key
 -- so recorded audit data is never destroyed.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -8,16 +9,9 @@ SET LOCAL search_path = pg_catalog, pg_temp;
 
 DO $pre$
 BEGIN
-    IF EXISTS (
-        SELECT 1 FROM pg_proc
-         WHERE oid IN (
-             to_regprocedure('public.fn_entitlement_admin_extend(uuid,uuid,integer,text)'),
-             to_regprocedure('public.fn_entitlement_admin_extend(uuid,uuid,integer,text,uuid)')
-         )
-           AND pg_catalog.strpos(prosrc, 'fn_entitlement_end_of_day_vn') > 0
-    ) THEN
+    IF to_regprocedure('public.fn_entitlement_end_of_day_vn(timestamptz)') IS NULL THEN
         RAISE EXCEPTION USING ERRCODE = '55000',
-            MESSAGE = '518_applied_compose_first: refusing rollback that would drop fn_entitlement_end_of_day_vn';
+            MESSAGE = '518_required_apply_518_first: rollback of 520 restores migration 518 body which requires fn_entitlement_end_of_day_vn';
     END IF;
 END;
 $pre$;
@@ -25,6 +19,7 @@ $pre$;
 DROP FUNCTION IF EXISTS public.fn_entitlement_admin_extend(uuid, uuid, integer, text, uuid);
 DROP INDEX IF EXISTS public.ux_entitlement_events_extend_request_key;
 
+-- Restores exact migration 518 4-arg body (VN end-of-day rounding).
 -- Extending the course never extends the carry hold (carry_expires_at).
 CREATE OR REPLACE FUNCTION public.fn_entitlement_admin_extend(
     p_admin_id uuid, p_entitlement_id uuid, p_days integer, p_reason text
@@ -52,8 +47,8 @@ BEGIN
     END IF;
     v_before := jsonb_build_object('expires_at', v_ent.expires_at, 'credits_expire_at', v_ent.credits_expire_at);
     UPDATE public.entitlements
-       SET expires_at = greatest(expires_at, statement_timestamp()) + make_interval(days => p_days),
-           credits_expire_at = credits_expire_at + make_interval(days => p_days)
+       SET expires_at = public.fn_entitlement_end_of_day_vn(((greatest(expires_at, statement_timestamp()) AT TIME ZONE 'Asia/Ho_Chi_Minh') + make_interval(days => p_days)) AT TIME ZONE 'Asia/Ho_Chi_Minh'),
+           credits_expire_at = public.fn_entitlement_end_of_day_vn(((credits_expire_at AT TIME ZONE 'Asia/Ho_Chi_Minh') + make_interval(days => p_days)) AT TIME ZONE 'Asia/Ho_Chi_Minh')
      WHERE id = v_ent.id RETURNING * INTO v_ent;
     INSERT INTO public.entitlement_events (entitlement_id, action, actor_id, actor_kind, before, after, reason)
     VALUES (v_ent.id, 'extend', p_admin_id, 'admin', v_before,
@@ -78,8 +73,9 @@ BEGIN
         RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '520 rollback postcondition: 5-arg overload still exists';
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = v_routine AND prosecdef
-                      AND proconfig = ARRAY['search_path=pg_catalog, pg_temp']) THEN
-        RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '520 rollback postcondition: definer/search_path ' || v_routine;
+                      AND proconfig = ARRAY['search_path=pg_catalog, pg_temp']
+                      AND pg_catalog.strpos(prosrc, 'fn_entitlement_end_of_day_vn') > 0) THEN
+        RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '520 rollback postcondition: definer/search_path/518 helper ' || v_routine;
     END IF;
     IF EXISTS (SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
                 WHERE p.oid = v_routine
