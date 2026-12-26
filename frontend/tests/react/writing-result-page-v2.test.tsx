@@ -176,6 +176,7 @@ it('waiting essay: ordered steps, no band, no feedback requests, and a way to lo
   const steps = screen.getByRole('list', { name: 'Tiến trình bài viết' });
   expect(within(steps).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Đã nộp · xong', 'AI đã chấm · xong', 'Giáo viên đang duyệt', 'Trả kết quả']);
   expect(steps.querySelector('[aria-current=step]')!.textContent).toBe('Giáo viên đang duyệt');
+  expect(screen.getByText('Kết quả sẽ hiện ở mục "Vừa có kết quả" trên trang Hôm nay.')).toBeTruthy();
   expect(screen.queryByTestId('overall')).toBeNull();
   expect(getWith.mock.calls.map(([path]) => path)).toEqual([ESSAY_PATH]);
   replies[ESSAY_PATH] = delivered();

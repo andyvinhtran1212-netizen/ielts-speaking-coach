@@ -5,7 +5,7 @@ const AI_WORKING = new Set(['pending', 'grading']);
 const TEACHER_WAITING = new Set(['graded', 'reviewed']);
 
 export const AI_GRADING_NOTE = 'AI đang chấm bài, thường xong trong vài phút.';
-export const TEACHER_REVIEW_NOTE = 'Bạn sẽ nhận thông báo khi có kết quả.';
+export const TEACHER_REVIEW_NOTE = 'Kết quả sẽ hiện ở mục "Vừa có kết quả" trên trang Hôm nay.';
 
 /**
  * input: `{status, reviewMode?}`; `reviewMode: undefined` is "the backend sent no
