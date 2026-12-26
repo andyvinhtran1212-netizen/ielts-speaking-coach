@@ -1,7 +1,7 @@
 // SPEAKING-ROOM-REENTRY-1: coming back to a Speaking session page. The real
 // public controller and page shell run; only the session read is supplied.
 import { readFileSync } from 'node:fs';
-import { Activity, StrictMode } from 'react';
+import { Activity, Fragment, StrictMode } from 'react';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -86,15 +86,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function Page({ mode }: { mode: 'visible' | 'hidden' }) {
+function Page({ mode, strict = true }: { mode: 'visible' | 'hidden'; strict?: boolean }) {
+  const Mode = strict ? StrictMode : Fragment;
   return (
-    <StrictMode><AuthProvider><Activity mode={mode}>
+    <Mode><AuthProvider><Activity mode={mode}>
       {/* @ts-ignore: the site menu is a custom element. */}
       <aver-chrome />
       <PracticePageShell player={player.controller} />
       <PracticeFullTestBridge />
       <PracticeSessionBoot />
-    </Activity></AuthProvider></StrictMode>
+    </Activity></AuthProvider></Mode>
   );
 }
 const menu = () => document.querySelector<HTMLElement>('aver-chrome')!;
@@ -102,11 +103,13 @@ const state = () => player.controller.getStateSnapshot();
 const roomOff = () => { win().__AVER_RUNTIME_CONFIG__ = { examRoomSurfaces: [] }; };
 
 // First in the file: the module factory above waits for `runtime.frame` once.
+// Not strict: its replayed effect asks for the chunk twice at the same time, and while a
+// factory is waiting Vitest may hand the second request the real module.
 it('room on: the old menu is gone before the room arrives and the player waits for the room', async () => {
   let arrive = () => {};
   runtime.frame = new Promise<void>((resolve) => { arrive = resolve; });
   const init = vi.spyOn(win().PracticeApp, 'init');
-  render(<Page mode="visible" />);
+  render(<Page mode="visible" strict={false} />);
   expect(menu().style.display).toBe('none');
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
   expect(init).not.toHaveBeenCalled();
