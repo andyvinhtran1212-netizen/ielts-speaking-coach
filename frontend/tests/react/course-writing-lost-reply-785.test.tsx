@@ -281,6 +281,8 @@ describe('COURSE-WRITING-LOST-REPLY-1 (Mục 785) page behavior', () => {
     expect(document.getElementById('cw-unsent-wrap')).toBeNull();
     const unsentKeysAfter = Object.keys(window.localStorage).filter((k) => k.startsWith('cwunsent:'));
     expect(unsentKeysAfter.length).toBe(0);
+    const doneEl = document.getElementById('cx-done')?.querySelector('.cw-done') || document.getElementById('cx-done');
+    expect(document.activeElement).toBe(doneEl);
   });
 
   it('handles revision submit gradingFailed and unsure -> recheck recovery', async () => {
@@ -412,5 +414,271 @@ describe('COURSE-WRITING-LOST-REPLY-1 (Mục 785) page behavior', () => {
     expect(document.querySelector('textarea.cw-write')).not.toBeNull();
     expect(document.getElementById('cw-bar')).not.toBeNull();
     expect(document.activeElement?.id).toBe('cw-stale');
+  });
+
+  it('keeps late revision typing across grading and moves focus to .cw-done on "Đã xem" (Mục 795)', async () => {
+    let done = false;
+    let resolveRevise: ((value: unknown) => void) | undefined;
+    const submittedState = (revised: boolean) => baseWriting({
+      submitted: true,
+      submission: {
+        total: 1,
+        clean: revised ? 1 : 0,
+        items: [{
+          qid: 'S06-Q01',
+          answer: 'Old',
+          ok: revised,
+          score: revised ? 9 : 5,
+          feedback: { status: revised ? 'ok' : 'revise', errors: [] },
+          ...(revised ? { revision: { answer: 'First revision' } } : {}),
+        }],
+      },
+      sentence_lab: {
+        kind: 'sentence_lab_v1',
+        revision_done: revised,
+        revision_open: true,
+        max_revision_items: 6,
+      },
+    });
+
+    mountCourse({
+      getWriting: () => submittedState(done),
+      postRevise: () => new Promise((resolve) => { resolveRevise = resolve; }),
+    });
+
+    await waitFor(() => expect(document.querySelector('textarea.cw-revise')).not.toBeNull());
+    const textarea = document.querySelector('textarea.cw-revise') as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: 'First revision' } });
+    fireEvent.click(document.getElementById('cw-revise-submit')!);
+    await waitFor(() => expect(typeof resolveRevise).toBe('function'));
+
+    // Student types more while the revision is being graded.
+    fireEvent.input(textarea, { target: { value: 'First revision with extra polish' } });
+
+    await act(async () => {
+      done = true;
+      resolveRevise!({
+        total: 1,
+        clean: 1,
+        items: [{
+          qid: 'S06-Q01',
+          answer: 'Old',
+          ok: true,
+          score: 9,
+          feedback: { status: 'ok', errors: [] },
+          revision: { answer: 'First revision' },
+        }],
+      });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(document.getElementById('cw-unsent-wrap')).not.toBeNull());
+    expect(document.getElementById('cw-unsent-wrap')?.textContent).toContain('First revision with extra polish');
+    expect(document.getElementById('cw-unsent-wrap')?.textContent).toContain('(viết lại)');
+
+    const dismissBtn = document.getElementById('cw-unsent-dismiss') as HTMLButtonElement;
+    dismissBtn.focus();
+    fireEvent.click(dismissBtn);
+
+    expect(document.getElementById('cw-unsent-wrap')).toBeNull();
+    const resultLine = document.getElementById('cx-done')?.querySelector('.cw-done');
+    expect(resultLine).not.toBeNull();
+    expect(document.activeElement).toBe(resultLine);
+    expect(resultLine?.getAttribute('tabindex')).toBe('-1');
+  });
+
+  it('814: switches to close-only on 404 expired, preserves/copies revision before & after closing', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    let open = true;
+    let done = false;
+    const posted: any[] = [];
+    const currentState = () => baseWriting({
+      submitted: true,
+      questions: [{ ...questions[0], explain: done ? '**Đáp án tham khảo:** Sample answer.' : undefined }],
+      submission: {
+        total: 1,
+        clean: 0,
+        items: [{
+          qid: 'S06-Q01',
+          answer: 'Old',
+          ok: false,
+          score: 5,
+          feedback: { status: 'revise', errors: [] },
+          ...(done ? { explain: '**Đáp án tham khảo:** Sample answer.', revision: null } : {}),
+        }],
+      },
+      sentence_lab: {
+        kind: 'sentence_lab_v1',
+        revision_done: done,
+        revision_open: open,
+        max_revision_items: 6,
+      },
+    });
+
+    mountCourse({
+      getWriting: () => currentState(),
+      postRevise: (body) => {
+        posted.push(body);
+        if (posted.length === 1) {
+          open = false;
+          throw httpErr(404, 'Bài giao đã đóng — không viết lại được nữa. Bấm Chốt để xem đáp án.');
+        }
+        done = true;
+        return {
+          total: 1,
+          clean: 0,
+          items: [{
+            qid: 'S06-Q01',
+            answer: 'Old',
+            ok: false,
+            score: 5,
+            feedback: { status: 'revise', errors: [] },
+            explain: '**Đáp án tham khảo:** Sample answer.',
+            revision: null,
+          }],
+        };
+      },
+    });
+
+    await waitFor(() => expect(document.querySelector('textarea.cw-revise')).not.toBeNull());
+    fireEvent.input(document.querySelector('textarea.cw-revise')!, { target: { value: 'Expired rewrite text' } });
+    fireEvent.click(document.getElementById('cw-revise-submit')!);
+
+    await waitFor(() => {
+      expect(document.getElementById('cw-revise-submit')?.textContent).toBe('Chốt và xem đáp án');
+    });
+    expect(document.querySelector('textarea.cw-revise')).toBeNull();
+    expect(document.getElementById('cw-unsent-wrap')?.textContent).toContain('Expired rewrite text');
+    expect(document.getElementById('cw-revise-note')?.textContent).toContain('hết hạn nộp');
+
+    fireEvent.click(document.getElementById('cw-unsent-copy')!);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('Expired rewrite text'));
+
+    fireEvent.click(document.getElementById('cw-revise-submit')!);
+    await waitFor(() => expect(document.getElementById('cw-revise-bar')).toBeNull());
+    expect(posted[1].answers).toEqual({});
+    expect(document.getElementById('cx-done')?.textContent).toContain('Sample answer.');
+    expect(document.getElementById('cw-unsent-wrap')?.textContent).toContain('Expired rewrite text');
+  });
+
+  it('814: switches to close-only on 409 changed with exact copy even when refreshState stays open', async () => {
+    let done = false;
+    const posted: any[] = [];
+    const currentState = () => baseWriting({
+      submitted: true,
+      questions: [{ ...questions[0], explain: done ? '**Đáp án tham khảo:** Updated sample.' : undefined }],
+      submission: {
+        total: 1,
+        clean: 0,
+        items: [{
+          qid: 'S06-Q01',
+          answer: 'Old',
+          ok: false,
+          score: 5,
+          feedback: { status: 'revise', errors: [] },
+          ...(done ? { explain: '**Đáp án tham khảo:** Updated sample.', revision: null } : {}),
+        }],
+      },
+      sentence_lab: {
+        kind: 'sentence_lab_v1',
+        revision_done: done,
+        revision_open: true,
+        max_revision_items: 6,
+      },
+    });
+
+    mountCourse({
+      getWriting: () => currentState(),
+      postRevise: (body) => {
+        posted.push(body);
+        if (posted.length === 1) {
+          throw httpErr(409, {
+            message: 'Đề của bài này đã thay đổi — không chấm lại được. Bấm Chốt để xem đáp án.',
+            changed: ['S06-Q01'],
+          });
+        }
+        done = true;
+        return {
+          total: 1,
+          clean: 0,
+          items: [{
+            qid: 'S06-Q01',
+            answer: 'Old',
+            ok: false,
+            score: 5,
+            feedback: { status: 'revise', errors: [] },
+            explain: '**Đáp án tham khảo:** Updated sample.',
+            revision: null,
+          }],
+        };
+      },
+    });
+
+    await waitFor(() => expect(document.querySelector('textarea.cw-revise')).not.toBeNull());
+    fireEvent.input(document.querySelector('textarea.cw-revise')!, { target: { value: 'Changed prompt rewrite' } });
+    fireEvent.click(document.getElementById('cw-revise-submit')!);
+
+    await waitFor(() => {
+      expect(document.getElementById('cw-revise-note')?.textContent).toBe(
+        'Đề của bài này đã thay đổi nên không viết lại được nữa. Bấm chốt để xem đáp án tham khảo.',
+      );
+    });
+    expect(document.getElementById('cw-revise-note')?.textContent).not.toContain('hết hạn nộp');
+    expect(document.getElementById('cw-revise-submit')?.textContent).toBe('Chốt và xem đáp án');
+    expect(document.querySelector('textarea.cw-revise')).toBeNull();
+    expect(document.getElementById('cw-unsent-wrap')?.textContent).toContain('Changed prompt rewrite');
+
+    fireEvent.click(document.getElementById('cw-revise-submit')!);
+    await waitFor(() => expect(document.getElementById('cw-revise-bar')).toBeNull());
+    expect(posted[1].answers).toEqual({});
+    expect(document.getElementById('cx-done')?.textContent).toContain('Updated sample.');
+    expect(document.getElementById('cw-unsent-wrap')?.textContent).toContain('Changed prompt rewrite');
+  });
+
+  it('814: keeps revision text in textarea and persists to localStorage when refreshState fails after 404', async () => {
+    let loaded = false;
+    mountCourse({
+      getWriting: () => {
+        if (!loaded) {
+          loaded = true;
+          return baseWriting({
+            submitted: true,
+            submission: {
+              total: 1,
+              clean: 0,
+              items: [{
+                qid: 'S06-Q01',
+                answer: 'Old',
+                ok: false,
+                score: 5,
+                feedback: { status: 'revise', errors: [] },
+              }],
+            },
+          });
+        }
+        throw netErr();
+      },
+      postRevise: () => {
+        throw httpErr(404, 'Bài giao đã đóng — không viết lại được nữa. Bấm Chốt để xem đáp án.');
+      },
+    });
+
+    await waitFor(() => expect(document.querySelector('textarea.cw-revise')).not.toBeNull());
+    const textarea = document.querySelector('textarea.cw-revise') as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: 'Retryable rewrite' } });
+    fireEvent.click(document.getElementById('cw-revise-submit')!);
+
+    await waitFor(() => {
+      const btn = document.getElementById('cw-revise-submit') as HTMLButtonElement | null;
+      expect(btn?.disabled).toBe(false);
+    });
+    expect((document.querySelector('textarea.cw-revise') as HTMLTextAreaElement).value).toBe('Retryable rewrite');
+    expect(document.getElementById('cw-revise-submit')?.textContent).toBe('Gửi bài viết lại');
+    expect(Object.keys(window.localStorage).some((k) => k.startsWith('cwunsent:'))).toBe(true);
   });
 });

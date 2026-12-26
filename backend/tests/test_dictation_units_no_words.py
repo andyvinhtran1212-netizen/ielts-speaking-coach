@@ -20,7 +20,7 @@ from routers.listening import dictation as dictation_module
 from services.dictation_lexical_policy import tokenize_lexical
 
 _ILR_SOLUTION = (Path(__file__).resolve().parents[2]
-                 / "docs/content-samples/listening-full-test/ILR-LIS-001/ILR_LIS_001_Solution.md")
+                 / "frontend/public/templates/listening/ILR_LIS_001_Solution.md")
 
 
 def _texts(section):
@@ -38,9 +38,9 @@ def test_split_branch_drops_units_without_words(transcript, expected):
     assert _texts({"transcript": transcript}) == expected
 
 
-def test_real_solution_file_yields_only_units_with_words():
+def test_template_solution_file_yields_only_units_with_words():
     units = _texts({"transcript": _ILR_SOLUTION.read_text(encoding="utf-8")})
-    assert len(units) > 1000
+    assert len(units) > 200
     assert [text for text in units if not tokenize_lexical(text).lexical] == []
 
 

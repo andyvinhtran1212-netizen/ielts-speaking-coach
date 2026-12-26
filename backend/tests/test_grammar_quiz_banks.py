@@ -1,8 +1,8 @@
-"""CI gate — every committed grammar quiz bank must be import-ready.
+"""The gate an authored grammar quiz bank must pass before import.
 
-Any file `docs/grammar-quiz-banks/G-*.md` (a produced check-up bank) is validated
-with the SAME logic the importer + Adaptive-Mastery engine enforce
-(scripts/validate_grammar_quiz_bank.check_file):
+The banks live in the private content repo (docs/PRIVATE_CONTENT.md). Whoever
+edits one runs ``scripts/validate_grammar_quiz_bank.py`` on it; these tests
+check that script on invented banks:
 
   - structural: valid quiz META, per-question fields by input type, unique ids;
   - linkage:   every grammar_article_slug resolves to a LIVE Wiki article;
@@ -10,64 +10,42 @@ with the SAME logic the importer + Adaptive-Mastery engine enforce
                production (input: text), else the engine can never master it;
   - standard:  every question carries explain + subtype(level).
 
-This protects the mass-production effort: a malformed bank fails CI instead of
-silently failing import (or stalling the mastery loop) in front of learners.
 Banks are authored per docs/GRAMMAR_QUIZ_AUTHORING_GUIDE.md.
 """
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
+from scripts.validate_grammar_quiz_bank import check_file, content_lint
+from tests.grammar_bank_samples import raw_source
 
-from scripts.validate_grammar_quiz_bank import check_file, content_lint  # noqa: E402
-_BANK_DIR = Path(__file__).resolve().parents[2] / "docs" / "grammar-quiz-banks"
-
-
-def _bank_files() -> list[Path]:
-    # Every `G-*.md` is meant to be a bank. Do NOT pre-filter by "has valid META"
-    # — a malformed/missing-META bank must be SURFACED by check_file (structural
-    # error), not silently dropped from the gate (or collapse the list into the
-    # no-banks-yet skip). Naming convention `G-` already excludes _TEMPLATE.md /
-    # AGENT_PROMPT.md.
-    return sorted(_BANK_DIR.glob("G-*.md"))
+_CODE = "G-tenses-present-simple"
 
 
-def test_bank_dir_exists():
-    assert _BANK_DIR.is_dir(), f"thiếu thư mục bank: {_BANK_DIR}"
+def test_complete_bank_passes(tmp_path):
+    path = tmp_path / "bank.md"
+    path.write_text(raw_source(_CODE), encoding="utf-8")
+    assert check_file(path) == []
+    assert content_lint(path) == []
 
 
-@pytest.mark.parametrize(
-    "bank_path",
-    _bank_files() or [pytest.param(None, id="no-banks-yet")],
-)
-def test_grammar_quiz_bank_valid(bank_path):
-    if bank_path is None:
-        pytest.skip("chưa có bank grammar nào (docs/grammar-quiz-banks/G-*.md)")
-    problems = check_file(bank_path)
-    assert not problems, (
-        f"{bank_path.name} chưa import-ready:\n  - " + "\n  - ".join(problems)
-    )
-
-
-@pytest.mark.parametrize(
-    "bank_path",
-    _bank_files() or [pytest.param(None, id="no-banks-yet")],
-)
-def test_grammar_quiz_bank_content_clean(bank_path):
-    """Cổng lint nội dung: không có đáp án tự-mâu-thuẫn / accept không gõ được.
-
-    Lớp lỗi mơ-hồ-đa-đáp-án cần reviewer QA2 (LLM) — không gate được ở đây.
-    """
-    if bank_path is None:
-        pytest.skip("chưa có bank grammar nào (docs/grammar-quiz-banks/G-*.md)")
-    problems = content_lint(bank_path)
-    assert not problems, (
-        f"{bank_path.name} lỗi lint nội dung:\n  - " + "\n  - ".join(problems)
-    )
+@pytest.mark.parametrize("old, new, problem", [
+    ("kind: quiz\n", "", "META"),
+    ("grammar_article_slug: present-simple\n", "grammar_article_slug: no-such-article\n", "không tồn tại"),
+    ("grammar_article_slug: present-simple\n", "", "thiếu grammar_article_slug"),
+    ("skill: production\n", "skill: form\n", "skill khác nhau"),
+    ("subtype: basic\n", "", "thiếu subtype"),
+    ("id: ps_3s_i2\n", "id: ps_3s_i3\n", "id trùng"),
+    ("type: gap_text\n", "", "thiếu 'type'"),
+])
+def test_broken_bank_is_reported(tmp_path, old, new, problem):
+    raw = raw_source(_CODE)
+    assert old in raw
+    if problem == "skill khác nhau":
+        raw = raw.replace("skill: recognition\n", "skill: form\n")
+    path = tmp_path / "bank.md"
+    path.write_text(raw.replace(old, new), encoding="utf-8")
+    assert any(problem in found for found in check_file(path))
 
 
 def _lint_doc(body: str) -> str:

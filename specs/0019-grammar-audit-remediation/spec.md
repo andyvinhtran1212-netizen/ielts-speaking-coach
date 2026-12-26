@@ -20,7 +20,8 @@ follow-up correction for Long Sentence Untangling already revised on staging.
 
 ## Scope
 
-The exact source files, qids and changed fields in source-scope.json: 131 article
+The exact source files, qids and changed fields in source-scope.json (moved to the
+private content repo on 2026-12-23, see `docs/PRIVATE_CONTENT.md`): 131 article
 corrections, 79 bank sources with 134 changed questions and three Grammar label
 files. Existing twelve reviewed sources remain supported as immutable historical
 identities; the union is ninety canonical codes, not permission to edit ninety

@@ -178,6 +178,16 @@ def test_one_missing_object_does_not_block_the_others(make_store):
     assert store.status()["storage_verified"] == 5
 
 
+def test_missing_objects_at_the_front_do_not_starve_the_later_ones(make_store):
+    files = {f"lessons/{n}.json": f'{{"n": {n}}}'.encode() for n in range(8)}
+    store = make_store(files, objects=list(files.values())[6:])
+    verified = []
+    for _ in range(3):
+        assert store.sync_once() is False
+        verified.append(store.status()["storage_verified"])
+    assert verified == [0, 0, 2]
+
+
 def test_a_pass_stops_early_when_storage_is_down(make_store):
     calls = []
 

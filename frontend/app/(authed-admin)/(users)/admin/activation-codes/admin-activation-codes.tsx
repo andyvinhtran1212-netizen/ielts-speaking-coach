@@ -61,6 +61,7 @@ export function AdminActivationCodes() {
           <strong>{profile.email || profile.id}</strong>
         </div>
       </header>
+      <p className="au-related-link"><a href="/admin/users">Tạo mã cho một người</a>: tìm tài khoản ở trang Người dùng, rồi bấm &quot;Tạo + gán mã&quot;.</p>
       {thresholdsFailed && <div className="au-inline-warning" role="status">Chưa đọc được ngưỡng cảnh báo; nhãn &quot;sắp hết hạn&quot; đang dùng mặc định {DEFAULT_CODE_EXPIRING_DAYS} ngày.</div>}
       <AdminAccessCodesPanel profileId={profile.id} cohorts={cohorts} cohortsError={cohortsError} expiringDays={expiringDays} />
     </main>

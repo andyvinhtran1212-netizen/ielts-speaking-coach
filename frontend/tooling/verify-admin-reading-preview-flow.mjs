@@ -103,9 +103,9 @@ await page.goto(`${BASE}/admin/reading/preview?test_id=${testId}#q10`, { waitUnt
 await page.locator('#q10').waitFor();
 await page.reload({ waitUntil: 'domcontentloaded' });
 await page.locator('#q10').waitFor();
-check('canonical Q10 survives a full page reload with all three steps and unchanged coal key',
+check('canonical Q10 survives a full page reload with all three steps and unchanged key',
   await page.locator('#q10 section[aria-label="Các bước giải"] li').count() === 3
-  && await page.locator('#q10').getByText('coal', { exact: true }).count() === 1);
+  && await page.locator('#q10').getByText('bamboo', { exact: true }).count() === 1);
 
 await page.goto(`${BASE}/admin/reading/preview?test_id=${testId}#q4`, { waitUntil: 'domcontentloaded' });
 await page.getByRole('heading', { name: 'Cities', exact: true }).waitFor();
