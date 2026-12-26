@@ -138,23 +138,7 @@ def _refresh_writing_renderer_lease(assignment_id: str, student_id: str) -> None
         )
 
 
-async def get_current_student(
-    authorization: Optional[str] = Header(default=None),
-) -> dict:
-    """Resolve the students row owned by the authenticated user.
-
-    Raises a distinct student_archived 403 for an archived profile, or the
-    not-linked 403 when the user has no students row — admin hasn't created
-    a student record OR /activate's linking step has not run yet for
-    this code. The error message is Vietnamese to match the rest of
-    the app's user-facing strings.
-    """
-    auth_user = await get_supabase_user(authorization)
-    user_id = auth_user["id"]
-    # Header and /home greet from this metadata name. The roster `full_name`
-    # stays the fallback, and `student_code` stays the linked roster code.
-    account_name = account_display_name(auth_user)
-
+def _get_current_student_sync(user_id: str, account_name: Optional[str]) -> dict:
     try:
         # `user_id` is part of the projection so Phase 2.3b's submit
         # endpoint can stamp it on the writing_essays audit row
@@ -193,6 +177,25 @@ async def get_current_student(
     return student
 
 
+async def get_current_student(
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    """Resolve the students row owned by the authenticated user.
+
+    Raises a distinct student_archived 403 for an archived profile, or the
+    not-linked 403 when the user has no students row — admin hasn't created
+    a student record OR /activate's linking step has not run yet for
+    this code. The error message is Vietnamese to match the rest of
+    the app's user-facing strings.
+    """
+    auth_user = await get_supabase_user(authorization)
+    user_id = auth_user["id"]
+    # Header and /home greet from this metadata name. The roster `full_name`
+    # stays the fallback, and `student_code` stays the linked roster code.
+    account_name = account_display_name(auth_user)
+    return await asyncio.to_thread(_get_current_student_sync, user_id, account_name)
+
+
 def _dashboard_student(student: dict) -> dict:
     """Profile block for the writing dashboard greeting.
 
@@ -204,6 +207,24 @@ def _dashboard_student(student: dict) -> dict:
         "student_code": student.get("student_code"),
         "target_band": student.get("target_band"),
     }
+
+
+def _require_writing_permission_sync(student: dict) -> dict:
+    user_id = student.get("user_id") or student.get("id")
+    # W-03 — Writing permission = ACTIVE account AND (code or assignment).
+    activation_gate.ensure_account_active(user_id)
+    # WF entitlement bridge (approach c): code grants Writing OR the student has
+    # a writing assignment (being given writing = may do it). Live, additive.
+    if (not has_writing_permission(get_user_access_code_permissions(user_id))
+            and not student_has_writing_assignment(student.get("id"))):
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Quyền Writing chưa được kích hoạt cho tài khoản này. "
+                "Liên hệ admin để được hỗ trợ."
+            ),
+        )
+    return student
 
 
 async def require_writing_permission(
@@ -228,21 +249,7 @@ async def require_writing_permission(
         resolved once per request even when both this dependency and
         a handler-level Depends(get_current_student) coexist.
     """
-    user_id = student.get("user_id") or student.get("id")
-    # W-03 — Writing permission = ACTIVE account AND (code or assignment).
-    activation_gate.ensure_account_active(user_id)
-    # WF entitlement bridge (approach c): code grants Writing OR the student has
-    # a writing assignment (being given writing = may do it). Live, additive.
-    if (not has_writing_permission(get_user_access_code_permissions(user_id))
-            and not student_has_writing_assignment(student.get("id"))):
-        raise HTTPException(
-            status_code=403,
-            detail=(
-                "Quyền Writing chưa được kích hoạt cho tài khoản này. "
-                "Liên hệ admin để được hỗ trợ."
-            ),
-        )
-    return student
+    return await asyncio.to_thread(_require_writing_permission_sync, student)
 
 
 # ── Prompt bank (R1) — PUBLIC browse, no auth ──────────────────────────────────
@@ -983,6 +990,7 @@ async def export_my_essay_docx(
         # the student could download and still see every score).
         hide_scores=bool(owner_result.data[0].get("hide_subbands")),
         audience="student",
+        instructor_note=ctx.get("instructor_note"),
     )
     return StreamingResponse(
         io.BytesIO(docx_bytes),
@@ -1895,21 +1903,42 @@ async def list_my_assignments(
     }
 
 
-@router.get("/my-assignments/{assignment_id}")
-async def get_my_assignment(
-    assignment_id: UUID,
-    student: dict = Depends(require_writing_permission),
-):
-    """Single-assignment detail with the full prompt embedded plus
-    the draft (if any). The dashboard's expandable inline form hits
-    this on click to populate the textarea + the prompt preview."""
-    assignment = _resolve_active_assignment(student["id"], str(assignment_id))
+_ASSIGNMENT_DETAIL_KEYS = (
+    "id", "status", "deadline", "instructions",
+    "created_at", "submitted_at", "delivered_at",
+    "essay_id", "prompt_id", "cohort_id",
+    "assignment_group_id", "name", "allow_soft_check",
+    "is_timed", "time_limit_minutes", "started_at", "auto_submitted",
+    "renderer_affinity", "renderer_affinity_claimed_at",
+    "renderer_affinity_expires_at",
+)
+_ASSIGNMENT_DETAIL_PROMPT_KEYS = (
+    "id", "title", "prompt_text", "task_type", "difficulty", "prompt_image_url",
+)
+
+
+def _public_assignment_detail(assignment: dict, archive_state: dict) -> dict:
+    """Return the detail payload using the same field list as the list route."""
+    raw_prompt = assignment.get("writing_prompts")
+    public_prompt = (
+        {k: raw_prompt[k] for k in _ASSIGNMENT_DETAIL_PROMPT_KEYS if k in raw_prompt}
+        if isinstance(raw_prompt, dict)
+        else None
+    )
+    out = {k: assignment[k] for k in _ASSIGNMENT_DETAIL_KEYS if k in assignment}
+    out["writing_prompts"] = public_prompt
+    out.update(archive_state)
+    return out
+
+
+def _get_my_assignment_sync(student_id: str, assignment_id: str) -> dict:
+    assignment = _resolve_active_assignment(student_id, assignment_id)
 
     try:
         d = (
             supabase_admin.table("writing_drafts")
             .select("draft_text, word_count, updated_at")
-            .eq("assignment_id", str(assignment_id))
+            .eq("assignment_id", assignment_id)
             .limit(1)
             .execute()
         )
@@ -1918,16 +1947,30 @@ async def get_my_assignment(
             "[writing-student] draft lookup failed assignment=%s: %s",
             assignment_id, exc,
         )
-        d = None
+        # Never "no draft": the editor would open empty and its first autosave
+        # would replace the stored text (saveDraftRevision retries over it).
+        raise HTTPException(503, "Chưa đọc được bản nháp của bạn. Vui lòng thử lại.") from None
 
-    assignment.update(await asyncio.to_thread(_class_archive_state, assignment))
+    archive_state = _class_archive_state(assignment)
     timer = _compute_timer_state(assignment)
-    attach_signed_image_urls([assignment.get("writing_prompts")])
+    public_assignment = _public_assignment_detail(assignment, archive_state)
+    attach_signed_image_urls([public_assignment.get("writing_prompts")])
     return {
-        "assignment": assignment,
-        "draft":      (d.data[0] if (d and d.data) else None),
+        "assignment": public_assignment,
+        "draft":      (d.data[0] if d.data else None),
         "timer":      timer,
     }
+
+
+@router.get("/my-assignments/{assignment_id}")
+async def get_my_assignment(
+    assignment_id: UUID,
+    student: dict = Depends(require_writing_permission),
+):
+    """Single-assignment detail with the full prompt embedded plus
+    the draft (if any). The dashboard's expandable inline form hits
+    this on click to populate the textarea + the prompt preview."""
+    return await asyncio.to_thread(_get_my_assignment_sync, student["id"], str(assignment_id))
 
 
 @router.post(
@@ -2041,6 +2084,77 @@ def _discard_draft_of_closed_assignment(row: dict, student_id: str) -> None:
     raise HTTPException(409, "Bài viết đã đổi trạng thái. Vui lòng tải lại.")
 
 
+def _save_draft_and_transition_sync(
+    assignment: dict,
+    assignment_id: str,
+    student_id: str,
+    draft_text: str,
+    *,
+    use_revision: bool = False,
+    base_updated_at: Optional[datetime] = None,
+) -> dict:
+    """Single worker call from lease check through pending->in_progress CAS."""
+    _require_writing_renderer_lease(assignment)
+
+    payload = {
+        "assignment_id": assignment_id,
+        "student_id":    student_id,
+        "draft_text":    draft_text,
+    }
+    try:
+        if use_revision:
+            # The revision check stays inside the same single write statement off-loop.
+            saved = _write_draft_revision(payload, base_updated_at)
+        else:
+            r = (
+                supabase_admin.table("writing_drafts")
+                .upsert(payload, on_conflict="assignment_id")
+                .execute()
+            )
+            saved = r.data[0] if r.data else None
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning(
+            "[writing-student] draft upsert failed assignment=%s: %s",
+            assignment_id, exc,
+        )
+        raise HTTPException(500, "Không lưu được bản nháp")
+
+    if not saved:
+        raise HTTPException(500, "Không lưu được bản nháp")
+
+    _refresh_writing_renderer_lease(assignment_id, student_id)
+
+    if assignment["status"] == "pending":
+        # Compare-and-set on `pending`: the status read above is stale after
+        # the awaited class gate, and a submit that committed meanwhile must
+        # never be flipped back to `in_progress`.
+        transitioned = None
+        try:
+            transitioned = (
+                supabase_admin.table("writing_assignments")
+                .update({"status": "in_progress"})
+                .eq("id", assignment_id)
+                .eq("status", "pending")
+                .execute()
+            )
+        except Exception as exc:
+            # Non-fatal — the draft is saved; status will move on
+            # the next save attempt.
+            logger.warning(
+                "[writing-student] auto-transition pending→in_progress "
+                "failed assignment=%s: %s",
+                assignment_id, exc,
+            )
+        if transitioned is not None and not transitioned.data:
+            fresh = _resolve_active_assignment(student_id, assignment_id)
+            if fresh["status"] not in _ACTIVE_ASSIGNMENT_STATES:
+                raise HTTPException(409, "Bài viết đã đổi trạng thái. Vui lòng tải lại.")
+
+    return saved
+
+
 @router.patch("/my-assignments/{assignment_id}/draft")
 @observe_operation("writing_assignment", "save", correlate_by=("assignment_id", "body"))
 async def upsert_my_draft(
@@ -2061,7 +2175,7 @@ async def upsert_my_draft(
     card, the assignment shouldn't read as "Chờ làm" anymore.
     """
     student_id = student["id"]
-    assignment = _resolve_active_assignment(student_id, str(assignment_id))
+    assignment = await asyncio.to_thread(_resolve_active_assignment, student_id, str(assignment_id))
     bind_owned_attempt(assignment)
 
     if assignment["status"] not in _ACTIVE_ASSIGNMENT_STATES:
@@ -2090,69 +2204,134 @@ async def upsert_my_draft(
             410,
             "Hết giờ làm bài. Hệ thống đang nộp bài tự động.",
         )
-    _require_writing_renderer_lease(assignment)
+    return await asyncio.to_thread(
+        _save_draft_and_transition_sync,
+        assignment,
+        str(assignment_id),
+        student_id,
+        body.draft_text,
+        use_revision="base_updated_at" in body.model_fields_set,
+        base_updated_at=body.base_updated_at,
+    )
 
-    payload = {
-        "assignment_id": str(assignment_id),
-        "student_id":    student_id,
-        "draft_text":    body.draft_text,
-    }
+
+def _check_submit_writing_permission_sync(user_id: str, student_id: str) -> None:
+    if (not has_writing_permission(get_user_access_code_permissions(user_id))
+            and not student_has_writing_assignment(student_id)):
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Quyền Writing chưa được kích hoạt cho tài khoản này. "
+                "Liên hệ admin để được hỗ trợ."
+            ),
+        )
+
+
+def _read_draft_fallback_sync(assignment_id: str) -> tuple[str, list]:
+    saved_draft_text = ""
+    paste_events: list = []
     try:
-        if "base_updated_at" in body.model_fields_set:
-            # Off the event loop; the revision check keeps the order safe.
-            saved = await asyncio.to_thread(
-                _write_draft_revision, payload, body.base_updated_at,
-            )
-        else:
-            r = (
-                supabase_admin.table("writing_drafts")
-                .upsert(payload, on_conflict="assignment_id")
-                .execute()
-            )
-            saved = r.data[0] if r.data else None
-    except HTTPException:
-        raise
+        d = (
+            supabase_admin.table("writing_drafts")
+            .select("draft_text, paste_events")
+            .eq("assignment_id", assignment_id)
+            .limit(1)
+            .execute()
+        )
+        if d.data:
+            saved_draft_text = (d.data[0].get("draft_text") or "").strip()
+            paste_events = d.data[0].get("paste_events") or []
     except Exception as exc:
         logger.warning(
-            "[writing-student] draft upsert failed assignment=%s: %s",
+            "[writing-student] draft fallback fetch failed "
+            "assignment=%s: %s",
             assignment_id, exc,
         )
-        raise HTTPException(500, "Không lưu được bản nháp")
+    return saved_draft_text, paste_events
 
-    if not saved:
-        raise HTTPException(500, "Không lưu được bản nháp")
 
-    _refresh_writing_renderer_lease(str(assignment_id), student_id)
+def _claim_assignment_for_submit_sync(
+    *,
+    assignment_id: str,
+    student_id: str,
+    claim_payload: dict,
+):
+    claim_observed_at = datetime.now(timezone.utc).isoformat()
+    return (
+        supabase_admin.table("writing_assignments")
+        .update(claim_payload)
+        .eq("id", assignment_id)
+        .eq("student_id", student_id)
+        .in_("status", list(_ACTIVE_ASSIGNMENT_STATES))
+        .gt("renderer_affinity_expires_at", claim_observed_at)
+        .execute()
+    )
 
-    if assignment["status"] == "pending":
-        # Compare-and-set on `pending`: the status read above is stale after
-        # the awaited class gate, and a submit that committed meanwhile must
-        # never be flipped back to `in_progress`.
-        transitioned = None
-        try:
-            transitioned = (
-                supabase_admin.table("writing_assignments")
-                .update({"status": "in_progress"})
-                .eq("id", str(assignment_id))
-                .eq("status", "pending")
-                .execute()
-            )
-        except Exception as exc:
-            # Non-fatal — the draft is saved; status will move on
-            # the next save attempt.
-            logger.warning(
-                "[writing-student] auto-transition pending→in_progress "
-                "failed assignment=%s: %s",
-                assignment_id, exc,
-            )
-        if transitioned is not None and not transitioned.data:
-            fresh = await asyncio.to_thread(
-                _resolve_active_assignment, student_id, str(assignment_id),
-            )
-            if fresh["status"] not in _ACTIVE_ASSIGNMENT_STATES:
-                raise HTTPException(409, "Bài viết đã đổi trạng thái. Vui lòng tải lại.")
 
-    return saved
+def _handle_lost_submit_race_sync(
+    *,
+    assignment_id: str,
+    student_id: str,
+    request_id,
+    essay_text: str,
+) -> dict | None:
+    fresh = (
+        supabase_admin.table("writing_assignments")
+        .select(
+            "id, status, essay_id, student_submit_request_id, "
+            "student_submit_text_sha256, renderer_affinity, "
+            "renderer_affinity_claimed_at, renderer_affinity_expires_at"
+        )
+        .eq("id", assignment_id)
+        .eq("student_id", student_id)
+        .limit(1)
+        .execute()
+    )
+    if fresh.data:
+        replay = _replay_committed_submission(
+            fresh.data[0],
+            request_id=request_id,
+            explicit_essay_text=essay_text,
+        )
+        if replay is not None:
+            return replay
+        if fresh.data[0].get("status") in _ACTIVE_ASSIGNMENT_STATES:
+            _require_writing_renderer_lease(fresh.data[0])
+    cur = fresh.data[0]["status"] if fresh.data else "unknown"
+    raise HTTPException(
+        409,
+        f"Không thể nộp — trạng thái bài là '{cur}' "
+        f"(có thể đã được nộp ở tab khác).",
+    )
+
+
+def _delete_draft_best_effort_sync(assignment_id: str) -> None:
+    try:
+        (
+            supabase_admin.table("writing_drafts")
+            .delete()
+            .eq("assignment_id", assignment_id)
+            .execute()
+        )
+    except Exception as exc:
+        logger.warning(
+            "[writing-student] draft cleanup failed assignment=%s: %s",
+            assignment_id, exc,
+        )
+
+
+def _get_my_assignment_submission_sync(student_id: str, assignment_id: str, request_id: UUID) -> dict:
+    assignment = _resolve_active_assignment(student_id, assignment_id)
+    if assignment.get("status") in _ACTIVE_ASSIGNMENT_STATES:
+        raise HTTPException(404, "Chưa ghi nhận bài nộp cho yêu cầu này.")
+    receipt = _replay_committed_submission(
+        assignment,
+        request_id=request_id,
+        explicit_essay_text=None,
+    )
+    if receipt is None:  # defensive; active state returned above
+        raise HTTPException(404, "Chưa ghi nhận bài nộp cho yêu cầu này.")
+    return receipt
 
 
 @router.post("/my-assignments/{assignment_id}/submit")
@@ -2198,20 +2377,13 @@ async def submit_my_assignment(
     # both flows must pass the same check so neither becomes a backdoor.
     # WF entitlement bridge (c): OR having a writing assignment, consistent
     # with require_writing_permission so opening ≠ being able to submit.
-    if (not has_writing_permission(get_user_access_code_permissions(user_id))
-            and not student_has_writing_assignment(student_id)):
-        raise HTTPException(
-            status_code=403,
-            detail=(
-                "Quyền Writing chưa được kích hoạt cho tài khoản này. "
-                "Liên hệ admin để được hỗ trợ."
-            ),
-        )
+    await asyncio.to_thread(_check_submit_writing_permission_sync, user_id, student_id)
 
-    assignment = _resolve_active_assignment(student_id, str(assignment_id))
+    assignment = await asyncio.to_thread(_resolve_active_assignment, student_id, str(assignment_id))
 
     bind_owned_attempt(assignment)
-    replay = _replay_committed_submission(
+    replay = await asyncio.to_thread(
+        _replay_committed_submission,
         assignment,
         request_id=body.request_id,
         explicit_essay_text=body.essay_text,
@@ -2222,25 +2394,9 @@ async def submit_my_assignment(
     # Read draft + paste audit before checking AI_KILL_SWITCH or doing any writes
     # so we only report work_saved=True when the submitted text is already persisted.
     explicit_essay_text = (body.essay_text or "").strip() if body.essay_text else ""
-    saved_draft_text = ""
-    paste_events: list = []
-    try:
-        d = (
-            supabase_admin.table("writing_drafts")
-            .select("draft_text, paste_events")
-            .eq("assignment_id", str(assignment_id))
-            .limit(1)
-            .execute()
-        )
-        if d.data:
-            saved_draft_text = (d.data[0].get("draft_text") or "").strip()
-            paste_events = d.data[0].get("paste_events") or []
-    except Exception as exc:
-        logger.warning(
-            "[writing-student] draft fallback fetch failed "
-            "assignment=%s: %s",
-            assignment_id, exc,
-        )
+    saved_draft_text, paste_events = await asyncio.to_thread(
+        _read_draft_fallback_sync, str(assignment_id),
+    )
 
     essay_text = explicit_essay_text or saved_draft_text
     draft_persisted = (
@@ -2296,7 +2452,8 @@ async def submit_my_assignment(
     # below only handles the clean grading-bound submission.
     flags = detect_flags(essay_text)
     if flags:
-        return _persist_flagged_submission(
+        return await asyncio.to_thread(
+            _persist_flagged_submission,
             assignment_id    = assignment_id,
             assignment       = assignment,
             student_id       = student_id,
@@ -2332,7 +2489,9 @@ async def submit_my_assignment(
     # teaching from /instructor) into the instructor review queue by grading
     # them at the 'instructor' tier (see `_assignment_grading_tier`).
     # Admin writing tools/mass-code/self-practice → 'standard'.
-    grading_tier = _assignment_grading_tier({**assignment, "student_id": student_id})
+    grading_tier = await asyncio.to_thread(
+        _assignment_grading_tier, {**assignment, "student_id": student_id},
+    )
 
     # Sprint W-L3 — the AI pass DEPTH the teacher chose at assign time
     # (standard|deep). Used by `_grade_instructor` to pick _grade_standard vs
@@ -2349,7 +2508,8 @@ async def submit_my_assignment(
 
     # SAGA 1 — create the essay row with no grading job, no link.
     try:
-        row_info = essay_service.create_essay_row_only(
+        row_info = await asyncio.to_thread(
+            essay_service.create_essay_row_only,
             data={
                 "student_id":       student_id,
                 "task_type":        task_type,
@@ -2409,15 +2569,11 @@ async def submit_my_assignment(
                 "student_submit_request_id": str(body.request_id),
                 "student_submit_text_sha256": submit_text_sha256,
             })
-        claim_observed_at = datetime.now(timezone.utc).isoformat()
-        claim_resp = (
-            supabase_admin.table("writing_assignments")
-            .update(claim_payload)
-            .eq("id", str(assignment_id))
-            .eq("student_id", student_id)
-            .in_("status", list(_ACTIVE_ASSIGNMENT_STATES))
-            .gt("renderer_affinity_expires_at", claim_observed_at)
-            .execute()
+        claim_resp = await asyncio.to_thread(
+            _claim_assignment_for_submit_sync,
+            assignment_id=str(assignment_id),
+            student_id=student_id,
+            claim_payload=claim_payload,
         )
     except Exception as exc:
         # The UPDATE round-trip itself blew up — this may be a transient DB
@@ -2428,13 +2584,15 @@ async def submit_my_assignment(
             "essay=%s assignment=%s: %s",
             essay_id, assignment_id, exc,
         )
-        if not _recover_claim_after_transport_error(
+        recovered = await asyncio.to_thread(
+            _recover_claim_after_transport_error,
             assignment_id=assignment_id,
             student_id=student_id,
             essay_id=essay_id,
-        ):
+        )
+        if not recovered:
             await credits.release_if_open(credit_hold, "request_failed")
-            _rollback_orphan_essay(essay_id)
+            await asyncio.to_thread(_rollback_orphan_essay, essay_id)
             raise HTTPException(500, "Không nộp được bài. Vui lòng thử lại.")
         logger.warning(
             "[writing-student] recovered committed claim after transport "
@@ -2455,40 +2613,25 @@ async def submit_my_assignment(
             essay_id, assignment_id,
         )
         await credits.release_if_open(credit_hold, "request_failed")
-        _rollback_orphan_essay(essay_id)
+        await asyncio.to_thread(_rollback_orphan_essay, essay_id)
         try:
-            fresh = (
-                supabase_admin.table("writing_assignments")
-                .select(
-                    "id, status, essay_id, student_submit_request_id, "
-                    "student_submit_text_sha256, renderer_affinity, "
-                    "renderer_affinity_claimed_at, renderer_affinity_expires_at"
-                )
-                .eq("id", str(assignment_id))
-                .eq("student_id", student_id)
-                .limit(1)
-                .execute()
+            replay = await asyncio.to_thread(
+                _handle_lost_submit_race_sync,
+                assignment_id=str(assignment_id),
+                student_id=student_id,
+                request_id=body.request_id,
+                essay_text=essay_text,
             )
-            if fresh.data:
-                replay = _replay_committed_submission(
-                    fresh.data[0],
-                    request_id=body.request_id,
-                    explicit_essay_text=essay_text,
-                )
-                if replay is not None:
-                    return replay
-                if fresh.data[0].get("status") in _ACTIVE_ASSIGNMENT_STATES:
-                    _require_writing_renderer_lease(fresh.data[0])
-            cur = fresh.data[0]["status"] if fresh.data else "unknown"
+            if replay is not None:
+                return replay
         except HTTPException:
             raise
         except Exception:
-            cur = "unknown"
-        raise HTTPException(
-            409,
-            f"Không thể nộp — trạng thái bài là '{cur}' "
-            f"(có thể đã được nộp ở tab khác).",
-        )
+            raise HTTPException(
+                409,
+                "Không thể nộp — trạng thái bài là 'unknown' "
+                "(có thể đã được nộp ở tab khác).",
+            )
 
     # SAGA 3 — schedule grading AFTER the link is committed. Failure
     # here does NOT fail the request: assignment is correctly linked
@@ -2500,7 +2643,8 @@ async def submit_my_assignment(
     job_id  = None
     eta     = row_info.get("eta_seconds")
     try:
-        job_info = essay_service.schedule_grading_job(
+        job_info = await asyncio.to_thread(
+            essay_service.schedule_grading_job,
             essay_id       = essay_id,
             analysis_level = level,
             selected_model = essay_service.default_grading_model(level),
@@ -2529,18 +2673,7 @@ async def submit_my_assignment(
     # Delete the draft now that it's been promoted to an essay.
     # Best-effort — a stale draft after submit is recoverable, but
     # showing it in the dashboard would be confusing.
-    try:
-        (
-            supabase_admin.table("writing_drafts")
-            .delete()
-            .eq("assignment_id", str(assignment_id))
-            .execute()
-        )
-    except Exception as exc:
-        logger.warning(
-            "[writing-student] draft cleanup failed assignment=%s: %s",
-            assignment_id, exc,
-        )
+    await asyncio.to_thread(_delete_draft_best_effort_sync, str(assignment_id))
 
     return {
         "essay_id":      essay_id,
@@ -2560,20 +2693,37 @@ async def get_my_assignment_submission(
     student: dict = Depends(require_writing_permission),
 ):
     """Side-effect-free reconciliation for an ambiguous submit response."""
-    assignment = _resolve_active_assignment(student["id"], str(assignment_id))
-    if assignment.get("status") in _ACTIVE_ASSIGNMENT_STATES:
-        raise HTTPException(404, "Chưa ghi nhận bài nộp cho yêu cầu này.")
-    receipt = _replay_committed_submission(
-        assignment,
-        request_id=request_id,
-        explicit_essay_text=None,
+    return await asyncio.to_thread(
+        _get_my_assignment_submission_sync,
+        student["id"],
+        str(assignment_id),
+        request_id,
     )
-    if receipt is None:  # defensive; active state returned above
-        raise HTTPException(404, "Chưa ghi nhận bài nộp cho yêu cầu này.")
-    return receipt
 
 
 # ── Phase 2.3c-3 — IELTS-mode timer state ────────────────────────────
+
+
+def _get_timer_state_sync(student_id: str, assignment_id: str) -> dict:
+    r = (
+        supabase_admin.table("writing_assignments")
+        .select(
+            "status, is_timed, time_limit_minutes, started_at, auto_submitted, "
+            "renderer_affinity, renderer_affinity_claimed_at, renderer_affinity_expires_at"
+        )
+        .eq("id", assignment_id)
+        .eq("student_id", student_id)
+        .limit(1)
+        .execute()
+    )
+    if not r.data:
+        raise HTTPException(404, "Không tìm thấy bài được giao.")
+
+    row = r.data[0]
+    timer = _compute_timer_state(row)
+    timer["status"]         = row["status"]
+    timer["auto_submitted"] = bool(row.get("auto_submitted"))
+    return timer
 
 
 @router.get("/my-assignments/{assignment_id}/timer")
@@ -2598,27 +2748,7 @@ async def get_timer_state(
     fields (`status`, `auto_submitted`) the client uses to decide
     whether the form should still accept input at all.
     """
-    student_id = student["id"]
-
-    r = (
-        supabase_admin.table("writing_assignments")
-        .select(
-            "status, is_timed, time_limit_minutes, started_at, auto_submitted, "
-            "renderer_affinity, renderer_affinity_claimed_at, renderer_affinity_expires_at"
-        )
-        .eq("id", str(assignment_id))
-        .eq("student_id", student_id)
-        .limit(1)
-        .execute()
-    )
-    if not r.data:
-        raise HTTPException(404, "Không tìm thấy bài được giao.")
-
-    row = r.data[0]
-    timer = _compute_timer_state(row)
-    timer["status"]         = row["status"]
-    timer["auto_submitted"] = bool(row.get("auto_submitted"))
-    return timer
+    return await asyncio.to_thread(_get_timer_state_sync, student["id"], str(assignment_id))
 
 
 # ── Sprint 2.6.1 — explicit start trigger + paste-event log ──────────
@@ -2859,6 +2989,88 @@ async def get_my_writing_admission(
     return _writing_admission_payload(result)
 
 
+def _load_assignment_for_start_sync(student_id: str, assignment_id: str) -> dict:
+    r = (
+        supabase_admin.table("writing_assignments")
+        .select(
+            "status, is_timed, time_limit_minutes, started_at, auto_submitted, "
+            "renderer_affinity, renderer_affinity_claimed_at, renderer_affinity_expires_at, "
+            "cohort_id, submitted_at"
+        )
+        .eq("id", assignment_id)
+        .eq("student_id", student_id)
+        .limit(1)
+        .execute()
+    )
+    if not r.data:
+        raise HTTPException(404, "Không tìm thấy bài được giao.")
+    return r.data[0]
+
+
+def _transition_assignment_start_sync(
+    assignment_id: str,
+    student_id: str,
+    row: dict,
+    evidence_new_start: bool,
+) -> tuple[dict, bool]:
+    update_payload: dict = {}
+    if row["status"] == "pending":
+        update_payload["status"] = "in_progress"
+    if not row.get("started_at"):
+        update_payload["started_at"] = datetime.now(timezone.utc).isoformat()
+
+    if update_payload:
+        transition_observed_at = datetime.now(timezone.utc).isoformat()
+        try:
+            transition_query = (
+                supabase_admin.table("writing_assignments")
+                .update(update_payload)
+                .eq("id", assignment_id)
+                .eq("student_id", student_id)
+                .in_("status", list(_ACTIVE_ASSIGNMENT_STATES))
+                .gt("renderer_affinity_expires_at", transition_observed_at)
+            )
+            if "started_at" in update_payload:
+                # A competing native/baseline/legacy start may have committed
+                # since our SELECT. Never overwrite its first canonical clock.
+                transition_query = transition_query.is_("started_at", "null")
+            transition = transition_query.execute()
+        except Exception as exc:
+            logger.warning(
+                "[writing-student] start stamp failed assignment=%s: %s",
+                assignment_id, exc,
+            )
+            raise HTTPException(500, "Không thể bắt đầu bài viết") from exc
+
+        if not transition.data:
+            fresh = (
+                supabase_admin.table("writing_assignments")
+                .select(
+                    "status, is_timed, time_limit_minutes, started_at, auto_submitted, "
+                    "renderer_affinity, renderer_affinity_claimed_at, renderer_affinity_expires_at"
+                )
+                .eq("id", assignment_id)
+                .eq("student_id", student_id)
+                .limit(1)
+                .execute()
+            )
+            if not fresh.data:
+                raise HTTPException(404, "Không tìm thấy bài được giao.")
+            if fresh.data[0].get("status") in _ACTIVE_ASSIGNMENT_STATES:
+                _require_writing_renderer_lease(fresh.data[0])
+            if fresh.data[0].get("status") != "in_progress" or not fresh.data[0].get("started_at"):
+                raise HTTPException(409, "Bài viết đã đổi trạng thái. Vui lòng tải lại.")
+            row = fresh.data[0]
+            evidence_new_start = False
+        else:
+            # Use the returned canonical row, not a timestamp calculated from
+            # our earlier snapshot. Server-side triggers may also change it.
+            row.update(transition.data[0])
+
+    _refresh_writing_renderer_lease(assignment_id, student_id)
+    return row, evidence_new_start
+
+
 @router.post("/my-assignments/{assignment_id}/start", responses=MAINTENANCE_RESPONSES)
 @observe_operation("writing_assignment", "start", correlate_by=("assignment_id",))
 async def start_assignment(
@@ -2883,22 +3095,7 @@ async def start_assignment(
     countdown immediately without a follow-up GET.
     """
     student_id = student["id"]
-
-    r = (
-        supabase_admin.table("writing_assignments")
-        .select(
-            "status, is_timed, time_limit_minutes, started_at, auto_submitted, "
-            "renderer_affinity, renderer_affinity_claimed_at, renderer_affinity_expires_at, "
-            "cohort_id, submitted_at"
-        )
-        .eq("id", str(assignment_id))
-        .eq("student_id", student_id)
-        .limit(1)
-        .execute()
-    )
-    if not r.data:
-        raise HTTPException(404, "Không tìm thấy bài được giao.")
-    row = r.data[0]
+    row = await asyncio.to_thread(_load_assignment_for_start_sync, student_id, str(assignment_id))
 
     bind_owned_attempt({**row, "id": str(assignment_id), "student_id": student_id})
     evidence_new_start = row.get("status") == "pending" and not row.get("started_at")
@@ -2920,67 +3117,77 @@ async def start_assignment(
     if not row.get("started_at"):
         await ablock_new_work()
 
-    update_payload: dict = {}
-    if row["status"] == "pending":
-        update_payload["status"] = "in_progress"
-    if not row.get("started_at"):
-        update_payload["started_at"] = datetime.now(timezone.utc).isoformat()
-
-    if update_payload:
-        transition_observed_at = datetime.now(timezone.utc).isoformat()
-        try:
-            transition_query = (
-                supabase_admin.table("writing_assignments")
-                .update(update_payload)
-                .eq("id", str(assignment_id))
-                .eq("student_id", student_id)
-                .in_("status", list(_ACTIVE_ASSIGNMENT_STATES))
-                .gt("renderer_affinity_expires_at", transition_observed_at)
-            )
-            if "started_at" in update_payload:
-                # A competing native/baseline/legacy start may have committed
-                # since our SELECT. Never overwrite its first canonical clock.
-                transition_query = transition_query.is_("started_at", "null")
-            transition = transition_query.execute()
-        except Exception as exc:
-            logger.warning(
-                "[writing-student] start stamp failed assignment=%s: %s",
-                assignment_id, exc,
-            )
-            raise HTTPException(500, "Không thể bắt đầu bài viết") from exc
-
-        if not transition.data:
-            fresh = (
-                supabase_admin.table("writing_assignments")
-                .select(
-                    "status, is_timed, time_limit_minutes, started_at, auto_submitted, "
-                    "renderer_affinity, renderer_affinity_claimed_at, renderer_affinity_expires_at"
-                )
-                .eq("id", str(assignment_id))
-                .eq("student_id", student_id)
-                .limit(1)
-                .execute()
-            )
-            if not fresh.data:
-                raise HTTPException(404, "Không tìm thấy bài được giao.")
-            if fresh.data[0].get("status") in _ACTIVE_ASSIGNMENT_STATES:
-                _require_writing_renderer_lease(fresh.data[0])
-            if fresh.data[0].get("status") != "in_progress" or not fresh.data[0].get("started_at"):
-                raise HTTPException(409, "Bài viết đã đổi trạng thái. Vui lòng tải lại.")
-            row = fresh.data[0]
-            evidence_new_start = False
-        else:
-            # Use the returned canonical row, not a timestamp calculated from
-            # our earlier snapshot. Server-side triggers may also change it.
-            row.update(transition.data[0])
-
-    _refresh_writing_renderer_lease(str(assignment_id), student_id)
+    row, evidence_new_start = await asyncio.to_thread(
+        _transition_assignment_start_sync,
+        str(assignment_id),
+        student_id,
+        row,
+        evidence_new_start,
+    )
 
     bind_owned_attempt({**row, "id": str(assignment_id), "student_id": student_id}, started=evidence_new_start)
     timer = _compute_timer_state(row)
     timer["status"]         = row["status"]
     timer["auto_submitted"] = bool(row.get("auto_submitted"))
     return {"started": True, "timer": timer}
+
+
+def _log_paste_sync(student_id: str, assignment_id: str, char_count: int, blocked: bool) -> dict:
+    a_resp = (
+        supabase_admin.table("writing_assignments")
+        .select(
+            "id, status, renderer_affinity, renderer_affinity_claimed_at, "
+            "renderer_affinity_expires_at"
+        )
+        .eq("id", assignment_id)
+        .eq("student_id", student_id)
+        .limit(1)
+        .execute()
+    )
+    if not a_resp.data:
+        raise HTTPException(404, "Không tìm thấy bài được giao.")
+    if a_resp.data[0]["status"] not in _ACTIVE_ASSIGNMENT_STATES:
+        # No point logging pastes against a submitted/delivered row.
+        raise HTTPException(
+            409,
+            f"Không thể log paste — trạng thái bài là '{a_resp.data[0]['status']}'.",
+        )
+    _require_writing_renderer_lease(a_resp.data[0])
+
+    event = {
+        "at":         datetime.now(timezone.utc).isoformat(),
+        "char_count": char_count,
+        "blocked":    bool(blocked),
+    }
+
+    try:
+        rpc_resp = supabase_admin.rpc(
+            "append_paste_event",
+            {
+                "p_assignment_id": assignment_id,
+                "p_student_id":    student_id,
+                "p_event":         event,
+            },
+        ).execute()
+    except Exception as exc:
+        logger.warning(
+            "[writing-student] paste-log rpc failed assignment=%s: %s",
+            assignment_id, exc,
+        )
+        raise HTTPException(500, "Không log được sự kiện paste")
+
+    # The RPC returns the new total event count as a scalar — older
+    # supabase-py clients wrap it in `data` as the raw value, newer
+    # ones surface a list. Handle both shapes defensively.
+    raw = getattr(rpc_resp, "data", None)
+    if isinstance(raw, list) and raw:
+        total = int(raw[0]) if raw[0] is not None else 0
+    elif isinstance(raw, (int, float)):
+        total = int(raw)
+    else:
+        total = 0
+    _refresh_writing_renderer_lease(assignment_id, student_id)
+    return {"logged": True, "total_events": total}
 
 
 @router.post("/my-assignments/{assignment_id}/paste-log")
@@ -3006,63 +3213,13 @@ async def log_paste(
     explicit student_id filter on the assignment lookup so a paste
     log for someone else's assignment 404s instead of leaking.
     """
-    student_id = student["id"]
-
-    a_resp = (
-        supabase_admin.table("writing_assignments")
-        .select(
-            "id, status, renderer_affinity, renderer_affinity_claimed_at, "
-            "renderer_affinity_expires_at"
-        )
-        .eq("id", str(assignment_id))
-        .eq("student_id", student_id)
-        .limit(1)
-        .execute()
+    return await asyncio.to_thread(
+        _log_paste_sync,
+        student["id"],
+        str(assignment_id),
+        body.char_count,
+        body.blocked,
     )
-    if not a_resp.data:
-        raise HTTPException(404, "Không tìm thấy bài được giao.")
-    if a_resp.data[0]["status"] not in _ACTIVE_ASSIGNMENT_STATES:
-        # No point logging pastes against a submitted/delivered row.
-        raise HTTPException(
-            409,
-            f"Không thể log paste — trạng thái bài là '{a_resp.data[0]['status']}'.",
-        )
-    _require_writing_renderer_lease(a_resp.data[0])
-
-    event = {
-        "at":         datetime.now(timezone.utc).isoformat(),
-        "char_count": body.char_count,
-        "blocked":    bool(body.blocked),
-    }
-
-    try:
-        rpc_resp = supabase_admin.rpc(
-            "append_paste_event",
-            {
-                "p_assignment_id": str(assignment_id),
-                "p_student_id":    student_id,
-                "p_event":         event,
-            },
-        ).execute()
-    except Exception as exc:
-        logger.warning(
-            "[writing-student] paste-log rpc failed assignment=%s: %s",
-            assignment_id, exc,
-        )
-        raise HTTPException(500, "Không log được sự kiện paste")
-
-    # The RPC returns the new total event count as a scalar — older
-    # supabase-py clients wrap it in `data` as the raw value, newer
-    # ones surface a list. Handle both shapes defensively.
-    raw = getattr(rpc_resp, "data", None)
-    if isinstance(raw, list) and raw:
-        total = int(raw[0]) if raw[0] is not None else 0
-    elif isinstance(raw, (int, float)):
-        total = int(raw)
-    else:
-        total = 0
-    _refresh_writing_renderer_lease(str(assignment_id), student_id)
-    return {"logged": True, "total_events": total}
 
 
 # ── Phase 2.3c-2 — extract text from .docx / .txt upload ─────────────

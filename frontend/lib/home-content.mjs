@@ -64,10 +64,10 @@ export function homeCourseView(item) {
  * policy the data does not hold are not here; the questions about registering
  * or about a course page are left out while public commerce is off, because
  * they would point to pages that answer 404.
- * @param {{ commerce: boolean, writingSamples?: number | null, speakingTotal?: number | null }} opts
+ * @param {{ commerce: boolean, writingSamples?: number | null, writingGuides?: number | null, speakingTotal?: number | null }} opts
  * @returns {{ q: string, a: string }[]}
  */
-export function homeFaqs({ commerce, writingSamples = null, speakingTotal = null }) {
+export function homeFaqs({ commerce, writingSamples = null, writingGuides = null, speakingTotal = null }) {
   const registration = [
     {
       q: 'Đăng ký khoá học thế nào?',
@@ -84,7 +84,7 @@ export function homeFaqs({ commerce, writingSamples = null, speakingTotal = null
   ];
   const trialItems = [
     ...(positive(writingSamples) ? ['bài mẫu Writing (mỗi đề ba bài 7.5, 7.0 và 6.0)'] : []),
-    'kiến thức Writing',
+    ...(writingGuides === 0 ? [] : ['kiến thức Writing']),
     ...(speakingTotal === 0 ? [] : ['đề Speaking có câu trả lời mẫu']),
     'ngữ pháp và từ vựng',
   ];

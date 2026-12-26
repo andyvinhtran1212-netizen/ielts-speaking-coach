@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/admin/ai", tags=["admin", "admin-ai"])
 
-WindowParam = Literal["today", "7d", "30d"]
+WindowParam = Literal["today", "7d", "30d", "1h"]
 
 
 def _client():
