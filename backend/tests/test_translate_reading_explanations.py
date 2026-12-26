@@ -411,3 +411,30 @@ def test_difficulty_and_max_passages_select_whole_foundation_passages():
 def test_max_passages_must_be_positive(tmp_path):
     with pytest.raises(SystemExit):
         script.parse_args(["--input", "x", "--out", str(tmp_path / "o"), "--dry-run", "--max-passages", "0"])
+
+
+@pytest.mark.parametrize("english", [
+    "Paragraph D says the invented architect Gaudí worked by hand, so the statement does not match.",
+    "The passage names Nguyễn as the inventor of the sample machine, which contradicts the statement.",
+])
+def test_an_accented_name_does_not_make_english_vietnamese(english):
+    row = {"id": "r1", "mock_protected": False, "explanation": english}
+    assert script.skip_reason(row) is None
+    assert "not_vietnamese" in script.check_translation(english, english)
+
+
+def test_vietnamese_quoting_an_english_sentence_is_still_vietnamese():
+    text = 'Đoạn B viết "the sample engine was built in the old harbour before the bridge opened", nên câu này đúng.'
+    assert script.skip_reason({"id": "r1", "mock_protected": False, "explanation": text}) == "already_vietnamese"
+
+
+@pytest.mark.parametrize("ending", ["The answer is B.", "The match is B.", "The answer: B.", "The correct choice must be B."])
+def test_a_one_letter_answer_after_a_linking_word_is_required(ending):
+    source = f"Paragraph C describes the sample engine. {ending}"
+    assert "answer_missing:B" in script.check_translation(source, "Đoạn C tả động cơ mẫu. Đáp án là D.", "B")
+    assert "answer_missing:B" not in script.check_translation(source, "Đoạn C tả động cơ mẫu. Đáp án là B.", "B")
+
+
+def test_the_article_a_after_a_linking_word_is_not_an_answer():
+    assert "answer_missing:A" not in script.check_translation(
+        "The answer is a sample engine in the harbour.", "Đáp án là một động cơ mẫu ở bến cảng.", "A")

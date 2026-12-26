@@ -85,6 +85,8 @@ _QUOTED = re.compile(r'"([^"\n]{2,})"|\u201c([^\u201d\n]{2,})\u201d')
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
 _ANSWER_TOKEN = re.compile(r"^(?:TRUE|FALSE|NOT GIVEN|YES|NO|[A-Z]|[ivxlcdm]+)$", re.IGNORECASE)
 
+# Share of words carrying a Vietnamese mark. Vietnamese prose stays above it even while quoting an English sentence.
+VI_WORD_SHARE = 0.15
 LENGTH_RATIO_RANGE = (0.6, 3.0)
 
 SYSTEM_PROMPT = """\
@@ -119,8 +121,11 @@ def load_rows(path: Path) -> list[dict[str, Any]]:
 
 
 def has_vietnamese(text: str | None) -> bool:
+    """Written in Vietnamese, not English with an accented name ("Gaudí", "Nguyễn")."""
     # NFC first: decomposed text (base letter + combining mark) would slip past.
-    return bool(text and _VI_DIACRITICS.search(unicodedata.normalize("NFC", text)))
+    words = re.findall(r"[^\W\d_]+", unicodedata.normalize("NFC", text or ""))
+    marked = sum(1 for word in words if _VI_DIACRITICS.search(word))
+    return bool(words) and marked / len(words) >= VI_WORD_SHARE
 
 
 def skip_reason(row: dict[str, Any]) -> str | None:
@@ -232,11 +237,12 @@ def _standalone(text: str, token: str) -> bool:
 
 def _answer_named_in(source: str, token: str) -> bool:
     """The English text names this answer label. A one-letter label counts only
-    as "(B)", "option B", "paragraph B" and the like, never the article "A"."""
+    as "(B)", "option B", "the match is B" and the like, never the article "A"."""
     if len(token) > 1:
         return _standalone(source, token)
     return bool(re.search(
-        rf"(?:\(|\b(?i:option|options|paragraph|paragraphs|answer|choice|letter|section)\s+){re.escape(token)}(?![A-Za-z])",
+        rf"(?:\(|\b(?i:options?|paragraphs?|answer|match|choice|letter|section)(?:\s+(?i:is|was|must be|should be)|:)?\s+)"
+        rf"{re.escape(token)}(?![A-Za-z])",
         source,
     ))
 
