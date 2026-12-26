@@ -7,6 +7,7 @@ Prefix: /api/vocabulary/bank
 """
 
 import asyncio
+import contextlib
 import csv
 import hashlib
 import io
@@ -36,6 +37,31 @@ from services.mastery import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/vocabulary/bank", tags=["vocabulary-bank"])
+
+
+# ── Per-user mutation lock (self-cleaning refcount, mirrors auth._claim_followup_lock) ──
+
+_vocab_user_locks_guard = threading.Lock()
+_vocab_user_locks: dict[str, tuple[threading.Lock, int]] = {}
+
+
+@contextlib.contextmanager
+def _vocab_user_lock(user_id: str):
+    key = str(user_id)
+    with _vocab_user_locks_guard:
+        lock, waiters = _vocab_user_locks.get(key, (threading.Lock(), 0))
+        _vocab_user_locks[key] = (lock, waiters + 1)
+    lock.acquire()
+    try:
+        yield
+    finally:
+        lock.release()
+        with _vocab_user_locks_guard:
+            cur_lock, cur_waiters = _vocab_user_locks[key]
+            if cur_waiters <= 1:
+                _vocab_user_locks.pop(key, None)
+            else:
+                _vocab_user_locks[key] = (cur_lock, cur_waiters - 1)
 
 
 # ── User-scoped Supabase client (enforces RLS) ────────────────────────────────
@@ -558,25 +584,35 @@ def _confirm_pending_sync(user_id: str, authorization: str | None, vocab_id: str
     token = _token_from_header(authorization)
     sb = _user_sb(token)
 
-    # Ownership + pending gate — 404 if the row isn't owned by the
-    # caller OR isn't currently pending. The pending check prevents a
-    # double-confirm from racing the auto-commit cleanup.
-    existing = (
-        sb.table("user_vocabulary")
-        .select("id")
-        .eq("id", vocab_id)
-        .eq("user_id", user_id)
-        .eq("is_pending", True)
-        .limit(1)
-        .execute()
-    )
-    if not existing.data:
-        raise HTTPException(404, "Pending vocab entry not found")
+    with _vocab_user_lock(user_id):
+        # Ownership + pending gate — 404 if the row isn't owned by the
+        # caller OR isn't currently pending. The pending check prevents a
+        # double-confirm from racing the auto-commit cleanup.
+        existing = (
+            sb.table("user_vocabulary")
+            .select("id")
+            .eq("id", vocab_id)
+            .eq("user_id", user_id)
+            .eq("is_pending", True)
+            .limit(1)
+            .execute()
+        )
+        if not existing.data:
+            raise HTTPException(404, "Pending vocab entry not found")
 
-    sb.table("user_vocabulary").update({
-        "is_pending": False,
-        "pending_created_at": None,
-    }).eq("id", vocab_id).execute()
+        updated = (
+            sb.table("user_vocabulary")
+            .update({
+                "is_pending": False,
+                "pending_created_at": None,
+            })
+            .eq("id", vocab_id)
+            .eq("user_id", user_id)
+            .eq("is_pending", True)
+            .execute()
+        )
+        if not updated.data:
+            raise HTTPException(404, "Pending vocab entry not found")
 
     _fire_event("vocab_pending_confirmed", {"vocab_id": vocab_id}, user_id)
     return {"ok": True, "vocab_id": vocab_id}
@@ -613,32 +649,42 @@ def _drop_pending_sync(user_id: str, authorization: str | None, vocab_id: str) -
     token = _token_from_header(authorization)
     sb = _user_sb(token)
 
-    existing = (
-        sb.table("user_vocabulary")
-        .select("id")
-        .eq("id", vocab_id)
-        .eq("user_id", user_id)
-        .eq("is_pending", True)
-        .limit(1)
-        .execute()
-    )
-    if not existing.data:
-        raise HTTPException(404, "Pending vocab entry not found")
+    with _vocab_user_lock(user_id):
+        existing = (
+            sb.table("user_vocabulary")
+            .select("id")
+            .eq("id", vocab_id)
+            .eq("user_id", user_id)
+            .eq("is_pending", True)
+            .limit(1)
+            .execute()
+        )
+        if not existing.data:
+            raise HTTPException(404, "Pending vocab entry not found")
 
-    # Archive AND clear pending flags so the row exits both surfaces
-    # in one write. is_pending stays true would leave a phantom row
-    # invisible everywhere; flipping it false plus is_archived=true
-    # is the clean exit.
-    sb.table("user_vocabulary").update({
-        "is_archived": True,
-        "is_pending": False,
-        "pending_created_at": None,
-    }).eq("id", vocab_id).execute()
+        # Archive AND clear pending flags so the row exits both surfaces
+        # in one write. is_pending stays true would leave a phantom row
+        # invisible everywhere; flipping it false plus is_archived=true
+        # is the clean exit.
+        updated = (
+            sb.table("user_vocabulary")
+            .update({
+                "is_archived": True,
+                "is_pending": False,
+                "pending_created_at": None,
+            })
+            .eq("id", vocab_id)
+            .eq("user_id", user_id)
+            .eq("is_pending", True)
+            .execute()
+        )
+        if not updated.data:
+            raise HTTPException(404, "Pending vocab entry not found")
 
-    # Sprint 10.7 — cascade to associated D1 questions. A pending row
-    # shouldn't have D1 questions yet (Phase 1 generation runs on
-    # confirm, not on capture) but the cascade is cheap + idempotent.
-    _cascade_d1_questions_is_active(sb, vocab_id, is_active=False)
+        # Sprint 10.7 — cascade to associated D1 questions. A pending row
+        # shouldn't have D1 questions yet (Phase 1 generation runs on
+        # confirm, not on capture) but the cascade is cheap + idempotent.
+        _cascade_d1_questions_is_active(sb, vocab_id, is_active=False)
 
     _fire_event("vocab_pending_dropped", {"vocab_id": vocab_id}, user_id)
     return {"ok": True, "vocab_id": vocab_id}
@@ -725,29 +771,37 @@ def _restore_vocab_sync(user_id: str, authorization: str | None, vocab_id: str) 
     token = _token_from_header(authorization)
     sb = _user_sb(token)
 
-    existing = (
-        sb.table("user_vocabulary")
-        .select("id, is_archived")
-        .eq("id", vocab_id)
-        .eq("user_id", user_id)
-        .limit(1)
-        .execute()
-    )
+    with _vocab_user_lock(user_id):
+        existing = (
+            sb.table("user_vocabulary")
+            .select("id, is_archived")
+            .eq("id", vocab_id)
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+        )
 
-    if not existing.data:
-        raise HTTPException(404, "Vocab entry not found")
+        if not existing.data:
+            raise HTTPException(404, "Vocab entry not found")
 
-    if not existing.data[0].get("is_archived"):
-        # Idempotent: restoring an already-alive row is a no-op success.
-        return {"ok": True, "vocab_id": vocab_id, "already_alive": True}
+        if not existing.data[0].get("is_archived"):
+            # Idempotent: restoring an already-alive row is a no-op success.
+            return {"ok": True, "vocab_id": vocab_id, "already_alive": True}
 
-    sb.table("user_vocabulary").update(
-        {"is_archived": False}
-    ).eq("id", vocab_id).execute()
+        updated = (
+            sb.table("user_vocabulary")
+            .update({"is_archived": False})
+            .eq("id", vocab_id)
+            .eq("user_id", user_id)
+            .eq("is_archived", True)
+            .execute()
+        )
+        if not updated.data:
+            return {"ok": True, "vocab_id": vocab_id, "already_alive": True}
 
-    # Sprint 10.7 — reverse cascade: reactivate associated D1 questions
-    # so the user can practise the restored vocab again.
-    _cascade_d1_questions_is_active(sb, vocab_id, is_active=True)
+        # Sprint 10.7 — reverse cascade: reactivate associated D1 questions
+        # so the user can practise the restored vocab again.
+        _cascade_d1_questions_is_active(sb, vocab_id, is_active=True)
 
     _fire_event("vocab_restored", {"vocab_id": vocab_id}, user_id)
     return {"ok": True, "vocab_id": vocab_id}
@@ -1482,30 +1536,37 @@ def _archive_vocab_sync(user_id: str, authorization: str | None, vocab_id: str) 
     token = _token_from_header(authorization)
     sb = _user_sb(token)
 
-    # Sprint 10.4: pending rows are reachable only via /pending/{id}/drop,
-    # not DELETE — keeps the two surfaces independent so the user can't
-    # accidentally archive a pending item from the bank UI (where it
-    # shouldn't be visible anyway).
-    existing = (
-        sb.table("user_vocabulary")
-        .select("id")
-        .eq("id", vocab_id)
-        .eq("user_id", user_id)
-        .eq("is_pending", False)
-        .limit(1)
-        .execute()
-    )
+    with _vocab_user_lock(user_id):
+        # Sprint 10.4: pending rows are reachable only via /pending/{id}/drop,
+        # not DELETE — keeps the two surfaces independent so the user can't
+        # accidentally archive a pending item from the bank UI (where it
+        # shouldn't be visible anyway).
+        existing = (
+            sb.table("user_vocabulary")
+            .select("id")
+            .eq("id", vocab_id)
+            .eq("user_id", user_id)
+            .eq("is_pending", False)
+            .limit(1)
+            .execute()
+        )
 
-    if not existing.data:
-        raise HTTPException(404, "Vocab entry not found")
+        if not existing.data:
+            raise HTTPException(404, "Vocab entry not found")
 
-    sb.table("user_vocabulary").update(
-        {"is_archived": True}
-    ).eq("id", vocab_id).execute()
-
-    # Sprint 10.7 — cascade to associated D1 questions so the session
-    # endpoint never serves a question whose source vocab is archived.
-    _cascade_d1_questions_is_active(sb, vocab_id, is_active=False)
+        updated = (
+            sb.table("user_vocabulary")
+            .update({"is_archived": True})
+            .eq("id", vocab_id)
+            .eq("user_id", user_id)
+            .eq("is_pending", False)
+            .eq("is_archived", False)
+            .execute()
+        )
+        if updated.data:
+            # Sprint 10.7 — cascade to associated D1 questions so the session
+            # endpoint never serves a question whose source vocab is archived.
+            _cascade_d1_questions_is_active(sb, vocab_id, is_active=False)
 
     return {"ok": True}
 
@@ -1634,59 +1695,67 @@ def _accept_suggestion_sync(
     token = _token_from_header(authorization)
     sb = _user_sb(token)
 
-    # Sprint 10.4: pending items reachable only via /pending endpoints.
-    existing = (
-        sb.table("user_vocabulary")
-        .select("id, source_type")
-        .eq("id", vocab_id)
-        .eq("user_id", user_id)
-        .eq("is_pending", False)
-        .limit(1)
-        .execute()
-    )
-
-    if not existing.data:
-        raise HTTPException(404, "Vocab entry not found")
-
-    current_source = existing.data[0].get("source_type")
-    promoted = False
-
-    if current_source == "upgrade_suggested":
-        sb.table("user_vocabulary").update(
-            {"source_type": "manual"}
-        ).eq("id", vocab_id).execute()
-        promoted = True
-    elif current_source == "manual":
-        # Idempotent: already-promoted rows skip the update but still get
-        # the optional flashcard add below — useful when a previous accept
-        # promoted but failed to enroll the card and the user retries.
-        promoted = False
-    else:
-        # `used_well` / `needs_review` are AI verdicts the user shouldn't
-        # overwrite via an "accept" gesture.
-        raise HTTPException(
-            409,
-            f"Cannot accept entry with source_type={current_source!r}; only 'upgrade_suggested' is promotable",
+    with _vocab_user_lock(user_id):
+        # Sprint 10.4: pending items reachable only via /pending endpoints.
+        existing = (
+            sb.table("user_vocabulary")
+            .select("id, source_type")
+            .eq("id", vocab_id)
+            .eq("user_id", user_id)
+            .eq("is_pending", False)
+            .limit(1)
+            .execute()
         )
 
-    flashcard_added = False
-    stack_id: str | None = None
-    stack_name: str | None = None
-    if add_to_default_stack:
-        with _accept_stack_lock_for(user_id):
-            stack_id = _ensure_default_accept_stack(sb, user_id)
-            if stack_id:
-                flashcard_added = _add_card_if_absent(sb, stack_id, vocab_id)
-                if flashcard_added:
-                    stack_name = DEFAULT_ACCEPT_STACK_NAME
-                else:
-                    stack_id = None  # don't return a stack_id we couldn't write to
+        if not existing.data:
+            raise HTTPException(404, "Vocab entry not found")
 
-    _fire_event("vocab_suggestion_accepted", {
-        "vocab_id":        vocab_id,
-        "promoted":        promoted,
-        "flashcard_added": flashcard_added,
-    }, user_id)
+        current_source = existing.data[0].get("source_type")
+        promoted = False
+
+        if current_source == "upgrade_suggested":
+            updated = (
+                sb.table("user_vocabulary")
+                .update({"source_type": "manual"})
+                .eq("id", vocab_id)
+                .eq("user_id", user_id)
+                .eq("is_pending", False)
+                .eq("source_type", "upgrade_suggested")
+                .execute()
+            )
+            promoted = bool(updated.data)
+        elif current_source == "manual":
+            # Idempotent: already-promoted rows skip the update but still get
+            # the optional flashcard add below — useful when a previous accept
+            # promoted but failed to enroll the card and the user retries.
+            promoted = False
+        else:
+            # `used_well` / `needs_review` are AI verdicts the user shouldn't
+            # overwrite via an "accept" gesture.
+            raise HTTPException(
+                409,
+                f"Cannot accept entry with source_type={current_source!r}; only 'upgrade_suggested' is promotable",
+            )
+
+        flashcard_added = False
+        stack_id: str | None = None
+        stack_name: str | None = None
+        if add_to_default_stack:
+            with _accept_stack_lock_for(user_id):
+                stack_id = _ensure_default_accept_stack(sb, user_id)
+                if stack_id:
+                    flashcard_added = _add_card_if_absent(sb, stack_id, vocab_id)
+                    if flashcard_added:
+                        stack_name = DEFAULT_ACCEPT_STACK_NAME
+                    else:
+                        stack_id = None  # don't return a stack_id we couldn't write to
+
+    if promoted or flashcard_added:
+        _fire_event("vocab_suggestion_accepted", {
+            "vocab_id":        vocab_id,
+            "promoted":        promoted,
+            "flashcard_added": flashcard_added,
+        }, user_id)
 
     return {
         "ok":              True,
@@ -1736,60 +1805,68 @@ def _mark_vocab_fixed_sync(
     token = _token_from_header(authorization)
     sb = _user_sb(token)
 
-    # Sprint 10.4: pending items reachable only via /pending endpoints.
-    existing = (
-        sb.table("user_vocabulary")
-        .select("id, source_type")
-        .eq("id", vocab_id)
-        .eq("user_id", user_id)
-        .eq("is_pending", False)
-        .limit(1)
-        .execute()
-    )
-
-    if not existing.data:
-        raise HTTPException(404, "Vocab entry not found")
-
-    current_source = existing.data[0].get("source_type")
-    promoted = False
-
-    if current_source == "needs_review":
-        sb.table("user_vocabulary").update(
-            {"source_type": "manual"}
-        ).eq("id", vocab_id).execute()
-        promoted = True
-    elif current_source == "manual":
-        # Idempotent retry: row was already promoted on a prior call but the
-        # flashcard write may have failed — let the second half run again.
-        promoted = False
-    else:
-        # `used_well` / `upgrade_suggested` use the /accept endpoint or
-        # already represent a "no fix needed" verdict, so reject 409 to
-        # keep the two flows symmetric and reduce the chance of a misuse
-        # silently flipping a non-needs_review row.
-        raise HTTPException(
-            409,
-            f"Cannot mark-fixed entry with source_type={current_source!r}; only 'needs_review' is promotable here",
+    with _vocab_user_lock(user_id):
+        # Sprint 10.4: pending items reachable only via /pending endpoints.
+        existing = (
+            sb.table("user_vocabulary")
+            .select("id, source_type")
+            .eq("id", vocab_id)
+            .eq("user_id", user_id)
+            .eq("is_pending", False)
+            .limit(1)
+            .execute()
         )
 
-    flashcard_added = False
-    stack_id: str | None = None
-    stack_name: str | None = None
-    if add_to_default_stack:
-        with _accept_stack_lock_for(user_id):
-            stack_id = _ensure_default_accept_stack(sb, user_id)
-            if stack_id:
-                flashcard_added = _add_card_if_absent(sb, stack_id, vocab_id)
-                if flashcard_added:
-                    stack_name = DEFAULT_ACCEPT_STACK_NAME
-                else:
-                    stack_id = None
+        if not existing.data:
+            raise HTTPException(404, "Vocab entry not found")
 
-    _fire_event("vocab_marked_fixed", {
-        "vocab_id":        vocab_id,
-        "promoted":        promoted,
-        "flashcard_added": flashcard_added,
-    }, user_id)
+        current_source = existing.data[0].get("source_type")
+        promoted = False
+
+        if current_source == "needs_review":
+            updated = (
+                sb.table("user_vocabulary")
+                .update({"source_type": "manual"})
+                .eq("id", vocab_id)
+                .eq("user_id", user_id)
+                .eq("is_pending", False)
+                .eq("source_type", "needs_review")
+                .execute()
+            )
+            promoted = bool(updated.data)
+        elif current_source == "manual":
+            # Idempotent retry: row was already promoted on a prior call but the
+            # flashcard write may have failed — let the second half run again.
+            promoted = False
+        else:
+            # `used_well` / `upgrade_suggested` use the /accept endpoint or
+            # already represent a "no fix needed" verdict, so reject 409 to
+            # keep the two flows symmetric and reduce the chance of a misuse
+            # silently flipping a non-needs_review row.
+            raise HTTPException(
+                409,
+                f"Cannot mark-fixed entry with source_type={current_source!r}; only 'needs_review' is promotable here",
+            )
+
+        flashcard_added = False
+        stack_id: str | None = None
+        stack_name: str | None = None
+        if add_to_default_stack:
+            with _accept_stack_lock_for(user_id):
+                stack_id = _ensure_default_accept_stack(sb, user_id)
+                if stack_id:
+                    flashcard_added = _add_card_if_absent(sb, stack_id, vocab_id)
+                    if flashcard_added:
+                        stack_name = DEFAULT_ACCEPT_STACK_NAME
+                    else:
+                        stack_id = None
+
+    if promoted or flashcard_added:
+        _fire_event("vocab_marked_fixed", {
+            "vocab_id":        vocab_id,
+            "promoted":        promoted,
+            "flashcard_added": flashcard_added,
+        }, user_id)
 
     return {
         "ok":              True,
@@ -1835,26 +1912,35 @@ def _skip_vocab_sync(user_id: str, authorization: str | None, vocab_id: str) -> 
     token = _token_from_header(authorization)
     sb = _user_sb(token)
 
-    # Sprint 10.4: pending items reachable only via /pending endpoints.
-    existing = (
-        sb.table("user_vocabulary")
-        .select("id, is_skipped")
-        .eq("id", vocab_id)
-        .eq("user_id", user_id)
-        .eq("is_pending", False)
-        .limit(1)
-        .execute()
-    )
+    with _vocab_user_lock(user_id):
+        # Sprint 10.4: pending items reachable only via /pending endpoints.
+        existing = (
+            sb.table("user_vocabulary")
+            .select("id, is_skipped")
+            .eq("id", vocab_id)
+            .eq("user_id", user_id)
+            .eq("is_pending", False)
+            .limit(1)
+            .execute()
+        )
 
-    if not existing.data:
-        raise HTTPException(404, "Vocab entry not found")
+        if not existing.data:
+            raise HTTPException(404, "Vocab entry not found")
 
-    if existing.data[0].get("is_skipped"):
-        return {"ok": True, "vocab_id": vocab_id, "already_skipped": True}
+        if existing.data[0].get("is_skipped"):
+            return {"ok": True, "vocab_id": vocab_id, "already_skipped": True}
 
-    sb.table("user_vocabulary").update(
-        {"is_skipped": True}
-    ).eq("id", vocab_id).execute()
+        updated = (
+            sb.table("user_vocabulary")
+            .update({"is_skipped": True})
+            .eq("id", vocab_id)
+            .eq("user_id", user_id)
+            .eq("is_pending", False)
+            .eq("is_skipped", False)
+            .execute()
+        )
+        if not updated.data:
+            return {"ok": True, "vocab_id": vocab_id, "already_skipped": True}
 
     _fire_event("vocab_skipped", {"vocab_id": vocab_id}, user_id)
 
@@ -1884,31 +1970,40 @@ def _report_false_positive_sync(
     token = _token_from_header(authorization)
     sb = _user_sb(token)
 
-    # Sprint 10.4: pending items reachable only via /pending endpoints.
-    existing = (
-        sb.table("user_vocabulary")
-        .select("id")
-        .eq("id", vocab_id)
-        .eq("user_id", user_id)
-        .eq("is_pending", False)
-        .limit(1)
-        .execute()
-    )
+    with _vocab_user_lock(user_id):
+        # Sprint 10.4: pending items reachable only via /pending endpoints.
+        existing = (
+            sb.table("user_vocabulary")
+            .select("id")
+            .eq("id", vocab_id)
+            .eq("user_id", user_id)
+            .eq("is_pending", False)
+            .limit(1)
+            .execute()
+        )
 
-    if not existing.data:
-        raise HTTPException(404, "Vocab entry not found")
+        if not existing.data:
+            raise HTTPException(404, "Vocab entry not found")
 
-    _fire_event("vocab_fp_reported", {
-        "vocab_id": vocab_id,
-        "reason": body.reason,
-    }, user_id)
+        updated = (
+            sb.table("user_vocabulary")
+            .update({"is_archived": True})
+            .eq("id", vocab_id)
+            .eq("user_id", user_id)
+            .eq("is_pending", False)
+            .eq("is_archived", False)
+            .execute()
+        )
+        changed = bool(updated.data)
+        if changed:
+            # Sprint 10.7 — cascade to associated D1 questions.
+            _cascade_d1_questions_is_active(sb, vocab_id, is_active=False)
 
-    sb.table("user_vocabulary").update(
-        {"is_archived": True}
-    ).eq("id", vocab_id).execute()
-
-    # Sprint 10.7 — cascade to associated D1 questions.
-    _cascade_d1_questions_is_active(sb, vocab_id, is_active=False)
+    if changed:
+        _fire_event("vocab_fp_reported", {
+            "vocab_id": vocab_id,
+            "reason": body.reason,
+        }, user_id)
 
     return {"ok": True}
 

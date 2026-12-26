@@ -487,3 +487,78 @@ def test_accept_stack_lock_pool_is_fixed_size():
     for i in range(5000):
         assert id(vb._accept_stack_lock_for(f"user-{i}")) in pool_ids
     assert vb._accept_stack_lock_for("same-user") is vb._accept_stack_lock_for("same-user")
+
+
+def test_concurrent_confirm_pending_and_report_serialize_with_cas(monkeypatch):
+    from fastapi import HTTPException
+    from routers import vocabulary_bank as vb
+
+    # 1. confirm_pending race: exactly 1 succeeds, 1 returns 404, 1 event fired.
+    store = _base_store(is_pending=True)
+    events: list[str] = []
+    read_barrier = threading.Barrier(2, timeout=0.25)
+
+    def _on_select(q):
+        if q.table_name == "user_vocabulary" and q._update is None:
+            try:
+                read_barrier.wait()
+            except threading.BrokenBarrierError:
+                pass
+
+    _patch_common(monkeypatch, vb, store, on_execute=_on_select)
+    monkeypatch.setattr(vb, "_fire_event", lambda name, *_a, **_kw: events.append(name))
+
+    outcomes: list[int] = []
+    out_lock = threading.Lock()
+
+    def _confirm():
+        try:
+            vb._confirm_pending_sync(USER_ID, "Bearer tok", VOCAB_ID)
+            code = 200
+        except HTTPException as exc:
+            code = exc.status_code
+        with out_lock:
+            outcomes.append(code)
+
+    t1 = threading.Thread(target=_confirm)
+    t2 = threading.Thread(target=_confirm)
+    t1.start(); t2.start()
+    t1.join(timeout=10.0); t2.join(timeout=10.0)
+
+    assert sorted(outcomes) == [200, 404]
+    assert events == ["vocab_pending_confirmed"]
+    assert vb._vocab_user_locks == {}
+
+    # 2. report_false_positive race: idempotent 200, event fired exactly once.
+    store2 = _base_store(is_pending=False, is_archived=False)
+    events2: list[str] = []
+    cascades: list[bool] = []
+    read_barrier2 = threading.Barrier(2, timeout=0.25)
+
+    def _on_select2(q):
+        if q.table_name == "user_vocabulary" and q._update is None:
+            try:
+                read_barrier2.wait()
+            except threading.BrokenBarrierError:
+                pass
+
+    _patch_common(monkeypatch, vb, store2, on_execute=_on_select2)
+    monkeypatch.setattr(vb, "_fire_event", lambda name, *_a, **_kw: events2.append(name))
+    monkeypatch.setattr(vb, "_cascade_d1_questions_is_active", lambda _sb, _vid, *, is_active: cascades.append(is_active))
+
+    results2: list[dict] = []
+
+    def _report():
+        out = vb._report_false_positive_sync(USER_ID, "Bearer tok", VOCAB_ID, vb.VocabFPReportRequest(reason="wrong"))
+        with out_lock:
+            results2.append(out)
+
+    t3 = threading.Thread(target=_report)
+    t4 = threading.Thread(target=_report)
+    t3.start(); t4.start()
+    t3.join(timeout=10.0); t4.join(timeout=10.0)
+
+    assert results2 == [{"ok": True}, {"ok": True}]
+    assert events2 == ["vocab_fp_reported"]
+    assert cascades == [False]
+    assert vb._vocab_user_locks == {}
