@@ -573,3 +573,115 @@ describe('item 1255: Back, then Forward', () => {
     expect(field(b)).toMatchObject({ disabled: false, value: 'alpha beta' });
   });
 });
+
+describe('1122: answers the server could not take go up by themselves', () => {
+  const type = (tab: ReturnType<typeof within>, q: number, value: string) => fireEvent.change(tab.getByLabelText(`Answer ${q}`), { target: { value } });
+  const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const see = async (state: 'hidden' | 'visible') => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(50); });
+  };
+  afterEach(() => { delete (document as any).visibilityState; });
+
+  it.each([['room', true], ['old page', false]])('%s: the server is well again and nobody presses Retry', async (_name, examRoom) => {
+    const { tab } = await mountTab(examRoom);
+    server.failNextPatchStatus = 503;
+    type(tab, 1, 'alpha'); type(tab, 2, 'beta');
+    await pass(60_000);
+    expect(server.answers.size).toBe(0);
+    server.failNextPatchStatus = null;
+    await pass(20_000);
+    expect([...server.answers].sort()).toEqual([[1, 'alpha'], [2, 'beta']]);
+  });
+
+  it.each([['room', true], ['old page', false]])('%s: a hidden page sends the answer just typed at once, and only once', async (_name, examRoom) => {
+    const { tab } = await mountTab(examRoom);
+    type(tab, 1, 'alpha');
+    await see('hidden');
+    expect(server.patchCalls).toEqual([{ q_num: 1, user_answer: 'alpha' }]);
+    expect(api.patchWith.mock.calls.at(-1)![3].keepalive).toBeFalsy();
+    await see('visible');
+    await pass(3000);
+    expect(server.patchCalls).toHaveLength(1);
+  });
+
+  /** Another tab takes the right without asking (no Web Locks: a stale heartbeat). */
+  const tokenKey = 'exam-room:writer:listening:att-guard-1';
+  async function openWithToken(examRoom: boolean) {
+    delete (navigator as any).locks;
+    return mountTab(examRoom);
+  }
+  const otherTabWrites = () => { localStorage.setItem(tokenKey, JSON.stringify({ tabId: 'other', at: Date.now() })); };
+
+  it('old page: a tab that lost the right sends nothing and does not call the answer saved; it goes up when the right is back', async () => {
+    const { tab, container } = await openWithToken(false);
+    server.failNextPatchStatus = 503;
+    type(tab, 1, 'alpha');
+    await pass(8000);
+    otherTabWrites();
+    server.failNextPatchStatus = null;
+    server.patchCalls.length = 0;
+    const beat = setInterval(otherTabWrites, 1000);
+    await pass(40_000);
+    await see('hidden'); await see('visible');
+    expect(server.patchCalls).toEqual([]);
+    expect(container.querySelector('.ft-unsaved-note')?.textContent).toMatch(/1/);
+    clearInterval(beat);
+    localStorage.removeItem(tokenKey);
+    fireEvent.click(tab.getByRole('button', { name: EXAM_ROOM_STRINGS_EN.useThisTab }));
+    await pass(1500);
+    expect((tab.getByLabelText('Answer 1') as HTMLInputElement).value).toBe('alpha');
+    expect(server.answers.get(1)).toBe('alpha');
+  });
+
+  it('room: an unsaved answer waits while the right is away and goes up as soon as it is back', async () => {
+    const { tab } = await openWithToken(true);
+    server.failNextPatchStatus = 503;
+    type(tab, 1, 'alpha');
+    await pass(8000);
+    otherTabWrites();
+    const beat = setInterval(otherTabWrites, 500);
+    await pass(3000);
+    server.failNextPatchStatus = null;
+    await pass(40_000);
+    expect(server.answers.size).toBe(0);
+    clearInterval(beat);
+    localStorage.removeItem(tokenKey);
+    fireEvent.click(tab.getByRole('button', { name: EXAM_ROOM_STRINGS_EN.useThisTab }));
+    await pass(500); await pass(500);
+    expect([...server.answers]).toEqual([[1, 'alpha']]);
+  });
+
+  it.each([['room', true], ['old page', false]])('%s: stops for every answer once one says the learner is signed out', async (_name, examRoom) => {
+    const { tab } = await mountTab(examRoom);
+    server.failNextPatchStatus = 503;
+    type(tab, 1, 'alpha');
+    await pass(8000);
+    server.failNextPatchStatus = 401;
+    type(tab, 2, 'beta');
+    await pass(1000);
+    server.patchCalls.length = 0;
+    api.patchWith.mockClear();
+    await pass(60_000);
+    expect(api.patchWith).not.toHaveBeenCalled();
+  });
+
+  it('old page: an answer the other tab changed meanwhile is not overwritten', async () => {
+    const { tab, container } = await openWithToken(false);
+    server.failNextPatchStatus = 503;
+    type(tab, 1, 'alpha'); type(tab, 2, 'mine');
+    await pass(8000);
+    otherTabWrites();
+    const beat = setInterval(otherTabWrites, 1000);
+    await pass(3000);
+    server.failNextPatchStatus = null;
+    server.answers.set(1, 'theirs');
+    clearInterval(beat);
+    localStorage.removeItem(tokenKey);
+    fireEvent.click(tab.getByRole('button', { name: EXAM_ROOM_STRINGS_EN.useThisTab }));
+    await pass(1500);
+    expect((tab.getByLabelText('Answer 1') as HTMLInputElement).value).toBe('theirs');
+    expect([...server.answers].sort()).toEqual([[1, 'theirs'], [2, 'mine']]);
+    expect(container.querySelector('.ft-unsaved-note')).toBeNull();
+  });
+});

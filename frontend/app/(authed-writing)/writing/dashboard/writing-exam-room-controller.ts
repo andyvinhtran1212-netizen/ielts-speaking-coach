@@ -8,6 +8,7 @@
 import { boundedExamSave, EXAM_READ_DEADLINE_MS } from '@/lib/exam-save-deadline.mjs';
 import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
 import { coreOperationHeaders, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
+import { SLOW_RETRY_MS } from '@/lib/exam-slow-retry.mjs';
 import { saveDraftRevision } from '@/lib/writing-draft-queue.mjs';
 import {
   applyChoice, askAfterSubmit, countWords, decideRecovery, isUsableCopy, verifyLocalCopy,
@@ -156,6 +157,9 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
   // ---- save queue (FR-007) ----------------------------------------------
   const queue = createSaveQueue({
     getText: () => text,
+    slowRetryMs: SLOW_RETRY_MS,
+    canSlowRetry: () => live() && writeRight && snap.session === 'active' && !submitting && !snap.locked
+      && !snap.recovery && !snap.readOnly && snap.outcome !== 'confirmed',
     // `draft_changed`: only this save lost its turn. The assignment is still open, so it can be tried again.
     isFatal: (err) => (err as any)?.code !== 'draft_changed' && [401, 403, 409, 410].includes(errorStatus(err) ?? 0),
     send: async (value: string) => {
@@ -517,6 +521,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     window.removeEventListener('online', onOnline);
     window.removeEventListener('offline', onOffline);
     window.removeEventListener('pagehide', onPageHide);
+    document.removeEventListener('visibilitychange', onVisible);
     unregisterDraftSaver();
     try {
       const url = new URL(window.location.href);
@@ -542,10 +547,12 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     }
   };
   const onOffline = () => publish({ online: false });
+  const onVisible = () => { if (document.visibilityState === 'visible') queue.retrySlowNow(); };
   const onPageHide = () => { if (snap.outcome !== 'confirmed') flushCopy(); };
   window.addEventListener('online', onOnline);
   window.addEventListener('offline', onOffline);
   window.addEventListener('pagehide', onPageHide);
+  document.addEventListener('visibilitychange', onVisible);
   // ENROLL-0060 FR-052 / EXAMWRITE-0068 FR-008: displacement or shell session-expiry
   // can fire saveAllDrafts() inside the 1s coalesce window before our own 401 runs.
   const unregisterDraftSaver = registerDraftSaver(() => {

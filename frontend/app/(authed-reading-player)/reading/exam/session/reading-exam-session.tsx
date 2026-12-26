@@ -6,6 +6,7 @@ import { ClassLateNote } from '@/components/learner/class-late-note';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { boundedExamSave, EXAM_READ_DEADLINE_MS, EXAM_SUBMIT_DEADLINE_MS } from '@/lib/exam-save-deadline.mjs';
 import { createClockWatch } from '@/lib/clock-jump.mjs';
+import { SLOW_RETRY_MS } from '@/lib/exam-slow-retry.mjs';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
 import { anonymousReadingScope, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
 import { startErrorMessage } from '@/lib/class-start-error.mjs';
@@ -1397,23 +1398,42 @@ export function ReadingExamSession() {
   useEffect(() => {
     coordinatorRef.current?.dispose?.();
     if (!attempt || phase === 'results' || phase === 'sealed') return undefined;
-    const coordinator = createReadingSaveCoordinator({ save: roomOn ? saveAnswerRoom : saveAnswerTracked });
+    const innerSave = roomOn ? saveAnswerRoom : saveAnswerTracked;
+    let signedOut = false;
+    const save: typeof innerSave = async (qNum, value, options) => {
+      try {
+        const reply = await innerSave(qNum, value, options);
+        signedOut = false;
+        return reply;
+      } catch (caught: any) {
+        if (caught?.status === 401) signedOut = true;
+        throw caught;
+      }
+    };
+    const coordinator = createReadingSaveCoordinator({
+      save,
+      slowRetryMs: SLOW_RETRY_MS,
+      canSlowRetry: () => !signedOut && !submittingRef.current && !collectionFrozenRef.current
+        && phaseRef.current === 'inprogress' && submitOutcomeRef.current === 'idle'
+        && (!guardedRef.current || canWriteRef.current)
+        && closedAttemptIdRef.current !== attempt.attempt_id,
+    });
     coordinator.seed(answersRef.current);
     const unsubscribe = coordinator.subscribe((snapshot: SaveState) => setSaveStates(new Map(snapshot)));
     coordinatorRef.current = coordinator;
     const flushPage = () => { void coordinator.flush({ keepalive: true }); };
-    const flushHidden = () => { if (document.visibilityState === 'hidden') flushPage(); };
+    const onVisibility = () => { if (document.visibilityState === 'hidden') flushPage(); else coordinator.retrySlowNow(); };
     const retryOnline = () => coordinator.retryFailed();
     window.addEventListener('pagehide', flushPage);
     window.addEventListener('online', retryOnline);
-    document.addEventListener('visibilitychange', flushHidden);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       flushPage();
       unsubscribe();
       coordinator.dispose();
       window.removeEventListener('pagehide', flushPage);
       window.removeEventListener('online', retryOnline);
-      document.removeEventListener('visibilitychange', flushHidden);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [attempt?.attempt_id, phase === 'results' || phase === 'sealed', roomOn, saveAnswerRoom, saveAnswerTracked]);
 

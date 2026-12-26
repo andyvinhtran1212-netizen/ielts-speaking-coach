@@ -1032,3 +1032,48 @@ describe('1119: a confirmed essay is never reported as unsaved', () => {
     expect(saved()?.text).toBe('Bài vừa sửa.');
   });
 });
+
+describe('1122: a draft the server could not take goes up by itself', () => {
+  const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  async function failed() {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    api.patchWith.mockRejectedValue(Object.assign(new Error('x'), { status: 503 }));
+    const controller = setup({ server: 'Bài cũ.' });
+    await writable();
+    fireEvent.change(area(), { target: { value: 'Bài vừa sửa.' } });
+    await pass(20_000);
+    expect(controller.getSnapshot().save).toBe('failed');
+    api.patchWith.mockClear();
+    return controller;
+  }
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('once the server is well, without pressing anything', async () => {
+    const controller = await failed();
+    await pass(60_000);
+    expect(controller.getSnapshot().save).toBe('failed');
+    api.patchWith.mockResolvedValue({ assignment_id: A });
+    await pass(20_000);
+    expect(controller.getSnapshot().save).toBe('saved');
+    expect(api.patchWith.mock.calls.at(-1)![1].draft_text).toBe('Bài vừa sửa.');
+  });
+
+  it('at once when the page is seen again', async () => {
+    const controller = await failed();
+    api.patchWith.mockResolvedValue({ assignment_id: A });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(100); });
+    expect(controller.getSnapshot().save).toBe('saved');
+  });
+
+  it('not from a tab that lost the right, nor while a submit is waiting for its answer', async () => {
+    const controller = await failed();
+    await act(async () => { controller.setWriteRight(false); });
+    await pass(60_000);
+    expect(api.patchWith).not.toHaveBeenCalled();
+    await act(async () => { controller.setWriteRight(true); });
+    api.postWith.mockImplementation(() => new Promise(() => {}));
+    await act(async () => { void controller.submit(); await vi.advanceTimersByTimeAsync(60_000); });
+    expect(controller.getSnapshot().outcome).toBe('submitting');
+    expect(api.patchWith).not.toHaveBeenCalled();
+  });
+});

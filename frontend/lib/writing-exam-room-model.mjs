@@ -3,6 +3,7 @@
 // Writing exam-room branch. No DOM, no network, no timers of their own beyond
 // the ones the caller injects, so each rule is covered by `node --test`.
 
+import { createSlowRetryTimer, isTransientSaveError } from './exam-slow-retry.mjs';
 import { localCopyKey, UNTIMED_TTL_MS } from './exam-room/local-copy.mjs';
 import { isUsableCopy } from './writing-draft-recovery.mjs';
 import { clearLocalDraft, keepLocalDraft, readLocalDraft } from './writing-local-draft.mjs';
@@ -73,14 +74,17 @@ export function clockLabel(at) {
  *   clearTimer?: (id: unknown) => void,
  *   delays?: number[],
  *   initialAcked?: string | null,
- * }} options
+ *   slowRetryMs?: number,
+ *   canSlowRetry?: () => boolean,
+ *   random?: () => number,
+ * }} options `slowRetryMs`: after `delays` run out on a passing failure, keep trying at this beat (off by default).
  */
 export function createSaveQueue(options) {
   const {
     send, getText, onChange = () => {}, onAck = () => {}, onFatal = () => {},
     isFatal = () => false, now = () => Date.now(),
     setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (id) => clearTimeout(/** @type {any} */ (id)),
-    delays = [2000, 4000, 8000],
+    delays = [2000, 4000, 8000], slowRetryMs = 0, canSlowRetry = () => true, random = Math.random,
   } = options;
   /** @type {SaveQueueState} */
   let state = { phase: 'idle', ackedText: options.initialAcked ?? null, ackedAt: null, attempts: 0 };
@@ -89,6 +93,8 @@ export function createSaveQueue(options) {
   let stopped = false;
   /** @type {unknown} */
   let retryTimer = null;
+  // The last save failed for a passing reason, so sending the box again can help.
+  let passing = false;
   /** @type {Array<() => void>} */
   let idleWaiters = [];
 
@@ -103,12 +109,20 @@ export function createSaveQueue(options) {
     list.forEach((fn) => fn());
   };
 
-  async function run() {
+  // Does not hold `whenIdle()` between beats. The phase stays `failed` while it
+  // tries, so the save line does not flicker and "Thử lưu lại" still works.
+  const slow = createSlowRetryTimer({
+    intervalMs: slowRetryMs, canRun: canSlowRetry, setTimer, clearTimer, now, random,
+    hasWork: () => state.phase === 'failed' && passing && !inFlight && getText() !== state.ackedText,
+    run: () => run(true),
+  });
+
+  async function run(quiet = false) {
     if (stopped) return;
     inFlight = true;
     waiting = false;
     const text = getText();
-    publish({ phase: state.attempts > 0 ? 'retrying' : 'saving' });
+    if (!quiet) publish({ phase: state.attempts > 0 ? 'retrying' : 'saving' });
     try {
       await send(text);
       const at = now();
@@ -119,6 +133,7 @@ export function createSaveQueue(options) {
     } catch (err) {
       inFlight = false;
       if (stopped) return;
+      passing = isTransientSaveError(err);
       if (isFatal(err)) {
         waiting = false;
         publish({ phase: 'failed' });
@@ -130,6 +145,7 @@ export function createSaveQueue(options) {
       } else {
         waiting = false;
         publish({ phase: 'failed' });
+        slow.arm();
       }
     }
     settleIdle();
@@ -160,8 +176,11 @@ export function createSaveQueue(options) {
       if (!inFlight && !waiting && retryTimer == null) return Promise.resolve();
       return new Promise((resolve) => { idleWaiters.push(() => resolve(undefined)); });
     },
+    /** The page is looked at again: a waiting slow try runs now. */
+    retrySlowNow: slow.beatNow,
     stop() {
       stopped = true;
+      slow.stop();
       if (retryTimer != null) { clearTimer(retryTimer); retryTimer = null; }
       const list = idleWaiters;
       idleWaiters = [];

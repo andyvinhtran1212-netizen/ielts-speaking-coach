@@ -364,7 +364,6 @@ describe('native Listening test route contract', () => {
     assert.match(page, /audio\.ended \|\| audioEnded/);
     assert.match(page, /Resume/);
     assert.match(page, /flushPage = \(\) => \{ void coordinator\.flush\(\{ keepalive: true \}\); \}/);
-    assert.match(page, /flushHidden = \(\) => \{ if \(document\.visibilityState === 'hidden'\) void coordinator\.flush\(\); \}/);
   });
 
   test('summarizes the completed test before sending answer detail to review', () => {

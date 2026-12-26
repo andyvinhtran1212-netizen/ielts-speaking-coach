@@ -7,6 +7,7 @@ import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, u
 import { ClassLateNote } from '@/components/learner/class-late-note';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { boundedExamFlush, boundedExamSave, EXAM_PRE_SUBMIT_DEADLINE_MS, EXAM_READ_DEADLINE_MS, EXAM_SUBMIT_DEADLINE_MS } from '@/lib/exam-save-deadline.mjs';
+import { SLOW_RETRY_MS } from '@/lib/exam-slow-retry.mjs';
 import { normalizeTextSize, TEXT_SIZE_STORAGE_KEY, type ListeningTextSize } from '@/lib/listening-text-size.mjs';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
 import { coreOperationRequest } from '@/lib/core-operation-intent.mjs';
@@ -1451,9 +1452,12 @@ export function ListeningTestSession() {
       saveRereadRef.current = { attemptId: attempt.attempt_id, promise };
       return promise;
     };
+    const canWriteHere = () => (examRoomRef.current ? canWriteRef.current : nonRoomCanPersistRef.current());
+    let signedOut = false;
     const trackedSave = async (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
       if (closedElsewhereRef.current) return null;
-      if (!examRoomRef.current && !nonRoomCanPersistRef.current()) return null;
+      // A tab without the write right sends nothing, and the answer stays unsaved: it is sent when the right comes back.
+      if (!examRoomRef.current && !nonRoomCanPersistRef.current()) throw Object.assign(new Error('This tab no longer holds the write right.'), { status: 423 });
       // No lock, no save: the answer stays unsent and goes out once this tab may write again.
       if (examRoomRef.current && !tabRightRef.current) throw new TypeError('tab-not-writer');
       if (triedSaveAtRef.current === null) triedSaveAtRef.current = Date.now();
@@ -1463,6 +1467,7 @@ export function ListeningTestSession() {
         const over = () => { savesOnTheWayRef.current.delete(request); };
         request.then(over, over);
         const reply: any = await request;
+        signedOut = false;
         if (!examRoomRef.current) { if (value) ackedRef.current.set(qNum, value); else ackedRef.current.delete(qNum); }
         if (active && !closedElsewhereRef.current) {
           serverHasOneRef.current = true;
@@ -1470,13 +1475,20 @@ export function ListeningTestSession() {
         }
         return reply;
       } catch (caught: any) {
+        if (Number(caught?.status) === 401) signedOut = true;
         if (active && Number(caught?.status) === 422) {
           await handleSave422(caught);
         }
         throw caught;
       }
     };
-    coordinator = createListeningSaveCoordinator({ save: trackedSave });
+    coordinator = createListeningSaveCoordinator({
+      save: trackedSave,
+      slowRetryMs: SLOW_RETRY_MS,
+      canSlowRetry: () => !signedOut && canWriteHere() && !closedElsewhereRef.current && !collectionFrozenRef.current
+        && !nonRoomSubmittingRef.current && phaseRef.current === 'inprogress'
+        && (!examRoomRef.current || leaseStateRef.current === 'ready'),
+    });
     coordinator.seed(answersRef.current);
     if (!examRoom && ackedForRef.current !== attempt.attempt_id) {
       ackedForRef.current = attempt.attempt_id;
@@ -1496,22 +1508,26 @@ export function ListeningTestSession() {
       for (const { q, value } of replayRef.current) coordinator.update(Number(q), value);
       replayRef.current = [];
     }
+    if (!examRoom && ackedForRef.current !== attempt.attempt_id) {
+      ackedForRef.current = attempt.attempt_id;
+      ackedRef.current = new Map(answersRef.current);
+    }
     const unsubscribe = coordinator.subscribe((snapshot: SaveMap) => setSaveStates(new Map(snapshot)));
     coordinatorRef.current = coordinator;
     const flushPage = () => { void coordinator.flush({ keepalive: true }); };
     // A hidden tab is still alive: reuse/await the interactive chain instead of
     // duplicating its writes. Only a real pagehide needs the unload keepalive.
-    const flushHidden = () => { if (document.visibilityState === 'hidden') void coordinator.flush(); };
+    const onVisibility = () => { if (document.visibilityState === 'hidden') void coordinator.flush(); else coordinator.retrySlowNow(); };
     const retryOnline = () => { if (!closedElsewhereRef.current && (examRoomRef.current || nonRoomCanPersistRef.current())) coordinator.retryFailed(); };
     window.addEventListener('pagehide', flushPage);
     window.addEventListener('online', retryOnline);
-    document.addEventListener('visibilitychange', flushHidden);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       active = false;
       flushPage(); unsubscribe(); coordinator.dispose();
       window.removeEventListener('pagehide', flushPage);
       window.removeEventListener('online', retryOnline);
-      document.removeEventListener('visibilitychange', flushHidden);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [attempt?.attempt_id, phase === 'results' || phase === 'sealed', saveAnswer, examRoom, saveAnswerInRoom]);
 
@@ -2631,6 +2647,8 @@ export function ListeningTestSession() {
     ackedRef.current = new Map(server);
     answersRef.current = next; setAnswers(new Map(next));
     coordinatorRef.current?.seed?.(next);
+    // An unsaved answer that lost to the server must not go up later with the slow retry.
+    for (const q of coordinatorRef.current?.snapshot?.().keys() ?? []) coordinatorRef.current.discard(q);
     for (const q of keep) coordinatorRef.current?.update(q, next.get(q) ?? '');
   }, []);
 
@@ -2700,6 +2718,8 @@ export function ListeningTestSession() {
       if (back && leaseBusyRef.current) leaseAgainRef.current = true;
       void applyLease(true); return;
     }
+    // Without a server lease nothing is asked again: what was refused meanwhile goes up now.
+    if (back && !leaseRef.current.guarded) coordinatorRef.current?.retryFailed?.();
     // The learner pressed "Use this tab" (or "Reload"): the tab that wrote meanwhile holds the server's
     // lease, whether or not this one was told, so ask for it now. A lease lost while the
     // tab kept its lock went to another device: that one is only taken back by a press (FR-005).
@@ -2850,6 +2870,8 @@ export function ListeningTestSession() {
   });
   nonRoomCanEditRef.current = nonRoomTabGuard.canEdit;
   nonRoomCanPersistRef.current = nonRoomTabGuard.canPersist;
+  // Answers refused while another tab held the right are sent once this tab writes again.
+  useEffect(() => { if (!examRoom && nonRoomTabGuard.canEdit) coordinatorRef.current?.retryFailed?.(); }, [examRoom, nonRoomTabGuard.canEdit]);
   nonRoomCanSubmitRef.current = nonRoomTabGuard.canSubmit;
   stopNonRoomTabGuardRef.current = nonRoomTabGuard.stopNow;
 

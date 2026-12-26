@@ -1,5 +1,6 @@
 import { corePlayerUrl } from './core-player-affinity.mjs';
 import { boundedExamSave, boundedExamFlush } from './exam-save-deadline.mjs';
+import { createSlowResend, isTransientSaveError } from './exam-slow-retry.mjs';
 
 const RETRY_DELAYS = Object.freeze([400, 1200, 3000]);
 const LISTENING_ORIGINS = new Set(['full', 'mini', 'drill', 'practice', 'mock', 'my-class']);
@@ -331,12 +332,7 @@ export function listeningDictationHref(testId, classItem = null) {
   return `/core-player/launch?surface=listening_dictation&test_id=${encodeURIComponent(requiredText(testId, 'missing-listening-test'))}${classItem ? `&class_item=${encodeURIComponent(classItem)}` : ''}`;
 }
 
-export function isRetriableListeningSave(error) {
-  if (!error) return false;
-  const status = Number(error.status);
-  return error.status === undefined || error.status === null
-    || [408, 425, 429].includes(status) || status >= 500;
-}
+export const isRetriableListeningSave = isTransientSaveError;
 
 export function createListeningSaveCoordinator({
   save,
@@ -346,6 +342,10 @@ export function createListeningSaveCoordinator({
   flushTimeoutMs = 20000,
   setTimer = setTimeout,
   clearTimer = clearTimeout,
+  slowRetryMs = 0,
+  canSlowRetry = () => true,
+  now = () => Date.now(),
+  random = Math.random,
 }) {
   if (typeof save !== 'function') throw new TypeError('save must be a function');
   const values = new Map();
@@ -402,7 +402,15 @@ export function createListeningSaveCoordinator({
     }
   };
 
-  async function persist(qNum, generation, attempt = 0, keepalive = false) {
+  // Off unless `slowRetryMs` is given. The question stays `failed` while it is
+  // tried, so the save line does not flicker and Retry still works.
+  const slow = createSlowResend({
+    slowRetryMs, canSlowRetry, batchSize: 1, setTimer, clearTimer, now, random,
+    isWaiting: (qNum) => statuses.get(qNum) === 'failed' && !inflight.has(qNum),
+    send: (qNum, onError) => persist(qNum, generations.get(qNum), retryDelays.length, false, onError),
+  });
+
+  async function persist(qNum, generation, attempt = 0, keepalive = false, onError = undefined) {
     if (disposed || generations.get(qNum) !== generation) return null;
     cancelTimer(retryTimers, qNum);
     needsConfirmAfterOlder.delete(qNum);
@@ -425,10 +433,12 @@ export function createListeningSaveCoordinator({
         setStatus(qNum, 'pending');
       } else if (generations.get(qNum) === generation) {
         confirmedGenerations.set(qNum, generation);
+        slow.forget(qNum);
         setStatus(qNum, null);
       }
       return result;
     } catch (error) {
+      onError?.(error);
       if (disposed || generations.get(qNum) !== generation || confirmedGenerations.get(qNum) === generation) return null;
       if (!keepalive && isRetriableListeningSave(error) && attempt < retryDelays.length) {
         setStatus(qNum, 'retrying');
@@ -443,6 +453,7 @@ export function createListeningSaveCoordinator({
         });
       }
       setStatus(qNum, 'failed');
+      slow.failed(qNum, error);
       return null;
     } finally {
       if (inflight.get(qNum) === promise) inflight.delete(qNum);
@@ -457,6 +468,7 @@ export function createListeningSaveCoordinator({
     if (disposed) return;
     const normalizedQ = Number(qNum);
     values.set(normalizedQ, String(value ?? ''));
+    slow.forget(normalizedQ);
     const generation = (generations.get(normalizedQ) || 0) + 1;
     generations.set(normalizedQ, generation);
     needsConfirmAfterOlder.delete(normalizedQ);
@@ -507,6 +519,16 @@ export function createListeningSaveCoordinator({
     }
   }
 
+  /** Drops an unsaved answer without sending it (another tab changed the question). */
+  function discard(qNum) {
+    cancelTimer(debounceTimers, qNum);
+    cancelTimer(retryTimers, qNum);
+    generations.set(qNum, (generations.get(qNum) || 0) + 1);
+    needsConfirmAfterOlder.delete(qNum);
+    slow.forget(qNum);
+    setStatus(qNum, null);
+  }
+
   function seed(seedValues) {
     values.clear();
     for (const [qNum, value] of seedValues || []) values.set(Number(qNum), String(value ?? ''));
@@ -529,6 +551,7 @@ export function createListeningSaveCoordinator({
 
   function dispose() {
     disposed = true;
+    slow.stop();
     for (const handle of debounceTimers.values()) clearTimer(handle);
     for (const qNum of retryTimers.keys()) cancelTimer(retryTimers, qNum);
     debounceTimers.clear();
@@ -537,7 +560,7 @@ export function createListeningSaveCoordinator({
     listeners.clear();
   }
 
-  return { update, flush, retryFailed, seed, restoreFailed, subscribe, snapshot, dispose };
+  return { update, flush, retryFailed, seed, discard, restoreFailed, subscribe, snapshot, dispose, retrySlowNow: slow.beatNow };
 }
 
 function positiveInteger(value, fallback) {

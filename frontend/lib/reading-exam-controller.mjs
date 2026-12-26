@@ -1,4 +1,5 @@
 import { boundedExamSave, boundedExamFlush } from './exam-save-deadline.mjs';
+import { createSlowResend, isTransientSaveError } from './exam-slow-retry.mjs';
 
 const RETRY_DELAYS = Object.freeze([400, 1200, 3000]);
 export const READING_RENDERER_AFFINITY_PROTOCOL = Object.freeze({
@@ -357,12 +358,7 @@ export function readingLibraryHref(from, sittingId = null) {
   return '/reading/test';
 }
 
-export function isRetriableReadingSave(error) {
-  if (!error) return false;
-  const status = Number(error.status);
-  return error.status === undefined || error.status === null
-    || [408, 425, 429].includes(status) || status >= 500;
-}
+export const isRetriableReadingSave = isTransientSaveError;
 
 export function createReadingSaveCoordinator({
   save,
@@ -372,6 +368,10 @@ export function createReadingSaveCoordinator({
   flushTimeoutMs = 20000,
   setTimer = setTimeout,
   clearTimer = clearTimeout,
+  slowRetryMs = 0,
+  canSlowRetry = () => true,
+  now = () => Date.now(),
+  random = Math.random,
 }) {
   if (typeof save !== 'function') throw new TypeError('save must be a function');
   const values = new Map();
@@ -421,7 +421,15 @@ export function createReadingSaveCoordinator({
     return null;
   };
 
-  async function persist(qNum, generation, attempt = 0, keepalive = false) {
+  // Off unless `slowRetryMs` is given. The question stays `failed` while it is
+  // tried, so the save line does not flicker and Retry still works.
+  const slow = createSlowResend({
+    slowRetryMs, canSlowRetry, batchSize: 5, setTimer, clearTimer, now, random,
+    isWaiting: (qNum) => statuses.get(qNum) === 'failed' && !activeWrites.has(qNum),
+    send: (qNum, onError) => persist(qNum, generations.get(qNum), retryDelays.length, false, onError),
+  });
+
+  async function persist(qNum, generation, attempt = 0, keepalive = false, onError = undefined) {
     if (disposed || generations.get(qNum) !== generation) return null;
     cancelTimer(retryTimers, qNum);
     const promise = Promise.resolve().then(() => boundedExamSave(
@@ -448,6 +456,7 @@ export function createReadingSaveCoordinator({
         } else {
           needsConfirmAfterOlder.delete(qNum);
           confirmedGenerations.set(qNum, generation);
+          slow.forget(qNum);
           status(qNum, null);
         }
       } else if (
@@ -463,6 +472,7 @@ export function createReadingSaveCoordinator({
       }
       return result;
     } catch (error) {
+      onError?.(error);
       if (disposed || generations.get(qNum) !== generation || confirmedGenerations.get(qNum) === generation) return null;
       needsConfirmAfterOlder.delete(qNum);
       if (!keepalive && isRetriableReadingSave(error) && attempt < retryDelays.length) {
@@ -478,6 +488,7 @@ export function createReadingSaveCoordinator({
         });
       }
       status(qNum, 'failed');
+      slow.failed(qNum, error);
       return null;
     } finally {
       if (inflight.get(qNum) === promise) inflight.delete(qNum);
@@ -508,6 +519,7 @@ export function createReadingSaveCoordinator({
     if (disposed) return;
     const normalizedQ = Number(qNum);
     values.set(normalizedQ, String(value ?? ''));
+    slow.forget(normalizedQ);
     const generation = (generations.get(normalizedQ) || 0) + 1;
     generations.set(normalizedQ, generation);
     needsConfirmAfterOlder.delete(normalizedQ);
@@ -580,6 +592,7 @@ export function createReadingSaveCoordinator({
     generations.set(normalizedQ, (generations.get(normalizedQ) || 0) + 1);
     needsConfirmAfterOlder.delete(normalizedQ);
     values.delete(normalizedQ);
+    slow.forget(normalizedQ);
     status(normalizedQ, null);
   }
 
@@ -595,6 +608,7 @@ export function createReadingSaveCoordinator({
 
   function dispose() {
     disposed = true;
+    slow.stop();
     for (const handle of debounceTimers.values()) clearTimer(handle);
     for (const qNum of retryTimers.keys()) cancelTimer(retryTimers, qNum);
     debounceTimers.clear();
@@ -603,7 +617,7 @@ export function createReadingSaveCoordinator({
     listeners.clear();
   }
 
-  return { update, flush, retryFailed, seed, discard, subscribe, snapshot, dispose };
+  return { update, flush, retryFailed, seed, discard, subscribe, snapshot, dispose, retrySlowNow: slow.beatNow };
 }
 
 function positiveInteger(value, fallback) {

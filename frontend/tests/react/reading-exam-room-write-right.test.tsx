@@ -1,7 +1,7 @@
 // EXAMREAD-0067 FR-015: a Reading tab that gave up the write right sends no PATCH (not on retry, not on
 // the hidden-tab flush) and sends its queued answer again once the right is back.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ReadingExamSession } from '@/app/(authed-reading-player)/reading/exam/session/reading-exam-session';
 
@@ -27,7 +27,7 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   const boot = {
-    test: { test_id: 'test-1', title: 'T', time_limit_minutes: 60, total_questions: 1, passages: [{ passage_order: 1, title: 'P', body_markdown: 'B' }], questions: [{ q_num: 1, passage_order: 1, question_type: 'short_answer', prompt: 'Who?' }] },
+    test: { test_id: 'test-1', title: 'T', time_limit_minutes: 60, total_questions: 2, passages: [{ passage_order: 1, title: 'P', body_markdown: 'B' }], questions: [{ q_num: 1, passage_order: 1, question_type: 'short_answer', prompt: 'Who?' }, { q_num: 2, passage_order: 1, question_type: 'short_answer', prompt: 'Where?' }] },
     in_progress: { attempt_id: 'attempt-1', started_at: new Date().toISOString(), time_limit_minutes: 60, answers: [], renderer_affinity: 'next' },
   };
   api = {
@@ -53,4 +53,59 @@ it('does not PATCH after the right is lost, then sends the queued answer once it
   fireEvent.click(screen.getByRole('button', { name: 'regain' }));
   await waitFor(() => expect(api.patchWith).toHaveBeenCalled());
   expect(api.patchWith.mock.calls[0][1]).toEqual({ q_num: 1, user_answer: 'Jones' });
+});
+
+describe('1122: an answer the server could not take goes up by itself', () => {
+  const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const down = () => { api.patchWith.mockImplementation(async () => { throw Object.assign(new Error('x'), { status: 503 }); }); };
+  const well = () => { api.patchWith.mockClear(); api.patchWith.mockImplementation(async (_u: string, body: { q_num: number }) => ({ attempt_id: 'attempt-1', q_num: body.q_num })); };
+  async function answerWhileDown(room: boolean) {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    (window as any).__AVER_RUNTIME_CONFIG__.examRoomSurfaces = room ? ['reading'] : [];
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: room ? 'Continue' : 'Resume test' }));
+    if (room) fireEvent.click(await screen.findByRole('button', { name: 'regain' }));
+    down();
+    fireEvent.change(await screen.findByLabelText('Answer 1'), { target: { value: 'Jones' } });
+    await pass(8000);
+    expect(api.patchWith).toHaveBeenCalled();
+  }
+
+  it.each([['room', true], ['old page', false]])('%s: once the server is well, without Retry', async (_name, room) => {
+    await answerWhileDown(room);
+    await pass(60_000);
+    well();
+    await pass(20_000);
+    expect(api.patchWith.mock.calls.map(([, body]: any[]) => body)).toEqual([{ q_num: 1, user_answer: 'Jones' }]);
+  });
+
+  it('a tab without the right does not try, and says nothing is saved', async () => {
+    await answerWhileDown(true);
+    fireEvent.click(screen.getByRole('button', { name: 'lose' }));
+    well();
+    await pass(60_000);
+    expect(api.patchWith).not.toHaveBeenCalled();
+  });
+
+  it('stops for every answer once one says the learner is signed out', async () => {
+    await answerWhileDown(true);
+    api.patchWith.mockImplementation(async () => { throw Object.assign(new Error('x'), { status: 401 }); });
+    fireEvent.change(screen.getByLabelText('Answer 2'), { target: { value: 'York' } });
+    await pass(1000);
+    expect(api.patchWith.mock.calls.at(-1)![1]).toEqual({ q_num: 2, user_answer: 'York' });
+    api.patchWith.mockClear();
+    await pass(60_000);
+    expect(api.patchWith).not.toHaveBeenCalled();
+  });
+
+  it('hidden while down, seen again once well: at once', async () => {
+    await answerWhileDown(true);
+    const see = (state: string) => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state }); document.dispatchEvent(new Event('visibilitychange')); };
+    try {
+      await act(async () => { see('hidden'); await vi.advanceTimersByTimeAsync(100); });
+      well();
+      await act(async () => { see('visible'); await vi.advanceTimersByTimeAsync(100); });
+      expect(api.patchWith).toHaveBeenCalledTimes(1);
+    } finally { delete (document as any).visibilityState; }
+  });
 });
