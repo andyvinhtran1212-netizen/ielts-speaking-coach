@@ -24,8 +24,14 @@ function fixtureHeadwords(url) {
 
 describe('parseReviewVocabEntry: pronunciation and word-class labels', () => {
   test('rows of the Listening map review that had no save button', () => {
-    const words = fixtureHeadwords('./fixtures/listening-review-l025-map.json');
-    for (const word of ['dead centre', 'running the full width', 'tucked into']) assert.ok(words.includes(word), word);
+    // Invented words in the row format of the Listening map reviews: bold word, pronunciation, "(cụm)", meaning.
+    const rows = [
+      '- **stone bridge** /ˌstəʊn ˈbrɪdʒ/ (n.) — cầu đá',
+      '- **far bank** /ˌfɑː ˈbæŋk/ (cụm) — bờ bên kia',
+      '- **along the whole wall** /əˈlɒŋ ðə həʊl wɔːl/ (cụm) — dọc hết bức tường',
+      '- **set back from** /set ˈbæk frɒm/ (cụm) — lùi vào so với',
+    ].join('\n');
+    assert.deepEqual(splitReviewVocabRows(rows).map(headword), ['stone bridge', 'far bank', 'along the whole wall', 'set back from']);
   });
 
   test('the row that was saved under a broken name', () => {
