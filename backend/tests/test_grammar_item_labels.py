@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from scripts import gen_grammar_item_labels
@@ -52,6 +53,11 @@ def test_grammar_item_labels_json_matches_docs_and_invariants():
         if item_key in label
     ]
     assert leaked == []
+
+    # Nor any snake_case error code ("(wrong_article)", "— mã lỗi: missing_ed").
+    codes = [label for mapping in committed.values() for label in mapping.values()
+             if re.search(r"[a-z0-9]+_[a-z0-9]+", label)]
+    assert codes == []
 
 
 def test_grammar_item_labels_check_fails_when_docs_drift(tmp_path):
