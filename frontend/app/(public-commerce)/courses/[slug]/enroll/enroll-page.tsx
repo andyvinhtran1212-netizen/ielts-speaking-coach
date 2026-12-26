@@ -88,9 +88,18 @@ function blockedReason(course: CourseDetail): Blocked {
   return null;
 }
 
-function Summary({ course, renewing }: { course: CourseDetail; renewing: boolean }) {
+function Summary({
+  course,
+  renewing,
+  operatorName,
+}: {
+  course: CourseDetail;
+  renewing: boolean;
+  operatorName?: string | null;
+}) {
   const level = levelText(course);
   const fee = typeof course.tuition_vnd === 'number' && course.tuition_vnd > 0 ? formatVnd(course.tuition_vnd) : null;
+  const cleanOperatorName = typeof operatorName === 'string' ? operatorName.trim() : '';
   const rows: [string, string][] = [];
   if (level) rows.push(['Trình độ', level]);
   if (typeof course.access_days === 'number' && course.access_days > 0) rows.push(['Thời hạn truy cập', `${course.access_days} ngày`]);
@@ -107,6 +116,7 @@ function Summary({ course, renewing }: { course: CourseDetail; renewing: boolean
       ) : null}
       {course.credits_expire_note ? <p className={styles.note}>{course.credits_expire_note}</p> : null}
       {renewing ? <p className={styles.note}>{carryOverSentence(course)}</p> : null}
+      {cleanOperatorName ? <p className={styles.note}>Đơn vị cung cấp: {cleanOperatorName}</p> : null}
       <p className={styles.note}><a href={coursesHref() ?? '/'}>Đổi sang khoá khác</a></p>
     </aside>
   );
@@ -115,9 +125,11 @@ function Summary({ course, renewing }: { course: CourseDetail; renewing: boolean
 export function EnrollPage({
   course: initial,
   ordersOpen = null,
+  operatorName = null,
 }: {
   course: CourseDetail;
   ordersOpen?: boolean | null;
+  operatorName?: string | null;
 }) {
   const { status, user, signOut } = useAuth();
   const signedIn = status === 'signed-in';
@@ -138,12 +150,12 @@ export function EnrollPage({
   }, [signOut, initial.slug]);
   return <EnrollmentForm key={JSON.stringify([accountId, initial.slug])}
     initial={initial} accountId={accountId} email={user?.email ?? ''} onSignInAgain={signInAgain}
-    ordersOpen={ordersOpen} />;
+    ordersOpen={ordersOpen} operatorName={operatorName} />;
 }
 
-function EnrollmentForm({ initial, accountId, email, onSignInAgain, ordersOpen }: {
+function EnrollmentForm({ initial, accountId, email, onSignInAgain, ordersOpen, operatorName }: {
   initial: CourseDetail; accountId: string | null; email: string; onSignInAgain: () => void;
-  ordersOpen?: boolean | null;
+  ordersOpen?: boolean | null; operatorName?: string | null;
 }) {
   const [course, setCourse] = useState<CourseDetail>(initial);
   const [read, setRead] = useState<ViewerRead>('waiting');
@@ -392,7 +404,7 @@ function EnrollmentForm({ initial, accountId, email, onSignInAgain, ordersOpen }
             </div>
           </section>
         </div>
-        <Summary course={course} renewing={renewing} />
+        <Summary course={course} renewing={renewing} operatorName={operatorName} />
       </div>
     </div>
   );

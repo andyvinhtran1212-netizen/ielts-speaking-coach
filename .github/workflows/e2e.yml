@@ -25,11 +25,35 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # D-407: skip the advisory E2E job on backend PRs whose only frontend file is
+  # the generated OpenAPI declaration (frontend/types/api.d.ts).
+  changes:
+    name: Changed paths (E2E gate)
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run_e2e: ${{ github.event_name != 'pull_request' && 'true' || github.event.pull_request.draft && 'false' || steps.filter.outputs.run_e2e }}
+    steps:
+      - name: Classify changed files
+        id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          predicate-quantifier: every
+          filters: |
+            run_e2e:
+              - '!backend/**'
+              - '!frontend/types/api.d.ts'
+
   e2e:
     name: E2E modal smoke (advisory)
-    # Advisory and heavy: not on draft PRs; `ready_for_review` runs it.
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
-    runs-on: ubuntu-24.04
+    needs: changes
+    # Advisory and heavy: not on draft PRs or backend/api.d.ts-only PRs; `ready_for_review` runs it.
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.changes.outputs.run_e2e != 'false') }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20
     defaults:
       run:

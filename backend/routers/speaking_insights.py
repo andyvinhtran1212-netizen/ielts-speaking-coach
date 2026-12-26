@@ -7,8 +7,9 @@ from datetime import date, datetime, timedelta, timezone
 from datetime import time as dt_time
 import logging
 import math
+import re as _re
 import statistics
-from typing import Any
+from typing import Any, NamedTuple
 
 from fastapi import APIRouter, Header, HTTPException, Response
 from pydantic import BaseModel, Field
@@ -18,6 +19,7 @@ from database import supabase_admin
 from routers.auth import get_supabase_user
 from routers.sessions import _apply_history_visibility_filter
 from services import length_warning as _length_warning
+from services import speaking_progress_4w
 from services import study_day
 from services import retention_policy
 from services.errors import safe_error
@@ -1001,218 +1003,29 @@ async def get_short_answers(
 # SITTINGS (sessions sharing a full_test_attempt_id are one sitting) and a
 # pace only with >= 5 answers; otherwise that value is null, never 0.
 
-PROGRESS_WEEKS = 4
-PROGRESS_MIN_SITTINGS = 2
-PROGRESS_MIN_ANSWERS = 5
-PROGRESS_WPM_PARTS = (2, 3)
-PROGRESS_WEEK_LABELS = ("3 tuần trước", "2 tuần trước", "Tuần trước", "7 ngày qua")
-_PROGRESS_SESSION_COLS = (
-    "id,user_id,status,sitting_id,class_assignment_item_id,full_test_attempt_id,"
-    "band_p,band_fc,started_at,completed_at"
-)
-_PROGRESS_SESSION_PAGES = 5
-_PROGRESS_METRICS = ("band_p", "band_fc", "wpm")
-
-
-class ProgressWeek(BaseModel):
-    label: str
-    start: str
-    end: str
-    band_p: float | None = None
-    band_fc: float | None = None
-    wpm: float | None = None
-    n_sessions: int = 0
-    n_answers: int = 0
-
-
-class ProgressMetricSummary(BaseModel):
-    first_week: int
-    last_week: int
-    first: float
-    last: float
-    delta: float
-
-
-class ProgressSummary(BaseModel):
-    band_p: ProgressMetricSummary | None = None
-    band_fc: ProgressMetricSummary | None = None
-    wpm: ProgressMetricSummary | None = None
-
-
-class Progress4wResponse(BaseModel):
-    weeks: list[ProgressWeek] = Field(default_factory=list)
-    min_sessions: int = PROGRESS_MIN_SITTINGS
-    min_answers: int = PROGRESS_MIN_ANSWERS
-    summary: ProgressSummary = Field(default_factory=ProgressSummary)
-
-
-def _progress_week_days(now: datetime) -> list[tuple[date, date]]:
-    """Oldest-first (start, end) VN dates; the last block ends today (VN)."""
-    today = study_day.vn_today(now)
-    first_start = today - timedelta(days=PROGRESS_WEEKS * 7 - 1)
-    return [
-        (first_start + timedelta(days=7 * k), first_start + timedelta(days=7 * k + 6))
-        for k in range(PROGRESS_WEEKS)
-    ]
-
-
-def _progress_cutoff(now: datetime) -> datetime:
-    """00:00 VN of the oldest block's first day, in UTC."""
-    first_start = _progress_week_days(now)[0][0]
-    return datetime.combine(first_start, dt_time.min, study_day.VN_TZ).astimezone(timezone.utc)
-
-
-def _progress_week_index(value: Any, weeks: list[tuple[date, date]]) -> int | None:
-    day = study_day.vn_day(value)
-    if day is None:
-        return None
-    for index, (start, end) in enumerate(weeks):
-        if start <= day <= end:
-            return index
-    return None
+PROGRESS_WEEKS = speaking_progress_4w.PROGRESS_WEEKS
+PROGRESS_MIN_SITTINGS = speaking_progress_4w.PROGRESS_MIN_SITTINGS
+PROGRESS_MIN_ANSWERS = speaking_progress_4w.PROGRESS_MIN_ANSWERS
+PROGRESS_WPM_PARTS = speaking_progress_4w.PROGRESS_WPM_PARTS
+PROGRESS_WEEK_LABELS = speaking_progress_4w.PROGRESS_WEEK_LABELS
+_PROGRESS_SESSION_COLS = speaking_progress_4w.PROGRESS_SESSION_COLS
+_PROGRESS_SESSION_PAGES = speaking_progress_4w.PROGRESS_SESSION_PAGES
+_PROGRESS_METRICS = speaking_progress_4w.PROGRESS_METRICS
+ProgressWeek = speaking_progress_4w.ProgressWeek
+ProgressMetricSummary = speaking_progress_4w.ProgressMetricSummary
+ProgressSummary = speaking_progress_4w.ProgressSummary
+Progress4wResponse = speaking_progress_4w.Progress4wResponse
+_progress_week_days = speaking_progress_4w.progress_week_days
+_progress_cutoff = speaking_progress_4w.progress_cutoff
+_progress_week_index = speaking_progress_4w.progress_week_index
+_self_practice_session = speaking_progress_4w.self_practice_session
+_valid_band = speaking_progress_4w.valid_band
+_progress_summary = speaking_progress_4w.progress_summary
+_aggregate_progress_4w = speaking_progress_4w.aggregate_progress_4w
 
 
 def _fetch_progress_sessions(user_id: str, cutoff_iso: str) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    for page in range(_PROGRESS_SESSION_PAGES):
-        start = page * _MARKS_PAGE_SIZE
-        res = (
-            supabase_admin.table("sessions")
-            .select(_PROGRESS_SESSION_COLS)
-            .eq("user_id", user_id)
-            .eq("status", "completed")
-            .is_("sitting_id", "null")
-            .is_("class_assignment_item_id", "null")
-            # Week = coalesce(completed_at, started_at).
-            .or_(
-                f"completed_at.gte.{cutoff_iso},"
-                f"and(completed_at.is.null,started_at.gte.{cutoff_iso})"
-            )
-            .order("started_at", desc=True)
-            .order("id", desc=True)
-            .range(start, start + _MARKS_PAGE_SIZE - 1)
-            .execute()
-        )
-        batch = list(getattr(res, "data", None) or [])
-        rows.extend(batch)
-        if len(batch) < _MARKS_PAGE_SIZE:
-            break
-    return rows
-
-
-def _self_practice_session(row: Any, user_id: str) -> bool:
-    return (
-        isinstance(row, dict)
-        and row.get("id") is not None
-        and str(row.get("user_id") or "") == user_id
-        and row.get("status") == "completed"
-        and row.get("sitting_id") is None
-        and row.get("class_assignment_item_id") is None
-    )
-
-
-def _valid_band(raw: Any) -> float | None:
-    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
-        return None
-    value = float(raw)
-    return value if math.isfinite(value) and 0 <= value <= 9 else None
-
-
-def _progress_summary(weeks: list[ProgressWeek], metric: str) -> ProgressMetricSummary | None:
-    points = [(i, getattr(w, metric)) for i, w in enumerate(weeks) if getattr(w, metric) is not None]
-    if len(points) < 2:
-        return None
-    (first_i, first), (last_i, last) = points[0], points[-1]
-    return ProgressMetricSummary(
-        first_week=first_i, last_week=last_i, first=first, last=last,
-        delta=round(last - first, 2),
-    )
-
-
-def _aggregate_progress_4w(
-    session_rows: list[dict[str, Any]],
-    mark_rows: list[dict[str, Any]],
-    mark_session_rows: list[dict[str, Any]],
-    *,
-    user_id: str,
-    now: datetime,
-) -> Progress4wResponse:
-    week_days = _progress_week_days(now)
-    bands: dict[str, list[list[float]]] = {
-        key: [[] for _ in week_days] for key in ("band_p", "band_fc")
-    }
-    sittings: dict[str, list[set[str]]] = {
-        key: [set() for _ in week_days] for key in ("band_p", "band_fc", "any")
-    }
-    for row in session_rows:
-        if not _self_practice_session(row, user_id):
-            continue
-        week = _progress_week_index(row.get("completed_at") or row.get("started_at"), week_days)
-        if week is None:
-            continue
-        # A Full Test writes one session per Part (mig 200): one sitting.
-        sitting = str(row.get("full_test_attempt_id") or "") or f"session:{row['id']}"
-        for key in ("band_p", "band_fc"):
-            value = _valid_band(row.get(key))
-            if value is None:
-                continue
-            bands[key][week].append(value)
-            sittings[key][week].add(sitting)
-            sittings["any"][week].add(sitting)
-
-    valid_mark_sessions = {
-        str(s["id"])
-        for s in mark_session_rows
-        if isinstance(s, dict)
-        and s.get("id") is not None
-        and s.get("sitting_id") is None
-        and s.get("class_assignment_item_id") is None
-    }
-    wpms: list[list[float]] = [[] for _ in week_days]
-    for row in mark_rows:
-        if not isinstance(row, dict):
-            continue
-        if row.get("user_id") is not None and str(row.get("user_id")) != user_id:
-            continue
-        if row.get("class_assignment_item_id") is not None:
-            continue
-        if str(row.get("session_id") or "") not in valid_mark_sessions:
-            continue
-        part = row.get("part")
-        if isinstance(part, bool) or part not in PROGRESS_WPM_PARTS:
-            continue
-        wpm = _valid_wpm(row.get("words_per_minute"))
-        week = _progress_week_index(row.get("recorded_at"), week_days)
-        if wpm is None or week is None:
-            continue
-        wpms[week].append(wpm)
-
-    def _band_mean(key: str, week: int) -> float | None:
-        if len(sittings[key][week]) < PROGRESS_MIN_SITTINGS:
-            return None
-        values = bands[key][week]
-        return round(sum(values) / len(values), 2)
-
-    weeks = [
-        ProgressWeek(
-            label=PROGRESS_WEEK_LABELS[i],
-            start=start.isoformat(),
-            end=end.isoformat(),
-            band_p=_band_mean("band_p", i),
-            band_fc=_band_mean("band_fc", i),
-            wpm=(round(float(statistics.median(wpms[i])), 1)
-                 if len(wpms[i]) >= PROGRESS_MIN_ANSWERS else None),
-            n_sessions=len(sittings["any"][i]),
-            n_answers=len(wpms[i]),
-        )
-        for i, (start, end) in enumerate(week_days)
-    ]
-    return Progress4wResponse(
-        weeks=weeks,
-        min_sessions=PROGRESS_MIN_SITTINGS,
-        min_answers=PROGRESS_MIN_ANSWERS,
-        summary=ProgressSummary(**{m: _progress_summary(weeks, m) for m in _PROGRESS_METRICS}),
-    )
+    return speaking_progress_4w.fetch_progress_sessions(supabase_admin, user_id, cutoff_iso)
 
 
 def _progress_unavailable(exc: Exception, context: str) -> HTTPException:
@@ -1237,29 +1050,550 @@ async def get_progress_4w(
         raise HTTPException(401, "Missing authenticated user id")
 
     now = datetime.now(timezone.utc)
-    cutoff_iso = _progress_cutoff(now).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
-        session_rows = await run_in_threadpool(_fetch_progress_sessions, user_id, cutoff_iso)
-    except Exception as exc:  # noqa: BLE001
-        raise _progress_unavailable(exc, "speaking_insights.progress_sessions") from exc
-    try:
-        mark_rows = await run_in_threadpool(_fetch_marks, user_id, cutoff_iso, _PACE_MARK_COLS)
-    except Exception as exc:  # noqa: BLE001
-        raise _progress_unavailable(exc, "speaking_insights.progress_marks") from exc
+        return await run_in_threadpool(speaking_progress_4w.compute, supabase_admin, user_id, now)
+    except speaking_progress_4w.ProgressReadError as exc:
+        raise _progress_unavailable(exc.cause, exc.stage) from exc.cause
 
-    mark_session_ids = sorted({
-        str(row["session_id"])
-        for row in mark_rows
-        if isinstance(row, dict) and row.get("session_id") is not None
-        and row.get("part") in PROGRESS_WPM_PARTS
+
+# ── SPK-REPEATED-PHRASES-1: "Cụm bạn lặp ở nhiều câu" (D-416) ──────────────
+#
+# Read-only: the caller's own self-practice transcripts (no mock sitting, no
+# class assignment) from the last 30 days by sessions.started_at, under the
+# same history-visibility rules as /short-answers (retention window, content
+# purge). A 3–5 word phrase is reported when it appears in >= 3 answers that
+# belong to >= 2 different topics. Phrases copied from the question, phrases
+# made only of function words, common stock phrases, Whisper hallucinations
+# and phrases holding a proper noun are left out. 0 AI, 0 writes.
+
+PHRASE_MIN_WORDS = 3
+PHRASE_MAX_WORDS = 5
+PHRASE_MIN_ANSWERS = 3
+PHRASE_MIN_TOPICS = 2
+PHRASE_EXAMPLE_MAX_CHARS = 120
+_PHRASE_RESPONSE_PAGES = 50
+_PHRASE_SESSION_PAGES = 5
+_PHRASE_SESSION_COLS = (
+    "id,user_id,topic,sitting_id,class_assignment_item_id,"
+    "content_purged_at,started_at,last_accessed_at"
+)
+_PHRASE_RESPONSE_COLS = "id,session_id,question_id,transcript,transcript_reliability"
+
+_WORD_RE = _re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)*")
+_SENTENCE_END_RE = _re.compile(r"[.!?…]")
+# Anything between two words other than spaces, commas, dashes, quotes and
+# apostrophes ends a segment: sentence ends, ; :, digits, brackets, slashes.
+_SEGMENT_BREAK_RE = _re.compile(r"[^\s,\-–—'\"“”‘’]")
+# "like" is not here on purpose: it is also a verb ("I like reading"), and
+# dropping it would build phrases the learner never said.
+_FILLER_WORDS = frozenset({"um", "umm", "uh", "uhm", "er", "erm", "ah", "hmm", "mm"})
+_FILLER_BIGRAMS = frozenset({("you", "know")})
+_FUNCTION_WORDS = frozenset({
+    "a", "an", "the", "i", "me", "my", "we", "us", "our", "you", "your", "he",
+    "him", "his", "she", "her", "it", "its", "they", "them", "their", "this",
+    "that", "these", "those", "there", "here", "is", "am", "are", "was", "were",
+    "be", "been", "being", "do", "does", "did", "have", "has", "had", "will",
+    "would", "can", "could", "should", "may", "might", "must", "shall", "to",
+    "of", "in", "on", "at", "for", "with", "from", "by", "about", "as", "into",
+    "and", "or", "but", "so", "because", "if", "when", "than", "then", "not",
+    "no", "very", "too", "also", "just", "what", "which", "who", "how", "some",
+    "any", "all", "more", "most", "much", "many", "lot", "lots", "i'm", "it's",
+    "that's", "there's", "don't", "i've", "i'd", "i'll", "we're", "they're",
+})
+# A phrase never starts or ends on a joining word ("… club and", "and
+# sometimes i …"); the window is skipped, not trimmed, so the clean shorter
+# window wins. "so" may start one ("so many people") but not end one.
+_EDGE_START_WORDS = frozenset({"and", "or", "but", "because", "then"})
+_EDGE_END_WORDS = frozenset({"and", "or", "but", "so", "because", "then"})
+# Stock phrases most learners share; no phrase overlapping one is reported.
+_COMMON_PHRASES = tuple(tuple(p.split()) for p in (
+    "i think it is", "i think that", "a lot of", "lots of people", "i would say",
+    "when i was", "in my free time", "one of the most", "in my opinion",
+    "i'm not sure", "i don't know", "i don't think", "it depends on",
+    "first of all", "on the other hand", "in the future", "at the moment",
+    "most of the time", "these days", "nowadays people", "as well as",
+    "for example", "such as", "i want to", "i like to", "i have to",
+    "i used to", "there are many", "there is a", "it is a", "it was a",
+    "is one of", "kind of", "sort of", "a little bit", "my hometown is",
+    "in my country", "i really like", "i am a", "it is very",
+    # Whisper hallucinations on silence or music.
+    "thank you for watching", "thanks for watching", "please subscribe",
+    "subscribe to my channel", "see you next time", "thank you very much",
+))
+
+
+class RepeatedPhraseItem(BaseModel):
+    phrase: str
+    answer_count: int
+    topic_count: int
+    example: str
+
+
+class RepeatedPhrasesResponse(BaseModel):
+    window_days: int = WINDOW_DAYS
+    sample_count: int = 0
+    items: list[RepeatedPhraseItem] = Field(default_factory=list)
+
+
+class _PhraseToken(NamedTuple):
+    lower: str
+    original: str
+    proper: bool
+    segment: int
+    start: int
+    end: int
+
+
+def _phrase_tokens(transcript: Any) -> list[_PhraseToken]:
+    """Spoken words with their segment, fillers dropped.
+
+    A new segment starts at a sentence end (. ! ? ; : …) and at any non-word
+    span such as a number, a bracket or a slash; a counted phrase never
+    crosses segments, so "I collect. Old maps …" is not "collect old maps".
+    Commas, hyphens, quotes and apostrophes do not break a segment.
+    A word is taken as a proper noun when it is capitalised and does not start
+    a sentence; "I" and its contractions are not proper nouns.
+    """
+    if not isinstance(transcript, str) or not transcript.strip():
+        return []
+    raw: list[_PhraseToken] = []
+    segment = 0
+    sentence_start = True
+    prev_end = 0
+    for match in _WORD_RE.finditer(transcript):
+        gap = transcript[prev_end:match.start()]
+        if raw and _SEGMENT_BREAK_RE.search(gap):
+            segment += 1
+        if _SENTENCE_END_RE.search(gap):
+            sentence_start = True
+        original = match.group(0)
+        lower = original.lower()
+        proper = (
+            original[:1].isupper()
+            and not sentence_start
+            and lower != "i"
+            and not lower.startswith("i'")
+        )
+        raw.append(_PhraseToken(lower, original, proper, segment, match.start(), match.end()))
+        sentence_start = False
+        prev_end = match.end()
+    out: list[_PhraseToken] = []
+    idx = 0
+    while idx < len(raw):
+        lower = raw[idx].lower
+        if lower in _FILLER_WORDS:
+            idx += 1
+            continue
+        if (
+            idx + 1 < len(raw)
+            and raw[idx + 1].segment == raw[idx].segment
+            and (lower, raw[idx + 1].lower) in _FILLER_BIGRAMS
+        ):
+            idx += 2
+            continue
+        out.append(raw[idx])
+        idx += 1
+    return out
+
+
+def _contains_run(haystack: tuple[str, ...], needle: tuple[str, ...]) -> bool:
+    n = len(needle)
+    if n == 0 or n > len(haystack):
+        return False
+    return any(haystack[i:i + n] == needle for i in range(len(haystack) - n + 1))
+
+
+# A learner echoing the question swaps the person ("What is your favourite
+# place" -> "My favourite place"), so both sides are compared person-neutral.
+_ECHO_PERSON = {
+    "i": "<p>", "me": "<p>", "you": "<p>",
+    "my": "<pp>", "your": "<pp>", "mine": "<ppp>", "yours": "<ppp>",
+    "i'm": "<p-be>", "you're": "<p-be>", "am": "<be>", "are": "<be>",
+}
+
+
+def _echo_key(words: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(_ECHO_PERSON.get(word, word) for word in words)
+
+
+def _question_words(question_text: Any) -> tuple[str, ...]:
+    if not isinstance(question_text, str):
+        return ()
+    return _echo_key(tuple(m.group(0).lower() for m in _WORD_RE.finditer(question_text)))
+
+
+def _display_phrase(gram: tuple[str, ...]) -> str:
+    """The phrase as shown: the pronoun "I" (and "I'm", "I've", …) capitalised;
+    every other word stays as matched ("ice", "idea", "it's")."""
+    return " ".join(
+        "I" + word[1:] if word == "i" or word.startswith("i'") else word
+        for word in gram
+    )
+
+
+def _phrase_excluded(gram: tuple[str, ...]) -> bool:
+    return all(word in _FUNCTION_WORDS for word in gram)
+
+
+def _common_mask(tokens: list["_PhraseToken"]) -> list[bool]:
+    """True for each word inside a stock phrase or Whisper hallucination said
+    within one segment, so no fragment of it ("thank you for") is counted."""
+    mask = [False] * len(tokens)
+    lowers = [t.lower for t in tokens]
+    for common in _COMMON_PHRASES:
+        size = len(common)
+        for start in range(len(lowers) - size + 1):
+            if (
+                tuple(lowers[start:start + size]) == common
+                and tokens[start].segment == tokens[start + size - 1].segment
+            ):
+                for idx in range(start, start + size):
+                    mask[idx] = True
+    return mask
+
+
+def _echo_mask(lowers: list[str], question_words: tuple[str, ...]) -> list[bool]:
+    """True for each answer word inside a run of >= 3 words repeated from the question."""
+    mask = [False] * len(lowers)
+    if not question_words:
+        return mask
+    keys = _echo_key(tuple(lowers))
+    for start in range(len(keys)):
+        size = PHRASE_MIN_WORDS
+        best = 0
+        while start + size <= len(keys) and _contains_run(question_words, keys[start:start + size]):
+            best = size
+            size += 1
+        for idx in range(start, start + best):
+            mask[idx] = True
+    return mask
+
+
+def _answer_phrases(
+    tokens: list[_PhraseToken],
+    question_words: tuple[str, ...],
+) -> dict[tuple[str, ...], int]:
+    """Phrase -> first token index, one entry per phrase for this answer.
+
+    Words repeated from the question, words of a stock phrase and proper
+    nouns never start or sit inside a phrase.
+    """
+    lowers = [t.lower for t in tokens]
+    echoed = _echo_mask(lowers, question_words)
+    common = _common_mask(tokens)
+    found: dict[tuple[str, ...], int] = {}
+    for size in range(PHRASE_MIN_WORDS, PHRASE_MAX_WORDS + 1):
+        for start in range(0, len(tokens) - size + 1):
+            span = tokens[start:start + size]
+            if span[0].segment != span[-1].segment:
+                continue
+            if (
+                any(t.proper for t in span)
+                or any(echoed[start:start + size])
+                or any(common[start:start + size])
+            ):
+                continue
+            gram = tuple(lowers[start:start + size])
+            if gram[0] in _EDGE_START_WORDS or gram[-1] in _EDGE_END_WORDS:
+                continue
+            if gram in found or _phrase_excluded(gram):
+                continue
+            found[gram] = start
+    return found
+
+
+def _phrase_example(
+    transcript: str, tokens: list[_PhraseToken], start: int, size: int,
+) -> str:
+    """The phrase as the learner said it: the transcript text of its own
+    segment, widened word by word around the phrase up to 120 chars."""
+    segment = tokens[start].segment
+    lo, hi = start, start + size
+
+    def _render(a: int, b: int) -> str:
+        text = transcript[tokens[a].start:tokens[b - 1].end]
+        prefix = "… " if a > 0 and tokens[a - 1].segment == segment else ""
+        suffix = " …" if b < len(tokens) and tokens[b].segment == segment else ""
+        return prefix + text + suffix
+
+    grew = True
+    while grew:
+        grew = False
+        for a, b in ((lo - 1, hi), (lo, hi + 1)):
+            if a < 0 or b > len(tokens):
+                continue
+            if tokens[a].segment != segment or tokens[b - 1].segment != segment:
+                continue
+            if len(_render(a, b)) <= PHRASE_EXAMPLE_MAX_CHARS:
+                lo, hi = a, b
+                grew = True
+    text = _render(lo, hi)
+    if len(text) > PHRASE_EXAMPLE_MAX_CHARS:
+        text = text[:PHRASE_EXAMPLE_MAX_CHARS - 1].rstrip() + "…"
+    return text
+
+
+def _aggregate_repeated_phrases(
+    response_rows: list[dict[str, Any]],
+    session_rows: list[dict[str, Any]],
+    question_rows: list[dict[str, Any]],
+    *,
+    user_id: str,
+    window: ContentWindow | None,
+    now: datetime,
+    cutoff: datetime,
+) -> RepeatedPhrasesResponse:
+    sessions: dict[str, dict[str, Any]] = {}
+    for row in session_rows:
+        if not _session_is_visible(row, user_id=user_id, window=window, now=now):
+            continue
+        started = _parse_recorded_at(row.get("started_at"))
+        if started is None or started < cutoff:
+            continue
+        sessions[str(row["id"])] = row
+
+    questions: dict[str, dict[str, Any]] = {
+        str(q["id"]): q for q in question_rows if isinstance(q, dict) and q.get("id") is not None
+    }
+
+    answers: list[dict[str, Any]] = []
+    seen_rids: set[str] = set()
+    for row in response_rows:
+        if not isinstance(row, dict) or row.get("id") is None:
+            continue
+        rid = str(row["id"])
+        if rid in seen_rids:
+            continue
+        sid = str(row.get("session_id") or "")
+        session = sessions.get(sid)
+        if session is None:
+            continue
+        if str(row.get("transcript_reliability") or "").strip().lower() == "low":
+            continue
+        tokens = _phrase_tokens(row.get("transcript"))
+        if not tokens:
+            continue
+        seen_rids.add(rid)
+        question = questions.get(str(row.get("question_id") or ""))
+        if question is not None and str(question.get("session_id") or "") != sid:
+            question = None
+        topic = " ".join(str(session.get("topic") or "").split()).lower()
+        answers.append({
+            "rid": rid,
+            "transcript": row.get("transcript"),
+            "tokens": tokens,
+            "topic": topic,
+            "started": _parse_recorded_at(session.get("started_at")),
+            "phrases": _answer_phrases(
+                tokens, _question_words(question.get("question_text") if question else None)
+            ),
+        })
+
+    sample_count = len(answers)
+    if sample_count < MIN_SAMPLE_COUNT:
+        return RepeatedPhrasesResponse(window_days=WINDOW_DAYS, sample_count=sample_count, items=[])
+
+    holders: dict[tuple[str, ...], list[dict[str, Any]]] = {}
+    for answer in answers:
+        for gram in answer["phrases"]:
+            holders.setdefault(gram, []).append(answer)
+
+    candidates: dict[tuple[str, ...], dict[str, Any]] = {}
+    for gram, held in holders.items():
+        if len(held) < PHRASE_MIN_ANSWERS:
+            continue
+        topics = {a["topic"] for a in held if a["topic"]}
+        if len(topics) < PHRASE_MIN_TOPICS:
+            continue
+        candidates[gram] = {"answers": held, "rids": frozenset(a["rid"] for a in held), "topics": len(topics)}
+
+    # (d) A phrase that only ever appears inside a longer kept phrase is that phrase.
+    maximal = {
+        gram: info
+        for gram, info in candidates.items()
+        if not any(
+            len(other) > len(gram)
+            and other_info["rids"] == info["rids"]
+            and _contains_run(other, gram)
+            for other, other_info in candidates.items()
+        )
+    }
+    ranked = sorted(
+        maximal.items(),
+        key=lambda kv: (-len(kv[1]["rids"]), -kv[1]["topics"], -len(kv[0]), " ".join(kv[0])),
+    )
+    chosen: list[tuple[tuple[str, ...], dict[str, Any]]] = []
+    for gram, info in ranked:
+        # Overlapping pieces of one longer spoken chunk come from the same
+        # answers; show that chunk once.
+        if any(
+            _contains_run(c, gram) or _contains_run(gram, c) or c_info["rids"] == info["rids"]
+            for c, c_info in chosen
+        ):
+            continue
+        chosen.append((gram, info))
+        if len(chosen) == MAX_ITEMS:
+            break
+
+    items: list[RepeatedPhraseItem] = []
+    epoch = datetime.min.replace(tzinfo=timezone.utc)
+    for gram, info in chosen:
+        latest = max(info["answers"], key=lambda a: (a["started"] or epoch, a["rid"]))
+        items.append(RepeatedPhraseItem(
+            phrase=_display_phrase(gram),
+            answer_count=len(info["rids"]),
+            topic_count=info["topics"],
+            example=_phrase_example(
+                latest["transcript"], latest["tokens"], latest["phrases"][gram], len(gram),
+            ),
+        ))
+    return RepeatedPhrasesResponse(window_days=WINDOW_DAYS, sample_count=sample_count, items=items)
+
+
+def _fetch_phrase_sessions(
+    user_id: str,
+    cutoff_iso: str,
+    *,
+    window: ContentWindow,
+    now: datetime,
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for page in range(_PHRASE_SESSION_PAGES):
+        start = page * _MARKS_PAGE_SIZE
+        q = (
+            supabase_admin.table("sessions")
+            .select(_PHRASE_SESSION_COLS)
+            .eq("user_id", user_id)
+            .is_("sitting_id", "null")
+            .is_("class_assignment_item_id", "null")
+            .gte("started_at", cutoff_iso)
+        )
+        q = _apply_history_visibility_filter(q, window, now=now)
+        res = (
+            q.order("started_at", desc=True)
+            .order("id", desc=True)
+            .range(start, start + _MARKS_PAGE_SIZE - 1)
+            .execute()
+        )
+        batch = list(getattr(res, "data", None) or [])
+        rows.extend(batch)
+        if len(batch) < _MARKS_PAGE_SIZE:
+            break
+    return rows
+
+
+def _fetch_phrase_responses(session_ids: list[str]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for chunk_start in range(0, len(session_ids), _SESSION_CHUNK_SIZE):
+        chunk = session_ids[chunk_start:chunk_start + _SESSION_CHUNK_SIZE]
+        for page in range(_PHRASE_RESPONSE_PAGES):
+            start = page * _MARKS_PAGE_SIZE
+            res = (
+                supabase_admin.table("responses")
+                .select(_PHRASE_RESPONSE_COLS)
+                .in_("session_id", chunk)
+                .order("id")
+                .range(start, start + _MARKS_PAGE_SIZE - 1)
+                .execute()
+            )
+            batch = list(getattr(res, "data", None) or [])
+            rows.extend(batch)
+            if len(batch) < _MARKS_PAGE_SIZE:
+                break
+        else:
+            raise RuntimeError(
+                f"repeated_phrases responses exceeded page ceiling ({_PHRASE_RESPONSE_PAGES})"
+            )
+    return rows
+
+
+def _fetch_phrase_questions(question_ids: list[str]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for start in range(0, len(question_ids), _SESSION_CHUNK_SIZE):
+        chunk = question_ids[start:start + _SESSION_CHUNK_SIZE]
+        res = (
+            supabase_admin.table("questions")
+            .select("id,session_id,question_text")
+            .in_("id", chunk)
+            .execute()
+        )
+        rows.extend(getattr(res, "data", None) or [])
+    return rows
+
+
+def _phrases_unavailable(exc: Exception, context: str) -> HTTPException:
+    return safe_error(
+        exc,
+        status_code=503,
+        error_code="speaking_insights_unavailable",
+        message="Không tải được dữ liệu cụm lặp.",
+        context=context,
+    )
+
+
+@router.get("/repeated-phrases", response_model=RepeatedPhrasesResponse)
+async def get_repeated_phrases(
+    response: Response,
+    authorization: str | None = Header(default=None),
+) -> RepeatedPhrasesResponse:
+    response.headers["Cache-Control"] = "private, no-store"
+    auth_user = await get_supabase_user(authorization)
+    user_id = auth_user.get("id") if isinstance(auth_user, dict) else None
+    if not isinstance(user_id, str) or not user_id:
+        raise HTTPException(401, "Missing authenticated user id")
+
+    now = datetime.now(timezone.utc)
+    try:
+        window = await run_in_threadpool(
+            retention_policy.content_window, user_id, now, strict=True,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _phrases_unavailable(exc, "speaking_insights.phrases_window") from exc
+    if retention_policy.window_closed(window, now=now):
+        return RepeatedPhrasesResponse(window_days=WINDOW_DAYS, items=[])
+
+    cutoff = now - timedelta(days=WINDOW_DAYS)
+    try:
+        session_rows = await run_in_threadpool(
+            _fetch_phrase_sessions, user_id, cutoff.isoformat(), window=window, now=now,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _phrases_unavailable(exc, "speaking_insights.phrases_sessions") from exc
+
+    session_ids = [
+        str(row["id"])
+        for row in session_rows
+        if _session_is_visible(row, user_id=user_id, window=window, now=now)
+    ]
+    if not session_ids:
+        return RepeatedPhrasesResponse(window_days=WINDOW_DAYS, items=[])
+
+    try:
+        response_rows = await run_in_threadpool(_fetch_phrase_responses, session_ids)
+    except Exception as exc:  # noqa: BLE001
+        raise _phrases_unavailable(exc, "speaking_insights.phrases_responses") from exc
+
+    question_ids = sorted({
+        str(row["question_id"])
+        for row in response_rows
+        if isinstance(row, dict) and row.get("question_id") is not None
     })
-    mark_session_rows: list[dict[str, Any]] = []
-    if mark_session_ids:
+    question_rows: list[dict[str, Any]] = []
+    if question_ids:
         try:
-            mark_session_rows = await run_in_threadpool(_fetch_sessions, mark_session_ids)
+            question_rows = await run_in_threadpool(_fetch_phrase_questions, question_ids)
         except Exception as exc:  # noqa: BLE001
-            raise _progress_unavailable(exc, "speaking_insights.progress_mark_sessions") from exc
+            raise _phrases_unavailable(exc, "speaking_insights.phrases_questions") from exc
 
-    return _aggregate_progress_4w(
-        session_rows, mark_rows, mark_session_rows, user_id=user_id, now=now,
+    # CPU work that grows with the number of answers: off the event loop, so other
+    # requests are still served meanwhile.
+    return await run_in_threadpool(
+        _aggregate_repeated_phrases,
+        response_rows,
+        session_rows,
+        question_rows,
+        user_id=user_id,
+        window=window,
+        now=now,
+        cutoff=cutoff,
     )

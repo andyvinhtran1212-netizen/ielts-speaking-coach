@@ -7,6 +7,7 @@ vi.mock('next/navigation', () => ({
   usePathname: () => nav.pathname,
   useSearchParams: () => new URLSearchParams(nav.search),
 }));
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
 vi.mock('@/lib/auth/shell-sign-out', () => ({ signOutFromShell: vi.fn(() => Promise.resolve()) }));
 vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: 'signed-in', user: { id: 'u1', email: 'andy@example.test' }, signOut: vi.fn() }),
@@ -15,6 +16,7 @@ vi.mock('@/lib/auth/auth-provider', () => ({
 import { AdminFrame } from '@/components/admin/admin-frame';
 import { ADMIN_ROUTES } from '@/lib/admin-nav-registry.mjs';
 import { ADMIN_FRAME_V2_BODY_CLASS, HIDDEN_IMPORT_COPY } from '@/lib/admin-frame-model.mjs';
+import { resetAttentionCache } from '@/lib/admin-attention-cache.mjs';
 
 const api = { getWith: vi.fn(), post: vi.fn() };
 
@@ -29,6 +31,7 @@ function renderFrame() {
 const sidebar = () => screen.getAllByRole('navigation', { name: 'Điều hướng quản trị' })[0];
 
 beforeEach(() => {
+  resetAttentionCache();
   nav.pathname = '/admin/writing/grade';
   nav.search = '';
   window.localStorage.clear();
@@ -54,16 +57,31 @@ describe('AdminFrame', () => {
     expect(screen.getByText('Nội dung trang')).toBeTruthy();
   });
 
+  it('gives the shell the v2 font variables and keeps the page content out of the v2 tree', () => {
+    renderFrame();
+    expect(sidebar().closest('.av2-fonts')).not.toBeNull();
+    expect(sidebar().closest('.av2-fonts')!.classList.contains('av2-root')).toBe(false);
+    expect(screen.getByText('Nội dung trang').closest('.av2-root')).toBeNull();
+  });
+
   it('shows queue counts from /admin/attention; a failed queue and a closed item show none', async () => {
     renderFrame();
     const group = within(sidebar()).getByRole('group', { name: 'Chấm bài' });
     await waitFor(() => expect(within(group).getByRole('link', { name: /Writing/ }).textContent).toContain('3'));
-    expect(api.getWith).toHaveBeenCalledWith('/admin/attention', undefined, undefined);
+    // Item 161: the read is bound to the signed-in session (owner check), not to a signal.
+    expect(api.getWith).toHaveBeenCalledWith('/admin/attention', undefined, { assertSessionOwner: expect.any(Function) });
     expect(within(group).getByRole('link', { name: /Yêu cầu chấm lại/ }).textContent).not.toMatch(/\d/);
-    // "Speaking" grading has no page yet: dimmed, not a link, no number.
-    const speaking = within(group).getByText('Speaking').closest('[aria-disabled="true"]');
-    expect(speaking?.getAttribute('title')).toBe('Chưa mở');
-    expect(speaking?.textContent).not.toMatch(/\d/);
+    // Item 432: "Speaking" grading is a live page now; with no number in the
+    // attention payload it shows none.
+    const speaking = within(group).getByRole('link', { name: /Speaking/ });
+    expect(speaking.getAttribute('href')).toBe('/admin/speaking/grading');
+    expect(speaking.textContent).not.toMatch(/\d/);
+    // A page not built yet stays dimmed, not a link, no number.
+    fireEvent.click(within(sidebar()).getAllByRole('button', { name: /Học viên và quyền truy cập/ }).find((b) => b.getAttribute('aria-expanded') === 'false')!);
+    const learners = within(sidebar()).getByRole('group', { name: 'Học viên và quyền truy cập' });
+    const planned = within(learners).getByText('Gửi thông báo').closest('[aria-disabled="true"]');
+    expect(planned?.getAttribute('title')).toBe('Chưa mở');
+    expect(planned?.textContent).not.toMatch(/\d/);
   });
 
   it('keeps the frame and no numbers when /admin/attention fails', async () => {

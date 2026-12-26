@@ -25,18 +25,31 @@ import {
   type QueueKey,
   type QueueRowDef,
 } from '@/lib/admin-todo-model.mjs';
+import { readAttention as readSharedAttention } from '@/lib/admin-attention-cache.mjs';
+import { useAuth } from '@/lib/auth/auth-provider';
 import { getBrowserJson } from '@/lib/browser-api';
+
+import { AiGrader1hCardLoader } from './ai-grader-1h-card';
+import { Backend5xxCardLoader } from './backend-5xx-card';
 
 type Load = { kind: 'loading' } | { kind: 'error'; at: Date } | { kind: 'ready'; data: Attention; inactiveDays: number | null; at: Date };
 
-async function readAttention(signal: AbortSignal): Promise<Attention | null> {
-  return normalizeAttention(await getBrowserJson('/admin/attention', undefined, signal));
+// Item 161: the frame's sidebar reads the same body; the first load shares that
+// request (and a 30 s answer), while Làm mới and a row reload always read anew
+// with their own signal. Each read is bound to the session it is sent with.
+const loadAttention = (signal?: AbortSignal, assertSessionOwner?: (owner: string | null) => void) =>
+  getBrowserJson('/admin/attention', undefined, signal, { assertSessionOwner });
+
+function readAttention(userId: string | null, fresh: boolean, signal: AbortSignal) {
+  return readSharedAttention({ load: loadAttention, userId, fresh, signal });
 }
 
 export function AdminTodo() {
+  const userId = useAuth().user?.id ?? null;
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [rowTried, setRowTried] = useState<Partial<Record<QueueKey, Date>>>({});
   const [rowBusy, setRowBusy] = useState<Partial<Record<QueueKey, true>>>({});
+  const [statsRead, setStatsRead] = useState(0);
   const fullRequest = useRef<AbortController | null>(null);
   const rowRequests = useRef<Partial<Record<QueueKey, AbortController>>>({});
 
@@ -47,14 +60,14 @@ export function AdminTodo() {
     rowRequests.current = {};
   }, []);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (fresh: boolean) => {
     cancelRequests();
     const request = new AbortController();
     fullRequest.current = request;
     setRowBusy({});
     try {
       const [rawAttention, rawThresholds] = await Promise.all([
-        getBrowserJson('/admin/attention', undefined, request.signal),
+        readAttention(userId, fresh, request.signal),
         getBrowserJson('/admin/settings/thresholds', undefined, request.signal).catch(() => null),
       ]);
       if (request.signal.aborted) return;
@@ -74,10 +87,10 @@ export function AdminTodo() {
       if (fullRequest.current === request) fullRequest.current = null;
     }
     setRowTried({});
-  }, [cancelRequests]);
+  }, [cancelRequests, userId]);
 
   useEffect(() => {
-    void refresh();
+    void refresh(false);
     // The account-keyed AdminAccessGate also unmounts this view on a session change.
     return cancelRequests;
   }, [cancelRequests, refresh]);
@@ -93,7 +106,7 @@ export function AdminTodo() {
     setRowBusy((prev) => ({ ...prev, [key]: true }));
     let fresh: Attention | null = null;
     try {
-      fresh = await readAttention(request.signal);
+      fresh = normalizeAttention(await readAttention(userId, true, request.signal));
     } catch (caught) {
       if (!request.signal.aborted) console.warn('[admin-todo] row reload failed', key, caught);
     }
@@ -121,15 +134,23 @@ export function AdminTodo() {
             {load.kind === 'ready' && !load.data.thresholdsFailed ? '. Việc vượt ngưỡng ở Cài đặt › Ngưỡng vận hành được tô màu đánh dấu.' : null}
           </p>
         </div>
-        <button type="button" className="btn-secondary" onClick={() => void refresh()}>Làm mới</button>
+        <button type="button" className="btn-secondary" onClick={() => { setStatsRead((n) => n + 1); void refresh(true); }}>Làm mới</button>
       </header>
+
+      {/* Item 396 + item 156: each card owns its read, so a failed call breaks only that card. */}
+      <section className="todo-block" aria-label="Lỗi máy chủ và máy chấm">
+        <div className="db-attention">
+          <Backend5xxCardLoader key={`5xx-${statsRead}`} />
+          <AiGrader1hCardLoader key={`ai-${statsRead}`} />
+        </div>
+      </section>
 
       {load.kind === 'loading' ? <p className="todo-muted" role="status">Đang tải việc cần làm…</p> : null}
       {load.kind === 'error' ? (
         <div className="todo-error" role="alert">
           <h2>Chưa tải được việc cần làm</h2>
           <p>Lần thử cuối {timeText(load.at)}. Các trang hàng chờ vẫn mở được trực tiếp từ thanh bên.</p>
-          <button type="button" className="btn-secondary" onClick={() => void refresh()}>Tải lại</button>
+          <button type="button" className="btn-secondary" onClick={() => void refresh(true)}>Tải lại</button>
         </div>
       ) : null}
       {load.kind === 'ready' ? (
@@ -198,10 +219,12 @@ function QueueRow({ row, data, at, busy, onReload, now }: {
         <td>chưa có</td>
         <td>Lần thử cuối {timeText(at)}</td>
         <td className="todo-entry">
-          <button type="button" className="todo-link-button" disabled={busy} onClick={() => onReload(row.key)}>
-            {busy ? 'Đang tải lại…' : 'Tải lại dòng này'}
-          </button>
-          {entry}
+          <div className="todo-entry-actions">
+            <button type="button" className="todo-link-button" disabled={busy} onClick={() => onReload(row.key)}>
+              {busy ? 'Đang tải lại…' : 'Tải lại dòng này'}
+            </button>
+            {entry}
+          </div>
         </td>
       </tr>
     );
@@ -212,7 +235,7 @@ function QueueRow({ row, data, at, busy, onReload, now }: {
         <th scope="row">{row.label}</th>
         <td>chưa có</td>
         <td>chưa có trên hệ thống</td>
-        <td className="todo-entry">{entry}</td>
+        <td className="todo-entry">{entry ? <div className="todo-entry-actions">{entry}</div> : null}</td>
       </tr>
     );
   }
@@ -228,7 +251,7 @@ function QueueRow({ row, data, at, busy, onReload, now }: {
       <th scope="row">{row.label}</th>
       <td>{shown}</td>
       <td>{none ? 'không có việc chờ' : waited ? `${waited}${overdue ? ' · quá hạn' : ''}` : 'chưa có'}</td>
-      <td className="todo-entry">{entry}</td>
+      <td className="todo-entry">{entry ? <div className="todo-entry-actions">{entry}</div> : null}</td>
     </tr>
   );
 }
@@ -269,12 +292,14 @@ function ClassesWeek({ data, now }: { data: Attention; now: Date }) {
                     <td className={c.hasAssignment ? undefined : 'is-flag'}>{c.hasAssignment ? 'Đã giao' : 'Chưa có bài giao'}</td>
                     <td className={c.pendingReview ? 'is-flag' : undefined}>{c.pendingReview ? `${c.pendingReview} bài` : 'Không có'}</td>
                     <td className="todo-entry">
-                      {classHref ? <a href={classHref}>Mở lớp</a> : null}
-                      {/* FR-091: "Giao bài…" lives in the class's Bài tập tab ("Giao bài lớp"). */}
-                      {classHref ? <a href={`${classHref}?tab=homework`}>Giao bài…</a> : null}
-                      {classHref && c.lastAssignmentId
-                        ? <a href={`${classHref}?tab=homework&assignment_id=${encodeURIComponent(c.lastAssignmentId)}`}>Xem kết quả bài giao</a>
-                        : null}
+                      <div className="todo-entry-actions">
+                        {classHref ? <a href={classHref}>Mở lớp</a> : null}
+                        {/* FR-091: "Giao bài…" lives in the class's Bài tập tab ("Giao bài lớp"). */}
+                        {classHref ? <a href={`${classHref}?tab=homework`}>Giao bài…</a> : null}
+                        {classHref && c.lastAssignmentId
+                          ? <a href={`${classHref}?tab=homework&assignment_id=${encodeURIComponent(c.lastAssignmentId)}`}>Xem kết quả bài giao</a>
+                          : null}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -315,7 +340,7 @@ function AttentionLearners({ data }: { data: Attention }) {
                       {l.cohort?.name ? <span className="todo-row-note">Lớp {l.cohort.name}</span> : null}
                     </th>
                     <td>{l.reasons.length ? l.reasons.join(' · ') : 'chưa có'}</td>
-                    <td className="todo-entry">{profile ? <a href={profile}>Mở hồ sơ</a> : null}</td>
+                    <td className="todo-entry">{profile ? <div className="todo-entry-actions"><a href={profile}>Mở hồ sơ</a></div> : null}</td>
                   </tr>
                 );
               })}

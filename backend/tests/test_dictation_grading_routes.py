@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 import test_listening_test_dictation as fixtures
 from main import app
 from routers import listening as router
+from routers.listening import dictation as dictation_module
 
 
 def world(monkeypatch, *, enabled=True, text='— Hello there.'):
@@ -91,16 +92,21 @@ def test_old_or_mismatched_consumer_cannot_write_active_v2_or_replay_v2_receipt(
     assert error.value.status_code == 409 and db.tables == before
 
 
-@pytest.mark.parametrize('text', [' . — , ', "'cause we left'", '“unclosed'])
-def test_new_invalid_or_ambiguous_source_does_not_retire_expired_parent(monkeypatch, text):
+# D-398: a source with no word at all is no longer offered as units, so its
+# new start fails earlier (404 "no dictation content") instead of reaching the
+# lexical gate (422). The parent is seeded as it was before that change.
+@pytest.mark.parametrize('text,status', [(' . — , ', 404), ("'cause we left'", 422), ('“unclosed', 422)])
+def test_new_invalid_or_ambiguous_source_does_not_retire_expired_parent(monkeypatch, text, status):
     db, auth, test = world(monkeypatch, text=text)
-    old = start(test, auth, None)
+    with monkeypatch.context() as before_d398:
+        before_d398.setattr(dictation_module, '_has_words', bool)
+        old = start(test, auth, None)
     parent = db.tables['dictation_attempts'][0]
     parent['resume_expires_at'] = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
     before = copy.deepcopy(db.tables)
     with pytest.raises(HTTPException) as error:
         start(test, auth)
-    assert error.value.status_code == 422 and db.tables == before
+    assert error.value.status_code == status and db.tables == before
     assert parent['id'] == old['attempt_id'] and parent['status'] == 'in_progress'
 
 

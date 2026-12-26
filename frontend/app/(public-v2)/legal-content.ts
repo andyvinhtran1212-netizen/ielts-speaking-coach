@@ -26,6 +26,7 @@ export const TERMS: LegalDocument = {
         { n: '2.2', title: 'Xác nhận và mở khoá' },
         { n: '2.3', title: 'Thời hạn truy cập' },
         { n: '2.4', title: 'Khoá của lớp offline và mã kích hoạt do admin cấp' },
+        { n: '2.5', title: 'Độ tuổi người học', body: 'Khoá học online hiện chỉ dành cho người học từ đủ 18 tuổi trở lên. Điều này không áp dụng cho khoá của lớp offline (mục 2.4).' },
       ],
     },
     {
@@ -107,7 +108,7 @@ export const PRIVACY: LegalDocument = {
       about: 'Mục này nói về thời gian lưu từng loại dữ liệu và khi nào dữ liệu bị xoá.',
       clauses: [
         { n: '4.1', title: 'Bài viết và bản ghi âm', body: 'Bản ghi âm Speaking giữ tối đa 60 ngày kể từ lúc nộp rồi xoá. Bài làm: giữ 45 ngày sau khi khoá hết hạn.' },
-        { n: '4.2', title: 'Thông tin tài khoản', body: 'Khi bạn xoá tài khoản, chúng tôi xoá tên, email, ảnh đại diện, số điện thoại, thông tin đăng nhập và thư thông báo của bạn, cùng bài làm, bản ghi âm, nhận xét và ghi chú của bạn. Đơn đăng ký và lịch sử xử lý đơn, quyền học và sổ lượt chấm được giữ 10 năm làm chứng từ, gắn với một mã tài khoản đã ẩn danh, không còn tên hay email của bạn.' },
+        { n: '4.2', title: 'Thông tin tài khoản' },
       ],
     },
     {

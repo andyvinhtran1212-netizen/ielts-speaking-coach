@@ -203,6 +203,9 @@ class ListeningTestListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+    # LIS-TESTS-ATTEMPTS-DEGRADED-1: True when the caller's attempt history could not be read; every user_* field
+    # is then reset (not "never attempted"), so the list must not claim "Chưa làm" or show a score.
+    attempts_lookup_failed: bool = False
 
 
 class ListeningReportOnlyResult(BaseModel):
@@ -265,6 +268,7 @@ class ListeningReviewItem(BaseModel):
     alternatives: list[str] = Field(default_factory=list)
     state: str | None = None
     correct: bool | None = None
+    accepted_form: bool = False
     user_answer: str = ""
     expected: Any = ""
     question_type: str | None = None

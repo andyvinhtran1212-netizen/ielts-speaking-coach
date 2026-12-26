@@ -44,8 +44,8 @@ from datetime import datetime, timezone
 from typing import Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Header, HTTPException, Path, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
 
 from config import settings
 from database import supabase_admin
@@ -545,6 +545,33 @@ class _CheckRequest(BaseModel):
     source_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
+# Item 419 (READING-EXPLANATION-DISPLAY-CLEAN-1, D-453): some stored
+# explanations (content batch expansion-20261015) carry internal English tags
+# and SQL-style doubled quotes. This is a display mask only: learner responses
+# get the cleaned text, while reading_questions.explanation and the
+# grading_details snapshot keep the original, and provenance is computed on
+# the original. Only these three exact tags are translated (case-sensitive);
+# any other "(word-word)" stays, so real prose is never cut.
+_LEARNER_EXPLANATION_TAGS = (
+    ("(out-of-scope)", "(ngoài phạm vi bài)"),
+    ("(lexical-overlap)", "(bẫy trùng từ)"),
+    ("(half-correct)", "(chỉ đúng một nửa)"),
+)
+# A quote written as two single quotes at BOTH ends: ''…''. A lone apostrophe
+# (John's, don't) never matches.
+_DOUBLED_QUOTE_RE = re.compile(r"''([^\n]+?)''")
+
+
+def _learner_explanation(text: str | None) -> str | None:
+    """The explanation as a learner reads it. ``None`` and ``""`` come back as
+    they are; text without a known tag or doubled quote is returned unchanged."""
+    if not isinstance(text, str) or not text:
+        return text
+    for tag, label in _LEARNER_EXPLANATION_TAGS:
+        text = text.replace(tag, label)
+    return _DOUBLED_QUOTE_RE.sub(lambda m: "\u201c" + m.group(1) + "\u201d", text)
+
+
 def _grade_one(question_row: dict, user_answer: str | None) -> dict:
     """Grade a single answer against a reading_questions row's answer key."""
     key = question_row.get("answer") or {}
@@ -571,7 +598,7 @@ def _grade_one(question_row: dict, user_answer: str | None) -> dict:
         "q_num":       question_row["q_num"],
         "correct":     correct,
         "expected":    expected_display,
-        "explanation": question_row.get("explanation"),
+        "explanation": _learner_explanation(question_row.get("explanation")),
         "skill_tag":   question_row.get("skill_tag"),
     }
 
@@ -744,10 +771,11 @@ def _check_for(slug: str, library: str, body: "_CheckRequest", user_id: str | No
 
 
 _READING_MODULES = {"academic", "general_training"}
-# Time-limit grace: how much over the limit we tolerate at submit time
-# (clock skew, network latency between countdown-zero and the POST). The
-# client's countdown is the primary UX guard; this is just a backstop.
-_SUBMIT_GRACE_SECONDS = 5 * 60
+# Re-exported under legacy names for admin_reading.py and existing tests (#433).
+from services.reading_deadline import (
+    SUBMIT_GRACE_SECONDS as _SUBMIT_GRACE_SECONDS,
+    submit_deadline_passed as _submit_deadline_passed,
+)
 _DIAGNOSTIC_ATTEMPT_LIMIT = 8
 
 
@@ -964,25 +992,6 @@ def _stamp_diagram_image_urls(questions: list[dict]) -> None:
             payload = dict(payload)
             payload["image_url"] = url
             q["payload"] = payload
-
-
-def _submit_deadline_passed(attempt: dict, test: dict, *, now: datetime | None = None) -> bool:
-    """True when `submit` would refuse the attempt as expired: the same
-    ``elapsed > time_limit + _SUBMIT_GRACE_SECONDS`` comparison, skipped for
-    mock-sitting attempts (the sitting's own timer governs). A missing or
-    unparseable ``started_at`` or time limit is reported as not passed; `submit`
-    itself still fails closed on those."""
-    if attempt.get("sitting_id"):
-        return False
-    try:
-        started = datetime.fromisoformat(str(attempt["started_at"]).replace("Z", "+00:00"))
-        limit_seconds = int(test["time_limit_minutes"]) * 60
-    except (KeyError, TypeError, ValueError):
-        return False
-    if started.tzinfo is None:
-        started = started.replace(tzinfo=timezone.utc)
-    elapsed = int(((now or datetime.now(timezone.utc)) - started).total_seconds())
-    return elapsed > limit_seconds + _SUBMIT_GRACE_SECONDS
 
 
 def _fetch_in_progress_payload(
@@ -1642,6 +1651,67 @@ _REIMPORT_IN_PROGRESS_DETAIL = (
 )
 
 
+def _reading_answer_key_for_attempt(attempt: dict) -> list[dict]:
+    """The answer key the final submit grades with (and recheck reuses).
+
+    A frozen mock snapshot wins; otherwise the test's current question rows
+    with scoring overrides applied — the path that produced
+    ``grading_details``. Sync: call from a worker thread.
+    """
+    from services import mock_correction_service
+    from services import reading_test_grader as grader
+    from services.mock_paper_policy import frozen_answer_key
+    answer_key = frozen_answer_key(supabase_admin, "reading", attempt)
+    if answer_key is not None:
+        return answer_key
+
+    test_uuid = attempt["test_id"]
+    # Pull every passage's reading_questions for this test, stamp each row
+    # with its passage's passage_order so the grader's by_part rollup works.
+    passages_res = (
+        supabase_admin.table("reading_passages")
+        .select("id,passage_order")
+        .eq("test_id", test_uuid)
+        .eq("library", "l3_test")
+        .execute()
+    )
+    passages = passages_res.data or []
+    if not passages:
+        raise HTTPException(500, "Test bundle thiếu passage rows.")
+    passage_order_by_id = {p["id"]: p.get("passage_order") for p in passages}
+
+    q_res = (
+        supabase_admin.table("reading_questions")
+        .select("q_num,question_type,prompt,payload,answer,skill_tag,explanation,passage_id")
+        .in_("passage_id", list(passage_order_by_id.keys()))
+        .execute()
+    )
+    q_rows = q_res.data or []
+
+    def _fail_reimport_503(reason: str) -> None:
+        logger.warning("submit: test %s %s — returning 503", test_uuid, reason)
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": _REIMPORT_IN_PROGRESS_CODE,
+                "message": _REIMPORT_IN_PROGRESS_DETAIL,
+            },
+        )
+
+    passage_ids_with_questions = {
+        row.get("passage_id") for row in q_rows if row.get("passage_id") is not None
+    }
+    if any(pid not in passage_ids_with_questions for pid in passage_order_by_id):
+        _fail_reimport_503("has l3_test passage(s) with 0 questions during submit")
+    answer_key = grader.collect_answer_key(q_rows, passage_order_by_id)
+    answer_key = mock_correction_service.apply_scoring_overrides(
+        "reading", test_uuid, answer_key
+    )
+    if not answer_key:
+        _fail_reimport_503("yielded empty answer_key during submit")
+    return answer_key
+
+
 def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
                                       user: Optional[dict], x_reading_anon: str | None) -> dict:
     """Sync body of submit_reading_test_attempt; runs in a worker thread."""
@@ -1727,52 +1797,7 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
         raise HTTPException(422, "Time limit exceeded — attempt expired.")
 
     from services import mock_correction_service
-    from services.mock_paper_policy import frozen_answer_key
-    answer_key = frozen_answer_key(supabase_admin, "reading", attempt)
-    if answer_key is None:
-        # Pull every passage's reading_questions for this test, stamp each row
-        # with its passage's passage_order so the grader's by_part rollup works.
-        passages_res = (
-            supabase_admin.table("reading_passages")
-            .select("id,passage_order")
-            .eq("test_id", test_uuid)
-            .eq("library", "l3_test")
-            .execute()
-        )
-        passages = passages_res.data or []
-        if not passages:
-            raise HTTPException(500, "Test bundle thiếu passage rows.")
-        passage_order_by_id = {p["id"]: p.get("passage_order") for p in passages}
-
-        q_res = (
-            supabase_admin.table("reading_questions")
-            .select("q_num,question_type,prompt,payload,answer,skill_tag,explanation,passage_id")
-            .in_("passage_id", list(passage_order_by_id.keys()))
-            .execute()
-        )
-        q_rows = q_res.data or []
-        def _fail_reimport_503(reason: str) -> None:
-            logger.warning("submit: test %s %s — returning 503", test_uuid, reason)
-            raise HTTPException(
-                status_code=503,
-                detail={
-                    "error_code": _REIMPORT_IN_PROGRESS_CODE,
-                    "message": _REIMPORT_IN_PROGRESS_DETAIL,
-                },
-            )
-
-        passage_ids_with_questions = {
-            row.get("passage_id") for row in q_rows if row.get("passage_id") is not None
-        }
-        if any(pid not in passage_ids_with_questions for pid in passage_order_by_id):
-            _fail_reimport_503("has l3_test passage(s) with 0 questions during submit")
-        answer_key = grader.collect_answer_key(q_rows, passage_order_by_id)
-        from services import mock_correction_service
-        answer_key = mock_correction_service.apply_scoring_overrides(
-            "reading", test_uuid, answer_key
-        )
-        if not answer_key:
-            _fail_reimport_503("yielded empty answer_key during submit")
+    answer_key = _reading_answer_key_for_attempt(attempt)
 
     # Sprint 20.9 D3 — gather authoritative answers from reading_attempt_answers
     # (where PATCH /answers has been atomically upserting per (attempt, q_num)
@@ -1871,7 +1896,10 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
         "score":              result["score"],
         "max_score":          result["max_score"],
         "band_estimate":      result["band_estimate"],
-        "per_question":       result["per_question"],
+        # Item 419: grading_details above stores the grader's original
+        # explanation; only this response carries the learner text.
+        "per_question":       [{**row, "explanation": _learner_explanation(row.get("explanation"))}
+                               if "explanation" in row else row for row in result["per_question"]],
         "skill_breakdown":    result["skill_breakdown"],
         "by_part":            result["by_part"],
         "time_spent_seconds": max(0, elapsed_seconds),
@@ -2001,7 +2029,10 @@ def _assemble_reading_review(
         # falls back to the current question context (an intentionally empty
         # persisted explanation stays empty).
         explanation = g["explanation"] if "explanation" in g else ctx.get("explanation")
-        item["explanation"] = explanation
+        # Item 419: the learner reads the cleaned text; provenance below is
+        # computed on the stored original.
+        learner_explanation = _learner_explanation(explanation)
+        item["explanation"] = learner_explanation
         rationale_qn = g.get("rationale_q_num")
         solution_qn = rationale_qn if isinstance(rationale_qn, int) else (
             qn if attempt.get("_admin_preview") else (
@@ -2022,7 +2053,7 @@ def _assemble_reading_review(
         # solutions AND plain `explanation` into one stepper shape + surfaces
         # kp_refs). Backward-compatible: `solution` above is kept untouched.
         item["stepper"] = reading_solution.build_stepper(
-            sol_by_qnum.get(solution_qn), explanation)
+            sol_by_qnum.get(solution_qn), learner_explanation)
         # Phase 2 FE: attach {title, category} to each kp_ref so the stepper can
         # show article titles and deep-link grammar refs.
         if item["stepper"]:
@@ -2077,6 +2108,37 @@ def _assemble_reading_review(
         "context_source": context_reference(snapshot),
     }
 
+def _require_reading_review_open(attempt: dict, *, is_admin: bool) -> None:
+    """When a fetched attempt's answers may be shown. Ownership is the caller's job.
+
+    409 not submitted → 403 sealed mock → 409 confidence capture pending; an
+    admin skips the last two. The review and the recheck share this gate.
+    """
+    if attempt.get("status") != "submitted":
+        raise HTTPException(409, "Chưa có chữa bài — attempt chưa submit.")
+
+    # Sealed 4-skill mock: the review reveals the answer key + rich solution, so
+    # it stays 403 until an admin releases the sitting. Server-side gate — the
+    # during-test fetch already strips the key; this is the other leak path.
+    sitting_id = attempt.get("sitting_id")
+    if sitting_id and not is_admin:
+        from services import mock_exam_service
+        if mock_exam_service.is_sealed(sitting_id):
+            raise HTTPException(
+                403, "Kết quả đang chờ giám khảo duyệt — chưa thể xem chữa bài.")
+
+    if not is_admin:
+        from services import mock_correction_service
+        capture = mock_correction_service.capture_required_envelope(
+            "reading", attempt, attempt.get("grading_details") or []
+        )
+        if capture:
+            raise HTTPException(
+                409, mock_correction_service.capture_required_detail(capture),
+                headers={"Cache-Control": "private, no-store"},
+            )
+
+
 @router.get("/test/attempts/{attempt_id}/review")
 async def review_reading_test_attempt(
     attempt_id: UUID,
@@ -2116,27 +2178,7 @@ async def review_reading_test_attempt(
         attempt = res.data[0]
     else:
         attempt = _fetch_attempt_owned(attempt_id, user, x_reading_anon)
-    if attempt.get("status") != "submitted":
-        raise HTTPException(409, "Chưa có chữa bài — attempt chưa submit.")
-
-    # Sealed 4-skill mock: the review reveals the answer key + rich solution, so
-    # it stays 403 until an admin releases the sitting. Server-side gate — the
-    # during-test fetch already strips the key; this is the other leak path.
-    sitting_id = attempt.get("sitting_id")
-    if sitting_id and not is_admin:
-        from services import mock_exam_service
-        if mock_exam_service.is_sealed(sitting_id):
-            raise HTTPException(
-                403, "Kết quả đang chờ giám khảo duyệt — chưa thể xem chữa bài.")
-
-    if not is_admin:
-        from services import mock_correction_service
-        if mock_correction_service.capture_required_envelope(
-            "reading", attempt, attempt.get("grading_details") or []
-        ):
-            raise HTTPException(
-                409, "Hãy hoàn tất confidence trước khi xem đáp án và chữa bài."
-            )
+    await asyncio.to_thread(_require_reading_review_open, attempt, is_admin=is_admin)
 
     review = await asyncio.to_thread(
         _assemble_reading_review,
@@ -2153,7 +2195,104 @@ async def review_reading_test_attempt(
     review["my_flagged_q_nums"] = await asyncio.to_thread(
         my_flagged_q_nums, supabase_admin, attempt_id=attempt_id,
         user_id=user["id"] if user else None, anon_id=anon_id)
+    # READING-REVIEW-RETRY-FIRST-1 (D-751): offer "Thử lại câu sai trước" only
+    # where the recheck route would answer this caller. The gate above already
+    # passed for a learner; an admin bypassed it, so ask again without the bypass.
+    retry_allowed = bool(user and attempt.get("user_id") and attempt["user_id"] == user.get("id"))
+    if retry_allowed and is_admin:
+        try:
+            await asyncio.to_thread(_require_reading_review_open, attempt, is_admin=False)
+        except HTTPException:
+            retry_allowed = False
+    review["retry_allowed"] = retry_allowed
     return review
+
+
+# READING-REVIEW-RETRY-FIRST-1 (D-751): question kinds a learner may re-try on
+# the review page. Allow-list: typed gap-fills / short answers, TRUE-FALSE,
+# YES-NO and one-answer multiple choice. Matching and mcq_multi are 422, and so
+# is a "choose TWO/THREE" set stored as several mcq_single rows.
+_RECHECK_KINDS = frozenset({
+    "sentence_completion", "summary_completion", "notes_completion",
+    "table_completion", "form_completion", "flow_chart_completion",
+    "diagram_label_completion", "short_answer",
+    "true_false_not_given", "yes_no_not_given", "mcq_single",
+})
+
+
+class ReadingRecheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Long enough for an unlabelled option, which is sent as its full text.
+    user_answer: str = Field(max_length=2000)
+
+
+class ReadingRecheckResponse(BaseModel):
+    q_num: int
+    correct: bool
+
+
+def _recheck_reading_answer(attempt_id: str, user_id: str, q_num: int, user_answer: str) -> dict:
+    """Sync: mark one re-tried answer with the submit's key and rules. Writes nothing."""
+    from services import reading_test_grader as grader
+    from services.mock_response_policy import ResponsePolicyError
+
+    res = (supabase_admin.table("reading_test_attempts")
+           .select("*").eq("id", attempt_id).limit(1).execute())
+    if not res.data:
+        raise HTTPException(404, "Attempt not found")
+    attempt = res.data[0]
+    # Signed-in owner only: a share-link attempt has no user_id, and its
+    # anon_id token is not accepted here.
+    if not attempt.get("user_id") or attempt["user_id"] != user_id:
+        raise HTTPException(403, "Attempt belongs to another user")
+    _require_reading_review_open(attempt, is_admin=False)
+
+    # Grouping is read off the full key: one row alone never looks grouped.
+    row = next((ak for ak in _reading_answer_key_for_attempt(attempt)
+                if ak.get("q_num") == q_num), None)
+    if row is None:
+        raise HTTPException(404, "Question not found")
+    stored = next((g for g in (attempt.get("grading_details") or [])
+                   if isinstance(g, dict) and g.get("q_num") == q_num), None)
+    if (row.get("question_type") not in _RECHECK_KINDS or row.get("group_key")
+            or stored is None or stored.get("group")):
+        raise HTTPException(422, "Câu này không thử lại được.")
+    try:
+        marked = grader.grade_attempt(
+            [{"q_num": q_num, "user_answer": user_answer}], [row])["per_question"][0]
+    except ResponsePolicyError as exc:
+        raise HTTPException(422, "Câu này không thử lại được.") from exc
+    # The page shows the answer stored at submit. If the key was edited since,
+    # a mark on the new key could contradict it (or the score), so refuse.
+    if (marked["expected"] != stored.get("expected")
+            or ("alternatives" in stored
+                and (stored["alternatives"] or []) != marked["alternatives"])):
+        raise HTTPException(422, "Đáp án câu này đã đổi sau khi bạn nộp bài.")
+    return {"q_num": q_num, "correct": bool(marked["correct"])}
+
+
+@router.post(
+    "/test/attempts/{attempt_id}/questions/{q_num}/recheck",
+    response_model=ReadingRecheckResponse,
+)
+async def recheck_reading_review_answer(
+    attempt_id: UUID,
+    body: ReadingRecheckRequest,
+    response: Response,
+    q_num: int = Path(ge=1, le=200),
+    authorization: str | None = Header(default=None),
+):
+    """READING-REVIEW-RETRY-FIRST-1: re-mark one answer on the review page.
+
+    Read-only — the attempt, its score and grading_details never change. Same
+    gate as the review but for the signed-in owner only: no admin bypass, no
+    share-link token. 422 when the kind cannot be re-tried or its key changed
+    after submit. Returns only ``{q_num, correct}``.
+    """
+    response.headers["Cache-Control"] = "private, no-store"
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(
+        _recheck_reading_answer, str(attempt_id), user["id"], q_num, body.user_answer)
 
 
 # ── EXAMREAD-0067 FR-012 — abandon a self-selected attempt ────────────

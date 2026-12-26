@@ -336,7 +336,7 @@ chưa đăng ký lớp, để họ trải nghiệm chất lượng chấm. Hiệ
   tương tự client gửi lên bị `extra='forbid'` từ chối (422) — test (SA N34).
   `input_log` thêm bộ đếm `long_nonkey_chars` (chỉ lần chèn > 30 ký tự hoặc > 1 từ), `word_commits`, `inserts_over_100` mỗi cửa sổ (SA N35).
   Quy tắc này **chỉ** áp dụng cho dùng thử; hợp đồng anti-paste của lớp thật
-  (<50 / 50–200 / >200 ký tự, `writing-behavior.tsx`) không đổi (Q-9). Kiểm:
+  (<50 / 50–200 / >200 ký tự, `writing-behavior.tsx`) theo FR-019 và Q-9. Kiểm:
   fixture gõ thật → chấm, không cờ; mỗi tín hiệu mạnh → `paste_suspected` trước
   provider; mỗi tín hiệu mềm → chấm + đúng `input_flag`; `input_log` sai schema →
   422 trước phân tích.
@@ -392,8 +392,8 @@ chưa đăng ký lớp, để họ trải nghiệm chất lượng chấm. Hiệ
   Should S3/S8 để sau): ô soạn rộng, đếm chữ
   sống với mốc tối thiểu, đồng hồ tuỳ chọn, tự lưu nháp, kết quả có band theo 4
   tiêu chí và bài đã sửa; sau cờ `writing_ui_v2` (mặc định TẮT). Hợp đồng
-  anti-paste của học viên lớp (<50/50–200/>200) **không đổi** trừ khi anh Vinh
-  quyết khác (Q-9). Kiểm: như FR-018 và test hợp đồng anti-paste hiện có pass.
+  anti-paste của học viên lớp (<50/50–200/>200) **không đổi** với chữ từ
+  ngoài; dán lại chữ của chính bài hay dàn ý đang viết thì cho, dù dài hơn 200 ký tự, và không ghi `paste-log` (Q-9). Kiểm: như FR-018 và test hợp đồng anti-paste hiện có pass.
 - **FR-020:** Cờ `free_trial_enabled` (bảng `runtime_flags`) mặc định TẮT; đọc
   lỗi → coi như TẮT. (FD 05/11, CR P3-4 + Codex r4469775139) Mã trả theo
   route — một bảng duy nhất, FR-035 theo bảng này:
@@ -786,7 +786,8 @@ commit ghi quyết định này). Q-20 và Q-21 giữ (a), đã chốt 05/11 (t1
 - **Q-8:** giữ bốn lời nhắn đã viết trong câu hỏi (hết lượt, đóng ngày,
   đóng hẳn, nghi dán).
 - **Q-9:** lớp thật không chặn dán tuyệt đối; giữ quy tắc <50 / 50–200 /
-  >200 hiện tại.
+  >200 hiện tại với chữ từ ngoài. Bổ sung 24/12/2026: cho dán lại chữ của chính bài
+  Writing và dàn ý đang viết.
 - **Q-10:** đã đọc tổng hợp `ai_usage_logs` prod (05/11); ghi nhận số trong
   plan.md; giữ trần Q-2.
 - **Q-11:** dùng thử chỉ Anthropic + OpenAI, không Gemini.

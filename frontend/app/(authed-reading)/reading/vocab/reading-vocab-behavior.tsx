@@ -42,7 +42,7 @@ type LoadState =
   | { status: 'ready'; passages: Passage[]; total: number; view: string }
   | { status: 'error' };
 
-const DIFFICULTY_LABELS: Record<string, string> = {
+export const DIFFICULTY_LABELS: Record<string, string> = {
   foundation: 'Foundation',
   intermediate: 'Intermediate',
   advanced: 'Advanced',
@@ -104,7 +104,8 @@ export function ReadingVocabBehavior() {
   return <ReadingVocabLibrary accountKey={accountKey} key={accountKey || status} />;
 }
 
-function ReadingVocabLibrary({ accountKey }: { accountKey: string | null }) {
+/** Filters on the URL, every loaded batch and the scroll position; shared by both trees. */
+export function useReadingVocab(accountKey: string | null) {
   const params = useSearchParams();
   const context = readingVocabContext(params || undefined);
   const { difficulty, tag, q, batches } = context;
@@ -207,6 +208,17 @@ function ReadingVocabLibrary({ accountKey }: { accountKey: string | null }) {
     };
   }, [state.status, state.status === 'ready' ? state.view : null, scrollKey, loadingMore]);
 
+  return {
+    state, context, availableTags, loadingMore, loadMoreError, changeFilters, loadMore, rememberScroll,
+    retry: () => setRetryToken((value) => value + 1),
+  };
+}
+
+function ReadingVocabLibrary({ accountKey }: { accountKey: string | null }) {
+  const {
+    state, context, availableTags, loadingMore, loadMoreError, changeFilters, loadMore, rememberScroll, retry,
+  } = useReadingVocab(accountKey);
+  const { difficulty, tag, q } = context;
   const shown = state.status === 'ready' ? state.passages.length : 0;
   const total = state.status === 'ready' ? state.total : null;
   const resultText = state.status === 'loading'
@@ -274,7 +286,7 @@ function ReadingVocabLibrary({ accountKey }: { accountKey: string | null }) {
           <div className="rv-empty" id="state-empty">Chưa có bài đọc nào khớp bộ lọc.</div>
         ) : null}
         {state.status === 'error' ? (
-          <div className="rv-error" id="state-error">Không tải được thư viện. Vui lòng thử lại. <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button></div>
+          <div className="rv-error" id="state-error" role="alert">Không tải được thư viện. Vui lòng thử lại. <button type="button" onClick={retry}>Thử lại</button></div>
         ) : null}
         {state.status === 'ready' && state.passages.length ? (
           <><div className="rv-grid rv-grid--articles" id="rv-grid">
@@ -320,7 +332,7 @@ function ReadingVocabLibrary({ accountKey }: { accountKey: string | null }) {
                 type="button"
                 disabled={loadingMore}
                 onClick={() => loadMoreError
-                  ? setRetryToken((value) => value + 1)
+                  ? retry()
                   : loadMore()}
               >
                 {loadingMore ? 'Đang tải…' : loadMoreError ? 'Thử lại' : `Xem thêm (${shown}/${total})`}

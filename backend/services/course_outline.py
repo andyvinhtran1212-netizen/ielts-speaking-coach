@@ -132,7 +132,11 @@ def public_outline(product: dict) -> dict:
     for row in sorted(rows, key=lambda r: r["lesson_no"]):
         stage = by_stage.get(row["stage_no"])
         if stage is None:
-            stage = by_stage[row["stage_no"]] = {"title": row.get("stage_title"), "lessons": []}
+            # "no" lets the course page print "Chặng N · …" without doubling a
+            # number already in the title (COURSE-PAGE-CHAPTER-DEDUP-1).
+            stage = by_stage[row["stage_no"]] = {
+                "no": row["stage_no"], "title": row.get("stage_title"), "lessons": [],
+            }
             chapters.append(stage)
         seconds = row.get("video_seconds")
         item = {

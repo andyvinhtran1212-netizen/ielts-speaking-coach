@@ -83,11 +83,11 @@ describe('Library frame (FR-001, FR-002, FR-003)', () => {
 
   test('page frame: PublicShell (Thư viện marked) for guests, LearnerShell when signed in, no legacy cascade', () => {
     const code = LAYOUT.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
-    assert.match(code, /<LibraryFrame>\{children\}<\/LibraryFrame>/);
     const frame = FRAME.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
-    assert.match(frame, /<PublicShell active="library">/);
-    assert.match(frame, /<LearnerShell /);
-    assert.match(frame, /from '@\/components\/ui\/shell\/public-shell'/);
+    // PublicLibraryLayout -> LibraryFrame -> PublicShell(active="library") rendering is
+    // verified behaviorally in frontend/tests/react/site-operator-shells.test.tsx and
+    // LibraryFrame's single SessionShell contract is verified in
+    // frontend/tests/react/ui/session-shell-remount-661.test.tsx (TESTPOLICY-0057).
     // Library reading never needs an activated account (FR-001).
     assert.match(frame, /<AuthProvider>/);
     assert.doesNotMatch(frame, /activationGate/);

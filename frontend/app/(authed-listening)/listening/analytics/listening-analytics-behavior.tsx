@@ -4,31 +4,32 @@ import { useEffect, useState } from 'react';
 
 import { formatVnDate } from '@/lib/account-model.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { listeningProgrammeResultHref } from '@/lib/listening-library-context.mjs';
 import { listeningQuestionTypeLabel, listeningSkillPracticeHref } from '@/lib/listening-question-types';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
-const RANGES = [
+export const RANGES = [
   ['7d', '7 ngày'],
   ['30d', '30 ngày'],
   ['all', 'Tất cả'],
 ] as const;
 
-const MODE_LABELS = {
+export const MODE_LABELS = {
   mini: 'Bài học / Mini test',
   drill: 'Luyện kỹ năng (drill)',
   full: 'Full test',
   practice: 'Luyện nhanh',
 } as const;
 
-const MODE_ACTIONS = {
+export const MODE_ACTIONS = {
   mini: { href: '/listening/mini-test', label: 'Chọn mini test' },
   drill: { href: '/listening/skills', label: 'Luyện theo kỹ năng' },
   full: { href: '/listening/tests', label: 'Chọn full test' },
   practice: { href: '/listening/practice', label: 'Luyện nhanh' },
 } as const;
 
-type RangeKey = typeof RANGES[number][0];
-type ModeKey = keyof typeof MODE_LABELS;
+export type RangeKey = typeof RANGES[number][0];
+export type ModeKey = keyof typeof MODE_LABELS;
 
 interface ModeMetric {
   count: number;
@@ -74,14 +75,14 @@ interface QuestionTypeMetric {
   practiceHref: string | null;
 }
 
-interface QuestionTypeBlock {
+export interface QuestionTypeBlock {
   windowDays: number;
   degraded: boolean;
   tentativeQuestions: number;
   items: QuestionTypeMetric[];
 }
 
-interface AnalyticsData {
+export interface AnalyticsData {
   totalAttempts: number;
   byQuestionType: QuestionTypeBlock | null;
   byMode: Record<ModeKey, ModeMetric>;
@@ -158,7 +159,7 @@ function isModeKey(value: string): value is ModeKey {
   return Object.prototype.hasOwnProperty.call(MODE_LABELS, value);
 }
 
-function normalizeAnalytics(payload: unknown): AnalyticsData {
+export function normalizeAnalytics(payload: unknown): AnalyticsData {
   const root = objectValue(payload);
   const rawModes = objectValue(root.by_mode);
   const byMode = Object.fromEntries(
@@ -197,8 +198,12 @@ function normalizeAnalytics(payload: unknown): AnalyticsData {
         : `${Math.round(accuracy * 100)}%`,
       perfect: accuracy === 1,
       reportOnly,
-      reviewHref: !reportOnly && status === 'submitted' && attemptId
-        ? `/listening/review?attempt_id=${encodeURIComponent(attemptId)}`
+      // LIS-ANALYTICS-PROGRAMME-LINK-1: a submitted programme attempt opens its
+      // self-review result page; an ordinary attempt keeps the review page.
+      reviewHref: status === 'submitted' && attemptId
+        ? reportOnly
+          ? listeningProgrammeResultHref('', attemptId)
+          : `/listening/review?attempt_id=${encodeURIComponent(attemptId)}`
         : null,
     };
   });
@@ -228,11 +233,11 @@ export function vnDayMonth(date: string): string {
   return match ? `${match[2]}/${match[1]}` : '';
 }
 
-function percent(value: number | null): string {
+export function percent(value: number | null): string {
   return value === null ? '—' : `${Math.round(value * 100)}%`;
 }
 
-function overall(data: AnalyticsData) {
+export function overall(data: AnalyticsData) {
   let weightedScore = 0;
   let scoredCount = 0;
   let weightedCompletion = 0;
@@ -433,7 +438,14 @@ function AnalyticsSurface({ data }: { data: AnalyticsData }) {
           {data.recentAttempts.map((attempt) => (
             <li key={attempt.key}>
               {attempt.reviewHref ? (
-                <a className="recent-mode" href={attempt.reviewHref}>{attempt.title}</a>
+                <a
+                  className="recent-mode"
+                  href={attempt.reviewHref}
+                  aria-label={`${attempt.reportOnly ? 'Xem phần tự đối chiếu' : 'Xem chữa bài'}: ${attempt.title}`}
+                  title={attempt.reportOnly ? 'Xem phần tự đối chiếu' : 'Xem chữa bài'}
+                >
+                  {attempt.title}
+                </a>
               ) : (
                 <span className="recent-mode">{attempt.title}</span>
               )}

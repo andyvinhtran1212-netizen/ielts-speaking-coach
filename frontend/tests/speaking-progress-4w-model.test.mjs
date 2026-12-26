@@ -18,6 +18,9 @@ test('band summary: >= 0.5 change is tăng/giảm, smaller is giữ quanh, first
   assert.equal(metricSummaryText('band', [null, 6.5, 6.0, null]), 'giảm từ 6.5 xuống 6.0');
   assert.equal(metricSummaryText('band', [5.5, 5.75, null, 5.9]), 'giữ quanh 6.0');
   assert.equal(metricSummaryText('band', [6.0, 6.4]), 'giữ quanh 6.5');
+  // 8.2 - 7.7 is 0.4999… in floating point; it is still a half-band change.
+  assert.equal(metricSummaryText('band', [7.7, null, null, 8.2]), 'tăng từ 7.5 lên 8.0');
+  assert.equal(metricSummaryText('band', [4.1, 3.6]), 'giảm từ 4.0 xuống 3.5');
   assert.equal(metricSummaryText('band', [null, 6.0, null, null]), null);
   assert.equal(metricSummaryText('band', [null, null, null, null]), null);
 });
