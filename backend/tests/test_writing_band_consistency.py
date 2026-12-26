@@ -191,3 +191,98 @@ def test_old_overall_without_trajectory_still_rewrites_summary_when_criteria_cha
     assert "6.5" not in feedback["overallBandScoreSummary"]
     assert feedback["overallBandScoreSummary"] == "Bài viết đạt band 7.0. Cần bổ sung dẫn chứng cụ thể."
     assert feedback["improvedEssay"] == "The ratio reached 6.5 in 2020."
+
+
+# ── Mục 775 (D-967): numbered argument masking (Bản 1.1) ──────────────
+
+_CASES_775 = json.loads(
+    (Path(__file__).parent / "fixtures" / "writing_argument_numbered_cases.json").read_text(encoding="utf-8")
+)
+_KNOWN_STALE_CLAIM_EXCEPTIONS_KHO_155 = {"Điểm tổng thể: 6.0.", "Điểm số 6."}
+
+
+@pytest.mark.parametrize("sentence", _CASES_775["keep"])
+def test_775_keep_numbered_arguments_all_three_paths(sentence):
+    from services.writing_band_consistency import _without_stale_claim, strip_attained_band_sentences, strip_band_claims_text
+
+    assert strip_band_claims_text(sentence) == sentence
+    assert strip_attained_band_sentences(sentence) == sentence
+    assert _without_stale_claim(sentence, -1.0) == sentence
+
+
+@pytest.mark.parametrize("sentence", _CASES_775["drop"])
+def test_775_drop_scores_all_three_paths(sentence):
+    from services.writing_band_consistency import (
+        _HIDDEN_SCORE_SUMMARY_FALLBACK,
+        _without_stale_claim,
+        strip_attained_band_sentences,
+        strip_band_claims_text,
+    )
+
+    assert strip_band_claims_text(sentence) == ""
+    assert strip_attained_band_sentences(sentence, empty_fallback="") == ""
+    assert strip_attained_band_sentences(sentence) == _HIDDEN_SCORE_SUMMARY_FALLBACK
+    stale_out = _without_stale_claim(sentence, -1.0)
+    if sentence in _KNOWN_STALE_CLAIM_EXCEPTIONS_KHO_155:
+        # Known pre-existing gap in _without_stale_claim (tracked separately in kho 155).
+        assert stale_out == sentence
+    else:
+        assert stale_out is None
+
+
+def test_775_hidden_score_criterion_with_only_numbered_argument_stays_non_empty():
+    from services.writing_band_consistency import redact_hidden_scores_for_student
+
+    feedback = _feedback(6.0)
+    feedback["overallBandScoreSummary"] = "Luận điểm 2 cần ví dụ cụ thể."
+    feedback["criteriaFeedback"]["mainCriterion"]["feedback"] = "Luận điểm 2 cần ví dụ cụ thể."
+    row = {"overall_band_score": 6.0, "feedback_json": feedback}
+    redacted = redact_hidden_scores_for_student(row, hide_scores=True)
+    assert "overall_band_score" not in redacted
+    redacted_json = redacted["feedback_json"]
+    assert redacted_json["overallBandScoreSummary"] == "Luận điểm 2 cần ví dụ cụ thể."
+    assert redacted_json["criteriaFeedback"]["mainCriterion"]["feedback"] == "Luận điểm 2 cần ví dụ cụ thể."
+
+
+@pytest.mark.parametrize(
+    ("sentence", "keep"),
+    [
+        ("Luận điểm 1 có 10 lỗi.", True),
+        ("Luận điểm 1 có 6đoạn.", True),
+        ("Luận điểm 1 lặp 2 lần.", True),
+        ("Luận điểm 1 chỉ có 6 từ nối.", True),
+        ("Luận điểm 1 dùng 5 từ vựng tốt.", True),
+        ("Luận điểm 1 lặp 3 lần.", True),
+        ("Luận điểm 1 là 5.", False),
+        ("Luận điểm 1 (6) tốt.", False),
+        ("Nhược điểm 1, bài đạt 6.", False),
+        ("Luận điểm 1 chỉ đạt 4/9.", False),
+        ("Luận điểm 1 được 6.5đ.", False),
+        ("Luận điểm 1 tốt, bài được 6đ.", False),
+        ("Luận điểm 1 được 6½.", False),
+        ("Luận điểm 1 tốt,6.5.", False),
+        ("Luận điểm 1 tốt, bài đạt 6.5 lần này.", False),
+        ("Luận điểm 1 được 6.5 từ giám khảo.", False),
+        ("Luận điểm 1 tốt, bài đạt 6 lần này.", False),
+        ("Luận điểm 1 được 6.5điểm.", False),
+        ("Luận điểm 1 được 6điểm.", False),
+        ("Luận điểm 1 đạt 6band.", False),
+        ("Luận điểm 1 được 6 từ giám khảo.", False),
+        ("Luận điểm 1 được 6 từ cô.", False),
+        ("Luận điểm 1 đạt 6 lần đầu.", False),
+        ("Luận điểm 1 được 6r.", False),
+        # Existing band regexes match single-digit IELTS bands (0-9) only, so "10" is kept (not misread as band 1).
+        ("Luận điểm 10 yếu.", True),
+    ],
+)
+def test_775_extra_score_leakage_guards(sentence, keep):
+    from services.writing_band_consistency import _without_stale_claim, strip_attained_band_sentences, strip_band_claims_text
+
+    if keep:
+        assert strip_band_claims_text(sentence) == sentence
+        assert strip_attained_band_sentences(sentence, empty_fallback="") == sentence
+        assert _without_stale_claim(sentence, -1.0) == sentence
+    else:
+        assert strip_band_claims_text(sentence) == ""
+        assert strip_attained_band_sentences(sentence, empty_fallback="") == ""
+        assert _without_stale_claim(sentence, -1.0) is None

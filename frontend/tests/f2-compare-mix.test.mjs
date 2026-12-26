@@ -153,3 +153,84 @@ describe('compare.html + grade.html entry', () => {
     assert.match(GRADE_JS, /\/instructor\/compare\?essay_id=/);
   });
 });
+
+describe('Mục 775 (D-967) — numbered argument masking parity with backend _without_stale_claim', () => {
+  const CASES_775 = JSON.parse(
+    readFileSync(
+      join(__dirname, '..', '..', 'backend', 'tests', 'fixtures', 'writing_argument_numbered_cases.json'),
+      'utf8',
+    ),
+  );
+  const KNOWN_KHO_155 = new Set(['Điểm tổng thể: 6.0.', 'Điểm số 6.']);
+
+  function runSummary(sentence) {
+    // Recomputed overall = 8.0 so every score in the fixture (all <= 6.5) is stale.
+    const base = {
+      overallBandScore: 5.5,
+      overallBandScoreSummary: sentence,
+      bandTrajectoryAnalysis: null,
+      criteriaFeedback: {
+        mainCriterion: { bandScore: 8, feedback: 'ok' },
+        coherenceCohesion: { bandScore: 8, feedback: 'ok' },
+        lexicalResource: { bandScore: 8, feedback: 'ok' },
+        grammaticalRange: { bandScore: 8, feedback: 'ok' },
+      },
+    };
+    const out = assembleComposed({ 1: base }, 1, {
+      mainCriterion: 1,
+      coherenceCohesion: 1,
+      lexicalResource: 1,
+      grammaticalRange: 1,
+    });
+    return out.overallBandScoreSummary;
+  }
+
+  test('keeps all 9 numbered argument sentences', () => {
+    assert.equal(CASES_775.keep.length, 9);
+    for (const sentence of CASES_775.keep) {
+      assert.equal(runSummary(sentence), sentence, `expected keep: ${sentence}`);
+    }
+  });
+
+  test('drops score sentences (25 dropped, 2 known kho 155 exceptions unchanged)', () => {
+    assert.equal(CASES_775.drop.length, 27);
+    for (const sentence of CASES_775.drop) {
+      const actual = runSummary(sentence);
+      if (KNOWN_KHO_155.has(sentence)) {
+        assert.equal(actual, sentence, `known kho 155 exception: ${sentence}`);
+      } else {
+        assert.notEqual(actual, sentence, `expected dropped: ${sentence}`);
+        assert.match(actual, /^Bài viết đạt band 8\.0\./, `expected rewritten summary for: ${sentence}`);
+      }
+    }
+  });
+
+  test('drops extra score-leakage forms (6.5đ, 6đ, 6½, missing space, count-unit/suffix traps)', () => {
+    const mustDrop = [
+      'Luận điểm 1 được 6.5đ.',
+      'Luận điểm 1 tốt, bài được 6đ.',
+      'Luận điểm 1 được 6½.',
+      'Luận điểm 1 tốt,6.5.',
+      'Luận điểm 1 tốt, bài đạt 6.5 lần này.',
+      'Luận điểm 1 được 6.5 từ giám khảo.',
+      'Luận điểm 1 tốt, bài đạt 6 lần này.',
+      'Luận điểm 1 được 6.5điểm.',
+      'Luận điểm 1 được 6điểm.',
+      'Luận điểm 1 đạt 6band.',
+      'Luận điểm 1 được 6 từ giám khảo.',
+      'Luận điểm 1 được 6 từ cô.',
+      'Luận điểm 1 đạt 6 lần đầu.',
+      'Luận điểm 1 được 6r.',
+    ];
+    for (const sentence of mustDrop) {
+      const actual = runSummary(sentence);
+      assert.notEqual(actual, sentence, `expected dropped: ${sentence}`);
+      assert.match(actual, /^Bài viết đạt band 8\.0\./, `expected rewritten summary for: ${sentence}`);
+    }
+    assert.equal(runSummary('Luận điểm 1 có 6đoạn.'), 'Luận điểm 1 có 6đoạn.');
+    assert.equal(runSummary('Luận điểm 1 lặp 2 lần.'), 'Luận điểm 1 lặp 2 lần.');
+    assert.equal(runSummary('Luận điểm 1 chỉ có 6 từ nối.'), 'Luận điểm 1 chỉ có 6 từ nối.');
+    assert.equal(runSummary('Luận điểm 1 dùng 5 từ vựng tốt.'), 'Luận điểm 1 dùng 5 từ vựng tốt.');
+    assert.equal(runSummary('Luận điểm 1 lặp 3 lần.'), 'Luận điểm 1 lặp 3 lần.');
+  });
+});

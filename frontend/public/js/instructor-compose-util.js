@@ -35,6 +35,18 @@ export function overallFromPicks(bands) {
 // dash, "band"/"điểm", or a "/ 9", "out of 9", "trên 9" denominator).
 const BAND_CLAIM = /(?:^|[^\p{L}\p{N}_])(?:band(?:\s+score)?|score|điểm|overall(?:\s+(?:band|score)|(?=\s*(?:[:=]|(?:hiện tại|tổng|của em|của bạn|bài này|là|is|ở|mức)\s))|(?=\s+(?:[0-8][.,][05]|9[.,]0)(?![.,]?\d))|(?=\s+(?:[0-8](?:[.,][05])?|9(?:[.,]0)?)(?![.,]?\d)(?:[ \t]*(?:\/|out[ \t]+of|trên)[ \t]*9(?:[.,]0)?(?![.,]?\d)|[ \t]*(?:[.!?;,:()"'”’\r\n—–]|$)|[ \t]+-(?:\s|$)|[ \t]+(?:band|điểm)(?![\p{L}\p{N}_]))))|kết\s+quả(?:\s+tổng\s+thể)?|your\s+(?:essay|writing)\s+(?:achieves|scores|is\s+at)|(?:bài(?:\s+(?:viết|làm))?(?:\s+(?:này|của\s+(?:em|bạn)))?|em|bạn)\s+(?:hiện\s+)?(?:đạt|ở(?:\s+mức)?))\s*(?:(?:hiện tại|tổng|của em|của bạn|bài này|là|is|ở|mức|band|score)\s+)*[:=]?\s*([0-9](?:[.,]\d+)?)(?![\p{L}\p{N}_]|[.,]\d|\s*(?:phút|câu|từ|đoạn|lần|ý|minutes?|words?|sentences?|paragraphs?|ideas?|reasons?|examples?|arguments?|issues?|errors?|mistakes?|ý\s+chính|luận\s+điểm|lỗi)(?![\p{L}\p{N}_]))/giu;
 const TARGET_BAND = /(?:^|[^\p{L}\p{N}_])(?:để\s+(?:lên|đạt(?:\s+được)?)|muốn[^.!?;:\n,]*?|to\s+(?:reach|achieve|get)|target|aim(?:ing)?\s+(?:for|at)|goal|mục\s+tiêu[^.!?;:\n,]*?)\s+(?:(?:is|là)\s+)?(?:(?:an?|the)\s+)?(?:band(?:\s+score)?|overall(?:\s+band)?(?:\s+score)?)(?:\s+of)?\s*(?:(?:is|là)\s+)?[:=]?\s*([0-9](?:[.,]\d+)?)(?![\p{L}\p{N}_]|[.,]\d)/giu;
+// "luận điểm 1", "quan điểm 2": numbered points, not scores. When in doubt the
+// sentence stays a score: only 1-4 right after the word (no colon), and only
+// if nothing else in the sentence could be a band. Same length, so match
+// offsets still line up with targets().
+const NUMBERED_POINT = /(^|[^\p{L}\p{N}_])((?:luận|quan|ưu|nhược|khuyết|đặc)\s+)điểm((?:\s+số)?\s+)[1-4](?![\p{L}\p{N}_]|[.,]\d|\s*(?:\/|trên\s+9|out\s+of|điểm|band))/giu;
+const OTHER_SCORE_LIKE = /(?:^|[^\d.,]|(?:^|\D)[.,])(?:[0-9][.,]\d+(?!(?!(?:đ|r|điểm|band)(?![\p{L}\p{N}_])|½)[\p{L}\p{N}_]|[.,]\d|\s*%)|[0-9](?!(?!(?:đ|r|điểm|band)(?![\p{L}\p{N}_])|½)[\p{L}\p{N}_]|[.,]\d|\s*(?:%|(?:phút|câu|từ(?!\s+(?:giám|giáo|thầy|cô|hệ|bài|đầu|người|máy|AI)(?![\p{L}\p{N}_]))|đoạn|lần(?!\s+(?:này|trước|sau|đầu|cuối|gần|thi|viết|nữa|thứ)(?![\p{L}\p{N}_]))|ý|ví\s+dụ|lỗi|luận\s+điểm)(?![\p{L}\p{N}_]))))|rưỡi/iu;
+
+function maskNumberedPoints(sentence) {
+  const masked = sentence.replace(NUMBERED_POINT, '$1$2____$3_');
+  return OTHER_SCORE_LIKE.test(masked) ? sentence : masked;
+}
+
 const MISSING_IMAGE_CAVEAT_MARKER = 'Chấm không có hình';
 const WARNING = '⚠️';
 const MISSING_IMAGE_CAVEAT = '⚠️ Chấm không có hình — độ chính xác nội dung Task 1 Academic hạn chế. ';
@@ -49,7 +61,7 @@ function targets(sentence, overall) {
 function claims(sentence, overall) {
   // Compare target-number positions, rather than exempting the whole sentence.
   const advice = targets(sentence, overall);
-  return [...sentence.matchAll(BAND_CLAIM)]
+  return [...maskNumberedPoints(sentence).matchAll(BAND_CLAIM)]
     .filter((match) => !advice.has(match.index + match[0].length))
     .map((match) => Number(match[1].replace(',', '.')));
 }

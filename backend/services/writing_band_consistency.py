@@ -46,6 +46,31 @@ _TARGET_BAND = re.compile(
     re.IGNORECASE,
 )
 
+# "luận điểm 1", "quan điểm 2": numbered points, not scores. When in doubt the
+# sentence stays a score: only 1-4 right after the word (no colon), and only
+# if nothing else in the sentence could be a band ("luận điểm 1 đạt 6.5").
+# Mirrored in instructor-compose-util.js.
+_NUMBERED_POINT = re.compile(
+    r"(?<!\w)((?:luận|quan|ưu|nhược|khuyết|đặc)\s+)điểm((?:\s+số)?\s+)[1-4]"
+    r"(?!\w|[.,]\d|\s*(?:/|trên\s+9|out\s+of|điểm|band))",
+    re.IGNORECASE,
+)
+_SCORE_SUFFIX = r"(?:đ|r|điểm|band)(?!\w)|½"
+_COUNT_UNIT = r"phút|câu|từ(?!\s+(?:giám|giáo|thầy|cô|hệ|bài|đầu|người|máy|AI)(?!\w))|đoạn|lần(?!\s+(?:này|trước|sau|đầu|cuối|gần|thi|viết|nữa|thứ)(?!\w))|ý|ví\s+dụ|lỗi|luận\s+điểm"
+_OTHER_SCORE_LIKE = re.compile(
+    rf"(?<!\d)(?<!\d[.,])(?:"
+    rf"[0-9][.,]\d+(?!(?!{_SCORE_SUFFIX})\w|[.,]\d|\s*%)"
+    rf"|[0-9](?!(?!{_SCORE_SUFFIX})\w|[.,]\d|\s*(?:%|(?:{_COUNT_UNIT})(?!\w)))"
+    rf")|rưỡi",
+    re.IGNORECASE,
+)
+
+
+def _mask_numbered_points(sentence: str) -> str:
+    """Blank numbered points before score matching; same length, offsets hold."""
+    masked = _NUMBERED_POINT.sub(lambda m: f"{m[1]}____{m[2]}_", sentence)
+    return sentence if _OTHER_SCORE_LIKE.search(masked) else masked
+
 
 _SENTENCE_START = re.compile(r"[.!?]\s+|[\r\n]")
 _WARNING = "⚠️"
@@ -95,6 +120,7 @@ def _claims(sentence: str, overall: float) -> list[float]:
     # Match each target's number, so a later current-band claim in the same
     # sentence cannot hide behind advice ("target band 7, currently band 5.5").
     targets = _targets(sentence, overall)
+    sentence = _mask_numbered_points(sentence)
     return [
         float(match["band"].replace(",", "."))
         for match in _BAND_CLAIM.finditer(sentence)
@@ -145,9 +171,9 @@ def _has_band_mention(sentence: str, *, keep_target_advice: bool) -> bool:
         target_ends = _targets(sentence, 0.0)
         return any(
             _band_mention_end(m) not in target_ends
-            for m in _BAND_MENTION_RE.finditer(sentence)
+            for m in _BAND_MENTION_RE.finditer(_mask_numbered_points(sentence))
         )
-    return bool(_BAND_MENTION_RE.search(sentence))
+    return bool(_BAND_MENTION_RE.search(_mask_numbered_points(sentence)))
 
 
 def _without_attained_claim(sentence: str, *, keep_target_advice: bool = True) -> str | None:
@@ -212,7 +238,7 @@ def strip_band_claims_text(
                 cleaned = _without_attained_claim(sentence, keep_target_advice=True)
             else:
                 cleaned = _without_stale_claim(sentence, -1.0)
-                if cleaned is not None and _BAND_MENTION_RE.search(cleaned):
+                if cleaned is not None and _BAND_MENTION_RE.search(_mask_numbered_points(cleaned)):
                     cleaned = None
             if cleaned is None or not cleaned.strip():
                 changed = True
