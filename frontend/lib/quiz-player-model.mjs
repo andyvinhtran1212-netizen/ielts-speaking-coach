@@ -401,6 +401,21 @@ export function quizCounterText(questionNo, progress, grammar) {
   return `Câu ${n} · ${grammar ? 'Đã nắm' : 'Đã thuộc'} ${mastered}/${total}`;
 }
 
+/**
+ * How a word or point gets counted, in the bank's own settings (quiz-engine.js
+ * reads the same three), so a learner knows why a question comes back.
+ * @param {any} bank
+ * @param {boolean} grammar
+ */
+export function quizMasteryRuleText(bank, grammar) {
+  const meta = bank?.meta || bank?.bank?.meta || {};
+  const needed = Number(meta.correct_to_master ?? 2);
+  const noun = grammar ? 'điểm ngữ pháp' : 'từ';
+  const how = needed <= 1 ? '' : meta.require_distinct_skill !== false ? ' ở nhiều dạng câu' : ' nhiều lần';
+  const typed = meta.require_production_to_master !== false ? ' (có ít nhất 1 câu tự gõ)' : '';
+  return `Trả lời đúng mỗi ${noun}${how}${typed} để được tính là ${grammar ? 'nắm' : 'thuộc'}. Bài sẽ tự lặp lại ${grammar ? 'điểm' : 'từ'} bạn còn sai.`;
+}
+
 export function stripAudioToken(value) {
   return String(value || '').replace(/\s*(?:\*\*)?\{\{audio\}\}(?:\*\*)?\s*/g, ' ').trim();
 }

@@ -1,0 +1,3 @@
+/* The prompt inside the reading dialog. */
+.figure { display: block; max-width: 100%; height: auto; margin: 0 auto var(--av2-space-7); background: #fff; }
+.prompt { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
