@@ -74,10 +74,10 @@ test('submitted Reading review renders the actual C13 R1 table as numbered blank
   const review = {
     status: 'submitted', attempt_id: 'numbered-context', test_id: source.test_id, title: 'C13 R1 submitted context',
     score: 0, max_score: 1, skill_breakdown: {}, context_source: { provenance: 'submission_snapshot', possibly_changed: false },
-    passages: [{ passage_order: 1, title: 'New Zealand tourism', body_markdown: 'Original source passage.', translation_vi: 'Bản dịch nguồn vẫn được giữ.' }],
+    passages: [{ passage_order: 1, title: 'Sampleford kites', body_markdown: 'Original source passage.', translation_vi: 'Bản dịch nguồn vẫn được giữ.' }],
     review: [{ q_num: 1, passage_order: 1, question_type: 'table_completion', correct: false, user_answer: '', expected: 'update', prompt: '(see summary above)',
       question_context: source.context,
-      solution: { steps: 'Định vị thông tin trong bảng.', source_excerpt: 'Businesses were able to update the details they gave on a regular basis.' } }],
+      solution: { steps: 'Định vị thông tin trong bảng.', source_excerpt: 'Kite makers were able to repair the frames they sold every spring.' } }],
   };
   await installReadingHarness(page, {
     route: '/reading/review?attempt_id=numbered-context',
@@ -94,7 +94,7 @@ test('submitted Reading review renders the actual C13 R1 table as numbered blank
   for (const q of [1, 2, 3, 4, 5, 6, 7]) await expect(context.getByLabel(`Chỗ trống câu ${q}`)).toHaveCount(1);
   await expect(context).not.toContainText(/\{\{\s*\d+\s*\}\}/);
   await expect(page.getByText('Định vị thông tin trong bảng.')).toBeVisible();
-  await expect(page.getByText('Businesses were able to update the details they gave on a regular basis.')).toBeVisible();
+  await expect(page.getByText('Kite makers were able to repair the frames they sold every spring.')).toBeVisible();
   await page.screenshot({ path: '/tmp/reading-mock-repair-submitted-context.png' });
   await page.getByRole('button', { name: 'Bài dịch', exact: true }).click();
   await expect(page.getByText('Bản dịch nguồn vẫn được giữ.')).toBeVisible();

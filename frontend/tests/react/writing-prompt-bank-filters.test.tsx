@@ -5,6 +5,7 @@ vi.mock('client-only', () => ({}));
 
 import { WritingShell } from '@/app/(authed-writing)/writing/dashboard/page-shell';
 import { WritingBehavior } from '@/app/(authed-writing)/writing/dashboard/writing-behavior';
+import { WRITING_LIBRARY_MARKER } from '@/lib/writing-content-navigation.mjs';
 
 const authState = vi.hoisted(() => ({ status: 'signed-in', user: { id: 'learner-pb-1' } }));
 vi.mock('@/lib/auth/auth-provider', () => ({
@@ -367,4 +368,60 @@ it('D-136 resets stale task/topic/difficulty filters before computing facet coun
   expect((container.querySelector('[data-pb-topic="education"]') as HTMLButtonElement).disabled).toBe(false);
   expect((container.querySelector('[data-pb-difficulty="intermediate"]') as HTMLButtonElement).disabled).toBe(false);
   expect(container.querySelector('[data-pb-filter="all"]')?.getAttribute('aria-pressed')).toBe('true');
+});
+
+const taskPrompts = () => [
+  { id: 't1a', title: 'Chart', prompt_text: 'Describe the chart.', task_type: 'task1_academic', difficulty: 'beginner', tags: [] },
+  { id: 't2a', title: 'Essay A', prompt_text: 'Discuss A.', task_type: 'task2', difficulty: 'beginner', tags: [] },
+  { id: 't2b', title: 'Essay B', prompt_text: 'Discuss B.', task_type: 'task2', difficulty: 'beginner', tags: [] },
+];
+
+async function openBank(url: string, state: unknown = null) {
+  window.history.replaceState(state, '', url);
+  stubPromptBankApi(taskPrompts());
+  const { container } = render(<><WritingShell /><WritingBehavior /></>);
+  await waitFor(() => expect(container.querySelectorAll('#pb-list .pb-card-wrap').length).toBeGreaterThan(0));
+  return {
+    container,
+    ids: () => Array.from(container.querySelectorAll('[data-pb-id]')).map((el) => el.getAttribute('data-pb-id')),
+    pressed: () => Array.from(container.querySelectorAll('[data-pb-filter][aria-pressed="true"]')).map((el) => el.getAttribute('data-pb-filter')),
+  };
+}
+
+it('D-546 opens the bank on Task 2 from the hub link, drops `task` from the URL and keeps history.state', async () => {
+  const bank = await openBank('/writing/dashboard?view=all&tab=prompt-bank&task=task2', { kept: 'yes' });
+  expect(bank.pressed()).toEqual(['task2']);
+  expect(bank.ids()).toEqual(['t2a', 't2b']);
+  const query = new URLSearchParams(originalLocation.search);
+  expect(query.has('task')).toBe(false);
+  expect(query.get('view')).toBe('all');
+  expect(query.get('tab')).toBe('prompt-bank');
+  expect(window.history.state).toMatchObject({ kept: 'yes' });
+
+  // "Tất cả" still shows everything; the link is used once only.
+  fireEvent.click(bank.container.querySelector('[data-pb-filter="all"]') as HTMLElement);
+  expect(bank.ids()).toEqual(['t1a', 't2a', 't2b']);
+});
+
+it('D-546 `task=task1` picks Task 1 Academic when there is no General prompt', async () => {
+  const bank = await openBank('/writing/dashboard?view=all&tab=prompt-bank&task=task1');
+  expect(bank.pressed()).toEqual(['task1_academic']);
+  expect(bank.ids()).toEqual(['t1a']);
+});
+
+it('D-546 an unknown `task` shows every prompt', async () => {
+  const bank = await openBank('/writing/dashboard?view=all&tab=prompt-bank&task=abc');
+  expect(bank.pressed()).toEqual(['all']);
+  expect(bank.ids()).toEqual(['t1a', 't2a', 't2b']);
+});
+
+it('D-546 the chip saved before opening a prompt wins over `task` in the URL', async () => {
+  const marker = {
+    version: 1, account: 'learner-pb-1', tab: 'prompt-bank', id: 'marker-1', scroll: 0,
+    tipFilter: 'all', tipTypeFilter: 'all', pbFilter: 'task1_academic', pbTopicFilter: 'all', pbDifficultyFilter: 'all',
+  };
+  const bank = await openBank('/writing/dashboard?view=all&tab=prompt-bank&task=task2', { [WRITING_LIBRARY_MARKER]: marker });
+  expect(bank.pressed()).toEqual(['task1_academic']);
+  expect(bank.ids()).toEqual(['t1a']);
+  expect(window.history.state[WRITING_LIBRARY_MARKER]).toEqual(marker);
 });

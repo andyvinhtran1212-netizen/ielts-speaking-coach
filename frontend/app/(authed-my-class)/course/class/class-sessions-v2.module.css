@@ -4,12 +4,6 @@
    is explicit. Desktop: sessions left, the open session right. Phone (sheet
    screen 4): the list first, then the open session with "‹ Danh sách buổi". */
 
-.page {
-  background: var(--av2-paper);
-  color: var(--av2-ink);
-  box-sizing: border-box;
-}
-
 .main {
   box-sizing: border-box;
   max-width: 1040px;
@@ -29,9 +23,10 @@
   min-width: 0;
 }
 
-.heading,
-.className,
-.detailTitle {
+/* Heading sizes: the class is doubled because base.css's `.av2-root h1/h2/h3` beats one class. */
+.heading.heading,
+.className.className,
+.detailTitle.detailTitle {
   margin: 0;
   font-family: var(--av2-font-serif);
   line-height: var(--av2-lh-tight);
@@ -39,9 +34,9 @@
   color: var(--av2-ink);
 }
 
-.heading { font-size: var(--av2-fs-24); }
-.className,
-.detailTitle { font-size: var(--av2-fs-20); }
+.heading.heading { font-size: var(--av2-fs-40); }
+.className.className,
+.detailTitle.detailTitle { font-size: var(--av2-fs-20); }
 
 .lead,
 .meta,
@@ -58,6 +53,68 @@
   font-size: var(--av2-fs-15);
   color: var(--av2-ink);
 }
+
+/* What the teacher pasted (item 555): nothing in it is wider than the column,
+   and its headings stay smaller than the session title. The class is doubled
+   for the same reason as the headings above. */
+.body.body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.body.body :global(:is(h1, h2, h3)) {
+  margin: var(--av2-space-4) 0 var(--av2-space-2);
+  line-height: var(--av2-lh-tight);
+}
+
+.body.body :global(h1) { font-size: var(--av2-fs-18); }
+.body.body :global(h2) { font-size: var(--av2-fs-16); }
+.body.body :global(h3) { font-size: var(--av2-fs-15); }
+.body.body > :global(:first-child) { margin-top: 0; }
+
+.body :global(img) {
+  max-width: 100%;
+  height: auto;
+}
+
+/* Wrapped, not scrolled: without the Markdown library the whole text is one <pre>. */
+.body :global(pre) {
+  margin: 0 0 var(--av2-space-2);
+  white-space: pre-wrap;
+}
+
+/* The text as typed, while the Markdown scripts load or when they never do. */
+.plain { white-space: pre-wrap; }
+
+.body :global(:is(ul, ol)) {
+  margin: 0 0 var(--av2-space-2);
+  padding-left: 24px;
+}
+
+.body :global(ul) { list-style: disc; }
+.body :global(ol) { list-style: decimal; }
+
+/* Only the frame scrolls; cells break between words (same look as item 520). */
+.tableFrame {
+  overflow-x: auto;
+  margin: var(--av2-space-4) 0;
+}
+
+.tableFrame table {
+  border-collapse: collapse;
+  min-width: 100%;
+}
+
+.tableFrame :is(th, td) {
+  min-width: 96px;
+  padding: var(--av2-space-2) var(--av2-space-3);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+  vertical-align: top;
+  overflow-wrap: normal;
+}
+
+.tableFrame th { font-weight: var(--av2-fw-strong); }
+.tableFrame th:not([align]) { text-align: left; }
 
 .body :global(p) { margin: 0 0 var(--av2-space-2); }
 .body :global(a) { color: var(--av2-link); }
@@ -127,6 +184,9 @@
   gap: var(--av2-space-2);
 }
 
+/* Shown on a phone only (item 556). */
+.listToggle.listToggle { display: none; }
+
 .session {
   width: 100%;
   display: grid;
@@ -187,7 +247,7 @@
   gap: var(--av2-space-2);
 }
 
-.blockTitle {
+.blockTitle.blockTitle {
   margin: 0;
   font-size: var(--av2-fs-16);
   font-weight: var(--av2-fw-strong);
@@ -208,12 +268,20 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
+  min-height: var(--av2-control-md, 44px);
+  white-space: nowrap;
   padding: 0 var(--av2-space-3);
   border: var(--av2-rule-w) solid var(--av2-ink);
   color: var(--av2-ink);
   text-decoration: none;
   font-size: var(--av2-fs-14);
+}
+
+/* A 44px target; two classes so it wins over the small button's own height. */
+.row .action {
+  flex: none;
+  min-height: var(--av2-control-md, 44px);
+  white-space: nowrap;
 }
 
 .more {
@@ -234,7 +302,8 @@
 .session:focus-visible,
 .back:focus-visible,
 .linkButton:focus-visible,
-.more:focus-visible {
+.more:focus-visible,
+.tableFrame:focus-visible {
   outline: var(--av2-focus);
   outline-offset: var(--av2-focus-offset);
 }
@@ -244,8 +313,18 @@
     padding: var(--av2-space-4) var(--av2-space-4) calc(var(--av2-space-10) + var(--av2-bottombar-h));
   }
 
+  .heading.heading { font-size: var(--av2-fs-24); }
   .split { grid-template-columns: minmax(0, 1fr); }
-  .back { display: inline; }
+  .back {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--av2-control-md, 44px);
+  }
+  .phoneHidden { display: none; }
+  .listToggle.listToggle {
+    display: inline-flex;
+    justify-self: start;
+  }
   .picker { min-width: 0; width: 100%; }
 
   .row {

@@ -25,6 +25,13 @@
   <p style="text-align:center;color:{{ C_MUTED }};margin:0 0 16pt;font-size:10pt;">{{ student_name }}</p>
   {% endif %}
 
+  {% if instructor_note_paragraphs %}
+  <h2 style="color:{{ C_SUBHEAD }};font-size:16pt;margin:16pt 0 8pt;">Ghi chú của giáo viên</h2>
+  {% for lines in instructor_note_paragraphs %}
+  <p style="color:{{ C_BODY }};margin:0 0 8pt;">{% for line in lines %}{{ line }}{% if not loop.last %}<br />{% endif %}{% endfor %}</p>
+  {% endfor %}
+  {% endif %}
+
   <div style="text-align:center;background:{{ C_GRAY_BG }};padding:24pt;margin:16pt 0;border-radius:8pt;">
     <span style="font-size:72pt;color:{{ C_BLUE }};font-weight:bold;">{{ overall_band }}</span>
     <span style="font-size:24pt;color:{{ C_MUTED }};"> / 9.0</span>

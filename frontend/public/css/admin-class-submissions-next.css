@@ -3,7 +3,7 @@
 .acs-back { width: fit-content; }
 .acs-tabs { width: fit-content; padding: 4px; border: 1px solid var(--av-border-default); border-radius: var(--av-radius-lg); background: var(--av-surface-sunken); display: flex; gap: 4px; }
 .acs-tabs button { min-height: 40px; padding: 0 var(--av-space-4); border: 1px solid transparent; border-radius: calc(var(--av-radius-lg) - 4px); background: transparent; color: var(--av-text-secondary); font: inherit; font-size: var(--av-fs-sm); font-weight: var(--av-fw-semibold); cursor: pointer; }
-.acs-tabs button.is-active { border-color: var(--av-border-default); background: var(--av-surface-card); color: var(--av-brand-teal-800); box-shadow: var(--av-shadow-sm); }
+.acs-tabs button.is-active { border-color: var(--av-border-default); background: var(--av-surface-card); color: var(--av-primary); box-shadow: var(--av-shadow-sm); }
 .acs-tabs button:disabled { cursor: not-allowed; opacity: .45; }
 .acs-tabs button:focus-visible { outline: 2px solid var(--av-border-focus); outline-offset: 2px; }
 

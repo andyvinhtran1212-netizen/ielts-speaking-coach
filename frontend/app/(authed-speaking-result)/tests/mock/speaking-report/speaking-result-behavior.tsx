@@ -16,7 +16,7 @@ import { matchGrammarWikiLink } from '@/lib/speaking-session-result-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 
-type DisplayValue = string | number | null;
+export type DisplayValue = string | number | null;
 
 interface SpeakingMeta {
   parts?: string | null;
@@ -36,7 +36,7 @@ interface SpeakingMetric {
   class_avg?: DisplayValue;
 }
 
-interface SpeakingSection {
+export interface SpeakingSection {
   title?: string | null;
   body?: string | null;
   advice?: string | null;
@@ -44,7 +44,7 @@ interface SpeakingSection {
   grammar_category?: string | null;
 }
 
-interface SpeakingNote {
+export interface SpeakingNote {
   meta?: SpeakingMeta;
   intro?: string | null;
   bands?: SpeakingBands;
@@ -60,14 +60,14 @@ interface ResultPayload {
 const SourceV2 = dynamic(() => import('./speaking-result-v2').then((m) => m.SpeakingSourceV2), { ssr: false });
 const NextStepsV2 = dynamic(() => import('./speaking-result-v2').then((m) => m.SpeakingNextStepsV2), { ssr: false });
 
-const CRITERIA: Array<[keyof SpeakingBands, string, string]> = [
+export const CRITERIA: Array<[keyof SpeakingBands, string, string]> = [
   ['fc', 'Độ trôi chảy & mạch lạc', 'FC'],
   ['lr', 'Vốn từ', 'LR'],
   ['gra', 'Ngữ pháp', 'GRA'],
   ['p', 'Phát âm', 'P'],
 ];
 
-function formatBand(value: number | string | null | undefined) {
+export function formatBand(value: number | string | null | undefined) {
   if (value == null || value === '') return '—';
   const band = Number(value);
   return Number.isFinite(band) ? band.toFixed(1) : '—';
@@ -79,7 +79,7 @@ function bandPercent(value: number | string | null | undefined) {
   return Math.round(Math.min(9, Math.max(0, band)) / 9 * 100);
 }
 
-function display(value: DisplayValue | undefined) {
+export function display(value: DisplayValue | undefined) {
   return value == null ? '—' : value;
 }
 
@@ -216,10 +216,9 @@ export function SpeakingResultLoading() {
   return <PageFrame><div className="spr-state" role="status">Đang tải nhận xét…</div></PageFrame>;
 }
 
-export function SpeakingResultBehavior() {
+/** Session, the examiner's Speaking note and the wiki categories, for both trees. */
+export function useSpeakingReport() {
   const { status, user } = useAuth();
-  const { state: learnerV2State, accountId: learnerV2Account } = useLearnerV2();
-  const v2 = learnerV2State === 'on' && Boolean(learnerV2Account);
   const searchParams = useSearchParams();
   const sittingId = searchParams?.get('sitting')?.trim() || '';
   const requestKey = status === 'signed-in' && user?.id
@@ -324,9 +323,21 @@ export function SpeakingResultBehavior() {
     };
   }, [requestKey, sittingId, reloadVersion]);
 
+  return {
+    sittingId, result, categories, error,
+    loading: status === 'initial-loading' || (status === 'signed-in' && !result && !error),
+    reload: () => setReloadVersion((value) => value + 1),
+  };
+}
+
+export function SpeakingResultBehavior() {
+  const { sittingId, result, categories, error, loading, reload } = useSpeakingReport();
+  const { state: learnerV2State, accountId: learnerV2Account } = useLearnerV2();
+  const v2 = learnerV2State === 'on' && Boolean(learnerV2Account);
+
   return (
     <PageFrame>
-      {status === 'initial-loading' || (status === 'signed-in' && !result && !error) ? (
+      {loading ? (
         <div className="spr-state" role="status">Đang tải nhận xét…</div>
       ) : null}
       {error ? (
@@ -336,7 +347,7 @@ export function SpeakingResultBehavior() {
             {sittingId
               ? <a href={`/tests/mock/result?sitting=${encodeURIComponent(sittingId)}`}>Về kết quả tổng</a>
               : <a href="/tests">Về danh sách kỳ thi</a>}
-            {error.retryable ? <button type="button" onClick={() => setReloadVersion((value) => value + 1)}>Thử lại</button> : null}
+            {error.retryable ? <button type="button" onClick={reload}>Thử lại</button> : null}
           </div>
         </div>
       ) : null}

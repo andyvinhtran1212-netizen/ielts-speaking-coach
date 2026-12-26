@@ -94,3 +94,19 @@ def test_production_commit_requires_explicit_hidden_ack(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "production")
     with pytest.raises(importer.ImportValidationError, match="allow-production-hidden"):
         importer.commit_rows(_rows())
+
+
+def test_missing_overrides_exits_before_reading_or_writing(monkeypatch, capsys):
+    # The overrides file holds answer keys and lives outside the repo. Without
+    # it the importer must stop, never import the uncorrected keys.
+    touched = []
+    monkeypatch.setattr(importer, "normalize_collection", lambda *a: touched.append("read"))
+    monkeypatch.setattr(importer, "commit_rows", lambda *a, **k: touched.append("write"))
+    monkeypatch.setattr(importer.sys, "argv", [
+        "import_cambridge_web_explanations.py", "--root", "/x", "--spec-root", "/y", "--commit",
+    ])
+    with pytest.raises(SystemExit) as exc:
+        importer.main()
+    assert exc.value.code == 2
+    assert "--overrides" in capsys.readouterr().err
+    assert touched == []

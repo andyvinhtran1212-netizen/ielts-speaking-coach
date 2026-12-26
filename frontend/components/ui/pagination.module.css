@@ -7,3 +7,10 @@
   font-variant-numeric: tabular-nums;
 }
 .status { padding: 0 var(--av2-space-5); }
+
+/* One row on a phone: the words wrap between the two buttons, not the buttons. */
+@media (max-width: 767px) {
+  .pagination { flex-wrap: nowrap; }
+  .pagination > a, .pagination > button { flex: none; }
+  .status { flex: 1 1 0; min-width: 0; padding: 0; text-align: center; text-wrap: balance; }
+}

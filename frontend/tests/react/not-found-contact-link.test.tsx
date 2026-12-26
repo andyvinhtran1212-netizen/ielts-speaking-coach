@@ -4,6 +4,7 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { metadata as notFoundMetadata } from '@/app/not-found';
 import NotFoundCard from '@/app/not-found-card';
 
 const STORE_KEY = 'sb-test-project-auth-token';
@@ -21,6 +22,11 @@ beforeEach(() => { localStorage.clear(); sessionStorage.clear(); delete (window 
 afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); });
 
 describe('NOT-FOUND-CONTACT-LINK-1', () => {
+  it('root not-found exports Vietnamese title metadata without overriding robots (#149)', () => {
+    expect(notFoundMetadata.title).toBe('Không tìm thấy trang · Aver Learning');
+    expect('robots' in notFoundMetadata).toBe(false);
+  });
+
   it('guests get "Liên hệ" → /contact and the two existing links are unchanged', async () => {
     render(<NotFoundCard />);
     await act(async () => {});

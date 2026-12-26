@@ -108,7 +108,7 @@ def _run(monkeypatch, *, courses=None, catalog=None, klass=None, assigned=(0, Fa
 
 def test_no_class_no_course(monkeypatch):
     body = _run(monkeypatch)
-    assert body == {"online": [], "other_products": [], "class": None, "assigned_open": 0,
+    assert body == {"online": [], "other_products": [], "class": None, "repractice": [], "assigned_open": 0,
                     "has_online": False, "has_class": False, "selected": None, "degraded": []}
 
 

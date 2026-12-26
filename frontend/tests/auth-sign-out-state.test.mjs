@@ -10,6 +10,7 @@ import {
   clearPersistedAuthSession,
   clearWritingLocalDrafts,
   forgetSignedOutSession,
+  hasPersistedAuthSession,
   isSignedOutSession,
   rememberSignedOutSession,
   sessionIdOf,
@@ -55,15 +56,24 @@ test('purges every supabase-js session key and nothing else', () => {
   assert.deepEqual(store.keys(), ['av-theme', 'sb-unrelated', 'awa-pending-receipt:A']);
 });
 
-test('clearWritingLocalDrafts purges sessionStorage aver:writing-local-draft:v1:* keys and keeps others', () => {
+test('hasPersistedAuthSession: only a stored session counts, not a leftover login verifier', () => {
+  assert.equal(hasPersistedAuthSession(memoryStorage({ 'sb-proj-auth-token': '{}' })), true);
+  assert.equal(hasPersistedAuthSession(memoryStorage({ 'sb-proj-auth-token-code-verifier': 'v', 'av-theme': 'dark' })), false);
+});
+
+test('clearWritingLocalDrafts purges Writing drafts and unsent grammar answers and keeps others', () => {
   const tab = memoryStorage({
     'aver:writing-local-draft:v1:u1:a1': '{"text":"secret"}',
     'aver:writing-local-draft:v1:u2:a2': '{"text":"other"}',
+    'av-grammar-lesson-unsent:u1:i1': '{"drafts":{"w1":"secret"}}',
+    'av-grammar-lesson-unsent:u1:i2': '{"drafts":{"w1":"secret"}}',
     [SIGNED_OUT_SESSION_KEY]: 'sid-1',
     'aver-other': 'keep',
   });
-  clearWritingLocalDrafts(tab);
+  const device = memoryStorage({ 'av-grammar-lesson-draft:u1:i1:w1': '{"text":"secret","at":1}', 'av-grammar-lesson-draft:u2:i1:w1': '{"text":"other","at":1}', 'av-theme': 'dark' });
+  clearWritingLocalDrafts(tab, device);
   assert.deepEqual(tab.keys(), [SIGNED_OUT_SESSION_KEY, 'aver-other']);
+  assert.deepEqual(device.keys(), ['av-theme']);
 });
 
 test('storage denied by privacy settings: helpers degrade instead of throwing from the storage getters', async () => {
@@ -84,6 +94,7 @@ test('storage denied by privacy settings: helpers degrade instead of throwing fr
     assert.doesNotThrow(() => forgetSignedOutSession());
     assert.doesNotThrow(() => clearPersistedAuthSession());
     assert.doesNotThrow(() => clearWritingLocalDrafts());
+    assert.equal(hasPersistedAuthSession(), false);
   } finally {
     if (hadWindow) globalThis.window = previous; else delete globalThis.window;
   }

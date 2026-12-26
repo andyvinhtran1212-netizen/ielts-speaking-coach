@@ -196,7 +196,9 @@
   .exam-divider { display: none; }
   .exam-passage,
   .lr-review-pane { overflow: visible; }
-  #lr-transcript-pane { max-height: 46vh; overflow-y: auto; border-bottom: 1px solid var(--exam-border-default); }
+  /* A fixed height: a section with a short transcript must not move the questions below. */
+  #lr-transcript-pane { flex: none; height: 46vh; overflow-y: auto; border-bottom: 1px solid var(--exam-border-default); }
+  #lr-transcript-pane[data-folded] { height: auto; }
   .lr-review-header { top: 49px; align-items: stretch; flex-direction: column; }
   .lr-filter { align-self: flex-start; max-width: 100%; overflow-x: auto; }
   .lr-bottombar { position: fixed; left: 0; right: 0; }

@@ -218,6 +218,26 @@ it('the shell draws LearnerShell only for a flagged account, and the old tree ot
   expect(getWith).not.toHaveBeenCalled();
 });
 
+it('?view=all opens the old tree for a flagged account and stays the choice for that page', async () => {
+  function Probe() { return <p>{useReviewV2().enabled ? 'tree:new' : 'tree:old'}</p>; }
+  const flagged = me({ display_name: 'Vũ Thu Trang', learner_v2_enabled: true });
+  window.history.replaceState(null, '', '/reading/review?attempt_id=att-r1&view=all');
+  serve({ me: flagged });
+  const view = render(<ReviewV2Shell><Probe /></ReviewV2Shell>);
+  expect(await screen.findByText('tree:old')).toBeTruthy();
+  expect(screen.queryByTestId('learner-shell')).toBeNull();
+  // A later address change must not swap the tree under an open review.
+  window.history.replaceState(null, '', '/reading/review?attempt_id=att-r1');
+  view.rerender(<ReviewV2Shell><Probe /></ReviewV2Shell>);
+  expect(screen.getByText('tree:old')).toBeTruthy();
+  cleanup();
+
+  window.history.replaceState(null, '', '/reading/review?attempt_id=att-r1&view=list');
+  serve({ me: flagged });
+  render(<ReviewV2Shell><Probe /></ReviewV2Shell>);
+  expect(await screen.findByText('tree:new')).toBeTruthy();
+});
+
 it('the new tree leaves <main> and the banner to LearnerShell', async () => {
   window.history.replaceState(null, '', '/reading/review?attempt_id=att-r1');
   serve({ review: readingReview() });
@@ -448,4 +468,31 @@ it('the box is read-only while a save is in flight', async () => {
   await act(async () => { finish({ q_num: 1, body: 'đang lưu', updated_at: null }); });
   expect(box.readOnly).toBe(false);
   expect(box.value).toBe('đang lưu');
+});
+
+// ── REVIEW-NOTES-UNAVAILABLE-1 (#106 / D-464) ─────────────────────────────
+
+it('hides note boxes without reporting an error when available is false', async () => {
+  window.history.replaceState(null, '', '/reading/review?attempt_id=att-r1');
+  serve({ review: readingReview(), notes: { notes: [], available: false } });
+  render(<V2><ReadingReviewWorkspace /></V2>);
+  await screen.findByText('Reading T31');
+  await waitFor(() => expect(notesCalls()).toHaveLength(1));
+  await act(async () => { await Promise.resolve(); });
+  expect(screen.queryByLabelText('Ghi chú của bạn')).toBeNull();
+  expect((window as any).aver.reportError).not.toHaveBeenCalled();
+});
+
+it('shows note box when available is omitted and renders 409 unavailable copy on save', async () => {
+  window.history.replaceState(null, '', '/reading/review?attempt_id=att-r1');
+  serve({ review: readingReview(), notes: { notes: [] } });
+  const view = render(<V2><ReadingReviewWorkspace /></V2>);
+  await screen.findByText('Reading T31');
+  const box = await within(card(view.container, 1)!).findByLabelText('Ghi chú của bạn') as HTMLTextAreaElement;
+  await waitFor(() => expect(box.disabled).toBe(false));
+  fireEvent.change(box, { target: { value: 'ghi thử' } });
+  patchWith.mockRejectedValueOnce({ status: 409, detail: { error: 'review_notes_unavailable' } });
+  await act(async () => { fireEvent.click(within(card(view.container, 1)!).getByRole('button', { name: 'Lưu ghi chú' })); });
+  expect(within(card(view.container, 1)!).getByText('Ghi chú tạm chưa dùng được.')).toBeTruthy();
+  expect(box.value).toBe('ghi thử');
 });

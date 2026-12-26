@@ -137,6 +137,7 @@ it('hub: a learner gets no staff link, and a failed page read leaves it unrender
   expect(staffLinks()).toBe(0);
   cleanup();
   document.body.innerHTML = '';
+  delete (window as any).__averAuthMeSingleFlight; // a new page load: no profile to reuse
 
   mocks.getCurrentUser.mockRejectedValueOnce(new Error('HTTP 500'));
   staffLinks = mountChrome({ 'role-source': 'page' });

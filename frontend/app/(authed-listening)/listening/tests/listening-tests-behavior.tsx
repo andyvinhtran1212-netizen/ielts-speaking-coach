@@ -36,7 +36,7 @@ interface RawListeningTest {
   user_latest_attempt_id?: unknown;
 }
 
-interface ListeningTest {
+export interface ListeningTest {
   key: string;
   id: string;
   catalogId: string;
@@ -83,7 +83,7 @@ function themeSummary(value: unknown): string {
     .join(' · ');
 }
 
-function normalizeTests(items: unknown[]): ListeningTest[] {
+export function normalizeTests(items: unknown[]): ListeningTest[] {
   return items.flatMap((value, index) => {
     const raw: RawListeningTest = value && typeof value === 'object' ? value : {};
     const id = textValue(raw?.id);
@@ -108,7 +108,7 @@ function normalizeTests(items: unknown[]): ListeningTest[] {
   });
 }
 
-async function fetchAllTests(signal: AbortSignal): Promise<unknown[]> {
+export async function fetchAllTests(signal: AbortSignal): Promise<unknown[]> {
   const all: unknown[] = [];
   let offset = 0;
   for (let page = 0; page < MAX_PAGES; page += 1) {

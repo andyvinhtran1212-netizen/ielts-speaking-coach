@@ -14,6 +14,9 @@ export default function ListeningReviewLayout({ children }: { children: ReactNod
         '/css/listening-review-next.css',
         '/css/web-explanation-panel.css',
         '/css/listening-programme-result.css',
+        // The confidence form a submitted attempt may still owe.
+        '/css/exam-result-next.css',
+        '/css/mock-post-test-capture.css',
       ]}
       extraScripts={<RouteScriptChain scripts={[
         { src: '/js/components/audio-player.js', type: 'module' },

@@ -28,7 +28,7 @@ import {
   type DeletionView,
   type ExportView,
 } from '@/lib/account-data-model.mjs';
-import { clearPersistedAuthSession } from '@/lib/auth/sign-out-state.mjs';
+import { clearPersistedAuthSession, clearWritingLocalDrafts } from '@/lib/auth/sign-out-state.mjs';
 import { orderHref } from '@/lib/commerce-model.mjs';
 import { courseLabel } from '@/lib/course-label.mjs';
 
@@ -40,6 +40,7 @@ const STAFF_LINE = 'Tài khoản nhân viên không tự xoá được. Bạn li
 async function signInAgain() {
   try { await (window as any).getSupabase?.()?.auth?.signOut?.({ scope: 'local' }); } catch { /* fail closed below */ }
   clearPersistedAuthSession();
+  clearWritingLocalDrafts();
   try { (window as any).api?.clearAuthCache?.(); } catch { /* optional */ }
   window.location.replace('/login');
 }

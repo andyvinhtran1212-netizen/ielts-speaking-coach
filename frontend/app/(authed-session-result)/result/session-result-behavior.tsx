@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type MouseEvent,
   type ReactNode,
 } from 'react';
 import Link from 'next/link';
@@ -52,6 +53,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { speakingResultIsRevisit, trackSpeakingResultEvent } from '@/lib/speaking-result-events';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { topicLabel } from '@/lib/speaking-topic-label.mjs';
+import { weakestKps } from '@/lib/weakest-kps.mjs';
 
 const EMPTY_AUDIO_MAP: Record<string, string> = {};
 
@@ -75,6 +77,8 @@ interface WeakKpItem {
   title?: string | null;
   category?: string | null;
   anchor?: string | null;
+  score?: number | null;
+  evidence_count?: number | null;
 }
 
 type ToastState = { id: number; message: string } | null;
@@ -93,12 +97,12 @@ function isAbort(caught: unknown) {
   return caught instanceof DOMException && caught.name === 'AbortError';
 }
 
-function formatBand(value: unknown) {
+export function formatBand(value: unknown) {
   const rounded = roundHalf(value);
   return rounded == null ? '—' : rounded.toFixed(1);
 }
 
-function formatDate(value: unknown) {
+export function formatDate(value: unknown) {
   if (!value) return '';
   const date = new Date(String(value));
   if (Number.isNaN(date.getTime())) return String(value);
@@ -107,7 +111,7 @@ function formatDate(value: unknown) {
   }).format(date);
 }
 
-function prettySlug(value: unknown) {
+export function prettySlug(value: unknown) {
   return String(value || '')
     .replace(/-/g, ' ')
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -206,7 +210,7 @@ function FeedbackList({ items, tone }: { items: string[]; tone: 'success' | 'war
   ));
 }
 
-interface TopFix {
+export interface TopFix {
   text: string;
   detail?: string;
   count: number;
@@ -245,14 +249,14 @@ function BandValue({ value, className = '' }: { value: unknown; className?: stri
 
 const EMPTY_PRACTICE_MAP: ReadonlyMap<string, string> = new Map();
 
-function trackGrammarRecommendationClick(recId: unknown) {
+export function trackGrammarRecommendationClick(recId: unknown) {
   const id = typeof recId === 'string' ? recId.trim() : String(recId ?? '').trim();
   if (!id || typeof window.api?.patch !== 'function') return;
   window.api.patch(`/api/grammar/recommendations/${encodeURIComponent(id)}/clicked`, {})
     .catch(() => {});
 }
 
-function grammarPracticeHrefFor(
+export function grammarPracticeHrefFor(
   practiceMap: ReadonlyMap<string, string>,
   category: unknown,
   slug: unknown,
@@ -328,7 +332,8 @@ function GrammarResources({
   );
 }
 
-function KpWeakWidget({ requestKey }: { requestKey: string }) {
+/** The learner's weak grammar points, for both trees; empty while loading or when the call fails. */
+export function useWeakKps(requestKey: string): WeakKpItem[] {
   const [state, setState] = useState<KeyedState<WeakKpItem[]> | null>(null);
   const items = state?.key === requestKey ? state.value : [];
 
@@ -357,6 +362,12 @@ function KpWeakWidget({ requestKey }: { requestKey: string }) {
     };
   }, [requestKey]);
 
+  return items;
+}
+
+export function KpWeakWidget({ requestKey }: { requestKey: string }) {
+  const items = useWeakKps(requestKey);
+
   if (!items.length) return null;
   return (
     <div className="card p-5">
@@ -367,7 +378,7 @@ function KpWeakWidget({ requestKey }: { requestKey: string }) {
         {items.length} điểm ngữ pháp cần củng cố qua các buổi luyện của bạn.
       </p>
       <div style={{ marginBottom: 'var(--av-space-3)' }}>
-        {items.slice(0, 3).map((item, index) => {
+        {weakestKps(items, 3).map((item, index) => {
           const title = item.title || prettySlug(item.ref_slug);
           const chip = (
             <span style={{
@@ -406,13 +417,8 @@ function KpWeakWidget({ requestKey }: { requestKey: string }) {
   );
 }
 
-function PendingVocabPanel({
-  requestKey,
-  onToast,
-}: {
-  requestKey: string;
-  onToast: (message: string) => void;
-}) {
+/** New words waiting for "Giữ" or "Bỏ"; a write that fails puts the word back. */
+export function usePendingVocab(requestKey: string, onToast: (message: string) => void) {
   const [state, setState] = useState<KeyedState<PendingVocabItem[]> | null>(null);
   const items = state?.key === requestKey ? state.value : [];
 
@@ -469,6 +475,18 @@ function PendingVocabPanel({
       onToast('Không lưu được, thử lại nhé.');
     }
   };
+
+  return { items, removeOne, keepAll };
+}
+
+function PendingVocabPanel({
+  requestKey,
+  onToast,
+}: {
+  requestKey: string;
+  onToast: (message: string) => void;
+}) {
+  const { items, removeOne, keepAll } = usePendingVocab(requestKey, onToast);
 
   if (!items.length) return null;
   return (
@@ -610,8 +628,8 @@ function GrammarIssues({
   );
 }
 
-function VocabRecommendations({ recommendations }: { recommendations: unknown }) {
-  const items = (Array.isArray(recommendations) ? recommendations : [])
+export function vocabRecommendationItems(recommendations: unknown) {
+  return (Array.isArray(recommendations) ? recommendations : [])
     .slice(0, 2)
     .map((item: any) => {
       const slug = String(item?.unit_slug || '').trim();
@@ -629,6 +647,10 @@ function VocabRecommendations({ recommendations }: { recommendations: unknown })
       id: string; slug: string; title: string; reason: string;
       evidence: string; corrected: string;
     }>;
+}
+
+function VocabRecommendations({ recommendations }: { recommendations: unknown }) {
+  const items = vocabRecommendationItems(recommendations);
   if (!items.length) return null;
   return (
     <section aria-label="Bài học từ lỗi từ vựng" style={{ display: 'grid', gap: 8 }}>
@@ -821,27 +843,9 @@ function useSpeechSynthesisVoices(): SpeechSynthesisVoice[] {
   return voices;
 }
 
-function PronunciationDrilldown({
-  payload,
-  response,
-  questionId,
-  questionPart,
-  audioUrl,
-  activeAudio,
-  audioKeyPrefix,
-  onPlayWord,
-  onSpeakSample,
-}: {
-  payload: unknown;
-  response: any;
-  questionId: string;
-  questionPart: number | null;
-  audioUrl: string;
-  activeAudio: string;
-  audioKeyPrefix: string;
-  onPlayWord: (key: string, qId: string, url: string, window: WeakWordWindow) => void;
-  onSpeakSample: (word: string, locale?: string) => void;
-}) {
+/** Weak words of one answer with their playable window; null until ready or when there is nothing to show. */
+export function usePronunciationDrill(response: any, questionPart: number | null) {
+  const payload: unknown = response?.pronunciation_payload;
   const [ready, setReady] = useState(false);
   const voices = useSpeechSynthesisVoices();
   useEffect(() => {
@@ -857,19 +861,50 @@ function PronunciationDrilldown({
   const extracted = drill.extractWeakWordsFromPayload(payload);
   if (!extracted?.legacy && !extracted?.weakWords?.length) return null;
   const weakWords = Array.isArray(extracted.weakWords) ? extracted.weakWords : [];
-  const weakWordEntries = weakWords.map((word: any, wordIndex: number) => ({
-    word,
-    wordIndex,
-    window: resolveWeakWordWindow(response, word, { questionPart }),
-  }));
-  const hasPlayableWeakWord = weakWordEntries.some((entry: { window: WeakWordWindow | null }) => entry.window !== null);
-  const sampleVoice = pickLocalSpeechVoice(voices, response?.pronunciation_locale);
+  const weakWordEntries: Array<{ word: any; wordIndex: number; window: WeakWordWindow | null }> = weakWords.map(
+    (word: any, wordIndex: number) => ({
+      word,
+      wordIndex,
+      window: resolveWeakWordWindow(response, word, { questionPart }),
+    }),
+  );
+  return {
+    drill,
+    legacy: Boolean(extracted.legacy),
+    weakWordEntries,
+    hasPlayableWeakWord: weakWordEntries.some((entry) => entry.window !== null),
+    sampleVoice: pickLocalSpeechVoice(voices, response?.pronunciation_locale),
+  };
+}
+
+function PronunciationDrilldown({
+  response,
+  questionId,
+  questionPart,
+  audioUrl,
+  activeAudio,
+  audioKeyPrefix,
+  onPlayWord,
+  onSpeakSample,
+}: {
+  response: any;
+  questionId: string;
+  questionPart: number | null;
+  audioUrl: string;
+  activeAudio: string;
+  audioKeyPrefix: string;
+  onPlayWord: (key: string, qId: string, url: string, window: WeakWordWindow) => void;
+  onSpeakSample: (word: string, locale?: string) => void;
+}) {
+  const data = usePronunciationDrill(response, questionPart);
+  if (!data) return null;
+  const { drill, legacy, weakWordEntries, hasPlayableWeakWord, sampleVoice } = data;
   return (
     <div className="result-pron-drilldown" style={{ marginTop: 10 }}>
       <div className="text-xs font-semibold uppercase tracking-wider mb-1.5" style={{ color: 'var(--av-primary)' }}>
         Phân tích phát âm chuyên sâu
       </div>
-      {extracted.legacy ? (
+      {legacy ? (
         <p className="text-sm" data-drilldown-legacy style={{ color: 'var(--av-text-secondary)' }}>
           Phân tích phát âm chuyên sâu chưa khả dụng cho phiên này — các phiên luyện tập gần đây sẽ có nhận xét chi tiết hơn.
         </p>
@@ -881,11 +916,7 @@ function PronunciationDrilldown({
               {WEAK_WORD_AUDIO_UNAVAILABLE_COPY}
             </p>
           ) : null}
-          {weakWordEntries.map(({ word, wordIndex, window: wordWindow }: {
-            word: any;
-            wordIndex: number;
-            window: WeakWordWindow | null;
-          }) => {
+          {weakWordEntries.map(({ word, wordIndex, window: wordWindow }) => {
             const phonemes = Array.isArray(word.phonemes)
               ? word.phonemes.slice().sort((a: any, b: any) => (a.score ?? 999) - (b.score ?? 999))
               : [];
@@ -978,7 +1009,7 @@ function PronunciationDrilldown({
 }
 
 // Same sentence as backend routers/grading.py `_PRON_NOT_SAMPLED_FEEDBACK` (#3461, D-396).
-const PRON_NOT_SAMPLED_NOTE =
+export const PRON_NOT_SAMPLED_NOTE =
   'Câu này không được chọn để chấm phát âm: mỗi phiên chỉ chấm phát âm trên một câu trả lời đủ dài.';
 
 function Pronunciation({
@@ -1057,7 +1088,6 @@ function Pronunciation({
         audioUrl={audioUrl}
         onPlayWord={onPlayWord}
         onSpeakSample={onSpeakSample}
-        payload={response.pronunciation_payload}
         questionId={questionId}
         questionPart={questionPart}
         response={response}
@@ -1069,7 +1099,7 @@ function Pronunciation({
 const hasTextValue = (val: unknown) => (typeof val === 'string' ? val.trim().length > 0 : Boolean(val));
 const hasArrayItems = (val: unknown) => Array.isArray(val) && val.length > 0;
 
-function hasDetailedFeedback(feedback: any): boolean {
+export function hasDetailedFeedback(feedback: any): boolean {
   if (!feedback || typeof feedback !== 'object') return false;
   return Boolean(
     hasTextValue(feedback.fc_feedback)
@@ -1103,15 +1133,14 @@ function releaseSampleSpeechOwner(owner: symbol): boolean {
 
 const WEAK_WORD_SPEECH_OWNER = Symbol('weak-word-speech');
 
-function SampleAnswerSpeech({
-  text,
-  onAnalytics,
-  onBeforePlay,
-}: {
+type SampleSpeechProps = {
   text: string;
   onAnalytics: (kind: 'listen' | 'shadow', sentences: number) => void;
   onBeforePlay?: () => void;
-}) {
+};
+
+/** Reads the sample answer aloud with an on-device voice: all of it, or one sentence at a time. */
+export function useSampleSpeech({ text, onAnalytics, onBeforePlay }: SampleSpeechProps) {
   const sentences = useMemo(() => splitSampleSentences(text), [text]);
   const blockedByLanguage = useMemo(() => hasVietnameseText(text), [text]);
   const [voice, setVoice] = useState<SpeechSynthesisVoice | null>(null);
@@ -1289,6 +1318,17 @@ function SampleAnswerSpeech({
   };
 
   const canSpeak = Boolean(voice?.localService === true && sentences.length && !blockedByLanguage);
+  return {
+    canSpeak, sentences, mode, shadowIndex,
+    startListen, startShadow, replayShadowSentence, nextShadowSentence, stopSpeech,
+  };
+}
+
+function SampleAnswerSpeech({ text, onAnalytics, onBeforePlay }: SampleSpeechProps) {
+  const {
+    canSpeak, sentences, mode, shadowIndex,
+    startListen, startShadow, replayShadowSentence, nextShadowSentence, stopSpeech,
+  } = useSampleSpeech({ text, onAnalytics, onBeforePlay });
   return (
     <div>
       <div className="text-xs font-semibold uppercase tracking-wider mb-1.5" style={{ color: 'var(--av-primary)' }}>
@@ -1461,6 +1501,57 @@ function QuestionFeedback({
   );
 }
 
+type PlayWord = (
+  key: string,
+  questionId: string,
+  url: string,
+  window: WeakWordWindow,
+  onStarted?: () => void,
+) => void;
+
+/** Open state, D-358 events and the current recording URL of each question, for both trees. */
+export function useQuestionCards({ sessionId, refreshedAudioUrls, onPlayWord, initialOpen = [] }: {
+  sessionId: string;
+  refreshedAudioUrls: Record<string, string>;
+  onPlayWord: PlayWord;
+  initialOpen?: string[];
+}) {
+  const [open, setOpen] = useState<Set<string>>(() => new Set(initialOpen));
+  // D-358: one `speaking_result_question_expand` per (session, question).
+  const expandSent = useRef(new Set<string>());
+  return (card: any, questionIndex: number) => {
+    const isOpen = open.has(card.key);
+    const questionId = String(card.questionId || card.response?.question_id || '');
+    const hasOverride = Boolean(questionId && Object.prototype.hasOwnProperty.call(refreshedAudioUrls, questionId));
+    return {
+      isOpen,
+      questionId,
+      hasOverride,
+      effectiveAudioUrl: hasOverride ? refreshedAudioUrls[questionId] : card.audioUrl,
+      // D-358: counted only once the word's segment really starts playing
+      // (after a URL refresh too); a failed play or a stop press sends nothing.
+      playWord: (key: string, qId: string, url: string, wordWindow: WeakWordWindow) => {
+        onPlayWord(key, qId, url, wordWindow, () => {
+          trackSpeakingResultEvent('speaking_weak_word_play', sessionId, { question_index: questionIndex });
+        });
+      },
+      toggle: () => {
+        const expandKey = `${sessionId}:${questionIndex}`;
+        if (!isOpen && !expandSent.current.has(expandKey)) {
+          expandSent.current.add(expandKey);
+          trackSpeakingResultEvent('speaking_result_question_expand', sessionId, { question_index: questionIndex });
+        }
+        setOpen((current) => {
+          const next = new Set(current);
+          if (next.has(card.key)) next.delete(card.key);
+          else next.add(card.key);
+          return next;
+        });
+      },
+    };
+  };
+}
+
 function QuestionAccordion({
   sessionId,
   cards,
@@ -1481,53 +1572,23 @@ function QuestionAccordion({
   refreshedAudioUrls: Record<string, string>;
   sessionPart: number | null;
   onAudio: (key: string, questionId: string, url: string) => void;
-  onPlayWord: (
-    key: string,
-    questionId: string,
-    url: string,
-    window: WeakWordWindow,
-    onStarted?: () => void,
-  ) => void;
+  onPlayWord: PlayWord;
   onSpeakSample: (word: string, locale?: string) => void;
   onDownload: (url: string, filename: string) => void;
   practiceMap: ReadonlyMap<string, string>;
   onSampleAnalytics: (kind: 'listen' | 'shadow', sentences: number) => void;
   onBeforeSpeechPlay?: () => void;
 }) {
-  const [open, setOpen] = useState<Set<string>>(() => new Set());
-  // D-358: one `speaking_result_question_expand` per (session, question).
-  const expandSent = useRef(new Set<string>());
+  const questionCard = useQuestionCards({ sessionId, refreshedAudioUrls, onPlayWord });
   if (!cards.length) return <p className="av-text-faint text-sm">Không có câu hỏi nào.</p>;
   return cards.map((card, questionIndex) => {
-    const isOpen = open.has(card.key);
-    // D-358: counted only once the word's segment really starts playing
-    // (after a URL refresh too); a failed play or a stop press sends nothing.
-    const playWord = (key: string, qId: string, url: string, wordWindow: WeakWordWindow) => {
-      onPlayWord(key, qId, url, wordWindow, () => {
-        trackSpeakingResultEvent('speaking_weak_word_play', sessionId, { question_index: questionIndex });
-      });
-    };
-    const questionId = String(card.questionId || card.response?.question_id || '');
-    const hasOverride = Boolean(questionId && Object.prototype.hasOwnProperty.call(refreshedAudioUrls, questionId));
-    const effectiveAudioUrl = hasOverride ? refreshedAudioUrls[questionId] : card.audioUrl;
+    const { isOpen, questionId, hasOverride, effectiveAudioUrl, playWord, toggle } = questionCard(card, questionIndex);
     return (
       <div className="card overflow-hidden" key={card.key}>
         <button
           aria-expanded={isOpen}
           className="result-acc-btn w-full text-left px-5 py-4 flex items-start justify-between gap-3 transition-colors"
-          onClick={() => {
-            const expandKey = `${sessionId}:${questionIndex}`;
-            if (!isOpen && !expandSent.current.has(expandKey)) {
-              expandSent.current.add(expandKey);
-              trackSpeakingResultEvent('speaking_result_question_expand', sessionId, { question_index: questionIndex });
-            }
-            setOpen((current) => {
-              const next = new Set(current);
-              if (next.has(card.key)) next.delete(card.key);
-              else next.add(card.key);
-              return next;
-            });
-          }}
+          onClick={toggle}
           type="button"
         >
           <span className="flex-1">
@@ -1601,19 +1662,30 @@ function QuestionAccordion({
   });
 }
 
-function ResultContent({
-  view,
-  sessionId,
-  requestKey,
-  vocabBankEnabled,
-  learnerV2Enabled,
-}: {
+/** D-358: "Bài tiếp" is a link or a button depending on the exit. */
+export function trackNextClick(event: MouseEvent, sessionId: string) {
+  const target = event.target as Element | null;
+  const control = target?.closest?.('a, button');
+  if (control && control.closest('[data-exit="next"]') && !control.hasAttribute('disabled')) {
+    trackSpeakingResultEvent('speaking_result_next_click', sessionId);
+  }
+}
+
+type ResultContentProps = {
   view: any;
   sessionId: string;
   requestKey: string;
   vocabBankEnabled: boolean;
   learnerV2Enabled: boolean;
-}) {
+};
+
+/** Playback, downloads, PDF, retry and the "Làm gì tiếp" exits of one result, for both trees. */
+export function useResultContent({
+  view,
+  sessionId,
+  requestKey,
+  learnerV2Enabled,
+}: Omit<ResultContentProps, 'vocabBankEnabled'>) {
   const [toast, setToast] = useState<ToastState>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [retryBusy, setRetryBusy] = useState(false);
@@ -2272,6 +2344,63 @@ function ResultContent({
     }
   };
 
+  const classAssignments = view.isClassTask ? classAssignmentsState.rows : null;
+  const assignmentHref = (row: { itemId?: string }) => (
+    row?.itemId ? `/course/assigned?item=${encodeURIComponent(row.itemId)}` : null
+  );
+  const baseExits = (resultExits({
+    skill: 'speaking',
+    hasAnnotations: false,
+    retryHref: null,
+    assignments: classAssignments,
+    assignmentHref: view.isClassTask ? assignmentHref : undefined,
+    nextLesson: view.isClassTask ? null : nextLesson,
+    returnHref: view.returnHref,
+    hideHub: view.isClassTask,
+  }) as Array<ResultExit & { source?: string }>).map((exit) => {
+    if (exit.source !== 'assignment' || !Array.isArray(classAssignments)) return exit;
+    const row = classAssignments.find((item: any) => assignmentHref(item) === exit.href);
+    if (!row) return exit;
+    return {
+      key: exit.key,
+      label: exit.label,
+      detail: exit.detail,
+      onClick: () => void openNextAssignment(row),
+      disabled: openingNext,
+      loading: openingNext,
+      loadingLabel: 'Đang mở…',
+    } satisfies ResultExit;
+  });
+  const exits: ResultExit[] = view.mode === 'test_full'
+    ? baseExits
+    : [
+        {
+          key: 'retry',
+          label: 'Luyện lại chủ đề này',
+          onClick: retry,
+          disabled: retryBusy,
+          loading: retryBusy,
+          loadingLabel: 'Đang tạo phiên…',
+        },
+        ...baseExits,
+      ];
+
+  return {
+    toast, showToast, pdfBusy, downloadPdf, retryRateLimit, activeAudio, refreshedAudioUrls, sessionPart,
+    grammarPracticeMap, playAudio, pauseActiveAudio, speakSample, downloadAudio, reportSampleAnalytics,
+    exits,
+    nextAssignmentFailed: Boolean(view.isClassTask && classAssignmentsState.status === 'error'),
+    reloadClassAssignments,
+  };
+}
+
+function ResultContent({ view, sessionId, requestKey, vocabBankEnabled, learnerV2Enabled }: ResultContentProps) {
+  const {
+    toast, showToast, pdfBusy, downloadPdf, retryRateLimit, activeAudio, refreshedAudioUrls, sessionPart,
+    grammarPracticeMap, playAudio, pauseActiveAudio, speakSample, downloadAudio, reportSampleAnalytics,
+    exits, nextAssignmentFailed, reloadClassAssignments,
+  } = useResultContent({ view, sessionId, requestKey, learnerV2Enabled });
+
   if (view.isSealed) return <SealedState />;
   return (
     <main className="av-w-read py-8 space-y-6">
@@ -2447,7 +2576,7 @@ function ResultContent({
           />
         ) : null;
 
-        const classAssignmentsErrorNotice = view.isClassTask && classAssignmentsState.status === 'error' ? (
+        const classAssignmentsErrorNotice = nextAssignmentFailed ? (
           <Notice
             kind="warning"
             title="Không tải được danh sách bài tập tiếp theo của lớp."
@@ -2463,47 +2592,6 @@ function ResultContent({
           />
         ) : null;
 
-        const classAssignments = view.isClassTask ? classAssignmentsState.rows : null;
-        const assignmentHref = (row: { itemId?: string }) => (
-          row?.itemId ? `/course/assigned?item=${encodeURIComponent(row.itemId)}` : null
-        );
-        const baseExits = (resultExits({
-          skill: 'speaking',
-          hasAnnotations: false,
-          retryHref: null,
-          assignments: classAssignments,
-          assignmentHref: view.isClassTask ? assignmentHref : undefined,
-          nextLesson: view.isClassTask ? null : nextLesson,
-          returnHref: view.returnHref,
-          hideHub: view.isClassTask,
-        }) as Array<ResultExit & { source?: string }>).map((exit) => {
-          if (exit.source !== 'assignment' || !Array.isArray(classAssignments)) return exit;
-          const row = classAssignments.find((item: any) => assignmentHref(item) === exit.href);
-          if (!row) return exit;
-          return {
-            key: exit.key,
-            label: exit.label,
-            detail: exit.detail,
-            onClick: () => void openNextAssignment(row),
-            disabled: openingNext,
-            loading: openingNext,
-            loadingLabel: 'Đang mở…',
-          } satisfies ResultExit;
-        });
-        const exits: ResultExit[] = view.mode === 'test_full'
-          ? baseExits
-          : [
-              {
-                key: 'retry',
-                label: 'Luyện lại chủ đề này',
-                onClick: retry,
-                disabled: retryBusy,
-                loading: retryBusy,
-                loadingLabel: 'Đang tạo phiên…',
-              },
-              ...baseExits,
-            ];
-
         if (exits.length === 0) {
           return retryAlert || classAssignmentsErrorNotice ? (
             <div className={`av2-root ${styles.embed} pb-8 space-y-3`}>
@@ -2516,14 +2604,7 @@ function ResultContent({
         return (
           <div
             className={`av2-root ${styles.embed} ${styles.embedNext} pb-8 space-y-4`}
-            onClickCapture={(event) => {
-              // D-358: "Bài tiếp" is a link or a button depending on the exit.
-              const target = event.target as Element | null;
-              const control = target?.closest?.('a, button');
-              if (control && control.closest('[data-exit="next"]') && !control.hasAttribute('disabled')) {
-                trackSpeakingResultEvent('speaking_result_next_click', sessionId);
-              }
-            }}
+            onClickCapture={(event) => trackNextClick(event, sessionId)}
           >
             <ResultNextSteps exits={exits} retryExtra={retryAlert} />
             {classAssignmentsErrorNotice}
@@ -2552,7 +2633,8 @@ function ResultContent({
   );
 }
 
-export function SessionResultBehavior() {
+/** Session, the saved result and the profile flags, for both trees. */
+export function useSessionResult() {
   const { status, user } = useAuth();
   const vocabBankEnabled = useSyncExternalStore(
     subscribeAuthMeProfile,
@@ -2573,6 +2655,7 @@ export function SessionResultBehavior() {
     : null;
   const [resultState, setResultState] = useState<KeyedState<any> | null>(null);
   const [errorState, setErrorState] = useState<KeyedState<string> | null>(null);
+  const [reloadVersion, setReloadVersion] = useState(0);
   const result = resultState?.key === requestKey ? resultState.value : null;
   const error = errorState?.key === requestKey ? errorState.value : null;
 
@@ -2667,10 +2750,19 @@ export function SessionResultBehavior() {
       disposed = true;
       controller.abort();
     };
-  }, [requestKey, sessionId, user?.id]);
+  }, [requestKey, sessionId, user?.id, reloadVersion]);
 
   const loading = status === 'initial-loading'
     || (status === 'signed-in' && Boolean(requestKey) && !result && !error);
+
+  return {
+    requestKey, sessionId, result, error, loading, vocabBankEnabled, learnerV2Enabled,
+    reload: () => setReloadVersion((value) => value + 1),
+  };
+}
+
+export function SessionResultBehavior() {
+  const { requestKey, sessionId, result, error, loading, vocabBankEnabled, learnerV2Enabled } = useSessionResult();
 
   return (
     <>

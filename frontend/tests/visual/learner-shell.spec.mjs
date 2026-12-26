@@ -56,6 +56,27 @@ test('learner pilot · account menu (scenario 4: a learner has no "Đổi vai tr
   await expect(page.getByRole('button', { name: /^Tài khoản:/ })).toBeFocused();
 });
 
+// The menu is 288px wide from 768px and a full-width sheet below it; 320px is
+// the narrowest sheet. The theme choice is one control, so it never breaks.
+test('learner pilot · account menu: the three theme choices share one row', async ({ page, viewport }) => {
+  for (const width of isPhone(viewport) ? [320, 360, 390] : [768, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await open(page, '/profile/v2-pilot');
+    await page.getByRole('button', { name: /^Tài khoản:/ }).click();
+    const group = page.getByRole('dialog', { name: 'Tài khoản' }).getByRole('group', { name: 'Giao diện' });
+    const boxes = await group.locator('label').evaluateAll((labels) => labels.map((label) => {
+      const box = label.getBoundingClientRect();
+      return { top: Math.round(box.top), height: Math.round(box.height), right: box.right, cut: label.scrollWidth > label.clientWidth };
+    }));
+    const edge = await group.evaluate((el) => el.getBoundingClientRect().right);
+    expect(boxes, `${width}px`).toHaveLength(3);
+    expect(new Set(boxes.map((box) => box.top)).size, `${width}px: one row`).toBe(1);
+    expect(boxes.every((box) => box.height === 40), `${width}px: every label on one line`).toBe(true);
+    expect(boxes.some((box) => box.cut), `${width}px: no label is cut off`).toBe(false);
+    expect(Math.max(...boxes.map((box) => box.right)), `${width}px: inside the menu`).toBeLessThanOrEqual(edge);
+  }
+});
+
 test('learner pilot · quick lookup', async ({ page, viewport }) => {
   test.skip(isPhone(viewport), 'no magnifier on the phone bar');
   await open(page, '/profile/v2-pilot');
@@ -73,4 +94,25 @@ test('learner pilot · phone has no magnifier and no section row', async ({ page
   await expect(page.getByRole('button', { name: /Tra nhanh/ })).toBeHidden();
   await expect(page.getByRole('navigation', { name: 'Mục chính', exact: true })).toBeHidden();
   await expect(page.getByRole('navigation', { name: 'Thanh mục chính' })).toBeVisible();
+});
+
+test('phone: Tab never leaves the focused control under the bottom bar', async ({ page, viewport }) => {
+  test.skip(!isPhone(viewport), 'phone project only');
+  // Short enough that the page scrolls and controls start below the bar.
+  await page.setViewportSize({ width: 390, height: 420 });
+  await open(page, '/profile/v2-pilot');
+  const bar = page.getByRole('navigation', { name: 'Thanh mục chính' });
+  let checked = 0;
+  for (;;) {
+    await page.keyboard.press('Tab');
+    const box = await page.evaluate(() => {
+      const el = document.activeElement;
+      if (!el || el === document.body || el.closest('nav[aria-label="Thanh mục chính"]')) return null;
+      return { name: el.textContent, bottom: el.getBoundingClientRect().bottom };
+    });
+    if (!box) break;
+    expect(box.bottom, `"${box.name}" ends above the bar`).toBeLessThanOrEqual((await bar.boundingBox()).y);
+    checked += 1;
+  }
+  expect(checked).toBeGreaterThan(3);
 });

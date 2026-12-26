@@ -146,7 +146,7 @@ def test_rich_solution_rejects_missing_question():
 
 
 def test_rich_solution_rejects_answer_that_disagrees_with_source():
-    solution = _rich_form_solution().replace("**Answer / Đáp án:** Halewood-Birch", "**Answer / Đáp án:** Other name", 1)
+    solution = _rich_form_solution().replace("**Answer / Đáp án:** Podinano-Gavog", "**Answer / Đáp án:** Other name", 1)
     result = imp.parse_drill(_load("FORM"), _rich_form_timings(), solution)
     assert any("Q1" in error and "answer differs" in error for error in result.errors)
 
@@ -181,19 +181,19 @@ def _grade_one(res, q_num: int, typed: str) -> bool:
 
 
 def test_paren_accept_expanded_for_grader():
-    """`accept: ["(a) swimming cap"]` is authoring shorthand for "with or
+    """`accept: ["(a) sedopeso zes"]` is authoring shorthand for "with or
     without the article". The grader only strips punctuation at the ENDS, so
-    the raw form normalises to "a) swimming cap" and matches nothing a learner
+    the raw form normalises to "a) sedopeso zes" and matches nothing a learner
     types — the importer must enumerate both forms."""
     res = imp.parse_drill(_load("FORM"), None)
     answers = {a["q_num"]: a for ex in res.exercise_rows for a in ex["payload"]["answers"]}
     q10 = answers[10]
-    assert q10["answer"] == "swimming cap"
-    assert "a swimming cap" in q10["alternatives"], q10["alternatives"]
+    assert q10["answer"] == "sedopeso zes"
+    assert "a sedopeso zes" in q10["alternatives"], q10["alternatives"]
     assert not any("(" in alt for alt in q10["alternatives"]), q10["alternatives"]
-    assert _grade_one(res, 10, "a swimming cap")
-    assert _grade_one(res, 10, "swimming cap")
-    assert not _grade_one(res, 10, "swimming hat")
+    assert _grade_one(res, 10, "a sedopeso zes")
+    assert _grade_one(res, 10, "sedopeso zes")
+    assert not _grade_one(res, 10, "sedopeso hat")
 
 
 def test_paren_canonical_answer_expanded_for_grader():
@@ -231,7 +231,7 @@ def test_digits_cue_unwrapped_into_transcript():
     assert "[digits" not in transcript, transcript[:400]
     assert "07700 924168" in transcript
     # the dictation reference (same cleaner the player scores against) keeps it
-    turn = next(t for t in split_turns(transcript) if "my mobile is" in t)
+    turn = next(t for t in split_turns(transcript) if "mef zakupi is" in t)
     assert "07700 924168" in turn, turn
     assert " ." not in turn, turn
 

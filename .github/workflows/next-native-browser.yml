@@ -20,11 +20,16 @@ on:
 permissions:
   contents: read
 
-# PR runs cancel the same PR's older run; push, schedule and dispatch runs get
-# a group per run_id, so a staging/main SHA the promotion gate needs is never
-# cancelled when two merges land close together (CR nit 1 on #2630).
+# A new push or a base-branch merge on a PR cancels that PR's older run.
+# Pushes to staging share one group and are not cancelled while running: GitHub
+# keeps the running run and the newest waiting one and drops the ones between.
+# So only the tip of a merge window is sure to have a full run, and a release
+# cut must be that tip; the promotion gate refuses a SHA whose run was dropped.
+# Do not re-run an older staging run while a newer push is waiting: the re-run
+# takes the waiting slot. Pushes to main, schedule and dispatch runs get a
+# group per run_id and are never dropped.
 concurrency:
-  group: next-native-browser-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  group: next-native-browser-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref == 'refs/heads/staging' && 'push-staging' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # A verifier that misses one of its mocked requests must fail locally; it must

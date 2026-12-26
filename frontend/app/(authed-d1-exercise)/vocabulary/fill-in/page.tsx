@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
 
+import { VocabToolsSwitch } from '@/components/learner/vocabulary/vocab-tools-switch';
+
 import { D1ExercisePlayer } from './d1-exercise-player';
 
 export const metadata: Metadata = {
@@ -9,7 +11,7 @@ export const metadata: Metadata = {
 
 export default function D1ExercisePage() {
   return (
-    <>
+    <VocabToolsSwitch page="fill-in">
       {/* @ts-ignore — custom element supplied by the shared student chrome. */}
       <aver-chrome active="vocabulary" />
       <header className="d1x-header">
@@ -20,6 +22,6 @@ export default function D1ExercisePage() {
         </div>
       </header>
       <D1ExercisePlayer />
-    </>
+    </VocabToolsSwitch>
   );
 }

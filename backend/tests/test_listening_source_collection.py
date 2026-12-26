@@ -15,6 +15,7 @@ from services import listening_source_package_import as importer
 from services import listening_test_grader as grader
 from services.listening_programme_feedback import FeedbackUnavailable, build_guided_feedback
 from services.listening_package_import import PackageValidationError
+from tests import listening_source_samples as samples
 
 
 def _dump(path, value):
@@ -429,24 +430,17 @@ def test_teaching_key_tier_and_all_source_citations_survive_protected_feedback(r
     assert 'SECRET' not in str(key) and 'source authoring text' not in str(key)
 
 
-ROUND1 = Path(__file__).parent / 'fixtures/listening_source_round1'
-
-
-def _real_excerpts():
-    return json.loads((ROUND1/'authored-excerpts.json').read_text())
-
-
 def _review_fixture(item):
     item['independent_review'] = {'status':'ACCEPTED','verdict':'CONFIRMED',
         'reviewer':'fixture-semantic-review', 'confidence':'high',
         'instruction_checked':True, 'alternatives_checked':True}
 
 
-@pytest.mark.parametrize('opt_out', ['real_authored', 'safe_false', 'display_self', 'no_decision', 'eligible'])
-def test_real_pilot_opt_out_and_separate_objective_eligibility_end_to_end(release, opt_out, monkeypatch):
+@pytest.mark.parametrize('opt_out', ['authored_default', 'safe_false', 'display_self', 'no_decision', 'eligible'])
+def test_pilot_opt_out_and_separate_objective_eligibility_end_to_end(release, opt_out, monkeypatch):
     path=release/'days/day-01.json';day=json.loads(path.read_text())
-    item=deepcopy(_real_excerpts()['day01_item']);_review_fixture(item)
-    if opt_out != 'real_authored':
+    item=samples.day01_item();_review_fixture(item)
+    if opt_out != 'authored_default':
         _certify(item)
     if opt_out == 'safe_false': item['safe_for_grading']=False
     if opt_out == 'display_self': item['display_mode']='self_review'
@@ -493,23 +487,22 @@ def test_objective_certificate_stale_or_missing_in_payload_fails_closed(release)
 
 @pytest.mark.parametrize('change', [lambda e:e.update(why_vi=None), lambda e:e.update(evidence=[])])
 def test_optional_null_normalization_never_weakens_required_evidence(change):
-    item=deepcopy(_real_excerpts()['day01_item']);_review_fixture(item);change(item['explanation_vi'])
+    item=samples.day01_item();_review_fixture(item);change(item['explanation_vi'])
     with pytest.raises(PackageValidationError):importer._review(item)
 
 
 def _original_image_binding(release, page):
-    import shutil
     relative=f'page-images/pdf-page-{page:03}.jpg';target=release/relative
-    target.parent.mkdir(exist_ok=True);shutil.copyfile(ROUND1/target.name,target)
+    target.parent.mkdir(exist_ok=True);target.write_bytes(samples.image_bytes(target.name))
     manifest=json.loads((release/'manifest.json').read_text())
     manifest['source_bindings'].append({'kind':'image','path':relative,'sha256':hashlib.sha256(target.read_bytes()).hexdigest()})
     _dump(release/'manifest.json',manifest)
 
 
-def test_real_day04_all_parts_and_scan_restored_null_index_survive(release):
+def test_day04_all_parts_and_scan_restored_null_index_survive(release):
     path=release/'days/day-04.json';day=json.loads(path.read_text())
-    companion=deepcopy(_real_excerpts()['day04_companion'])
-    # Use the real full paragraph topology; fixture PDF bytes get a separate binding.
+    companion=samples.day04_companion()
+    # Same paragraph topology as the book page; fixture PDF bytes get a separate binding.
     companion['source_pdf_sha256']=day['source_pdf_sha256']
     old=deepcopy(day['parts'][0]);old_block=deepcopy(day['blocks'][0]);day['parts']=[];day['blocks']=[]
     for number in range(1,4):
@@ -535,7 +528,8 @@ def test_real_day04_all_parts_and_scan_restored_null_index_survive(release):
     assert safe['source_region']==restored['source_region'] and safe['line_index_unavailable_reason']
     projected=next(row for row in playable if row['line_index_1_based'] is None)
     assert projected['quote']==restored['text'] and projected['source_region']==restored['source_region']
-    assert 'Pancho' not in str(grader.strip_answer_keys([{'payload':form['exercise_payload']}]))
+    assert samples.RESTORED_SPEAKER in str(form['exercise_payload'])
+    assert samples.RESTORED_SPEAKER not in str(grader.strip_answer_keys([{'payload':form['exercise_payload']}]))
     assert sum(len(next(iter(row['exercise_payload']['controlled_transcripts'].values()))) for row in plan.forms if row['source_lesson_id']=='80-days:day-04')==len(companion['paragraphs'])
     # Honest null requires a reviewed bound visual source; no manufactured OCR index.
     del restored['line_index_unavailable_reason']
@@ -544,14 +538,13 @@ def test_real_day04_all_parts_and_scan_restored_null_index_survive(release):
     with pytest.raises(PackageValidationError,match='Null OCR'):importer.build_source_import_plan(release)
 
 
-def test_real_day02_supplement_is_private_zero_item_study_and_requires_review(release):
-    import shutil
+def test_day02_supplement_is_private_zero_item_study_and_requires_review(release):
     path=release/'days/day-02.json';day=json.loads(path.read_text())
-    resource=deepcopy(_real_excerpts()['day02_supplement'])
+    resource=samples.day02_supplement()
     resource['review']={'status':'ACCEPTED','reviewer':'fixture-resource-review'}
     image=resource['source_assets'][0];image['visual_acceptance']['independent_review_status']='ACCEPTED'
-    asset_path='assets/day-02-supplemental-story.png';(release/'assets').mkdir(exist_ok=True)
-    shutil.copyfile(ROUND1/'day-02-supplemental-story.png',release/asset_path);image['asset_path']=asset_path
+    asset_path=f'assets/{samples.STORY_IMAGE}';(release/'assets').mkdir(exist_ok=True)
+    (release/asset_path).write_bytes(samples.image_bytes(samples.STORY_IMAGE));image['asset_path']=asset_path
     _original_image_binding(release,16)
     day['supplemental_resources']=[resource];_dump(path,day);_bind(release)
     plan=importer.build_source_import_plan(release);lesson=next(x for x in plan.lessons if x['sequence_num']==2)
@@ -608,7 +601,7 @@ def test_completed_source_form_links_exact_result_active_retake_resumes(release)
 
 @pytest.mark.parametrize('field', ['source_image_sha256','source_region','source_pdf_sha256','line_index_unavailable_reason','line_index_1_based'])
 def test_restored_null_row_rejects_each_missing_visual_provenance_field(field):
-    row=deepcopy(next(x for x in _real_excerpts()['day04_companion']['paragraphs'] if x['line_index_1_based'] is None))
+    row=next(x for x in samples.day04_companion()['paragraphs'] if x['line_index_1_based'] is None)
     bindings=[{'kind':'image','path':row['source_image_path'],'sha256':row['source_image_sha256']}]
     pdf=row['source_pdf_sha256'];del row[field]
     with pytest.raises(PackageValidationError,match='Null OCR'):importer._paragraph_evidence(row,bindings,pdf)

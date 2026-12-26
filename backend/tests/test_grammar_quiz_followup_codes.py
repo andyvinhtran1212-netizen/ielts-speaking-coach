@@ -7,10 +7,8 @@ owner: a follow-up from v2, a first cutover straight to v3, history/receipt
 preservation, and the bounds (no fourth bank, no second follow-up, every other
 code one cutover). Set GRAMMAR_QUIZ_REVISION_TEST_DATABASE_URL and REQUIRE_PG=1.
 """
-import hashlib
 import json
 import re
-from pathlib import Path
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -18,10 +16,11 @@ import pytest
 
 from services import grammar_quiz_revisions as owner
 from services.grammar_quiz_revision_source import (
-    FOLLOWUP_CODES, REVIEWED_BINDINGS, REVIEWED_SOURCES, parse_reviewed_source)
+    FOLLOWUP_CODES, REVIEWED_BINDINGS, REVIEWED_SOURCES, compare_reviewed_questions, parse_reviewed_source)
 from test_grammar_quiz_revision_boundary import MIGRATIONS, pg, encoded  # noqa: F401 (fixture)
 from test_grammar_quiz_revisions import canonical_engine
 from test_grammar_audit_publication import command, history
+from tests.grammar_bank_samples import install, raw_source
 
 ROOT = MIGRATIONS.parents[1]
 NAME = '339_grammar_quiz_followup_codes.sql'
@@ -32,48 +31,9 @@ LSU = 'G-grammar-for-reading-long-sentence-untangling'
 TASK1 = 'G-grammar-for-writing-grammar-in-task1'
 FEW = 'G-foundations-few-a-few-little-a-little'
 
-# approval-decision.md "Revision 2 — Approved content change": (line, before, after).
-APPROVED = {
-    TASK1: [
-        (129, "explain: \"Process diagram mô tả việc được làm, không nêu ai làm → bị động: is/are + V-ed. 'are transported' đúng vì chủ ngữ số nhiều.\"",
-              "explain: \"Bước do người/máy thực hiện và không cần nêu ai làm → thường dùng bị động: is/are + V-ed. 'are transported' đúng vì chủ ngữ số nhiều.\""),
-        (143, "explain: \"Bước trong quy trình luôn nêu KHÁCH QUAN, không nêu người thực hiện → bị động present simple: 'is heated'.\"",
-              "explain: \"Đun nóng là bước có tác nhân tác động lên hỗn hợp → thường dùng bị động present simple: 'is heated'. Bước tự diễn ra (water evaporates) vẫn dùng chủ động.\""),
-        (171, "explain: \"Task 1 process cần khách quan, tập trung vào bước xảy ra chứ không phải người làm → 'The beans are collected by hand' (bị động) phù hợp hơn câu chủ động.\"",
-              "explain: \"Quy trình nhân tạo thường dùng bị động để tập trung vào bước làm, không phải người làm → 'The beans are collected by hand' phù hợp hơn. Chủ động vẫn tự nhiên với bước tự diễn ra (the beans dry in the sun).\""),
-    ],
-    FEW: [
-        (90, '# ===== item_key 2 · A FEW / A LITTLE — sắc thái tích cực (đủ dùng) =====',
-             '# ===== item_key 2 · A FEW / A LITTLE — sắc thái tích cực (một ít, vẫn có) ====='),
-        (103, "explain: \"Ngữ cảnh 'plenty of time' cho thấy sắc thái tích cực (đủ dùng) → dùng 'a few', không phải 'few'.\"",
-              "explain: \"Ngữ cảnh 'plenty of time' mang sắc thái tích cực: vẫn còn một ít thời gian → dùng 'a few'. 'Few' nghĩa là rất ít, gần như không có, trái với ý câu.\""),
-        (132, "explain: \"Ngữ cảnh 'helped him during the trip' cho thấy đủ dùng (tích cực) → dùng 'a little', không phải 'little'.\"",
-              "explain: \"Ngữ cảnh 'helped him during the trip' cho thấy anh ấy biết một ít tiếng Pháp và vốn đó có ích (tích cực) → dùng 'a little'. 'Little' nghĩa là gần như không biết.\""),
-    ],
-}
+# approval-decision.md "Revision 2 — Approved content change".
 CHANGED = {TASK1: [('t1_pass_b1', ['explain']), ('t1_pass_b2', ['explain']), ('t1_pass_i2', ['explain'])],
            FEW: [('fal_pos_b1', ['explain']), ('fal_pos_i2', ['explain'])]}
-MANIFESTS = {TASK1: ('33dc3cdde9ad5e518694b0beec26aabc3bb9db4e98fb33cd7cc219996ff13d3f',
-                     'b8041a19a25feda6410ca217633a3e0008d6ceb196aa9fb260237aebb450d914'),
-             FEW: ('c89abcc9cd111e3e374449f7f439e5a648026250a71e2c9d8a07030f972141df',
-                   'fa08f119defca13a4ee5c15e9c85b7922711731994a5899a25b79ce6eb10dd83')}
-
-
-def v3_raw(code):
-    return (ROOT / 'docs/grammar-quiz-banks' / f'{code}.md').read_text(encoding='utf-8')
-
-
-def v2_raw(code):
-    """The retained v2 source, rebuilt from v3 by reversing only the approved lines."""
-    lines = v3_raw(code).split('\n')
-    for number, before, after in APPROVED[code]:
-        assert lines[number - 1] == after, (code, number)
-        lines[number - 1] = before
-    return '\n'.join(lines)
-
-
-def _sha(text):
-    return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
 
 def _embedded_bindings(sql):
@@ -88,19 +48,13 @@ def _lookup_rows(sql):
 # ── Static: approved bytes, bindings, lookup and code sets agree ─────────────
 
 @pytest.mark.parametrize('code', [TASK1, FEW])
-def test_v3_source_is_v2_plus_exactly_the_approved_lines(code):
-    middle, final = FOLLOWUP_CODES[code]
-    assert _sha(v3_raw(code)) == final
-    assert _sha(v2_raw(code)) == middle
-    assert REVIEWED_SOURCES[code][0] == final
-    for source, (manifest, sha) in ((v2_raw(code), (MANIFESTS[code][0], middle)), (v3_raw(code), (MANIFESTS[code][1], final))):
-        parsed = parse_reviewed_source(code, source)
-        assert (parsed.raw_sha256, parsed.manifest_sha256) == (sha, manifest)
-    old_questions = parse_reviewed_source(code, v2_raw(code)).questions
-    new_questions = parse_reviewed_source(code, v3_raw(code)).questions
-    changed = [(new['qid'], sorted(k for k in new if new[k] != old[k])) for old, new in zip(old_questions, new_questions)
-               if new != old]
-    assert changed == CHANGED[code]
+def test_second_review_changes_exactly_the_approved_fields(code, monkeypatch):
+    install(monkeypatch)
+    old = parse_reviewed_source(code, raw_source(code, first_review=True))
+    new = parse_reviewed_source(code, raw_source(code))
+    assert (old.raw_sha256, new.raw_sha256) == FOLLOWUP_CODES[code]
+    changed = compare_reviewed_questions(new, old.questions, followup=True)
+    assert [(row['qid'], row['fields']) for row in changed] == CHANGED[code]
 
 
 def test_followup_codes_match_bindings_migration_lookup_and_admin_model():
@@ -227,7 +181,7 @@ async def _forged_child(pg, parent, code, source_sha256, *, retire=False):
 @pytest.mark.parametrize('code', [TASK1, FEW])
 async def test_followup_from_v2_preserves_history_receipts_and_refuses_fourth_bank(pg, monkeypatch, code):
     middle, final = FOLLOWUP_CODES[code]
-    middle_raw, final_raw = v2_raw(code), v3_raw(code)
+    middle_raw, final_raw = raw_source(code, first_review=True), raw_source(code)
     middle_source = parse_reviewed_source(code, middle_raw)
     await _seed_root(pg, code, middle_source)
     engine = canonical_engine(pg)
@@ -341,10 +295,10 @@ async def test_followup_from_v2_preserves_history_receipts_and_refuses_fourth_ba
 @pytest.mark.parametrize('code', [TASK1, FEW])
 async def test_unrevised_predecessor_publishes_final_source_once_without_followup(pg, code):
     middle, final = FOLLOWUP_CODES[code]
-    await _seed_root(pg, code, parse_reviewed_source(code, v2_raw(code)))
+    await _seed_root(pg, code, parse_reviewed_source(code, raw_source(code, first_review=True)))
     engine = canonical_engine(pg)
     try:
-        preview, request = await command(engine, code, v3_raw(code))
+        preview, request = await command(engine, code, raw_source(code))
         assert [(q.qid, q.fields) for q in preview.changed_questions] == CHANGED[code]
         result = await owner.commit_revision(engine, code, pg.actor, request)
         assert result.canonical.bank_ids == [pg.old, result.corrected_bank_id]
@@ -353,7 +307,7 @@ async def test_unrevised_predecessor_publishes_final_source_once_without_followu
         assert not read.publication_available
         assert await pg.c.fetchval('SELECT grammar_quiz_audit_chain($1)', code)
         assert (await pg.rpc('grammar_quiz_state', pg.user, pg.old))['can_continue_legacy'] is not None
-        _, again = await command(engine, code, v3_raw(code))
+        _, again = await command(engine, code, raw_source(code))
         with pytest.raises(owner.GrammarRevisionError) as error:
             await owner.commit_revision(engine, code, pg.actor, again)
         assert error.value.code == 'grammar_already_revised'
@@ -418,10 +372,10 @@ async def test_rerun_rollback_and_reapply_restore_exact_function_definitions_and
 @pytest.mark.asyncio
 @pytest.mark.parametrize('code', [TASK1, FEW])
 async def test_rollback_refuses_after_a_v3_publication(pg, code):
-    await _seed_root(pg, code, parse_reviewed_source(code, v2_raw(code)))
+    await _seed_root(pg, code, parse_reviewed_source(code, raw_source(code, first_review=True)))
     engine = canonical_engine(pg)
     try:
-        _, request = await command(engine, code, v3_raw(code))
+        _, request = await command(engine, code, raw_source(code))
         await owner.commit_revision(engine, code, pg.actor, request)
     finally:
         await engine.dispose()

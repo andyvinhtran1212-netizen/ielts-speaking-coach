@@ -150,7 +150,7 @@ describe('Legacy Speaking canonical runtime', () => {
       part: 1,
       mode: 'test_full',
       status: 410,
-      code: 'ambiguous_commit',
+      code: 'session_expired',
     });
     runtime.destroy();
   });

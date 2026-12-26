@@ -182,6 +182,20 @@ describe('back to back (FR-014, Scenario 5)', () => {
     expect(document.body.textContent).not.toMatch(FORBIDDEN);
   });
 
+  it('after a section closed with its last save unconfirmed, no line says it was submitted (FR-007)', () => {
+    const outcome = { section: 'reading' as const, outcome: 'closed_unconfirmed' as const, retry: false, closedAt: T1, savedUpTo: null, sectionSubmitted: true };
+    const between = state({}, { activeSection: 'not_started', sectionTimeLeftSeconds: null });
+    const { rerender } = render(<MockExamRoom {...props({ state: between, view: 'waiting', section: null, timerLive: false, outcome })} />);
+    expect(screen.getByText(/^Opening the next section/)).toBeTruthy();
+    expect(screen.queryByText(/Section submitted/)).toBeNull();
+    const gap = state({}, { selfPaced: selfPaced({ startsInSeconds: 90, gapSeconds: 120 }) });
+    rerender(<MockExamRoom {...props({ state: gap, section: null, timerLive: false, gapRemaining: 75, outcome })} />);
+    expect(screen.getByRole('timer').textContent).toMatch(/^Next: Writing starts in/);
+    rerender(<MockExamRoom {...props({ outcome })} />);
+    expect(screen.getByText('Next: Writing')).toBeTruthy();
+    expect(screen.queryByText(/Section submitted/)).toBeNull();
+  });
+
   it('gap > 0: a fixed countdown to the next section, no frame and no button', () => {
     const s = state({}, { selfPaced: selfPaced({ startsInSeconds: 90, gapSeconds: 120 }) });
     render(<MockExamRoom {...props({ state: s, section: null, timerLive: false, gapRemaining: 75 })} />);

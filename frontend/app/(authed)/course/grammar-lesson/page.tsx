@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import { AssignedGrammarLesson } from './workspace';
+import { GrammarLessonSwitch } from './grammar-lesson-switch';
 
 export const metadata: Metadata = {
   title: 'Bài Grammar được giao — Aver Learning',
@@ -8,11 +9,11 @@ export const metadata: Metadata = {
 };
 
 export default function AssignedGrammarLessonPage() {
-  return <>
+  return <GrammarLessonSwitch>
     <link rel="stylesheet" href="/css/assigned-grammar-lesson.css" />
     <aver-chrome active="grammar"></aver-chrome>
     <Suspense fallback={<main className="agl-shell" role="status">Đang tải bài Grammar…</main>}>
       <AssignedGrammarLesson />
     </Suspense>
-  </>;
+  </GrammarLessonSwitch>;
 }

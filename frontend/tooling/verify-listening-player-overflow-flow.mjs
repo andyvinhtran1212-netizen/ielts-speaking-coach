@@ -210,7 +210,7 @@ async function launchChromium() {
 const ROOM_CONTROL_NAMES = ['Submit answers', 'Leave test', 'Abandon test', 'Previous question', 'Next question', 'Review'];
 
 // Runs in the page. Returns human-readable offences for the active Part.
-function measureLayout(roomControlNames = null) {
+function measureLayout({ names: roomControlNames = null, embedded = false } = {}) {
   const offences = [];
   const vw = document.documentElement.clientWidth;
   const vh = document.documentElement.clientHeight;
@@ -255,13 +255,14 @@ function measureLayout(roomControlNames = null) {
         && el.getClientRects().length > 0 && style.visibility !== 'hidden'
         && !el.closest('dialog:not([open])') && !el.closest('#listening-paper');
     })
-    : roomControlNames === 'embedded' ? [] : [...document.querySelectorAll('.listening-next-palette-label, .listening-next-nav-btn, .listening-next-review, .listening-next-palette .btn-submit-final, .listening-next-topbar button')];
-  // Embedded, the room draws no bars (0066 FR-023), so it has no fixed controls.
-  if (!controls.length && roomControlNames !== 'embedded') offences.push('no fixed palette controls rendered');
+    : [...document.querySelectorAll('.listening-next-palette-label, .listening-next-nav-btn, .listening-next-review, .listening-next-palette .btn-submit-final, .listening-next-topbar button')];
+  if (!controls.length) offences.push('no fixed palette controls rendered');
   if (Array.isArray(roomControlNames)) {
     const names = new Set(controls.map(controlName));
-    if (!names.has('Submit answers')) offences.push('missing visible "Submit answers" control');
-    if (!names.has('Leave test')) offences.push('missing visible "Leave test" control');
+    // Embedded, the frame outside owns time, submit and leave (0066 FR-023); only the question strip stays.
+    for (const name of ['Submit answers', 'Leave test']) {
+      if (names.has(name) === embedded) offences.push(`${embedded ? 'unexpected' : 'missing visible'} "${name}" control`);
+    }
     if (!controls.some((el) => el.hasAttribute('aria-pressed') && (controlName(el) === 'Flag for review' || controlName(el) === 'Remove flag'))) {
       offences.push('missing visible flag toggle control');
     }
@@ -453,28 +454,15 @@ for (const examRoom of [false, true]) for (const viewport of VIEWPORTS) {
       await page.waitForFunction((w) => document.documentElement.clientWidth === w, viewport.width).catch(bootFailure);
       if (mode.name === 'student') {
         await page.getByRole('status').filter({ hasText: /768 pixels/i }).waitFor().catch(bootFailure);
+      } else if (examRoom) {
+        // The page is narrow before the room has redrawn for it: measure the phone layout, not the last desktop frame.
+        await page.locator('button[aria-label="Next question"]').first().waitFor().catch(bootFailure);
       }
     }
     const room = examRoom ? ' exam room' : '';
-    const cues = Array.isArray(fixture.cue_points) && fixture.cue_points.length
-      ? fixture.cue_points
-      : (fixture.sections || []).slice(1).map((section, idx) => ({
-        type: 'section_start', section_num: Number(section.section_num || idx + 2), timestamp_seconds: (idx + 1) * 10,
-      }));
     for (const section of fixture.sections) {
       const partNum = Number(section.section_num);
-      if (examRoom && mode.name === 'mock embed') {
-        if (partNum !== Number(fixture.sections[0]?.section_num)) {
-          const cue = cues.find((c) => c?.type === 'section_start' && Number(c.section_num) === partNum);
-          const cueSeconds = Number(cue?.timestamp_seconds ?? (partNum - 1) * 10);
-          await page.evaluate((t) => {
-            const audio = document.querySelector('audio');
-            if (!audio) return;
-            Object.defineProperty(audio, 'currentTime', { configurable: true, writable: true, value: t });
-            audio.dispatchEvent(new Event('timeupdate'));
-          }, cueSeconds);
-        }
-      } else if (examRoom) {
+      if (examRoom) {
         // The frame's question strip jumps by question; the first question of a Part switches to it.
         const firstQ = Number((section.exercises || []).flatMap((exercise) => exercise.payload?.questions || exercise.payload?.items || [])[0]?.q_num || 0);
         const jumped = firstQ ? await page.evaluate((q) => {
@@ -495,9 +483,9 @@ for (const examRoom of [false, true]) for (const viewport of VIEWPORTS) {
         await page.locator('.listening-next-part-strip strong', { hasText: `Part ${partNum}` }).waitFor();
       }
       await page.locator('#listening-paper .ielts-section-label', { hasText: `PART ${partNum}` }).waitFor();
-      if (examRoom && mode.name !== 'mock embed') await page.locator('button[aria-pressed]').first().waitFor();
+      if (examRoom) await page.locator('button[aria-pressed]').first().waitFor();
       await page.waitForFunction(() => [...document.images].every((image) => image.complete));
-      const offences = await page.evaluate(measureLayout, examRoom ? (mode.name === 'mock embed' ? 'embedded' : ROOM_CONTROL_NAMES) : null);
+      const offences = await page.evaluate(measureLayout, { names: examRoom ? ROOM_CONTROL_NAMES : null, embedded: mode.name === 'mock embed' });
       if (SHOT_DIR) await page.screenshot({ path: join(SHOT_DIR, `${fixture.id}-${mode.name.replace(' ', '-')}${examRoom ? '-room' : ''}-${viewport.width}-part${partNum}.png`) });
       check(`${fixture.test_id || fixture.id} ${mode.name}${room} Part ${partNum} @${viewport.width}px has no clipped or covered layout`,
         offences.length === 0, offences.join('; '));

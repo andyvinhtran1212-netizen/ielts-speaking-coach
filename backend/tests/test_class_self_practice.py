@@ -279,6 +279,7 @@ def test_read_api_paper_read_failure_hides_the_button(monkeypatch):
     rows = [_row("item-1", "listening")]
     monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a, reconcile_student_only: (True, rows, False))
     monkeypatch.setattr("database.supabase_admin", _Boom())
+    monkeypatch.setattr(sa, "read_repractice_courses", lambda *_a: [])  # its own read, its own tests
     out = sa.get_assigned("u-1", "A", NOW)
     assert out["items"][0]["self_practice_available"] is False
     assert out["degraded"] == []

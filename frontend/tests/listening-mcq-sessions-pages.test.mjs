@@ -130,9 +130,10 @@ describe('Sprint 11.5 — design-token discipline across the MCQ/browse/analytic
     ]) {
       // design-fix-2 B3: admin pages may reach the canonical brand teal via the
       // shared button bridge (admin-buttons.css) instead of an inline ref.
+      // LISTENING-DARK-TEAL-1 (#139): learner CSS uses theme-aware --av-primary.
       assert.ok(
-        /var\(--av-brand-teal-700\)/.test(html) || /admin-buttons\.css/.test(html),
-        `${name} page missing canonical brand teal token (inline or via admin-buttons.css bridge)`);
+        /var\(--av-(?:brand-teal-700|primary)\)/.test(html) || /admin-buttons\.css/.test(html),
+        `${name} page missing canonical brand teal token (inline, --av-primary, or via admin-buttons.css bridge)`);
     }
   });
 

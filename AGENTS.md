@@ -254,6 +254,7 @@ Write tests that check behaviour (TESTPOLICY-0057).
 ## Repo hygiene
 
 - Do not commit temporary verification artifacts, debug files, or half-finished helpers unless they are intentionally kept and labeled.
+- **This repository is public: no new exam papers, exercises, answer keys, recordings or scans in it.** That covers PR files and descriptions, migrations, seeds, tests and `frontend/public`. Load content through the admin screens, or with a script that reads a folder outside git. Tests use invented questions, labelled as fake. Run `python3 backend/scripts/check_no_new_answer_keys.py --base origin/staging` before pushing; CI runs it on every PR, but by then the branch is already public. An exception needs one exact path, a reason and a D number in `backend/scripts/content_key_allowlist.txt`. The check does not see answers inside code, questions without answers, or data with no answer key in it (such as 80-day Listening).
 - Keep docs aligned with current truth — update CLAUDE.md and this file when conventions change.
 - Do not stack contradictory notes in docs — rewrite outdated sections instead.
 - If a legacy file exists (e.g., `responses.py`, `practice.legacy.html`), do not delete it without a full audit of dependents.

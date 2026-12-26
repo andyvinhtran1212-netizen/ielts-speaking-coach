@@ -10,7 +10,7 @@ import { AttemptsHistoryNotice, LISTENING_HISTORY_UNAVAILABLE_CTA, attemptsLooku
 const PAGE_LIMIT = 100;
 const MAX_PAGES = 20;
 
-const TABS = [
+export const TABS = [
   {
     key: 'trap',
     label: 'Theo bẫy',
@@ -28,7 +28,7 @@ const TABS = [
   },
 ] as const;
 
-type TabKey = typeof TABS[number]['key'];
+export type TabKey = typeof TABS[number]['key'];
 
 interface RawPracticeTest {
   id?: unknown;
@@ -38,9 +38,10 @@ interface RawPracticeTest {
   user_best_score?: unknown;
   user_attempt_count?: unknown;
   user_submitted_attempt_count?: unknown;
+  user_has_resumable_attempt?: unknown;
 }
 
-interface PracticeTest {
+export interface PracticeTest {
   key: string;
   id: string;
   title: string;
@@ -48,6 +49,7 @@ interface PracticeTest {
   bestScore: string | null;
   attemptCount: number;
   submittedAttemptCount: number;
+  hasResumableAttempt: boolean;
 }
 
 interface PracticeGroup {
@@ -82,7 +84,7 @@ function positiveCount(value: unknown): number {
   return Number.isFinite(number) && number > 0 ? Math.trunc(number) : 0;
 }
 
-function normalizeCounts(payload: unknown): Record<TabKey, number> {
+export function normalizeCounts(payload: unknown): Record<TabKey, number> {
   const groups = payload && typeof payload === 'object'
     ? (payload as { practice_groups?: unknown }).practice_groups
     : null;
@@ -96,7 +98,7 @@ function normalizeCounts(payload: unknown): Record<TabKey, number> {
   };
 }
 
-function normalizeTests(items: unknown[]): PracticeTest[] {
+export function normalizeTests(items: unknown[]): PracticeTest[] {
   return items.flatMap((value, index) => {
     const raw: RawPracticeTest = value && typeof value === 'object' ? value : {};
     const id = textValue(raw.id);
@@ -110,6 +112,7 @@ function normalizeTests(items: unknown[]): PracticeTest[] {
       bestScore: raw.user_best_score == null ? null : displayValue(raw.user_best_score),
       attemptCount: positiveCount(raw.user_attempt_count),
       submittedAttemptCount: positiveCount(raw.user_submitted_attempt_count),
+      hasResumableAttempt: raw.user_has_resumable_attempt === true,
     }];
   });
 }
@@ -128,7 +131,7 @@ function groupTests(groupKey: TabKey, items: PracticeTest[]): PracticeGroup[] {
     .map(([title, tests]) => ({ title, items: tests }));
 }
 
-async function fetchAllTests(groupKey: TabKey, signal: AbortSignal): Promise<unknown[]> {
+export async function fetchAllTests(groupKey: TabKey, signal: AbortSignal): Promise<unknown[]> {
   const all: unknown[] = [];
   let offset = 0;
   for (let page = 0; page < MAX_PAGES; page += 1) {

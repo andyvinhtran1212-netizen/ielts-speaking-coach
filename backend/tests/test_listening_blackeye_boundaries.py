@@ -649,6 +649,7 @@ POST /admin/reading/content/tests/{test_id}/share
 POST /api/exams/{test_id}/attempts
 POST /api/exercises/d1/{exercise_id}/attempt
 POST /api/reading/test/attempts/{attempt_id}/abandon
+POST /api/reading/test/attempts/{attempt_id}/questions/{q_num}/recheck
 POST /api/reading/test/attempts/{attempt_id}/renderer-affinity
 POST /api/reading/test/attempts/{attempt_id}/submit
 POST /api/reading/test/{test_id}/attempts

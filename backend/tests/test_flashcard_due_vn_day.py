@@ -18,6 +18,7 @@ from models.vocabulary_sets import SessionStart
 from routers import flashcards as fc
 from routers import vocabulary_sets as vs_routes
 from services import dashboard_aggregator as da
+from services import flashcard_due as fd
 from services import srs
 from services import student_home_aggregator as sha
 from services import vocab_units as vu
@@ -176,8 +177,7 @@ def test_all_due_readers_agree_on_single_fixture(monkeypatch):
 
     # Fixed clock for every module importing `due_cutoff`
     monkeypatch.setattr(fc, "due_cutoff", lambda _now=None: expected_cutoff)
-    monkeypatch.setattr(sha, "due_cutoff", lambda _now=None: expected_cutoff)
-    monkeypatch.setattr(da, "due_cutoff", lambda _now=None: expected_cutoff)
+    monkeypatch.setattr(fd, "due_cutoff", lambda _now=None: expected_cutoff)
     monkeypatch.setattr(vu, "due_cutoff", lambda _now=None: expected_cutoff)
     monkeypatch.setattr(vs_svc, "due_cutoff", lambda _now=None: expected_cutoff)
     monkeypatch.setattr(vs_routes, "due_cutoff", lambda _now=None: expected_cutoff)
@@ -300,8 +300,8 @@ def test_all_due_readers_agree_on_single_fixture(monkeypatch):
     )
 
     # 1. Due stack helper + count
-    due_count = fc._count_due_vocab(db)
-    due_cards = fc._fetch_due_vocab_cards(db)
+    due_count = fc._count_due_vocab(db, user_id)
+    due_cards = fc._fetch_due_vocab_cards(db, user_id)
     assert due_count == 2
     assert [c["id"] for c in due_cards] == ["c1", "c2"]
 

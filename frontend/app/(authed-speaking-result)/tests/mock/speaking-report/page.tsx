@@ -10,6 +10,7 @@ import {
   SpeakingResultBehavior,
   SpeakingResultLoading,
 } from './speaking-result-behavior';
+import { SpeakingReportSwitch } from './speaking-report-switch';
 
 export const metadata: Metadata = {
   title: 'Nhận xét Speaking — Aver Learning',
@@ -18,12 +19,12 @@ export const metadata: Metadata = {
 
 export default function SpeakingResultPage() {
   return (
-    <>
+    <SpeakingReportSwitch>
       {/* @ts-ignore — Aver chrome là Web Component dùng chung với legacy. */}
       <aver-chrome active="home" />
       <Suspense fallback={<SpeakingResultLoading />}>
         <SpeakingResultBehavior />
       </Suspense>
-    </>
+    </SpeakingReportSwitch>
   );
 }

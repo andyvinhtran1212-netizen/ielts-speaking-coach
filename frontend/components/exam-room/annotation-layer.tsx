@@ -129,7 +129,19 @@ function paintAll(api: NonNullable<ReturnType<typeof highlightApi>>) {
 }
 
 type Box = { key: string; top: number; left: number; width: number; height: number };
-type Selection = { start: number; end: number; top: number; left: number };
+type Selection = { start: number; end: number; top: number; left: number; below: boolean };
+
+/** Height the tools need above the selected line: a 44px button, its border and the gap. */
+const TOOLS_HEIGHT = 56;
+
+/** Top edge of what is visible around `node`: the column it scrolls in, or the window. */
+function visibleTop(node: HTMLElement): number {
+  let top = 0;
+  for (let el = node.parentElement; el && el !== document.body; el = el.parentElement) {
+    if (/auto|scroll|hidden|clip/.test(getComputedStyle(el).overflowY)) top = Math.max(top, el.getBoundingClientRect().top);
+  }
+  return top;
+}
 
 export type AnnotationLayerProps = {
   surface: string;
@@ -254,7 +266,15 @@ export function AnnotationLayer({ surface, ownerKey, attemptKey, narrow = false,
     if (start == null || end == null) { setSelection(null); return; }
     const rect = range.getBoundingClientRect?.();
     const base = wrap.getBoundingClientRect();
-    setSelection({ start: Math.min(start, end), end: Math.max(start, end), top: rect ? rect.top - base.top : 0, left: rect ? rect.left - base.left : 0 });
+    // The column cuts off whatever sticks out above it, so on its first line the tools go under the selection.
+    const below = rect != null && rect.top - visibleTop(wrap) < TOOLS_HEIGHT;
+    setSelection({
+      start: Math.min(start, end),
+      end: Math.max(start, end),
+      top: rect ? (below ? rect.bottom : rect.top) - base.top : 0,
+      left: rect ? rect.left - base.left : 0,
+      below,
+    });
   }, [disabled]);
 
   const nextId = () => { seq.current += 1; return `m${Date.now().toString(36)}${seq.current}`; };
@@ -321,7 +341,7 @@ export function AnnotationLayer({ surface, ownerKey, attemptKey, narrow = false,
         );
       })}
       {!disabled && (hasRange || selectionInMark) && !drafting ? (
-        <div role="toolbar" aria-label={WORDS.toolbar} lang="en" className={styles.toolbar} style={{ top: selection!.top, left: selection!.left }}>
+        <div role="toolbar" aria-label={WORDS.toolbar} lang="en" className={styles.toolbar} data-below={selection!.below ? '' : undefined} style={{ top: selection!.top, left: selection!.left }}>
           {hasRange ? <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={highlight}>{WORDS.highlight}</button> : null}
           {hasRange ? <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={startNote}>{WORDS.note}</button> : null}
           {selectionInMark ? <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={clear}>{WORDS.clear}</button> : null}

@@ -20,6 +20,12 @@ from services import student_today as st
 NOW = datetime(2026, 11, 23, 3, 0, tzinfo=timezone.utc)  # 10:00 in Vietnam
 
 
+@pytest.fixture(autouse=True)
+def _no_grants(monkeypatch):
+    # No re-practice grant unless a test says so (test_granted_courses.py has them).
+    monkeypatch.setattr(sa, "read_repractice_courses", lambda *_a: [])
+
+
 def _iso(dt):
     return dt.isoformat()
 
@@ -64,6 +70,8 @@ def _get(monkeypatch, rows, *, has_class=True, stale=False):
     monkeypatch.setattr(sa, "_self_practice_open_ids", lambda *_a, **_k: set())
     # No class row is tied to a session unless a test says so (T30c has its own tests).
     monkeypatch.setattr(sa, "_lesson_links", lambda *_a, **_k: ({}, True))
+    # No class has a name unless a test says so (item 609 has its own tests).
+    monkeypatch.setattr(sa, "_cohort_names", lambda *_a, **_k: {})
     monkeypatch.setattr(st, "_visible_assignments_for",
                         lambda *_a, **_k: (has_class, rows, stale))
     return sa.get_assigned("u-1", "A", NOW)
@@ -512,6 +520,7 @@ def api(monkeypatch):
 
 def test_route_matches_response_model(monkeypatch, api):
     monkeypatch.setattr(sa, "_lesson_links", lambda *_a, **_k: ({"a-x": "lesson-1"}, True))
+    monkeypatch.setattr(sa, "_cohort_names", lambda *_a, **_k: {"c1": "Lớp tối"})
     monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a, **_k: (
         True, [_row("x", "listening", due=NOW + timedelta(days=365))], False))
     res = api.get("/api/student/assigned", headers={"Authorization": "Bearer x"})
@@ -523,6 +532,7 @@ def test_route_matches_response_model(monkeypatch, api):
     assert item["group"] == "todo" and item["action"] == "start"
     assert item["assignment"]["title"] == "Bài x", "the base element survives the model"
     assert item["lesson_id"] == "lesson-1"
+    assert item["assignment"]["cohort_name"] == "Lớp tối"
 
 
 def test_route_requires_sign_in():
@@ -620,6 +630,82 @@ def test_writing_only_list_reads_no_links(monkeypatch):
     out = _linked(monkeypatch, [_row("w", "writing", state="pending")], db)
     assert db.link_reads == []
     assert out["items"][0]["lesson_id"] is None
+
+
+# ── item 609 (D-719): assignment.cohort_name from cohorts.name ────────────────
+
+
+class _NameDB(_DB):
+    """Records every read of cohorts."""
+
+    def __init__(self, tables, fail=False):
+        super().__init__(tables)
+        self.fail, self.name_reads = fail, []
+
+    def table(self, name):
+        q = _Q(self, name)
+        if name == "cohorts":
+            db, base_in, base_exec = self, q.in_, q.execute
+
+            def in_(f, vs):
+                db.name_reads.append((f, list(vs)))
+                return base_in(f, vs)
+
+            def execute():
+                if db.fail:
+                    raise RuntimeError("cohorts down")
+                return base_exec()
+
+            q.in_, q.execute = in_, execute
+        return q
+
+
+def _two_classes():
+    rows = [_row("s", "speaking", due=NOW + timedelta(days=1)),
+            _row("r", "reading", due=NOW + timedelta(days=1)),
+            _writing("w", due=NOW + timedelta(days=1)),
+            _row("n", "reading", due=NOW + timedelta(days=1))]
+    rows[1]["assignment"]["cohort_id"] = "c2"
+    rows[2]["assignment"]["cohort_id"] = "c2"
+    rows[3]["assignment"]["cohort_id"] = None
+    return rows
+
+
+def test_every_row_carries_its_class_name_writing_included(monkeypatch):
+    db = _NameDB({"class_assignments": [], "cohorts": [
+        {"id": "c1", "name": "Lớp tối 2-4"}, {"id": "c2", "name": "Lớp sáng 7"},
+        {"id": "c-other", "name": "Lớp khác"}]})
+    out = _linked(monkeypatch, _two_classes(), db)
+    assert {k: v["assignment"]["cohort_name"] for k, v in _by_id(out).items()} == {
+        "s": "Lớp tối 2-4", "r": "Lớp sáng 7", "w": "Lớp sáng 7", "n": None}
+    assert db.name_reads == [("id", ["c1", "c2"])], "one read, for the classes in the list only"
+    assert db.writes == []
+
+
+def test_a_failed_class_name_read_keeps_the_list_and_logs(monkeypatch, caplog):
+    db = _NameDB({"class_assignments": [], "cohorts": [{"id": "c1", "name": "Lớp"}]}, fail=True)
+    with caplog.at_level("WARNING"):
+        out = _linked(monkeypatch, _two_classes(), db)
+    assert [row["item_id"] for row in out["items"]] == ["s", "r", "w", "n"]
+    assert all(row["assignment"]["cohort_name"] is None for row in out["items"])
+    assert out["degraded"] == []
+    assert "class name read failed" in caplog.text
+
+
+def test_no_class_reads_no_class_name(monkeypatch):
+    db = _NameDB({"cohorts": []})
+    _linked(monkeypatch, [], db)
+    assert db.name_reads == []
+
+
+def test_route_answers_200_when_class_names_cannot_be_read(monkeypatch, api):
+    monkeypatch.setattr("database.supabase_admin",
+                        _NameDB({"class_assignments": [], "cohorts": []}, fail=True))
+    monkeypatch.setattr(sa, "_self_practice_open_ids", lambda *_a, **_k: set())
+    monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a, **_k: (True, _two_classes(), False))
+    res = api.get("/api/student/assigned", headers={"Authorization": "Bearer x"})
+    assert res.status_code == 200, res.text
+    assert len(res.json()["items"]) == 4
 
 
 def _never(*_a):

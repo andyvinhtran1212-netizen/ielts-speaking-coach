@@ -3,8 +3,8 @@
 import { learnerV2Enabled } from './auth-wire-model.mjs';
 import { sanitizeLearnerNext } from './safe-next.mjs';
 
-/** Band choices of step 2; '' is "Chưa biết" (nothing is saved). */
-export const START_BANDS = Object.freeze(['5.5', '6.0', '6.5', '7.0', '7.5']);
+/** Band choices of step 2 and of the goal at /progress; '' is no goal (nothing is saved). */
+export const START_BANDS = Object.freeze(['4.0', '4.5', '5.0', '5.5', '6.0', '6.5', '7.0', '7.5', '8.0', '8.5']);
 
 /**
  * Where /start sends the visitor before drawing anything.
