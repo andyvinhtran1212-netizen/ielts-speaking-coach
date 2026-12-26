@@ -13,6 +13,11 @@ export interface PracticeRowBase {
 export const PRACTICE_PAGE_SIZE: number;
 export const PRACTICE_STATUSES: ReadonlyArray<{ value: PracticeStatusFilter; label: string }>;
 export function foldText(value: unknown): string;
+/** Every typed word in any order when the whole phrase finds nothing; search first, filter after. */
+export function searchRows<Row>(
+  rows: readonly Row[], query: string,
+  titleOf: (row: Row) => string, extraOf?: (row: Row) => string | null | undefined,
+): Row[];
 export function oneOf<T extends string>(value: string | null | undefined, allowed: readonly T[]): T | '';
 export function readStatus(params: URLSearchParams): PracticeStatusFilter;
 export function readPage(params: URLSearchParams): number;

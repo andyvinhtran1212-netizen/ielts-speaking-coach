@@ -33,6 +33,7 @@ interface RawListeningTest {
   user_attempt_count?: unknown;
   user_submitted_attempt_count?: unknown;
   user_has_resumable_attempt?: unknown;
+  user_latest_attempt_id?: unknown;
 }
 
 export interface ListeningMiniTest {
@@ -49,6 +50,7 @@ export interface ListeningMiniTest {
   attemptCount: number;
   submittedAttemptCount: number;
   hasResumableAttempt: boolean;
+  latestAttemptId: string | null;
 }
 
 type LoadState =
@@ -106,6 +108,7 @@ export function normalizeTests(items: unknown[]): ListeningMiniTest[] {
       attemptCount: nonNegativeInteger(raw.user_attempt_count),
       submittedAttemptCount: nonNegativeInteger(raw.user_submitted_attempt_count),
       hasResumableAttempt: raw.user_has_resumable_attempt === true,
+      latestAttemptId: textValue(raw.user_latest_attempt_id) || null,
     }];
   }).sort((a, b) => a.catalogId.localeCompare(b.catalogId, 'en', { numeric: true, sensitivity: 'base' }) || a.id.localeCompare(b.id));
 }
