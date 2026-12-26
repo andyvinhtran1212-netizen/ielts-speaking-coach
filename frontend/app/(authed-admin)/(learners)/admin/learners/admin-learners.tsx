@@ -250,6 +250,7 @@ export function AdminLearners() {
         <div className="la-header__actions">
           <input ref={csvInput} className="sr-only" type="file" accept=".csv,text/csv" aria-label="Chọn tệp CSV học viên"
             onChange={(e) => void importCsv(e.target.files?.[0])} />
+          <a className="adm-btn-secondary" href="/admin/users">Tài khoản và mã</a>
           <button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => csvInput.current?.click()}>Nhập CSV</button>
           <button className="adm-btn-primary" type="button" disabled={busy} onClick={() => setDraft(studentDraft() as Draft)}>Thêm học viên</button>
         </div>
