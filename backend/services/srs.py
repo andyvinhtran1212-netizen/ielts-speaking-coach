@@ -7,12 +7,29 @@ upserting the result.  Keeping side effects out of this module is what makes
 test_srs_algorithm.py able to lock the algorithm contract with a deterministic
 sequential walk.
 
-Algorithm (matches docs/history/root/PHASE_D_WAVE_2_PLAN.md §4):
+Algorithm (updated by mục 459 / D-521 real VN study-day gap and mục 767 / D-952):
 
-    rating='again' →  interval=0, ease=max(floor, e-0.2),    lapse++
-    rating='hard'  →  interval=max(1, int(i * 1.2)),        ease=max(floor, e-0.15)
-    rating='good'  →  interval=max(1, int(i * e)),          ease unchanged
-    rating='easy'  →  interval=max(1, int(i * e * 1.3)),    ease=min(3.0, e+0.15)
+    rating='again' → interval=0, ease=max(floor, e-0.2), lapse++
+
+    Legacy path (missing/unparseable timestamps, review_count == 0, or interval < 1):
+        hard → max(1, int(i * 1.2)),      ease=max(floor, e-0.15)
+        good → max(1, int(i * e)),        ease unchanged
+        easy → max(1, int(i * e * 1.3)),  ease=min(3.0, e+0.15)
+
+    Real-gap path (VN study-day gap D = now_day - last_day, clamped >= 0):
+        D == 0 (same day):
+            hard → i, ease=max(floor, e-0.15)
+            good / easy → i, ease unchanged
+        0 < D < i (early review):
+            hard → i,                              ease=max(floor, e-0.15)
+            good → max(i, int(D * e)),             ease unchanged
+            easy → max(i, int(D * e * 1.3)),       ease=min(3.0, e+0.15)
+        D >= i (on time or late; late = max(0, min(D - i, overdue))):
+            hard → max(1, int(i * 1.2)),                   ease=max(floor, e-0.15)
+            good → max(i + 1, int((i + late // 2) * e)),   ease unchanged
+            easy → max(good + 1, int((i + late) * e * 1.3)), ease=min(3.0, e+0.15)
+
+    Then floor (if > 0) and cap (_INTERVAL_CAP = 36500 days) apply last.
 
 ease_factor stays within the CHECK of migration 027 (1.3 to 3.0). The floor sits
 just above 1.3 on purpose (see _EASE_FLOOR) and applies to every rating.
@@ -197,17 +214,20 @@ def update_srs(
                 new_ease = min(_EASE_CAP, ease + 0.15)
         else:
             # On time or late: bound lateness by both (D - I) and overdue days from next_review_at.
+            # Mục 767 (D-952): ensure Good advances at least +1 day and Easy at least Good + 1
+            # so low-ease cards (< 2.0) cannot stall forever at 1 day.
             due_day = _vn_study_day_ordinal(next_review_at)
             overdue = 0 if due_day is None else max(0, now_day - due_day)
             late = max(0, min(elapsed - interval, overdue))
+            good_interval = max(interval + 1, int((interval + late // 2) * ease))
             if rating == "hard":
                 new_interval = max(1, int(interval * 1.2))
                 new_ease = ease - 0.15
             elif rating == "good":
-                new_interval = max(1, int((interval + late // 2) * ease))
+                new_interval = good_interval
                 new_ease = ease
             else:  # 'easy'
-                new_interval = max(1, int((interval + late) * ease * 1.3))
+                new_interval = max(good_interval + 1, int((interval + late) * ease * 1.3))
                 new_ease = min(_EASE_CAP, ease + 0.15)
 
     # Good, and Easy on the same day, keep the ease they were given, so a row read
