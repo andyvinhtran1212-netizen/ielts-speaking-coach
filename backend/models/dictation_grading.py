@@ -181,6 +181,7 @@ class DictationStoredSessionResponse(BaseModel):
     attempt_id: str | None = None
     client_request_id: str | None = None
     test_id_external: str | None = None
+    test_title: str | None = None
     section_num: int | None = None
     section_title: str | None = None
     total_sentences: int | None = Field(default=None, ge=0)

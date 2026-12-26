@@ -522,7 +522,7 @@ export function useListeningDictationSession() {
       setBundle((prev: any) => (
         retainAttempt && prev
           ? prev
-          : { title: stored.test_title || stored.test_id_external || 'Báo cáo đã lưu', sections: [] }
+          : { title: stored.test_title || 'Bài đã lưu', sections: [] }
       ));
       setSection((prev: any) => (
         retainAttempt && prev
