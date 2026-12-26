@@ -829,23 +829,13 @@ def _record_skill_drill_playback(attempt_id: str, body: DrillPlaybackCheckpoint,
             raise HTTPException(404, "Không tìm thấy trang phát audio của lượt làm bài.", headers={"Cache-Control": "private, no-store"}) from exc
         raise
 
-@user_router.post("/tests/attempts/{attempt_id}/playback-started")
-async def acknowledge_listening_attempt_playback_started(
-    attempt_id: uuid.UUID,
-    body: _ListeningAttemptPlaybackStartedRequest,
-    authorization: str | None = Header(default=None),
-):
-    """Atomically persist the single-play start for a report-only attempt.
-
-    The browser calls this only after ``HTMLMediaElement.play()`` resolves.
-    ``playback_claim_id`` makes a lost response safely retryable from the same
-    page, while a second browser/device receives ``accepted=false`` and must
-    stop its player. Once persisted, the player bundle no longer contains a
-    signed audio URL for this attempt.
-    """
-    user = await _require_auth(authorization)
-    attempt = _fetch_attempt_or_404(str(attempt_id), user["id"])
-    if await run_in_threadpool(blackeye.attempt_is_blackeye, supabase_admin, attempt):
+def _acknowledge_listening_playback_started_sync(
+    attempt_id_str: str,
+    user_id: str,
+    claim_id: str,
+) -> dict[str, Any]:
+    attempt = _fetch_attempt_or_404(attempt_id_str, user_id)
+    if blackeye.attempt_is_blackeye(supabase_admin, attempt):
         raise HTTPException(503, "Black Eye player contract unavailable.")
     if attempt.get("status") != "in_progress":
         raise HTTPException(422, "Attempt không còn hoạt động.")
@@ -863,7 +853,6 @@ async def acknowledge_listening_attempt_playback_started(
     if test.get("replay_policy") != "once" or test.get("scoring_policy") != "report_only":
         raise HTTPException(422, "Attempt này không dùng chính sách nghe một lượt.")
 
-    claim_id = str(body.playback_claim_id)
     started_at = datetime.now(timezone.utc).isoformat()
     claimed = (
         supabase_admin.table("listening_test_attempts")
@@ -871,20 +860,20 @@ async def acknowledge_listening_attempt_playback_started(
             "playback_started_at": started_at,
             "playback_claim_id": claim_id,
         })
-        .eq("id", str(attempt_id))
-        .eq("user_id", user["id"])
+        .eq("id", attempt_id_str)
+        .eq("user_id", user_id)
         .eq("status", "in_progress")
         .is_("playback_started_at", "null")
         .execute().data or []
     )
     if claimed:
         return {
-            "attempt_id": str(attempt_id),
+            "attempt_id": attempt_id_str,
             "accepted": True,
             "playback_started_at": claimed[0].get("playback_started_at") or started_at,
         }
 
-    canonical = _fetch_attempt_or_404(str(attempt_id), user["id"])
+    canonical = _fetch_attempt_or_404(attempt_id_str, user_id)
     if canonical.get("status") != "in_progress":
         raise HTTPException(422, "Attempt không còn hoạt động.")
     require_resume_active(canonical)
@@ -892,38 +881,35 @@ async def acknowledge_listening_attempt_playback_started(
     if not canonical_started_at:
         raise HTTPException(503, "Không thể xác nhận lượt nghe — hãy thử lại.")
     return {
-        "attempt_id": str(attempt_id),
+        "attempt_id": attempt_id_str,
         "accepted": canonical.get("playback_claim_id") == claim_id,
         "playback_started_at": canonical_started_at,
     }
 
 
-@user_router.post("/tests/attempts/{attempt_id}/renderer-affinity")
-async def claim_listening_attempt_renderer_affinity(
-    attempt_id: uuid.UUID,
-    body: _ListeningAttemptRendererAffinityRequest,
-    authorization: str | None = Header(default=None),
-):
-    """Claim a stable Listening player on first boot; never move it later."""
-    user = await _require_auth(authorization)
-    owned_attempt = _fetch_attempt_or_404(str(attempt_id), user["id"])
-    if await run_in_threadpool(blackeye.attempt_is_blackeye, supabase_admin, owned_attempt):
+def _claim_listening_renderer_affinity_sync(
+    attempt_id_str: str,
+    user_id: str,
+    renderer_affinity: str,
+) -> dict[str, Any]:
+    owned_attempt = _fetch_attempt_or_404(attempt_id_str, user_id)
+    if blackeye.attempt_is_blackeye(supabase_admin, owned_attempt):
         raise HTTPException(503, "Black Eye player contract unavailable.")
     require_resume_active(owned_attempt)
     try:
         result = supabase_admin.rpc(
             "fn_claim_listening_attempt_renderer_affinity",
             {
-                "p_attempt_id": str(attempt_id),
-                "p_user_id": user["id"],
-                "p_renderer_affinity": body.renderer_affinity,
+                "p_attempt_id": attempt_id_str,
+                "p_user_id": user_id,
+                "p_renderer_affinity": renderer_affinity,
             },
         ).execute()
     except Exception as exc:
         logger.error(
             "[listening-renderer-affinity] claim failed attempt=%s renderer=%s: %s",
-            attempt_id,
-            body.renderer_affinity,
+            attempt_id_str,
+            renderer_affinity,
             exc,
         )
         if is_active_player_expired_error(exc):
@@ -939,7 +925,46 @@ async def claim_listening_attempt_renderer_affinity(
     affinity = rows[0].get("renderer_affinity")
     if affinity not in {"legacy", "next"}:
         raise HTTPException(500, "Attempt chưa có renderer hợp lệ")
-    return {"attempt_id": str(attempt_id), "renderer_affinity": affinity}
+    return {"attempt_id": attempt_id_str, "renderer_affinity": affinity}
+
+
+@user_router.post("/tests/attempts/{attempt_id}/playback-started")
+async def acknowledge_listening_attempt_playback_started(
+    attempt_id: uuid.UUID,
+    body: _ListeningAttemptPlaybackStartedRequest,
+    authorization: str | None = Header(default=None),
+):
+    """Atomically persist the single-play start for a report-only attempt.
+
+    The browser calls this only after ``HTMLMediaElement.play()`` resolves.
+    ``playback_claim_id`` makes a lost response safely retryable from the same
+    page, while a second browser/device receives ``accepted=false`` and must
+    stop its player. Once persisted, the player bundle no longer contains a
+    signed audio URL for this attempt.
+    """
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(
+        _acknowledge_listening_playback_started_sync,
+        str(attempt_id),
+        user["id"],
+        str(body.playback_claim_id),
+    )
+
+
+@user_router.post("/tests/attempts/{attempt_id}/renderer-affinity")
+async def claim_listening_attempt_renderer_affinity(
+    attempt_id: uuid.UUID,
+    body: _ListeningAttemptRendererAffinityRequest,
+    authorization: str | None = Header(default=None),
+):
+    """Claim a stable Listening player on first boot; never move it later."""
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(
+        _claim_listening_renderer_affinity_sync,
+        str(attempt_id),
+        user["id"],
+        body.renderer_affinity,
+    )
 
 
 async def _is_admin(authorization: str | None) -> bool:
@@ -1275,6 +1300,81 @@ async def renew_listening_write_lease(
     return JSONResponse({"expires_in_seconds": ttl}, headers={"Cache-Control": "private, no-store"})
 
 
+def _patch_listening_test_attempt_answer_sync(
+    attempt_id: str,
+    user_id: str,
+    attempt: dict,
+    body: TestAttemptAnswerPatchRequest,
+) -> dict[str, Any]:
+    if attempt.get("status") != "in_progress":
+        raise HTTPException(422, "Attempt đã submit hoặc abandoned — không thể edit.")
+    require_resume_active(attempt)
+    # CLASSARCHIVE-0030 FR-004: an archived class takes no new answer either,
+    # also on an attempt started before the archive (same gate as submit).
+    require_class_attempt_accepts_work(supabase_admin, attempt, surface="listening")
+    if not (1 <= body.q_num <= 40):
+        raise HTTPException(422, "q_num must be in 1..40")
+    # A practice attempt is scored on the FIRST answer to each question, which
+    # this route cannot express: fn_upsert_listening_answer replaces by q_num.
+    # Left open, it is a way around the whole rule — answer wrong through
+    # /check, PATCH the right answer, submit, score inflated. The Luyện nhanh
+    # runner never calls this; refuse rather than quietly overwrite.
+    if ((attempt.get("scoring_policy") or "diagnostic") == "diagnostic"
+            and _attempt_test_type(attempt) == "practice"):
+        raise HTTPException(
+            422,
+            "Luyện nhanh chấm từng câu theo lần trả lời đầu — dùng POST .../check.",
+        )
+
+    if _attempt_is_guarded(attempt):
+        out = _save_guarded_answer(attempt_id, attempt, body)
+        recorded = False
+        if out.get("applied"):
+            from services import mock_correction_service
+            recorded = mock_correction_service.record_answer_commit(
+                "listening", attempt_id, attempt.get("user_id"), body.q_num,
+                body.user_answer or "",
+            )
+        return {
+            "attempt_id": attempt_id,
+            "answer_count": out.get("answer_count"),
+            "performance_event_recorded": recorded,
+        }
+
+    # Keep the upsert, the NULL-guard re-read (lease_required), and
+    # record_answer_commit in one sync block so a cancelled request cannot
+    # leave a committed answer without its commit mark (Mục 708 · D-834).
+    res = supabase_admin.rpc("fn_upsert_listening_answer", {
+        "p_attempt_id":  attempt_id,
+        "p_q_num":       body.q_num,
+        "p_user_answer": body.user_answer,
+    }).execute()
+    count = res.data
+    if count is None:
+        # LISTENLEASE-0105: the legacy function refuses an attempt that became
+        # guarded after the read above (its write is NULL, nothing stored): a
+        # guard-unaware writer must not overwrite, so say lease_required.
+        fresh = _fetch_attempt_or_404(attempt_id, user_id)
+        if (_attempt_is_guarded(fresh) and fresh.get("status") == "in_progress"
+                and is_resume_active(fresh)):
+            raise _lease_conflict("lease_required")
+        # The RPC also enforces status='in_progress', so a NULL here means the
+        # attempt was submitted between the check above and the write — a real
+        # race, and the honest answer is that the edit did not land.
+        require_resume_active(attempt)
+        raise HTTPException(422, "Attempt đã submit hoặc abandoned — không thể edit.")
+    from services import mock_correction_service
+    performance_event_recorded = mock_correction_service.record_answer_commit(
+        "listening", attempt_id, attempt.get("user_id"), body.q_num,
+        body.user_answer or "",
+    )
+    return {
+        "attempt_id": attempt_id,
+        "answer_count": count,
+        "performance_event_recorded": performance_event_recorded,
+    }
+
+
 @user_router.patch("/tests/attempts/{attempt_id}/answers", response_model=BlackEyeSaveAck | dict[str, Any])
 # This shared route accepts Black Eye answers: retry correlation must never
 # retain an answer-derived digest. The client operation ID scopes each intent.
@@ -1297,79 +1397,20 @@ async def patch_listening_test_attempt_answer(
     """
     attempt_id = str(attempt_id)  # FastAPI already rejected a non-UUID (422)
     user = await _require_auth(authorization)
-    attempt = _fetch_attempt_or_404(attempt_id, user["id"])   # ownership gate
+    attempt = await asyncio.to_thread(_fetch_attempt_or_404, attempt_id, user["id"])   # ownership gate
     bind_owned_attempt(attempt)
     if await run_in_threadpool(blackeye.attempt_is_blackeye, supabase_admin, attempt):
         from starlette.responses import JSONResponse
         saved = await run_in_threadpool(blackeye.save, supabase_admin, attempt, body.q_num, body.user_answer)
         ack = BlackEyeSaveAck.model_validate(saved)
         return JSONResponse(ack.model_dump(), headers={"Cache-Control": "private, no-store"})
-    if attempt.get("status") != "in_progress":
-        raise HTTPException(422, "Attempt đã submit hoặc abandoned — không thể edit.")
-    require_resume_active(attempt)
-    # CLASSARCHIVE-0030 FR-004: an archived class takes no new answer either,
-    # also on an attempt started before the archive (same gate as submit).
-    await asyncio.to_thread(
-        require_class_attempt_accepts_work, supabase_admin, attempt, surface="listening")
-    if not (1 <= body.q_num <= 40):
-        raise HTTPException(422, "q_num must be in 1..40")
-    # A practice attempt is scored on the FIRST answer to each question, which
-    # this route cannot express: fn_upsert_listening_answer replaces by q_num.
-    # Left open, it is a way around the whole rule — answer wrong through
-    # /check, PATCH the right answer, submit, score inflated. The Luyện nhanh
-    # runner never calls this; refuse rather than quietly overwrite.
-    if ((attempt.get("scoring_policy") or "diagnostic") == "diagnostic"
-            and _attempt_test_type(attempt) == "practice"):
-        raise HTTPException(
-            422,
-            "Luyện nhanh chấm từng câu theo lần trả lời đầu — dùng POST .../check.",
-        )
-
-    if _attempt_is_guarded(attempt):
-        out = await asyncio.to_thread(_save_guarded_answer, attempt_id, attempt, body)
-        recorded = False
-        if out.get("applied"):
-            from services import mock_correction_service
-            recorded = await asyncio.to_thread(
-                mock_correction_service.record_answer_commit,
-                "listening", attempt_id, attempt.get("user_id"), body.q_num,
-                body.user_answer or "",
-            )
-        return {
-            "attempt_id": attempt_id,
-            "answer_count": out.get("answer_count"),
-            "performance_event_recorded": recorded,
-        }
-
-    res = supabase_admin.rpc("fn_upsert_listening_answer", {
-        "p_attempt_id":  attempt_id,
-        "p_q_num":       body.q_num,
-        "p_user_answer": body.user_answer,
-    }).execute()
-    count = res.data
-    if count is None:
-        # LISTENLEASE-0105: the legacy function refuses an attempt that became
-        # guarded after the read above (its write is NULL, nothing stored): a
-        # guard-unaware writer must not overwrite, so say lease_required.
-        fresh = await asyncio.to_thread(_fetch_attempt_or_404, attempt_id, user["id"])
-        if (_attempt_is_guarded(fresh) and fresh.get("status") == "in_progress"
-                and is_resume_active(fresh)):
-            raise _lease_conflict("lease_required")
-        # The RPC also enforces status='in_progress', so a NULL here means the
-        # attempt was submitted between the check above and the write — a real
-        # race, and the honest answer is that the edit did not land.
-        require_resume_active(attempt)
-        raise HTTPException(422, "Attempt đã submit hoặc abandoned — không thể edit.")
-    from services import mock_correction_service
-    performance_event_recorded = mock_correction_service.record_answer_commit(
-        "listening", attempt_id, attempt.get("user_id"), body.q_num,
-        body.user_answer or "",
+    return await asyncio.to_thread(
+        _patch_listening_test_attempt_answer_sync,
+        attempt_id,
+        user["id"],
+        attempt,
+        body,
     )
-    return {
-        "attempt_id": attempt_id,
-        "answer_count": count,
-        "performance_event_recorded": performance_event_recorded,
-    }
 
 
 def _attempt_test_type(attempt: dict) -> str:
@@ -1504,24 +1545,17 @@ async def get_listening_programme_guided_state(
     return {"attempt_id": attempt_id_str, "assisted": bool(items), "items": items}
 
 
-@user_router.post(
-    "/tests/attempts/{attempt_id}/questions/{q_num}/reveal",
-    response_model=ListeningGuidedStateResponse,
-)
-async def reveal_listening_programme_question(
-    attempt_id: uuid.UUID,
+def _reveal_listening_programme_question_sync(
+    attempt_id_str: str,
+    user_id: str,
     q_num: int,
-    authorization: str | None = Header(default=None),
-):
-    """Atomically snapshot a saved first answer, then reveal that question."""
+) -> dict[str, Any]:
     from services.listening_programme_feedback import (
         FeedbackUnavailable, build_guided_feedback,
     )
 
-    user = await _require_auth(authorization)
-    attempt_id_str = str(attempt_id)
-    attempt = _fetch_attempt_or_404(attempt_id_str, user["id"])
-    test, exercise_rows = await run_in_threadpool(_programme_guided_context, attempt)
+    attempt = _fetch_attempt_or_404(attempt_id_str, user_id)
+    test, exercise_rows = _programme_guided_context(attempt)
     if q_num <= 0:
         raise HTTPException(422, "Câu hỏi không hợp lệ.")
     # Reject broken/missing authored keys before recording any reveal. The RPC
@@ -1536,7 +1570,7 @@ async def reveal_listening_programme_question(
     try:
         result = supabase_admin.rpc(
             "fn_record_listening_programme_feedback_reveal",
-            {"p_attempt_id": attempt_id_str, "p_user_id": user["id"], "p_q_num": q_num},
+            {"p_attempt_id": attempt_id_str, "p_user_id": user_id, "p_q_num": q_num},
         ).execute()
     except Exception as exc:
         signal = str(exc)
@@ -1560,6 +1594,25 @@ async def reveal_listening_programme_question(
         audio_granularity=(test.get("metadata") or {}).get("timing_granularity") if test.get("programme_id") == SOURCE_PROGRAMME else None,
     )
     return {"attempt_id": attempt_id_str, "assisted": True, "items": [item]}
+
+
+@user_router.post(
+    "/tests/attempts/{attempt_id}/questions/{q_num}/reveal",
+    response_model=ListeningGuidedStateResponse,
+)
+async def reveal_listening_programme_question(
+    attempt_id: uuid.UUID,
+    q_num: int,
+    authorization: str | None = Header(default=None),
+):
+    """Atomically snapshot a saved first answer, then reveal that question."""
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(
+        _reveal_listening_programme_question_sync,
+        str(attempt_id),
+        user["id"],
+        q_num,
+    )
 
 
 @user_router.get("/tests/{test_id}/practice-windows")
@@ -1620,63 +1673,33 @@ async def get_practice_audio_windows(
     return {"test_id": test_id, "windows": windows}
 
 
-@user_router.post("/tests/attempts/{attempt_id}/check")
-@observe_operation("listening_test", "grade", correlate_by=("attempt_id", "body"))
-async def check_listening_practice_answer(
-    attempt_id: uuid.UUID,
-    body: PracticeCheckRequest,
-    authorization: str | None = Header(default=None),
-):
-    """Grade ONE question mid-attempt, for the Luyện nhanh runner.
-
-    Luyện nhanh is a 30–90s drill, not an exam: the learner answers a question,
-    finds out immediately, and on a miss the player loops that question's audio
-    window until they hear it. Two rules keep that from turning into a way to
-    farm a perfect score, or into a hole in exam integrity:
-
-    **practice only.** A full / mini / drill attempt is refused outright. Those
-    surfaces are graded once, at submit, precisely so a student cannot probe the
-    key answer-by-answer while the recording is still in front of them.
-
-    **first answer is canonical.** The write goes through
-    fn_insert_listening_answer_once (mig 174), which appends only when that
-    q_num has no answer yet. Retries are graded and returned for the learner's
-    benefit but never overwrite the record, so the attempt's eventual score,
-    band and trap analytics describe the first listen — the thing worth
-    measuring — not the tenth.
-
-    Grading reuses ``grade_attempt`` over the attempt's stored answers with this
-    one substituted in, i.e. the SAME path submit takes. A separate
-    single-question comparison here would be free to drift from the final score,
-    and the learner would be told "correct" by one and "wrong" by the other.
-
-    Returns ``{q_num, correct, canonical_correct, recorded, audio_window, …}``;
-    ``expected`` / ``solution`` appear only on a granted reveal.
-    """
-    attempt_id = str(attempt_id)  # FastAPI already rejected a non-UUID (422)
-    from services import listening_test_grader as grader
-
-    user = await _require_auth(authorization)
-    attempt = _fetch_attempt_or_404(attempt_id, user["id"])       # ownership gate
-    if await run_in_threadpool(blackeye.attempt_is_blackeye, supabase_admin, attempt):
+def _load_practice_check_attempt_sync(attempt_id: str, user_id: str) -> dict:
+    attempt = _fetch_attempt_or_404(attempt_id, user_id)       # ownership gate
+    if blackeye.attempt_is_blackeye(supabase_admin, attempt):
         raise HTTPException(422, "Black Eye practice feedback unavailable.")
     if attempt.get("sitting_id") or attempt.get("attempt_purpose") == "mock_delivery":
         raise HTTPException(404, "Practice feedback unavailable")
-    if not body.reveal:
-        # A per-question grade is an operation, never a new attempt or final
-        # result. Reveal is read-only and must not claim mutation evidence.
-        bind_owned_attempt(attempt)
+    return attempt
+
+
+def _check_listening_practice_answer_sync(
+    attempt_id: str,
+    user_id: str,
+    attempt: dict,
+    body: PracticeCheckRequest,
+) -> dict[str, Any]:
+    from services import listening_test_grader as grader
+
     if attempt.get("status") != "in_progress":
         raise HTTPException(422, "Attempt đã submit hoặc abandoned — không thể chấm thêm.")
     require_resume_active(attempt)
     if not body.reveal:
         # CLASSARCHIVE-0030 FR-004: a check records the first answer, so it
         # takes the answer PATCH/submit gate; a reveal stays a read. Re-read
-        # after the await so the stored answers graded below are not older
-        # than the gate.
-        await asyncio.to_thread(
-            require_class_attempt_accepts_work, supabase_admin, attempt, surface="listening")
-        attempt = await asyncio.to_thread(_fetch_attempt_or_404, attempt_id, user["id"])
+        # inside the same sync block as grading so stored answers are never
+        # older than the gate (Mục 708 · D-834).
+        require_class_attempt_accepts_work(supabase_admin, attempt, surface="listening")
+        attempt = _fetch_attempt_or_404(attempt_id, user_id)
         if attempt.get("status") != "in_progress":
             raise HTTPException(422, "Attempt đã submit hoặc abandoned — không thể chấm thêm.")
         require_resume_active(attempt)
@@ -1808,6 +1831,55 @@ async def check_listening_practice_answer(
         out["solution"]     = solutions.get(body.q_num) or {}
         out["revealed"]     = True
     return out
+
+
+@user_router.post("/tests/attempts/{attempt_id}/check")
+@observe_operation("listening_test", "grade", correlate_by=("attempt_id", "body"))
+async def check_listening_practice_answer(
+    attempt_id: uuid.UUID,
+    body: PracticeCheckRequest,
+    authorization: str | None = Header(default=None),
+):
+    """Grade ONE question mid-attempt, for the Luyện nhanh runner.
+
+    Luyện nhanh is a 30–90s drill, not an exam: the learner answers a question,
+    finds out immediately, and on a miss the player loops that question's audio
+    window until they hear it. Two rules keep that from turning into a way to
+    farm a perfect score, or into a hole in exam integrity:
+
+    **practice only.** A full / mini / drill attempt is refused outright. Those
+    surfaces are graded once, at submit, precisely so a student cannot probe the
+    key answer-by-answer while the recording is still in front of them.
+
+    **first answer is canonical.** The write goes through
+    fn_insert_listening_answer_once (mig 174), which appends only when that
+    q_num has no answer yet. Retries are graded and returned for the learner's
+    benefit but never overwrite the record, so the attempt's eventual score,
+    band and trap analytics describe the first listen — the thing worth
+    measuring — not the tenth.
+
+    Grading reuses ``grade_attempt`` over the attempt's stored answers with this
+    one substituted in, i.e. the SAME path submit takes. A separate
+    single-question comparison here would be free to drift from the final score,
+    and the learner would be told "correct" by one and "wrong" by the other.
+
+    Returns ``{q_num, correct, canonical_correct, recorded, audio_window, …}``;
+    ``expected`` / ``solution`` appear only on a granted reveal.
+    """
+    attempt_id = str(attempt_id)  # FastAPI already rejected a non-UUID (422)
+    user = await _require_auth(authorization)
+    attempt = await asyncio.to_thread(_load_practice_check_attempt_sync, attempt_id, user["id"])
+    if not body.reveal:
+        # A per-question grade is an operation, never a new attempt or final
+        # result. Reveal is read-only and must not claim mutation evidence.
+        bind_owned_attempt(attempt)
+    return await asyncio.to_thread(
+        _check_listening_practice_answer_sync,
+        attempt_id,
+        user["id"],
+        attempt,
+        body,
+    )
 
 
 @user_router.post("/tests/attempts/{attempt_id}/submit", response_model=BlackEyeAttemptState | dict[str, Any])
