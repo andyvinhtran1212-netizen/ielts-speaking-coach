@@ -107,6 +107,9 @@ export function classMeta(klass) {
   ].filter(Boolean).join(' · ');
 }
 
+/** On `/course?course=…`: open the page at the lessons of that course. */
+export const LESSONS_HASH = '#bai-hoc';
+
 /**
  * The course whose lessons are listed (FR-034): `?course=` when it names a
  * course on the page, else `?product=` matching `course.online[].slug`, else the

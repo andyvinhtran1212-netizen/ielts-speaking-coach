@@ -19,7 +19,10 @@
   background: var(--av2-paper);
   color: var(--av2-ink);
 }
-.playerMain { flex: 1 1 auto; min-width: 0; }
+/* An error lies over the player, which keeps its place, so the paper below does not move. */
+.playerMain { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 auto; min-width: 0; }
+.playerMain > * { grid-area: 1 / 1; min-width: 0; }
+.playerHidden { visibility: hidden; }
 
 .controls { display: flex; flex: 0 0 auto; align-items: center; gap: var(--av2-space-5); min-width: 0; }
 .control { display: inline-flex; align-items: center; gap: var(--av2-space-3); min-height: var(--av2-control-md); font-size: var(--av2-fs-14); color: var(--av2-ink); }
@@ -47,6 +50,7 @@
   color: var(--av2-ink);
   cursor: pointer;
 }
+.skip:disabled { opacity: 0.5; cursor: not-allowed; }
 .skip:hover:not(:disabled) { background: var(--av2-tint); }
 .skip:focus-visible,
 .control select:focus-visible,
@@ -54,7 +58,6 @@
 
 .audioError.audioError {
   display: flex;
-  flex: 1 1 auto;
   align-items: center;
   justify-content: space-between;
   gap: var(--av2-space-5);

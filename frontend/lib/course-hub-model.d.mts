@@ -32,3 +32,4 @@ export function selectedCourse(course: CourseHub, requested: string | null, requ
 export function lessonStateCopy(state: string): string | null;
 export function normalizeLessons(value: unknown): CourseLessons | null;
 export function lessonsFailure(caught: unknown): 'expired' | 'soon' | 'error';
+export declare const LESSONS_HASH: '#bai-hoc';
