@@ -601,3 +601,31 @@
   .rr-card__chevron,
   .rr-passage__body .rr-src-hl { scroll-behavior: auto; transition-duration: .01ms; animation-duration: .01ms; }
 }
+
+/* READING-REVIEW-RETRY-FIRST-1: "Thử lại câu sai trước". */
+.rr-retry-toggle { flex: none; padding: 0 var(--av-space-4); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-card); font-weight: var(--av-fw-semibold); cursor: pointer; }
+.rr-retry-toggle.is-active { border-color: var(--av-primary); background: var(--av-surface-sunken); color: var(--av-primary); box-shadow: none; }
+/* Two controls no longer fit beside the heading: they take a row of their own. */
+.rr-review-header:has(.rr-retry-toggle) { flex-wrap: wrap; }
+.rr-review-header:has(.rr-retry-toggle) > div:first-child { flex: 1 1 100%; }
+.rr-retry-progress { margin: var(--av-space-3) var(--av-space-6); padding: var(--av-space-2) var(--av-space-3); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-sunken); color: var(--av-text-primary); font-size: var(--av-fs-sm); line-height: var(--av-lh-normal); }
+.rr-retry { display: flex; flex-wrap: wrap; align-items: center; gap: var(--av-space-2); margin: var(--av-space-3) 0; }
+.rr-retry > label,
+.rr-retry legend { flex-basis: 100%; padding: 0; color: var(--av-text-secondary); font-size: var(--av-fs-xs); }
+.rr-retry input[type="text"] { flex: 1 1 12rem; min-width: 0; min-height: 44px; padding: 0 var(--av-space-3); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-card); color: var(--av-text-primary); font: inherit; }
+.rr-retry input[type="text"]:focus-visible { outline: 2px solid var(--av-primary); outline-offset: 2px; }
+.rr-retry__choices { display: flex; flex: 1 1 100%; flex-wrap: wrap; gap: var(--av-space-2); min-width: 0; margin: 0; padding: 0; border: 0; }
+.rr-retry legend { margin-bottom: var(--av-space-2); }
+.rr-retry__choice { display: inline-flex; align-items: center; gap: var(--av-space-2); max-width: 100%; min-height: 44px; padding: var(--av-space-2) var(--av-space-3); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-card); color: var(--av-text-primary); font-size: var(--av-fs-sm); line-height: var(--av-lh-normal); cursor: pointer; }
+.rr-retry__choice span { min-width: 0; overflow-wrap: anywhere; }
+.rr-retry__choice:has(input:checked) { border-color: var(--av-primary); background: var(--av-primary-soft); }
+.rr-retry__choice:has(input:focus-visible) { outline: 2px solid var(--av-primary); outline-offset: 2px; }
+.rr-retry__choice input { flex: none; margin: 0; accent-color: var(--av-primary); }
+.rr-retry .rr-locate-btn:disabled { opacity: .6; cursor: default; }
+.rr-retry__error { flex-basis: 100%; margin: 0; color: var(--av-error); font-size: var(--av-fs-xs); }
+.rr-retry__result { margin: var(--av-space-3) 0; color: var(--av-text-secondary); font-size: var(--av-fs-sm); font-weight: var(--av-fw-semibold); }
+.rr-retry__result.is-correct { color: var(--av-success); }
+.rr-retry__result.is-incorrect { color: var(--av-error); }
+.rr-nav-q.is-retry-pending { border-color: var(--av-border-default); color: var(--av-text-secondary); }
+.rr-nav-q.is-retry-pending.is-current { background: var(--av-surface-card); }
+@media (max-width: 760px) { .rr-retry-progress { margin-inline: var(--av-space-4); } }
