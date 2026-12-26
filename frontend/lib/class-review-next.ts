@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { getBrowserJson } from '@/lib/browser-api';
 import { openClassAssignment, type OpenableAssignment } from '@/lib/class-assignment-open';
+import { pageErrorMessage } from '@/lib/learner-error-message.mjs';
 import { normalizeMyClassResponse } from '@/lib/my-class-model.mjs';
 import { resultExits } from '@/lib/result-next-step-model.mjs';
 
@@ -138,8 +139,8 @@ export function useClassReviewNextStep(opts: {
       });
     } catch (caught) {
       if (!aliveRef.current || ownerRef.current !== expectedOwner) return;
-      const msg = caught instanceof Error ? caught.message : String(caught || '');
-      setOpenError(`Không mở được bài tiếp theo: ${msg || 'vui lòng quay về Lớp học của tôi.'}`);
+      const message = pageErrorMessage(caught, 'vui lòng quay về Lớp học của tôi.');
+      if (message) setOpenError(`Không mở được bài tiếp theo: ${message}`);
     } finally {
       openingRef.current = false;
       if (aliveRef.current) setOpening(false);

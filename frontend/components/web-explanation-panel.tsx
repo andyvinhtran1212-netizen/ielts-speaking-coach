@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { answerOptions, candidateErrorOptions, localiseSpeaker } from '@/lib/web-explanation-model.mjs';
+import { saveErrorMessage } from '@/lib/learner-error-message.mjs';
 import { listeningReviewClipClock } from '@/lib/listening-review-model.mjs';
 import {
   extractReviewContextSentence,
@@ -30,6 +31,8 @@ type EvidenceRow = {
   relation: string;
   timestamp: string;
 };
+
+const NOT_RECORDED = 'Chưa ghi được bước chữa bài. Bạn thử lại nhé.';
 
 const STATE_STAGE: Record<string, number> = {
   RESULT_ONLY: 0, EVIDENCE_ATTEMPTED: 1, LOCATION_HINT_SEEN: 2,
@@ -278,7 +281,7 @@ export function WebExplanationPanel({
         `/api/mock-corrections/${skill}/attempts/${encodeURIComponent(attemptId || '')}/items/${questionNumber}/events`,
         { event_id: eventId, event_name: eventName, client_occurred_at: new Date().toISOString(), client_version: 'web-review/1.1', payload },
       );
-      if (!response?.state || STATE_STAGE[response.state] === undefined) throw new Error('Backend không trả lại correction state hợp lệ.');
+      if (!response?.state || STATE_STAGE[response.state] === undefined) throw new Error(NOT_RECORDED);
       setStage(STATE_STAGE[response.state]);
       if (response.evidence_response) {
         setLocalEvidence((current) => current || {
@@ -288,7 +291,7 @@ export function WebExplanationPanel({
       delete eventIds.current[eventName];
       return true;
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught || 'Không ghi được tiến trình sửa bài.'));
+      setError(saveErrorMessage(caught, NOT_RECORDED) ?? '');
       return false;
     } finally {
       setBusy('');

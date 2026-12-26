@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation';
 
 import { useLearnerV2 } from '@/components/learner/skill-hub/use-learner-v2';
 import { overallLine } from '@/lib/band-display-model.mjs';
+import { pageErrorMessage } from '@/lib/learner-error-message.mjs';
 import { priorMockComparison, weakestSkill } from '@/lib/mock-result-model.mjs';
 
 import { useAuth } from '@/lib/auth/auth-provider';
@@ -88,6 +89,9 @@ export function textOf(value: unknown) {
   return String(value == null ? '' : value);
 }
 
+const TRY_LATER = 'Bạn thử lại sau ít phút.';
+
+// Raw on purpose: isPending reads the server's words.
 function messageOf(caught: unknown) {
   return caught instanceof Error ? caught.message : String(caught);
 }
@@ -625,7 +629,7 @@ export function useMockResult() {
         } else {
           setErrorState({
             key: requestKey,
-            value: `Không tải được kết quả: ${messageOf(caught)}`,
+            value: `Không tải được kết quả: ${pageErrorMessage(caught, TRY_LATER) ?? TRY_LATER}`,
           });
         }
       }

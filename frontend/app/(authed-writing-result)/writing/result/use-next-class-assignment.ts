@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useClassReviewNextStep } from '@/lib/class-review-next';
+import { pageErrorMessage } from '@/lib/learner-error-message.mjs';
 import { createWritingAdmissionController, shouldUseWritingAdmission } from '@/lib/writing-admission.mjs';
 
 type Row = { itemId?: string; assignment?: { id?: string; skill?: string } };
@@ -95,7 +96,7 @@ export function useNextClassAssignment({ enabled, essayId, accountId }: { enable
     try {
       await openWriting(writingId);
     } catch (caught) {
-      if (alive.current) setError((caught instanceof Error && caught.message) || 'Không mở được bài tiếp theo: vui lòng quay về Lớp học của tôi.');
+      if (alive.current) setError(pageErrorMessage(caught, 'Không mở được bài tiếp theo: vui lòng quay về Lớp học của tôi.') ?? '');
     } finally {
       busy.current = false;
       if (alive.current) setOpening(false);

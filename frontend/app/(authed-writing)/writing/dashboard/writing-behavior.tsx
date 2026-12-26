@@ -43,7 +43,7 @@ import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import { createWritingRoomController, type RoomHost, type WritingRoomController } from './writing-exam-room-controller';
 
 import { useAuth } from '@/lib/auth/auth-provider';
-import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
+import { learnerErrorMessage, saveErrorMessage, UNSAVED_WRITING_COPY } from '@/lib/learner-error-message.mjs';
 import { coreOperationHeaders, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
 import { createWritingAdmissionController, clearWritingAdmissionIntents, shouldUseWritingAdmission } from '@/lib/writing-admission.mjs';
 import { admitCorePlayer, corePlayerUrl } from '@/lib/core-player-affinity.mjs';
@@ -2041,7 +2041,8 @@ async function saveDraft(ms: ModalState) {
     hideDraftSaveError();
     setTimeout(() => { if (isCurrent() && saved) saved.classList.add('hidden'); }, 2000);
   } else if (outcome.status === 'failed') {
-    showDraftSaveError('Không lưu được bản nháp: ' + (outcome.error?.message || 'lỗi khi lưu'));
+    const message = saveErrorMessage(outcome.error, 'lỗi khi lưu', UNSAVED_WRITING_COPY);
+    if (message) showDraftSaveError('Không lưu được bản nháp: ' + message);
   }
 }
 

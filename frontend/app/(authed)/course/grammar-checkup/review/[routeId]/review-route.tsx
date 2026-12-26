@@ -4,11 +4,14 @@ import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { resolveReviewRouteDestinations } from '@/lib/grammar-checkup-review-links.mjs';
+import { pageErrorMessage } from '@/lib/learner-error-message.mjs';
 import { grammarLessonLabel } from '@/lib/learning-labels.mjs';
 import type { ApiGetJson } from '@/lib/openapi-contract';
 
 type Report = ApiGetJson<'/api/grammar/diagnostics/sessions/{session_id}/report'>;
 type Priority = Report['priorities'][number];
+
+const TRY_LATER = 'Bạn thử lại sau ít phút.';
 
 /** The one priority of a saved report that this route reviews, for both trees. */
 export function useReviewPriority() {
@@ -34,7 +37,7 @@ export function useReviewPriority() {
       if (!active) return;
       const found = report.priorities.find((row) => row.route_id === routeId);
       if (!found) setError('Tuyến ôn này không thuộc báo cáo hiện tại.'); else setPriority(found);
-    }).catch((caught) => { if (active) setError(caught instanceof Error ? caught.message : String(caught)); });
+    }).catch((caught) => { if (active) setError(pageErrorMessage(caught, TRY_LATER) ?? TRY_LATER); });
     return () => { active = false; };
   }, [routeId, session, status, reloadVersion]);
   return {

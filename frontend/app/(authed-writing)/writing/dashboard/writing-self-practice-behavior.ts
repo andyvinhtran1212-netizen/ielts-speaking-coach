@@ -2,6 +2,7 @@
 
 import { ungradedEssayWarning } from '@/lib/writing-short-essay.mjs';
 import { getBrowserJson } from '@/lib/browser-api';
+import { saveErrorMessage, UNSAVED_WRITING_COPY } from '@/lib/learner-error-message.mjs';
 import {
   formatElapsedCountUp,
   normalizeSelfPracticeEligibility,
@@ -406,7 +407,8 @@ async function saveSelfPracticeDraftStatus(ms: any, hooks: SelfPracticeUiHooks, 
     } catch (err: any) {
       if (showUi()) {
         if (pending) pending.classList.add('hidden');
-        showDraftSaveError('Không lưu được bản nháp: ' + errDetail(err).message);
+        const message = saveErrorMessage(err, 'lỗi khi lưu', UNSAVED_WRITING_COPY);
+        if (message) showDraftSaveError('Không lưu được bản nháp: ' + message);
       }
       return statusCode(err) === 409 ? 'conflict' : 'error';
     }

@@ -25,6 +25,7 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { getAuthMeProfile, subscribeAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
 import { getBrowserJson } from '@/lib/browser-api';
 import { openClassAssignment } from '@/lib/class-assignment-open';
+import { pageErrorMessage } from '@/lib/learner-error-message.mjs';
 import { grammarArticleExerciseHref } from '@/lib/grammar-navigation-context.mjs';
 import {
   hasVietnameseText,
@@ -82,10 +83,6 @@ interface WeakKpItem {
 }
 
 type ToastState = { id: number; message: string } | null;
-
-function messageOf(caught: unknown) {
-  return caught instanceof Error ? caught.message : String(caught);
-}
 
 function statusOf(caught: unknown) {
   if (!caught || typeof caught !== 'object' || !('status' in caught)) return null;
@@ -1828,7 +1825,8 @@ export function useResultContent({
       });
     } catch (caught) {
       if (!alive.current) return;
-      showToast(`Không mở được bài tiếp theo: ${messageOf(caught)}`);
+      const message = pageErrorMessage(caught, 'vui lòng quay về Lớp học của tôi.');
+      if (message) showToast(`Không mở được bài tiếp theo: ${message}`);
     } finally {
       openingNextInFlight.current = false;
       if (alive.current) setOpeningNext(false);

@@ -4,6 +4,7 @@ import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { primaryReportWikiTarget } from '@/lib/grammar-checkup-review-links.mjs';
+import { pageErrorMessage, saveErrorMessage } from '@/lib/learner-error-message.mjs';
 import { grammarLessonSourcesText } from '@/lib/learning-labels.mjs';
 import type { ApiGetJson, ApiPostJson } from '@/lib/openapi-contract';
 import { LastCheckupAccount } from './last-account';
@@ -15,10 +16,7 @@ type AnswerResponse = ApiPostJson<'/api/grammar/diagnostics/sessions/{session_id
 export type Report = ApiGetJson<'/api/grammar/diagnostics/sessions/{session_id}/report'>;
 type Availability = ApiGetJson<'/api/grammar/diagnostics/availability'>;
 
-function messageOf(caught: unknown) {
-  if (caught instanceof Error) return caught.message;
-  return String(caught || 'Có lỗi xảy ra.');
-}
+const TRY_LATER = 'Bạn thử lại sau ít phút.';
 
 /** The whole check-up run (boot, start, answer, report), for both trees. */
 export function useGrammarCheckup() {
@@ -119,7 +117,7 @@ export function useGrammarCheckup() {
         const availability = await window.api.get<Availability>('/api/grammar/diagnostics/availability');
         if (gen !== generation.current) return;
         setPhase(availability.assigned_only ? 'assigned-only' : 'setup');
-      } catch (caught) { if (gen === generation.current) { setError(messageOf(caught)); setPhase('error'); } }
+      } catch (caught) { if (gen === generation.current) { setError(pageErrorMessage(caught, TRY_LATER) ?? TRY_LATER); setPhase('error'); } }
     })();
   }, [account, assignmentItem, bootVersion, enterSession, lastAccount, requestedSession, requestedView, router, showReport]);
 
@@ -134,7 +132,7 @@ export function useGrammarCheckup() {
       if (gen !== generation.current) return;
       router.replace(`/course/grammar-checkup?session=${encodeURIComponent(created.id)}`);
       setSession(created); await loadNext(created.id, gen);
-    } catch (caught) { if (gen === generation.current) setError(messageOf(caught)); }
+    } catch (caught) { if (gen === generation.current) setError(pageErrorMessage(caught, TRY_LATER) ?? ''); }
     finally { if (gen === generation.current) setBusy(false); }
   };
 
@@ -154,7 +152,7 @@ export function useGrammarCheckup() {
       setSession({ ...session, answered: result.answered, remaining: result.remaining, status: result.complete ? 'completed' : session.status });
       if (result.complete) await showReport(session.id, gen);
       else await loadNext(session.id, gen);
-    } catch (caught) { if (gen === generation.current) setError(messageOf(caught)); }
+    } catch (caught) { if (gen === generation.current) setError(saveErrorMessage(caught, TRY_LATER) ?? ''); }
     finally { if (gen === generation.current) setBusy(false); }
   };
 

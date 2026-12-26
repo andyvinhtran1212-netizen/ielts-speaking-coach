@@ -17,7 +17,7 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { fixLink } from '@/lib/fix-link-model.mjs';
-import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
+import { learnerErrorMessage, pageErrorMessage } from '@/lib/learner-error-message.mjs';
 import {
   listeningOpenError,
   listeningRevealError,
@@ -1510,11 +1510,11 @@ export function CourseBehavior() {
             pronunciationReady = true;
           } catch (err: any) {
             if (disposed) return;
-            setSaveState('error', 'Chưa mở được lượt làm lại: ' + (err?.message || err));
+            const reopenError = pageErrorMessage(err, 'Bạn thử lại nhé.') ?? 'Bạn thử lại nhé.';
+            setSaveState('error', 'Chưa mở được lượt làm lại: ' + reopenError);
             const box = $('cx-verdict');
             if (box) box.innerHTML = '<div class="cx-verdict" data-v="wait">'
-              + `<p class="cx-verdict__sub">Chưa mở được lượt làm lại: ${esc(
-                err?.message || err)}</p>`
+              + `<p class="cx-verdict__sub">Chưa mở được lượt làm lại: ${esc(reopenError)}</p>`
               + '<button class="av-button av-button-primary" id="cx-retry-full" type="button">Thử mở lại</button></div>';
             else if (button) {
               button.disabled = false;

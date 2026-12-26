@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { getBrowserJson, getBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
 import { essayDocxErrorCopy, essayDocxErrorDetail } from '@/lib/essay-docx-error.mjs';
+import { pageErrorMessage } from '@/lib/learner-error-message.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { classifyWritingResult, selectWritingResultView, selectWritingTips } from '@/lib/writing-result-model.mjs';
@@ -25,8 +26,8 @@ export type WritingTip = { id: string; title?: string; body_markdown?: string; t
 
 export const REGRADE_MIN = 50;
 export const REGRADE_MAX = 500;
+const LOAD_FAILED = 'Có lỗi xảy ra. Vui lòng thử lại sau.';
 
-const messageOf = (caught: unknown, fallback: string) => (caught instanceof Error && caught.message ? caught.message : fallback);
 const essayPath = (essayId: string) => `/api/writing/my-essays/${encodeURIComponent(essayId)}`;
 const REGRADE_PATH = '/api/writing/essays/{essay_id}/regrade-request';
 const regradePath = (essayId: string) => `/api/writing/essays/${encodeURIComponent(essayId)}/regrade-request`;
@@ -67,7 +68,7 @@ export function useWritingResult(essayId: string, accountId: string) {
         const payload = await getBrowserJsonAt('/api/writing/my-essays/{essay_id}', essayPath(essayId));
         if (!dead) put(classifyWritingResult(payload) as WritingView);
       } catch (caught) {
-        if (!dead) put({ kind: 'error', message: messageOf(caught, 'Có lỗi xảy ra. Vui lòng thử lại sau.') });
+        if (!dead) put({ kind: 'error', message: pageErrorMessage(caught, LOAD_FAILED) ?? LOAD_FAILED });
       }
     })();
     return () => { dead = true; };
@@ -109,7 +110,7 @@ export function useRegradeRequest(essayId: string) {
       setRequest({ status: 'pending' });
       return true;
     } catch (caught) {
-      setError(messageOf(caught, 'Không gửi được yêu cầu.'));
+      setError(pageErrorMessage(caught, 'Không gửi được yêu cầu.') ?? '');
       return false;
     } finally {
       busy.current = false;

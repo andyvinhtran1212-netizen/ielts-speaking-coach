@@ -3,6 +3,7 @@
 // everything (the paper is open to everyone now, the class item is not
 // carried); this only refuses a launch that would carry the class item.
 import { resolveCorePlayerAdmissionForNavigation } from '@/lib/core-player-affinity.mjs';
+import { pageErrorMessage } from '@/lib/learner-error-message.mjs';
 import type { ApiPostJson } from '@/lib/openapi-contract';
 
 type SelfPracticeWire = ApiPostJson<'/api/class/assignments/{item_id}/self-practice'>;
@@ -52,16 +53,16 @@ export async function openSelfPractice(itemId: string, { router, isCurrent }: Op
   else window.location.assign(destination);
 }
 
-/** The learner-facing message of a refused self-practice launch. */
-export function selfPracticeError(caught: unknown): string {
+/** The learner-facing message of a refused self-practice launch; null when it was cancelled. */
+export function selfPracticeError(caught: unknown): string | null {
   // The route answers `{detail: {error, message}}`; api.js keeps that object on `.detail`.
-  const err = caught as { code?: string | null; detail?: { error?: unknown } | null; message?: string } | null;
+  const err = caught as { code?: string | null; detail?: { error?: unknown } | null } | null;
   const code = err?.code || (typeof err?.detail?.error === 'string' ? err.detail.error : null);
   switch (code) {
     case 'assignment_still_open': return 'Bài vẫn còn nhận bài, hãy làm bài được giao.';
     case 'homework_attempt_in_progress': return 'Bạn còn một lượt làm bài được giao đang dở trên đề này.';
     case 'self_practice_paper_unavailable': return 'Đề của bài này hiện không mở cho tự luyện.';
     case 'self_practice_unsupported': return 'Bài này không có chế độ tự luyện.';
-    default: return err?.message || 'Không mở được bài tự luyện.';
+    default: return pageErrorMessage(caught, 'Không mở được bài tự luyện.');
   }
 }
