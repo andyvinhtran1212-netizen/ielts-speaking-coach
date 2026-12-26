@@ -525,7 +525,7 @@ VI_LEARNER_RULES: List[Dict[str, Any]] = [
         "area": "parts_of_speech",
         "tip_vi": "Đây là danh từ KHÔNG đếm được nên không có dạng số nhiều. Vd: 'information' (KHÔNG 'informations').",
         "tip_en": "These are uncountable; no plural form. E.g., 'information' (not 'informations').",
-        "fix": lambda m: m.group(1).lower().rstrip("s"),
+        "fix": lambda m: "research" if m.group(1).lower() == "researches" else m.group(1).lower().rstrip("s"),
     },
 
     # ---- Adjective form ----
