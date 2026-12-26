@@ -18,21 +18,17 @@ import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
 import { CreditsEmptyNotice } from '@/components/ui/result/credits-empty-notice';
 import { TextField } from '@/components/ui/text-field';
-import {
-  formatFullTestCreditNotice,
-  FULL_TEST_CREDITS_REFRESH_EVENT,
-  parseFullTestCredits,
-  type FullTestCreditsState,
-} from '@/lib/full-test-credits';
+import { formatFullTestCreditNotice } from '@/lib/full-test-credits';
 import { createLearnerTabDrafts, type TabDraft } from '@/lib/learner-tab-drafts.mjs';
 import { effectiveSpeakingPermissions, hasPermission } from '@/lib/speaking-copy.mjs';
+import { useFullTestCredits } from '@/lib/use-full-test-credits';
 import { useFullTestGate } from '@/lib/use-full-test-gate';
 import { av2FontClass } from '@/styles/av2/fonts';
 
 import { EMPTY_TOPICS, fillFullTestTopics, validFullTestDraft, type FullTestTopics } from './full-test-topics';
 import styles from './speaking-setup.module.css';
 import { StartFailureNotice } from './start-failure';
-import { speakingApiReady, useSpeakingStart } from './use-speaking-start';
+import { useSpeakingStart } from './use-speaking-start';
 
 const TITLE = 'Thi thử Speaking 3 Part';
 const FIELDS = [
@@ -44,39 +40,6 @@ const FIELDS = [
 const MIC_COPY = { ...DEFAULT_MIC_CHECK_COPY, idleButton: { en: 'Thử micro 5 giây' } };
 
 type Draft = { topics: FullTestTopics };
-
-/**
- * What the test costs and what the learner has left, both from the server and
- * read again on coming back to the tab. `null` (not known) blocks nothing: the
- * server still checks credits when the test starts.
- */
-function useFullTestCredits(): FullTestCreditsState | null {
-  const [state, setState] = useState<FullTestCreditsState | null>(null);
-  useEffect(() => {
-    let latest = 0;
-    const load = async () => {
-      const run = ++latest;
-      let next: FullTestCreditsState | null = null;
-      try {
-        if (await speakingApiReady()) next = parseFullTestCredits(await window.api.get<unknown>('/sessions/full-test-credits'));
-      } catch { /* not known */ }
-      if (run === latest) setState(next);
-    };
-    const refresh = () => { void load(); };
-    const onVisible = () => { if (document.visibilityState === 'visible') refresh(); };
-    refresh();
-    window.addEventListener(FULL_TEST_CREDITS_REFRESH_EVENT, refresh);
-    window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      latest += 1;
-      window.removeEventListener(FULL_TEST_CREDITS_REFRESH_EVENT, refresh);
-      window.removeEventListener('focus', refresh);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, []);
-  return state;
-}
 
 async function topicTitles(part: 1 | 2): Promise<string[]> {
   const rows = await window.api.get<Array<{ title?: string }> | null>(`/topics?part=${part}`);
