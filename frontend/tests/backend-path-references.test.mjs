@@ -31,7 +31,9 @@ const SOURCE = /\.(?:[cm]?js|tsx?)$/;
 
 // Paths a test creates on purpose inside a temporary directory, not repo files.
 const SYNTHETIC = new Map([
-  ['tests/pre-push-hook.test.mjs', new Set(['backend/venv', 'backend/venv/bin', 'backend/.gitkeep'])],
+  ['tests/pre-push-hook.test.mjs', new Set([
+    'backend/venv', 'backend/venv/bin', 'backend/.gitkeep', 'backend/content/exams/toeic-p5-001.md',
+  ])],
   ['tests/vercel-ignore-build.test.mjs', new Set(['backend/migrations/400_x.sql', 'backend/a.py'])],
 ]);
 

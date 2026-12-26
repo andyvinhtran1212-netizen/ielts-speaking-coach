@@ -80,6 +80,23 @@ it('/grammar-checkup/review/[routeId] signed-out shows no error box and redirect
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
+it('/grammar-checkup/review/[routeId] reads its report exactly once, only after sign-in', async () => {
+  route.params = { routeId: 'R1' }; route.search = 'session=ses-1';
+  const view = render(<ReviewRoute />); // no window.api yet: reading now would throw
+  expect(screen.getByText('Đang mở tuyến ôn…')).toBeTruthy();
+
+  const get = vi.fn(async () => ({ priorities: [] }));
+  installApi({ get });
+  view.rerender(<ReviewRoute />);
+  expect(get).not.toHaveBeenCalled();
+  signIn();
+  view.rerender(<ReviewRoute />);
+  expect((await screen.findByRole('alert')).textContent).toContain('không thuộc báo cáo hiện tại');
+  view.rerender(<ReviewRoute />);
+  expect(get.mock.calls).toEqual([['/api/grammar/diagnostics/sessions/ses-1/report']]);
+  expect(redirect).not.toHaveBeenCalled();
+});
+
 it('/advanced-vocabulary waits for sign-in before loading; signed-out shows no error and redirects', async () => {
   auth.status = 'signed-out';
   render(<AdvancedVocabularyLesson />); // no ?bank/&item would otherwise error at once

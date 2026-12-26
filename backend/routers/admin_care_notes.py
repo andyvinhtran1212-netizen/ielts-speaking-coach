@@ -39,6 +39,7 @@ _LOCKED = {"code": "note_locked",
 
 def _unavailable(action: str) -> HTTPException:
     return HTTPException(503, {"code": "care_notes_unavailable",
+                               "error_code": "care_notes_unavailable",
                                "message": f"Chưa {action} được ghi chú chăm sóc. Thử lại sau."})
 
 
@@ -92,6 +93,7 @@ async def patch_care_note(note_id: UUID, body: CareNotePatch, authorization: str
     except notes.SavedUnreadable as exc:
         logger.warning("care notes: saved, read-back failed")
         raise HTTPException(503, {"code": "care_note_saved_unreadable",
+                                  "error_code": "care_note_saved_unreadable",
                                   "message": "Đã lưu thay đổi nhưng chưa đọc lại được. Tải lại trang, đừng gửi lại."}) from exc
     except Exception as exc:
         logger.warning("care notes: update failed (%s)", type(exc).__name__)

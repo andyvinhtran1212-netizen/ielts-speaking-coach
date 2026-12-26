@@ -78,6 +78,7 @@ it('does not send a session this tab just signed out to /auth/me, purges it and 
   persist('sid-1');
   localStorage.setItem(`${STORE_KEY}-code-verifier`, 'v');
   sessionStorage.setItem(SIGNED_OUT_SESSION_KEY, 'sid-1');
+  localStorage.setItem('av-grammar-lesson-draft:learner-1:item-1:w1', '{"text":"Private","at":1}');
   renderLogin();
   await screen.findByRole('button', { name: 'Đăng nhập bằng Google' });
   expect(meCalls()).toHaveLength(0);
@@ -85,6 +86,7 @@ it('does not send a session this tab just signed out to /auth/me, purges it and 
   expect(screen.queryByText(EXPIRED)).toBeNull();
   expect(signOut).toHaveBeenCalledTimes(1);
   expect(localStorage.getItem(STORE_KEY)).toBeNull();
+  expect(localStorage.getItem('av-grammar-lesson-draft:learner-1:item-1:w1')).toBeNull();
   expect(localStorage.getItem(`${STORE_KEY}-code-verifier`)).toBeNull();
   expect(sessionStorage.getItem(SIGNED_OUT_SESSION_KEY)).toBeNull();
 });

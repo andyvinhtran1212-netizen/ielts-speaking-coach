@@ -79,11 +79,20 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## Mục 662 (D-799 / PR #3600) — Round 2 test retirements — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/admin-grammar-next-behavior.test.mjs` | Retired legacy `public/pages/admin/grammar/index.html` and `public/css/admin-grammar-hub-next.css` reads after v2 migration (`TESTPOLICY-0057`); matched `grh-card` via `cx(...)`. | `frontend/tooling/verify-admin-grammar-flow.mjs` (browser check with `.grh-grid`, `.grh-publishing`, `a.grh-card[href]`) and `verify-admin-route-group-flow.mjs` (`sheets: []`). |
+| `frontend/tests/admin-grammar-recommend-next-behavior.test.mjs` | Retired `recommend-test.html` rollback check and exact `const editIssue = ...` source regex (`TESTPOLICY-0057`). | `frontend/tooling/verify-admin-grammar-recommend-flow.mjs` and `frontend/tests/react/admin-grammar-recommend-labels-s076.test.tsx`. |
+| `frontend/tests/admin-listening-true-false-next-behavior.test.mjs` | Retired `<Dialog open={confirm !== null}` and `<fieldset className="altf-answer-options">` source regexes (`TESTPOLICY-0057`). | `AdminV2Dialog` behavioral coverage in `frontend/tooling/verify-admin-listening-true-false-flow.mjs` and step-up Escape stack scenario in `frontend/tooling/verify-admin-mfa-flow.mjs`. |
+
 ## Chuyến A (PR #3607) — TESTPOLICY-0057 replacement — 2026-12-23
 
 | Test file | Retired check | Covered by |
 |---|---|---|
 | `frontend/tests/admin-assign-subgroup.test.mjs` | Retired line 58 source-string check (`HW.includes("${openDuplicate ? 'Vẫn g' : 'G'}...")`) per `TESTPOLICY-0057`. | `frontend/tests/react/admin-class-give-dup-warn.test.tsx` (`updates submit button recipient count for subgroup selection with and without duplicate warning`). |
+
 ## LIBRARY-FRAME-REMOUNT-1 (mục 661 / PR #3599) — 2026-12-23
 
 | Test file | Retired check | Covered by |
@@ -98,6 +107,20 @@ Per `TESTPOLICY-0057`, `test_note_bodies_are_never_logged` in `backend/tests/tes
 |---|---|
 | `inspect.getsource(RN)` asserting exact `logger.warning(...)` lines and `"print(" not in src` | `test_note_bodies_are_never_logged[normal\|missing_table\|other_db_error]`: calls real `GET`/`PATCH` handlers with a distinctive note sentinel across normal read/save, missing `review_notes` table, and a DB `RuntimeError` echoing the sentinel; asserts the sentinel never appears in `caplog` messages/args or stdout/stderr. |
 | `inspect.getsource(svc)` asserting exact `logger.warning(...)` line and `"print(" not in src` | `test_my_flagged_q_nums_read_failure_logs_only_exception_type`: triggers a `RuntimeError` containing a sentinel during `svc.my_flagged_q_nums`; asserts return is `[]`, log message is `"[review_notes] my_flagged_q_nums read failed: RuntimeError"`, and the sentinel never appears in logs or stdout/stderr. |
+
+## Mục 652 PR 2 — Dictation session submit exam_only gate — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `backend/tests/test_exam_only_content.py` | Removed `async def submit_listening_dictation_session(` from structural source scan in `test_every_dictation_route_goes_through_the_one_gated_loader` after moving the body into `_submit_dictation_finalize_sync` (`run_in_threadpool`), per `TESTPOLICY-0057`. | `backend/tests/test_exam_only_content.py::test_submit_dictation_session_rejects_exam_only_without_writes` (behavioral check with `with_attempt=False` and `with_attempt=True`: rejects `exam_only` with HTTP `404` `"Paper not found or unavailable"` via `fn_resolve_mock_paper_access` and performs `0` DB inserts/updates). |
+
+## Mock room collection flush (mục 853, 854) — 2026-12-24
+
+Opening "Leave test" now saves without locking the paper, and the flush goes through `flushForRoom`, so the source-order checks on the `mock-flush` handlers no longer held. Behaviour tests replace them (`TESTPOLICY-0057`):
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/mock-exam-next-behavior.test.mjs` | Loop over the Listening and Reading players: `collectionFrozenRef.current = true` stands before `coordinatorRef.current?.flush?.()`, the handler sets `document.body.inert = true`, and an edit returns early when `collectionFrozenRef.current` is set. | `frontend/tests/react/listening-test-room-lease.test.tsx` (`an embedded flush with stay saves the answers and leaves the paper open; a plain one still locks it`) and `frontend/tests/react/reading-highlight-keep.test.tsx` (`a mock-flush with stay saves the answers, keeps the highlights and leaves the paper open`): the page is locked when the last save leaves, and an edit after it is never sent. |
 
 ## Reading practice check copy behavioral replacement — 2026-12-21 (READING-CHECK-SKILL-LABEL-1 / D-432)
 
@@ -1302,6 +1325,14 @@ Under `ADMIN-LABELS-LEFTOVER-1` (`D-239`), `frontend/app/(authed-admin-listening
 |---|---|
 | `assert.match(component, /Lookup failed/)` / `assert.match(component, /Retry \{failedTests\.length\} lookup failed/)` | `frontend/tests/react/admin-listening-audit-labels-s076.test.tsx` renders `<AdminListeningAudit />` with a failing `/audit` GET (`503 fixture lookup`), asserts `'Không tra được'` (not `'0 lỗi · 0 cảnh báo'`), clicks `'Thử lại 1 mục lỗi'`, and verifies only the failed test is re-fetched via GET with zero `post`/`patch`/`delete` calls until recovery (`'1 lỗi · 0 cảnh báo'`) |
 
+## Speaking topics and history in the new interface — 2026-12-24 (D-648)
+
+`/speaking?view=all` now opens the v2 topic list, so the no-flash check moved to an address that still has no new screen:
+
+| Changed check (`frontend/tests/react/hub-v2-no-flash.test.tsx`, "initial-loading isolates foreign-account hints…", part 2) | Replacement |
+|---|---|
+| `/speaking?view=all` opens the old page while the account is still loading, whatever the saved hint | Same check on `/writing/dashboard?tab=tips`. The new screen of `/speaking?view=all` is covered by `skill-screen-by-url.test.tsx` |
+
 ## Speaking session-result unmount audio cleanup behavioral replacement — 2026-12-15 (SPK-WEAK-WORD-PLAYBACK-1 / D-221)
 
 Under `SPK-WEAK-WORD-PLAYBACK-1` (`D-221`), `frontend/app/(authed-session-result)/result/session-result-behavior.tsx` consolidated unmount audio cleanup into `stopActiveAudio()` (`current.pause()`, clearing `current.src = ''`). Per `TESTPOLICY-0057`, the stale `audioRef.current?.pause()` source-reading regex in `frontend/tests/speaking-session-result-native-route.test.mjs:68` was retired and replaced by executable React Testing Library assertions in `frontend/tests/react/session-result-weak-word-playback.test.tsx`:
@@ -1309,6 +1340,14 @@ Under `SPK-WEAK-WORD-PLAYBACK-1` (`D-221`), `frontend/app/(authed-session-result
 | Retired source regex | Replacement (executes `<SessionResultBehavior />` with mocked `Audio` in RTL) |
 |---|---|
 | `frontend/tests/speaking-session-result-native-route.test.mjs:68`: `assert.match(BEHAVIOR, /audioRef\.current\?\.pause\(\)/)` | `frontend/tests/react/session-result-weak-word-playback.test.tsx` plays a weak-word clip, unmounts `<SessionResultBehavior />`, and asserts `audio.pause()` was invoked on unmount with `audio.src === ''` (alongside `audio.src === ''` on non-`NotAllowedError` playback failures) |
+
+## Mock exam room submits again after an outage — 2026-12-23 (MOCK-ROOM-RESUBMIT-ONLINE-1 / D-674)
+
+After the three automatic retries, the exam room sends once more when a lost connection returns; without a lost connection it still waits for "Try again". Per `TESTPOLICY-0057`, the source check that pinned the old rule was retired and replaced by executed checks:
+
+| Retired source check (`mock-exam-room.test.tsx`) | Replacement (`frontend/tests/react/mock-exam-room-reconnect.test.tsx`, renders `MockExamRunner`) |
+|---|---|
+| "after the 3 automatic retries, polls and online events wait for "Try again" in the exam room" | "(d) the submit keeps failing with 500 while reads work: no send past the limit", "(h) back online but the submit still fails: one send, then the learner decides", "(c) back while the retries still run…" |
 
 ## Admin Writing Queue partial-success bulk-deliver banner behavioral replacement — 2026-12-18 (MOCK-EMBED-MFA-BANNER-1 / D-171 / PR #3336)
 
@@ -1389,6 +1428,14 @@ Under `READING-ENTRY-TEST-1` (`D-221`), Reading entry (`<aver-chrome>` nav link 
 | `frontend/tests/chrome-unification-canonical.test.mjs:575-588, 663` (Reading nav regex & `span.locked` count against `aver-chrome.js` text) | `frontend/tests/react/chrome-active-tab.test.tsx` mounts `<aver-chrome>` for every canonical tab and asserts exact `PRIMARY_NAV` hrefs + `0` `.locked` spans |
 | `frontend/tests/perf-resource-hints.test.mjs:119` (`href_matches: '/reading/vocab'` source regex in `CHROME`) | `frontend/tests/react/chrome-active-tab.test.tsx` enables `HTMLScriptElement.supports('speculationrules')`, mounts `<aver-chrome>`, parses the injected `<script type="speculationrules" data-aver-speculation>`, and asserts `eagerness === 'moderate'` with `'/reading/test'` present and `'/reading/vocab'` / `'/pages/practice.html'` / `'/pages/admin'` absent |
 
+## Listening programme submit (2026-12-23, PROGRAMME-STALE-TAB-SUBMIT-1)
+
+A submit on the page without the exam room now sends only answers the server has not confirmed.
+
+| Retired source check (`listening-programmes-next-behavior.test.mjs`, "programme runner autosaves and routes to self-review") | Replacement (`frontend/tests/react/programme-form-room.test.tsx`, renders `ProgrammeFormRunner`) |
+|---|---|
+| `queue.flush(programmeAnswerFlushEntries(state.form.questions, answers))` | "page without the room: a submit sends only what the server has not confirmed (654)": a newer answer from another tab is kept; unsaved, failed, cleared and changed-back answers are sent before the submit |
+
 ## `/listening/skills` retry token — 2026-12-21 (LIS-SKILLS-ERROR-RETRY-1 / D-421)
 
 The list effect now depends on `[accountKey, retryToken]` so **Thử lại** can refetch after an error. Per `TESTPOLICY-0057`, the deps source regex was retired and replaced by an executed check:
@@ -1396,6 +1443,15 @@ The list effect now depends on `[accountKey, retryToken]` so **Thử lại** can
 | Retired source check | Replacement (renders `ListeningSkillsBehavior` in Vitest) |
 |---|---|
 | `frontend/tests/listening-skills-next-behavior.test.mjs` `assert.match(BEHAVIOR, /\[accountKey\]/)` | `frontend/tests/react/listening-skills-retry.test.tsx` "refetches the list for a different account": switching the signed-in user from `learner-a` to `learner-b` issues a second drill-list request |
+
+## Grammar check-up boot guards — 2026-12-22 (mục 481 / D-561)
+
+The check-up and review routes moved their loading into hooks shared by the old and v2 pages, so regexes over the component text no longer matched. Per `TESTPOLICY-0057` they were retired; the behaviour they stood for is executed:
+
+| Retired source check (`frontend/tests/route-auth-guard-inventory.test.mjs`) | Replacement |
+|---|---|
+| "grammar review route reads its report only once signed in" (two regexes) and the review loading-state regex | `frontend/tests/react/learner-route-auth-boot.test.tsx` "reads its report exactly once, only after sign-in" and "signed-out shows no error box and redirects" |
+| Four `/course/grammar-checkup` regexes (account key, boot once per account, effect deps, neutral loading state) | `frontend/tests/react/learner-route-auth-boot.test.tsx` "/grammar-checkup direct load boots exactly once after sign-in" and "signed-out shows no content or error"; `frontend/tests/react/grammar-checkup-account-switch.test.tsx` for a different account |
 
 ## Listening audio reload position — 2026-12-22 (LIS-AUDIO-RETRY-KEEP-POSITION-1 / D-515)
 
@@ -1406,6 +1462,23 @@ Reloading failed audio takes the position from the last place reached, not from 
 | `const mediaOffset = Number(audioRef.current?.currentTime)` and `Math.max(0, mediaOffset)` | "returns to 600 s after one reload that failed before its metadata", "returns to the resumed position when the first load of a resumed attempt fails", "keeps 600 s when a loaded tag falls back to 0 on the error" |
 | `params.sittingId \|\| !Number.isFinite(mediaOffset)` and `await resolveAudioOffset(attempt!, refreshed)` | "keeps following the exam clock in a mock sitting": the reload seeks to the new `MockHook.sectionElapsedSeconds` value |
 
+## Course writing draft on two devices — 2026-12-23 (COURSE-WRITING-DRAFT-TWO-DEVICES-1 / D-721)
+
+The state endpoint now says when the draft could not be read (`draft_unavailable`), so a device with an older copy does not overwrite a newer one. Per `TESTPOLICY-0057`, the source check that pinned the opposite contract was retired:
+
+| Retired source check (`backend/tests/test_course_writing_draft.py`) | Replacement |
+|---|---|
+| `test_a_failed_draft_read_is_simply_no_backup`: `"draft_unavailable" not in src` | `test_a_failed_draft_read_is_told_apart_from_no_draft` in the same file: calls `course_writing_state` with a fake database whose draft read fails, is empty, or returns a row, for a regular and a sentence-lab bank |
+
+## Early collection of mock Writing — 2026-12-22 (MOCK-COLLECT-EARLY-WRITING-1 / D-673)
+
+When the invigilator collects Writing, the page submits the text in the boxes instead of saving a draft the server refuses. Per `TESTPOLICY-0057`, two source checks were retired and replaced by executed checks:
+
+| Retired source check | Replacement (`frontend/tests/react/mock-exam-early-collect.test.tsx`, renders `MockExamRunner`) |
+|---|---|
+| `mock-exam-next-behavior.test.mjs`, "serializes Writing autosave…": `pendingCollectionSection === 'writing'` … `await bridge.flush()` … `acknowledgeCollectionFlush` | "submits every word in the boxes once, sends no draft, then acknowledges", "a failed submit is retried each second and nothing is acknowledged before it succeeds" (old page and exam room) |
+| `mock-exam-room.test.tsx`, "the runner marks Writing secured after the POST, never before doSubmit" | the four cases of "exam room: "submitted" only when the server holds this text" |
+
 ## Hidden scores on the Writing result — 2026-12-22 (WR-RESULT-HIDE-TRAJECTORY-1 / D-610)
 
 When the teacher hides the scores, the band history now goes with the four criteria. Per `TESTPOLICY-0057`, the source regex that pinned the old condition was retired and replaced by an executed check:
@@ -1413,6 +1486,17 @@ When the teacher hides the scores, the band history now goes with the four crite
 | Retired source check | Replacement (renders `WritingResultBehavior` in Vitest) |
 |---|---|
 | `frontend/tests/writing-result-next-behavior.test.mjs` `/sectionKey === 'criteria' && hideScores/` | `frontend/tests/react/writing-result-top-fixes.test.tsx` "teacher hid the scores: no four-criteria section, no band history, none of their numbers" and "scores visible: the four criteria and the band history stay" |
+
+## Learner work opens from the class dialog — 2026-12-24 (ADMIN-STUDENT-WORK-OPEN-READING-LISTENING-1 / D-706 / PR #3670)
+
+The work address moved from `openArtifact` into `studentArtifactHref`, which the class dialog and the "Ai nộp" table share. Per `TESTPOLICY-0057`, five source checks were retired and replaced by checks that call the function or render the dialog:
+
+| Retired source check | Replacement |
+|---|---|
+| `admin-class-homework-next-behavior.test.mjs`, "owns assignment lifecycle…": `artifact_kind === 'reading_attempt'` and `artifact_kind === 'listening_attempt'` | same test, exact Reading and Listening addresses returned by `studentArtifactHref` |
+| `admin-daily-board.test.mjs`, "chưa có bài thì KHÔNG có liên kết…": `openArtifact` ends with `return null` | same test, six kind and id pairs without an address return `null` |
+| `admin-daily-board.test.mjs`, "mỗi kỹ năng mở ở trang của nó…": `row.artifact_kind === '<kind>' && row.artifact_id` for five kinds | same test, the exact address of all five kinds; `react/admin-class-student-work.test.tsx` checks that the dialog link equals the `openArtifact` address |
+| `admin-class-student-work-next-behavior.test.mjs`, "keeps empty, failed, stale and malformed states truthful": `Chưa có bài để mở` | "a row with nothing to open says why" (same file) and "a row without a link says whether the work was handed in" (`react/admin-class-student-work.test.tsx`) |
 
 ## Admin Vietnamese label sweep (Chuyến G) — 2026-12-23 (TESTPOLICY-0057)
 
@@ -1438,3 +1522,97 @@ The review effect now also depends on `reloadToken`, so **Thử lại** in the n
 | Retired source check | Replacement (renders `ReadingReviewWorkspace` in Vitest) |
 |---|---|
 | `frontend/tests/reading-review-next-behavior.test.mjs` `assert.match(CLIENT, /\[ownerKey, params, status, user\?\.id\]/)` | `frontend/tests/react/review-v2-body.test.tsx` "Reading: another account loads its own review and drops the late one": switching the signed-in user issues a second request, and the first user's late answer is never drawn |
+
+## Listening Previous and Next — 2026-12-22 (LR-JUMP-FOCUS-1 / D-520)
+
+Previous and Next now also say how they were pressed, so the cursor can go to the answer field. Per `TESTPOLICY-0057`, the two source regexes were retired and replaced by an executed check:
+
+| Retired source check (`listening-test-native-controller.test.mjs`, "groups question navigation by Part…") | Replacement (`frontend/tests/react/exam-jump-focus.test.tsx`, renders `ListeningTestSession`) |
+|---|---|
+| `moveQuestion\(-1\)` and `moveQuestion\(1\)` | "puts the cursor in a gap, from the mouse and from the keyboard": Next goes from 23 to 24 in the next Part and Previous goes back; "moves through a two-answer group without sticking…": 21, 22, 23 |
+
+## Listening Part opened by the learner — 2026-12-22 (LISTENING-PART-SNAPBACK-1 / D-607)
+
+The recording opens a Part only when it reaches that Part's cue, so the effect no longer compares every cue with the open Part. Per `TESTPOLICY-0057`, the source regexes that pinned the old lines were retired and replaced by an executed check:
+
+| Retired source check | Replacement (`frontend/tests/react/listening-part-snapback.test.tsx`, renders `ListeningTestSession`) |
+|---|---|
+| `frontend/tests/listening-test-native-controller.test.mjs` "keeps the current question synchronized when an audio cue advances the Part" | "opens Part 2 at its cue; going back to Part 1 holds until the cue of Part 3": after the cue the paper shows Part 2 and question 2 is the current one, in the old player and in the exam room |
+
+## Writing timed-start question — 2026-12-24 (mục 766 / D-951)
+
+`openSubmitModal` now asks before a timed assignment starts, then calls `openAssignmentEditor`, which holds the unchanged opening code. No check was dropped:
+
+| Existing check | Disposition |
+|---|---|
+| `frontend/tests/writing-archived-draft-readonly.test.mjs` (reads the opening function) | Same assertions, pointed at `openAssignmentEditor`; "archived class never asks and writes nothing" is also executed in `frontend/tests/react/writing-timed-start.test.tsx` |
+| `frontend/tests/writing-admission-integration.test.mjs` (runs the opening function in a VM) | Same assertions; the fixture lists its assignment as untimed so the editor opens at once. The question itself is executed in `frontend/tests/react/writing-timed-start.test.tsx` |
+| `frontend/tooling/verify-writing-admission-flow.mjs` (timed fixture) | Presses "Bắt đầu làm bài" where the clock has not started; a bare link now asks instead of showing "Bấm Bắt đầu" |
+
+## READING-REVIEW-RETRY-FIRST-1 (D-751, item 630) — Reading review gate checked by behaviour
+
+The gate of `review_reading_test_attempt` moved, unchanged, into `_require_reading_review_open`, shared with the new recheck route. Per `TESTPOLICY-0057`, the source check that read the route's text was retired:
+
+| Retired source check | Replacement (calls the routes) |
+|---|---|
+| `backend/tests/test_admin_exam_preview.py::test_the_builders_authorise_nothing_themselves`: `"_fetch_attempt_owned" in rd and "is_sealed" in rd` (the Reading half; the Listening half was retired with D-178) | `backend/tests/test_reading_review_recheck.py::test_the_review_keeps_its_own_gate_and_its_admin_bypass` asserts 403 other user, 409 confidence pending, 403 sealed mock, 409 not submitted, and the admin bypass; `test_same_gate_as_the_review_for_admins_too` asserts the same gate without the bypass on recheck |
+
+## LIS-BROWSE-MCQ-DEAD-LINK-1 (D-1205, item 931 A4) — MCQ readiness uses `_validate_mcq_payload`
+
+`_exercise_is_ready` (`backend/routers/listening/student_fulltest.py`) previously accepted any non-empty `payload.questions` list for `mcq`, advertising dead "Trắc nghiệm" links for exam-shaped questions (`q_num`/`prompt`) that fail the standalone MCQ player. It now reuses `_validate_mcq_payload`:
+
+| Existing check | Disposition |
+|---|---|
+| `backend/tests/test_listening_overview.py`: `({"exercise_type": "mcq", "segments": [], "payload": {"questions": [1]}}, True)` | Intentionally flipped to `False`, with added cases for exam-shaped MCQ (`False`), valid standalone MCQ (`True`), and `/browse` returning `available_modes: []` with `practice_test_id` for an openable parent test |
+
+## Content with answer keys leaves the public repository — 2026-12-23 (item 718)
+
+Tests that read the real papers now use invented ones of the same shape; checks of the real text itself retire here, because the private content repo owns that text:
+
+| Retired check | Replacement |
+|---|---|
+| `backend/tests/test_reading_t1_editorial_fixes.py` (approved stems and keys of Reading Test 1) | None in this repo: it pinned the real answers. The grading of accepted and rejected answers stays covered by `backend/tests/test_reading_validator_f1_f2.py` and `test_reading_phase_b_grader.py` |
+| `backend/tests/test_reading_test2_unpublished.py` "AVR-READ-002 seed ships unpublished" | `backend/tests/test_reading_unpublished_test.py`: an unpublished file imports as draft, the list omits it, direct routes answer 404 |
+| `backend/tests/test_reading_{l1,l2,l3,phase_b_grader,validator_f1_f2}.py` over `backend/content/reading/*.md` | Same files, over `backend/tests/reading_samples.py` |
+| `backend/tests/test_reading_expansion_authoring.py`, and `test_reading_practice_support.py` "authored content packet is revision bound" | None in this repo: both checked the finished 2026-10 packages and their authoring scripts, which moved with the content |
+| `backend/tests/test_vocab_context_links.py` "current glossary has no honest match" | None: it listed the glossary terms of the moved files; the catalog checks in the same test stay |
+| `frontend/tests/sprint-20-14e-summary-instruction.test.mjs` "seed migration to flowing summary shape" (source regex) | `backend/tests/test_reading_l3.py` "full test file parses and validates clean", whose samples use one flowing summary with and without a word bank |
+| `frontend/tests/react/reading-practice-support.test.tsx` and `frontend/tooling/verify-reading-detail-flow.mjs` over the real core articles | Same files, over `frontend/tests/fixtures/reading-practice-sample.mjs` |
+| `frontend/tests/fixtures/reading-admin-canonical-solutions.json` with two real questions | Same file and tests, with two invented questions |
+| `backend/tests/test_exam_service.py` "seed exam content valid and KP links resolve" over `backend/content/exams/*.md` | Same file, "exam file is valid and its KP links resolve", over one invented exam |
+
+The grammar quiz banks leave the public repository (item 717). The service accepts a bank only by the hash of its bytes, so `backend/tests/grammar_bank_samples.py` writes an invented bank for each of the 93 approvals and moves the approved hashes to it, in the service and in the migrations a test applies. Whether a real bank matches its real hash is still checked by the service on every publication.
+
+| Retired check | Replacement |
+|---|---|
+| `backend/tests/test_grammar_quiz_banks.py` over `docs/grammar-quiz-banks/G-*.md` | Same file: the gate script passes a complete invented bank and reports seven kinds of broken bank. Editors run the script on the real banks in the private repo |
+| `backend/tests/test_grammar_item_labels.py` "labels JSON matches docs" | Same file: invariants of the committed labels, and generation and drift on an invented bank |
+| `backend/tests/test_grammar_quiz_revision_source.py` "reviewed stative answer identity", `backend/tests/test_grammar_stative_quiz_semantics.py` | None in this repo: both pinned real answers. Boolean storage and grading stay covered by `test_grammar_quiz_revision_source.py` "every reviewed code passes the real parser" and `test_quiz_service.py` |
+| `backend/tests/test_grammar_quiz_followup_codes.py` "v3 source is v2 plus exactly the approved lines" | Same file, "second review changes exactly the approved fields" |
+| `backend/tests/test_grammar_{quiz_revisions,quiz_revision_boundary,quiz_revision_routes,audit_publication,quiz_policy_boundary}.py` over the real banks | Same tests over invented banks |
+| `frontend/tests/grammar-audit-engine.test.mjs` (90 real banks) | `frontend/tests/grammar-exact-form-engine.test.mjs`: the same engine and credit checks for every question of 12 complete banks |
+| `frontend/tests/grammar-exact-form-engine.test.mjs` "wire is the byte-exact real parser export" | Same file, "each bank keeps the hash of its own source and one meta" |
+
+The sample papers for the import screens leave the public repository (item 719). The files under `frontend/public/templates/` keep their names and format, but the questions are invented.
+
+| Retired check | Replacement |
+|---|---|
+| `backend/tests/test_listening_{fulltest_import,mini_test,fulltest_encoding}.py`, `test_dictation_units_no_words.py`, `test_reading_prose_import.py` over `docs/content-samples/` | Same files and assertions over the invented templates in `frontend/public/templates/`, which admins download |
+| `backend/tests/test_web_readiness_all_types.py` over three real Listening papers | Same file: one invented section each for the flow-chart, matching and mixed multi-select types, with 0 unknown blocks |
+| `backend/tests/test_reading_content_format_v2_examples.py` over three real worked examples | Same file and assertions over the invented files in `backend/tests/reading_samples.py` |
+| `frontend/tests/sprint-20-13a-standards-fidelity.test.mjs` "Gold reference is in the cluster docs" (source regex over an HTML file with a real paper) | None: the file is in the private content repository |
+
+The Speaking bank, the Writing batch and the Vocabulary pilot leave the public repository (item 719). `backend/tests/practice_bank_samples.py` builds invented ones with the same shape; checks about the real content run in the private content repository.
+
+| Retired check | Replacement |
+|---|---|
+| `backend/tests/test_reviewed_speaking_bank.py`, `test_import_speaking_bank_admin.py` over the real bank | Same importer and build checks over an invented bank, plus a build that stops when a topic has no edited prompts |
+| `backend/tests/test_import_writing_prompts.py`: scope, image list, seed quotes, retired place names and review flags of the real batch | None here: they check the content, not the importer. Every validator, planning and storage check stays, over an invented batch |
+| `backend/tests/test_vocab_units.py`, `test_vocab_context_links.py`, `test_vocab_speaking_recommendations.py`: counts, probes and signal states of the real pilot | Validator, grader and signal-matching checks over an invented pilot |
+
+Fixtures captured from live papers now hold invented words in the same structure: same keys, question numbers, slots, option letters, hashes and timings. The tests over them keep their assertions, with the new wording.
+
+| Retired check | Replacement |
+|---|---|
+| `backend/tests/test_listening_source_editorial.py` over the real revision file | Same checks, with an invented revision bound to the fixture by the same digest |
+| `backend/tests/test_mock_remaining_content_repairs.py` wording of the authored solution steps | Same file: the solution keeps its paragraph, excerpt, steps and trap analysis |

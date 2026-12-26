@@ -73,6 +73,8 @@ for (const width of [1280, 390]) {
         });
         await page.getByRole('button', { name: 'Continue' }).click();
         await expect(page.locator('[data-exam-room]').first()).toBeVisible();
+        // The room locks its inputs while it takes the write right; a disabled box has other colours.
+        await expect(page.locator('.exam-q.is-answered input').first()).toBeEnabled();
         // Keyboard focus ring of Options (WCAG 1.4.11, 3:1): the ring colour over the bar behind it.
         await focusViaKeyboard(page, 'button.exam-tool');
         const ring = await measureProperty('button.exam-tool', 'outlineColor')(page);

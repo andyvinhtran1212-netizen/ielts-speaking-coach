@@ -1,9 +1,11 @@
 'use client';
 
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -13,6 +15,7 @@ import {
 import { useSearchParams } from 'next/navigation';
 
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
+import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
 import { FullTestPhoneBlock } from '@/components/exam-room/full-test-phone-block';
 import { MockPostTestCapture, type CaptureEnvelope } from '@/components/mock-post-test-capture';
 import { useAuth } from '@/lib/auth/auth-provider';
@@ -31,6 +34,7 @@ import {
   formatMockTime,
   holdBlockedMockSubmit,
   isMockSubmitSettled,
+  keptFinalWriting,
   mockExamParams,
   mockExamView,
   mockFrameQuestions,
@@ -50,8 +54,12 @@ import {
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 
-import { MockExamRoom, type MockExamRoomProps, type MockSubmitTrack } from './mock-exam-room';
-import { MockWritingRoom, type MockWritingBridge } from './mock-writing-room';
+import type { MockExamRoomProps, MockSubmitTrack } from './mock-exam-room';
+import type { MockWritingBridge } from './mock-writing-room';
+
+// The room and its look (--av2-* tokens, base.css, fonts) load only when the flag is on;
+// this route group's layout has none of them.
+const MockExamRoom = lazyLegacyRoom<MockExamRoomProps>(() => import('./mock-exam-room').then((m) => m.MockExamRoom));
 
 export type Section = 'listening' | 'reading' | 'writing';
 export type ConnectionState = null | 'offline' | 'submitting' | 'submit_failed';
@@ -118,13 +126,15 @@ interface Prompt {
 interface WritingBridge {
   flush(): Promise<void>;
   finalize(): Promise<{ task1_text: string; task2_text: string }>;
-  /** Exam-room Writing only (FR-012 loss guard). */
-  hasUnsavedText?(): boolean;
+  /** Text in the boxes the server has not acknowledged, before a final submit reads them. */
+  hasUnsavedText(): boolean;
 }
 
 const POLL_MS = 8_000;
 const WARN_SECONDS = 120;
 const EMBED_FLUSH_TIMEOUT_MS = 8_000;
+/** Two sends started by a returning connection are at least this far apart. */
+const RECONNECT_SUBMIT_GAP_MS = 8_000;
 const SUBMIT_RETRY_DELAYS = [2_000, 5_000, 10_000, 20_000] as const;
 const CONNECTION_MESSAGES: Record<Exclude<ConnectionState, null>, string> = {
   offline: 'Connection lost. Your answers are still in this tab. Keep it open without reloading; saving will retry automatically.',
@@ -137,20 +147,67 @@ const CONNECTION_MESSAGES: Record<Exclude<ConnectionState, null>, string> = {
  * (EXAMMOCK-0071 FR-012): every call passes `{ noRedirect: true }`, so a 401
  * throws instead of leaving the page before the Writing copy is kept.
  */
+export const REQUEST_DEADLINE_MS = 30_000;
+/**
+ * The invigilator waits 15 seconds for the last answers, a tab learns of it up
+ * to 8 seconds late, and the hand-in and its acknowledgement still need a second
+ * try. The server replays both.
+ */
+export const HAND_IN_DEADLINE_MS = 4_000;
+/** Under the 8-second poll, so one swallowed read never costs a whole collection. */
+export const STATE_DEADLINE_MS = 7_000;
+function bounded<T>(run: (signal: AbortSignal) => Promise<T>, outer?: AbortSignal, timeoutMs = REQUEST_DEADLINE_MS): Promise<T> {
+  const controller = new AbortController();
+  if (outer?.aborted) controller.abort();
+  outer?.addEventListener('abort', () => controller.abort(), { once: true });
+  return withDeadline(run(controller.signal), { timeoutMs, message: 'Request timed out.', onTimeout: () => controller.abort() }) as Promise<T>;
+}
 export function mockRunnerApi(noRedirect: boolean) {
+  const handIns = new Map<string, { open: Set<Promise<unknown>>; owed: boolean; late: { reply: unknown; at: number } | null }>();
   const opts = (signal?: AbortSignal, keepalive?: boolean) => ({
     ...(signal ? { signal } : {}), ...(keepalive !== undefined ? { keepalive } : {}), ...(noRedirect ? { noRedirect: true } : {}),
   });
   return {
-    get<T = unknown>(path: string, signal?: AbortSignal): Promise<T> {
-      if (noRedirect || signal) return window.api.getWith<T>(path, undefined, opts(signal));
+    get<T = unknown>(path: string, signal?: AbortSignal, timeoutMs?: number): Promise<T> {
+      if (noRedirect) return bounded((own) => window.api.getWith<T>(path, undefined, opts(own)), signal, timeoutMs);
+      if (signal) return window.api.getWith<T>(path, undefined, opts(signal));
       return window.api.get<T>(path);
     },
-    post<T = unknown>(path: string, body: unknown, headers?: Record<string, string>): Promise<T> {
-      if (noRedirect) return window.api.postWith<T>(path, body, headers, opts());
+    post<T = unknown>(path: string, body: unknown, headers?: Record<string, string>, timeoutMs?: number): Promise<T> {
+      if (noRedirect) return bounded((own) => window.api.postWith<T>(path, body, headers, opts(own)), undefined, timeoutMs);
       return headers ? window.api.postWith<T>(path, body, headers) : window.api.post<T>(path, body);
     },
+    /**
+     * A hand-in the deadline gives up on is not cancelled: on a slow line it may
+     * still arrive, and its answer then settles the next try, also when it came
+     * in the pause between the two.
+     */
+    handIn<T = unknown>(path: string, body: unknown): Promise<T> {
+      if (!noRedirect) return window.api.post<T>(path, body);
+      const key = `${path} ${JSON.stringify(body)}`;
+      const line = handIns.get(key) || { open: new Set<Promise<unknown>>(), owed: false, late: null };
+      handIns.set(key, line);
+      const { late } = line;
+      line.late = null;
+      line.owed = false;
+      // Only for the retry that follows at once: a later collection asks the server.
+      if (late && Date.now() - late.at < HAND_IN_DEADLINE_MS) return Promise.resolve(late.reply as T);
+      const earlier = [...line.open];
+      const own = window.api.postWith<T>(path, body, undefined, opts());
+      line.open.add(own);
+      const first = new Promise<T>((resolve, reject) => {
+        own.then(resolve, reject);
+        for (const request of earlier) request.then((reply) => resolve(reply as T), () => {});
+      });
+      own.then((reply) => {
+        line.open.delete(own);
+        if (line.owed) line.late = { reply, at: Date.now() };
+      }, () => { line.open.delete(own); });
+      return (withDeadline(first, { timeoutMs: HAND_IN_DEADLINE_MS, message: 'Request timed out.' }) as Promise<T>)
+        .catch((caught: unknown) => { line.owed = Boolean((caught as { timeout?: boolean })?.timeout); throw caught; });
+    },
     postWith<T = unknown>(path: string, body: unknown, options: { signal?: AbortSignal; keepalive?: boolean }): Promise<T> {
+      if (noRedirect) return bounded((own) => window.api.postWith<T>(path, body, undefined, opts(own, options.keepalive)), options.signal);
       return window.api.postWith<T>(path, body, undefined, opts(options.signal, options.keepalive));
     },
   };
@@ -490,6 +547,9 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
         abortRef.current?.abort();
         return { task1_text: task1Ref.current, task2_text: task2Ref.current };
       },
+      hasUnsavedText() {
+        return !finalizedRef.current && dirtyRef.current;
+      },
     };
     register(bridge);
     return () => register(null);
@@ -728,6 +788,7 @@ export function MockExamRunner() {
   const [flushedCollectionKey, setFlushedCollectionKey] = useState<string | null>(null);
   const [pendingCapture, setPendingCapture] = useState<PendingCapture | null>(null);
   const stateRef = useRef<MockState | null>(null);
+  const stateDeadlineRef = useRef(STATE_DEADLINE_MS);
   const stateReadGenerationRef = useRef(0);
   const bootRef = useRef(0);
   const ownerRef = useRef<string | null>(null);
@@ -739,10 +800,19 @@ export function MockExamRunner() {
   // FR-007: the exam-room branch stops after its 3 automatic retries and waits
   // for "Try again"; a poll or an `online` event must not restart the ladder.
   const manualRetryRef = useRef<Section | null>(null);
+  // Exam room: the connection was lost and no state read has worked since, or one
+  // has but the owed submit could not go out yet. Mirrored for the learner's notice.
+  const connectionLostRef = useRef(false);
+  const [connectionLost, setConnectionLost] = useState(false);
+  // The browser said the connection went, and no state read has finished since it came back.
+  const [rereading, setRereading] = useState(false);
+  const reconnectSubmitAtRef = useRef(-Infinity);
   const submitTimersRef = useRef<Set<number>>(new Set());
   const activeSectionRef = useRef<Section | null>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const writingBridgeRef = useRef<WritingBridge | null>(null);
+  /** A Writing submit was sent and the server has not answered that it took it. */
+  const writingSubmitOpenRef = useRef(false);
   const finalWritingBodyRef = useRef<{ task1_text: string; task2_text: string } | null>(null);
   const timerAnchorRef = useRef({ section: null as Section | null, seconds: 0, at: 0 });
   const timerSubmitTriggeredRef = useRef<Section | null>(null);
@@ -823,6 +893,13 @@ export function MockExamRunner() {
       throw new Error('mock-sitting-owner-mismatch');
     }
     if (next.sitting.writingSubmittedAt) {
+      // The reply to a slow hand-in may still be on its way: the paper the
+      // server holds, word for word what was sent, is the same proof.
+      const sentBody = finalWritingBodyRef.current;
+      const held = next.sitting.writingSubmission;
+      if (examRoomRef.current && sentBody && held.task1.text === sentBody.task1_text && held.task2.text === sentBody.task2_text) {
+        flushSecuredRef.current.add('writing');
+      }
       const localDrafts = {
         task1: readLocalDraft(next.sitting.id, 'task1'),
         task2: readLocalDraft(next.sitting.id, 'task2'),
@@ -844,7 +921,14 @@ export function MockExamRunner() {
     const id = sittingId || currentSittingRef.current;
     if (!id) throw new Error('missing-mock-sitting');
     const generation = ++stateReadGenerationRef.current;
-    const payload = await apiRef.current.get(`/api/mock-exams/sittings/${encodeURIComponent(id)}`, signal);
+    const payload = await apiRef.current.get(
+      `/api/mock-exams/sittings/${encodeURIComponent(id)}`, signal, signal ? undefined : stateDeadlineRef.current,
+    ).catch((caught: unknown) => {
+      // Slow rather than lost: give the next read the full time.
+      if ((caught as { timeout?: boolean })?.timeout) stateDeadlineRef.current = REQUEST_DEADLINE_MS;
+      throw caught;
+    });
+    stateDeadlineRef.current = STATE_DEADLINE_MS;
     const next = normalizeMockExamState(payload, id) as MockState;
     if (generation !== stateReadGenerationRef.current) return next;
     return commitState(next);
@@ -987,6 +1071,55 @@ export function MockExamRunner() {
     return () => controller.abort();
   }, [bumpIntegrity, loadState, params.value, phoneGate.decision, reloadNonce, reportIntegrity, status, user?.id]);
 
+  const noteConnectionLost = useCallback((lost: boolean) => {
+    if (!examRoomRef.current) return;
+    connectionLostRef.current = lost;
+    setConnectionLost(lost);
+  }, []);
+
+  /**
+   * After a state read that worked: what happens to a submit still owed.
+   * `clearNotice`: the connection notice may go, because the read recovered.
+   */
+  const settleOwedSubmit = useCallback((clearNotice: boolean) => {
+    const owed = owedSubmitRef.current;
+    if (submittingRef.current) {
+      // A submit is running its own retries. In the exam room its notice stays,
+      // and so does the lost connection: it earns one more send if they run out.
+      if (!clearNotice) return;
+      if (examRoomRef.current) setConnection((current) => (current ? 'submitting' : null));
+      else setConnection(null);
+      return;
+    }
+    if (!owed) {
+      noteConnectionLost(false);
+      if (clearNotice) setConnection(null);
+      return;
+    }
+    if (isMockSubmitSettled(stateRef.current, owed)) {
+      owedSubmitRef.current = null;
+      manualRetryRef.current = null;
+      noteConnectionLost(false);
+      setConnection(null);
+      return;
+    }
+    if (examRoomRef.current && manualRetryRef.current === owed) {
+      // Exhausted in the exam room: only "Try again" submits again, except once
+      // after the connection was lost. The last turn of the retries means one
+      // request, never a new run of them.
+      if (!connectionLostRef.current) return;
+      if (!canWriteRef.current || Date.now() - reconnectSubmitAtRef.current < RECONNECT_SUBMIT_GAP_MS) return;
+      reconnectSubmitAtRef.current = Date.now();
+      noteConnectionLost(false);
+      setConnection('submitting');
+      void submitRef.current(owed, MOCK_SUBMIT_AUTO_RETRIES);
+      return;
+    }
+    if (clearNotice) setConnection(null);
+    owedSubmitRef.current = null;
+    void submitRef.current(owed);
+  }, [noteConnectionLost]);
+
   useEffect(() => {
     if (!state || !MOCK_LIVE_STATUSES.includes(state.sitting.status) || fatal) return undefined;
     let disposed = false;
@@ -996,20 +1129,9 @@ export function MockExamRunner() {
       try {
         await loadState();
         if (disposed) return;
-        if (pollFailuresRef.current) { pollFailuresRef.current = 0; setConnection(null); }
-        const owed = owedSubmitRef.current;
-        if (owed && !submittingRef.current) {
-          if (isMockSubmitSettled(stateRef.current, owed)) {
-            owedSubmitRef.current = null;
-            manualRetryRef.current = null;
-            setConnection(null);
-          } else if (examRoomRef.current && manualRetryRef.current === owed) {
-            // Exhausted in the exam room: only "Try again" submits again.
-          } else {
-            owedSubmitRef.current = null;
-            void submitRef.current(owed);
-          }
-        }
+        const recovered = pollFailuresRef.current > 0;
+        pollFailuresRef.current = 0;
+        settleOwedSubmit(recovered);
       } catch (caught) {
         if (disposed || isAbort(caught)) return;
         noteAuthError(caught);
@@ -1019,12 +1141,13 @@ export function MockExamRunner() {
           return;
         }
         pollFailuresRef.current += 1;
+        if (statusCode !== 401) noteConnectionLost(true);
         if (pollFailuresRef.current >= 2 && !submittingRef.current) setConnection('offline');
       } finally { pollingRef.current = false; }
     };
     const interval = window.setInterval(poll, POLL_MS);
     return () => { disposed = true; window.clearInterval(interval); };
-  }, [fatal, loadState, noteAuthError, state?.sitting.id, state?.sitting.status]);
+  }, [fatal, loadState, noteAuthError, noteConnectionLost, settleOwedSubmit, state?.sitting.id, state?.sitting.status]);
 
   const closeHiddenInterval = useCallback(() => {
     if (hiddenAtRef.current == null) return false;
@@ -1042,6 +1165,8 @@ export function MockExamRunner() {
       } else if (closeHiddenInterval()) reportIntegrity();
     };
     const offline = () => {
+      setRereading(true);
+      noteConnectionLost(true);
       if (!activeSectionRef.current) return;
       bumpIntegrity('offline_events');
       setConnection('offline');
@@ -1049,21 +1174,8 @@ export function MockExamRunner() {
     const online = () => {
       pollFailuresRef.current = 0;
       void loadState().then(() => {
-        setConnection(null);
-        const owed = owedSubmitRef.current;
-        if (owed && !submittingRef.current) {
-          if (isMockSubmitSettled(stateRef.current, owed)) {
-            owedSubmitRef.current = null;
-            manualRetryRef.current = null;
-            setConnection(null);
-          } else if (examRoomRef.current && manualRetryRef.current === owed) {
-            // Exhausted in the exam room: only "Try again" submits again.
-          } else {
-            owedSubmitRef.current = null;
-            void submitRef.current(owed);
-          }
-        }
-      }).catch(() => {});
+        settleOwedSubmit(true);
+      }).catch(() => {}).finally(() => { if (navigator.onLine) setRereading(false); });
     };
     const pagehide = () => { closeHiddenInterval(); reportIntegrity(true); };
     document.addEventListener('visibilitychange', visibility);
@@ -1076,14 +1188,16 @@ export function MockExamRunner() {
       window.removeEventListener('online', online);
       window.removeEventListener('pagehide', pagehide);
     };
-  }, [bumpIntegrity, closeHiddenInterval, loadState, reportIntegrity]);
+  }, [bumpIntegrity, closeHiddenInterval, loadState, noteConnectionLost, reportIntegrity, settleOwedSubmit]);
 
   // Resolves with the child's `unsaved` count (a finite number ≥ 0); anything
   // else, a timeout or no frame rejects (FR-004 `mock-flushed` contract).
   // LISTENLEASE-0105 FR-006: the guarded Listening attempt's write-lease token,
   // reported by the embedded child with its `mock-flushed` reply.
   const embedLeaseTokenRef = useRef<string | null>(null);
-  const requestEmbedFlush = useCallback((section: Section) => new Promise<number>((resolve, reject) => {
+  // The child locks its paper on a flush, for a submit or a collection. `stay`
+  // asks it to save only: the learner can still close "Leave test" and go on.
+  const requestEmbedFlush = useCallback((section: Section, stay = false) => new Promise<number>((resolve, reject) => {
     const frame = frameRef.current;
     if (!frame?.contentWindow) { reject(new Error('mock-embed-not-ready')); return; }
     let settled = false;
@@ -1098,6 +1212,8 @@ export function MockExamRunner() {
     const message = (event: MessageEvent) => {
       if (event.origin !== window.location.origin || event.source !== frame.contentWindow) return;
       if (event.data?.type !== 'mock-flushed' || event.data?.section !== section) return;
+      // The answer to a save-only flush never stands in for the locked one.
+      if (!stay && event.data?.stay === true) return;
       const unsaved = event.data?.unsaved;
       if (typeof unsaved !== 'number' || !Number.isFinite(unsaved) || unsaved < 0) {
         finish(new Error('mock-embed-invalid-flush-response'));
@@ -1109,7 +1225,9 @@ export function MockExamRunner() {
     };
     window.addEventListener('message', message);
     try {
-      frame.contentWindow.postMessage({ type: 'mock-flush' }, window.location.origin);
+      frame.contentWindow.postMessage({
+        type: 'mock-flush', ...(examRoomRef.current ? { resend: true } : {}), ...(stay ? { stay: true } : {}),
+      }, window.location.origin);
     } catch {
       finish(new Error('mock-embed-postmessage-failed'));
       return;
@@ -1130,11 +1248,75 @@ export function MockExamRunner() {
   const acknowledgeCollectionFlush = useCallback(async (section: Section) => {
     const sittingId = currentSittingRef.current;
     if (!sittingId) throw new Error('missing-mock-sitting');
-    await apiRef.current.post(
+    await apiRef.current.handIn(
       `/api/mock-exams/sittings/${encodeURIComponent(sittingId)}/sections/${section}/flush-ack`,
       {},
     );
   }, []);
+
+  // The one request that hands Writing in, for the timer, the learner and an
+  // invigilator collection. The boxes are read once: every retry sends the same
+  // text until the section settles.
+  const postFinalWriting = useCallback(async (sittingId: string) => {
+    writingSubmitOpenRef.current = true;
+    if (!finalWritingBodyRef.current) {
+      finalWritingBodyRef.current = await writingBridgeRef.current?.finalize()
+        || { task1_text: '', task2_text: '' };
+    }
+    const body = finalWritingBodyRef.current;
+    const reply = await apiRef.current.handIn(
+      `/api/mock-exams/sittings/${encodeURIComponent(sittingId)}/sections/writing/submit`,
+      body,
+    );
+    writingSubmitOpenRef.current = false;
+    // The server keeps the first text it closed the section with and answers a
+    // later submit with that paper: a success, but not proof this text is in.
+    if (!keptFinalWriting(reply, body)) return;
+    // FR-007 (2): the exact text reached the server. A lost reply leaves this
+    // unset, so the outcome stays closed_unconfirmed instead of "submitted".
+    if (examRoomRef.current) flushSecuredRef.current.add('writing');
+    clearLocalDrafts(sittingId);
+  }, []);
+
+  /**
+   * Hands Writing in while the invigilator collects it, sharing the submit latch
+   * so the text is never on its way twice. Resolves only once the server holds the
+   * text of this tab; otherwise it throws and the caller tries again.
+   */
+  const submitCollectedWriting = useCallback(async () => {
+    const sittingId = currentSittingRef.current;
+    if (!sittingId) throw new Error('missing-mock-sitting');
+    if (isMockSubmitSettled(stateRef.current, 'writing')) return;
+    if (submittingRef.current) {
+      // A request is out: wait for its answer. Between two retries nothing is,
+      // and the invigilator waits 15 seconds at most, so send now instead.
+      if (!submitTimersRef.current.size) throw new Error('mock-submit-in-flight');
+      for (const timer of submitTimersRef.current) window.clearTimeout(timer);
+      submitTimersRef.current.clear();
+    }
+    // Without the boxes there is no text to send; never submit blanks for them.
+    const bridge = writingBridgeRef.current;
+    if (!finalWritingBodyRef.current && !bridge) throw new Error('missing-writing-bridge');
+    // Nothing unsaved here: the server's draft stands. It can be newer than these
+    // boxes, from another tab or device, and a submit would write over it.
+    if (!writingSubmitOpenRef.current && !bridge?.hasUnsavedText()) {
+      flushSecuredRef.current.add('writing');
+      return;
+    }
+    submittingRef.current = true;
+    owedSubmitRef.current = null;
+    manualRetryRef.current = null;
+    if (examRoomRef.current) setSubmitTrack({ section: 'writing', retries: 0, error: null });
+    try {
+      await postFinalWriting(sittingId);
+      setConnection(null);
+    } catch (caught) {
+      noteAuthError(caught);
+      throw caught;
+    } finally {
+      submittingRef.current = false;
+    }
+  }, [noteAuthError, postFinalWriting]);
 
   const requestPostTestCapture = useCallback((section: 'reading' | 'listening', envelope: CaptureEnvelope) => (
     new Promise<void>((resolve) => {
@@ -1165,18 +1347,21 @@ export function MockExamRunner() {
     // collection read `confirmed`: only this collection's flush counts.
     flushSecuredRef.current.delete(pendingCollectionSection);
     if (examRoomRef.current) setSubmitTrack({ section: pendingCollectionSection, retries: 0, error: null });
+    let writingSubmitted = false;
     const drain = async () => {
       try {
         if (pendingCollectionSection === 'writing') {
-          const bridge = writingBridgeRef.current;
-          if (!bridge) throw new Error('missing-writing-bridge');
-          await bridge.flush();
+          // The server refuses Writing drafts from the moment it is collected, so
+          // a submit carries any unsaved text. No acknowledgement before it succeeds.
+          if (!writingSubmitted) await submitCollectedWriting();
+          writingSubmitted = true;
         } else {
           await flushEmbed(pendingCollectionSection);
         }
-        // Writing: bridge.flush resolved with the boxes saved (it throws while dirty).
-        if (pendingCollectionSection === 'writing') flushSecuredRef.current.add('writing');
         await acknowledgeCollectionFlush(pendingCollectionSection);
+        // Read the state first: the next screen then comes from the server's word,
+        // with no passing "section submitted" before it.
+        if (pendingCollectionSection === 'writing') await loadState().catch(() => {});
         if (!disposed) setFlushedCollectionKey(collectionKey);
       } catch {
         if (!disposed) retryTimer = window.setTimeout(() => { void drain(); }, 1_000);
@@ -1187,7 +1372,7 @@ export function MockExamRunner() {
       disposed = true;
       if (retryTimer != null) window.clearTimeout(retryTimer);
     };
-  }, [acknowledgeCollectionFlush, awaitingCollectionFlush, canWrite, collectionKey, examRoom, flushEmbed, pendingCollectionSection]);
+  }, [acknowledgeCollectionFlush, awaitingCollectionFlush, canWrite, collectionKey, examRoom, flushEmbed, loadState, pendingCollectionSection, submitCollectedWriting]);
 
   useEffect(() => {
     if (!collectionKey && flushedCollectionKey) setFlushedCollectionKey(null);
@@ -1198,18 +1383,7 @@ export function MockExamRunner() {
     if (!current) throw new Error('missing-mock-state');
     const sittingId = current.sitting.id;
     if (section === 'writing') {
-      if (!finalWritingBodyRef.current) {
-        finalWritingBodyRef.current = await writingBridgeRef.current?.finalize()
-          || { task1_text: '', task2_text: '' };
-      }
-      await apiRef.current.post(
-        `/api/mock-exams/sittings/${encodeURIComponent(sittingId)}/sections/writing/submit`,
-        finalWritingBodyRef.current,
-      );
-      // FR-007 (2): the exact text reached the server. A lost reply leaves this
-      // unset, so the outcome stays closed_unconfirmed instead of "submitted".
-      if (examRoomRef.current) flushSecuredRef.current.add('writing');
-      clearLocalDrafts(sittingId);
+      await postFinalWriting(sittingId);
       return;
     }
 
@@ -1242,7 +1416,7 @@ export function MockExamRunner() {
       );
       return domainResponse;
     });
-  }, [flushEmbed, loadState, requestPostTestCapture, user?.id]);
+  }, [flushEmbed, loadState, postFinalWriting, requestPostTestCapture, user?.id]);
 
   const submitSection = useCallback(async (section: Section, attempt = 0) => {
     if (submittingRef.current && attempt === 0) return;
@@ -1480,24 +1654,36 @@ export function MockExamRunner() {
       if (!bridge) return { unsaved: 1 };
       try { await bridge.flush(); result = { unsaved: 0 }; } catch { result = { unsaved: 1 }; }
     } else {
-      result = { unsaved: await requestEmbedFlush(section) };
+      result = { unsaved: await requestEmbedFlush(section, true) };
     }
     // FR-009 (HOLD on #2714): a collection that began while this flush was
     // waiting still refuses the exit, even when the flush itself succeeded.
     if (awaitingCollectionRef.current) throw new Error('mock-collection-in-progress');
     return result;
   }, [requestEmbedFlush]);
-  const submitOutcome = useMemo(() => (submitTrack ? {
-    section: submitTrack.section,
-    ...mockSubmitOutcome({
-      state,
+  const submitOutcome = useMemo(() => {
+    if (!submitTrack) return null;
+    const result = {
       section: submitTrack.section,
-      observed: observedSubmitRef.current.has(submitTrack.section),
-      finalFlushSecured: flushSecuredRef.current.has(submitTrack.section),
-      retries: submitTrack.retries,
-      error: submitTrack.error,
-    }),
-  } : null), [state, submitTrack]);
+      ...mockSubmitOutcome({
+        state,
+        section: submitTrack.section,
+        observed: observedSubmitRef.current.has(submitTrack.section),
+        finalFlushSecured: flushSecuredRef.current.has(submitTrack.section),
+        retries: submitTrack.retries,
+        error: submitTrack.error,
+      }),
+    };
+    // Out of retries while the connection is lost: the page sends once more by
+    // itself when it returns, so there is nothing for the learner to press yet.
+    return connectionLost && result.outcome === 'unconfirmed_manual'
+      ? { ...result, outcome: 'unconfirmed' as const, retry: true, waitingForConnection: true }
+      : result;
+  }, [connectionLost, state, submitTrack]);
+  // The submit sends the text read when it started, so the boxes stay locked
+  // until the server has it: words typed after that would be lost without a word.
+  const writingSubmitPending = submitOutcome?.section === 'writing'
+    && ['submitting', 'unconfirmed', 'unconfirmed_manual'].includes(submitOutcome.outcome);
   // FR-006: the Writing save request stays here; the room keeps the rhythm.
   const saveWriting = useCallback((body: { task1_text: string; task2_text: string }, opts: { keepalive?: boolean; signal?: AbortSignal }) => {
     const sittingId = currentSittingRef.current;
@@ -1538,6 +1724,7 @@ export function MockExamRunner() {
   // FR-001: the one branch, after every hook. Flag off: the code below is unchanged.
   if (examRoom) {
     return (
+      <Suspense fallback={<MockExamRunnerLoading />}>
       <MockExamRoom
         loading={status === 'initial-loading' || (!state && !fatal)}
         fatal={fatal}
@@ -1548,18 +1735,19 @@ export function MockExamRunner() {
         code={params.value?.code || null}
         ownerKey={user?.id || ''}
         connection={connection}
+        rereading={rereading}
         collecting={awaitingCollectionFlush}
         section={renderedSection}
         remaining={remaining}
         timerLive={Boolean(activeSection) && state?.sectionTimeLeftSeconds != null}
         frameSrc={frameSrc}
         frameRef={frameRef}
-        renderWriting={(onSaveStatus) => (state && renderedSection === 'writing' ? (
+        renderWriting={(onSaveStatus, MockWritingRoom) => (state && renderedSection === 'writing' ? (
           <MockWritingRoom
             key={`${state.sitting.id}:${user?.id || ''}`}
             state={state}
             ownerKey={user?.id || ''}
-            locked={awaitingCollectionFlush || (Boolean(activeSection) && state.sectionTimeLeftSeconds != null && remaining <= 0)}
+            locked={awaitingCollectionFlush || writingSubmitPending || (Boolean(activeSection) && state.sectionTimeLeftSeconds != null && remaining <= 0)}
             readOnly={!canWrite}
             register={registerWriting}
             saveWriting={saveWriting}
@@ -1595,6 +1783,7 @@ export function MockExamRunner() {
         frameQuestions={frameQuestions && frameQuestions.section === renderedSection ? frameQuestions.list : null}
         losesWork={writingLosesWork}
       />
+      </Suspense>
     );
   }
 

@@ -48,7 +48,7 @@ type AudioPlayerElement = HTMLElement & {
   mediaElement?: HTMLMediaElement;
   paused?: boolean;
 };
-type Result = {
+export type Result = {
   score: number | null; is_correct: boolean | null; correct_words: number | null; total_words: number | null;
   diff: any[]; user_text: string; listen_count: number | null; time_seconds: number | null;
   grading_version?: string; reference_sha256?: string | null; reference?: string;
@@ -65,14 +65,14 @@ type RetryWrongState = {
   error: string;
 };
 
-const MAX_RETRY_WRONG_ATTEMPTS = 5;
+export const MAX_RETRY_WRONG_ATTEMPTS = 5;
 
-function percentage(value: unknown) {
+export function percentage(value: unknown) {
   if (value == null) return '—';
   return `${Math.round((Number(value) || 0) * 100)}%`;
 }
 
-function cue(value: unknown) {
+export function cue(value: unknown) {
   const seconds = Number(value);
   if (!Number.isFinite(seconds)) return '';
   return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
@@ -134,7 +134,7 @@ function reportSection(selected: any, canonical: any) {
   return { ...selected, sentences: references };
 }
 
-function learnerDictationPolicyLabel(version: string) {
+export function learnerDictationPolicyLabel(version: string) {
   return version === LEXICAL_DICTATION_POLICY
     ? 'Dấu câu hiển thị không tính điểm'
     : 'Điểm đã lưu được giữ nguyên';
@@ -142,7 +142,7 @@ function learnerDictationPolicyLabel(version: string) {
 
 // Without per-sentence timing the player holds the whole passage. Say so, or
 // every sentence sounds like a repeat of the first one.
-function dictationListenHint(hasTiming: boolean, index: number, cueStart: number | null): string {
+export function dictationListenHint(hasTiming: boolean, index: number, cueStart: number | null): string {
   if (hasTiming) return 'Audio tự lặp đúng đoạn của câu hiện tại.';
   const startsAt = cueStart ? ` Phần này bắt đầu khoảng ${cue(cueStart)}.` : '';
   return `Audio phát cả đoạn, chưa tự cắt từng câu.${startsAt} Nghe hết câu ${index + 1} thì bấm dừng rồi gõ lại; sang câu sau, bấm phát để nghe tiếp từ chỗ vừa dừng.`;
@@ -156,9 +156,9 @@ function PreviousSentence({ index, sentences }: { index: number; sentences: Arra
   return <p className="dict-next-previous"><span>Câu cần chép nằm ngay sau câu {index}:</span> <q lang="en">{previous}</q></p>;
 }
 
-const DICTATION_ARIA_KEYSHORTCUTS = 'Alt+R Control+Enter Meta+Enter';
+export const DICTATION_ARIA_KEYSHORTCUTS = 'Alt+R Control+Enter Meta+Enter';
 
-function dictationShortcutHint(hasTiming: boolean, isMac: boolean): string {
+export function dictationShortcutHint(hasTiming: boolean, isMac: boolean): string {
   const replayKey = isMac ? '⌥+R' : 'Alt+R';
   const submitKey = isMac ? '⌘+Enter' : 'Ctrl+Enter';
   const replayLabel = hasTiming ? 'nghe lại câu' : 'phát/dừng';
@@ -184,7 +184,8 @@ function replayDictationAudio(player: AudioPlayerElement | null, hasTiming: bool
   }
 }
 
-export function ListeningDictationSession() {
+/** One dictation session: loading, answers, saving, receipts and the retry run; shared by both trees. */
+export function useListeningDictationSession() {
   const searchParams = useSearchParams();
   const { status, user } = useAuth();
   const [phase, setPhase] = useState<Phase>('loading');
@@ -907,25 +908,23 @@ export function ListeningDictationSession() {
     finally { if (sectionRunRef.current === run && accountRef.current === accountId) setFlagging(false); }
   }, [classItem, flagCategory, flagContext, flagIndex, flagNote, flagging, user?.id]);
 
-  if (retiredAttempt) return <CorePlayerRetiredNotice backHref={classItem ? '/course/assigned' : '/listening'} className="dict-next-shell" />;
-  if (phase === 'loading') return <main className="dict-next-shell"><p className="dict-next-state">Đang tải bài chép chính tả…</p></main>;
-  if (phase === 'error') {
-    if (cambridgeBlocked) {
-      return (
-        <main className="dict-next-shell">
-          <CambridgeCohortNotice
-            skill="listening"
-            backHref={classItem ? '/course/assigned' : '/listening'}
-            backLabel={classItem ? '← Về lớp của tôi' : '← Quay lại Listening'}
-          />
-        </main>
-      );
-    }
-    return <main className="dict-next-shell"><section className="dict-next-state is-error"><h1>Không mở được bài</h1><p>{error}</p><button type="button" onClick={() => { bootKeyRef.current = ''; if (user?.id) { const sequence = ++bootSequenceRef.current; setCambridgeBlocked(false); setPhase('loading'); void boot(sequence, user.id).catch((caught: any) => { if (bootSequenceRef.current === sequence) { if (isCambridgeCohortDeniedError(caught)) { setCambridgeBlocked(true); setPhase('error'); } else { setError(dictationErrorMessage(caught) || 'Không xác minh được dữ liệu.'); setPhase('error'); } } }); } }}>Thử lại</button></section></main>;
-  }
+  const retryBoot = () => {
+    bootKeyRef.current = ''; if (user?.id) { const sequence = ++bootSequenceRef.current; setCambridgeBlocked(false); setPhase('loading'); void boot(sequence, user.id).catch((caught: any) => { if (bootSequenceRef.current === sequence) { if (isCambridgeCohortDeniedError(caught)) { setCambridgeBlocked(true); setPhase('error'); } else { setError(dictationErrorMessage(caught) || 'Không xác minh được dữ liệu.'); setPhase('error'); } } }); }
+  };
+  const openSection = (item: any) => {
+    const reportId = bundle.completed_sections?.[item.section_num];
+    if (reportId && assignedDictationPath) window.location.assign(`${assignedDictationPath}&session_id=${encodeURIComponent(reportId)}`);
+    else void selectSection(item);
+  };
+  const openPicker = () => { audioRef.current?.pause?.(); setPhase('picker'); };
+  const resendPending = () => {
+    if (!pendingReceipt) return; try { persistReceipt(pendingReceipt, section); setError(''); void reconcile(pendingReceipt, section); } catch { setError('Vẫn chưa giữ được kết quả trên máy này nên chưa gửi đi. Hãy đóng tab khác đang mở bài này hoặc giải phóng bộ nhớ trình duyệt rồi thử lại.'); }
+  };
+  const openFlag = (index: number) => { setFlagIndex(index); setFlagCategory(''); setFlagNote(''); setFlagError(''); };
 
-  const visibleReport = report || clientReport(results, dictationTotalSeconds(results));
-  const opCounts = visibleReport.error_trends?.op_counts || {};
+  // Nothing to report before a section is open; a stored row without counts would throw here.
+  const visibleReport = phase === 'loading' || phase === 'error' ? null : report || clientReport(results, dictationTotalSeconds(results));
+  const opCounts = visibleReport?.error_trends?.op_counts || {};
   const canRestartSection = saveState === 'saved';
   const canRetryWrong = Boolean(
     attempt
@@ -948,6 +947,51 @@ export function ListeningDictationSession() {
   const retryShowResult = Boolean(retryResult && (!retryWrong?.editing || retryAttemptsExhausted));
   const retryPassedCount = retryWrong ? retryWrong.queue.filter((idx) => (retryWrong.latestGrades[idx]?.score ?? 0) >= 1).length : 0;
   const retryStillWrong = retryWrong ? retryWrong.queue.filter((idx) => (retryWrong.latestGrades[idx]?.score ?? 0) < 1) : [];
+  const restartSection = () => {
+    if (!canRestartSection) return; clearReceipt(section); if (params?.sessionId) { const url = new URL(window.location.href); url.searchParams.delete('session_id'); if (report?.test_id) url.searchParams.set('test_id', report.test_id); if (section.section_num) url.searchParams.set('section', String(section.section_num)); window.location.assign(url); } else selectSection(section);
+  };
+
+  return {
+    phase, retiredAttempt, error, cambridgeBlocked, bundle, section, attempt, params, sentenceIndex, answer,
+    setAnswer, results, grading, inlineError, setInlineError, saveState, flagIndex, setFlagIndex,
+    flagCategory, setFlagCategory, flagNote, setFlagNote, flagError, flagging, flagged, flagContext,
+    submitFlag, openFlag, retryWrong, setRetryWrong, isMac, attachAudio, classItem, assignedDictationPath,
+    retryBoot, openSection, openPicker, resendPending, restartSection, currentResult, timing, hints, grade,
+    resetCurrent, advance, handleTextareaKeyDown, onAnswerKey, startRetryWrong, exitRetryWrong,
+    gradeRetryWrong, resetRetryWrongCurrent, advanceRetryWrong, wrongSentenceIndices, report, visibleReport,
+    opCounts, canRestartSection, canRetryWrong, policyVersion, retryActiveIdx, retryTiming, retryHints,
+    retryResult, retryAttemptsExhausted, retryShowResult, retryPassedCount, retryStillWrong,
+  };
+}
+
+export function ListeningDictationSession() {
+  const {
+    phase, retiredAttempt, error, cambridgeBlocked, bundle, section, params, sentenceIndex, answer,
+    setAnswer, results, grading, inlineError, setInlineError, saveState, flagIndex, setFlagIndex,
+    flagCategory, setFlagCategory, flagNote, setFlagNote, flagError, flagging, flagged, flagContext,
+    submitFlag, openFlag, retryWrong, setRetryWrong, isMac, attachAudio, classItem, assignedDictationPath,
+    retryBoot, openSection, openPicker, resendPending, restartSection, currentResult, timing, hints, grade,
+    resetCurrent, advance, handleTextareaKeyDown, onAnswerKey, startRetryWrong, exitRetryWrong,
+    gradeRetryWrong, resetRetryWrongCurrent, advanceRetryWrong, wrongSentenceIndices, report, visibleReport,
+    opCounts, canRestartSection, canRetryWrong, policyVersion, retryActiveIdx, retryTiming, retryHints,
+    retryResult, retryAttemptsExhausted, retryShowResult, retryPassedCount, retryStillWrong,
+  } = useListeningDictationSession();
+  if (retiredAttempt) return <CorePlayerRetiredNotice backHref={classItem ? '/course/assigned' : '/listening'} className="dict-next-shell" />;
+  if (phase === 'loading') return <main className="dict-next-shell"><p className="dict-next-state">Đang tải bài chép chính tả…</p></main>;
+  if (phase === 'error') {
+    if (cambridgeBlocked) {
+      return (
+        <main className="dict-next-shell">
+          <CambridgeCohortNotice
+            skill="listening"
+            backHref={classItem ? '/course/assigned' : '/listening'}
+            backLabel={classItem ? '← Về lớp của tôi' : '← Quay lại Listening'}
+          />
+        </main>
+      );
+    }
+    return <main className="dict-next-shell"><section className="dict-next-state is-error"><h1>Không mở được bài</h1><p>{error}</p><button type="button" onClick={retryBoot}>Thử lại</button></section></main>;
+  }
 
   return <main className="dict-next-shell">
     <header className="dict-next-hero">
@@ -958,11 +1002,7 @@ export function ListeningDictationSession() {
       <ol aria-label="Ba bước luyện tập"><li>1 · Nghe</li><li>2 · Gõ lại</li><li>3 · Đối chiếu</li></ol>
     </header>
 
-    {phase === 'picker' ? <section className="dict-next-picker" aria-labelledby="pick-title"><h2 id="pick-title">Chọn section</h2><p>Mỗi section được lưu thành một phiên riêng.</p><div>{bundle.sections.map((item: any) => <button type="button" key={item.section_num} onClick={() => {
-        const reportId = bundle.completed_sections?.[item.section_num];
-        if (reportId && assignedDictationPath) window.location.assign(`${assignedDictationPath}&session_id=${encodeURIComponent(reportId)}`);
-        else void selectSection(item);
-      }}><strong>{item.title}{bundle.completed_sections?.[item.section_num] ? " · Đã nộp" : ""}</strong><span>{item.sentences.length} câu{item.cue_start != null ? ` · từ ${cue(item.cue_start)}` : ''}</span></button>)}</div></section> : null}
+    {phase === 'picker' ? <section className="dict-next-picker" aria-labelledby="pick-title"><h2 id="pick-title">Chọn section</h2><p>Mỗi section được lưu thành một phiên riêng.</p><div>{bundle.sections.map((item: any) => <button type="button" key={item.section_num} onClick={() => openSection(item)}><strong>{item.title}{bundle.completed_sections?.[item.section_num] ? " · Đã nộp" : ""}</strong><span>{item.sentences.length} câu{item.cue_start != null ? ` · từ ${cue(item.cue_start)}` : ''}</span></button>)}</div></section> : null}
 
     {phase === 'ready' && section ? <section className="dict-next-workspace" aria-label="Không gian chép chính tả">
       <div className="dict-next-progress"><div><strong>{section.title}</strong><span>Câu {sentenceIndex + 1} / {section.sentences.length}</span></div><div className="dict-next-dots" role="list" aria-label="Tiến độ câu">{section.sentences.map((_: string, index: number) => <span role="listitem" aria-label={`Câu ${index + 1}`} className={`${index === sentenceIndex ? 'is-current' : ''} ${results[index] ? ((results[index]!.score ?? -1) >= 1 ? 'is-perfect' : (results[index]!.score ?? -1) >= .5 ? 'is-partial' : 'is-low') : ''}`} key={index} />)}</div></div>
@@ -979,7 +1019,7 @@ export function ListeningDictationSession() {
         {currentResult ? <div className="dict-next-result"><strong>{percentage(currentResult.score)} · {currentResult.correct_words ?? '—'}/{currentResult.total_words ?? '—'} {policyVersion === LEXICAL_DICTATION_POLICY ? 'từ được chấm' : 'từ đúng (cách chấm cũ)'}</strong><p>Đối chiếu với transcript</p><DictationComparison grade={currentResult} /></div> : null}
         <div className="dict-next-actions">{!currentResult ? <button className="is-primary" type="button" disabled={grading} onClick={() => void grade()}>{grading ? 'Đang chấm…' : 'Kiểm tra câu'}</button> : <><button type="button" onClick={resetCurrent}>Thử lại</button><button className="is-primary" type="button" onClick={advance}>{sentenceIndex + 1 < section.sentences.length ? 'Câu tiếp theo →' : 'Xem tổng kết'}</button></>}</div>
       </div>
-      {bundle.sections.length > 1 ? <button className="dict-next-section-link" type="button" onClick={() => { audioRef.current?.pause?.(); setPhase('picker'); }}>Chọn section khác</button> : null}
+      {bundle.sections.length > 1 ? <button className="dict-next-section-link" type="button" onClick={openPicker}>Chọn section khác</button> : null}
     </section> : null}
 
     {phase === 'complete' && section && retryWrong?.stage === 'active' && retryActiveIdx != null ? <section className="dict-next-workspace" aria-label="Luyện lại câu sai">
@@ -1031,16 +1071,16 @@ export function ListeningDictationSession() {
 
     {phase === 'complete' && section && !retryWrong ? <section className="dict-next-complete" aria-live="polite">
       <div className="dict-next-complete-head"><div><p className="dict-next-eyebrow">TỔNG KẾT PHIÊN</p><h2>{section.title}</h2></div><span className={`dict-next-save is-${saveState}`}>{saveState === 'saved' ? '✓ Đã lưu & xác nhận' : saveState === 'saving' ? 'Đang xác nhận…' : '⚠ Chưa xác nhận lưu'}</span></div>
-      {saveState === 'pending' ? <div className="dict-next-recovery" role="alert"><strong>Kết quả chưa được xác nhận.</strong><p>{error || 'Kết quả vẫn được giữ trên máy này và có thể gửi lại an toàn, hệ thống sẽ không tính hai lần.'}</p><button type="button" onClick={() => { if (!pendingReceipt) return; try { persistReceipt(pendingReceipt, section); setError(''); void reconcile(pendingReceipt, section); } catch { setError('Vẫn chưa giữ được kết quả trên máy này nên chưa gửi đi. Hãy đóng tab khác đang mở bài này hoặc giải phóng bộ nhớ trình duyệt rồi thử lại.'); } }}>Gửi lại và xác nhận</button></div> : null}
+      {saveState === 'pending' ? <div className="dict-next-recovery" role="alert"><strong>Kết quả chưa được xác nhận.</strong><p>{error || 'Kết quả vẫn được giữ trên máy này và có thể gửi lại an toàn, hệ thống sẽ không tính hai lần.'}</p><button type="button" onClick={resendPending}>Gửi lại và xác nhận</button></div> : null}
       <div className="dict-next-stats"><article><span>Độ chính xác</span><strong>{percentage(visibleReport.accuracy)}</strong></article><article><span>Câu đúng hoàn toàn</span><strong>{visibleReport.correct_count ?? '—'}/{visibleReport.total_sentences ?? '—'}</strong></article><article><span>{policyVersion === LEXICAL_DICTATION_POLICY ? 'Từ đúng' : 'Từ đúng (cách chấm cũ)'}</span><strong>{visibleReport.correct_words ?? '—'}/{visibleReport.total_words ?? '—'}</strong></article><article><span>Thời gian</span><strong>{formatDictationTime(visibleReport.total_time_seconds)}</strong></article></div>
       <div className="dict-next-trends"><h3>Mẫu lỗi</h3><div><span>Thiếu <b>{opCounts.miss ?? '—'}</b></span><span>Sai <b>{opCounts.wrong ?? '—'}</b></span><span>Thừa <b>{opCounts.extra ?? '—'}</b></span></div>{topDictationWords(visibleReport.error_trends?.missed).length ? <p>Từ hay thiếu: {topDictationWords(visibleReport.error_trends.missed).map((item: any) => `${item.word} (${item.count})`).join(', ')}</p> : null}</div>
-      <div className="dict-next-review"><h3>Đối chiếu từng câu</h3>{section.sentences.map((sentence: string, index: number) => { const result = results[index] as any; return <article key={index}><header><strong>Câu {index + 1}</strong><span>{result ? `${percentage(result.score)} · ${result.correct_words ?? '—'}/${result.total_words ?? '—'}` : params?.sessionId ? 'Không có bằng chứng câu trong bản lưu' : 'Đang khôi phục từ máy chủ'}</span><button type="button" disabled={!flagContext(index) || flagged.has(index)} title={!flagContext(index) ? "Bản lưu thiếu thông tin nguồn để gửi báo lỗi cho câu này." : undefined} onClick={() => { setFlagIndex(index); setFlagCategory(''); setFlagNote(''); setFlagError(''); }}>{flagged.has(index) ? '✓ Đã báo lỗi' : '⚑ Báo lỗi'}</button></header>{result?.grading_version === LEXICAL_DICTATION_POLICY ? result.reference_segments ? <DictationComparison grade={result} /> : <p>Đang xác nhận nguyên văn và đối chiếu đã lưu từ máy chủ.</p> : <><p className="dict-next-reference"><span>Transcript</span>{sentence ?? 'Nguyên văn transcript không có trong bản lưu.'}</p>{result ? <><p className="dict-next-user-answer"><span>Bạn đã gõ</span>{result.user_text || '—'}</p><DictationComparison grade={result} /></> : null}</>}</article>; })}</div>
+      <div className="dict-next-review"><h3>Đối chiếu từng câu</h3>{section.sentences.map((sentence: string, index: number) => { const result = results[index] as any; return <article key={index}><header><strong>Câu {index + 1}</strong><span>{result ? `${percentage(result.score)} · ${result.correct_words ?? '—'}/${result.total_words ?? '—'}` : params?.sessionId ? 'Không có bằng chứng câu trong bản lưu' : 'Đang khôi phục từ máy chủ'}</span><button type="button" disabled={!flagContext(index) || flagged.has(index)} title={!flagContext(index) ? "Bản lưu thiếu thông tin nguồn để gửi báo lỗi cho câu này." : undefined} onClick={() => openFlag(index)}>{flagged.has(index) ? '✓ Đã báo lỗi' : '⚑ Báo lỗi'}</button></header>{result?.grading_version === LEXICAL_DICTATION_POLICY ? result.reference_segments ? <DictationComparison grade={result} /> : <p>Đang xác nhận nguyên văn và đối chiếu đã lưu từ máy chủ.</p> : <><p className="dict-next-reference"><span>Transcript</span>{sentence ?? 'Nguyên văn transcript không có trong bản lưu.'}</p>{result ? <><p className="dict-next-user-answer"><span>Bạn đã gõ</span>{result.user_text || '—'}</p><DictationComparison grade={result} /></> : null}</>}</article>; })}</div>
       {canRetryWrong ? <div className="dict-next-actions"><button className="is-primary" type="button" onClick={() => startRetryWrong(wrongSentenceIndices)}>Luyện lại {wrongSentenceIndices.length} câu còn sai</button></div> : null}
       {assignedDictationPath && saveState === 'saved' ? <div className="dict-next-actions">
         <a href="/course/assigned">Về lớp của tôi</a>
         <a href={assignedDictationPath}>Xem các phần chép chính tả</a>
       </div> : null}
-      {!classItem ? <div className="dict-next-actions"><button type="button" disabled={!canRestartSection || (!params?.testId && !report?.test_id)} onClick={() => { if (!canRestartSection) return; clearReceipt(section); if (params?.sessionId) { const url = new URL(window.location.href); url.searchParams.delete('session_id'); if (report?.test_id) url.searchParams.set('test_id', report.test_id); if (section.section_num) url.searchParams.set('section', String(section.section_num)); window.location.assign(url); } else selectSection(section); }}>Làm lại section</button>{bundle.sections.length > 1 ? <button type="button" onClick={() => setPhase('picker')}>Chọn section khác</button> : null}<a href="/listening">Về Listening</a></div> : null}
+      {!classItem ? <div className="dict-next-actions"><button type="button" disabled={!canRestartSection || (!params?.testId && !report?.test_id)} onClick={restartSection}>Làm lại section</button>{bundle.sections.length > 1 ? <button type="button" onClick={openPicker}>Chọn section khác</button> : null}<a href="/listening">Về Listening</a></div> : null}
     </section> : null}
 
     {flagIndex != null ? <div className="dict-next-modal" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target) setFlagIndex(null); }}><section role="dialog" aria-modal="true" aria-labelledby="flag-title"><h2 id="flag-title">Báo lỗi — câu {flagIndex + 1}</h2><p>Chọn loại lỗi hoặc mô tả cụ thể để đội nội dung kiểm tra.</p><p className="dict-next-reference"><span>Transcript đã lưu</span>{flagContext(flagIndex)?.reference}</p><div className="dict-next-flag-options">{[['audio_unclear', 'Audio khó nghe'], ['transcript_wrong', 'Transcript sai'], ['timing_wrong', 'Cắt đoạn sai']].map(([value, label]) => <button className={flagCategory === value ? 'is-selected' : ''} type="button" onClick={() => setFlagCategory(value)} key={value}>{label}</button>)}</div><textarea autoFocus aria-label="Mô tả lỗi" value={flagNote} onChange={(event) => setFlagNote(event.target.value)} placeholder="Mô tả thêm…" />{flagError ? <p role="alert" className="dict-next-inline-error">{flagError}</p> : null}<div className="dict-next-actions"><button type="button" onClick={() => setFlagIndex(null)}>Hủy</button><button className="is-primary" type="button" disabled={flagging} onClick={() => void submitFlag()}>{flagging ? 'Đang gửi…' : 'Gửi báo lỗi'}</button></div></section></div> : null}

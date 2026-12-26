@@ -1,7 +1,7 @@
 export type TodayState = 'learning' | 'first_day' | 'order_pending' | 'no_course';
 export type TodayBanner = 'expiring' | 'expired' | 'out_of_credits' | 'credits_upcoming';
 export type TodayResume = {
-  kind: 'speaking' | 'reading' | 'listening' | 'dictation';
+  kind: 'speaking' | 'reading' | 'listening' | 'dictation' | 'writing';
   title: string; href: string; progress: { done: number; total: number } | null;
 };
 export type TodayResult = { kind: 'writing' | 'speaking'; title: string; href: string; key: string; returnedAt: string };
@@ -71,6 +71,7 @@ export type Today = {
   orders: TodayOrder[];
   goal: TodayGoal | null;
   newResults: TodayResult[];
+  unseenKeys: string[];
   seenCursor: { seen_until: string; seen_key: string } | null;
   repeatError: TodayRepeatError | null;
   returning: TodayReturning | null;
@@ -83,6 +84,7 @@ export type CreditRow = { kind: 'online' | 'class' | 'total'; remaining: number;
 export function safePath(value: unknown): string | null;
 export function normalizeTodayResume(value: unknown): { resume: TodayResume[]; degraded: boolean } | null;
 export function normalizeToday(value: unknown): Today | null;
+export function mergeToday(shown: Today, fresh: Today): Today;
 export function todayCount(today: Today): number;
 export function headingCopy(name: string, count: number): string;
 export function todayHeading(today: Today): string;

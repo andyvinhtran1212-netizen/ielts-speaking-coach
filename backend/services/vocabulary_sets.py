@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from models.vocabulary_sets import SharedCard, SetOut, SessionOut, SessionBrief
 from services.srs import due_cutoff, update_srs
 from services.vocab_answer_forms import forms_pattern, is_accepted
+from services.vocab_speech_text import vocabulary_speech_text
 
 
 def is_review_due(next_review_at, cutoff: datetime | None = None) -> bool:
@@ -114,7 +115,8 @@ def study_items(cards, mode):
         if mode == "flashcards":
             prompt = expected
         elif mode == "cloze":
-            example = card.get("example") or ""
+            # Unwrap **bold** first: a mark left around the gap would show as raw text.
+            example = vocabulary_speech_text(card.get("example") or "")
             if not example or not pattern.search(example):
                 continue
             prompt = pattern.sub("____", example)

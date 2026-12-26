@@ -59,6 +59,27 @@ export function programmeAnswerFlushEntries(questions, answers) {
 }
 
 /**
+ * PROGRAMME-STALE-TAB-SUBMIT-1: of the answers on the page, only those the
+ * server is not known to hold. An answer merely loaded on open is left alone,
+ * so a tab opened earlier never writes it over a newer edit from another tab.
+ *
+ * `confirmed` holds, per question, the value the server last returned or
+ * acknowledged; the caller removes a question right before each write, so one
+ * in flight, refused or left without a reply counts as unconfirmed. A question
+ * in `everFailed` always goes again: a write whose reply was lost may still
+ * land on the server after a newer one.
+ *
+ * @param {Array<{q_num: number}>} questions
+ * @param {Record<number, string>} answers
+ * @param {ReadonlyMap<number, string>} confirmed
+ * @param {ReadonlySet<number>} everFailed
+ */
+export function programmeUnconfirmedEntries(questions, answers, confirmed, everFailed) {
+  return programmeAnswerFlushEntries(questions, answers)
+    .filter(({ qNum, value }) => everFailed.has(qNum) || confirmed.get(qNum) !== value);
+}
+
+/**
  * Keep the latest visible answer in synchronous browser storage until the
  * server confirms that exact value. This is the page-exit safety net for the
  * programme runner: a debounce timer or an in-flight PATCH may be interrupted
@@ -176,7 +197,98 @@ export function createProgrammeSaveStatusTracker() {
     failures.clear();
   }
 
-  return { begin, beginFlush, succeed, fail, finishFlush, reset, status };
+  /**
+   * A failed final flush does not say which answer was refused. Before a
+   * re-save, blame the given questions one by one so each success clears its own.
+   * @param {number[]} qNums
+   */
+  function splitFlushFailure(qNums) {
+    if (failures.delete('flush')) for (const qNum of qNums) failures.add(qNum);
+  }
+
+  /** Failed questions with no newer write in flight. @returns {number[]} */
+  function retryable() {
+    const busy = new Set(pending.values());
+    return busy.has('flush') ? [] : /** @type {number[]} */ ([...failures].filter((key) => key !== 'flush' && !busy.has(key)));
+  }
+
+  return { begin, beginFlush, succeed, fail, finishFlush, reset, status, splitFlushFailure, retryable };
+}
+
+/** PROGRAMME-FORM-ONLINE-RESAVE-1: waits between automatic re-saves; the length is the cap. */
+export const PROGRAMME_RESAVE_DELAYS_MS = Object.freeze([2000, 5000, 15000, 30000, 60000]);
+
+/**
+ * A refusal the server will repeat (bad value, closed attempt, signed out) is
+ * not worth an automatic re-save; a lost connection or a busy server is.
+ * @param {unknown} error
+ */
+export function isTransientSaveError(error) {
+  const status = Number(/** @type {{ status?: unknown } | null} */ (error)?.status) || 0;
+  return status === 0 || status === 408 || status === 429 || status >= 500;
+}
+
+/**
+ * When to re-save failed answers without a click: at once when the network
+ * comes back, otherwise after growing waits, and never more than
+ * `delays.length` times until something succeeds, the network returns or the
+ * learner presses the button. One timer at most, so repeated failures and a
+ * flapping network cannot stack re-saves. Offline, it waits for the network
+ * instead of spending tries.
+ *
+ * @param {{ delays: readonly number[], run: () => void, isOnline: () => boolean, onWaiting: (waiting: boolean) => void }} options
+ */
+export function createProgrammeResaveSchedule({ delays, run, isOnline, onWaiting }) {
+  let used = 0;
+  /** A failure that could work later is still open. */
+  let owed = false;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let timer = null;
+
+  function cancelTimer() {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  }
+
+  /** Nothing waits any more once a run starts; `failed` says so again if it books the next one. */
+  function start() {
+    onWaiting(false);
+    run();
+  }
+
+  /** A save failed and could work later. */
+  function failed() {
+    owed = true;
+    if (timer !== null) return;
+    if (!isOnline() || used >= delays.length) { onWaiting(false); return; }
+    timer = setTimeout(() => { timer = null; start(); }, delays[used]);
+    used += 1;
+    onWaiting(true);
+  }
+
+  /** Another answer got through while failures remain: the server answers again. */
+  function progress() {
+    if (!owed) return;
+    used = 0;
+    failed();
+  }
+
+  /** The network is back, or the learner pressed the button: start over, now. */
+  function runNow() {
+    cancelTimer();
+    used = 0;
+    start();
+  }
+
+  /** Nothing is left to re-save, or the page is going away. */
+  function stop() {
+    cancelTimer();
+    used = 0;
+    owed = false;
+    onWaiting(false);
+  }
+
+  return { failed, progress, runNow, stop };
 }
 
 /** @param {unknown} value */
@@ -223,27 +335,36 @@ export function planLegacyDraftMigration(legacy, serverAnswers) {
  *   unknown base, EXAMROOM-0066 FR-035 amendment 1 (c)). The current server
  *   value is never recorded as their base, so `planLocalCopyReplay` lists
  *   them under `ask` and never re-sends them without the learner's choice.
- * - A question the new copy already holds is skipped: that entry was written
- *   by the new path, after the legacy draft, and replay already handles it.
- * - The legacy key is removed only once the new key reads back with every
+ * - A question the new copy already holds with the same value is skipped. With
+ *   another value neither side is known to be newer (after a room rollback the
+ *   legacy draft is), so it goes to `conflict`: replay still handles the copy,
+ *   the legacy key keeps only these answers, and the learner is asked. That
+ *   holds even when the legacy answer equals the server's: the copy may be
+ *   about to replace it, and the legacy one may be what the learner went back to.
+ * - Otherwise the legacy key is removed only once the new key reads back with every
  *   answer to ask about, or when nothing differs. If the new write fails,
  *   the legacy key stays exactly as it was.
  *
  * @param {Storage | null | undefined} storage
  * @param {{ attemptId: string, ownerKey: string, ownedByCurrentUser: boolean, serverAnswers: Record<number | string, string | null | undefined>, surface?: string, now?: number }} input
- * @returns {{ ask: { qNum: number, local: string, saved: string }[], legacyCleared: boolean }}
+ * @returns {{ ask: { qNum: number, local: string, saved: string }[], conflict: { qNum: number, local: string, saved: string }[], legacyCleared: boolean }}
  */
 export function migrateLegacyProgrammeDraft(storage, {
   attemptId, ownerKey, ownedByCurrentUser, serverAnswers, surface = LISTENING_PRACTICE_SURFACE, now = Date.now(),
 }) {
-  if (!storage || !ownedByCurrentUser || !attemptId || !ownerKey) return { ask: [], legacyCleared: false };
+  if (!storage || !ownedByCurrentUser || !attemptId || !ownerKey) return { ask: [], conflict: [], legacyCleared: false };
   const legacy = createProgrammeAnswerDraftStore(storage, attemptId);
   const values = legacy.load();
-  if (!Object.keys(values).length) return { ask: [], legacyCleared: false };
+  if (!Object.keys(values).length) return { ask: [], conflict: [], legacyCleared: false };
   const scope = { surface, ownerKey, attemptKey: attemptId };
   const existing = readLocalCopy(storage, { ...scope, now });
-  const ask = planLegacyDraftMigration(values, serverAnswers).ask
-    .filter(({ qNum }) => !existing || !Object.prototype.hasOwnProperty.call(existing.answers, String(qNum)));
+  const held = (/** @type {number} */ qNum) => existing?.answers[String(qNum)];
+  const differing = planLegacyDraftMigration(values, serverAnswers).ask;
+  const ask = differing.filter(({ qNum }) => !held(qNum));
+  const conflict = Object.entries(values)
+    .map(([q, local]) => ({ qNum: Number(q), local, saved: answerText(serverAnswers?.[q]) }))
+    .filter(({ qNum, local }) => held(qNum) && held(qNum)?.value !== local)
+    .sort((a, b) => a.qNum - b.qNum);
   if (ask.length) {
     const written = writeLocalCopy(storage, {
       ...scope,
@@ -251,10 +372,32 @@ export function migrateLegacyProgrammeDraft(storage, {
       expiresAt: existing?.expiresAt ?? localCopyExpiry({ now }),
       now,
     });
-    if (!written) return { ask, legacyCleared: false };
+    if (!written) return { ask, conflict, legacyCleared: false };
   }
-  legacy.clear();
-  return { ask, legacyCleared: true };
+  if (!conflict.length) {
+    legacy.clear();
+    return { ask, conflict, legacyCleared: true };
+  }
+  const kept = new Set(conflict.map(({ qNum }) => qNum));
+  for (const [qNum, value] of Object.entries(values)) if (!kept.has(Number(qNum))) legacy.clearIfCurrent(Number(qNum), value);
+  return { ask, conflict, legacyCleared: false };
+}
+
+/**
+ * A newer explicit edit of this question is safe on this device (or on the
+ * server), so the legacy answer kept for it by a conflict is out of date: left
+ * behind, it would be sent over the newer one once the room is switched off.
+ * Only the `value` that was there at the time of the edit goes: an old page still
+ * open in another tab may have written a newer one since.
+ *
+ * @param {Storage | null | undefined} storage
+ * @param {string} attemptId
+ * @param {number} qNum
+ * @param {string | undefined} value
+ */
+export function retireLegacyAnswer(storage, attemptId, qNum, value) {
+  if (!storage || value === undefined) return;
+  createProgrammeAnswerDraftStore(storage, attemptId).clearIfCurrent(qNum, value);
 }
 
 /**

@@ -4,7 +4,7 @@
 // Holds neutral loading while viewport width is measuring on the client, shows FullTestPhoneBlock
 // when a full test opens below threshold, and optionally displays non-blocking FullTestNarrowNotice
 // if an active full-test attempt shrinks below threshold (FR-052).
-import type { ReactNode } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 
 import { fullTestEntryDecision } from '@/lib/full-test-device-gate.mjs';
 import { useFullTestGate } from '@/lib/use-full-test-gate';
@@ -25,6 +25,8 @@ export interface ExamEntryGateProps extends Omit<FullTestPhoneBlockProps, 'minWi
   measuring?: boolean;
   /** True for embedded mock iframes so outer container viewport width decides tablet vs phone. */
   preferOuterViewport?: boolean;
+  /** The page around the phone block, for a screen that has nothing around it yet: the room's own <main>. */
+  blockFrame?: ComponentType<{ children: ReactNode }>;
   /** Tests only: width override matching ExamRoomShell.viewportWidth. */
   viewportWidth?: number;
   children: ReactNode;
@@ -37,6 +39,7 @@ export function ExamEntryGate({
   loadingFallback = null,
   measuring = false,
   preferOuterViewport = false,
+  blockFrame: BlockFrame,
   viewportWidth,
   alreadyRunning = false,
   backHref,
@@ -71,7 +74,7 @@ export function ExamEntryGate({
   }
 
   if (!attemptActive && decision === 'blocked') {
-    return (
+    const block = (
       <FullTestPhoneBlock
         minWidth={gate.minViewportPx}
         alreadyRunning={alreadyRunning}
@@ -84,6 +87,7 @@ export function ExamEntryGate({
         viewportWidth={effectiveWidth}
       />
     );
+    return BlockFrame ? <BlockFrame>{block}</BlockFrame> : block;
   }
 
   return (

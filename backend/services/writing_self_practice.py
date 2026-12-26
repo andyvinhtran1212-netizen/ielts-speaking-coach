@@ -1499,6 +1499,33 @@ def fetch_self_practice_flags_by_essay_ids(essay_ids: list[str], *, db: Any = No
         return {}
 
 
+def fetch_self_practice_prompt_ids_by_essay_ids(essay_ids: list[str], *, db: Any = None) -> Optional[dict[str, str]]:
+    """{essay_id -> prompt_id} of self-practice essays; None when it could not be read.
+
+    None is not "{}": the prompt bank must hide its "Đã làm" column rather than
+    call every prompt unwritten.
+    """
+    if not essay_ids:
+        return {}
+    client = db or supabase_admin
+    try:
+        rows = (
+            client.table("writing_essays")
+            .select("id, is_self_practice, self_practice_prompt_id")
+            .in_("id", essay_ids)
+            .execute()
+        ).data or []
+    except Exception as exc:  # noqa: BLE001
+        if not is_missing_column_error(exc, "is_self_practice") and not is_missing_column_error(exc, "self_practice_prompt_id"):
+            logger.warning("[self-practice] batch prompt lookup failed: %s", exc)
+        return None
+    return {
+        str(r["id"]): str(r["self_practice_prompt_id"])
+        for r in rows
+        if r.get("id") and r.get("is_self_practice") and r.get("self_practice_prompt_id")
+    }
+
+
 def resolve_essay_retry_metadata_sync(
     essay_id: str,
     *,

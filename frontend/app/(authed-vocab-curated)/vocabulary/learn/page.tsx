@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 
+import { PracticeListSwitch } from '@/components/learner/practice-list/practice-list-switch';
+
 import { VocabCuratedHome } from './vocab-curated-home';
 
 export const metadata: Metadata = {
@@ -10,7 +12,7 @@ export const metadata: Metadata = {
 
 export default function VocabCuratedPage() {
   return (
-    <>
+    <PracticeListSwitch page="vocabulary-learn">
       {/* @ts-ignore custom element được đăng ký bởi AuthedShell. */}
       <aver-chrome active="vocabulary" />
       <main className="vc-shell">
@@ -25,6 +27,6 @@ export default function VocabCuratedPage() {
         </section>
         <VocabCuratedHome />
       </main>
-    </>
+    </PracticeListSwitch>
   );
 }

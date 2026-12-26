@@ -42,7 +42,7 @@ function ResumeBlock({ phase, owned, onRetry }: {
       <section className={styles.block} aria-label="Làm tiếp">
         <h2 className={styles.blockTitle}>Làm tiếp</h2>
         <Notice kind="warning" title="Chưa tải được bài đang làm" live="status"
-          action={<Button variant="secondary" size="sm" onClick={onRetry}>Thử lại</Button>} />
+          action={<Button variant="secondary" onClick={onRetry}>Thử lại</Button>} />
       </section>
     );
   }
@@ -61,7 +61,7 @@ function ResumeBlock({ phase, owned, onRetry }: {
                 {item.progress ? ` · ${item.progress.done} trên ${item.progress.total} phần` : ''}
               </span>
             </div>
-            <Button href={item.href} variant="secondary" size="sm">Làm tiếp</Button>
+            <Button href={item.href} variant="secondary">Làm tiếp</Button>
           </li>
         ))}
       </ul>

@@ -43,6 +43,13 @@ export function sourceCopy(source: string): string;
 export function resultCopy(result: SkillHubResult | null): string;
 export function vnDateCopy(value: unknown): string | null;
 export function catalogMetaCopy(group: SkillHubGroup): string;
+/** The v2 screens behind /speaking and /writing/dashboard, besides the hub. */
+export type SkillSubScreen =
+  | 'writing-bank' | 'writing-essays'
+  | 'speaking-full-test' | 'speaking-topics' | 'speaking-history';
+export function skillScreen(
+  skill: Skill, search: string | null | undefined, built?: readonly SkillSubScreen[],
+): 'hub' | 'classic' | SkillSubScreen;
 export function wantsClassicView(search: string): boolean;
 export function readingFallbackHref(search: string): string;
 export function hrefPath(href: string): string;

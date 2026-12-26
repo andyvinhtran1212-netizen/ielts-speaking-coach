@@ -484,7 +484,8 @@ class Settings(BaseSettings):
     # LIS-ANSWER-NUMBER-FORMS-1 (D-368) — Listening typed answers also match
     # across number words and digits ("fifteen" = "15"); LIS-ANSWER-FORMS-RULES-1
     # (D-376) rides the same flag (times, am/pm, titles, months, dates, money,
-    # units, hyphens; marked "answer_forms"). Applies to attempts
+    # units, hyphens; marked "answer_forms"; LIS-ANSWER-FORMS-RULES-2 adds phone digits,
+    # percent, unit names, full dates, marked "answer_forms_2"). Applies to attempts
     # checked or submitted while on; each graded row then records
     # "rules": ["number_forms"]. Old attempts are never re-marked. Default off;
     # turning it on per environment needs Andy's own approval line.
@@ -614,6 +615,12 @@ class Settings(BaseSettings):
     ROW_GROWTH_ALERT_INTERVAL_SECONDS: int = Field(default=86400, ge=3600)
     ROW_GROWTH_ALERT_STARTUP_DELAY_SECONDS: int = Field(default=600, ge=0)
     ROW_GROWTH_ALERT_THRESHOLD: int = Field(default=500, ge=1)
+    # Answer-bearing lesson content kept out of the public repo
+    # (services/private_content.py). The sync thread copies it from the private
+    # Storage bucket to local disk. AVER_CONTENT_DIR is for local work only: the
+    # backend/content folder of a private content repo checkout.
+    PRIVATE_CONTENT_SYNC_ENABLED: bool = True
+    AVER_CONTENT_DIR: str = ""
     WRITING_STUCK_JOB_TIMEOUT_SECONDS: int = 360        # standard tier
     WRITING_STUCK_JOB_TIMEOUT_DEEP_SECONDS: int = 600   # deep tier (3 passes)
     WRITING_GRADING_MAX_ATTEMPTS: int = 3

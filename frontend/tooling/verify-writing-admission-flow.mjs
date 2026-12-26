@@ -103,6 +103,10 @@ async function fixture(browser, options = {}) {
       }
       if (request.headers().authorization !== 'Bearer ' + TOKEN) state.unexpected.push('missing fixture bearer: ' + url.pathname);
       const secondPath = '/api/writing/my-assignments/' + SECOND;
+      if (options.second && url.pathname === secondPath && method === 'GET') {
+        return route.fulfill(json({ assignment: { ...assignment(), id: SECOND, name: 'Second assignment' }, draft: null,
+          timer: { ...timer(), status: 'pending', started_at: null, expires_at: null, time_remaining_seconds: null, is_expired: false } }));
+      }
       if (options.second && url.pathname === secondPath + '/entry' && method === 'GET') {
         return route.fulfill(json({ ...entry(), assignment_id: SECOND, kind: 'eligible', started: false,
           timer: { ...timer(), status: 'pending', started_at: null, expires_at: null, time_remaining_seconds: null, is_expired: false } }));
@@ -216,13 +220,18 @@ async function fixture(browser, options = {}) {
     await page.locator('#writing-submit-notice').filter({ hasText: text }).waitFor();
     await page.locator('#submit-modal').waitFor({ state: 'hidden' });
   };
+  // WRITING-TIMED-START-GUARD-1: an assignment whose clock has not started asks first, from the
+  // card and from a link alike. Nothing is sent before this press.
+  const question = () => page.locator('[data-timed-start-confirm]').waitFor();
+  const start = () => page.locator('[data-timed-start-confirm]').click();
+  const begin = async (card = button) => { await page.locator(card).click(); await start(); };
   const editor = () => page.locator('#modal-essay-textarea').waitFor({ state: 'visible' });
   // After an automatic submit the legacy modal closes. The exam-room branch (WF_EXAM_ROOM)
   // keeps its outcome panel "Bài của bạn đã được lưu và nộp." on screen instead (EXAMWRITE-0068 ui-states).
   const settled = () => process.env.WF_EXAM_ROOM
     ? page.getByText('Bài của bạn đã được lưu và nộp.').first().waitFor()
     : page.locator('#submit-modal').waitFor({ state: 'hidden' });
-  return { context, page, state, ready, notice, editor, settled, secondReady, releaseSecond };
+  return { context, page, state, ready, question, start, begin, notice, editor, settled, secondReady, releaseSecond };
 }
 
 const browser = await launch();
@@ -256,7 +265,7 @@ async function scenario(name, options, run) {
 }
 try {
   await scenario('normal start + autosave + reload restores draft without another A/B', {}, async f => {
-    await f.ready(); await f.page.locator(button).click(); await f.editor();
+    await f.ready(); await f.begin(); await f.editor();
     assert.equal(f.state.prepares.length, 1); assert.equal(f.state.executes.length, 1);
     assert.equal(new URL(f.page.url()).searchParams.get('assignment_id'), ASSIGNMENT);
     await f.page.locator('#modal-essay-textarea').fill(DRAFT);
@@ -269,14 +278,14 @@ try {
     assert.equal(f.state.reads, 1); assert.equal(f.state.prepares.length, 1); assert.equal(f.state.executes.length, 1);
   });
   await scenario('lost A ACK reload finds original command by nonce without preparing again', { loseA: true }, async f => {
-    await f.ready(); await f.page.locator(button).click(); await f.notice('Chưa xác nhận');
-    await f.page.reload(); await f.editor();
+    await f.ready(); await f.begin(); await f.notice('Chưa xác nhận');
+    await f.page.reload(); await f.start(); await f.editor();
     assert.equal(f.state.prepares.length, 1); assert.deepEqual(f.state.nonceReads, [f.state.prepares[0].launch_nonce]);
     assert.equal(f.state.executes.length, 1);
   });
   for (const rollback of [false, true]) {
     await scenario('lost B ACK reload reads bound command' + (rollback ? ' after flag rollback' : ''), { loseB: true }, async f => {
-      await f.ready(); await f.page.locator(button).click(); await f.notice('Chưa xác nhận');
+      await f.ready(); await f.begin(); await f.notice('Chưa xác nhận');
       if (rollback) f.state.enabled = false;
       await f.page.reload(); await f.editor();
       assert.equal(f.state.reads, 1); assert.equal(f.state.prepares.length, 1); assert.equal(f.state.executes.length, 1);
@@ -291,32 +300,35 @@ try {
     assert.equal(f.state.executes.length, 0);
   });
   await scenario('direct URL cannot mint intent; subsequent explicit click can', {}, async f => {
-    await f.ready('?assignment_id=' + ASSIGNMENT); await f.notice('Bấm Bắt đầu');
+    await f.ready('?tab=assignments&assignment_id=' + ASSIGNMENT); await f.question();
+    assert.equal(f.state.calls.some(call => call.method === 'POST' && call.path.startsWith(PATH)), false);
+    await f.page.locator('[data-timed-start-later]').click();
+    assert.equal(new URL(f.page.url()).search, '?tab=assignments');
     assert.equal(f.state.prepares.length, 0);
     assert.equal(await f.page.evaluate(key => sessionStorage.getItem(key), KEY), null);
-    await f.page.locator(button).click(); await f.editor();
+    await f.begin(); await f.editor();
     assert.equal(f.state.prepares.length, 1);
   });
   await scenario('legacy affinity blocks strict admission without redirect/start', { affinity: 'legacy' }, async f => {
-    await f.ready(); await f.page.locator(button).click(); await f.notice('không thuộc trình soạn');
+    await f.ready(); await f.begin(); await f.notice('không thuộc trình soạn');
     assert.equal(f.state.prepares.length, 0);
     assert.equal(new URL(f.page.url()).pathname, '/writing/dashboard');
   });
   await scenario('default OFF retains ordinary start path', { enabled: false }, async f => {
-    await f.ready(); await f.page.locator(button).click(); await f.editor();
+    await f.ready(); await f.begin(); await f.editor();
     assert.equal(f.state.legacy, 1); assert.equal(f.state.prepares.length, 0);
   });
   await scenario('terminal canonical recovery does not reopen editor', { loseB: true, terminal: true }, async f => {
-    await f.ready(); await f.page.locator(button).click(); await f.notice('Chưa xác nhận');
+    await f.ready(); await f.begin(); await f.notice('Chưa xác nhận');
     await f.page.reload(); await f.notice('Bài đã được nộp');
     assert.equal(f.state.reads, 1); assert.equal(f.state.executes.length, 1);
   });
   await scenario('closing a loading second assignment cannot save the first essay into it', { second: true }, async f => {
-    await f.ready(); await f.page.locator(button).click(); await f.editor();
+    await f.ready(); await f.begin(); await f.editor();
     await f.page.locator('#modal-essay-textarea').fill(DRAFT);
     await f.page.locator('#modal-save-status').waitFor({ state: 'visible' });
     await f.page.locator('#modal-close').click();
-    await f.page.locator('.assignment-card[data-assignment-id="' + SECOND + '"] .btn-start-assignment').click();
+    await f.begin('.assignment-card[data-assignment-id="' + SECOND + '"] .btn-start-assignment');
     await Promise.race([f.secondReady, new Promise((_, reject) => setTimeout(() => reject(Error('second prepare not reached')), 12000))]);
     await f.page.locator('#modal-close').click();
     f.releaseSecond();
@@ -327,7 +339,7 @@ try {
   });
   if (process.env.WF_EXAM_ROOM) {
     await scenario('exam room: opening a second assignment while a room is open is refused and keeps the first essay', { second: true }, async f => {
-      await f.ready(); await f.page.locator(button).click(); await f.editor();
+      await f.ready(); await f.begin(); await f.editor();
       await f.page.locator('#modal-essay-textarea').fill(DRAFT);
       await f.page.evaluate(id => document.querySelector('.assignment-card[data-assignment-id="' + id + '"] .btn-start-assignment').click(), SECOND);
       await f.page.locator('#writing-submit-notice').filter({ hasText: 'đang viết một bài khác' }).waitFor();
@@ -340,7 +352,7 @@ try {
   await scenario('expired canonical timer submits loaded draft, not the previous empty textarea', { expired: true, initialDraft: DRAFT }, async f => {
     await f.ready();
     const submitted = f.page.waitForResponse(response => new URL(response.url()).pathname === PATH + '/submit');
-    await f.page.locator(button).click(); await submitted;
+    await f.begin(); await submitted;
     await f.settled();
     assert.equal(f.state.submissions.length, 1);
     assert.equal(f.state.submissions[0].essay_text, DRAFT);
@@ -348,27 +360,31 @@ try {
   for (const loseFence of [false, true]) {
     await scenario('expired start command is fenced without a background job' + (loseFence ? ' and lost ACK recovers via GET' : ''),
       { expireCommand: true, loseFence }, async f => {
-        await f.ready(); await f.page.locator(button).click();
+        await f.ready(); await f.begin();
         await f.notice(loseFence ? 'Chưa xác nhận' : 'đã hết hạn và được khoá');
         const saved = JSON.parse(await f.page.evaluate(key => sessionStorage.getItem(key), KEY));
         assert.equal(saved.state, loseFence ? 'pending' : 'fenced');
-        await f.page.reload(); await f.notice('đã hết hạn và được khoá');
+        // A reload asks again and sends nothing by itself. A lost ACK is settled by the next press;
+        // a command already fenced stays as it is until the learner starts a new one.
+        await f.page.reload(); await f.question();
+        assert.equal(f.state.reads, 0);
+        if (loseFence) { await f.start(); await f.notice('đã hết hạn và được khoá'); }
         assert.equal(f.state.prepares.length, 1); assert.equal(f.state.executes.length, 1);
-        assert.equal(f.state.reconciles.length, 1); assert.equal(f.state.reads, 1);
+        assert.equal(f.state.reconciles.length, 1); assert.equal(f.state.reads, loseFence ? 1 : 0);
         const recovered = JSON.parse(await f.page.evaluate(key => sessionStorage.getItem(key), KEY));
         assert.equal(recovered.nonce, saved.nonce); assert.equal(recovered.state, 'fenced');
         assert.equal(f.state.startedAt, null); assert.equal(f.state.saves, 0);
       });
   }
   await scenario('lease expiration with live command stays pending without a retry loop', { expireLease: true }, async f => {
-    await f.ready(); await f.page.locator(button).click(); await f.notice('Bản nháp và mã yêu cầu được giữ nguyên');
+    await f.ready(); await f.begin(); await f.notice('Bản nháp và mã yêu cầu được giữ nguyên');
     assert.equal(f.state.prepares.length, 1); assert.equal(f.state.executes.length, 1); assert.equal(f.state.reconciles.length, 1);
     const saved = JSON.parse(await f.page.evaluate(key => sessionStorage.getItem(key), KEY));
     assert.equal(saved.state, 'pending'); assert.equal(f.state.startedAt, null);
   });
   for (const baseline of ['baseline_untracked', 'baseline_unclaimed']) {
     await scenario(baseline + ' explicit start, saved draft and reload preserve first clock', { baseline, initialDraft: DRAFT }, async f => {
-      await f.ready(); await f.page.locator(button).click(); await f.editor();
+      await f.ready(); await f.begin(); await f.editor();
       assert.equal(await f.page.locator('#modal-essay-textarea').inputValue(), DRAFT);
       const clock = f.state.startedAt;
       assert.ok(clock); assert.equal(f.state.baselineEntries[0].allow_start, true);
@@ -382,7 +398,7 @@ try {
     });
   }
   await scenario('baseline lost ACK recovers original nonce resume-only', { baseline: 'baseline_unclaimed', loseBaseline: true, initialDraft: DRAFT }, async f => {
-    await f.ready(); await f.page.locator(button).click(); await f.notice('Chưa xác nhận');
+    await f.ready(); await f.begin(); await f.notice('Chưa xác nhận');
     const before = JSON.parse(await f.page.evaluate(key => sessionStorage.getItem(key), KEY));
     assert.equal(before.state, 'pending'); assert.equal(before.kind, undefined);
     const clock = f.state.startedAt;
@@ -402,24 +418,24 @@ try {
     assert.equal(f.state.prepares.length, 0); assert.equal(await f.page.evaluate(key => sessionStorage.getItem(key), KEY), null);
   });
   await scenario('baseline fresh URL cannot start an untouched clock', { baseline: 'baseline_untracked', initialDraft: DRAFT }, async f => {
-    await f.ready('?assignment_id=' + ASSIGNMENT); await f.notice('Bấm Bắt đầu');
+    await f.ready('?assignment_id=' + ASSIGNMENT); await f.question();
     assert.equal(f.state.startedAt, null); assert.equal(f.state.baselineEntries.length, 0);
     assert.equal(await f.page.evaluate(key => sessionStorage.getItem(key), KEY), null);
-    await f.page.locator(button).click(); await f.editor();
+    await f.start(); await f.editor();
     assert.equal(f.state.baselineEntries.length, 1); assert.equal(f.state.baselineEntries[0].allow_start, true);
     assert.equal(await f.page.locator('#modal-essay-textarea').inputValue(), DRAFT);
   });
   await scenario('baseline request lost before commit requires another explicit action, not reload', {
     baseline: 'baseline_untracked', loseBaselineBeforeCommit: true, initialDraft: DRAFT,
   }, async f => {
-    await f.ready(); await f.page.locator(button).click(); await f.notice('Chưa xác nhận');
+    await f.ready(); await f.begin(); await f.notice('Chưa xác nhận');
     const before = JSON.parse(await f.page.evaluate(key => sessionStorage.getItem(key), KEY));
     assert.equal(f.state.startedAt, null);
-    await f.page.reload(); await f.notice('Bản nháp và mã yêu cầu được giữ nguyên');
-    assert.equal(f.state.startedAt, null); assert.equal(f.state.baselineEntries[1].allow_start, false);
-    await f.page.locator(button).click(); await f.editor();
-    assert.equal(f.state.baselineEntries[2].allow_start, true);
-    assert.equal(f.state.baselineEntries[2].launch_nonce, before.nonce);
+    await f.page.reload(); await f.question();
+    assert.equal(f.state.startedAt, null); assert.equal(f.state.baselineEntries.length, 1);
+    await f.start(); await f.editor();
+    assert.equal(f.state.baselineEntries[1].allow_start, true);
+    assert.equal(f.state.baselineEntries[1].launch_nonce, before.nonce);
     assert.equal(await f.page.locator('#modal-essay-textarea').inputValue(), DRAFT);
     assert.equal(f.state.prepares.length, 0);
   });
@@ -455,7 +471,7 @@ try {
     await scenario('lost A nonce recovers terminal source with command still ' + recoveredPhase, {
       loseA: true, terminalAfterA: true, recoveredPhase,
     }, async f => {
-      await f.ready(); await f.page.locator(button).click(); await f.notice('Chưa xác nhận');
+      await f.ready(); await f.begin(); await f.notice('Chưa xác nhận');
       const pending = JSON.parse(await f.page.evaluate(key => sessionStorage.getItem(key), KEY));
       assert.equal(pending.commandId, null);
       await f.page.reload(); await f.notice('Bài đã được nộp');
@@ -468,9 +484,9 @@ try {
     });
   }
   await scenario('nonce lookup failure preserves unknown command without preparing or baseline fallback', { loseA: true, lookupFailure: 503 }, async f => {
-    await f.ready(); await f.page.locator(button).click(); await f.notice('Chưa xác nhận');
+    await f.ready(); await f.begin(); await f.notice('Chưa xác nhận');
     const pending = await f.page.evaluate(key => sessionStorage.getItem(key), KEY);
-    await f.page.reload(); await f.notice('Chưa xác nhận');
+    await f.page.reload(); await f.start(); await f.notice('Chưa xác nhận');
     assert.equal(await f.page.evaluate(key => sessionStorage.getItem(key), KEY), pending);
     assert.equal(f.state.prepares.length, 1); assert.equal(f.state.executes.length, 0);
     assert.equal(f.state.baselineEntries.length, 0); assert.equal(f.state.nonceReads.length, 1);

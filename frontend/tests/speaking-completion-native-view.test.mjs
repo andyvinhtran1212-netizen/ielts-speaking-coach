@@ -31,6 +31,7 @@ function renderPhase(phase, { retryCount = 0, error = null } = {}, resultUrl = '
     return true;
   };
   const run = new Function('_getNativeFullTest', '_updateNativeView', '$', `
+    function _formatRejectedItem(item) { return item; }
     ${DEFINITIVE_CODES_SLICE}
     ${JS.slice(start, end)}
     return _setFullTestCompletionPhase;
@@ -210,6 +211,15 @@ describe('Full Test completion native view-model', () => {
   });
 });
 
+describe('leaving the exam room without a question (item 600)', () => {
+  test('only the phase confirmed by the server counts as handed in; every other phase takes it back', () => {
+    assert.equal(renderPhase('accepted').submitted, true);
+    assert.equal(renderPhase('sending').submitted, false);
+    assert.equal(renderPhase('error', { retryCount: 2 }).submitted, false);
+    assert.equal(renderPhase('error', { error: { rejected: [{ sessionId: 's1', questionId: 'q1', part: 1 }] } }).submitted, false);
+  });
+});
+
 describe('Full Test completion retry behavior', () => {
   test('double-click starts one retry chain and keeps a visible disabled busy action', async () => {
     let release;
@@ -221,6 +231,7 @@ describe('Full Test completion retry behavior', () => {
     assert.equal(second, undefined);
     assert.equal(harness.controller.retryCalls, 1);
     assert.deepEqual(harness.getModel(), {
+      submitted: false,
       eyebrowVisible: false,
       title: 'Đang gửi nốt bài thi…',
       description: 'Hãy giữ trang này mở cho tới khi máy chủ xác nhận đủ tất cả bản ghi.',

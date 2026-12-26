@@ -12,6 +12,9 @@
   font-family: var(--av2-font-sans, var(--av-font-sans));
 }
 
+/* In a new room the page around the block already has its own space above and below. */
+[data-legacy-room-root] > main > .block { margin-block: 0; }
+
 .notice {
   margin: 0;
 }

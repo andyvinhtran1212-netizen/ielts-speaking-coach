@@ -1566,3 +1566,30 @@ def test_error_detail_caps_at_7_longest_paths_under_500_chars_without_prose_leak
     worst_entries = worst_msg.removeprefix("Unsupported essay citations at ").split(", ")
     assert len(worst_entries) == 7
     assert all(e.endswith(":SRC0") for e in worst_entries)
+
+
+# ── WR-QUOTE-PROMPT-1: quotation marks are for verbatim excerpts only ──
+# The advice the prompt and repair now give must satisfy the unchanged guard.
+
+@pytest.mark.parametrize("quoted,unquoted", [
+    ("Từ 'reliable' hơi chung; 'dependable' phù hợp hơn.", "Từ 'reliable' hơi chung; dependable phù hợp hơn."),
+    ("Nâng cấp 'rarely practical' thành 'seldom viable'.", "Nâng cấp 'rarely practical' thành seldom viable."),
+    ("Lỗi 'comma splice' đã giảm so với bài trước.", "Lỗi comma splice đã giảm so với bài trước."),
+])
+def test_advice_without_quotes_passes_where_the_quoted_form_is_rejected(quoted, unquoted):
+    with pytest.raises(UngroundedWritingFeedbackError):
+        rt_validate(rt_feedback(lexicalResource=quoted))
+    report = rt_validate(rt_feedback(
+        lexicalResource=unquoted, sentenceStructureAnalysis={"current_essay_observation": unquoted}))
+    assert report.dropped == [] and report.warnings == []
+
+
+def test_repair_separates_unquoting_advice_from_false_credit():
+    text = UngroundedWritingFeedbackError([("overallBandScoreSummary", "dependable")]).repair_instruction()
+    advice, credit = text.split("(b)", 1)
+    assert "rewrite it without quotation marks" in advice
+    assert "removing the quotation marks is not a fix" in credit
+    assert "do not merely remove quotation marks" not in text
+    # The system instruction must not contradict the repair.
+    assert "evade this rule" not in grounding.GROUNDING_INSTRUCTION
+    assert "with or without quotation marks" in grounding.GROUNDING_INSTRUCTION

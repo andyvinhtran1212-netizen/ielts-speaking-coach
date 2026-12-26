@@ -1940,7 +1940,10 @@ describe('AdminEnrollments', () => {
 
     // Row A was removed from the "Đã báo chuyển" table while remaining selected -> keyboard focus moved to "Chi tiết đơn" heading instead of body!
     expect(screen.queryByRole('button', { name: 'AVER-AB12CD' })).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Chi tiết đơn' }));
+    // The move runs in an effect after the rows are drawn, so on a busy machine it can land just after the banner.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Chi tiết đơn' }));
+    });
 
     // Late resolution of #1's aborted loadDetail triggers 0 extra counts/list passes and does NOT clear the success banner.
     postActionDetail.resolve(detailsById[ORDER_1_ID]);
