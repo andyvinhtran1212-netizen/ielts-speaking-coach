@@ -39,6 +39,7 @@ from services import speaking_question_audio as sqa
 from routers.admin import require_admin
 from services.course_pronunciation_manifest import pronunciation_content_hash
 from services.quiz_service import (
+    course_question_as_shown,
     _course_rows_for_attempt,
     bank_has_mcq,
     course_admin_summary,
@@ -1231,6 +1232,7 @@ async def preview_course_bank(
     assessable_count = 0
     audio_count = 0
     for index, row in enumerate(rows):
+        row = course_question_as_shown(row)
         question_type = str(row.get("type") or "unknown")
         type_counts[question_type] = type_counts.get(question_type, 0) + 1
         counts_toward_mastery = row.get("counts_toward_mastery") is not False

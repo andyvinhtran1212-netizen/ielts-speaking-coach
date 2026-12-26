@@ -19,6 +19,8 @@ from ._common import (
     _assignment_item_for_review,
     _course_attempt_history,
     _is_course_quiz_question,
+    course_option_order,
+    course_question_as_shown,
     _recorded_next_action,
     _report_pages,
     course_completion_mode,
@@ -330,6 +332,12 @@ def course_answer_report(*, user_id: str, bank_id: str,
         # dùng cờ đã lưu — thà giữ nguyên còn hơn kết luận bừa.
         graded_ok = grade_attempt(a.get("answer_given"), correct)
         ok = bool(a.get("is_correct")) if graded_ok is None else graded_ok
+        # Graded on authored indexes above; shown in the learner's order below.
+        order = course_option_order(q)
+        if order is not None:
+            q = course_question_as_shown(q)
+            opts, correct = q["options"], q["answer"]
+            picked = order.index(picked) if picked in order else picked
         rows.append({
             "qid":       q.get("qid"),
             "item_key":  q.get("item_key"),
