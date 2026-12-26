@@ -58,7 +58,8 @@ function sandbox({ on, blob = null, slots = null, complete = async () => ({}), n
     var _ROOM_LEAVE_RESET_MS = 4000;
     var _playerGeneration = 1, _playerActive = true, _sessionId = 'sess';
     var _navigate = function () {};
-    var _recSubState = 'idle', _recordingDirty = false;
+    var _recSubState = 'idle', _recordingDirty = false, _p2EarlyStopDialogOpen = false;
+    var _currentState = 'prep', _recorder = null;
     var _recordedBlob = ${blob ? 'new Object()' : 'null'};
     var _sheet = ${slots ? JSON.stringify({ slots }) : 'null'};
     var _sheetSubmitting = false;
@@ -107,11 +108,16 @@ describe('flag off: every path is the old one', () => {
     assert.ok(!views.some(([s]) => s === 'dialog'));
   });
 
-  test('Full Test upload debt is left to the bridge\'s beforeunload, as before', () => {
-    const { api, log } = sandbox({ on: false, fullTest: { getSnapshot: () => ({ pendingCount: 0, retryCount: 1 }) } });
-    assert.equal(api.hasUnsent(), false);
-    assert.equal(api.canLeave('/speaking'), true);
-    assert.deepEqual(log, []);
+  test('flag off guards Full Test upload debt on in-page exit too (mục 543 / D-634)', () => {
+    const busy = sandbox({ on: false, confirm: () => false, fullTest: { getSnapshot: () => ({ pendingCount: 0, retryCount: 1 }) } });
+    assert.equal(busy.api.hasUnsent(), true);
+    assert.equal(busy.api.canLeave('/speaking'), false);
+    assert.equal(busy.log[0][0], 'confirm');
+
+    const done = sandbox({ on: false, fullTest: { getSnapshot: () => ({ pendingCount: 0, retryCount: 0 }), hasUnsavedAudio: () => false } });
+    assert.equal(done.api.hasUnsent(), false);
+    assert.equal(done.api.canLeave('/result'), true);
+    assert.deepEqual(done.log, []);
   });
 
   test('complete is called exactly as before (no options)', async () => {
@@ -287,7 +293,7 @@ describe('flag on: 401 stays in the page (FR-010)', () => {
       var _examRoomMode = ${on}, _roomMicState = 'unknown', _ROOM_LEVEL_MS = 200, _roomLevelTimer = null, _roomWriteRight = true;
       var _roomDialogKind = null, _roomLeaveHref = '', _roomLeaving = false, _roomConfirmed = false, _ROOM_LEAVE_RESET_MS = 4000;
       var _playerGeneration = 1, _playerActive = true, _sessionId = 'sess', _feedbackAudioUrl = null, _feedbackAudioIsBlob = false;
-      var _recSubState = 'idle', _recordingDirty = false, _sheet = null, _ftAllSessionIds = [], _testMode = null;
+      var _recSubState = 'idle', _recordingDirty = false, _currentState = 'completion', _p2EarlyStopDialogOpen = false, _sheet = null, _ftAllSessionIds = [], _testMode = null;
       var _p2PrepTimerId = null, _p2SpeakTimerId = null, window = {};
       function _stopAITts() {} function _cancelSpeech() {} function _stopWaveform() {} function _stopP2Timers() {}
       function $() { return null; } function _clearManagedEffect() {} function _showRecError() {}
@@ -427,7 +433,7 @@ describe('FR-010: 401 on a re-record, sign in on another tab, "Gửi lại bản
       var _examRoomMode = true, _roomMicState = 'unknown', _ROOM_LEVEL_MS = 200, _roomLevelTimer = null, _roomWriteRight = true;
       var _roomDialogKind = null, _roomLeaveHref = '', _roomLeaving = false, _roomConfirmed = false;
       var _ROOM_LEAVE_RESET_MS = 4000, _playerGeneration = 1, _playerActive = true, _sessionId = 'sess';
-      var _navigate = function () {}, _recordingDirty = false, _recordedBlob = null, _sheetSubmitting = false, _recSubState = 'idle';
+      var _navigate = function () {}, _recordingDirty = false, _recordedBlob = null, _sheetSubmitting = false, _recSubState = 'idle', _currentState = 'sheet', _p2EarlyStopDialogOpen = false;
       var _sheet = { slots: [{ state: 'saved', q: { id: 'q1' }, resp: { id: 'r-old' } }] };
       ${ROOM_BLOCK}
       function _hasUnsentWork() { return _roomUnsentCount() > 0; }

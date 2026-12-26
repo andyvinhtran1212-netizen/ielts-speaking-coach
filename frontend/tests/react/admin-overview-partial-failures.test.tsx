@@ -14,6 +14,13 @@ vi.mock('client-only', () => ({}));
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams('pane=content') }));
 vi.mock('@/components/admin-access-gate', () => ({ useAdminProfile: () => ({ id: 'admin-1' }) }));
 vi.mock('@/lib/admin-overview-api', () => api);
+vi.mock('@/lib/admin-error-logs-api', () => ({
+  getAdminErrorLogStats: vi.fn().mockResolvedValue({ backend_5xx_24h: { routes_affected: 0, severity: 'none', top_routes: [] } }),
+}));
+vi.mock('@/lib/admin-ai-api', () => ({
+  getAdminAiFailures1h: vi.fn().mockResolvedValue({ store_status: 'ok', by_provider_feature: [] }),
+  getAdminAiUsage1h: vi.fn().mockResolvedValue({ totals: { calls: 0 } }),
+}));
 
 import { AdminOverview, PARTIAL_FAILURE_COPY } from '@/app/(authed-admin)/(overview)/admin/admin-overview';
 

@@ -14,6 +14,8 @@
   flex: 1 1 auto;
   flex-wrap: wrap;
   align-items: center;
+  /* A notice stretched by a taller neighbour keeps its text beside the icon. */
+  align-self: flex-start;
   gap: var(--av2-space-3) var(--av2-space-6);
   min-width: 0;
 }

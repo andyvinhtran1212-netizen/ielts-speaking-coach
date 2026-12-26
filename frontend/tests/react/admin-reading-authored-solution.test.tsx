@@ -51,7 +51,7 @@ describe('admin inspector authored Reading solutions', () => {
       const steps = q10.getByRole('region', { name: 'Các bước giải' });
       expect(within(steps).getAllByRole('listitem').map((item) => item.textContent)).toEqual(
         canonical.q10.payload.solution.solution_steps.map((step) => step.instruction_vi));
-      expect(q10.getByText('coal', { selector: 'code' })).toBeTruthy();
+      expect(q10.getByText('bamboo', { selector: 'code' })).toBeTruthy();
       const mcq = within(view.container.querySelector('#q1') as HTMLElement);
       expect(mcq.getByText('B — ' + canonical.mcq.payload.solution.distractor_analysis[0].why_wrong_vi)).toBeTruthy();
     };

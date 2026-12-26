@@ -44,6 +44,7 @@ class Query:
     def __init__(self, db, table):
         self.db, self.name = db, table
         self.op, self.fields, self.values, self.filters = "select", "*", None, {}
+        self.in_filters = {}
         self.null_filters = set()
 
     def select(self, fields):
@@ -52,6 +53,10 @@ class Query:
 
     def eq(self, field, value):
         self.filters[field] = value
+        return self
+
+    def in_(self, field, values):
+        self.in_filters[field] = set(values)
         return self
 
     def is_(self, field, value):
@@ -107,6 +112,7 @@ class Query:
             assert self.values.keys() <= AUDIT_COLUMNS, "migration 099 has no detail column"
         rows = db.tables.setdefault(self.name, [])
         matches = [row for row in rows if all(_eq(row.get(k), v) for k, v in self.filters.items())
+                   and all(row.get(k) in vals for k, vals in self.in_filters.items())
                    and all(row.get(k) is None for k in self.null_filters)]
         if self.op == "select":
             if self.fields != "*":

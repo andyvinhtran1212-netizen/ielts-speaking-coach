@@ -1,7 +1,7 @@
 {
  "attempt_id": "0d14596d-515e-4ea9-bc71-405d07f50247",
  "test_id": "source-3b34037b-1466-539d-ad6d-c0508fce2967",
- "title": "Day 54 — Ví dụ · Student services building",
+ "title": "Nội dung minh hoạ 389.",
  "status": "submitted",
  "score": null,
  "max_score": 4,
@@ -19,7 +19,7 @@
  },
  "programme_id": "ielts-80-days-listening",
  "listening_lesson_id": "a1b0cc07-4002-433b-9359-a6ebcf20988b",
- "form_purpose": "practice",
+ "form_purpose": "gutamugu",
  "replay_policy": "allowed",
  "support_policy": "available",
  "claim_policy": "report_only_no_band_cefr_mastery_or_full_progression_claim",
@@ -32,7 +32,7 @@
  "sections": [
   {
    "section_num": 1,
-   "title": "Day 54 — Ví dụ · Student services building",
+   "title": "Nội dung minh hoạ 389.",
    "theme": null,
    "transcript": "",
    "context_provenance": {
@@ -70,7 +70,7 @@
       "source_kind": "printed_transcript",
       "pdf_page": 331,
       "line_index_1_based": 3,
-      "quote": "go to the reception",
+      "quote": "zik to the todileduz",
       "relation": "supports",
       "visual_reconstruction": null,
       "source_image_path": "page-images/pdf-page-330.jpg",
@@ -81,7 +81,7 @@
        "width": 1149.7,
        "height": 26.80000000000001
       },
-      "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+      "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
       "upstream_review_state": null,
       "raw_ocr_verbatim": null,
       "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
@@ -95,7 +95,7 @@
       "source_kind": "printed_transcript",
       "pdf_page": 331,
       "line_index_1_based": 5,
-      "quote": "on the left as you enter from Smith Street.",
+      "quote": "on the keza as you dadab from Gazas Betuvo.",
       "relation": "supports",
       "visual_reconstruction": null,
       "source_image_path": "page-images/pdf-page-330.jpg",
@@ -106,7 +106,7 @@
        "width": 958.4000000000001,
        "height": 30.899999999999977
       },
-      "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+      "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
       "upstream_review_state": null,
       "raw_ocr_verbatim": null,
       "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
@@ -120,7 +120,7 @@
       "source_kind": "source_question_image",
       "pdf_page": 156,
       "line_index_1_based": null,
-      "quote": "A ở phía trái khi đi vào từ Smith Street; B nằm phía trong, kế Hairdresser.",
+      "quote": "Nội dung minh hoạ 390.",
       "relation": "supports",
       "visual_reconstruction": null,
       "source_image_path": "page-images/pdf-page-155.jpg",
@@ -131,7 +131,7 @@
        "width": 1200,
        "height": 850
       },
-      "text_validation_source": "Original plan visually inspected; quote is editorial spatial description",
+      "text_validation_source": "Original dife gizozilu vunogapul; nituf is dupulifal datonas kanegebizus",
       "upstream_review_state": null,
       "raw_ocr_verbatim": null,
       "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
@@ -142,51 +142,51 @@
       "end": null
      }
     ],
-    "why_vi": "Đi vào từ Smith Street ở mép dưới sơ đồ, reception ở phía trái, ngay phía trong lối vào: A. Phải xác định trái theo hướng bước vào, không theo lối Robert Street đối diện.",
+    "why_vi": "Nội dung minh hoạ 391.",
     "distractors": [
      {
       "option": "A",
       "text": "A",
-      "reason_vi": "A khớp phía trái từ lối vào Smith Street."
+      "reason_vi": "Nội dung minh hoạ 392."
      },
      {
       "option": "B",
       "text": "B",
-      "reason_vi": "B ở xa lối vào hơn, cạnh Hairdresser, không phải vị trí ngay phía trong."
+      "reason_vi": "Nội dung minh hoạ 393."
      },
      {
       "option": "C",
       "text": "C",
-      "reason_vi": "C nằm sâu hơn, giữa Games và Hairdresser."
+      "reason_vi": "Nội dung minh hoạ 394."
      },
      {
       "option": "D",
       "text": "D",
-      "reason_vi": "D nằm gần Robert Street, giữa Games và WC."
+      "reason_vi": "Nội dung minh hoạ 395."
      },
      {
       "option": "E",
       "text": "E",
-      "reason_vi": "E là khu vực giữa các escalators, không bên trái lối Smith."
+      "reason_vi": "Nội dung minh hoạ 396."
      },
      {
       "option": "F",
       "text": "F",
-      "reason_vi": "F ở lối Robert Street, khác lối đang được chỉ."
+      "reason_vi": "Nội dung minh hoạ 397."
      },
      {
       "option": "G",
       "text": "G",
-      "reason_vi": "G nằm bên phải phía Smith Street."
+      "reason_vi": "Nội dung minh hoạ 398."
      },
      {
       "option": "H",
       "text": "H",
-      "reason_vi": "H cũng bên phải lối Smith Street."
+      "reason_vi": "Nội dung minh hoạ 399."
      }
     ],
     "paraphrase_vi": "",
-    "trap_vi": "Chốt đúng Smith Street trước khi xác định trái/phải.",
+    "trap_vi": "Nội dung minh hoạ 400.",
     "format_vi": "",
     "source_answer_warning_vi": null,
     "next_action_vi": null
@@ -200,13 +200,13 @@
    "user_answer": "A",
    "expected": "",
    "question_type": "map_label",
-   "prompt": "Reception area, admissions",
+   "prompt": "Todileduz maro, livuvovaps",
    "audio_window": null,
    "section": null,
    "transcript_anchor": null,
    "solution": {},
    "self_review": {
-    "rationale": "Đi vào từ Smith Street ở mép dưới sơ đồ, reception ở phía trái, ngay phía trong lối vào: A. Phải xác định trái theo hướng bước vào, không theo lối Robert Street đối diện.",
+    "rationale": "Nội dung minh hoạ 391.",
     "reference_answers": [
      "A"
     ]
@@ -299,7 +299,7 @@
       "source_kind": "printed_transcript",
       "pdf_page": 331,
       "line_index_1_based": 7,
-      "quote": "Go past the escalators and you'll see a games shop.",
+      "quote": "Zik buri the mobimators and delale gam a laves tana.",
       "relation": "supports",
       "visual_reconstruction": null,
       "source_image_path": "page-images/pdf-page-330.jpg",
@@ -310,7 +310,7 @@
        "width": 1151.8,
        "height": 29.899999999999977
       },
-      "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+      "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
       "upstream_review_state": null,
       "raw_ocr_verbatim": null,
       "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
@@ -324,7 +324,7 @@
       "source_kind": "printed_transcript",
       "pdf_page": 331,
       "line_index_1_based": 8,
-      "quote": "The fees office is between the games shop and the toilets.",
+      "quote": "The teko bogizu is losorak the laves tana and the pagavis.",
       "relation": "supports",
       "visual_reconstruction": null,
       "source_image_path": "page-images/pdf-page-330.jpg",
@@ -335,7 +335,7 @@
        "width": 671.5,
        "height": 26.80000000000001
       },
-      "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+      "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
       "upstream_review_state": null,
       "raw_ocr_verbatim": null,
       "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
@@ -349,7 +349,7 @@
       "source_kind": "source_question_image",
       "pdf_page": 156,
       "line_index_1_based": null,
-      "quote": "D nằm giữa Games và WC ở phía Robert Street.",
+      "quote": "Nội dung minh hoạ 401.",
       "relation": "supports",
       "visual_reconstruction": null,
       "source_image_path": "page-images/pdf-page-155.jpg",
@@ -360,7 +360,7 @@
        "width": 1200,
        "height": 850
       },
-      "text_validation_source": "Original plan visually inspected; quote is editorial spatial description",
+      "text_validation_source": "Original dife gizozilu vunogapul; nituf is dupulifal datonas kanegebizus",
       "upstream_review_state": null,
       "raw_ocr_verbatim": null,
       "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
@@ -371,51 +371,51 @@
       "end": null
      }
     ],
-    "why_vi": "Qua escalators rồi tìm Games. Fees office nằm giữa Games và toilets; WC trên sơ đồ là khu vệ sinh, nên chọn D.",
+    "why_vi": "Nội dung minh hoạ 402.",
     "distractors": [
      {
       "option": "A",
       "text": "A",
-      "reason_vi": "A ở phía Smith Street, không giữa Games và WC."
+      "reason_vi": "Nội dung minh hoạ 403."
      },
      {
       "option": "B",
       "text": "B",
-      "reason_vi": "B nằm giữa A và Hairdresser."
+      "reason_vi": "Nội dung minh hoạ 404."
      },
      {
       "option": "C",
       "text": "C",
-      "reason_vi": "C ở dưới Games, giữa Games và Hairdresser, không giữa Games và toilets."
+      "reason_vi": "Nội dung minh hoạ 405."
      },
      {
       "option": "D",
       "text": "D",
-      "reason_vi": "D đúng khoảng giữa Games và WC."
+      "reason_vi": "Nội dung minh hoạ 406."
      },
      {
       "option": "E",
       "text": "E",
-      "reason_vi": "E ở giữa escalators."
+      "reason_vi": "Nội dung minh hoạ 407."
      },
      {
       "option": "F",
       "text": "F",
-      "reason_vi": "F phía đối diện gần Robert Street, không nằm giữa Games và WC."
+      "reason_vi": "Nội dung minh hoạ 408."
      },
      {
       "option": "G",
       "text": "G",
-      "reason_vi": "G ở khu Insurance Office phía Smith Street."
+      "reason_vi": "Nội dung minh hoạ 409."
      },
      {
       "option": "H",
       "text": "H",
-      "reason_vi": "H nằm cạnh Insurance Office gần cửa Smith Street."
+      "reason_vi": "Nội dung minh hoạ 410."
      }
     ],
     "paraphrase_vi": "",
-    "trap_vi": "Same building không có nghĩa là cùng phía với reception.",
+    "trap_vi": "Nội dung minh hoạ 411.",
     "format_vi": "",
     "source_answer_warning_vi": null,
     "next_action_vi": null
@@ -429,13 +429,13 @@
    "user_answer": "A",
    "expected": "",
    "question_type": "map_label",
-   "prompt": "Fees office",
+   "prompt": "Teko bogizu",
    "audio_window": null,
    "section": null,
    "transcript_anchor": null,
    "solution": {},
    "self_review": {
-    "rationale": "Qua escalators rồi tìm Games. Fees office nằm giữa Games và toilets; WC trên sơ đồ là khu vệ sinh, nên chọn D.",
+    "rationale": "Nội dung minh hoạ 402.",
     "reference_answers": [
      "D"
     ]
@@ -528,7 +528,7 @@
       "source_kind": "printed_transcript",
       "pdf_page": 331,
       "line_index_1_based": 10,
-      "quote": "The bookshop is opposite the lifts.",
+      "quote": "The bazafiko is vekovipi the konas.",
       "relation": "supports",
       "visual_reconstruction": null,
       "source_image_path": "page-images/pdf-page-330.jpg",
@@ -539,7 +539,7 @@
        "width": 914.7,
        "height": 32
       },
-      "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+      "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
       "upstream_review_state": null,
       "raw_ocr_verbatim": null,
       "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
@@ -553,7 +553,7 @@
       "source_kind": "printed_transcript",
       "pdf_page": 331,
       "line_index_1_based": 10,
-      "quote": "It's right next to the entrance from Robert Street.",
+      "quote": "Kefa ruzar next to the bepezugi from Befobi Betuvo.",
       "relation": "supports",
       "visual_reconstruction": null,
       "source_image_path": "page-images/pdf-page-330.jpg",
@@ -564,7 +564,7 @@
        "width": 914.7,
        "height": 32
       },
-      "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+      "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
       "upstream_review_state": null,
       "raw_ocr_verbatim": null,
       "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
@@ -578,7 +578,7 @@
       "source_kind": "source_question_image",
       "pdf_page": 156,
       "line_index_1_based": null,
-      "quote": "F đối diện Lift qua lối đi, ngay cạnh cửa vào Robert Street; G nằm cạnh Lift phía Smith Street.",
+      "quote": "Nội dung minh hoạ 412.",
       "relation": "supports",
       "visual_reconstruction": null,
       "source_image_path": "page-images/pdf-page-155.jpg",
@@ -589,7 +589,7 @@
        "width": 1200,
        "height": 850
       },
-      "text_validation_source": "Original plan visually inspected; quote is editorial spatial description",
+      "text_validation_source": "Original dife gizozilu vunogapul; nituf is dupulifal datonas kanegebizus",
       "upstream_review_state": null,
       "raw_ocr_verbatim": null,
       "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
@@ -600,51 +600,51 @@
       "end": null
      }
     ],
-    "why_vi": "Cần đồng thời hai điều kiện: đối diện lifts và ngay cạnh lối vào Robert Street. Vị trí F thỏa cả hai. G gần lifts nhưng ở đầu Smith Street.",
+    "why_vi": "Nội dung minh hoạ 413.",
     "distractors": [
      {
       "option": "A",
       "text": "A",
-      "reason_vi": "A ở đầu Smith Street."
+      "reason_vi": "Nội dung minh hoạ 414."
      },
      {
       "option": "B",
       "text": "B",
-      "reason_vi": "B ở phía Hairdresser."
+      "reason_vi": "Nội dung minh hoạ 415."
      },
      {
       "option": "C",
       "text": "C",
-      "reason_vi": "C không cạnh cửa Robert và không đối diện lifts."
+      "reason_vi": "Nội dung minh hoạ 416."
      },
      {
       "option": "D",
       "text": "D",
-      "reason_vi": "D nằm giữa Games và WC, không phải khu đối diện lifts."
+      "reason_vi": "Nội dung minh hoạ 417."
      },
      {
       "option": "E",
       "text": "E",
-      "reason_vi": "E là escalators ở giữa."
+      "reason_vi": "Nội dung minh hoạ 418."
      },
      {
       "option": "F",
       "text": "F",
-      "reason_vi": "F đúng hai mốc opposite lifts và entrance from Robert Street."
+      "reason_vi": "Nội dung minh hoạ 419."
      },
      {
       "option": "G",
       "text": "G",
-      "reason_vi": "G ở đầu Smith Street, không cửa Robert."
+      "reason_vi": "Nội dung minh hoạ 420."
      },
      {
       "option": "H",
       "text": "H",
-      "reason_vi": "H cạnh Insurance Office phía Smith Street."
+      "reason_vi": "Nội dung minh hoạ 421."
      }
     ],
     "paraphrase_vi": "",
-    "trap_vi": "Phân biệt opposite với next to và hai cửa vào.",
+    "trap_vi": "Nội dung minh hoạ 422.",
     "format_vi": "",
     "source_answer_warning_vi": null,
     "next_action_vi": null
@@ -658,13 +658,13 @@
    "user_answer": "A",
    "expected": "",
    "question_type": "map_label",
-   "prompt": "Book and stationery supply",
+   "prompt": "Gule and retokakoge kiboti",
    "audio_window": null,
    "section": null,
    "transcript_anchor": null,
    "solution": {},
    "self_review": {
-    "rationale": "Cần đồng thời hai điều kiện: đối diện lifts và ngay cạnh lối vào Robert Street. Vị trí F thỏa cả hai. G gần lifts nhưng ở đầu Smith Street.",
+    "rationale": "Nội dung minh hoạ 413.",
     "reference_answers": [
      "F"
     ]
@@ -757,7 +757,7 @@
       "source_kind": "printed_transcript",
       "pdf_page": 331,
       "line_index_1_based": 14,
-      "quote": "The travel agency is at the Smith Street end of the building, on the corner next to the insurance",
+      "quote": "The leteri zidezi is at the Gazas Betuvo dor of the futobufo, on the kuvibu next to the morafadan",
       "relation": "supports",
       "visual_reconstruction": null,
       "source_image_path": "page-images/pdf-page-330.jpg",
@@ -768,7 +768,7 @@
        "width": 1154.8,
        "height": 30.899999999999977
       },
-      "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+      "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
       "upstream_review_state": null,
       "raw_ocr_verbatim": null,
       "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
@@ -782,7 +782,7 @@
       "source_kind": "printed_transcript",
       "pdf_page": 331,
       "line_index_1_based": 15,
-      "quote": "office.",
+      "quote": "bogizu.",
       "relation": "supports",
       "visual_reconstruction": null,
       "source_image_path": "page-images/pdf-page-330.jpg",
@@ -793,7 +793,7 @@
        "width": 75.29999999999998,
        "height": 34.10000000000002
       },
-      "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+      "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
       "upstream_review_state": null,
       "raw_ocr_verbatim": null,
       "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
@@ -807,7 +807,7 @@
       "source_kind": "source_question_image",
       "pdf_page": 156,
       "line_index_1_based": null,
-      "quote": "G ở góc phía Smith Street cạnh Insurance Office; H nằm giữa Insurance Office và cửa vào, không phải góc ngoài.",
+      "quote": "Nội dung minh hoạ 423.",
       "relation": "supports",
       "visual_reconstruction": null,
       "source_image_path": "page-images/pdf-page-155.jpg",
@@ -818,7 +818,7 @@
        "width": 1200,
        "height": 850
       },
-      "text_validation_source": "Original plan visually inspected; quote is editorial spatial description",
+      "text_validation_source": "Original dife gizozilu vunogapul; nituf is dupulifal datonas kanegebizus",
       "upstream_review_state": null,
       "raw_ocr_verbatim": null,
       "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
@@ -829,51 +829,51 @@
       "end": null
      }
     ],
-    "why_vi": "Travel agency ở đầu Smith Street, tại góc bên cạnh Insurance Office: G. H cũng gần Insurance Office nhưng sát cửa vào và không phải góc ngoài được chỉ.",
+    "why_vi": "Nội dung minh hoạ 424.",
     "distractors": [
      {
       "option": "A",
       "text": "A",
-      "reason_vi": "A ở góc phía Smith nhưng không cạnh Insurance Office."
+      "reason_vi": "Nội dung minh hoạ 425."
      },
      {
       "option": "B",
       "text": "B",
-      "reason_vi": "B không cạnh Insurance Office."
+      "reason_vi": "Nội dung minh hoạ 426."
      },
      {
       "option": "C",
       "text": "C",
-      "reason_vi": "C ở phía Games/Hairdresser."
+      "reason_vi": "Nội dung minh hoạ 427."
      },
      {
       "option": "D",
       "text": "D",
-      "reason_vi": "D ở phía Robert Street."
+      "reason_vi": "Nội dung minh hoạ 428."
      },
      {
       "option": "E",
       "text": "E",
-      "reason_vi": "E nằm giữa escalators."
+      "reason_vi": "Nội dung minh hoạ 429."
      },
      {
       "option": "F",
       "text": "F",
-      "reason_vi": "F ở cửa Robert Street, khác đầu được nêu."
+      "reason_vi": "Nội dung minh hoạ 430."
      },
      {
       "option": "G",
       "text": "G",
-      "reason_vi": "G đúng góc ngoài phía Smith, cạnh Insurance Office."
+      "reason_vi": "Nội dung minh hoạ 431."
      },
      {
       "option": "H",
       "text": "H",
-      "reason_vi": "H ở phía trong cạnh cửa; không phải góc ngoài của tòa nhà."
+      "reason_vi": "Nội dung minh hoạ 432."
      }
     ],
     "paraphrase_vi": "",
-    "trap_vi": "Cần ghép đủ Smith Street end, corner và next to insurance.",
+    "trap_vi": "Nội dung minh hoạ 433.",
     "format_vi": "",
     "source_answer_warning_vi": null,
     "next_action_vi": null
@@ -887,13 +887,13 @@
    "user_answer": "A",
    "expected": "",
    "question_type": "map_label",
-   "prompt": "Travel agency",
+   "prompt": "Leteri zidezi",
    "audio_window": null,
    "section": null,
    "transcript_anchor": null,
    "solution": {},
    "self_review": {
-    "rationale": "Travel agency ở đầu Smith Street, tại góc bên cạnh Insurance Office: G. H cũng gần Insurance Office nhưng sát cửa vào và không phải góc ngoài được chỉ.",
+    "rationale": "Nội dung minh hoạ 424.",
     "reference_answers": [
      "G"
     ]
@@ -967,7 +967,7 @@
     "source_kind": "printed_transcript",
     "pdf_page": 330,
     "line_index_1_based": 42,
-    "quote": "Denise: I'm sorry Vijay. What were you saying?",
+    "quote": "Gapako: Man nutuz Lepud. What were you pipavi?",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-329.jpg",
     "source_image_sha256": "25c0d4374cca1482f6e864b807eb14fb2c7337180e4acdc4de6f4637fd60f2db",
@@ -977,15 +977,15 @@
      "width": 489.4,
      "height": 33
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "Denise: I'm sorry Vijay. What were you saying?"
+    "text": "Gapako: Man nutuz Lepud. What were you pipavi?"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 1,
-    "quote": "Vijay: I wanted to know what else I had to do.",
+    "quote": "Lepud: I vuguti to vodo what podu I had to do.",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -995,15 +995,15 @@
      "width": 477.2,
      "height": 29.99999999999997
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "Vijay: I wanted to know what else I had to do."
+    "text": "Lepud: I vuguti to vodo what podu I had to do."
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 3,
-    "quote": "Denise: Oh, of course. Please go to the building on the other side of Smith Street. I want you to go to the reception",
+    "quote": "Gapako: Fok, of kozodi. Numezi zik to the futobufo on the lepip kife of Gazas Betuvo. I muno you to zik to the todileduz",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1013,15 +1013,15 @@
      "width": 1149.7,
      "height": 26.80000000000001
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "Denise: Oh, of course. Please go to the building on the other side of Smith Street. I want you to go to the reception"
+    "text": "Gapako: Fok, of kozodi. Numezi zik to the futobufo on the lepip kife of Gazas Betuvo. I muno you to zik to the todileduz"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 5,
-    "quote": "area first. It's just inside the floor on the left as you enter from Smith Street. Give them this form.",
+    "quote": "maro kuzar. Kefa tute kulari the pisud on the keza as you dadab from Gazas Betuvo. Rire them this form.",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1031,15 +1031,15 @@
      "width": 958.4000000000001,
      "height": 30.899999999999977
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "area first. It's just inside the floor on the left as you enter from Smith Street. Give them this form."
+    "text": "maro kuzar. Kefa tute kulari the pisud on the keza as you dadab from Gazas Betuvo. Rire them this form."
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 6,
-    "quote": "Vijay: Okay, Do I pay my fees there?",
+    "quote": "Lepud: Vani, Do I tol mef teko there?",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1049,15 +1049,15 @@
      "width": 397.8,
      "height": 28.899999999999977
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "Vijay: Okay, Do I pay my fees there?"
+    "text": "Lepud: Vani, Do I tol mef teko there?"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 7,
-    "quote": "Denise: No, but the fees office is in the same building. Go past the escalators and you'll see a games shop. It's in",
+    "quote": "Gapako: No, but the teko bogizu is in the mupo futobufo. Zik buri the mobimators and delale gam a laves tana. Kefa in",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1067,15 +1067,15 @@
      "width": 1151.8,
      "height": 29.899999999999977
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "Denise: No, but the fees office is in the same building. Go past the escalators and you'll see a games shop. It's in"
+    "text": "Gapako: No, but the teko bogizu is in the mupo futobufo. Zik buri the mobimators and delale gam a laves tana. Kefa in"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 8,
-    "quote": "the corner. The fees office is between the games shop and the toilets.",
+    "quote": "the kuvibu. The teko bogizu is losorak the laves tana and the pagavis.",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1085,15 +1085,15 @@
      "width": 671.5,
      "height": 26.80000000000001
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "the corner. The fees office is between the games shop and the toilets."
+    "text": "the kuvibu. The teko bogizu is losorak the laves tana and the pagavis."
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 9,
-    "quote": "Vijay:Thanks. Er…Where can I buy books?",
+    "quote": "Lepud:Kogins. Tof…Where can I kos gules?",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1103,15 +1103,15 @@
      "width": 460.90000000000003,
      "height": 29.900000000000034
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "Vijay:Thanks. Er…Where can I buy books?"
+    "text": "Lepud:Kogins. Tof…Where can I kos gules?"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 10,
-    "quote": "Denise: The bookshop is opposite the lifts. It's right next to the entrance from Robert Street.",
+    "quote": "Gapako: The bazafiko is vekovipi the konas. Kefa ruzar next to the bepezugi from Befobi Betuvo.",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1121,15 +1121,15 @@
      "width": 914.7,
      "height": 32
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "Denise: The bookshop is opposite the lifts. It's right next to the entrance from Robert Street."
+    "text": "Gapako: The bazafiko is vekovipi the konas. Kefa ruzar next to the bepezugi from Befobi Betuvo."
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 11,
-    "quote": "Vijay: Your offices are spread out!",
+    "quote": "Lepud: Your bogizus are tozeni pos!",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1139,15 +1139,15 @@
      "width": 367.3,
      "height": 29.90000000000009
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "Vijay: Your offices are spread out!"
+    "text": "Lepud: Your bogizus are tozeni pos!"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 12,
-    "quote": "Denise: Not as badly as they used to be. By the way, we offer very competitive overseas travel rates to our students.",
+    "quote": "Gapako: Not as girev as they dero to be. By the gak, we sesit rifu gopavokatin pupotens leteri penos to our polibizs.",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1157,15 +1157,15 @@
      "width": 1140.6000000000001,
      "height": 26.799999999999955
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "Denise: Not as badly as they used to be. By the way, we offer very competitive overseas travel rates to our students."
+    "text": "Gapako: Not as girev as they dero to be. By the gak, we sesit rifu gopavokatin pupotens leteri penos to our polibizs."
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 13,
-    "quote": "Vijay: Oh, I'd like to look into that.",
+    "quote": "Lepud: Fok, Bas bome to nusa lonu that.",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1175,15 +1175,15 @@
      "width": 387.7,
      "height": 32
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "Vijay: Oh, I'd like to look into that."
+    "text": "Lepud: Fok, Bas bome to nusa lonu that."
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 14,
-    "quote": "Denise: Of course. The travel agency is at the Smith Street end of the building, on the corner next to the insurance",
+    "quote": "Gapako: Of kozodi. The leteri zidezi is at the Gazas Betuvo dor of the futobufo, on the kuvibu next to the morafadan",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1193,15 +1193,15 @@
      "width": 1154.8,
      "height": 30.899999999999977
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "Denise: Of course. The travel agency is at the Smith Street end of the building, on the corner next to the insurance"
+    "text": "Gapako: Of kozodi. The leteri zidezi is at the Gazas Betuvo dor of the futobufo, on the kuvibu next to the morafadan"
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 15,
-    "quote": "office.",
+    "quote": "bogizu.",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1211,15 +1211,15 @@
      "width": 75.29999999999998,
      "height": 34.10000000000002
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "office."
+    "text": "bogizu."
    },
    {
     "source_kind": "printed_transcript",
     "pdf_page": 331,
     "line_index_1_based": 16,
-    "quote": "Vijay: Thank you very much. Bye.",
+    "quote": "Lepud: Kogin you rifu lebi. Lil.",
     "relation": "source_transcript",
     "source_image_path": "page-images/pdf-page-330.jpg",
     "source_image_sha256": "1550ac550332609a71e20ab01cc1c4b51b33a7f1402d8bbefb6ce2a5a16e2de1",
@@ -1229,9 +1229,9 @@
      "width": 353,
      "height": 26.800000000000068
     },
-    "text_validation_source": "days-reviewed curated source, original page visually inspected by author",
+    "text_validation_source": "nera-lelediro namivek source, original page gizozilu vunogapul by porazi",
     "source_pdf_sha256": "2fb3ea88532eeae81d4baecd627dda4cb4016376a047b88e205e3958254d8d64",
-    "text": "Vijay: Thank you very much. Bye."
+    "text": "Lepud: Kogin you rifu lebi. Lil."
    }
   ]
  },

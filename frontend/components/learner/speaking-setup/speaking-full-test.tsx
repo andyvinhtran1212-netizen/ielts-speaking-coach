@@ -18,20 +18,19 @@ import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
 import { CreditsEmptyNotice } from '@/components/ui/result/credits-empty-notice';
 import { TextField } from '@/components/ui/text-field';
+import { formatFullTestCreditNotice } from '@/lib/full-test-credits';
 import { createLearnerTabDrafts, type TabDraft } from '@/lib/learner-tab-drafts.mjs';
-import { creditsLine, normalizeSkillHub } from '@/lib/skill-hub-model.mjs';
 import { effectiveSpeakingPermissions, hasPermission } from '@/lib/speaking-copy.mjs';
+import { useFullTestCredits } from '@/lib/use-full-test-credits';
 import { useFullTestGate } from '@/lib/use-full-test-gate';
 import { av2FontClass } from '@/styles/av2/fonts';
 
 import { EMPTY_TOPICS, fillFullTestTopics, validFullTestDraft, type FullTestTopics } from './full-test-topics';
 import styles from './speaking-setup.module.css';
 import { StartFailureNotice } from './start-failure';
-import { speakingApiReady, useSpeakingStart } from './use-speaking-start';
+import { useSpeakingStart } from './use-speaking-start';
 
 const TITLE = 'Thi thử Speaking 3 Part';
-/** One credit per Part (LEARNERCORE-0063 FR-084). */
-const FULL_TEST_CREDITS = 3;
 const FIELDS = [
   { label: 'Part 1, chủ đề 1', placeholder: 'Để trống để lấy ngẫu nhiên' },
   { label: 'Part 1, chủ đề 2', placeholder: 'Để trống để lấy ngẫu nhiên' },
@@ -41,27 +40,6 @@ const FIELDS = [
 const MIC_COPY = { ...DEFAULT_MIC_CHECK_COPY, idleButton: { en: 'Thử micro 5 giây' } };
 
 type Draft = { topics: FullTestTopics };
-
-/** Credits left, only when this account's Speaking is metered; `null` = say nothing. */
-function useCreditsLeft(accountId: string): number | null {
-  const [left, setLeft] = useState<{ accountId: string; count: number | null } | null>(null);
-  useEffect(() => {
-    let live = true;
-    void (async () => {
-      let count: number | null = null;
-      try {
-        if (await speakingApiReady()) {
-          const raw = await window.api.get<unknown>('/api/student/skill-hub?skill=speaking');
-          const line = creditsLine(normalizeSkillHub(raw, 'speaking')?.credits ?? null, 'speaking');
-          count = line && line.kind !== 'not_metered' ? line.total : null;
-        }
-      } catch { /* The server still checks credits when the test starts. */ }
-      if (live) setLeft({ accountId, count });
-    })();
-    return () => { live = false; };
-  }, [accountId]);
-  return left?.accountId === accountId ? left.count : null;
-}
 
 async function topicTitles(part: 1 | 2): Promise<string[]> {
   const rows = await window.api.get<Array<{ title?: string }> | null>(`/topics?part=${part}`);
@@ -74,7 +52,7 @@ function Setup({ accountId }: { accountId: string }) {
   const [draftNote, setDraftNote] = useState('');
   const draft = useRef<TabDraft<Draft> | null>(null);
   const cancelMic = useRef<(() => void) | null>(null);
-  const credits = useCreditsLeft(accountId);
+  const credits = useFullTestCredits();
   const { busy, failure, start, discard } = useSpeakingStart(accountId);
 
   useEffect(() => {
@@ -119,7 +97,9 @@ function Setup({ accountId }: { accountId: string }) {
     });
   };
 
-  const short = credits !== null && credits < FULL_TEST_CREDITS;
+  const cost = credits ? formatFullTestCreditNotice(credits) : null;
+  // A start under way keeps its button, whatever a read on the way says.
+  const short = !busy && cost !== null && !cost.enough;
   return (
     <div className={styles.columns}>
       <div className={styles.stack}>
@@ -154,18 +134,19 @@ function Setup({ accountId }: { accountId: string }) {
         <h2 className={styles.subheading}>Trước khi bắt đầu</h2>
         <p className={styles.text}>Ngồi chỗ yên tĩnh, dùng tai nghe nếu có. Câu hỏi được đọc thành tiếng và chữ được ẩn như phòng thi thật.</p>
         <MicCheck copy={MIC_COPY} className={styles.mic} cancelRef={cancelMic} />
-        {credits === 0 ? (
-          <CreditsEmptyNotice accountHref="/account" live="status" draftNote="Bạn vẫn xem được kho bài và kết quả cũ." />
+        {short && credits?.metered && credits.balance === 0 ? (
+          <CreditsEmptyNotice source={credits.creditSource} accountHref="/account" live="status"
+            draftNote="Bạn vẫn xem được kho bài và kết quả cũ." />
         ) : short ? (
           <Notice kind="warning" title="Không đủ lượt chấm AI." live="status"
-            action={<Button href="/account" variant="secondary" size="sm">Xem khoá học và lượt AI</Button>}>
-            Bài thi này dùng {FULL_TEST_CREDITS} lượt, bạn còn {credits} lượt.
+            action={cost.linkHref
+              ? <Button href={cost.linkHref} variant="secondary" size="sm">{cost.linkLabel}</Button>
+              : undefined}>
+            {[cost.text, cost.sourceNote, cost.partHint].filter(Boolean).join(' ')}
           </Notice>
         ) : (
           <>
-            {credits !== null ? (
-              <p className={styles.note}>Dùng {FULL_TEST_CREDITS} lượt chấm AI. Bạn còn {credits} lượt.</p>
-            ) : null}
+            {cost ? <p className={styles.note}>{cost.text}</p> : null}
             <Button size="lg" onClick={begin} loading={busy} loadingLabel="Đang chuẩn bị…">Bắt đầu thi thử</Button>
           </>
         )}

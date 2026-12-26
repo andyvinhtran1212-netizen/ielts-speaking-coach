@@ -9,7 +9,7 @@ import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
 import './review-v2.css';
 
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 
 import { LearnerShell } from '@/components/ui/shell/learner-shell';
 import type { LearnerUser } from '@/components/ui/shell/account-menu';
@@ -23,6 +23,14 @@ export default function ReviewV2Frame({ learner, isAdmin, isInstructor = false, 
   isInstructor?: boolean;
   children: ReactNode;
 }) {
+  // The report dialog (feedback-widgets.js) opens on <body>, outside
+  // .av2-root; the font variables there keep it in the page's own font.
+  useEffect(() => {
+    const names = av2FontClass.split(/\s+/).filter(Boolean);
+    document.body.classList.add(...names);
+    return () => document.body.classList.remove(...names);
+  }, []);
+
   return (
     <ReviewV2Context.Provider value={REVIEW_V2_ON}>
       <div className={`av2-root rv2-root ${av2FontClass}`}>

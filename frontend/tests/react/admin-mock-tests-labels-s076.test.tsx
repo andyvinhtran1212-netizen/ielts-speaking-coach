@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const nav = vi.hoisted(() => ({
@@ -83,5 +83,25 @@ describe('K-D52-S076 AdminMockTests Vietnamese labels', () => {
     expect(await screen.findByText('Đề chưa được phát hành')).toBeTruthy();
     expect(screen.getByText('Publish đề trong tab Quản lý trước khi mở phòng thi trực tiếp.')).toBeTruthy();
     expect(screen.queryByText('Đề chưa được publish')).toBeNull();
+  });
+
+  it('shows localized stale-refresh banner without snapshot jargon (#138)', async () => {
+    vi.useFakeTimers();
+    try {
+      const get = vi.fn()
+        .mockResolvedValueOnce({ exams: [draftExam] })
+        .mockRejectedValueOnce(new Error('503'));
+      Object.defineProperty(window, 'api', { configurable: true, value: { get } });
+
+      render(<AdminMockTests />);
+      await act(async () => { await Promise.resolve(); });
+      expect(screen.getByText('MOCK-DRAFT')).toBeTruthy();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      expect(screen.getByText('Không làm mới được; đang giữ dữ liệu đã tải.')).toBeTruthy();
+      expect(screen.queryByText('Không làm mới được; đang giữ snapshot cũ.')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

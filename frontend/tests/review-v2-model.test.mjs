@@ -11,6 +11,7 @@ import {
   noteSaveError,
   noteTooLong,
   onlyWrongFromSearch,
+  reviewNotesAvailable,
   reviewV2Enabled,
   withOnlyWrong,
 } from '../lib/review-v2-model.mjs';
@@ -46,8 +47,16 @@ describe('FR-107 wire shapes', () => {
   it('says why a save failed', () => {
     assert.equal(noteSaveError({ status: 422, detail: { error: 'note_too_long', message: 'Ghi chú tối đa 500 ký tự.' } }),
       'Ghi chú tối đa 500 ký tự.');
+    assert.equal(noteSaveError({ status: 409, detail: { error: 'review_notes_unavailable' } }),
+      'Ghi chú tạm chưa dùng được.');
     assert.equal(noteSaveError({ status: 401 }), 'Phiên đăng nhập đã hết. Đăng nhập lại để lưu ghi chú.');
     assert.equal(noteSaveError(new Error('network')), 'Chưa lưu được ghi chú. Thử lại sau.');
+  });
+  it('treats missing available as true and explicit false as off (REVIEW-NOTES-UNAVAILABLE-1, #106)', () => {
+    assert.equal(reviewNotesAvailable({ notes: [], available: false }), false);
+    assert.equal(reviewNotesAvailable({ available: false }), false);
+    assert.equal(reviewNotesAvailable({ notes: [], available: true }), true);
+    assert.equal(reviewNotesAvailable({ notes: [] }), true);
   });
 });
 

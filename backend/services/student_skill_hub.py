@@ -59,7 +59,9 @@ CATALOG_HREF = {
     "reading": "/reading/test",
 }
 HISTORY_HREF = {
-    "speaking": SPEAKING_ALL,
+    # `tab` opens the history screen of the new interface; a page without that
+    # screen ignores it and scrolls to its own #history section.
+    "speaking": "/speaking?tab=history#history",
     "writing": WRITING_ALL,
     "listening": "/listening/analytics",
     "reading": "/reading/test",
@@ -90,11 +92,6 @@ def _paged(build: Callable[[], Any]) -> List[Dict[str, Any]]:
         if len(batch) < _PAGE:
             return rows
         start += _PAGE
-
-
-def _student_ids(sb, user_id: str) -> List[str]:
-    return [str(r["id"]) for r in (
-        sb.table("students").select("id").eq("user_id", user_id).execute().data or [])]
 
 
 def _count(query) -> int:
@@ -153,6 +150,8 @@ _RESUME_KINDS = {"speaking": ("speaking",), "listening": ("listening", "dictatio
 
 
 def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, Any]]:
+    from services.reading_deadline import keep_published_attempts, submit_deadline_passed
+
     kinds = _RESUME_KINDS[skill]
     items: List[Tuple[datetime, Dict[str, Any]]] = []
     for kind, table, extra in today._RESUME_SOURCES:
@@ -167,9 +166,10 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
         )
         if table in today._RESUME_HAS_SITTING_ID:
             q = q.is_("sitting_id", "null")
+        fetch_limit = RESUME_LIMIT * 3 if kind != "speaking" else RESUME_LIMIT
         rows = (
             q.order("started_at", desc=True)
-            .limit(RESUME_LIMIT)
+            .limit(fetch_limit)
             .execute()
         ).data or []
         if kind == "speaking":
@@ -178,11 +178,25 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
                 items.append(_resume_row(kind, f"Speaking Part {part}" if part else "Speaking", r,
                                          today._launch("speaking", session_id=str(r["id"]))))
             continue
-        tests_table = "reading_tests" if kind == "reading" else "listening_tests"
         test_ids = sorted({str(r["test_id"]) for r in rows if r.get("test_id")})
-        titles, form_ids = (today._listening_titles_and_forms(sb, test_ids) if kind == "listening"
-                            else (today._titles(sb, tests_table, test_ids), frozenset()))
-        codes = today._reading_codes(sb, test_ids) if kind == "reading" else {}
+        tests_by_id = today._load_resume_tests(sb, kind, test_ids)
+        rows = keep_published_attempts(rows, tests_by_id)
+        if kind == "reading":
+            rows = [
+                r for r in rows
+                if not submit_deadline_passed(
+                    r, tests_by_id.get(str(r.get("test_id") or "")) or {}, now=now,
+                )
+            ]
+        titles = {tid: t.get("title") or "" for tid, t in tests_by_id.items()}
+        form_ids = (
+            frozenset(tid for tid, t in tests_by_id.items() if t.get("programme_id") in today._FORM_PROGRAMMES)
+            if kind == "listening" else frozenset()
+        )
+        codes = (
+            {tid: str(t["test_id"]) for tid, t in tests_by_id.items() if t.get("test_id")}
+            if kind == "reading" else {}
+        )
         for r in rows:
             test_id = str(r.get("test_id") or "")
             if not test_id:
@@ -213,7 +227,7 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
                 title = f"{label} · {name}" if name else label
             items.append(_resume_row(kind, title, r, href))
     if skill == "writing":
-        draft = _writing_draft(sb, user_id)
+        draft = today._writing_draft(sb, user_id)
         if draft:
             items.append(draft)
     epoch = datetime.min.replace(tzinfo=timezone.utc)
@@ -225,39 +239,6 @@ def _resume_row(kind: str, title: str, row: Dict[str, Any], href: str):
     started = today._parse_ts(row.get("started_at"))
     return started, {"kind": kind, "title": title, "state": "in_progress", "href": href,
                      "updated_at": today._iso(started) if started else None}
-
-
-def _writing_draft(sb, user_id: str):
-    """The newest unsubmitted Writing draft. Submit deletes the draft row
-    (routers/writing_student), so a row with words is unsubmitted."""
-    student_ids = _student_ids(sb, user_id)
-    if not student_ids:
-        return None
-    rows = (
-        sb.table("writing_drafts").select("assignment_id, word_count, updated_at")
-        .in_("student_id", student_ids).gt("word_count", 0)
-        .order("updated_at", desc=True).limit(1).execute()
-    ).data or []
-    if not rows or not rows[0].get("assignment_id"):
-        return None
-    draft = rows[0]
-    assignment_id = str(draft["assignment_id"])
-    title = "Bản nháp Writing"
-    assignment = (sb.table("writing_assignments").select("id, prompt_id, status")
-                  .eq("id", assignment_id).limit(1)
-                  .execute()).data or []
-    if not assignment or assignment[0].get("status") in ("submitted", "graded", "delivered"):
-        return None
-    prompt_id = assignment[0].get("prompt_id")
-    if prompt_id:
-        prompt = (sb.table("writing_prompts").select("title, task_type").eq("id", prompt_id)
-                  .limit(1).execute()).data or []
-        if prompt:
-            title = prompt[0].get("title") or today._TASK_LABELS.get(prompt[0].get("task_type"), title)
-    updated = today._parse_ts(draft.get("updated_at"))
-    href = f"/writing/dashboard?{urlencode({'view': 'all', 'assignment_id': assignment_id})}"
-    return updated, {"kind": "writing", "title": title, "state": "draft", "href": href,
-                     "updated_at": today._iso(updated) if updated else None}
 
 
 # ── submitted attempts (catalog `done`, least practised, history) ─────────────
@@ -279,14 +260,28 @@ def _attempts_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
             sb.table("sessions").select("id, part, mode, topic, full_test_attempt_id, completed_at")
             .eq("user_id", user_id).eq("status", "completed").is_("sitting_id", "null")
             .order("completed_at")))
+        full_tests: Dict[str, Dict[str, Any]] = {}
         for r in rows:
             group = _speaking_group(r)
-            if group:
-                key = (r.get("full_test_attempt_id") if group == "full_test" else r.get("topic")) or r["id"]
-                out.append({"group": group, "at": today._parse_ts(r.get("completed_at")), "key": str(key)})
+            if not group:
+                continue
+            at = today._parse_ts(r.get("completed_at"))
+            ft_id = r.get("full_test_attempt_id") if group == "full_test" else None
+            if ft_id:
+                key = str(ft_id)
+                prev = full_tests.get(key)
+                if prev is None:
+                    entry = {"group": group, "at": at, "key": key}
+                    full_tests[key] = entry
+                    out.append(entry)
+                elif at is not None and (prev["at"] is None or at > prev["at"]):
+                    prev["at"] = at
+            else:
+                key = (None if group == "full_test" else r.get("topic")) or r["id"]
+                out.append({"group": group, "at": at, "key": str(key)})
         return out
     if skill == "writing":
-        student_ids = _student_ids(sb, user_id)
+        student_ids = today._student_ids(sb, user_id)
         if not student_ids:
             return out
         from services.writing_self_practice import (
@@ -440,8 +435,14 @@ def _course_lesson_for(user_id: str, skill: str) -> Optional[Dict[str, Any]]:  #
     return None
 
 
-def _error_review_for(user_id: str, skill: str) -> Optional[Dict[str, Any]]:  # GOI-12 error book
-    return None
+def _error_review(repeat: Any) -> Optional[Dict[str, Any]]:
+    """The learner's top repeated grammar error, as Today's "Lỗi đang lặp lại"
+    counts it (``today._safe_repeat_error``), so the two pages never disagree."""
+    if not isinstance(repeat, dict) or not repeat.get("review_href"):
+        return None
+    return {"kind": "error_review", "title": f"Ôn lại: {repeat['label']}",
+            "why": f"Gặp ở {repeat['count']} trên {repeat['of']} bài gần đây",
+            "href": repeat["review_href"]}
 
 
 def _assigned_suggestions(rows: List[Dict[str, Any]], skill: str, now: datetime) -> List[Dict[str, Any]]:
@@ -582,7 +583,7 @@ def _history_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
     if skill == "speaking":
         return _speaking_history(sb, user_id)
     if skill == "writing":
-        student_ids = _student_ids(sb, user_id)
+        student_ids = today._student_ids(sb, user_id)
         if not student_ids:
             return []
         from services.writing_self_practice import (
@@ -607,7 +608,13 @@ def _history_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
             or []
         )
         rows = filter_committed_essays(raw_rows)[:HISTORY_LIMIT]
-        delivered = [str(r["id"]) for r in rows if r.get("status") == "delivered"]
+        # Fail-closed (#526): writing_essays already selects "*"; only explicit
+        # hide_subbands=False exposes band in history.
+        delivered = [
+            str(r["id"])
+            for r in rows
+            if r.get("status") == "delivered" and r.get("hide_subbands") is False
+        ]
         bands: Dict[str, float] = {}
         if delivered:
             for fb in (sb.table("writing_feedback_current").select("essay_id, overall_band_score")
@@ -709,6 +716,9 @@ async def get_skill_hub_concurrent(
         "attempts": lambda: _attempts_for(make_sb(), user_id, skill),
         "history": lambda: _history_for(make_sb(), user_id, skill),
     }
+    if skill == "speaking":  # the source is written per Speaking response only
+        parts["repeat_error"] = lambda: today._run_with_today_context(
+            make_sb(), now, lambda: today._safe_repeat_error(user_id))
     outcomes = await asyncio.gather(*(asyncio.to_thread(fn) for fn in parts.values()),
                                     return_exceptions=True)
     for outcome in outcomes:
@@ -769,7 +779,7 @@ def assemble_skill_hub(results: Dict[str, Any], *, user_id: str, skill: str,
     suggestions = build_suggestions(
         course_lesson=_course_lesson_for(user_id, skill),
         assigned=[] if assigned_stale else _assigned_suggestions(rows, skill, now),
-        error_review=_error_review_for(user_id, skill),
+        error_review=_error_review(results.get("repeat_error")),
         least_practised=(None if failed & {"groups", "attempts"}
                          else _least_practised(groups, attempts, now)),
     )

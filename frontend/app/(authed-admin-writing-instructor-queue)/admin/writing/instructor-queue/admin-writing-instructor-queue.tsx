@@ -20,8 +20,8 @@ type Banner = { kind: 'success' | 'warning' | 'error'; title: string; detail: st
 const POLL_INTERVAL_MS = 30_000;
 const VIEWS = [
   { id: 'all_active', label: 'Đang hoạt động', note: 'Chờ nhận + đang xử lý' },
-  { id: 'queued', label: 'Chờ nhận', note: 'FIFO chưa có người giữ' },
-  { id: 'my_claims', label: 'Bài của tôi', note: 'Đang claim hoặc đã sửa' },
+  { id: 'queued', label: 'Chờ nhận', note: 'Bài cũ nhất lên trước, chưa ai nhận' },
+  { id: 'my_claims', label: 'Bài của tôi', note: 'Đang chữa hoặc đã sửa' },
   { id: 'delivered', label: 'Đã trả', note: 'Lịch sử trả bài chỉ đọc' },
 ] as const;
 const STATUS_COPY: Record<Status, string> = { queued: 'Chờ nhận', claimed: 'Đang review', edited: 'Đã sửa · chờ trả', delivered: 'Đã trả', released: 'Đã thả' };
@@ -40,6 +40,12 @@ function writePending(value: Pending | null) {
   sessionStorage.setItem(storageKey(value.account), JSON.stringify(value));
 }
 function clearPending(account: string) { sessionStorage.removeItem(storageKey(account)); }
+function reportContractError(code: 'claim_ack' | 'release_ack' | 'readback_shape' | 'queue_shape' | 'row_shape') {
+  try {
+    (window as { aver?: { reportError?: (msg: string, extra?: Record<string, unknown>) => void } })
+      .aver?.reportError?.('instructor queue contract', { type: 'instructor_queue_contract', code });
+  } catch { /* telemetry must not interrupt queue recovery */ }
+}
 
 export function AdminWritingInstructorQueue() {
   const profile = useAdminProfile(); const router = useRouter(); const params = useSearchParams();
@@ -56,7 +62,7 @@ export function AdminWritingInstructorQueue() {
     if (!quiet) setLoading(true);
     try {
       const normalized = normalizeInstructorQueue(await window.api.get<unknown>(instructorQueuePath(view, account)));
-      if (!normalized) throw new Error('Hàng đợi trả dữ liệu sai contract.');
+      if (!normalized) { reportContractError('queue_shape'); throw new Error('Không đọc được hàng chờ (mã: queue_shape). Hãy tải lại trang.'); }
       if (request !== requestRef.current || accountRef.current !== account) return null;
       const next = { account, view, rows: normalized.rows as Row[], malformed: normalized.malformedCount, readAt: new Date().toISOString() };
       setSnapshot(next); setLoadError(null); return next;
@@ -68,40 +74,43 @@ export function AdminWritingInstructorQueue() {
     }
   }, [filters.view, profile.id]);
 
-  const reconcile = useCallback(async (operation: Pending, announce = true) => {
-    const account = profile.id; pendingRef.current = operation; setBusy(operation.reviewId); if (announce) setBanner({ kind: 'warning', title: 'Đang đối chiếu thao tác', detail: 'Chỉ đọc lại canonical state; không gửi lại POST.' });
+  const reconcile = useCallback(async (operation: Pending, announce = true, ackCode?: 'claim_ack' | 'release_ack') => {
+    const account = profile.id; pendingRef.current = operation; setBusy(operation.reviewId); if (announce) setBanner({ kind: 'warning', title: 'Đang đối chiếu thao tác', detail: 'Đang kiểm tra lại trên máy chủ, không gửi lại yêu cầu.' });
+    const ackSuffix = ackCode ? ` (mã: ${ackCode})` : '';
     try {
       const normalized = normalizeInstructorQueue(await window.api.get<unknown>(instructorReconcilePath(operation)));
-      if (!normalized) throw new Error('Canonical readback sai contract.');
+      if (!normalized) { reportContractError('readback_shape'); throw new Error('Không kiểm tra được kết quả (mã: readback_shape). Hãy tải lại trang.'); }
       if (accountRef.current !== account) return false;
       const row = findInstructorReview(normalized.rows, operation.reviewId) as Row | null;
       if (operation.action === 'claim') {
         const confirmed = claimReadback(row, account) as Row | null;
         if (confirmed) {
-          clearPending(account); pendingRef.current = null; setPending(null); setBanner({ kind: 'success', title: 'Đã xác nhận quyền giữ bài', detail: 'Đang mở workspace chấm từ essay canonical.' });
+          clearPending(account); pendingRef.current = null; setPending(null); setBanner({ kind: 'success', title: 'Đã xác nhận quyền giữ bài', detail: `Đang mở trang chữa bài.${ackSuffix}` });
           window.location.href = instructorGradeHref(confirmed.essayId, filters); return true;
         }
         if (row?.review.claimedBy && row.review.claimedBy !== account) {
-          clearPending(account); pendingRef.current = null; setPending(null); setBanner({ kind: 'warning', title: 'Bài đã thuộc instructor khác', detail: 'Không gửi lại claim. Hàng đợi sẽ được làm mới.' }); await loadQueue(); return false;
+          clearPending(account); pendingRef.current = null; setPending(null); setBanner({ kind: 'warning', title: 'Bài đã có người khác nhận', detail: `Không gửi lại yêu cầu nhận. Hàng chờ sẽ được tải lại.${ackSuffix}` }); await loadQueue(); return false;
         }
         if (row?.review.status === 'queued' && row.review.claimedBy === null) {
-          clearPending(account); pendingRef.current = null; setPending(null); setBanner({ kind: 'warning', title: 'Claim chưa được ghi nhận', detail: 'Canonical state vẫn là Chờ nhận. Bạn có thể claim lại từ hàng đợi đã làm mới.' }); await loadQueue(); return false;
+          clearPending(account); pendingRef.current = null; setPending(null); setBanner({ kind: 'warning', title: 'Chưa nhận được bài', detail: `Bài vẫn ở trạng thái Chờ nhận. Bạn có thể nhận lại.${ackSuffix}` }); await loadQueue(); return false;
         }
         if (['delivered', 'released'].includes(row?.review.status || '')) {
-          clearPending(account); pendingRef.current = null; setPending(null); setBanner({ kind: 'warning', title: 'Workflow đã đi tiếp', detail: 'Bài không còn ở trạng thái cần claim. Hàng đợi đã được làm mới theo canonical state.' }); await loadQueue(); return false;
+          clearPending(account); pendingRef.current = null; setPending(null); setBanner({ kind: 'warning', title: 'Bài đã sang bước khác', detail: `Bài không còn chờ nhận. Hàng chờ đã được tải lại.${ackSuffix}` }); await loadQueue(); return false;
         }
-        throw new Error('Backend chưa xác nhận bài thuộc quyền của tài khoản hiện tại.');
+        throw new Error(`Máy chủ chưa xác nhận bài thuộc về bạn.${ackSuffix}`);
       }
       const confirmed = releaseReadback(row) as Row | null;
       if (confirmed || (row?.review.claimedBy && row.review.claimedBy !== account)) {
-        clearPending(account); pendingRef.current = null; setPending(null); setReleaseTarget(null); setBanner({ kind: 'success', title: 'Đã xác nhận thả bài', detail: row?.review.claimedBy ? 'Bài hiện đã được instructor khác nhận.' : 'Bài đã trở về hàng chờ.' }); await loadQueue(); return true;
+        clearPending(account); pendingRef.current = null; setPending(null); setReleaseTarget(null); setBanner({ kind: 'success', title: 'Đã xác nhận thả bài', detail: `${row?.review.claimedBy ? 'Bài hiện đã được giáo viên khác nhận.' : 'Bài đã trở về hàng chờ.'}${ackSuffix}` }); await loadQueue(); return true;
       }
       if (['delivered', 'released'].includes(row?.review.status || '')) {
-        clearPending(account); pendingRef.current = null; setPending(null); setReleaseTarget(null); setBanner({ kind: 'warning', title: 'Workflow đã đi tiếp', detail: 'Bài đã rời lane đang review; không gửi lại release.' }); await loadQueue(); return true;
+        clearPending(account); pendingRef.current = null; setPending(null); setReleaseTarget(null); setBanner({ kind: 'warning', title: 'Bài đã sang bước khác', detail: `Bài không còn ở mục đang chữa; không gửi lại yêu cầu thả.${ackSuffix}` }); await loadQueue(); return true;
       }
-      throw new Error('Backend chưa xác nhận bài đã rời quyền sở hữu hiện tại.');
+      throw new Error(`Máy chủ chưa xác nhận bạn đã thả bài.${ackSuffix}`);
     } catch (caught) {
-      setBanner({ kind: 'error', title: 'Chưa đối chiếu được thao tác', detail: `${messageOf(caught)} Không bấm lại hành động; dùng “Đối chiếu lại”.` }); return false;
+      const msg = messageOf(caught);
+      const tail = ackSuffix && !msg.includes(ackSuffix) ? ackSuffix : '';
+      setBanner({ kind: 'error', title: 'Chưa đối chiếu được thao tác', detail: `${msg} Không bấm lại hành động; dùng “Đối chiếu lại”.${tail}` }); return false;
     } finally { setBusy(null); }
   }, [filters, loadQueue, profile.id]);
 
@@ -118,17 +127,29 @@ export function AdminWritingInstructorQueue() {
     start(); document.addEventListener('visibilitychange', visibility); return () => { stop(); document.removeEventListener('visibilitychange', visibility); };
   }, [loadQueue]);
 
+  const lastMalformedReportedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (current && current.malformed > 0 && lastMalformedReportedRef.current !== current.readAt) {
+      lastMalformedReportedRef.current = current.readAt;
+      reportContractError('row_shape');
+    }
+  }, [current]);
+
   const claim = async (row: Row) => {
     if (pendingRef.current) return;
     const operation: Pending = { account: profile.id, action: 'claim', reviewId: row.review.id, essayId: row.essayId, startedAt: new Date().toISOString() };
     pendingRef.current = operation; writePending(operation); setPending(operation); setBusy(row.review.id); setBanner(null);
     try {
       const raw = await window.api.post<unknown>(`/admin/instructor/reviews/${encodeURIComponent(row.review.id)}/claim`, {});
-      if (!normalizeClaimAck(raw, row.review.id, profile.id)) throw new Error('Claim ACK không khớp review, owner hoặc trạng thái mong đợi.');
+      if (!normalizeClaimAck(raw, row.review.id, profile.id)) {
+        reportContractError('claim_ack');
+        await reconcile(operation, false, 'claim_ack');
+        return;
+      }
       await reconcile(operation, false);
     } catch (caught) {
       const status = statusCodeOf(caught);
-      if (definitive(status)) { clearPending(profile.id); pendingRef.current = null; setPending(null); setBanner({ kind: 'error', title: 'Claim bị từ chối', detail: messageOf(caught) }); }
+      if (definitive(status)) { clearPending(profile.id); pendingRef.current = null; setPending(null); setBanner({ kind: 'error', title: 'Không nhận được bài', detail: messageOf(caught) }); }
       else await reconcile(operation, false);
     } finally { setBusy(null); }
   };
@@ -139,12 +160,16 @@ export function AdminWritingInstructorQueue() {
     pendingRef.current = operation; writePending(operation); setPending(operation); setBusy(row.review.id); setBanner(null);
     try {
       const raw = await window.api.post<unknown>(`/admin/instructor/reviews/${encodeURIComponent(row.review.id)}/release`, {});
-      if (!normalizeReleaseAck(raw, row.review.id)) throw new Error('Release ACK không khớp review hoặc trạng thái queued mong đợi.');
+      if (!normalizeReleaseAck(raw, row.review.id)) {
+        reportContractError('release_ack');
+        await reconcile(operation, false, 'release_ack');
+        return;
+      }
       await reconcile(operation, false);
     } catch (caught) {
       const status = statusCodeOf(caught);
       if (status === 403) await reconcile(operation, false);
-      else if (definitive(status)) { clearPending(profile.id); pendingRef.current = null; setPending(null); setReleaseTarget(null); setBanner({ kind: 'error', title: 'Release bị từ chối', detail: messageOf(caught) }); }
+      else if (definitive(status)) { clearPending(profile.id); pendingRef.current = null; setPending(null); setReleaseTarget(null); setBanner({ kind: 'error', title: 'Không thả được bài', detail: messageOf(caught) }); }
       else await reconcile(operation, false);
     } finally { setBusy(null); }
   };
@@ -153,20 +178,20 @@ export function AdminWritingInstructorQueue() {
   const rows = current?.rows || [];
   const mutationsBlocked = Boolean(busy || pending);
   return <main className="awi-shell">
-    <header className="awi-hero"><div><p className="awi-eyebrow">Writing · Human review lane</p><h1>Hàng chờ giáo viên</h1><p>Nhận bài theo FIFO, chỉnh feedback trong workspace và chỉ kết luận thao tác sau canonical readback.</p></div><div className="awi-hero__actions"><a className="adm-btn-secondary" href="/admin/writing">Writing workspace</a><button className="adm-btn-primary" type="button" disabled={loading || Boolean(busy)} onClick={refreshQueue}>{loading ? 'Đang làm mới…' : 'Làm mới canonical'}</button></div></header>
-    <section className="awi-flow" aria-label="Chu trình instructor"><div><span>01</span><strong>Claim atomic</strong><small>Một instructor giữ bài</small></div><i>→</i><div><span>02</span><strong>Review & chỉnh sửa</strong><small>Mở essay canonical</small></div><i>→</i><div><span>03</span><strong>Deliver có kiểm chứng</strong><small>Học viên mới nhìn thấy</small></div></section>
+    <header className="awi-hero"><div><p className="awi-eyebrow">Writing · Bài chờ giáo viên chữa</p><h1>Hàng chờ giáo viên</h1><p>Nhận bài theo thứ tự nộp, sửa nhận xét, rồi trả bài cho học viên.</p></div><div className="awi-hero__actions"><a className="adm-btn-secondary" href="/admin/writing">Về trang Writing</a><button className="adm-btn-primary" type="button" disabled={loading || Boolean(busy)} onClick={refreshQueue}>{loading ? 'Đang tải lại…' : 'Tải lại hàng chờ'}</button></div></header>
+    <section className="awi-flow" aria-label="Chu trình chữa bài"><div><span>01</span><strong>Nhận bài</strong><small>Mỗi bài một người chữa</small></div><i>→</i><div><span>02</span><strong>Sửa nhận xét</strong><small>Mở bài và chỉnh</small></div><i>→</i><div><span>03</span><strong>Trả bài</strong><small>Học viên thấy sau khi trả</small></div></section>
     {banner && <div className={`awi-banner is-${banner.kind}`} role={banner.kind === 'error' ? 'alert' : 'status'}><div><strong>{banner.title}</strong><span>{banner.detail}</span></div>{pending && <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={Boolean(busy)} onClick={() => void reconcile(pending)}>{busy ? 'Đang đối chiếu…' : 'Đối chiếu lại'}</button>}</div>}
-    {loadError && current && <div className="awi-banner is-warning" role="alert"><div><strong>Đang hiển thị snapshot cũ</strong><span>{loadError} · đọc lúc {formatDate(current.readAt)}</span></div></div>}
-    {current && current.malformed > 0 && <div className="awi-banner is-warning" role="alert"><div><strong>Dữ liệu bị loại</strong><span>{current.malformed} dòng sai contract không được hiển thị.</span></div></div>}
+    {loadError && current && <div className="awi-banner is-warning" role="alert"><div><strong>Đang hiện danh sách cũ, chưa tải lại được</strong><span>{loadError} · đọc lúc {formatDate(current.readAt)}</span></div></div>}
+    {current && current.malformed > 0 && <div className="awi-banner is-warning" role="alert"><div><strong>Dữ liệu bị loại</strong><span>Bỏ qua {current.malformed} dòng lỗi dữ liệu (mã: row_shape).</span></div></div>}
     <nav className="awi-tabs" aria-label="Bộ lọc hàng đợi">{VIEWS.map((item) => <button type="button" className={filters.view === item.id ? 'is-active' : ''} aria-current={filters.view === item.id ? 'page' : undefined} onClick={() => navigate(item.id)} disabled={Boolean(busy)} key={item.id}><span><strong>{item.label}</strong><small>{item.note}</small></span></button>)}</nav>
-    <section className="awi-workspace" aria-labelledby="awi-list-title"><header><div><p className="awi-eyebrow">Canonical queue snapshot</p><h2 id="awi-list-title">{VIEWS.find((item) => item.id === filters.view)?.label}</h2><p>{filters.view === 'delivered' ? 'Lịch sử đã trả; mở bài ở chế độ xem.' : 'Bài cũ nhất được ưu tiên trước. Poll tuần tự mỗi 30 giây và tạm dừng khi tab ẩn.'}</p></div><div className="awi-count"><strong>{rows.length}</strong><span>bài hiển thị</span></div></header>
-      {loading && !current ? <div className="awi-state" role="status"><span className="awi-spinner"/><strong>Đang đọc hàng đợi…</strong></div> : loadError && !current ? <div className="awi-state is-error" role="alert"><strong>Không tải được hàng đợi</strong><p>{loadError}</p><button className="adm-btn-secondary" type="button" onClick={refreshQueue}>Thử lại</button></div> : !rows.length ? <div className="awi-state"><strong>{filters.view === 'my_claims' ? 'Bạn chưa giữ bài nào' : filters.view === 'delivered' ? 'Chưa có bài đã trả' : 'Hàng đợi đang trống'}</strong><p>Snapshot canonical hiện không có bài ở lane này.</p></div> : <div className="awi-list">{rows.map((row) => <QueueRow row={row} adminId={profile.id} filters={filters} busy={busy === row.review.id} mutationsBlocked={mutationsBlocked} onClaim={() => void claim(row)} onRelease={() => { setBanner(dismissSuccessBanner); setReleaseTarget(row); }} key={row.review.id}/>)}</div>}
+    <section className="awi-workspace" aria-labelledby="awi-list-title"><header><div><p className="awi-eyebrow">Hàng chờ hiện tại</p><h2 id="awi-list-title">{VIEWS.find((item) => item.id === filters.view)?.label}</h2><p>{filters.view === 'delivered' ? 'Lịch sử đã trả; mở bài ở chế độ xem.' : 'Bài cũ nhất được ưu tiên trước. Tự tải lại mỗi 30 giây, tạm dừng khi bạn chuyển tab.'}</p></div><div className="awi-count"><strong>{rows.length}</strong><span>bài hiển thị</span></div></header>
+      {loading && !current ? <div className="awi-state" role="status"><span className="awi-spinner"/><strong>Đang đọc hàng chờ…</strong></div> : loadError && !current ? <div className="awi-state is-error" role="alert"><strong>Không tải được hàng chờ</strong><p>{loadError}</p><button className="adm-btn-secondary" type="button" onClick={refreshQueue}>Thử lại</button></div> : !rows.length ? <div className="awi-state"><strong>{filters.view === 'my_claims' ? 'Bạn chưa giữ bài nào' : filters.view === 'delivered' ? 'Chưa có bài đã trả' : 'Hàng chờ đang trống'}</strong><p>Không có bài nào ở mục này.</p></div> : <div className="awi-list">{rows.map((row) => <QueueRow row={row} adminId={profile.id} filters={filters} busy={busy === row.review.id} mutationsBlocked={mutationsBlocked} onClaim={() => void claim(row)} onRelease={() => { setBanner(dismissSuccessBanner); setReleaseTarget(row); }} key={row.review.id}/>)}</div>}
     </section>
-    <Dialog open={releaseTarget !== null} title="Thả bài về hàng chờ?" description="Quyền giữ bài của bạn sẽ được gỡ. Instructor khác có thể claim ngay sau đó." onClose={() => setReleaseTarget(null)} busy={Boolean(busy)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setReleaseTarget(null)} disabled={Boolean(busy)}>Giữ bài</button><button className="adm-btn-danger" type="button" onClick={() => void release()} disabled={Boolean(busy)}>{busy ? 'Đang đối chiếu…' : 'Xác nhận thả bài'}</button></>}><p className="awi-dialog-copy">Mọi chỉnh sửa đã lưu trong workspace vẫn được giữ. Thao tác chỉ được báo thành công sau khi đọc lại trạng thái canonical.</p></Dialog>
+    <Dialog open={releaseTarget !== null} title="Thả bài về hàng chờ?" description="Quyền giữ bài của bạn sẽ được gỡ. Giáo viên khác có thể nhận ngay sau đó." onClose={() => setReleaseTarget(null)} busy={Boolean(busy)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setReleaseTarget(null)} disabled={Boolean(busy)}>Giữ bài</button><button className="adm-btn-danger" type="button" onClick={() => void release()} disabled={Boolean(busy)}>{busy ? 'Đang đối chiếu…' : 'Xác nhận thả bài'}</button></>}><p className="awi-dialog-copy">Mọi chỉnh sửa đã lưu vẫn được giữ. Chỉ báo xong sau khi đã kiểm tra lại trên máy chủ.</p></Dialog>
   </main>;
 }
 
 function QueueRow({ row, adminId, filters, busy, mutationsBlocked, onClaim, onRelease }: { row: Row; adminId: string; filters: { view: string; embed: string; mocklane: string }; busy: boolean; mutationsBlocked: boolean; onClaim: () => void; onRelease: () => void }) {
   const mine = row.review.claimedBy === adminId; const activeMine = mine && ['claimed', 'edited'].includes(row.review.status); const locked = Boolean(row.review.claimedBy) && !mine;
-  return <article className={`awi-row${row.isOverdue ? ' is-overdue' : ''}`}><div className="awi-row__age"><span className={row.isOverdue ? 'is-overdue' : row.ageHours >= 24 ? 'is-warning' : ''}>{formatAge(row.ageHours)}</span><time>{formatDate(row.submittedAt)}</time></div><div className="awi-row__student"><strong>{row.studentEmail || 'Học viên chưa có email'}</strong><span>Level {row.studentLevel} · {TASK_COPY[row.taskType] || row.taskType}</span></div><div className="awi-row__status"><span className={`awi-status is-${row.review.status}`}>{STATUS_COPY[row.review.status]}</span>{locked && <small>Đang do instructor khác giữ</small>}{activeMine && <small>Bạn đang giữ bài này</small>}</div><div className="awi-row__actions">{row.review.status === 'queued' && <button className="adm-btn-primary" type="button" onClick={onClaim} disabled={mutationsBlocked}>{busy ? 'Đang đối chiếu…' : 'Claim & mở bài'}</button>}{activeMine && <><a className="adm-btn-primary" href={instructorGradeHref(row.essayId, filters)}>Mở workspace</a><button className="adm-btn-secondary" type="button" onClick={onRelease} disabled={mutationsBlocked}>Thả bài</button></>}{locked && <span className="awi-locked">Đã khóa</span>}{row.review.status === 'delivered' && <a className="adm-btn-secondary" href={instructorGradeHref(row.essayId, filters)}>Xem bài</a>}</div></article>;
+  return <article className={`awi-row${row.isOverdue ? ' is-overdue' : ''}`}><div className="awi-row__age"><span className={row.isOverdue ? 'is-overdue' : row.ageHours >= 24 ? 'is-warning' : ''}>{formatAge(row.ageHours)}</span><time>{formatDate(row.submittedAt)}</time></div><div className="awi-row__student"><strong>{row.studentEmail || 'Học viên chưa có email'}</strong><span>Level {row.studentLevel} · {TASK_COPY[row.taskType] || row.taskType}</span></div><div className="awi-row__status"><span className={`awi-status is-${row.review.status}`}>{STATUS_COPY[row.review.status]}</span>{locked && <small>Người khác đang chữa</small>}{activeMine && <small>Bạn đang giữ bài này</small>}</div><div className="awi-row__actions">{row.review.status === 'queued' && <button className="adm-btn-primary" type="button" onClick={onClaim} disabled={mutationsBlocked}>{busy ? 'Đang đối chiếu…' : 'Nhận bài và mở'}</button>}{activeMine && <><a className="adm-btn-primary" href={instructorGradeHref(row.essayId, filters)}>Mở trang chữa</a><button className="adm-btn-secondary" type="button" onClick={onRelease} disabled={mutationsBlocked}>Thả bài</button></>}{locked && <span className="awi-locked">Đã khóa</span>}{row.review.status === 'delivered' && <a className="adm-btn-secondary" href={instructorGradeHref(row.essayId, filters)}>Xem bài</a>}</div></article>;
 }

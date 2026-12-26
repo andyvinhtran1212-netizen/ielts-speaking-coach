@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from services.grammar_lesson_content import PRACTICE_ROOT, load_version
-from services.grammar_lesson_full_content import EXPECTED_LESSONS, _sha, load_full_package
+from services.grammar_lesson_full_content import EXPECTED_LESSONS, _sha, directory_reader, load_full_package
 
 
 def digest(raw: bytes) -> str:
@@ -93,7 +93,7 @@ def build(source_root: Path, author_roots: list[Path], review_path: Path, qmatri
         candidate=Path(directory)
         for name,raw in files.items():
             path=candidate/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(raw)
-        package=load_full_package(candidate,load_version('v2'))
+        package=load_full_package(directory_reader(candidate),load_version('v2'))
     if write:
         for name,raw in files.items():
             path=output/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(raw)

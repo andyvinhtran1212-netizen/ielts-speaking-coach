@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import copy
+import functools
 import hashlib
 import sys
+import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -11,28 +13,31 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import settings  # noqa: E402
+from practice_bank_samples import writing_batch  # noqa: E402
 from services.writing_image_access import image_path  # noqa: E402
 from scripts.import_writing_prompts import (  # noqa: E402
     ANALYSIS_CLEAR,
-    CONTENT_DIR,
     Store,
     apply_plan,
     assert_staging,
-    load_manifest,
     plan_import,
     run,
     summarize,
     validate_manifest,
 )
 
-MIGRATION_035 = Path(__file__).parent.parent / "migrations" / "035_writing_prompts_library.sql"
+# The real batches live in the private content repo; these charts are invented.
+_TEMP = tempfile.TemporaryDirectory(prefix="writing-batch-")
+CONTENT_DIR = Path(_TEMP.name)
+apply_plan, run, validate_manifest = (
+    functools.partial(f, root=CONTENT_DIR) for f in (apply_plan, run, validate_manifest))
 ORIGIN = settings.SUPABASE_URL.rstrip("/")
 BUCKET = settings.WRITING_IMAGES_BUCKET
 
 
 @pytest.fixture(scope="module")
 def manifest():
-    return load_manifest()
+    return writing_batch(CONTENT_DIR)
 
 
 class _Store:
@@ -90,54 +95,16 @@ def _live_copy(manifest):
     return rows, objects
 
 
-# ── Committed batch content ───────────────────────────────────────────
+# ── Validation ────────────────────────────────────────────────────────
 
-def test_committed_batch_is_valid(manifest):
+def test_complete_batch_is_valid(manifest):
     assert validate_manifest(manifest) == []
-
-
-def test_batch_has_the_approved_scope(manifest):
-    counts = {}
-    for item in manifest["items"]:
-        counts[item["task_type"]] = counts.get(item["task_type"], 0) + 1
-    assert counts == {"task2": 10, "task1_academic": 12, "task1_general": 6}
-
-
-def test_every_task1_academic_image_is_committed_and_used_once(manifest):
-    images = [i["image"] for i in manifest["items"] if i["task_type"] == "task1_academic"]
-    on_disk = sorted(p.name for p in (CONTENT_DIR / "images").glob("*.png"))
-    assert sorted(Path(i).name for i in images) == on_disk
-    assert len(set(images)) == 12
-
-
-def test_task2_replacements_keep_035_metadata_and_quote_the_seed(manifest):
-    seed_sql = MIGRATION_035.read_text(encoding="utf-8")
-    for item in (i for i in manifest["items"] if i["task_type"] == "task2"):
-        old = item["replaces_seed"]["prompt_text"]
-        assert old.replace("'", "''") in seed_sql, item["key"]
-        assert f"'{item['title']}'" in seed_sql, item["key"]
-        assert item["prompt_text"] != old
-        assert item["review"]["status"] == "approved"
-
-
-def test_retired_place_names_do_not_reach_learner_text(manifest):
-    retired = ("Linton", "Hollins", "Greenhill", "Arden", "Bellport", "Carrow", "Delmont")
-    for item in manifest["items"]:
-        text = item["title"] + item["prompt_text"] + item.get("answer_key_draft", "")
-        assert not any(name in text for name in retired), item["key"]
-
-
-def test_unreviewed_items_are_flagged_for_content_manager(manifest):
-    pending = {i["key"] for i in manifest["items"] if i["review"]["status"] == "needs_review"}
-    assert {"A11", "G01", "G02", "G03", "G04", "G05", "G06"} <= pending
-    a11 = next(i for i in manifest["items"] if i["key"] == "A11")
-    assert "image" in a11["review"]["needs"]
 
 
 @pytest.mark.parametrize("mutate, message", [
     (lambda m: m["items"][0].update(prompt_text="Too short"), "prompt_text"),
     (lambda m: m["items"][0].update(tags=[f"t{n}" for n in range(21)]), "at most 20"),
-    (lambda m: m["items"][-1].update(image="images/A01-line-port-elwin-transport.png"),
+    (lambda m: m["items"][-1].update(image="images/A01-kites.png"),
      "only task1_academic"),
     (lambda m: next(i for i in m["items"] if i["key"] == "A01").update(image_sha256="0" * 64),
      "image_sha256"),
@@ -164,10 +131,10 @@ def test_matching_live_table_is_a_no_op(manifest):
 def test_empty_table_creates_held_rows_then_reruns_clean(manifest):
     store = _Store()
     assert run(store, manifest, execute=True, progress=lambda _: None) == 0
-    assert len(store.rows) == 28
+    assert len(store.rows) == 7
     assert all(r["exam_only"] is True and r["is_active"] is True for r in store.rows)
     uploads = [w for w in store.writes if w[0] == "upload"]
-    assert len(uploads) == 12
+    assert len(uploads) == 2
     for row in store.rows:
         item = next(i for i in manifest["items"] if i["title"] == row["title"])
         if item.get("image"):
@@ -208,19 +175,19 @@ def test_text_drift_patches_only_changed_fields_and_keeps_visibility(manifest):
 
 def test_legacy_title_row_is_renamed_not_duplicated(manifest):
     rows, objects = _live_copy(manifest)
-    a11 = next(r for r in rows if r["title"].startswith("Maps – Elmsworth"))
-    a11["title"] = "Maps – Hollins University campus in 2010 and today"
+    a11 = next(r for r in rows if r["title"].startswith("Maps – Sampleford"))
+    a11["title"] = "Maps – Oldname harbour in 2001 and today"
     store = _Store(rows, objects)
     actions = plan_import(manifest, store.list_prompts(), store.fetch_bytes)
-    assert summarize(actions) == {"unchanged": 27, "update": 1}
+    assert summarize(actions) == {"unchanged": 6, "update": 1}
     assert run(store, manifest, execute=True, progress=lambda _: None) == 0
-    assert a11["title"] == "Maps – Elmsworth University campus in 2010 and today"
-    assert len(store.rows) == 28
+    assert a11["title"] == "Maps – Sampleford harbour in 2001 and today"
+    assert len(store.rows) == 7
 
 
 def test_changed_image_is_reuploaded_and_answer_key_reset(manifest):
     rows, objects = _live_copy(manifest)
-    a11 = next(r for r in rows if r["title"].startswith("Maps – Elmsworth"))
+    a11 = next(r for r in rows if r["title"].startswith("Maps – Sampleford"))
     old_url = a11["prompt_image_url"]
     objects[old_url] = b"\x89PNG\r\n\x1a\n" + b"round-2" * 20
     a11.update(prompt_image_analysis_reviewed=True, prompt_image_analysis={"overview": "x"})
@@ -342,7 +309,7 @@ def _with_refs(manifest, private_bucket, ref_for_path):
 def test_stored_images_are_read_from_the_private_bucket(manifest, private_bucket, ref_for_path):
     rows = _with_refs(manifest, private_bucket, ref_for_path)
     actions = plan_import(manifest, rows, Store().fetch_bytes)
-    assert summarize(actions) == {"unchanged": 28}
+    assert summarize(actions) == {"unchanged": 7}
     assert sorted(private_bucket.downloads) == sorted(
         r["prompt_image_public_id"] for r in rows if r["prompt_image_public_id"])
 
@@ -378,7 +345,7 @@ def test_image_writes_store_the_object_path_not_the_signed_url(manifest):
     actions = plan_import(manifest, [], store.fetch_bytes)
     apply_plan(store, manifest, actions, progress=lambda _: None)
     image_rows = [r for r in store.rows if r["prompt_image_url"]]
-    assert len(image_rows) == 12
+    assert len(image_rows) == 2
     for row in image_rows:
         assert row["prompt_image_url"] == row["prompt_image_public_id"]
         assert row["prompt_image_url"].startswith("prompts/")

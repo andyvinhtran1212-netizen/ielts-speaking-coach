@@ -1,0 +1,69 @@
+/* READING-ROOM-OPTIONS-GAP-1 and ROOM-READING C6. The room sits inside .av2-root, whose
+   base.css sets 16px and the serif 40px h1 again, so the learner's Text size choice on
+   <body> (reading-exam-mockup.css) never reached the paper. Same steps as the old player:
+   16 / 17 / 19 px. Labels with a fixed size there keep it here. */
+.room {
+  --exam-font-sans: var(--av2-font-sans);
+}
+
+:global(body[data-text-size='medium']) .room :global(.reading-room-palette) { font-size: 17px; }
+:global(body[data-text-size='large']) .room :global(.reading-room-palette) { font-size: 19px; }
+
+/* The passage title is a heading of the paper, not of a page. */
+.room :global(.reading-room-palette .exam-passage__title) { font-size: var(--av2-fs-24); line-height: 1.25; margin-block-end: var(--av2-space-3); }
+
+.room :global(.reading-room-palette button) { font-family: inherit; }
+
+/* READING-ROOM-EMBED-OPTIONS-1: above both columns, never more than 40% of the window. */
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-3) var(--av2-space-7);
+  box-sizing: border-box;
+  max-height: 40dvh;
+  padding: var(--av2-space-4) var(--av2-space-5);
+  overflow-y: auto;
+  border: var(--av2-rule-w) solid var(--av2-ink);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-15);
+}
+.option { display: inline-flex; align-items: center; gap: var(--av2-space-4); }
+.option select {
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-ink);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font: inherit;
+}
+.option select:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
+
+/* EXAM-ROOM-STATE-CONTRAST-1: screens outside the room fill the window, so the old
+   page colour of <body> never shows under them. In a mock test the window is the frame.
+   Doubled to beat `.reading-next-state`. */
+.screen.screen {
+  box-sizing: border-box;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+.stateActions { display: flex; flex-wrap: wrap; gap: var(--av2-space-4); margin-top: var(--av2-space-7); }
+
+/* The password card is `.exam-card`: its paper follows the colour theme the learner
+   chose for the test, not the site theme, so the words on it do too. */
+.password { color: var(--exam-text-primary); }
+.passwordField { display: grid; justify-items: start; gap: var(--av2-space-3); font-weight: var(--av2-fw-strong); }
+.passwordField input {
+  box-sizing: border-box;
+  width: min(360px, 100%);
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--exam-text-primary);
+  border-radius: var(--av2-radius);
+  background: var(--exam-surface-card);
+  color: var(--exam-text-primary);
+  font: var(--av2-fw-regular) var(--av2-fs-16) / var(--av2-lh-body) var(--av2-font-sans);
+}
+.passwordField input:focus-visible { outline: 2px solid var(--exam-text-primary); outline-offset: 2px; }
+.passwordWrong { margin: var(--av2-space-4) 0 0; font-weight: var(--av2-fw-strong); }

@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
 import { StatCard, StatCardGrid } from '@/components/ui/stat-card';
+import { getBrowserJson } from '@/lib/browser-api';
 import {
   PRACTICE_PAGE_SIZE, pageOf, readPage, readStatus, selectRows, type PracticeStatus,
 } from '@/lib/practice-list-model.mjs';
@@ -36,9 +37,10 @@ const STATUSES = [
 ];
 
 async function readPractice(signal: AbortSignal): Promise<Practice> {
+  // The API contract leaves these bodies untyped; the page's own shapes stay.
   const [banks, progress] = await Promise.allSettled([
-    window.api.getWith<VocabBank[]>('/api/quiz/banks?skill_area=vocab', undefined, { signal }),
-    window.api.getWith<VocabProgressPayload>('/api/quiz/progress?skill_area=vocab', undefined, { signal }),
+    getBrowserJson('/api/quiz/banks', new URLSearchParams({ skill_area: 'vocab' }), signal) as Promise<VocabBank[]>,
+    getBrowserJson('/api/quiz/progress', new URLSearchParams({ skill_area: 'vocab' }), signal) as Promise<VocabProgressPayload>,
   ]);
   if (banks.status === 'rejected') throw banks.reason;
   const known = progress.status === 'fulfilled';
@@ -106,7 +108,7 @@ export function VocabPracticeV2({ accountId }: { accountId: string }) {
             kind="warning"
             live="status"
             className={listStyles.notice}
-            action={<Button variant="secondary" size="sm" onClick={retry}>Thử lại</Button>}
+            action={<Button variant="secondary" onClick={retry}>Thử lại</Button>}
           >
             Chưa tải được tiến độ của bạn. Các bộ từ vẫn luyện được.
           </Notice>

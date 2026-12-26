@@ -12,7 +12,7 @@ import { normalizeClassAssignment } from './my-class-model.mjs';
 const STATES = new Set(['learning', 'first_day', 'order_pending', 'no_course']);
 const BANNERS = new Set(['expiring', 'expired', 'out_of_credits', 'credits_upcoming']);
 const ORDER_STATUSES = new Set(['awaiting_transfer', 'transfer_reported', 'needs_info']);
-const RESUME_KINDS = new Set(['speaking', 'reading', 'listening', 'dictation']);
+const RESUME_KINDS = new Set(['speaking', 'reading', 'listening', 'dictation', 'writing']);
 const RESULT_KINDS = new Set(['writing', 'speaking']);
 const RETURNING_SKILLS = new Set(['speaking', 'reading', 'listening', 'writing']);
 const SKILL_HUBS = {
@@ -143,13 +143,19 @@ function normalizeReturning(value) {
   return { daysAway, lastDay, last };
 }
 
+function isDegraded(degraded, key) {
+  if (degraded instanceof Set) return degraded.has(key);
+  if (Array.isArray(degraded)) return degraded.includes(key);
+  return false;
+}
+
 /**
  * Single next-step CTA for returning learners (TODAY-RETURNING-1 / D-235):
  * assigned[0] -> resume[0] -> next_lesson -> skill hub of last.skill (or /practice).
  */
 export function returningNextAction(today) {
   const assigned = listOf(today?.assigned);
-  if (!today?.degraded?.has('assigned') && assigned.length > 0) {
+  if (!isDegraded(today?.degraded, 'assigned') && assigned.length > 0) {
     return { kind: 'assigned', label: 'Làm bài được giao', item: assigned[0] };
   }
   const resume = listOf(today?.resume);
@@ -501,6 +507,7 @@ export function accessBannerView(today) {
 
 const RESUME_LABELS = {
   speaking: 'Speaking', reading: 'Reading', listening: 'Listening', dictation: 'Chép chính tả',
+  writing: 'Writing · bản nháp',
 };
 
 export function resumeKindCopy(kind) {

@@ -114,10 +114,15 @@ function WritingEssaysPage({ accountId }: { accountId: string }) {
 }
 
 function ReconciledNotice({ reconciled, assignments }: { reconciled: Reconciled; assignments: WritingAssignment[] | null }) {
-  const { outcome, unanswered } = reconciled;
+  const { outcome, notGraded, unanswered } = reconciled;
   return (
     <>
-      {outcome === 'confirmed' ? (
+      {notGraded.length ? (
+        <Notice kind="warning" live="status" className={styles.notice}>
+          {[...notGraded, 'Nếu bạn nghĩ đây là lỗi, vui lòng liên hệ giáo viên.'].join(' ')}
+        </Notice>
+      ) : null}
+      {outcome === 'confirmed' && !notGraded.length ? (
         <Notice kind="success" className={styles.notice}>Đã đối chiếu: bài viết của bạn đã được nộp thành công.</Notice>
       ) : null}
       {outcome === 'superseded' ? (

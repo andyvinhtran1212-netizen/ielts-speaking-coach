@@ -51,3 +51,29 @@ def ilike_eq_any_filter(column: str, terms: list[str]) -> str:
     literal `_` or `%` inside a headword from matching anything else.
     """
     return ",".join(f"{column}.ilike.{_quoted_exact_value(t)}" for t in terms if t)
+
+
+_POSTGREST_IN_SPECIAL_CHARS = frozenset(',:.()"\\ \t\r\n')
+
+
+def needs_in_quoting(value: str) -> bool:
+    """True when a literal ``in.(...)`` value contains PostgREST-special chars."""
+    return any(ch in _POSTGREST_IN_SPECIAL_CHARS for ch in value)
+
+
+def quote_in_value(value: str) -> str:
+    """Format a literal value for PostgREST ``in.(...)`` without LIKE escaping.
+
+    Unlike ``_quoted_exact_value`` (used with ``ilike``), ``in`` compares with
+    ``=``, so ``%`` and ``_`` stay literal. Only ``\\`` and ``"`` are escaped
+    inside the PostgREST double-quoted string when quoting is needed.
+    """
+    if not needs_in_quoting(value):
+        return value
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def in_filter_values(values: list[str]) -> str:
+    """Return a parenthesized, PostgREST-safe ``in.(...)`` value list."""
+    return f"({','.join(quote_in_value(v) for v in values)})"

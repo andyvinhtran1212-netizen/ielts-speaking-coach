@@ -658,8 +658,9 @@ def test_list_tests_prefers_older_self_practice_over_newer_sealed_mock(monkeypat
         limit=20, offset=0, authorization=authz,
     ))
     item = out["items"][0]
-    assert item["user_best_score"] == 39
-    assert item["user_submitted_attempt_count"] == 2
+    assert item["user_best_score"] == 32
+    assert item["user_attempt_count"] == 1
+    assert item["user_submitted_attempt_count"] == 1
     assert item["user_latest_attempt_id"] == "self-old"
 
 
@@ -676,7 +677,65 @@ def test_list_tests_hides_review_cta_when_only_sealed_mock_exists(monkeypatch):
         limit=20, offset=0, authorization=authz,
     ))
     item = out["items"][0]
+    assert item["user_best_score"] is None
+    assert item["user_attempt_count"] == 0
+    assert item["user_submitted_attempt_count"] == 0
+    assert item["user_latest_attempt_id"] is None
+
+
+def test_list_tests_counts_released_sitting_and_skips_void_or_missing(monkeypatch):
+    fake, authz = _patch(monkeypatch)
+    test = _seed_test(fake)
+    fake.tables["mock_exam_sittings"] = [
+        {"id": "sit-released", "sealed": False, "status": "released"},
+        {"id": "sit-void", "sealed": False, "status": "void"},
+    ]
+    fake.tables["listening_test_attempts"].extend([
+        {"id": "att-released", "test_id": test["id"], "user_id": "user-1",
+         "status": "submitted", "score": 36, "submitted_at": "2026-12-05T10:00:00Z",
+         "sitting_id": "sit-released"},
+        {"id": "att-void", "test_id": test["id"], "user_id": "user-1",
+         "status": "submitted", "score": 40, "submitted_at": "2026-12-06T10:00:00Z",
+         "sitting_id": "sit-void"},
+        {"id": "att-missing-sit", "test_id": test["id"], "user_id": "user-1",
+         "status": "submitted", "score": 39, "submitted_at": "2026-12-07T10:00:00Z",
+         "sitting_id": "sit-unknown"},
+    ])
+    out = _run(listening_router.list_published_listening_tests(
+        limit=20, offset=0, authorization=authz,
+    ))
+    item = out["items"][0]
+    assert out["attempts_lookup_failed"] is False
+    assert item["user_best_score"] == 36
+    assert item["user_attempt_count"] == 1
     assert item["user_submitted_attempt_count"] == 1
+    assert item["user_latest_attempt_id"] == "att-released"
+
+
+def test_list_tests_marks_lookup_failed_when_sitting_status_read_errors(monkeypatch):
+    fake, authz = _patch(monkeypatch)
+    test = _seed_test(fake)
+    fake.tables["listening_test_attempts"].append(
+        {"id": "att-1", "test_id": test["id"], "user_id": "user-1",
+         "status": "submitted", "score": 35, "submitted_at": "2026-12-05T10:00:00Z",
+         "sitting_id": "sit-1"},
+    )
+    orig_table = fake.table
+
+    def _fail_sittings(name):
+        if name == "mock_exam_sittings":
+            raise RuntimeError("sittings read boom")
+        return orig_table(name)
+
+    monkeypatch.setattr(fake, "table", _fail_sittings)
+    out = _run(listening_router.list_published_listening_tests(
+        limit=20, offset=0, authorization=authz,
+    ))
+    item = out["items"][0]
+    assert out["attempts_lookup_failed"] is True
+    assert item["user_best_score"] is None
+    assert item["user_attempt_count"] == 0
+    assert item["user_submitted_attempt_count"] == 0
     assert item["user_latest_attempt_id"] is None
 
 

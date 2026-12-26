@@ -587,3 +587,41 @@ def test_dashboard_reads_never_block_on_the_override_store(db):
     view = dashboard.describe_feature("course_writing", settings, {})
     assert view["feature"] == "course_writing"
     assert db.executed == []
+
+
+# ── Rolling 1-hour window (#156 AI-ERROR-RATE-ALERT-1) ─────────────────────
+
+
+def test_window_bounds_1h_is_rolling_60_minutes_not_saigon_midnight():
+    from datetime import timedelta
+
+    now = datetime.fromisoformat("2026-12-21T00:15:30+00:00")  # 07:15:30 Saigon
+    start, end = dashboard.window_bounds("1h", now)
+    assert end == now
+    assert start == now - timedelta(minutes=60)
+    assert "1h" not in dashboard.WINDOW_DAYS
+
+
+def test_usage_and_failures_accept_1h_and_reject_2h(db, as_admin, monkeypatch):
+    from datetime import timedelta
+
+    fixed = datetime.fromisoformat("2026-12-21T10:30:00+00:00")
+    real_bounds = dashboard.window_bounds
+    monkeypatch.setattr(dashboard, "window_bounds", lambda k, n=None: real_bounds(k, n or fixed))
+
+    client = TestClient(app)
+    usage_res = client.get("/admin/ai/usage?window=1h")
+    assert usage_res.status_code == 200
+    usage_win = usage_res.json()["window"]
+    assert usage_win["key"] == "1h"
+    assert datetime.fromisoformat(usage_win["start"].replace("Z", "+00:00")) == fixed - timedelta(hours=1)
+    assert datetime.fromisoformat(usage_win["end"].replace("Z", "+00:00")) == fixed
+
+    fail_res = client.get("/admin/ai/failures?window=1h")
+    assert fail_res.status_code == 200
+    fail_win = fail_res.json()["window"]
+    assert fail_win["key"] == "1h"
+    assert datetime.fromisoformat(fail_win["start"].replace("Z", "+00:00")) == fixed - timedelta(hours=1)
+
+    assert client.get("/admin/ai/usage?window=2h").status_code == 422
+    assert client.get("/admin/ai/failures?window=2h").status_code == 422

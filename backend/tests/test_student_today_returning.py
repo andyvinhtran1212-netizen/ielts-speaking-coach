@@ -293,3 +293,84 @@ def test_route_includes_returning_and_resume_view_omits_it(monkeypatch):
     resume_res = client.get("/api/student/today?view=resume", headers={"Authorization": "Bearer x"})
     assert resume_res.status_code == 200, resume_res.text
     assert "returning" not in resume_res.json()
+
+
+def test_returning_speaking_link_respects_retention_policy(monkeypatch):
+    from services import retention_policy
+
+    def _run(session_row: dict, window):
+        monkeypatch.setattr(retention_policy, "content_window", lambda _uid, _now=None: window)
+        db = _DB({"sessions": [session_row]})
+        return st.build_returning(db, "u1", NOW)
+
+    # 1. Still within retention window -> keeps /result?id=... link.
+    r1 = _run(
+        {"id": "s-ok", "user_id": "u1", "started_at": _iso(NOW - timedelta(days=10)), "sitting_id": None, "part": 1, "status": "completed"},
+        retention_policy.DEFAULT_WINDOW,
+    )
+    assert r1["last"] == {"skill": "speaking", "title": "Speaking Part 1", "review_href": "/result?id=s-ok"}
+
+    # 2. Audio purged only -> still visible in history -> keeps link.
+    r2 = _run(
+        {
+            "id": "s-audio", "user_id": "u1", "started_at": _iso(NOW - timedelta(days=20)),
+            "audio_purged_at": _iso(NOW - timedelta(days=5)), "content_purged_at": None,
+            "sitting_id": None, "part": 2, "status": "completed",
+        },
+        retention_policy.DEFAULT_WINDOW,
+    )
+    assert r2["last"]["review_href"] == "/result?id=s-audio"
+
+    # 3. content_purged_at set -> hidden -> omits link, keeps title & days_away.
+    r3 = _run(
+        {
+            "id": "s-purged", "user_id": "u1", "started_at": _iso(NOW - timedelta(days=10)),
+            "content_purged_at": _iso(NOW - timedelta(days=1)),
+            "sitting_id": None, "part": 1, "status": "completed",
+        },
+        retention_policy.DEFAULT_WINDOW,
+    )
+    assert r3["days_away"] == 10
+    assert r3["last"] == {"skill": "speaking", "title": "Speaking Part 1", "review_href": None}
+
+    # 4. Past default content retention age (60+ days) -> hidden -> omits link.
+    r4 = _run(
+        {
+            "id": "s-old", "user_id": "u1", "started_at": _iso(NOW - timedelta(days=75)),
+            "last_accessed_at": _iso(NOW - timedelta(days=70)),
+            "sitting_id": None, "part": 3, "status": "completed",
+        },
+        retention_policy.DEFAULT_WINDOW,
+    )
+    assert r4["days_away"] == 75
+    assert r4["last"] == {"skill": "speaking", "title": "Speaking Part 3", "review_href": None}
+
+    # 5. Course expired & visibility cut-off passed ("until") -> hidden -> omits link.
+    expired_window = retention_policy.ContentWindow(mode="until", visible_until=NOW - timedelta(days=2))
+    r5 = _run(
+        {
+            "id": "s-until", "user_id": "u1", "started_at": _iso(NOW - timedelta(days=12)),
+            "sitting_id": None, "part": 1, "status": "completed",
+        },
+        expired_window,
+    )
+    assert r5["days_away"] == 12
+    assert r5["last"] == {"skill": "speaking", "title": "Speaking Part 1", "review_href": None}
+
+
+def test_returning_speaking_link_fails_closed_when_retention_check_raises(monkeypatch):
+    from services import retention_policy
+
+    def _boom(_uid, _now=None):
+        raise RuntimeError("retention lookup failed")
+
+    monkeypatch.setattr(retention_policy, "content_window", _boom)
+    db = _DB({
+        "sessions": [{
+            "id": "s-err", "user_id": "u1", "started_at": _iso(NOW - timedelta(days=10)),
+            "sitting_id": None, "part": 1, "status": "completed",
+        }],
+    })
+    res = st.build_returning(db, "u1", NOW)
+    assert res["days_away"] == 10
+    assert res["last"] == {"skill": "speaking", "title": "Speaking Part 1", "review_href": None}

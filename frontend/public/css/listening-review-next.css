@@ -19,6 +19,9 @@
   font-weight: var(--av-fw-semibold);
 }
 
+/* The old page keeps its way back under "Thử lại"; this shell has no side padding on a phone. */
+.listening-review-next-error .lr-next__btn2:has(+ a) { width: auto; }
+
 .lr-card__top:focus-visible,
 .lr-nav-q:focus-visible,
 .lr-section-tab:focus-visible,
@@ -211,8 +214,16 @@
   .lr-skills-panel__chips { grid-column: 1 / -1; grid-row: 2; }
 }
 
+/* READING-REVIEW-OLD-IPAD-1: up to 900px reading-exam-mockup.css lays the old exam room out as four rows, with the
+   passage above the questions. This page has three rows and two columns side by side, so its number strip took the row
+   meant for the questions, over half of an upright iPad. The new review page (.rv2-root) scrolls as one page. */
+@media (min-width: 821px) and (max-width: 900px) {
+  body.exam-chrome:not(:has(.rv2-root)) { grid-template-rows: auto minmax(0, 1fr) auto; }
+  body.exam-chrome:not(:has(.rv2-root)) .exam-split { grid-template-rows: minmax(0, 1fr); }
+}
+
 @media (max-width: 820px) {
-  .exam-chrome { height: auto; min-height: 100vh; display: block; padding-bottom: 132px; }
+  .exam-chrome { height: auto; min-height: 100vh; display: block; padding-bottom: calc(var(--lr-bottombar-h, 116px) + 16px); }
   .lr-topbar { padding-inline: var(--av-space-3); }
   .lr-review-header { top: 64px; padding: var(--av-space-4); }
   .lr-review-header h1 { font-size: var(--av-fs-xl); }

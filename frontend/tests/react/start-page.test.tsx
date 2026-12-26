@@ -95,6 +95,15 @@ describe('/start', () => {
     expect(patches).toEqual([{ target_band: 6.5 }]);
   });
 
+  it.each([['4.0', 4], ['8.0', 8]])('step 2 offers and saves band %s', async (value, sent) => {
+    await mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Bắt đầu' }));
+    fireEvent.change(screen.getByLabelText('Band muốn đạt'), { target: { value } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục' }));
+    await screen.findByRole('heading', { level: 1, name: 'Bạn bắt đầu từ đâu?' });
+    expect(patches).toEqual([{ target_band: sent }]);
+  });
+
   it('no course: "chưa có khoá nào" is pre-chosen and "Đọc Thư viện" finishes there', async () => {
     await mount();
     fireEvent.click(await screen.findByRole('button', { name: 'Bắt đầu' }));

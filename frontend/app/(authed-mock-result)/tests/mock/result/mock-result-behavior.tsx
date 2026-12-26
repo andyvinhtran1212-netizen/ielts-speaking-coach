@@ -16,9 +16,9 @@ import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 const SourceV2 = dynamic(() => import('./mock-result-v2').then((m) => m.MockSourceV2), { ssr: false });
 const NextStepsV2 = dynamic(() => import('./mock-result-v2').then((m) => m.MockNextStepsV2), { ssr: false });
 
-type BandValue = number | string | null;
+export type BandValue = number | string | null;
 
-interface WritingTask {
+export interface WritingTask {
   task?: string | null;
   state?: string | null;
   essay_id?: string | null;
@@ -26,7 +26,7 @@ interface WritingTask {
   min_words?: number | null;
 }
 
-interface LrSkill {
+export interface LrSkill {
   skill?: string | null;
   state?: string | null;
   score?: number | null;
@@ -34,7 +34,7 @@ interface LrSkill {
   self_check_count?: number | null;
 }
 
-interface MockResultPayload {
+export interface MockResultPayload {
   final_bands?: Record<string, BandValue>;
   overall_min_skills?: number;
   banded_skill_count?: number;
@@ -57,7 +57,8 @@ interface KeyedState<T> {
   value: T;
 }
 
-interface ReviewCard {
+export interface ReviewCard {
+  skill: string;
   icon: string;
   title: string;
   hint: string;
@@ -71,7 +72,7 @@ const SKILLS = [
   { key: 'speaking', label: 'Speaking' },
 ] as const;
 
-const SKILL_LABELS: Record<string, string> = {
+export const SKILL_LABELS: Record<string, string> = {
   listening: 'Listening',
   reading: 'Reading',
   writing: 'Writing',
@@ -83,7 +84,7 @@ const TASK_LABELS: Record<string, string> = {
   task2: 'Task 2',
 };
 
-function textOf(value: unknown) {
+export function textOf(value: unknown) {
   return String(value == null ? '' : value);
 }
 
@@ -104,7 +105,7 @@ function isPending(caught: unknown) {
   return statusOf(caught) === 403 || /chờ giám khảo|403/.test(messageOf(caught));
 }
 
-function fmtBand(value: BandValue | undefined) {
+export function fmtBand(value: BandValue | undefined) {
   return value == null || value === '' ? '—' : Number(value).toFixed(1);
 }
 
@@ -159,10 +160,8 @@ function Notes({ notes }: { notes: Record<string, unknown> }) {
   );
 }
 
-function ReviewLinks({ data, sittingId }: {
-  data: MockResultPayload;
-  sittingId: string;
-}) {
+/** The detailed sheets this sitting can open, in the fixed skill order. */
+export function reviewCards(data: MockResultPayload, sittingId: string): ReviewCard[] {
   const notes = data.per_skill_notes || {};
   const speaking = Boolean(notes.speaking && typeof notes.speaking === 'object');
   const mockOrigin = `&from=mock&sitting=${encodeURIComponent(sittingId)}`;
@@ -170,6 +169,7 @@ function ReviewLinks({ data, sittingId }: {
 
   if (data.listening_attempt_id) {
     cards.push({
+      skill: 'listening',
       icon: '🎧',
       title: 'Chữa bài Listening',
       hint: 'Xem lại từng câu + transcript',
@@ -178,6 +178,7 @@ function ReviewLinks({ data, sittingId }: {
   }
   if (data.reading_attempt_id) {
     cards.push({
+      skill: 'reading',
       icon: '📖',
       title: 'Chữa bài Reading',
       hint: 'Xem lại từng câu + bài đọc',
@@ -187,6 +188,7 @@ function ReviewLinks({ data, sittingId }: {
   (data.writing_tasks || []).forEach((task) => {
     if (task.state === 'delivered' && task.essay_id) {
       cards.push({
+        skill: 'writing',
         icon: '✍️',
         title: `Nhận xét Writing ${taskLabel(task)}`,
         hint: 'Chữa bài chi tiết',
@@ -196,12 +198,21 @@ function ReviewLinks({ data, sittingId }: {
   });
   if (speaking) {
     cards.push({
+      skill: 'speaking',
       icon: '🎙',
       title: 'Nhận xét Speaking',
       hint: 'Thi trực tiếp — band 4 tiêu chí + cách luyện',
       href: `/tests/mock/speaking-report?sitting=${encodeURIComponent(sittingId)}`,
     });
   }
+  return cards;
+}
+
+function ReviewLinks({ data, sittingId }: {
+  data: MockResultPayload;
+  sittingId: string;
+}) {
+  const cards = reviewCards(data, sittingId);
   if (!cards.length) return null;
 
   return (
@@ -229,47 +240,57 @@ function ReviewLinks({ data, sittingId }: {
   );
 }
 
+/** Listening/Reading parts that ended without a band, and why. */
+export function lrGaps(skills: LrSkill[], finalBands: Record<string, BandValue>) {
+  return skills.filter((skill) => (
+    skill.state !== 'scored' && finalBands[textOf(skill.skill)] == null
+  ));
+}
+
+export function lrGapText(skill: LrSkill) {
+  const key = textOf(skill.skill);
+  const label = SKILL_LABELS[key] || key;
+  let why: string;
+  let detail: string;
+  if (skill.state === 'self_check_only') {
+    why = 'Tự đối chiếu: đề này không tính band';
+    detail = 'Đối chiếu đáp án tham khảo trong bài chữa.';
+  } else if (skill.state === 'mixed_no_band') {
+    why = `Không quy đổi band · ${skill.self_check_count ?? 0} câu tự đối chiếu`;
+    detail = `Bạn đúng ${skill.score ?? 0}/${skill.max ?? '?'} câu chấm điểm.`;
+  } else if (skill.state === 'no_band') {
+    why = 'Không quy đổi band';
+    detail = `Bạn đúng ${skill.score ?? 0}/${skill.max ?? '?'} câu. Bảng quy đổi chỉ áp dụng cho đề đủ 40 câu chấm điểm.`;
+  } else if (skill.state === 'no_attempt') {
+    why = 'Không nhận được bài làm';
+    detail = `Hệ thống không nhận được bài ${label} của bạn.`;
+  } else if (skill.state === 'no_answers') {
+    why = 'Không có đáp án';
+    detail = `Bài ${label} đã nộp nhưng không có câu trả lời nào, nên không chấm được.`;
+  } else if (skill.state === 'general_training_raw') {
+    const rawScore = skill.score == null ? 0 : skill.score;
+    const maxScore = skill.max ?? '?';
+    why = `Điểm thô ${rawScore}/${maxScore}`;
+    detail = `Bạn đúng ${rawScore}/${maxScore} câu. Đề Reading General Training hiện hiển thị điểm thô, chưa áp dụng bảng quy đổi band IELTS.`;
+  } else {
+    why = 'Không có band';
+    detail = `Bạn đúng ${skill.score == null ? 0 : skill.score}/${skill.max ?? '?'} câu — dưới mức thấp nhất của bảng quy đổi band IELTS, nên không có band cho phần này.`;
+  }
+  return { key, label, why, detail };
+}
+
 function LrGaps({ skills, finalBands }: {
   skills: LrSkill[];
   finalBands: Record<string, BandValue>;
 }) {
-  const gaps = skills.filter((skill) => (
-    skill.state !== 'scored' && finalBands[textOf(skill.skill)] == null
-  ));
+  const gaps = lrGaps(skills, finalBands);
   if (!gaps.length) return null;
 
   return (
     <section className="trf-section">
       <h2 className="trf-h2">Kỹ năng chưa có band</h2>
       {gaps.map((skill, index) => {
-        const key = textOf(skill.skill);
-        const label = SKILL_LABELS[key] || key;
-        let why: string;
-        let detail: string;
-        if (skill.state === 'self_check_only') {
-          why = 'Tự đối chiếu: đề này không tính band';
-          detail = 'Đối chiếu đáp án tham khảo trong bài chữa.';
-        } else if (skill.state === 'mixed_no_band') {
-          why = `Không quy đổi band · ${skill.self_check_count ?? 0} câu tự đối chiếu`;
-          detail = `Bạn đúng ${skill.score ?? 0}/${skill.max ?? '?'} câu chấm điểm.`;
-        } else if (skill.state === 'no_band') {
-          why = 'Không quy đổi band';
-          detail = `Bạn đúng ${skill.score ?? 0}/${skill.max ?? '?'} câu. Bảng quy đổi chỉ áp dụng cho đề đủ 40 câu chấm điểm.`;
-        } else if (skill.state === 'no_attempt') {
-          why = 'Không nhận được bài làm';
-          detail = `Hệ thống không nhận được bài ${label} của bạn.`;
-        } else if (skill.state === 'no_answers') {
-          why = 'Không có đáp án';
-          detail = `Bài ${label} đã nộp nhưng không có câu trả lời nào, nên không chấm được.`;
-        } else if (skill.state === 'general_training_raw') {
-          const rawScore = skill.score == null ? 0 : skill.score;
-          const maxScore = skill.max ?? '?';
-          why = `Điểm thô ${rawScore}/${maxScore}`;
-          detail = `Bạn đúng ${rawScore}/${maxScore} câu. Đề Reading General Training hiện hiển thị điểm thô, chưa áp dụng bảng quy đổi band IELTS.`;
-        } else {
-          why = 'Không có band';
-          detail = `Bạn đúng ${skill.score == null ? 0 : skill.score}/${skill.max ?? '?'} câu — dưới mức thấp nhất của bảng quy đổi band IELTS, nên không có band cho phần này.`;
-        }
+        const { key, label, why, detail } = lrGapText(skill);
         return (
           <div className="trf-gap" key={`${key}:${skill.state || 'gap'}:${index}`}>
             <span className="trf-gap__icon" aria-hidden="true">⚠</span>
@@ -284,27 +305,37 @@ function LrGaps({ skills, finalBands }: {
   );
 }
 
+/** Writing tasks without feedback. */
+export function writingGaps(tasks: WritingTask[]) {
+  return tasks.filter((task) => task.state !== 'delivered');
+}
+
+export function writingGapText(task: WritingTask) {
+  const label = taskLabel(task);
+  let why: string;
+  let detail: string;
+  if (task.state === 'too_short') {
+    why = 'Bài không đạt yêu cầu';
+    detail = `Bài viết chỉ có ${task.word_count == null ? 0 : task.word_count} từ, dưới mức tối thiểu ${textOf(task.min_words)} từ của IELTS ${label} — nên không chấm được.`;
+  } else if (task.state === 'missing') {
+    why = 'Không có bài nộp';
+    detail = `Bạn chưa nộp bài cho ${label}.`;
+  } else {
+    why = 'Chưa có nhận xét';
+    detail = `Bài ${label} chưa được chấm xong nên chưa có phần chữa bài.`;
+  }
+  return { label, why, detail };
+}
+
 function WritingGaps({ tasks }: { tasks: WritingTask[] }) {
-  const gaps = tasks.filter((task) => task.state !== 'delivered');
+  const gaps = writingGaps(tasks);
   if (!gaps.length) return null;
 
   return (
     <section className="trf-section">
       <h2 className="trf-h2">Phần Writing chưa có nhận xét</h2>
       {gaps.map((task, index) => {
-        const label = taskLabel(task);
-        let why: string;
-        let detail: string;
-        if (task.state === 'too_short') {
-          why = 'Bài không đạt yêu cầu';
-          detail = `Bài viết chỉ có ${task.word_count == null ? 0 : task.word_count} từ, dưới mức tối thiểu ${textOf(task.min_words)} từ của IELTS ${label} — nên không chấm được.`;
-        } else if (task.state === 'missing') {
-          why = 'Không có bài nộp';
-          detail = `Bạn chưa nộp bài cho ${label}.`;
-        } else {
-          why = 'Chưa có nhận xét';
-          detail = `Bài ${label} chưa được chấm xong nên chưa có phần chữa bài.`;
-        }
+        const { label, why, detail } = writingGapText(task);
         return (
           <div className="trf-gap" key={`${textOf(task.task)}:${task.state || 'gap'}:${index}`}>
             <span className="trf-gap__icon" aria-hidden="true">⚠</span>
@@ -319,7 +350,8 @@ function WritingGaps({ tasks }: { tasks: WritingTask[] }) {
   );
 }
 
-function ResultContent({ data, sittingId, sittings = null, v2 = false }: {
+/** Every number the sheet draws. Both trees read it, so they cannot disagree. */
+export function mockResultSummary({ data, sittingId, sittings = null, v2 = false }: {
   data: MockResultPayload;
   sittingId: string;
   sittings?: unknown;
@@ -364,12 +396,6 @@ function ResultContent({ data, sittingId, sittings = null, v2 = false }: {
     ? SKILLS.filter((skill) => finalBands[skill.key] != null)
     : (scored.length ? scored : SKILLS);
   const overall = v2Overall?.kind === 'band' ? v2Overall.value : rawOverall;
-  const overallDegrees = overall == null || overall === ''
-    ? 0
-    : Math.min(9, Math.max(0, Number(overall))) / 9 * 360;
-  const ringStyle = overall == null ? undefined : {
-    background: `conic-gradient(var(--av-primary) ${overallDegrees}deg, var(--av-border-subtle) 0)`,
-  };
   const releasedAt = data.released_at
     ? `Công bố lúc ${new Date(data.released_at).toLocaleString('vi-VN')}`
     : '';
@@ -382,6 +408,29 @@ function ResultContent({ data, sittingId, sittings = null, v2 = false }: {
     currentOverall: overall,
     currentOverallReady,
   });
+
+  return {
+    finalBands, scored, displayed, overall, showOverall: currentOverallReady, minSkills,
+    sittingLabels, missingSkills, fewerThanNeeded, releasedAt, weakest, comparison,
+  };
+}
+
+export function ResultContent({ data, sittingId, sittings = null, v2 = false }: {
+  data: MockResultPayload;
+  sittingId: string;
+  sittings?: unknown;
+  v2?: boolean;
+}) {
+  const {
+    finalBands, scored, displayed, overall, showOverall, minSkills,
+    sittingLabels, missingSkills, fewerThanNeeded, releasedAt, weakest, comparison,
+  } = mockResultSummary({ data, sittingId, sittings, v2 });
+  const overallDegrees = overall == null || overall === ''
+    ? 0
+    : Math.min(9, Math.max(0, Number(overall))) / 9 * 360;
+  const ringStyle = overall == null ? undefined : {
+    background: `conic-gradient(var(--av-primary) ${overallDegrees}deg, var(--av-border-subtle) 0)`,
+  };
 
   return (
     <div className="trf-wrap">
@@ -406,7 +455,7 @@ function ResultContent({ data, sittingId, sittings = null, v2 = false }: {
           </div>
         </div>
         <div className="trf-card__body">
-          {v2 && v2Overall?.kind !== 'band' ? null : (v2 ? v2Overall?.kind === 'band' : overallReady) ? (
+          {v2 && !showOverall ? null : showOverall ? (
             <div className="trf-ring" role="img" aria-label={`Overall ${fmtBand(overall)}`} style={ringStyle}>
               <div><div><b>{fmtBand(overall)}</b><span>Overall</span></div></div>
             </div>
@@ -493,7 +542,8 @@ export function MockResultLoading() {
   );
 }
 
-export function MockResultBehavior() {
+/** Session, the released result and the learner's own sittings, for both trees. */
+export function useMockResult() {
   const { status, user } = useAuth();
   const searchParams = useSearchParams();
   const sittingId = searchParams?.get('sitting')?.trim() || '';
@@ -504,13 +554,12 @@ export function MockResultBehavior() {
   const [sittingsState, setSittingsState] = useState<KeyedState<unknown> | null>(null);
   const [errorState, setErrorState] = useState<KeyedState<string> | null>(null);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const [reloadVersion, setReloadVersion] = useState(0);
 
   const result = resultState?.key === requestKey ? resultState.value : null;
   const sittings = sittingsState?.key === requestKey ? sittingsState.value : null;
   const error = errorState?.key === requestKey ? errorState.value : null;
   const pending = pendingKey === requestKey;
-  const { state: learnerV2State, accountId: learnerV2Account } = useLearnerV2();
-  const v2 = learnerV2State === 'on' && Boolean(learnerV2Account);
 
   useEffect(() => {
     if (status === 'signed-out') {
@@ -586,7 +635,18 @@ export function MockResultBehavior() {
       disposed = true;
       controller.abort();
     };
-  }, [requestKey, sittingId]);
+  }, [requestKey, sittingId, reloadVersion]);
+
+  return {
+    sittingId, result, sittings, error, pending,
+    reload: () => setReloadVersion((value) => value + 1),
+  };
+}
+
+export function MockResultBehavior() {
+  const { sittingId, result, sittings, error, pending } = useMockResult();
+  const { state: learnerV2State, accountId: learnerV2Account } = useLearnerV2();
+  const v2 = learnerV2State === 'on' && Boolean(learnerV2Account);
 
   if (pending) {
     return (

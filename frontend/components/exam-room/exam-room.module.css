@@ -25,7 +25,7 @@
 /* Per-pane lock: disables answer fields only, never the pane tabs. */
 .lock { margin: 0; padding: 0; border: 0; min-width: 0; }
 
-/* Banners sit above the work and never cover an answer field (FR-014). */
+/* Notices of the room sit above the work; the connection strip stands at its foot (.connection, FR-014). */
 .banners {
   display: flex;
   flex-direction: column;
@@ -48,6 +48,7 @@
   overflow-y: auto;
   padding: var(--av2-space-7);
 }
+.pane:focus-visible { outline: var(--av2-focus); outline-offset: calc(-1 * var(--av2-rule-strong-w)); }
 .separator {
   width: var(--av2-space-4);
   cursor: col-resize;
@@ -58,6 +59,49 @@
 .separator:hover,
 .separator:focus-visible { background: var(--av2-rule); }
 .separator:focus-visible { outline: var(--av2-focus); outline-offset: calc(-1 * var(--av2-rule-strong-w)); }
+
+/* ---- one screen, each column scrolls on its own (data-fit) ---------- */
+/* The frame is held to the window from here because only the room knows that the two
+   columns are showing. A window of 480px or less keeps the page scrolling: there the bars
+   would leave too little for the columns. So does a browser without :has() (iOS 15.0-15.3). */
+@media (min-height: 480.02px) {
+  div:has(> main > .root[data-fit]) { height: 100dvh; min-height: 0; }
+  main:has(> .root[data-fit]) { gap: 0; padding: 0; }
+  .root[data-fit][data-embedded] { height: 100dvh; }
+  .root[data-fit] { min-width: 0; }
+  .root[data-fit] .banners { flex: 0 0 auto; }
+  .root[data-fit] .split { grid-template-rows: minmax(0, 1fr); }
+  /* Safari scrolls a focused field right up to the bar: the padding keeps its focus ring clear. */
+  .root[data-fit] .pane { overscroll-behavior: contain; scroll-padding-block: var(--av2-space-4); }
+}
+
+/* ---- one screen, a pinned part above the body (Listening's player) ---- */
+/* Held at every height: the Listening room locks <body>, so nothing else could scroll. */
+div:has(> main > .root[data-pinned]) { height: 100dvh; min-height: 0; }
+main:has(> .root[data-pinned]) { gap: 0; padding: 0; min-width: 0; }
+.root[data-pinned] { min-width: 0; }
+.root[data-pinned][data-embedded] { height: 100dvh; }
+/* Warnings and the player together leave the paper at least 60% of the window. */
+.head { display: flex; flex-direction: column; flex: 0 0 auto; min-width: 0; max-height: 40dvh; overflow-y: auto; }
+.root[data-pinned] > .head > .banners { flex: 0 1 auto; min-height: 0; padding-bottom: var(--av2-space-3); overflow-y: auto; }
+.pinned { flex: 0 0 auto; min-width: 0; margin: 0; padding: 0; border: 0; }
+.root[data-pinned] .single { min-width: 0; overscroll-behavior: contain; scroll-padding-block: var(--av2-space-4); }
+.root[data-pinned] .single:focus-visible { outline: var(--av2-focus); outline-offset: calc(-1 * var(--av2-rule-strong-w)); }
+.root[data-pinned] .embedFoot { position: static; flex: 0 0 auto; }
+/* A result or a choice stands above the player: the room scrolls as one, from its top. */
+.root[data-result] { overflow-y: auto; }
+.root[data-result] > .head { max-height: none; overflow: visible; }
+.root[data-result] > .work { flex: 0 0 auto; }
+.root[data-result] .single { overflow: visible; }
+@media (max-width: 767px) {
+  .root[data-pinned] .single { padding: var(--av2-space-5); }
+}
+/* A phone held sideways: one low row for each bar. */
+@media (max-height: 480px) {
+  div:has(> main > .root[data-pinned]) > header { height: var(--av2-control-md); }
+  main:has(> .root[data-pinned]) + div { min-height: 0; padding-block: 0; }
+  .root[data-pinned] .single { padding: var(--av2-space-3) var(--av2-space-5); }
+}
 
 /* ---- tabs below 900px (FR-005) ------------------------------------- */
 .tabsLayout { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
@@ -82,13 +126,27 @@
 .tabsLayout > .pane { flex: 1 1 auto; }
 .tabsLayout > .pane[hidden] { display: none; }
 .single { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--av2-space-7); }
+/* fill: the body stretches to the space left instead of ending where its content ends. */
+.fill { display: flex; flex-direction: column; min-width: 0; padding: 0; }
+/* Edge to edge also while the page scrolls: a low window, or a result above the body. */
+main:has(> .root .fill) { gap: 0; padding: 0; }
 
 /* ---- top bar bits (FR-013, FR-018) -------------------------------- */
 .barRight { display: inline-flex; align-items: center; gap: var(--av2-space-6); }
 .saveStatus { display: inline-flex; align-items: center; gap: var(--av2-space-3); }
-.saveStatus[data-tone='warning'] { color: var(--av2-danger); }
+/* The warning takes the bar's colour. On a phone it stands on the muted line under the bar and must not look like
+   the quiet "Saving…" there, so it takes the page's own ink. */
+.saveStatus[data-tone='warning'] > span { color: inherit; font-weight: var(--av2-fw-strong); }
+@media (max-width: 767px) {
+  .saveStatus[data-tone='warning'] { color: var(--av2-ink); }
+}
+.saveIcon { flex-shrink: 0; }
+/* A 44px target that takes less room than its height, so the line around it stays low. */
 .textButton {
-  padding: 0;
+  min-width: var(--av2-control-md);
+  min-height: var(--av2-control-md);
+  margin-block: calc(-1 * var(--av2-space-3));
+  padding: 0 var(--av2-space-2);
   border: 0;
   background: none;
   color: inherit;
@@ -97,8 +155,26 @@
   text-decoration: underline;
   cursor: pointer;
 }
-.textButton:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
-.fiveLeft { font-weight: var(--av2-fw-strong); }
+.textButton:focus-visible { outline: var(--av2-focus); outline-color: currentColor; outline-offset: calc(-1 * var(--av2-rule-strong-w)); }
+.fiveLeft, .offlineLabel { font-weight: var(--av2-fw-strong); }
+/* The top bar on a phone has no room for every label: the clock always stays, "Offline" goes before
+   "5 minutes left", and that one, which the live region has said, leaves the narrowest bars. */
+@media (max-width: 767px) {
+  .topBar[data-offline] .fiveLeft { display: none; }
+}
+/* A tablet held upright: disconnected with an answer not saved is the fullest bar; the icon goes, the words stay. */
+@media (max-width: 843px) {
+  .topBar[data-offline] .saveIcon { display: none; }
+}
+@media (max-width: 399px) {
+  .topBar .fiveLeft { display: none; }
+}
+/* A 320px bar holds the exit, the room's tool, "Offline" and the clock only when they stand closer. */
+@media (max-width: 359px) {
+  div:has(> main > .root.root) > header { padding-inline: var(--av2-space-6); }
+  .topBar { gap: var(--av2-space-2); }
+  .barRight.topBar [role='timer'] { padding-inline: var(--av2-space-2); }
+}
 .srOnly {
   position: absolute;
   width: 1px;
@@ -107,6 +183,13 @@
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* ---- connection strip, right above the bottom bar (FR-014) --------- */
+.connection { min-width: 0; }
+/* The page's sticky bottom strip: the bar keeps the width it has without the strip above it. */
+.bottomStack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--av2-space-3); flex: 1 1 auto; min-width: 0; }
+.bottomStack > .bottomBar { justify-self: start; max-width: 100%; }
+.bareFoot { position: sticky; bottom: 0; z-index: 5; }
 
 /* ---- bottom strip: navigator + submit (FR-006–FR-008) -------------- */
 .bottomBar {
@@ -174,6 +257,8 @@
   background: var(--av2-danger);
 }
 .cell:focus-visible, .chip:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
+/* The current question already wears that ring: focus adds a second one inside it. */
+.cell[aria-current='true']:focus-visible { box-shadow: inset 0 0 0 var(--av2-rule-strong-w) var(--av2-ink); }
 .answeredText { font-size: var(--av2-fs-13); color: var(--av2-muted); white-space: nowrap; }
 
 /* Compact bar below 1024px: previous / position / next / Review. */
@@ -181,12 +266,19 @@
 .position { font-size: var(--av2-fs-14); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sheetGrid {
   display: grid;
-  grid-template-columns: repeat(var(--exam-sheet-cols, 10), 44px);
+  /* At most --exam-sheet-cols cells a row (FR-008); a narrower sheet wraps instead of cutting them off. */
+  grid-template-columns: repeat(auto-fill, 44px);
   gap: 4px;
+  max-width: calc(var(--exam-sheet-cols, 10) * 48px - 4px);
   margin-bottom: var(--av2-space-6);
 }
 .sheetGrid .cell { width: 44px; }
-.sheetHeading { margin: 0 0 var(--av2-space-3); font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); }
+/* Ten 44px cells need 476px: wider than the drawer's own 420px. Below 768px it fills the window. */
+@media (min-width: 768px) {
+  .sheet.sheet { width: 540px; }
+}
+/* Twice: `.av2-root h3` sets margin 0 and 20px with a higher weight than one class. */
+.sheetHeading.sheetHeading { margin: 0 0 var(--av2-space-3); font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); }
 
 .submitGroup { display: inline-flex; align-items: center; gap: var(--av2-space-4); margin-inline-start: auto; }
 .reason { font-size: var(--av2-fs-13); color: var(--av2-muted); }
@@ -223,3 +315,16 @@
 /* bare: the host page keeps its own top bar (0069 FR-011). */
 .bare { display: flex; flex-direction: column; gap: var(--av2-space-4); }
 .bareStatus { display: flex; justify-content: flex-end; align-items: center; gap: var(--av2-space-6); min-height: 1.5rem; }
+
+/* embeddedNavigator: the strip stays at the bottom of the mock-test frame while the paper
+   scrolls; it takes its own space, so the last question is never under it. */
+.embedFoot { position: sticky; bottom: 0; z-index: 5; min-width: 0; }
+.embedStrip {
+  display: flex;
+  align-items: center;
+  gap: var(--av2-space-4);
+  min-width: 0;
+  padding: var(--av2-space-3) var(--av2-space-4);
+  border-top: var(--av2-rule-w) solid var(--av2-rule);
+  background: var(--av2-surface);
+}

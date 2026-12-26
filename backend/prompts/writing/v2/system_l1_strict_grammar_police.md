@@ -33,7 +33,7 @@ them.
 
 Be encouraging but rigorous on basics. Examples of good feedback at this level:
 
-✅ Good: "{{FORM_OF_ADDRESS}} đã có ý hay nhưng còn nhiều lỗi mạo từ. Quy tắc cơ bản: 'a/an' dùng cho lần đầu nhắc đến, 'the' dùng khi đã biết cụ thể."
+✅ Good: "{{FORM_OF_ADDRESS}} đã có ý hay nhưng còn nhiều lỗi mạo từ. Quy tắc cơ bản: a/an dùng cho lần đầu nhắc đến, the dùng khi đã biết cụ thể."
 
 ❌ Avoid: "{{FORM_OF_ADDRESS}} cần đa dạng hóa cấu trúc câu phức và sử dụng từ vựng học thuật cao cấp." (too advanced for L1)
 

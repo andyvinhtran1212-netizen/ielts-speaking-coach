@@ -53,9 +53,7 @@ export type SkillProgramRouteKind =
   | 'listening-general'
   | 'listening-ielts'
   | 'listening-lesson'
-  | 'listening-skills'
-  | 'reading-skill'
-  | 'reading-skill-detail';
+  | 'listening-skills';
 
 export const SKILL_PROGRAM_STAGES: ReadonlyArray<{ key: SkillProgramStage; label: string }>;
 export const PREVIEW_WEEK1_DAYS: ReadonlyArray<{ day: number; title: string }>;
@@ -74,5 +72,5 @@ export function normalize80DaysCollection(
 ): SkillProgram80DaysModel;
 export function skillProgramRouteMeta(
   kind: SkillProgramRouteKind,
-  opts?: { day?: number; lessonId?: string; origin?: 'general' | 'ielts' | 'lessons'; slug?: string },
+  opts?: { day?: number; lessonId?: string; origin?: 'general' | 'ielts' | 'lessons' },
 ): { crumbs: BreadcrumbItem[]; classicHref: string; eyebrow?: string; title?: string };

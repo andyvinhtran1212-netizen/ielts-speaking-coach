@@ -1,0 +1,92 @@
+[
+  {
+    "name": "spaces in middle and around",
+    "input": "  abcd - 2345 - efgh  ",
+    "normalized": "ABCD-2345-EFGH",
+    "candidates": ["ABCD-2345-EFGH"]
+  },
+  {
+    "name": "typed continuously 12 chars in alphabet",
+    "input": "abcd2345efgh",
+    "normalized": "ABCD2345EFGH",
+    "candidates": ["ABCD2345EFGH", "ABCD-2345-EFGH"]
+  },
+  {
+    "name": "en dash U+2013",
+    "input": "ABCD\u20132345\u2013EFGH",
+    "normalized": "ABCD-2345-EFGH",
+    "candidates": ["ABCD-2345-EFGH"]
+  },
+  {
+    "name": "unicode hyphen U+2010 and non-breaking hyphen U+2011",
+    "input": "ABCD\u20102345\u2011EFGH",
+    "normalized": "ABCD-2345-EFGH",
+    "candidates": ["ABCD-2345-EFGH"]
+  },
+  {
+    "name": "figure dash U+2012, em dash U+2014, horizontal bar U+2015",
+    "input": "AB\u2012CD\u20142345\u2015EFGH",
+    "normalized": "AB-CD-2345-EFGH",
+    "candidates": ["AB-CD-2345-EFGH"]
+  },
+  {
+    "name": "minus sign U+2212, small em dash U+FE58, small hyphen-minus U+FE63",
+    "input": "AB\u2212CD\ufe582345\ufe63EFGH",
+    "normalized": "AB-CD-2345-EFGH",
+    "candidates": ["AB-CD-2345-EFGH"]
+  },
+  {
+    "name": "zero-width characters stripped",
+    "input": "\ufeffab\u200bcd\u200c2345\u200def\u2060gh",
+    "normalized": "ABCD2345EFGH",
+    "candidates": ["ABCD2345EFGH", "ABCD-2345-EFGH"]
+  },
+  {
+    "name": "newlines, tabs, NBSP, full-width space",
+    "input": "\u3000abcd\n2345\t\u00a0efgh\r\n",
+    "normalized": "ABCD2345EFGH",
+    "candidates": ["ABCD2345EFGH", "ABCD-2345-EFGH"]
+  },
+  {
+    "name": "lowercase canonical hyphenated",
+    "input": "  ielts-test-001  ",
+    "normalized": "IELTS-TEST-001",
+    "candidates": ["IELTS-TEST-001"]
+  },
+  {
+    "name": "full-width NFKC",
+    "input": "\uff21\uff22\uff23\uff24\uff0d\uff12\uff13\uff14\uff15\uff0d\uff25\uff26\uff27\uff28",
+    "normalized": "ABCD-2345-EFGH",
+    "candidates": ["ABCD-2345-EFGH"]
+  },
+  {
+    "name": "legacy 8-char code unchanged",
+    "input": "  ab12 cd34 ",
+    "normalized": "AB12CD34",
+    "candidates": ["AB12CD34"]
+  },
+  {
+    "name": "12 chars containing O outside ALPHABET does not insert hyphens",
+    "input": "abcd2345efgo",
+    "normalized": "ABCD2345EFGO",
+    "candidates": ["ABCD2345EFGO"]
+  },
+  {
+    "name": "empty string",
+    "input": "",
+    "normalized": "",
+    "candidates": []
+  },
+  {
+    "name": "only zero-width and whitespace",
+    "input": " \t\n\u200b\u200c\u200d\u2060\ufeff ",
+    "normalized": "",
+    "candidates": []
+  },
+  {
+    "name": "python/js whitespace parity U+0085 and U+001C-001F",
+    "input": "abcd\u00852345\u001cefgh",
+    "normalized": "ABCD2345EFGH",
+    "candidates": ["ABCD2345EFGH", "ABCD-2345-EFGH"]
+  }
+]

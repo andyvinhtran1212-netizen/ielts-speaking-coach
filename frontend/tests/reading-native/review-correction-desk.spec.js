@@ -175,7 +175,7 @@ async function fontReport(page) {
 for (const [skill, heading] of [['reading', 'Hiểu lỗi, sửa đúng cách'], ['listening', 'Nghe lại, nhận ra tín hiệu']]) {
   test(`${skill} review, learner_v2 on: menu and content use the site fonts, not Times`, async ({ page }) => {
     await installReadingHarness(page, { route: `/${skill}/review?attempt_id=${ATTEMPT}`, handleApi: (args) => apiReviewFor(true, args) });
-    await expect(page.getByRole('heading', { name: heading })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await expect(page.locator('.av2-root nav a').first()).toBeVisible();
     const fonts = await fontReport(page);
     expect(fonts.drawn).toBeGreaterThan(10);
@@ -193,5 +193,46 @@ for (const [skill, heading] of [['reading', 'Hiểu lỗi, sửa đúng cách'],
     expect(fonts.nav).toBeNull();
     expect(fonts.times, JSON.stringify(fonts)).toBe(0);
     expect(fonts.sansLoaded).toBe(false);
+  });
+}
+
+// Item 598 (READING-REVIEW-OLD-IPAD-1): on an upright tablet the old review pages gave the number strip the row meant for the questions.
+for (const { skill, width, strip, question } of [
+  { skill: 'reading', width: 820, strip: '.exam-palette', question: '.rr-card.is-current' },
+  { skill: 'listening', width: 834, strip: '.lr-bottombar', question: '.lr-card.is-current' },
+]) {
+  test(`${skill} review, old page, ${width}px wide: the number strip is as low as on a wide window and the questions get the room`, async ({ page }) => {
+    const review = skill === 'reading' ? readingReview : listeningReview;
+    const full = { ...review, review: Array.from({ length: 40 }, (_, i) => ({ ...review.review[i % 2], q_num: i + 1 })) };
+    await page.setViewportSize({ width: 901, height: 1180 });
+    await installReadingHarness(page, {
+      route: `/${skill}/review?attempt_id=${ATTEMPT}`,
+      handleApi: async (call) => {
+        if (!call.url.pathname.endsWith(`/attempts/${ATTEMPT}/review`)) return apiReview(call);
+        await call.route.fulfill({ json: full, headers: cors });
+        return true;
+      },
+    });
+    await page.getByText('Câu 1', { exact: true }).first().click();
+    const heights = () => page.evaluate((selector) => ({
+      strip: document.querySelector(selector).getBoundingClientRect().height,
+      split: document.querySelector('.exam-split').getBoundingClientRect().height,
+      columns: [...document.querySelectorAll('.exam-split > :is(.exam-passage, .exam-questions, .lr-review-pane)')].map((el) => el.getBoundingClientRect().height),
+    }), strip);
+    const wide = await heights();
+
+    await page.setViewportSize({ width, height: 1180 });
+    const tablet = await heights();
+    expect(tablet.strip).toBeLessThanOrEqual(wide.strip + 1);
+    expect(tablet.columns).toHaveLength(2);
+    for (const column of tablet.columns) expect(column).toBeGreaterThanOrEqual(tablet.split - 1);
+
+    await expect(page.locator(question)).toBeVisible();
+    await page.getByRole('button', { name: 'Tôi chưa tìm được' }).click();
+    const next = page.getByRole('button', { name: 'Chốt và tiếp tục' });
+    await next.scrollIntoViewIfNeeded();
+    const button = await next.boundingBox();
+    const bar = await page.locator(strip).boundingBox();
+    expect(button.y + button.height).toBeLessThanOrEqual(bar.y);
   });
 }

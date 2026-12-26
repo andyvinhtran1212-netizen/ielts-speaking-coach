@@ -165,7 +165,11 @@
   display: none;
 }
 
+/* A card keeps a screen-reader table, which stays as wide as its text: clip it
+   here or a 360 px page scrolls sideways. */
 .speakingCards {
+  position: relative;
+  overflow-x: clip;
   display: grid;
   gap: var(--av2-space-6);
   --av-surface-card: var(--av2-surface);
@@ -185,6 +189,20 @@
 /* The cards' own size; their one class loses to `.av2-root h2`. */
 .speakingCards.speakingCards h2 {
   font-size: 1.0625rem;
+}
+
+/* The cards' links look like the hub's own .link; the old pages keep the cards' style. */
+.speakingCards.speakingCards a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--av2-control-md);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--av2-link);
+  font: var(--av2-fw-regular, 400) var(--av2-fs-14) / var(--av2-lh-body) var(--av2-font-sans);
+  text-decoration: underline;
 }
 
 .speakingCards > section {

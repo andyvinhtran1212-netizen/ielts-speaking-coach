@@ -129,7 +129,7 @@ export function AdminMockCorrections() {
       ]);
       const nextPerformance = normalizeCorrectionPerformance(rawPerformance);
       const nextHealth = normalizeCorrectionContentHealth(rawHealth);
-      if (!nextPerformance || !nextHealth) throw new Error('Dữ liệu tổng hợp sửa lỗi sai định dạng backend.');
+      if (!nextPerformance || !nextHealth) throw new Error('Dữ liệu tổng hợp sửa lỗi sai định dạng hệ thống.');
       setPerformance(nextPerformance); setHealth(nextHealth);
     } catch (caught) {
       setError(messageOf(caught));
@@ -144,7 +144,7 @@ export function AdminMockCorrections() {
     setSelectedId(itemId); setTimeline(null); setError('');
     try {
       const value = normalizeCorrectionTimeline(await window.api.get<unknown>(`/admin/mock-corrections/items/${encodeURIComponent(itemId)}/timeline`));
-      if (!value) throw new Error('Nhật ký sửa lỗi sai định dạng backend.');
+      if (!value) throw new Error('Nhật ký sửa lỗi sai định dạng hệ thống.');
       setTimeline(value);
     } catch (caught) { setError(messageOf(caught)); }
   };

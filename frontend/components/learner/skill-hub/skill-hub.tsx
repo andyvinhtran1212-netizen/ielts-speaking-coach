@@ -7,6 +7,8 @@
 // - Four blocks in a fixed order: Làm tiếp, Gợi ý cho bạn, Kho bài luyện,
 //   Lịch sử và kết quả gần đây. Each reads its own `degraded` flag: a broken
 //   part fails only its block, with "Thử lại" (FR-118).
+// - Speaking adds "Theo dõi bài nói" after them: its cards load on their own
+//   and hold no space, so anything below would jump when they arrive.
 // - "Hết lượt" only for `metering = metered` and `total = 0`; `not_metered`
 //   says self-chosen practice does not use credits (no number); `unknown`
 //   says nothing (FR-116, HOLD patch, `creditsLine`).
@@ -393,9 +395,9 @@ function SkillHubPage({ skill }: { skill: Skill }) {
       <>
         <Resume hub={hub} retry={retry} />
         <Suggestions hub={hub} retry={retry} />
-        {skill === 'speaking' ? <SpeakingTracking /> : null}
         <Catalog hub={hub} retry={retry} />
         <History hub={hub} retry={retry} />
+        {skill === 'speaking' ? <SpeakingTracking /> : null}
       </>
     );
   }

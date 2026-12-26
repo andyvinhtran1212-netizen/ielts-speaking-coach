@@ -39,25 +39,20 @@ const assign = vi.fn();
 let credits: any = null;
 let part1: any = [{ title: 'Home' }, { title: 'Work' }, { title: 'Food' }];
 
-const hub = () => ({
-  skill: 'speaking', credits, resume: [], starter: null, suggestions: [], catalog: [], catalog_href: '/speaking?view=all',
-  history: [], history_href: '/speaking?view=all', access: { blocked: false }, degraded: [],
-});
-
 beforeEach(() => {
-  credits = null; part1 = [{ title: 'Home' }, { title: 'Work' }, { title: 'Food' }];
+  credits = { metered: false }; part1 = [{ title: 'Home' }, { title: 'Work' }, { title: 'Food' }];
   profile.value = { status: 'ready', me: { permissions: ['practice_full'] } };
   gate.value = { ...gate.value, decision: 'allowed' };
   drafts.saved = null; drafts.scopes = [];
   window.sessionStorage.clear();
   get.mockImplementation(async (path: string) => {
-    if (path.includes('/skill-hub')) return hub();
+    if (path === '/sessions/full-test-credits') { if (credits instanceof Error) throw credits; return credits; }
     if (path === '/topics?part=1') { if (part1 instanceof Error) throw part1; return part1; }
     if (path === '/topics?part=2') return [{ title: 'A trip' }];
     throw new Error(path);
   });
   post.mockImplementation(async (_p: string, body: any) => ({ id: body.client_session_id, session_id: body.client_session_id }));
-  (window as any).api = { get, postWith: post };
+  (window as any).api = { get, getWith: get, postWith: post };
   (window as any).getSupabase = () => ({
     auth: { getSession: async () => ({ data: { session: { user: { id: ME }, access_token: 'tok' } }, error: null }) },
   });
@@ -164,18 +159,51 @@ describe('SpeakingFullTest', () => {
     await waitFor(() => expect(window.sessionStorage.getItem('ielts_ft_p2topic')).toBe('A park'));
   });
 
+  const metered = (required: number, balance: number, credit_source = 'online') => ({ metered: true, required, balance, credit_source });
   it.each([
-    [null, true, null],
-    [{ metering: 'not_metered', total: 5 }, true, null],
-    [{ metering: 'metered', total: 8 }, true, 'Dùng 3 lượt chấm AI. Bạn còn 8 lượt.'],
-    [{ metering: 'metered', total: 2 }, false, 'Không đủ lượt chấm AI.'],
-    [{ metering: 'metered', total: 0 }, false, 'Bạn đã hết lượt chấm AI.'],
-  ])('credits %o: can start = %s', async (value, canStart, line) => {
+    ['the read fails', new Error('down'), true, null],
+    ['not metered', { metered: false }, true, null],
+    ['enough for what the server asks', metered(6, 8), true, 'Full Test dùng 6 lượt chấm AI. Bạn còn 8 lượt Speaking.'],
+    ['another price from the server', metered(4, 5), true, 'Full Test dùng 4 lượt chấm AI. Bạn còn 5 lượt Speaking.'],
+    ['one short', metered(6, 5), false, /Full Test cần 6 lượt chấm AI, bạn còn 5 lượt Speaking\./],
+    ['none left', metered(6, 0), false, 'Bạn đã hết lượt chấm AI.'],
+  ])('credits, %s', async (_name, value, canStart, line) => {
     credits = value;
     await open();
     if (line) expect(await screen.findByText(line)).toBeTruthy();
     else expect(screen.queryByText(/lượt chấm AI/)).toBeNull();
     expect(Boolean(screen.queryByRole('button', { name: /Bắt đầu thi thử/ }))).toBe(canStart);
+  });
+
+  it.each([5, 0])('a class learner with %i credits is sent to the teacher, not to the account page', async (balance) => {
+    credits = metered(6, balance, 'class');
+    await open();
+    expect(await screen.findByText(/Liên hệ giáo viên để được cấp thêm\./)).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /Xem khoá học và lượt AI/ })).toBeNull();
+  });
+
+  it.each(['focus', 'visibilitychange', 'aver:fulltest-credits-refresh'])('credits are read again on %s', async (event) => {
+    credits = metered(6, 5);
+    await open();
+    await screen.findByText('Không đủ lượt chấm AI.');
+    credits = metered(6, 6);
+    await act(async () => { (event === 'visibilitychange' ? document : window).dispatchEvent(new Event(event)); });
+    expect(await screen.findByRole('button', { name: /Bắt đầu thi thử/ })).toBeTruthy();
+    expect(screen.queryByText('Không đủ lượt chấm AI.')).toBeNull();
+  });
+
+  it('credits spent elsewhere: the refusal says the numbers and the button goes', async () => {
+    credits = metered(6, 6);
+    await open();
+    await screen.findByText(/Bạn còn 6 lượt Speaking/);
+    credits = metered(6, 5);
+    post.mockRejectedValueOnce(Object.assign(new Error('x'), {
+      status: 402, detail: { error_code: 'insufficient_credits', required: 6, balance: 5, credit_source: 'online' },
+    }));
+    await begin();
+    expect(await screen.findByText('Full Test cần 6 lượt chấm AI, bạn còn 5 lượt Speaking.')).toBeTruthy();
+    expect(await screen.findByText('Không đủ lượt chấm AI.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Bắt đầu thi thử/ })).toBeNull();
   });
 
   it('locks the screen without the full-test permission, not when the list is unknown', async () => {

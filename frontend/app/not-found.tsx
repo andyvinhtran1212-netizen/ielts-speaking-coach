@@ -1,4 +1,10 @@
+import type { Metadata } from 'next';
+
 import NotFoundCard from './not-found-card';
+
+export const metadata: Metadata = {
+  title: 'Không tìm thấy trang · Aver Learning',
+};
 
 export default function NotFound() {
   // The root layout loads no design tokens (route-group shells do), so an

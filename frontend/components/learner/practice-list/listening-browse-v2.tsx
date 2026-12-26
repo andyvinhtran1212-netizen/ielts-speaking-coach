@@ -10,9 +10,9 @@ import {
   ACCENT_LABELS, MODE_LINKS, listeningAccentLabel, normalizeItems, type ListeningContent,
 } from '@/app/(authed-listening)/listening/browse/listening-browse-behavior';
 import { PageState } from '@/components/ui/page-state';
+import { getBrowserJson } from '@/lib/browser-api';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
-import type { ListeningContentListWire } from '@/lib/listening-programmes-api';
-import { PRACTICE_PAGE_SIZE, foldText, oneOf, pageOf, readPage } from '@/lib/practice-list-model.mjs';
+import { PRACTICE_PAGE_SIZE, foldText, oneOf, pageOf, readPage, searchRows } from '@/lib/practice-list-model.mjs';
 
 import {
   FilterBar, FilterSelect, ListError, ListLoading, NoMatch, PagedList, PracticeList, PracticeListFrame,
@@ -38,7 +38,7 @@ async function readPageOf(filters: ServerFilters, limit: number, offset: number,
   if (filters.section) query.set('ielts_section', filters.section);
   query.set('limit', String(limit));
   query.set('offset', String(offset));
-  const payload = await window.api.getWith<ListeningContentListWire>(`/api/listening/content?${query}`, undefined, { signal });
+  const payload = await getBrowserJson('/api/listening/content', query, signal);
   const raw: unknown[] = Array.isArray(payload?.items) ? payload.items : [];
   const seen = raw.length ? offset + raw.length : 0;
   const total = Number(payload?.total);
@@ -121,10 +121,9 @@ export function ListeningBrowseV2({ accountId }: { accountId: string }) {
   );
 
   const filtered = Boolean(filters.accent || filters.cefr || filters.section || wholeList);
-  const matches = state.status !== 'ready' || !wholeList ? null : state.data.items.filter((item) => (
-    (!mode || item.availableModes?.includes(mode))
-    && (!text || foldText(`${item.title} ${item.description}`).includes(text))
-  ));
+  const matches = state.status !== 'ready' || !wholeList ? null
+    : searchRows(state.data.items, text, (item) => item.title, (item) => item.description)
+      .filter((item) => !mode || item.availableModes?.includes(mode));
   // Turning a page reads the server again: the count already known for these filters stays meanwhile.
   const known = useRef<{ key: string; total: number } | null>(null);
   const knownTotal = !wholeList && known.current?.key === filterKey ? known.current.total : null;

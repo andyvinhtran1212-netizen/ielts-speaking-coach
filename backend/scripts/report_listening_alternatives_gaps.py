@@ -5,7 +5,7 @@ D-413 (LIS-ALTERNATIVES-GAP-REPORT-1). READ-ONLY: it reads published papers'
 answer keys and never writes. For each typed-answer key it generates common
 other forms (times in words, "oh" in phone numbers, fractions, dozen, compound
 words joined, spaced or hyphenated) and asks the live matcher with BOTH new
-rules on, ``answer_matches(number_forms=True, answer_forms=True,
+rules on, ``answer_matches(number_forms=True, answer_forms=<latest level>,
 word_limit=<the question's>)``, whether it would accept them. A variant the
 matcher still rejects becomes one CSV row:
 
@@ -109,7 +109,7 @@ def gaps_for_key(code: str, key: list[dict]) -> Iterator[list]:
             continue
         for group, variant in variants(answer, ak.get("word_limit")):
             if not grader.answer_matches(variant, answer, list(ak.get("alternatives") or []),
-                                         number_forms=True, answer_forms=True,
+                                         number_forms=True, answer_forms=grader.ANSWER_FORMS_LATEST,
                                          word_limit=ak.get("word_limit")):
                 yield [code, ak.get("q_num"), answer, group, variant]
 

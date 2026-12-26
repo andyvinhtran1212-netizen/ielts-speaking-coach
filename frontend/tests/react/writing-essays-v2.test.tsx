@@ -213,6 +213,23 @@ it('a submission the server did receive is confirmed and both lists are read aga
   expect([calls(ESSAYS), calls(ASSIGNMENTS)]).toEqual([2, 2]);
 });
 
+it.each([
+  ['alone, with its reason', ['co'], 'Bài lạc đề nên không được chấm.', 'Bài lạc đề nên không được chấm.'],
+  ['among ordinary ones, whatever the order', ['co', 'thuong'], 'Bài lạc đề nên không được chấm.', 'Bài lạc đề nên không được chấm.'],
+  ['with no reason given', ['thuong', 'co'], '', 'Bài đã nộp nhưng không được chấm.'],
+])('a received submission that will not be graded is a warning, not a success: %s', async (_name, order, message, shown) => {
+  order.forEach((id) => unsure(id));
+  answers = Object.fromEntries(order.map((id) => [`${ASSIGNMENTS}/${id}/submission`, {
+    essay_id: `bai-${id}`, assignment_id: id, status: 'submitted', ...(id === 'co' ? { is_flagged: true, message } : {}),
+  }]));
+  open([essay('a')]);
+  const notice = await screen.findByText(`${shown} Nếu bạn nghĩ đây là lỗi, vui lòng liên hệ giáo viên.`);
+  expect(notice.closest('[role="status"]')).toBeTruthy();
+  expect(screen.queryByText(/nộp thành công/)).toBeNull();
+  expect(receipts().list(ME)).toHaveLength(0);
+  expect(calls(ESSAYS)).toBe(2);
+});
+
 it('a submission still unanswered is kept, with a link to that very assignment', async () => {
   unsure('gui');
   kept('gui', 'Gõ thêm sau khi gửi');

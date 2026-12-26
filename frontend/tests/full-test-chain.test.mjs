@@ -150,6 +150,9 @@ test('Legacy and Next claim each chained Part before continuing the Full Test', 
   const transitionEnd = SRC.indexOf('  function _finishTestAndShowResults()', transitionStart);
   assert.ok(helperStart !== -1 && helperEnd > helperStart);
   assert.ok(transitionStart !== -1 && transitionEnd > transitionStart);
+  const cacheStart = SRC.indexOf('  function _cacheFtPart(sessionId, sessionData, questions) {');
+  const cacheEnd = SRC.indexOf('  function _questionIdOf(', cacheStart);
+  assert.ok(cacheStart !== -1 && cacheEnd > cacheStart);
 
   for (const [part, renderer] of [
     [2, 'legacy'],
@@ -201,6 +204,7 @@ test('Legacy and Next claim each chained Part before continuing the Full Test', 
       _currentIdx: 0,
       _showPrep: () => { prepCalls += 1; },
       showError: (message) => errors.push(message),
+      _ftPartCache: {},
       _updateNativeView(section, patch) {
         assert.equal(section, 'frame');
         messages.push(patch.loadingMessage);
@@ -211,6 +215,7 @@ test('Legacy and Next claim each chained Part before continuing the Full Test', 
     const names = Object.keys(environment);
     const makeTransition = new Function(...names, `
       ${SRC.slice(helperStart, helperEnd)}
+      ${SRC.slice(cacheStart, cacheEnd)}
       ${SRC.slice(transitionStart, transitionEnd)}
       return _startNextPartInFullTest;
     `);
@@ -415,7 +420,8 @@ test('a failed child affinity claim preserves the committed chain for retry', as
   await makeTransition(...names.map((name) => environment[name]))(2);
 
   assert.deepEqual(JSON.parse(entries.get('ielts_ft_session_ids')), ['p1', 'p2']);
-  assert.match(errors[0], /claim unavailable/);
+  // D-716: a call that fails without a status is a lost connection, said in words.
+  assert.match(errors[0], /^Chưa mở được Part 2 vì mất kết nối\./);
 });
 
 test('all Full Test parts reject a persisted short question set', () => {

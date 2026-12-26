@@ -7,6 +7,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { coreOperationHeaders } from '@/lib/core-operation-intent.mjs';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
+import {
+  formatFullTestCreditNotice,
+  FULL_TEST_CREDITS_REFRESH_EVENT,
+  parseInsufficientCredits402,
+} from '@/lib/full-test-credits';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { speakingRateLimitNotice, type SpeakingRateLimitNotice } from '@/lib/speaking-error-notice.mjs';
 import { createSpeakingStartController } from '@/lib/speaking-start-intent.mjs';
@@ -20,8 +25,9 @@ type Controller = {
 export type StartSlot = 'full' | 'topic' | 'custom';
 export type StartRequest = {
   slot: StartSlot;
-  /** What the learner chose: the same choice resends the pending run, another one starts anew. */
-  intent: unknown;
+  /** What the learner chose: the same choice resends the pending run, another one starts anew.
+   *  A function when part of it is only known once the page has loaded. */
+  intent: unknown | (() => Promise<unknown>);
   prepare: () => Promise<{
     body: { mode: 'practice' | 'test_part' | 'test_full'; part: number; topic: string };
     questions?: unknown[];
@@ -96,7 +102,8 @@ export function useSpeakingStart(accountId: string) {
     setFailure(null);
     try {
       if (!await speakingApiReady()) throw new Error('Trang chưa sẵn sàng. Vui lòng tải lại trang.');
-      const { sessionId, nextPartTopic } = await mine.start(request);
+      const intent = typeof request.intent === 'function' ? await request.intent() : request.intent;
+      const { sessionId, nextPartTopic } = await mine.start({ ...request, intent });
       if (controller.current !== mine) return;
       beforeOpen?.(nextPartTopic);
       window.location.assign(admitCorePlayer('speaking', { session_id: sessionId }));
@@ -105,7 +112,10 @@ export function useSpeakingStart(accountId: string) {
       setBusy(false);
       const notice = speakingRateLimitNotice(caught);
       if (notice) { setFailure({ kind: 'limit', notice }); return; }
-      const message = learnerErrorMessage(caught, 'Không thể tạo buổi luyện.');
+      const lacking = request.slot === 'full' ? parseInsufficientCredits402(caught) : null;
+      if (lacking) window.dispatchEvent(new CustomEvent(FULL_TEST_CREDITS_REFRESH_EVENT));
+      const message = (lacking && formatFullTestCreditNotice({ metered: true, ...lacking })?.text)
+        ?? learnerErrorMessage(caught, 'Không thể tạo buổi luyện.');
       if (message === null) return;
       const canDiscard = (caught as { canDiscardStart?: boolean } | null)?.canDiscardStart === true;
       setFailure({ kind: 'error', message, discardSlot: canDiscard ? request.slot : null });

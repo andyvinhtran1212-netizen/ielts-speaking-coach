@@ -273,8 +273,8 @@ async def submit_feedback(
         anon_id = None
     elif body.attempt_id:
         # Ownership: you may only give feedback on an attempt you own.
-        attempt = _fetch_owned_attempt(body.skill, body.attempt_id, user, anon_id)
-        test_id = _resolve_test_id(body.skill, attempt.get("test_id"))
+        attempt = await asyncio.to_thread(lambda: _fetch_owned_attempt(body.skill, body.attempt_id, user, anon_id))
+        test_id = await asyncio.to_thread(lambda: _resolve_test_id(body.skill, attempt.get("test_id")))
     else:
         # Practice/exercise mode — flag/report anchored on the content itself
         # (reading L1/L2 practice, listening standalone exercise). No attempt
@@ -285,7 +285,7 @@ async def submit_feedback(
         if body.type == "rating":
             raise HTTPException(422, "rating requires an attempt_id")
         anon_id = None
-        test_id = _resolve_practice_ref(body.skill, body.passage_slug, body.content_id)
+        test_id = await asyncio.to_thread(lambda: _resolve_practice_ref(body.skill, body.passage_slug, body.content_id))
 
     # ── per-type validation ──────────────────────────────────────────────────
     def _check_rating(v, name):
@@ -313,7 +313,7 @@ async def submit_feedback(
         existing = supabase_admin.table("user_feedback").select("id") \
             .eq("attempt_id", body.attempt_id).eq("type", "rating")
         existing = existing.eq("created_by", user["id"]) if user else existing.eq("anon_id", anon_id)
-        if existing.execute().data:
+        if (await asyncio.to_thread(lambda: existing.execute())).data:
             raise HTTPException(409, "Bạn đã đánh giá đề này rồi.")
     elif body.type == "report":
         if not category and not note:
@@ -365,7 +365,7 @@ async def submit_feedback(
         "created_at": _now(),
     }
     try:
-        supabase_admin.table("user_feedback").insert(row).execute()
+        await asyncio.to_thread(lambda: supabase_admin.table("user_feedback").insert(row).execute())
     except Exception as exc:  # unique-index backstop for a racing double-rating
         msg = str(exc).lower()
         if "uq_feedback_anon_vocab_daily" in msg:
