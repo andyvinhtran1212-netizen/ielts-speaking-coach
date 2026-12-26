@@ -21,6 +21,7 @@ import {
   createListeningSaveCoordinator,
   isListeningNothingSavedOverdue,
   isPracticeListeningTest,
+  listeningResumeNote,
   listeningAudioPolicy,
   listeningSubmitOutcome,
   listeningTemplateCoversQuestions,
@@ -3170,7 +3171,7 @@ export function ListeningTestSession() {
             <h1>{paperTitle}</h1><p>{sections.length} parts · {total} questions</p>
             <div className="ft-rules"><ul><li>Your answers are saved automatically.</li><li>Reloading the page resumes your current attempt.</li><li>{practice ? 'You can pause, seek and replay the practice audio.' : 'The recording plays once. You cannot rewind or restart it.'}</li></ul></div>
             {soundCheckSection}
-            {resumeAvailable ? <p className="ft-resume-note">You have an unfinished attempt with {answers.size} saved answers. Resume to keep your answers and audio position.</p> : null}
+            {resumeAvailable ? <p className="ft-resume-note">{listeningResumeNote(answers.size, practice)}</p> : null}
             <div className="listening-next-actions"><a className="ft-control-btn ghost" href={backHref}>← Back</a>
               {resumeAvailable ? <button className="ft-control-btn" id="ft-resume-btn" type="button" onClick={resume}>Resume test</button> : null}
               {!(isFullListeningEntry && !allowNarrowSectionEntry) ? (

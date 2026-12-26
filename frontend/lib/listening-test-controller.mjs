@@ -268,6 +268,13 @@ export function isPracticeListeningTest(test, context = {}) {
   return ['mini', 'drill', 'practice'].includes(String(test?.test_type || 'full'));
 }
 
+/** The line on the way back into an open attempt: what "Resume test" does with the recording. */
+export function listeningResumeNote(savedAnswers, practice) {
+  return `You have an unfinished attempt with ${savedAnswers} saved answers. Resume to keep your answers. ${practice
+    ? 'The audio starts from the beginning.'
+    : 'The recording has kept running since the test started, so you may have missed part of it.'}`;
+}
+
 export function listeningResumeOffsetSeconds(startedAt, now = Date.now(), offsetMs = 0) {
   const started = Date.parse(String(startedAt || ''));
   if (!Number.isFinite(started)) throw new Error('invalid-listening-start-time');

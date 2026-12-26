@@ -20,6 +20,7 @@ import { PageState } from '@/components/ui/page-state';
 import type { AudioPlayerProps, AudioPlayerState } from '@/components/ui/audio-player';
 import { formatSpeed } from '@/components/ui/media-time';
 import { LISTENING_SPEEDS } from '@/lib/listening-speed-preference.mjs';
+import { listeningResumeNote } from '@/lib/listening-test-controller.mjs';
 import type { ListeningTextSize } from '@/lib/listening-text-size.mjs';
 import styles from './listening-test-room.module.css';
 
@@ -309,7 +310,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
         <h1>{title}</h1><p>{sectionNums.length} parts · {total} questions</p>
         <div className="ft-rules"><ul><li>Your answers are saved automatically.</li><li>Reloading the page resumes your current attempt.</li><li>{practice ? RULES_PRACTICE : RULES_FULL}</li></ul></div>
         {soundCheck}
-        {resumeAvailable ? <p className="ft-resume-note">You have an unfinished attempt with {savedAnswerCount} saved answers. Resume to keep your answers and audio position.</p> : null}
+        {resumeAvailable ? <p className="ft-resume-note">{listeningResumeNote(savedAnswerCount, practice)}</p> : null}
         {startNotice ? <p ref={startNoticeRef} tabIndex={-1} className={`ft-audio-error ${styles.startNotice}`} role="alert">{startNotice}</p> : null}
         <div className="listening-next-actions"><Button variant="secondary" href={backHref}>← Back</Button>
           {resumeAvailable ? <Button onClick={onResume}>Resume test</Button> : null}
