@@ -36,6 +36,21 @@ for (const name of PAGES) {
   });
 }
 
+test('/ keeps every Library shelf link on the right edge of its row, with or without a count', async ({ page, viewport }) => {
+  test.skip((viewport?.width ?? 0) < 768, 'the rows are columns from 768px only');
+  await open(page, '/');
+  const rows = page.locator('#p-thuvien ul a').filter({ hasText: 'Vào kệ' });
+  await expect(rows).toHaveCount(5);
+  for (const width of [768, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    const offsets = await rows.evaluateAll((links) => links.map((link) => {
+      const go = [...link.children].find((child) => child.textContent === 'Vào kệ');
+      return Math.round(link.getBoundingClientRect().right - go.getBoundingClientRect().right);
+    }));
+    expect(offsets, `${width}px`).toEqual([0, 0, 0, 0, 0]);
+  }
+});
+
 test('phone menu open', async ({ page, viewport }) => {
   test.skip((viewport?.width ?? 0) >= 768, 'the menu exists below 768px only');
   await open(page, '/terms');
