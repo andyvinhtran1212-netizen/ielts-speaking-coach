@@ -50,6 +50,9 @@ function base(overrides: Partial<ExamRoomShellProps> = {}): ExamRoomShellProps {
   };
 }
 
+/** The box on screen; the live region says the same sentence. */
+const panel = () => within(document.querySelector('[data-outcome]') as HTMLElement);
+
 function stubAssign() {
   const assign = vi.fn();
   vi.stubGlobal('location', { ...window.location, assign });
@@ -83,6 +86,12 @@ describe('EXAM-ROOM-SPLIT-SCROLL-1: one screen, each column scrolls on its own',
     expect(held({ bare: true })).toBe(false);
   });
 
+  it('one column with `fill` is held too, until a result sits above it', () => {
+    const layout = { kind: 'single' as const, body: <p>Embedded paper</p>, fill: true };
+    expect(held({ layout })).toBe(true);
+    expect(held({ layout, submit: { label: 'Submit section', onSubmit: vi.fn(() => Promise.resolve()), outcome: 'submitting' } })).toBe(false);
+  });
+
   it.each([1280, 390])('both columns take focus, and a new passage starts at its top (%ipx)', (viewportWidth) => {
     const layout = (leftKey: string) => ({ kind: 'split' as const, left: <p>Passage text</p>, right: <p>Questions here</p>, leftLabel: 'Passage', rightLabel: 'Questions', leftKey });
     const view = render(<ExamRoomShell {...base({ viewportWidth, layout: layout('one') })} />);
@@ -95,6 +104,43 @@ describe('EXAM-ROOM-SPLIT-SCROLL-1: one screen, each column scrolls on its own',
     view.rerender(<ExamRoomShell {...base({ viewportWidth, layout: layout('two') })} />);
     expect(pane('Passage text').scrollTop).toBe(0);
     expect(pane('Questions here').scrollTop).toBe(200);
+  });
+});
+
+describe('a pinned part above the body (Listening player)', () => {
+  const layout = { kind: 'single' as const, body: <input aria-label="answer" />, pinned: <button type="button">Play</button>, bodyKey: 1 };
+  const room = () => document.querySelector('[data-exam-room]') as HTMLElement;
+
+  it('stands outside the scroll area, holds the room to one screen and locks with the body', () => {
+    const { rerender } = render(<ExamRoomShell {...base({ layout })} />);
+    const play = screen.getByRole('button', { name: 'Play' }) as HTMLButtonElement;
+    const scroller = screen.getByLabelText('answer').closest('[tabindex="0"]') as HTMLElement;
+    expect(scroller.contains(play)).toBe(false);
+    expect(room().hasAttribute('data-fit')).toBe(true);
+    expect(play.matches(':disabled')).toBe(false);
+    // Sent: both are locked, the player is the same element, and the room still holds the screen.
+    rerender(<ExamRoomShell {...base({ layout, submit: { label: 'Submit', onSubmit: vi.fn(), outcome: 'submitting' } })} />);
+    expect(screen.getByRole('button', { name: 'Play' })).toBe(play);
+    expect(play.matches(':disabled')).toBe(true);
+    expect(screen.getByLabelText('answer').matches(':disabled')).toBe(true);
+    expect(room().hasAttribute('data-fit')).toBe(true);
+  });
+
+  it('another text in the body starts at its top', () => {
+    const { rerender } = render(<ExamRoomShell {...base({ layout })} />);
+    const scroller = screen.getByLabelText('answer').closest('[tabindex="0"]') as HTMLElement;
+    scroller.scrollTop = 400;
+    rerender(<ExamRoomShell {...base({ layout, currentQ: 2 })} />);
+    expect(scroller.scrollTop).toBe(400);
+    rerender(<ExamRoomShell {...base({ layout: { ...layout, bodyKey: 2 } })} />);
+    expect(scroller.scrollTop).toBe(0);
+  });
+
+  it('embedded: the tools of the page stand at the start of the question strip', () => {
+    const { container } = render(<ExamRoomShell {...base({ layout, embedded: true, embeddedNavigator: true, toolbar: <button type="button">Options</button> })} />);
+    const strip = container.querySelector('[data-embedded-navigator]') as HTMLElement;
+    expect(within(strip).getAllByRole('button')[0].textContent).toBe('Options');
+    expect(room().contains(strip)).toBe(true);
   });
 });
 
@@ -138,6 +184,62 @@ describe('top bar (FR-002, FR-013, FR-018)', () => {
     expect((live)?.textContent).toContain('5 minutes left');
     rerender(<ExamRoomShell {...base({ timer: { kind: 'countdown', remainingSeconds: 299, onExpire: vi.fn() } })} />);
     expect(screen.getAllByText('5 minutes left')).toHaveLength(2);
+  });
+
+  describe('time up and submitting are said by the live region', () => {
+    const timer = (remainingSeconds: number) => ({ kind: 'countdown' as const, remainingSeconds, onExpire: vi.fn() });
+    const submit = (outcome: 'idle' | 'submitting' | 'confirmed' | 'unconfirmed_manual') => ({ label: 'Submit test', onSubmit: vi.fn(() => Promise.resolve()), outcome });
+
+    it('one sentence each, written once, into a region that was already there', async () => {
+      const { rerender } = render(<ExamRoomShell {...base({ timer: timer(301) })} />);
+      const live = document.querySelector('span[aria-live="assertive"]') as HTMLElement;
+      expect(live.textContent).toBe('');
+      const said: string[] = [];
+      const watch = new MutationObserver(() => said.push(live.textContent ?? ''));
+      watch.observe(live, { childList: true, characterData: true, subtree: true });
+      const show = async (over: Partial<ExamRoomShellProps>) => { rerender(<ExamRoomShell {...base({ ...over })} />); await act(async () => {}); };
+      await show({ timer: timer(300) });
+      await show({ timer: timer(0) });
+      await show({ timer: timer(-1) });
+      await show({ timer: timer(-1), submit: submit('submitting') });
+      await show({ timer: timer(-2), submit: submit('submitting') });
+      await show({ timer: timer(-2), submit: submit('confirmed') });
+      expect(said).toEqual(['5 minutes left', 'Time is up', 'Submitting your answers…', 'Your answers have been saved and submitted.']);
+      expect(document.querySelector('span[aria-live="assertive"]')).toBe(live);
+      watch.disconnect();
+      // The box on screen says the same words, so it must not be a live region too.
+      expect((document.querySelector('[data-outcome]') as HTMLElement).closest('[role="status"], [aria-live]')).toBeNull();
+    });
+
+    it('embedded, the room stays silent: the mock room around it owns the clock and says it', () => {
+      render(<ExamRoomShell {...base({ embedded: true, timer: timer(0) })} />);
+      expect(document.querySelector('span[aria-live]')).toBeNull();
+      cleanup();
+      render(<ExamRoomShell {...base({ surface: 'mock', timer: timer(0), layout: { kind: 'single', body: <iframe title="paper" /> } })} />);
+      expect(document.querySelector('span[aria-live="assertive"]')?.textContent).toBe('Time is up');
+    });
+  });
+
+  it('the choice at time up is said once, and the focus stays on "Send for marking"', () => {
+    const choice = { onSend: vi.fn(() => Promise.resolve()), onDiscard: vi.fn(() => Promise.resolve()), costNote: 'Uses 1 credit.' };
+    render(<ExamRoomShell {...base({ timer: { kind: 'countdown', remainingSeconds: 0, onExpire: vi.fn() }, timeUpChoice: choice })} />);
+    expect(document.querySelector('span[aria-live="assertive"]')?.textContent).toBe('Time is up. Uses 1 credit.');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Send for marking' }));
+  });
+
+  it('waits for the submit dialog to close: nothing behind it is read', async () => {
+    let done = () => {};
+    const onSubmit = vi.fn(() => new Promise<void>((resolve) => { done = resolve; }));
+    const { rerender } = render(<ExamRoomShell {...base({ submit: { label: 'Submit test', onSubmit } })} />);
+    const live = document.querySelector('span[aria-live="assertive"]') as HTMLElement;
+    fireEvent.click(screen.getByRole('button', { name: 'Submit test' }));
+    const buttons = within(await screen.findByRole('alertdialog')).getAllByRole('button');
+    fireEvent.click(buttons.find((button) => /submit/i.test(button.textContent ?? ''))!);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    rerender(<ExamRoomShell {...base({ submit: { label: 'Submit test', onSubmit, outcome: 'confirmed' } })} />);
+    expect(live.textContent).toBe('');
+    await act(async () => { done(); });
+    expect(live.textContent).toBe('Your answers have been saved and submitted.');
   });
 
   it('calls onExpire once at zero and locks the inputs', () => {
@@ -242,6 +344,43 @@ describe('submit (FR-010, FR-014, FR-034)', () => {
     expect(await screen.findByText('Back online. Your work has been saved.')).toBeTruthy();
   });
 
+  it('the bar says "Offline" next to the clock while disconnected, without a second announcement', () => {
+    render(<ExamRoomShell {...base({ saveStatus: { state: 'idle' } })} />);
+    const bar = screen.getByRole('timer').closest('header') as HTMLElement;
+    expect(within(bar).queryByText('Offline')).toBeNull();
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    const label = within(bar).getByText('Offline');
+    expect(label.closest('[aria-live], [role="status"], [role="alert"]')).toBeNull();
+    expect(label.compareDocumentPosition(screen.getByRole('timer')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    act(() => { window.dispatchEvent(new Event('online')); });
+    expect(within(bar).queryByText('Offline')).toBeNull();
+  });
+
+  it('a practice room says it in Vietnamese; an embedded or bare room has no bar to say it in', () => {
+    render(<ExamRoomShell {...base({ mode: 'practice' })} />);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    expect(screen.getByText('Mất mạng')).toBeTruthy();
+    cleanup();
+    for (const over of [{ embedded: true }, { bare: true }]) {
+      render(<ExamRoomShell {...base(over)} />);
+      act(() => { window.dispatchEvent(new Event('offline')); });
+      expect(screen.getByText(/Connection lost/)).toBeTruthy();
+      expect(screen.queryByText('Offline')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it.each([['full', {}], ['bare', { bare: true }]])('the connection strip follows the work and comes right before the bottom bar (%s)', (_frame, over) => {
+    const { container } = render(<ExamRoomShell {...base(over)} />);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    const strips = container.querySelectorAll('[data-connection-banner]');
+    expect(strips).toHaveLength(1);
+    expect(container.querySelector('[data-exam-room]:not([data-exam-room-bare])')?.contains(strips[0])).toBe(false);
+    expect(strips[0].compareDocumentPosition(screen.getByRole('button', { name: 'Waiting for connection' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Said once: one live region holds the sentence.
+    expect(screen.getAllByText(/Connection lost/)).toHaveLength(1);
+  });
+
   it('unsaved answers lock the manual submit with a reason', () => {
     render(<ExamRoomShell {...base({ saveStatus: { state: 'retrying', unsaved: 2 } })} />);
     expect((screen.getByRole('button', { name: 'Submit test' })) as HTMLButtonElement).toHaveProperty('disabled', true);
@@ -250,24 +389,24 @@ describe('submit (FR-010, FR-014, FR-034)', () => {
 
   it('says "saved and submitted" only when the surface reports confirmed', () => {
     const { rerender } = render(<ExamRoomShell {...base({ timer: { kind: 'countdown', remainingSeconds: 0, onExpire: vi.fn() }, submit: { label: 'Submit test', onSubmit: vi.fn(() => Promise.resolve()), outcome: 'submitting' } })} />);
-    expect(screen.getByText('Submitting your answers…')).toBeTruthy();
+    expect(panel().getByText('Submitting your answers…')).toBeTruthy();
     expect(screen.queryByText(/saved and submitted/)).toBeNull();
     const onRetry = vi.fn();
     rerender(<ExamRoomShell {...base({ timer: { kind: 'countdown', remainingSeconds: 0, onExpire: vi.fn() }, submit: { label: 'Submit test', onSubmit: vi.fn(() => Promise.resolve()), outcome: 'unconfirmed_manual', savedUpTo: '10:58', onRetry } })} />);
-    expect(screen.getByText('We could not confirm your submission. Your answers were saved on our server up to 10:58.')).toBeTruthy();
+    expect(panel().getByText('We could not confirm your submission. Your answers were saved on our server up to 10:58.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(onRetry).toHaveBeenCalled();
     rerender(<ExamRoomShell {...base({ timer: { kind: 'countdown', remainingSeconds: 0, onExpire: vi.fn() }, submit: { label: 'Submit test', onSubmit: vi.fn(() => Promise.resolve()), outcome: 'confirmed' } })} />);
-    expect(screen.getByText('Your answers have been saved and submitted.')).toBeTruthy();
+    expect(panel().getByText('Your answers have been saved and submitted.')).toBeTruthy();
   });
 
   it('unconfirmed says "Time is up" only after time ran out; an untimed room says it plainly (0070 FR-010)', () => {
     const submit = { label: 'Submit test', onSubmit: vi.fn(() => Promise.resolve()), outcome: 'unconfirmed' as const };
     const { rerender } = render(<ExamRoomShell {...base({ timer: null, submit })} />);
-    expect(screen.getByText('We have not confirmed your submission yet. Keep this page open while we try again.')).toBeTruthy();
+    expect(panel().getByText('We have not confirmed your submission yet. Keep this page open while we try again.')).toBeTruthy();
     expect(screen.queryByText(/Time is up/)).toBeNull();
     rerender(<ExamRoomShell {...base({ timer: { kind: 'countdown', remainingSeconds: 0, onExpire: vi.fn() }, submit })} />);
-    expect(screen.getByText('Time is up. We have not confirmed your submission yet. Keep this page open while we try again.')).toBeTruthy();
+    expect(panel().getByText('Time is up. We have not confirmed your submission yet. Keep this page open while we try again.')).toBeTruthy();
   });
 
   it('expired_unsubmitted: no retry, never "submitted", back to exit, and the device copy goes (amendment 1 (a))', () => {
@@ -280,7 +419,7 @@ describe('submit (FR-010, FR-014, FR-034)', () => {
     const { rerender } = render(<ExamRoomShell {...props} submit={{ label: 'Submit test', onSubmit: vi.fn(() => Promise.resolve()), outcome: 'submitting' }} />);
     expect(window.localStorage.getItem(localCopyKey(scope))).not.toBeNull();
     rerender(<ExamRoomShell {...props} submit={{ label: 'Submit test', onSubmit: vi.fn(() => Promise.resolve()), outcome: 'expired_unsubmitted', savedUpTo: '10:58' }} />);
-    expect(screen.getByText('Time ran out before your answers reached our server. This attempt was not submitted and has no score. Your answers were saved on our server up to 10:58.')).toBeTruthy();
+    expect(panel().getByText('Time ran out before your answers reached our server. This attempt was not submitted and has no score. Your answers were saved on our server up to 10:58.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Back' }).getAttribute('href')).toBe('/tests');
     expect(screen.getByRole('textbox', { name: 'Answer 1' }).matches(':disabled')).toBe(true);
@@ -829,6 +968,26 @@ describe('other tab (FR-017)', () => {
 });
 
 describe('embedded (FR-023)', () => {
+  it('tells the page around it when it comes on screen, when asked, and when it goes (FR-014)', () => {
+    const post = vi.fn();
+    const host = { postMessage: post } as unknown as Window;
+    vi.stubGlobal('parent', host);
+    const { origin } = window.location;
+    const { unmount, rerender } = render(<ExamRoomShell {...base({ embedded: true })} />);
+    expect(post.mock.calls).toEqual([[{ type: 'exam-room-shown', shown: true }, origin]]);
+    const ask = (source: Window) => window.dispatchEvent(Object.assign(new Event('message'), { data: { type: 'exam-room-shown-request' }, origin, source }));
+    ask(window);
+    expect(post).toHaveBeenCalledTimes(1);
+    ask(host);
+    expect(post).toHaveBeenCalledTimes(2);
+    // Without the room itself there is no strip in the frame.
+    rerender(<ExamRoomShell {...base({ embedded: true, session: 'not_current' })} />);
+    expect(post).toHaveBeenLastCalledWith({ type: 'exam-room-shown', shown: false }, origin);
+    rerender(<ExamRoomShell {...base({ embedded: true })} />);
+    unmount();
+    expect(post.mock.calls.slice(-2).map(([m]) => m.shown)).toEqual([true, false]);
+  });
+
   it('no bars, timer, submit or leave box', () => {
     render(<ExamRoomShell {...base({ embedded: true })} />);
     expect(screen.queryByRole('timer')).toBeNull();

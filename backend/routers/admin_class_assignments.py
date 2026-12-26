@@ -3050,7 +3050,11 @@ async def create_assignment(
         content_id = body.content_id
         content_config = {
             "test_title": rows[0].get("title"),
-            "delivery_mode": body.delivery_mode,
+            # A class-linked attempt is admitted only through `assigned_practice`,
+            # even on a public paper (attempt trigger, mig 306/316). `standard`
+            # says which papers may be given, checked above; storing it would
+            # leave every recipient with a Start button that answers 404.
+            "delivery_mode": "assigned_practice",
             "correction_policy": {
                 "web_explanation_mode": body.web_explanation_mode,
                 "post_test_capture_required": body.post_test_capture_required,
@@ -3061,9 +3065,6 @@ async def create_assignment(
     if body.listening_skill_drill:
         content_config["skill_drill"] = await run_in_threadpool(
             _prepare_listening_drill, rows[0], content_id, body.dictation_required)
-        # The attempt trigger requires class-linked admission even for a
-        # public paper. This setting only scopes the give, not the paper.
-        content_config["delivery_mode"] = "assigned_practice"
 
     if assigned_dictation and body.dictation_mode != "none":
         content_config["skill_drill"] = await run_in_threadpool(

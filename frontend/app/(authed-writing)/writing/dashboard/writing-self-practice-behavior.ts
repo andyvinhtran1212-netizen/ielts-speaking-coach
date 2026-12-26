@@ -193,6 +193,16 @@ export async function openSelfPracticeSession(
   const ps = ms.page;
   const elig: SelfPracticeEligibility | null = ps.selfPractice;
 
+  // An open exam room owns the editor; replacing it here would drop its unsaved text.
+  if (ms.room) {
+    showSubmissionNotice('warning', 'Bạn đang viết một bài khác. Hãy đóng bài đang mở trước khi mở bài này.');
+    return;
+  }
+  // No editor to write in: say so before any state is cleared or a session is opened on the server.
+  if (!$('submit-modal') || !$('modal-essay-textarea')) {
+    showSubmissionNotice('warning', 'Chưa mở được khung viết. Tải lại trang rồi bấm lại.');
+    return;
+  }
   if (!elig || !elig.enabled) {
     showSubmissionNotice('warning', 'Tính năng tự luyện Writing hiện chưa được bật.');
     return;
