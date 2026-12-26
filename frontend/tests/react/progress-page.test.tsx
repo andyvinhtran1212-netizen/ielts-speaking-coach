@@ -593,6 +593,28 @@ describe('/progress', () => {
       }
     });
 
+    it('a read that never answers fails after 15 seconds, on first load and on retry', async () => {
+      vi.useFakeTimers();
+      try {
+        state.failing.clear();
+        getWith.mockImplementation(((path: string) => (path === LISTENING ? new Promise(() => {}) : getWithImpl(path))) as typeof getWithImpl);
+        render(<ProgressPage />);
+        await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
+        expect(screen.getByText('12 buổi đã chấm')).toBeTruthy();
+        fireEvent.click(button());
+        await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+        expect(screen.getByRole('button', { name: 'Đang tải số liệu Listening' })).toBeTruthy();
+        await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+        expect(button().getAttribute('aria-busy')).toBeNull();
+        getWith.mockImplementation(getWithImpl);
+        fireEvent.click(button());
+        await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+        expect(screen.getByText('5 bài đã làm')).toBeTruthy();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('drops a late reply after the account changes', async () => {
       const view = render(<ProgressPage />);
       await settle();
