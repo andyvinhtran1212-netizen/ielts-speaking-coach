@@ -1561,3 +1561,84 @@ describe('WR-T2-OUTLINE-A-1 self-practice Task 2 optional outline panel', () => 
     expect(patchPayloads[2].paste_events.map((e: any) => e.char_count)).toEqual([externalShort.length]);
   });
 });
+
+describe('mục 1042: hơn 24 giờ vẫn lưu và nộp được', () => {
+  // The fake server refuses what PATCH /draft refuses: elapsed_seconds above 86400.
+  async function openEditor(savedSeconds: number) {
+    let now = Date.parse('2026-12-26T02:00:00Z');
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const saves: any[] = [];
+    const submits: any[] = [];
+    const quota = { limit: 3, used: 1, remaining: 2, quota_date: '2026-12-26', reset_at: '2026-12-27T00:00:00+07:00' };
+    const prompt = { id: 'p-1', task_type: 'task2', title: 'Urban Parks', prompt_text: 'Discuss parks.' };
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        get: vi.fn(async () => ({})),
+        getWith: vi.fn(async (path: string) => {
+          if (path === '/api/student/permissions') return { writing: true };
+          if (path === '/api/writing/my-assignments') return { student: { full_name: 'A' }, assignments: [] };
+          if (path === '/api/writing/my-essays') return { essays: [] };
+          if (path === '/api/writing/prompt-bank') return { enabled: true, prompts: [prompt] };
+          if (path === '/api/writing/self-practice/eligibility') return { enabled: true, eligible: true, ...quota, active_sessions: [] };
+          return {};
+        }),
+        post: vi.fn(async (path: string, body: any) => {
+          if (path === '/api/writing/self-practice/sessions') {
+            return {
+              session_id: 'sp-1', prompt_id: 'p-1', status: 'in_progress', draft_text: 'Saved draft',
+              word_count: 2, elapsed_seconds: savedSeconds, paste_events: [], prompt, quota,
+            };
+          }
+          if (path.endsWith('/submit')) {
+            submits.push(body);
+            return { session_id: 'sp-1', essay_id: 'e-1', status: 'submitted', is_flagged: false, flag_reasons: [], message: 'OK', replayed: false, quota };
+          }
+          return {};
+        }),
+        patch: vi.fn(async (_path: string, body: any) => {
+          if (body.elapsed_seconds > 86400) throw Object.assign(new Error('HTTP 422'), { status: 422 });
+          saves.push(body);
+          return { session_id: 'sp-1', word_count: 2, elapsed_seconds: body.elapsed_seconds };
+        }),
+      },
+    });
+    render(<><WritingShell /><WritingBehavior /></>);
+    await waitFor(() => expect(document.querySelector('[data-pb-write-id="p-1"]')).toBeTruthy());
+    fireEvent.click(document.querySelector('[data-pb-write-id="p-1"]')!);
+    await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
+    return { saves, submits, wait: (seconds: number) => { now += seconds * 1000; } };
+  }
+  const write = (text: string) => {
+    (document.getElementById('modal-essay-textarea') as HTMLTextAreaElement).value = text;
+  };
+  const saveShown = () => !document.getElementById('modal-save-status')!.classList.contains('hidden');
+
+  it('để bài mở 26 giờ: lưu gửi 86400 và báo đã lưu', async () => {
+    const page = await openEditor(0);
+    page.wait(26 * 3600);
+    write('Chữ viết sáng hôm sau');
+    fireEvent.click(document.getElementById('modal-btn-save')!);
+    await waitFor(() => expect(saveShown()).toBe(true));
+    expect(page.saves).toEqual([expect.objectContaining({ draft_text: 'Chữ viết sáng hôm sau', elapsed_seconds: 86400 })]);
+    await waitFor(() => expect(document.getElementById('modal-timer')!.textContent).toContain('24:00:00'), { timeout: 3000 });
+  });
+
+  it('giờ đã lưu 86000, viết thêm một giờ: vẫn nộp được', async () => {
+    const page = await openEditor(86000);
+    page.wait(3600);
+    write('Bài viết sẵn sàng để nộp');
+    fireEvent.click(document.getElementById('modal-btn-submit')!);
+    await waitFor(() => expect(page.submits).toHaveLength(1));
+    expect(page.saves.at(-1)).toMatchObject({ draft_text: 'Bài viết sẵn sàng để nộp', elapsed_seconds: 86400 });
+  });
+
+  it('dưới 24 giờ: gửi đúng số giây đã viết', async () => {
+    const page = await openEditor(15);
+    page.wait(600);
+    write('Viết mười phút');
+    fireEvent.click(document.getElementById('modal-btn-save')!);
+    await waitFor(() => expect(page.saves).toHaveLength(1));
+    expect(page.saves[0].elapsed_seconds).toBe(615);
+  });
+});
