@@ -197,6 +197,30 @@ const STYLE = /* css */ `
 :host([compact]) .av-meta { flex: 0 0 auto; text-transform: none; letter-spacing: normal; }
 :host([compact]) .av-meta > span:first-child { display: none; }   /* hide the "Speed" word */
 
+/* Narrow player (phones, or a narrow column on any screen): the scrubber shared
+   its row with two buttons and the clock and shrank to nothing. It gets its own
+   full-width row, and a 24px touch area around the same 6px line. The intrinsic
+   width keeps the host from collapsing inside a flex row. [compact] is unchanged. */
+:host(:not([compact])) { container-type: inline-size; contain-intrinsic-inline-size: 240px; }
+@container (max-width: 480px) {
+  .av-row--main { flex-wrap: wrap; row-gap: var(--av-space-1); }
+  .av-time { margin-left: auto; }
+  .av-scrub {
+    order: 1;
+    flex: 1 0 100%;
+    box-sizing: border-box;
+    height: 24px;
+    margin: 0;
+    padding: 9px 0;
+    background-clip: content-box;
+    border-radius: 0;
+  }
+}
+/* A 320px phone: less side padding keeps the line above 200px. */
+@container (max-width: 250px) {
+  .av-player { padding-inline: var(--av-space-3); }
+}
+
 [hidden] { display: none !important; }
 `;
 
