@@ -49,7 +49,7 @@ class _B:
     def __init__(self, name, tables, calls):
         self._name, self._t, self._calls, self._eqs, self._ins = name, tables, calls, [], []
         self._gtes, self._gts, self._ltes, self._lts = [], [], [], []
-        self._order_col, self._order_desc, self._limit = None, False, None
+        self._order_col, self._order_desc, self._limit, self._range = None, False, None, None
 
     def select(self, *a, **k): return self
     def order(self, col, *a, **k):
@@ -58,6 +58,9 @@ class _B:
         return self
     def limit(self, value):
         self._limit = value
+        return self
+    def range(self, start, end):
+        self._range = (start, end)
         return self
     def in_(self, col, values):
         self._ins.append((col, set(values)))
@@ -107,7 +110,10 @@ class _B:
                 reverse=self._order_desc,
             )
         total = len(rows)
-        if self._limit is not None:
+        if self._range is not None:
+            lo, hi = self._range
+            rows = rows[lo:hi + 1]
+        elif self._limit is not None:
             rows = rows[:self._limit]
         return _Exec(rows, count=total)
 

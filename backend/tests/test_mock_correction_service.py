@@ -434,6 +434,7 @@ def test_correction_completion_counts_only_wrong_items(monkeypatch):
         def eq(self, *_args): return self
         def order(self, *_args, **_kwargs): return self
         def limit(self, *_args): return self
+        def range(self, *_args): return self
         def execute(self): return Result()
 
     class Db:

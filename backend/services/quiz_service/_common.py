@@ -21,6 +21,7 @@ from fastapi import HTTPException
 
 from config import settings
 from services.maintenance_guard import block_new_work_unless_resuming
+from services.supabase_paging import fetch_all
 from services.class_assignment_service import (
     assignment_timer_state,
     is_accepting_submissions,
@@ -998,9 +999,16 @@ def _course_live_required_sections(bank_id: str) -> list[str]:
     try:
         bank_rows = (supabase_admin.table("quiz_banks").select("meta")
                      .eq("id", bank_id).limit(1).execute().data) or []
-        questions = (supabase_admin.table("quiz_questions")
-                     .select("id, type, counts_toward_mastery")
-                     .eq("bank_id", bank_id).limit(2000).execute().data) or []
+        questions = fetch_all(
+            lambda: supabase_admin.table("quiz_questions")
+            .select("id, type, counts_toward_mastery")
+            .eq("bank_id", bank_id)
+            .order("id"),
+            max_pages=11,
+            label="quiz_questions_structure",
+        )
+        if len(questions) > 10_000:
+            raise RuntimeError("quiz_questions exceeded 10000-row safety cap")
         pronunciation_sets = (supabase_admin.table("course_pronunciation_sets")
                               .select("id").eq("bank_id", bank_id)
                               .eq("is_active", True).limit(1).execute().data) or []
