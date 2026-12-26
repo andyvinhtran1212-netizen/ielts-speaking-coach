@@ -24,3 +24,17 @@ Not approved by this decision:
 - Any other spec (for example 0079, 0081, 0082): they stay as they are.
 
 No learner data is included here.
+
+## Amendment 1
+
+On 2026-12-24 at 22:54 Asia/Saigon (15:54:35 UTC), the owner (anh Andy) wrote in the project
+chat, verbatim:
+
+> duyệt Q-WR-MO-LAI: sửa spec 0068 FR-006 và FR-009 theo Bản 1.1, mở lại bài Writing thì hỏi khi hai bản khác nhau
+
+> duyệt cho dán lại chữ của chính bài Writing và dàn ý đang viết, chữ từ ngoài vẫn chặn trên 200 ký tự
+
+> duyệt sửa spec 0068 FR-001: bài Writing có giờ hỏi trước khi bắt đầu, đồng hồ chạy khi học viên bấm bắt đầu
+
+This commit applies them to FR-001, FR-006, FR-009 and two Edge cases. Not approved by this
+decision: turning on any surface on staging or production.

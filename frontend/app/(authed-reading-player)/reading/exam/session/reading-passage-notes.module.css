@@ -1,0 +1,120 @@
+/* READING-ROOM-NOTE-1: notes beside the passage. Only var(--av2-*), no hex. */
+.wrap { position: relative; }
+.wrap[data-notes='numbers'] { padding-inline-end: 44px; }
+.wrap[data-notes='margin'] { padding-inline-end: calc(13rem + var(--av2-space-6)); }
+
+/* The noted words; a browser without highlights still has the number after them. */
+:global(::highlight(reading-note)) { text-decoration: underline dotted 2px; text-underline-offset: 3px; }
+
+.mark {
+  position: absolute;
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  line-height: 1;
+  pointer-events: none;
+  transform: translateY(-35%);
+}
+/* The other colour themes paint their own paper, whatever the site theme is. */
+.mark:not([data-palette='default']) { color: var(--exam-text-primary); }
+
+.number {
+  position: absolute;
+  inset-inline-end: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  cursor: pointer;
+}
+.number b {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 26px;
+  height: 26px;
+  border: var(--av2-rule-w) solid var(--av2-ink);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-13);
+  font-variant-numeric: tabular-nums;
+}
+.number[aria-expanded='true'] b { background: var(--av2-ink); color: var(--av2-surface); }
+.number:focus-visible,
+.margin:focus-visible,
+.actions button:focus-visible,
+.editor textarea:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
+
+.margin {
+  position: absolute;
+  inset-inline-end: 0;
+  box-sizing: border-box;
+  width: 13rem;
+  padding-inline-start: var(--av2-space-4);
+  border-inline-start: var(--av2-rule-w) solid var(--av2-rule);
+}
+.text {
+  margin: 0;
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.open,
+.editor {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 3;
+  box-sizing: border-box;
+  padding: var(--av2-space-4) var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-ink);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  scroll-margin-block: var(--av2-space-4);
+}
+.editor[data-flow] { position: static; margin-top: var(--av2-space-6); }
+.editor label { display: grid; gap: var(--av2-space-3); font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); }
+.editor textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--av2-space-3) var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-ink);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  /* 16px: below it iPhone zooms the page when the field takes the focus. */
+  font: var(--av2-fw-regular) var(--av2-fs-16) / var(--av2-lh-body) var(--av2-font-sans);
+  resize: vertical;
+}
+
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--av2-space-3); margin-top: var(--av2-space-3); }
+.actions button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-ink);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font: inherit;
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  cursor: pointer;
+}
+.actions button:disabled { border-color: var(--av2-rule); color: var(--av2-muted); cursor: default; }
+.actions small { margin-inline-start: auto; color: var(--av2-muted); font-size: var(--av2-fs-13); font-variant-numeric: tabular-nums; }
+
+.lost {
+  display: grid;
+  gap: var(--av2-space-5);
+  margin-top: var(--av2-space-7);
+  padding-top: var(--av2-space-5);
+  border-top: var(--av2-rule-w) solid var(--av2-rule);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+}
+.lost > p { margin: 0; }
+
+/* The floating bar of the room: fingers, and four buttons on a phone. Doubled to beat the old player's sheet. */
+.tools.tools { flex-wrap: wrap; max-width: calc(100vw - 24px); }
+.tools.tools button { min-height: 44px; padding-inline: var(--av2-space-5); font-size: var(--av2-fs-14); }

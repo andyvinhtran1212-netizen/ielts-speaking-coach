@@ -382,7 +382,7 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
     essays surface feedback there).
     """
     if await _content_window_closed(student):
-        return {"student": _dashboard_student(student), "essays": []}
+        return {"student": _dashboard_student(student), "essays": [], "self_practice_prompts_known": False}
     try:
         result = (
             supabase_admin.table("writing_essays")
@@ -490,6 +490,12 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
         else {}
     )
 
+    sp_prompt_ids = await asyncio.to_thread(
+        writing_self_practice.fetch_self_practice_prompt_ids_by_essay_ids,
+        [str(r["id"]) for r in rows if r.get("id")],
+        db=supabase_admin,
+    )
+
     essays: list[dict] = []
     for e in rows:
         is_row_sealed = bool(
@@ -513,6 +519,9 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
             "is_flagged":         bool(e.get("is_flagged")),
             "flag_reasons":       e.get("flag_reasons") or [],
             "overall_band_score": None if (is_row_sealed or is_row_hidden) else band_by_essay.get(e["id"]),
+            # True: a mock-exam essay not released yet, or its release could not
+            # be confirmed. Tells it apart from a band that failed to load.
+            "result_sealed":      is_row_sealed,
             # R2b — "Mới" badge: delivered + the student hasn't opened/exported it yet (suppressed while sealed).
             "has_new_feedback":   (
                 False
@@ -520,11 +529,16 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
                 else (e["status"] == "delivered" and e.get("student_first_viewed_at") is None)
             ),
             "is_self_practice":   bool(sp_flags.get(str(e["id"]), False)),
+            # The bank prompt a self-practice essay answers; null for class work.
+            "self_practice_prompt_id": (sp_prompt_ids or {}).get(str(e["id"])),
         })
 
     return {
         "student": _dashboard_student(student),
         "essays": essays,
+        # False: prompt ids could not be read, or older essays are hidden, so a
+        # prompt without an essay here may still have been written.
+        "self_practice_prompts_known": sp_prompt_ids is not None,
     }
 
 
@@ -1888,6 +1902,34 @@ async def list_my_assignments(
     }
 
 
+_ASSIGNMENT_DETAIL_KEYS = (
+    "id", "status", "deadline", "instructions",
+    "created_at", "submitted_at", "delivered_at",
+    "essay_id", "prompt_id", "cohort_id",
+    "assignment_group_id", "name", "allow_soft_check",
+    "is_timed", "time_limit_minutes", "started_at", "auto_submitted",
+    "renderer_affinity", "renderer_affinity_claimed_at",
+    "renderer_affinity_expires_at",
+)
+_ASSIGNMENT_DETAIL_PROMPT_KEYS = (
+    "id", "title", "prompt_text", "task_type", "difficulty", "prompt_image_url",
+)
+
+
+def _public_assignment_detail(assignment: dict, archive_state: dict) -> dict:
+    """Return the detail payload using the same field list as the list route."""
+    raw_prompt = assignment.get("writing_prompts")
+    public_prompt = (
+        {k: raw_prompt[k] for k in _ASSIGNMENT_DETAIL_PROMPT_KEYS if k in raw_prompt}
+        if isinstance(raw_prompt, dict)
+        else None
+    )
+    out = {k: assignment[k] for k in _ASSIGNMENT_DETAIL_KEYS if k in assignment}
+    out["writing_prompts"] = public_prompt
+    out.update(archive_state)
+    return out
+
+
 def _get_my_assignment_sync(student_id: str, assignment_id: str) -> dict:
     assignment = _resolve_active_assignment(student_id, assignment_id)
 
@@ -1904,14 +1946,17 @@ def _get_my_assignment_sync(student_id: str, assignment_id: str) -> dict:
             "[writing-student] draft lookup failed assignment=%s: %s",
             assignment_id, exc,
         )
-        d = None
+        # Never "no draft": the editor would open empty and its first autosave
+        # would replace the stored text (saveDraftRevision retries over it).
+        raise HTTPException(503, "Chưa đọc được bản nháp của bạn. Vui lòng thử lại.") from None
 
-    assignment.update(_class_archive_state(assignment))
+    archive_state = _class_archive_state(assignment)
     timer = _compute_timer_state(assignment)
-    attach_signed_image_urls([assignment.get("writing_prompts")])
+    public_assignment = _public_assignment_detail(assignment, archive_state)
+    attach_signed_image_urls([public_assignment.get("writing_prompts")])
     return {
-        "assignment": assignment,
-        "draft":      (d.data[0] if (d and d.data) else None),
+        "assignment": public_assignment,
+        "draft":      (d.data[0] if d.data else None),
         "timer":      timer,
     }
 

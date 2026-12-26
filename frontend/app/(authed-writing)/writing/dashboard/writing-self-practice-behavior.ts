@@ -1,5 +1,6 @@
 'use client';
 
+import { ungradedEssayWarning } from '@/lib/writing-short-essay.mjs';
 import { getBrowserJson } from '@/lib/browser-api';
 import {
   formatElapsedCountUp,
@@ -55,7 +56,6 @@ export function recordSelfPracticePaste(
 export type SelfPracticeUiHooks = {
   $: (id: string) => HTMLElement | null;
   escapeHtml: (value: unknown) => string;
-  countWords: (text: string) => number;
   statusCode: (err: any) => number | null | undefined;
   showSubmissionNotice: (kind: 'success' | 'warning' | 'error', text: string) => void;
   showModalNotice: (kind: 'success' | 'warning' | 'error', text: string, links?: NoticeLink[]) => void;
@@ -193,6 +193,16 @@ export async function openSelfPracticeSession(
   const ps = ms.page;
   const elig: SelfPracticeEligibility | null = ps.selfPractice;
 
+  // An open exam room owns the editor; replacing it here would drop its unsaved text.
+  if (ms.room) {
+    showSubmissionNotice('warning', 'Bạn đang viết một bài khác. Hãy đóng bài đang mở trước khi mở bài này.');
+    return;
+  }
+  // No editor to write in: say so before any state is cleared or a session is opened on the server.
+  if (!$('submit-modal') || !$('modal-essay-textarea')) {
+    showSubmissionNotice('warning', 'Chưa mở được khung viết. Tải lại trang rồi bấm lại.');
+    return;
+  }
   if (!elig || !elig.enabled) {
     showSubmissionNotice('warning', 'Tính năng tự luyện Writing hiện chưa được bật.');
     return;
@@ -342,7 +352,7 @@ export async function openSelfPracticeSession(
   }
 }
 
-async function saveSelfPracticeDraftStatus(ms: any, hooks: SelfPracticeUiHooks): Promise<DraftSaveStatus> {
+async function saveSelfPracticeDraftStatus(ms: any, hooks: SelfPracticeUiHooks, unloading = false): Promise<DraftSaveStatus> {
   const sp: SelfPracticeModalSession | null = ms.selfPractice;
   if (!sp || !ms.workspaceReady || ms.dead) return 'error';
   const { $, statusCode, hideDraftSaveError, showDraftSaveError } = hooks;
@@ -372,10 +382,10 @@ async function saveSelfPracticeDraftStatus(ms: any, hooks: SelfPracticeUiHooks):
     }
 
     try {
-      const reply: any = await api.patch(
-        `/api/writing/self-practice/sessions/${encodeURIComponent(sessionId)}/draft`,
-        payload,
-      );
+      const path = `/api/writing/self-practice/sessions/${encodeURIComponent(sessionId)}/draft`;
+      const reply: any = unloading
+        ? await api.patchWith(path, payload, undefined, { keepalive: true, noRedirect: true })
+        : await api.patch(path, payload);
       if (!reply || reply.session_id !== sessionId) {
         throw new Error('Máy chủ chưa xác nhận bản nháp.');
       }
@@ -394,7 +404,8 @@ async function saveSelfPracticeDraftStatus(ms: any, hooks: SelfPracticeUiHooks):
     }
   };
 
-  const run = prev ? prev.catch(() => 'error' as DraftSaveStatus).then(execSave) : execSave();
+  // A document that is going away cannot wait for the save before this one.
+  const run = prev && !unloading ? prev.catch(() => 'error' as DraftSaveStatus).then(execSave) : execSave();
   const tracked = run.finally(() => {
     if (_sessionSaveQueue.get(sessionId) === tracked) _sessionSaveQueue.delete(sessionId);
     if (_promptSaveQueue.get(promptId) === tracked) _promptSaveQueue.delete(promptId);
@@ -406,8 +417,8 @@ async function saveSelfPracticeDraftStatus(ms: any, hooks: SelfPracticeUiHooks):
   return await tracked;
 }
 
-export async function saveSelfPracticeDraft(ms: any, hooks: SelfPracticeUiHooks): Promise<boolean> {
-  return (await saveSelfPracticeDraftStatus(ms, hooks)) === 'saved';
+export async function saveSelfPracticeDraft(ms: any, hooks: SelfPracticeUiHooks, unloading = false): Promise<boolean> {
+  return (await saveSelfPracticeDraftStatus(ms, hooks, unloading)) === 'saved';
 }
 
 type ReconcileOutcome =
@@ -440,16 +451,15 @@ async function reconcileSelfPracticeSubmission(
 export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks: SelfPracticeUiHooks) {
   const sp: SelfPracticeModalSession | null = ms.selfPractice;
   if (!sp || !ms.workspaceReady || ms.dead) return;
-  const { $, countWords, statusCode, showSubmissionNotice, showModalNotice, hideDraftSaveError, closeModal, reloadLists } = hooks;
+  const { $, statusCode, showSubmissionNotice, showModalNotice, hideDraftSaveError, closeModal, reloadLists } = hooks;
   const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
   const text = textarea ? textarea.value : '';
-  const wc = countWords(text);
 
   if (!force) {
-    if (wc < 100) {
-      if (!confirm(`Bài viết chỉ có ${wc} từ.\nBạn chắc muốn nộp bài tự luyện?`)) return;
-    }
-    if (!confirm('Sau khi nộp bạn không thể chỉnh sửa và bài sẽ dùng 1 lượt tự luyện hôm nay. Tiếp tục?')) return;
+    // An ungraded essay does not use a daily turn, so its question must not say so.
+    const question = ungradedEssayWarning(text)?.question
+      ?? 'Sau khi nộp bạn không thể chỉnh sửa và bài sẽ dùng 1 lượt tự luyện hôm nay. Tiếp tục?';
+    if (!confirm(question)) return;
   }
 
   const trimmed = (textarea ? textarea.value : text).trim();
@@ -470,10 +480,10 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
     sp.pendingText = null;
     hooks.clearOutlineOnSubmit?.(ms, sp);
     hideDraftSaveError();
-    if (noticeText) {
-      showSubmissionNotice('success', noticeText);
-    } else if (rec.is_flagged) {
+    if (rec.is_flagged) {
       showSubmissionNotice('warning', rec.message || 'Bài đã nộp nhưng không được chấm do vi phạm kiểm tra nội dung.');
+    } else if (noticeText) {
+      showSubmissionNotice('success', noticeText);
     } else {
       showSubmissionNotice('success', 'Đã gửi bài tự luyện! AI đang chấm và sẽ tự trả kết quả ở mục Bài đã viết.');
     }

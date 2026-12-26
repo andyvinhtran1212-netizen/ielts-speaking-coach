@@ -34,6 +34,9 @@ export function dictationPolicyLabel(version) {
 
 export function dictationErrorMessage(error) {
   const message = typeof error?.message === 'string' ? error.message : '';
+  if (message === 'empty-dictation-sections') {
+    return 'Bài này chưa có lời bài nghe nên chưa chép chính tả được. Bạn vẫn làm bài nghe này như bình thường.';
+  }
   return /^invalid-dictation-|^dictation-/.test(message)
     ? 'Không xác minh được dữ liệu chấm đã lưu. Hãy tải lại hoặc mở lại liên kết bài.'
     : message;

@@ -1,3 +1,5 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
 function object(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
@@ -19,10 +21,6 @@ function finite(value) {
 
 function count(value) {
   return Math.max(0, finite(value) || 0);
-}
-
-function fold(value) {
-  return text(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLocaleLowerCase('vi-VN');
 }
 
 export function normalizeAssignmentsPayload(value) {
@@ -88,7 +86,7 @@ export function assignmentSummary(assignments, nowValue = Date.now()) {
 }
 
 export function selectAssignments(assignments, filters = {}, nowValue = Date.now()) {
-  const query = fold(text(filters.search).trim());
+  const query = foldVietnamese(text(filters.search));
   const status = text(filters.status) || 'all';
   const soon = nowValue + 48 * 60 * 60 * 1000;
   return (Array.isArray(assignments) ? assignments : []).filter((row) => {
@@ -100,7 +98,7 @@ export function selectAssignments(assignments, filters = {}, nowValue = Date.now
     if (status === 'overdue' && !overdue) return false;
     if (status === 'archived' && row.status !== 'archived') return false;
     const cfg = object(row.content_config);
-    const haystack = fold(`${row.title} ${row.skill} ${text(cfg.topic)} ${text(cfg.test_title)} ${text(cfg.lesson_id)}`);
+    const haystack = foldVietnamese(`${row.title} ${row.skill} ${text(cfg.topic)} ${text(cfg.test_title)} ${text(cfg.lesson_id)}`);
     return !query || haystack.includes(query);
   });
 }
@@ -308,7 +306,7 @@ export function normalizeCatalog(value, kind, requestedSkill = '', requestedCoho
       ? 'Cần đồng bộ giọng đọc của chủ đề'
       : kind === 'speaking' && row.missing_audio === true
         ? 'Chủ đề chưa đủ bản đọc đề'
-        : row.missing_audio ? `Thiếu audio cho ${count(row.missing_audio)} câu` : 'Đề đang draft hoặc chưa sẵn sàng';
+        : row.missing_audio ? `Thiếu audio cho ${count(row.missing_audio)} câu` : 'Đề đang là bản nháp hoặc chưa sẵn sàng';
     else if (scopeBlocked) reason = 'Sẽ gán phạm vi lớp khi giao';
     else if (kind === 'exam' && privatePaper) reason = 'Kho đề admin';
     else if (canRegive) reason = givenDate ? `Đã giao ngày ${givenDate} · giao lại được` : 'Đã từng giao · giao lại được';

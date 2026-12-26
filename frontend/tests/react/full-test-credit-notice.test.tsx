@@ -25,6 +25,13 @@ function renderPanel(apiGet: (path: string) => Promise<unknown>) {
   );
 }
 
+/** The notice is on screen before the effect that ties it to the button has run. */
+async function tiedStartButton() {
+  const btn = document.getElementById('ft-start') as HTMLButtonElement;
+  await waitFor(() => expect(btn.getAttribute('aria-describedby') ?? '').toContain('ft-credit-notice'));
+  return btn;
+}
+
 afterEach(() => {
   cleanup();
   delete (window as { api?: unknown }).api;
@@ -44,9 +51,8 @@ it('renders nothing and leaves button enabled when unmetered', async () => {
 it('shows info notice and keeps button enabled when credits are sufficient', async () => {
   renderPanel(async () => ({ metered: true, required: 6, balance: 8, credit_source: 'online' }));
   await screen.findByText('Full Test dùng 6 lượt chấm AI. Bạn còn 8 lượt Speaking.');
-  const btn = document.getElementById('ft-start') as HTMLButtonElement;
+  const btn = await tiedStartButton();
   expect(btn.disabled).toBe(false);
-  expect(btn.getAttribute('aria-describedby')).toContain('ft-credit-notice');
 });
 
 it('disables start button with teacher note and part hint when class credits are insufficient', async () => {
@@ -56,9 +62,8 @@ it('disables start button with teacher note and part hint when class credits are
   expect(notice.textContent).toContain('Liên hệ giáo viên để được cấp thêm.');
   expect(notice.textContent).toContain('Bạn vẫn luyện từng Part được.');
   expect(screen.queryByRole('link')).toBeNull();
-  const btn = document.getElementById('ft-start') as HTMLButtonElement;
+  const btn = await tiedStartButton();
   expect(btn.disabled).toBe(true);
-  expect(btn.getAttribute('aria-describedby')).toContain('ft-credit-notice');
 });
 
 it('disables start button with /account link and no part hint when online balance is 0', async () => {
@@ -68,7 +73,7 @@ it('disables start button with /account link and no part hint when online balanc
   expect(notice.textContent).not.toContain('Bạn vẫn luyện từng Part được.');
   const link = screen.getByRole('link', { name: 'Xem khoá học và lượt AI' });
   expect(link.getAttribute('href')).toBe('/account');
-  expect((document.getElementById('ft-start') as HTMLButtonElement).disabled).toBe(true);
+  expect((await tiedStartButton()).disabled).toBe(true);
 });
 
 it('parses 402 insufficient_credits payload cleanly without "Lỗi:" prefix', () => {
