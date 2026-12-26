@@ -4,7 +4,7 @@
 // `action`, `accepting` and `self_practice_available` (FR-099: the page never
 // derives the hand-in rule from the deadline); this module only validates the
 // payload, sorts inside a group, writes the copy and filters in the browser.
-import { normalizeClassAssignment } from '@/lib/my-class-model.mjs';
+import { awaitingWriting, normalizeClassAssignment } from '@/lib/my-class-model.mjs';
 
 export type AssignedGroup = 'overdue' | 'todo' | 'awaiting_review' | 'returned';
 export type AssignedAction = 'start' | 'resume' | 'review_submitted' | 'result' | 'self_practice' | 'none';
@@ -18,7 +18,7 @@ export type AssignedItem = {
   selfPractice: boolean;
 };
 
-export type Repractice = { key: string; title: string };
+export type Repractice = { key: string; code: string | null; title: string };
 
 export type Assigned = {
   hasClass: boolean;
@@ -98,7 +98,8 @@ export function normalizeAssigned(value: unknown): Assigned | null {
   for (const [index, entry] of (Array.isArray(body.repractice) ? body.repractice : []).entries()) {
     const grant = record(entry);
     const title = text(grant?.title) || text(grant?.course_title);
-    if (title) repractice.push({ key: text(grant?.code) || `${index}`, title });
+    const code = text(grant?.code) || null;
+    if (title) repractice.push({ key: code ?? `${index}`, code, title });
   }
   return {
     hasClass: body.has_class,
@@ -125,18 +126,33 @@ export function skillLabel(skill: string): string {
   return SKILL_LABELS[skill] || skill;
 }
 
-/** The status in words (FR-097, FR-099). */
+/**
+ * The status in words (FR-097, FR-099; item 609). A course hand-in that still
+ * owes its essay part says so whatever its `course_action` is.
+ */
 export function statusCopy(entry: AssignedItem): string {
+  const essayLeft = awaitingWriting(entry.row);
   switch (entry.group) {
-    case 'overdue':
-      return entry.accepting ? 'Quá hạn' : 'Không còn nhận bài';
+    case 'overdue': {
+      const status = entry.row.courseAction === 'expired_pending' ? 'Đang thu bài'
+        : entry.accepting ? 'Quá hạn' : 'Không còn nhận bài';
+      return essayLeft ? `${status} · chưa hoàn tất · còn phần tự luận` : status;
+    }
     case 'todo':
+      if (essayLeft) return 'Chưa hoàn tất · còn phần tự luận';
+      if (entry.row.courseAction === 'retake') return 'Chưa đạt · cần ôn lại';
+      if (entry.row.courseAction === 'retry_full') return 'Chưa đạt · làm lại toàn bộ';
       return entry.row.state === 'opened' || entry.row.courseAction === 'continue' ? 'Đang làm' : 'Chưa làm';
     case 'awaiting_review':
       return entry.row.isFlagged ? 'Bị đánh dấu' : 'Chờ giáo viên duyệt';
     default:
       return 'Đã trả kết quả';
   }
+}
+
+/** Whether the whole list comes from two classes or more, counted by id: only then is a class named. */
+export function hasManyClasses(items: readonly AssignedItem[]): boolean {
+  return new Set(items.map((entry) => entry.row.assignment.cohortId).filter(Boolean)).size > 1;
 }
 
 /** "Nộp trễ n ngày" for a late hand-in, n counted in whole days, at least 1. */

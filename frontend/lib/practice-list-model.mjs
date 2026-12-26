@@ -20,8 +20,33 @@ export function foldText(value) {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[đĐ]/g, 'd')
+    .replace(/[\u2018\u2019\u02bc]/g, "'")
+    .replace(/[\u2010-\u2015]/g, '-')
     .toLowerCase()
+    .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * Rows holding the whole phrase; when none does, rows holding every typed word.
+ * A number must equal a whole number of the title, so "Cambridge 7" does not
+ * find Cambridge 18 with a band 7 target. Search the full list before other
+ * filters, so a filter never changes how the words are matched.
+ */
+export function searchRows(rows, query, titleOf, extraOf = () => '') {
+  const needle = foldText(query);
+  if (!needle) return rows;
+  const titles = rows.map((row) => foldText(titleOf(row)));
+  const texts = rows.map((row) => foldText(`${titleOf(row)} ${extraOf(row) ?? ''}`));
+  const phrase = rows.filter((_, i) => texts[i].includes(needle));
+  if (phrase.length) return phrase;
+  // "cam18" is typed for "cam 18".
+  const words = needle.replace(/(\p{L}{2,})(\d)/gu, '$1 $2').split(/[^\p{L}\p{N}']+/u).filter(Boolean);
+  if (!words.length) return [];
+  return rows.filter((_, i) => {
+    const numbers = titles[i].split(/\D+/);
+    return words.every((word) => (/^\d+$/.test(word) ? numbers.includes(word) : texts[i].includes(word)));
+  });
 }
 
 /** `value` when it is one of `allowed`, else ''. */
@@ -72,10 +97,8 @@ function matchesStatus(row, status) {
 
 /** Filter, then order: open first, then not started, then done (stable). */
 export function selectRows(rows, { status = '', query = '' } = {}) {
-  const needle = foldText(query);
-  return rows
-    .filter((row) => matchesStatus(row, status)
-      && (!needle || foldText(`${row.title} ${row.searchText ?? ''}`).includes(needle)))
+  return searchRows(rows, query, (row) => row.title, (row) => row.searchText)
+    .filter((row) => matchesStatus(row, status))
     .map((row, index) => ({ row, index }))
     .sort((a, b) => (STATUS_ORDER[a.row.status] ?? 1) - (STATUS_ORDER[b.row.status] ?? 1) || a.index - b.index)
     .map(({ row }) => row);

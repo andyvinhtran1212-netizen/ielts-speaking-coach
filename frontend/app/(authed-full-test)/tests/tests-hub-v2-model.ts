@@ -38,12 +38,8 @@ export type TestsHub = {
   assigned: AssignedExam[];
   results: ExamResult[];
   nextCursor: string | null;
-  creditsTotal: number | null;
   degraded: Set<string>;
 };
-
-/** Credits one self-chosen Speaking full test uses: one per Part (FR-084). */
-export const SPEAKING_FULL_CREDITS = 3;
 
 export const ASSIGNED_STATE_LABELS: Record<AssignedState, string> = {
   upcoming: 'Sắp diễn ra',
@@ -126,7 +122,6 @@ export function normalizeTests(raw: unknown): TestsHub | null {
       } satisfies ExamResult];
     }),
     nextCursor: text(body.results_next_cursor) || null,
-    creditsTotal: num(record(body.credits)?.total),
     degraded: new Set(Array.isArray(body.degraded) ? body.degraded.map(text) : []),
   };
 }

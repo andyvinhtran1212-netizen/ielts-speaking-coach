@@ -1,5 +1,6 @@
 'use client';
 
+import { roomAudioError } from '@/lib/listening-room-audio-error';
 import { useListeningDrillPlayback } from '@/lib/listening-drill-playback';
 import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
@@ -50,6 +51,7 @@ import { useAttemptReviewFlags } from '@/lib/use-attempt-review-flags';
 import { AttemptReviewFlagStatus } from '@/components/attempt-review-flag-status';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { useMockEmbedAnswers } from '@/lib/use-mock-embed-answers';
+import { collectFlush } from '@/lib/exam-room/collect-flush.mjs';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import { useUnsavedAnswersLeaveGuard } from '@/lib/use-unsaved-answers-leave-guard';
 import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
@@ -78,6 +80,12 @@ import {
 // The room already draws the loading phase, so its code arrives before an attempt can start.
 const LazyListeningTestRoom = lazyLegacyRoom<ListeningTestRoomProps>(
   () => import('./listening-test-room').then((m) => m.ListeningTestRoom));
+const LazyListeningRoomScreen = lazyLegacyRoom<{ children: ReactNode }>(
+  () => import('./listening-test-room').then((m) => m.ListeningRoomScreen));
+/** The room's page around the phone block. */
+function ListeningRoomScreen({ children }: { children: ReactNode }) {
+  return <Suspense fallback={<main className="listening-next-shell" data-exam-room-pending><div className="empty-state">Đang tải bài Listening…</div></main>}><LazyListeningRoomScreen>{children}</LazyListeningRoomScreen></Suspense>;
+}
 function ListeningTestRoom(props: ListeningTestRoomProps) {
   return <Suspense fallback={<main className="listening-next-shell" data-exam-room-pending><div className="empty-state">Đang tải bài Listening…</div></main>}><LazyListeningTestRoom {...props} /></Suspense>;
 }
@@ -678,6 +686,11 @@ export function ListeningTestSession() {
   const isActiveAudioPhase = phase === 'inprogress' || phase === 'submitting';
   const isActiveAudioPhaseRef = useRef(isActiveAudioPhase);
   isActiveAudioPhaseRef.current = isActiveAudioPhase;
+  // EXAMLISTENT-0070 FR-001: read once with the link; flag off keeps every
+  // request and the DOM of the existing player.
+  const [examRoom, setExamRoom] = useState(false);
+  const examRoomRef = useRef(examRoom);
+  examRoomRef.current = examRoom;
   const audioErrorRef = useRef(audioError);
   audioErrorRef.current = audioError;
   const audioEndedRef = useRef(audioEnded);
@@ -718,16 +731,13 @@ export function ListeningTestSession() {
   }, [stopBuffering]);
 
   const prepareAudioError = useCallback(() => {
-    const msg = navigator.onLine
+    const msg = examRoomRef.current ? roomAudioError('load', { online: navigator.onLine, started: playbackStarted, timedByMock }) : navigator.onLine
       ? (timedByMock ? 'Unable to load audio. Reload the audio; the test timer continues.' : 'Unable to load audio. Reload the audio to continue.')
       : 'You are offline and audio was interrupted. Keep this tab open; audio will reload when the connection returns.';
     audioErrorRef.current = msg;
     stopBuffering();
     return msg;
-  }, [stopBuffering, timedByMock]);
-  // EXAMLISTENT-0070 FR-001: read once with the link; flag off keeps every
-  // request and the DOM of the existing player.
-  const [examRoom, setExamRoom] = useState(false);
+  }, [playbackStarted, stopBuffering, timedByMock]);
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
   const [roomSession, setRoomSession] = useState<ExamRoomSession>('active');
   const [roomSubmit, setRoomSubmit] = useState<{ outcome: ListeningRoomSubmit['outcome']; message: string | null }>({ outcome: 'idle', message: null });
@@ -738,8 +748,6 @@ export function ListeningTestSession() {
   const saveRereadRef = useRef<{ attemptId: string; promise: Promise<boolean> } | null>(null);
   const paramsRef = useRef(params);
   paramsRef.current = params;
-  const examRoomRef = useRef(examRoom);
-  examRoomRef.current = examRoom;
   const ackedRef = useRef<Map<number, string>>(new Map());
   const replayRef = useRef<Array<{ q: string; value: string; server: string | null }>>([]);
   const ackedForRef = useRef<string | null>(null);
@@ -782,6 +790,7 @@ export function ListeningTestSession() {
   const practiceSpeedRef = useRef(1);
   const [practiceLoop, setPracticeLoop] = useState<PracticeLoop>({});
   const practiceLoopRef = useRef<PracticeLoop>({});
+  const loopControlsRef = useRef(true);
   const changePracticeLoop = useCallback((next: PracticeLoop) => { practiceLoopRef.current = next; setPracticeLoop(next); }, []);
   const roomRetryRef = useRef<{ timer?: ReturnType<typeof setTimeout>; online?: () => void }>({});
   const drillPlayback = useListeningDrillPlayback(
@@ -791,6 +800,16 @@ export function ListeningTestSession() {
   );
   const coordinatorRef = useRef<any>(null);
   const collectionFrozenRef = useRef(false);
+  const roomFlushRef = useRef<{ done: Promise<boolean>; cancel: () => void } | null>(null);
+  // Only the new mock room asks for a second send; the old one flushes as before.
+  const flushForRoom = useCallback((resend: boolean): Promise<boolean> | undefined => {
+    roomFlushRef.current?.cancel();
+    roomFlushRef.current = null;
+    if (!resend || !coordinatorRef.current) return coordinatorRef.current?.flush?.();
+    roomFlushRef.current = collectFlush(coordinatorRef.current);
+    return roomFlushRef.current.done;
+  }, []);
+  useEffect(() => () => roomFlushRef.current?.cancel(), []);
   const bootKeyRef = useRef<string | null>(null);
   const clockOffsetMsRef = useRef(0);
   const autoEnteredMockRef = useRef(false);
@@ -1659,27 +1678,32 @@ export function ListeningTestSession() {
       if (event.origin !== window.location.origin
           || event.source !== window.parent
           || event.data?.type !== 'mock-flush') return;
+      // `stay`: the learner only opened "Leave test" and may close it again, so
+      // the answers are saved and the paper stays open.
+      const stay = event.data?.stay === true;
       // An open choice, a lost lease or an unsettled lease is unsaved work: report it and stay editable.
       const blocked = leaseBlockers();
       if (blocked > 0) {
         (event.source as WindowProxy | null)?.postMessage(
-          { type: 'mock-flushed', section: 'listening', unsaved: blocked, leaseToken: leaseRef.current.token },
+          { type: 'mock-flushed', section: 'listening', unsaved: blocked, leaseToken: leaseRef.current.token, ...(stay ? { stay } : {}) },
           window.location.origin,
         );
         return;
       }
-      collectionFrozenRef.current = true;
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-      document.body.inert = true;
+      if (!stay) {
+        collectionFrozenRef.current = true;
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        document.body.inert = true;
+      }
       let clean = false;
-      try { clean = !!await coordinatorRef.current?.flush?.(); } catch {}
+      try { clean = !!await flushForRoom(event.data?.resend === true); } catch {}
       // The flush itself may have opened a choice or lost the lease: re-check, and give the
       // page back so the learner can choose or take the lease again (FR-005).
       const after = leaseBlockers();
       if (after > 0) {
-        collectionFrozenRef.current = false; document.body.inert = false;
+        if (!stay) { collectionFrozenRef.current = false; document.body.inert = false; }
         (event.source as WindowProxy | null)?.postMessage(
-          { type: 'mock-flushed', section: 'listening', unsaved: Math.max(1, after + (clean ? 0 : (coordinatorRef.current?.snapshot?.().size ?? 0))), leaseToken: leaseRef.current.token },
+          { type: 'mock-flushed', section: 'listening', unsaved: Math.max(1, after + (clean ? 0 : (coordinatorRef.current?.snapshot?.().size ?? 0))), leaseToken: leaseRef.current.token, ...(stay ? { stay } : {}) },
           window.location.origin,
         );
         return;
@@ -1689,14 +1713,14 @@ export function ListeningTestSession() {
         : (coordinatorRef.current?.snapshot?.().size ?? saveStates.size);
       if (event.source) {
         (event.source as WindowProxy).postMessage(
-          { type: 'mock-flushed', section: 'listening', unsaved, leaseToken: leaseRef.current.token },
+          { type: 'mock-flushed', section: 'listening', unsaved, leaseToken: leaseRef.current.token, ...(stay ? { stay } : {}) },
           window.location.origin,
         );
       }
     };
     window.addEventListener('message', handler);
     return () => window.removeEventListener('message', handler);
-  }, [leaseBlockers, params?.mockEmbed, saveStates.size]);
+  }, [flushForRoom, leaseBlockers, params?.mockEmbed, saveStates.size]);
 
   const practice = !!testData && isPracticeListeningTest(testData);
   bufferContextRef.current = {
@@ -1735,7 +1759,7 @@ export function ListeningTestSession() {
     catch {
       setPlaying(false);
       setAudioPromptOpen(false);
-      applyAudioError(navigator.onLine
+      applyAudioError(examRoomRef.current ? roomAudioError('play', { online: navigator.onLine, started: alreadyStarted, timedByMock }) : navigator.onLine
         ? `Audio could not start. Reload the audio and select Play.${timedByMock ? ' The test timer continues.' : ''}`
         : 'You are offline and audio could not start. Keep this tab open; audio will reload when the connection returns.');
       // A rejected first play may be retried. A rejected RESUME must retain the
@@ -1816,11 +1840,13 @@ export function ListeningTestSession() {
       applyAudioError('');
       setAudioPromptOpen(!isPracticeListeningTest(refreshed));
     } catch (caught: any) {
-      applyAudioError('Unable to reload audio. Check your connection and try again.');
+      applyAudioError(examRoomRef.current
+        ? roomAudioError('reload', { online: navigator.onLine, started: playbackStarted, timedByMock })
+        : 'Unable to reload audio. Check your connection and try again.');
     } finally {
       setAudioRetrying(false);
     }
-  }, [attempt, audioRetrying, params, practice, resolveAudioOffset]);
+  }, [attempt, audioRetrying, params, playbackStarted, practice, resolveAudioOffset, timedByMock]);
 
   useEffect(() => {
     if (!audioError) return undefined;
@@ -2403,7 +2429,7 @@ export function ListeningTestSession() {
             : Math.max(audio.currentTime, lastAudioPositionRef.current ?? 0);
         }
         const { a, b } = practiceLoopRef.current;
-        if (a != null && b != null && audio.currentTime >= b) audio.currentTime = a;
+        if (loopControlsRef.current && a != null && b != null && audio.currentTime >= b) audio.currentTime = a;
         setCurrentTime(audio.currentTime);
       }}
       onWaiting={(event) => {
@@ -2538,6 +2564,7 @@ export function ListeningTestSession() {
             if (start != null && now > start) changePracticeLoop({ a: start, b: now });
           },
           onClearLoop: () => changePracticeLoop({}),
+          onLoopControls: (shown: boolean) => { loopControlsRef.current = shown; },
         } : {}),
         onRetry: () => { void retryAudio(); },
         volume,
@@ -2591,6 +2618,7 @@ export function ListeningTestSession() {
           backHref={backHref}
           backLabel="Back to Listening"
           practiceHref="/practice"
+          blockFrame={ListeningRoomScreen}
           loadingFallback={<main className="listening-next-shell" data-exam-room-pending><div className="empty-state">Đang tải bài Listening…</div></main>}
         >
           {roomView}

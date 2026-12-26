@@ -40,7 +40,8 @@ type StartTarget =
 export type OpenableAssignment = {
   itemId: string;
   resultPath: string | null;
-  assignment: { skill: string };
+  submittedAt: string | null;
+  assignment: { id: string; skill: string };
 };
 
 export type OpenAssignmentDeps = {
@@ -57,6 +58,16 @@ export function opensWithoutRequest(row: OpenableAssignment): boolean {
 }
 
 /**
+ * The Writing dashboard, opened on this assignment while it is still to be written.
+ * Only a Writing give has `assignment.id === itemId`; an old writing row of the class
+ * ledger has no id the dashboard could open (same rule as `student_skill_hub.py`).
+ */
+function writingDashboardHref(row: OpenableAssignment): string {
+  if (row.submittedAt || !row.itemId || row.assignment.id !== row.itemId) return '/writing/dashboard';
+  return `/writing/dashboard?view=all&assignment_id=${encodeURIComponent(row.itemId)}`;
+}
+
+/**
  * Navigate to the row's exact destination. Throws with a learner-facing message
  * when the server returns no valid target; returns silently when the account
  * changed mid-flight.
@@ -70,8 +81,10 @@ export async function openClassAssignment(row: OpenableAssignment, { router, isC
     // already pinned to /writing/result by the strict boundary. An essay held
     // back by a flag carries the same path in `action.href`.
     const action = assignmentAction(row, from === 'my-class' ? { from: 'my-class' } : undefined) as { kind?: string; href?: string } | null;
-    window.location.assign(action?.href
-      || (action?.kind === 'result' && row.resultPath ? row.resultPath : '/writing/dashboard'));
+    window.location.assign(
+      action?.href
+        || (action?.kind === 'result' && row.resultPath ? row.resultPath : writingDashboardHref(row)),
+    );
     return;
   }
   const raw = await window.api.post<ClassStartWire>(
