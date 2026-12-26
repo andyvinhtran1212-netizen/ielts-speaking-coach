@@ -1,0 +1,34 @@
+# 1098 · D-1429 (Commit 3): ratchet allowlist of AI provider send sites not yet wrapped in ai_budget.guard/guard_sync.
+# Format: key<TAB>count<TAB>reason
+# Only allowed to SHRINK (no new entries, no stale entries, every row requires a reason).
+# Wait for 973, 982, 984, 991, 998, 1018 to land in staging before wiring Commit 2 call sites.
+key	count	reason
+scripts/backfill_d1_questions_mcq.py::_generate_distractors_for_row::client.messages.create	1	Operator script pending 1098 Commit 2 guard_sync wiring
+scripts/backfill_quiz_why_wrong.py::_call::generate_content	1	Operator script pending 1098 Commit 2 guard_sync wiring
+scripts/gen_d1_distractor_review.py::main::model.generate_content	1	Operator script pending 1098 Commit 2 guard_sync wiring
+scripts/gen_quiz_why_wrong.py::main::model.generate_content	2	Operator script pending 1098 Commit 2 guard_sync wiring
+scripts/gen_reading_solutions.py::main::model.generate_content	2	Operator script pending 1098 Commit 2 guard_sync wiring
+scripts/probes/stt_contract_probe.py::main::httpx.post	1	One-off STT contract probe script (not runtime traffic)
+services/advanced_vocab_rewrite_grader.py::_grade_gemini::model.generate_content_async	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/ai_router.py::call_anthropic::client.messages.create	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/azure_pronunciation.py::assess_pronunciation::client.post	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/claude_grader.py::_call_claude::client.messages.create	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/claude_grader.py::_regen_grounded_answer::client.messages.create	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/course_writing_grader.py::_grade_batch_gemini::model.generate_content_async	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/d1_content_gen.py::_generate_single_chunk::model.generate_content	1	Admin Gemini path (kill switch added in Commit 1; budget guard deferred to Commit 2)
+services/d1_question_generator.py::_attempt::client.messages.create	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/d1_question_generator.py::_attempt::model.generate_content	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/gemini.py::_gemini_generate::_model.generate_content_async	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/gemini_writing_grader.py::_gemini_call_with_retry::model.generate_content	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/grading_providers/claude.py::invoke::self._client.messages.create	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/grading_providers/gemini.py::invoke::self._model.generate_content_async	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/listening_gist_grader.py::_do_call::client.messages.create	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/listening_renderer.py::render_via_elevenlabs::requests.post	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/listening_renderer.py::render_via_elevenlabs_with_timestamps::requests.post	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/tts_audio.py::_synth_elevenlabs_sync::requests.post	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/tts_audio.py::_synth_openai_sync::client.audio.speech.create	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/tts_audio.py::_synth_tts1_async::client.audio.speech.create	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/vocab_enrichment.py::_enrich_single_chunk::model.generate_content	1	Admin Gemini path (kill switch added in Commit 1; budget guard deferred to Commit 2)
+services/vocab_extractor.py::extract_vocab::client.messages.create	1	No live caller; deferred to 1098 Commit 2
+services/whisper.py::transcribe_audio::client.audio.transcriptions.create	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/whisper.py::transcribe_from_bytes::client.audio.transcriptions.create	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
