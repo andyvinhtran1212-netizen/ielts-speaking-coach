@@ -21,7 +21,6 @@ resolved_answer, accept, explain, grammar_article_slug}.
 from __future__ import annotations
 
 import argparse
-import glob
 import json
 import re
 import sys
@@ -31,7 +30,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.qa_grammar_banks import is_bank_file, _norm_prompt  # noqa: E402,F401 (reuse)
-from scripts.grammar_banks_dir import BANKS_DIR as BANK_DIR  # noqa: E402
+from scripts.grammar_banks_dir import BANKS_DIR as BANK_DIR, list_banks  # noqa: E402
 
 
 def _docs(text: str) -> list[dict]:
@@ -94,8 +93,7 @@ def main() -> int:
     ap.add_argument("--outdir", help="ghi 1 file JSON/bank vào đây (thay vì stdout)")
     args = ap.parse_args()
 
-    files = sorted(p for p in glob.glob(str(BANK_DIR / "G-*.md")) if is_bank_file(Path(p)))
-    files = [Path(p) for p in files]
+    files = [p for p in list_banks(BANK_DIR) if is_bank_file(p)]
     if args.bank:
         files = [p for p in files if p.stem == args.bank or args.bank in p.stem]
     elif args.only:

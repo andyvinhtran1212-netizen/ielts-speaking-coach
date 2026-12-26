@@ -294,14 +294,12 @@ def test_flowing_summary_rejects_conflicting_per_gap_options_and_keeps_shared_ba
     assert validate_reading_questions([lead, gap_same_bank, gap_ok_after]) == []
 
 
-# ── Dry-run every Reading file across all 4 repo directories ───────────
+# ── Dry-run every Reading file across the repo directories ───────────
 
 
 @pytest.mark.parametrize(
     "rel_dir",
     [
-        "docs/content-samples/reading-l1-l2",
-        "docs/clusters/20_x/content_examples",
         "frontend/public/templates/reading",
     ],
 )

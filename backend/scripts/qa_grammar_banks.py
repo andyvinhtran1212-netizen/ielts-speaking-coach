@@ -31,7 +31,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.validate_grammar_quiz_bank import check_file, _docs  # noqa: E402
-from scripts.grammar_banks_dir import BANKS_DIR as DEFAULT_BANK_DIR  # noqa: E402
+from scripts.grammar_banks_dir import BANKS_DIR as DEFAULT_BANK_DIR, list_banks  # noqa: E402
 
 CONTENT_DIR = Path(__file__).resolve().parents[1] / "content"
 CATEGORIES = [
@@ -88,6 +88,7 @@ def main() -> int:
     ap.add_argument("--dir", default=str(DEFAULT_BANK_DIR))
     args = ap.parse_args()
     bank_dir = Path(args.dir)
+    list_banks(bank_dir)
 
     all_md = [Path(p) for p in glob.glob(str(bank_dir / "*.md"))]
     # Bank thật = tên theo convention G-<category>-<slug> + có META kind: quiz.

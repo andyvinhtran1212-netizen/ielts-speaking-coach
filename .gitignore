@@ -64,8 +64,8 @@ data/auth/
 data/har/
 data/api-timings/
 
-# Listening sample full-test audio — large (26MB+); lives in Supabase Storage, not git (commission 2026-06-06)
-docs/content-samples/**/*.mp3
+# Real sample papers live in the private content repository (docs/PRIVATE_CONTENT.md)
+docs/content-samples/
 
 # PC-J409 load-test outputs (never committed)
 loadtest/results/
