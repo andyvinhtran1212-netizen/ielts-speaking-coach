@@ -38,7 +38,7 @@ import {
   type SkillFacts,
 } from '@/lib/progress-model.mjs';
 import { SKILL_HUB_HREFS } from '@/lib/skill-hub-model.mjs';
-import { START_BANDS } from '@/lib/start-flow-model.mjs';
+import { START_BANDS, bandOptions } from '@/lib/start-flow-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import styles from './progress.module.css';
@@ -69,16 +69,6 @@ const SKILLS: readonly Skill[] = [
 ];
 
 const TARGET_BAND_HINT = 'Band mục tiêu giúp cá nhân hoá nhận xét bài Speaking và gợi ý luyện tập hằng ngày; thang chấm điểm IELTS không thay đổi theo mục này.';
-/**
- * The choices of "Band muốn đạt". A goal saved elsewhere (a teacher can set any band up to 9)
- * joins them, so it is shown and can be chosen again; it is never sent back from here.
- */
-function bandOptions(savedBand: string) {
-  const saved = Number(savedBand);
-  const extra = saved > 0 && saved <= 9 && !START_BANDS.includes(savedBand) ? [savedBand] : [];
-  const bands = [...START_BANDS, ...extra].sort((a, b) => Number(a) - Number(b));
-  return [{ value: '', label: 'Chưa đặt' }, ...bands.map((b) => ({ value: b, label: b }))];
-}
 const INITIAL_ROWS: Record<SkillId, RowState> = {
   speaking: { kind: 'loading' }, writing: { kind: 'loading' }, listening: { kind: 'loading' }, reading: { kind: 'loading' }, vocab: { kind: 'loading' }, grammar: { kind: 'loading' },
 };
@@ -177,7 +167,7 @@ function GoalBlock({ me, onGoalSaved }: { me: unknown; onGoalSaved?: (profile: u
   return (
     <>
       <div className={styles.fields}>
-        <Select label="Band muốn đạt" hint={TARGET_BAND_HINT} options={bandOptions(saved.band)} value={band} onChange={(value) => { setBand(value); setNote(null); }} />
+        <Select label="Band muốn đạt" hint={TARGET_BAND_HINT} options={bandOptions(saved.band, 'Chưa đặt')} value={band} onChange={(value) => { setBand(value); setNote(null); }} />
         <div className={styles.dateField}>
           <label htmlFor={dateId} className={styles.label}>Ngày thi dự kiến</label>
           <input

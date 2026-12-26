@@ -5851,9 +5851,9 @@ export interface paths {
         };
         /**
          * Render Essay
-         * @description Render feedback as self-contained HTML. The teacher-comment
-         *     (instructor_note) is carried in the render context SEPARATELY from the AI
-         *     feedback (writing_render shows it in its own block — never merged into AI).
+         * @description Render feedback as self-contained HTML. The teacher note
+         *     (instructor_note) is fetched with the essay in get_essay_render_context and
+         *     rendered verbatim in its own block before the band score.
          */
         get: operations["render_essay_instructor_essays__essay_id__render_get"];
         put?: never;
@@ -28506,6 +28506,8 @@ export interface components {
             audio_url?: unknown;
             /** Article Url */
             article_url?: unknown;
+            /** Option Order */
+            option_order?: number[] | null;
             /** Grammar Article Slug */
             grammar_article_slug?: unknown;
             /** Answer */
@@ -28946,6 +28948,11 @@ export interface components {
             key: string;
             /** Href */
             href: string;
+            /**
+             * Seen
+             * @default false
+             */
+            seen: boolean;
         };
         /** TodayRepeatError */
         TodayRepeatError: {
