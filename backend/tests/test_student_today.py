@@ -1050,6 +1050,7 @@ def test_assigned_wrapper_runs_the_real_imports(monkeypatch):
     row = {"assignment": {"due_at": None}, "item_id": "a"}
     monkeypatch.setattr(class_student, "_visible_assignments",
                         lambda student, now, ids: calls.setdefault("ids", ids) and ([row], False))
+    monkeypatch.setattr(class_student, "_visible_writing_gives", lambda *_a: ([], False))
     assert st._visible_assignments_for("u-1", "A", NOW) == (True, [row], False)
     assert calls == {"student": "s1", "ids": ["c1"]}
 
@@ -1060,6 +1061,7 @@ def test_assigned_wrapper_no_active_class(monkeypatch):
 
     monkeypatch.setattr(class_student, "_student_for_user", lambda *_a: {"id": "s1", "cohort_id": None})
     monkeypatch.setattr(class_membership_service, "active_cohort_ids_for_student", lambda *_a: [])
+    monkeypatch.setattr(class_student, "_visible_writing_gives", lambda *_a: ([], False))
     assert st._visible_assignments_for("u-1", "A", NOW) == (False, [], False)
 
 

@@ -66,7 +66,9 @@ export function metricSummaryText(kind, series) {
   if (points.length < 2) return null;
   const first = /** @type {number} */ (points[0]);
   const last = /** @type {number} */ (points[points.length - 1]);
-  const delta = last - first;
+  // The API rounds to 2 decimals; without this 8.2 - 7.7 is 0.4999… and a real
+  // half-band rise would read "giữ quanh".
+  const delta = Math.round((last - first) * 100) / 100;
   if (kind === 'band') {
     if (Math.abs(delta) >= BAND_CHANGE_STEP) {
       return delta > 0
