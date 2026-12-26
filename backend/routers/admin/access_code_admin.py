@@ -6,7 +6,9 @@ package re-exports every name; tests patch ``routers.admin``, never this module
 """
 
 import asyncio
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+import threading
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
 from database import supabase_admin
@@ -167,7 +169,107 @@ async def patch_access_code(
     return res.data[0]
 
 
+_access_code_locks: dict[str, list] = {}
+_access_code_locks_guard = threading.Lock()
+
+
+@contextmanager
+def _access_code_lock(*code_ids: str):
+    """Per-code ref-counted threading lock, acquired in sorted key order to prevent deadlocks."""
+    keys = sorted({str(cid) for cid in code_ids if cid})
+    entries: list[list] = []
+    with _access_code_locks_guard:
+        for key in keys:
+            entry = _access_code_locks.setdefault(key, [threading.Lock(), 0])
+            entry[1] += 1
+            entries.append(entry)
+    acquired: list[threading.Lock] = []
+    try:
+        for entry in entries:
+            entry[0].acquire()
+            acquired.append(entry[0])
+        yield
+    finally:
+        for lock in reversed(acquired):
+            lock.release()
+        with _access_code_locks_guard:
+            for key, entry in zip(keys, entries):
+                entry[1] -= 1
+                if not entry[1]:
+                    del _access_code_locks[key]
+
+
 # ── DELETE /admin/access-codes/{code_id} (soft revoke) ────────────────────────
+
+def _delete_access_code_sync(code_id: str, admin: dict) -> None:
+    """Locked read-check-revoke-audit flow for delete_access_code (runs in worker thread)."""
+    with _access_code_lock(code_id):
+        # Fetch the code first
+        try:
+            code_res = (
+                supabase_admin.table("access_codes")
+                .select("id, code, is_revoked, is_used, used_by")
+                .eq("id", code_id)
+                .limit(1)
+                .execute()
+            )
+        except Exception as exc:
+            logger.error("[admin] load access code for revoke failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi tải access code. Vui lòng thử lại.") from None
+
+        if not code_res.data:
+            raise HTTPException(404, "Access code không tồn tại")
+
+        row = code_res.data[0]
+        if row.get("is_revoked"):
+            return  # already revoked — idempotent
+
+        # ADMINIA-0074 FR-055: a used code (redeemed: is_used / used_by, even with
+        # no assignment row left) is revoked only from the code page's danger
+        # zone, with step-up, a typed confirmation and a reason.
+        if row.get("is_used") or row.get("used_by"):
+            raise HTTPException(409, {
+                "code": "code_used",
+                "message": "Mã đã dùng: thu hồi ở Vùng nguy hiểm của trang mã (cần gõ lại mã và lý do).",
+            })
+
+        # Block if active user assignments exist
+        try:
+            active_res = (
+                supabase_admin.table("user_code_assignments")
+                .select("id", count="exact")
+                .eq("code_id", code_id)
+                .eq("is_active", True)
+                .execute()
+            )
+            active_count = active_res.count or 0
+        except Exception as exc:
+            # C1 (audit 2026-07-03): FAIL-CLOSED. A DB blip here previously set
+            # active_count=0, disabling the "can't revoke a code with active users"
+            # guard → destructive action on canonical data. Refuse instead.
+            logger.warning("delete_access_code: active-assignment count failed code=%s: %s", code_id, exc)
+            raise HTTPException(500, "Không kiểm tra được user đang dùng mã — thử lại sau.")
+
+        if active_count > 0:
+            raise HTTPException(
+                400,
+                f"Không thể thu hồi: còn {active_count} user đang dùng mã này. "
+                "Hãy gỡ tất cả user khỏi mã trước."
+            )
+
+        # Mark code as revoked (never touches is_used / used_by / used_at).
+        try:
+            supabase_admin.table("access_codes").update({"is_revoked": True, "is_active": False}).eq("id", code_id).execute()
+        except Exception as exc:
+            logger.error("[admin] revoke access code failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi thu hồi access code. Vui lòng thử lại.") from None
+
+        _audit_entitlement(
+            _actor_id(admin), "revoke", code_id,
+            before={"is_revoked": bool(row.get("is_revoked"))},
+            after={"is_revoked": True, "is_active": False},
+        )
+
 
 @router.delete("/access-codes/{code_id}", status_code=204)
 async def delete_access_code(
@@ -181,72 +283,7 @@ async def delete_access_code(
     Sets is_revoked=true on the code (preserving audit trail).
     """
     admin = await require_admin(authorization)
-
-    # Fetch the code first
-    try:
-        code_res = (
-            await asyncio.to_thread(lambda: supabase_admin.table("access_codes")
-            .select("id, code, is_revoked, is_used, used_by")
-            .eq("id", code_id)
-            .limit(1)
-            .execute())
-        )
-    except Exception as exc:
-        logger.error("[admin] load access code for revoke failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi tải access code. Vui lòng thử lại.") from None
-
-    if not code_res.data:
-        raise HTTPException(404, "Access code không tồn tại")
-
-    row = code_res.data[0]
-    if row.get("is_revoked"):
-        return  # already revoked — idempotent
-
-    # ADMINIA-0074 FR-055: a used code (redeemed: is_used / used_by, even with
-    # no assignment row left) is revoked only from the code page's danger
-    # zone, with step-up, a typed confirmation and a reason.
-    if row.get("is_used") or row.get("used_by"):
-        raise HTTPException(409, {
-            "code": "code_used",
-            "message": "Mã đã dùng: thu hồi ở Vùng nguy hiểm của trang mã (cần gõ lại mã và lý do).",
-        })
-
-    # Block if active user assignments exist
-    try:
-        active_res = (
-            await asyncio.to_thread(lambda: supabase_admin.table("user_code_assignments")
-            .select("id", count="exact")
-            .eq("code_id", code_id)
-            .eq("is_active", True)
-            .execute())
-        )
-        active_count = active_res.count or 0
-    except Exception as exc:
-        # C1 (audit 2026-07-03): FAIL-CLOSED. A DB blip here previously set
-        # active_count=0, disabling the "can't revoke a code with active users"
-        # guard → destructive action on canonical data. Refuse instead.
-        logger.warning("delete_access_code: active-assignment count failed code=%s: %s", code_id, exc)
-        raise HTTPException(500, "Không kiểm tra được user đang dùng mã — thử lại sau.")
-
-    if active_count > 0:
-        raise HTTPException(
-            400,
-            f"Không thể thu hồi: còn {active_count} user đang dùng mã này. "
-            "Hãy gỡ tất cả user khỏi mã trước."
-        )
-
-    # Mark code as revoked
-    try:
-        await asyncio.to_thread(lambda: supabase_admin.table("access_codes").update({"is_revoked": True, "is_active": False}).eq("id", code_id).execute())
-    except Exception as exc:
-        logger.error("[admin] revoke access code failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi thu hồi access code. Vui lòng thử lại.") from None
-
-    await asyncio.to_thread(lambda: _audit_entitlement(
-        _actor_id(admin), "revoke", code_id,
-        before={"is_revoked": bool(row.get("is_revoked"))},
-        after={"is_revoked": True, "is_active": False},
-    ))
+    await asyncio.to_thread(_delete_access_code_sync, code_id, admin)
 
 
 # ── POST /admin/access-codes/{code_id}/revoke-used ────────────────────────────
@@ -693,6 +730,62 @@ class RefillRequest(BaseModel):
     reason: str | None = None
 
 
+def _reassign_code_sync(code_id: str, body: ReassignRequest, admin_id: str | None) -> dict:
+    """Locked read-check-transfer-audit flow for reassign_code (runs in worker thread)."""
+    with _access_code_lock(code_id):
+        code = (
+            supabase_admin.table("access_codes").select("id, code, permissions, is_revoked, product_id")
+            .eq("id", code_id).limit(1).execute().data
+        ) or []
+        if not code:
+            raise HTTPException(404, "Mã không tồn tại")
+        if code[0].get("is_revoked"):
+            raise HTTPException(400, "Mã đã bị thu hồi")
+        if code[0].get("product_id"):
+            # F3 (G04-T01 review): the entitlement and credits of a product code belong
+            # to ``used_by``; moving only the assignment would leave the new holder
+            # without them (and ``used_by`` is immutable). Issue a new code instead.
+            raise HTTPException(409, {"error_code": "product_code_not_reassignable",
+                                      "message": "Mã kèm khoá và lượt không chuyển cho người khác được. "
+                                                 "Hãy thu hồi và cấp mã mới."})
+
+        existing = (
+            supabase_admin.table("user_code_assignments").select("id")
+            .eq("code_id", code_id).eq("user_id", body.from_user_id).eq("is_active", True).execute().data
+        ) or []
+        if not existing:
+            raise HTTPException(404, "Người dùng nguồn không có assignment đang hoạt động cho mã này")
+
+        target_held = (
+            supabase_admin.table("user_code_assignments").select("id")
+            .eq("code_id", code_id).eq("user_id", body.to_user_id).eq("is_active", True).execute().data
+        ) or []
+        _assign_user_to_code(code_id, body.to_user_id, admin_id, body.reason)   # activate target first
+        # W-03 — the transferred grant must be usable: activate the target account
+        # like generate-and-assign. On failure undo ONLY the grant this call added
+        # (never one the target already held) and leave the source untouched.
+        try:
+            _activate_user_for_code(body.to_user_id, code[0].get("code"), code[0].get("permissions"))
+        except Exception:
+            if not target_held:
+                supabase_admin.table("user_code_assignments").update({
+                    "is_active": False, "revoked_at": _now_iso(),
+                }).eq("code_id", code_id).eq("user_id", body.to_user_id).execute()
+            raise
+        supabase_admin.table("user_code_assignments").update({
+            "is_active": False, "revoked_at": _now_iso(), "assigned_by": admin_id, "reason": body.reason,
+        }).eq("code_id", code_id).eq("user_id", body.from_user_id).eq("is_active", True).execute()
+
+        _audit_entitlement(
+            admin_id, "reassign", code_id,
+            target_user_id=body.to_user_id,
+            before={"assigned_user": body.from_user_id},
+            after={"assigned_user": body.to_user_id},
+        )
+        return {"ok": True, "code_id": code_id,
+                "from_user_id": body.from_user_id, "to_user_id": body.to_user_id}
+
+
 @router.post("/access-codes/{code_id}/reassign")
 async def reassign_code(code_id: str, body: ReassignRequest,
                         authorization: str | None = Header(default=None)):
@@ -704,58 +797,7 @@ async def reassign_code(code_id: str, body: ReassignRequest,
     admin_id = admin.get("id") if isinstance(admin, dict) else None
     if body.from_user_id == body.to_user_id:
         raise HTTPException(400, "Người nhận trùng với người hiện tại.")
-
-    code = (
-        (await asyncio.to_thread(lambda: supabase_admin.table("access_codes").select("id, code, permissions, is_revoked, product_id")
-        .eq("id", code_id).limit(1).execute())).data
-    ) or []
-    if not code:
-        raise HTTPException(404, "Mã không tồn tại")
-    if code[0].get("is_revoked"):
-        raise HTTPException(400, "Mã đã bị thu hồi")
-    if code[0].get("product_id"):
-        # F3 (G04-T01 review): the entitlement and credits of a product code belong
-        # to ``used_by``; moving only the assignment would leave the new holder
-        # without them (and ``used_by`` is immutable). Issue a new code instead.
-        raise HTTPException(409, {"error_code": "product_code_not_reassignable",
-                                  "message": "Mã kèm khoá và lượt không chuyển cho người khác được. "
-                                             "Hãy thu hồi và cấp mã mới."})
-
-    existing = (
-        (await asyncio.to_thread(lambda: supabase_admin.table("user_code_assignments").select("id")
-        .eq("code_id", code_id).eq("user_id", body.from_user_id).eq("is_active", True).execute())).data
-    ) or []
-    if not existing:
-        raise HTTPException(404, "Người dùng nguồn không có assignment đang hoạt động cho mã này")
-
-    target_held = (
-        (await asyncio.to_thread(lambda: supabase_admin.table("user_code_assignments").select("id")
-        .eq("code_id", code_id).eq("user_id", body.to_user_id).eq("is_active", True).execute())).data
-    ) or []
-    await asyncio.to_thread(lambda: _assign_user_to_code(code_id, body.to_user_id, admin_id, body.reason))   # activate target first
-    # W-03 — the transferred grant must be usable: activate the target account
-    # like generate-and-assign. On failure undo ONLY the grant this call added
-    # (never one the target already held) and leave the source untouched.
-    try:
-        await asyncio.to_thread(lambda: _activate_user_for_code(body.to_user_id, code[0].get("code"), code[0].get("permissions")))
-    except Exception:
-        if not target_held:
-            await asyncio.to_thread(lambda: supabase_admin.table("user_code_assignments").update({
-                "is_active": False, "revoked_at": _now_iso(),
-            }).eq("code_id", code_id).eq("user_id", body.to_user_id).execute())
-        raise
-    await asyncio.to_thread(lambda: supabase_admin.table("user_code_assignments").update({
-        "is_active": False, "revoked_at": _now_iso(), "assigned_by": admin_id, "reason": body.reason,
-    }).eq("code_id", code_id).eq("user_id", body.from_user_id).eq("is_active", True).execute())
-
-    await asyncio.to_thread(lambda: _audit_entitlement(
-        admin_id, "reassign", code_id,
-        target_user_id=body.to_user_id,
-        before={"assigned_user": body.from_user_id},
-        after={"assigned_user": body.to_user_id},
-    ))
-    return {"ok": True, "code_id": code_id,
-            "from_user_id": body.from_user_id, "to_user_id": body.to_user_id}
+    return await asyncio.to_thread(_reassign_code_sync, code_id, body, admin_id)
 
 
 @router.post("/access-codes/{code_id}/refill")
