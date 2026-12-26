@@ -40,6 +40,7 @@ const formatDate = (value: string | null) => value ? `${new Intl.DateTimeFormat(
 export function AdminWritingAssignments() {
   const profile = useAdminProfile(); const router = useRouter(); const params = useSearchParams();
   const filters = useMemo(() => assignmentFilters({ status: params?.get('status') || '', cohort: params?.get('cohort') || '', q: params?.get('q') || '' }) as { status: 'all' | Status; cohort: string; q: string }, [params]);
+  const ledgerView = params?.get('view') === 'so-giao' ? 'so-giao' : '';
   const prefill = useMemo(() => assignmentPrefill({ assign_student: params?.get('assign_student'), assign_cohort: params?.get('assign_cohort'), prompt_id: params?.get('prompt_id') }) as { studentId: string; cohortId: string; promptId: string; conflict: boolean }, [params]);
   const prefillKey = prefill.conflict ? 'conflict' : prefill.studentId || prefill.cohortId || prefill.promptId
     ? `student:${prefill.studentId}|cohort:${prefill.cohortId}|prompt:${prefill.promptId}` : '';
@@ -87,7 +88,7 @@ export function AdminWritingAssignments() {
   useEffect(() => { void loadOptions(); return () => { optionSequence.current += 1; }; }, [profile.id, loadOptions]);
   useEffect(() => { setQuery(filters.q); }, [filters.q]);
 
-  const navigate = (next: { status: string; cohort: string; q: string }) => { if (!busy) router.replace(assignmentHref(next), { scroll: false }); };
+  const navigate = (next: { status: string; cohort: string; q: string }) => { if (!busy) router.replace(assignmentHref({ ...next, view: ledgerView }), { scroll: false }); };
   const visible = useMemo(() => rows.filter((row) => assignmentMatches(row, query)), [rows, query]);
   const groups = useMemo(() => groupAssignments(visible) as Array<{ key: string; groupId: string | null; name: string | null; createdAt: string | null; rows: Assignment[] }>, [visible]);
   const selectedCohort = cohorts.find((item) => item.id === draft.cohortId) || null;
@@ -163,7 +164,7 @@ export function AdminWritingAssignments() {
   }, [prefill, prefillKey, optionsLoading, optionsReady, pendingReceipt, pendingRequest, profile.id, sourceErrors, students, cohorts, prompts]);
 
   const clearPrefillUrl = () => {
-    const cleanHref = assignmentHref(filters);
+    const cleanHref = assignmentHref({ ...filters, view: ledgerView });
     if (`${window.location.pathname}${window.location.search}` !== cleanHref) window.history.replaceState(window.history.state, '', cleanHref);
   };
   const leaveReview = () => { overlapSequence.current += 1; setOverlap(null); setOverlapAck(false); setReviewing(false); };
