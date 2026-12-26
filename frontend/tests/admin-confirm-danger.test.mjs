@@ -86,8 +86,7 @@ describe('migration — out-of-scope confirms stay NATIVE (no over-reach)', () =
   test('archive student is gated by its own dialog (work kept), not a danger confirm', () => {
     // STUDENTARCHIVE-0029: archiving keeps work. The native directory gates it
     // with the shared Dialog and a reason form, not window.confirm.
-    assert.match(STU, /onClick=\{\(\) => setArchiveDraft\(\{ student, reason: '', deactivateAccount: false, error: '' \}\)\}/);
-    assert.match(STU, /<Dialog open=\{Boolean\(archiveDraft\)\} title=\{`Lưu trữ /);
+    // The dialog itself is checked by behaviour: tests/react/admin-students-archive-1093.test.tsx.
     assert.doesNotMatch(STU, /\bconfirm\(|confirmDanger/);
   });
 });

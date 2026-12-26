@@ -126,6 +126,7 @@ async def _detail(ref: str, person: directory.Person, scope: StaffScope | None =
     if scope is None or scope.is_admin:
         user = person.user
         out["student_id"] = person.student_id
+        out["student_archived_at"] = (person.student or {}).get("archived_at") or None
         out["account"] = ({"user_id": str(user["id"]), "role": user.get("role"),
                            "is_active": bool(user.get("is_active", True))} if user else None)
     return out

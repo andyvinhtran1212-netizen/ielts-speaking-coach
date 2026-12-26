@@ -112,4 +112,7 @@ class LearnerDetail(BaseModel):
     # The learner profile id (``students.id``), for "Gỡ khỏi lớp"; ``null`` for
     # an account without a profile. Admin detail only.
     student_id: Optional[str] = None
+    # When that profile was archived (``students.archived_at``); ``null`` while
+    # it is active or when there is none. Admin detail only.
+    student_archived_at: Optional[str] = None
     account: Optional[LearnerAccount] = None

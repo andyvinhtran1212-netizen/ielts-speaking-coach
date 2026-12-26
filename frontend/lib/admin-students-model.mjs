@@ -166,6 +166,38 @@ export function validateStudentDraft(draft) {
   };
 }
 
+/**
+ * The PATCH body of an edit: only the fields that differ from `student`, the
+ * record read when the dialog opened (mục 1093). A cleared field is sent as
+ * null, which is how the route clears it; a field left alone is not sent.
+ * @param {Record<string, any>} student
+ * @param {Record<string, any>} draft
+ * @returns {{ ok: true, body: Record<string, any> } | { ok: false, error: string }}
+ */
+export function changedStudentBody(student, draft) {
+  const validation = validateStudentDraft(draft);
+  if (!validation.ok || !validation.body) return { ok: false, error: validation.error || 'Dữ liệu không hợp lệ.' };
+  const before = {
+    student_code: text(student?.student_code).trim(),
+    full_name: text(student?.full_name).trim(),
+    target_band: nullableNumber(student?.target_band),
+    current_band_estimate: nullableNumber(student?.current_band_estimate),
+    target_date: nullableText(student?.target_date),
+    persona_notes: nullableText(student?.persona_notes),
+  };
+  return {
+    ok: true,
+    body: Object.fromEntries(Object.entries(validation.body).filter(([key, value]) => value !== before[key])),
+  };
+}
+
+/** Locking the login account with the archive needs a reason (mục 1093); '' when the draft can be sent. */
+export function archiveDraftError(draft) {
+  return draft?.deactivateAccount && !text(draft?.reason).trim()
+    ? 'Ghi lý do khi khoá luôn tài khoản đăng nhập.'
+    : '';
+}
+
 export function formatBandGoal(student) {
   if (student.current_band_estimate == null && student.target_band == null) return 'Chưa đặt';
   return `${student.current_band_estimate ?? '?'} → ${student.target_band ?? '?'}`;
