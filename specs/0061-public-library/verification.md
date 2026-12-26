@@ -68,4 +68,4 @@ Mọi dòng ở trạng thái `PENDING`: spec đang ở `draft`, chưa có dòng
   - Vitest `0059/0061/0062/0063` (`9/9` files gồm `library-frame.test.tsx`, `grammar-home-*`): `104/104` passed (`0` failed).
   - Backend pytest (`tests/*abandon*`, `tests/*library*`, `tests/*learner_starter*`): `354 passed, 33 skipped` (`33` skip trong `test_library_schema.py` do `TEST_PG_URL not configured`).
 - Staging SHA and checks: PENDING (chờ áp migration 400/401, nhập lô T018 và nghiệm thu `NT` trên staging).
-- Production verification: PENDING (chỉ xem sau khi anh Andy cho phép, không ghi gì; script nhập không chạy trên production trong spec này).
+- Production verification: PENDING (chỉ xem sau khi anh Andy cho phép, không ghi gì; script nhập hiện có vẫn từ chối project khác staging; lô lên web thật đi bằng gói SQL đã soát sau dòng duyệt riêng cho đúng lô của anh Andy — Amendment 3, mục 1114).
