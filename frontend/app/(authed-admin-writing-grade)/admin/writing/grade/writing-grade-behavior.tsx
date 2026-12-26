@@ -145,7 +145,7 @@ async function fetchInstructorReviewState(essayId: string, adminId: string): Pro
   const items = await window.api.get<any[]>(`/admin/instructor/queue?${statuses}&essay_id=${encodeURIComponent(essayId)}`);
   const instructor = classifyInstructorReview(items?.[0]?.review || null, adminId);
   const instructorWarning = instructor.kind === 'missing'
-    ? 'Bài tier Instructor nhưng chưa có review row. Có thể cần regrade để tạo lại queue entry.'
+    ? 'Bài hạng giáo viên chữa nhưng chưa có lượt chấm. Có thể cần chấm lại để tạo lại mục trong hàng đợi.'
     : null;
   return { instructor, instructorWarning };
 }
@@ -1436,6 +1436,10 @@ export function AdminWritingGradeBehavior({
   const [claimNeedsRefresh, setClaimNeedsRefresh] = useState(false);
   const [claimMessage, setClaimMessage] = useState<{ tone: 'success' | 'warn' | 'error'; text: string } | null>(null);
   const claimLockRef = useRef(false);
+  useEffect(() => {
+    setClaimMessage(null);
+    setClaimNeedsRefresh(false);
+  }, [essayId]);
   const refreshInstructorReview = useCallback(async () => {
     const refreshed = await fetchInstructorReviewState(essayId, admin.id);
     updateWorkspace((current) => ({
@@ -1886,10 +1890,11 @@ export function AdminWritingGradeBehavior({
     if (!review || dirty || saveBlocked) return;
     try {
       await runMutation('instructor-deliver', () => window.api.post(`/admin/instructor/reviews/${encodeURIComponent(review.id)}/deliver`, { instructor_note: note || null }));
-      setMessage('success', 'Đã deliver. Học viên có thể xem bài.');
+      setClaimMessage(null);
+      setMessage('success', 'Đã trả bài. Học viên có thể xem bài.');
       setReloadToken((value) => value + 1);
     } catch (caught) {
-      setMessage('error', `Lỗi deliver: ${messageOf(caught)}`);
+      setMessage('error', `Lỗi trả bài: ${messageOf(caught)}`);
     }
   };
   const instructorDeliver = async (note: string) => {
@@ -1905,10 +1910,11 @@ export function AdminWritingGradeBehavior({
     const review = (instructor as any).review;
     if (!review) return;
     try {
+      setClaimMessage(null);
       await runMutation('instructor-release', () => window.api.post(`/admin/instructor/reviews/${encodeURIComponent(review.id)}/release`, {}));
       window.location.href = writingNavigationHref('queue', { ...navigation, from: 'instructor' });
     } catch (caught) {
-      setMessage('error', `Lỗi release: ${messageOf(caught)}`);
+      setMessage('error', `Lỗi trả lại hàng đợi: ${messageOf(caught)}`);
     }
   };
   const instructorRefresh = async () => {
@@ -2311,7 +2317,7 @@ export function AdminWritingGradeBehavior({
               : confirmAction?.kind === 'revoke'
                 ? 'Thu hồi bài này khỏi học viên?'
                 : confirmAction?.kind === 'instructor-deliver'
-                  ? `Deliver bài cho ${student.full_name || student.student_code || 'học viên'}?`
+                  ? `Trả bài cho ${student.full_name || student.student_code || 'học viên'}?`
                   : confirmAction?.kind === 'instructor-release'
                     ? 'Trả bài này lại hàng đợi?'
                     : confirmAction?.kind === 'reload-stale'
@@ -2326,7 +2332,7 @@ export function AdminWritingGradeBehavior({
               : confirmAction?.kind === 'revoke'
                 ? 'Học viên sẽ không còn thấy bài đã giao; feedback hiện tại được giữ nguyên.'
                 : confirmAction?.kind === 'instructor-deliver'
-                  ? (confirmAction.note ? `Ghi chú gửi học viên: "${confirmAction.note}"` : 'Học viên sẽ xem được bài chấm này ngay sau khi deliver.')
+                  ? (confirmAction.note ? `Ghi chú gửi học viên: "${confirmAction.note}"` : 'Học viên sẽ xem được bài chấm này ngay sau khi trả bài.')
                   : confirmAction?.kind === 'instructor-release'
                     ? 'Chỉnh sửa chưa lưu sẽ mất và bài quay lại hàng chờ.'
                     : confirmAction?.kind === 'reload-stale'
@@ -2341,7 +2347,7 @@ export function AdminWritingGradeBehavior({
               : confirmAction?.kind === 'revoke'
                 ? 'Thu hồi bài'
                 : confirmAction?.kind === 'instructor-deliver'
-                  ? 'Deliver bài'
+                  ? 'Trả bài cho học viên'
                   : confirmAction?.kind === 'instructor-release'
                     ? 'Trả lại hàng đợi'
                     : confirmAction?.kind === 'reload-stale'

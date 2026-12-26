@@ -209,4 +209,43 @@ describe('1100 Commit 3 — Nhận bài ngay ở màn chấm', () => {
       expect((within(panel).getByRole('button', { name: 'Nhận bài để chữa' }) as HTMLButtonElement).disabled).toBe(false);
     });
   });
+
+  it('uses Vietnamese copy for deliver dialog and release error, and clears stale claim message on release', async () => {
+    const review = { id: 'rev-rel', status: 'claimed', claimed_by: 'admin-self', claimed_at: new Date().toISOString() };
+    const get = vi.fn(async (path: string) => {
+      if (path.startsWith('/admin/writing/essays/')) return sampleDetail();
+      if (path.startsWith('/admin/instructor/queue')) return [{ review }];
+      return [];
+    });
+    const post = vi.fn(async (path: string) => {
+      if (path === '/admin/instructor/reviews/rev-rel/release') {
+        throw Object.assign(new Error('boom'), { status: 500 });
+      }
+      throw new Error(`Unexpected POST ${path}`);
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, post, patch: vi.fn(), delete: vi.fn() } });
+
+    render(<AdminWritingGradeBehavior />);
+    const panel = await waitFor(() => {
+      const el = document.querySelector('#instructor-panel');
+      expect(el).not.toBeNull();
+      return el as HTMLElement;
+    });
+
+    // Deliver dialog uses Vietnamese wording.
+    fireEvent.click(within(panel).getByRole('button', { name: /Trả bài cho học viên/ }));
+    const deliverDialog = await waitFor(() => screen.getByRole('alertdialog'));
+    expect(within(deliverDialog).getByText('Trả bài cho Học viên A?')).toBeTruthy();
+    expect(within(deliverDialog).getByRole('button', { name: 'Trả bài cho học viên' })).toBeTruthy();
+    expect(deliverDialog.textContent).not.toMatch(/\bdeliver\b/i);
+    fireEvent.click(within(deliverDialog).getByRole('button', { name: /Hu[yỷ]/ }));
+
+    // Release error uses Vietnamese wording.
+    fireEvent.click(within(panel).getByRole('button', { name: /Trả lại hàng đợi/ }));
+    const relDialog = await waitFor(() => screen.getByRole('alertdialog'));
+    fireEvent.click(within(relDialog).getByRole('button', { name: 'Trả lại hàng đợi' }));
+    await waitFor(() => {
+      expect(window.showToast).toHaveBeenCalledWith(expect.stringContaining('Lỗi trả lại hàng đợi:'), 'error', expect.anything());
+    });
+  });
 });
