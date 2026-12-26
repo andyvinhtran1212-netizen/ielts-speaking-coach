@@ -220,6 +220,35 @@ describe('HELP-BUYER-RULES-COPY-1 (D-367, Andy 20/12 09:27 VN): three buyer rule
   }
 });
 
+describe('HELP-FAQ-REFUND-RENEW-1 answer (1) (D-316, after item 279): refund', () => {
+  const group = HELP_GROUPS.find((g) => g.id === 'khoa-hoc');
+
+  test('"hoan-tien" follows the three buyer rules (D-367), before "mua-cho-nguoi-khac" (D-322), with the approved wording', () => {
+    const ids = group.items.map((it) => it.id);
+    assert.deepEqual(ids.slice(-3), ['chuyen-nhuong', 'hoan-tien', 'mua-cho-nguoi-khac']);
+    const item = group.items.find((it) => it.id === 'hoan-tien');
+    assert.equal(item.q, 'Hoàn tiền thế nào?');
+    assert.equal(
+      item.a,
+      'Trong 7 ngày kể từ ngày đơn được xác nhận, nếu bạn chưa nộp bài Writing hoặc Speaking nào để AI chấm kể từ ngày đó, bạn được hoàn 100% số tiền chúng tôi đã nhận cho đơn. Khoá của lớp offline và khoá mở bằng mã kích hoạt do admin cấp không thuộc chính sách này. Gửi yêu cầu qua trang Liên hệ, ghi mã đơn (AVER-…); đừng gửi số tài khoản trong yêu cầu đầu tiên. Chi tiết xem Điều khoản, mục Hoàn tiền.',
+    );
+    assert.equal(item.href, '/terms#hoan-tien');
+    assert.equal(item.link, 'Đọc mục Hoàn tiền');
+  });
+
+  for (const query of ['hoàn tiền', 'hoan tien']) {
+    test(`searching "${query}" finds it`, () => {
+      const { groups } = filterHelp(HELP_GROUPS, query);
+      assert.ok(groups.some((g) => g.items.some((it) => it.id === 'hoan-tien')));
+    });
+  }
+
+  test('"hết lượt" still finds the credit-expiry answer', () => {
+    const { groups } = filterHelp(HELP_GROUPS, 'hết lượt');
+    assert.ok(groups.some((g) => g.items.some((it) => it.id === 'het-luot')));
+  });
+});
+
 describe('BUY-FOR-OTHERS-MINOR-CLASS-1 part A (D-322): registering a course for someone else', () => {
   const group = HELP_GROUPS.find((g) => g.id === 'khoa-hoc');
 
