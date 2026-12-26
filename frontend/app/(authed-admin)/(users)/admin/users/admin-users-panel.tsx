@@ -170,6 +170,7 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
     active: users.filter((user) => user.is_active).length,
     staff: users.filter((user) => user.role !== 'student').length,
     coded: users.filter((user) => user.code_summary.has_active_code).length,
+    codeLookupFailed: users.some((user) => user.code_summary.lookup_failed),
   }), [users]);
 
   const sortBy = (field: string) => setSort((current) => ({
@@ -396,7 +397,7 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
         <div className="au-stat"><span>Tổng tài khoản</span><strong>{stats.total.toLocaleString('vi-VN')}</strong></div>
         <div className="au-stat"><span>Đang hoạt động</span><strong>{stats.active.toLocaleString('vi-VN')}</strong></div>
         <div className="au-stat"><span>Quản trị & giảng viên</span><strong>{stats.staff.toLocaleString('vi-VN')}</strong></div>
-        <div className="au-stat"><span>Có mã hiệu lực</span><strong>{stats.coded.toLocaleString('vi-VN')}</strong></div>
+        <div className="au-stat"><span>Có mã hiệu lực</span><strong>{stats.codeLookupFailed ? '—' : stats.coded.toLocaleString('vi-VN')}</strong></div>
       </div>
 
       <StatusBanner banner={banner} />
@@ -435,7 +436,7 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
         <EmptyState title="Không có tài khoản phù hợp" detail="Thử xóa bộ lọc hoặc tìm bằng email khác." />
       ) : (
         <div className="au-table-scroll" data-testid="users-table-scroll">
-          <table className="au-table au-users-table">
+          <table className="au-table au-users-table au-table--cards">
             <thead><tr>
               <th><SortButton field="display_name" sort={sort} onSort={sortBy}>Người dùng</SortButton></th>
               <th>Mã kích hoạt</th>
@@ -453,17 +454,17 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
               const summary = user.code_summary;
               const primary = summary.codes[0];
               return <tr key={user.id}>
-                <td><div className="au-user-cell"><strong>{user.display_name || 'Chưa có tên'}</strong><span>{user.email || 'Chưa có email'}</span></div></td>
-                <td>{primary ? <div className="au-code-cell"><code>{primary.code || '—'}</code>{summary.code_count > 1 && <span>+{summary.code_count - 1} mã</span>}</div> : <span className="au-muted">Chưa có mã</span>}</td>
-                <td>{summary.code_type ? <span className="adm-chip">{codeTypeLabel(summary.code_type)}</span> : '—'}</td>
-                <td><span className="au-permission-summary">{summary.permissions.length ? summary.permissions.join(', ') : '—'}</span></td>
-                <td>{summary.has_active_code ? <span className="adm-status-pill is-active">Có mã hiệu lực</span> : <span className="adm-status-pill is-inactive">Không có mã active</span>}</td>
-                <td>{user.cohort_names.length ? <div className="au-cohort-list">{user.cohort_names.map((name) => <span className="adm-chip" key={name}>{name}</span>)}{user.cohort_lookup_failed ? <span className="au-warning-text">⚠ lookup failed</span> : null}</div> : user.cohort_lookup_failed ? <span className="au-warning-text">⚠ Không đọc được lớp</span> : user.cohort_name || '—'}</td>
-                <td><span className={`au-role is-${user.role}`}>{user.role}</span></td>
-                <td className="au-number">{user.sessions_today.toLocaleString('vi-VN')}</td>
-                <td>{user.is_active ? <span className="adm-status-pill is-active">Active</span> : <span className="adm-status-pill is-revoked">Inactive</span>}</td>
-                <td><time dateTime={user.created_at || undefined}>{formatDate(user.created_at)}</time></td>
-                <td><div className="au-row-actions">
+                <td data-label="Người dùng"><div className="au-user-cell"><strong>{user.display_name || 'Chưa có tên'}</strong><span>{user.email || 'Chưa có email'}</span></div></td>
+                <td data-label="Mã kích hoạt">{summary.lookup_failed ? <span className="au-warning-text">⚠ Chưa đọc được mã</span> : primary ? <div className="au-code-cell"><code>{primary.code || '—'}</code>{summary.code_count > 1 && <span>+{summary.code_count - 1} mã</span>}</div> : <span className="au-muted">Chưa có mã</span>}</td>
+                <td data-label="Loại">{summary.lookup_failed ? '—' : summary.code_type ? <span className="adm-chip">{codeTypeLabel(summary.code_type)}</span> : '—'}</td>
+                <td data-label="Quyền"><span className="au-permission-summary">{summary.lookup_failed ? '—' : summary.permissions.length ? summary.permissions.join(', ') : '—'}</span></td>
+                <td data-label="Trạng thái mã">{summary.lookup_failed ? <span className="au-warning-text">⚠ Chưa đọc được mã</span> : summary.has_active_code ? <span className="adm-status-pill is-active">Có mã hiệu lực</span> : <span className="adm-status-pill is-inactive">Không có mã active</span>}</td>
+                <td data-label="Lớp">{user.cohort_names.length ? <div className="au-cohort-list">{user.cohort_names.map((name) => <span className="adm-chip" key={name}>{name}</span>)}{user.cohort_lookup_failed ? <span className="au-warning-text">⚠ lookup failed</span> : null}</div> : user.cohort_lookup_failed ? <span className="au-warning-text">⚠ Không đọc được lớp</span> : user.cohort_name || '—'}</td>
+                <td data-label="Vai trò"><span className={`au-role is-${user.role}`}>{user.role}</span></td>
+                <td data-label="Phiên hôm nay" className="au-number">{user.sessions_today == null ? '—' : user.sessions_today.toLocaleString('vi-VN')}</td>
+                <td data-label="Tài khoản">{user.is_active ? <span className="adm-status-pill is-active">Active</span> : <span className="adm-status-pill is-revoked">Inactive</span>}</td>
+                <td data-label="Ngày tạo"><time dateTime={user.created_at || undefined}>{formatDate(user.created_at)}</time></td>
+                <td data-label="Thao tác"><div className="au-row-actions">
                   <label className="sr-only" htmlFor={`role-${user.id}`}>Đổi vai trò của {user.email}</label>
                   <select id={`role-${user.id}`} value={user.role} onChange={(event) => askRoleChange(user, event.target.value)} disabled={mutationBusy}>
                     {ROLES.map((item) => <option key={item} value={item}>{item}</option>)}
@@ -476,8 +477,8 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
                   >{staffPendingId === user.id ? 'Đang xử lý…' : user.is_active ? 'Tạm khóa' : 'Mở khóa'}</button>}
                   <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setHistoryUser(user)}>Lịch sử quyền</button>
                   <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setConvert({ user, studentCode: user.email.split('@')[0] || '', fullName: user.display_name || user.email, error: '' })}>Tạo hồ sơ HV</button>
-                  {!summary.has_active_code && <button className="adm-btn-primary adm-btn-sm" type="button" onClick={() => setGenerate({ user, codeType: 'mass', cohortId: '', permissions: ['all'], sessionLimit: '', expiresAt: '', error: '' })}>Tạo + gán mã</button>}
-                  {summary.has_active_code && primary && <button className="adm-btn-danger adm-btn-sm" type="button" onClick={() => setConfirm({
+                  {!summary.lookup_failed && !summary.has_active_code && <button className="adm-btn-primary adm-btn-sm" type="button" onClick={() => setGenerate({ user, codeType: 'mass', cohortId: '', permissions: ['all'], sessionLimit: '', expiresAt: '', error: '' })}>Tạo + gán mã</button>}
+                  {!summary.lookup_failed && summary.has_active_code && primary && <button className="adm-btn-danger adm-btn-sm" type="button" onClick={() => setConfirm({
                     title: 'Gỡ người dùng khỏi mã',
                     body: `Gỡ ${user.email || user.display_name} khỏi mã ${primary.code}? Tài khoản sẽ mất quyền từ mã này ngay, nhưng lịch sử kích hoạt được giữ nguyên.`,
                     confirmLabel: 'Gỡ khỏi mã',

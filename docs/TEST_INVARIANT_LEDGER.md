@@ -122,6 +122,12 @@ Opening "Leave test" now saves without locking the paper, and the flush goes thr
 |---|---|---|
 | `frontend/tests/mock-exam-next-behavior.test.mjs` | Loop over the Listening and Reading players: `collectionFrozenRef.current = true` stands before `coordinatorRef.current?.flush?.()`, the handler sets `document.body.inert = true`, and an edit returns early when `collectionFrozenRef.current` is set. | `frontend/tests/react/listening-test-room-lease.test.tsx` (`an embedded flush with stay saves the answers and leaves the paper open; a plain one still locks it`) and `frontend/tests/react/reading-highlight-keep.test.tsx` (`a mock-flush with stay saves the answers, keeps the highlights and leaves the paper open`): the page is locked when the last save leaves, and an edit after it is never sent. |
 
+## Mục 660 (D-795) — AdminUsersPanel code lookup visibility — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/generate-and-assign-code.test.mjs` | Retired source-reading case `button shows ONLY when the user has no active code` (`assert.match(JS, /\{!summary\.has_active_code && .../)`) per `TESTPOLICY-0057`. | `frontend/tests/react/admin-users-code-lookup-660.test.tsx` (behavioral RTL check: active code hides `"Tạo + gán mã"`, lookup failure hides `"Tạo + gán mã"`, no active code shows `"Tạo + gán mã"` and clicking opens the `"Tạo và gán mã"` dialog for that user). |
+
 ## Reading practice check copy behavioral replacement — 2026-12-21 (READING-CHECK-SKILL-LABEL-1 / D-432)
 
 The failed-check copy on Reading practice changed from "Không kiểm tra được hoặc phản hồi không đúng contract. Bạn có thể thử lại." to "Không kiểm tra được câu này. Bạn thử lại nhé." (no technical words for learners). Per `TESTPOLICY-0057`, the source regex pinning the old sentence was retired and replaced by a behaviour test that renders the real `ReadingDetail`:

@@ -5,7 +5,7 @@ export type AdminUser = {
   created_at: string | null;
   is_active: boolean;
   role: 'admin' | 'instructor' | 'student';
-  sessions_today: number;
+  sessions_today: number | null;
   cohort_name: string | null;
   cohort_names: string[];
   cohort_lookup_failed: boolean;
@@ -15,6 +15,7 @@ export type AdminUser = {
     code_type: string | null;
     permissions: string[];
     has_active_code: boolean;
+    lookup_failed: boolean;
   };
 };
 

@@ -139,6 +139,8 @@ class _TableQuery:
         self.table_name = table_name
         self.filters: list[tuple[str, str, object]] = []
         self.in_filter: tuple[str, list] | None = None
+        self.order_col: str | None = None
+        self.order_desc = False
         self.limit_n = None
 
     def select(self, *_args, **_kw):
@@ -148,8 +150,17 @@ class _TableQuery:
         self.filters.append((field, "eq", value))
         return self
 
+    def gt(self, field, value):
+        self.filters.append((field, "gt", value))
+        return self
+
     def in_(self, field, values):
         self.in_filter = (field, list(values))
+        return self
+
+    def order(self, field, desc=False, **_kw):
+        self.order_col = field
+        self.order_desc = desc
         return self
 
     def limit(self, n):
@@ -159,13 +170,18 @@ class _TableQuery:
     def execute(self):
         rows = self.fake.tables.get(self.table_name, [])
         matched = [r for r in rows if self._matches(r)]
+        if self.order_col:
+            matched.sort(key=lambda r: str(r.get(self.order_col) or ""), reverse=self.order_desc)
         if self.limit_n is not None:
             matched = matched[: self.limit_n]
         return _Resp(matched)
 
     def _matches(self, row):
-        for field, _op, value in self.filters:
-            if row.get(field) != value:
+        for field, op, value in self.filters:
+            if op == "gt":
+                if not (str(row.get(field) or "") > str(value)):
+                    return False
+            elif row.get(field) != value:
                 return False
         if self.in_filter:
             field, values = self.in_filter
@@ -196,7 +212,7 @@ def fake_db(monkeypatch):
 
 
 def _seed_assignment(fake, user_id, code_id, **fields):
-    row = {"user_id": user_id, "code_id": code_id, "is_active": True}
+    row = {"id": str(uuid4()), "user_id": user_id, "code_id": code_id, "is_active": True}
     row.update(fields)
     fake.tables["user_code_assignments"].append(row)
 
@@ -484,4 +500,5 @@ class TestGetUsersCodeSummary:
         u = str(uuid4())
         out = perms.get_users_code_summary([u])
         assert out[u] == {"codes": [], "code_count": 0, "code_type": None,
-                          "permissions": [], "has_active_code": False}
+                          "permissions": [], "has_active_code": False,
+                          "lookup_failed": False}
