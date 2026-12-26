@@ -8,6 +8,18 @@ export const AI_GRADING_NOTE = 'AI đang chấm bài, thường xong trong vài 
 export const TEACHER_REVIEW_NOTE = 'Kết quả sẽ hiện ở mục "Vừa có kết quả" trên trang Hôm nay.';
 
 /**
+ * The sitting id of a mock-exam essay that will get no feedback: its exam is
+ * released (the server sends `mock_sitting_id` only then) and the essay was never
+ * returned. `null` for every other essay. One that was returned before and is
+ * being marked again keeps its `delivered_at`, so it still counts as waiting.
+ */
+export function mockWithoutFeedback(essay) {
+  const row = essay && typeof essay === 'object' ? essay : {};
+  if (!row.mock_sitting_id || row.delivered_at) return null;
+  return AI_WORKING.has(row.status) || TEACHER_WAITING.has(row.status) ? String(row.mock_sitting_id) : null;
+}
+
+/**
  * input: `{status, reviewMode?}`; `reviewMode: undefined` is "the backend sent no
  * value" and, like `ai_instant`, claims no teacher step while the AI is still
  * working; `teacher_review` and `null` (the class/admin flow) do.
