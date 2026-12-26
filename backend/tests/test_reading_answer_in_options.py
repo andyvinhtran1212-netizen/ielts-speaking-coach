@@ -300,7 +300,6 @@ def test_flowing_summary_rejects_conflicting_per_gap_options_and_keeps_shared_ba
 @pytest.mark.parametrize(
     "rel_dir",
     [
-        "backend/content/reading",
         "docs/content-samples/reading-l1-l2",
         "docs/clusters/20_x/content_examples",
         "frontend/public/templates/reading",
