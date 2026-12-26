@@ -122,6 +122,13 @@ describe('account menu', () => {
     expect(within(menu).getByRole('group', { name: 'Giao diện' })).toBeTruthy();
   });
 
+  it('a learner without a name sees the email once, whatever its capitals', () => {
+    renderShell({ user: { ...USER, name: 'Thutrang@Example.com ', email: 'thutrang@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Tài khoản:/ }));
+    const menu = screen.getByRole('dialog', { name: 'Tài khoản' });
+    expect(within(menu).getAllByText(/thutrang@example\.com/i)).toHaveLength(1);
+  });
+
   it('admin confirmed by the server: "Đổi vai trò: sang Quản trị" right before Đăng xuất', () => {
     renderShell({ canSwitchToAdmin: true });
     fireEvent.click(accountButton());
@@ -146,6 +153,34 @@ describe('account menu', () => {
     fireEvent.keyDown(screen.getByRole('dialog', { name: 'Tài khoản' }), { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Tài khoản' })).toBeNull();
     expect(document.activeElement).toBe(accountButton());
+  });
+
+  it('closes when focus moves on to a control outside, and stays open inside or when the window loses focus', () => {
+    renderShell();
+    fireEvent.click(accountButton());
+    const signOut = screen.getByRole('button', { name: 'Đăng xuất' });
+    act(() => signOut.focus());
+    act(() => accountButton().focus());
+    expect(accountButton().getAttribute('aria-expanded')).toBe('true');
+    fireEvent.blur(accountButton(), { relatedTarget: null });
+    expect(accountButton().getAttribute('aria-expanded')).toBe('true');
+    const outside = screen.getAllByRole('link', { name: 'Luyện tập' })[0];
+    act(() => outside.focus()); // where Tab or Shift+Tab lands
+    expect(accountButton().getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(outside);
+  });
+
+  it('a click on an entry reaches it before anything closes, also when the browser focuses nothing (Safari)', () => {
+    renderShell();
+    fireEvent.click(accountButton());
+    const entry = screen.getByRole('link', { name: 'Hồ sơ' });
+    const clicked = vi.fn((event: Event) => event.preventDefault());
+    entry.addEventListener('click', clicked);
+    fireEvent.pointerDown(entry);
+    fireEvent.blur(document.activeElement!, { relatedTarget: null });
+    expect(entry.isConnected).toBe(true);
+    fireEvent.click(entry);
+    expect(clicked).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -20,7 +20,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
 import { saveAllDrafts } from '@/lib/auth/draft-savers.mjs';
 import { minutesLeftText } from '@/lib/auth/session-claim.mjs';
-import { clearPersistedAuthSession } from '@/lib/auth/sign-out-state.mjs';
+import { clearPersistedAuthSession, clearWritingLocalDrafts } from '@/lib/auth/sign-out-state.mjs';
 import { getBrowserJson, postBrowserJsonAtWith } from '@/lib/browser-api';
 import type { ApiPostJson } from '@/lib/openapi-contract';
 import { formatVnDateTime } from '@/lib/profile-v2-model.mjs';
@@ -71,6 +71,7 @@ function TimedWarning({ timed, beforeRevoke = false }: { timed: TimedActivity; b
 async function signInAgain() {
   try { await (window as any).getSupabase?.()?.auth?.signOut?.({ scope: 'local' }); } catch { /* fail closed below */ }
   clearPersistedAuthSession();
+  clearWritingLocalDrafts();
   try { (window as any).api?.clearAuthCache?.(); } catch { /* optional */ }
   window.location.replace('/login');
 }

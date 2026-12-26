@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   LIBRARY_SHELVES,
+  filledShelves,
   formatShelfNumber,
   positiveCount,
   shelvesWithCounts,
@@ -85,9 +86,9 @@ describe('Library frame (FR-001, FR-002, FR-003)', () => {
     const code = LAYOUT.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
     const frame = FRAME.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
     // PublicLibraryLayout -> LibraryFrame -> PublicShell(active="library") rendering is
-    // verified behaviorally in frontend/tests/react/site-operator-shells.test.tsx (TESTPOLICY-0057).
-    assert.match(frame, /<LearnerShell /);
-    assert.match(frame, /from '@\/components\/ui\/shell\/public-shell'/);
+    // verified behaviorally in frontend/tests/react/site-operator-shells.test.tsx and
+    // LibraryFrame's single SessionShell contract is verified in
+    // frontend/tests/react/ui/session-shell-remount-661.test.tsx (TESTPOLICY-0057).
     // Library reading never needs an activated account (FR-001).
     assert.match(frame, /<AuthProvider>/);
     assert.doesNotMatch(frame, /activationGate/);
@@ -142,6 +143,16 @@ describe('Library shelf counts (FR-004)', () => {
     assert.equal(byId['ngu-phap'], null);
     assert.equal(byId['tu-vung'], null);
     assert.equal(byId['de-speaking'], '5 đề');
+  });
+
+  test('home list: a shelf counted as 0 is left out, one that could not be counted stays', () => {
+    const ids = (summary) => filledShelves(LIBRARY_SHELVES, summary).map((shelf) => shelf.id);
+    const all = LIBRARY_SHELVES.map((shelf) => shelf.id);
+    const empty = { writing_samples: { total: 0 }, writing_guides: { total: 0 }, speaking: { total: 0, with_video: 0 } };
+    assert.deepEqual(ids({ ...FULL, ...empty }), ['ngu-phap', 'tu-vung']);
+    assert.deepEqual(ids({ ...FULL, ...empty, writing_guides: { total: 1 } }), ['kien-thuc-writing', 'ngu-phap', 'tu-vung']);
+    assert.deepEqual(ids({ ...FULL, writing_samples: null, speaking: {} }), all);
+    for (const summary of [null, undefined, {}, FULL]) assert.deepEqual(ids(summary), all);
   });
 
   test('number helpers', () => {

@@ -122,6 +122,9 @@ function OrderContent({
   const opened = useRef(Date.now());
   // A second click before the re-render must not post twice (FR-039 idempotent anyway).
   const inFlight = useRef(false);
+  const page = useRef<HTMLDivElement | null>(null);
+  // Set when the learner's own action changed the order (never by polling).
+  const acted = useRef(false);
   const path = `/api/enrollment-orders/${encodeURIComponent(code)}`;
   const notFoundHref = missingOrderRedirectHref(ORDERS, code);
 
@@ -152,6 +155,15 @@ function OrderContent({
     })();
     return () => abort.abort();
   }, [attempt, read, show]);
+
+  // The button just pressed is often gone from the new screen: focus would fall
+  // to the top of the document, so it goes to the heading that says the new state.
+  useEffect(() => {
+    if (!acted.current) return;
+    acted.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body) page.current?.querySelector<HTMLElement>('h1')?.focus();
+  }, [load]);
 
   const order = load.kind === 'ready' ? load.order : null;
   const screen = screenFor(order);
@@ -215,7 +227,7 @@ function OrderContent({
       const reply = await postBrowserJsonAtWith(`/api/enrollment-orders/{order_code}/${action}`, `${path}/${action}`, body, { signal });
       if (signal?.aborted) return false;
       const next = normalizeOrder(reply);
-      if (next) { setLoad({ kind: 'ready', order: next }); ok = true; if (done) setMessage({ kind: 'success', text: done }); }
+      if (next) { acted.current = true; setLoad({ kind: 'ready', order: next }); ok = true; if (done) setMessage({ kind: 'success', text: done }); }
       else setMessage({ kind: 'error', text: 'Chưa gửi được. Thử lại.' });
     } catch (error) {
       if (signal?.aborted) return false;
@@ -223,6 +235,7 @@ function OrderContent({
       if (codeOf(error) === 'invalid_transition' && signal) {
         const latest = await read(signal);
         if (signal.aborted) return false;
+        acted.current = !!latest && latest !== 'missing';
         show(latest, true);
         setMessage({ kind: 'warning', text: 'Đơn đăng ký này vừa đổi trạng thái. Trang đã cập nhật.' });
       } else if (codeOf(error) === 'invalid_note') {
@@ -286,7 +299,7 @@ function OrderContent({
   }
 
   return (
-    <div className={styles.page}>
+    <div ref={page} className={styles.page}>
       <p className={styles.back}><a href={ORDERS}>‹ Đơn đăng ký của tôi</a></p>
       {message && !(cancelOpen && message.kind === 'error') ? <Notice kind={message.kind} live={message.kind === "error" ? "alert" : "status"} className={styles.message}>{message.text}</Notice> : null}
 
@@ -361,7 +374,7 @@ function Header({ eyebrow, title, children }: { eyebrow: string; title: string; 
   return (
     <header className={styles.header}>
       <p className={styles.eyebrow}>{eyebrow}</p>
-      <h1 className={styles.title}>{title}</h1>
+      <h1 tabIndex={-1} className={styles.title}>{title}</h1>
       {children}
     </header>
   );
@@ -482,6 +495,7 @@ function TransferScreen({ order, email, busy, onReport, onCancel }: {
   order: EnrollOrder; email: string | null; busy: string | null; onReport: (note?: string) => void; onCancel: () => void;
 }) {
   const [note, setNote] = useState('');
+  const reportNoteId = useId();
   const payBy = whenText(order.payBy);
   const hours = holdHours(order);
   return (
@@ -498,12 +512,14 @@ function TransferScreen({ order, email, busy, onReport, onCancel }: {
       <ManualTransfer order={order} />
       <TransferNoteDisclosure note={note} onChange={setNote} disabled={!order.transfer || busy !== null} />
       <div className={styles.actions}>
-        <Button variant="primary" onClick={() => onReport(note)} loading={busy === 'report-transfer'} loadingLabel="Đang gửi…" disabled={!order.transfer}>
-          Tôi đã chuyển khoản
-        </Button>
+        <div className={styles.report}>
+          <Button variant="primary" onClick={() => onReport(note)} loading={busy === 'report-transfer'} loadingLabel="Đang gửi…" disabled={!order.transfer} aria-describedby={reportNoteId}>
+            Tôi đã chuyển khoản
+          </Button>
+          <p id={reportNoteId} className={styles.note}>Bấm sau khi ngân hàng báo thành công. Nút này báo admin đối chiếu, chưa mở khoá ngay.</p>
+        </div>
         <Button variant="secondary" onClick={onCancel} disabled={busy !== null}>Huỷ đơn này</Button>
       </div>
-      <p className={styles.note}>Bấm sau khi ngân hàng báo thành công. Nút này báo admin đối chiếu, chưa mở khoá ngay.</p>
     </>
   );
 }

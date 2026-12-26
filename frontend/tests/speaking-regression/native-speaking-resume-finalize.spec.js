@@ -62,6 +62,22 @@ function chainStorage(confirmed = {}) {
   };
 }
 
+// Before finalizing, the player reads every part back and checks that each
+// question has an answer (item 452). Parts 1 and 2 are answered on the server.
+async function answerEarlierPart(route, request, path, status = 'in_progress') {
+  const match = /^\/sessions\/([^/]+)(\/questions)?$/.exec(path);
+  const part = match ? { [P1]: 1, [P2]: 2 }[match[1]] : undefined;
+  if (request.method() !== 'GET' || !part) return false;
+  const count = part === 1 ? 9 : 1;
+  await route.fulfill({
+    json: match[2]
+      ? questions(part, count)
+      : fullSession(part, { id: match[1], session_id: match[1], status, response_receipts: receipts(count) }),
+    headers: cors,
+  });
+  return true;
+}
+
 function countCalls(calls, method, path) {
   return calls.filter((call) => call === `${method} ${path}`).length;
 }
@@ -257,6 +273,7 @@ test('retry keeps the original failed blob, then finalizes the exact chain', asy
         await route.fulfill({ json: { response_id: 'sealed-r5' }, headers: cors });
         return true;
       }
+      if (await answerEarlierPart(route, request, path)) return true;
       if (request.method() === 'POST' && path === '/sessions/finalize-full-test') {
         finalizeBodies.push(request.postDataJSON());
         await route.fulfill({
@@ -323,10 +340,7 @@ test('failed finalize stays retryable and clears state only after acceptance', a
     initStorage: chainStorage({ [P3]: ['q1', 'q2', 'q3', 'q4', 'q5'] }),
     expectBootstrapOnce: false,
     handleApi: async ({ route, request, path }) => {
-      if (request.method() === 'GET' && (path === `/sessions/${P1}` || path === `/sessions/${P2}`)) {
-        await route.fulfill({ json: { id: path.split('/').pop(), status: 'in_progress' }, headers: cors });
-        return true;
-      }
+      if (await answerEarlierPart(route, request, path)) return true;
       if (request.method() === 'POST' && path === '/sessions/finalize-full-test') {
         finalizeBodies.push(request.postDataJSON());
         if (finalizeBodies.length === 1) {
@@ -357,8 +371,9 @@ test('failed finalize stays retryable and clears state only after acceptance', a
     { p1_id: P1, p2_id: P2, p3_id: P3 },
     { p1_id: P1, p2_id: P2, p3_id: P3 },
   ]);
-  expect(countCalls(calls, 'GET', `/sessions/${P1}`)).toBe(1);
-  expect(countCalls(calls, 'GET', `/sessions/${P2}`)).toBe(1);
+  // One read-back per finalize attempt (item 452), plus one reconciliation.
+  expect(countCalls(calls, 'GET', `/sessions/${P1}`)).toBe(3);
+  expect(countCalls(calls, 'GET', `/sessions/${P2}`)).toBe(3);
   expect(await page.evaluate((key) => window.sessionStorage.getItem(key), STATE_KEY)).toBeNull();
   expect(pageErrors).toEqual([]);
 });
@@ -379,13 +394,7 @@ test('network-after-finalize-commit reconciles without a duplicate POST', async 
     initStorage: chainStorage({ [P3]: ['q1', 'q2', 'q3', 'q4', 'q5'] }),
     expectBootstrapOnce: false,
     handleApi: async ({ route, request, path }) => {
-      if (request.method() === 'GET' && (path === `/sessions/${P1}` || path === `/sessions/${P2}`)) {
-        await route.fulfill({
-          json: { id: path.split('/').pop(), status: committed ? 'submitted' : 'in_progress' },
-          headers: cors,
-        });
-        return true;
-      }
+      if (await answerEarlierPart(route, request, path, committed ? 'submitted' : 'in_progress')) return true;
       if (request.method() === 'POST' && path === '/sessions/finalize-full-test') {
         finalizePosts += 1;
         committed = true;
@@ -404,9 +413,10 @@ test('network-after-finalize-commit reconciles without a duplicate POST', async 
   await expect(page.locator('#completion-ctas')).toBeVisible();
   expect(finalizePosts).toBe(1);
   expect(countCalls(calls, 'POST', '/sessions/finalize-full-test')).toBe(1);
-  expect(countCalls(calls, 'GET', `/sessions/${P1}`)).toBe(1);
-  expect(countCalls(calls, 'GET', `/sessions/${P2}`)).toBe(1);
-  expect(countCalls(calls, 'GET', `/sessions/${P3}`)).toBe(2);
+  // One read-back per finalize attempt (item 452), plus one reconciliation.
+  expect(countCalls(calls, 'GET', `/sessions/${P1}`)).toBe(2);
+  expect(countCalls(calls, 'GET', `/sessions/${P2}`)).toBe(2);
+  expect(countCalls(calls, 'GET', `/sessions/${P3}`)).toBe(3);
   expect(await page.evaluate((key) => window.sessionStorage.getItem(key), STATE_KEY)).toBeNull();
   expect(pageErrors).toEqual([]);
 });

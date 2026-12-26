@@ -12,7 +12,7 @@ class TodayStudent(BaseModel):
 
 
 class TodayResumeItem(BaseModel):
-    kind: Literal["speaking", "reading", "listening", "dictation"]
+    kind: Literal["speaking", "reading", "listening", "dictation", "writing"]
     title: str
     progress: Optional[dict[str, int]] = None
     href: str
@@ -44,6 +44,18 @@ class TodayRepeatError(BaseModel):
     of: int
     review_href: Optional[str] = None
     total_errors: int
+
+
+class TodayReturningLast(BaseModel):
+    skill: Literal["speaking", "reading", "listening", "writing"]
+    title: str
+    review_href: Optional[str] = None
+
+
+class TodayReturning(BaseModel):
+    days_away: int = Field(ge=7)
+    last_day: str
+    last: Optional[TodayReturningLast] = None
 
 
 class StudentTodayResumeResponse(BaseModel):
@@ -93,10 +105,11 @@ class StudentTodayResponse(BaseModel):
     new_results: list[TodayNewResult] = Field(default_factory=list)
     new_results_cursor: Optional[TodaySeenCursor] = None
     repeat_error: Optional[TodayRepeatError] = None
+    returning: Optional[TodayReturning] = None
     trial_today_left: Optional[int] = None
     open_surveys: list[dict[str, Any]] = Field(default_factory=list)
     mock_exams: list[dict[str, Any]] = Field(default_factory=list)
-    degraded: list[Literal["assigned", "resume", "goal", "new_results", "access", "course_state"]] = Field(default_factory=list)
+    degraded: list[Literal["assigned", "resume", "goal", "new_results", "access", "course_state", "returning"]] = Field(default_factory=list)
 
 
 class TodaySeenRequest(BaseModel):
