@@ -6,10 +6,31 @@
   color: var(--av2-ink);
 }
 
+/* Text and action are two items: 12px apart in one row, 6px apart when the
+   action drops below and lines up with the text; 6px keeps an exam-room
+   notice within the 26px it may grow (item 592). */
+.content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  /* A notice stretched by a taller neighbour keeps its text beside the icon. */
+  align-self: flex-start;
+  gap: var(--av2-space-3) var(--av2-space-6);
+  min-width: 0;
+}
+
 /* A long email or link wraps inside the notice; the action keeps whole words. */
 .body { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .title { font-weight: var(--av2-fw-strong); }
-.action { overflow-wrap: break-word; }
+.action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-4);
+  min-width: 0;
+  overflow-wrap: break-word;
+}
 .action a { color: var(--av2-link); }
 .icon { flex-shrink: 0; margin-top: var(--av2-space-1); }
 

@@ -17,7 +17,6 @@ import {
 } from '@/lib/admin-overview-api';
 import {
   chartPoints,
-  evaluateAiGraderHealth1h,
   finiteNumber,
   formatInteger,
   formatTokens,
@@ -31,6 +30,7 @@ import {
   safeActivityLink,
 } from '@/lib/admin-overview-model.mjs';
 
+import { AiGrader1hCard } from './ai-grader-1h-card';
 import { Backend5xxCard } from './backend-5xx-card';
 
 const REFRESH_MS = 5 * 60 * 1000;
@@ -463,7 +463,6 @@ export function AdminOverview() {
   const failedTiles = partialFailureTiles(overview?.partialFailures) as string[];
   const failed = (stat: string) => failedStats.has(stat);
   const anyLoading = loadingScope != null || contentLoading;
-  const aiGraderCard = evaluateAiGraderHealth1h(aiHealthFailures, aiHealthUsage);
 
   return (
     <main className="overview-shell">
@@ -514,18 +513,7 @@ export function AdminOverview() {
               <span className="db-attn-card__sub">Hàng chờ giáo viên</span>
             </span>
           </Link>
-          <Link
-            className={`db-attn-card${aiGraderCard.severity === 'danger' ? ' is-danger' : aiGraderCard.severity === 'warning' ? ' is-warning' : aiGraderCard.severity === 'ok' ? ' is-ok' : ''}${aiGraderCard.lookupFailed ? ' is-lookup-failed' : ''}`}
-            href="/admin/ai-models"
-            data-testid="attn-ai-grader-1h"
-            data-severity={aiGraderCard.severity}
-          >
-            <span className="db-attn-card__count">{aiGraderCard.countText}</span>
-            <span className="db-attn-card__body">
-              <span className="db-attn-card__label">Máy chấm 1 giờ qua</span>
-              <span className="db-attn-card__sub">{aiGraderCard.subText}</span>
-            </span>
-          </Link>
+          <AiGrader1hCard failures={aiHealthFailures} usage={aiHealthUsage} />
         </div>
       </section>
 
