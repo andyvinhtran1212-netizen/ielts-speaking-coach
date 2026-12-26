@@ -167,15 +167,19 @@ export function OwnTopicDialog({ accountId, open, part, mode, modeLabel, onClose
     }
     const raw = own.questions;
     const before = judged.current;
+    let part = own.part;
     void start({
       slot: 'custom',
-      intent: { mode, part: own.part, raw },
-      prepare: async () => {
+      // Pressed before the parser loaded: the card in the box has not moved the Part yet. The Part
+      // is settled before the run gets its id, so pressing again after a failure resends that run.
+      intent: async () => {
         if (!await whenGlobalReady(() => Boolean(detector()), 'window.CueCardDetector (own questions)')) {
           throw new Error('Trang chưa sẵn sàng. Vui lòng tải lại trang.');
         }
-        // Pressed before the parser loaded: the card in the box has not moved the Part yet.
-        const part = becameCard(raw, before) ? 2 : own.part;
+        if (becameCard(raw, before)) part = 2;
+        return { mode, part, raw };
+      },
+      prepare: async () => {
         const questions = await detector()!.parseCustomQuestionsByPart(raw, part);
         if (!questions?.length) throw new Error('Không tìm thấy câu hỏi hợp lệ.');
         return { body: { mode, part, topic: 'Custom questions' }, questions };

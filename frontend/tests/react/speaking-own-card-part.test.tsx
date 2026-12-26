@@ -181,4 +181,26 @@ describe('a restored draft, and a parser that loads late', () => {
     expect(sentTo('/sessions')).toEqual([expect.objectContaining({ part: 2 })]);
     expect(sentTo('/questions/custom')[0].questions).toEqual([expect.objectContaining({ type: 'cue_card' })]);
   });
+
+  it('pressed before the parser, then the questions fail to save: pressing again resends the same run', async () => {
+    delete w.CueCardDetector;
+    const works = post.getMockImplementation()!;
+    let failed = false;
+    post.mockImplementation(async (path: string, body: any) => {
+      if (path.endsWith('/questions/custom') && !failed) { failed = true; throw new Error('mất mạng'); }
+      return works(path, body);
+    });
+    open(1);
+    type(CARD);
+    await begin();
+    await load();
+    await waitFor(() => expect(failed).toBe(true));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Bắt đầu luyện', hidden: true }) as HTMLButtonElement).disabled).toBe(false));
+    expect(chosen()).toBe('2');
+    await begin();
+    await waitFor(() => expect(sentTo('/questions/custom')).toHaveLength(2));
+    const runs = sentTo('/sessions');
+    expect(runs.map((run) => run.part)).toEqual([2, 2]);
+    expect(runs[1].client_session_id).toBe(runs[0].client_session_id);
+  });
 });
