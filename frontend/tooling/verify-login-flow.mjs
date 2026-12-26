@@ -254,6 +254,11 @@ for (const size of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) 
 }
 await inactive.page.setViewportSize({ width: 1280, height: 900 });
 check('Đăng xuất có vùng chạm ≥ 44×44px ở 1280 và 390', !signOutSizes.includes('too small'), signOutSizes.join('; '));
+const signOutLook = await signOutBox.evaluate((node) => {
+  const style = getComputedStyle(node);
+  return [style.textDecorationLine, style.backgroundColor, style.backgroundImage, style.borderTopWidth].join(' | ');
+});
+check('Đăng xuất là nút chữ gạch chân, không nền, không viền', signOutLook === 'underline | rgba(0, 0, 0, 0) | none | 0px', signOutLook);
 check('callback PKCE xóa code khỏi URL, exchange một lần và dùng /auth/me để mở modal',
   new URL(inactive.page.url()).pathname === '/login'
     && !new URL(inactive.page.url()).search
