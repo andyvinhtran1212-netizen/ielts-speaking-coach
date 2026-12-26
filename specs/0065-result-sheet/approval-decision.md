@@ -21,3 +21,11 @@ Item WRITING-PENDING-NOTICE-PROMISE-1 (1179, D-1538). FR-052 made the sheet say 
 - FR-052: the line for an essay a teacher holds reads: Kết quả sẽ hiện ở mục "Vừa có kết quả" trên trang Hôm nay. The four steps and the line for an essay the AI is still marking do not change.
 
 **Not approved yet.** Andy's own words, their time and the source go here before a pull request is opened. `spec.md` before this change: sha256 `0eb30f3611e71d7dbeef411ba46bbe489301d53b10c1f59d080c37782414ca2c`; after: sha256 `bc4c0e5b167a8b11c04ed8338b6792440fe8124deecbdee171d72837f28b4e19`. The approval will cover spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.
+
+## A mock essay that will not be marked any more says so (PROPOSED, waiting for Andy)
+
+Item MOCK-WRITING-NO-MORE-GRADING-1 (1181, D-1540). After a mock exam is released, an essay the admin chose not to mark, or one from a sitting marked for retest, kept saying "AI đang chấm bài, thường xong trong vài phút." with no end. One requirement changes, with one new scenario and the FR-052 row in `verification.md`:
+
+- FR-052: such an essay shows no steps. It says "Bài thi thử này chưa có phần chữa" and opens the mock result sheet. A mock essay that was returned and is being marked again keeps its steps, without the line about "Vừa có kết quả".
+
+**Not approved yet.** Andy's own words, their time and the source go here before a pull request is opened. `spec.md` before this change (item 1179): sha256 `bc4c0e5b167a8b11c04ed8338b6792440fe8124deecbdee171d72837f28b4e19`; after: sha256 `40bbb8cde46ced5cb323667cfec210b9ab64ecf563cc67fc1a69cf6a267f2d02`. The approval will cover spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.
