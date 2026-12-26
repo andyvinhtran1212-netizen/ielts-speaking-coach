@@ -290,7 +290,6 @@ routers/admin_students.py::import_students_csv::services.student_service.bulk_im
 routers/admin_students.py::list_students::services.student_service.list_students	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_students.py::list_students::services.test_data_visibility.hidden_student_ids	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_students.py::list_students::services.test_data_visibility.hide_for	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_students.py::restore_student::services.student_service.restore_student	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_students.py::update_student::services.student_service.update_student	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_topics.py::create_topic::services.topic_service.create_topic	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_topics.py::delete_topic::services.topic_service.delete_topic	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.

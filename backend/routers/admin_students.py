@@ -10,6 +10,7 @@ inline, matching routers/admin.py.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Optional
 from uuid import UUID
 
@@ -17,8 +18,10 @@ from fastapi import APIRouter, File, Header, HTTPException, Query, UploadFile, s
 from pydantic import BaseModel, Field
 
 from models.admin_students import AdminStudentDirectoryRowOut
+from database import supabase_admin
 from routers.admin import require_admin
 from services import student_service, test_data_visibility
+from services.class_assignment_service import safe_backfill_late_joiner
 
 
 router = APIRouter(
@@ -173,8 +176,18 @@ async def restore_student(
     """
     admin = await require_admin(authorization)
     body = body or RestoreStudentRequest()
-    return student_service.restore_student(
+    result = await asyncio.to_thread(
+        student_service.restore_student,
         student_id=str(student_id), actor_id=admin["id"],
         reason=(body.reason or "").strip() or None,
         reactivate_account=body.reactivate_account,
     )
+    # Work given while the learner was archived skipped them. The restore has
+    # already committed, so a failed backfill is reported, never raised.
+    totals = {"backfilled": 0, "backfill_failed": False, "backfill_partial": False}
+    for cohort_id in result.get("restored_cohort_ids") or []:
+        outcome = await safe_backfill_late_joiner(supabase_admin, str(cohort_id), [str(student_id)])
+        totals["backfilled"] += outcome["backfilled"]
+        totals["backfill_failed"] = totals["backfill_failed"] or outcome["backfill_failed"]
+        totals["backfill_partial"] = totals["backfill_partial"] or outcome["backfill_partial"]
+    return {**result, **totals}
