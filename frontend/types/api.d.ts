@@ -25598,6 +25598,11 @@ export interface components {
              * @default false
              */
             unavailable: boolean;
+            /**
+             * At Least
+             * @default false
+             */
+            at_least: boolean;
         };
         /**
          * QuizAttemptFeedback
@@ -29685,6 +29690,11 @@ export interface components {
              * @default false
              */
             unavailable: boolean;
+            /**
+             * At Least
+             * @default false
+             */
+            at_least: boolean;
             /** Ai Failed */
             ai_failed?: number | null;
         };
