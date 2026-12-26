@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { getBrowserJsonAt } from '@/lib/browser-api';
+import { saveErrorMessage } from '@/lib/learner-error-message.mjs';
 import type { ApiGetPath, ApiGetJson } from '@/lib/openapi-contract';
 import type { components } from '@/types/api';
 
@@ -15,14 +16,11 @@ export const modeLabels: Record<StudyMode, string> = { flashcards: 'Thẻ ghi nh
 export const VOCAB_GENERIC_ERROR_MESSAGE = 'Không tải/lưu được dữ liệu. Vui lòng thử lại.';
 export const VOCAB_NETWORK_ERROR_MESSAGE = 'Không kết nối được máy chủ. Bạn kiểm tra mạng rồi thử lại nhé.';
 /**
- * PC-J148 — fetch rejects with a TypeError whose browser text ("Failed to
- * fetch", "NetworkError when attempting…", "Load failed") is English and
- * meaningless to a learner. Any other TypeError is a client bug, not a
- * connection problem, so it gets the generic line instead of its raw text.
+ * What a learner reads for a failed vocabulary request. Every caller shares it, saves and the
+ * admin set editor included, so it never says "reload the page": that would lose what is typed.
  */
 export function messageOf(e: unknown) {
-  if (e instanceof TypeError) return /failed to fetch|networkerror|load failed|network request failed/i.test(e.message) ? VOCAB_NETWORK_ERROR_MESSAGE : VOCAB_GENERIC_ERROR_MESSAGE;
-  return e instanceof Error ? e.message : VOCAB_GENERIC_ERROR_MESSAGE;
+  return saveErrorMessage(e, VOCAB_GENERIC_ERROR_MESSAGE) ?? VOCAB_GENERIC_ERROR_MESSAGE;
 }
 
 /** A changed account unmounts all private state before starting its next read. */

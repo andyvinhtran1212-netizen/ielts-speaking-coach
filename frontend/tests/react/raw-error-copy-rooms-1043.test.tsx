@@ -14,6 +14,7 @@ vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => pag
 import { D1ExercisePlayer } from '@/app/(authed-d1-exercise)/vocabulary/fill-in/d1-exercise-player';
 import { ProgrammeFormRunner } from '@/app/(authed-listening-player)/listening/programmes/form/[testId]/programme-form-runner';
 import { FlashcardStudyPlayer } from '@/app/(flashcard-study)/vocabulary/flashcards/study/flashcard-study-player';
+import { messageOf, VOCAB_GENERIC_ERROR_MESSAGE } from '@/components/vocabulary-workspace';
 import { CLIENT_ERROR_COPY, NETWORK_ERROR_COPY, SERVER_ERROR_COPY } from '@/lib/learner-error-message.mjs';
 
 const win = window as any;
@@ -251,4 +252,17 @@ describe('bài nghe', () => {
     expect(document.activeElement).toBe(elsewhere);
     elsewhere.remove();
   });
+});
+
+describe('bộ từ vựng: câu lỗi dùng chung', () => {
+  it.each([
+    ['mất mạng', new TypeError('Failed to fetch'), NETWORK_ERROR_COPY],
+    ['502 không lời', http(502), SERVER_ERROR_COPY],
+    ['câu của máy chủ', http(409, 'Câu này đã lưu.'), 'Câu này đã lưu.'],
+    ['422 không lời', http(422), VOCAB_GENERIC_ERROR_MESSAGE],
+    ['từ chối có mã mà không lời', Object.assign(http(409), { code: 'busy' }), VOCAB_GENERIC_ERROR_MESSAGE],
+    ['lỗi tiếng Anh không từ máy chủ', new Error('signal timed out'), VOCAB_GENERIC_ERROR_MESSAGE],
+    ['lỗi trong mã trang', new TypeError("Cannot read properties of null (reading 'x')"), VOCAB_GENERIC_ERROR_MESSAGE],
+    ['bị huỷ', Object.assign(new Error('Aborted'), { name: 'AbortError' }), VOCAB_GENERIC_ERROR_MESSAGE],
+  ])('%s', (_name, error, copy) => { expect(messageOf(error)).toBe(copy); });
 });
