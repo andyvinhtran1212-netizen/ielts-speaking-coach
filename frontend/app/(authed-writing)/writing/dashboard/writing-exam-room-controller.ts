@@ -324,7 +324,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       host.pageNotice(kind, message);
       if (closeRoom) finish(true);
       // The frame already says a timed essay was submitted; a warning must be read here too, since closing may leave the page.
-      else publish({ outcome: 'confirmed', notice: snap.timed && kind === 'success' ? null : { kind, text: message } });
+      else publish({ outcome: 'confirmed', save: 'idle', notice: snap.timed && kind === 'success' ? null : { kind, text: message } });
       await host.refreshLists();
     };
     const finishAcknowledged = (ack: Any, successText: string) => (ack.isFlagged
@@ -422,13 +422,13 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
   const onOnline = () => {
     publish({ online: true });
     if (awaitingOnline && live() && !submitting && snap.outcome !== 'confirmed') { awaitingOnline = false; void runSubmit(true); return; }
-    if (queue.isDirty() && writeRight) queue.retryNow();
+    if (snap.outcome !== 'confirmed' && queue.isDirty() && writeRight) queue.retryNow();
     if (submitRetries > 0 && snap.outcome !== 'confirmed' && !submitting && snap.locked && live()) {
       if (submitRetries < 3 || snap.outcome === 'unconfirmed') void runSubmit(true);
     }
   };
   const onOffline = () => publish({ online: false });
-  const onPageHide = () => { flushCopy(); };
+  const onPageHide = () => { if (snap.outcome !== 'confirmed') flushCopy(); };
   window.addEventListener('online', onOnline);
   window.addEventListener('offline', onOffline);
   window.addEventListener('pagehide', onPageHide);
