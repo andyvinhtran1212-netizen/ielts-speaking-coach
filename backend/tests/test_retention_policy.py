@@ -230,7 +230,9 @@ def test_4_content_stays_45_days_after_the_last_course_then_hides(flag, access, 
     monkeypatch.setattr(sweep, "DRY_RUN", True)
     # Writing: hidden at read time only.
     _writing(essays=[dict(ESSAY)], monkeypatch=monkeypatch)
-    assert asyncio.run(ws.list_my_essays(student=dict(STUDENT)))["essays"] == []
+    listed = asyncio.run(ws.list_my_essays(student=dict(STUDENT)))
+    assert listed["essays"] == []
+    assert listed["self_practice_prompts_known"] is False  # hidden, not "never written"
     for call in (ws.get_my_essay, ws.export_my_essay_docx):
         with pytest.raises(HTTPException) as err:
             asyncio.run(call("e1", student=dict(STUDENT)))

@@ -756,6 +756,10 @@ describe('SPK-UPLOAD-RETRY-METRIC-1 — Full Test onRetryKept & deduplicating re
     await assert.rejects(controller.submitAnswer({ sessionId: 'p1', questionId: 'q-short', blob: {}, part: 2 }));
     await assert.rejects(controller.submitAnswer({ sessionId: 'p1', questionId: 'q-short-detail', blob: {}, part: 2 }));
     assert.equal(events.length, 0);
+    // D-514 (#452): audio_too_short moves exclusively to rejected (blob discarded, no retry).
+    assert.equal(controller.getSnapshot().rejectedCount, 2);
+    assert.equal(controller.getSnapshot().retryCount, 0);
+    assert.equal(controller.hasUnsavedAudio(), false);
 
     reporterAvailable = true;
     reportRetryKept({ sessionId: 'p1', questionId: 'q-retry-part', part: 2, error: tooShortTop });
@@ -768,7 +772,7 @@ describe('SPK-UPLOAD-RETRY-METRIC-1 — Full Test onRetryKept & deduplicating re
     assert.equal(reports.length, 0);
 
     reporterAvailable = true;
-    await assert.rejects(controller.retryFailed());
+    await assert.rejects(controller.retryFailed(), (err) => err.code === 'answers_rejected');
     assert.equal(reports.length, 1);
     assert.deepEqual(reports[0].extra, {
       type: 'speaking_upload_retry_kept',
@@ -778,5 +782,81 @@ describe('SPK-UPLOAD-RETRY-METRIC-1 — Full Test onRetryKept & deduplicating re
       status: 500,
       code: null,
     });
+  });
+
+  test('no_answer moves to rejected, blocks finalize without re-uploading, and transitions both ways with retryable (D-514, C3)', async () => {
+    const noAnswer = Object.assign(new Error('Không nghe thấy tiếng nói.'), {
+      status: 422,
+      code: 'no_answer',
+      detail: { code: 'no_answer', message: 'Không nghe thấy tiếng nói.' },
+    });
+    const networkErr = Object.assign(new Error('Mất kết nối.'), { code: 'network_error' });
+    const creditsErr = Object.assign(new Error('Bạn đã hết lượt chấm hôm nay.'), {
+      status: 402,
+      code: 'credits_exhausted',
+    });
+
+    let mode = 'no_answer';
+    let submitCalls = 0;
+    const finalizeCalls = [];
+    const { controller } = makeController({
+      submit: () => {
+        submitCalls += 1;
+        if (mode === 'no_answer') return Promise.reject(noAnswer);
+        if (mode === 'network') return Promise.reject(networkErr);
+        if (mode === 'credits') return Promise.reject(creditsErr);
+        return Promise.resolve({ ok: true });
+      },
+      finalize: (body) => {
+        finalizeCalls.push(body);
+        return Promise.resolve({ accepted: true, session_ids: [body.p1_id, body.p2_id, body.p3_id] });
+      },
+    });
+    controller.restore({ ownerId: 'user-a', currentSessionId: 'p1' });
+    controller.replaceChain(['p1', 'p2', 'p3']);
+
+    // 1. no_answer -> rejected (not retryable, hasUnsavedAudio false)
+    await assert.rejects(controller.submitAnswer({ sessionId: 'p1', questionId: 'q1', blob: { take: 1 }, part: 1 }));
+    assert.equal(controller.getSnapshot().rejectedCount, 1);
+    assert.equal(controller.getSnapshot().retryCount, 0);
+    assert.equal(controller.hasUnsavedAudio(), false);
+
+    // finalize throws answers_rejected without re-uploading old blob or calling finalize API
+    const callsBeforeFinalize = submitCalls;
+    await assert.rejects(controller.finalizeFullTest(), (err) => {
+      assert.equal(err.code, 'answers_rejected');
+      assert.deepEqual(err.rejected, [{ sessionId: 'p1', questionId: 'q1', part: 1, code: 'no_answer' }]);
+      return true;
+    });
+    assert.equal(submitCalls, callsBeforeFinalize);
+    assert.equal(finalizeCalls.length, 0);
+
+    // 2. rejected -> re-record hits network error -> moves exclusively to retryable
+    mode = 'network';
+    await assert.rejects(controller.submitAnswer({ sessionId: 'p1', questionId: 'q1', blob: { take: 2 }, part: 1 }));
+    assert.equal(controller.getSnapshot().rejectedCount, 0);
+    assert.equal(controller.getSnapshot().retryCount, 1);
+    assert.equal(controller.hasUnsavedAudio(), true);
+
+    // 3. retryable -> retry gets no_answer -> moves exclusively back to rejected, retryFailed throws answers_rejected
+    mode = 'no_answer';
+    await assert.rejects(controller.retryFailed(), (err) => err.code === 'answers_rejected');
+    assert.equal(controller.getSnapshot().rejectedCount, 1);
+    assert.equal(controller.getSnapshot().retryCount, 0);
+
+    // 4. re-record succeeds -> finalize called once with all 3 session ids
+    mode = 'ok';
+    await controller.submitAnswer({ sessionId: 'p1', questionId: 'q1', blob: { take: 3 }, part: 1 });
+    assert.equal(controller.getSnapshot().rejectedCount, 0);
+    await controller.finalizeFullTest();
+    assert.equal(finalizeCalls.length, 1);
+    assert.deepEqual(finalizeCalls[0], { p1_id: 'p1', p2_id: 'p2', p3_id: 'p3' });
+
+    // 5. definitive retryable preserves exact message for completion status (C6)
+    controller.replaceChain(['p1', 'p2', 'p3']);
+    mode = 'credits';
+    await assert.rejects(controller.submitAnswer({ sessionId: 'p2', questionId: 'q2', blob: { take: 4 }, part: 2 }));
+    assert.equal(controller.getSnapshot().failures[0].code, 'credits_exhausted');
+    assert.equal(controller.getSnapshot().failures[0].message, 'Bạn đã hết lượt chấm hôm nay.');
   });
 });

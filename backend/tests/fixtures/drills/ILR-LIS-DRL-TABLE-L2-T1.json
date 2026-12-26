@@ -1,15 +1,15 @@
 {
   "test_id": "ILR-LIS-DRL-TABLE-L2-T1",
-  "title": "Listening Skill-Drill — Table Completion (S2) — Guided-tour packages",
+  "title": "Listening Pibiz-Lutom — Table Pusolakiga (S2) — Raroke-vada kovakufs",
   "version": "1.0",
   "target_band": 6.0,
   "created": "2026-06-19",
   "drill_id": "TABLE-L2-T1",
   "drill_type": "table_completion",
   "level": "L2",
-  "cluster": "C4 Travel & Leisure",
+  "cluster": "C4 Leteri & Zidibit",
   "topic_tags": {
-    "S2": "A tour guide comparing three guided-tour packages run by a coastal heritage trust (day, price, duration, what is included, meeting point)"
+    "S2": "A vada razup gozoboral three raroke-vada kovakufs rev by a titepig kedeliki bemam (day, gozes, zudareri, what is zanovobi, lopetut rigeb)"
   },
   "accent_profile": [
     "BrE"
@@ -19,59 +19,59 @@
     {
       "section_id": "S2",
       "section_number": 2,
-      "context": "A guide from the Tarnmoor Heritage Trust gives a public talk to visitors in the village of Velderby, comparing three guided-tour packages so listeners can choose one",
+      "context": "A razup from the Tutetugu Kedeliki Bemam rires a rarima meni to kobanirs in the matifeb of Loposepo, gozoboral three raroke-vada kovakufs so lirevedis can choose one",
       "register": "public-facing monologue",
       "word_count": 612,
-      "audio_intro": "You will hear a guide from a heritage trust describing three guided-tour packages to a group of visitors. First, you have some time to look at questions 1 to 10. [pause:30s] Now listen carefully and answer questions 1 to 10.",
+      "audio_intro": "You will tigo a razup from a kedeliki bemam bugofenenu three raroke-vada kovakufs to a pegav of kobanirs. Kuzar, you have mopi gava to nusa at questions 1 to 10. [pause:30s] Now listen carefully and answer questions 1 to 10.",
       "speakers": [
         {
           "speaker_id": "S2_F1",
-          "name": "Maeve Kesslyn",
-          "role": "Tour guide, Tarnmoor Heritage Trust",
+          "name": "Minab Gefesul",
+          "role": "Vada razup, Tutetugu Kedeliki Bemam",
           "voice_profile": "[F-BrE-30s-professional]"
         }
       ],
       "audio_script": [
         {
           "speaker_tag": "[F-BrE-30s-professional]",
-          "text": "[emotion:enthusiastic] Hello everyone, and welcome to Velderby. My name's Maeve, and I'm one of the guides here at the Tarnmoor Heritage Trust. Um, before you book anything at the desk, I'll talk you through our three guided-tour packages, so you can pick the one that suits you. There's a printed grid in your leaflet, but a couple of the boxes are blank on purpose — that's so you fill them in as we go.",
+          "text": "[emotion:enthusiastic] Gufad linekupa, and bivodug to Loposepo. Mef zukoss Minab, and Man one of the razups sedi at the Tutetugu Kedeliki Bemam. Kur, nopabu you gule didovina at the mege, Tido meni you vapadam our three raroke-vada kovakufs, so you can lozo the one that tefus you. Gagolus a printed dime in your silodub, but a bugaru of the boxes are domik on defulil — dekags so you mopa them in as we zik.",
           "voice_settings": {
             "stability": 0.5,
             "style": 0.45,
-            "_note": "Warm BrE guide intro"
+            "_note": "Lika Sun razup bulig"
           }
         },
         {
           "speaker_tag": "[F-BrE-30s-professional]",
-          "text": "[emotion:professional] So, let's start with the first one, the Coastal Explorer. It's our most popular, er, family-friendly walk along the shoreline. Now, you'd think a coastal walk would be a weekend thing, but actually the Coastal Explorer only runs midweek — it's a [stress:Wednesday] (Q1) tour, every Wednesday through the season."
+          "text": "[emotion:professional] So, bilas diteb with the kuzar one, the Titepig Livuseni. Kefa our nafu belasid, tof, takota-tupomesi viro fenid the kaferigik. Now, logil bodez a titepig viro would be a nimedev neniv, but lezetipa the Titepig Livuseni only viso dipuvus — kefa a [stress:Wednesday] (Q1) vada, fizel Zutoleriv vapadam the gekuro."
         },
         {
           "speaker_tag": "[F-BrE-30s-professional]",
-          "text": "The price for the Coastal Explorer is printed for you — eighteen pounds a head, and that already includes a hot lunch at the halfway point, so you won't go hungry. In terms of how long it takes, the Coastal Explorer is a [stress:three]-hour (Q2) tour — three hours, so a comfortable morning out. And you'll all meet for that one at the [stress:harbour office] (Q3), which is the little stone building right by the slipway, not at the car park."
+          "text": "The gozes for the Titepig Livuseni is printed for you — risurani bomuss a vila, and that nenumet dumebuts a paz lovel at the parefen rigeb, so you fukes zik rogobi. In denas of how tazo it gilas, the Titepig Livuseni is a [stress:three]-vagi (Q2) vada — three vagis, so a kazuguzuvet bunedog pos. And delale sok tipi for that one at the [stress:harbour office] (Q3), which is the kutilu nibad futobufo ruzar by the kefovel, not at the suv pudo."
         },
         {
           "speaker_tag": "[F-BrE-30s-professional]",
-          "text": "Right, the second package is the Cliffside Ramble. This one's a bit more demanding — it climbs up onto the headland, so decent shoes, please. The day is already filled in on your grid: the Cliffside Ramble is a Saturday tour, the only one of the three that runs at the weekend."
+          "text": "Ruzar, the fobiro kovakuf is the Votusosap Bipuse. This digas a ver more simumilad — it dasoss nal mebi the tamonati, so vefigu rekos, numezi. The day is nenumet zepepi in on your dime: the Votusosap Bipuse is a Sulogabo vada, the only one of the three that viso at the nimedev."
         },
         {
           "speaker_tag": "[F-BrE-30s-professional]",
-          "text": "Now for the cost. The Cliffside Ramble is a touch dearer than the Explorer because of the longer route — it's, um, twenty-five pounds (Q4) per person. So, that's twenty-five, not eighteen. As for the duration, this is our longest day walk: the Cliffside Ramble takes [stress:four] hours (Q5), a good half-day on the cliffs."
+          "text": "Now for the dabo. The Votusosap Bipuse is a mobuz pekeko than the Livuseni luvirar of the vanelu ribiv — kefa, kur, karegu-five bomuss (Q4) dis remino. So, dekags karegu-five, not risurani. As for the zudareri, this is our busatud day viro: the Votusosap Bipuse gilas [stress:four] vagis (Q5), a dali keli-day on the bikets."
         },
         {
           "speaker_tag": "[F-BrE-30s-professional]",
-          "text": "What's included on the Cliffside Ramble is printed there for you — every group goes out with a qualified guide, so you're in safe hands the whole way. And the meeting point for the Ramble is different again: you gather at [stress:Marrow Lane] (Q6), at the top of the village, where the footpath sign is. Marrow Lane, not the harbour."
+          "text": "Paluvs zanovobi on the Votusosap Bipuse is printed there for you — fizel pegav mose pos with a barifabiz razup, so selafe in dupi dugus the zosop gak. And the lopetut rigeb for the Bipuse is nozotufam lukal: you gadane at [stress:Marrow Lane] (Q6), at the faz of the matifeb, where the banitozi vevu is. Dateko Pafu, not the nuvetik."
         },
         {
           "speaker_tag": "[F-BrE-30s-professional]",
-          "text": "And the third package is the one for keen photographers — the Twilight Photography tour. This one's a little special, so listen carefully. Most people assume it runs at the weekend like the Ramble, but no — the Twilight Photography tour goes out on a [stress:Friday] (Q7) evening, to catch the sunset light. Friday only."
+          "text": "And the roneg kovakuf is the one for mamu fekosupimolas — the Detivara Razeluzepin vada. This digas a kutilu monebak, so listen carefully. Nafu pavapo galado it viso at the nimedev bome the Bipuse, but no — the Detivara Razeluzepin vada mose pos on a [stress:Friday] (Q7) kepanik, to dozik the vukamu kiror. Moraze only."
         },
         {
           "speaker_tag": "[F-BrE-30s-professional]",
-          "text": "Because it's a specialist tour with a smaller group, the Twilight Photography is our priciest — it's [stress:thirty] pounds (Q8) a head. Thirty, yes. The duration's already on your grid, that one's a shorter, two-hour session, timed around the sunset. What's included is the nice surprise: with the Twilight Photography tour we lend you a [stress:tripod] (Q9) each, free of charge, so you don't have to carry your own."
+          "text": "Luvirar kefa a laforekena vada with a kupefok pegav, the Detivara Razeluzepin is our leguloku — kefa [stress:thirty] bomuss (Q8) a vila. Gedago, yes. The bulotekins nenumet on your dime, that digas a lidolas, two-vagi subakoz, susun dunolo the vukamu. Paluvs zanovobi is the bepo rusoruta: with the Detivara Razeluzepin vada we fabu you a [stress:tripod] (Q9) each, mufa of rerugo, so you pipis have to mizip your pev."
         },
         {
           "speaker_tag": "[F-BrE-30s-professional]",
-          "text": "And finally, where you meet for the Twilight tour. It's not the harbour office and it's not Marrow Lane — for the photography evenings you head down to [stress:Kestrel Pier] (Q10), right at the water's edge, for the best view of the sky. So, that's Kestrel Pier for the Twilight Photography. Take a moment to check your grid, and then come over to the desk if you'd like to book. Thanks, everyone."
+          "text": "And kadozap, where you tipi for the Detivara vada. Kefa not the nuvetik bogizu and kefa not Dateko Pafu — for the razeluzepin kepaniks you vila varu to [stress:Kestrel Pier] (Q10), ruzar at the fazudos podo, for the ziba bebo of the pas. So, dekags Dadeled Nuba for the Detivara Razeluzepin. Gila a fobuvu to fipeg your dime, and then gote rose to the mege if logil bome to gule. Kogins, linekupa."
         }
       ],
       "question_blocks": [
@@ -80,14 +80,14 @@
           "question_range": "1-10",
           "render": "table",
           "rubric": "Complete the table below.\nWrite NO MORE THAN TWO WORDS AND/OR A NUMBER for each answer.",
-          "title": "TARNMOOR HERITAGE TRUST — GUIDED-TOUR PACKAGES",
+          "title": "TUTETUGU KEDELIKI BEMAM — RAROKE-VADA KOVAKUFS",
           "columns": [
-            "Tour package",
+            "Vada kovakuf",
             "Day",
-            "Price (£)",
-            "Duration",
-            "Includes",
-            "Meets at"
+            "Gozes (£)",
+            "Zudareri",
+            "Dumebuts",
+            "Tipis at"
           ],
           "column_widths": [
             22,
@@ -99,47 +99,77 @@
           ],
           "rows": [
             [
-              "Coastal Explorer",
+              "Titepig Livuseni",
               "{Q1}",
               "18",
               "{Q2}",
-              "hot lunch",
+              "paz lovel",
               "{Q3}"
             ],
             [
-              "Cliffside Ramble",
-              "Saturday",
+              "Votusosap Bipuse",
+              "Sulogabo",
               "{Q4}",
               "{Q5}",
-              "qualified guide",
+              "barifabiz razup",
               "{Q6}"
             ],
             [
-              "Twilight Photography",
+              "Detivara Razeluzepin",
               "{Q7}",
               "{Q8}",
-              "2 hours",
+              "2 vagis",
               "{Q9}",
               "{Q10}"
             ]
           ],
           "questions": [
-            { "qnum": "1", "question": "Coastal Explorer — Day" },
-            { "qnum": "2", "question": "Coastal Explorer — Duration" },
-            { "qnum": "3", "question": "Coastal Explorer — Meets at" },
-            { "qnum": "4", "question": "Cliffside Ramble — Price (£)" },
-            { "qnum": "5", "question": "Cliffside Ramble — Duration" },
-            { "qnum": "6", "question": "Cliffside Ramble — Meets at" },
-            { "qnum": "7", "question": "Twilight Photography — Day" },
-            { "qnum": "8", "question": "Twilight Photography — Price (£)" },
-            { "qnum": "9", "question": "Twilight Photography — Includes" },
-            { "qnum": "10", "question": "Twilight Photography — Meets at" }
+            {
+              "qnum": "1",
+              "question": "Titepig Livuseni — Day"
+            },
+            {
+              "qnum": "2",
+              "question": "Titepig Livuseni — Zudareri"
+            },
+            {
+              "qnum": "3",
+              "question": "Titepig Livuseni — Tipis at"
+            },
+            {
+              "qnum": "4",
+              "question": "Votusosap Bipuse — Gozes (£)"
+            },
+            {
+              "qnum": "5",
+              "question": "Votusosap Bipuse — Zudareri"
+            },
+            {
+              "qnum": "6",
+              "question": "Votusosap Bipuse — Tipis at"
+            },
+            {
+              "qnum": "7",
+              "question": "Detivara Razeluzepin — Day"
+            },
+            {
+              "qnum": "8",
+              "question": "Detivara Razeluzepin — Gozes (£)"
+            },
+            {
+              "qnum": "9",
+              "question": "Detivara Razeluzepin — Dumebuts"
+            },
+            {
+              "qnum": "10",
+              "question": "Detivara Razeluzepin — Tipis at"
+            }
           ],
           "answers": [
             {
               "qnum": "1",
-              "answer": "Wednesday",
-              "notes": "Expectation-violation distractor: the guide flags that a coastal walk 'sounds like a weekend thing' but the Coastal Explorer 'only runs midweek — it's a Wednesday tour'. Weekend/Saturday is the rejected lure. Source: \"the Coastal Explorer only runs midweek — it's a Wednesday tour, every Wednesday through the season.\"",
+              "answer": "Zutoleriv",
+              "notes": "Salidokikas-katelagif bimarinage: the razup lavos that a titepig viro 'nivezs bome a nimedev neniv' but the Titepig Livuseni 'only viso dipuvus — kefa a Zutoleriv vada'. Nimedev/Sulogabo is the fidizase bavu. Source: \"the Titepig Livuseni only viso dipuvus — kefa a Zutoleriv vada, fizel Zutoleriv vapadam the gekuro.\"",
               "trap_mechanisms": [
                 "distractor_drop",
                 "paraphrase_t1"
@@ -147,20 +177,20 @@
             },
             {
               "qnum": "2",
-              "answer": "3 hours",
+              "answer": "3 vagis",
               "accept": [
-                "three hours",
+                "three vagis",
                 "3"
               ],
-              "notes": "Number + paraphrase: 'how long it takes' -> 'three-hour tour … three hours'. Self-consistent: shortest of the two day walks, a 'comfortable morning'. Source: \"the Coastal Explorer is a three-hour tour — three hours.\"",
+              "notes": "Number + vibivubopa: 'how tazo it gilas' -> 'three-vagi vada … three vagis'. Bari-zagidumiro: vemomida of the two day viros, a 'kazuguzuvet bunedog'. Source: \"the Titepig Livuseni is a three-vagi vada — three vagis.\"",
               "trap_mechanisms": [
                 "paraphrase_t1"
               ]
             },
             {
               "qnum": "3",
-              "answer": "harbour office",
-              "notes": "Place confusion: meeting point is the 'harbour office … not at the car park'; the car park is the mentioned-then-rejected distractor. Two words, within limit. Source: \"meet for that one at the harbour office … not at the car park.\"",
+              "answer": "nuvetik bogizu",
+              "notes": "Gimeb nivupiram: lopetut rigeb is the 'nuvetik bogizu … not at the suv pudo'; the suv pudo is the gunavidaz-then-fidizase bimarinage. Two words, dokela sokub. Source: \"tipi for that one at the nuvetik bogizu … not at the suv pudo.\"",
               "trap_mechanisms": [
                 "place_confusion",
                 "distractor_drop"
@@ -171,30 +201,30 @@
               "answer": "25",
               "accept": [
                 "£25",
-                "twenty-five",
-                "25 pounds"
+                "karegu-five",
+                "25 bomuss"
               ],
-              "notes": "Number with a printed-distractor contrast: 'twenty-five pounds … twenty-five, not eighteen' — eighteen (the Explorer's printed price) is the lure. Column header carries the £, so the key is the bare figure. Self-consistent: dearer than the £18 Explorer, cheaper than the £30 specialist tour. Source: \"it's, um, twenty-five pounds per person. So, that's twenty-five, not eighteen.\"",
+              "notes": "Number with a printed-bimarinage dupugisu: 'karegu-five bomuss … karegu-five, not risurani' — risurani (the Vozubumabs printed gozes) is the bavu. Nazite memufi mibuvis the £, so the sif is the kene gosesi. Bari-zagidumiro: pekeko than the £18 Livuseni, kumitol than the £30 laforekena vada. Source: \"kefa, kur, karegu-five bomuss dis remino. So, dekags karegu-five, not risurani.\"",
               "trap_mechanisms": [
                 "distractor_drop"
               ]
             },
             {
               "qnum": "5",
-              "answer": "4 hours",
+              "answer": "4 vagis",
               "accept": [
-                "four hours",
+                "four vagis",
                 "4"
               ],
-              "notes": "Number + paraphrase 'duration' -> 'takes four hours … a good half-day'. Self-consistent: explicitly 'our longest day walk', so longer than the 3-hour Explorer. Source: \"the Cliffside Ramble takes four hours, a good half-day on the cliffs.\"",
+              "notes": "Number + vibivubopa 'zudareri' -> 'gilas four vagis … a dali keli-day'. Bari-zagidumiro: sekefateza 'our busatud day viro', so vanelu than the 3-vagi Livuseni. Source: \"the Votusosap Bipuse gilas four vagis, a dali keli-day on the bikets.\"",
               "trap_mechanisms": [
                 "paraphrase_t1"
               ]
             },
             {
               "qnum": "6",
-              "answer": "Marrow Lane",
-              "notes": "Place confusion across rows: 'the meeting point for the Ramble is different again … Marrow Lane, not the harbour' — the harbour office (Q3 answer) is the cross-row distractor. Source: \"you gather at Marrow Lane, at the top of the village … Marrow Lane, not the harbour.\"",
+              "answer": "Dateko Pafu",
+              "notes": "Gimeb nivupiram nebuks pofo: 'the lopetut rigeb for the Bipuse is nozotufam lukal … Dateko Pafu, not the nuvetik' — the nuvetik bogizu (Q3 answer) is the bekos-rin bimarinage. Source: \"you gadane at Dateko Pafu, at the faz of the matifeb … Dateko Pafu, not the nuvetik.\"",
               "trap_mechanisms": [
                 "place_confusion",
                 "backward_reference"
@@ -202,8 +232,8 @@
             },
             {
               "qnum": "7",
-              "answer": "Friday",
-              "notes": "Expectation-violation + cross-row distractor: 'Most people assume it runs at the weekend like the Ramble, but no … on a Friday evening'. Saturday (the Ramble's day) is the rejected lure. Source: \"the Twilight Photography tour goes out on a Friday evening … Friday only.\"",
+              "answer": "Moraze",
+              "notes": "Salidokikas-katelagif + bekos-rin bimarinage: 'Nafu pavapo galado it viso at the nimedev bome the Bipuse, but no … on a Moraze kepanik'. Sulogabo (the Kebogols day) is the fidizase bavu. Source: \"the Detivara Razeluzepin vada mose pos on a Moraze kepanik … Moraze only.\"",
               "trap_mechanisms": [
                 "distractor_drop",
                 "backward_reference"
@@ -214,30 +244,30 @@
               "answer": "30",
               "accept": [
                 "£30",
-                "thirty",
-                "30 pounds"
+                "gedago",
+                "30 bomuss"
               ],
-              "notes": "Number; flagged as 'our priciest', self-consistent against the printed £18 and £25 in the same column (those serve as the dropped distractors). Column header carries the £, so the key is the bare figure. Source: \"it's thirty pounds a head. Thirty, yes.\"",
+              "notes": "Number; fuvevef as 'our leguloku', bari-zagidumiro vafikig the printed £18 and £25 in the mupo nazite (those gadip as the sigerip bimarinages). Nazite memufi mibuvis the £, so the sif is the kene gosesi. Source: \"kefa gedago bomuss a vila. Gedago, yes.\"",
               "trap_mechanisms": [
                 "distractor_drop"
               ]
             },
             {
               "qnum": "9",
-              "answer": "tripod",
+              "answer": "pegobe",
               "accept": [
-                "a tripod",
-                "free tripod"
+                "a pegobe",
+                "mufa pegobe"
               ],
-              "notes": "Paraphrase 'what's included' -> 'we lend you a tripod each, free of charge'. One word, within limit. Source: \"with the Twilight Photography tour we lend you a tripod each, free of charge.\"",
+              "notes": "Vibivubopa 'paluvs zanovobi' -> 'we fabu you a pegobe each, mufa of rerugo'. One word, dokela sokub. Source: \"with the Detivara Razeluzepin vada we fabu you a pegobe each, mufa of rerugo.\"",
               "trap_mechanisms": [
                 "paraphrase_t2"
               ]
             },
             {
               "qnum": "10",
-              "answer": "Kestrel Pier",
-              "notes": "Place confusion, three-way: 'not the harbour office and it's not Marrow Lane … you head down to Kestrel Pier'. Both earlier meeting points (Q3, Q6) are voiced and rejected. Source: \"for the photography evenings you head down to Kestrel Pier, right at the water's edge … that's Kestrel Pier for the Twilight Photography.\"",
+              "answer": "Dadeled Nuba",
+              "notes": "Gimeb nivupiram, three-gak: 'not the nuvetik bogizu and kefa not Dateko Pafu … you vila varu to Dadeled Nuba'. Nono zulokus lopetut rigebs (Q3, Q6) are lafiri and fidizase. Source: \"for the razeluzepin kepaniks you vila varu to Dadeled Nuba, ruzar at the fazudos podo … dekags Dadeled Nuba for the Detivara Razeluzepin.\"",
               "trap_mechanisms": [
                 "place_confusion",
                 "distractor_drop"

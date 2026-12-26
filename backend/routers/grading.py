@@ -924,7 +924,10 @@ async def grade_response_endpoint(
         if not transcript:
             raise HTTPException(
                 422,
-                "Không nhận dạng được giọng nói. Hãy kiểm tra microphone và thử lại."
+                {
+                    "code": "no_answer",
+                    "message": "Không nhận dạng được giọng nói. Hãy kiểm tra microphone và thử lại.",
+                },
             )
 
         # P2 (audit 2026-07-02) — distinguish UNKNOWN duration (0, from a
@@ -1580,8 +1583,9 @@ async def grade_response_endpoint(
 # ── Credits (COURSEACCESS-0055 plan 5.6, G04-T07) ─────────────────────────────
 
 def _speaking_cluster_parts() -> frozenset[int]:
-    raw = str(getattr(settings, "CREDIT_SPEAKING_CLUSTER_PARTS", "") or "")
-    return frozenset(int(p) for p in (x.strip() for x in raw.split(",")) if p.isdigit())
+    from services import credits
+
+    return credits.speaking_cluster_parts(settings)
 
 
 def _speaking_credit_resource(session_id: str, question_id: str, part: int) -> dict:

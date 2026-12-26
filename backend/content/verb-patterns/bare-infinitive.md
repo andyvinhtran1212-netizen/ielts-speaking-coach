@@ -19,6 +19,7 @@ related_pages:
 - infinitive
 - gerund-vs-infinitive
 - gerund
+- causative-verbs
 compare_with:
 - infinitive
 order: 3

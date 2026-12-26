@@ -1,3 +1,5 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
 const TEXT = (value) => typeof value === 'string' ? value.trim() : '';
 
 export const MOCK_TEST_TABS = Object.freeze(['manage', 'live', 'review', 'writing']);
@@ -140,4 +142,12 @@ export function mockTestsFrame(tab, examId) {
     return `/admin/mock-live?exam_id=${encodeURIComponent(id)}&embed=1`;
   }
   return `/admin/mock-reviews?mock_exam_id=${encodeURIComponent(id)}&embed=1`;
+}
+
+export function filterMockTestsByQuery(staged, query) {
+  const needle = foldVietnamese(query);
+  if (!needle) return Array.isArray(staged) ? staged : [];
+  return (Array.isArray(staged) ? staged : []).filter((exam) => (
+    foldVietnamese(`${exam?.code || ''} ${exam?.title || ''}`).includes(needle)
+  ));
 }

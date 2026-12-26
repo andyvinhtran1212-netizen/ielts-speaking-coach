@@ -62,10 +62,16 @@ export async function whenGlobalReady(ready, what, opts = {}) {
 
   if (signal?.aborted) return false;
   if (ready()) return true;
+  const hadWindow = typeof window !== 'undefined';
   const started = now();
   while (now() - started < timeoutMs) {
     await sleepWithSignal(customSleep, stepMs, signal);
     if (signal?.aborted) return false;
+    // Trang đã bị dỡ hẳn giữa lúc chờ (môi trường test đã dọn `window`): gọi
+    // `ready()` nữa là ReferenceError. Không trả `false`, vì nhánh lỗi của nơi
+    // gọi sẽ setState và React cũng đọc `window`. Để lời chờ dừng tại đây, như
+    // trình duyệt làm khi rời trang; không còn timer nào nên không giữ gì lại.
+    if (hadWindow && typeof window === 'undefined') return new Promise(() => {});
     if (ready()) return true;
   }
   if (signal?.aborted) return false;

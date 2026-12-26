@@ -29,6 +29,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { WritingTopFixes } from './writing-top-fixes';
 import { useClassReviewNextStep } from '@/lib/class-review-next';
+import { essayDocxErrorCopy, essayDocxErrorDetail } from '@/lib/essay-docx-error.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { createWritingAdmissionController, shouldUseWritingAdmission } from '@/lib/writing-admission.mjs';
 
@@ -274,7 +275,8 @@ function WritingResultReady({
     return dataKey ? fj[dataKey] : undefined;
   };
   const shouldHide = (sectionKey: string, value: unknown) => (
-    (sectionKey === 'criteria' && hideScores)
+    // Both sections are made of bands, so both go when the teacher hides the scores.
+    ((sectionKey === 'criteria' || sectionKey === 'trajectory') && hideScores)
     || (sectionKey === 'counterargument' && isEmpty(value))
     || (OPTIONAL_SECTIONS.has(sectionKey) && isEmpty(value))
     || (sectionKey === 'key-takeaways' && takeawaysEmpty(value))
@@ -365,9 +367,8 @@ function WritingResultReady({
         headers: { Authorization: `Bearer ${session.access_token}` },
       });
       if (!response.ok) {
-        let detail = '';
-        try { detail = (await response.json()).detail || ''; } catch {}
-        throw new Error(`HTTP ${response.status}${detail ? `: ${detail}` : ''}`);
+        setDownloadError(essayDocxErrorCopy(response.status, await essayDocxErrorDetail(response)));
+        return;
       }
       const match = (response.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/);
       const filename = match?.[1] || `essay_${essayId}.docx`;
@@ -381,7 +382,7 @@ function WritingResultReady({
       URL.revokeObjectURL(objectUrl);
     } catch (caught) {
       console.error('[writing-result] download failed', caught);
-      setDownloadError(`Lỗi tải file: ${messageOf(caught)}`);
+      setDownloadError(essayDocxErrorCopy(null));
     } finally {
       setDownloading(false);
     }
@@ -742,7 +743,7 @@ export function WritingResultBehavior() {
   // failed grading) keeps the legacy card, so the learner always sees a status
   // and a way back.
   return v2 && pendingProgress({ status: view.essay?.status, reviewMode: view.essay?.review_mode })
-    ? <PendingV2 essay={view.essay} />
+    ? <PendingV2 essay={view.essay} fromMyClass={fromMyClass} />
     : <PendingState essay={view.essay} fromMyClass={fromMyClass} />;
   return <WritingResultReady view={view} essayId={essayId} v2={v2} fromMyClass={fromMyClass} accountKey={accountKey} />;
 }

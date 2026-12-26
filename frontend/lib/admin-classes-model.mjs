@@ -1,3 +1,7 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
+export { foldVietnamese };
+
 function object(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
@@ -62,15 +66,6 @@ export function normalizeCohortsPayload(value) {
     rollup_failed: Boolean(payload.rollup_failed),
     course_lookup_failed: Boolean(payload.course_lookup_failed),
   };
-}
-
-export function foldVietnamese(value) {
-  return text(value)
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'D')
-    .toLocaleLowerCase('vi');
 }
 
 export function selectCohorts(cohorts, filters = {}) {

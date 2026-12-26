@@ -10,7 +10,13 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/admin',
   useSearchParams: () => new URLSearchParams(''),
 }));
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
 vi.mock('@/lib/auth/shell-sign-out', () => ({ signOutFromShell: vi.fn(() => Promise.resolve()) }));
+// Item 156: the AI grader 1h card reads /admin/ai/*?window=1h on its own; keep it off the /admin/attention count here.
+vi.mock('@/lib/admin-ai-api', () => ({
+  getAdminAiFailures1h: vi.fn(async () => null),
+  getAdminAiUsage1h: vi.fn(async () => null),
+}));
 vi.mock('@/lib/admin-error-logs-api', () => ({ getAdminErrorLogStats: vi.fn(async () => null) }));
 const auth = vi.hoisted(() => ({ id: 'admin-a' }));
 vi.mock('@/lib/auth/auth-provider', () => ({

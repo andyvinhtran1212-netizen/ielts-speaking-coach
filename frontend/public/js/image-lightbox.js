@@ -3,15 +3,23 @@
  * window.AvImageLightbox.open(src, alt) — full-screen overlay to scrutinise
  * a Task 1 Academic chart. Used by admin grade.html + student
  * writing-result.html. One lazily-created overlay; backdrop click / ✕ /
- * Esc close it. Vanilla, zero-dep (Pattern #15).
+ * Esc close it, and focus returns to what opened it. Vanilla, zero-dep (Pattern #15).
  */
 (function () {
   'use strict';
 
   var overlay = null;
+  var opener = null;
+
+  function isOpen() {
+    return !!overlay && !overlay.classList.contains('hidden');
+  }
 
   function close() {
-    if (overlay) overlay.classList.add('hidden');
+    if (!isOpen()) return;
+    overlay.classList.add('hidden');
+    if (opener && opener.isConnected) opener.focus();
+    opener = null;
   }
 
   function ensureOverlay() {
@@ -30,7 +38,13 @@
       }
     });
     document.addEventListener('keydown', function (ev) {
-      if (ev.key === 'Escape' && overlay && !overlay.classList.contains('hidden')) close();
+      if (!isOpen()) return;
+      if (ev.key === 'Escape') close();
+      // ✕ is the only control, so Tab stays on it instead of the page behind.
+      if (ev.key === 'Tab') {
+        ev.preventDefault();
+        overlay.querySelector('.av-lightbox__close').focus();
+      }
     });
     document.body.appendChild(overlay);
     return overlay;
@@ -42,7 +56,9 @@
     var img = o.querySelector('.av-lightbox__img');
     img.src = src;
     img.alt = alt || '';
+    if (!isOpen()) opener = document.activeElement;
     o.classList.remove('hidden');
+    o.querySelector('.av-lightbox__close').focus();
   }
 
   window.AvImageLightbox = { open: open, close: close };

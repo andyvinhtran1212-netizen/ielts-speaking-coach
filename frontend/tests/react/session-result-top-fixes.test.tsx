@@ -824,6 +824,8 @@ it('mutually cancels SampleAnswerSpeech, recording audio playback, and weak-word
   await screen.findByText('Band tổng quan');
   const q1Card = screen.getByText('Q1').closest('.card') as HTMLElement;
   fireEvent.click(within(q1Card).getByRole('button', { name: /Q1/ }));
+  // The weak-word list mounts empty and fills once its script is found, a step after the card opens.
+  await within(q1Card).findByRole('button', { name: '▶ Nghe mẫu' });
 
   // 1. Start sample speech -> starting recording audio cancels sample speech and resets button to idle.
   fireEvent.click(within(q1Card).getByRole('button', { name: '▶ Nghe bài mẫu' }));

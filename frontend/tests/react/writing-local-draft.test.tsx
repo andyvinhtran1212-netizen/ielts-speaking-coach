@@ -110,7 +110,7 @@ it('after sign-in, the same server version restores the local text and saves it'
 
   await vi.advanceTimersByTimeAsync(3000);
   expect(api.patchWith).toHaveBeenCalledTimes(1);
-  expect(api.patchWith.mock.calls[0][1]).toEqual({ draft_text: 'Typed before the sign-out.' });
+  expect(api.patchWith.mock.calls[0][1]).toEqual({ draft_text: 'Typed before the sign-out.', base_updated_at: BASE });
   expect(readLocalDraft(window.sessionStorage, ACCOUNT, ASSIGNMENT)).toBeNull();
   expect(ms.draftBase).toBe('2026-11-23T10:01:00+00:00');
 });

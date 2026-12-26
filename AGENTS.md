@@ -134,6 +134,7 @@ When auditing or editing `backend/content/**/*.md`:
 - **Metadata truth matters.** Frontmatter fields (`category`, `slug`, `related_pages`, `next_articles`, `compare_with`, `prerequisites`, `pathways`) must point to slugs that actually exist.
 - **Progression and compare links must be semantically useful** — not just vaguely related pages. A broken or misleading link is worse than an empty list.
 - **Avoid stale internal links.** Before adding a slug reference, verify the target file exists. `test_grammar_wiki_ref_drift` fails CI when a `related_pages`/`next_articles`/`compare_with`/`prerequisites` slug does not resolve to a live article.
+- **Every live article needs at least one visible inbound link.** In the same PR, list a new article in `related_pages`, `compare_with`, `prerequisites` or the first three `next_articles` of another live article (the page shows only three `next_articles`); `test_grammar_wiki_inbound_links` fails CI on an orphan.
 - **Keep category truth aligned with filesystem location.** A file in `sentence-structures/` should have `category: sentence-structures`.
 - **Do not leave batch-scope files misleadingly incomplete.** If a remediation batch touches 10 files, all 10 should be in a consistent state before the batch is closed.
 - **`common_error_tags` should be precise, not broad** — fewer, accurate tags are better than many vague ones.
@@ -253,6 +254,7 @@ Write tests that check behaviour (TESTPOLICY-0057).
 ## Repo hygiene
 
 - Do not commit temporary verification artifacts, debug files, or half-finished helpers unless they are intentionally kept and labeled.
+- **This repository is public: no new exam papers, exercises, answer keys, recordings or scans in it.** That covers PR files and descriptions, migrations, seeds, tests and `frontend/public`. Load content through the admin screens, or with a script that reads a folder outside git. Tests use invented questions, labelled as fake. Run `python3 backend/scripts/check_no_new_answer_keys.py --base origin/staging` before pushing; CI runs it on every PR, but by then the branch is already public. An exception needs one exact path, a reason and a D number in `backend/scripts/content_key_allowlist.txt`. The check does not see answers inside code, questions without answers, or data with no answer key in it (such as 80-day Listening).
 - Keep docs aligned with current truth — update CLAUDE.md and this file when conventions change.
 - Do not stack contradictory notes in docs — rewrite outdated sections instead.
 - If a legacy file exists (e.g., `responses.py`, `practice.legacy.html`), do not delete it without a full audit of dependents.

@@ -335,3 +335,120 @@ export function formatBackend5xxCard(backend5xx, locale = 'vi-VN') {
     lookupFailed: false,
   };
 }
+
+const AI_GRADER_FEATURE_LABELS = {
+  speaking_grading: 'Speaking',
+  writing_grading: 'Writing',
+  course_writing: 'Soát bài tự luận',
+  advanced_vocab_rewrite: 'Từ vựng nâng cao',
+  question_generation: 'Sinh câu hỏi Speaking',
+  listening_audit: 'Kiểm duyệt Listening',
+};
+
+function aiGraderFeatureLabel(feature) {
+  return AI_GRADER_FEATURE_LABELS[feature] || feature;
+}
+
+/**
+ * Evaluate the 1-hour AI grader health card for /admin (AI-ERROR-RATE-ALERT-1).
+ *
+ * Alert source: ``/admin/ai/failures?window=1h`` (``by_provider_feature`` summed per feature).
+ * - ``danger``: >= 2 ``final`` rows in 1h for the same feature.
+ * - ``warning``: >= 3 ``fallback`` rows in 1h for the same feature (``retry`` is NOT counted).
+ * - ``warning`` (``lookupFailed: true``): fetch error or ``store_status !== 'ok'`` (never show "ổn").
+ * - ``ok``: otherwise.
+ * Optional ``usagePayload`` only adds total call count context ("lần gọi").
+ * @param {unknown} failuresPayload
+ * @param {unknown} [usagePayload]
+ * @param {string} [locale]
+ */
+export function evaluateAiGraderHealth1h(failuresPayload, usagePayload = null, locale = 'vi-VN') {
+  if (failuresPayload === undefined) {
+    return {
+      severity: 'loading',
+      countText: '—',
+      subText: 'Đang kiểm tra máy chấm…',
+      lookupFailed: false,
+      feature: null,
+      totalCalls: null,
+    };
+  }
+  const usageCalls = usagePayload && typeof usagePayload === 'object'
+    ? finiteNumber(usagePayload.totals?.calls)
+    : null;
+  const totalCalls = usageCalls != null && usageCalls >= 0 ? usageCalls : null;
+
+  if (
+    failuresPayload == null
+    || typeof failuresPayload !== 'object'
+    || failuresPayload.store_status !== 'ok'
+    || !Array.isArray(failuresPayload.by_provider_feature)
+  ) {
+    return {
+      severity: 'warning',
+      countText: '⚠',
+      subText: 'Không đọc được số liệu máy chấm',
+      lookupFailed: true,
+      feature: null,
+      totalCalls: null,
+    };
+  }
+
+  const byFeature = new Map();
+  for (const row of failuresPayload.by_provider_feature) {
+    if (!row || typeof row !== 'object') continue;
+    const feature = typeof row.feature === 'string' && row.feature.trim() ? row.feature.trim() : '';
+    if (!feature) continue;
+    const prev = byFeature.get(feature) || { feature, final: 0, fallback: 0, retry: 0 };
+    const finalCount = finiteNumber(row.final);
+    const fallbackCount = finiteNumber(row.fallback);
+    const retryCount = finiteNumber(row.retry);
+    prev.final += finalCount != null && finalCount > 0 ? finalCount : 0;
+    prev.fallback += fallbackCount != null && fallbackCount > 0 ? fallbackCount : 0;
+    prev.retry += retryCount != null && retryCount > 0 ? retryCount : 0;
+    byFeature.set(feature, prev);
+  }
+
+  let worstFinal = null;
+  let worstFallback = null;
+  for (const stats of byFeature.values()) {
+    if (stats.final >= 2 && (!worstFinal || stats.final > worstFinal.final)) {
+      worstFinal = stats;
+    }
+    if (stats.fallback >= 3 && (!worstFallback || stats.fallback > worstFallback.fallback)) {
+      worstFallback = stats;
+    }
+  }
+
+  const callsSuffix = totalCalls != null ? ` · ${formatInteger(totalCalls, locale)} lần gọi` : '';
+  if (worstFinal) {
+    const label = aiGraderFeatureLabel(worstFinal.feature);
+    return {
+      severity: 'danger',
+      countText: formatInteger(worstFinal.final, locale),
+      subText: `${label}: ${formatInteger(worstFinal.final, locale)} bài hỏng hẳn trong 1 giờ qua${callsSuffix}`,
+      lookupFailed: false,
+      feature: worstFinal.feature,
+      totalCalls,
+    };
+  }
+  if (worstFallback) {
+    const label = aiGraderFeatureLabel(worstFallback.feature);
+    return {
+      severity: 'warning',
+      countText: formatInteger(worstFallback.fallback, locale),
+      subText: `${label}: ${formatInteger(worstFallback.fallback, locale)} lần phải chuyển máy chấm trong 1 giờ qua${callsSuffix}`,
+      lookupFailed: false,
+      feature: worstFallback.feature,
+      totalCalls,
+    };
+  }
+  return {
+    severity: 'ok',
+    countText: 'Ổn',
+    subText: `Máy chấm ổn trong 1 giờ qua${callsSuffix}`,
+    lookupFailed: false,
+    feature: null,
+    totalCalls,
+  };
+}

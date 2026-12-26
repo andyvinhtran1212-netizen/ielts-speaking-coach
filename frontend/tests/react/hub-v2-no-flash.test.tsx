@@ -368,7 +368,7 @@ it('HUB-V2-NO-FLASH-1: hard refresh via SSR + hydrateRoot holds loading shell ac
   }
 });
 
-it('HUB-V2-NO-FLASH-1: initial-loading isolates foreign-account hints, preserves ?view=all, and falls back after bounded wait', async () => {
+it('HUB-V2-NO-FLASH-1: initial-loading isolates foreign-account hints, opens an address without a new screen on the old page, and falls back after bounded wait', async () => {
   // 1. Persisted Supabase token for learner-b must ignore learner-a hint during initial-loading
   window.localStorage.setItem(`${LEARNER_V2_HINT_PREFIX}learner-a`, '1');
   window.localStorage.setItem('sb-test-auth-token', JSON.stringify({ user: { id: 'learner-b' } }));
@@ -395,35 +395,36 @@ it('HUB-V2-NO-FLASH-1: initial-loading isolates foreign-account hints, preserves
   foreignView.unmount();
   window.localStorage.clear();
 
-  // 2. ?view=all ignores saved v2-on hint during initial-loading too (and hydrates SSR cleanly)
+  // 2. An address that has no new screen ignores the saved v2-on hint during initial-loading too (and hydrates SSR cleanly).
+  //    /speaking?view=all was that address until it got its own screen (item 554).
   window.localStorage.setItem(`${LEARNER_V2_HINT_PREFIX}learner-1`, '1');
-  window.history.replaceState(null, '', '/speaking?view=all');
-  const viewAllErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-  const viewAllTree = (
+  window.history.replaceState(null, '', '/writing/dashboard?tab=tips');
+  const oldPageErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const oldPageTree = (
     <AuthProvider>
-      <SkillHubSwitch skill="speaking">
-        <p>classic speaking</p>
+      <SkillHubSwitch skill="writing">
+        <p>classic writing</p>
       </SkillHubSwitch>
     </AuthProvider>
   );
-  const viewAllHtml = renderToString(viewAllTree);
-  expect(viewAllHtml).not.toContain('classic speaking');
-  const viewAllContainer = document.createElement('div');
-  viewAllContainer.innerHTML = viewAllHtml;
-  document.body.appendChild(viewAllContainer);
-  let viewAllRoot: ReturnType<typeof hydrateRoot> | null = null;
+  const oldPageHtml = renderToString(oldPageTree);
+  expect(oldPageHtml).not.toContain('classic writing');
+  const oldPageContainer = document.createElement('div');
+  oldPageContainer.innerHTML = oldPageHtml;
+  document.body.appendChild(oldPageContainer);
+  let oldPageRoot: ReturnType<typeof hydrateRoot> | null = null;
   try {
     await act(async () => {
-      viewAllRoot = hydrateRoot(viewAllContainer, viewAllTree);
+      oldPageRoot = hydrateRoot(oldPageContainer, oldPageTree);
     });
-    expect(screen.getByText('classic speaking')).toBeTruthy();
-    expect(viewAllErrorSpy).not.toHaveBeenCalled();
+    expect(screen.getByText('classic writing')).toBeTruthy();
+    expect(oldPageErrorSpy).not.toHaveBeenCalled();
   } finally {
     await act(async () => {
-      viewAllRoot?.unmount();
+      oldPageRoot?.unmount();
     });
-    viewAllContainer.remove();
-    viewAllErrorSpy.mockRestore();
+    oldPageContainer.remove();
+    oldPageErrorSpy.mockRestore();
   }
   window.history.replaceState(null, '', '/speaking');
 

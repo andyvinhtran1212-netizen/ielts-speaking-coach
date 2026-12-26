@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { ClassGrantExtraDialog } from '@/components/admin/class-grant-extra-dialog';
 import { ClassRepeatErrorsBlock, fetchTimedApiGet } from '@/components/admin/class-repeat-errors-block';
+import { ClassSpeakingBoards } from '@/components/admin/class-speaking-boards';
 import { CREDIT_METERING_NOTE } from '@/lib/admin-class-grant-extra-model.mjs';
 import { getAdminCourses } from '@/lib/admin-courses-api';
 import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
@@ -318,6 +319,10 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
   }, [roster?.cohort.name]);
 
   const members = roster?.members || [];
+  const activeMemberIds = useMemo(
+    () => (roster ? new Set(roster.members.map((member) => member.student_id)) : null),
+    [roster],
+  );
   const visibleMembers = useMemo(() => selectRoster(members, { search, account }) as Member[], [members, search, account]);
   const visibleProgress = useMemo(() => selectProgressRows(progress?.students, { sort: progressSort, filter: progressFilter }) as ProgressRow[], [progress?.students, progressSort, progressFilter]);
   const unsubmittedReminder = useMemo(
@@ -721,7 +726,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
             </button>
           </p>
           {!members.length ? <EmptyState title="Lớp chưa có học viên" text="Thêm hồ sơ học viên đã có để bắt đầu vận hành lớp." /> : !visibleMembers.length ? <EmptyState title="Không có học viên khớp bộ lọc" text="Thử đổi từ khoá hoặc trạng thái tài khoản." /> : (
-            <div className="acd-table-scroll" tabIndex={0} role="region" aria-label="Bảng sổ điểm danh, có thể cuộn ngang"><table className="acd-table acx-roster-table"><thead><tr><th>Học viên</th><th>Mã HV</th><th>Phiên nói (xong / mở)</th><th>Hoạt động gần nhất</th><th>Chi phí AI</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>
+            <div className="acd-table-scroll" tabIndex={0} role="region" aria-label="Bảng sổ điểm danh, có thể cuộn ngang"><table className="acd-table acx-roster-table"><thead><tr><th>Học viên</th><th>Mã HV</th><th>Phiên nói (xong / mở)</th><th title="Tính lúc bắt đầu phiên, kể cả phiên chưa xong">Phiên nói gần nhất</th><th>Chi phí AI</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>
               {visibleMembers.map((member) => <tr key={member.student_id}>
                 <td><div className="acx-person"><strong>{member.name}</strong><span className={member.user_id ? 'is-active' : 'is-warning'}>{member.user_id ? 'Đã kích hoạt' : 'Chưa kích hoạt'}</span></div></td>
                 <td><code>{member.student_code || '—'}</code></td>
@@ -820,6 +825,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
               )}
             </>
           ) : null}
+          <ClassSpeakingBoards cohortId={cohortId} activeMemberIds={activeMemberIds} />
         </section>
       )}
 

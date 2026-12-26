@@ -272,7 +272,10 @@ export function AdminStudentsDirectory({ initialQuery }: { initialQuery?: string
       const receipt = await window.api.post<unknown>(`/admin/students/${encodeURIComponent(student.id)}/restore`, { reactivate_account: reactivateAccount });
       setRestoreDraft(null);
       const count = restoredCohortCount(receipt);
-      await canonicalReload(`Đã khôi phục ${student.full_name}; ${count ? `${count} lớp cũ được trả lại` : 'không có lớp cũ nào còn để trả lại'}.`);
+      const baseText = `Đã khôi phục ${student.full_name}; ${count ? `${count} lớp cũ được trả lại` : 'không có lớp cũ nào còn để trả lại'}.`;
+      await canonicalReload(
+        formatLateJoinerAssignBanner(baseText, receipt) as { kind: 'success' | 'warning'; text: string },
+      );
     } catch (caught) {
       if ((caught as { status?: number } | null)?.status === 409) {
         // Canonical state moved (already restored): refresh the row instead of retrying.

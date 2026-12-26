@@ -18,6 +18,7 @@ related_pages:
 - adjectives
 - adjective-vs-adverb
 - sentence-elements
+- so-vs-such
 compare_with:
 - adjective-vs-adverb
 order: 2

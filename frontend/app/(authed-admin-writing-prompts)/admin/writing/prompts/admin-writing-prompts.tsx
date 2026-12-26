@@ -83,8 +83,8 @@ function httpStatusOf(caught: unknown) {
 
 function actionCopy(action: PromptAction | null) {
   if (!action) return { title: '', description: '', button: '', danger: false };
-  if (action.kind === 'archive') return { title: 'Lưu trữ prompt này?', description: 'Prompt ngừng xuất hiện trong thư viện giao bài. Hình đã phát hành được giữ làm bằng chứng cho bài cũ; khi khôi phục bạn cần gắn lại hình.', button: 'Lưu trữ prompt', danger: true };
-  if (action.kind === 'restore') return { title: 'Khôi phục prompt này?', description: 'Prompt trở lại thư viện hoạt động. Nếu từng có hình, bạn cần tải hoặc gắn hình mới sau khi khôi phục.', button: 'Khôi phục', danger: false };
+  if (action.kind === 'archive') return { title: 'Lưu trữ prompt này?', description: 'Prompt ngừng xuất hiện trong thư viện giao bài. Bài đã giao vẫn giữ đủ đề và hình; khôi phục là dùng lại được ngay.', button: 'Lưu trữ prompt', danger: true };
+  if (action.kind === 'restore') return { title: 'Khôi phục prompt này?', description: 'Prompt trở lại thư viện hoạt động, giữ nguyên hình và answer key. Đề lưu trữ trước khi có bản sửa này có thể đã mất hình; nếu không thấy hình trong trình sửa, hãy gắn lại.', button: 'Khôi phục', danger: false };
   if (action.kind === 'reanalyze') return { title: 'Phân tích lại hình?', description: 'Đáp án hiện tại sẽ chuyển về chưa duyệt cho đến khi phân tích mới hoàn tất và được admin xác nhận.', button: 'Phân tích lại', danger: false };
   return action.prompt.examOnly
     ? { title: 'Trả đề về thư viện học viên?', description: 'Học viên có thể luyện đề này. Hệ thống sẽ từ chối nếu đề còn được một kỳ thi chưa lưu trữ sử dụng.', button: 'Trả về thư viện', danger: false }

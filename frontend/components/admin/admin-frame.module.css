@@ -4,6 +4,11 @@
  * StaffShell itself. No hex (FR-023).
  */
 
+/* Carries the v2 font variables to StaffShell without a box of its own. */
+.fonts {
+  display: contents;
+}
+
 .content {
   min-width: 0;
 }

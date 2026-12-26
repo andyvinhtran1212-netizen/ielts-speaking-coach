@@ -1,20 +1,9 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
+export { foldVietnamese };
+
 // Search for the /help page (LEARNERCORE-0063 FR-062): case- and
 // accent-insensitive, over the question and the answer.
-
-/**
- * Folds Vietnamese text for comparison: NFD, combining marks removed,
- * `đ`/`Đ` → `d`, lower case, runs of spaces collapsed.
- * @param {unknown} value @returns {string}
- */
-export function foldVietnamese(value) {
-  return String(value ?? '')
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[đĐ]/g, 'd')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
-}
 
 /**
  * The groups with only the items that match `query`. An empty query keeps

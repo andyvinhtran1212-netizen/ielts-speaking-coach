@@ -118,3 +118,24 @@ export function groupProgrammeQuestions(questions) {
   }
   return groups;
 }
+
+/**
+ * Sections of the practice room's question strip. Questions that share a source
+ * block form one section; questions without a block sit together in one section,
+ * so a generic form shows a single row of cells instead of one "part" per question.
+ * @param {Array<{ key: string, sourceBlockId?: string | null, questions: Array<{ q_num: number, supplement?: unknown }> }>} groups
+ * @returns {Array<{ id: string, index: number, firstQ: number, lastQ: number, questionNumbers: number[] }>}
+ */
+export function programmeRoomSections(groups) {
+  const merged = [];
+  for (const group of groups) {
+    const questionNumbers = group.questions.filter((question) => !question.supplement).map((question) => question.q_num);
+    if (!questionNumbers.length) continue;
+    const previous = merged.at(-1);
+    if (!group.sourceBlockId && previous && !previous.sourceBlockId) previous.questionNumbers.push(...questionNumbers);
+    else merged.push({ id: group.key, sourceBlockId: group.sourceBlockId ?? null, questionNumbers });
+  }
+  return merged.map(({ id, questionNumbers }, index) => ({
+    id, index: index + 1, firstQ: Math.min(...questionNumbers), lastQ: Math.max(...questionNumbers), questionNumbers,
+  }));
+}

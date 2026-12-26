@@ -132,6 +132,40 @@ describe('whenGlobalReady', () => {
     assert.deepEqual(errors, []);
     assert.ok(Date.now() - started < 1000, 'phải thoát ngay khi AbortSignal hủy');
   });
+
+  // Mục 455: test React xong, môi trường dọn `window` khi vòng chờ còn chạy.
+  test('window biến mất giữa lúc chờ ⇒ dừng hẳn, không đọc window, không ném, không báo lỗi', async () => {
+    const prev = globalThis.window;
+    const reported = [];
+    let checks = 0;
+    let slept = 0;
+    let outcome = 'pending';
+    globalThis.window = {};
+    try {
+      whenGlobalReady(() => { checks += 1; return typeof window.renderMarkdown === 'function'; }, 'x', {
+        timeoutMs: 1000,
+        now: () => slept * 50,
+        sleep: async () => { slept += 1; if (slept === 2) delete globalThis.window; },
+        report: (m) => reported.push(m),
+      }).then((ok) => { outcome = `resolved ${ok}`; }, (err) => { outcome = `rejected ${err.message}`; });
+      await new Promise((resolve) => { setTimeout(resolve, 20); });
+      assert.equal(outcome, 'pending', 'nơi gọi không được chạy tiếp sau khi trang đã dỡ');
+      assert.equal(checks, 2, 'lần đầu và nhịp 1; nhịp 2 thấy window đã mất thì dừng');
+      assert.equal(slept, 2, 'không hẹn thêm nhịp nào');
+      assert.deepEqual(reported, []);
+    } finally {
+      if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+    }
+  });
+
+  test('chạy từ đầu không có window (node, SSR) ⇒ vẫn chờ như cũ', async () => {
+    const c = fakeClock();
+    let present = false;
+    const ok = await whenGlobalReady(() => present, 'x', {
+      now: c.now, sleep: async (ms) => { c.advance(ms); if (c.now() >= 200) present = true; },
+    });
+    assert.equal(ok, true);
+  });
 });
 
 describe('trang bài Grammar dùng bản chờ, không kiểm-một-lần', () => {

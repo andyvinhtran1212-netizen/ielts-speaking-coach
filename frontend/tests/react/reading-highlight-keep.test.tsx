@@ -369,6 +369,49 @@ describe('ReadingExamSession — persistent highlights (D-242 / READING-HIGHLIGH
     expect(activeHighlightTexts()).toEqual([]);
   });
 
+  it('a mock-flush with `stay` saves the answers, keeps the highlights and leaves the paper open', async () => {
+    window.history.replaceState(null, '', '/reading/exam/session?test_id=test-hl-1&mock_embed=1');
+    const key = readingHighlightStorageKey('attempt-hl-1');
+    const p1Len = renderedPassageLength(1, 'First Passage', '<p>Alpha <em>beta</em> gamma delta epsilon.</p>');
+    sessionStorage.setItem(key, JSON.stringify({ v: 1, scopes: { 'p:pass-1': { len: p1Len, spans: [[0, 5]] } } }));
+    const { patchWith } = installApi();
+    document.body.inert = false;
+    const flush = (data: object) => act(async () => {
+      window.dispatchEvent(new MessageEvent('message', { origin: window.location.origin, source: window.parent, data }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    const sent = () => patchWith.mock.calls.map((call: unknown[]) => JSON.stringify(call));
+    try {
+      render(<ReadingExamSession />);
+      await waitFor(() => expect(activeHighlightTexts().length).toBeGreaterThan(0));
+      const input = document.querySelector('#exam-questions input') as HTMLInputElement;
+      fireEvent.change(input, { target: { value: 'first answer' } });
+      await flush({ type: 'mock-flush', stay: true });
+      expect(sent().some((call) => call.includes('first answer'))).toBe(true);
+      expect(document.body.inert).not.toBe(true);
+      expect(sessionStorage.getItem(key)).not.toBeNull();
+      expect(activeHighlightTexts().length).toBeGreaterThan(0);
+      // The learner stays: the next answer is taken and saved.
+      fireEvent.change(input, { target: { value: 'second answer' } });
+      expect(input.value).toBe('second answer');
+      await waitFor(() => expect(sent().some((call) => call.includes('second answer'))).toBe(true), { timeout: 3_000 });
+      // A submit or a collection: locked before the last save leaves, and no edit after it.
+      const reply = patchWith.getMockImplementation()!;
+      const lockedAtSave: boolean[] = [];
+      patchWith.mockImplementation((...args: any[]) => { lockedAtSave.push(document.body.inert === true); return (reply as any)(...args); });
+      fireEvent.change(input, { target: { value: 'third answer' } });
+      await flush({ type: 'mock-flush' });
+      expect(document.body.inert).toBe(true);
+      expect(lockedAtSave).toEqual([true]);
+      expect(sent().at(-1)).toContain('third answer');
+      fireEvent.change(input, { target: { value: 'too late' } });
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(sent().some((call) => call.includes('too late'))).toBe(false);
+    } finally {
+      document.body.inert = false;
+    }
+  });
+
   it('keeps sessionStorage key when mockEmbed mock-flush still has unsaved answers', async () => {
     window.history.replaceState(null, '', '/reading/exam/session?test_id=test-hl-1&mock_embed=1');
     const key = readingHighlightStorageKey('attempt-hl-1');

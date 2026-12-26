@@ -1,0 +1,46 @@
+/* v2 /listening/analytics (sheet TienDo). Only var(--av2-*). */
+.body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--av2-space-9); }
+.stats { margin: 0; }
+
+.section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--av2-space-5);
+  padding-top: var(--av2-space-6);
+  border-top: var(--av2-rule-strong-w) solid var(--av2-ink);
+  scroll-margin-top: var(--av2-space-9);
+}
+.section .sectionTitle { margin: 0; font-size: var(--av2-fs-24); color: var(--av2-ink); }
+.section .note { margin: 0; font-size: var(--av2-fs-14); color: var(--av2-muted); }
+.section .text { margin: 0; color: var(--av2-ink); }
+.muted { color: var(--av2-muted); }
+.weak { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 var(--av2-space-6); }
+.weak strong { color: var(--av2-mark); }
+.chart { max-width: 760px; }
+
+.details summary { min-height: var(--av2-control-md); padding: var(--av2-space-5) 0; color: var(--av2-link); cursor: pointer; }
+.details ul { margin: 0; padding: 0 0 0 var(--av2-space-8); font-variant-numeric: tabular-nums; }
+
+.figures { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--av2-space-7); margin: 0; }
+.figures div { display: flex; flex-direction: column-reverse; justify-content: flex-end; }
+.figures dt { font-size: var(--av2-fs-14); color: var(--av2-muted); }
+.figures dd { margin: 0; font-family: var(--av2-font-serif); font-size: var(--av2-fs-24); font-weight: var(--av2-fw-strong); }
+
+.section .recent { margin: 0; padding: 0; list-style: none; border-top: var(--av2-rule-w) solid var(--av2-rule); }
+.recent li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-7);
+  margin: 0;
+  padding: var(--av2-space-5) 0;
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+}
+.recentText { display: grid; min-width: 0; }
+.recentTitle { font-family: var(--av2-font-serif); font-size: var(--av2-fs-18); overflow-wrap: anywhere; }
+.recent a { display: inline-flex; flex: none; align-items: center; min-height: var(--av2-control-md); }
+
+@media (max-width: 767px) {
+  .figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .recent li { flex-wrap: wrap; gap: 0 var(--av2-space-7); }
+}

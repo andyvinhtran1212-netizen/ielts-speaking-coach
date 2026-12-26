@@ -2,7 +2,7 @@
 // "Bản in" design (UIBASE-0056 plan 5.7.2: v2 groups are `(authed-v2-<khu>)`):
 // no legacy cascade, no aver-chrome; LearnerShell comes from LearnerFrame,
 // which also reads the `/auth/me` profile the page gate uses.
-import type { Viewport } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Suspense, type ReactNode } from 'react';
 
 import '@/styles/av2/tokens.css';
@@ -13,6 +13,9 @@ import { AV2_VIEWPORT } from '@/components/ui/theme-color';
 import { av2FontClass } from '@/styles/av2/fonts';
 
 export const viewport: Viewport = AV2_VIEWPORT;
+
+// Here because `/course` is a client page and cannot export metadata.
+export const metadata: Metadata = { title: 'Lộ trình — Aver Learning' };
 
 export default function CourseLayout({ children }: { children: ReactNode }) {
   return (

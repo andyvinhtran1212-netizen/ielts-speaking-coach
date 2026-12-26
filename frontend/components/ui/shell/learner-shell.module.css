@@ -238,7 +238,8 @@ body:has(.shell:not([data-demo])) { margin: 0; }
   padding: var(--av2-space-6) var(--av2-space-7);
   border-bottom: var(--av2-rule-w) solid var(--av2-rule);
 }
-.accountName { margin: 0; font-weight: var(--av2-fw-strong); }
+/* A learner without a name shows the email here. */
+.accountName { margin: 0; font-weight: var(--av2-fw-strong); overflow-wrap: anywhere; }
 .accountEmail {
   grid-column: 1 / -1;
   margin: 0;
@@ -330,6 +331,10 @@ body:has(.shell:not([data-demo])) { margin: 0; }
 }
 
 @media (max-width: 767px) {
+  /* Focus and in-page jumps stop above the sticky bottom bar instead of under it. */
+  html:has(.shell:not([data-demo]) .bottomBar:not([hidden])) {
+    scroll-padding-bottom: calc(var(--av2-bottombar-h) + env(safe-area-inset-bottom) + var(--av2-space-4));
+  }
   .topbarInner { padding: 0 var(--av2-space-7); gap: var(--av2-space-4); }
   .topbar .brand { font-size: var(--av2-fs-18); }
   .menuButton,

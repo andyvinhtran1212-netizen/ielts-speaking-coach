@@ -142,6 +142,47 @@ describe('/enroll/[orderCode] screen 2 (awaiting_transfer)', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Đã ghi nhận, đang chờ xác nhận' })).toBeTruthy();
   });
 
+  it('after "Tôi đã chuyển khoản" focus goes to the new heading; a failed send leaves it on the button', async () => {
+    postErrors[`${ORDER_PATH}/report-transfer`] = apiError(503, null);
+    await mount();
+    const button = screen.getByRole('button', { name: 'Tôi đã chuyển khoản' });
+    button.focus();
+    await act(async () => { fireEvent.click(button); });
+    await settle();
+    expect(screen.getByText('Chưa gửi được. Thử lại.')).toBeTruthy();
+    expect(document.activeElement).toBe(button);
+
+    delete postErrors[`${ORDER_PATH}/report-transfer`];
+    replies[`${ORDER_PATH}/report-transfer`] = { order: order({ status: 'transfer_reported', transfer_reported_at: '2026-11-23T06:00:00Z' }), late: false };
+    await act(async () => { fireEvent.click(button); });
+    await settle();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Đã ghi nhận, đang chờ xác nhận' }));
+  });
+
+  it('after a cancel focus goes to the heading of the cancelled order', async () => {
+    replies[`${ORDER_PATH}/cancel`] = { order: order({ status: 'cancelled', cancel_reason: 'learner', cancelled_at: '2026-11-23T08:00:00Z' }) };
+    await mount();
+    const button = screen.getByRole('button', { name: 'Huỷ đơn này' });
+    button.focus();
+    fireEvent.click(button);
+    await act(async () => { fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Huỷ đơn' })); });
+    await settle();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: `Đơn ${CODE} đã huỷ` }));
+  });
+
+  it('opening the page does not move focus to the heading', async () => {
+    await mount();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('the note under "Tôi đã chuyển khoản" describes that button and comes before "Huỷ đơn này"', async () => {
+    await mount();
+    const report = screen.getByRole('button', { name: 'Tôi đã chuyển khoản' });
+    const note = screen.getByText(/^Bấm sau khi ngân hàng báo thành công/);
+    expect(report.getAttribute('aria-describedby')).toBe(note.id);
+    expect(note.compareDocumentPosition(screen.getByRole('button', { name: 'Huỷ đơn này' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('no transfer settings: a notice instead of the block, and the report button is off', async () => {
     current = order({ transfer: null });
     await mount();
@@ -369,7 +410,9 @@ describe('/enroll/[orderCode] screen 4 (confirmed)', () => {
     courses = { items: [{ product_slug: 'writing-6', credits: { carry_balance: 7, carry_expires_at: '2026-12-30T16:59:59Z' } }] };
     await mount();
     expect(screen.getByText('hết ngày 21/02/2027')).toBeTruthy();
-    expect(screen.getByText(/40 lượt · cộng vào số lượt bạn đang có; Writing và Speaking dùng chung/)).toBeTruthy();
+    // Item 447: credits work only for the skills in the course (Terms 3.1).
+    expect(screen.getByText(/40 lượt · cộng vào số lượt bạn đang có; dùng cho kỹ năng có trong khoá này/)).toBeTruthy();
+    expect(document.body.textContent).not.toContain('dùng chung');
     expect(screen.getByText('Chuyển từ kỳ trước: 7 lượt, dùng đến 30/12/2026')).toBeTruthy();
     expect(screen.getByText(/Đã kích hoạt\. Mở luôn phần luyện Reading, Listening, ngữ pháp và từ vựng/)).toBeTruthy();
     // Intentional D-150 contract update: "Bắt đầu học" now includes `?product=<slug>`.

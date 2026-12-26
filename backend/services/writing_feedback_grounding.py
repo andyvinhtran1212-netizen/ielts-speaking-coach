@@ -22,9 +22,11 @@ sentences from improvedEssay, rewrites, suggestions, the task prompt, calibratio
 examples or previous essays as language the learner used in this essay.
 Every original/context excerpt must be copied from the current essay. In
 criteria feedback, summary and strengths, quote actual essay excerpts whenever
-you attribute a word or construction to the learner; do not evade this rule by
-removing quotation marks. Keep proposed new language explicitly labelled as a
-suggestion, separate from observations about what the learner wrote. New words
+you attribute a word or construction to the learner. Never credit the learner
+with wording that is absent from the essay, with or without quotation marks.
+Keep proposed new language explicitly labelled as a suggestion, separate from
+observations about what the learner wrote, and write it WITHOUT quotation marks
+in every prose field. New words
 are welcome in suggestions and rewrites; they are not evidence for band scores.
 Before output, verify each citation against the original essay and reassess any
 claim or score that relied on language you generated yourself.
@@ -33,8 +35,10 @@ character-for-character from one contiguous stretch of the essay, keeping the
 learner's own spelling, grammar errors and verb forms: do not correct, inflect,
 shorten, join or add words (no added subject such as "it"). Only essay excerpts
 go inside quotation marks: do not quote the task prompt, a paraphrase or
-Vietnamese summary of the learner's idea, a term or concept the learner did not
-use, or a sentence pattern presented as if it were the learner's wording.
+Vietnamese summary of the learner's idea, a corrected form, the name of an error
+or grammar term, an excerpt from an earlier essay, a structure the learner has
+not used, a term or concept the learner did not use, or a sentence pattern.
+Mention those in plain words without quotation marks.
 This never discourages reporting errors: a mistakeAnalysis "original" is meant
 to contain the learner's faulty wording, so quote a sentence with errors
 exactly as written and put the correction only in "suggestion".
@@ -505,12 +509,17 @@ class UngroundedWritingFeedbackError(ValueError):
             "essay, but they are absent (JSON path: excerpt as written):\n" + lines
             + "\nFix exactly these citations. Copy each excerpt character-for-character "
             "from one stretch of the essay, keeping the learner's own spelling, errors "
-            "and verb forms; never correct, inflect, shorten or add words. If it is not "
-            "the learner's wording (task question, paraphrase, Vietnamese summary, term "
-            "or pattern), do not present it as an essay quote. Regenerate the complete "
-            "requested JSON using only the original essay as evidence. Reassess affected "
-            "claims and scores; do not merely remove quotation marks or substitute a "
-            "made-up excerpt. Keep genuinely new language only in clearly labelled "
+            "and verb forms; never correct, inflect, shorten or add words. Decide which "
+            "case each one is. (a) The sentence does NOT say the learner wrote it: a "
+            "suggested word, corrected form, error name, grammar term or pattern, "
+            "structure the learner has not used, task question, paraphrase or earlier "
+            "essay. Keep the point and rewrite it without quotation marks. (b) The "
+            "sentence says or implies the learner wrote it: replace it with a real "
+            "excerpt or delete the claim; removing the quotation marks is not a fix, "
+            "and never substitute a made-up excerpt. Check every other prose field for "
+            "the same problem. Regenerate the complete requested JSON using only the "
+            "original essay as evidence, and reassess any claim or score that relied on "
+            "case (b). Keep genuinely new language only in clearly labelled "
             "suggestions/rewrites."
         )
 

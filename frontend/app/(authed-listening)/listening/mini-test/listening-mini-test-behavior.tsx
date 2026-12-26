@@ -13,6 +13,7 @@ import { listeningResumeCardCopy } from '@/lib/listening-resume-card.mjs';
 import { miniLessonTitle } from '@/lib/next-library-item.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
+import { AttemptsHistoryNotice, LISTENING_HISTORY_UNAVAILABLE_CTA, attemptsLookupFailedFor, noteAttemptsLookup, withoutAttemptHistory } from '../attempts-history-notice';
 import { ListeningMiniTestShell } from './page-shell';
 
 const PAGE_LIMIT = 100;
@@ -32,9 +33,10 @@ interface RawListeningTest {
   user_attempt_count?: unknown;
   user_submitted_attempt_count?: unknown;
   user_has_resumable_attempt?: unknown;
+  user_latest_attempt_id?: unknown;
 }
 
-interface ListeningMiniTest {
+export interface ListeningMiniTest {
   key: string;
   id: string;
   catalogId: string;
@@ -48,11 +50,12 @@ interface ListeningMiniTest {
   attemptCount: number;
   submittedAttemptCount: number;
   hasResumableAttempt: boolean;
+  latestAttemptId: string | null;
 }
 
 type LoadState =
   | { status: 'loading' }
-  | { status: 'ready'; tests: ListeningMiniTest[] }
+  | { status: 'ready'; tests: ListeningMiniTest[]; historyUnavailable: boolean }
   | { status: 'error' };
 
 function textValue(value: unknown): string {
@@ -79,7 +82,7 @@ function themeSummary(value: unknown): string {
     .join(' · ');
 }
 
-function normalizeTests(items: unknown[]): ListeningMiniTest[] {
+export function normalizeTests(items: unknown[]): ListeningMiniTest[] {
   return items.flatMap((value, index) => {
     const raw: RawListeningTest = value && typeof value === 'object' ? value : {};
     const id = textValue(raw.id);
@@ -105,11 +108,12 @@ function normalizeTests(items: unknown[]): ListeningMiniTest[] {
       attemptCount: nonNegativeInteger(raw.user_attempt_count),
       submittedAttemptCount: nonNegativeInteger(raw.user_submitted_attempt_count),
       hasResumableAttempt: raw.user_has_resumable_attempt === true,
+      latestAttemptId: textValue(raw.user_latest_attempt_id) || null,
     }];
   }).sort((a, b) => a.catalogId.localeCompare(b.catalogId, 'en', { numeric: true, sensitivity: 'base' }) || a.id.localeCompare(b.id));
 }
 
-async function fetchAllMiniTests(signal: AbortSignal): Promise<unknown[]> {
+export async function fetchAllMiniTests(signal: AbortSignal): Promise<unknown[]> {
   const all: unknown[] = [];
   let offset = 0;
   for (let page = 0; page < MAX_PAGES; page += 1) {
@@ -123,6 +127,8 @@ async function fetchAllMiniTests(signal: AbortSignal): Promise<unknown[]> {
       : null;
     const pageItems = Array.isArray(items) ? items : [];
     all.push(...pageItems);
+    // One page without history makes the whole list unknown until the page is reloaded.
+    noteAttemptsLookup(signal, payload);
     if (pageItems.length < PAGE_LIMIT) return all;
     offset += PAGE_LIMIT;
   }
@@ -170,8 +176,9 @@ function ListeningMiniTestLibrary({ accountKey }: { accountKey: string | null })
 
       try {
         const items = await fetchAllMiniTests(controller.signal);
+        const historyUnavailable = attemptsLookupFailedFor(controller.signal);
         if (disposed) return;
-        setState({ status: 'ready', tests: normalizeTests(items) });
+        setState({ status: 'ready', tests: normalizeTests(withoutAttemptHistory(items, historyUnavailable)), historyUnavailable });
       } catch (caught: unknown) {
         if (disposed || (caught instanceof DOMException && caught.name === 'AbortError')) return;
         setState({ status: 'error' });
@@ -185,8 +192,9 @@ function ListeningMiniTestLibrary({ accountKey }: { accountKey: string | null })
   }, [accountKey, retryToken]);
 
   const tests = state.status === 'ready' ? state.tests : [];
+  const historyUnavailable = state.status === 'ready' && state.historyUnavailable;
   const doneCount = tests.filter((test) => test.submittedAttemptCount > 0).length;
-  const filteredTests = tests.filter((test) => {
+  const filteredTests = historyUnavailable ? tests : tests.filter((test) => {
     const submitted = test.submittedAttemptCount > 0;
     if (filter === 'done') return submitted;
     if (filter === 'new') return !submitted;
@@ -196,7 +204,7 @@ function ListeningMiniTestLibrary({ accountKey }: { accountKey: string | null })
 
   return (
     <ListeningMiniTestShell
-      doneCount={ready ? doneCount : null}
+      doneCount={ready && !historyUnavailable ? doneCount : null}
       newCount={ready ? tests.length - doneCount : null}
       totalCount={ready ? tests.length : null}
     >
@@ -222,7 +230,7 @@ function ListeningMiniTestLibrary({ accountKey }: { accountKey: string | null })
               <p className="eyebrow">THƯ VIỆN MINI TEST</p>
               <h2 id="lt-library-title">Chọn bài để bắt đầu</h2>
             </div>
-            <div className="lt-filter" role="group" aria-label="Lọc mini test">
+            {historyUnavailable ? null : <div className="lt-filter" role="group" aria-label="Lọc mini test">
               {([
                 ['all', 'Tất cả'],
                 ['new', 'Chưa làm'],
@@ -239,8 +247,9 @@ function ListeningMiniTestLibrary({ accountKey }: { accountKey: string | null })
                   {label}
                 </button>
               ))}
-            </div>
+            </div>}
           </div>
+          {historyUnavailable ? <AttemptsHistoryNotice /> : null}
           <p className="lt-visible-count" id="lt-visible-count" aria-live="polite">
             {filteredTests.length} bài
           </p>
@@ -267,9 +276,11 @@ function ListeningMiniTestLibrary({ accountKey }: { accountKey: string | null })
                 >
                   <div className="lt-card__head">
                     <div className="lt-card-code">MINI TEST</div>
-                    <span className={`lt-card-status${!resumable && attempted ? ' is-done' : ''}`}>
-                      {cardCopy.statusLabel}
-                    </span>
+                    {historyUnavailable ? null : (
+                      <span className={`lt-card-status${!resumable && attempted ? ' is-done' : ''}`}>
+                        {cardCopy.statusLabel}
+                      </span>
+                    )}
                   </div>
                   <div className="lt-card-title">{test.title}</div>
                   {itemFact ? (
@@ -289,7 +300,7 @@ function ListeningMiniTestLibrary({ accountKey }: { accountKey: string | null })
                     {cardCopy.resumeHint ? <span>{cardCopy.resumeHint}</span> : null}
                     {test.submittedAttemptCount > 0 ? (
                       <span>Đã làm: <strong>{test.submittedAttemptCount}</strong> lần</span>
-                    ) : !cardCopy.resumeHint ? (
+                    ) : !cardCopy.resumeHint && !historyUnavailable ? (
                       <span>Chưa làm</span>
                     ) : null}
                   </div>
@@ -298,7 +309,7 @@ function ListeningMiniTestLibrary({ accountKey }: { accountKey: string | null })
                       className={attempted && !resumable ? 'lt-card-cta secondary' : 'lt-card-cta'}
                       href={admitCorePlayer('listening_test', { id: test.id, from: 'mini' })}
                     >
-                      {resumable ? cardCopy.ctaLabel : <>{attempted ? 'Làm lại' : 'Bắt đầu'}</>} <span aria-hidden="true">→</span>
+                      {historyUnavailable ? LISTENING_HISTORY_UNAVAILABLE_CTA : resumable ? cardCopy.ctaLabel : <>{attempted ? 'Làm lại' : 'Bắt đầu'}</>} <span aria-hidden="true">→</span>
                     </a>
                     <a
                       className="lt-card-cta secondary"

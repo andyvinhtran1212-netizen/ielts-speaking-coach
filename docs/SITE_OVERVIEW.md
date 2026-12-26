@@ -24,7 +24,7 @@
 
 | Module | What it is |
 |---|---|
-| **Speaking** | The original core. Topic library (Part 1/2/3), in-browser recording → Whisper STT → Claude band grading + per-criterion feedback + grammar recommendations; single-question and full 3-part test; Azure pronunciation. Daily cap 24 sessions/account (admins bypass). |
+| **Speaking** | The original core. Topic library (Part 1/2/3), in-browser recording → Whisper STT → Claude band grading + per-criterion feedback + grammar recommendations; single-question and full 3-part test; Azure pronunciation. No daily session cap by default (`MAX_SESSIONS_PER_USER_PER_DAY=0`); gradings are capped at 200/account/day. |
 | **Writing** | Essay practice graded by Gemini (5 levels × 3 tiers); student queue + result; instructor-grade workflow, prompts library, assignments, cohorts, tips, regrade requests. Task-1 images via Cloudinary. Export `.docx`. |
 | **Listening** | Audio comprehension: dictation, gist, true/false, MCQ, mini-test, Cambridge full tests; AI-rendered audio (ElevenLabs) + map images; browse + analytics. |
 | **Reading** | Three libraries — **L1 vocab** passages (glossary + translation + grammar toggle), **L2 skill** exercises (same + skill focus), **L3 full tests** (3 passages, ~40 Qs, auto-graded, band estimate, skill breakdown, rich solution / chữa-bài). Access control: per-test password **lock**, time-limited **share links**, and **anonymous** take via share link. |
@@ -84,7 +84,7 @@ to `/`; the historical source file is not a separately served marketing page.
 | Page | Audience | Purpose · operation |
 |---|---|---|
 | `/home` | student | Multi-skill hub; links to each skill. Pulls home summary (`/api/student/*`). |
-| `/speaking` | student | Speaking dashboard — session history + create new (`POST /sessions`, daily cap 24). |
+| `/speaking` | student | Speaking dashboard — session history + create new (`POST /sessions`). |
 | `/practice/session` | student | Recording state machine; submit audio → `POST /sessions/{id}/responses` (`grading.py`: Whisper + Claude). Full-test chains 3 sessions. |
 | `/result` | student | Single-question speaking result (band + feedback panels + audio replay). |
 | `/speaking/full-test/result` | student | Full 3-part test result; band aggregation at `PATCH /sessions/{id}/complete`. Old `/full-test-result` 307s here (LEARNERNAV-0062). |

@@ -800,3 +800,12 @@ def test_delivered_practice_essays_still_feed_every_history_block():
         assert get_recurring_patterns("student-uuid")["essays_analyzed"] == 5
         assert get_sentence_structure_history("student-uuid")["essays_analyzed"] == 5
         assert get_band_trajectory("student-uuid")["essays_analyzed"] == 5
+
+
+def test_observation_quote_rule_is_sent_only_with_sentence_structure_history():
+    ss = {"common_issues": [], "complexity_indicator": "balanced", "essays_analyzed": 5}
+    rule = "Ngoặc kép ở ô này chỉ dùng cho chữ chép nguyên văn"
+    assert rule in format_history_for_prompt(None, None, ss)
+    patterns = {"essays_analyzed": 5, "patterns": [
+        {"mistakeType": "Article", "count": 2, "examples": ["a apple"], "criterion": "GRA"}]}
+    assert rule not in format_history_for_prompt(patterns)

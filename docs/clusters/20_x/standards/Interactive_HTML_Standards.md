@@ -2,7 +2,7 @@
 
 Tài liệu chuẩn **BẮT BUỘC** cho mọi file `IELTS_Reading_Test_NN_Interactive.html`. Mục tiêu: (1) bám sát giao diện CD-IELTS thật của British Council/IDP, (2) thống nhất thiết kế giữa 50+ đề, (3) sẵn sàng scale — đổi đề chỉ bằng việc thay khối dữ liệu nhúng.
 
-Bộ tài liệu phụ thuộc: `Production_Standards.md` (chuẩn nội dung đề) + JSON nguồn trong `01_Tests/`. File tham chiếu mẫu (gold reference): **`IELTS_Reading_Test_01_Interactive.html`** — đã đạt cả 5 trục đánh giá ≥9/10.
+Bộ tài liệu phụ thuộc: `Production_Standards.md` (chuẩn nội dung đề) + JSON nguồn trong `01_Tests/`. File tham chiếu mẫu (gold reference): **`IELTS_Reading_Test_01_Interactive.html`** (tệp này chứa đề thật nên nằm ở kho nội dung riêng tư, xem `docs/PRIVATE_CONTENT.md`) — đã đạt cả 5 trục đánh giá ≥9/10.
 
 **Version:** v1.1 · Last updated: 2026-05-29 (thêm §2A hiển thị chi tiết 14 dạng câu + §3A palette/chuyển passage/báo giờ/phản ứng trang)
 

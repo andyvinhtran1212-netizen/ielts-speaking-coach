@@ -4,7 +4,6 @@ import asyncio
 from copy import deepcopy
 from datetime import datetime, timezone
 import json
-from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID
 from fastapi import FastAPI, HTTPException
@@ -13,14 +12,15 @@ import pytest
 from models.listening_source_collection import SOURCE_CONTRACT, SOURCE_PROGRAMME
 from routers import listening as router
 from services.listening_test_grader import grade_report_only_attempt
+from tests import listening_source_samples as samples
 
-NATIVE = json.loads((Path(__file__).parent / 'fixtures/listening_source_round1/native-multi-gap-excerpts.json').read_text())
+NATIVE_ITEMS = samples.multi_gap_items()
 ATTEMPT = UUID('00000000-0000-0000-0000-000000001234')
 
 
 def native_payload():
     questions, protected, answers = [], {}, []
-    for q_num, item in enumerate(NATIVE['items'], 1):
+    for q_num, item in enumerate(NATIVE_ITEMS, 1):
         response = item['response']
         questions.append({'q_num': q_num, 'source_item_id': item['item_id'],
             'source_display_number': item['source_display_number'], 'prompt': response['prompt'],
@@ -131,8 +131,7 @@ def request(boundary, method, suffix):
 
 
 def test_twelve_native_positions_twenty_five_fields_in_serialized_review_and_reveal(boundary):
-    assert NATIVE['source_manifest_sha256'] == '29819c11a65c71762d7912c919c459df306ed61209a36311a8e23c0d21f83841'
-    assert len(NATIVE['items']) == 12 and sum(len(i['response']['fields']) for i in NATIVE['items']) == 25
+    assert len(NATIVE_ITEMS) == 12 and sum(len(i['response']['fields']) for i in NATIVE_ITEMS) == 25
     _app, db = boundary
     response = request(boundary, 'GET', 'review')
     assert response.status_code == 200
@@ -140,7 +139,7 @@ def test_twelve_native_positions_twenty_five_fields_in_serialized_review_and_rev
     assert body['audio_granularity'] == 'whole_day'
     assert body['replay_policy'] == 'allowed' and body['audio_url'] == '/signed-covered-source.mp3'
     assert len(body['review']) == 12
-    for q_num, (item, row) in enumerate(zip(NATIVE['items'], body['review']), 1):
+    for q_num, (item, row) in enumerate(zip(NATIVE_ITEMS, body['review']), 1):
         fields = item['response']['fields']
         assert row['fields'] == fields and row['source_item_id'] == item['item_id']
         assert row['audio_window'] is None
@@ -154,7 +153,7 @@ def test_twelve_native_positions_twenty_five_fields_in_serialized_review_and_rev
     guided = request(boundary, 'GET', 'guided-state')
     assert guided.status_code == 200
     assert [r['q_num'] for r in guided.json()['items']] == [1]
-    assert guided.json()['items'][0]['fields'] == NATIVE['items'][0]['response']['fields']
+    assert guided.json()['items'][0]['fields'] == NATIVE_ITEMS[0]['response']['fields']
     assert guided.json()['items'][0]['audio_granularity'] == 'whole_day'
     for table in ['listening_content', 'listening_exercises']:
         assert any(query['table'] == table and ('eq', 'status', 'published') in query['filters'] for query in db.queries)

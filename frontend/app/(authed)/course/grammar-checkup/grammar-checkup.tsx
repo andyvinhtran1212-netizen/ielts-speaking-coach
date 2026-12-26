@@ -1,17 +1,18 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { primaryReportWikiTarget } from '@/lib/grammar-checkup-review-links.mjs';
 import { grammarLessonSourcesText } from '@/lib/learning-labels.mjs';
 import type { ApiGetJson, ApiPostJson } from '@/lib/openapi-contract';
+import { LastCheckupAccount } from './last-account';
 
 type Session = ApiGetJson<'/api/grammar/diagnostics/sessions/{session_id}'>;
 type NextResponse = ApiPostJson<'/api/grammar/diagnostics/sessions/{session_id}/next'>;
 type Item = NonNullable<NextResponse['item']>;
 type AnswerResponse = ApiPostJson<'/api/grammar/diagnostics/sessions/{session_id}/responses'>;
-type Report = ApiGetJson<'/api/grammar/diagnostics/sessions/{session_id}/report'>;
+export type Report = ApiGetJson<'/api/grammar/diagnostics/sessions/{session_id}/report'>;
 type Availability = ApiGetJson<'/api/grammar/diagnostics/availability'>;
 
 function messageOf(caught: unknown) {
@@ -19,7 +20,8 @@ function messageOf(caught: unknown) {
   return String(caught || 'Có lỗi xảy ra.');
 }
 
-export function GrammarCheckup() {
+/** The whole check-up run (boot, start, answer, report), for both trees. */
+export function useGrammarCheckup() {
   const router = useRouter();
   const search = useSearchParams();
   const assignmentItem = search?.get('assignment_item') || '';
@@ -44,8 +46,10 @@ export function GrammarCheckup() {
   // still in flight for the previous one.
   const account = status === 'signed-in' ? user?.id || '' : '';
   const bootedFor = useRef('');
+  const lastAccount = useContext(LastCheckupAccount);
   const generation = useRef(0);
   const [owner, setOwner] = useState('');
+  const [bootVersion, setBootVersion] = useState(0);
 
   // U-03: fail closed for signed-out visitors (ADR-011) — replace() like
   // /profile so Back cannot restore the private shell.
@@ -82,8 +86,10 @@ export function GrammarCheckup() {
     // window.api. A direct load used to call window.api.get before the script
     // arrived and showed "Cannot read properties of undefined (reading 'get')".
     if (!account || bootedFor.current === account) return;
-    const switched = bootedFor.current !== '';
+    const previous = bootedFor.current || lastAccount?.current || '';
+    const switched = previous !== '' && previous !== account;
     bootedFor.current = account;
+    if (lastAccount) lastAccount.current = account;
     const gen = ++generation.current;
     setOwner(account);
     // A session id in the URL belongs to the previous account.
@@ -115,7 +121,7 @@ export function GrammarCheckup() {
         setPhase(availability.assigned_only ? 'assigned-only' : 'setup');
       } catch (caught) { if (gen === generation.current) { setError(messageOf(caught)); setPhase('error'); } }
     })();
-  }, [account, assignmentItem, enterSession, requestedSession, requestedView, router, showReport]);
+  }, [account, assignmentItem, bootVersion, enterSession, lastAccount, requestedSession, requestedView, router, showReport]);
 
   const start = async () => {
     if (busy) return;
@@ -152,9 +158,28 @@ export function GrammarCheckup() {
     finally { if (gen === generation.current) setBusy(false); }
   };
 
-  // Until signed in, render only the neutral loading state: no error box or
-  // setup screen may flash before the signed-out redirect (U-03 / G-01).
-  if (status !== 'signed-in' || owner !== account || phase === 'loading') return <main className="gd-shell"><div className="gd-empty">Đang mở Grammar Check-up…</div></main>;
+  /** Opens the same link again after a failed boot. */
+  const retry = () => {
+    bootedFor.current = '';
+    setPhase('loading'); setError(''); setBootVersion((value) => value + 1);
+  };
+
+  return {
+    // Until signed in, only the neutral loading state: no error box or setup
+    // screen may flash before the signed-out redirect (U-03 / G-01).
+    phase: status !== 'signed-in' || owner !== account ? 'loading' as const : phase,
+    session, item, report, selected, setSelected, busy, error,
+    mode, setMode, module, setModule, length, setLength, start, answer, retry,
+  };
+}
+
+export function GrammarCheckup() {
+  const {
+    phase, session, item, report, selected, setSelected, busy, error,
+    mode, setMode, module, setModule, length, setLength, start, answer,
+  } = useGrammarCheckup();
+
+  if (phase === 'loading') return <main className="gd-shell"><div className="gd-empty">Đang mở Grammar Check-up…</div></main>;
   if (phase === 'error') return <main className="gd-shell"><div className="gd-empty gd-error" role="alert"><strong>Không mở được Grammar Check-up.</strong><p>{error}</p><a className="av-button av-button-secondary" href="/course/assigned">Quay lại Lớp học</a></div></main>;
   if (phase === 'assigned-only') return <main className="gd-shell"><div className="gd-empty"><strong>Grammar Check-up đang ở giai đoạn giao qua lớp.</strong><p>Hãy mở bài Grammar giáo viên đã giao trong Lớp học. Chế độ tự luyện công khai sẽ được mở ở một đợt riêng sau khi hoàn tất đánh giá thực tế.</p><a className="av-button av-button-primary" href="/course/assigned">Mở Lớp học</a></div></main>;
 

@@ -36,10 +36,10 @@ const PAGE_SPEC = {
   '/admin/students': { active: 'classes', sheets: ['/css/admin-classes-next.css', '/css/admin-students-next.css'] },
   '/admin/classes': { active: 'classes', sheets: ['/css/admin-classes-next.css', '/css/admin-class-detail-next.css', '/css/admin-class-homework-next.css', '/css/admin-class-submissions-next.css', '/css/admin-class-student-work-next.css'] },
   '/admin/instructors': { active: 'instructors', sheets: ['/css/admin-instructors-next.css'] },
-  '/admin/grammar': { active: 'grammar', sheets: ['/css/admin-grammar-hub-next.css'] },
-  '/admin/grammar/analytics': { active: 'grammar', sheets: ['/css/admin-grammar-analytics-next.css'] },
-  '/admin/grammar/articles': { active: 'grammar', sheets: ['/css/admin-grammar-articles-next.css'] },
-  '/admin/grammar/recommend-test': { active: 'grammar', sheets: ['/css/admin-grammar-recommend-next.css'] },
+  '/admin/grammar': { active: 'grammar', sheets: [] },
+  '/admin/grammar/analytics': { active: 'grammar', sheets: [] },
+  '/admin/grammar/articles': { active: 'grammar', sheets: [] },
+  '/admin/grammar/recommend-test': { active: 'grammar', sheets: [] },
   '/admin/vocab': { active: 'vocab', sheets: ['/css/admin-vocab-next.css', '/css/vocabulary-workspace.css'] },
   '/admin/speaking': { active: 'speaking', sheets: ['/css/admin-speaking-hub-next.css'] },
   '/admin/speaking/sessions': { active: 'speaking', sheets: ['/css/admin-speaking-sessions-next.css'] },
@@ -79,6 +79,25 @@ const CLIENT_SHOTS = new Set(['/admin/feedback → /admin', '/admin/feedback →
   '/admin/mock-live → /admin/mock-reviews?mock_exam_id=00000000-0000-4000-8000-0000000000e1', '/admin/mock-reviews?mock_exam_id=00000000-0000-4000-8000-0000000000e1 → /admin/mock-exams',
   '/admin/feedback → /admin/mock-tests', '/admin/feedback → /admin/writing', '/admin/feedback → /admin/writing/new',
   '/admin/mock-exams → /admin/mock-tests', '/admin/writing → /admin/writing/new']);
+
+// Which ordered pairs to walk. `core` (default) is the union of three groups:
+// a ring over PAGES, so every page is left once and entered once; every pair
+// that shares a page sheet, where one page's cascade can leak into the other;
+// and the CLIENT_SHOTS pairs. `full` walks all n×(n-1) pairs. CI uses `core`
+// only on PRs that touch no (authed-admin) layout and not this script; staging
+// and main pushes, nightly and manual runs use `full` (see the `admin_pairs`
+// filter in next-native-browser.yml).
+const PAIR_MODE = process.env.ADMIN_ROUTE_GROUP_PAIRS || 'core';
+if (!['core', 'full'].includes(PAIR_MODE)) throw new Error(`ADMIN_ROUTE_GROUP_PAIRS must be core or full, got "${PAIR_MODE}"`);
+const pairLabel = (from, to) => `${from} → ${to}`;
+const ALL_PAIRS = PAGES.flatMap((from) => PAGES.filter((to) => to !== from).map((to) => [from, to]));
+const PAIR_GROUPS = {
+  'vòng': new Set(PAGES.map((from, i) => pairLabel(from, PAGES[(i + 1) % PAGES.length]))),
+  'chung stylesheet': new Set(ALL_PAIRS.filter(([from, to]) => PAGE_SPEC[from].sheets.some((sheet) => PAGE_SPEC[to].sheets.includes(sheet))).map(([from, to]) => pairLabel(from, to))),
+  'chụp ảnh': CLIENT_SHOTS,
+};
+const pairReasons = (label) => Object.keys(PAIR_GROUPS).filter((group) => PAIR_GROUPS[group].has(label));
+const PAIRS = PAIR_MODE === 'full' ? ALL_PAIRS : ALL_PAIRS.filter(([from, to]) => pairReasons(pairLabel(from, to)).length > 0);
 
 const results = [];
 const check = (name, ok, detail = '') => { results.push({ name, ok }); console.log(`  ${ok ? '✓' : '✗'} ${name}${detail ? ` — ${detail}` : ''}`); };
@@ -164,34 +183,41 @@ try {
     if (listed) check(`${url} tải trực tiếp: sidebar chọn đúng mục`, direct[url].activeNav?.split(',').includes(url), direct[url].activeNav ?? 'no chrome');
   }
 
-  // Client navigations inside the same parent group, every ordered pair.
-  for (const from of PAGES) {
-    for (const to of PAGES) {
-      if (from === to) continue;
-      await page.goto(`${BASE}${from}`, { waitUntil: 'domcontentloaded' });
-      await settle(page, from);
-      await page.evaluate(() => { window.__adminRouteGroupMarker = 'same-document'; });
-      // Sidebar click goes through ChromeNavigationBridge → router.push; a page
-      // without a visible sidebar entry is opened with the same App Router call.
-      const link = page.locator(`aver-admin-chrome a.nav-item[href="${to}"]`);
-      // A sub-item of a collapsed sidebar section is in the DOM but hidden.
-      if (await link.count() && await link.first().isVisible()) await link.first().click();
-      else await page.evaluate((href) => window.next.router.push(href), to);
-      await settle(page, to);
-      const sameDocument = await page.evaluate(() => window.__adminRouteGroupMarker === 'same-document');
-      const after = await snapshot(page);
-      const label = `${from} → ${to}`;
-      check(`${label}: điều hướng phía client (không tải lại trang)`, sameDocument);
-      // The new page's own cascade must be intact: every sheet of the direct
-      // load, in the same relative order, before anything left behind.
-      check(`${label}: đủ stylesheet của trang mới, đúng thứ tự`, JSON.stringify(after.sheets.slice(0, direct[to].sheets.length)) === JSON.stringify(direct[to].sheets), after.sheets.join(' '));
-      check(`${label}: không nhân đôi 4 sheet nền`, baseSheetsOnce(after.sheets), BASE_SHEETS.map((href) => `${href.split('/').at(-1)}×${after.sheets.filter((s) => s === href).length}`).join(' '));
-      observe(`${label}: stylesheet trong DOM giống hệt tải trực tiếp (FR-005)`, JSON.stringify(after.sheets) === JSON.stringify(direct[to].sheets), after.sheets.slice(direct[to].sheets.length).join(' ') || 'không dư');
-      check(`${label}: class <body> giống tải trực tiếp`, after.bodyClass === direct[to].bodyClass, after.bodyClass);
-      check(`${label}: sidebar chọn giống tải trực tiếp`, after.activeNav === direct[to].activeNav, after.activeNav ?? 'no chrome');
-      if (CLIENT_SHOTS.has(label)) await shot(page, `client${from.replaceAll('/', '_')}_to${to.replaceAll('/', '_')}`);
-    }
+  // Client navigations inside the same parent group.
+  console.log(`\nChế độ cặp trang: ${PAIR_MODE}; ${Object.entries(PAIR_GROUPS).map(([group, labels]) => `${group} ${labels.size}`).join(', ')}; đi ${PAIRS.length}/${ALL_PAIRS.length} cặp`);
+  if (PAIR_MODE === 'core') for (const [from, to] of PAIRS) console.log(`  ${pairLabel(from, to)} (${pairReasons(pairLabel(from, to)).join(', ')})`);
+  const left = new Set();
+  const entered = new Set();
+  const walked = new Set();
+  for (const [from, to] of PAIRS) {
+    await page.goto(`${BASE}${from}`, { waitUntil: 'domcontentloaded' });
+    await settle(page, from);
+    await page.evaluate(() => { window.__adminRouteGroupMarker = 'same-document'; });
+    // Sidebar click goes through ChromeNavigationBridge → router.push; a page
+    // without a visible sidebar entry is opened with the same App Router call.
+    const link = page.locator(`aver-admin-chrome a.nav-item[href="${to}"]`);
+    // A sub-item of a collapsed sidebar section is in the DOM but hidden.
+    if (await link.count() && await link.first().isVisible()) await link.first().click();
+    else await page.evaluate((href) => window.next.router.push(href), to);
+    await settle(page, to);
+    const sameDocument = await page.evaluate(() => window.__adminRouteGroupMarker === 'same-document');
+    const after = await snapshot(page);
+    const label = pairLabel(from, to);
+    check(`${label}: điều hướng phía client (không tải lại trang)`, sameDocument);
+    // The new page's own cascade must be intact: every sheet of the direct
+    // load, in the same relative order, before anything left behind.
+    check(`${label}: đủ stylesheet của trang mới, đúng thứ tự`, JSON.stringify(after.sheets.slice(0, direct[to].sheets.length)) === JSON.stringify(direct[to].sheets), after.sheets.join(' '));
+    check(`${label}: không nhân đôi 4 sheet nền`, baseSheetsOnce(after.sheets), BASE_SHEETS.map((href) => `${href.split('/').at(-1)}×${after.sheets.filter((s) => s === href).length}`).join(' '));
+    observe(`${label}: stylesheet trong DOM giống hệt tải trực tiếp (FR-005)`, JSON.stringify(after.sheets) === JSON.stringify(direct[to].sheets), after.sheets.slice(direct[to].sheets.length).join(' ') || 'không dư');
+    check(`${label}: class <body> giống tải trực tiếp`, after.bodyClass === direct[to].bodyClass, after.bodyClass);
+    check(`${label}: sidebar chọn giống tải trực tiếp`, after.activeNav === direct[to].activeNav, after.activeNav ?? 'no chrome');
+    if (CLIENT_SHOTS.has(label)) await shot(page, `client${from.replaceAll('/', '_')}_to${to.replaceAll('/', '_')}`);
+    left.add(from);
+    entered.add(to);
+    walked.add(label);
   }
+  check('trang nào cũng có ít nhất một lần đi và một lần đến', PAGES.every((url) => left.has(url) && entered.has(url)), PAGES.filter((url) => !left.has(url) || !entered.has(url)).join(' '));
+  check('mọi cặp chụp ảnh đều được đi', [...CLIENT_SHOTS].every((label) => walked.has(label)), [...CLIENT_SHOTS].filter((label) => !walked.has(label)).join(' | '));
   await context.close();
 
   // Activation gate: an inactive staff account still lands on /login.

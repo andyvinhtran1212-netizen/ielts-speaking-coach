@@ -340,7 +340,9 @@ def test_real_keep_change_import_is_excluded_from_dictation(monkeypatch, self_ch
 
     # Exercise rows are the real importer's persistence output, with only the
     # foreign keys stamped as the import route does. No remote database needed.
-    assert section["transcript"]
+    # This synthetic package ships no transcript; give the section real words so
+    # only the keep_change rule can empty it.
+    section["transcript"] = "Synthetic printed value."
     assert router._dictation_units(section)
     assert router._has_keep_change(db.tables["listening_exercises"])
     assert router._dictation_units_for_content(section) == []

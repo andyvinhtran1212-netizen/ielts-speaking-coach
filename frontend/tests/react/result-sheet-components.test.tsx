@@ -111,8 +111,10 @@ describe('ResultPendingReview', () => {
 
 describe('RetryCreditLine', () => {
   it('prints the FR-058 sentence', () => {
-    render(<RetryCreditLine units={1} balance={4} />);
-    expect(screen.getByText('Làm lại sẽ dùng 1 lượt chấm AI. Bạn còn 4 lượt, Writing và Speaking dùng chung.')).toBeTruthy();
+    const view = render(<RetryCreditLine units={1} balance={4} skillLabel="Writing" />);
+    expect(screen.getByText('Làm lại sẽ dùng 1 lượt chấm AI. Bạn còn 4 lượt chấm Writing.')).toBeTruthy();
+    view.rerender(<RetryCreditLine units={1} balance={4} />);
+    expect(screen.getByText('Làm lại sẽ dùng 1 lượt chấm AI. Bạn còn 4 lượt.')).toBeTruthy();
   });
 
   it.each([null, undefined])('renders nothing when the balance is %s', (balance) => {

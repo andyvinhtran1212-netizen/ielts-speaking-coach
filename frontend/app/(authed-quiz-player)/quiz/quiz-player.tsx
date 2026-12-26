@@ -718,6 +718,7 @@ export function QuizPlayer() {
         questionNo={questionNo}
         progress={progress}
         result={result}
+        cumulative={cumulative}
         reviewRows={reviewRows}
         review={Boolean(admissionRef.current?.review)}
         masteryRetained={masteryRetained}

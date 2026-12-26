@@ -55,5 +55,16 @@
   - Vitest `0066..0073` (`25/25` files, kèm `library-frame.test.tsx` = `26/26`, gồm `reading-exam-room*.test.tsx`): `458/458` passed (`452/452` cho riêng `0066..0073`).
   - `node --test` (`exam-room-*.test.mjs` + `writing-draft*.test.mjs`): `89/89` passed (`0` failed, `0` skipped).
   - Backend pytest (`tests/*abandon*`, `tests/*library*`, `tests/*learner_starter*`, gồm `test_reading_abandon_attempt.py`): `354 passed, 33 skipped` (`33` skip trong `test_library_schema.py` do chưa cấu hình PostgreSQL cục bộ).
+- Bổ sung 22/12/2026 (mục 501), trên bản build production cục bộ, API giả lập:
+  - Suite `reading-native`: cờ `reading` bật (`READING_EXAM_ROOM_FLAG=on`) `147` passed, `5` skipped; cờ tắt `143` passed, `5` skipped (chạy trước khi đổi nhãn "Part" thành "Passage" ở đầu cột câu hỏi của phòng mới). `verify-mock-exam-flow.mjs` `47/47`.
+  - Ca mới: gõ lúc mất mạng rồi tải lại; gõ trong lúc chờ lưu rồi rời trang; bắt đầu ở phòng cũ rồi làm tiếp ở phòng mới; thi thử khi `mock` tắt còn `reading` bật (mất mạng, hết giờ thì lưu câu cuối và nộp đúng một lần, rồi sang phần kế).
+  - Sửa một lỗi FR-014: phòng chưa ghi bản sao cục bộ khi `pagehide`, nên câu gõ lúc mất mạng bị mất khi tải lại. Bỏ bản sửa thì hai ca tải lại trượt.
+  - Sửa READING-ROOM-OPTIONS-GAP-1, phần cỡ chữ: lựa chọn Text size có tác dụng trở lại (16/17/19 px như phòng cũ), kể cả đề đủ 3 phần và thi thử. Nhãn có px cứng ở phòng cũ (hướng dẫn 16 px, số câu 14 px) giữ nguyên.
+  - FR-018, phần Note: chưa có trong phòng mới, để sau, chưa đạt.
+- Bổ sung 23/12/2026 (mục 560, READING-ROOM-NOTE-1), bản build production cục bộ, API giả lập:
+  - FR-018, phần Note: đã có trong phòng mới. `tests/react/reading-room-notes.test.tsx` và `tests/reading-native/exam-room-notes.spec.js` (1720, 1280, 768, 640, 390, 320, khung thi thử).
+  - Khác FR-032 gốc (30 ngày): tô chữ và ghi chú của phòng Reading ở trong phiên, xoá khi nộp; câu này đã thêm vào FR-032.
+  - Thiếu CSS Highlight API (Safari trước 17.2): vẫn ghi chú được, chỗ ghi chú có số nhỏ. Tô chữ bằng `<mark>` theo FR-030 chưa làm, là phần còn nợ từ trước.
+  - Chưa kiểm: chọn chữ và bàn phím trên iPhone thật, Safari, trình đọc màn hình, staging.
 - Staging SHA and checks: PENDING (chờ bật cờ `exam_room=on` cho `reading` và chạy `NT` trên staging).
 - Production verification: PENDING (chỉ sau khi anh Andy cho bật).

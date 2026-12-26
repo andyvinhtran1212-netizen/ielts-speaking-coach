@@ -142,6 +142,26 @@ export function promptBankTaskCounts(prompts) {
 }
 
 /**
+ * Turn the `task` value of a hub link into one of the bank's Task chips. The
+ * hub has a single "Task 1" card while the bank splits Academic and General, so
+ * `task1` picks the kind with more prompts (Academic on a tie). Anything
+ * unknown, or Task 1 with no prompts at all, shows every prompt.
+ *
+ * @param {string | null | undefined} value
+ * @param {{ task1_academic?: number; task1_general?: number }} taskCounts
+ * @returns {string}
+ */
+export function promptBankFilterFromUrl(value, taskCounts) {
+  if (typeof value !== 'string') return 'all';
+  if (TASK_KEYS.includes(value)) return value;
+  if (value !== 'task1') return 'all';
+  const academic = taskCounts?.task1_academic || 0;
+  const general = taskCounts?.task1_general || 0;
+  if (academic === 0 && general === 0) return 'all';
+  return general > academic ? 'task1_general' : 'task1_academic';
+}
+
+/**
  * Combine Task type, Topic, and Difficulty filters client-side.
  *
  * @template {{ task_type?: unknown; difficulty?: unknown; tags?: unknown }} T

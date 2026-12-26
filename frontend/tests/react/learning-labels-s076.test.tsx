@@ -263,7 +263,8 @@ describe('K-D52-S076 hides internal codes and uses Vietnamese labels across Gram
     cleanup();
     const resolvedUnitShell = await VocabUnitPage({ params: Promise.resolve({ unitSlug: 'mitigate' }) });
     render(resolvedUnitShell);
-    expect(screen.getByRole('link', { name: 'Từ điển từ vựng' }).getAttribute('href')).toBe('/vocabulary');
+    // The lesson page latches its tree first; without a profile it falls back to the old one.
+    expect((await screen.findByRole('link', { name: 'Từ điển từ vựng' })).getAttribute('href')).toBe('/vocabulary');
     expect(screen.getByRole('link', { name: '← Lộ trình từ vựng' }).getAttribute('href')).toBe('/vocabulary/learn');
     expect(document.body.textContent).not.toContain('Reference Wiki');
     expect(document.body.textContent).not.toContain('Vocab Curated');

@@ -20,6 +20,7 @@ related_pages:
 - present-continuous
 compare_with:
 - past-simple
+- present-perfect-continuous
 order: 4
 status: complete
 last_updated: 2026-12-10
@@ -35,6 +36,7 @@ writing_relevance: high
 next_articles:
 - past-simple
 - present-continuous
+- present-perfect-continuous
 pathways:
 - grammar-for-ielts-speaking
 - grammar-for-ielts-writing

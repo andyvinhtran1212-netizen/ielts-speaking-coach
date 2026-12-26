@@ -7,6 +7,7 @@ import {
   promptBankDifficulties,
   promptBankDifficultyLabel,
   promptBankFacetCounts,
+  promptBankFilterFromUrl,
   promptBankTaskCounts,
   promptBankTopics,
 } from '../lib/writing-prompt-bank-model.mjs';
@@ -111,4 +112,23 @@ test('promptBankFacetCounts counts each facet by the other two active filters in
   assert.equal(deadEnd.topics.work, 2);
   assert.deepEqual(deadEnd.difficulties, { all: 0, beginner: 0, intermediate: 0 });
   assert.deepEqual(deadEnd.taskTypes, { all: 2, task1_academic: 0, task1_general: 0, task2: 2 });
+});
+
+test('promptBankFilterFromUrl maps a hub link to one Task chip', () => {
+  const counts = (task1_academic, task1_general) => ({ all: 9, task1_academic, task1_general, task2: 3 });
+  const cases = [
+    ['task2', counts(1, 1), 'task2'],
+    ['task1_general', counts(5, 1), 'task1_general'],
+    ['task1', counts(4, 0), 'task1_academic'],
+    ['task1', counts(0, 2), 'task1_general'],
+    ['task1', counts(2, 5), 'task1_general'],
+    ['task1', counts(5, 2), 'task1_academic'],
+    ['task1', counts(3, 3), 'task1_academic'],
+    ['task1', counts(0, 0), 'all'],
+    ['abc', counts(4, 4), 'all'],
+    [null, counts(4, 4), 'all'],
+  ];
+  for (const [value, taskCounts, expected] of cases) {
+    assert.equal(promptBankFilterFromUrl(value, taskCounts), expected, `${value} ${JSON.stringify(taskCounts)}`);
+  }
 });

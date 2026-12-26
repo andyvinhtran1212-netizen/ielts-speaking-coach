@@ -1,3 +1,5 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
 const PARTS = new Set([1, 2, 3]);
 
 const objectOf = (value) => value && typeof value === 'object' && !Array.isArray(value) ? value : null;
@@ -141,6 +143,6 @@ export function speakingTopicsQuery(part, search, topicId = null) {
 }
 
 export function topicMatches(row, part, search) {
-  const query = stringOf(search).trim().toLocaleLowerCase('vi');
-  return row.part === part && (!query || `${row.title} ${row.category}`.toLocaleLowerCase('vi').includes(query));
+  const query = foldVietnamese(stringOf(search));
+  return row.part === part && (!query || foldVietnamese(`${row.title} ${row.category}`).includes(query));
 }

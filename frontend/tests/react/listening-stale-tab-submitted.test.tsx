@@ -5,6 +5,7 @@ import { ListeningTestSession } from '@/app/(authed-listening-player)/listening/
 import { readLocalCopy, writeLocalCopy } from '@/lib/exam-room/local-copy.mjs';
 import { LISTENING_ABANDONED_MESSAGE } from '@/lib/listening-test-controller.mjs';
 
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-font-test' }));
 vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: 'signed-in', user: { id: 'learner-1', email: 'learner1@aver.test' } }),
 }));

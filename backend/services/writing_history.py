@@ -780,6 +780,12 @@ def format_history_for_prompt(
             '  }',
             "}",
             "```",
+            "Trong `current_essay_observation`, nêu một điểm cụ thể về cấu "
+            "trúc câu của bài này và kèm một đoạn ngắn chép nguyên văn từ "
+            "bài này trong ngoặc kép. Ngoặc kép ở ô này chỉ dùng cho chữ "
+            "chép nguyên văn. Cấu trúc em chưa dùng, cấu trúc nên thử, tên "
+            "lỗi và câu của bài trước thì viết không có ngoặc, ví dụ: em "
+            "chưa dùng cấu trúc not only … but also.",
             "Lưu ý: KHÔNG emit `sentenceUpgrades` array khi đã có "
             "history block này — Phase-1.5c shape thay thế hoàn toàn.",
             "Hướng dẫn chọn focus_theme:",

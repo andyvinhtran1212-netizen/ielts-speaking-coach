@@ -27,6 +27,9 @@ related_pages:
 - articles
 - nouns
 - adjectives
+- many-much-a-lot-of
+- other-another-the-other-others
+- determiners-overview
 compare_with:
 - articles
 - countable-vs-uncountable

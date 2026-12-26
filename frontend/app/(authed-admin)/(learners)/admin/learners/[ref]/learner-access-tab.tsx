@@ -10,6 +10,7 @@ import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'rea
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { Dialog, messageOf } from '@/components/admin-directory-ui';
 import { ExtendAccessForm } from '@/components/admin/extend-access-form';
+import { LearnerAiCost } from '@/components/admin/learner-ai-cost';
 import { OnlineGrantForm } from '@/components/admin/online-grant-form';
 import { RevokeAccessForm } from '@/components/admin/revoke-access-form';
 import {
@@ -37,7 +38,6 @@ import { changeUserRole, removeFromCohort, type LearnerDetailWire } from '@/lib/
 import { courseLabel } from '@/lib/course-label.mjs';
 import {
   ROLE_OPTIONS,
-  TAB_PENDING,
   removeConfirmText,
   roleChangeBlocked,
   roleConfirmText,
@@ -239,8 +239,6 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
 
   return (
     <div className="lp-access">
-      <p className="la-note" role="status">{TAB_PENDING['khoa-va-quyen']}</p>
-
       <section className="lp-block" aria-labelledby="lp-role">
         <h2 id="lp-role">Vai trò</h2>
         <p>Vai trò hiện tại: <strong>{account ? roleLabel(account.role) : 'Chưa có tài khoản'}</strong></p>
@@ -274,6 +272,8 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
               </>
             )}
       </section>
+
+      <LearnerAiCost learnerRef={learnerRef} />
 
       <section className="lp-block lp-danger" aria-labelledby="lp-danger">
         <h2 id="lp-danger">Vùng nguy hiểm</h2>

@@ -326,17 +326,9 @@ describe('native Listening test route contract', () => {
     assert.match(page, /listening-next-palette-group/);
     assert.match(page, /qNum === currentQuestion \? ' current'/);
     assert.match(page, /reviewQuestions\.has\(qNum\)/);
-    assert.match(page, /moveQuestion\(-1\)/);
-    assert.match(page, /moveQuestion\(1\)/);
     assert.match(page, /id=\{`q-\$\{qNum\}`\} data-q-num=\{qNum\}/);
     assert.match(page, /data-q-group=\{slots\.join\(' '\)\}/);
     assert.match(page, /querySelector<HTMLElement>\(`\[data-q-group~/);
-  });
-
-  test('keeps the current question synchronized when an audio cue advances the Part', () => {
-    assert.match(page, /nextSection !== activeSection[\s\S]*setActiveSection\(nextSection\)/);
-    assert.match(page, /allQuestions\.find\(\(\{ sectionNum \}: any\) => Number\(sectionNum\) === nextSection\)/);
-    assert.match(page, /if \(qNum\) setCurrentQuestion\(qNum\)/);
   });
 
   test('uses a Safari 15-safe testing-state hook for page overflow', () => {
@@ -388,10 +380,6 @@ describe('native Listening test route contract', () => {
     assert.match(page, /onError=\{\(\) => setAudioError/);
     assert.match(page, /Reload audio/);
     assert.match(page, /normalizeListeningTest\(await window\.api\.get/);
-    assert.match(page, /const mediaOffset = Number\(audioRef\.current\?\.currentTime\)/);
-    assert.match(page, /params\.sittingId \|\| !Number\.isFinite\(mediaOffset\)/);
-    assert.match(page, /await resolveAudioOffset\(attempt!, refreshed\)/);
-    assert.match(page, /Math\.max\(0, mediaOffset\)/);
     assert.match(page, /hook\?\.sectionElapsedSeconds/);
     assert.match(page, /setAudioReloadKey\(\(value\) => value \+ 1\)/);
     assert.match(page, /window\.addEventListener\('online', online\)/);

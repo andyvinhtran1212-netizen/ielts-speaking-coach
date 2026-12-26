@@ -13,7 +13,8 @@ Dùng (từ backend/, chạy trên PROD DB qua .env):
     python3 scripts/reimport_grammar_banks.py --commit G-foundations-articles  # chỉ 1 bank
 
 An toàn: mặc định dry-run (không ghi gì); --commit dùng RPC quiz_replace_questions
-(replace nguyên tử từng bank). Chỉ đụng các bank có trong docs/grammar-quiz-banks/.
+(replace nguyên tử từng bank). Chỉ đụng các bank có trong docs/grammar-quiz-banks/
+của repo nội dung riêng tư (đặt AVER_CONTENT_DIR trỏ tới bản checkout của nó).
 """
 from __future__ import annotations
 
@@ -25,20 +26,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from database import supabase_admin
 from services.quiz_import import import_quiz_file
-
-BANK_DIR = Path(__file__).resolve().parents[2] / "docs" / "grammar-quiz-banks"
+from scripts.grammar_banks_dir import BANKS_DIR as BANK_DIR, list_banks  # noqa: E402
 
 
 def main(argv: list[str]) -> int:
     commit = "--commit" in argv
     only = {a for a in argv[1:] if not a.startswith("--")}
+    files = list_banks(BANK_DIR)
 
     banks = (supabase_admin.table("quiz_banks")
              .select("id, code, topic_id")
              .eq("skill_area", "grammar").execute().data or [])
     topic_by_code = {b["code"]: b["topic_id"] for b in banks}
 
-    files = sorted(BANK_DIR.glob("G-*.md"))
     ran = failed = 0
     for f in files:
         text = f.read_text(encoding="utf-8")

@@ -233,6 +233,60 @@ def test_confirm_answers(client, world, answer, status, code):
     assert world["lifecycle"] == []
 
 
+def _break_reload(world, monkeypatch, failure):
+    """Fail only the re-read that follows the RPC, as a dropped connection would."""
+    if failure == "gone":
+        monkeypatch.setattr(admin_commerce, "fetch_order", lambda order_id: None)
+    elif failure == "read_error":
+        def fetch(order_id):
+            raise RuntimeError("connection lost")
+        monkeypatch.setattr(admin_commerce, "fetch_order", fetch)
+    else:
+        def views(orders):
+            raise RuntimeError("connection lost")
+        monkeypatch.setattr(admin_commerce, "_admin_views", views)
+
+
+@pytest.mark.parametrize("failure", ["gone", "read_error", "view_error"])
+def test_confirm_stays_a_success_when_the_order_cannot_be_reloaded(client, world, monkeypatch, caplog, failure):
+    _break_reload(world, monkeypatch, failure)
+    with caplog.at_level("WARNING"):
+        first = client.post(f"/admin/enrollment-orders/{OID}/confirm", json={}, headers=AUTH)
+        again = client.post(f"/admin/enrollment-orders/{OID}/confirm", json={}, headers=AUTH)
+    assert first.status_code == 200 and again.status_code == 200
+    body = first.json()
+    assert body["status"] == "confirmed" and body["order"] is None
+    assert body["entitlement"]["id"] == "e1" and body["entitlement"]["expires_at"]
+    assert body["credits_granted"] == 40
+    assert again.json()["status"] == "already_confirmed" and again.json()["order"] is None
+    assert world["order"]["status"] == "confirmed" and len(world["lifecycle"]) == 1
+    assert caplog.text.count("order reload failed") == 2
+    for private in (OID, "AVER-7K2QXM", "minhanh@example.com", "Minh Anh"):
+        assert private not in caplog.text
+
+
+@pytest.mark.parametrize("failure,status", [("gone", 404), ("read_error", 503)])
+def test_request_info_and_cancel_still_report_a_failed_reload(client, world, monkeypatch, failure, status):
+    real = admin_commerce.fetch_order
+    rpcs = world["db"].rpcs
+
+    def fetch(order_id):
+        if not rpcs:  # cancel reads the order once before its RPC
+            return real(order_id)
+        if failure == "gone":
+            return None
+        raise RuntimeError("connection lost")
+
+    monkeypatch.setattr(admin_commerce, "fetch_order", fetch)
+    res = client.post(f"/admin/enrollment-orders/{OID}/request-info",
+                      json={"info_kind": "not_found", "message": "Chưa thấy khoản chuyển"}, headers=AUTH)
+    assert res.status_code == status
+    rpcs.clear()
+    res = client.post(f"/admin/enrollment-orders/{OID}/cancel",
+                      json={"message": "Trùng đơn", "confirm_order_code": "AVER-7K2QXM"}, headers=AUTH)
+    assert res.status_code == status and [name for name, _ in rpcs] == ["fn_enrollment_order_admin_action"]
+
+
 def test_request_info_defaults_the_deadline_and_checks_underpaid(client, world):
     # The route takes "now" while it runs; bracket that moment instead of the
     # module-load NOW, which can be minutes old in a full suite run.

@@ -6,8 +6,9 @@ import { Suspense, useEffect, useState } from 'react';
 import { Button, Notice } from '@/components/ui';
 import { redirectNoticeMessage, takeRedirectNotice } from '@/lib/redirect-notice-model.mjs';
 
-// Keep the notice across Strict Mode replays and LibraryFrame's guest->learner
-// shell swap after `?notice=` has already been stripped from window.location.
+// Keep the notice across Strict Mode replays and LibraryFrame content remounts
+// (sign-out, account switch, settled guest -> signed-in) after `?notice=` has
+// already been stripped from window.location.
 let pending: { path: string; text: string } | null = null;
 
 export function PublicRedirectNotice() {

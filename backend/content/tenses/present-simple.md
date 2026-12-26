@@ -18,6 +18,7 @@ related_pages:
 - present-continuous
 - past-simple
 - future-forms
+- talking-about-habits-and-routines
 compare_with:
 - present-continuous
 order: 1

@@ -6,6 +6,8 @@
 .section h2 { margin-bottom: var(--av2-space-7); }
 .section h3 { margin-bottom: var(--av2-space-4); }
 .section p { margin: 0 0 var(--av2-space-4); }
+/* `.entry p` ties with `.section p`, so the CSS chunk order picked the winner; this pins the baseline's one. */
+.section[aria-labelledby='vocab-entry-h'] :is(article, div) p { margin: 0 0 var(--av2-space-4); }
 
 .swatches { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: var(--av2-space-7); }
 .swatch { display: flex; flex-direction: column; gap: var(--av2-space-3); font-size: var(--av2-fs-13); }

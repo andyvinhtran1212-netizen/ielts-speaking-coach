@@ -23,6 +23,7 @@ from services.class_assignment_service import (
 from services.maintenance_guard import block_new_work, block_new_work_unless_resuming
 
 from ._common import (
+    WRITING_IN_FLIGHT,
     COURSE_COMPLETION_MASTERY,
     COURSE_COMPLETION_SINGLE_ATTEMPT,
     _LAB_SERVER_ONLY,
@@ -2045,6 +2046,18 @@ def _reconcile_chunk(item_ids: list[str], bank_of, stamp, db=None) -> None:
               if done.get("total_questions") else None)
 
 
+def _settled_next_action(item: dict | None, attempt_no: int) -> str | None:
+    """Bước tiếp theo ĐÃ GHI cho lượt này. Chỉ đọc: chưa chốt thì trả None."""
+    mastery = (item or {}).get("mastery") or {}
+    last = (mastery.get("attempts") or [None])[-1] or {}
+    if last.get("completed") is not True or int(last.get("attempt_no") or 1) != int(attempt_no):
+        return None
+    if item.get("passed_at"):
+        return "passed"
+    cfg = mastery_config({"content_config": item.get("content_config") or {}})
+    return _recorded_next_action(last, cfg["pass_pct"])
+
+
 def course_writing_state(
     *, user_id: str, bank_id: str, assignment_item_id: str | None = None,
 ) -> dict:
@@ -2061,6 +2074,9 @@ def course_writing_state(
     if assignment_item_id and not item:
         raise HTTPException(404, "Không tìm thấy bài đã nộp")
     attempt_no = course_section_attempt_no(item)
+    # Đọc cờ TRƯỚC khi đọc bài: lượt chấm vừa xong giữa hai lần đọc thì thà báo
+    # "đang chấm" thêm một nhịp, không báo "chưa nhận" cho bài đã lưu.
+    in_flight = bool(item) and (str(item["id"]), int(attempt_no)) in WRITING_IN_FLIGHT
     bank = _bank_meta_for_review_or_404(bank_id, user_id)
     lab = sentence_lab_grader.is_sentence_lab_bank(bank)
     try:
@@ -2096,6 +2112,7 @@ def course_writing_state(
     # xoá localStorage sau POST; không đọc bản dự phòng server ở đây thì mở lại
     # được khung viết nhưng khung trắng, dù đủ câu vẫn còn trong DB.
     draft = None
+    draft_unavailable = False
     if item and (not sub or _writing_row_is_broken(sub)):
         try:
             all_drafts = (supabase_admin.table("course_writing_drafts")
@@ -2105,11 +2122,12 @@ def course_writing_state(
             d = _course_rows_for_attempt(all_drafts, attempt_no)
             draft = d[0] if d else None
         except Exception as exc:  # noqa: BLE001
-            # Nháp hỏng KHÔNG chặn học viên khỏi phần viết. Trang lấy bản trong
-            # máy làm nguồn thật, nên "không đọc được bản dự phòng" và "chưa có
-            # bản dự phòng" dẫn tới cùng một hành động — không cần cờ riêng.
+            # Nháp hỏng KHÔNG chặn học viên khỏi phần viết. Nhưng "không đọc
+            # được" khác "chưa có": trang mà gửi nháp lúc này thì đè bản mới hơn
+            # học viên viết ở máy khác (COURSE-WRITING-DRAFT-TWO-DEVICES-1).
             logger.warning("[quiz] đọc nháp tự luận hỏng item=%s: %s", item["id"], exc)
             draft = None
+            draft_unavailable = True
     if lab:
         return _sentence_lab_state(
             revision_open=bool(item) and complete_sub
@@ -2119,6 +2137,7 @@ def course_writing_state(
             read_only_fallback=read_only_fallback,
             bank=bank, item=item, attempt_no=attempt_no, qs=qs, sub=sub,
             complete_sub=complete_sub, draft=draft,
+            draft_unavailable=draft_unavailable, in_flight=in_flight,
         )
     return {
         # id MỤC BÀI GIAO — trang khoá bản nháp vào nó: giao lại cùng bộ bài là
@@ -2138,13 +2157,15 @@ def course_writing_state(
         # Dòng partial KHÔNG phải "đã nộp": trang phải hiện lại KHUNG VIẾT để
         # em ấy bấm Nộp lần nữa, nhưng không được lộ đáp án mẫu trước lượt đó.
         "submitted": complete_sub,
+        "in_flight": in_flight,
+        "next_action": _settled_next_action(item, attempt_no) if complete_sub else None,
         "grader_failed": _writing_row_is_broken(sub),
-        # Bản nháp máy chủ giữ. `None` = máy chủ chưa có gì (hoặc đọc hỏng), và
-        # trang sẽ dùng bản trong trình duyệt rồi đẩy lên.
-        # Bản DỰ PHÒNG. `None` = chưa có, hoặc không đọc được — trang xử lý hai
-        # ca ấy giống nhau (dùng bản trong máy), nên không tách chúng ra.
+        # Bản nháp máy chủ giữ; trang ghép nó với bản trong máy theo từng câu.
+        # `None` = chưa có, hoặc không đọc được — ca sau có cờ riêng, và trang
+        # không gửi nháp cho tới khi đọc lại được.
         "draft": ({"answers": draft.get("answers") or {},
                    "updated_at": draft.get("updated_at")} if draft else None),
+        "draft_unavailable": draft_unavailable,
         "submission": ({
             "items":     sub.get("items"),
             "total":     sub.get("total"),
@@ -2176,8 +2197,9 @@ def _lab_assignment_open(bank_id: str, user_id: str, item: dict) -> bool:
 
 def _sentence_lab_state(*, bank: dict, item: dict | None, attempt_no: int,
                         qs: list, sub: dict | None, complete_sub: bool,
-                        draft: dict | None, revision_open: bool = False,
-                        read_only_fallback: bool = False) -> dict:
+                        draft: dict | None, draft_unavailable: bool = False,
+                        revision_open: bool = False,
+                        read_only_fallback: bool = False, in_flight: bool = False) -> dict:
     lab = (bank.get("meta") or {}).get("sentence_lab") or {}
     done = complete_sub and _lab_revision_done(sub)
     reveal = done and not read_only_fallback
@@ -2196,9 +2218,12 @@ def _sentence_lab_state(*, bank: dict, item: dict | None, attempt_no: int,
             **({"explain": q.get("explain")} if reveal else {}),
         } for q in qs],
         "submitted": complete_sub,
+        "in_flight": in_flight,
+        "next_action": _settled_next_action(item, attempt_no) if complete_sub else None,
         "grader_failed": _writing_row_is_broken(sub),
         "draft": ({"answers": draft.get("answers") or {},
                    "updated_at": draft.get("updated_at")} if draft else None),
+        "draft_unavailable": draft_unavailable,
         "submission": ({
             "items":     _lab_public_items(sub.get("items") or [], reveal=reveal),
             "total":     sub.get("total"),
