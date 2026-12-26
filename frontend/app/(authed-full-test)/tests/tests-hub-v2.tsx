@@ -19,8 +19,10 @@ import { PageState } from '@/components/ui/page-state';
 import { CreditsEmptyNotice } from '@/components/ui/result/credits-empty-notice';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getBrowserJson } from '@/lib/browser-api';
+import { formatFullTestCreditNotice } from '@/lib/full-test-credits';
 import type { PendingMockSitting } from '@/lib/mock-pending-sittings-model.mjs';
 import type { ApiGetJson } from '@/lib/openapi-contract';
+import { useFullTestCredits } from '@/lib/use-full-test-credits';
 import { useFullTestGate, useReportFullTestPhoneBlocked, type FullTestGateDecision } from '@/lib/use-full-test-gate';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
@@ -33,7 +35,6 @@ import {
   resultDate,
   resultText,
   safeHref,
-  SPEAKING_FULL_CREDITS,
   speakingOwed,
   type AssignedExam,
   type TestsHub,
@@ -47,10 +48,10 @@ const PRACTICE = liveHref({ href: '/practice', today: null });
 
 // Writing has no full test of its own yet (G08), so it has no row (FR-080).
 const FULL_TESTS = [
-  { name: 'Listening', lead: '4 Part, nghe một lần', href: '/listening/tests', credits: 0 },
-  { name: 'Reading', lead: '3 Passage', href: '/reading/test', credits: 0 },
+  { name: 'Listening', lead: '4 Part, nghe một lần', href: '/listening/tests', usesCredits: false },
+  { name: 'Reading', lead: '3 Passage', href: '/reading/test', usesCredits: false },
   // `view=all`: the Speaking hub has no full-test panel of its own.
-  { name: 'Speaking', lead: 'Part 1, 2, 3, ghi âm và AI chấm', href: '/speaking?view=all&tab=fulltest', credits: SPEAKING_FULL_CREDITS },
+  { name: 'Speaking', lead: 'Part 1, 2, 3, ghi âm và AI chấm', href: '/speaking?view=all&tab=fulltest', usesCredits: true },
 ];
 const MINI_TESTS = [
   { name: 'Listening', lead: 'Một phần ngắn, không quy ra band', href: '/listening/mini-test' },
@@ -130,9 +131,10 @@ function Unfinished({ exams, owed }: { exams: AssignedExam[]; owed: PendingMockS
   );
 }
 
-function SelfChosen({ gate, minViewportPx, credits }: {
-  gate: FullTestGateDecision; minViewportPx: number; credits: number | null;
-}) {
+function SelfChosen({ gate, minViewportPx }: { gate: FullTestGateDecision; minViewportPx: number }) {
+  const credits = useFullTestCredits();
+  const cost = credits ? formatFullTestCreditNotice(credits) : null;
+  const lacking = credits?.metered && cost && !cost.enough ? credits : null;
   const [showCredits, setShowCredits] = useState(false);
   const full = FULL_TESTS.filter((t) => safeHref(t.href));
   const mini = MINI_TESTS.filter((t) => safeHref(t.href));
@@ -142,14 +144,14 @@ function SelfChosen({ gate, minViewportPx, credits }: {
       {gate === 'blocked' ? <PhoneNotice minViewportPx={minViewportPx} /> : null}
       <ul className={page.list}>
         {full.map((t) => {
-          const short = t.credits > 0 && credits !== null && credits < t.credits;
+          const short = t.usesCredits && lacking !== null;
           return (
             <li key={t.name} className={page.row}>
               <div className={page.rowText}>
                 <p className={page.itemTitle}>Full test {t.name}</p>
                 <p className={page.meta}>
                   {t.lead}
-                  {t.credits > 0 && credits !== null ? ` · dùng ${t.credits} lượt chấm AI` : ''}
+                  {t.usesCredits && credits?.metered ? ` · dùng ${credits.required} lượt chấm AI` : ''}
                 </p>
                 {short ? <p className={styles.warn}>Không đủ lượt</p> : null}
               </div>
@@ -170,13 +172,14 @@ function SelfChosen({ gate, minViewportPx, credits }: {
         })}
       </ul>
       <div id="tests-credits">
-        {showCredits && credits === 0 ? (
-          <CreditsEmptyNotice accountHref={ACCOUNT} live="status" draftNote={`Full test Speaking cần ${SPEAKING_FULL_CREDITS} lượt.`} />
+        {showCredits && lacking?.balance === 0 ? (
+          <CreditsEmptyNotice source={lacking.creditSource} accountHref={ACCOUNT} live="status"
+            draftNote={`Full test Speaking cần ${lacking.required} lượt.`} />
         ) : null}
-        {showCredits && credits !== null && credits > 0 ? (
+        {showCredits && lacking && lacking.balance > 0 && cost ? (
           <Notice kind="warning" title="Không đủ lượt chấm AI." live="status"
-            action={ACCOUNT ? <a href={ACCOUNT}>Xem khoá học và lượt AI</a> : undefined}>
-            Full test Speaking cần {SPEAKING_FULL_CREDITS} lượt, bạn còn {credits}.
+            action={cost.linkHref && ACCOUNT ? <a href={ACCOUNT}>{cost.linkLabel}</a> : undefined}>
+            {[cost.text, cost.sourceNote].filter(Boolean).join(' ')}
           </Notice>
         ) : null}
       </div>
@@ -321,7 +324,7 @@ export function TestsHubV2() {
       {owed.kind === 'error' ? (
         <RetryNotice title="Chưa kiểm được bạn còn phần Speaking nào chưa thi." onRetry={retryOwed} />
       ) : null}
-      <SelfChosen gate={gate.decision} minViewportPx={gate.minViewportPx} credits={hub?.creditsTotal ?? null} />
+      <SelfChosen gate={gate.decision} minViewportPx={gate.minViewportPx} />
       {assignedFailed ? (
         <Block id="tests-assigned" title="Mock test được giao">
           <RetryNotice title="Chưa tải được mock test được giao." onRetry={reload} />

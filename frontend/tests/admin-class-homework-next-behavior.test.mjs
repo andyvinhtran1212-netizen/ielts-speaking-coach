@@ -19,6 +19,7 @@ import {
   selectAssignments,
   validateHomeworkDraft,
 } from '../lib/admin-class-homework-model.mjs';
+import { studentArtifactHref } from '../lib/admin-class-student-work-model.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
@@ -356,8 +357,8 @@ describe('admin class homework — integration contracts', () => {
     assert.match(UI, /onOpenSubmissions\?\.\(assignment\)/);
     assert.match(SUBMISSIONS, /\/assignments\/\$\{encodeURIComponent\(assignment\.id\)\}\/tally/);
     assert.doesNotMatch(UI, /pages\/admin\/classes\/index\.html\?cohort_id|markingHref/);
-    assert.match(SUBMISSIONS, /artifact_kind === 'reading_attempt'/);
-    assert.match(SUBMISSIONS, /artifact_kind === 'listening_attempt'/);
+    assert.equal(studentArtifactHref('reading_attempt', 'r1'), '/reading/review?attempt_id=r1&from=admin');
+    assert.equal(studentArtifactHref('listening_attempt', 'l1'), '/listening/review?attempt_id=l1&from=admin');
   });
 
   test('leaves Reading/Listening scope + assignment atomicity to one backend write', () => {
