@@ -1765,7 +1765,11 @@ export function CourseBehavior() {
       // Uỷ quyền: nội dung được vẽ lại sau mỗi câu, nên gắn tay từng nút sẽ mất
       // ngay ở lần vẽ kế tiếp.
       onClick = (e: Event) => {
-        const t = e.target as HTMLElement;
+        // Trang đang được dịch thì chữ trong nút nằm trong một thẻ con, và thẻ con
+        // đó mới là thẻ bị bấm. Bấm vào thẻ con của nút đang khoá thì không làm gì.
+        const hit = e.target instanceof Element ? e.target : null;
+        const t = (hit?.closest('button, a') ?? e.target) as HTMLElement;
+        if (t instanceof HTMLButtonElement && t.disabled) return;
         const opt = t.closest?.('.cx-opt') as HTMLButtonElement | null;
         if (opt && !opt.disabled) return void onAnswered(Number(opt.dataset.i));
         if (t.id === 'cx-check-retry') return void retryCheck();
