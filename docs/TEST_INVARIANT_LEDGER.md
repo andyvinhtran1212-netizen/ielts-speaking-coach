@@ -91,6 +91,14 @@ read-only inventory; it grants no deletion approval.
 |---|---|---|
 | `frontend/tests/library-shelves.test.mjs` | Retired source-reading assertions `assert.match(frame, /<SessionShell /)` and `assert.match(frame, /from '@\/components\/ui\/shell\/session-shell'/)` per `TESTPOLICY-0057`. | `frontend/tests/react/ui/session-shell-remount-661.test.tsx` (behavioral verification of `LibraryFrame` single `SessionShell` mount preservation across hydration/same-user refresh and remount on session boundaries). |
 
+## Mục 662 (D-799 / PR #3600) — Round 2 test retirements — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/admin-grammar-next-behavior.test.mjs` | Retired legacy `public/pages/admin/grammar/index.html` and `public/css/admin-grammar-hub-next.css` reads after v2 migration (`TESTPOLICY-0057`); matched `grh-card` via `cx(...)`. | `frontend/tooling/verify-admin-grammar-flow.mjs` (browser check with `.grh-grid`, `.grh-publishing`, `a.grh-card[href]`) and `verify-admin-route-group-flow.mjs` (`sheets: []`). |
+| `frontend/tests/admin-grammar-recommend-next-behavior.test.mjs` | Retired `recommend-test.html` rollback check and exact `const editIssue = ...` source regex (`TESTPOLICY-0057`). | `frontend/tooling/verify-admin-grammar-recommend-flow.mjs` and `frontend/tests/react/admin-grammar-recommend-labels-s076.test.tsx`. |
+| `frontend/tests/admin-listening-true-false-next-behavior.test.mjs` | Retired `<Dialog open={confirm !== null}` and `<fieldset className="altf-answer-options">` source regexes (`TESTPOLICY-0057`). | `AdminV2Dialog` behavioral coverage in `frontend/tooling/verify-admin-listening-true-false-flow.mjs` and step-up Escape stack scenario in `frontend/tooling/verify-admin-mfa-flow.mjs`. |
+
 ## Review notes logging behavioral replacement — 2026-12-23 (Chuyến K / PR #3590)
 
 Per `TESTPOLICY-0057`, `test_note_bodies_are_never_logged` in `backend/tests/test_review_notes.py` no longer inspects source text of `routers.review_notes` or `services.review_notes`. It was replaced by behavioral logging tests that run the real routes and service against a fake DB and assert via `caplog` and `capsys` that note bodies and exception messages never leak:
@@ -113,6 +121,12 @@ Opening "Leave test" now saves without locking the paper, and the flush goes thr
 | Test file | Retired check | Covered by |
 |---|---|---|
 | `frontend/tests/mock-exam-next-behavior.test.mjs` | Loop over the Listening and Reading players: `collectionFrozenRef.current = true` stands before `coordinatorRef.current?.flush?.()`, the handler sets `document.body.inert = true`, and an edit returns early when `collectionFrozenRef.current` is set. | `frontend/tests/react/listening-test-room-lease.test.tsx` (`an embedded flush with stay saves the answers and leaves the paper open; a plain one still locks it`) and `frontend/tests/react/reading-highlight-keep.test.tsx` (`a mock-flush with stay saves the answers, keeps the highlights and leaves the paper open`): the page is locked when the last save leaves, and an edit after it is never sent. |
+
+## Mục 660 (D-795) — AdminUsersPanel code lookup visibility — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/generate-and-assign-code.test.mjs` | Retired source-reading case `button shows ONLY when the user has no active code` (`assert.match(JS, /\{!summary\.has_active_code && .../)`) per `TESTPOLICY-0057`. | `frontend/tests/react/admin-users-code-lookup-660.test.tsx` (behavioral RTL check: active code hides `"Tạo + gán mã"`, lookup failure hides `"Tạo + gán mã"`, no active code shows `"Tạo + gán mã"` and clicking opens the `"Tạo và gán mã"` dialog for that user). |
 
 ## Reading practice check copy behavioral replacement — 2026-12-21 (READING-CHECK-SKILL-LABEL-1 / D-432)
 

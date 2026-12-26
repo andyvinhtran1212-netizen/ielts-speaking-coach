@@ -95,10 +95,6 @@ routers/admin/topics.py::list_topic_questions::db.execute	2	G5	Existing inline s
 routers/admin/topics.py::list_topics::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/topics.py::list_topics::routers.admin._common._serialize_topics_with_metadata	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/access_codes.py::list_unassigned_codes::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/users_stats.py::list_users::db.execute	4	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/users_stats.py::list_users::services.access_code_permissions.get_users_code_summary	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/users_stats.py::list_users::services.class_membership_service.active_memberships_for_students	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/users_stats.py::list_users::services.test_data_visibility.hide_for	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/access_code_admin.py::patch_access_code::db.execute	3	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/access_code_admin.py::patch_access_code::routers.admin._audit_entitlement	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/topics.py::patch_topic::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
