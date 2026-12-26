@@ -12,6 +12,8 @@ import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from 
 import type { components } from '@/types/api';
 type AnswerRequest = components['schemas']['StudyAnswer'];
 type TestRequest = components['schemas']['TestSubmit'];
+/** What the learner sends, before it gets its client ID. */
+type AnswerBody = Omit<AnswerRequest, 'client_id'> | Omit<TestRequest, 'client_id'>;
 type SessionStartRequest = components['schemas']['SessionStart'];
 
 type WrongEntry = {
@@ -22,6 +24,14 @@ type WrongEntry = {
   example: string | null;
   yourAnswer: string;
 };
+
+function sameAnswer(request: AnswerRequest | TestRequest, body: AnswerBody) {
+  if ('answers' in request || 'answers' in body) {
+    return 'answers' in request && 'answers' in body
+      && request.answers.length === body.answers.length && request.answers.every((answer, i) => answer === body.answers[i]);
+  }
+  return request.index === body.index && request.answer === body.answer && (request.rating ?? null) === (body.rating ?? null);
+}
 
 function collectWrongEntries(session: components['schemas']['SessionOut'] | null): WrongEntry[] {
   if (!session?.completed) return [];
@@ -88,11 +98,19 @@ export function useVocabularyStudy(sessionId: string, account: string) {
   function input(index: number, value: string) { const next = { ...inputs, [index]: value }; setInputs(next); remember(next); }
   async function send(rating?: AnswerRequest['rating']) {
     if (!session || busy) return;
+    const body: AnswerBody = session.mode === 'test'
+      ? { answers: session.items.map((_, i) => inputs[i] || '') }
+      : { index: session.answers.length, answer: inputs[session.answers.length] || '', rating: rating || null };
+    // A request kept from before a reload is sent again only for the same answer. An edited one
+    // needs its own client ID: the server refuses a known ID with different content.
+    const kept = pending.current;
+    await post(kept && sameAnswer(kept, body) ? kept : { client_id: crypto.randomUUID(), ...body });
+  }
+  async function post(request: AnswerRequest | TestRequest) {
+    if (!session || busy) return;
     setBusy(true); setError('');
     try {
-      const request = pending.current ||= session.mode === 'test'
-        ? { client_id: crypto.randomUUID(), answers: session.items.map((_, i) => inputs[i] || '') }
-        : { client_id: crypto.randomUUID(), index: session.answers.length, answer: inputs[session.answers.length] || '', rating: rating || null };
+      pending.current = request;
       remember(inputs, request);
       const result = 'answers' in request
         ? await postBrowserJsonAt('/api/vocabulary-sets/sessions/{session_id}/submit', `/api/vocabulary-sets/sessions/${sessionId}/submit`, request)
@@ -136,7 +154,11 @@ export function useVocabularyStudy(sessionId: string, account: string) {
   async function retry() {
     if (busy) return;
     if (pendingWrongReview.current) { void startWrongReview(); return; }
-    if (!refreshAfterConflict.current) { void send(); return; }
+    if (!refreshAfterConflict.current) {
+      // The kept request as it was: rebuilding it here would lose the rating of a card.
+      if (pending.current) void post(pending.current);
+      return;
+    }
     setBusy(true);
     try {
       const canonical = await getBrowserJsonAt('/api/vocabulary-sets/sessions/{session_id}', `/api/vocabulary-sets/sessions/${encodeURIComponent(sessionId)}`);
