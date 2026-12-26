@@ -103,6 +103,7 @@ describe('SignOutEverywhere', () => {
   it('confirm → this page\'s draft savers, then revoke-all → 5c; "Đăng nhập lại" signs out locally and goes to /login', async () => {
     resetDraftSavers();
     registerDraftSaver(() => { calls.push('draft'); });
+    localStorage.setItem('av-grammar-lesson-draft:learner-1:item-1:w1', '{"text":"Private","at":1}');
     await mount();
     fireEvent.click(openButton());
     await flush();
@@ -115,6 +116,7 @@ describe('SignOutEverywhere', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Đăng nhập lại' }).at(-1)!);
     await flush();
     expect(signOut).toHaveBeenCalledWith({ scope: 'local' });
+    expect(localStorage.getItem('av-grammar-lesson-draft:learner-1:item-1:w1')).toBeNull();
     expect(replace).toHaveBeenCalledWith('/login');
   });
 
