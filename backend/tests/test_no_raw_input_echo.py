@@ -94,7 +94,7 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     # PC-J226 F5: names bound by `except … as ve` are group A too.
     ("routers/flashcards.py", "create_stack", "str(ve)"): (1, FILTER_CONFIG),
     ("routers/flashcards.py", "preview_stack", "str(ve)"): (1, FILTER_CONFIG),
-    ("routers/flashcards.py", "submit_review", "str(ve)"): (1, "update_srs ValueError: constant text naming the rating domain"),
+    ("routers/flashcards.py", "_submit_review_sync", "str(ve)"): (1, "update_srs ValueError: constant text naming the rating domain"),
     ("routers/instructor.py", "claim_review", "str(e)"): (1, UUID_LOOKUP),
     ("routers/instructor.py", "deliver_review", "str(e)"): (1, UUID_LOOKUP),
     ("routers/instructor.py", "release_review", "str(e)"): (1, UUID_LOOKUP),
