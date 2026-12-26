@@ -11,7 +11,9 @@ D3 endpoints land in Wave 2 — this file deliberately scopes itself to D1.
 import asyncio
 import logging
 import random
+import threading
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any
@@ -451,6 +453,28 @@ async def get_d1_exercise(
 
 # ── User: D1 attempt ──────────────────────────────────────────────────────────
 
+# Serialize D1 attempt submissions per user inside the worker thread so two
+# concurrent submits with distinct client_attempt_id values cannot both pass
+# the prior-attempt read and both apply SRS updates (matches
+# routers/auth.py::_claim_followup_lock; no migration).
+_d1_attempt_locks: dict[str, list] = {}
+_d1_attempt_locks_guard = threading.Lock()
+
+
+@contextmanager
+def _d1_attempt_lock(user_id: str):
+    with _d1_attempt_locks_guard:
+        entry = _d1_attempt_locks.setdefault(user_id, [threading.Lock(), 0])
+        entry[1] += 1
+    try:
+        with entry[0]:
+            yield
+    finally:
+        with _d1_attempt_locks_guard:
+            entry[1] -= 1
+            if not entry[1]:
+                del _d1_attempt_locks[user_id]
+
 
 def _submit_d1_attempt_sync(
     user_id: str,
@@ -460,7 +484,21 @@ def _submit_d1_attempt_sync(
 ):
     _require_d1_enabled(user_id)
     sb = _user_sb(_bearer_token(authorization))
+    with _d1_attempt_lock(str(user_id)):
+        response, event_payload = _submit_d1_attempt_locked(
+            sb, user_id, exercise_id, body,
+        )
+    if event_payload is not None:
+        _safe_event("exercise_completed", event_payload, user_id)
+    return response
 
+
+def _submit_d1_attempt_locked(
+    sb,
+    user_id: str,
+    exercise_id: str,
+    body: D1AttemptRequest,
+) -> tuple[dict, dict | None]:
     client_attempt_id = str(body.client_attempt_id) if body.client_attempt_id else None
     recovered_attempt: dict | None = None
     if client_attempt_id:
@@ -470,7 +508,7 @@ def _submit_d1_attempt_sync(
                 existing_attempt, exercise_id=exercise_id, body=body,
             )
             if existing_attempt.get("post_processed_at"):
-                return replay_result
+                return replay_result, None
             recovered_attempt = existing_attempt
 
     if recovered_attempt is None:
@@ -671,7 +709,7 @@ def _submit_d1_attempt_sync(
                         existing_attempt, exercise_id=exercise_id, body=body,
                     )
                     if existing_attempt.get("post_processed_at"):
-                        return replay_result
+                        return replay_result, None
                     existing_feedback = (
                         existing_attempt.get("feedback")
                         if isinstance(existing_attempt.get("feedback"), dict)
@@ -776,21 +814,18 @@ def _submit_d1_attempt_sync(
     srs_updated = bool(canonical_feedback.get("srs_updated"))
     srs_rating = canonical_feedback.get("srs_rating") if srs_updated else None
 
+    event_payload = None
     if finalized_here:
-        _safe_event(
-            "exercise_completed",
-            {
-                "type": "D1",
-                "exercise_id": row["id"],
-                "is_correct": is_correct,
-                "score": score,
-                "srs_updated": srs_updated,
-                "srs_rating": srs_rating,
-            },
-            user_id,
-        )
+        event_payload = {
+            "type": "D1",
+            "exercise_id": row["id"],
+            "is_correct": is_correct,
+            "score": score,
+            "srs_updated": srs_updated,
+            "srs_rating": srs_rating,
+        }
 
-    return _attempt_result(persisted_attempt, replayed=replayed)
+    return _attempt_result(persisted_attempt, replayed=replayed), event_payload
 
 
 @user_router.post("/d1/{exercise_id}/attempt")

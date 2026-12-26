@@ -624,3 +624,241 @@ def test_response_always_carries_srs_fields_even_when_skipped(monkeypatch):
     # so the frontend doesn't render a misleading indicator.
     assert resp["srs_updated"] is False
     assert resp["srs_rating"] is None
+
+
+# ── Per-user concurrency guard (PR #3772 / Mục 768) ──────────────────
+
+
+class _ConcurrentStore:
+    """Thread-safe shared backing store for real multi-thread D1 tests.
+
+    Its internal lock protects only container mutations, never serializing the
+    handler's read-then-write window — so removing _d1_attempt_lock reproduces
+    the double-SRS race deterministically via threading.Barrier.
+    """
+
+    def __init__(self, *, on_prior_lookup=None):
+        import threading as _threading
+
+        self._guard = _threading.Lock()
+        self.on_prior_lookup = on_prior_lookup
+        self.attempts: list[dict] = []
+        self.srs_writes: list[dict] = []
+        self.exercises = [_exercise_row(target_vocab_id="v-target", answer="ephemeral")]
+        self.vocabs = [
+            {"id": "v-target", "is_archived": False, "is_pending": False, "user_id": "user-A"},
+            {"id": "v-target", "is_archived": False, "is_pending": False, "user_id": "user-B"},
+        ]
+
+    def client(self):
+        return _ConcurrentClient(self)
+
+
+class _ConcurrentQuery:
+    def __init__(self, store: _ConcurrentStore, table: str):
+        self.store = store
+        self.table = table
+        self.eqs: dict[str, object] = {}
+        self._limit: int | None = None
+        self._insert_row: dict | None = None
+
+    def select(self, *_a, **_k):
+        return self
+
+    def eq(self, col, val):
+        self.eqs[col] = val
+        return self
+
+    def order(self, *_a, **_k):
+        return self
+
+    def limit(self, n):
+        self._limit = n
+        return self
+
+    def insert(self, row):
+        self._insert_row = dict(row)
+        return self
+
+    def execute(self):
+        class _R:
+            count = None
+
+        r = _R()
+        if self._insert_row is not None:
+            with self.store._guard:
+                row = {**self._insert_row, "id": f"att-{len(self.store.attempts) + 1}"}
+                self.store.attempts.append(row)
+            r.data = [dict(row)]
+            return r
+
+        if self.table == "vocabulary_exercises":
+            r.data = [dict(row) for row in self.store.exercises]
+            return r
+        if self.table == "user_vocabulary":
+            uid = self.eqs.get("user_id")
+            vid = self.eqs.get("id")
+            r.data = [
+                dict(row) for row in self.store.vocabs
+                if (uid is None or row["user_id"] == uid) and (vid is None or row["id"] == vid)
+            ]
+            return r
+        if self.table == "flashcard_reviews":
+            r.data = []
+            return r
+        if self.table == "vocabulary_exercise_attempts":
+            is_prior_lookup = (
+                "exercise_id" in self.eqs and "client_attempt_id" not in self.eqs
+            )
+            with self.store._guard:
+                rows = [
+                    dict(row) for row in self.store.attempts
+                    if all(str(row.get(k)) == str(v) for k, v in self.eqs.items())
+                ]
+            # Wait AFTER reading so both unlocked threads deterministically
+            # observe the same empty snapshot before either inserts.
+            if is_prior_lookup and self.store.on_prior_lookup is not None:
+                self.store.on_prior_lookup(str(self.eqs.get("user_id")))
+            if self._limit is not None:
+                rows = rows[: self._limit]
+            r.data = rows
+            return r
+        r.data = []
+        return r
+
+
+class _ConcurrentClient:
+    def __init__(self, store: _ConcurrentStore):
+        self.store = store
+
+    def table(self, name: str):
+        return _ConcurrentQuery(self.store, name)
+
+    def rpc(self, name: str, params: dict):
+        assert name == "fn_finalize_d1_attempt_for_user"
+        store = self.store
+
+        class _Exec:
+            def execute(self_inner):
+                with store._guard:
+                    attempt = next(
+                        row for row in store.attempts
+                        if row["id"] == params["p_attempt_id"]
+                        and row["user_id"] == params["p_user_id"]
+                    )
+                    finalized = not attempt.get("post_processed_at")
+                    if finalized:
+                        if params.get("p_vocab_id"):
+                            store.srs_writes.append({
+                                "user_id": params["p_user_id"],
+                                "vocabulary_id": params["p_vocab_id"],
+                                "interval_days": params["p_interval"],
+                            })
+                        attempt["feedback"] = dict(params["p_feedback"])
+                        attempt["post_processed_at"] = "2026-12-26T00:00:00+00:00"
+                    snapshot = dict(attempt)
+
+                class _R:
+                    data = {"attempt": snapshot, "finalized": finalized}
+                    count = None
+
+                return _R()
+
+        return _Exec()
+
+
+def test_concurrent_same_user_distinct_client_ids_serializes_srs(monkeypatch):
+    import threading
+
+    barrier = threading.Barrier(2, timeout=0.25)
+
+    def _hit_barrier(_uid: str):
+        try:
+            barrier.wait()
+        except threading.BrokenBarrierError:
+            pass
+
+    store = _ConcurrentStore(on_prior_lookup=_hit_barrier)
+    monkeypatch.setattr(ex, "_require_d1_enabled", lambda _uid: None)
+    monkeypatch.setattr(ex, "_user_sb", lambda _token: store.client())
+    monkeypatch.setattr(ex, "_service_sb", lambda: store.client())
+    monkeypatch.setattr(ex, "_safe_event", lambda *_a, **_k: None)
+
+    results: list[dict] = []
+    errors: list[BaseException] = []
+    res_guard = threading.Lock()
+
+    def _worker(cid: str):
+        try:
+            body = ex.D1AttemptRequest(user_answer="ephemeral", client_attempt_id=cid)
+            out = ex._submit_d1_attempt_sync("user-A", "Bearer fake-jwt", "ex-1", body)
+            with res_guard:
+                results.append(out)
+        except BaseException as exc:
+            with res_guard:
+                errors.append(exc)
+
+    t1 = threading.Thread(target=_worker, args=("11111111-1111-4111-8111-111111111111",))
+    t2 = threading.Thread(target=_worker, args=("22222222-2222-4222-8222-222222222222",))
+    t1.start()
+    t2.start()
+    t1.join(timeout=5)
+    t2.join(timeout=5)
+
+    assert not t1.is_alive() and not t2.is_alive()
+    assert errors == []
+    assert len(results) == 2
+    assert len(store.attempts) == 2
+    assert sum(1 for a in store.attempts if a["feedback"]["srs_first_attempt"]) == 1
+    assert len(store.srs_writes) == 1
+    assert sum(1 for r in results if r["srs_updated"]) == 1
+    assert ex._d1_attempt_locks == {}
+
+
+def test_concurrent_different_users_do_not_block_each_other(monkeypatch):
+    import threading
+
+    barrier = threading.Barrier(2, timeout=5.0)
+    entered: list[str] = []
+    entered_guard = threading.Lock()
+
+    def _hit_barrier(uid: str):
+        with entered_guard:
+            entered.append(uid)
+        # No catch: if per-user lock serialized distinct users, this times out.
+        barrier.wait()
+
+    store = _ConcurrentStore(on_prior_lookup=_hit_barrier)
+    monkeypatch.setattr(ex, "_require_d1_enabled", lambda _uid: None)
+    monkeypatch.setattr(ex, "_user_sb", lambda _token: store.client())
+    monkeypatch.setattr(ex, "_service_sb", lambda: store.client())
+    monkeypatch.setattr(ex, "_safe_event", lambda *_a, **_k: None)
+
+    results: list[dict] = []
+    errors: list[BaseException] = []
+    res_guard = threading.Lock()
+
+    def _worker(uid: str, cid: str):
+        try:
+            body = ex.D1AttemptRequest(user_answer="ephemeral", client_attempt_id=cid)
+            out = ex._submit_d1_attempt_sync(uid, "Bearer fake-jwt", "ex-1", body)
+            with res_guard:
+                results.append(out)
+        except BaseException as exc:
+            with res_guard:
+                errors.append(exc)
+
+    t1 = threading.Thread(target=_worker, args=("user-A", "33333333-3333-4333-8333-333333333333"))
+    t2 = threading.Thread(target=_worker, args=("user-B", "44444444-4444-4444-8444-444444444444"))
+    t1.start()
+    t2.start()
+    t1.join(timeout=5)
+    t2.join(timeout=5)
+
+    assert not t1.is_alive() and not t2.is_alive()
+    assert errors == []
+    assert set(entered) == {"user-A", "user-B"}
+    assert len(results) == 2
+    assert sum(1 for a in store.attempts if a["feedback"]["srs_first_attempt"]) == 2
+    assert len(store.srs_writes) == 2
+    assert ex._d1_attempt_locks == {}
