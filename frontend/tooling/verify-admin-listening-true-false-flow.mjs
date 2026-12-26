@@ -199,8 +199,10 @@ await page.getByRole('button', { name: 'Lưu bản nháp' }).click();
 await page.getByText('Không thể tạo biên nhận an toàn', { exact: true }).waitFor();
 check('sessionStorage hỏng chặn trước POST', postBodies.length === postCountBeforeStorageFailure && !(await page.locator('#altf-text-0').isDisabled()));
 
-const mobile = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth, actionHeight: parseFloat(getComputedStyle(document.querySelector('.altf-actions .adm-btn-primary')).minHeight) }));
-check('mobile không tràn ngang và action đạt touch target', mobile.scrollWidth <= mobile.innerWidth && mobile.actionHeight >= 44, JSON.stringify(mobile));
+const saveBtnBox = await page.getByRole('button', { name: /^Lưu/ }).first().boundingBox();
+const mobile = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth }));
+const actionHeight = saveBtnBox?.height ?? 0;
+check('mobile không tràn ngang và action đạt touch target', mobile.scrollWidth <= mobile.innerWidth && actionHeight >= 44, JSON.stringify({ ...mobile, actionHeight }));
 await page.setViewportSize({ width: 1440, height: 900 });
 check('desktop có workspace editor + provenance rail', await page.evaluate(() => getComputedStyle(document.querySelector('.altf-workspace')).gridTemplateColumns.split(' ').length >= 2));
 check('không có lỗi JavaScript', errors.length === 0, errors.join(' | '));
