@@ -12,7 +12,7 @@ import { useListQuery, type ListQuery } from '@/components/learner/practice-list
 import { Button } from '@/components/ui/button';
 import { ChoiceGroup } from '@/components/ui/choice-group';
 import { PageState } from '@/components/ui/page-state';
-import { foldText, oneOf, pageOf, readPage } from '@/lib/practice-list-model.mjs';
+import { foldText, oneOf, pageOf, readPage, searchRows } from '@/lib/practice-list-model.mjs';
 import { effectiveSpeakingPermissions, hasPermission, PERMISSIONS_UNREAD_COPY, permissionsUnread } from '@/lib/speaking-copy.mjs';
 
 import { OwnTopicDialog } from './own-topic-dialog';
@@ -52,8 +52,8 @@ function TopicList({ accountId, query, mode }: { accountId: string; query: ListQ
   const group = oneOf(query.params.get('group'), groups);
   const search = query.params.get('q') ?? '';
   const needle = foldText(search);
-  const matches = inPart.filter((topic) => (!group || topic.category?.trim() === group)
-    && (!needle || foldText(topic.title).includes(needle)));
+  const matches = searchRows(topics, search, (topic) => topic.title)
+    .filter((topic) => (!part || String(topic.part) === part) && (!group || topic.category?.trim() === group));
   const current = pageOf(matches, readPage(query.params));
   const filtered = Boolean(part || group || needle);
   const clear = { part: null, group: null, q: null };

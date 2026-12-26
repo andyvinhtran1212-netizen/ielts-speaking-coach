@@ -161,6 +161,17 @@ describe('Chọn chủ đề Speaking', () => {
     expect(screen.getByText('1 chủ đề khớp')).toBeTruthy();
   });
 
+  it('finds a topic by its words in any order; Part and group filter after the search', async () => {
+    const names = () => rows().map((row) => within(row).getByRole('button').getAttribute('aria-label'));
+    topics = [topic(1, 1, 'Home', 'Food at home'), topic(2, 2, 'Home', 'A home with good food')];
+    await openTopics('?q=home+food');
+    expect(names()).toEqual(['Bắt đầu: Food at home', 'Bắt đầu: A home with good food']);
+    cleanup();
+    // The whole phrase is in Part 1 only, so Part 2 has no match instead of a looser one.
+    await openTopics('?q=food+at+home&part=2');
+    expect(screen.getByText('Không có chủ đề nào khớp.')).toBeTruthy();
+  });
+
   it('a failed start is told in that row, and pressing again resends the same run', async () => {
     post.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     await openTopics();
