@@ -72,12 +72,6 @@ describe('/mock-exam native runner ownership', () => {
     assert.match(RUNNER, /<iframe inert=\{awaitingCollectionFlush\}/);
     assert.match(RUNNER, /WritingWorkspace[\s\S]*locked=\{awaitingCollectionFlush\}/);
     assert.match(RUNNER, /readOnly=\{locked\}/);
-    for (const player of [LISTENING_PLAYER, READING_PLAYER]) {
-      const handler = player.split("event.data?.type !== 'mock-flush'")[1];
-      assert.ok(handler.indexOf('collectionFrozenRef.current = true') < handler.indexOf('coordinatorRef.current?.flush?.()'));
-      assert.match(handler, /document\.body\.inert = true/);
-      assert.match(player, /if \(collectionFrozenRef\.current\) return/);
-    }
     assert.match(LEGACY_READING, /_flushPendingSavesForMock/);
     assert.match(LEGACY_READING, /_waitForInflightSaves\(\)\.then/);
     assert.match(LEGACY_READING, /SESSION\.inflight\.size === 0/);

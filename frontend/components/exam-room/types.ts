@@ -112,6 +112,8 @@ export interface ExamRoomShellProps {
    * shows one section at a time and draws no strip of its own (Listening).
    */
   embeddedNavigator?: boolean;
+  /** The room in this page's iframe is on screen and draws the connection strip, so this one leaves it out. */
+  connectionShownInFrame?: boolean;
   /**
    * The host page keeps its own top bar (e.g. the Listening 80-day page, 0069 FR-011):
    * no FocusShell bar, leave box or abandon button; the host owns navigation. Banners,

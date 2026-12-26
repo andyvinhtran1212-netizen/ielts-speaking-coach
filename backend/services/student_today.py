@@ -105,7 +105,7 @@ def _visible_assignments_for(user_id: str, account_name: str, now: datetime,
 
     Today may reconcile the class ledger under FR-078. With `read_only`,
     existing hand-ins are reflected in the reply without updating the ledger."""
-    from routers.class_student import _student_for_user, _visible_assignments
+    from routers.class_student import _due_sort_key, _student_for_user, _visible_assignments, _visible_writing_gives
     from services.class_membership_service import active_cohort_ids_for_student
     from database import supabase_admin
 
@@ -113,13 +113,15 @@ def _visible_assignments_for(user_id: str, account_name: str, now: datetime,
     if not student:
         return False, [], False
     cohort_ids = active_cohort_ids_for_student(supabase_admin, student)
+    # Writing given to the learner personally belongs to no class.
+    personal, personal_stale = _visible_writing_gives(student["id"], None, now)
     if not cohort_ids:
-        return False, [], False
+        return False, sorted(personal, key=_due_sort_key), personal_stale
     options = {"reconcile_student_only": True} if reconcile_student_only else {}
     if read_only:
         options = {"read_only": True}
     rows, stale = _visible_assignments(student, now, cohort_ids, **options)
-    return True, rows, bool(stale)
+    return True, sorted([*rows, *personal], key=_due_sort_key), bool(stale or personal_stale)
 
 
 def build_assigned(rows: List[Dict[str, Any]], now: datetime) -> Dict[str, Any]:

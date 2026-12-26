@@ -29,14 +29,14 @@
   border: 1px solid var(--av-border-default);
   border-radius: 8px;
   background: var(--av-surface-sunken);
-  color: var(--av-text-faint);
+  color: var(--av-text-muted);
   font: 700 11px/1 var(--av-font-mono);
 }
 .aop-workflow__step strong,
 .aop-workflow__step small { display: block; }
 .aop-workflow__step strong { color: var(--av-text-primary); font-size: 12px; }
-.aop-workflow__step small { margin-top: 3px; color: var(--av-text-faint); font-size: 10px; line-height: 1.35; }
-.aop-workflow__step.is-current { background: var(--av-primary-soft); }
+.aop-workflow__step small { margin-top: 3px; color: var(--av-text-muted); font-size: 10px; line-height: 1.35; }
+.aop-workflow__step.is-current { background: color-mix(in srgb, var(--av-primary) 8%, var(--av-surface-card)); }
 .aop-workflow__step.is-current > b { border-color: var(--av-primary-border); background: var(--av-primary); color: var(--av-text-on-primary); }
 .aop-workflow__step.is-current strong { color: var(--av-primary); }
 

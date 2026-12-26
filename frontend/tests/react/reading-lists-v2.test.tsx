@@ -237,6 +237,18 @@ it('mini tests: the group on the URL filters lessons, and clearing it shows ever
   expect(await screen.findByRole('link', { name: 'Tidal Mills' })).toBeTruthy();
 });
 
+it('mini tests: words in any order find a test, and the group filters after the search', async () => {
+  open(ReadingMiniTestPage, '/reading/mini-test?q=mills+tidal');
+  expect(await screen.findByRole('link', { name: 'Tidal Mills' })).toBeTruthy();
+  expect(screen.getByText('1 đề khớp')).toBeTruthy();
+  cleanup();
+  replies['/api/reading/test'] = { total: 2, items: [
+    { id: 'a', test_id: 'T1', title: 'Mini Tidal Mills' }, { id: 'b', test_id: 'ILR-RDG-LSN-L03', title: 'Mills, tidal and mini' },
+  ] };
+  open(ReadingMiniTestPage, '/reading/mini-test?group=lesson&q=tidal+mills');
+  expect(await screen.findByText('0 đề khớp')).toBeTruthy();
+});
+
 it('vocabulary readings: filters go to the server, stay on the URL and follow the learner into the reading and back', async () => {
   const list = open(ReadingVocabPage, '/reading/vocab?tag=history');
   const link = await screen.findByRole('link', { name: 'Milling with the Tide' });

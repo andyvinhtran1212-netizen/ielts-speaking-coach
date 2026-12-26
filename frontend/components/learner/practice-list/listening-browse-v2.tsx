@@ -12,7 +12,7 @@ import {
 import { PageState } from '@/components/ui/page-state';
 import { getBrowserJson } from '@/lib/browser-api';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
-import { PRACTICE_PAGE_SIZE, foldText, oneOf, pageOf, readPage } from '@/lib/practice-list-model.mjs';
+import { PRACTICE_PAGE_SIZE, foldText, oneOf, pageOf, readPage, searchRows } from '@/lib/practice-list-model.mjs';
 
 import {
   FilterBar, FilterSelect, ListError, ListLoading, NoMatch, PagedList, PracticeList, PracticeListFrame,
@@ -121,10 +121,9 @@ export function ListeningBrowseV2({ accountId }: { accountId: string }) {
   );
 
   const filtered = Boolean(filters.accent || filters.cefr || filters.section || wholeList);
-  const matches = state.status !== 'ready' || !wholeList ? null : state.data.items.filter((item) => (
-    (!mode || item.availableModes?.includes(mode))
-    && (!text || foldText(`${item.title} ${item.description}`).includes(text))
-  ));
+  const matches = state.status !== 'ready' || !wholeList ? null
+    : searchRows(state.data.items, text, (item) => item.title, (item) => item.description)
+      .filter((item) => !mode || item.availableModes?.includes(mode));
   // Turning a page reads the server again: the count already known for these filters stays meanwhile.
   const known = useRef<{ key: string; total: number } | null>(null);
   const knownTotal = !wholeList && known.current?.key === filterKey ? known.current.total : null;

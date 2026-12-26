@@ -55,7 +55,7 @@ Patterns where Vietnamese L1 interferes:
 {
   "original": "I has been study for 3 years",
   "mistakeType": "Grammar - Verb form",
-  "explanation": "Sai trợ động từ 'has' (cần 'have' với chủ ngữ 'I'), và sau 'have been' phải là dạng V-ing.",
+  "explanation": "Sai trợ động từ 'has' (cần have với chủ ngữ 'I'), và sau have been phải là dạng V-ing.",
   "suggestion": "I have been studying for 3 years",
   "criterion": "Grammatical Range"
 }

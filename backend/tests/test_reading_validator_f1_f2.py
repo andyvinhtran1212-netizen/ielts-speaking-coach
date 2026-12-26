@@ -18,19 +18,14 @@ build-step regression).
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from services.content_import_service import (
-    build_reading_question_payloads,
     build_reading_test_payloads,
     parse_reading_test,
     validate_reading_questions,
     validate_reading_test,
 )
 from services.reading_test_grader import collect_answer_key, grade_attempt
-
-
-_CONTENT_DIR = Path(__file__).parent.parent / "content" / "reading"
+from tests.reading_samples import l3_basic_test
 
 
 # ── F1 — Reject the nested storage shape at author level ──────────────
@@ -337,14 +332,14 @@ def test_l3_broken_nested_file_fails_dry_run_with_clear_errors():
 def test_corrected_l3_seed_builds_and_grades_correctly():
     """Sprint 20.5's `test_seed_l3_test_parses_and_validates_clean` stopped at
     parse + validate, so it missed the build-step regression (v2 §11/F1). This
-    test rounds the seed through the **full** parse → validate → build →
+    test rounds a full test through the **full** parse → validate → build →
     collect_answer_key → grade chain, locking the corrected shape forever."""
-    text = (_CONTENT_DIR / "l3-academic-reading-test-1.md").read_text(encoding="utf-8")
+    text = l3_basic_test()
     parsed = parse_reading_test(text)
     assert validate_reading_test(parsed) == []
 
     plan = build_reading_test_payloads(parsed)
-    assert plan["test_row"]["test_id"] == "AVR-READ-001"
+    assert plan["test_row"]["test_id"] == "SAMPLE-READ-001"
     assert len(plan["passage_rows"]) == 3
 
     # Every option-list question must have payload.options populated; every

@@ -163,8 +163,8 @@ describe('native True/False route and persistence contract', () => {
     assert.match(CLIENT, /aria-disabled=\{index === draft\.length - 1\} disabled=\{locked\}/);
     assert.match(CLIENT, /setReorderNotice/);
     assert.match(CLIENT, /registerNavigationGuard/);
-    assert.match(CLIENT, /<Dialog open=\{confirm !== null\}/);
-    assert.match(CLIENT, /<fieldset className="altf-answer-options"[^>]*>/);
+    // Dialog confirmation moved to AdminV2Dialog (TESTPOLICY-0057);
+    // covered behaviorally in verify-admin-listening-true-false-flow.mjs & verify-admin-mfa-flow.mjs.
     assert.doesNotMatch(CLIENT, /\b(?:window\.)?(?:alert|confirm)\s*\(/i);
   });
 

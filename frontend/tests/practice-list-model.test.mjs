@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  attemptStatus, foldText, oneOf, pageOf, patchSearch, readPage, readStatus, selectRows,
+  attemptStatus, foldText, oneOf, pageOf, patchSearch, readPage, readStatus, searchRows, selectRows,
 } from '../lib/practice-list-model.mjs';
 
 const row = (title, status, extra = {}) => ({ title, status, submitted: status === 'done', ...extra });
@@ -27,6 +27,50 @@ test('search ignores case and Vietnamese marks, and also reads searchText', () =
   assert.equal(foldText(' Địa Lý '), 'dia ly');
   const rows = [row('Đề địa lý', 'todo'), row('Test 2', 'todo', { searchText: 'Địa chất' }), row('Test 3', 'todo')];
   assert.deepEqual(selectRows(rows, { query: 'dia' }).map((r) => r.title), ['Đề địa lý', 'Test 2']);
+});
+
+const PAPERS = [
+  row('Cambridge 18 · Reading Test 1', 'todo', { searchText: 'Academic · Mục tiêu band 7.0' }),
+  row('Cambridge 18 · Reading Test 2', 'done'),
+  row('Cambridge 19 · Reading Test 1', 'done'),
+  row('Cambridge 7 · Reading Test 3', 'todo'),
+  row('The Children’s Museum – Map', 'todo'),
+];
+const found = (query, status) => selectRows(PAPERS, { query, status }).map((r) => r.title).sort();
+const [C18T1, C18T2, C19T1, C7T3, MUSEUM] = PAPERS.map((r) => r.title);
+
+test('typed words find a title they are spread over, in any order', () => {
+  assert.deepEqual(found('Cambridge 18'), [C18T1, C18T2]);
+  assert.deepEqual(found('cam 18 test 1'), [C18T1]);
+  assert.deepEqual(found('test 1 cambridge 19'), [C19T1]);
+  assert.deepEqual(found('cam18 test1'), [C18T1]);
+  assert.deepEqual(found('xyz'), []);
+  assert.deepEqual(found('cam xyz'), []);
+  assert.deepEqual(found('***'), []);
+});
+
+test('straight quotes and hyphens find curly quotes and dashes', () => {
+  assert.deepEqual(found("children's museum - map"), [MUSEUM]);
+});
+
+test('a number is a whole number of the title, never of the line under it', () => {
+  assert.deepEqual(found('cam 7 reading'), [C7T3]);
+  assert.deepEqual(found('cambridge 1 reading 8'), []);
+});
+
+test('a phrase that finds a row hides rows that only hold its words', () => {
+  const rows = [row('Test 1 Part 2', 'todo'), row('Part 2 of Test 1', 'todo')];
+  assert.deepEqual(selectRows(rows, { query: 'part 2' }).map((r) => r.title), ['Test 1 Part 2', 'Part 2 of Test 1']);
+  assert.deepEqual(selectRows(rows, { query: 'test 1 part' }).map((r) => r.title), ['Test 1 Part 2']);
+});
+
+test('a status filter never changes how the words are matched', () => {
+  const rows = [row('Mini Test 1', 'todo'), row('Test 1 mini', 'done')];
+  assert.deepEqual(selectRows(rows, { query: 'mini test 1', status: 'done' }), []);
+});
+
+test('an empty search keeps every row', () => {
+  assert.equal(searchRows(PAPERS, '  ', (r) => r.title).length, PAPERS.length);
 });
 
 test('an open attempt wins over a submitted one', () => {

@@ -52,7 +52,7 @@ beforeEach(() => {
     throw new Error(path);
   });
   post.mockImplementation(async (_p: string, body: any) => ({ id: body.client_session_id, session_id: body.client_session_id }));
-  (window as any).api = { get, postWith: post };
+  (window as any).api = { get, getWith: get, postWith: post };
   (window as any).getSupabase = () => ({
     auth: { getSession: async () => ({ data: { session: { user: { id: ME }, access_token: 'tok' } }, error: null }) },
   });

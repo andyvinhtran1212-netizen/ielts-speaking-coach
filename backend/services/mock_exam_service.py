@@ -475,6 +475,46 @@ def sealed_sitting_ids(sitting_ids, *, db=None) -> set[str]:
     return {sid for sid in ids if sid not in unsealed}
 
 
+def load_sitting_visibility_by_id(
+    sitting_ids,
+    *,
+    db=None,
+) -> dict[str, dict]:
+    """Batch-read ``id, mock_exam_id, sealed, status`` for ``mock_exam_sittings``.
+
+    Raises on read error so callers can fail closed and report lookup failure
+    explicitly instead of returning partial counts.
+    """
+    ids = sorted({str(s).strip() for s in (sitting_ids or []) if s is not None and str(s).strip()})
+    if not ids:
+        return {}
+    client = db if db is not None else supabase_admin
+    out: dict[str, dict] = {}
+    for batch_start in range(0, len(ids), 200):
+        batch = ids[batch_start:batch_start + 200]
+        rows = (
+            client.table("mock_exam_sittings")
+            .select("id,mock_exam_id,sealed,status")
+            .in_("id", batch)
+            .execute().data
+        ) or []
+        for row in rows:
+            if isinstance(row, dict) and row.get("id") is not None:
+                out[str(row["id"])] = row
+    return out
+
+
+def is_sitting_result_visible(sitting: dict | None) -> bool:
+    """True only when a sitting row exists, has ``sealed is False``, and is not void."""
+    if not isinstance(sitting, dict):
+        return False
+    if sitting.get("sealed") is not False:
+        return False
+    if str(sitting.get("status") or "").strip().lower() == "void":
+        return False
+    return True
+
+
 _DEFAULT_IS_SEALED = is_sealed
 _DEFAULT_SEALED_SITTING_IDS = sealed_sitting_ids
 

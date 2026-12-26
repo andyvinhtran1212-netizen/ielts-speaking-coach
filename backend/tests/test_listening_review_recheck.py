@@ -201,7 +201,8 @@ def test_sealed_mock_is_403(env, monkeypatch):
 def test_confidence_capture_pending_is_409(env, monkeypatch):
     env()
     monkeypatch.setattr("services.mock_correction_service.capture_required_envelope",
-                        lambda *_: {"post_test_capture_required": True})
+                        lambda *_: {"attempt_id": ATTEMPT_ID, "post_test_capture_required": True,
+                                    "question_states": [{"question_number": 1, "blank": False}]})
     assert _status(1, "brighton") == 409
 
 

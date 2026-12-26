@@ -108,10 +108,10 @@
   color: var(--av-text-secondary);
   font-family: var(--av-font-mono);
 }
-.pill[data-status="graded"]    { background: color-mix(in srgb, var(--av-success) 18%, transparent); color: var(--av-success); }
-.pill[data-status="reviewed"]  { background: color-mix(in srgb, var(--av-info) 18%, transparent);    color: var(--av-info); }
-.pill[data-status="delivered"] { background: color-mix(in srgb, var(--av-primary) 18%, transparent); color: var(--av-primary); }
-.pill[data-status="failed"]    { background: color-mix(in srgb, var(--av-error) 18%, transparent);   color: var(--av-error); }
+.pill[data-status="graded"]    { background: color-mix(in srgb, var(--av-success) 18%, transparent); color: color-mix(in srgb, var(--av-success) 72%, var(--av-text-primary)); }
+.pill[data-status="reviewed"]  { background: color-mix(in srgb, var(--av-info) 18%, transparent);    color: color-mix(in srgb, var(--av-info) 72%, var(--av-text-primary)); }
+.pill[data-status="delivered"] { background: color-mix(in srgb, var(--av-primary) 18%, transparent); color: color-mix(in srgb, var(--av-primary) 72%, var(--av-text-primary)); }
+.pill[data-status="failed"]    { background: color-mix(in srgb, var(--av-error) 18%, transparent);   color: color-mix(in srgb, var(--av-error) 72%, var(--av-text-primary)); }
 .pill[data-status="pending"],
 .pill[data-status="grading"]   { background: color-mix(in srgb, var(--av-warning) 18%, transparent); color: color-mix(in srgb, var(--av-warning) 72%, var(--av-text-primary)); }
 
@@ -140,9 +140,9 @@
   font-weight: var(--av-fw-semibold);
 }
 .tier-quick      { background: var(--av-surface-sunken);                                 color: var(--av-text-secondary); }
-.tier-standard   { background: color-mix(in srgb, var(--av-info) 20%, transparent);      color: var(--av-info); }
-.tier-deep       { background: color-mix(in srgb, var(--av-error) 18%, transparent);     color: var(--av-error); }
-.tier-instructor { background: color-mix(in srgb, var(--av-success) 20%, transparent);   color: var(--av-success); }
+.tier-standard   { background: color-mix(in srgb, var(--av-info) 20%, transparent);      color: color-mix(in srgb, var(--av-info) 72%, var(--av-text-primary)); }
+.tier-deep       { background: color-mix(in srgb, var(--av-error) 18%, transparent);     color: color-mix(in srgb, var(--av-error) 72%, var(--av-text-primary)); }
+.tier-instructor { background: color-mix(in srgb, var(--av-success) 20%, transparent);   color: color-mix(in srgb, var(--av-success) 72%, var(--av-text-primary)); }
 
 
 /* ── Instructor panel (Sprint 2.7d.2 — 3 variants) ────────────────── */
@@ -171,7 +171,7 @@
   font-weight: var(--av-fw-semibold);
   color: var(--av-success);
 }
-.instructor-panel.locked    .instructor-panel-title { color: var(--av-warning); }
+.instructor-panel.locked    .instructor-panel-title { color: color-mix(in srgb, var(--av-warning) 72%, var(--av-text-primary)); }
 .instructor-panel.delivered .instructor-panel-title { color: var(--av-text-secondary); }
 
 .instructor-panel-meta {
@@ -251,7 +251,7 @@
 .btn-success {
   background: color-mix(in srgb, var(--av-success) 16%, transparent);
   border-color: color-mix(in srgb, var(--av-success) 30%, transparent);
-  color: var(--av-success);
+  color: color-mix(in srgb, var(--av-success) 72%, var(--av-text-primary));
 }
 .btn-success:hover { background: color-mix(in srgb, var(--av-success) 26%, transparent); }
 
@@ -271,7 +271,7 @@
 
 #last-saved {
   font-size: var(--av-fs-xs);
-  color: var(--av-text-faint);
+  color: var(--av-text-muted);
   font-family: var(--av-font-mono);
 }
 
@@ -418,7 +418,7 @@ aver-admin-chrome[embed] .grade-tabs {
 
 .section-content { color: var(--av-text-primary); font-size: 14.5px; line-height: var(--av-lh-relaxed); }
 .section-content p { margin-bottom: 0.5rem; }
-.section-content .empty { color: var(--av-text-faint); font-style: italic; }
+.section-content .empty { color: var(--av-text-muted); font-style: italic; }
 
 
 /* ── Item card + object row (key/value lists) ─────────────────────── */
@@ -595,7 +595,7 @@ aver-admin-chrome[embed] .grade-tabs {
 }
 .prose-block p { margin-bottom: 0.625rem; }
 
-.empty-state { color: var(--av-text-faint); font-style: italic; font-size: 13px; }
+.empty-state { color: var(--av-text-muted); font-style: italic; font-size: 13px; }
 
 .subsection-heading {
   font-size: var(--av-fs-xs);
@@ -705,10 +705,10 @@ aver-admin-chrome[embed] .grade-tabs {
   font-family: var(--av-font-mono);
   font-feature-settings: 'tnum';
 }
-.band-low  { background: color-mix(in srgb, var(--av-error) 18%, transparent);   color: var(--av-error); }
-.band-mid  { background: color-mix(in srgb, var(--av-warning) 18%, transparent); color: var(--av-warning); }
-.band-good { background: color-mix(in srgb, var(--av-primary) 18%, transparent); color: var(--av-primary); }
-.band-high { background: color-mix(in srgb, var(--av-success) 18%, transparent); color: var(--av-success); }
+.band-low  { background: color-mix(in srgb, var(--av-error) 18%, transparent);   color: color-mix(in srgb, var(--av-error) 72%, var(--av-text-primary)); }
+.band-mid  { background: color-mix(in srgb, var(--av-warning) 18%, transparent); color: color-mix(in srgb, var(--av-warning) 72%, var(--av-text-primary)); }
+.band-good { background: color-mix(in srgb, var(--av-primary) 18%, transparent); color: color-mix(in srgb, var(--av-primary) 72%, var(--av-text-primary)); }
+.band-high { background: color-mix(in srgb, var(--av-success) 18%, transparent); color: color-mix(in srgb, var(--av-success) 72%, var(--av-text-primary)); }
 
 .card-criterion .summary {
   font-size: 12.5px;
@@ -925,7 +925,7 @@ aver-admin-chrome[embed] .grade-tabs {
 .issue-count {
   font-size: var(--av-fs-xs);
   background: color-mix(in srgb, var(--av-warning) 18%, transparent);
-  color: var(--av-warning);
+  color: color-mix(in srgb, var(--av-warning) 72%, var(--av-text-primary));
   padding: 0.125rem 0.5rem;
   border-radius: var(--av-radius-sm);
   font-weight: var(--av-fw-semibold);
@@ -1104,8 +1104,8 @@ aver-admin-chrome[embed] .grade-tabs {
   font-size: var(--av-fs-xs);
   font-weight: var(--av-fw-semibold);
 }
-.counter-pill.present { background: color-mix(in srgb, var(--av-success) 18%, transparent); color: var(--av-success); }
-.counter-pill.absent  { background: color-mix(in srgb, var(--av-warning) 18%, transparent); color: var(--av-warning); }
+.counter-pill.present { background: color-mix(in srgb, var(--av-success) 18%, transparent); color: color-mix(in srgb, var(--av-success) 72%, var(--av-text-primary)); }
+.counter-pill.absent  { background: color-mix(in srgb, var(--av-warning) 18%, transparent); color: color-mix(in srgb, var(--av-warning) 72%, var(--av-text-primary)); }
 
 
 /* ── Lexical word-upgrade rows ────────────────────────────────────── */
@@ -1295,7 +1295,7 @@ aver-admin-chrome[embed] .grade-tabs {
 
 .regrade-modal__hint {
   font-size: var(--av-fs-xs);
-  color: var(--av-text-faint);
+  color: var(--av-text-muted);
   margin: 0.4rem 0 0;
 }
 

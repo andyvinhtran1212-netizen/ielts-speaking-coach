@@ -157,7 +157,10 @@ function useFitStage(active: boolean) {
       stage.style.height = `${height}px`;
     };
     fit();
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(fit) : null;
+    // The connection strip lengthens the page instead of shrinking the card: the rating
+    // buttons never move under a finger, and the page scrolls to them.
+    const refit = () => { if (!document.querySelector('[data-connection-banner]')) fit(); };
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(refit) : null;
     observer?.observe(document.body);
     window.addEventListener('resize', fit);
     return () => { observer?.disconnect(); window.removeEventListener('resize', fit); };

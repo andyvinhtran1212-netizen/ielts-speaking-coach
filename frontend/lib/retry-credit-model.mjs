@@ -5,7 +5,6 @@ export const RETRY_CREDIT_UNITS = Object.freeze({
   writing: 1,
   speaking_part2: 1,
   speaking_cluster: 1,
-  speaking_full_test: 3,
   writing_full_test: 2,
 });
 

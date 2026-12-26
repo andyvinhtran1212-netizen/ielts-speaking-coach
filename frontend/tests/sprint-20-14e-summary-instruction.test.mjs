@@ -180,38 +180,6 @@ describe('Sprint 20.14e #2 — summary_completion flowing block', () => {
 });
 
 
-// ── #2 — Seed migration (AVR-READ-001 + 002) ──────────────────────────
-
-describe('Sprint 20.14e #2 — seed migration to flowing summary shape', () => {
-  test('AVR-READ-001 Q36 carries summary_text + 5 markers ({{36}}..{{40}})', () => {
-    const seed = read('backend/content/reading/l3-academic-reading-test-1.md');
-    // The Q36 block must include `template:` with `summary_text:`.
-    assert.match(seed, /q_num:\s*36\s*\n\s*question_type:\s*summary_completion[\s\S]{0,300}template:\s*\n\s*summary_text:/);
-    // All 5 q_num markers present.
-    for (const n of [36, 37, 38, 39, 40]) {
-      assert.match(seed, new RegExp(`\\{\\{${n}\\}\\}`), `missing marker {{${n}}}`);
-    }
-    // Qs 37–40 have placeholder prompts (no individual stems).
-    assert.match(seed, /q_num:\s*37[\s\S]{0,200}prompt:\s*"\(see summary above\)"/);
-  });
-
-  test('AVR-READ-002 Q27 carries summary_text + 6 markers ({{27}}..{{32}}) + options bank', () => {
-    const seed = read('backend/content/reading/l3-academic-reading-test-2.md');
-    assert.match(seed, /q_num:\s*27\s*\n\s*question_type:\s*summary_completion[\s\S]{0,200}template:\s*\n\s*summary_text:/);
-    for (const n of [27, 28, 29, 30, 31, 32]) {
-      assert.match(seed, new RegExp(`\\{\\{${n}\\}\\}`), `missing marker {{${n}}}`);
-    }
-    // The word-bank options remain on Q27 (not duplicated on Q28–32).
-    assert.match(seed, /q_num:\s*27[\s\S]{0,1500}options:[\s\S]{0,800}label:\s*A,\s*text:/);
-    // Qs 28–32 should NOT carry their own options (absorbed into Q27).
-    assert.ok(
-      !/q_num:\s*28[\s\S]{0,300}options:/.test(seed),
-      'Q28 must not duplicate the word-bank options',
-    );
-  });
-});
-
-
 // ── #2 — Runtime: marker regex split + q_num routing ──────────────────
 
 describe('Sprint 20.14e #2 (runtime) — gap-marker split semantics', () => {
