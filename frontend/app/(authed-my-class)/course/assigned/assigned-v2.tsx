@@ -35,6 +35,7 @@ import { assignedCardLabel, LESSONS_HASH } from '@/lib/course-hub-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { readSnapshot, saveSnapshot } from '@/lib/learner-snapshot';
 import { noteRead, useTabRefresh } from '@/lib/use-tab-refresh';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { av2FontClass } from '@/styles/av2/fonts';
 
@@ -331,7 +332,7 @@ export function AssignedV2({ accountId }: { accountId: string }) {
       const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (assigned)');
       if (stale()) return;
       if (!ok) { fail(); return; }
-      const raw: unknown = await getBrowserJson('/api/student/assigned', undefined, controller.signal);
+      const raw: unknown = await withDeadline(getBrowserJson('/api/student/assigned', undefined, controller.signal));
       if (stale()) return;
       const assigned = normalizeAssigned(raw);
       if (!assigned || (quiet && assigned.degraded.has('items'))) { fail(); return; }

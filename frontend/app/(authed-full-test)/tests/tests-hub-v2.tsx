@@ -24,6 +24,7 @@ import type { PendingMockSitting } from '@/lib/mock-pending-sittings-model.mjs';
 import type { ApiGetJson } from '@/lib/openapi-contract';
 import { useFullTestCredits } from '@/lib/use-full-test-credits';
 import { useFullTestGate, useReportFullTestPhoneBlocked, type FullTestGateDecision } from '@/lib/use-full-test-gate';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import {
@@ -63,7 +64,7 @@ type HubPath = '/api/student/tests' | '/api/mock-exams/my-sittings';
 async function read<Path extends HubPath>(path: Path, signal: AbortSignal, query?: URLSearchParams): Promise<ApiGetJson<Path>> {
   const ready = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (tests hub)', { signal });
   if (!ready) throw new Error('window.api is not available');
-  return getBrowserJson(path, query, signal);
+  return withDeadline(getBrowserJson(path, query, signal));
 }
 
 /** One read per mount and per retry; a withdrawn read never writes state. */
