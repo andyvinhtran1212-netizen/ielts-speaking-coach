@@ -254,7 +254,7 @@ describe('/account', () => {
   it('a failing /api/me/courses (503) says so instead of pretending there is no course', async () => {
     state.coursesStatus = 503;
     await mount();
-    expect(screen.getByText('Chưa tải được thông tin khoá. Tải lại trang để thử lại.')).toBeTruthy();
+    expect(screen.getByText('Chưa tải được thông tin khoá.')).toBeTruthy();
     expect(screen.queryByText('Thông tin khoá online sẽ có khi bạn đăng ký.')).toBeNull();
   });
 
@@ -300,14 +300,14 @@ describe('/account', () => {
     state.clsFails = true;
     await mount();
     let classes = screen.getByRole('region', { name: 'Khoá của lớp' });
-    expect(within(classes).getByText('Chưa tải đủ thông tin lớp của bạn. Tải lại trang để thử lại.')).toBeTruthy();
+    expect(within(classes).getByText('Chưa tải đủ thông tin lớp của bạn.')).toBeTruthy();
     expect(within(classes).queryByText('Bạn chưa ở lớp nào.')).toBeNull();
     cleanup();
     state.clsFails = false;
     state.cls = { has_class: true, degraded: ['class'], classes: [{ id: 'k1', name: null }] };
     await mount();
     classes = screen.getByRole('region', { name: 'Khoá của lớp' });
-    expect(within(classes).getByText('Chưa tải đủ thông tin lớp của bạn. Tải lại trang để thử lại.')).toBeTruthy();
+    expect(within(classes).getByText('Chưa tải đủ thông tin lớp của bạn.')).toBeTruthy();
     expect(within(classes).queryByText('Bạn chưa ở lớp nào.')).toBeNull();
     cleanup();
     state.cls = { has_class: false };

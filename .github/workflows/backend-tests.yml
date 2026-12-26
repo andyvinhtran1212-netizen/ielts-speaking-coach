@@ -64,12 +64,16 @@ env:
     tests/test_activate_rate_limit.py
     tests/test_staging_clone_preflight_postgres.py
 
-# CI queue (23/11): a new push or a base-branch merge on a PR cancels that
-# PR's older run of this workflow instead of leaving it queued. Push, schedule
-# and dispatch runs get a group of their own (run_id), so a staging/main SHA
-# that the promotion gate needs is never cancelled or replaced.
+# A new push or a base-branch merge on a PR cancels that PR's older run.
+# Pushes to staging share one group and are not cancelled while running: GitHub
+# keeps the running run and the newest waiting one and drops the ones between.
+# So only the tip of a merge window is sure to have a full run, and a release
+# cut must be that tip; the promotion gate refuses a SHA whose run was dropped.
+# Do not re-run an older staging run while a newer push is waiting: the re-run
+# takes the waiting slot. Pushes to main, schedule and dispatch runs get a
+# group per run_id and are never dropped.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref == 'refs/heads/staging' && 'push-staging' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

@@ -49,6 +49,9 @@ beforeEach(() => {
   accessBody = { items: [onlineItem], events: [] };
   accessGate = null;
   api.getWith.mockReset().mockImplementation(async (path: string) => {
+    if (path.includes('/ai-cost')) {
+      return { window_days: 30, total_usd: 0, unpriced_calls: 0, by_feature: [] };
+    }
     if (path === `/admin/users/${UID}/access`) {
       if (accessGate) await accessGate;
       return accessBody;
@@ -135,12 +138,13 @@ describe('ADMIN-EXTEND-BUYER-RULE-1 (D-379)', () => {
     expect(second.dialog.textContent).toContain('Gia hạn quyền vào khoá IELTS 6.5 cho Nguyễn Minh Anh.');
   });
 
-  it('the tab no longer says the course part is not open; only the AI cost is still pending', async () => {
+  it('the tab no longer says the course part or AI cost is pending; it renders Chi phí AI', async () => {
     render(<AdminLearnerProfile learnerRef={U} />);
     await screen.findByRole('region', { name: 'Vùng nguy hiểm' });
     expect(screen.queryByText(/Chưa mở phần khoá học/)).toBeNull();
     expect(screen.queryByText(/G04/)).toBeNull();
-    expect(screen.getByText('Chi phí AI của học viên sẽ hiện ở đây khi có API chi phí.')).toBeTruthy();
+    expect(screen.queryByText('Chi phí AI của học viên sẽ hiện ở đây khi có API chi phí.')).toBeNull();
+    expect(screen.getByRole('region', { name: 'Chi phí AI' })).toBeTruthy();
   });
 
   it('carried-over credits: the description says they keep their own expiry', async () => {
