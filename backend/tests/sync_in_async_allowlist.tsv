@@ -374,27 +374,6 @@ routers/exercises.py::admin_reject_exercise::routers.exercises._admin_set_status
 routers/exercises.py::admin_reject_exercise::routers.exercises._safe_event	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/exercises.py::admin_unpublish_exercise::routers.exercises._admin_set_status	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/exercises.py::admin_unpublish_exercise::routers.exercises._safe_event	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/exercises.py::complete_d1_session::db.execute	6	G3	Existing inline sync DB execution; offload in G3.
-routers/exercises.py::complete_d1_session::routers.exercises._require_d1_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/exercises.py::complete_d1_session::routers.exercises._safe_event	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/exercises.py::get_d1_exercise::db.execute	1	G3	Existing inline sync DB execution; offload in G3.
-routers/exercises.py::get_d1_exercise::routers.exercises._require_d1_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/exercises.py::get_d1_session::db.execute	2	G3	Existing inline sync DB execution; offload in G3.
-routers/exercises.py::get_d1_session::routers.exercises._require_d1_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/exercises.py::list_d1_exercises::db.execute	2	G3	Existing inline sync DB execution; offload in G3.
-routers/exercises.py::list_d1_exercises::routers.exercises._require_d1_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/exercises.py::start_d1_session::db.execute	4	G3	Existing inline sync DB execution; offload in G3.
-routers/exercises.py::start_d1_session::routers.exercises._require_d1_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/exercises.py::start_d1_session::routers.exercises._safe_event	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/exercises.py::start_d1_session::routers.exercises.start_d1_session._pull_admin	2	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/exercises.py::start_d1_session::services.rate_limit.enforce_exercise_session_capacity	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/exercises.py::submit_d1_attempt::db.execute	6	G3	Existing inline sync DB execution; offload in G3.
-routers/exercises.py::submit_d1_attempt::routers.exercises._finalize_d1_attempt	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/exercises.py::submit_d1_attempt::routers.exercises._load_attempt_by_client_id	2	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/exercises.py::submit_d1_attempt::routers.exercises._prepare_d1_srs_state	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/exercises.py::submit_d1_attempt::routers.exercises._require_d1_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/exercises.py::submit_d1_attempt::routers.exercises._safe_event	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/exercises.py::submit_d1_attempt::services.rate_limit.enforce_exercise_rate_limit	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/export.py::export_session_pdf::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
 routers/feedback.py::admin_list_feedback::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
 routers/feedback.py::admin_patch_feedback_status::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
@@ -655,9 +634,7 @@ routers/listening/attempts.py::patch_listening_test_attempt_answer::db.execute	1
 routers/listening/attempts.py::patch_listening_test_attempt_answer::routers.listening.attempts._attempt_test_type	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
 routers/listening/attempts.py::patch_listening_test_attempt_answer::routers.listening._common._fetch_attempt_or_404	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
 routers/listening/attempts.py::patch_listening_test_attempt_answer::services.mock_correction_service.record_answer_commit	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/__init__.py::post_listening_attempt::routers.listening._enforce_gist_rate_limit	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
 routers/listening/__init__.py::post_listening_attempt::routers.listening._grade_and_save_dictation	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/__init__.py::post_listening_attempt::routers.listening._grade_and_save_gist	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
 routers/listening/__init__.py::post_listening_attempt::routers.listening._grade_and_save_mcq	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
 routers/listening/__init__.py::post_listening_attempt::routers.listening._grade_and_save_true_false	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
 routers/listening/attempts.py::reveal_listening_programme_question::db.execute	1	G1	Existing inline sync DB execution; offload in G1.

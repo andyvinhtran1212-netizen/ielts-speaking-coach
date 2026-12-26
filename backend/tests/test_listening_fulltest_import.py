@@ -1,7 +1,7 @@
 """tests/test_listening_fulltest_import.py — listening-fulltest-md-import Phase A.
 
-Lesson 20: assert the REAL parsed VALUES from the committed sample pack
-(docs/content-samples/listening-full-test/ILR-LIS-001) — not "parser ran".
+Lesson 20: assert the parsed VALUES from the committed template pack
+(frontend/public/templates/listening, an invented test) — not "parser ran".
 Plus the FAIL-LOUD validation (missing answer / missing window / audio↔timings
 divergence) and the admin-gated dry-run endpoint.
 """
@@ -20,7 +20,7 @@ from services import listening_fulltest_import as imp
 from routers import listening as listening_module
 
 _PACK = (pathlib.Path(__file__).parent.parent.parent
-         / "docs/content-samples/listening-full-test/ILR-LIS-001")
+         / "frontend/public/templates/listening")
 
 
 def _load():
@@ -47,37 +47,37 @@ def test_parse_clean_pack_has_40_questions_4_sections_no_errors():
     assert len(r.questions) == 40
     assert len(r.sections) == 4
     assert [s["question_count"] for s in r.sections] == [10, 10, 10, 10]
-    assert r.metadata["test_id"] == "ILR-LIS-001"
+    assert r.metadata["test_id"] == "ILR-LIS-000"
     assert r.metadata["band_target"] == 5.5
 
 
 def test_parse_answers_match_quick_answer_key():
     qp, sol, tim = _load()
     by_q = {q["q_num"]: q for q in imp.parse_fulltest(qp, sol, tim).questions}
-    assert by_q[1]["answer"] == "Brighton"
-    assert by_q[11]["answer"] == "C"
-    assert by_q[21]["answer"] == "B"
-    assert by_q[31]["answer"] == "crime"
-    assert by_q[40]["answer"] == "surveillance"
+    assert by_q[1]["answer"] == "Norwick"
+    assert by_q[11]["answer"] == "B"
+    assert by_q[21]["answer"] == "A"
+    assert by_q[31]["answer"] == "flowers"
+    assert by_q[40]["answer"] == "disease"
 
 
 def test_parse_audio_windows_are_full_test_absolute():
     qp, sol, tim = _load()
     by_q = {q["q_num"]: q for q in imp.parse_fulltest(qp, sol, tim).questions}
-    # v1.2 pack (render-exact, S1 offset 29.34): Q1 = 117.67–124.66
-    assert by_q[1]["audio_window"] == {"start": 117.67, "end": 124.66, "section": "S1"}
+    # S1 offset 30: Q1 is turn 5 (105.0) → 135.0–145.0
+    assert by_q[1]["audio_window"] == {"start": 135.0, "end": 145.0, "section": "S1"}
     # Q7 & Q8 share a window (two answers in one turn)
-    assert by_q[7]["audio_window"]["start"] == 330.27
+    assert by_q[7]["audio_window"]["start"] == 256.0
     assert by_q[8]["audio_window"] == by_q[7]["audio_window"]
-    # Q11 (S2): 507.25 ; Q31 (S4): 1357.61
-    assert by_q[11]["audio_window"]["start"] == 507.25
-    assert by_q[31]["audio_window"]["start"] == 1357.61
+    # Q11 is S2 turn 1 (offset 330); Q31 is S4 turn 1 (offset 810)
+    assert by_q[11]["audio_window"]["start"] == 391.0
+    assert by_q[31]["audio_window"]["start"] == 871.0
 
 
 def test_dictation_segments_generated_full_test_absolute():
     # build_section_persistence emits per-turn dictation segments in
     # content metadata. A full test plays the premixed audio → windows are
-    # ABSOLUTE (turn + section_offset). S1 turn0 (48.24) + offset 29.34.
+    # ABSOLUTE (turn + section_offset). S1 turn0 (50.0) + offset 30.0.
     qp, sol, tim = _load()
     rows = imp.build_section_persistence(imp.parse_fulltest(qp, sol, tim), qp)
     seg_counts = {}
@@ -87,10 +87,10 @@ def test_dictation_segments_generated_full_test_absolute():
         seg_counts[row["section_num"]] = len(segs)
         assert [s["idx"] for s in segs] == list(range(len(segs)))
         assert all(s["end"] > s["start"] and s["text"] for s in segs)
-    assert seg_counts == {1: 35, 2: 15, 3: 34, 4: 13}
+    assert seg_counts == {1: 22, 2: 13, 3: 15, 4: 12}
     s1_seg0 = rows[0]["content_row"]["metadata"]["dictation_segments"][0]
-    assert s1_seg0["start"] == 77.58   # 48.24 + 29.34 (absolute in premixed)
-    assert "**" not in s1_seg0["text"] and "Helen" in s1_seg0["text"]
+    assert s1_seg0["start"] == 80.0   # 50.0 + 30.0 (absolute in premixed)
+    assert "**" not in s1_seg0["text"] and "Nora" in s1_seg0["text"]
 
 
 def test_parse_map_question_keeps_img_prompt():
@@ -106,8 +106,8 @@ def test_parse_rich_solution_fields_captured():
     s1 = by_q[1]["solution"]
     # the translation field must NOT be mis-captured as the answer (it contains
     # "đáp án" in its label) — collision-free classification
-    assert "Brighton" in (s1.get("translation_vi") or "")
-    assert "/ˈbraɪ.tən/" in (s1.get("vocab_focus") or "")   # vocab list w/ IPA
+    assert "Norwick" in (s1.get("translation_vi") or "")
+    assert "/mɪl/" in (s1.get("vocab_focus") or "")   # vocab list w/ IPA
     s21 = by_q[21]["solution"]
     assert s21.get("why_correct") and s21.get("script")
 
@@ -132,7 +132,7 @@ def test_band_conversion_and_topic_distribution_parsed():
     qp, sol, tim = _load()
     r = imp.parse_fulltest(qp, sol, tim)
     assert len(r.metadata["band_conversion"]) == 10
-    assert r.metadata["topic_distribution"]["s1"].startswith("Cookery")
+    assert r.metadata["topic_distribution"]["s1"].startswith("Joining")
 
 
 def test_full_band_pack_with_self_check_is_rejected():
@@ -187,7 +187,7 @@ def test_validation_flags_audio_timings_divergence():
 
 def test_validation_flags_missing_answer():
     qp, sol, tim = _load()
-    broken = sol.replace("**1.** Brighton", "**1.** ")   # blank the QAK cell for Q1
+    broken = sol.replace("**1.** Norwick", "**1.** ")   # blank the QAK cell for Q1
     r = imp.parse_fulltest(qp, broken, tim)
     assert not r.ok
     assert any("Q1" in e and "đáp án" in e for e in r.errors), r.errors
@@ -196,7 +196,7 @@ def test_validation_flags_missing_answer():
 def test_validation_flags_missing_audio_window():
     qp, sol, tim = _load()
     broken = sol.replace(
-        "audio://full_test.mp3?start=117.67&end=124.66&q=1&section=S1", "")
+        "audio://full_test.mp3?start=135.00&end=145.00&q=1&section=S1", "")
     r = imp.parse_fulltest(qp, broken, tim)
     assert not r.ok
     assert any("Q1" in e and "audio" in e.lower() for e in r.errors), r.errors
@@ -241,15 +241,15 @@ def test_dry_run_endpoint_returns_preview_for_admin(monkeypatch):
         authorization="x"))
     assert out["ok"] is True
     assert out["question_count"] == 40
-    assert out["metadata"]["test_id"] == "ILR-LIS-001"
+    assert out["metadata"]["test_id"] == "ILR-LIS-000"
 
 
 # ── A2: persistence builders + grader compatibility ───────────────────
 
 def test_answer_variants_split():
     assert imp.split_answer_variants("12 / twelve") == ("12", ["twelve"])
-    assert imp.split_answer_variants("(the) police") == ("police", ["the police"])
-    assert imp.split_answer_variants("Brighton") == ("Brighton", [])
+    assert imp.split_answer_variants("(the) keepers") == ("keepers", ["the keepers"])
+    assert imp.split_answer_variants("Norwick") == ("Norwick", [])
 
 
 def test_build_section_persistence_shapes():
@@ -265,7 +265,7 @@ def test_build_section_persistence_shapes():
     ex0 = s1["exercise_rows"][0]
     assert ex0["q_range"] == (1, 6)
     # grader-compatible answers + review enrichment in the SAME payload
-    assert [a["answer"] for a in ex0["payload"]["answers"]][0] == "Brighton"
+    assert [a["answer"] for a in ex0["payload"]["answers"]][0] == "Norwick"
     assert set(ex0["payload"]["audio_windows"].keys()) == {"1", "2", "3", "4", "5", "6"}
     assert "1" in ex0["payload"]["solutions"]
 
@@ -344,8 +344,8 @@ def test_v12_full_transcript_parsed_per_section():
     assert sorted(disp) == [1, 2, 3, 4]
     assert all(len(disp[s]) > 0 for s in disp)            # every section non-empty
     # real content from the pack
-    assert any("Daniel Brennan" in p for p in disp[1])
-    assert any(p.startswith("**Helen (Course coordinator):**") for p in disp[1])
+    assert any("Owen Tarrant" in p for p in disp[1])
+    assert any(p.startswith("**Nora (Club secretary):**") for p in disp[1])
 
 
 def test_v12_transcript_anchors_cover_all_40_and_point_to_the_right_paragraph():
@@ -357,13 +357,13 @@ def test_v12_transcript_anchors_cover_all_40_and_point_to_the_right_paragraph():
     assert len(anchors) == 40 and not [q["q_num"] for q in r.questions
                                        if q["q_num"] not in anchors]
     disp = r.display_transcript
-    # Q1 → the Daniel turn that spells Brighton
+    # Q1 → the Owen turn that spells Norwick
     p1 = disp[1][anchors[1]]
-    assert "Brighton" in p1 and "B-R-I-G-H-T-O-N" in p1
+    assert "Norwick" in p1 and "N-O-R-W-I-C-K" in p1
     # Q7 & Q8 share ONE turn → same paragraph index (structural dedup)
     assert anchors[7] == anchors[8]
     p78 = disp[1][anchors[7]].lower()
-    assert "meat" in p78 and "pastry" in p78
+    assert "brakes" in p78 and "lights" in p78
 
 
 def test_v12_anchor_stored_in_payload_and_transcript_is_full_copy():
@@ -469,7 +469,7 @@ def test_commit_endpoint_persists_hidden_draft(monkeypatch, mini):
         mini=mini,   # direct call: Query(default) is a truthy sentinel — pass the real bool
         authorization="x"))
 
-    assert out["test_id"] == "ILR-LIS-001"
+    assert out["test_id"] == "ILR-LIS-000"
     assert out["sections_created"] == 4
     # one row per Question-Paper block: S1=3, S2=2, S3=2, S4=3 = 10 (carrying 40 answers)
     assert out["exercises_created"] == 10
@@ -600,7 +600,7 @@ def test_tail_truncation_surfaces_via_answer_key_cross_check():
 
 
 def test_clean_pack_has_no_orphan_drop_errors():
-    """Regression — the real 001 pack (all `### Questions N-M` ranges) must stay
+    """Regression — the template pack (all `### Questions N-M` ranges) must stay
     error-free under the new W-0 checks (optional-group widening is backward-compat)."""
     qp, sol, tim = _load()
     r = imp.parse_fulltest(qp, sol, tim)
@@ -642,7 +642,7 @@ def test_mini_commit_passes_section_floor_for_short_audio(monkeypatch):
     """mini=True + 243s audio (> 60s section floor, < 300s full floor) → the
     audio gate PASSES (commit proceeds, no 422). This is the bug fix."""
     out = _commit_with_mini(monkeypatch, mini=True, duration_s=243)
-    assert out["test_id"] == "ILR-LIS-001"
+    assert out["test_id"] == "ILR-LIS-000"
     assert out["audio"]["duration_seconds"] == 243
     # metadata.test_type label carried through
     # (sections_created reflects the real pack; the point is: NO 422 on audio)
@@ -661,7 +661,7 @@ def test_full_commit_still_rejects_short_audio(monkeypatch):
 def test_full_commit_accepts_long_audio(monkeypatch):
     """mini=False + 1657s audio → passes the full floor (no regression)."""
     out = _commit_with_mini(monkeypatch, mini=False, duration_s=1657)
-    assert out["test_id"] == "ILR-LIS-001"
+    assert out["test_id"] == "ILR-LIS-000"
     assert out["audio"]["duration_seconds"] == 1657
 
 
@@ -683,7 +683,7 @@ def test_answer_outside_options_priority_and_splitting():
     assert imp.answer_outside_options("E", ["B, F"], options=q_opts, metadata=meta_letter_only) == ["E", "B, F"]
 
     # No option set (gap-fill / het-block short-answer) -> skipped.
-    assert imp.answer_outside_options("community programmes", ["12"], options=None, metadata={}) == []
+    assert imp.answer_outside_options("local families", ["12"], options=None, metadata={}) == []
 
 
 def test_answer_outside_options_reads_cambridge_label_keyed_options():
@@ -714,17 +714,17 @@ def test_answer_outside_options_accepts_parenthesized_multi_select_like_the_grad
         assert imp.answer_outside_options(malformed, [], options=None, metadata=bank) == [malformed]
 
 
-def test_clean_ilr_lis_001_emits_zero_option_errors_or_qak_solution_warnings():
+def test_clean_template_pack_emits_zero_option_errors_or_qak_solution_warnings():
     qp, sol, tim = _load()
     r = imp.parse_fulltest(qp, sol, tim)
     assert r.ok, r.errors
     assert r.warnings == []
 
 
-@pytest.mark.parametrize("bad_answer", ["F", "Z", "CD", "community programmes"])
+@pytest.mark.parametrize("bad_answer", ["F", "Z", "CD", "local families"])
 def test_mcq_q11_answer_outside_options_is_hard_error(bad_answer):
     qp, sol, tim = _load()
-    broken_sol = sol.replace("**11.** C", f"**11.** {bad_answer}", 1)
+    broken_sol = sol.replace("**11.** B", f"**11.** {bad_answer}", 1)
     r = imp.parse_fulltest(qp, broken_sol, tim)
     assert not r.ok
     assert any("Q11" in err and "A/B/C" in err for err in r.errors), r.errors
@@ -732,7 +732,7 @@ def test_mcq_q11_answer_outside_options_is_hard_error(bad_answer):
 
 def test_plan_label_q16_letter_outside_a_to_h_is_hard_error():
     qp, sol, tim = _load()
-    broken_sol = sol.replace("**16.** C", "**16.** I", 1)
+    broken_sol = sol.replace("**16.** D", "**16.** I", 1)
     r = imp.parse_fulltest(qp, broken_sol, tim)
     assert not r.ok
     assert any("Q16" in err and '"I"' in err and "A/B/C/D/E/F/G/H" in err for err in r.errors), r.errors
@@ -740,18 +740,18 @@ def test_plan_label_q16_letter_outside_a_to_h_is_hard_error():
 
 def test_qak_vs_solution_mismatch_warns_only_for_letter_questions():
     qp, sol, tim = _load()
-    # Replace ### Q11's **Answer / Đáp án:** **C** with **A** (QAK remains C) AND ### Q1's
-    # **Answer / Đáp án:** **Brighton** with **Brighton city** (gap-fill must NOT warn on QAK-vs-Solution).
+    # Replace ### Q11's **Answer / Đáp án:** **B** with **A** (QAK remains B) AND ### Q1's
+    # **Answer / Đáp án:** **Norwick** with **Norwick city** (gap-fill must NOT warn on QAK-vs-Solution).
     import re
     mutated, n_q11 = re.subn(
-        r"(### Q11\b[\s\S]*?\*\*Answer[^*]*:\*\*[ \t]*)\*\*C\*\*",
+        r"(### Q11\b[\s\S]*?\*\*Answer[^*]*:\*\*[ \t]*)\*\*B\*\*",
         r"\1**A**",
         sol,
         count=1,
     )
     mutated, n_q1 = re.subn(
-        r"(### Q1\b[\s\S]*?\*\*Answer[^*]*:\*\*[ \t]*)\*\*Brighton\*\*",
-        r"\1**Brighton city**",
+        r"(### Q1\b[\s\S]*?\*\*Answer[^*]*:\*\*[ \t]*)\*\*Norwick\*\*",
+        r"\1**Norwick city**",
         mutated,
         count=1,
     )
@@ -770,14 +770,14 @@ def _mini_multi_and_matching_pack(*, q1_ans="B", q2_ans="D", q3_ans="C", q4_ans=
         "## SECTION 1\n\n"
         "### Questions 1-5\n"
         "**List of steps:**\n"
-        "   - **A** run a small pilot study\n"
-        "   - **B** set quotas for age groups\n"
-        "   - **C** give participants an information sheet\n"
-        "   - **D** check the scoring against the manual\n"
-        "   - **E** report results as a confidence interval\n\n"
+        "   - **A** buy the paper\n"
+        "   - **B** measure the frame\n"
+        "   - **C** ask for permission\n"
+        "   - **D** test the string\n"
+        "   - **E** take a photograph\n\n"
         "> **Questions 1 and 2**\n"
         "> Choose **TWO** letters, A-E.\n"
-        "> Which **TWO** steps do the students take **before** collecting data?\n\n"
+        "> Which **TWO** steps do the students take **before** they go outside?\n\n"
         "**1.** ___________\n"
         "**2.** ___________\n\n"
         "> **Questions 3, 4 and 5**\n"

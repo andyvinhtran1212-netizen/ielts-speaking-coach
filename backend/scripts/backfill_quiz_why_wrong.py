@@ -21,7 +21,6 @@ the per-minute quota. Uses D1_GENERATION_MODEL (flash).
 from __future__ import annotations
 
 import argparse
-import glob
 import json
 import re
 import sys
@@ -38,8 +37,7 @@ from services.quiz_why_wrong import validate_why_wrong, wrong_option_indices  # 
 from scripts.gen_quiz_why_wrong import (  # noqa: E402
     _DRAFT_PROMPT, _VERIFY_PROMPT, _extract_json, _fmt_options, _iter_questions,
 )
-
-_BANK_DIR = _REPO / "docs" / "grammar-quiz-banks"
+from scripts.grammar_banks_dir import BANKS_DIR as _BANK_DIR, list_banks  # noqa: E402
 
 
 def _model():
@@ -115,7 +113,7 @@ def main(argv=None) -> int:
     ap.add_argument("--dry-run", action="store_true", help="count targets, no LLM calls")
     args = ap.parse_args(argv)
 
-    banks = sorted(glob.glob(f"{_BANK_DIR}/G-*.md"))
+    banks = [str(path) for path in list_banks(_BANK_DIR)]
     targets = [
         (b, q) for b in banks for q in _iter_questions(Path(b))
         if wrong_option_indices(q) is not None and not q.get("why_wrong")

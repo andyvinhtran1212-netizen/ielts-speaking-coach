@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -169,23 +170,28 @@ def test_submit_my_assignment_keeps_loop_responsive_and_preserves_saga_order(mon
         loop_tid = threading.get_ident()
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            submit_task = asyncio.create_task(
-                client.post(
-                    f"/api/writing/my-assignments/{AID}/submit",
-                    json={"essay_text": db.draft_text},
-                    headers={"Authorization": "Bearer tok"},
+            gc.collect()
+            gc.disable()
+            try:
+                submit_task = asyncio.create_task(
+                    client.post(
+                        f"/api/writing/my-assignments/{AID}/submit",
+                        json={"essay_text": db.draft_text},
+                        headers={"Authorization": "Bearer tok"},
+                    )
                 )
-            )
-            deadline = time.monotonic() + 2.0
-            while not entered_create.is_set():
-                if submit_task.done():
-                    break
-                assert time.monotonic() < deadline, "create_essay_row_only was never entered"
-                await asyncio.sleep(0.005)
-            await asyncio.sleep(0.01)
-            sibling_finished.set()
-            res = await submit_task
-            return loop_tid, res
+                deadline = time.monotonic() + 2.0
+                while not entered_create.is_set():
+                    if submit_task.done():
+                        break
+                    assert time.monotonic() < deadline, "create_essay_row_only was never entered"
+                    await asyncio.sleep(0.005)
+                await asyncio.sleep(0.01)
+                sibling_finished.set()
+                res = await submit_task
+                return loop_tid, res
+            finally:
+                gc.enable()
 
     loop_tid, res = asyncio.run(_run())
     assert res.status_code == 200, res.text

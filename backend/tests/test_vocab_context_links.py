@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -11,7 +10,8 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from scripts.seed_vocab_curated import _seed_context_lookups, load_pilot, validate_pilot
+from scripts.seed_vocab_curated import _seed_context_lookups, validate_pilot
+from practice_bank_samples import vocab_pilot
 from services import vocab_context_links, vocab_context_rules
 
 AUTH = {"Authorization": "Bearer learner.jwt"}
@@ -135,25 +135,12 @@ def test_context_route_rejects_invalid_or_uncohorted_requests():
     assert invalid.status_code == 422
 
 
-def test_seed_catalog_is_unique_intentional_and_does_not_force_current_glossary():
-    payload = load_pilot()
+def test_seed_catalog_rejects_a_term_repeated_after_normalisation():
+    payload = vocab_pilot()
     assert validate_pilot(payload) == []
-    assert len(payload["context_lookups"]) == 26
-    identities = [
-        (row["surface_scope"], vocab_context_rules.normalize_context_term(row["term"]))
-        for row in payload["context_lookups"]
-    ]
-    assert len(identities) == len(set(identities))
-    # The currently authored pilot glossary has no honest match. Coverage must
-    # remain fail-closed instead of forcing a weak CTA merely to show the feature.
-    reading_dir = Path(__file__).parent.parent / "content" / "reading"
-    current_terms = {
-        match.group(1).strip()
-        for path in reading_dir.glob("*.md")
-        for match in re.finditer(r"^\s*-\s+term:\s*(.+?)\s*$", path.read_text("utf-8"), re.M)
-    }
-    assert current_terms == {"beverage", "ritual", "apex predator", "ecosystem", "cascade"}
-    assert current_terms.isdisjoint({identity[1] for identity in identities})
+    first = payload["context_lookups"][0]
+    payload["context_lookups"].append({**first, "term": f"  {first['term'].upper()} "})
+    assert any("trùng sau normalize" in error for error in validate_pilot(payload))
 
 
 def test_seed_refresh_preserves_creator_and_deactivates_only_stale_same_source():

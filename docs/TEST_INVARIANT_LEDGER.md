@@ -79,6 +79,14 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## Mục 662 (D-799 / PR #3600) — Round 2 test retirements — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/admin-grammar-next-behavior.test.mjs` | Retired legacy `public/pages/admin/grammar/index.html` and `public/css/admin-grammar-hub-next.css` reads after v2 migration (`TESTPOLICY-0057`); matched `grh-card` via `cx(...)`. | `frontend/tooling/verify-admin-grammar-flow.mjs` (browser check with `.grh-grid`, `.grh-publishing`, `a.grh-card[href]`) and `verify-admin-route-group-flow.mjs` (`sheets: []`). |
+| `frontend/tests/admin-grammar-recommend-next-behavior.test.mjs` | Retired `recommend-test.html` rollback check and exact `const editIssue = ...` source regex (`TESTPOLICY-0057`). | `frontend/tooling/verify-admin-grammar-recommend-flow.mjs` and `frontend/tests/react/admin-grammar-recommend-labels-s076.test.tsx`. |
+| `frontend/tests/admin-listening-true-false-next-behavior.test.mjs` | Retired `<Dialog open={confirm !== null}` and `<fieldset className="altf-answer-options">` source regexes (`TESTPOLICY-0057`). | `AdminV2Dialog` behavioral coverage in `frontend/tooling/verify-admin-listening-true-false-flow.mjs` and step-up Escape stack scenario in `frontend/tooling/verify-admin-mfa-flow.mjs`. |
+
 ## Chuyến A (PR #3607) — TESTPOLICY-0057 replacement — 2026-12-23
 
 | Test file | Retired check | Covered by |
@@ -1426,6 +1434,14 @@ Under `READING-ENTRY-TEST-1` (`D-221`), Reading entry (`<aver-chrome>` nav link 
 | `frontend/tests/chrome-unification-canonical.test.mjs:575-588, 663` (Reading nav regex & `span.locked` count against `aver-chrome.js` text) | `frontend/tests/react/chrome-active-tab.test.tsx` mounts `<aver-chrome>` for every canonical tab and asserts exact `PRIMARY_NAV` hrefs + `0` `.locked` spans |
 | `frontend/tests/perf-resource-hints.test.mjs:119` (`href_matches: '/reading/vocab'` source regex in `CHROME`) | `frontend/tests/react/chrome-active-tab.test.tsx` enables `HTMLScriptElement.supports('speculationrules')`, mounts `<aver-chrome>`, parses the injected `<script type="speculationrules" data-aver-speculation>`, and asserts `eagerness === 'moderate'` with `'/reading/test'` present and `'/reading/vocab'` / `'/pages/practice.html'` / `'/pages/admin'` absent |
 
+## Listening programme submit (2026-12-23, PROGRAMME-STALE-TAB-SUBMIT-1)
+
+A submit on the page without the exam room now sends only answers the server has not confirmed.
+
+| Retired source check (`listening-programmes-next-behavior.test.mjs`, "programme runner autosaves and routes to self-review") | Replacement (`frontend/tests/react/programme-form-room.test.tsx`, renders `ProgrammeFormRunner`) |
+|---|---|
+| `queue.flush(programmeAnswerFlushEntries(state.form.questions, answers))` | "page without the room: a submit sends only what the server has not confirmed (654)": a newer answer from another tab is kept; unsaved, failed, cleared and changed-back answers are sent before the submit |
+
 ## `/listening/skills` retry token — 2026-12-21 (LIS-SKILLS-ERROR-RETRY-1 / D-421)
 
 The list effect now depends on `[accountKey, retryToken]` so **Thử lại** can refetch after an error. Per `TESTPOLICY-0057`, the deps source regex was retired and replaced by an executed check:
@@ -1554,3 +1570,55 @@ The gate of `review_reading_test_attempt` moved, unchanged, into `_require_readi
 | Existing check | Disposition |
 |---|---|
 | `backend/tests/test_listening_overview.py`: `({"exercise_type": "mcq", "segments": [], "payload": {"questions": [1]}}, True)` | Intentionally flipped to `False`, with added cases for exam-shaped MCQ (`False`), valid standalone MCQ (`True`), and `/browse` returning `available_modes: []` with `practice_test_id` for an openable parent test |
+
+## Content with answer keys leaves the public repository — 2026-12-23 (item 718)
+
+Tests that read the real papers now use invented ones of the same shape; checks of the real text itself retire here, because the private content repo owns that text:
+
+| Retired check | Replacement |
+|---|---|
+| `backend/tests/test_reading_t1_editorial_fixes.py` (approved stems and keys of Reading Test 1) | None in this repo: it pinned the real answers. The grading of accepted and rejected answers stays covered by `backend/tests/test_reading_validator_f1_f2.py` and `test_reading_phase_b_grader.py` |
+| `backend/tests/test_reading_test2_unpublished.py` "AVR-READ-002 seed ships unpublished" | `backend/tests/test_reading_unpublished_test.py`: an unpublished file imports as draft, the list omits it, direct routes answer 404 |
+| `backend/tests/test_reading_{l1,l2,l3,phase_b_grader,validator_f1_f2}.py` over `backend/content/reading/*.md` | Same files, over `backend/tests/reading_samples.py` |
+| `backend/tests/test_reading_expansion_authoring.py`, and `test_reading_practice_support.py` "authored content packet is revision bound" | None in this repo: both checked the finished 2026-10 packages and their authoring scripts, which moved with the content |
+| `backend/tests/test_vocab_context_links.py` "current glossary has no honest match" | None: it listed the glossary terms of the moved files; the catalog checks in the same test stay |
+| `frontend/tests/sprint-20-14e-summary-instruction.test.mjs` "seed migration to flowing summary shape" (source regex) | `backend/tests/test_reading_l3.py` "full test file parses and validates clean", whose samples use one flowing summary with and without a word bank |
+| `frontend/tests/react/reading-practice-support.test.tsx` and `frontend/tooling/verify-reading-detail-flow.mjs` over the real core articles | Same files, over `frontend/tests/fixtures/reading-practice-sample.mjs` |
+| `frontend/tests/fixtures/reading-admin-canonical-solutions.json` with two real questions | Same file and tests, with two invented questions |
+| `backend/tests/test_exam_service.py` "seed exam content valid and KP links resolve" over `backend/content/exams/*.md` | Same file, "exam file is valid and its KP links resolve", over one invented exam |
+
+The grammar quiz banks leave the public repository (item 717). The service accepts a bank only by the hash of its bytes, so `backend/tests/grammar_bank_samples.py` writes an invented bank for each of the 93 approvals and moves the approved hashes to it, in the service and in the migrations a test applies. Whether a real bank matches its real hash is still checked by the service on every publication.
+
+| Retired check | Replacement |
+|---|---|
+| `backend/tests/test_grammar_quiz_banks.py` over `docs/grammar-quiz-banks/G-*.md` | Same file: the gate script passes a complete invented bank and reports seven kinds of broken bank. Editors run the script on the real banks in the private repo |
+| `backend/tests/test_grammar_item_labels.py` "labels JSON matches docs" | Same file: invariants of the committed labels, and generation and drift on an invented bank |
+| `backend/tests/test_grammar_quiz_revision_source.py` "reviewed stative answer identity", `backend/tests/test_grammar_stative_quiz_semantics.py` | None in this repo: both pinned real answers. Boolean storage and grading stay covered by `test_grammar_quiz_revision_source.py` "every reviewed code passes the real parser" and `test_quiz_service.py` |
+| `backend/tests/test_grammar_quiz_followup_codes.py` "v3 source is v2 plus exactly the approved lines" | Same file, "second review changes exactly the approved fields" |
+| `backend/tests/test_grammar_{quiz_revisions,quiz_revision_boundary,quiz_revision_routes,audit_publication,quiz_policy_boundary}.py` over the real banks | Same tests over invented banks |
+| `frontend/tests/grammar-audit-engine.test.mjs` (90 real banks) | `frontend/tests/grammar-exact-form-engine.test.mjs`: the same engine and credit checks for every question of 12 complete banks |
+| `frontend/tests/grammar-exact-form-engine.test.mjs` "wire is the byte-exact real parser export" | Same file, "each bank keeps the hash of its own source and one meta" |
+
+The sample papers for the import screens leave the public repository (item 719). The files under `frontend/public/templates/` keep their names and format, but the questions are invented.
+
+| Retired check | Replacement |
+|---|---|
+| `backend/tests/test_listening_{fulltest_import,mini_test,fulltest_encoding}.py`, `test_dictation_units_no_words.py`, `test_reading_prose_import.py` over `docs/content-samples/` | Same files and assertions over the invented templates in `frontend/public/templates/`, which admins download |
+| `backend/tests/test_web_readiness_all_types.py` over three real Listening papers | Same file: one invented section each for the flow-chart, matching and mixed multi-select types, with 0 unknown blocks |
+| `backend/tests/test_reading_content_format_v2_examples.py` over three real worked examples | Same file and assertions over the invented files in `backend/tests/reading_samples.py` |
+| `frontend/tests/sprint-20-13a-standards-fidelity.test.mjs` "Gold reference is in the cluster docs" (source regex over an HTML file with a real paper) | None: the file is in the private content repository |
+
+The Speaking bank, the Writing batch and the Vocabulary pilot leave the public repository (item 719). `backend/tests/practice_bank_samples.py` builds invented ones with the same shape; checks about the real content run in the private content repository.
+
+| Retired check | Replacement |
+|---|---|
+| `backend/tests/test_reviewed_speaking_bank.py`, `test_import_speaking_bank_admin.py` over the real bank | Same importer and build checks over an invented bank, plus a build that stops when a topic has no edited prompts |
+| `backend/tests/test_import_writing_prompts.py`: scope, image list, seed quotes, retired place names and review flags of the real batch | None here: they check the content, not the importer. Every validator, planning and storage check stays, over an invented batch |
+| `backend/tests/test_vocab_units.py`, `test_vocab_context_links.py`, `test_vocab_speaking_recommendations.py`: counts, probes and signal states of the real pilot | Validator, grader and signal-matching checks over an invented pilot |
+
+Fixtures captured from live papers now hold invented words in the same structure: same keys, question numbers, slots, option letters, hashes and timings. The tests over them keep their assertions, with the new wording.
+
+| Retired check | Replacement |
+|---|---|
+| `backend/tests/test_listening_source_editorial.py` over the real revision file | Same checks, with an invented revision bound to the fixture by the same digest |
+| `backend/tests/test_mock_remaining_content_repairs.py` wording of the authored solution steps | Same file: the solution keeps its paragraph, excerpt, steps and trap analysis |

@@ -23,7 +23,8 @@ from services import staff_scope  # noqa: E402
 from services import student_today as st  # noqa: E402
 
 
-NOW = datetime(2026, 12, 7, 3, 0, 0, tzinfo=timezone.utc)
+# The API tests read the real clock, so the 30-day window needs fresh rows.
+NOW = datetime.now(timezone.utc)
 
 
 def _iso(dt: datetime) -> str:
