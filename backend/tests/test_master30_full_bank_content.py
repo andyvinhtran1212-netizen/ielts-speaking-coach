@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from routers.grammar_lesson import AnswerBody, Question
 from services.grammar_lesson_content import public_lesson
-from services.grammar_lesson_full_content import load_full_package, _sha, _review_full_read
+from services.grammar_lesson_full_content import directory_reader, load_full_package, _sha, _review_full_read
 
 EXTRAS={14:1,15:4,16:5,17:5,19:2,20:3,21:10,22:1,23:9,24:10,25:10,26:20,27:10,29:10}
 
@@ -65,7 +65,7 @@ def package(tmp_path):
 
 def test_full_counts_original_raw_fields_and_before_after_writing_secrecy(package):
     root,teaching,*_=package
-    loaded=load_full_package(root,teaching)
+    loaded=load_full_package(directory_reader(root),teaching)
     assert len(loaded['lessons'])==30
     assert sum(len(l['questions']) for l in loaded['lessons'].values())==3100
     lesson=loaded['lessons']['M30-B26']
@@ -94,7 +94,7 @@ def test_incomplete_or_changed_approval_fails_closed(package,mutation):
         del exposure['items']['B01-A1-000']; save(root/'exposure.json',exposure)
         manifest['exposure_map']['sha256']=hashlib.sha256((root/'exposure.json').read_bytes()).hexdigest()
     save(root/'v3.json',manifest);save(root/'v3-review.json',review)
-    with pytest.raises(ValueError): load_full_package(root,teaching)
+    with pytest.raises(ValueError): load_full_package(directory_reader(root),teaching)
 
 @pytest.mark.parametrize('payload',[{}, {'selected_index':0,'answer_text':'Text'}, {'answer_text':' \n '}, {'answer_text':'x'*8001}])
 def test_answer_body_requires_exactly_one_typed_answer(payload):

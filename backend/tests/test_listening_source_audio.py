@@ -80,12 +80,10 @@ def test_original_playback_uses_edited_audio_without_rebinding_question_source()
 
 
 @pytest.mark.parametrize("field,value", [("storage_path", "unbound.mp3"), ("kept_intervals", [[0, 999999]]), ("duration_seconds", 1)])
-def test_invalid_edited_original_binding_is_rejected(tmp_path, monkeypatch, field, value):
+def test_invalid_edited_original_binding_is_rejected(monkeypatch, field, value):
     catalog = deepcopy(audio.audio_catalog())
     catalog["days"][0]["original"]["practice"][field] = value
-    path = tmp_path / "catalog.json"
-    path.write_text(json.dumps(catalog))
-    monkeypatch.setattr(audio, "CATALOG_PATH", path)
+    monkeypatch.setattr(audio.private_content.store, "read_json", lambda path: catalog)
     audio.audio_catalog.cache_clear()
     try:
         with pytest.raises(ValueError, match="practice audio binding"):

@@ -198,6 +198,7 @@ export function StartFlow() {
       <main id="main-content" className={styles.page}>
         <PageState
           kind="error"
+          headingLevel={1}
           title="Chưa mở được trang bắt đầu."
           body="Bạn vẫn vào trang chính được; trang này sẽ hiện lại lần sau."
           action={(

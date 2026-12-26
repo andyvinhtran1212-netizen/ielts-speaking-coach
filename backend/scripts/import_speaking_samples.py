@@ -52,9 +52,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.private_content_dir import CONTENT_ROOT  # noqa: E402
+
 BACKEND = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = BACKEND / "content" / "library" / "speaking-samples-manifest.json"
-DEFAULT_BANK = BACKEND / "content" / "speaking_bank"
+DEFAULT_BANK = CONTENT_ROOT / "backend" / "content" / "speaking_bank"  # private content repo
 BANK_FILES = {1: "2026-09-reviewed.json", 2: "2026-09-source.json", 3: "2026-09-reviewed.json"}
 
 CONTRACT_VERSION = 1
@@ -97,6 +101,8 @@ def load_manifest(path: Path) -> dict[str, dict]:
 def load_cue_cards(bank_dir: Path) -> dict[str, dict]:
     """``source_id`` -> what the page shows above the answer: the Part 2 cue
     card (prompt, bullets, reflection) or the Part 1/3 question list."""
+    if not bank_dir.is_dir():
+        raise SystemExit(f"no speaking bank in {bank_dir}; set AVER_CONTENT_DIR to the private content repo")
     cards: dict[str, dict] = {}
     for part, name in BANK_FILES.items():
         path = bank_dir / name

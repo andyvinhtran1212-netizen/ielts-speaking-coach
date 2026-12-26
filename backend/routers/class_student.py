@@ -455,7 +455,7 @@ def _writing_review_evidence(rows: list[Dict[str, Any]]) -> tuple[dict, dict]:
     return essays, bands
 
 
-def _visible_writing_gives(student_id: str, cohort_ids: list[str],
+def _visible_writing_gives(student_id: str, cohort_ids: list[str] | None,
                            now: datetime) -> tuple[list, bool]:
     """The student's cohort writing gives, shaped like class-ledger rows.
 
@@ -469,20 +469,25 @@ def _visible_writing_gives(student_id: str, cohort_ids: list[str],
 
     OUTSTANDING WORK IS NEVER CAPPED (same rule as `_visible_assignments`);
     finished gives are capped to the newest `_MAX_HISTORY`.
+
+    ``cohort_ids=None`` reads the gives made to this learner personally
+    (``cohort_id IS NULL``), which belong to no class.
     """
-    if not cohort_ids:
+    if cohort_ids is not None and not cohort_ids:
         return [], False
+
+    def in_scope(q):
+        return q.is_("cohort_id", "null") if cohort_ids is None else q.in_("cohort_id", cohort_ids)
+
     try:
         outstanding = _paged_items_of(
             "writing_assignments",
-            lambda q: (q.eq("student_id", student_id)
-                       .in_("cohort_id", cohort_ids)
-                       .is_("submitted_at", "null")),
+            lambda q: in_scope(q.eq("student_id", student_id)).is_("submitted_at", "null"),
             _WRITING_GIVE_COLUMNS,
         )
         history = (
-            supabase_admin.table("writing_assignments").select(_WRITING_GIVE_COLUMNS)
-            .eq("student_id", student_id).in_("cohort_id", cohort_ids)
+            in_scope(supabase_admin.table("writing_assignments").select(_WRITING_GIVE_COLUMNS)
+                     .eq("student_id", student_id))
             .not_.is_("submitted_at", "null")
             .order("submitted_at", desc=True).limit(_MAX_HISTORY).execute().data
         ) or []
@@ -840,22 +845,22 @@ async def start_assignment(
     """
     auth_user = await get_supabase_user(authorization)
     from services.student_service import account_display_name
-    student = _student_for_user(auth_user["id"], account_display_name(auth_user))
+    student = await asyncio.to_thread(_student_for_user, auth_user["id"], account_display_name(auth_user))
     if not student:
         raise HTTPException(404, "Không tìm thấy hồ sơ học viên")
 
     rows = (
-        supabase_admin.table("class_assignment_items").select("*")
+        (await asyncio.to_thread(supabase_admin.table("class_assignment_items").select("*")
         .eq("id", item_id).eq("student_id", student["id"])   # ownership in the query
-        .limit(1).execute().data
+        .limit(1).execute)).data
     ) or []
     if not rows:
         raise HTTPException(404, "Không tìm thấy bài tập của bạn")
     item = rows[0]
 
     a_rows = (
-        supabase_admin.table("class_assignments").select("*")
-        .eq("id", item["assignment_id"]).limit(1).execute().data
+        (await asyncio.to_thread(supabase_admin.table("class_assignments").select("*")
+        .eq("id", item["assignment_id"]).limit(1).execute)).data
     ) or []
     if not a_rows or not is_assignment_open(a_rows[0]):
         raise HTTPException(404, "Bài tập không còn mở")
@@ -875,7 +880,8 @@ async def start_assignment(
     # Cohort phải đứng ĐẦU: mục bài tập cố ý sống sót khi học viên chuyển lớp,
     # nên đặt nó sau bước 2 thì một em đã chuyển đi vẫn mở (và nộp tiếp) bài
     # của lớp cũ — đúng thứ `/my-assignments` cố tình giấu đi (codex #931).
-    if not student_is_active_in_cohort(
+    if not await asyncio.to_thread(
+        student_is_active_in_cohort,
         supabase_admin, student["id"], str(assignment.get("cohort_id") or ""),
         student.get("cohort_id"),
     ):
@@ -911,7 +917,7 @@ async def start_assignment(
     # MỚI, không phải xoá quyền đọc bài mình đã làm. Cấm nộp vẫn nguyên vẹn —
     # nó nằm ở `_record_class_hand_in` (mốc so là giờ phiên hoàn thành) và ở
     # phiếu làm bài (đọc `class_task.accepting` từ chính hàm này).
-    existing = _existing_speaking_session(item_id, auth_user["id"]) \
+    existing = await asyncio.to_thread(_existing_speaking_session, item_id, auth_user["id"]) \
         if skill == "speaking" else None
     if existing and existing["status"] != "completed":
         # Mở lại phiên đang dở là làm tiếp bài, không phải xem lại.
@@ -935,11 +941,12 @@ async def start_assignment(
         return response
 
     writing_expected = (
-        bank_has_writing(assignment.get("content_id"))
+        await asyncio.to_thread(bank_has_writing, assignment.get("content_id"))
         if (skill == "course" and item.get("passed_at")
             and not item.get("submitted_at")) else None
     )
-    course_action = (course_assignment_action_with_session_truth(
+    course_action = (await asyncio.to_thread(
+        course_assignment_action_with_session_truth,
         item, assignment, writing_expected=writing_expected,
         bank_id=str(assignment.get("content_id") or ""),
         user_id=str(auth_user["id"]), db=supabase_admin,
@@ -1052,10 +1059,10 @@ async def start_assignment(
     timed_course = skill == "course" and cfg.get("time_limit_minutes") is not None
     if item.get("state") == "assigned" and not timed_course:
         try:
-            supabase_admin.table("class_assignment_items").update({
+            await asyncio.to_thread(supabase_admin.table("class_assignment_items").update({
                 "state": "opened",
                 "opened_at": datetime.now(timezone.utc).isoformat(),
-            }).eq("id", item_id).eq("state", "assigned").execute()
+            }).eq("id", item_id).eq("state", "assigned").execute)
         except Exception as exc:
             logger.warning("[class] could not mark item opened item=%s: %s", item_id, exc)
 
@@ -1129,10 +1136,10 @@ async def start_assignment(
     # here instead.
     if skill == "listening":
         rows = (
-            supabase_admin.table("listening_tests")
+            (await asyncio.to_thread(supabase_admin.table("listening_tests")
             .select("id, status, exam_only, is_public, public_practice_enabled, "
                     "full_audio_storage_path, assembled_audio_storage_path")
-            .eq("id", test_uuid).limit(1).execute().data
+            .eq("id", test_uuid).limit(1).execute)).data
         ) or []
         if not rows or (rows[0].get("status") or "") != "published":
             raise HTTPException(409, "Đề nghe của bài tập này hiện không mở được.")
@@ -1168,10 +1175,10 @@ async def start_assignment(
         # ledger keeps the UUID because that is what the hand-in is matched on;
         # the link has to carry the code or the paper opens to a 404.
         row = (
-            supabase_admin.table("reading_tests").select(
+            (await asyncio.to_thread(supabase_admin.table("reading_tests").select(
                 "test_id, status, exam_only, is_public, public_practice_enabled"
             )
-            .eq("id", test_uuid).limit(1).execute().data
+            .eq("id", test_uuid).limit(1).execute)).data
         ) or []
         code = (row[0].get("test_id") if row else None)
         if not code:

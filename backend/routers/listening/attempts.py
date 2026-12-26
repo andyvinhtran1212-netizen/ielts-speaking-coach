@@ -2300,11 +2300,13 @@ def _listening_review_gate(attempt_id: str, user_id: str, *, allow_admin: bool) 
             403, "Kết quả đang chờ giám khảo duyệt — chưa thể xem chữa bài.")
     if not allow_admin:
         from services import mock_correction_service
-        if mock_correction_service.capture_required_envelope(
+        capture = mock_correction_service.capture_required_envelope(
             "listening", attempt, attempt.get("grading_details") or []
-        ):
+        )
+        if capture:
             raise HTTPException(
-                409, "Hãy hoàn tất confidence trước khi xem đáp án và chữa bài."
+                409, mock_correction_service.capture_required_detail(capture),
+                headers=no_store,
             )
     return attempt, False
 

@@ -103,7 +103,7 @@ test('retry credit line: units and balance fill the FR-058 sentence', () => {
 
 test('retry credit line: units follow the G04 table', () => {
   assert.deepEqual({ ...RETRY_CREDIT_UNITS }, {
-    writing: 1, speaking_part2: 1, speaking_cluster: 1, speaking_full_test: 3, writing_full_test: 2,
+    writing: 1, speaking_part2: 1, speaking_cluster: 1, writing_full_test: 2,
   });
 });
 

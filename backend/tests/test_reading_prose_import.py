@@ -1,7 +1,7 @@
 """reading-rich-test-solution (Part A) — prose bundle parser fidelity + the
 import-bundle endpoint.
 
-Parses the committed sample pair (docs/content-samples/reading-test-06/) and
+Parses the committed sample pair (frontend/public/templates/reading/, an invented test) and
 asserts the structured ParsedReadingTest is faithful: 40 questions across 3
 passages, correct types/answers/alternatives/options, per-Q rich solution in
 payload.solution, per-passage VI translation + IMG-PROMPT in passage metadata,
@@ -32,7 +32,7 @@ from services.content_import_service import (
 
 _SAMPLE_DIR = os.path.join(
     os.path.dirname(__file__), "..", "..",
-    "docs", "content-samples", "reading-test-06",
+    "frontend", "public", "templates", "reading",
 )
 _TEST_MD = os.path.join(_SAMPLE_DIR, "IELTS_Reading_Test_06.md")
 _SOL_MD = os.path.join(_SAMPLE_DIR, "IELTS_Reading_Test_06_Solution.md")
@@ -76,10 +76,10 @@ def test_quick_answers_table():
     qa = parse_quick_answers(_read(_SOL_MD))
     assert len(qa) == 40
     assert qa[1]["question_type"] == "diagram_label_completion"
-    assert qa[1]["answer"] == "gravity"
+    assert qa[1]["answer"] == "current"
     # alternatives extracted from "*(hoặc …)*"
-    assert qa[11]["answer"] == "kilometre" and "kilometer" in qa[11]["alternatives"]
-    assert set(qa[26]["alternatives"]) >= {"31%", "31 percent"}
+    assert qa[11]["answer"] == "minute" and "min" in qa[11]["alternatives"]
+    assert set(qa[26]["alternatives"]) >= {"1 evening", "one"}
     assert qa[27]["question_type"] == "mcq_single" and qa[27]["answer"] == "B"
 
 
@@ -188,7 +188,7 @@ def test_translations_all_three_passages():
     assert set(trans.keys()) == {1, 2, 3}
     # paragraph-aligned (blank-line joined); P1 has 7 source paragraphs
     assert trans[1].count("\n\n") == 6
-    assert "Rome" in trans[1] or "La Mã" in trans[1]
+    assert "Corran" in trans[1]
 
 
 @_skip
@@ -250,7 +250,7 @@ def test_rich_solutions_fields():
 @_skip
 def test_bundle_shape(parsed, all_q):
     assert parsed.content_type == "reading_full_test"
-    assert parsed.test_id == "TEST_06"
+    assert parsed.test_id == "TEST_00"
     assert parsed.band_target == 6.5
     assert parsed.passage_count == 3
     assert parsed.total_questions == 40
@@ -289,12 +289,12 @@ def test_rich_solution_rides_payload(all_q):
 def test_validates_and_builds_with_metadata(parsed):
     assert validate_reading_test(parsed) == []
     plan = build_reading_test_payloads(parsed)
-    assert plan["test_row"]["test_id"] == "TEST_06"
+    assert plan["test_row"]["test_id"] == "TEST_00"
     # P1 metadata carries translation + the extracted IMG-PROMPT
     p1 = next(p for p in plan["passage_rows"] if p["passage_order"] == 1)
     assert "translation_vi" in p1["metadata"]
     assert len(p1["metadata"]["img_prompts"]) == 1
-    assert p1["metadata"]["img_prompts"][0]["id"] == "TEST_06_P1_Q1-6"
+    assert p1["metadata"]["img_prompts"][0]["id"] == "TEST_00_P1_Q1-6"
     assert "imageprompt" not in p1["metadata"]["img_prompts"][0]["prompt"][:20].lower() or True
     # a question payload carries the solution
     q1 = plan["passage_questions"][0][1][0]
@@ -352,7 +352,7 @@ def test_import_bundle_dry_run_validates_without_db():
     body = r.json()
     assert body["validation_errors"] == []
     assert body["committed_id"] is None
-    assert body["parsed_data"]["test_id"] == "TEST_06"
+    assert body["parsed_data"]["test_id"] == "TEST_00"
     assert body["parsed_data"]["total_questions"] == 40
     mock_db.table.return_value.insert.assert_not_called()
     # bundle-import-ui — the dry-run surfaces what the prose parse extracted so

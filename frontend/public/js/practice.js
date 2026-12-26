@@ -120,6 +120,9 @@
   var _ftLegacyPending  = {};     // legacy-only upload promises keyed by session/question
   var _ftCompleteFailures = 0;    // sessions whose /complete call failed
   var _fullTestRetryInFlight = false;
+  // D-716: the Part the error screen offers to open again, and its own lock.
+  var _nextPartRetry = null;         // { part, sessionId: null | already-committed child }
+  var _nextPartRetryInFlight = false;
 
   // Spike-2 fix (defect g, 2026-07-14, hardened per review #749): test_part
   // answers used to queue as in-memory blobs graded only at the end — a
@@ -463,6 +466,7 @@
     _roomMicLostShown = true;
     _roomMicState = 'not_found';
     _updateNativeView('mic', { state: 'not_found', lost: true });
+    _roomCloseEarlyStop();
     if (stopping) {
       // The legacy recorder's onstop does not clear the P1/P3 elapsed timer.
       if (_timerId) { _clearManagedEffect('recording-elapsed', _timerId, 'interval'); _timerId = null; }
@@ -535,8 +539,16 @@
   // when to ask and what each answer does; the room only draws the box.
 
   function _roomDialog(kind, unsent) {
+    _roomCloseEarlyStop();
     _roomDialogKind = kind;
     _updateNativeView('dialog', { kind: kind, unsent: unsent || 0 });
+  }
+
+  // Practice Part 2 asks before stopping under the minimum (D-069). That box
+  // never stays under another one: a room box, a lost microphone or a lost write
+  // right takes it down the "Nói tiếp" way, so the recording goes on as it was.
+  function _roomCloseEarlyStop() {
+    if (_p2EarlyStopDialogOpen) confirmP2EarlyStop(false);
   }
 
   function _roomCloseDialog() {
@@ -545,7 +557,7 @@
   }
 
   function _roomUnsentCount() {
-    var n = (_recSubState === 'recording' || _recordingDirty) ? 1 : 0;
+    var n = (_recSubState === 'recording' || _recordingDirty || _roomP2Recording()) ? 1 : 0;
     n += _roomFullTestUnsent();
     if (_sheet && Array.isArray(_sheet.slots)) {
       n += _sheet.slots.filter(function (slot) { return !!slot.retryBlob; }).length;
@@ -664,9 +676,16 @@
     return _examRoomMode && _roomWriteRight === false;
   }
 
+  // The page locks its buttons from this one value (D-716, D-717).
+  function _publishWriteRight() {
+    _updateNativeView('frame', { writeLocked: _roomReadOnly() });
+  }
+
   function setWriteRight(allowed) {
     if (!_examRoomMode) return;
     _roomWriteRight = allowed !== false;
+    _publishWriteRight();
+    if (!_roomWriteRight) _roomCloseEarlyStop();
     if (_roomWriteRight && _roomResumeCompletionPending) retryResumeCompletion();
   }
 
@@ -724,7 +743,7 @@
     }
     // Part 2 keeps its take outside the answer sheet (CR #2649, Codex P2):
     // speaking, uploading, or kept for a retry after a failed send.
-    if (_currentState === 'p2c' || _currentState === 'processing') busy += 1;
+    if ((_currentState === 'p2c' && !_roomP2Recording()) || _currentState === 'processing') busy += 1;
     if (_roomRecStarting > 0 && busy === 0) busy = 1;
     if (_p2RetryQuestionId) busy += 1;
     if (_hasUnsentWork() && busy === 0) busy = 1;
@@ -749,14 +768,15 @@
     }
   }
 
+  // Part 2 speaks through its own recorder path, which leaves `_recSubState`
+  // idle: without this the learner walks out mid-answer unasked, room or not.
   function _roomP2Recording() {
     return _currentState === 'p2c' && _roomRecorderActive();
   }
 
   function _hasUnsentWork() {
     if (_roomLeaving) return false;
-    if (_recSubState === 'recording' || _recordingDirty) return true;
-    if (_roomP2Recording()) return true;
+    if (_recSubState === 'recording' || _recordingDirty || _roomP2Recording()) return true;
     if (_roomFullTestUnsent() > 0) return true;
     return !!(_sheet && Array.isArray(_sheet.slots)
       && _sheet.slots.some(function (slot) { return !!slot.retryBlob; }));
@@ -886,6 +906,10 @@
 
   function showState(name) {
     if (!_playerActive && _playerGeneration > 0) return;
+    if (name !== 'error' && _nextPartRetry) {
+      _nextPartRetry = null;
+      _updateNativeView('frame', { retryNextPartVisible: false });
+    }
     var nativePlayer = _getNativePlayer();
     if (nativePlayer) {
       nativePlayer.showState(name);
@@ -904,8 +928,11 @@
     _currentState = name;
   }
 
-  function showError(msg) {
-    if (!_updateNativeView('frame', { errorMessage: msg })) {
+  // `nextPartRetry` ({ part, sessionId }) offers "Thử lại" for a Full Test Part
+  // that did not open (D-716). Any other error withdraws an earlier offer.
+  function showError(msg, nextPartRetry) {
+    _nextPartRetry = nextPartRetry || null;
+    if (!_updateNativeView('frame', { errorMessage: msg, retryNextPartVisible: !!nextPartRetry })) {
       var el = $('error-msg');
       if (el) el.textContent = msg;
     }
@@ -1120,7 +1147,7 @@
 
   // Called by prep button "Bắt đầu ghi âm"
   function goToRecording() {
-    if (!_currentQ) return;
+    if (!_currentQ || _roomReadOnly()) return;
     _clearRecError();
     _resetRecorder();          // clean slate for this question
 
@@ -4253,7 +4280,7 @@
   }
 
   function _renderP2SpeakMinHint() {
-    if (_testMode || (typeof _examRoomMode !== 'undefined' && _examRoomMode)) {
+    if (_testMode) {
       if (typeof _updateNativeView === 'function') _updateNativeView('part2', { speakMinHint: '' });
       return;
     }
@@ -4290,7 +4317,7 @@
   }
 
   function stopP2SpeakingEarly() {
-    if (!_testMode && !(typeof _examRoomMode !== 'undefined' && _examRoomMode)) {
+    if (!_testMode) {
       var minSec = MIN_RECORD_SEC[2];
       var spoken = _getP2SpokenSeconds();
       if (spoken < minSec && typeof _updateNativeView === 'function') {
@@ -4346,6 +4373,8 @@
     _p2EarlyStopDialogOpen = false;
     _p2DiscardRequested = true;
     _closeP2SpeakOverlays();
+    // The cue card says one thing: an older too-short reason is not about this take.
+    _roomView('part2', { tooShort: null });
     _resetRecorder();
     _clearP2SubmissionRetry();
     _showP2Cue();
@@ -5137,6 +5166,7 @@
     if (phase === 'accepted') {
       var acceptedResultUrl = resultUrl || '';
       if (_updateNativeView('completion', {
+        submitted: true,
         eyebrowVisible: true,
         title: 'Bạn đã nộp bài nói!',
         description: 'Hệ thống đã nhận đủ bản ghi và đang tổng hợp band score cùng nhận xét chi tiết.',
@@ -5185,6 +5215,7 @@
     }
 
     if (phase === 'legacy-upload-error') {
+      _updateNativeView('completion', { submitted: false });
       var title = $('completion-title');
       var desc = $('completion-desc');
       var status = $('completion-submit-status');
@@ -5240,6 +5271,7 @@
           ? (definitiveMsg || (retryCount + ' bản ghi cần gửi lại.'))
           : '';
         if (_updateNativeView('completion', {
+          submitted: false,
           eyebrowVisible: false,
           title: rejTitle,
           description: rejDesc,
@@ -5290,6 +5322,7 @@
         ? 'Thử kiểm tra lại'
         : (retryCount ? 'Gửi lại và chốt bài' : 'Thử chốt bài lại');
       if (_updateNativeView('completion', {
+        submitted: false,
         eyebrowVisible: false,
         title: errorTitle,
         description: errorDescription,
@@ -5326,6 +5359,7 @@
     }
 
     if (_updateNativeView('completion', {
+      submitted: false,
       eyebrowVisible: false,
       title: 'Đang gửi nốt bài thi…',
       description: 'Hãy giữ trang này mở cho tới khi máy chủ xác nhận đủ tất cả bản ghi.',
@@ -5449,6 +5483,9 @@
     var generation = _playerGeneration;
     var priorChain = _ftAllSessionIds.slice();
     var nativeFullTest = _getNativeFullTest();
+    // The API call being awaited. Only its rejection can mean a lost
+    // connection; an error this page throws itself never does.
+    var apiStep = null;
     showState('loading');
 
     try {
@@ -5476,7 +5513,9 @@
       // Mock sitting: link later parts too, so their per-response grading is
       // sealed like the opening session.
       if (_sittingId) _createBody.sitting_id = _sittingId;
+      apiStep = 'session';
       var newSession = await window.api.post('/sessions', _createBody);
+      apiStep = null;
 
       var newId = newSession && (newSession.id || newSession.session_id);
       if (!newId) throw new Error('Server không trả về session_id cho Part ' + part);
@@ -5505,6 +5544,7 @@
       // or becomes the routing source of truth. A failed claim is the exception:
       // preserve the committed child so a later reload can retry it safely.
       var childAffinityClaim;
+      apiStep = 'affinity';
       try {
         childAffinityClaim = await window.api.post(
           '/sessions/' + encodeURIComponent(newId) + '/renderer-affinity',
@@ -5514,6 +5554,7 @@
         persistCreatedChain();
         throw claimError;
       }
+      apiStep = null;
       var playerStillOwnsRoute = persistCreatedChain();
       if (!playerStillOwnsRoute) return;
       var childRenderer = childAffinityClaim && childAffinityClaim.renderer_affinity;
@@ -5545,10 +5586,25 @@
       try {
         history.replaceState(null, '', '?session_id=' + encodeURIComponent(newId));
       } catch (e) { /* older browsers: refresh keeps legacy behavior */ }
+    } catch (err) {
+      if (!_playerActive || generation !== _playerGeneration) return;
+      _failNextPart(part, err, apiStep, null);
+      return;
+    }
 
-      // Generate questions for this part
+    await _openNextPartQuestions(part, generation);
+  }
+
+  // The question step of a Part whose session is already committed: the first
+  // run and "Thử lại" both go through here, so a retry never creates a session.
+  async function _openNextPartQuestions(part, generation) {
+    var sessionId = _sessionId;
+    var apiStep = null;
+    try {
       _setLoadingMessage('Đang tạo câu hỏi Part ' + part + '...');
-      var questions = await window.api.post('/sessions/' + newId + '/questions/generate', {});
+      apiStep = 'questions';
+      var questions = await window.api.post('/sessions/' + sessionId + '/questions/generate', {});
+      apiStep = null;
       if (!_playerActive || generation !== _playerGeneration) return;
       if (!questions || questions.length === 0) throw new Error('Không tạo được câu hỏi Part ' + part);
 
@@ -5576,7 +5632,54 @@
 
     } catch (err) {
       if (!_playerActive || generation !== _playerGeneration) return;
-      showError('Không thể bắt đầu Part ' + part + ': ' + (err.message || 'Lỗi không xác định'));
+      _failNextPart(part, err, apiStep, sessionId);
+    }
+  }
+
+  // `apiStep` names the call that failed ('session' | 'affinity' | 'questions'),
+  // or is null when the page itself threw. `sessionId` is the committed child
+  // to resume from, or null when the Part has to be opened from POST /sessions
+  // (the server replays a child it already created for the same predecessor).
+  function _failNextPart(part, err, apiStep, sessionId) {
+    var status = Number(err && err.status) || 0;
+    var lost = !!apiStep && !status;
+    var busy = !!apiStep && status >= 500;
+    // 429 on POST /sessions is a spent quota: trying again cannot help.
+    var again = !!apiStep && (status === 408 || (status === 429 && apiStep !== 'session'));
+    var message = (lost || busy)
+      ? 'Chưa mở được Part ' + part + (lost ? ' vì mất kết nối.' : ' vì máy chủ đang bận.') +
+        ' Kiểm tra mạng rồi bấm Thử lại.'
+      : 'Không thể bắt đầu Part ' + part + ': ' + ((err && err.message) || 'Lỗi không xác định');
+    if (!lost && !busy && !again) {
+      showError(message);
+      return;
+    }
+    var nativeFullTest = _getNativeFullTest();
+    if (nativeFullTest && nativeFullTest.hasUnsavedAudio()) {
+      message += ' Bản ghi vừa rồi vẫn được giữ trong trang này, đừng tải lại hoặc đóng trang.';
+    }
+    showError(message, { part: part, sessionId: sessionId });
+  }
+
+  // "Thử lại" on that error screen. The kept answers go again in the
+  // background: an answer the server refuses, or one that fails again, must not
+  // hold the next Part. The completion screen still lists both.
+  async function retryNextPart() {
+    var target = _nextPartRetry;
+    if (!target || _nextPartRetryInFlight || _roomReadOnly() || !_playerActive) return;
+    _nextPartRetryInFlight = true;
+    var generation = _playerGeneration;
+    var nativeFullTest = _getNativeFullTest();
+    if (nativeFullTest) nativeFullTest.retryFailed().catch(function () { /* kept by the controller */ });
+    try {
+      if (target.sessionId) {
+        showState('loading');
+        await _openNextPartQuestions(target.part, generation);
+      } else {
+        await _startNextPartInFullTest(target.part);
+      }
+    } finally {
+      if (generation === _playerGeneration) _nextPartRetryInFlight = false;
     }
   }
 
@@ -7142,6 +7245,8 @@
     _sheet = null;
     _sheetSubmitting = false;
     _fullTestRetryInFlight = false;
+    _nextPartRetry = null;
+    _nextPartRetryInFlight = false;
     _sheetAudioUrls = null;
     _sheetReviewIdx = -1;
     _meterTopBound = false;
@@ -7279,6 +7384,8 @@
     _sheet = null;
     _sheetSubmitting = false;
     _fullTestRetryInFlight = false;
+    _nextPartRetry = null;
+    _nextPartRetryInFlight = false;
     _testMode = null;
     _rendererAffinity = null;
     _navigate = null;
@@ -7319,6 +7426,7 @@
       // R149 CR: with the room on, nothing records or sends until the tab
       // lock answers; the room grants the right (writer, or no lock to take).
       _roomWriteRight = !_examRoomMode;
+      _publishWriteRight();
       _roomDetectMic();
     } else {
       var sb = window.getSupabase && window.getSupabase();
@@ -7660,6 +7768,7 @@
     requestMicrophone:    requestMicrophone,
     setWriteRight:        setWriteRight,
     retryResumeCompletion: retryResumeCompletion,
+    retryNextPart:        retryNextPart,
     roomFlush:            roomFlush,
     requestLeave:         requestLeave,
     confirmLeave:         confirmLeave,
