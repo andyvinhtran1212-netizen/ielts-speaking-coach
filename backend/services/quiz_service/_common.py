@@ -11,6 +11,7 @@ module (see __init__.py).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import logging
 import re
@@ -1143,6 +1144,175 @@ def _ensure_course_result_receipt(
         raise HTTPException(500, error_message)
 
 
+@dataclass(frozen=True)
+class CourseCompletionDecision:
+    """Pure result of evaluating one course item's completion & receipt rules."""
+
+    complete: bool
+    already_settled: bool
+    needs_write: bool
+    should_submit: bool
+    passed: bool
+    already_passed: bool
+    waiting_for_quiz: bool
+    attempt: dict
+    attempts: list[dict]
+    snapshot: dict[str, dict]
+    weights: dict[str, float]
+    pct: float | None
+    next_action: str | None
+    artifact_kind: str | None
+    artifact_id: str | None
+    completed_at: str | None
+    completion_mode: str
+    patch: dict | None
+    payload: dict
+
+
+def compute_course_completion(
+    *,
+    item: dict,
+    assignment: dict,
+    required: list[str],
+    results: dict[str, dict],
+    artifacts: dict[str, str | None],
+    attempt_no: int,
+    now_iso: str | None,
+) -> CourseCompletionDecision:
+    """Pure completion calculation shared by write path, repair sweep, and read-only view."""
+    cfg = mastery_config(assignment)
+    completion_mode = course_completion_mode(assignment)
+    mastery = dict(item.get("mastery") or {})
+    attempts = [dict(a) for a in (mastery.get("attempts") or [])]
+    attempt = attempts[-1] if attempts else None
+    if (
+        mastery.get("section_attempt_pending") is True
+        and (not attempt or int(attempt.get("attempt_no") or 0) != attempt_no)
+    ):
+        attempt = None
+    already_passed = bool(item.get("passed_at"))
+    artifact_id = artifacts.get("quiz") or artifacts.get("writing")
+    artifact_kind = (
+        "quiz_session"
+        if artifacts.get("quiz")
+        else ("course_writing" if artifacts.get("writing") else None)
+    )
+
+    if not attempt:
+        if "quiz" in required:
+            placeholder = {
+                "phase": "run", "sessions": [], "sections": {},
+                "attempt_no": attempt_no, "completed": False, "pct": None, "at": None,
+            }
+            payload = _course_completion_payload(
+                attempt=placeholder, attempts=attempts, cfg=cfg, required=required,
+                results=results, weights=_course_section_weights(assignment, required),
+                completion_mode=completion_mode,
+            )
+            return CourseCompletionDecision(
+                complete=False, already_settled=False, needs_write=False, should_submit=False,
+                passed=already_passed, already_passed=already_passed, waiting_for_quiz=True,
+                attempt=placeholder, attempts=attempts, snapshot={}, weights=_course_section_weights(assignment, required),
+                pct=None, next_action=None, artifact_kind=artifact_kind, artifact_id=artifact_id,
+                completed_at=None, completion_mode=completion_mode, patch=None, payload=payload,
+            )
+        attempt = {
+            "phase": "run", "sessions": [], "sections": {},
+            "attempt_no": attempt_no, "completed": False, "pct": None, "at": None,
+        }
+        attempts.append(attempt)
+
+    # Settled attempts are immutable history; only repair a missing submitted_at receipt.
+    if attempt.get("completed") is True and attempt.get("pct") is not None:
+        snap = dict(attempt.get("sections") or {})
+        snap_weights = {k: float((v or {}).get("weight") or 0) for k, v in snap.items()}
+        payload = _course_completion_payload(
+            attempt=attempt, attempts=attempts, cfg=cfg, required=required,
+            results=snap, weights=snap_weights, passed_before=already_passed,
+            completion_mode=completion_mode,
+        )
+        recorded_action = _recorded_next_action(attempt, cfg["pass_pct"])
+        passed_settled = (
+            completion_mode == COURSE_COMPLETION_MASTERY
+            and (already_passed or recorded_action == "passed")
+        )
+        single_settled = (
+            completion_mode == COURSE_COMPLETION_SINGLE_ATTEMPT
+            and recorded_action == "completed"
+        )
+        pct_val = float(payload["pct"]) if payload.get("pct") is not None else None
+        return CourseCompletionDecision(
+            complete=bool(payload.get("completed")), already_settled=True, needs_write=False,
+            should_submit=(single_settled or passed_settled), passed=(already_passed or passed_settled),
+            already_passed=already_passed, waiting_for_quiz=False,
+            attempt=attempt, attempts=attempts, snapshot=snap, weights=snap_weights,
+            pct=pct_val, next_action=recorded_action,
+            artifact_kind=artifact_kind, artifact_id=artifact_id,
+            completed_at=attempt.get("at"), completion_mode=completion_mode,
+            patch=None, payload=payload,
+        )
+
+    weights = _course_section_weights(assignment, required)
+    snapshot: dict[str, dict] = {}
+    for name in required:
+        if name in results:
+            snapshot[name] = {**results[name], "weight": weights[name]}
+    complete = bool(required) and all(name in snapshot for name in required)
+    attempt["sections"] = snapshot
+    attempt["completed"] = complete
+    if complete:
+        pct = round(sum(float(snapshot[name]["pct"]) * weights[name] / 100 for name in required), 1)
+        attempt["pct"] = pct
+        attempt["at"] = now_iso
+        attempt["duration_sec"] = sum(int(snapshot[name].get("duration_sec") or 0) for name in required)
+        attempt["next_action"] = (
+            "completed"
+            if completion_mode == COURSE_COMPLETION_SINGLE_ATTEMPT
+            else course_mastery_next_action(pct, cfg["pass_pct"], snapshot)
+        )
+    else:
+        pct = None
+        attempt["pct"] = None
+        attempt["at"] = None
+        attempt["duration_sec"] = sum(int(v.get("duration_sec") or 0) for v in snapshot.values())
+        attempt.pop("next_action", None)
+
+    next_mastery = {**mastery, "threshold": cfg["pass_pct"], "attempts": attempts}
+    if complete:
+        next_mastery["section_attempt_pending"] = False
+    stamp = now_iso or _now()
+    patch: dict = {
+        "mastery": next_mastery,
+        "updated_at": stamp,
+    }
+    if complete and not already_passed:
+        patch["score"] = attempt["pct"]
+        if attempt["next_action"] == "passed":
+            patch["passed_at"] = attempt["at"]
+
+    passed = already_passed or (complete and attempt.get("next_action") == "passed")
+    terminal_single_attempt = bool(
+        complete
+        and completion_mode == COURSE_COMPLETION_SINGLE_ATTEMPT
+        and attempt.get("next_action") == "completed"
+    )
+    payload = _course_completion_payload(
+        attempt=attempt, attempts=attempts, cfg=cfg, required=required,
+        results=snapshot, weights=weights, passed_before=already_passed,
+        completion_mode=completion_mode,
+    )
+    return CourseCompletionDecision(
+        complete=complete, already_settled=False, needs_write=True,
+        should_submit=(passed or terminal_single_attempt), passed=passed,
+        already_passed=already_passed, waiting_for_quiz=False,
+        attempt=attempt, attempts=attempts, snapshot=snapshot, weights=weights,
+        pct=pct, next_action=attempt.get("next_action"),
+        artifact_kind=artifact_kind, artifact_id=artifact_id,
+        completed_at=attempt.get("at"), completion_mode=completion_mode,
+        patch=patch, payload=payload,
+    )
+
+
 def refresh_course_completion(
     *, user_id: str, bank_id: str, item_id: str,
     assignment_id: str | None = None,
@@ -1170,8 +1340,6 @@ def refresh_course_completion(
             raise HTTPException(500, "Lỗi đọc sổ hoàn thành. Vui lòng thử lại.") from None
 
         assignment = assignment_rows[0] if assignment_rows else {}
-        cfg = mastery_config(assignment)
-        completion_mode = course_completion_mode(assignment)
         mastery = dict(item.get("mastery") or {})
         attempts = list(mastery.get("attempts") or [])
         attempt_no = course_section_attempt_no(item)
@@ -1183,97 +1351,28 @@ def refresh_course_completion(
             bank_id=bank_id, item_id=item_id, user_id=user_id, attempt=attempt,
             assignment=assignment, attempt_no=attempt_no,
         )
-        if not attempt:
-            # Bank không có trắc nghiệm vẫn cần một lượt hợp nhất. Bank có quiz
-            # phải chờ verdict server-side tạo section quiz trước.
-            if "quiz" in required:
-                attempt = {"phase": "run", "sessions": [], "sections": {},
-                           "attempt_no": attempt_no, "completed": False,
-                           "pct": None, "at": None}
-                return _course_completion_payload(
-                    attempt=attempt, attempts=attempts, cfg=cfg, required=required,
-                    results=results, weights=_course_section_weights(assignment, required),
-                    completion_mode=completion_mode,
-                )
-            attempt = {"phase": "run", "sessions": [], "sections": {},
-                       "attempt_no": attempt_no, "completed": False,
-                       "pct": None, "at": None}
-            attempts.append(attempt)
-
-        # Một lượt đã chốt là lịch sử bất biến. Gọi lại do retry mạng chỉ đọc
-        # kết quả ấy, không thay điểm bằng submission phát âm mới hơn.
-        if attempt.get("completed") is True and attempt.get("pct") is not None:
-            snap = attempt.get("sections") or {}
-            payload = _course_completion_payload(
-                attempt=attempt, attempts=attempts, cfg=cfg, required=required,
-                results=snap, weights={k: float((v or {}).get("weight") or 0)
-                                       for k, v in snap.items()},
-                passed_before=bool(item.get("passed_at")),
-                completion_mode=completion_mode,
-            )
-            recorded_action = _recorded_next_action(attempt, cfg["pass_pct"])
-            passed_settled = (
-                completion_mode == COURSE_COMPLETION_MASTERY
-                and (bool(item.get("passed_at")) or recorded_action == "passed")
-            )
-            single_settled = (
-                completion_mode == COURSE_COMPLETION_SINGLE_ATTEMPT
-                and recorded_action == "completed"
-            )
-            if (single_settled or passed_settled) and not item.get("submitted_at"):
-                artifact_id = artifacts.get("quiz") or artifacts.get("writing")
+        decision = compute_course_completion(
+            item=item, assignment=assignment, required=required,
+            results=results, artifacts=artifacts, attempt_no=attempt_no,
+            now_iso=_now(),
+        )
+        if decision.waiting_for_quiz:
+            return decision.payload
+        if decision.already_settled:
+            if decision.should_submit and not item.get("submitted_at"):
                 _ensure_course_result_receipt(
                     item,
-                    artifact_kind=("quiz_session" if artifacts.get("quiz")
-                                   else "course_writing"),
-                    artifact_id=artifact_id, score=payload.get("pct"),
-                    now=attempt.get("at"),
+                    artifact_kind=decision.artifact_kind or "course_writing",
+                    artifact_id=decision.artifact_id,
+                    score=decision.pct,
+                    now=decision.completed_at,
                     error_message="Kết quả đã chấm nhưng chưa thu được bài; hãy thử lại",
                 )
-            return payload
+            return decision.payload
 
-        weights = _course_section_weights(assignment, required)
-        snapshot: dict[str, dict] = {}
-        for name in required:
-            if name in results:
-                snapshot[name] = {**results[name], "weight": weights[name]}
-        complete = bool(required) and all(name in snapshot for name in required)
-        attempt["sections"] = snapshot
-        attempt["completed"] = complete
-        if complete:
-            pct = round(sum(float(snapshot[name]["pct"]) * weights[name] / 100
-                            for name in required), 1)
-            attempt["pct"] = pct
-            attempt["at"] = _now()
-            attempt["duration_sec"] = sum(int(snapshot[name].get("duration_sec") or 0)
-                                          for name in required)
-            attempt["next_action"] = (
-                "completed"
-                if completion_mode == COURSE_COMPLETION_SINGLE_ATTEMPT
-                else course_mastery_next_action(pct, cfg["pass_pct"], snapshot)
-            )
-        else:
-            attempt["pct"] = None
-            attempt["at"] = None
-            attempt["duration_sec"] = sum(int(v.get("duration_sec") or 0)
-                                          for v in snapshot.values())
-            attempt.pop("next_action", None)
-
-        next_mastery = {**mastery, "threshold": cfg["pass_pct"], "attempts": attempts}
-        if complete:
-            next_mastery["section_attempt_pending"] = False
-        patch = {
-            "mastery": next_mastery,
-            "updated_at": _now(),
-        }
-        already_passed = bool(item.get("passed_at"))
-        if complete and not already_passed:
-            patch["score"] = attempt["pct"]
-            if attempt["next_action"] == "passed":
-                patch["passed_at"] = attempt["at"]
         try:
             q = (supabase_admin.table("class_assignment_items")
-                 .update(patch).eq("id", item_id))
+                 .update(decision.patch).eq("id", item_id))
             if item.get("updated_at") is not None:
                 q = q.eq("updated_at", item["updated_at"])
             changed = q.execute().data or []
@@ -1283,31 +1382,19 @@ def refresh_course_completion(
         if not changed:
             continue
 
-        passed = already_passed or (complete and attempt.get("next_action") == "passed")
-        terminal_single_attempt = bool(
-            complete
-            and completion_mode == COURSE_COMPLETION_SINGLE_ATTEMPT
-            and attempt.get("next_action") == "completed"
-        )
-        if (passed or terminal_single_attempt) and not item.get("submitted_at"):
-            artifact_id = artifacts.get("quiz") or artifacts.get("writing")
-            artifact_kind = "quiz_session" if artifacts.get("quiz") else "course_writing"
-            if not artifact_id or not mark_item_submitted(
-                supabase_admin, item_id=item_id, artifact_kind=artifact_kind,
-                artifact_id=artifact_id, score=float(attempt["pct"]),
-                now=attempt.get("at"),
+        if decision.should_submit and not item.get("submitted_at"):
+            if not decision.artifact_id or not mark_item_submitted(
+                supabase_admin, item_id=item_id,
+                artifact_kind=decision.artifact_kind or "course_writing",
+                artifact_id=decision.artifact_id, score=float(decision.pct),
+                now=decision.completed_at,
             ):
-                # Phân biệt no-op do một request song song đã chốt với lỗi ghi.
                 check = (supabase_admin.table("class_assignment_items")
                          .select("submitted_at").eq("id", item_id).limit(1)
                          .execute().data) or []
                 if not check or not check[0].get("submitted_at"):
                     raise HTTPException(500, "Đã tính điểm nhưng chưa thu được bài; hãy thử lại")
-        return _course_completion_payload(
-            attempt=attempt, attempts=attempts, cfg=cfg, required=required,
-            results=snapshot, weights=weights, passed_before=already_passed,
-            completion_mode=completion_mode,
-        )
+        return decision.payload
     raise HTTPException(500, "Sổ hoàn thành đang bị ghi tranh chấp — thử lại")
 
 
