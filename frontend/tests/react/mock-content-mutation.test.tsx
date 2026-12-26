@@ -122,6 +122,28 @@ describe('mock content mutation errors survive canonical reload', () => {
     expect(patch).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['Sửa cấp khóa PAPER-1', 'Lưu cấp khóa'], ['Mở công khai', 'Mở công khai'], ['Phạm vi lớp', 'Lưu toàn bộ lớp'],
+    ['Giao cho lớp', 'Giao cho cả lớp'], ['Về draft', 'Xác nhận'],
+  ])('"%s" stays open on Esc while its write is on the way, and shows the refusal', async (opener, submit) => {
+    const write = deferred(); patch.mockReturnValue(write.promise); post.mockReturnValue(write.promise);
+    render(<ExamContentLibrary accountId="admin-1" cohorts={cohorts} />);
+    await screen.findByText('PAPER-1');
+    fireEvent.click(screen.getByRole('button', { name: opener, hidden: true }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: submit }));
+    fireEvent.keyDown(document.activeElement || document.body, { key: 'Escape' });
+    const dialog = screen.getByRole('dialog');
+    for (const name of ['Đóng', 'Hủy']) {
+      const button = within(dialog).queryByRole('button', { name });
+      if (button) expect(button.hasAttribute('disabled')).toBe(true);
+    }
+    await act(async () => write.reject(new Error('Write refused')));
+    expect(await within(screen.getByRole('dialog')).findByText('Write refused')).toBeTruthy();
+    await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('button', { name: submit }).hasAttribute('disabled')).toBe(false));
+    fireEvent.keyDown(document.activeElement || document.body, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('ignores a write completion after owner change, without stealing the new list request', async () => {
     const old = deferred(); patch.mockReturnValue(old.promise);
     const view = render(<ExamContentLibrary accountId="admin-1" cohorts={cohorts} />);
