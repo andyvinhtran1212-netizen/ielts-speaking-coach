@@ -40,6 +40,7 @@ import httpx
 from openai import AsyncOpenAI
 
 from config import settings
+from services.io_threads import run_cpu_heavy
 from services.model_retirement import ModelRetiredError, guard_model
 
 logger = logging.getLogger(__name__)
@@ -183,7 +184,7 @@ async def transcribe_audio(audio_file_path: str) -> dict:
     # ── Extract duration (ffprobe fallback for non-verbose_json models) ─────────
     duration_seconds: float = getattr(response, "duration", 0.0) or 0.0
     if duration_seconds <= 0:
-        duration_seconds = _probe_duration_seconds(path=audio_file_path)
+        duration_seconds = await run_cpu_heavy(_probe_duration_seconds, path=audio_file_path)
 
     # ── Extract language ───────────────────────────────────────────────────────
     language: str = getattr(response, "language", "en") or "en"
@@ -271,7 +272,7 @@ async def transcribe_from_bytes(audio_bytes: bytes, filename: str = "audio.webm"
     if duration_seconds <= 0:
         # Non-verbose_json models don't return duration — recover it from the
         # audio bytes so the FC signal + duration guards still work.
-        duration_seconds = _probe_duration_seconds(audio_bytes=audio_bytes)
+        duration_seconds = await run_cpu_heavy(_probe_duration_seconds, audio_bytes=audio_bytes)
     language: str = getattr(response, "language", "en") or "en"
     raw_segments = getattr(response, "segments", None)
     confidence: float = _estimate_confidence(raw_segments)

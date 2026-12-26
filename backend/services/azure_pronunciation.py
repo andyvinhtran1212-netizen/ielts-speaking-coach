@@ -31,7 +31,15 @@ import json
 import logging
 import subprocess
 import time
+from contextvars import ContextVar
 from typing import Optional
+
+from services.io_threads import run_cpu_heavy
+
+# Set when a caller (e.g. grading._azure_assess_bounded) already ran
+# _convert_to_wav via run_cpu_heavy BEFORE starting its outer wait_for timeout,
+# so wait time for the CPU slot never eats into the Azure timeout (1142).
+_skip_inline_wav: ContextVar[bool] = ContextVar("azure_skip_inline_wav", default=False)
 
 import httpx
 
@@ -349,11 +357,12 @@ async def assess_pronunciation(
     # Convert to WAV PCM before sending — WAV is universally decoded by Azure
     # without container-parsing issues that cause InitialSilenceTimeout on WebM.
     # Audit 2026-07-02: _convert_to_wav shells out to ffmpeg via a BLOCKING
-    # subprocess.run (up to 30s). Offload it to a worker thread so it never
-    # stalls the event loop — this coroutine runs inline on the loop until its
-    # first await, and the grader/judge/other requests must keep progressing in
-    # parallel (this is called as a concurrent task from the grading pipeline).
-    wav_bytes = await asyncio.to_thread(_convert_to_wav, audio_bytes)
+    # subprocess.run (up to 30s). 1142: run via run_cpu_heavy so queued ffmpeg
+    # calls wait on the event loop before borrowing a worker thread.
+    if _skip_inline_wav.get():
+        wav_bytes = None
+    else:
+        wav_bytes = await run_cpu_heavy(_convert_to_wav, audio_bytes)
     if wav_bytes:
         send_bytes        = wav_bytes
         send_content_type = "audio/wav"

@@ -33,6 +33,8 @@ import logging
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 from typing import Any, Literal, Optional
+
+from services.io_threads import run_cpu_heavy as _run_cpu_heavy
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Query, Request, Response, UploadFile
@@ -999,7 +1001,7 @@ async def export_my_essay_docx(
     if await _content_window_closed(student):
         raise HTTPException(status_code=410, detail=_CONTENT_EXPIRED)
 
-    docx_bytes, filename = await asyncio.to_thread(
+    docx_bytes, filename = await _run_cpu_heavy(
         _export_my_essay_docx_sync, essay_id, student["id"],
     )
     return StreamingResponse(

@@ -96,3 +96,98 @@ def test_double_startup_shutdown_rebuilds_executor():
     assert executors[0] is not executors[1]
     assert executors[0]._shutdown is True
     assert executors[1]._shutdown is True
+
+
+def test_cpu_heavy_cap_bounds_20_concurrent_audio_jobs_without_blocking_light_read(monkeypatch):
+    import time
+
+    cap = io_threads.cpu_heavy_concurrency_limit()
+    assert 2 <= cap <= 4
+    assert cap == max(2, min(4, io_threads.host_cpu_count()))
+
+    async def _run():
+        ex = io_threads.install_io_executor(max_workers=10)
+        lock = threading.Lock()
+        state = {"active": 0, "peak": 0, "done": 0}
+        first_wave_full = threading.Event()
+
+        def _fake_ffmpeg(idx: int) -> int:
+            with lock:
+                state["active"] += 1
+                state["peak"] = max(state["peak"], state["active"])
+                if state["active"] == cap:
+                    first_wave_full.set()
+            time.sleep(0.05)
+            with lock:
+                state["active"] -= 1
+                state["done"] += 1
+            return idx
+
+        try:
+            heavy = [asyncio.create_task(io_threads.run_cpu_heavy(_fake_ffmpeg, i)) for i in range(20)]
+            assert await asyncio.to_thread(first_wave_full.wait, 5.0)
+            # While 20 heavy jobs contend for <=cap slots, only <=cap I/O workers
+            # are occupied, so a light read completes immediately.
+            t0 = time.monotonic()
+            light = await asyncio.to_thread(lambda: "fast-read")
+            light_elapsed = time.monotonic() - t0
+            assert light == "fast-read"
+            assert light_elapsed < 0.25
+
+            results = await asyncio.gather(*heavy)
+            assert results == list(range(20))
+            assert state["done"] == 20
+            assert state["active"] == 0
+            assert 1 <= state["peak"] <= cap
+        finally:
+            io_threads.shutdown_io_executor()
+            ex.shutdown(wait=True)
+
+    asyncio.run(_run())
+
+
+def test_grading_waits_for_cpu_slot_before_starting_pron_timeout(monkeypatch):
+    import time
+    from routers import grading
+
+    async def _run():
+        sem = asyncio.Semaphore(1)
+        monkeypatch.setattr(io_threads, "_cpu_semaphore", lambda: sem)
+        monkeypatch.setattr(grading, "_PRON_TIMEOUT_SECONDS", 0.2)
+        calls: list[bool] = []
+
+        def _fake_convert(audio: bytes) -> bytes:
+            return b"WAV:" + audio
+
+        async def _fake_assess(**kwargs):
+            # Inside assess_pronunciation the inline conversion flag MUST be set
+            # so wait_for does not double-convert or wait on the CPU semaphore.
+            calls.append(grading.azure_pronunciation._skip_inline_wav.get())
+            assert kwargs["content_type"] == "audio/wav"
+            assert kwargs["audio_bytes"] == b"WAV:raw"
+            return {"pronunciation_score": 88}
+
+        monkeypatch.setattr(grading.azure_pronunciation, "_convert_to_wav", _fake_convert)
+        monkeypatch.setattr(grading.azure_pronunciation, "assess_pronunciation", _fake_assess)
+
+        await sem.acquire()
+
+        async def _release_later():
+            await asyncio.sleep(0.32)  # longer than _PRON_TIMEOUT_SECONDS=0.2
+            sem.release()
+
+        releaser = asyncio.create_task(_release_later())
+        t0 = time.monotonic()
+        result = await grading._azure_assess_bounded(
+            b"raw", "audio/webm", 10.0,
+            user_id="u-1", session_id="s-1", resource_type="session", resource_id="r-1",
+        )
+        elapsed = time.monotonic() - t0
+        await releaser
+
+        assert elapsed >= 0.30
+        assert result == {"pronunciation_score": 88}
+        assert calls == [True]
+        assert grading.azure_pronunciation._skip_inline_wav.get() is False
+
+    asyncio.run(_run())

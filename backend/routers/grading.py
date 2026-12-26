@@ -53,6 +53,7 @@ from services import vocab_speaking_recommendations
 from services.pronunciation_sampling import (
     PronSample, _part2_segment, extract_audio_segment, sample_window,
 )
+from services.io_threads import run_cpu_heavy
 from services import speaking_progress
 from services.transcript_reliability import classify_reliability
 from services.audio_validation import AudioTooShortError, validate_audio_duration
@@ -303,7 +304,7 @@ async def _assess_pronunciation_safe(
     if part == 2 and duration_sec and duration_sec >= 25:
         try:
             start_s, end_s, _ = _part2_segment(duration_sec)
-            seg = await asyncio.to_thread(extract_audio_segment, audio_bytes, start_s, end_s)
+            seg = await run_cpu_heavy(extract_audio_segment, audio_bytes, start_s, end_s)
             # extract_audio_segment returns the SAME object on ffmpeg failure (no
             # raise). Only relabel as WAV when it actually converted (identity
             # check) — otherwise the original WebM/MP3 bytes would be mislabeled
@@ -344,16 +345,27 @@ async def _azure_assess_bounded(
                 "usage_resource_id": resource_id,
                 "audio_seconds": assessment_duration,
             }
-        return await asyncio.wait_for(
-            azure_pronunciation.assess_pronunciation(
-                audio_bytes=send_bytes,
-                content_type=send_ct,
-                locale="en-US",
-                reference_text="",
-                **usage_kwargs,
-            ),
-            timeout=_PRON_TIMEOUT_SECONDS,
-        )
+        # 1142 / D-1477: acquire the CPU-heavy slot and convert to WAV BEFORE
+        # starting the 45 s Azure timeout, so queueing for ffmpeg never drops
+        # pronunciation scores and the CPU slot is not held during network I/O.
+        if send_ct != "audio/wav":
+            wav_bytes = await run_cpu_heavy(azure_pronunciation._convert_to_wav, send_bytes)
+            if wav_bytes:
+                send_bytes, send_ct = wav_bytes, "audio/wav"
+        skip_token = azure_pronunciation._skip_inline_wav.set(True)
+        try:
+            return await asyncio.wait_for(
+                azure_pronunciation.assess_pronunciation(
+                    audio_bytes=send_bytes,
+                    content_type=send_ct,
+                    locale="en-US",
+                    reference_text="",
+                    **usage_kwargs,
+                ),
+                timeout=_PRON_TIMEOUT_SECONDS,
+            )
+        finally:
+            azure_pronunciation._skip_inline_wav.reset(skip_token)
     except Exception as exc:   # noqa: BLE001 — best-effort, log + skip
         logger.info("[grading] pronunciation assessment skipped (non-fatal): %s", exc)
         return None
@@ -389,7 +401,7 @@ async def _assess_pronunciation_sampled(
     start_s, end_s = sample_window(duration_sec, sample_seconds)
     if start_s is not None and end_s is not None:
         try:
-            seg = await asyncio.to_thread(extract_audio_segment, audio_bytes, start_s, end_s)
+            seg = await run_cpu_heavy(extract_audio_segment, audio_bytes, start_s, end_s)
             # Same identity rule as _assess_pronunciation_safe: the same object
             # back means ffmpeg failed, so keep the original bytes and label.
             if seg is not None and seg is not audio_bytes:

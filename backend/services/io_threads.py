@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import os
 import threading
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 
 # Combined with FastAPI/AnyIO's default 40-worker pool, peak sync DB demand is
@@ -69,6 +70,34 @@ def shutdown_io_executor() -> None:
         _executor = None
     if exec_to_close is not None:
         exec_to_close.shutdown(wait=False)
+
+
+def cpu_heavy_concurrency_limit() -> int:
+    """Separate concurrency cap for CPU-heavy work (ffmpeg, PDF, Word):
+    ``min(4, host_cpu_count())``, at least 2 (1142 / D-1477)."""
+    return max(2, min(4, host_cpu_count()))
+
+
+_cpu_sems: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _cpu_semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sem = _cpu_sems.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(cpu_heavy_concurrency_limit())
+        _cpu_sems[loop] = sem
+    return sem
+
+
+async def run_cpu_heavy(fn, /, *args, **kwargs):
+    """Wait for a CPU-heavy slot on the event loop BEFORE borrowing a worker
+    thread, so queued ffmpeg/Word calls never occupy the 40-worker I/O pool
+    and waiting time does not count against any inner call timeout."""
+    async with _cpu_semaphore():
+        return await asyncio.to_thread(fn, *args, **kwargs)
 
 
 def get_io_executor() -> ThreadPoolExecutor | None:
