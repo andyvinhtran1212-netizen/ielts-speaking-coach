@@ -20,6 +20,7 @@ from tests._route_inventory import iter_app_routes
 import asyncio
 import copy
 import inspect
+import logging
 import uuid
 
 import pytest
@@ -277,17 +278,64 @@ def test_the_save_verb_passes_the_cors_preflight():
     assert verbs <= set(app_main._CORS_METHODS) and "PATCH" in verbs and "PUT" not in verbs
 
 
-def test_note_bodies_are_never_logged():
-    src = inspect.getsource(RN)
-    # Only the single once-per-process missing-table warning is allowed (REVIEW-NOTES-UNAVAILABLE-1 / #106);
-    # note bodies and exceptions are never logged.
-    rn_calls = [line.strip() for line in src.splitlines() if "logger." in line]
-    assert rn_calls == ['logger.warning("[review-notes] table missing (mig 421 not applied?)")']
-    assert "print(" not in src
-    # The service logs only the exception type of a failed flag read.
-    calls = [line.strip() for line in inspect.getsource(svc).splitlines() if "logger." in line]
-    assert calls == ['logger.warning("[review_notes] my_flagged_q_nums read failed: %s", type(exc).__name__)']
-    assert "print(" not in inspect.getsource(svc)
+@pytest.mark.parametrize("scenario", ["normal", "missing_table", "other_db_error"])
+def test_note_bodies_are_never_logged(db, monkeypatch, caplog, capsys, scenario):
+    sentinel = "PRIVATE-REVIEW-NOTE-SENTINEL-9f3a7c"
+    monkeypatch.setattr(RN, "_missing_table_warned", False)
+
+    if scenario != "normal":
+        orig_table = db.table
+
+        def failing_table(name):
+            if name == "review_notes":
+                if scenario == "missing_table":
+                    raise _missing_table_error()
+                raise RuntimeError(f"db error echoing {sentinel}")
+            return orig_table(name)
+
+        db.table = failing_table
+
+    with caplog.at_level(logging.DEBUG):
+        if scenario == "normal":
+            saved = _put(q_num=3, body=sentinel)
+            assert saved["body"] == sentinel
+            listed = _get()
+            assert [n["body"] for n in listed["notes"]] == [sentinel]
+        elif scenario == "missing_table":
+            assert _get() == {"notes": [], "available": False}
+            with pytest.raises(HTTPException) as exc:
+                _put(q_num=3, body=sentinel)
+            assert exc.value.status_code == 409
+        else:
+            with pytest.raises(RuntimeError):
+                _get()
+            with pytest.raises(RuntimeError):
+                _put(q_num=3, body=sentinel)
+
+    captured = capsys.readouterr()
+    for text in (caplog.text, captured.out, captured.err):
+        assert sentinel not in text
+    for rec in caplog.records:
+        assert sentinel not in rec.getMessage()
+        assert sentinel not in repr(rec.args)
+
+
+def test_my_flagged_q_nums_read_failure_logs_only_exception_type(caplog, capsys):
+    secret = "FLAG-READ-SECRET-SENTINEL-8b2d4e"
+
+    class _Broken:
+        def table(self, _name):
+            raise RuntimeError(f"db down: {secret}")
+
+    with caplog.at_level(logging.DEBUG):
+        assert svc.my_flagged_q_nums(_Broken(), attempt_id=A1, user_id=USER) == []
+
+    captured = capsys.readouterr()
+    assert len(caplog.records) == 1
+    assert caplog.records[0].getMessage() == "[review_notes] my_flagged_q_nums read failed: RuntimeError"
+    assert secret not in caplog.text
+    assert secret not in captured.out
+    assert secret not in captured.err
 
 
 # ── flag once per (attempt, question, sender) ─────────────────────────────

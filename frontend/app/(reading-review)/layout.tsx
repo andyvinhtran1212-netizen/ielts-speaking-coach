@@ -13,6 +13,9 @@ export default function ReadingReviewLayout({ children }: { children: ReactNode 
         '/css/feedback.css',
         '/css/reading-review-next.css',
         '/css/web-explanation-panel.css',
+        // The confidence form a submitted attempt may still owe.
+        '/css/exam-result-next.css',
+        '/css/mock-post-test-capture.css',
       ]}
       extraScripts={<RouteScriptChain scripts={[
         { src: '/vendor/marked.min.js' },
