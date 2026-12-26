@@ -3509,7 +3509,9 @@ def test_release_allowed_when_short_essay_is_skipped(fake_db, svc, wf):
 # tests pre-date that rule and were written against the open-ended contract, so
 # they carry a real window now. The rule itself is pinned separately by
 # test_retake_assign_requires_a_closing_bound.
-_WINDOW = {"open_from": None, "open_until": "2026-12-31T23:59:00Z"}
+# Relative on purpose: a fixed date turned these tests red the day it passed.
+_WINDOW = {"open_from": None,
+           "open_until": (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()}
 
 
 def test_retake_assign_scopes_skills_and_is_idempotent(fake_db):
