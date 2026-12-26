@@ -83,13 +83,19 @@ class VocabContentService:
         cleared or filled in place). A reader sees the old or the new value of
         each attribute; one that reads two attributes may briefly pair an old one
         with a new one. A loader failure raises before anything is published, so
-        the old state stays intact."""
+        the old state stays intact.
+
+        1137 PR 2 Commit A: when the live source is already ``"db"``, a DB read
+        failure during reload raises instead of publishing the incomplete markdown
+        fallback, keeping existing DB articles and ``last_modified`` intact."""
         with self._reload_lock:
             fresh = object.__new__(type(self))
             fresh._reset_state()
+            fresh._keep_db_on_error = (self._source == "db")
             fresh._load_categories()
             fresh._load_lists()
             fresh._load_all()
+            fresh.__dict__.pop("_keep_db_on_error", None)
             for name, value in vars(fresh).items():
                 setattr(self, name, value)
 
@@ -132,28 +138,33 @@ class VocabContentService:
 
     def _load_all(self) -> None:
         # M3 cutover: prefer the vocab_cards table; fall back to markdown when the
-        # table is empty OR unavailable (no DB at import in CI/tests) — G3 safety
-        # net so a bad migrate-in (or a DB hiccup) never darks the live grid.
-        articles = self._load_from_db()
-        if articles is None:
+        # table is genuinely empty OR unavailable during cold startup (no DB at
+        # import in CI/tests). On reload() when live source is already "db", a DB
+        # read error MUST raise so the old DB snapshot and last_modified stay
+        # published instead of regressing to the smaller markdown set (1137 PR 2).
+        status, articles = self._read_vocab_cards_from_db()
+        if status == "error" and getattr(self, "_keep_db_on_error", False):
+            raise RuntimeError("vocab_cards read failed during reload; keeping current DB index")
+        if status == "ok" and articles is not None:
+            self._source = "db"
+        else:
             articles = self._load_from_markdown()
             self._source = "markdown"
             # markdown has no per-row timestamp → stamp "now" so the cache key is
             # at least stable within a process.
             if self.last_modified is None:
                 self.last_modified = datetime.now(timezone.utc)
-        else:
-            self._source = "db"
         self._build_indexes(articles)
         logger.info(
             "[vocab] loaded %d articles across %d categories (source=%s)",
             len(articles), len(self.all_categories), self._source,
         )
 
-    def _load_from_db(self) -> Optional[list[dict]]:
-        """Read all words from vocab_cards → article dicts (same shape as
-        _parse_file). Returns None when the table is empty OR the read fails, so
-        the caller falls back to markdown (G3)."""
+    def _read_vocab_cards_from_db(self) -> tuple[str, Optional[list[dict]]]:
+        """Read all words from vocab_cards and distinguish three outcomes:
+        - ``("ok", articles)``: table returned >= 1 rows
+        - ``("empty", None)``: query succeeded and table is genuinely empty
+        - ``("error", None)``: read failed (exception / timeout)"""
         try:
             from database import supabase_admin  # local import — keep module import-safe
             # PostgREST caps a single response at ~1000 rows, so a bare select("*")
@@ -175,11 +186,11 @@ class VocabContentService:
                 if len(batch) < _PAGE:
                     break
                 start += _PAGE
-        except Exception as exc:  # noqa: BLE001 — any failure → markdown fallback
-            logger.warning("[vocab] vocab_cards read failed (%s) — markdown fallback", exc)
-            return None
+        except Exception as exc:  # noqa: BLE001 — caller decides fallback vs keep-DB
+            logger.warning("[vocab] vocab_cards read failed (%s)", exc)
+            return "error", None
         if not rows:
-            return None
+            return "empty", None
         # G2: cache key = MAX(updated_at).
         stamps = [r.get("updated_at") for r in rows if r.get("updated_at")]
         if stamps:
@@ -188,7 +199,12 @@ class VocabContentService:
                     datetime.fromisoformat(str(s).replace("Z", "+00:00")) for s in stamps)
             except Exception:  # noqa: BLE001
                 self.last_modified = datetime.now(timezone.utc)
-        return [self._row_to_article(r) for r in rows]
+        return "ok", [self._row_to_article(r) for r in rows]
+
+    def _load_from_db(self) -> Optional[list[dict]]:
+        """Backwards-compatible wrapper returning articles on ``"ok"`` else None."""
+        status, articles = self._read_vocab_cards_from_db()
+        return articles if status == "ok" else None
 
     @staticmethod
     def _row_to_article(r: dict) -> dict:
