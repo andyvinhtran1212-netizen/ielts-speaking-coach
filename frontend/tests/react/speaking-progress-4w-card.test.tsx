@@ -69,6 +69,9 @@ describe('SpeakingProgress4wCard (SPK-PROGRESS-4W-1)', () => {
     expect(card.textContent).toContain('thay đổi theo Part bạn luyện');
 
     const table = within(card).getByRole('table', { name: 'Tiến bộ Speaking 4 tuần qua' });
+    // Hidden by its wrapper: srOnly on the table itself widens the page on phones.
+    expect(table.className).toBe('');
+    expect(table.parentElement?.className).toMatch(/srOnly/);
     const rows = within(table).getAllByRole('row');
     expect(rows).toHaveLength(5);
     expect(rows[2].textContent).toBe('2 tuần trước———');

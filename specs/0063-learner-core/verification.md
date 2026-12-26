@@ -98,7 +98,7 @@ Tài khoản QA và dữ liệu thử; không bật cờ cho học viên thật.
 2. **Tắt khẩn.** Given cờ bật cho QA. When tắt `runtime_flags('learner_v2')`, tải lại sau 15 giây. Then giao diện cũ.
 3. **Một khối hỏng** (dữ liệu giả ở test React, không gây lỗi thật trên staging).
 4. **Chưa có khoá / đơn chờ / hết lượt** (gói 3, 3b, 3c): chỉ chạy trên staging sau G07-T26 và G04 có dữ liệu thử; trước đó là test React với dữ liệu giả.
-5. **Vừa có kết quả.** Given bài Writing thử của QA được trả. When mở `/home`, tải lại. Then lần đầu có khối, lần sau không.
+5. **Vừa có kết quả.** Given bài Writing thử của QA được trả. When mở `/home`, cuộn tới hết khối "Vừa có kết quả", rồi tải lại. Then lần đầu có khối, lần sau không.
 6. **Bật cờ theo người.** Given admin. When bật rồi tắt cờ cho QA. Then `/auth/me` đổi đúng, tài khoản khác không đổi.
 
 7. **Lộ trình** (bản sửa đổi 1). Given QA chỉ lớp, cờ bật. When mở `/course`. Then URL đổi sang trang bài được giao. Given QA chỉ online (khi G04 có dữ liệu thử). Then nhóm lớp thu gọn, dòng khoá có "còn X ngày"; ảnh 1280px và 390px.

@@ -162,11 +162,11 @@ function GrammarLessons({ resources, practiceMap }: { resources: any[]; practice
           return (
             <li key={`${item.slug}:${item.anchor}`} className={page.row}>
               <div className={page.rowText}>
-                <a className={`${page.itemTitle} ${page.titleLink}`} href={wikiHref(item, item.slug)} target="_blank" rel="noopener" onClick={track}>{item.title}</a>
+                <a className={`${page.itemTitle} ${page.titleLink} ${styles.lessonLink}`} href={wikiHref(item, item.slug)} target="_blank" rel="noopener" onClick={track}>{item.title}</a>
                 {item.summary ? <p>{item.summary}</p> : null}
                 <p className={page.meta}>{item.reason}</p>
               </div>
-              {practiceHref ? <div className={page.action}><Button size="sm" variant="secondary" href={practiceHref} onClick={track}>Luyện tập</Button></div> : null}
+              {practiceHref ? <div className={page.action}><Button variant="secondary" href={practiceHref} onClick={track}>Luyện tập</Button></div> : null}
             </li>
           );
         })}
@@ -212,8 +212,8 @@ function PendingVocab({ requestKey, onToast }: { requestKey: string; onToast: (m
               {item.session_id ? <p className={sheet.links}><a href={`/result?id=${encodeURIComponent(item.session_id)}`}>Xem buổi luyện có từ này</a></p> : null}
             </div>
             <div className={styles.controls}>
-              <Button size="sm" variant="secondary" aria-label={`Giữ từ ${item.headword || ''}`} onClick={() => void removeOne(item, 'confirm')}>Giữ</Button>
-              <Button size="sm" variant="text" aria-label={`Bỏ từ ${item.headword || ''}`} onClick={() => void removeOne(item, 'drop')}>Bỏ</Button>
+              <Button variant="secondary" aria-label={`Giữ từ ${item.headword || ''}`} onClick={() => void removeOne(item, 'confirm')}>Giữ</Button>
+              <Button variant="text" aria-label={`Bỏ từ ${item.headword || ''}`} onClick={() => void removeOne(item, 'drop')}>Bỏ</Button>
             </div>
           </li>
         ))}

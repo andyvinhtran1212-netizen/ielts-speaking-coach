@@ -57,6 +57,10 @@ class _Q:
         self.filters.append(ok)
         return self
 
+    def gte(self, f, v):
+        self.filters.append(lambda r: r.get(f) is not None and st._parse_ts(r[f]) >= st._parse_ts(v))
+        return self
+
     def is_(self, f, _v):
         self.db.is_filters.append((self.table, f, _v))
         self.filters.append(lambda r: r.get(f) is None)

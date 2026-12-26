@@ -18,3 +18,13 @@ merge. This decision does not approve enabling `free_trial_enabled`, creating
 API keys or provider spend limits, running migration 371, or any production
 deploy. Scope, caps, and permissions are unchanged. No student data is
 included here.
+
+## Amendment, 2026-12-24
+
+On 2026-12-24 at 22:54 Asia/Saigon (15:54:35 UTC), the owner (anh Andy) wrote in the project
+chat, verbatim:
+
+> duyệt cho dán lại chữ của chính bài Writing và dàn ý đang viết, chữ từ ngoài vẫn chặn trên 200 ký tự
+
+FR-019 and Q-9 gain that exception for class Writing. The free-trial paste rules do not
+change. Not approved by this decision: enabling `free_trial_enabled` or any production change.

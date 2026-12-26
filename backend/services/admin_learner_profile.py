@@ -465,6 +465,8 @@ def scores(person: Person) -> dict[str, Any]:
 def side(due_notes: Optional[list[dict[str, Any]]] = None) -> dict[str, Any]:
     """Right column. ``due_notes`` is the care notes' booked work
     (:func:`services.learner_care_notes.due`; ``None`` when it could not be
-    read). Courses and credits arrive with G04's read API; until then each is
-    ``None`` (never 0)."""
+    read). The profile page now reads courses and credits directly from G04
+    (``GET /admin/users/{id}/access`` and ``GET /admin/users/{id}/credits``,
+    mục 136 · D-474); these overview fields stay ``None`` (never 0) for
+    backwards compatibility."""
     return {"due_notes": due_notes, "courses": None, "credits_left": None, "credits_carried": None}

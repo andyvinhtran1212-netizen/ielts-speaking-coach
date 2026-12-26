@@ -23,8 +23,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from services.quiz_why_wrong import validate_why_wrong, wrong_option_indices  # noqa: E402
-
-_BANK_DIR = Path(__file__).resolve().parents[2] / "docs" / "grammar-quiz-banks"
+from scripts.grammar_banks_dir import BANKS_DIR as _BANK_DIR  # noqa: E402
 
 
 def _iter_questions(md_path: Path):

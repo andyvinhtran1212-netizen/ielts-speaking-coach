@@ -20,7 +20,7 @@ function functionBody(source, signature) {
   return source.slice(start, start + signature.length + next);
 }
 
-const OPEN = functionBody(NEXT, 'async function openSubmitModal(');
+const OPEN = functionBody(NEXT, 'async function openAssignmentEditor(');
 const RENDER = functionBody(NEXT, 'function renderModal(');
 
 describe('archived class Writing give opens read-only', () => {

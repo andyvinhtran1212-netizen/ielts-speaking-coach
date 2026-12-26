@@ -56,6 +56,27 @@ test('learner pilot · account menu (scenario 4: a learner has no "Đổi vai tr
   await expect(page.getByRole('button', { name: /^Tài khoản:/ })).toBeFocused();
 });
 
+// The menu is 288px wide from 768px and a full-width sheet below it; 320px is
+// the narrowest sheet. The theme choice is one control, so it never breaks.
+test('learner pilot · account menu: the three theme choices share one row', async ({ page, viewport }) => {
+  for (const width of isPhone(viewport) ? [320, 360, 390] : [768, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await open(page, '/profile/v2-pilot');
+    await page.getByRole('button', { name: /^Tài khoản:/ }).click();
+    const group = page.getByRole('dialog', { name: 'Tài khoản' }).getByRole('group', { name: 'Giao diện' });
+    const boxes = await group.locator('label').evaluateAll((labels) => labels.map((label) => {
+      const box = label.getBoundingClientRect();
+      return { top: Math.round(box.top), height: Math.round(box.height), right: box.right, cut: label.scrollWidth > label.clientWidth };
+    }));
+    const edge = await group.evaluate((el) => el.getBoundingClientRect().right);
+    expect(boxes, `${width}px`).toHaveLength(3);
+    expect(new Set(boxes.map((box) => box.top)).size, `${width}px: one row`).toBe(1);
+    expect(boxes.every((box) => box.height === 40), `${width}px: every label on one line`).toBe(true);
+    expect(boxes.some((box) => box.cut), `${width}px: no label is cut off`).toBe(false);
+    expect(Math.max(...boxes.map((box) => box.right)), `${width}px: inside the menu`).toBeLessThanOrEqual(edge);
+  }
+});
+
 test('learner pilot · quick lookup', async ({ page, viewport }) => {
   test.skip(isPhone(viewport), 'no magnifier on the phone bar');
   await open(page, '/profile/v2-pilot');

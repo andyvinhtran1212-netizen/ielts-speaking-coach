@@ -268,6 +268,7 @@ class ListeningReviewItem(BaseModel):
     alternatives: list[str] = Field(default_factory=list)
     state: str | None = None
     correct: bool | None = None
+    accepted_form: bool = False
     user_answer: str = ""
     expected: Any = ""
     question_type: str | None = None

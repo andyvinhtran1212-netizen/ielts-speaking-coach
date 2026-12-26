@@ -122,6 +122,13 @@ describe('account menu', () => {
     expect(within(menu).getByRole('group', { name: 'Giao diện' })).toBeTruthy();
   });
 
+  it('a learner without a name sees the email once, whatever its capitals', () => {
+    renderShell({ user: { ...USER, name: 'Thutrang@Example.com ', email: 'thutrang@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Tài khoản:/ }));
+    const menu = screen.getByRole('dialog', { name: 'Tài khoản' });
+    expect(within(menu).getAllByText(/thutrang@example\.com/i)).toHaveLength(1);
+  });
+
   it('admin confirmed by the server: "Đổi vai trò: sang Quản trị" right before Đăng xuất', () => {
     renderShell({ canSwitchToAdmin: true });
     fireEvent.click(accountButton());

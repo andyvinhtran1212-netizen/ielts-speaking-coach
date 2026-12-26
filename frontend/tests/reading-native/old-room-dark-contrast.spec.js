@@ -81,6 +81,62 @@ for (const [name, theme] of THEMES) {
     await expectReadable(page.getByRole('button', { name: /^Part 2/ }), 'Part 2 label');
   });
 
+  test(`Listening, ${name}: the sound check before the test reaches AA`, async ({ page }) => {
+    await useTheme(page, theme);
+    await installReadingHarness(page, {
+      route: '/listening/test/session?id=LS-UI',
+      handleApi: async ({ route, url }) => {
+        const root = '/api/listening/tests/LS-UI';
+        if (url.pathname === root) { await route.fulfill({ json: { ...paper, test_type: 'full' }, headers: cors }); return true; }
+        if (url.pathname === `${root}/attempts/in-progress`) { await route.fulfill({ json: { attempt: null }, headers: cors }); return true; }
+        return false;
+      },
+    });
+    await expectReadable(page.getByText(/^Put on your headphones/), 'sound check instructions');
+    await expectReadable(page.getByText(/^The sample is not part of the test/), 'sound check note');
+  });
+
+  test(`Listening (new room), ${name}: every line on the screen before the test reaches AA`, async ({ page }) => {
+    await useTheme(page, theme);
+    await installReadingHarness(page, {
+      route: '/listening/test/session?id=LS-UI&exam_room=on',
+      handleApi: async ({ route, url }) => {
+        const root = '/api/listening/tests/LS-UI';
+        if (url.pathname === root) { await route.fulfill({ json: { ...paper, title: 'Collection day', test_type: 'full' }, headers: cors }); return true; }
+        if (url.pathname === `${root}/attempts/in-progress`) { await route.fulfill({ json: { attempt: null }, headers: cors }); return true; }
+        return false;
+      },
+    });
+    const paperSheet = page.locator('[data-exam-room-prestart] .ft-prestart');
+    await expectReadable(paperSheet.getByRole('heading', { name: 'Collection day' }), 'test title');
+    await expectReadable(paperSheet.locator('.eyebrow'), 'kind of test');
+    await expectReadable(paperSheet.getByText(/parts · /), 'number of parts');
+    for (const rule of await paperSheet.locator('.ft-rules li').all()) await expectReadable(rule, 'rule');
+    await expectReadable(paperSheet.getByRole('heading', { name: 'Sound check' }), 'sound check title');
+    await expectReadable(paperSheet.getByText(/^Put on your headphones/), 'sound check instructions');
+    await expectReadable(paperSheet.locator('.ft-audio-controls label'), 'volume label');
+    for (const control of await paperSheet.locator('.ft-control-btn').all()) await expectReadable(control, `control "${await control.textContent()}"`);
+    // A short room must not leave a band of another colour under it.
+    // The page colour fades in, so wait for it to settle.
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor === getComputedStyle(document.querySelector('[data-legacy-room-root]')).backgroundColor),
+      { message: 'page colour under the room' }).toBe(true);
+  });
+
+  for (const room of ['', '&exam_room=on']) test(`Listening${room ? ' (new room)' : ''}, ${name}: the message shown when a test cannot load reaches AA`, async ({ page }) => {
+    await useTheme(page, theme);
+    await installReadingHarness(page, {
+      route: `/listening/test/session?id=LS-UI${room}`,
+      handleApi: async ({ route, url }) => {
+        if (!url.pathname.startsWith('/api/listening/tests/LS-UI')) return false;
+        await route.fulfill({ status: 500, json: { detail: 'fixture' }, headers: cors });
+        return true;
+      },
+    });
+    const banner = page.locator('main [role="alert"]');
+    await expectReadable(banner.getByText(/^Không tải được/), 'error message');
+    await expectReadable(banner.getByRole('link'), 'link back to the tests');
+  });
+
   test(`Reading, ${name}: the clock reaches AA in the last five minutes`, async ({ page }) => {
     await useTheme(page, theme);
     await installReadingHarness(page, {

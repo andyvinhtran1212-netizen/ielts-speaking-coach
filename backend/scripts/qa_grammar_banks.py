@@ -12,7 +12,7 @@ Gộp 3 lớp kiểm tra tự động (Track C lớp 1 trong docs/GRAMMAR_CHECKU
 
 KHÔNG đụng DB. Dùng:
     cd backend && python scripts/qa_grammar_banks.py
-    python scripts/qa_grammar_banks.py --dir ../docs/grammar-quiz-banks
+    python scripts/qa_grammar_banks.py --dir <repo riêng>/docs/grammar-quiz-banks
 
 Exit 0 nếu không có lỗi chặn (structural/mastery). Dedup + coverage là cảnh báo
 (không chặn) — in ra để review. Dùng được trong CI/loop.
@@ -31,9 +31,9 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.validate_grammar_quiz_bank import check_file, _docs  # noqa: E402
+from scripts.grammar_banks_dir import BANKS_DIR as DEFAULT_BANK_DIR  # noqa: E402
 
 CONTENT_DIR = Path(__file__).resolve().parents[1] / "content"
-DEFAULT_BANK_DIR = Path(__file__).resolve().parents[2] / "docs" / "grammar-quiz-banks"
 CATEGORIES = [
     "foundations", "parts-of-speech", "modifiers", "sentence-structures",
     "tenses", "verb-patterns", "grammar-for-meaning", "ielts-grammar-lab",

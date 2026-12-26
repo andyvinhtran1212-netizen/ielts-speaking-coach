@@ -95,6 +95,30 @@ export const REREAD_DELAY_MS = 15000;
  */
 export const FRESH_MS = 60000;
 
+/** Đọc lại sau một lượt nộp mất phản hồi: các quãng chờ khi máy chủ còn đang chấm. */
+export const CHECK_DELAYS_MS = [3000, 5000, 8000, 10000, 15000, 20000, 30000, 30000];
+
+/** Bài đã có trong tay, chỉ còn chờ ghi sổ: chờ ngắn rồi hiện bài. */
+export const LEDGER_WAITS = 2;
+
+/**
+ * Lời từ chối RÕ: máy chủ đã trả lời và không nhận bài. Mọi lỗi khác (rớt mạng,
+ * 408, 409, 5xx của cổng) đều có thể xảy ra SAU khi bài đã được lưu.
+ */
+const refused = (e) => {
+  const status = Number(e && e.status) || 0;
+  if (status === 503) return !!(e.detail && typeof e.detail === 'object');
+  return status >= 400 && status < 500 && status !== 408 && status !== 409;
+};
+
+const isClosed404 = (e) => Number(e?.status) === 404
+  && String((e?.detail && typeof e.detail === 'object' ? e.detail.message : e?.detail) || e?.message || '')
+    .includes('Bấm Chốt để xem đáp án');
+
+const isChanged409 = (e) => Number(e?.status) === 409
+  && Boolean(e?.detail && typeof e.detail === 'object'
+    && (Array.isArray(e.detail.changed) ? e.detail.changed.length > 0 : e.detail.changed));
+
 /** Khoá bản nháp — theo BANK, để hai bài khác nhau không đè nhau. */
 /**
  * Khoá bản nháp — theo BANK **và** NGƯỜI DÙNG.
@@ -111,6 +135,8 @@ export const draftKey = (bankId, userId, itemId, attemptNo = 1) =>
 /** Bản máy chủ đã nhận, và bản vừa bị thay: khoá riêng, khoá nháp giữ nguyên hình dạng. */
 export const ackedKey = (key) => 'cwack:' + key.slice(3);
 export const backupKey = (key) => 'cwbak:' + key.slice(3);
+/** Chữ viết thêm khác bản đã chấm — khoá riêng theo người, bài, mục và lượt. */
+export const unsentKey = (key) => 'cwunsent:' + key.slice(3);
 
 /**
  * `onMerge(qids)`: nháp của các câu này vừa đổi vì đọc lại máy chủ — trang vẽ
@@ -120,6 +146,7 @@ export const backupKey = (key) => 'cwbak:' + key.slice(3);
  */
 export function createWriting({
   api, storage, userId, now = () => Date.now(), onMerge = null, onStale = null, focusedQid = () => null,
+  onChecking = null, wait = (ms) => new Promise((done) => setTimeout(done, ms)),
 }) {
   let bankId = null;
   let questions = [];
@@ -136,6 +163,8 @@ export function createWriting({
   let lab = null;
   // Lượt TỰ VIẾT LẠI sau khi chấm — chỉ sống trong trang; gửi một lần.
   let revision = {};
+  // 'closed' | 'changed' khi máy chủ từ chối viết lại; chuyển sang chỉ chốt.
+  let closeOnlyReason = null;
   // Đẩy nháp lên máy chủ SAU khi ngừng gõ, không phải mỗi phím: một câu 600 ký
   // tự là 600 request.
   let pushTimer = null;
@@ -154,6 +183,11 @@ export function createWriting({
   // Đã nộp hoặc sang lượt khác ở nơi khác: thôi gửi cho tới lượt nạp sau.
   let stale = false;
   let submitting = false;
+  // Lượt nộp / viết lại đã gửi mà chưa biết máy chủ có nhận không. Còn câu hỏi
+  // này thì không gửi nháp và không mở lại nút Nộp.
+  let unsure = null;
+  // Chữ trên máy khác bản đã chấm — giữ riêng cho tới khi học viên bấm "Đã xem".
+  let unsentState = null;
   // Số lượt gửi nháp đang bay, và lượt nạp hiện hành.
   let inFlight = 0;
   let epoch = 0;
@@ -316,7 +350,7 @@ export function createWriting({
       // Một lượt đã xếp hàng có thể chỉ chạy sau khi đổi tài khoản. Keepalive
       // lúc rời trang vẫn bắn ngay, trước dispose, để giữ đoạn vừa gõ.
       if (disposed && !keepalive) return null;
-      if (submitted || submitting || stale || conflictQids().length) return null;
+      if (submitted || submitting || unsure || stale || conflictQids().length) return null;
       if (JSON.stringify(wireDraft(qids(), draft)) === lastPushed && !unread) return null;
       if (mustReread()) {
         // Rời trang thì không kịp đọc rồi ghép: để chữ ở máy này, lần mở sau ghép.
@@ -408,7 +442,23 @@ export function createWriting({
    * xạ — đúng cái phản xạ đang cần chặn. Đây là một thanh ngay dưới bài viết,
    * nói rõ hậu quả, và nút an toàn ("đọc lại") đứng TRƯỚC.
    */
+  const unsureBar = () => {
+    if (submitting) {
+      return `<span class="cw-bar__note" id="cw-note" role="status">Đang kiểm tra…</span>
+        <button class="av-button av-button-primary" id="cw-recheck" type="button" disabled>Đang kiểm tra…</button>`;
+    }
+    return `<span class="cw-bar__note cw-bar__warn" id="cw-note" role="status">
+        ${unsure.grading ? 'Bài đã tới máy chủ, đang chấm…'
+    : 'Mất kết nối nên chưa rõ bài đã tới máy chủ chưa.'} Chữ của bạn vẫn còn ở đây.</span>
+      <button class="av-button av-button-primary" id="cw-recheck" type="button">Kiểm tra lại</button>`;
+  };
+
   const bar = () => {
+    if (unsure) return unsureBar();
+    if (submitting) {
+      return `<span class="cw-bar__note" id="cw-note" role="status">Đang chấm…</span>
+        <button class="av-button av-button-primary" id="cw-confirm" type="button" disabled>Đang chấm…</button>`;
+    }
     if (!armed) {
       return `<span class="cw-bar__note" id="cw-note">${noteHtml()}</span>
         <button class="av-button av-button-primary" id="cw-submit" type="button"${
@@ -420,6 +470,167 @@ export function createWriting({
       <button class="av-button" id="cw-cancel" type="button">Để tôi đọc lại</button>
       <button class="av-button av-button-primary" id="cw-confirm" type="button">Nộp luôn</button>`;
   };
+
+  /** Danh sách câu trên máy khác bản máy chủ đã chấm (bỏ khoảng trắng hai đầu). */
+  const collectUnsent = (items) => {
+    const out = [];
+    (items || []).forEach((g) => {
+      if (!(g.qid in draft)) return;
+      const local = String(draft[g.qid] || '');
+      if (local.trim() && local.trim() !== String(g.answer || '').trim()) {
+        out.push({ qid: g.qid, index: qids().indexOf(g.qid) + 1, text: local });
+      }
+    });
+    return out;
+  };
+
+  /** Chữ viết lại khác bản máy chủ đã nhận: gõ thêm lúc đang chấm, hoặc máy khác gửi trước. */
+  const collectUnsentRevision = (items) => {
+    const sent = new Map((items || []).map((g) => [g.qid, String(g.revision?.answer || '').trim()]));
+    return Object.entries(revision)
+      .filter(([qid, text]) => String(text || '').trim() && String(text).trim() !== (sent.get(qid) || ''))
+      .map(([qid, text]) => ({ qid, index: qids().indexOf(qid) + 1, text: String(text), revised: true }));
+  };
+
+  /** Cất chữ viết lại chưa được chấm, giữ nguyên `revision` để retry khi đọc lại lỗi. */
+  function keepUnsentRevision(items) {
+    const late = collectUnsentRevision(items);
+    const saved = (unsentState || loadUnsentState())?.items || [];
+    // Chữ viết lại cất từ lần trước chỉ bỏ khi đã có bản mới hơn của câu ấy, hoặc
+    // máy chủ đã nhận đúng chữ ấy.
+    const newer = new Set(late.map((it) => it.qid));
+    const sent = new Map((items || []).map((g) => [g.qid, String(g.revision?.answer || '').trim()]));
+    const kept = saved.filter((it) => !it.revised
+      || (!newer.has(it.qid) && String(it.text).trim() !== (sent.get(it.qid) || '')));
+    if (late.length) return persistUnsent([...kept, ...late], 'revise');
+    if (kept.length < saved.length && !persistUnsent(kept, unsentState.source)) clearUnsent();
+    return false;
+  }
+
+  /** Cất chữ viết lại chưa được chấm, giữ phần cất từ lượt nộp nếu học viên chưa bấm "Đã xem". */
+  function closeRevision(items) {
+    const saved = keepUnsentRevision(items);
+    revision = {};
+    return saved;
+  }
+
+  function persistUnsent(items, source) {
+    if (!items.length) return false;
+    unsentState = { source, items };
+    try { storage?.setItem?.(unsentKey(key()), JSON.stringify(unsentState)); } catch (e) { /* ignore quota */ }
+    return true;
+  }
+
+  function clearUnsent() {
+    unsentState = null;
+    try { storage?.removeItem?.(unsentKey(key())); } catch (e) { /* ignore */ }
+  }
+
+  function loadUnsentState() {
+    const saved = readJson(unsentKey(key()));
+    if (saved && Array.isArray(saved.items) && saved.items.length) {
+      unsentState = { source: saved.source || 'reload', items: saved.items };
+      return unsentState;
+    }
+    return null;
+  }
+
+  function adopt(r) {
+    submitted = true;
+    submission = r.next_action ? { ...r.submission, course: { next_action: r.next_action } } : r.submission;
+    questions = r.questions || questions;
+    lab = r.sentence_lab || lab;
+    unsure = null;
+    activeTimer.setActive(false);
+    const unsentItems = collectUnsent(submission && submission.items);
+    const unsent = persistUnsent(unsentItems, 'submit');
+    dropSaved();
+    return { graded: submission, recovered: true, unsent, unsentItems };
+  }
+
+  /**
+   * Hỏi máy chủ: lượt vừa gửi đã được nhận chưa. `kind` là 'submit' hay 'revise'.
+   * Trả kết quả đã lưu; `{ stale }` khi bài sang lượt khác; `{ unsure }` khi chưa
+   * trả lời được; `{ notReceived, gradingFailed: true }` nếu đã thấy đang chấm
+   * rồi kết luận chưa nhận; `null` khi chắc chắn CHƯA nhận.
+   */
+  async function settle(kind, { again = false, initialSawGrading = false } = {}) {
+    const seen = epoch;
+    let failed = 0;
+    let ledgerWaits = 0;
+    let sawGrading = initialSawGrading || !!(unsure && unsure.sawGrading);
+    // Rớt mạng thì máy chủ có thể vừa mới nhận bài, chưa kịp ghi "đang chấm":
+    // phải nghe "chưa có" hai lần. Đã có mã lỗi thì lượt ấy xong rồi, một lần đủ.
+    let absent = again ? 2 : 1;
+    for (let i = 0; ; i += 1) {
+      let r = null;
+      try { r = await api.get(statePath(itemId)); } catch (e) { /* đếm bên dưới */ }
+      if (disposed || seen !== epoch) return { stale: true };
+      let grading = false;
+      if (!r) failed += 1;
+      else if ((Number(r.attempt_no) || 1) !== attemptNo) {
+        unsure = null;
+        if (onStale) onStale('attempt', { unsent: true });
+        return { stale: true };
+      } else if (kind === 'submit' ? r.submitted : r.sentence_lab?.revision_done) {
+        // Bài đã lưu nhưng máy chủ còn đang ghi sổ: chờ thêm để biết bước tiếp theo.
+        if (kind === 'submit' && r.in_flight && ledgerWaits < LEDGER_WAITS) {
+          ledgerWaits += 1;
+          sawGrading = true;
+          if (onChecking) onChecking({ grading: true });
+          await wait(CHECK_DELAYS_MS[0]);
+          if (disposed || seen !== epoch) return { stale: true };
+          continue;
+        }
+        if (kind === 'submit') return adopt(r);
+        const unsent = closeRevision(r.submission?.items);
+        unsure = null;
+        lab = r.sentence_lab;
+        questions = r.questions || questions;
+        submission = { ...(submission || {}), ...(r.submission || {}) };
+        return { revised: true, recovered: true, ...(unsent ? { unsent } : {}) };
+      } else if (!r.in_flight) {
+        absent -= 1;
+        if (absent < 1) {
+          unsure = null;
+          if (sawGrading) {
+            armed = false;
+            return { notReceived: true, gradingFailed: true };
+          }
+          return null;
+        }
+        failed = 0;
+      } else {
+        grading = true;
+        sawGrading = true;
+        failed = 0;
+      }
+      if (failed > 1 || i >= CHECK_DELAYS_MS.length) {
+        unsure = { kind, grading, sawGrading };
+        armed = false;
+        return { unsure: true };
+      }
+      if (onChecking) onChecking({ grading });
+      await wait(CHECK_DELAYS_MS[i]);
+      if (disposed || seen !== epoch) return { stale: true };
+    }
+  }
+
+  /** POST rồi, nếu lỗi không nói rõ là bị từ chối, hỏi lại máy chủ trước khi kết luận. */
+  async function send(kind, path, payload, { isRefused = refused } = {}) {
+    let error;
+    try {
+      const r = await api.post(path, payload);
+      if (r) return { r };
+      error = new Error('Phiên đăng nhập đã hết.'); // api.js trả null sau 401
+      error.status = 401;
+    } catch (e) { error = e; }
+    if (isRefused(error)) throw error;
+    const is409InFlight = Number(error?.status) === 409 && error?.detail?.in_flight === true;
+    const found = await settle(kind, { again: !error.status, initialSawGrading: is409InFlight });
+    if (!found) throw error;
+    return { found };
+  }
 
   async function refreshState() {
     const r = await api.get(statePath(itemId));
@@ -433,13 +644,21 @@ export function createWriting({
     .filter((v) => String(v || '').trim()).length;
   const maxRevision = () => Number(lab && lab.max_revision_items) || 6;
 
-  // Quá hạn / lớp đã lưu trữ: máy chủ không nhận viết lại (tốn lượt gọi AI),
-  // nhưng vẫn cho chốt để mở đáp án. Trường thiếu = máy chủ cũ, coi là còn mở.
-  const rewriteOpen = () => !lab || lab.revision_open !== false;
+  // Quá hạn / lớp đã lưu trữ / đề đã đổi: máy chủ không nhận viết lại (tốn lượt
+  // gọi AI), nhưng vẫn cho chốt để mở đáp án. Trường thiếu = máy chủ cũ, coi là còn mở.
+  const rewriteOpen = () => !closeOnlyReason && (!lab || lab.revision_open !== false);
 
   const reviseBar = () => {
+    if (unsure) return unsureBar();
+    if (submitting) {
+      return `<span class="cw-bar__note" id="cw-revise-note" role="status">Đang chấm…</span>
+      <button class="av-button av-button-primary" id="cw-revise-submit" type="button" disabled>Đang chấm…</button>`;
+    }
     if (!rewriteOpen()) {
-      return `<span class="cw-bar__note" id="cw-revise-note">Bài giao đã hết hạn nộp — không viết lại được nữa. Bấm chốt để xem đáp án tham khảo.</span>
+      const msg = closeOnlyReason === 'changed'
+        ? 'Đề của bài này đã thay đổi nên không viết lại được nữa. Bấm chốt để xem đáp án tham khảo.'
+        : 'Bài giao đã hết hạn nộp — không viết lại được nữa. Bấm chốt để xem đáp án tham khảo.';
+      return `<span class="cw-bar__note" id="cw-revise-note">${msg}</span>
       <button class="av-button av-button-primary" id="cw-revise-submit" type="button">Chốt và xem đáp án</button>`;
     }
     const n = revisionCount();
@@ -674,6 +893,7 @@ export function createWriting({
       bankId = id;
       armed = false;
       revision = {};
+      closeOnlyReason = null;
       const askedAt = now();
       const r = await api.get(statePath(assignmentItemId));
       // Lượt cũ còn đang bay không được đánh dấu gì cho lượt vừa nạp.
@@ -682,6 +902,8 @@ export function createWriting({
       conflicts = {};
       unread = false;
       stale = false;
+      unsure = null;
+      unsentState = null;
       contactAt = askedAt;
       lastSaved = null;
       if (rereadTimer) { clearTimeout(rereadTimer); rereadTimer = null; }
@@ -693,9 +915,17 @@ export function createWriting({
       submission = (r && r.submission) || null;
       ready = true;
       activeTimer.reset();
+      let unsent = false;
       if (submitted) {
-        // Nộp rồi thì bản nháp là rác — và giữ nó lại chỉ để một ngày nào đó
-        // hiện lên đè lên bài đã chấm.
+        // Nộp rồi thì bản nháp là rác — nhưng phải cất chữ khác bản đã chấm
+        // trước khi xoá nháp để học viên không mất chữ viết thêm sau reload.
+        draft = readJson(key()) || {};
+        const unsentItems = collectUnsent(submission && submission.items);
+        if (unsentItems.length) {
+          unsent = persistUnsent(unsentItems, 'reload');
+        } else {
+          unsent = !!loadUnsentState();
+        }
         draft = {};
         dropSaved();
       } else {
@@ -717,7 +947,7 @@ export function createWriting({
           pushDraft();
         }
       }
-      return { submitted, count: questions.length };
+      return { submitted, count: questions.length, unsent };
     },
 
     setActive(active) { activeTimer.setActive(active); },
@@ -783,6 +1013,8 @@ export function createWriting({
      */
     async submit() {
       if (submitted) return { already: true };
+      if (unsure) return { unsure: true };
+      if (submitting) return { already: true };
       const miss = blocking();
       if (miss.length) return { missing: miss };
       if (conflictQids().length) return { conflicts: conflictQids() };
@@ -801,9 +1033,9 @@ export function createWriting({
       const answers = {};
       questions.forEach((q) => { answers[q.qid] = String(draft[q.qid] || '').trim(); });
       submitting = true;
-      let r;
+      let sent;
       try {
-        r = await api.post('/api/quiz/course/writing', {
+        sent = await send('submit', '/api/quiz/course/writing', {
           bank_id: bankId,
           class_item: itemId,
           answers,
@@ -811,6 +1043,10 @@ export function createWriting({
           attempt_no: attemptNo,
         });
       } finally { submitting = false; }
+      if (sent.found) return sent.found;
+      const r = sent.r;
+      const unsentItems = collectUnsent(r.items);
+      const unsent = persistUnsent(unsentItems, 'submit');
       submitted = true;
       submission = r;
       activeTimer.setActive(false);
@@ -821,12 +1057,57 @@ export function createWriting({
         try { await refreshState(); } catch (e) { /* giữ kết quả POST */ }
       }
       dropSaved();
-      return { graded: r };
+      return { graded: r, unsent, unsentItems };
+    },
+
+    /** Còn một lượt gửi chưa rõ máy chủ đã nhận chưa. */
+    get unsure() { return !!unsure; },
+    get unsureKind() { return unsure ? unsure.kind : null; },
+    get submitting() { return submitting; },
+    get unsentItems() { return unsentState ? unsentState.items : []; },
+    get unsentSource() { return unsentState ? unsentState.source : null; },
+
+    dismissUnsent() { clearUnsent(); },
+
+    renderUnsentNotice() {
+      if (!unsentState || !unsentState.items.length) return '';
+      const heading = unsentState.source === 'reload'
+        ? 'Chữ còn lưu trên máy này khác bản đã nộp và không được chấm.'
+        : unsentState.items.some((it) => it.revised)
+          ? (lab && !lab.revision_done
+            ? 'Chữ viết lại của bạn đã được lưu tạm trên máy này và sẽ không được chấm. Hãy sao chép nếu cần trước khi chốt.'
+            : 'Lượt viết lại đã chốt. Chữ dưới đây không nằm trong bản đã gửi nên không được chấm.')
+        : 'Đây là bản đã chấm. Chữ bạn viết thêm sau khi bấm nộp không nằm trong bản này.';
+      const rows = unsentState.items.map((it) => (
+        `<li data-qid="${esc(it.qid)}"><strong>Câu ${it.index || ''}${it.revised ? ' (viết lại)' : ''}:</strong> <span>${esc(it.text)}</span></li>`
+      )).join('');
+      return `<div id="cw-unsent-wrap">
+        <p class="cw-clash cw-stale" id="cw-stale" role="alert" tabindex="-1">${heading}</p>
+        <section class="cw-unsent" aria-label="Chữ bạn viết thêm">
+          <h3>Chữ bạn viết thêm (${unsentState.items.length} câu)</h3>
+          <ul>${rows}</ul>
+          <div class="cw-unsent__actions">
+            <button class="av-button av-button-secondary" id="cw-unsent-copy" type="button">Sao chép</button>
+            <button class="av-button" id="cw-unsent-dismiss" type="button">Đã xem</button>
+          </div>
+        </section>
+      </div>`;
+    },
+
+    /** Nút "Kiểm tra lại". Trả như `submit()`; `{ notReceived }` = nộp lại được. */
+    async recheck() {
+      if (!unsure || submitting) return { already: true };
+      submitting = true;
+      try {
+        const res = await settle(unsure.kind);
+        if (res) return res;
+        return { notReceived: true };
+      } finally { submitting = false; }
     },
 
     /** Ghi một câu viết lại (sau khi chấm). Trả số câu đang viết lại. */
     writeRevision(qid, text) {
-      if (!lab || !submitted || lab.revision_done || lab.read_only_fallback) return revisionCount();
+      if (!lab || !submitted || lab.revision_done || lab.read_only_fallback || !rewriteOpen()) return revisionCount();
       revision[qid] = text;
       return revisionCount();
     },
@@ -839,6 +1120,8 @@ export function createWriting({
      */
     async submitRevision() {
       if (!lab || !submitted || lab.revision_done || lab.read_only_fallback) return { already: true };
+      if (unsure) return { unsure: true };
+      if (submitting) return { already: true };
       if (revisionCount() > maxRevision()) return { tooMany: true };
       const answers = {};
       if (rewriteOpen()) {
@@ -846,20 +1129,48 @@ export function createWriting({
           if (String(v || '').trim()) answers[qid] = String(v).trim();
         });
       }
-      const r = await api.post('/api/quiz/course/writing/revise', {
-        bank_id: bankId, class_item: itemId, answers, attempt_no: attemptNo,
-      });
+      submitting = true;
+      let sent;
+      try {
+        sent = await send('revise', '/api/quiz/course/writing/revise', {
+          bank_id: bankId, class_item: itemId, answers, attempt_no: attemptNo,
+        }, { isRefused: (e) => refused(e) || isChanged409(e) });
+      } catch (err) {
+        const changed = isChanged409(err);
+        if (!changed && !isClosed404(err)) throw err;
+        const savedBefore = keepUnsentRevision(submission?.items);
+        let refreshed = false;
+        try {
+          await refreshState();
+          refreshed = true;
+        } catch (e) {
+          if (!changed) throw err;
+        }
+        if (lab?.revision_done) {
+          const unsent = closeRevision(submission?.items) || savedBefore;
+          return { revised: true, recovered: true, ...(unsent ? { unsent } : {}) };
+        }
+        if (changed || (refreshed && lab?.revision_open === false)) {
+          const unsent = closeRevision(submission?.items) || savedBefore;
+          closeOnlyReason = changed ? 'changed' : 'closed';
+          return { closed: true, reason: closeOnlyReason, ...(unsent ? { unsent } : {}) };
+        }
+        throw err;
+      } finally { submitting = false; }
+      if (sent.found) return sent.found;
+      const r = sent.r;
       // POST thành công = lượt viết lại ĐÃ CHỐT ở máy chủ. Dựng trạng thái từ
       // chính phản hồi ấy trước; lượt đọc lại sau chỉ để lấy đáp án tham khảo
       // theo đề. Đọc hỏng không được biến một lượt đã chốt thành "chưa gửi".
-      revision = {};
+      const unsent = closeRevision(Array.isArray(r?.items) ? r.items
+        : Object.entries(answers).map(([qid, answer]) => ({ qid, revision: { answer } })));
       lab = { ...lab, revision_done: true };
       if (r && Array.isArray(r.items)) {
         submission = { ...(submission || {}), items: r.items,
           total: r.total ?? submission?.total, clean: r.clean ?? submission?.clean };
       }
       try { await refreshState(); } catch (e) { /* đã có bản chấm từ POST */ }
-      return { revised: true };
+      return { revised: true, ...(unsent ? { unsent } : {}) };
     },
 
     /** Màn VIẾT. */

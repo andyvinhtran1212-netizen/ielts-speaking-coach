@@ -48,7 +48,12 @@ await analyticsTable.waitFor({ state: 'visible' });
 check('admin gate và canonical days query chạy', requests.some((value) => value === 'GET /auth/me') && requests.some((value) => value === 'GET /admin/grammar/analytics?days=14'));
 check('hostile title được React escape', await page.locator('.gax-shell script').count() === 0 && await page.getByText('Past <script>alert(1)</script> Perfect', { exact: true }).count() === 1);
 check('schema basis được giải thích trung thực', await page.getByText(/không phải số lượt xem phát sinh theo ngày/).count() === 1);
-check('mobile table thành cards không tràn ngang', await analyticsTable.evaluate((table) => getComputedStyle(table).display === 'block') && await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+const mobileTableCheck = await page.evaluate(() => {
+  const wrap = document.querySelector('.gax-table-wrap');
+  const overflowX = wrap ? getComputedStyle(wrap).overflowX : null;
+  return { overflowX, scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth };
+});
+check('mobile table cuộn trong khung và trang không tràn ngang', mobileTableCheck.overflowX === 'auto' && mobileTableCheck.scrollWidth <= mobileTableCheck.innerWidth, JSON.stringify(mobileTableCheck));
 
 await page.getByRole('combobox', { name: 'Cửa sổ', exact: true }).selectOption('30');
 await page.waitForURL((url) => url.searchParams.get('days') === '30');

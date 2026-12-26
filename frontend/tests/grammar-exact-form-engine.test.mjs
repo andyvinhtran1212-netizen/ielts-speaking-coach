@@ -1,4 +1,8 @@
-/** Actual parser wire + actual complete bank engine; no scorer or credit doubles. */
+/**
+ * Invented questions on the structure of 12 reviewed banks + the actual engine;
+ * no scorer or credit doubles. The real banks are in the private content repo
+ * (docs/PRIVATE_CONTENT.md).
+ */
 import {test, describe} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -6,23 +10,12 @@ import {createHash} from 'node:crypto';
 import {createEngine} from '../public/js/quiz-engine.js';
 import {validateQuizTextMatchPolicy} from '../public/js/quiz-text-match-policy.js';
 
-const wireBytes = readFileSync(new URL('./fixtures/grammar-exact-form-banks.json', import.meta.url));
-const fixture = JSON.parse(wireBytes);
+const fixture = JSON.parse(readFileSync(new URL('./fixtures/grammar-exact-form-banks.json', import.meta.url)));
 const controls = JSON.parse(readFileSync(new URL('./fixtures/grammar-exact-form-controls.json', import.meta.url)));
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const banks = new Map(fixture.banks.map((bank) => [bank.code, bank]));
 
-test('wire is the byte-exact real parser export, bound to all18 approved sources', () => {
-  assert.equal(hash(wireBytes), '18edc40a8fa317bb87b423feafb1a95552836194310e15d37d405bffa101def6');
-  assert.equal(fixture.provenance.approved_source_manifest_sha256, '004ce84fab271f98d2ae9c5d89c2e958b1038890cc2a931129cd529d50125b3e');
-  assert.equal(controls.provenance.approved_source_manifest_sha256, fixture.provenance.approved_source_manifest_sha256);
-  assert.equal(controls.provenance.academic_frame_sha256, 'd4505ca8685299454778126ab26cd4ca75a445b36c840d35ac1a6c66a62c7cf5');
-  assert.equal(fixture.provenance.source_files.length, 18);
-  for (const source of fixture.provenance.source_files) {
-    const approved = JSON.parse(readFileSync(new URL('../../specs/0019-grammar-audit-remediation/source-scope.json', import.meta.url),'utf8')).source_files.find((f) => f.path === source.path);
-    if (approved) assert.equal(approved.before_sha256, source.sha256, source.path);
-    assert.equal(hash(readFileSync(new URL('../../' + source.path, import.meta.url))), approved?.after_sha256 ?? source.sha256, source.path);
-  }
+test('each bank keeps the hash of its own source and one meta', () => {
   for (const bank of fixture.banks) {
     assert.equal(hash(bank.raw_source), bank.raw_source_sha256);
     assert.deepEqual(bank.meta, bank.metadata.meta);
@@ -102,7 +95,7 @@ for (const row of controls.controls) {
     }
     for (const [index, expected] of row.negative_or_legacy_cases.entries()) {
       if (row.mode === 'exact') exactNegativeCount++; else legacyCount++;
-      test(`${row.mode} academic control${index + 1}: ${expected.answer}`, () => {
+      test(`${row.mode} control${index + 1}: ${expected.answer}`, () => {
         const actual = answerNamedQuestion(bank, row.qid, expected.answer);
         assert.equal(actual.result.correct, expected.correct);
         assert.equal(actual.attempt.is_correct, expected.correct);
@@ -120,7 +113,7 @@ for (const row of controls.controls) {
   });
 }
 
-test('all planned academic controls executed without an omitted named qid', () => {
+test('all planned controls executed without an omitted named qid', () => {
   assert.deepEqual({positiveCount, exactNegativeCount, legacyCount}, {positiveCount: 338, exactNegativeCount: 49, legacyCount: 11});
 });
 

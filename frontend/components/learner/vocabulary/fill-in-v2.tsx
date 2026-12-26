@@ -169,7 +169,7 @@ function body(d1: D1): ReactNode {
           kind="error"
           live="alert"
           title="Chưa tải được phiên luyện tập."
-          action={<Button variant="secondary" size="sm" onClick={() => window.location.reload()}>Tải lại</Button>}
+          action={<Button variant="secondary" onClick={() => window.location.reload()}>Tải lại</Button>}
         >
           {message}
         </Notice>
@@ -192,7 +192,7 @@ function body(d1: D1): ReactNode {
           kind="error"
           live="alert"
           title="Chưa xác nhận được kết quả."
-          action={<Button variant="secondary" size="sm" disabled={busy} onClick={d1.retryComplete}>Thử lại</Button>}
+          action={<Button variant="secondary" disabled={busy} onClick={d1.retryComplete}>Thử lại</Button>}
         >
           {message}
         </Notice>

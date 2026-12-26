@@ -38,8 +38,7 @@ from services.quiz_why_wrong import validate_why_wrong, wrong_option_indices  # 
 from scripts.gen_quiz_why_wrong import (  # noqa: E402
     _DRAFT_PROMPT, _VERIFY_PROMPT, _extract_json, _fmt_options, _iter_questions,
 )
-
-_BANK_DIR = _REPO / "docs" / "grammar-quiz-banks"
+from scripts.grammar_banks_dir import BANKS_DIR as _BANK_DIR  # noqa: E402
 
 
 def _model():
