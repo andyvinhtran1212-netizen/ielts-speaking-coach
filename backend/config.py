@@ -725,10 +725,11 @@ class Settings(BaseSettings):
     # runtime flag retention_by_entitlement is on (FR-048).
     RETENTION_AUDIO_DAYS: int = 15
     RETENTION_CONTENT_DAYS_AFTER_EXPIRY: int = 45
-    # COMMERCE-RETENTION-GAPS-1 (#309): UPDATE-only scrub of sent/skipped/failed
-    # learner_email_outbox rows older than N days (1-3650). 0, blank, or
-    # out-of-range disables the sweep step (None) with one warning log.
-    LEARNER_OUTBOX_RETENTION_DAYS: Optional[int] = 90
+    # COMMERCE-RETENTION-GAPS-1 (#309, D-1353): opt-in UPDATE-only scrub of
+    # sent/skipped/failed learner_email_outbox rows older than N days (1-3650).
+    # Unset (None), 0, blank, or out-of-range disables the sweep step with one
+    # warning/info log — never defaults to 90.
+    LEARNER_OUTBOX_RETENTION_DAYS: Optional[int] = None
 
     # ── ACCOUNTDATA-0100 (plan section 3): data export and account deletion ──
     # Out-of-range or unparseable values fall back to the default with one

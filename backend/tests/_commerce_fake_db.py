@@ -130,6 +130,17 @@ class _Query:
         return self
 
     def or_(self, filters):
+        unscrubbed = re.fullmatch(
+            r'payload\.neq\."\{\}",and\(to_email\.not\.is\.null,to_email\.neq\.([^)]+)\)',
+            filters,
+        )
+        if unscrubbed:
+            erased = unscrubbed.group(1)
+            self._filters.append(
+                lambda r: r.get("payload") != {}
+                or (r.get("to_email") is not None and r.get("to_email") != erased)
+            )
+            return self
         match = re.fullmatch(
             r"(\w+)\.gt\.([^,]+),and\(\1\.eq\.([^,]+),id\.gt\.([^)]+)\)",
             filters,

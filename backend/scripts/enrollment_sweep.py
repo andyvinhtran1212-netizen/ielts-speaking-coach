@@ -25,14 +25,15 @@ one still runs; any failure makes the exit code non-zero.
    entitlements per run. Runs before the dispatch so a letter queued now can
    go in the same run.
 7. Learner outbox dispatch (``services.learner_email.dispatch_due``).
-8. Outbox retention purge (COMMERCE-RETENTION-GAPS-1, #309): UPDATE-only
-   scrub of terminal ``learner_email_outbox`` rows older than
-   ``LEARNER_OUTBOX_RETENTION_DAYS`` (default 90, allowed 1..3650; 0/blank/
-   out-of-range disables the step with one log). ``sent`` rows use ``sent_at``,
-   ``skipped``/``failed`` rows use ``created_at``, ``pending`` is untouched.
-   Rows and ``dedupe_key`` stay intact (user rows clear ``payload`` to ``{}``;
-   ``course_open_alert`` rows clear ``payload`` to ``{}`` and replace
-   ``to_email`` with ``erased@erased.invalid``).
+8. Outbox retention purge (COMMERCE-RETENTION-GAPS-1, #309, D-1353): opt-in
+   UPDATE-only scrub of terminal ``learner_email_outbox`` rows older than
+   ``LEARNER_OUTBOX_RETENTION_DAYS`` (default OFF/``None``, allowed 1..3650;
+   unset/0/blank/out-of-range disables the step with one log). ``sent`` rows
+   use ``sent_at``, ``skipped``/``failed`` rows use ``created_at``, ``pending``
+   is untouched. Rows and ``dedupe_key`` stay intact (user rows clear
+   ``payload`` to ``{}``; ``course_open_alert`` rows clear ``payload`` to
+   ``{}`` and replace ``to_email`` with ``erased@erased.invalid``).
+   Supports ``--dry-run-retention`` to report the count with zero writes.
 9. Account data (ACCOUNTDATA-0100, ``jobs.account_data_sweep``): erasure
    (dry-run until ``ACCOUNT_ERASURE_ENABLED``), export packages, export
    cleanup. Skipped with a log line until migrations 500 and 504 exist.
@@ -70,6 +71,12 @@ MAIL_BATCH = 50
 OUTBOX_RETENTION_BATCH = 500
 OUTBOX_RETENTION_PAGE = 500
 ERASED_OUTBOX_EMAIL = "erased@erased.invalid"
+# Filter out already-scrubbed rows in Postgres so recurring runs never scan
+# historical scrubbed pages (matches learner_email_outbox_one_recipient).
+UNSCRUBBED_OUTBOX_FILTER = (
+    'payload.neq."{}",'
+    f"and(to_email.not.is.null,to_email.neq.{ERASED_OUTBOX_EMAIL})"
+)
 
 
 def _rpc(name: str, params: dict) -> dict:
@@ -158,6 +165,7 @@ def _normalize_cursor_ts(value: str) -> str:
 
 def _scrub_outbox_bucket(
     *, statuses: tuple[str, ...], ts_column: str, cutoff_iso: str, remaining: int,
+    dry_run: bool = False,
 ) -> int:
     scrubbed = 0
     cursor: tuple[str, str] | None = None
@@ -166,6 +174,7 @@ def _scrub_outbox_bucket(
             eo.supabase_admin.table("learner_email_outbox")
             .select(f"id, status, template, user_id, to_email, payload, {ts_column}")
             .lt(ts_column, cutoff_iso)
+            .or_(UNSCRUBBED_OUTBOX_FILTER)
             .order(ts_column, desc=False)
             .order("id", desc=False)
             .limit(OUTBOX_RETENTION_PAGE)
@@ -190,13 +199,14 @@ def _scrub_outbox_bucket(
             row_status = row.get("status")
             if not row_id or row_status not in statuses:
                 continue
-            (
-                eo.supabase_admin.table("learner_email_outbox")
-                .update(patch)
-                .eq("id", row_id)
-                .eq("status", row_status)
-                .execute()
-            )
+            if not dry_run:
+                (
+                    eo.supabase_admin.table("learner_email_outbox")
+                    .update(patch)
+                    .eq("id", row_id)
+                    .eq("status", row_status)
+                    .execute()
+                )
             scrubbed += 1
         if len(rows) < OUTBOX_RETENTION_PAGE:
             break
@@ -212,25 +222,31 @@ def _scrub_outbox_bucket(
     return scrubbed
 
 
-def purge_outbox_retention() -> None:
+def purge_outbox_retention(*, dry_run: bool = False) -> int:
     raw = settings.LEARNER_OUTBOX_RETENTION_DAYS
     if raw is None:
         logger.info("[enroll] outbox_retention skipped=disabled")
-        return
+        return 0
     days = parse_outbox_retention_days(raw, log=True)
     if days is None:
-        return
+        return 0
     cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat().replace("+00:00", "Z")
     scrubbed = _scrub_outbox_bucket(
         statuses=("sent",), ts_column="sent_at",
         cutoff_iso=cutoff_iso, remaining=OUTBOX_RETENTION_BATCH,
+        dry_run=dry_run,
     )
     if scrubbed < OUTBOX_RETENTION_BATCH:
         scrubbed += _scrub_outbox_bucket(
             statuses=("skipped", "failed"), ts_column="created_at",
             cutoff_iso=cutoff_iso, remaining=OUTBOX_RETENTION_BATCH - scrubbed,
+            dry_run=dry_run,
         )
-    logger.info("[enroll] outbox_retention scrubbed=%s days=%s", scrubbed, days)
+    if dry_run:
+        logger.info("[enroll] outbox_retention dry_run=true would_scrub=%s days=%s", scrubbed, days)
+    else:
+        logger.info("[enroll] outbox_retention scrubbed=%s days=%s", scrubbed, days)
+    return scrubbed
 
 
 def account_data() -> None:
@@ -244,8 +260,8 @@ def send_owner_digest(*, no_mail: bool = False) -> None:
     asyncio.run(owner_order_digest.send_if_due(supabase_admin, no_mail=no_mail))
 
 
-def run(*, no_mail: bool = False) -> int:
-    steps: list[tuple[str, Callable[[], None]]] = [
+def run(*, no_mail: bool = False, dry_run_retention: bool = False) -> int:
+    steps: list[tuple[str, Callable[[], object]]] = [
         ("expire_orders", expire_orders),
         ("pay_reminders", queue_reminders),
         ("expire_reservations", expire_reservations),
@@ -255,7 +271,7 @@ def run(*, no_mail: bool = False) -> int:
     ]
     if not no_mail:
         steps.append(("dispatch_mail", dispatch_mail))
-    steps.append(("outbox_retention", purge_outbox_retention))
+    steps.append(("outbox_retention", lambda: purge_outbox_retention(dry_run=dry_run_retention)))
     steps.append(("account_data", account_data))
     failed = 0
     for name, step in steps:
@@ -275,9 +291,13 @@ def run(*, no_mail: bool = False) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--no-mail", action="store_true", help="staging: do not send the learner outbox")
+    parser.add_argument(
+        "--dry-run-retention", action="store_true",
+        help="report how many old learner_email_outbox rows would be scrubbed without writing",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
-    return run(no_mail=args.no_mail)
+    return run(no_mail=args.no_mail, dry_run_retention=args.dry_run_retention)
 
 
 if __name__ == "__main__":

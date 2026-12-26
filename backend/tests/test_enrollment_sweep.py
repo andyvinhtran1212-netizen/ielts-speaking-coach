@@ -234,7 +234,119 @@ def test_settings_validator_disables_outbox_retention_instead_of_defaulting(capl
 def test_settings_validator_accepts_valid_outbox_retention_bounds():
     assert Settings(LEARNER_OUTBOX_RETENTION_DAYS="1").LEARNER_OUTBOX_RETENTION_DAYS == 1
     assert Settings(LEARNER_OUTBOX_RETENTION_DAYS="3650").LEARNER_OUTBOX_RETENTION_DAYS == 3650
-    assert Settings().LEARNER_OUTBOX_RETENTION_DAYS == 90
+    assert Settings().LEARNER_OUTBOX_RETENTION_DAYS is None
+
+
+def test_outbox_retention_unset_runs_full_sweep_with_zero_outbox_writes(world, monkeypatch, caplog):
+    monkeypatch.setattr(sweep.settings, "LEARNER_OUTBOX_RETENTION_DAYS", Settings().LEARNER_OUTBOX_RETENTION_DAYS)
+    world["db"].tables["learner_email_outbox"] = [
+        {
+            "id": "out-old", "status": "sent", "template": "order_created",
+            "user_id": "u-1", "to_email": None, "dedupe_key": "order:1:created",
+            "payload": {"order_code": "AVER-KEEP"}, "sent_at": _iso(400), "created_at": _iso(400),
+        },
+        {
+            "id": "out-alert", "status": "sent", "template": "course_open_alert",
+            "user_id": None, "to_email": "guest@example.com", "dedupe_key": "alert:keep",
+            "payload": {"alert_id": "keep"}, "sent_at": _iso(400), "created_at": _iso(400),
+        },
+    ]
+    with caplog.at_level(logging.INFO):
+        assert sweep.run() == 0
+    assert not any(table == "learner_email_outbox" for table, _ in world["db"].calls)
+    assert world["db"].tables["learner_email_outbox"][0]["payload"] == {"order_code": "AVER-KEEP"}
+    assert world["db"].tables["learner_email_outbox"][1]["to_email"] == "guest@example.com"
+    assert "[enroll] outbox_retention skipped=disabled" in caplog.text
+
+
+def test_outbox_retention_dry_run_reports_exact_count_with_zero_writes_or_pii(world, monkeypatch, caplog):
+    monkeypatch.setattr(sweep.settings, "LEARNER_OUTBOX_RETENTION_DAYS", 90)
+    world["db"].tables["learner_email_outbox"] = [
+        {
+            "id": "out-old-user", "status": "sent", "template": "order_created",
+            "user_id": "u-1", "to_email": None, "dedupe_key": "order:1:created",
+            "payload": {"order_code": "AVER-SECRET-1"}, "sent_at": _iso(91), "created_at": _iso(92),
+        },
+        {
+            "id": "out-old-alert-email-only", "status": "sent", "template": "course_open_alert",
+            "user_id": None, "to_email": "private-guest@example.com", "dedupe_key": "alert:1",
+            "payload": {}, "sent_at": _iso(95), "created_at": _iso(95),
+        },
+        {
+            "id": "out-failed-old", "status": "failed", "template": "order_confirmed",
+            "user_id": "u-2", "to_email": None, "dedupe_key": "order:2:confirmed",
+            "payload": {"order_code": "AVER-SECRET-2"}, "sent_at": None, "created_at": _iso(95),
+        },
+        {
+            "id": "out-recent", "status": "sent", "template": "order_created",
+            "user_id": "u-3", "to_email": None, "dedupe_key": "order:3:created",
+            "payload": {"order_code": "AVER-RECENT"}, "sent_at": _iso(10), "created_at": _iso(10),
+        },
+        {
+            "id": "out-scrubbed", "status": "sent", "template": "order_created",
+            "user_id": "u-4", "to_email": None, "dedupe_key": "order:4:created",
+            "payload": {}, "sent_at": _iso(200), "created_at": _iso(200),
+        },
+    ]
+    with caplog.at_level(logging.INFO):
+        assert sweep.run(dry_run_retention=True) == 0
+    writes = [(t, op) for t, op in world["db"].calls if t == "learner_email_outbox" and op != "select"]
+    assert writes == []
+    by_id = {r["id"]: r for r in world["db"].tables["learner_email_outbox"]}
+    assert by_id["out-old-user"]["payload"] == {"order_code": "AVER-SECRET-1"}
+    assert by_id["out-old-alert-email-only"]["to_email"] == "private-guest@example.com"
+    assert by_id["out-failed-old"]["payload"] == {"order_code": "AVER-SECRET-2"}
+    assert "[enroll] outbox_retention dry_run=true would_scrub=3 days=90" in caplog.text
+    assert "private-guest@example.com" not in caplog.text
+    assert "AVER-SECRET-1" not in caplog.text
+    assert "AVER-SECRET-2" not in caplog.text
+
+
+def test_outbox_retention_skips_many_scrubbed_pages_with_bounded_reads(world, monkeypatch):
+    monkeypatch.setattr(sweep.settings, "LEARNER_OUTBOX_RETENTION_DAYS", 90)
+    old_ts = _iso(250)
+    rows = [
+        {
+            "id": f"out-done-{i:04d}", "status": "sent", "template": "order_created",
+            "user_id": "u-1", "to_email": None, "dedupe_key": f"order:{i}:done",
+            "payload": {}, "sent_at": old_ts, "created_at": old_ts,
+        }
+        for i in range(1500)
+    ]
+    rows.append({
+        "id": "out-user-pending", "status": "sent", "template": "order_created",
+        "user_id": "u-2", "to_email": None, "dedupe_key": "order:unscrubbed:user",
+        "payload": {"order_code": "AVER-PENDING"}, "sent_at": old_ts, "created_at": old_ts,
+    })
+    rows.append({
+        "id": "out-alert-email-only", "status": "sent", "template": "course_open_alert",
+        "user_id": None, "to_email": "leftover@example.com", "dedupe_key": "alert:unscrubbed",
+        "payload": {}, "sent_at": old_ts, "created_at": old_ts,
+    })
+    world["db"].tables["learner_email_outbox"] = rows
+    assert sweep.purge_outbox_retention() == 2
+    selects = [c for c in world["db"].calls if c == ("learner_email_outbox", "select")]
+    updates = [c for c in world["db"].calls if c == ("learner_email_outbox", "update")]
+    assert len(selects) == 2  # 1 page for 'sent' + 1 for 'skipped'/'failed' (never scanned 3 scrubbed pages)
+    assert len(updates) == 2
+    by_id = {r["id"]: r for r in rows}
+    assert by_id["out-user-pending"]["payload"] == {}
+    assert by_id["out-alert-email-only"]["to_email"] == "erased@erased.invalid"
+
+
+def test_outbox_retention_main_cli_dry_run_flag(world, monkeypatch, caplog):
+    monkeypatch.setattr(sweep.settings, "LEARNER_OUTBOX_RETENTION_DAYS", 90)
+    world["db"].tables["learner_email_outbox"] = [
+        {
+            "id": "out-cli", "status": "sent", "template": "order_created",
+            "user_id": "u-1", "to_email": None, "dedupe_key": "order:cli",
+            "payload": {"order_code": "AVER-CLI"}, "sent_at": _iso(100), "created_at": _iso(100),
+        },
+    ]
+    with caplog.at_level(logging.INFO):
+        assert sweep.main(["--no-mail", "--dry-run-retention"]) == 0
+    assert world["db"].tables["learner_email_outbox"][0]["payload"] == {"order_code": "AVER-CLI"}
+    assert "[enroll] outbox_retention dry_run=true would_scrub=1 days=90" in caplog.text
 
 
 def test_outbox_retention_runs_even_with_no_mail(world, monkeypatch):
@@ -304,5 +416,5 @@ def test_outbox_retention_keyset_handles_tied_timestamps_and_concurrent_delete(w
 
     monkeypatch.setattr(db, "table", _table)
     sweep.purge_outbox_retention()
-    assert select_calls["n"] == 3  # 2 keyset pages for 'sent' + 1 for 'skipped'/'failed'
+    assert select_calls["n"] == 2  # 1 filtered page for 'sent' + 1 for 'skipped'/'failed'
     assert target["payload"] == {}
