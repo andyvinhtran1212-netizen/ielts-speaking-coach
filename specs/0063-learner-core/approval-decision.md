@@ -101,3 +101,17 @@ Item TODAY-NO-DEADLINE-HOMEWORK-1 (1145, D-1493). `assigned_due_later` already c
 > duyệt sửa spec 0063 FR-022: dòng cuối khối bài được giao ghi "Còn n bài hạn sau ngày mai hoặc không có hạn, không tính vào việc hôm nay."
 
 The coordinator session relayed it to the item sheet; this thread read the message back by its id from the project chat. `spec.md` before this change: sha256 `f2a0f967524d6acea878fdafabf836126e688ac876ecfaec6c088ff889068ddc`; after: sha256 `e378dfa113747c230e58043580d19eaec36676036cf8967513e93978d2cae332`. The approval covers spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.
+
+## The "Các khoá và bài học" tab opens for class learners (APPROVED by Andy 2026-12-26 14:41 UTC)
+
+Item COURSE-TAB-BOUNCE-1 (1029, D-1331). A class learner without an online course who pressed the tab "Các khoá và bài học" was sent straight back to Bài được giao, because `/course` always moved them there. Three requirements change:
+
+- FR-030: the tab goes to `/course?view=all`.
+- FR-032: a class that has been granted no course says so in one sentence.
+- FR-035: `?view=all` is a second exception that does not move the learner. Opening Lộ trình from the bottom bar is still `/course`, so it still leads to Bài được giao.
+
+**Approved.** Andy typed this himself in the project chat on 2026-12-26 at 14:41:49 UTC (21:41 Vietnam time), decision D-1484. The line reads:
+
+> duyệt sửa spec 0063 FR-030, FR-032, FR-035: học viên lớp bấm thẻ "Các khoá và bài học" thì mở trang khoá, lớp chưa có khoá thì ghi rõ một câu, vào Lộ trình từ thanh dưới vẫn tới Bài được giao
+
+The coordinator session relayed it to the item sheet; this thread read the message back by its id from the project chat. `spec.md` before this change: sha256 `e378dfa113747c230e58043580d19eaec36676036cf8967513e93978d2cae332`; after: sha256 `4bfa92b4468dc03769f2be5b79a95f05b5daea9f281b34dfcd6ed103c5b8fc7c`. The approval covers spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.
