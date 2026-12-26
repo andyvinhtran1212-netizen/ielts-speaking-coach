@@ -47,6 +47,7 @@ import {
 } from '@/lib/admin-learner-profile-model.mjs';
 import { NOTIFY_HANDOFF_KEY, notifyHandoff } from '@/lib/admin-learners-model.mjs';
 import { assignmentHref } from '@/lib/admin-writing-assignments-model.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 
 import { LearnerArchivedStrip, type RecordDone } from '@/components/admin/learner-record-actions';
 
@@ -237,7 +238,8 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
   const onRecordDone: RecordDone = async (ctx, result) => {
     if (recordCtxRef.current !== ctx) return;
     setBanner(null);
-    const fresh = await loadDetail({ quiet: true });
+    // The write is done: a read that never answers must not hold back its result.
+    const fresh = await withDeadline(loadDetail({ quiet: true })).catch(() => null);
     if (fresh === undefined || learnerRefNow.current !== learnerRef) return;
     setBanner(result(fresh));
     if (fresh && parseTab(queryRef.current) === 'tong-quan') void loadOverview();

@@ -49,14 +49,14 @@ export function StudentEditDialog({ draft, busy, onChange, onClose, onSubmit }: 
       actions={<Actions form="asd-student-form" busy={busy} onClose={onClose} label={busy ? 'Đang lưu…' : draft?.id ? 'Lưu thay đổi' : 'Tạo học viên'} />}
     >
       <form id="asd-student-form" className="acd-form asd-form" onSubmit={onSubmit}>
-        <Field label="Mã học viên"><input autoFocus required maxLength={64} value={draft?.studentCode || ''} onChange={(event) => set({ studentCode: event.target.value })} /></Field>
-        <Field label="Họ tên"><input required maxLength={255} value={draft?.fullName || ''} onChange={(event) => set({ fullName: event.target.value })} /></Field>
+        <Field label="Mã học viên"><input autoFocus required maxLength={64} value={draft?.studentCode || ''} onChange={(event) => set({ studentCode: event.target.value })} disabled={busy} /></Field>
+        <Field label="Họ tên"><input required maxLength={255} value={draft?.fullName || ''} onChange={(event) => set({ fullName: event.target.value })} disabled={busy} /></Field>
         <div className="asd-form__row">
-          <Field label="Band hiện tại"><input type="number" min="0" max="9" step="0.5" value={draft?.currentBand || ''} onChange={(event) => set({ currentBand: event.target.value })} /></Field>
-          <Field label="Band mục tiêu"><input type="number" min="0" max="9" step="0.5" value={draft?.targetBand || ''} onChange={(event) => set({ targetBand: event.target.value })} /></Field>
+          <Field label="Band hiện tại"><input type="number" min="0" max="9" step="0.5" value={draft?.currentBand || ''} onChange={(event) => set({ currentBand: event.target.value })} disabled={busy} /></Field>
+          <Field label="Band mục tiêu"><input type="number" min="0" max="9" step="0.5" value={draft?.targetBand || ''} onChange={(event) => set({ targetBand: event.target.value })} disabled={busy} /></Field>
         </div>
-        <Field label="Ngày mục tiêu"><input type="date" value={draft?.targetDate || ''} onChange={(event) => set({ targetDate: event.target.value })} /></Field>
-        <Field label="Ghi chú học tập"><textarea rows={4} value={draft?.notes || ''} onChange={(event) => set({ notes: event.target.value })} /></Field>
+        <Field label="Ngày mục tiêu"><input type="date" value={draft?.targetDate || ''} onChange={(event) => set({ targetDate: event.target.value })} disabled={busy} /></Field>
+        <Field label="Ghi chú học tập"><textarea rows={4} value={draft?.notes || ''} onChange={(event) => set({ notes: event.target.value })} disabled={busy} /></Field>
         {draft?.error && <div className="acd-inline-error" role="alert">{draft.error}</div>}
       </form>
     </Dialog>

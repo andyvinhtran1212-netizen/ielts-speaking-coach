@@ -179,6 +179,23 @@ describe('Sửa hồ sơ', () => {
     expect(api.patch).toHaveBeenLastCalledWith(`/admin/students/${SID}`, { student_code: 'HV009' });
   });
 
+  it('nothing can be typed while saving, so a failed save loses nothing', async () => {
+    let refuse: (e: unknown) => void = () => undefined;
+    api.patch.mockImplementationOnce(() => new Promise((_r, reject) => { refuse = reject; }));
+    render(<AdminLearnerProfile learnerRef={U} />);
+    const dialog = await openEdit();
+    const fields = () => ['Mã học viên', 'Họ tên', 'Band hiện tại', 'Band mục tiêu', 'Ngày mục tiêu', 'Ghi chú học tập']
+      .map((label) => within(dialog).getByLabelText(label) as HTMLInputElement);
+    type(dialog, 'Ghi chú học tập', 'Ghi chú mới');
+    press(dialog, 'Lưu thay đổi');
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+    expect(fields().every((field) => field.disabled)).toBe(true);
+    await act(async () => { refuse(fail(503, 'Máy chủ đang bận.')); });
+    expect(within(dialog).getByRole('alert').textContent).toContain('Máy chủ đang bận.');
+    expect(fields().some((field) => field.disabled)).toBe(false);
+    expect(fields()[5].value).toBe('Ghi chú mới');
+  });
+
   it('a new target band that differs from the learner’s shows in Mục tiêu as a conflict', async () => {
     const view = render(<AdminLearnerProfile learnerRef={U} />);
     const dialog = await openEdit();
@@ -273,6 +290,22 @@ describe('Lưu trữ', () => {
     press(dialog, 'Lưu trữ');
     const text = (await screen.findByText(/^Đã lưu trữ HS Mẫu 1\./)).textContent;
     expect(text).toContain('Chưa đọc lại được hồ sơ');
+  });
+});
+
+describe('the profile read after a command never answers', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('still says the learner was archived, and that the page was not read again', async () => {
+    render(<AdminLearnerProfile learnerRef={U} />);
+    const dialog = await openArchive();
+    const real = api.getWith.getMockImplementation() as (p: string) => Promise<unknown>;
+    api.getWith.mockImplementation((p: string) => (p === `/admin/learners/${U}` ? new Promise(() => undefined) : real(p)));
+    vi.useFakeTimers();
+    await act(async () => { press(dialog, 'Lưu trữ'); await vi.advanceTimersByTimeAsync(14_000); });
+    expect(screen.queryByText(/^Đã lưu trữ HS Mẫu 1/)).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(screen.getByText(/^Đã lưu trữ HS Mẫu 1\./).textContent).toContain('Chưa đọc lại được hồ sơ');
   });
 });
 
