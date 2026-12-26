@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 
 import { FullTestBehavior } from './full-test-behavior';
+import { TestsTreeSwitch } from './tests-tree-switch';
 
 export const metadata: Metadata = {
   title: 'Thi thử Full Test 4 kỹ năng — Aver Learning',
@@ -9,7 +10,7 @@ export const metadata: Metadata = {
 
 export default function FullTestPage() {
   return (
-    <>
+    <TestsTreeSwitch>
       {/* @ts-ignore — custom element do aver-chrome.js đăng ký. */}
       <aver-chrome active="mock" />
       <main className="shell ft-wrap">
@@ -28,6 +29,6 @@ export default function FullTestPage() {
         </section>
         <FullTestBehavior />
       </main>
-    </>
+    </TestsTreeSwitch>
   );
 }

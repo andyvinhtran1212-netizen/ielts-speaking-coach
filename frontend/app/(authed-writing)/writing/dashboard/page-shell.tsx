@@ -493,12 +493,12 @@ export function WritingShell() {
             <h3 id="spell-panel-title" className="wd-spell-panel__title">Kiểm tra chính tả</h3>
             <p className="wd-spell-panel__hint">
               Có <strong><span id="spell-count">0</span> từ</strong> có thể sai chính tả.
-              Bạn có thể quay lại sửa, hoặc nộp luôn.
+              Bạn có thể quay lại sửa, hoặc vẫn nộp bài.
             </p>
             <ul id="spell-list" className="wd-spell-panel__list"></ul>
             <div className="wd-spell-panel__actions">
               <button id="spell-btn-back" type="button" className="wd-spell-btn-back text-sm rounded px-4 py-2">← Quay lại sửa</button>
-              <button id="spell-btn-submit" type="button" className="wd-spell-btn-submit text-sm font-medium rounded px-4 py-2">Nộp luôn</button>
+              <button id="spell-btn-submit" type="button" className="wd-spell-btn-submit text-sm font-medium rounded px-4 py-2">Vẫn nộp</button>
             </div>
           </div>
         </div>

@@ -39,7 +39,7 @@ Populate ALL fields, with L5 standards:
 ## Examples of Level 5 Feedback Style
 
 **Good (Level 5):**
-"Cấu trúc 'It is important to note that A is B' chứa 2 throat-clearing phrases. Band 9 sẽ viết 'A is B' trực tiếp. Mỗi từ thừa = mất một ít sắc bén."
+"Cấu trúc 'It is important to note that A is B' chứa 2 throat-clearing phrases. Band 9 sẽ viết A is B trực tiếp. Mỗi từ thừa = mất một ít sắc bén."
 
 **Avoid (too soft for L5):**
 "{{FORM_OF_ADDRESS}} có thể cân nhắc rút gọn câu này."
