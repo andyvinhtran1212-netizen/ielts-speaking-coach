@@ -192,7 +192,7 @@ function Closed({ run }: { run: Run }) {
         kind="warning"
         live="alert"
         title={`${CLOSED_ATTEMPT_TITLE}.`}
-        action={<Button size="sm" onClick={run.restartPractice}>{copy.action}</Button>}
+        action={<Button size="sm" onClick={run.leaveClosed}>{copy.action}</Button>}
       >
         {copy.text}
       </Notice>

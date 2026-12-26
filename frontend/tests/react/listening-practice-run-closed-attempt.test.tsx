@@ -161,6 +161,25 @@ describe.each(TREES)('practice run whose attempt is over: $name', ({ Page, box, 
     expect(server.posts.at(-1)).toBe('attempt-2/check');
   });
 
+  it('the attempt of the other tab ends before the press: says so and creates none until the learner asks', async () => {
+    server.check = () => { throw refused(422); };
+    server.read = () => attempt('abandoned');
+    render(<Page />);
+    await answer(1, 'a');
+    await button(/^Mở lượt đang làm$/);
+    server.open = null;
+    await press(/^Mở lượt đang làm$/);
+    await screen.findByText(/^Lượt kia đã nộp hoặc đã đóng/);
+    expect(screen.queryByRole('button', { name: /^Mở lượt đang làm$/ })).toBeNull();
+    expect(starts()).toBe(0);
+    server.check = (body) => checked(body);
+    await press(/^Làm lượt mới$/);
+    await answer(1, 'a');
+    await button(/^Câu tiếp theo/);
+    expect(starts()).toBe(1);
+    expect(server.posts.at(-1)).toBe('attempt-9/check');
+  });
+
   it('409 while the attempt is still open keeps the answer and checks it again', async () => {
     let calls = 0;
     server.check = (body) => { calls += 1; if (calls === 1) throw refused(409); return checked(body); };

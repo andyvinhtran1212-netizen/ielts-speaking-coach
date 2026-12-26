@@ -25,8 +25,8 @@ import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
 
 type Phase = 'loading' | 'ready' | 'summary' | 'error' | 'start-uncertain' | 'submit-retry' | 'submit-uncertain' | 'closed';
-/** Why the attempt takes no more work: past its 24 hours, or replaced by a newer attempt. */
-type ClosedReason = 'expired' | 'abandoned';
+/** Why the attempt takes no more work: past its 24 hours, replaced by a newer attempt, or that newer one is over too. */
+type ClosedReason = 'expired' | 'abandoned' | 'none-open';
 type AudioPlayerElement = HTMLElement & {
   reset?: () => void;
   play?: () => Promise<void> | void;
@@ -45,6 +45,10 @@ export const CLOSED_ATTEMPT_COPY: Record<ClosedReason, { text: string; action: s
   abandoned: {
     text: 'Bạn đã bắt đầu một lượt khác cho bài này nên lượt ở đây không chấm tiếp được.',
     action: 'Mở lượt đang làm',
+  },
+  'none-open': {
+    text: 'Lượt kia đã nộp hoặc đã đóng nên bài này không còn lượt nào đang làm. Bạn có thể làm lại từ câu 1.',
+    action: 'Làm lượt mới',
   },
 };
 export const SUBMITTED_ELSEWHERE_TEXT = 'Bài này đã được nộp ở một thẻ khác.';
@@ -133,6 +137,7 @@ export function usePracticeRun({ accountId, testId }: { accountId: string; testI
   const generationRef = useRef(0);
   const accountRef = useRef(accountId);
   const startPromiseRef = useRef<Promise<any> | null>(null);
+  const openOnlyRef = useRef(false);
   const submitPromiseRef = useRef<Promise<SubmitOutcome> | null>(null);
   accountRef.current = accountId;
 
@@ -320,8 +325,12 @@ export function usePracticeRun({ accountId, testId }: { accountId: string; testI
         if (!current()) return;
         setWindows(normalizedWindows); setWindowsUnavailable(false);
       }
-      const attempt = await ensureAttempt(numbers, controller.signal, runNonce > 0);
+      // "Mở lượt đang làm" never starts an attempt: starting one is the learner's own choice.
+      const attempt = openOnlyRef.current
+        ? await readOpenAttempt(numbers, controller.signal)
+        : await ensureAttempt(numbers, controller.signal, runNonce > 0);
       if (!current()) return;
+      if (!attempt) { closeRun('none-open'); return; }
       setAttemptId(attempt.attemptId);
       const restored = new Map<number, boolean>();
       for (const stored of attempt.answers) {
@@ -358,7 +367,7 @@ export function usePracticeRun({ accountId, testId }: { accountId: string; testI
       }
     });
     return () => { controller.abort(); generationRef.current += 1; };
-  }, [accountId, applySubmitOutcome, checkQuestion, ensureAttempt, get, runNonce, settleRefusedCheck, submitWithReconciliation, testId]);
+  }, [accountId, applySubmitOutcome, checkQuestion, closeRun, ensureAttempt, get, readOpenAttempt, runNonce, settleRefusedCheck, submitWithReconciliation, testId]);
 
   useEffect(() => {
     if (phase !== 'summary' || !testId) {
@@ -378,7 +387,8 @@ export function usePracticeRun({ accountId, testId }: { accountId: string; testI
     return () => controller.abort();
   }, [get, phase, testId]);
 
-  const restartPractice = useCallback(() => {
+  const reloadRun = useCallback((openOnly: boolean) => {
+    openOnlyRef.current = openOnly;
     audioRef.current?.pause?.();
     startPromiseRef.current = null;
     setSummary(null);
@@ -397,6 +407,9 @@ export function usePracticeRun({ accountId, testId }: { accountId: string; testI
     setNextPractice(null);
     setRunNonce((value) => value + 1);
   }, []);
+  const restartPractice = useCallback(() => reloadRun(false), [reloadRun]);
+  /** The one button of the "attempt closed" screen. */
+  const leaveClosed = useCallback(() => reloadRun(closedReason === 'abandoned'), [closedReason, reloadRun]);
 
   useEffect(() => {
     setAnswer(''); setResult(null); setWrongTries(0); setSettled(false);
@@ -472,7 +485,7 @@ export function usePracticeRun({ accountId, testId }: { accountId: string; testI
   return {
     phase, error, cambridgeBlocked, test, windowsUnavailable, attemptId, index, answer, setAnswer, verdicts,
     result, wrongTries, settled, wholeClip, setWholeClip, busy, inlineError, pendingCheck, summary,
-    submitRetrySafe, closedReason, submittedElsewhere, nextPractice, audioRef, activeQuestion, activeWindow, looping, restartPractice,
+    submitRetrySafe, closedReason, submittedElsewhere, nextPractice, audioRef, activeQuestion, activeWindow, looping, restartPractice, leaveClosed,
     sendCheck, checkAnswer, finish, next, onAnswerKey,
   };
 }
@@ -481,7 +494,7 @@ function PracticeWorkspace(target: { accountId: string; testId: string }) {
   const {
     phase, error, cambridgeBlocked, test, windowsUnavailable, index, answer, setAnswer, verdicts,
     result, wrongTries, settled, wholeClip, setWholeClip, busy, inlineError, pendingCheck, summary,
-    submitRetrySafe, closedReason, submittedElsewhere, nextPractice, audioRef, activeQuestion, activeWindow, looping, restartPractice,
+    submitRetrySafe, closedReason, submittedElsewhere, nextPractice, audioRef, activeQuestion, activeWindow, looping, restartPractice, leaveClosed,
     sendCheck, checkAnswer, finish, next, onAnswerKey,
   } = usePracticeRun(target);
   if (phase === 'loading') return <main className="lpr-next-shell"><p className="lpr-next-state" role="status">Đang tải bài luyện…</p></main>;
@@ -533,7 +546,7 @@ function PracticeWorkspace(target: { accountId: string; testId: string }) {
         <span>{CLOSED_ATTEMPT_COPY[closedReason].text}</span>
       </div>
       <div className="lpr-next-actions">
-        <button className="lpr-next-button" type="button" onClick={restartPractice}>{CLOSED_ATTEMPT_COPY[closedReason].action}</button>
+        <button className="lpr-next-button" type="button" onClick={leaveClosed}>{CLOSED_ATTEMPT_COPY[closedReason].action}</button>
         <a className="lpr-next-button is-secondary" href="/listening/practice">Về thư viện</a>
       </div>
     </main>;
