@@ -768,7 +768,40 @@ describe('flag on', () => {
     await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
     roomCopy('B');
     await act(async () => { finish(); });
-    expect(readLocalCopy(localStorage, copyScope)?.answers['1']?.value).toBe('B');
+    expect(readLocalCopy(localStorage, copyScope)?.answers['1']).toMatchObject({ value: 'B', baseValue: 'A' });
+    // The room tab closed before saving B: reopening with A on the server still sends B.
+    cleanup();
+    setup({ flag: false, answers: [{ q_num: 1, user_answer: 'A' }] });
+    render(<ProgrammeFormRunner testId="t1" />);
+    await waitFor(() => expect(api.patchWith.mock.calls.at(-1)?.[1]).toEqual({ q_num: 1, user_answer: 'B' }));
+  });
+
+  it('old page: a retried save does not take away an answer the room added after the first try', async () => {
+    setup({ flag: false, answers: [] });
+    api.patchWith.mockRejectedValue(new TypeError('Failed to fetch'));
+    render(<ProgrammeFormRunner testId="t1" />);
+    fireEvent.click((await screen.findAllByRole('radio'))[0]);
+    await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+    writeLocalCopy(localStorage, { ...copyScope, expiresAt: Date.now() + 60_000, answers: { 1: { value: 'B', baseValue: null } } });
+    api.patchWith.mockResolvedValue({});
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(readLocalCopy(localStorage, copyScope)?.answers['1']).toMatchObject({ value: 'B', baseValue: 'A' });
+  });
+
+  it('room: its save does not drop an answer an old page tab added meanwhile', async () => {
+    const LEGACY = 'listening-programme-draft:attempt-1';
+    let finish = () => {};
+    setup({ answers: [] });
+    render(<ProgrammeFormRunner testId="t1" />);
+    await ready();
+    api.patchWith.mockImplementation(() => new Promise((resolve) => { finish = () => resolve({}); }));
+    fireEvent.click(screen.getAllByRole('radio')[0]);
+    await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+    localStorage.setItem(LEGACY, JSON.stringify({ 1: 'B' }));
+    await act(async () => { finish(); });
+    expect(localStorage.getItem(LEGACY)).toBe(JSON.stringify({ 1: 'B' }));
   });
 
   it('room switched off: an answer the learner moved back to on the old page is not replaced by the room copy on reload', async () => {

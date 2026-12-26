@@ -99,7 +99,9 @@ test('FR-009: an old answer equal to the server still counts when the room copy 
   }), { ask: [], conflict: [{ qNum: 3, local: 'A', saved: 'A' }], legacyCleared: false });
   assert.equal(storage.values.get(LEGACY), JSON.stringify({ 3: 'A' }));
   assert.equal(readLocalCopy(storage, { ...scope, now: NOW }).answers[3].value, 'B');
-  retireLegacyAnswer(storage, 'att-1', 3);
+  retireLegacyAnswer(storage, 'att-1', 3, 'older');
+  assert.equal(storage.values.has(LEGACY), true);
+  retireLegacyAnswer(storage, 'att-1', 3, 'A');
   assert.equal(storage.values.has(LEGACY), false);
 });
 

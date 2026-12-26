@@ -387,16 +387,17 @@ export function migrateLegacyProgrammeDraft(storage, {
  * A newer explicit edit of this question is safe on this device (or on the
  * server), so the legacy answer kept for it by a conflict is out of date: left
  * behind, it would be sent over the newer one once the room is switched off.
+ * Only the `value` that was there at the time of the edit goes: an old page still
+ * open in another tab may have written a newer one since.
  *
  * @param {Storage | null | undefined} storage
  * @param {string} attemptId
  * @param {number} qNum
+ * @param {string | undefined} value
  */
-export function retireLegacyAnswer(storage, attemptId, qNum) {
-  if (!storage) return;
-  const legacy = createProgrammeAnswerDraftStore(storage, attemptId);
-  const value = legacy.load()[qNum];
-  if (value !== undefined) legacy.clearIfCurrent(qNum, value);
+export function retireLegacyAnswer(storage, attemptId, qNum, value) {
+  if (!storage || value === undefined) return;
+  createProgrammeAnswerDraftStore(storage, attemptId).clearIfCurrent(qNum, value);
 }
 
 /**

@@ -116,8 +116,10 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   const canWriteRef = useRef(!roomOn);
   // FR-009/FR-012: answers from the local copy waiting to be re-sent once this tab may write.
   const replayRef = useRef<Record<number, string>>({});
-  // Questions the learner changed by hand since this attempt was opened.
-  const editedRef = useRef<Set<number>>(new Set());
+  // Per question, what the other kind of page (room or old page) held on this device when the
+  // answer sent from here was chosen: an ack may remove only that, never something added later.
+  // In the room an entry also means the learner changed the question by hand.
+  const olderRef = useRef<Map<number, string | undefined>>(new Map());
   // FR-009: the value the server last acked per question (or read on open).
   const baseRef = useRef<Record<number, string | null>>({});
   // PROGRAMME-STALE-TAB-SUBMIT-1, page without the room: what the server is known to hold
@@ -286,12 +288,12 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
         recovered = plan.resend;
         // FR-012: not sent yet; the write-right grant re-reads the server and sends what still applies.
         replayRef.current = { ...recovered };
-        editedRef.current = new Set();
+        olderRef.current = new Map();
         const labelled = (qNum: number, local: string): ProgrammeAskItem => ({ qNum, label: questionLabel(questions.find((question) => question.q_num === qNum)) || String(qNum), local, saved: '' });
         const savedNow = (qNum: number) => recovered[qNum] ?? restored[qNum] ?? '';
         // Two on-device answers: the room copy goes out as usual, the other one is asked about.
         // A legacy answer that is already what stays saved needs no question.
-        for (const item of migrated.conflict) if (item.local === savedNow(item.qNum)) retireLegacyAnswer(storage, attemptId, item.qNum);
+        for (const item of migrated.conflict) if (item.local === savedNow(item.qNum)) retireLegacyAnswer(storage, attemptId, item.qNum, item.local);
         setAsk(mergeAsk([
           ...[...migrated.ask, ...migrated.conflict].map((item) => labelled(item.qNum, item.local)),
           ...[...plan.ask].map(([qNum, item]) => labelled(qNum, item.local)),
@@ -302,6 +304,7 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
         // After the room was switched off its unsent answers still wait in the room copy:
         // bring back those whose base the server still holds; anything typed here wins.
         recovered = { ...replayFromCopy(safeLocalStorage(), userId, attemptId, restored).resend, ...store.load() };
+        olderRef.current = new Map(Object.entries(createProgrammeLocalCopyStore(safeLocalStorage(), { ownerKey: userId, attemptId, baseFor: () => null }).load()).map(([qNum, value]) => [Number(qNum), value]));
       }
       const confirmed = new Map(Object.entries(restored).map(([qNum, value]) => [Number(qNum), value]));
       const everFailed = new Set<number>();
@@ -311,10 +314,6 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       refusedRef.current = refused;
       const queue = createProgrammeAnswerWriteQueue(async (qNum, value) => {
         if (!current(scope)) throw new DOMException('Programme scope ended', 'AbortError');
-        // What the room copy holds before this save leaves is older than the answer being saved here.
-        // An answer a room tab adds while the save is in flight is newer, so only this one may go.
-        const copyScope = { surface: LISTENING_PRACTICE_SURFACE, ownerKey: userId, attemptKey: attemptId };
-        const held = roomOn ? undefined : readLocalCopy(safeLocalStorage(), copyScope)?.answers[String(qNum)];
         // Here, not when queued: an earlier write of this question may confirm in between.
         confirmed.delete(qNum);
         refused.delete(qNum);
@@ -331,11 +330,16 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
           baseRef.current[qNum] = value;
           // The learner answered it again and the server has it: the question is settled.
           // A replay of the room copy on opening does not settle it.
-          if (editedRef.current.has(qNum)) {
-            retireLegacyAnswer(safeLocalStorage(), attemptId, qNum);
+          if (olderRef.current.has(qNum)) {
+            retireLegacyAnswer(safeLocalStorage(), attemptId, qNum, olderRef.current.get(qNum));
             if (current(scope)) setAsk((items) => items.filter((item) => item.qNum !== qNum));
           }
-        } else if (held) removeAckedFromCopy(safeLocalStorage(), { ...copyScope, entries: [{ q: qNum, value: held.value }] });
+        } else {
+          const older = olderRef.current.get(qNum);
+          if (older !== undefined) removeAckedFromCopy(safeLocalStorage(), { surface: LISTENING_PRACTICE_SURFACE, ownerKey: userId, attemptKey: attemptId, entries: [{ q: qNum, value: older }] });
+          // What a room tab added since stays, and is now based on the answer just saved.
+          createProgrammeLocalCopyStore(safeLocalStorage(), { ownerKey: userId, attemptId, baseFor: () => null }).clearIfCurrent(qNum, value);
+        }
         if (current(scope)) store.clearIfCurrent(qNum, value);
       });
       draftStore.current = store;
@@ -448,11 +452,15 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
     if (submitLock.current || !current(scope) || !canWriteRef.current) return;
     setSubmitFailed(false);
     draftStore.current?.remember(qNum, value);
+    const storage = safeLocalStorage();
+    const attemptId = state.status === 'ready' ? state.attemptId : '';
+    olderRef.current.set(qNum, roomOn
+      ? (storage ? createProgrammeAnswerDraftStore(storage, attemptId).load()[qNum] : undefined)
+      : createProgrammeLocalCopyStore(storage, { ownerKey: userId || '', attemptId, baseFor: () => null }).load()[qNum]);
     if (roomOn) {
-      editedRef.current.add(qNum);
       // The old page's answer lets go only once the room copy reads back with the newer one;
       // if this device refuses the write, it goes when the server confirms instead.
-      if (draftStore.current?.load()[qNum] === value) retireLegacyAnswer(safeLocalStorage(), state.status === 'ready' ? state.attemptId : '', qNum);
+      if (draftStore.current?.load()[qNum] === value) retireLegacyAnswer(storage, attemptId, qNum, olderRef.current.get(qNum));
       setAsk((items) => mergeAsk(items, (asked) => (asked === qNum ? value : items.find((item) => item.qNum === asked)?.saved ?? '')));
     }
     setAnswers((current) => ({ ...current, [qNum]: value }));
