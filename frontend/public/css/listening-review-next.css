@@ -180,6 +180,10 @@
 .lr-card__toggle { display: inline-flex; min-height: 44px; box-sizing: border-box; align-items: center; padding: var(--av-space-1) var(--av-space-3); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-pill); background: var(--av-surface-card); color: var(--av-primary); }
 .lr-card__flag > .fb-flag-btn { min-height: 44px; background: var(--av-surface-card); color: var(--av-text-muted); }
 .lr-card.is-open .lr-card__toggle { border-color: transparent; background: var(--av-surface-sunken); color: var(--av-text-secondary); }
+/* One long unbroken string (a link, a code) wraps instead of sliding the page. */
+.lr-transcript__title,
+.lr-card__prompt,
+.lr-sol__text :is(p, li) { overflow-wrap: anywhere; }
 .lr-card__prompt { max-width: 72ch; color: var(--av-text-primary); font-size: var(--av-fs-base); line-height: var(--av-lh-relaxed); }
 .lr-card__answers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--av-space-2); }
 .lr-card__ans { min-width: 0; padding: var(--av-space-3); border: 1px solid var(--av-border-subtle); border-radius: var(--av-radius-md); background: var(--av-surface-sunken); color: var(--av-text-secondary); }
