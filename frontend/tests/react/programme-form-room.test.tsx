@@ -515,7 +515,8 @@ describe('flag off (FR-001)', () => {
     expect(container.querySelector('[data-exam-room]')).toBeNull();
     expect(container.querySelector('audio[controls]')).toBeTruthy();
     expect(container.querySelector('footer.programme-submit')).toBeTruthy();
-    expect(api.postWith.mock.calls[0][3]).toEqual({ signal: expect.any(AbortSignal) });
+    // 1126: writes on this page reject a 401 instead of resolving to null.
+    expect(api.postWith.mock.calls[0][3]).toEqual({ signal: expect.any(AbortSignal), rejectUnauthorized: true });
   });
 });
 
