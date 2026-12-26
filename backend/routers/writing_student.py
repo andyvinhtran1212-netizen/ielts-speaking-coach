@@ -2362,7 +2362,6 @@ def _claim_schedule_and_cleanup_sync(
             essay_id=essay_id,
         )
         if not recovered:
-            _rollback_orphan_essay(essay_id)
             return ("transport_error", None, None)
         logger.warning(
             "[writing-student] recovered committed claim after transport "
@@ -2377,7 +2376,6 @@ def _claim_schedule_and_cleanup_sync(
             "essay=%s assignment=%s",
             essay_id, assignment_id,
         )
-        _rollback_orphan_essay(essay_id)
         return ("lost_race", None, None)
 
     job_id = None
@@ -2606,123 +2604,163 @@ async def submit_my_assignment(
     except _CREDIT_ERRORS as exc:
         raise _writing_credit_http_error(exc) from None
 
-    # SAGA 1 — create the essay row with no grading job, no link.
-    try:
-        row_info = await asyncio.to_thread(
-            essay_service.create_essay_row_only,
-            data={
-                "student_id":       student_id,
-                "task_type":        task_type,
-                "prompt_text":      prompt_text,
-                "prompt_image_url": prompt_image_url,
-                "prompt_image_analysis": prompt_image_analysis,
-                "essay_text":       essay_text,
-                "analysis_level":   level,
-                "grading_tier":     grading_tier,
-                "instructor_ai_tier": instructor_ai_tier,
-                "form_of_address":  "em",
-                # Level-aware default: L1–L3 → configured Flash, L4–L5 → Pro.
-                "selected_model":   essay_service.default_grading_model(level),
-                "status":           "pending",
-                "paste_events":     paste_events,
-                "suspicious_paste": suspicious_paste,
-            },
-            admin_id=user_id,  # see "Audit-field caveat" above
-        )
-    except HTTPException:
-        # `create_essay_row_only` already raises HTTPException with a
-        # user-readable message — propagate untouched. No claim has
-        # happened yet, so there's nothing to roll back.
-        raise
-    essay_id = row_info["essay_id"]
+    caller_cancelled = False
 
-    # Plan 5.6 — hold the credit on the new row BEFORE the claim and the
-    # grading job. Refused → the row is removed, the assignment stays open and
-    # the draft is kept (nothing waits to be graded). Class work keeps its
-    # review flow: review_mode stays NULL.
-    credit_hold = None
-    if credit_plan.metered:
+    async def _run_submit_saga():
+        # SAGA 1 — create the essay row with no grading job, no link.
         try:
-            credit_hold = await essay_service.reserve_writing_credit(
-                user_id, essay_id, f"writing_essay:{essay_id}",
-                course_ids=credit_plan.course_ids, kinds=credit_plan.kinds,
-                credit_source=credit_plan.credit_source,
-            )
-        except asyncio.CancelledError:
-            try:
-                await asyncio.shield(asyncio.to_thread(_rollback_orphan_essay, essay_id))
-            except Exception:
-                pass
-            raise
-        except _CREDIT_ERRORS as exc:
-            await asyncio.to_thread(_rollback_orphan_essay, essay_id)
-            raise _writing_credit_http_error(exc) from None
-
-    # SAGA 2 + SAGA 3 — atomic claim+link, grading schedule, and draft cleanup
-    # in one worker-thread call so cancellation cannot split claim from schedule.
-    now_iso = datetime.now(timezone.utc).isoformat()
-    claim_payload = {
-        "status":         "submitted",
-        "submitted_at":   now_iso,
-        "auto_submitted": auto_submitted_flag,
-        "essay_id":       essay_id,
-    }
-    if body.request_id is not None:
-        claim_payload.update({
-            "student_submit_request_id": str(body.request_id),
-            "student_submit_text_sha256": submit_text_sha256,
-        })
-
-    outcome, job_id, eta = await asyncio.to_thread(
-        _claim_schedule_and_cleanup_sync,
-        assignment_id=str(assignment_id),
-        student_id=student_id,
-        essay_id=essay_id,
-        claim_payload=claim_payload,
-        level=level,
-        grading_tier=grading_tier,
-        eta_default=row_info.get("eta_seconds"),
-        credit_hold=credit_hold,
-    )
-
-    if outcome == "transport_error":
-        await credits.release_if_open(credit_hold, "request_failed")
-        raise HTTPException(500, "Không nộp được bài. Vui lòng thử lại.")
-
-    if outcome == "lost_race":
-        await credits.release_if_open(credit_hold, "request_failed")
-        try:
-            return await asyncio.to_thread(
-                _handle_lost_submit_race_sync,
-                assignment_id=str(assignment_id),
-                student_id=student_id,
-                request_id=body.request_id,
-                essay_text=essay_text,
+            row_info = await asyncio.to_thread(
+                essay_service.create_essay_row_only,
+                data={
+                    "student_id":       student_id,
+                    "task_type":        task_type,
+                    "prompt_text":      prompt_text,
+                    "prompt_image_url": prompt_image_url,
+                    "prompt_image_analysis": prompt_image_analysis,
+                    "essay_text":       essay_text,
+                    "analysis_level":   level,
+                    "grading_tier":     grading_tier,
+                    "instructor_ai_tier": instructor_ai_tier,
+                    "form_of_address":  "em",
+                    # Level-aware default: L1–L3 → configured Flash, L4–L5 → Pro.
+                    "selected_model":   essay_service.default_grading_model(level),
+                    "status":           "pending",
+                    "paste_events":     paste_events,
+                    "suspicious_paste": suspicious_paste,
+                },
+                admin_id=user_id,  # see "Audit-field caveat" above
             )
         except HTTPException:
             raise
-        except Exception:
-            raise HTTPException(
-                409,
-                "Không thể nộp — trạng thái bài là 'unknown' "
-                "(có thể đã được nộp ở tab khác).",
-            )
+        essay_id = row_info["essay_id"]
 
-    if job_id is not None:
-        background_tasks.add_task(
-            essay_service._bg_grade_essay,
-            essay_id, job_id,
+        if caller_cancelled:
+            await asyncio.to_thread(_rollback_orphan_essay, essay_id)
+            return None
+
+        # Plan 5.6 — hold the credit on the new row BEFORE the claim and the
+        # grading job.
+        credit_hold = None
+        if credit_plan.metered:
+            try:
+                credit_hold = await essay_service.reserve_writing_credit(
+                    user_id, essay_id, f"writing_essay:{essay_id}",
+                    course_ids=credit_plan.course_ids, kinds=credit_plan.kinds,
+                    credit_source=credit_plan.credit_source,
+                )
+            except asyncio.CancelledError:
+                await asyncio.to_thread(_rollback_orphan_essay, essay_id)
+                raise
+            except _CREDIT_ERRORS as exc:
+                await asyncio.to_thread(_rollback_orphan_essay, essay_id)
+                raise _writing_credit_http_error(exc) from None
+
+        if caller_cancelled:
+            await credits.release_if_open(credit_hold, "request_failed")
+            await asyncio.to_thread(_rollback_orphan_essay, essay_id)
+            return None
+
+        # SAGA 2 + SAGA 3 — atomic claim+link, grading schedule, and draft cleanup
+        # in one worker-thread call so cancellation cannot split claim from schedule.
+        now_iso = datetime.now(timezone.utc).isoformat()
+        claim_payload = {
+            "status":         "submitted",
+            "submitted_at":   now_iso,
+            "auto_submitted": auto_submitted_flag,
+            "essay_id":       essay_id,
+        }
+        if body.request_id is not None:
+            claim_payload.update({
+                "student_submit_request_id": str(body.request_id),
+                "student_submit_text_sha256": submit_text_sha256,
+            })
+
+        outcome, job_id, eta = await asyncio.to_thread(
+            _claim_schedule_and_cleanup_sync,
+            assignment_id=str(assignment_id),
+            student_id=student_id,
+            essay_id=essay_id,
+            claim_payload=claim_payload,
+            level=level,
+            grading_tier=grading_tier,
+            eta_default=row_info.get("eta_seconds"),
+            credit_hold=credit_hold,
         )
 
-    return {
-        "essay_id":      essay_id,
-        "job_id":        job_id,
-        "assignment_id": str(assignment_id),
-        "status":        "submitted",
-        "eta_seconds":   eta,
-        "message":       "Bài viết đã được nộp. Bạn sẽ nhận kết quả sớm.",
-        "replayed":      False,
-    }
+        if outcome == "transport_error":
+            await credits.release_if_open(credit_hold, "request_failed")
+            await asyncio.to_thread(_rollback_orphan_essay, essay_id)
+            raise HTTPException(500, "Không nộp được bài. Vui lòng thử lại.")
+
+        if outcome == "lost_race":
+            await credits.release_if_open(credit_hold, "request_failed")
+            await asyncio.to_thread(_rollback_orphan_essay, essay_id)
+            try:
+                return await asyncio.to_thread(
+                    _handle_lost_submit_race_sync,
+                    assignment_id=str(assignment_id),
+                    student_id=student_id,
+                    request_id=body.request_id,
+                    essay_text=essay_text,
+                )
+            except HTTPException:
+                raise
+            except Exception:
+                raise HTTPException(
+                    409,
+                    "Không thể nộp — trạng thái bài là 'unknown' "
+                    "(có thể đã được nộp ở tab khác).",
+                )
+
+        if job_id is not None:
+            if caller_cancelled:
+                bg = asyncio.create_task(
+                    essay_service._bg_grade_essay(essay_id, job_id)
+                )
+
+                def _consume_bg(t: asyncio.Task) -> None:
+                    if not t.cancelled():
+                        exc = t.exception()
+                        if exc is not None:
+                            logger.warning(
+                                "[writing-student] background grade failed essay=%s: %s",
+                                essay_id, exc,
+                            )
+
+                bg.add_done_callback(_consume_bg)
+            else:
+                background_tasks.add_task(
+                    essay_service._bg_grade_essay,
+                    essay_id, job_id,
+                )
+
+        return {
+            "essay_id":      essay_id,
+            "job_id":        job_id,
+            "assignment_id": str(assignment_id),
+            "status":        "submitted",
+            "eta_seconds":   eta,
+            "message":       "Bài viết đã được nộp. Bạn sẽ nhận kết quả sớm.",
+            "replayed":      False,
+        }
+
+    saga_task = asyncio.create_task(_run_submit_saga())
+    try:
+        return await asyncio.shield(saga_task)
+    except asyncio.CancelledError:
+        caller_cancelled = True
+
+        def _consume_saga_result(t: asyncio.Task) -> None:
+            if not t.cancelled():
+                exc = t.exception()
+                if exc is not None and not isinstance(exc, HTTPException):
+                    logger.warning(
+                        "[writing-student] background submit saga finished with error: %s",
+                        exc,
+                    )
+
+        saga_task.add_done_callback(_consume_saga_result)
+        raise
 
 
 @router.get("/my-assignments/{assignment_id}/submission")

@@ -335,9 +335,203 @@ def test_submit_my_assignment_cancel_during_credit_reserve_rolls_back_orphan(mon
                 headers={"Authorization": "Bearer tok"},
             )
 
-    try:
+    import pytest
+
+    with pytest.raises(asyncio.CancelledError):
         asyncio.run(_run())
-    except asyncio.CancelledError:
-        pass
     assert rolled_back == [EID]
     assert scheduled == []
+    assert not any(op == "writing_assignments.update" for op, _tid in db.threads)
+
+
+def test_submit_my_assignment_cancel_during_create_essay_rolls_back_orphan(monkeypatch):
+    db = _FakeDB(sleep_s=0.0)
+    app = FastAPI()
+    app.include_router(ws.router)
+    entered_create = threading.Event()
+    release_create = threading.Event()
+    rolled_back: list[str] = []
+    scheduled: list[str] = []
+
+    monkeypatch.setattr(ws, "supabase_admin", db)
+    monkeypatch.setattr(ws, "get_supabase_user", AsyncMock(return_value={"id": UID, "user_metadata": {}}))
+    monkeypatch.setattr(ws, "fetch_linked_student", lambda *_a: {"id": SID, "user_id": UID, "full_name": "Lan"})
+    monkeypatch.setattr(ws.activation_gate, "ensure_account_active", lambda _u: None)
+    monkeypatch.setattr(ws, "get_user_access_code_permissions", lambda _u: ["writing"])
+    monkeypatch.setattr(ws, "student_has_writing_assignment", lambda _s: True)
+    monkeypatch.setattr(ws, "_require_class_accepts_work", lambda _a: None)
+    monkeypatch.setattr(ws, "_assignment_grading_tier", lambda _a: "standard")
+    monkeypatch.setattr(ws, "bind_owned_attempt", lambda *_a, **_k: None)
+    from types import SimpleNamespace
+    monkeypatch.setattr(
+        credits, "acharge_plan",
+        AsyncMock(return_value=SimpleNamespace(metered=False, reason="flag_off")),
+    )
+
+    def _create_essay(**_k):
+        entered_create.set()
+        assert release_create.wait(timeout=2.0)
+        return {"essay_id": EID, "eta_seconds": 30}
+
+    monkeypatch.setattr(ws.essay_service, "create_essay_row_only", _create_essay)
+    monkeypatch.setattr(ws.essay_service, "schedule_grading_job", lambda **k: scheduled.append(k["essay_id"]) or {"job_id": JID})
+    monkeypatch.setattr(ws, "_rollback_orphan_essay", lambda eid: rolled_back.append(eid))
+
+    async def _run():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            task = asyncio.create_task(
+                client.post(
+                    f"/api/writing/my-assignments/{AID}/submit",
+                    json={"essay_text": db.draft_text},
+                    headers={"Authorization": "Bearer tok"},
+                )
+            )
+            deadline = time.monotonic() + 2.0
+            while not entered_create.is_set():
+                if task.done() or time.monotonic() > deadline:
+                    break
+                await asyncio.sleep(0.005)
+            assert entered_create.is_set(), f"create_essay never entered; task.done={task.done()}"
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            release_create.set()
+            await asyncio.sleep(0.05)
+
+    asyncio.run(_run())
+    assert rolled_back == [EID]
+    assert scheduled == []
+    assert not any(op == "writing_assignments.update" for op, _tid in db.threads)
+
+
+def test_submit_my_assignment_cancel_during_claim_finishes_bg_grade_and_release_order(monkeypatch):
+    # (a) Cancelled while claim+schedule runs in thread -> bg_grade still runs
+    db = _FakeDB(sleep_s=0.0)
+    app = FastAPI()
+    app.include_router(ws.router)
+    entered_schedule = threading.Event()
+    release_schedule = threading.Event()
+    bg_called: list[tuple[str, str]] = []
+
+    monkeypatch.setattr(ws, "supabase_admin", db)
+    monkeypatch.setattr(ws, "get_supabase_user", AsyncMock(return_value={"id": UID, "user_metadata": {}}))
+    monkeypatch.setattr(ws, "fetch_linked_student", lambda *_a: {"id": SID, "user_id": UID, "full_name": "Lan"})
+    monkeypatch.setattr(ws.activation_gate, "ensure_account_active", lambda _u: None)
+    monkeypatch.setattr(ws, "get_user_access_code_permissions", lambda _u: ["writing"])
+    monkeypatch.setattr(ws, "student_has_writing_assignment", lambda _s: True)
+    monkeypatch.setattr(ws, "_require_class_accepts_work", lambda _a: None)
+    monkeypatch.setattr(ws, "_assignment_grading_tier", lambda _a: "standard")
+    monkeypatch.setattr(ws, "bind_owned_attempt", lambda *_a, **_k: None)
+    from types import SimpleNamespace
+    monkeypatch.setattr(
+        credits, "acharge_plan",
+        AsyncMock(return_value=SimpleNamespace(metered=False, reason="flag_off")),
+    )
+    monkeypatch.setattr(ws.essay_service, "create_essay_row_only", lambda **_k: {"essay_id": EID, "eta_seconds": 30})
+    monkeypatch.setattr(ws.essay_service, "default_grading_model", lambda _lvl: "fake-model")
+
+    def _schedule_job(**_k):
+        entered_schedule.set()
+        assert release_schedule.wait(timeout=2.0)
+        return {"job_id": JID, "eta_seconds": 30}
+
+    async def _bg_grade(eid, jid):
+        bg_called.append((eid, jid))
+
+    monkeypatch.setattr(ws.essay_service, "schedule_grading_job", _schedule_job)
+    monkeypatch.setattr(ws.essay_service, "_bg_grade_essay", _bg_grade)
+
+    async def _run_a():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            task = asyncio.create_task(
+                client.post(
+                    f"/api/writing/my-assignments/{AID}/submit",
+                    json={"essay_text": db.draft_text},
+                    headers={"Authorization": "Bearer tok"},
+                )
+            )
+            deadline = time.monotonic() + 2.0
+            while not entered_schedule.is_set():
+                if task.done() or time.monotonic() > deadline:
+                    break
+                await asyncio.sleep(0.005)
+            assert entered_schedule.is_set(), f"schedule_job never entered; task.done={task.done()}"
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            release_schedule.set()
+            await asyncio.sleep(0.05)
+
+    asyncio.run(_run_a())
+    assert bg_called == [(EID, JID)]
+
+    # (b) Cancelled on lost_race -> release_if_open runs BEFORE _rollback_orphan_essay
+    db2 = _LostRaceDB()
+    app2 = FastAPI()
+    app2.include_router(ws.router)
+    order: list[str] = []
+    entered_claim = threading.Event()
+    release_claim = threading.Event()
+
+    orig_table = db2.table
+
+    def _table_with_gate(name):
+        q = orig_table(name)
+        orig_exec = q.execute
+
+        def _exec():
+            if q.table == "writing_assignments" and q.op == "update":
+                entered_claim.set()
+                assert release_claim.wait(timeout=2.0)
+            return orig_exec()
+
+        q.execute = _exec
+        return q
+
+    db2.table = _table_with_gate
+    monkeypatch.setattr(ws, "supabase_admin", db2)
+    monkeypatch.setattr(
+        credits, "acharge_plan",
+        AsyncMock(return_value=SimpleNamespace(metered=True, course_ids=["c-1"], kinds=["writing"], credit_source="course")),
+    )
+    monkeypatch.setattr(ws.essay_service, "reserve_writing_credit", AsyncMock(return_value=SimpleNamespace(reservation_id="res-1")))
+
+    async def _release(hold, reason):
+        order.append(f"release:{reason}")
+
+    monkeypatch.setattr(credits, "release_if_open", _release)
+    monkeypatch.setattr(ws, "_rollback_orphan_essay", lambda eid: order.append(f"rollback:{eid}"))
+    monkeypatch.setattr(ws, "_replay_committed_submission", lambda *_a, **_k: None)
+
+    async def _run_b():
+        transport = httpx.ASGITransport(app=app2)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            task = asyncio.create_task(
+                client.post(
+                    f"/api/writing/my-assignments/{AID}/submit",
+                    json={"essay_text": db2.draft_text, "request_id": "88888888-8888-8888-8888-888888888888"},
+                    headers={"Authorization": "Bearer tok"},
+                )
+            )
+            deadline = time.monotonic() + 2.0
+            while not entered_claim.is_set():
+                if task.done() or time.monotonic() > deadline:
+                    break
+                await asyncio.sleep(0.005)
+            assert entered_claim.is_set(), f"claim never entered; task.done={task.done()}"
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            release_claim.set()
+            await asyncio.sleep(0.05)
+
+    asyncio.run(_run_b())
+    assert order == ["release:request_failed", f"rollback:{EID}"]

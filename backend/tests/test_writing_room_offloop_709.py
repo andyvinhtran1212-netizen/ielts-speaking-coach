@@ -269,8 +269,6 @@ def test_list_and_get_my_essays_keep_loop_responsive_and_swallow_seen_error(monk
             if q.table == "writing_essays" and q.op == "update":
                 raise RuntimeError("seen stamp failed")
             if q.table == "writing_essays" and q.op == "select":
-                if any("instructor_note" in str(a) for a in []):
-                    return SimpleNamespace(data=[{"instructor_note": "Note"}])
                 return SimpleNamespace(data=[dict(essay_row, instructor_note="Good job")])
             if q.table == "writing_feedback_current":
                 return SimpleNamespace(data=[{
