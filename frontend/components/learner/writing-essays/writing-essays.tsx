@@ -183,7 +183,8 @@ function EssayList({ essays, filter, onFilter }: {
       <PageState
         kind="empty"
         title="Chưa có bài viết nào để xem."
-        action={<Button href={PROMPT_BANK_HREF}>Mở Kho đề</Button>}
+        body="Bài bạn nộp sẽ hiện ở đây."
+        action={<Button href={WRITING_HREF}>Về trang Writing</Button>}
       />
     );
   }
