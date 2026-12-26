@@ -143,6 +143,10 @@ function withQuery(path: string, pairs: Array<[string, string | null]>) {
 function roomStorage(): Storage | null {
   try { return window.localStorage; } catch { return null; }
 }
+/** Item 1040: how long the audio may wait for data before "Reload audio" appears. A chosen number, not a measured one. */
+const AUDIO_STALL_MS = 15_000;
+/** How long stalled audio gets to play on by itself once the connection is back. */
+const STALL_ONLINE_WAIT_MS = 3_000;
 const ROOM_RESUME_WINDOW_MS = 24 * 60 * 60 * 1000;
 /** Thrown by `acquireLease` when its attempt is no longer the current one. */
 class LeaseStale extends Error { constructor() { super('lease-request-stale'); } }
@@ -750,11 +754,22 @@ export function ListeningTestSession() {
   const audioEndedRef = useRef(audioEnded);
   audioEndedRef.current = audioEnded;
   const audioSessionTokenRef = useRef(0);
+  // LIS-AUDIO-STALL-NO-RELOAD-1: a wait this long counts as failed audio. The tag keeps loading, so
+  // the audio may still come back by itself; `at` is where it stopped.
+  const stallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stallRef = useRef<{ at: number } | null>(null);
+  const showStallRef = useRef<() => void>(() => {});
+  // Counts every time the audio plays on, so a reload that was still reading the paper knows to stop.
+  const audioResumesRef = useRef(0);
 
   const clearBufferingTimer = useCallback(() => {
     if (bufferingTimerRef.current !== null) {
       clearTimeout(bufferingTimerRef.current);
       bufferingTimerRef.current = null;
+    }
+    if (stallTimerRef.current !== null) {
+      clearTimeout(stallTimerRef.current);
+      stallTimerRef.current = null;
     }
   }, []);
 
@@ -766,8 +781,17 @@ export function ListeningTestSession() {
 
   const startBufferingDelay = useCallback(() => {
     if (!isActiveAudioPhaseRef.current || audioErrorRef.current || audioEndedRef.current) return;
-    if (bufferingTimerRef.current !== null) return;
     const sessionToken = audioSessionTokenRef.current;
+    // Counted from the first `waiting`; a repeated one does not start it again.
+    if (stallTimerRef.current === null) {
+      stallTimerRef.current = setTimeout(() => {
+        stallTimerRef.current = null;
+        if (!isActiveAudioPhaseRef.current || audioErrorRef.current || audioEndedRef.current) return;
+        if (sessionToken !== audioSessionTokenRef.current) return;
+        showStallRef.current();
+      }, AUDIO_STALL_MS);
+    }
+    if (bufferingTimerRef.current !== null) return;
     bufferWaitStarted(bufferStatsRef.current);
     bufferingTimerRef.current = setTimeout(() => {
       bufferingTimerRef.current = null;
@@ -780,6 +804,7 @@ export function ListeningTestSession() {
 
   const applyAudioError = useCallback((nextError: string) => {
     audioErrorRef.current = nextError;
+    stallRef.current = null;
     if (nextError) stopBuffering();
     setAudioError(nextError);
   }, [stopBuffering]);
@@ -789,9 +814,24 @@ export function ListeningTestSession() {
       ? (timedByMock ? 'Unable to load audio. Reload the audio; the test timer continues.' : 'Unable to load audio. Reload the audio to continue.')
       : 'You are offline and audio was interrupted. Keep this tab open; audio will reload when the connection returns.';
     audioErrorRef.current = msg;
+    stallRef.current = null;
     stopBuffering();
     return msg;
   }, [playbackStarted, stopBuffering, timedByMock]);
+  showStallRef.current = () => {
+    setAudioError(prepareAudioError());
+    stallRef.current = { at: audioRef.current?.currentTime ?? 0 };
+    // The current player's Play dialog waits with the first Play and would cover "Reload audio". In the
+    // new room it is a line of text above the paper: it stays, so the paper does not move.
+    if (!examRoomRef.current) setAudioPromptOpen(false);
+  };
+  /** The audio plays on by itself: a stall is over, and so is a reload that has not replaced the tag yet. */
+  const audioResumed = useCallback(() => {
+    audioResumesRef.current += 1;
+    if (!stallRef.current) return;
+    applyAudioError('');
+    setAudioRetrying(false);
+  }, [applyAudioError]);
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
   const [roomSession, setRoomSession] = useState<ExamRoomSession>('active');
   const [roomSubmit, setRoomSubmit] = useState<{ outcome: ListeningRoomSubmit['outcome']; message: string | null }>({ outcome: 'idle', message: null });
@@ -2025,6 +2065,7 @@ export function ListeningTestSession() {
     if (!audio || closedElsewhereRef.current || (!practice && (playing || audio.ended || audioEnded))) return;
     const alreadyStarted = playbackStarted;
     const startsOver = practice && audio.ended; // Play after the end starts from 0:00.
+    const sessionToken = audioSessionTokenRef.current;
     if (!bufferStatsRef.current.startCaptured) {
       bufferStatsRef.current.startCaptured = true;
       bufferStatsRef.current.bufferedPctAtStart = bufferedPercent(audio);
@@ -2032,11 +2073,14 @@ export function ListeningTestSession() {
     try {
       if (!speedAllowed) applyListeningSpeed(audio, 1);
       await audio.play();
+      if (sessionToken !== audioSessionTokenRef.current) return;
       if (startsOver) { reachedPartRef.current = 0; setCurrentTime(audio.currentTime); }
       setPlaying(true); setPlaybackStarted(true); audioEndedRef.current = false; setAudioEnded(false);
       setAudioPromptOpen(false); applyAudioError('');
     }
     catch {
+      // A reload replaced the tag while this Play was still waiting for sound.
+      if (sessionToken !== audioSessionTokenRef.current) return;
       setPlaying(false);
       setAudioPromptOpen(false);
       applyAudioError(examRoomRef.current ? roomAudioError('play', { online: navigator.onLine, started: alreadyStarted, timedByMock }) : navigator.onLine
@@ -2089,13 +2133,11 @@ export function ListeningTestSession() {
   const retryAudio = useCallback(async () => {
     if (!params || (!attempt && !params.adminPreview) || audioRetrying) return;
     if (!examRoomRef.current && !nonRoomCanEditRef.current) return;
-    const audio = audioRef.current;
-    const heard = lastAudioPositionRef.current;
-    // Exam audio only moves forward, so a tag that fell back to 0 loses to the
-    // position already reached. Practice audio can be rewound: trust the tag.
-    const mediaOffset = audio && audio.readyState >= 1
-      ? (practice ? audio.currentTime : Math.max(audio.currentTime, heard ?? 0))
-      : heard;
+    // A stalled tag is not stopped here: if it plays on during the reads below, nothing is lost and
+    // there is nothing left to reload.
+    const stalled = stallRef.current !== null;
+    const resumes = audioResumesRef.current;
+    const playedOn = () => stalled && resumes !== audioResumesRef.current;
     setAudioRetrying(true);
     try {
       const refreshed = normalizeListeningTest(await window.api.get(params.adminPreview
@@ -2103,9 +2145,20 @@ export function ListeningTestSession() {
         : withQuery(`/api/listening/tests/${encodeURIComponent(params.testId)}`, [
           ['class_item', params.classItem], ['sitting_id', params.sittingId],
         ])));
+      if (playedOn()) return;
+      const audio = audioRef.current;
+      const heard = lastAudioPositionRef.current;
+      // Exam audio only moves forward, so a tag that fell back to 0 loses to the
+      // position already reached. Practice audio can be rewound: trust the tag.
+      const mediaOffset = audio && audio.readyState >= 1
+        ? (practice ? audio.currentTime : Math.max(audio.currentTime, heard ?? 0))
+        : heard;
       const offset = params.adminPreview ? 0 : params.sittingId || mediaOffset == null
         ? await resolveAudioOffset(attempt!, refreshed)
         : Math.max(0, mediaOffset);
+      if (playedOn()) return;
+      // Before pause(): it rejects a Play that is still waiting for sound.
+      audioSessionTokenRef.current += 1;
       audioRef.current?.pause();
       setPlaying(false);
       setPlaybackStarted(false);
@@ -2115,25 +2168,34 @@ export function ListeningTestSession() {
       lastAudioPositionRef.current = nextOffset;
       setResumeOffset(nextOffset);
       setTestData(refreshed);
-      audioSessionTokenRef.current += 1;
       setAudioReloadKey((value) => value + 1);
       applyAudioError('');
       setAudioPromptOpen(!isPracticeListeningTest(refreshed, { sittingId: params?.sittingId }));
     } catch (caught: any) {
+      if (playedOn() || (stalled && !audioErrorRef.current)) return;
+      const stall = stallRef.current;
       applyAudioError(examRoomRef.current
         ? roomAudioError('reload', { online: navigator.onLine, started: playbackStarted, timedByMock })
         : 'Unable to reload audio. Check your connection and try again.');
+      stallRef.current = stall; // The tag is still loading, so the audio may still play on.
     } finally {
-      setAudioRetrying(false);
+      if (!playedOn()) setAudioRetrying(false);
     }
   }, [attempt, audioRetrying, params, playbackStarted, practice, resolveAudioOffset, timedByMock]);
 
+  const retryAudioRef = useRef(retryAudio);
+  retryAudioRef.current = retryAudio;
   useEffect(() => {
     if (!audioError) return undefined;
-    const online = () => { void retryAudio(); };
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const online = () => {
+      if (!stallRef.current) { void retryAudioRef.current(); return; }
+      // Stalled audio may come back with the connection, and then nothing is missed.
+      timer ??= setTimeout(() => { timer = null; void retryAudioRef.current(); }, STALL_ONLINE_WAIT_MS);
+    };
     window.addEventListener('online', online);
-    return () => window.removeEventListener('online', online);
-  }, [audioError, retryAudio]);
+    return () => { window.removeEventListener('online', online); if (timer !== null) clearTimeout(timer); };
+  }, [audioError]);
 
   /** EXAM-IMAGE-LOAD-FAIL-1: a fresh address for one picture. A plain read of the paper; only the address is used. */
   const attemptId = attempt?.attempt_id || null;
@@ -2817,6 +2879,8 @@ export function ListeningTestSession() {
           setCurrentTime(audio.currentTime);
         }
         applyAudioError(''); setAudioRetrying(false);
+        // The sound itself may still be missing, and the browser does not fire `waiting` again.
+        if (!audio.paused && audio.readyState < 3) startBufferingDelay();
       }}
       onTimeUpdate={(event) => {
         const audio = event.currentTarget;
@@ -2824,6 +2888,8 @@ export function ListeningTestSession() {
           lastAudioPositionRef.current = practice
             ? audio.currentTime
             : Math.max(audio.currentTime, lastAudioPositionRef.current ?? 0);
+          // For a browser that plays on without a `playing` event.
+          if (stallRef.current && !audio.paused && audio.currentTime > stallRef.current.at + 1) audioResumed();
         }
         const { a, b } = practiceLoopRef.current;
         if (loopControlsRef.current && a != null && b != null && audio.currentTime >= b) audio.currentTime = a;
@@ -2833,7 +2899,9 @@ export function ListeningTestSession() {
         if (event.currentTarget === audioRef.current) startBufferingDelay();
       }}
       onPlaying={(event) => {
-        if (event.currentTarget === audioRef.current) stopBuffering();
+        if (event.currentTarget !== audioRef.current) return;
+        stopBuffering();
+        audioResumed();
       }}
       onPlay={(event) => {
         if (!examRoomRef.current && !nonRoomCanEditRef.current) {
