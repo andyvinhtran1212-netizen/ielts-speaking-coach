@@ -8,6 +8,7 @@ import {
   migrateLegacyProgrammeDraft,
   planLegacyDraftMigration,
   resolveLegacyDraftChoice,
+  retireLegacyAnswer,
 } from '../lib/listening-programme-answer-queue.mjs';
 import { EXAM_ROOM_SURFACES } from '../lib/exam-room/flags.mjs';
 
@@ -87,6 +88,19 @@ test('FR-009: the room copy and the legacy draft disagree on one question: both 
   resolveLegacyDraftChoice(storage, { attemptId: 'att-1', ownerKey: 'user-a', qNum: 3, local: 'B', choice: 'keep-saved', now: NOW });
   assert.equal(storage.values.has(LEGACY), false);
   assert.equal(readLocalCopy(storage, { ...scope, now: NOW }).answers[3].value, 'newer');
+});
+
+test('FR-009: an old answer equal to the server still counts when the room copy is about to replace it (HOLD #3746)', () => {
+  const storage = memoryStorage();
+  storage.values.set(localCopyKey(scope), JSON.stringify({ v: 1, ...scope, savedAt: NOW, expiresAt: NOW + 1e6, answers: { 3: { value: 'B', baseValue: 'A' } } }));
+  seedLegacy(storage, { 3: 'A', 4: 'D' });
+  assert.deepEqual(migrateLegacyProgrammeDraft(storage, {
+    attemptId: 'att-1', ownerKey: 'user-a', ownedByCurrentUser: true, serverAnswers: { 3: 'A', 4: 'D' }, now: NOW,
+  }), { ask: [], conflict: [{ qNum: 3, local: 'A', saved: 'A' }], legacyCleared: false });
+  assert.equal(storage.values.get(LEGACY), JSON.stringify({ 3: 'A' }));
+  assert.equal(readLocalCopy(storage, { ...scope, now: NOW }).answers[3].value, 'B');
+  retireLegacyAnswer(storage, 'att-1', 3);
+  assert.equal(storage.values.has(LEGACY), false);
 });
 
 test('the same answer in both keys is not a conflict', () => {

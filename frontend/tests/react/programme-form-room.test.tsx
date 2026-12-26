@@ -455,6 +455,84 @@ describe('flag on', () => {
     await waitFor(() => expect(readLocalCopy(localStorage, copyScope)).toBeNull());
   });
 
+  it('the old page went back to the saved answer while the room copy waited: that answer is offered, not dropped (FR-009)', async () => {
+    const LEGACY = 'listening-programme-draft:attempt-1';
+    setup({ answers: [{ q_num: 1, user_answer: 'A' }] });
+    writeLocalCopy(localStorage, { ...copyScope, expiresAt: Date.now() + 60_000, answers: { 1: { value: 'B', baseValue: 'A' } } });
+    localStorage.setItem(LEGACY, JSON.stringify({ 1: 'A' }));
+    render(<ProgrammeFormRunner testId="t1" />);
+    await screen.findByText(/Câu 1: trên máy này là “A”, đã lưu là “B”/);
+    await ready();
+    expect(localStorage.getItem(LEGACY)).toBe(JSON.stringify({ 1: 'A' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dùng câu trên máy này' }));
+    await waitFor(() => expect(api.patchWith.mock.calls.at(-1)?.[1]).toEqual({ q_num: 1, user_answer: 'A' }));
+    expect(localStorage.getItem(LEGACY)).toBeNull();
+    await waitFor(() => expect(readLocalCopy(localStorage, copyScope)).toBeNull());
+  });
+
+  it('three different answers: the server one stays, both device answers are offered, and the submit sends none of them unasked (FR-009)', async () => {
+    const LEGACY = 'listening-programme-draft:attempt-1';
+    setup({ answers: [{ q_num: 1, user_answer: 'C' }] });
+    // No base: a copy made by an earlier move of the old draft.
+    localStorage.setItem(localCopyKey(copyScope), JSON.stringify({ v: 1, ...copyScope, savedAt: Date.now(), expiresAt: Date.now() + 60_000, answers: { 1: { value: 'A' } } }));
+    localStorage.setItem(LEGACY, JSON.stringify({ 1: 'B' }));
+    render(<ProgrammeFormRunner testId="t1" />);
+    await screen.findByText(/Câu 1: trên máy này là “A”, đã lưu là “C”/);
+    await screen.findByText(/Câu 1: trên máy này là “B”, đã lưu là “C”/);
+    await ready();
+    // Refusing one answer leaves the other on offer.
+    fireEvent.click(within(screen.getByText(/trên máy này là “A”/)).getByRole('button', { name: 'Giữ câu đã lưu' }));
+    expect(screen.queryByText(/trên máy này là “A”/)).toBeNull();
+    expect(screen.getByText(/trên máy này là “B”, đã lưu là “C”/)).toBeTruthy();
+    expect(localStorage.getItem(LEGACY)).toBe(JSON.stringify({ 1: 'B' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Hoàn thành và xem lại' }));
+    const dialog = await screen.findByRole('alertdialog');
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Hoàn thành và xem lại' })); });
+    await waitFor(() => expect(calls(api.postWith, '/submit')).toHaveLength(1));
+    expect(api.patchWith.mock.calls.map(([, body]) => body.user_answer).filter((value: string) => value !== 'C')).toEqual([]);
+  });
+
+  it.each([
+    ['was already there when the page opened', true],
+    ['arrives between the two reads', false],
+  ])('a newer server answer that %s is not overwritten, and the old page answer is offered against it (FR-009)', async (_name, atLoad) => {
+    const LEGACY = 'listening-programme-draft:attempt-1';
+    const server = [{ q_num: 1, user_answer: 'C' }];
+    setup({ answers: atLoad ? server : [{ q_num: 1, user_answer: 'D' }] });
+    const get = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation(async (url: string, ...rest: unknown[]) => (
+      url.endsWith('/attempts/attempt-1') ? { attempt_id: 'attempt-1', answers: server } : get(url, ...rest)));
+    writeLocalCopy(localStorage, { ...copyScope, expiresAt: Date.now() + 60_000, answers: { 1: { value: 'A', baseValue: 'D' } } });
+    localStorage.setItem(LEGACY, JSON.stringify({ 1: 'B' }));
+    render(<ProgrammeFormRunner testId="t1" />);
+    await ready();
+    await screen.findByText(/Câu 1: trên máy này là “B”, đã lưu là “C”/);
+    expect(api.patchWith).not.toHaveBeenCalled();
+    expect(localStorage.getItem(LEGACY)).toBe(JSON.stringify({ 1: 'B' }));
+  });
+
+  it('a newer answer chosen in the room retires the old page answer: switching the room off does not bring it back (Codex P2 #3746)', async () => {
+    const LEGACY = 'listening-programme-draft:attempt-1';
+    setup({ answers: [{ q_num: 1, user_answer: 'C' }] });
+    localStorage.setItem(localCopyKey(copyScope), JSON.stringify({ v: 1, ...copyScope, savedAt: Date.now(), expiresAt: Date.now() + 60_000, answers: { 1: { value: 'C', baseValue: 'C' } } }));
+    localStorage.setItem(LEGACY, JSON.stringify({ 1: 'B' }));
+    const room = render(<ProgrammeFormRunner testId="t1" />);
+    await screen.findByText(/Câu 1: trên máy này là “B”, đã lưu là “C”/);
+    await ready();
+    expect(localStorage.getItem(LEGACY)).toBe(JSON.stringify({ 1: 'B' }));
+    fireEvent.click(screen.getAllByRole('radio')[0]);
+    await waitFor(() => expect(api.patchWith.mock.calls.at(-1)?.[1]).toEqual({ q_num: 1, user_answer: 'A' }));
+    expect(localStorage.getItem(LEGACY)).toBeNull();
+    await waitFor(() => expect(screen.queryByText(/trên máy này là/)).toBeNull());
+    room.unmount();
+    setup({ flag: false, answers: [{ q_num: 1, user_answer: 'A' }] });
+    api.patchWith.mockClear();
+    render(<ProgrammeFormRunner testId="t1" />);
+    await waitFor(() => expect((screen.getAllByRole('radio')[0] as HTMLInputElement).checked).toBe(true));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    expect(api.patchWith).not.toHaveBeenCalled();
+  });
+
   it('room switched off: an answer the learner moved back to on the old page is not replaced by the room copy on reload', async () => {
     let refuse = true;
     setup({ flag: false, answers: [{ q_num: 1, user_answer: 'B' }] });

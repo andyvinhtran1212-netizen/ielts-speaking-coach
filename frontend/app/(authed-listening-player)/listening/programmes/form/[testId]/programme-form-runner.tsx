@@ -15,7 +15,7 @@ import { programmeLessonPath } from '@/lib/listening-programme-navigation.mjs';
 import type { ListeningSourceBlockWire, ListeningSourceResponseFieldWire } from '@/lib/listening-source-collection-api';
 import { readSourceGapAnswers, writeSourceGapAnswers, displaySourceAnswer, displaySourceReferenceAnswer } from '@/lib/listening-source-responses.mjs';
 import { listeningProgrammeLessonHref, listeningProgrammeResultHref } from '@/lib/listening-library-context.mjs';
-import { createProgrammeAnswerDraftStore, createProgrammeAnswerWriteQueue, createProgrammeResaveSchedule, createProgrammeSaveStatusTracker, isTransientSaveError, LISTENING_PRACTICE_SURFACE, migrateLegacyProgrammeDraft, PROGRAMME_RESAVE_DELAYS_MS, programmeAnswerFlushEntries, resolveLegacyDraftChoice } from '@/lib/listening-programme-answer-queue.mjs';
+import { createProgrammeAnswerDraftStore, createProgrammeAnswerWriteQueue, createProgrammeResaveSchedule, createProgrammeSaveStatusTracker, isTransientSaveError, LISTENING_PRACTICE_SURFACE, migrateLegacyProgrammeDraft, PROGRAMME_RESAVE_DELAYS_MS, programmeAnswerFlushEntries, resolveLegacyDraftChoice, retireLegacyAnswer } from '@/lib/listening-programme-answer-queue.mjs';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import { clearForeignLocalCopies, clearLocalCopy, planLocalCopyReplay, readLocalCopy, removeAckedFromCopy } from '@/lib/exam-room/local-copy.mjs';
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
@@ -51,6 +51,12 @@ function replayFromCopy(storage: Storage | null, ownerKey: string, attemptId: st
   const ask = new Map<number, { local: string; saved: string }>();
   for (const item of plan.ask) if (typeof item.local === 'string') ask.set(Number(item.q), { local: item.local, saved: typeof item.server === 'string' ? item.server : '' });
   return { resend, ask };
+}
+// One question can hold two on-device answers (the room copy and the old page's draft):
+// each is its own line, always against what is saved, or about to be, right now.
+function mergeAsk(items: ProgrammeAskItem[], savedNow: (qNum: number) => string): ProgrammeAskItem[] {
+  const merged = new Map(items.map((item) => [`${item.qNum}:${item.local}`, { ...item, saved: savedNow(item.qNum) }]));
+  return [...merged.values()].filter((item) => item.local !== item.saved);
 }
 function feedbackResponseFields(question: Question, item: FeedbackItem | undefined): ListeningSourceResponseFieldWire[] | undefined {
   if (question.response_type !== 'multi_gap_completion') return undefined;
@@ -101,6 +107,8 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
   const canWriteRef = useRef(!roomOn);
   // FR-009/FR-012: answers from the local copy waiting to be re-sent once this tab may write.
   const replayRef = useRef<Record<number, string>>({});
+  // Questions the learner changed by hand since this attempt was opened.
+  const editedRef = useRef<Set<number>>(new Set());
   // FR-009: the value the server last acked per question (or read on open).
   const baseRef = useRef<Record<number, string | null>>({});
   const saveStatusTracker = useRef(createProgrammeSaveStatusTracker());
@@ -258,12 +266,16 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
         recovered = plan.resend;
         // FR-012: not sent yet; the write-right grant re-reads the server and sends what still applies.
         replayRef.current = { ...recovered };
-        const asked = new Map<number, { local: string; saved: string }>();
-        for (const item of migrated.ask) asked.set(item.qNum, { local: item.local, saved: item.saved });
+        editedRef.current = new Set();
+        const labelled = (qNum: number, local: string): ProgrammeAskItem => ({ qNum, label: questionLabel(questions.find((question) => question.q_num === qNum)) || String(qNum), local, saved: '' });
+        const savedNow = (qNum: number) => recovered[qNum] ?? restored[qNum] ?? '';
         // Two on-device answers: the room copy goes out as usual, the other one is asked about.
-        for (const item of migrated.conflict) asked.set(item.qNum, { local: item.local, saved: recovered[item.qNum] ?? item.saved });
-        for (const [qNum, item] of plan.ask) asked.set(qNum, item);
-        setAsk([...asked].map(([qNum, item]) => ({ qNum, label: questionLabel(questions.find((question) => question.q_num === qNum)) || String(qNum), ...item })));
+        // A legacy answer that is already what stays saved needs no question.
+        for (const item of migrated.conflict) if (item.local === savedNow(item.qNum)) retireLegacyAnswer(storage, attemptId, item.qNum);
+        setAsk(mergeAsk([
+          ...[...migrated.ask, ...migrated.conflict].map((item) => labelled(item.qNum, item.local)),
+          ...[...plan.ask].map(([qNum, item]) => labelled(qNum, item.local)),
+        ], savedNow));
         store = createProgrammeLocalCopyStore(storage, { ownerKey: userId, attemptId, baseFor: (qNum) => (qNum in baseRef.current ? baseRef.current[qNum] : null) });
       } else {
         store = createProgrammeAnswerDraftStore(localStorage, attemptId);
@@ -274,8 +286,15 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       const queue = createProgrammeAnswerWriteQueue(async (qNum, value) => {
         if (!current(scope)) throw new DOMException('Programme scope ended', 'AbortError');
         await window.api.patchWith(`/api/listening/tests/attempts/${attemptId}/answers`, { q_num: qNum, user_answer: value }, undefined, apiOpts(scope));
-        if (roomOn) baseRef.current[qNum] = value;
-        else {
+        if (roomOn) {
+          baseRef.current[qNum] = value;
+          // The learner answered it again and the server has it: the question is settled.
+          // A replay of the room copy on opening does not settle it.
+          if (editedRef.current.has(qNum)) {
+            retireLegacyAnswer(safeLocalStorage(), attemptId, qNum);
+            if (current(scope)) setAsk((items) => items.filter((item) => item.qNum !== qNum));
+          }
+        } else {
           // Whatever the room copy still holds for this question is older than the answer just saved here.
           const scopeKey = { surface: LISTENING_PRACTICE_SURFACE, ownerKey: userId, attemptKey: attemptId };
           const held = readLocalCopy(safeLocalStorage(), scopeKey)?.answers[String(qNum)];
@@ -388,6 +407,13 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
     if (submitLock.current || !current(scope) || !canWriteRef.current) return;
     setSubmitFailed(false);
     draftStore.current?.remember(qNum, value);
+    if (roomOn) {
+      editedRef.current.add(qNum);
+      // The old page's answer lets go only once the room copy reads back with the newer one;
+      // if this device refuses the write, it goes when the server confirms instead.
+      if (draftStore.current?.load()[qNum] === value) retireLegacyAnswer(safeLocalStorage(), state.status === 'ready' ? state.attemptId : '', qNum);
+      setAsk((items) => mergeAsk(items, (asked) => (asked === qNum ? value : items.find((item) => item.qNum === asked)?.saved ?? '')));
+    }
     setAnswers((current) => ({ ...current, [qNum]: value }));
     if (pending.current[qNum]) window.clearTimeout(pending.current[qNum]);
     delete pending.current[qNum];
@@ -549,14 +575,11 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
     const plan = replayFromCopy(safeLocalStorage(), userId || '', state.attemptId, restored);
     replayRef.current = { ...plan.resend };
     setAnswers((answersNow) => ({ ...answersNow, ...restored, ...plan.resend }));
-    if (plan.ask.size) {
-      const questions = state.form.questions;
-      setAsk((items) => {
-        const merged = new Map(items.map((item) => [item.qNum, item]));
-        for (const [qNum, item] of plan.ask) merged.set(qNum, { qNum, label: questionLabel(questions.find((question) => question.q_num === qNum)) || String(qNum), ...item });
-        return [...merged.values()];
-      });
-    }
+    const questions = state.form.questions;
+    setAsk((items) => mergeAsk([
+      ...items,
+      ...[...plan.ask].map(([qNum, item]) => ({ qNum, label: questionLabel(questions.find((question) => question.q_num === qNum)) || String(qNum), ...item })),
+    ], (qNum) => plan.resend[qNum] ?? restored[qNum] ?? ''));
   }
   // FR-012: send the waiting copy answers only once this tab holds the write right.
   function onWriteRight(canWrite: boolean) {
@@ -743,12 +766,9 @@ function ProgrammeFormView({ testId, status, userId, active, embedded, supplemen
       onAskChoice={(item, choice) => {
         if (!canWriteRef.current) return;
         const value = resolveLegacyDraftChoice(safeLocalStorage(), { attemptId, ownerKey: userId || '', qNum: item.qNum, local: item.local, choice });
-        setAsk((items) => items.filter((entry) => entry.qNum !== item.qNum));
-        if (value === null) return;
-        update(item.qNum, value, true);
-        // The legacy key lets go only once the room copy reads back with the chosen answer.
-        const copy = readLocalCopy(safeLocalStorage(), { surface: LISTENING_PRACTICE_SURFACE, ownerKey: userId || '', attemptKey: attemptId });
-        if (copy?.answers[String(item.qNum)]?.value === value) createProgrammeAnswerDraftStore(localStorage, attemptId).clearIfCurrent(item.qNum, value);
+        // "Keep saved" answers this line only; picking an answer settles the question.
+        setAsk((items) => items.filter((entry) => entry.qNum !== item.qNum || (value === null && entry.local !== item.local)));
+        if (value !== null) update(item.qNum, value, true);
       }}
       audio={{
         audioRef,

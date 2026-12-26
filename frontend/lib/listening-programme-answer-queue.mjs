@@ -317,7 +317,9 @@ export function planLegacyDraftMigration(legacy, serverAnswers) {
  * - A question the new copy already holds with the same value is skipped. With
  *   another value neither side is known to be newer (after a room rollback the
  *   legacy draft is), so it goes to `conflict`: replay still handles the copy,
- *   the legacy key keeps only these answers, and the learner is asked.
+ *   the legacy key keeps only these answers, and the learner is asked. That
+ *   holds even when the legacy answer equals the server's: the copy may be
+ *   about to replace it, and the legacy one may be what the learner went back to.
  * - Otherwise the legacy key is removed only once the new key reads back with every
  *   answer to ask about, or when nothing differs. If the new write fails,
  *   the legacy key stays exactly as it was.
@@ -338,7 +340,10 @@ export function migrateLegacyProgrammeDraft(storage, {
   const held = (/** @type {number} */ qNum) => existing?.answers[String(qNum)];
   const differing = planLegacyDraftMigration(values, serverAnswers).ask;
   const ask = differing.filter(({ qNum }) => !held(qNum));
-  const conflict = differing.filter(({ qNum, local }) => held(qNum) && held(qNum)?.value !== local);
+  const conflict = Object.entries(values)
+    .map(([q, local]) => ({ qNum: Number(q), local, saved: answerText(serverAnswers?.[q]) }))
+    .filter(({ qNum, local }) => held(qNum) && held(qNum)?.value !== local)
+    .sort((a, b) => a.qNum - b.qNum);
   if (ask.length) {
     const written = writeLocalCopy(storage, {
       ...scope,
@@ -355,6 +360,22 @@ export function migrateLegacyProgrammeDraft(storage, {
   const kept = new Set(conflict.map(({ qNum }) => qNum));
   for (const [qNum, value] of Object.entries(values)) if (!kept.has(Number(qNum))) legacy.clearIfCurrent(Number(qNum), value);
   return { ask, conflict, legacyCleared: false };
+}
+
+/**
+ * A newer explicit edit of this question is safe on this device (or on the
+ * server), so the legacy answer kept for it by a conflict is out of date: left
+ * behind, it would be sent over the newer one once the room is switched off.
+ *
+ * @param {Storage | null | undefined} storage
+ * @param {string} attemptId
+ * @param {number} qNum
+ */
+export function retireLegacyAnswer(storage, attemptId, qNum) {
+  if (!storage) return;
+  const legacy = createProgrammeAnswerDraftStore(storage, attemptId);
+  const value = legacy.load()[qNum];
+  if (value !== undefined) legacy.clearIfCurrent(qNum, value);
 }
 
 /**
