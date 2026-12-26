@@ -213,6 +213,10 @@ def _enrich_single_chunk(
 
     chosen_model = model_name or _DEFAULT_MODEL
     chosen_prompt = system_prompt or _SYSTEM_PROMPT
+    # 1098 · D-1429: admin vocab enrichment must respect AI_KILL_SWITCH before calling Gemini.
+    from services.rate_limit import enforce_ai_kill_switch
+
+    enforce_ai_kill_switch("vocab_enrichment")
     try:
         model = genai.GenerativeModel(
             model_name=chosen_model,

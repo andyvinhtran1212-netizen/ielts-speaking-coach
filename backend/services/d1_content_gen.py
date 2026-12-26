@@ -157,6 +157,10 @@ def _generate_single_chunk(
     )
 
     chosen_model = model_name or _DEFAULT_MODEL
+    # 1098 · D-1429: admin D1 generation must respect AI_KILL_SWITCH before calling Gemini.
+    from services.rate_limit import enforce_ai_kill_switch
+
+    enforce_ai_kill_switch("d1_content_generation")
     try:
         model = genai.GenerativeModel(
             model_name=chosen_model,
