@@ -4,7 +4,7 @@
 // TuVungHocVien frame 4). Saved answers, the tab draft and the retry of a lost
 // save belong to `useVocabularyStudy`, shared with the old page, so a session
 // left half way opens again at the same card.
-import { useEffect, useRef } from 'react';
+import { Fragment, useEffect, useRef } from 'react';
 
 import { useVocabularyStudy } from '@/app/(authed-vocabulary-hub)/vocabulary/study/[sessionId]/study';
 import { InlineBold } from '@/components/learner/inline-bold';
@@ -58,17 +58,18 @@ function Flashcard({ study }: { study: Study }) {
         aria-disabled={lock || undefined}
         onClick={() => { if (!lock) setFlipped((value) => !value); }}
       >
+        {/* Each side is drawn whole: on a translated page React cannot take single text nodes out. */}
         {flipped ? (
-          <>
+          <Fragment key="meaning">
             <span className={own.cardMeaning}>{card?.gloss_vi || card?.definition_en || 'Chưa có nghĩa'}</span>
             {card?.example ? <span className={own.cardExample} lang="en"><InlineBold text={card.example} /></span> : null}
-          </>
+          </Fragment>
         ) : (
-          <>
+          <Fragment key="word">
             <span className={own.cardWord} lang="en">{card?.headword}</span>
             {card?.pronunciation ? <span className={own.cardNote}>{card.pronunciation}</span> : null}
             <span className={own.cardNote}>Bấm để lật thẻ</span>
-          </>
+          </Fragment>
         )}
       </button>
       <div className={cx(styles.actions, own.legacy)}>
@@ -99,15 +100,17 @@ function TypedQuestion({ study, session }: { study: Study; session: VocabSession
   return (
     <div ref={box} className={own.stage}>
       <form className={styles.form} onSubmit={(event) => { event.preventDefault(); void send(); }}>
-        <TextField
-          {...EXAM_TEXT_INPUT_PROPS}
-          label={`${index + 1}. ${item?.prompt ?? ''}`}
-          hint={telexHint(value)}
-          value={value}
-          maxLength={MAX_ANSWER}
-          disabled={lock || Boolean(feedback)}
-          onChange={(text) => input(index, text)}
-        />
+        <div translate="no">
+          <TextField
+            {...EXAM_TEXT_INPUT_PROPS}
+            label={`${index + 1}. ${item?.prompt ?? ''}`}
+            hint={telexHint(value)}
+            value={value}
+            maxLength={MAX_ANSWER}
+            disabled={lock || Boolean(feedback)}
+            onChange={(text) => input(index, text)}
+          />
+        </div>
         {feedback ? null : (
           <Button type="submit" className={styles.submit} disabled={lock || !value.trim()}>{busy ? 'Đang lưu…' : 'Kiểm tra và lưu'}</Button>
         )}
@@ -131,16 +134,17 @@ function Test({ study, session }: { study: Study; session: VocabSession }) {
     <VocabSection title="Trả lời các câu sau" count={`Đã điền ${filled} trên ${session.items.length} câu`} note="Gõ từ tiếng Anh ứng với mỗi nghĩa. Nộp một lần rồi mới xem đáp án.">
       <form className={styles.form} onSubmit={(event) => { event.preventDefault(); void send(); }}>
         {session.items.map((item, index) => (
-          <TextField
-            key={item.card_id}
-            {...EXAM_TEXT_INPUT_PROPS}
-            label={`${index + 1}. ${item.prompt}`}
-            hint={telexHint(inputs[index] || '')}
-            value={inputs[index] || ''}
-            maxLength={MAX_ANSWER}
-            disabled={lock}
-            onChange={(text) => input(index, text)}
-          />
+          <div key={item.card_id} translate="no">
+            <TextField
+              {...EXAM_TEXT_INPUT_PROPS}
+              label={`${index + 1}. ${item.prompt}`}
+              hint={telexHint(inputs[index] || '')}
+              value={inputs[index] || ''}
+              maxLength={MAX_ANSWER}
+              disabled={lock}
+              onChange={(text) => input(index, text)}
+            />
+          </div>
         ))}
         <Button type="submit" className={styles.submit} disabled={lock}>{busy ? 'Đang nộp…' : 'Nộp bài kiểm tra'}</Button>
       </form>

@@ -196,11 +196,13 @@ export function QuizRoom(props: QuizRoomProps) {
         <article className={styles.question}>
           {question.audio_url || String(question.prompt || '').includes('{{audio}}')
             ? <VocabularyAudioButton key={props.itemKey} url={safeQuizLink(question.audio_url)} say={props.itemKey} label="Nghe" className="av-button av-button-secondary av-button-sm qz-audio">Nghe</VocabularyAudioButton> : null}
-          <p ref={props.promptRef} tabIndex={-1} className={styles.prompt}>{T(stripAudioToken(question.prompt))}</p>
-          {question.hint ? <p className={styles.muted}>Gợi ý: {T(question.hint)}</p> : null}
-          <p className={styles.instruction}>{props.instruction}</p>
+          {/* A translated page replaces the text nodes, so React would keep updating nodes that are no
+              longer shown. One key per question draws these lines again; the three keys must differ. */}
+          <p key={`prompt:${question.qid}`} ref={props.promptRef} tabIndex={-1} translate="no" className={styles.prompt}>{T(stripAudioToken(question.prompt))}</p>
+          {question.hint ? <p key={`hint:${question.qid}`} className={styles.muted}>Gợi ý: {T(question.hint)}</p> : null}
+          <p key={`instruction:${question.qid}`} className={styles.instruction}>{props.instruction}</p>
           {choice ? (
-            <div className={question.input === 'choice' ? 'qz-options' : 'qz-chips'}>
+            <div translate="no" className={question.input === 'choice' ? 'qz-options' : 'qz-chips'}>
               {props.answerOrder.map((index) => {
                 const isCorrect = feedback && index === question.answer;
                 const isWrong = feedback && feedback.value === index && !feedback.correct;
@@ -233,8 +235,8 @@ export function QuizRoom(props: QuizRoomProps) {
             {feedback ? (
               <div className={`qz-feedback ${feedback.correct ? 'ok' : 'no'}`}>
                 <strong>{feedback.correct ? 'Đúng.' : 'Sai.'}</strong>
-                {!feedback.correct && feedback.correctText ? <p>Đáp án đúng: <b>{T(feedback.correctText)}</b></p> : null}
-                {feedback.correct && feedback.corrected ? <p>Đáp án chuẩn: <b>{T(feedback.corrected)}</b></p> : null}
+                {!feedback.correct && feedback.correctText ? <p>Đáp án đúng: <b translate="no">{T(feedback.correctText)}</b></p> : null}
+                {feedback.correct && feedback.corrected ? <p>Đáp án chuẩn: <b translate="no">{T(feedback.corrected)}</b></p> : null}
                 {feedback.explain ? <p>{T(feedback.explain)}</p> : null}
                 {feedback.correct && feedback.provisional ? <p>Đã ghi nhận. Trả lời đúng thêm 1 câu dạng khác của {area.grammar ? 'điểm này' : 'từ này'} để được tính vào tiến độ.</p> : null}
                 {!feedback.correct && feedback.articleUrl ? <p><a href={feedback.articleUrl} target="_blank" rel="noopener noreferrer">Ôn lại bài</a></p> : null}

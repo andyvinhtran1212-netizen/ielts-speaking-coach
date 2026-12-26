@@ -796,12 +796,13 @@ export function QuizPlayer() {
             <p className="qz-sub">{area.grammar ? 'Trả lời đúng mỗi điểm ngữ pháp ở nhiều dạng câu (có ít nhất 1 câu tự gõ) để được tính là nắm — bài sẽ tự lặp lại điểm bạn còn sai.' : 'Trả lời đúng mỗi từ ở nhiều dạng câu (có ít nhất 1 câu tự gõ) để được tính là thuộc — bài sẽ tự lặp lại từ bạn còn sai.'}</p>
             <article className="av-card qz-card">
               {question.audio_url || String(question.prompt || '').includes('{{audio}}') ? <VocabularyAudioButton key={current.item_key} url={safeQuizLink(question.audio_url)} say={current.item_key} label="🔊 Nghe" className="av-button av-button-secondary av-button-sm qz-audio">🔊 Nghe</VocabularyAudioButton> : null}
-              <p ref={promptRef} tabIndex={-1} className="qz-prompt"><FormattedText value={stripAudioToken(question.prompt)} /></p>
-              {question.hint ? <p className="qz-hint">💡 <FormattedText value={question.hint} /></p> : null}
-              <p className="qz-instr">{instruction(question)}</p>
+              {/* One key per question, all three different: see quiz-room.tsx. */}
+              <p key={`prompt:${question.qid}`} ref={promptRef} tabIndex={-1} translate="no" className="qz-prompt"><FormattedText value={stripAudioToken(question.prompt)} /></p>
+              {question.hint ? <p key={`hint:${question.qid}`} className="qz-hint">💡 <FormattedText value={question.hint} /></p> : null}
+              <p key={`instruction:${question.qid}`} className="qz-instr">{instruction(question)}</p>
 
               {question.input === 'choice' || question.input === 'syllable' ? (
-                <div className={question.input === 'choice' ? 'qz-options' : 'qz-chips'}>
+                <div translate="no" className={question.input === 'choice' ? 'qz-options' : 'qz-chips'}>
                   {answerOrder.map((originalIndex: number) => {
                     const isCorrect = feedback && originalIndex === question.answer;
                     const isWrong = feedback && feedback.value === originalIndex && !feedback.correct;
@@ -827,8 +828,8 @@ export function QuizPlayer() {
               {feedback ? (
                 <div className={`qz-feedback ${feedback.correct ? 'ok' : 'no'}`} role="status">
                   <strong>{feedback.correct ? '✓ Chính xác' : '✗ Chưa đúng'}</strong>
-                  {!feedback.correct && feedback.correctText ? <p>Đáp án đúng: <b><FormattedText value={feedback.correctText} /></b></p> : null}
-                  {feedback.correct && feedback.corrected ? <p>Đáp án chuẩn: <b><FormattedText value={feedback.corrected} /></b></p> : null}
+                  {!feedback.correct && feedback.correctText ? <p>Đáp án đúng: <b translate="no"><FormattedText value={feedback.correctText} /></b></p> : null}
+                  {feedback.correct && feedback.corrected ? <p>Đáp án chuẩn: <b translate="no"><FormattedText value={feedback.corrected} /></b></p> : null}
                   {feedback.explain ? <p><FormattedText value={feedback.explain} /></p> : null}
                   {feedback.correct && feedback.provisional ? <p>Đã ghi nhận ✓ — trả lời đúng thêm 1 câu dạng khác của {area.grammar ? 'điểm này' : 'từ này'} để được tính vào tiến độ.</p> : null}
                   {!feedback.correct && feedback.articleUrl ? <p><a href={feedback.articleUrl} target="_blank" rel="noopener noreferrer">📖 Ôn lại bài</a></p> : null}
