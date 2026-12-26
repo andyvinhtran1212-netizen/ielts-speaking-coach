@@ -97,7 +97,7 @@ export function orderStatusCopy(status: string): string | null;
 export function vnDateCopy(value: unknown): string | null;
 export function vnDayMonthCopy(value: unknown): string | null;
 export function creditsUpcomingCopy(credits: TodayCredits | null | undefined): string;
-export function accessBannerView(today: Today | null | undefined): TodayAccessBannerView | null;
+export function accessBannerView(today: Today | null | undefined, nowMs?: number): TodayAccessBannerView | null;
 export function resumeKindCopy(kind: string): string;
 export function returningNextAction(today: Today | null | undefined): TodayReturningAction;
 export function assignedRows<R extends { isMissing?: boolean; assignment?: { dueAt?: string | null } }>(

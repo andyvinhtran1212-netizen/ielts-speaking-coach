@@ -23,7 +23,11 @@ vi.mock('@/components/learner/skill-hub/use-learner-v2', () => ({
   }),
 }));
 
+const realNow = Date.now;
 beforeEach(() => {
+  // The year of the sittings below: seen in another year their dates carry it (item 1073).
+  const shift = Date.parse('2026-12-10T09:00:00Z') - realNow();
+  vi.spyOn(Date, 'now').mockImplementation(() => realNow() + shift);
   learnerV2State = 'off';
   sittingsShouldReject = false;
   sittingsResponse = { sittings: [] };

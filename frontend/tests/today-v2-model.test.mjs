@@ -168,7 +168,22 @@ test('hasAssignedWork and emptyDay cover empty class vs real/degraded/non-learni
   assert.equal(emptyDay(normalizeToday({ ...base, state: 'order_pending' })), false);
 });
 
+test('the access banner names the year when it is not this year, in Vietnam time (item 1073)', () => {
+  const headline = (expiresAt, now) => accessBannerView(normalizeToday({
+    ...base, state: 'no_course', banner: 'expired',
+    access: [{ kind: 'online', state: 'expired', title: 'IELTS 6.0', product_slug: null, expires_at: expiresAt, days_left: 0, can_renew: true }],
+  }), Date.parse(now)).headline;
+  const [before, after] = ['2026-12-31T23:40:00+07:00', '2027-01-01T00:10:00+07:00'];
+  assert.equal(headline('2026-12-31T23:30:00+07:00', before), 'Khoá IELTS 6.0 đã hết hạn ngày 31/12.');
+  assert.equal(headline('2026-12-31T23:30:00+07:00', after), 'Khoá IELTS 6.0 đã hết hạn ngày 31/12/2026.');
+  assert.equal(headline('2027-01-01T00:30:00+07:00', before), 'Khoá IELTS 6.0 đã hết hạn ngày 01/01/2027.');
+  assert.equal(headline('2027-01-01T00:30:00+07:00', after), 'Khoá IELTS 6.0 đã hết hạn ngày 01/01.');
+  assert.equal(headline('2026-12-31', after), 'Khoá IELTS 6.0 đã hết hạn ngày 31/12/2026.');
+  assert.equal(headline('không phải ngày', after), 'Khoá IELTS 6.0 đã hết hạn.');
+});
+
 test('vnDayMonthCopy and accessBannerView format VN date, pick soonest course, exclude revoked, and guard renewHref (TODAY-ACCESS-RENEW-1)', () => {
+  const NOV = Date.parse('2026-11-22T03:00:00Z');
   // 17:30Z = 00:30+07 next day in Vietnam -> 29/11, never 28/11 UTC.
   assert.equal(vnDayMonthCopy('2026-11-28T17:30:00Z'), '29/11');
   assert.equal(vnDayMonthCopy('2026-11-28'), '28/11');
@@ -184,7 +199,7 @@ test('vnDayMonthCopy and accessBannerView format VN date, pick soonest course, e
       { kind: 'online', state: 'revoked', title: 'Khoá hoàn tiền', product_slug: 'refunded', expires_at: '2026-11-24T10:00:00Z', days_left: 2, can_renew: true },
     ],
   });
-  assert.deepEqual(accessBannerView(expiringMulti), {
+  assert.deepEqual(accessBannerView(expiringMulti, NOV), {
     headline: 'Khoá Writing 6.5 hết hạn ngày 29/11 (còn 6 ngày) và 1 khoá khác.',
     body: 'Đăng ký lại trước ngày hết hạn để giữ tiến độ và lượt chấm.',
     renewHref: '/courses/writing-65/enroll',
@@ -198,7 +213,7 @@ test('vnDayMonthCopy and accessBannerView format VN date, pick soonest course, e
       { kind: 'online', state: 'expired', title: 'IELTS 6.0', product_slug: null, expires_at: '2026-11-20T17:30:00Z', days_left: 0, can_renew: true },
     ],
   });
-  assert.deepEqual(accessBannerView(missingSlug), {
+  assert.deepEqual(accessBannerView(missingSlug, NOV), {
     headline: 'Khoá IELTS 6.0 đã hết hạn ngày 21/11.',
     body: 'Đăng ký lại để học tiếp bài trong lộ trình.',
     renewHref: null,
@@ -237,7 +252,7 @@ test('vnDayMonthCopy and accessBannerView format VN date, pick soonest course, e
       { kind: 'online', state: 'expired', title: 'Reading 7.0', product_slug: 'reading-70', expires_at: '2026-11-20T17:30:00Z', days_left: 0, can_renew: true },
     ],
   });
-  assert.deepEqual(accessBannerView(expiredWithArchivedOlder), {
+  assert.deepEqual(accessBannerView(expiredWithArchivedOlder, NOV), {
     headline: 'Khoá Reading 7.0 đã hết hạn ngày 21/11 và 1 khoá khác.',
     body: 'Đăng ký lại để học tiếp bài trong lộ trình.',
     renewHref: '/courses/reading-70/enroll',

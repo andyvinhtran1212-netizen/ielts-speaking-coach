@@ -242,6 +242,25 @@ describe('bảng session & revision', () => {
     assert.match(html, /data-label="Session">10/);
   });
 
+  test('thời gian theo giờ Việt Nam, khác năm nay thì có năm (mục 1073)', (t) => {
+    const zone = process.env.TZ;
+    process.env.TZ = 'America/New_York';
+    t.after(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
+    assert.equal(new Date('2026-12-31T23:30:00+07:00').getHours(), 11);
+    const shown = (at, now) => {
+      t.mock.method(Date, 'now', () => Date.parse(now));
+      const [, copy] = renderAttemptHistory([{ ...history[0], at }]).match(/data-label="Thời gian">(.*?)<\/td>/);
+      t.mock.restoreAll();
+      return copy;
+    };
+    const [before, after] = ['2026-12-31T23:40:00+07:00', '2027-01-01T00:10:00+07:00'];
+    assert.equal(shown('2026-12-31T23:30:00+07:00', before), '23:30 31/12');
+    assert.equal(shown('2026-12-31T23:30:00+07:00', after), '23:30 31/12/2026');
+    assert.equal(shown('2027-01-01T00:30:00+07:00', before), '00:30 01/01/2027');
+    assert.equal(shown('2027-01-01T00:30:00+07:00', after), '00:30 01/01');
+    for (const broken of [null, '', 'không phải ngày']) assert.equal(shown(broken, after), '—');
+  });
+
   test('nói đúng bước tiếp theo của từng lượt', () => {
     const html = renderAttemptHistory(history);
     assert.match(html, /Làm lại toàn bộ/);

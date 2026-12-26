@@ -125,7 +125,7 @@ test('latestReleasedOverall — excludes current sitting and future sittings whe
   assert.equal(prior?.sitting_id, 'sit-prev');
 });
 
-test('priorMockComparison — neutral copy only when both sittings pass readiness', () => {
+test('priorMockComparison — neutral copy only when both sittings pass readiness', (t) => {
   const readyPrior = {
     sitting_id: 'sit-1',
     title: 'Đề Cambridge 18',
@@ -150,15 +150,25 @@ test('priorMockComparison — neutral copy only when both sittings pass readines
     banded_skill_count: 2,
   };
 
-  const ok = priorMockComparison({
-    sittings: { sittings: [currentOnly, readyPrior] },
-    currentSittingId: 'sit-2',
-    currentReleasedAt: '2026-12-10T09:00:00Z',
-    currentOverall: 6.5,
-    currentOverallReady: true,
-  });
+  const seenAt = (t, iso, releasedAt = readyPrior.released_at) => {
+    t.mock.method(Date, 'now', () => Date.parse(iso));
+    const seen = priorMockComparison({
+      sittings: { sittings: [currentOnly, { ...readyPrior, released_at: releasedAt }] },
+      currentSittingId: 'sit-2',
+      currentReleasedAt: '2027-02-10T09:00:00Z',
+      currentOverall: 6.5,
+      currentOverallReady: true,
+    });
+    t.mock.restoreAll();
+    return seen;
+  };
+  const ok = seenAt(t, '2026-12-10T09:00:00Z');
   assert.equal(ok?.priorSittingId, 'sit-1');
   assert.equal(ok?.text, 'Lần trước (Đề Cambridge 18, 04/12): Band 6.0 · Lần này: Band 6.5');
+  // Item 1073: another year is named, and the day is Vietnam's.
+  assert.equal(seenAt(t, '2027-01-01T00:10:00+07:00')?.priorDate, '04/12/2026');
+  assert.equal(seenAt(t, '2027-01-01T00:40:00+07:00', '2026-12-31T17:30:00Z')?.priorDate, '01/01');
+  assert.equal(seenAt(t, '2026-12-31T23:40:00+07:00', '2026-12-31T16:30:00Z')?.priorDate, '31/12');
   assert.equal(/tiến bộ/i.test(ok?.text || ''), false);
 
   // Current not ready -> null

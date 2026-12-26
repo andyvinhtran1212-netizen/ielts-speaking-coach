@@ -1,24 +1,12 @@
 // Pure helpers for `/tests/mock/result` next-step and prior-sitting comparison
 // (MOCK-RESULT-NEXT-1 / D-098 #60). Zero backend/DB/AI assumptions.
 
-import { formatVnDate } from './account-model.mjs';
 import { latestReleasedOverall } from './home-metrics.mjs';
 import { SKILL_HUB_HREFS, SKILL_LABELS } from './skill-hub-model.mjs';
+import { formatVnDay } from './writing-assignment-deadline.mjs';
 
 /** Fixed IELTS TRF tie-break order: Listening -> Reading -> Writing -> Speaking. */
 export const MOCK_SKILL_ORDER = Object.freeze(['listening', 'reading', 'writing', 'speaking']);
-
-/**
- * dd/mm in Vietnam time, or null for missing/invalid timestamps.
- * @param {string | null | undefined} iso
- * @returns {string | null}
- */
-export function formatVnDayMonth(iso) {
-  const full = formatVnDate(iso);
-  if (!full) return null;
-  const parts = full.split('/');
-  return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : null;
-}
 
 /**
  * @param {unknown} value
@@ -149,7 +137,7 @@ export function priorMockComparison({
   const priorTitle = typeof prior.title === 'string' && prior.title.trim()
     ? prior.title.trim()
     : 'Bài thi thử';
-  const priorDate = formatVnDayMonth(prior.released_at);
+  const priorDate = formatVnDay(prior.released_at) || null;
   const priorMeta = priorDate ? `${priorTitle}, ${priorDate}` : priorTitle;
   const priorBandText = prior.overall.toFixed(1);
   const currentBandText = currentBand.toFixed(1);

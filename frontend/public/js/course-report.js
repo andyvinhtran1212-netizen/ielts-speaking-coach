@@ -146,13 +146,18 @@ const NEXT_LABEL = {
   completed: 'Đã hoàn thành một lượt',
 };
 
+const vnYear = (d) => d.toLocaleString('en', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric' });
+
+/** Giờ Việt Nam; thêm năm khi khác năm nay, cùng luật với lib/writing-assignment-deadline.mjs. */
 function historyDate(value) {
   if (!value) return '—';
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return '—';
+  // vi-VN không có năm thì in "20-11", có năm thì "20/11/2026": đưa về một dấu.
   return d.toLocaleString('vi-VN', {
-    day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
-  });
+    timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+    ...(vnYear(d) === vnYear(new Date(Date.now())) ? {} : { year: 'numeric' }),
+  }).replaceAll('-', '/');
 }
 
 /**

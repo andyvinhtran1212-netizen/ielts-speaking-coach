@@ -8,6 +8,7 @@
 import { enrollHref } from './commerce-model.mjs';
 import { courseLabel } from './course-label.mjs';
 import { normalizeClassAssignment } from './my-class-model.mjs';
+import { formatVnDay } from './writing-assignment-deadline.mjs';
 
 const STATES = new Set(['learning', 'first_day', 'order_pending', 'no_course']);
 const BANNERS = new Set(['expiring', 'expired', 'out_of_credits', 'credits_upcoming']);
@@ -398,7 +399,7 @@ export function creditsUpcomingCopy(credits) {
  * banners (TODAY-ACCESS-RENEW-1 / D-273). Returns `null` when `'access'` is in
  * `degraded` or `banner` is not an expiry banner.
  */
-export function accessBannerView(today) {
+export function accessBannerView(today, nowMs = Date.now()) {
   if (!today || today.degraded?.has('access')) return null;
   if (today.banner !== 'expiring' && today.banner !== 'expired') return null;
 
@@ -440,7 +441,7 @@ export function accessBannerView(today) {
   const primary = sorted[0];
   const extraCount = sorted.length - 1;
   const more = extraCount > 0 ? ` và ${extraCount} khoá khác` : '';
-  const date = vnDayMonthCopy(primary.expiresAt);
+  const date = formatVnDay(textOf(primary.expiresAt), nowMs);
   const label = courseLabel(primary.title, { capital: true });
 
   let headline;
