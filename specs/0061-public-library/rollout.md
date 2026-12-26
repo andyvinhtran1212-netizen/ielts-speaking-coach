@@ -23,7 +23,7 @@ Máy cloud hiện không vào được staging: bước xem staging ghi "chờ a
 ## Production
 
 - Chỉ qua PR `staging → main` (`docs/STAGING_FIRST_RELEASE_FLOW.md`); migration 400 lên production cần anh Andy gõ duyệt, chạy dưới khoá advisory trước khi mã phụ thuộc lên.
-- Nhập nội dung production cần một thay đổi riêng được duyệt (script từ chối project khác staging); không thuộc spec này.
+- Nhập nội dung production được phép theo từng lô sau khi anh Andy đã xem trên staging và gõ một dòng duyệt nêu lô đó (Amendment 3). Script nhập hiện có vẫn từ chối project khác staging; lô lên web thật đi bằng gói SQL đã soát (mục 1114).
 - Kiểm sau khi lên: `/library` 200 khi chưa đăng nhập; một URL Grammar cũ cùng mã HTTP; `/grammar/<c>/khong-co` 404; header CSP chỉ ở route Speaking.
 
 ## Rollback and repair

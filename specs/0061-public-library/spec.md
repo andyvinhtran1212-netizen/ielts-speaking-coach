@@ -82,14 +82,14 @@ Nguồn 549 đề (gói mục 2.2): thư mục `incoming/` của project riêng 
 - Renderer sơ đồ câu Grammar (GOI-11 G11-T33 / GRAMMARFIG-0084); viết mới bài Grammar/Vocabulary; đổi slug hay metadata Grammar (G13-B04 đổi `title` frontmatter sau T14 PR (a)).
 - Mục sidebar "Thư viện công khai" của admin (G09); thanh học viên (G03/G07); các trang `/vocabulary/hub|practice|exam|learn|sets|study` (G07).
 - Ghi vào `ielts-pipeline` hay `ielts.db`; gọi AI trả phí để đặt tiêu đề, gán chủ đề hay viết nội dung.
-- Chạy script nhập trên production (cần thay đổi riêng được duyệt).
+- Nhập lên production mà không có dòng duyệt riêng của anh Andy cho đúng lô đó. Một lô được phép khi anh đã xem trên staging và gõ một dòng nêu lô; dòng đó là chữ ký duyệt cho cả lô (Amendment 3).
 
 ## Users and journeys
 
 - **Khách chưa đăng nhập:** mở `/library`, lọc 549 đề Writing, đọc ba bài và nhật ký khác biệt, xem đề Speaking và nghe câu trả lời mẫu, đọc Grammar/Vocabulary; thấy một lối sang khoá học.
 - **Học viên đã đăng nhập (kể cả tài khoản chưa có mã, `is_active=false`):** như khách, cộng dấu đã đọc/đã lưu, cột "Của bạn", lưu từ vào sổ từ (khi sổ từ bật cho họ), nút "Viết đề này"/"Luyện nói đề này" khi có khoá còn lượt.
-- **Admin:** nhập nội dung bằng script trên staging, xem tình trạng đăng và đăng/gỡ ở `/admin/library`.
-- **Người duyệt nội dung (anh Andy hoặc người được giao):** ký `review.by/at` trong manifest, xem danh sách `W_BAND_NEAR`.
+- **Admin:** nhập nội dung bằng script trên staging, xem tình trạng đăng và đăng/gỡ ở `/admin/library`, nhập và duyệt bài mẫu ngay trên trang `/admin/library`.
+- **Người duyệt nội dung (anh Andy hoặc người được giao):** ký `review.by/at` trong manifest hoặc gõ một dòng duyệt cho cả lô, xem danh sách `W_BAND_NEAR`.
 
 ## Requirements
 
@@ -124,7 +124,7 @@ Kiến thức Writing
 Đề Speaking
 
 - **FR-030:** Danh sách lọc theo Part (Tất cả/1/2/3), một chủ đề, công tắc "Chỉ đề có video trả lời mẫu" và ô tìm 300 ms; URL `part`, `chude`, `video`, `q`; các bộ lọc kết hợp "và"; nhóm theo chủ đề, trong nhóm xếp Part 1 → 2 → 3 rồi theo tên; nhóm rỗng sau lọc ẩn cả tiêu đề.
-- **FR-031:** Tình trạng video luôn bằng chữ: "Có video trả lời mẫu" kèm thời lượng, hoặc "Chưa có video" kèm "câu trả lời mẫu dạng audio" hay "dạng chữ"; đề chưa có câu trả lời mẫu nào thì không lên kệ; web chỉ hiển thị câu trả lời mẫu do repo VIDEO MAKING giao, không tạo và không sửa nội dung.
+- **FR-031:** Tình trạng video luôn bằng chữ: "Có video trả lời mẫu" kèm thời lượng, hoặc "Chưa có video" kèm "câu trả lời mẫu dạng audio" hay "dạng chữ"; đề chưa có câu trả lời mẫu nào thì không lên kệ; câu trả lời mẫu đến từ repo VIDEO MAKING hoặc do người quản trị cung cấp (nhập theo lô hoặc trên trang Thư viện); web không tự tạo nội dung và không tự sửa chữ được giao.
 - **FR-032:** Trang đề nhúng video YouTube qua `youtube-nocookie.com` và đọc vị trí qua YouTube IFrame API để tô câu; video máy chủ riêng dùng `<video>` và nhớ vị trí theo đề trong trình duyệt; không tự phát ở cả hai nguồn.
 - **FR-033:** Câu đang phát là câu có mốc bắt đầu lớn nhất không vượt thời điểm hiện tại; bấm câu thì tua tới mốc và phát; video lỗi thì mốc thành chữ thường không bấm được; không có video thì mục 2 thành "Câu trả lời mẫu" với audio thu gọn (không audio thì bỏ mốc); không bao giờ có khung video trống.
 - **FR-034:** "Từ vựng đáng học" được đánh dấu nền nhạt + gạch đôi, "Cấu trúc đáng học" gạch liền, luôn có số và nhãn chữ ở lề; câu trả lời mẫu không gắn band.
@@ -267,7 +267,7 @@ Gói mục 10 (giữ số câu của gói) cộng câu mới phát hiện khi so
 | 12 | Thẻ "Kệ và bài nổi bật" và "SEO" của `/admin/library` có làm đợt đầu? | Để đợt sau; đợt đầu ba thẻ Writing, Speaking, Lô nhập | Không dựng |
 | 13 | T19: người thực thi tự đặt `approved` cho 19 bộ, hay anh xem bảng rà trước? | Đã làm theo đề xuất ở #2360 (tự duyệt, bảng rà trong PR); anh chỉ cần xác nhận | Tự duyệt; xuất bản sau T18 |
 | 14 | Kiến thức nền: đường dẫn, vị trí kệ, sitemap | Đã chốt theo GOI-13: kệ thứ sáu `/library/background`, vào sitemap; G06 chỉ giữ mảng kệ (FR-063) | Không dựng |
-| N1 | Ai ký `review.by/at` cho 530 bộ đang `needs_review` (nguồn đã có `review_status="revised_20261017"`)? | Anh Andy ký một lần cho cả lô sau khi xem mẫu ngẫu nhiên 20 bộ trong `w-band-near-549.csv`; người thực thi ghi `review.by='andy'`, `review.at`=ngày anh trả lời, trong PR nội dung trước T18. Lý do: nguồn đã được rà ngày 17/10, ký từng bộ không thêm giá trị. | T18 chỉ nhập `publish:false` cho các bộ chưa ký; chỉ xuất bản 19 bộ `approved` |
+| N1 | Ai ký `review.by/at` cho 530 bộ đang `needs_review` (nguồn đã có `review_status="revised_20261017"`)? | **Đã đóng bằng Amendment 3 (26/12/2026):** anh Andy xem từng lô trên staging rồi gõ một dòng nêu lô; dòng đó là chữ ký duyệt cho cả lô. Chữ ký theo từng lô anh đã xem; **không** có nghĩa 530 bộ đều đã được ký. | Đóng (Amendment 3) |
 | N2 | Chủ đề cho kệ Speaking: `library_topics.shelf` chỉ nhận `writing` hoặc `speaking`, mà 14 chủ đề hiện là `writing` và 210 đề Speaking chưa có `topic_slug` | Dùng chung một bộ chủ đề cho hai kệ: đổi cột thành `shelves text[]` (`{writing,speaking}`), thêm chủ đề riêng Speaking khi cần; gán `topic_slug` cho 210 đề trong một PR nội dung kiểu T04 | Migration dùng `shelves text[]`; đề Speaking chưa gán chủ đề nằm nhóm "Chủ đề khác" |
 | N3 | Số migration | Một file `400_public_library.sql` (+ rollback), PR T02 thêm hàng `400 … present` vào `register.tsv` cùng file migration; 401–419 để dành sửa sau | Như đề xuất |
 | N4 | Writing guides công khai lấy `content_type in ('knowledge','tip')`; số bài đã xuất bản chưa đếm (gói ghi CHƯA KIỂM) | Người thực thi chạy truy vấn chỉ đọc trên staging khi làm T11 (cần quyền đọc DB staging theo quy trình máy anh Andy) và ghi vào PR | T11 vẫn làm; kệ rỗng hiện trạng thái rỗng |
