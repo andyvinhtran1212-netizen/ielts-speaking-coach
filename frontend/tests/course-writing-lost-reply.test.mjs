@@ -425,3 +425,97 @@ test('submitRevision() called twice concurrently sends only one POST and stays d
   assert.equal(x.srv.posts, 1);
   x.w.dispose();
 });
+
+const openLab = async (post) => {
+  const x = await make({ post });
+  x.srv.lab = { revision_done: false, max_revision_items: 6 };
+  save(x.srv, { answers: { E1: 'a', E2: 'b' } });
+  await x.w.load('b');
+  return x;
+};
+const revise = (s, b) => {
+  s.sub = { ...s.sub, items: s.sub.items.map((g) => ({
+    ...g, revision: b.answers[g.qid] ? { answer: b.answers[g.qid] } : null })) };
+  s.lab = { ...s.lab, revision_done: true };
+  return { items: s.sub.items, total: 2, clean: 2 };
+};
+
+for (const lost of [false, true]) {
+  test(`typed while the rewrite is graded is kept (${lost ? 'lost reply' : 'normal reply'})`, async () => {
+    let W;
+    const x = await openLab((s, b) => {
+      const r = revise(s, b);
+      W.writeRevision('E1', 'aa more <b>');
+      W.writeRevision('E2', 'new');
+      if (lost) throw net();
+      return r;
+    });
+    W = x.w;
+    W.writeRevision('E1', ' aa ');
+    const o = await W.submitRevision();
+    assert.equal(o.revised, true);
+    assert.equal(o.unsent, true);
+    assert.deepEqual(W.unsentItems.map((i) => [i.qid, i.text]), [['E1', 'aa more <b>'], ['E2', 'new']]);
+    const html = W.renderUnsentNotice();
+    assert.match(html, /Lượt viết lại đã chốt/);
+    assert.match(html, /Câu 1 \(viết lại\):/);
+    assert.match(html, /aa more &lt;b&gt;/);
+    await W.load('b');
+    assert.equal(W.unsentItems.length, 2);
+    W.dispose();
+  });
+}
+
+test('nothing typed after sending the rewrite: no notice', async () => {
+  const x = await openLab(revise);
+  x.w.writeRevision('E1', ' aa ');
+  assert.deepEqual(await x.w.submitRevision(), { revised: true });
+  assert.equal(x.w.renderUnsentNotice(), '');
+  x.w.dispose();
+});
+
+test('another device sent its rewrite first: this one is kept', async () => {
+  const x = await openLab((s) => { revise(s, { answers: { E1: 'other' } }); throw http(409, {}); });
+  x.w.writeRevision('E1', 'mine');
+  const o = await x.w.submitRevision().catch((e) => e);
+  assert.equal(o.recovered, true);
+  assert.equal(x.w.unsentItems[0].text, 'mine');
+  x.w.dispose();
+});
+
+test('the rewrite notice keeps what the first round had put aside', async () => {
+  let W;
+  const x = await openLab((s, b) => { const r = revise(s, b); W.writeRevision('E1', 'late'); return r; });
+  W = x.w;
+  x.storage.setItem(unsentKey(draftKey('b', 'u', 'it')), JSON.stringify({
+    source: 'submit', items: [{ qid: 'E1', index: 1, text: 'first round' }] }));
+  await W.load('b');
+  W.writeRevision('E1', 'sent');
+  await W.submitRevision();
+  assert.deepEqual(W.unsentItems.map((i) => i.text), ['first round', 'late']);
+  W.dispose();
+});
+
+test('a recovered submit carries the next step, waiting for the ledger', async () => {
+  const x = await make({
+    post: (s, b) => { save(s, b); s.in_flight = true; s.onWait = () => { s.in_flight = false; s.next = 'retry_full'; }; throw net(); },
+    get: (s) => ({ item_id: 'it', attempt_no: 1, questions: QS, submitted: !!s.sub, submission: s.sub,
+      in_flight: s.in_flight, next_action: s.next || null }),
+  });
+  fill(x.w);
+  const o = await x.w.submit();
+  assert.equal(o.recovered, true);
+  assert.equal(x.w.course.next_action, 'retry_full');
+  assert.equal(x.waits.length, 1);
+  x.w.dispose();
+});
+
+test('ledger never closes: the graded paper is still shown', async () => {
+  const x = await make({ post: (s, b) => { save(s, b); s.in_flight = true; throw net(); } });
+  fill(x.w);
+  const o = await x.w.submit();
+  assert.equal(o.recovered, true);
+  assert.equal(x.w.course, null);
+  assert.deepEqual(x.waits, [3000, 3000]);
+  x.w.dispose();
+});

@@ -281,6 +281,8 @@ describe('COURSE-WRITING-LOST-REPLY-1 (Mục 785) page behavior', () => {
     expect(document.getElementById('cw-unsent-wrap')).toBeNull();
     const unsentKeysAfter = Object.keys(window.localStorage).filter((k) => k.startsWith('cwunsent:'));
     expect(unsentKeysAfter.length).toBe(0);
+    const doneEl = document.getElementById('cx-done')?.querySelector('.cw-done') || document.getElementById('cx-done');
+    expect(document.activeElement).toBe(doneEl);
   });
 
   it('handles revision submit gradingFailed and unsure -> recheck recovery', async () => {
@@ -412,5 +414,76 @@ describe('COURSE-WRITING-LOST-REPLY-1 (Mục 785) page behavior', () => {
     expect(document.querySelector('textarea.cw-write')).not.toBeNull();
     expect(document.getElementById('cw-bar')).not.toBeNull();
     expect(document.activeElement?.id).toBe('cw-stale');
+  });
+
+  it('keeps late revision typing across grading and moves focus to .cw-done on "Đã xem" (Mục 795)', async () => {
+    let done = false;
+    let resolveRevise: ((value: unknown) => void) | undefined;
+    const submittedState = (revised: boolean) => baseWriting({
+      submitted: true,
+      submission: {
+        total: 1,
+        clean: revised ? 1 : 0,
+        items: [{
+          qid: 'S06-Q01',
+          answer: 'Old',
+          ok: revised,
+          score: revised ? 9 : 5,
+          feedback: { status: revised ? 'ok' : 'revise', errors: [] },
+          ...(revised ? { revision: { answer: 'First revision' } } : {}),
+        }],
+      },
+      sentence_lab: {
+        kind: 'sentence_lab_v1',
+        revision_done: revised,
+        revision_open: true,
+        max_revision_items: 6,
+      },
+    });
+
+    mountCourse({
+      getWriting: () => submittedState(done),
+      postRevise: () => new Promise((resolve) => { resolveRevise = resolve; }),
+    });
+
+    await waitFor(() => expect(document.querySelector('textarea.cw-revise')).not.toBeNull());
+    const textarea = document.querySelector('textarea.cw-revise') as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: 'First revision' } });
+    fireEvent.click(document.getElementById('cw-revise-submit')!);
+    await waitFor(() => expect(typeof resolveRevise).toBe('function'));
+
+    // Student types more while the revision is being graded.
+    fireEvent.input(textarea, { target: { value: 'First revision with extra polish' } });
+
+    await act(async () => {
+      done = true;
+      resolveRevise!({
+        total: 1,
+        clean: 1,
+        items: [{
+          qid: 'S06-Q01',
+          answer: 'Old',
+          ok: true,
+          score: 9,
+          feedback: { status: 'ok', errors: [] },
+          revision: { answer: 'First revision' },
+        }],
+      });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(document.getElementById('cw-unsent-wrap')).not.toBeNull());
+    expect(document.getElementById('cw-unsent-wrap')?.textContent).toContain('First revision with extra polish');
+    expect(document.getElementById('cw-unsent-wrap')?.textContent).toContain('(viết lại)');
+
+    const dismissBtn = document.getElementById('cw-unsent-dismiss') as HTMLButtonElement;
+    dismissBtn.focus();
+    fireEvent.click(dismissBtn);
+
+    expect(document.getElementById('cw-unsent-wrap')).toBeNull();
+    const resultLine = document.getElementById('cx-done')?.querySelector('.cw-done');
+    expect(resultLine).not.toBeNull();
+    expect(document.activeElement).toBe(resultLine);
+    expect(resultLine?.getAttribute('tabindex')).toBe('-1');
   });
 });

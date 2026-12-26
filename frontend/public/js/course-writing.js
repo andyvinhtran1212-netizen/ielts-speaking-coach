@@ -98,6 +98,9 @@ export const FRESH_MS = 60000;
 /** Đọc lại sau một lượt nộp mất phản hồi: các quãng chờ khi máy chủ còn đang chấm. */
 export const CHECK_DELAYS_MS = [3000, 5000, 8000, 10000, 15000, 20000, 30000, 30000];
 
+/** Bài đã có trong tay, chỉ còn chờ ghi sổ: chờ ngắn rồi hiện bài. */
+export const LEDGER_WAITS = 2;
+
 /**
  * Lời từ chối RÕ: máy chủ đã trả lời và không nhận bài. Mọi lỗi khác (rớt mạng,
  * 408, 409, 5xx của cổng) đều có thể xảy ra SAU khi bài đã được lưu.
@@ -471,6 +474,22 @@ export function createWriting({
     return out;
   };
 
+  /** Chữ viết lại khác bản máy chủ đã nhận: gõ thêm lúc đang chấm, hoặc máy khác gửi trước. */
+  const collectUnsentRevision = (items) => {
+    const sent = new Map((items || []).map((g) => [g.qid, String(g.revision?.answer || '').trim()]));
+    return Object.entries(revision)
+      .filter(([qid, text]) => String(text || '').trim() && String(text).trim() !== (sent.get(qid) || ''))
+      .map(([qid, text]) => ({ qid, index: qids().indexOf(qid) + 1, text: String(text), revised: true }));
+  };
+
+  /** Cất chữ viết lại chưa được chấm, giữ phần cất từ lượt nộp nếu học viên chưa bấm "Đã xem". */
+  function closeRevision(items) {
+    const late = collectUnsentRevision(items);
+    revision = {};
+    const kept = (unsentState || loadUnsentState())?.items || [];
+    return late.length ? persistUnsent([...kept.filter((it) => !it.revised), ...late], 'revise') : false;
+  }
+
   function persistUnsent(items, source) {
     if (!items.length) return false;
     unsentState = { source, items };
@@ -489,7 +508,7 @@ export function createWriting({
 
   function adopt(r) {
     submitted = true;
-    submission = r.submission;
+    submission = r.next_action ? { ...r.submission, course: { next_action: r.next_action } } : r.submission;
     questions = r.questions || questions;
     lab = r.sentence_lab || lab;
     unsure = null;
@@ -509,6 +528,7 @@ export function createWriting({
   async function settle(kind, { again = false, initialSawGrading = false } = {}) {
     const seen = epoch;
     let failed = 0;
+    let ledgerWaits = 0;
     let sawGrading = initialSawGrading || !!(unsure && unsure.sawGrading);
     // Rớt mạng thì máy chủ có thể vừa mới nhận bài, chưa kịp ghi "đang chấm":
     // phải nghe "chưa có" hai lần. Đã có mã lỗi thì lượt ấy xong rồi, một lần đủ.
@@ -524,13 +544,22 @@ export function createWriting({
         if (onStale) onStale('attempt', { unsent: true });
         return { stale: true };
       } else if (kind === 'submit' ? r.submitted : r.sentence_lab?.revision_done) {
+        // Bài đã lưu nhưng máy chủ còn đang ghi sổ: chờ thêm để biết bước tiếp theo.
+        if (kind === 'submit' && r.in_flight && ledgerWaits < LEDGER_WAITS) {
+          ledgerWaits += 1;
+          sawGrading = true;
+          if (onChecking) onChecking({ grading: true });
+          await wait(CHECK_DELAYS_MS[0]);
+          if (disposed || seen !== epoch) return { stale: true };
+          continue;
+        }
         if (kind === 'submit') return adopt(r);
-        revision = {};
+        const unsent = closeRevision(r.submission?.items);
         unsure = null;
         lab = r.sentence_lab;
         questions = r.questions || questions;
         submission = { ...(submission || {}), ...(r.submission || {}) };
-        return { revised: true, recovered: true };
+        return { revised: true, recovered: true, ...(unsent ? { unsent } : {}) };
       } else if (!r.in_flight) {
         absent -= 1;
         if (absent < 1) {
@@ -1014,9 +1043,11 @@ export function createWriting({
       if (!unsentState || !unsentState.items.length) return '';
       const heading = unsentState.source === 'reload'
         ? 'Chữ còn lưu trên máy này khác bản đã nộp và không được chấm.'
+        : unsentState.items.some((it) => it.revised)
+          ? 'Lượt viết lại đã chốt. Chữ dưới đây không nằm trong bản đã gửi nên không được chấm.'
         : 'Đây là bản đã chấm. Chữ bạn viết thêm sau khi bấm nộp không nằm trong bản này.';
       const rows = unsentState.items.map((it) => (
-        `<li data-qid="${esc(it.qid)}"><strong>Câu ${it.index || ''}:</strong> <span>${esc(it.text)}</span></li>`
+        `<li data-qid="${esc(it.qid)}"><strong>Câu ${it.index || ''}${it.revised ? ' (viết lại)' : ''}:</strong> <span>${esc(it.text)}</span></li>`
       )).join('');
       return `<div id="cw-unsent-wrap">
         <p class="cw-clash cw-stale" id="cw-stale" role="alert" tabindex="-1">${heading}</p>
@@ -1078,14 +1109,15 @@ export function createWriting({
       // POST thành công = lượt viết lại ĐÃ CHỐT ở máy chủ. Dựng trạng thái từ
       // chính phản hồi ấy trước; lượt đọc lại sau chỉ để lấy đáp án tham khảo
       // theo đề. Đọc hỏng không được biến một lượt đã chốt thành "chưa gửi".
-      revision = {};
+      const unsent = closeRevision(Array.isArray(r?.items) ? r.items
+        : Object.entries(answers).map(([qid, answer]) => ({ qid, revision: { answer } })));
       lab = { ...lab, revision_done: true };
       if (r && Array.isArray(r.items)) {
         submission = { ...(submission || {}), items: r.items,
           total: r.total ?? submission?.total, clean: r.clean ?? submission?.clean };
       }
       try { await refreshState(); } catch (e) { /* đã có bản chấm từ POST */ }
-      return { revised: true };
+      return { revised: true, ...(unsent ? { unsent } : {}) };
     },
 
     /** Màn VIẾT. */
