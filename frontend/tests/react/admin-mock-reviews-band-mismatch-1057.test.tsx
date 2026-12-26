@@ -75,6 +75,7 @@ describe('release dialog', () => {
     const dialog = await openRelease(13);
     expect(await within(dialog).findByText('Học viên 4: Speaking chốt 6.0, bài chấm 7.0')).toBeTruthy();
     expect(within(dialog).getAllByRole('listitem')).toHaveLength(1);
+    expect(dialog.querySelector('p ul')).toBeNull();
     expect((within(dialog).getByRole('button', { name: 'Xác nhận công bố' }) as HTMLButtonElement).disabled).toBe(false);
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Rà lại' }));
