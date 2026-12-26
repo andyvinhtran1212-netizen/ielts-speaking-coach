@@ -2079,7 +2079,7 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
         ).data or []
     except Exception as exc:  # noqa: BLE001
         logger.error("[writing-reaper] candidate query failed: %s", exc)
-        return summary
+        return {**summary, "read_failed": True}
 
     summary["candidates"] = len(candidates)
     for job in candidates:
@@ -2731,68 +2731,16 @@ def is_mock_blind_grading_active(essay: dict, *, now: Optional[datetime] = None)
     return is_mock_blind_trial_active(now=now)
 
 
-_BLIND_BAND_MENTION_RE = None
-
-
 def _strip_band_claims(text: object, *, empty_fallback: str = "") -> str:
     """Remove sentences/lines containing numeric AI band scores while keeping qualitative notes."""
-    global _BLIND_BAND_MENTION_RE
-    if not isinstance(text, str) or not text.strip():
-        return empty_fallback
-    import re
-    from services.gemini_writing_grader import MISSING_IMAGE_CAVEAT_MARKER, summary_flags_missing_image
-    from services.writing_band_consistency import _SENTENCE_START, _WARNING, _as_sentence, _without_stale_claim
+    from services.writing_band_consistency import strip_band_claims_text
 
-    if _BLIND_BAND_MENTION_RE is None:
-        _BLIND_BAND_MENTION_RE = re.compile(
-            r"(?:\b(?:ielts\s*)?(?:overall\s*)?(?:band|score|điểm(?:\s*số)?)\s*(?:score\s*)?"
-            r"(?:is|are|was|were|around|at|of|là|đạt|khoảng|tầm|=|:|\s){0,3}\s*[0-9](?:\.[05])?\b"
-            r"|\b[0-9](?:\.[05])?\s*/\s*9(?:\.0)?\b)",
-            re.IGNORECASE,
-        )
-
-    body = text.strip()
-    leading = []
-    while summary_flags_missing_image(body):
-        body = body.lstrip()[len(_WARNING):]
-        marker = body.index(MISSING_IMAGE_CAVEAT_MARKER)
-        start = max(
-            (match.end() for match in _SENTENCE_START.finditer(body[:marker])), default=0
-        )
-        if body[:start].strip():
-            leading.append(_as_sentence(body[:start]))
-        marker_end = marker + len(MISSING_IMAGE_CAVEAT_MARKER)
-        end = re.search(r"[.!?](?:\s|$)|[\r\n]", body[marker_end:])
-        body = body[marker_end + end.end():].lstrip() if end else ""
-    body = " ".join(part for part in [*leading, body] if part)
-
-    def _clean_line(line: str) -> str:
-        parts = [s for s in re.split(r"(?<=[.!?])[ \t]+", line) if s.strip()]
-        kept: list[str] = []
-        changed = False
-        for sentence in parts:
-            cleaned = _without_stale_claim(sentence, -1.0)
-            if cleaned is None or not cleaned.strip():
-                changed = True
-                continue
-            if _BLIND_BAND_MENTION_RE.search(cleaned):
-                changed = True
-                continue
-            if cleaned.strip() != sentence.strip():
-                changed = True
-            kept.append(cleaned.strip())
-        if not changed:
-            return line
-        return " ".join(kept)
-
-    paragraphs = re.split(r"\r?\n[ \t]*\r?\n", body)
-    cleaned_paragraphs: list[str] = []
-    for paragraph in paragraphs:
-        lines = re.split(r"\r?\n", paragraph)
-        cleaned_lines = [c for c in (_clean_line(ln) for ln in lines) if c.strip()]
-        if cleaned_lines:
-            cleaned_paragraphs.append("\n".join(cleaned_lines))
-    return "\n\n".join(cleaned_paragraphs) if cleaned_paragraphs else empty_fallback
+    return strip_band_claims_text(
+        text,
+        empty_fallback=empty_fallback,
+        keep_caveat=False,
+        keep_target_advice=False,
+    )
 
 
 def _redact_summary_text(summary: object) -> str:
@@ -2802,22 +2750,13 @@ def _redact_summary_text(summary: object) -> str:
 
 def _redact_prose_tree(value: object) -> object:
     """Recursively strip AI band claims from nested criterion/summary strings."""
-    if isinstance(value, str):
-        return _strip_band_claims(value, empty_fallback="")
-    if isinstance(value, list):
-        out = []
-        for item in value:
-            redacted = _redact_prose_tree(item)
-            if isinstance(redacted, str) and not redacted.strip():
-                continue
-            out.append(redacted)
-        return out
-    if isinstance(value, dict):
-        return {
-            key: (None if key == "bandScore" else _redact_prose_tree(val))
-            for key, val in value.items()
-        }
-    return value
+    from services.writing_band_consistency import strip_prose_tree
+
+    return strip_prose_tree(
+        value,
+        strip_fn=lambda s: _strip_band_claims(s, empty_fallback=""),
+        null_keys=("bandScore",),
+    )
 
 
 def _redact_feedback_scores(feedback: dict) -> dict:
@@ -3154,7 +3093,7 @@ def upsert_grade_rating(*, essay_id: str, rating: int, note: str, rated_by: str)
     payload = {
         "essay_id":         essay_id,
         "feedback_version": run["version"],
-        "grading_model":    run.get("model_used") or "gemini-2.5-pro",
+        "grading_model":    run.get("model_used") or "unknown",
         "analysis_level":   essay.get("analysis_level"),
         "grading_tier":     essay.get("grading_tier"),
         "rating":           rating,
@@ -3174,21 +3113,55 @@ def upsert_grade_rating(*, essay_id: str, rating: int, note: str, rated_by: str)
     return (r.data or [payload])[0]
 
 
-def grade_rating_summary() -> list[dict]:
+_GRADE_RATING_SUMMARY_PAGE_SIZE = 1000
+
+
+def grade_rating_summary(days: int | None = None) -> list[dict]:
     """Aggregate ratings by grading model — the upgrade-factoring view:
-    [{grading_model, n, avg_rating}], best-effort, computed in Python so it
-    works without a Postgres view/RPC."""
+    [{grading_model, n, avg_rating}], computed in Python so it works without a
+    Postgres view/RPC.
+
+    When ``days`` is given, filters ``rated_at >= now - days`` (upsert overwrites
+    ``rated_at`` on re-rate of the same (essay, version), so the window reflects
+    the latest rating timestamp). Raises HTTP 503 with code
+    ``grade_ratings_unavailable`` on read failure."""
+    cutoff = (
+        (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        if days is not None
+        else None
+    )
+    rows: list[dict] = []
+    start = 0
     try:
-        r = (
-            supabase_admin.table("writing_grade_ratings")
-            .select("grading_model, rating")
-            .execute()
-        )
+        while True:
+            query = (
+                supabase_admin.table("writing_grade_ratings")
+                .select("id, grading_model, rating")
+            )
+            if cutoff is not None:
+                query = query.gte("rated_at", cutoff)
+            page = (
+                query.order("id")
+                .range(start, start + _GRADE_RATING_SUMMARY_PAGE_SIZE - 1)
+                .execute()
+                .data
+            ) or []
+            rows.extend(page)
+            if len(page) < _GRADE_RATING_SUMMARY_PAGE_SIZE:
+                break
+            start += _GRADE_RATING_SUMMARY_PAGE_SIZE
     except Exception as exc:  # noqa: BLE001
-        logger.warning("[grade-rating] summary read failed: %s", exc)
-        return []
+        logger.error("[grade-rating] summary read failed: %s", type(exc).__name__)
+        raise HTTPException(
+            503,
+            detail={
+                "error_code": "grade_ratings_unavailable",
+                "code": "grade_ratings_unavailable",
+                "message": "Chưa đọc được bảng đánh giá.",
+            },
+        ) from None
     by_model: dict[str, list[int]] = {}
-    for row in (r.data or []):
+    for row in rows:
         by_model.setdefault(row["grading_model"], []).append(row["rating"])
     return [
         {"grading_model": m, "n": len(rs), "avg_rating": round(sum(rs) / len(rs), 2)}

@@ -10,6 +10,8 @@ vi.mock('@/lib/site-info', async () => {
     getFallbackContactEmail: vi.fn(async () => AVER_FALLBACK_CONTACT_EMAIL),
   };
 });
+vi.mock('@/components/ui/shell/site-operator-footer-slot', () => ({ SiteOperatorFooterSlot: () => null }));
+vi.mock('@/app/(public-v2)/contact/contact-operator-section', () => ({ ContactOperatorSection: () => null }));
 
 import AboutPage, { metadata as aboutMeta } from '@/app/(public-v2)/about/page';
 import ContactPage, { metadata as contactMeta } from '@/app/(public-v2)/contact/page';
@@ -225,6 +227,18 @@ it('/terms#hoan-tien shows the approved refund wording in 4.1, 4.2 and 7.1', () 
   expect(container.textContent ?? '').toContain('Bản tạm, đang chờ duyệt pháp lý.');
 });
 
+// AGE-18-ONLINE (D-336): clause 2.5 states the 18+ rule for online courses,
+// verbatim from chu-18-tuoi-20261220.md (sha 79340aaf), approved 21/12.
+it('/terms clause 2.5 shows the approved 18+ wording after 2.4, without renumbering', () => {
+  const { container } = render(<TermsPage />);
+  const article = container.querySelector('#dieu-2')?.textContent ?? '';
+  expect(article).toContain('2.5');
+  expect(article).toContain('Độ tuổi người học.');
+  expect(article).toContain('Khoá học online hiện chỉ dành cho người học từ đủ 18 tuổi trở lên. Điều này không áp dụng cho khoá của lớp offline (mục 2.4).');
+  expect(article.indexOf('2.4')).toBeLessThan(article.indexOf('2.5'));
+  expect(container.querySelector('#dieu-4')?.textContent ?? '').toContain('4.1');
+});
+
 // ORDER-SOURCE-UTM-1 (D-306): clause 1.4 of /privacy carries the approved
 // usage-data and 13-month retention wording verbatim.
 it('/privacy clause 1.4 shows the approved usage-data and 13-month retention wording', () => {
@@ -239,15 +253,20 @@ it('/privacy clause 1.4 shows the approved usage-data and 13-month retention wor
   expect(container.textContent ?? '').toContain('Bản tạm, đang chờ duyệt pháp lý.');
 });
 
-// PRIVACY-4-2-RETENTION-COPY-1 (D-336 câu 5): clause 4.2 of /privacy carries
-// the approved 10-year anonymised transaction-record retention wording verbatim.
-it('/privacy clause 4.2 shows the approved account deletion and 10-year retention wording', () => {
+// PRIVACY-42-HOLD-1 (D-425): the 4.2 wording from 1a6be042e (D-336 câu 5) may
+// reach prod only after its 3 conditions; the 23/12 release is cut from
+// staging, so clause 4.2 of /privacy is back to a title-only clause like the
+// other clauses still being written. The wording is kept in PR text for later.
+it('/privacy clause 4.2 is title-only, like the other clauses without wording yet', () => {
   const { container } = render(<PrivacyPage />);
-  const retention = container.querySelector('#dieu-4')?.textContent ?? '';
-  expect(retention).toContain('4.2');
-  expect(retention).toContain('Thông tin tài khoản');
-  expect(retention).toContain(
-    'Khi bạn xoá tài khoản, chúng tôi xoá tên, email, ảnh đại diện, số điện thoại, thông tin đăng nhập và thư thông báo của bạn, cùng bài làm, bản ghi âm, nhận xét và ghi chú của bạn. Đơn đăng ký và lịch sử xử lý đơn, quyền học và sổ lượt chấm được giữ 10 năm làm chứng từ, gắn với một mã tài khoản đã ẩn danh, không còn tên hay email của bạn.',
+  const clauses = Array.from(container.querySelectorAll('#dieu-4 li'));
+  const clause42 = clauses.find((li) => li.querySelector('span')?.textContent === '4.2');
+  expect(clause42?.querySelector('p')?.textContent).toBe('Thông tin tài khoản.');
+  expect(container.textContent ?? '').not.toContain('giữ 10 năm làm chứng từ');
+  // 4.1 next to it keeps its wording.
+  const clause41 = clauses.find((li) => li.querySelector('span')?.textContent === '4.1');
+  expect(clause41?.querySelector('p')?.textContent).toBe(
+    'Bài viết và bản ghi âm. Bản ghi âm Speaking giữ tối đa 60 ngày kể từ lúc nộp rồi xoá. Bài làm: giữ 45 ngày sau khi khoá hết hạn.',
   );
   // The whole page is still marked as a draft until legal review.
   expect(container.textContent ?? '').toContain('Bản tạm, đang chờ duyệt pháp lý.');

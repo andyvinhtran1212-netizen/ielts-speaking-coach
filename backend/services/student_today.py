@@ -105,7 +105,7 @@ def _visible_assignments_for(user_id: str, account_name: str, now: datetime,
 
     Today may reconcile the class ledger under FR-078. With `read_only`,
     existing hand-ins are reflected in the reply without updating the ledger."""
-    from routers.class_student import _student_for_user, _visible_assignments
+    from routers.class_student import _due_sort_key, _student_for_user, _visible_assignments, _visible_writing_gives
     from services.class_membership_service import active_cohort_ids_for_student
     from database import supabase_admin
 
@@ -113,13 +113,15 @@ def _visible_assignments_for(user_id: str, account_name: str, now: datetime,
     if not student:
         return False, [], False
     cohort_ids = active_cohort_ids_for_student(supabase_admin, student)
+    # Writing given to the learner personally belongs to no class.
+    personal, personal_stale = _visible_writing_gives(student["id"], None, now)
     if not cohort_ids:
-        return False, [], False
+        return False, sorted(personal, key=_due_sort_key), personal_stale
     options = {"reconcile_student_only": True} if reconcile_student_only else {}
     if read_only:
         options = {"read_only": True}
     rows, stale = _visible_assignments(student, now, cohort_ids, **options)
-    return True, rows, bool(stale)
+    return True, sorted([*rows, *personal], key=_due_sort_key), bool(stale or personal_stale)
 
 
 def build_assigned(rows: List[Dict[str, Any]], now: datetime) -> Dict[str, Any]:
@@ -169,7 +171,7 @@ _RESUME_SOURCES = (
     # (kind, table, extra columns)
     ("speaking", "sessions", "part, mode"),
     ("reading", "reading_test_attempts", "test_id, class_assignment_item_id"),
-    ("listening", "listening_test_attempts", "test_id, class_assignment_item_id"),
+    ("listening", "listening_test_attempts", "test_id, class_assignment_item_id, scoring_policy"),
     ("dictation", "dictation_attempts", "test_id, section_num, class_assignment_item_id"),
 )
 
@@ -195,7 +197,77 @@ def _reading_codes(sb, ids: List[str]) -> Dict[str, str]:
     return {str(r["id"]): str(r["test_id"]) for r in rows if r.get("test_id")}
 
 
+# Programmes whose forms run on /listening/programmes/form/<id>: the ones the
+# Listening library lists (`_PROGRAMME_COPY`, routers/listening/student_fulltest.py;
+# a test keeps the two equal).
+_FORM_PROGRAMMES = frozenset({
+    "general-listening-practice", "ielts-listening-practice", "ielts-80-days-listening",
+})
+
+
+def _listening_titles_and_forms(sb, ids: List[str]) -> Tuple[Dict[str, str], frozenset]:
+    """Titles, plus which of these tests are programme forms, in one read."""
+    if not ids:
+        return {}, frozenset()
+    rows = (sb.table("listening_tests").select("id, title, programme_id").in_("id", ids)
+            .execute()).data or []
+    return ({str(r["id"]): r.get("title") or "" for r in rows},
+            frozenset(str(r["id"]) for r in rows if r.get("programme_id") in _FORM_PROGRAMMES))
+
+
+def _listening_resume_href(row: Dict[str, Any], test_id: str, scope: Dict[str, str],
+                           form_ids: frozenset) -> str:
+    """A standalone programme attempt resumes in the programme form, as
+    /listening/overview links it: the exam player cannot open it. `report_only`
+    alone does not make a form (Black Eye papers use it too), so any other or
+    unclassified test keeps the launcher."""
+    if row.get("scoring_policy") == "report_only" and not scope and test_id in form_ids:
+        return f"/listening/programmes/form/{test_id}"
+    return _launch("listening_test", id=test_id, **scope)
+
+
+def _student_ids(sb, user_id: str) -> List[str]:
+    return [str(r["id"]) for r in (
+        sb.table("students").select("id").eq("user_id", user_id).execute().data or [])]
+
+
+def _writing_draft(sb, user_id: str) -> Optional[Tuple[Optional[datetime], Dict[str, Any]]]:
+    """The newest unsubmitted Writing draft as (updated_at, the skill hub's
+    resume row). Submit deletes the draft row (routers/writing_student), so a
+    row with words is unsubmitted."""
+    student_ids = _student_ids(sb, user_id)
+    if not student_ids:
+        return None
+    rows = (
+        sb.table("writing_drafts").select("assignment_id, word_count, updated_at")
+        .in_("student_id", student_ids).gt("word_count", 0)
+        .order("updated_at", desc=True).limit(1).execute()
+    ).data or []
+    if not rows or not rows[0].get("assignment_id"):
+        return None
+    draft = rows[0]
+    assignment_id = str(draft["assignment_id"])
+    title = "Bản nháp Writing"
+    assignment = (sb.table("writing_assignments").select("id, prompt_id, status")
+                  .eq("id", assignment_id).limit(1)
+                  .execute()).data or []
+    if not assignment or assignment[0].get("status") in ("submitted", "graded", "delivered"):
+        return None
+    prompt_id = assignment[0].get("prompt_id")
+    if prompt_id:
+        prompt = (sb.table("writing_prompts").select("title, task_type").eq("id", prompt_id)
+                  .limit(1).execute()).data or []
+        if prompt:
+            title = prompt[0].get("title") or _TASK_LABELS.get(prompt[0].get("task_type"), title)
+    updated = _parse_ts(draft.get("updated_at"))
+    href = f"/writing/dashboard?{urlencode({'view': 'all', 'assignment_id': assignment_id})}"
+    return updated, {"kind": "writing", "title": title, "state": "draft", "href": href,
+                     "updated_at": _iso(updated) if updated else None}
+
+
 def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
+    from services.reading_deadline import drop_expired_reading
+
     items: List[Dict[str, Any]] = []
     for kind, table, extra in _RESUME_SOURCES:
         q = (
@@ -207,11 +279,16 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
         )
         if table in _RESUME_HAS_SITTING_ID:
             q = q.is_("sitting_id", "null")
+        # Fetch extra Reading candidates before dropping past-deadline attempts so
+        # newer expired rows do not crowd out an older still-open attempt (#433).
+        fetch_limit = RESUME_LIMIT * 3 if kind == "reading" else RESUME_LIMIT
         rows = (
             q.order("started_at", desc=True)
-            .limit(RESUME_LIMIT)
+            .limit(fetch_limit)
             .execute()
         ).data or []
+        if kind == "reading":
+            rows = drop_expired_reading(sb, rows, now)
         if kind == "speaking":
             for r in rows:
                 part = r.get("part")
@@ -221,7 +298,8 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
             continue
         tests_table = "reading_tests" if kind == "reading" else "listening_tests"
         test_ids = sorted({str(r["test_id"]) for r in rows if r.get("test_id")})
-        titles = _titles(sb, tests_table, test_ids)
+        titles, form_ids = (_listening_titles_and_forms(sb, test_ids) if kind == "listening"
+                            else (_titles(sb, tests_table, test_ids), frozenset()))
         # reading_test_attempts.test_id is the reading_tests row UUID, but the
         # reading player resolves ?test_id= against reading_tests.test_id (the
         # public code, mig 086), as class_student's start route does.
@@ -243,13 +321,20 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
                     continue  # no live paper to resume into: never a 404 link
                 href = _launch("reading_exam", test_id=code, **scope)
             elif kind == "listening":
-                href = _launch("listening_test", id=test_id, **scope)
+                href = _listening_resume_href(r, test_id, scope, form_ids)
             else:
                 query = {"test_id": test_id}
                 if r.get("section_num"):
                     query["section"] = str(r["section_num"])
                 href = _launch("listening_dictation", **query, **scope)
             items.append(_resume_item(kind, title, r, href))
+    # D-153: the newest assigned Writing draft. A failed read raises like the
+    # sources above, so the whole part is `degraded` (FR-026).
+    draft = _writing_draft(sb, user_id)
+    if draft:
+        updated, row = draft
+        items.append({"kind": row["kind"], "title": row["title"], "progress": None,
+                      "href": row["href"], "expires_at": None, "_started": updated})
     items.sort(key=lambda item: item.pop("_started") or datetime.min.replace(tzinfo=timezone.utc),
                reverse=True)
     return items[:RESUME_LIMIT]
@@ -828,7 +913,202 @@ def derive_banner(state: str, access: List[Dict[str, Any]], credits: Optional[Di
 
 # "course_state" (D-337 HOLD): a failed lesson/progress read must reach the UI,
 # so an empty day is never claimed while the course outline is unknown.
-_DEGRADABLE = ("assigned", "resume", "goal", "new_results", "access", "course_state")
+_DEGRADABLE = ("assigned", "resume", "goal", "new_results", "access", "course_state", "returning")
+
+# TODAY-RETURNING-1 (D-235): read the most frequent study-day sources first so
+# regular learners short-circuit in <= 3 queries.
+_RETURNING_PRIORITY_ORDER: Tuple[str, ...] = (
+    "sessions",
+    "listening_test_attempts",
+    "reading_test_attempts",
+    "course_lesson_progress",
+    "quiz_sessions",
+    "flashcard_review_log",
+    "user_vocabulary",
+    "vocabulary_exercise_attempts",
+    "article_views",
+    "listening_attempts",
+    "dictation_sessions",
+    "vocab_unit_attempts",
+    "writing_self_practice_sessions",
+    "mock_exam_sittings",
+)
+_RETURNING_LOOKBACK_DAYS = 180
+_RETURNING_MIN_DAYS_AWAY = 7
+
+
+def _returning_sources() -> List[Tuple[str, str]]:
+    from services import study_day
+
+    by_table = {table: ts_col for table, ts_col in study_day.STUDY_USER_SOURCES}
+    ordered: List[Tuple[str, str]] = []
+    seen: set[str] = set()
+    for table in _RETURNING_PRIORITY_ORDER:
+        if table in by_table and table not in seen:
+            ordered.append((table, by_table[table]))
+            seen.add(table)
+    for table, ts_col in study_day.STUDY_USER_SOURCES:
+        if table not in seen:
+            ordered.append((table, ts_col))
+            seen.add(table)
+    return ordered
+
+
+def _returning_select_cols(table: str, ts_col: str) -> str:
+    if table == "sessions":
+        return f"id, {ts_col}, sitting_id, part, status, last_accessed_at, audio_purged_at, content_purged_at"
+    if table in ("reading_test_attempts", "listening_test_attempts"):
+        return f"id, user_id, test_id, {ts_col}, sitting_id, status, class_assignment_item_id"
+    if table == "writing_self_practice_sessions":
+        return f"id, {ts_col}, essay_id"
+    return ts_col
+
+
+def _capture_pending(skill: str, row: Dict[str, Any]) -> bool:
+    """True when viewing review would return 409 waiting for confidence capture.
+
+    Only called once after confirming the learner is returning (7..180d away),
+    so regular learners never run this check. Fails closed (omits link) on error.
+    """
+    from services import mock_correction_service
+
+    try:
+        return bool(mock_correction_service.capture_required_envelope(skill, row, []))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[today] returning %s capture check failed: %s", skill, exc.__class__.__name__)
+        return True
+
+
+def _speaking_hidden(user_id: Optional[str], row: Dict[str, Any], now: Optional[datetime]) -> bool:
+    """True when a completed Speaking session is hidden by retention policy.
+
+    Only called once after confirming the learner is returning (7..180d away),
+    so regular learners never run this lookup. Fails closed (omits link) on error.
+    """
+    from services import retention, retention_policy
+
+    try:
+        ref_now = now or datetime.now(timezone.utc)
+        window = retention_policy.content_window(user_id, ref_now) if user_id else retention_policy.DEFAULT_WINDOW
+        return bool(retention.is_hidden(row, ref_now, retention.RetentionPolicy(window=window)))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[today] returning speaking retention check failed: %s", exc.__class__.__name__)
+        return True
+
+
+def _returning_last(
+    table: str,
+    row: Dict[str, Any],
+    *,
+    user_id: Optional[str] = None,
+    now: Optional[datetime] = None,
+) -> Optional[Dict[str, Any]]:
+    if table == "sessions":
+        if row.get("sitting_id") is not None or not row.get("id"):
+            return None
+        part = row.get("part")
+        link = (
+            f"/result?{urlencode({'id': str(row['id'])})}"
+            if row.get("status") == "completed" and not _speaking_hidden(user_id, row, now)
+            else None
+        )
+        return {
+            "skill": "speaking",
+            "title": f"Speaking Part {part}" if part else "Speaking",
+            "review_href": link,
+        }
+    if table == "reading_test_attempts":
+        if row.get("sitting_id") is not None or not row.get("id"):
+            return None
+        link = (
+            review_href("reading", row["id"], None)
+            if row.get("status") == "submitted" and not _capture_pending("reading", row)
+            else None
+        )
+        return {
+            "skill": "reading",
+            "title": "Bài Reading",
+            "review_href": link,
+        }
+    if table == "listening_test_attempts":
+        if row.get("sitting_id") is not None or not row.get("id"):
+            return None
+        link = (
+            review_href("listening", row["id"], None)
+            if row.get("status") == "submitted" and not _capture_pending("listening", row)
+            else None
+        )
+        return {
+            "skill": "listening",
+            "title": "Bài Listening",
+            "review_href": link,
+        }
+    if table == "writing_self_practice_sessions":
+        essay_id = row.get("essay_id")
+        if not essay_id:
+            return None
+        return {
+            "skill": "writing",
+            "title": "Bài viết tự luyện",
+            "review_href": f"/writing/result?{urlencode({'essay_id': str(essay_id)})}",
+        }
+    return None
+
+
+def build_returning(sb: Any, user_id: str, now: datetime) -> Optional[Dict[str, Any]]:
+    """TODAY-RETURNING-1 (D-235): return ``{days_away, last_day, last}`` when
+    the caller's latest activity across ``study_day.STUDY_USER_SOURCES`` is
+    7..180 VN days ago; ``None`` for recent or inactive-180d learners."""
+    from services import study_day
+
+    today_vn = study_day.vn_today(now)
+    recent_cutoff = study_day.vn_day_start_utc(now - timedelta(days=_RETURNING_MIN_DAYS_AWAY - 1))
+    window_cutoff = study_day.vn_day_start_utc(now - timedelta(days=_RETURNING_LOOKBACK_DAYS))
+    cutoff_iso = _iso(window_cutoff)
+
+    best: Optional[Tuple[datetime, date, str, Dict[str, Any]]] = None
+    for table, ts_col in _returning_sources():
+        try:
+            rows = (
+                sb.table(table)
+                .select(_returning_select_cols(table, ts_col))
+                .eq("user_id", user_id)
+                .gte(ts_col, cutoff_iso)
+                .order(ts_col, desc=True)
+                .limit(1)
+                .execute()
+            ).data or []
+        except Exception as exc:
+            if study_day.is_missing_relation_error(exc):
+                continue
+            raise
+        if not rows:
+            continue
+        row = rows[0]
+        ts = study_day.parse_utc(row.get(ts_col))
+        if ts is None:
+            continue
+        if ts >= recent_cutoff:
+            return None
+        row_day = study_day.vn_day(ts)
+        if row_day is None:
+            continue
+        if (today_vn - row_day).days < _RETURNING_MIN_DAYS_AWAY:
+            return None
+        if best is None or ts > best[0]:
+            best = (ts, row_day, table, row)
+
+    if best is None:
+        return None
+    _, best_day, best_table, best_row = best
+    days_away = (today_vn - best_day).days
+    if days_away < _RETURNING_MIN_DAYS_AWAY:
+        return None
+    return {
+        "days_away": days_away,
+        "last_day": best_day.isoformat(),
+        "last": _returning_last(best_table, best_row, user_id=user_id, now=now),
+    }
 
 
 async def get_resume_view(make_sb: Callable[[], Any], user_id: str, *, active: bool) -> Dict[str, Any]:
@@ -864,6 +1144,7 @@ async def get_today_concurrent(
             "repeat_error": lambda: _run_with_today_context(
                 make_sb(), now, lambda: _safe_repeat_error(user_id),
             ),
+            "returning": lambda: build_returning(make_sb(), user_id, now),
         })
     outcomes = await asyncio.gather(*(asyncio.to_thread(fn) for fn in parts.values()),
                                     return_exceptions=True)
@@ -928,6 +1209,7 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
             "new_results": [],
             "new_results_cursor": None,
             "repeat_error": None,
+            "returning": None,
             "trial_today_left": _trial_today_left_for(user_id) if state == "no_course" else None,
             "open_surveys": [],
             "mock_exams": [],
@@ -960,6 +1242,7 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
         "new_results": new["new_results"],
         "new_results_cursor": new["new_results_cursor"],
         "repeat_error": results.get("repeat_error") if isinstance(results.get("repeat_error"), dict) else None,
+        "returning": take("returning", None),
         "trial_today_left": _trial_today_left_for(user_id) if state == "no_course" else None,
         "open_surveys": _open_surveys_for(user_id),
         "mock_exams": _mock_exams_for(user_id),

@@ -647,7 +647,7 @@ test('ADMIN-ORDERS-7DAY-CARD-1: buildSevenDayCardView formats 4 blocks and isola
       learning_start: null,
       learning_start_error: true,
       channels: null,
-      channels_note: 'chưa có sự kiện, chờ H10/mục 280',
+      channels_note: 'thẻ này chưa tính nguồn khách.',
     },
   });
   assert.equal(view.title, '7 ngày qua');
@@ -658,7 +658,22 @@ test('ADMIN-ORDERS-7DAY-CARD-1: buildSevenDayCardView formats 4 blocks and isola
   assert.equal(view.funnel.priorLine, 'Xác nhận trong 7 ngày (đơn tạo trước): 2');
   assert.equal(view.waitTime.kind, 'ready');
   assert.match(view.waitTime.statsLine, /Trung vị: 20 giờ/);
-  assert.match(view.waitTime.definition, /event report_transfer đầu tiên/);
+  assert.equal(
+    view.waitTime.definition,
+    'Tính theo giờ lịch, từ lần đầu học viên báo đã chuyển khoản trong cửa sổ đến lúc xác nhận, hoặc đến hiện tại nếu đơn còn mở.',
+  );
+  assert.doesNotMatch(view.waitTime.definition, /report_transfer|event/);
   assert.equal(view.learningStart.kind, 'error');
-  assert.match(view.channelsNote, /chưa có sự kiện, chờ H10\/mục 280/);
+  assert.equal(view.channelsNote, 'Kênh: thẻ này chưa tính nguồn khách.');
+  assert.doesNotMatch(view.channelsNote, /H10|mục 280|chưa có dữ liệu|Kênh: Kênh/);
+});
+
+test('ADMIN-ORDERS-7DAY-COPY-1: channel note fallback is plain and never doubles the prefix', () => {
+  const base = { days: 7, start_day: '2026-12-15', end_day: '2026-12-21', channels: null };
+  for (const channels_note of [undefined, null, '', '   ']) {
+    const view = buildSevenDayCardView({ window_summary: { ...base, channels_note } });
+    assert.equal(view.channelsNote, 'Kênh: thẻ này chưa tính nguồn khách.');
+  }
+  const fromBackend = buildSevenDayCardView({ window_summary: { ...base, channels_note: 'thẻ này chưa tính nguồn khách.' } });
+  assert.equal(fromBackend.channelsNote, 'Kênh: thẻ này chưa tính nguồn khách.');
 });

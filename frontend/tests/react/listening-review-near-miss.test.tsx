@@ -17,10 +17,13 @@ vi.mock('@/components/ui/shell/learner-sections', () => ({
 
 import { ListeningReviewWorkspace } from '@/app/(authed-listening-review)/listening/review/listening-review-workspace';
 
+const FORM_ID = '11111111-1111-4111-8111-111111111111';
+
 function buildPayload(overrides: Record<string, unknown> = {}) {
   return {
     attempt_id: 'attempt-near-miss',
     test_id: 'ILR-LIS-NM01',
+    form_id: FORM_ID,
     title: 'Listening Near-Miss Review',
     status: 'submitted',
     preview: false,
@@ -82,9 +85,12 @@ describe('ListeningReviewWorkspace near-miss spelling UI (D-105)', () => {
     const summaryContainer = summary.closest('.lr-near-miss-summary') as HTMLElement;
     expect(summaryContainer).toBeTruthy();
 
+    // D-399 changed this link on purpose: it opens this paper's dictation at
+    // the near-miss section instead of the generic dictation hub.
     const dictationLink = within(summaryContainer).getByRole('link', { name: /Luyện chép chính tả/ });
-    expect(dictationLink.getAttribute('href')).toBe('/listening/dictation');
-    expect(liveHrefMock).toHaveBeenCalledWith({ href: '/listening/dictation', today: null });
+    expect(dictationLink.getAttribute('href')).toBe(
+      `/core-player/launch?surface=listening_dictation&test_id=${FORM_ID}&section=1`);
+    expect(liveHrefMock).toHaveBeenCalledWith({ href: '/listening/dictation/session', today: null });
 
     for (const qNum of [1, 2]) {
       const card = view.container.querySelector(`#listening-review-q-${qNum}`) as HTMLElement;
@@ -159,5 +165,63 @@ describe('ListeningReviewWorkspace near-miss spelling UI (D-105)', () => {
     await screen.findByText(/XEM TRƯỚC/);
     expect(view.container.querySelector('.lr-near-miss-summary')).toBeNull();
     expect(view.container.querySelector('.lr-card__near-miss')).toBeNull();
+  });
+
+  describe('LIS-REVIEW-DICTATION-LINK-1 (D-399): dictation link target', () => {
+    // q1 (S1) and q2/q3 (S2) are near-misses; q4 (S2) is a different word.
+    const twoSections = (sectionOf: (q: number) => unknown, extra: Record<string, unknown> = {}) => buildPayload({
+      sections: [
+        { section_num: 1, title: 'Part 1', transcript: 'One.' },
+        { section_num: 2, title: 'Part 2', transcript: 'Two.' },
+      ],
+      review: [
+        { q_num: 1, correct: false, user_answer: 'apple', expected: 'apples', question_type: 'dictation_gap_fill', section: sectionOf(1) },
+        { q_num: 2, correct: false, user_answer: 'form', expected: 'from', question_type: 'dictation_gap_fill', section: sectionOf(2) },
+        { q_num: 3, correct: false, user_answer: 'adress', expected: 'address', question_type: 'dictation_gap_fill', section: sectionOf(3) },
+        { q_num: 4, correct: false, user_answer: 'banana', expected: 'orange', question_type: 'dictation_gap_fill', section: sectionOf(4) },
+      ],
+      ...extra,
+    });
+
+    async function linkFor(search: string, payload: Record<string, unknown>) {
+      window.history.replaceState(null, '', `/listening/review?attempt_id=attempt-near-miss&${search}`);
+      getWith.mockImplementation(async (path: string) => (path.includes('/review') ? payload : { items: [] }));
+      render(<ListeningReviewWorkspace />);
+      const summary = await screen.findByText(/câu viết gần giống đáp án/);
+      return within(summary.closest('.lr-near-miss-summary') as HTMLElement).queryByRole('link', { name: /Luyện chép chính tả/ });
+    }
+
+    it('opens the section with the most near-misses (section=2)', async () => {
+      const link = await linkFor('from=full', twoSections((q) => (q === 1 ? '1' : '2')));
+      expect(link?.getAttribute('href')).toBe(
+        `/core-player/launch?surface=listening_dictation&test_id=${FORM_ID}&section=2`);
+    });
+
+    it('takes the smaller section on a tie', async () => {
+      const link = await linkFor('from=mini', twoSections((q) => (q === 2 ? '2' : '1')));
+      expect(link?.getAttribute('href')).toBe(
+        `/core-player/launch?surface=listening_dictation&test_id=${FORM_ID}&section=1`);
+    });
+
+    it.each(['mock', 'my-class'])('shows no link from=%s', async (from) => {
+      expect(await linkFor(`from=${from}`, twoSections(() => '1'))).toBeNull();
+    });
+
+    it('shows no link when the review has no paper id', async () => {
+      expect(await linkFor('from=full', twoSections(() => '1', { form_id: null }))).toBeNull();
+    });
+
+    it('drops section when it is not a section of this paper', async () => {
+      const link = await linkFor('from=full', twoSections(() => 'abc'));
+      expect(link?.getAttribute('href')).toBe(`/core-player/launch?surface=listening_dictation&test_id=${FORM_ID}`);
+      cleanup();
+      const missing = await linkFor('from=full', twoSections(() => '7'));
+      expect(missing?.getAttribute('href')).toBe(`/core-player/launch?surface=listening_dictation&test_id=${FORM_ID}`);
+    });
+
+    it('shows no link when the dictation session route is not live', async () => {
+      liveHrefMock.mockReturnValue(null);
+      expect(await linkFor('from=full', twoSections(() => '1'))).toBeNull();
+    });
   });
 });

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 import { PracticeReadingText, type PracticeSupport, type PracticeEvidence, type EvidenceSelection } from './practice-reading-text';
@@ -13,6 +13,7 @@ import { clearLearnerTabDraftAccount, createLearnerTabDrafts, type TabDraft } fr
 import { fetchNextReadingPractice, type NextReadingPracticeLink } from '@/lib/next-library-item.mjs';
 import {
   answerForQuestion,
+  isEnglishOnlyExplanation,
   normalizeReadingCheck,
   normalizeReadingDetail,
   readingDetailPath,
@@ -23,12 +24,12 @@ import { readingTopicLabel } from '@/lib/reading-topic-label.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
 
-type Library = 'vocab' | 'skill';
-type Option = { label: string; text: string };
-type Question = { qNum: number; type: string; prompt: string; options: Option[]; skillTag: string | null; subSkill: string | null };
-type GlossaryEntry = { term: string; definition: string; ipa: string | null; pos: string | null; example: string | null; synonyms: string | string[]; aliases: string[] };
-type GrammarPoint = { point: string; example: string | null; analysis: string | null; review: string | null; tip: string | null };
-type Detail = {
+export type Library = 'vocab' | 'skill';
+export type Option = { label: string; text: string };
+export type Question = { qNum: number; type: string; prompt: string; options: Option[]; skillTag: string | null; subSkill: string | null };
+export type GlossaryEntry = { term: string; definition: string; ipa: string | null; pos: string | null; example: string | null; synonyms: string | string[]; aliases: string[] };
+export type GrammarPoint = { point: string; example: string | null; analysis: string | null; review: string | null; tip: string | null };
+export type Detail = {
   id: string | null;
   slug: string;
   title: string;
@@ -46,9 +47,9 @@ type Detail = {
   questions: Question[];
   practiceSupport: PracticeSupport | null;
 };
-type CheckResult = { qNum: number; correct: boolean; expected: string; explanation: string | null; skillTag: string | null; evidence: PracticeEvidence | null };
+export type CheckResult = { qNum: number; correct: boolean; expected: string; explanation: string | null; skillTag: string | null; evidence: PracticeEvidence | null };
 type ReadingDraft = { answers: Record<string, string> };
-type ContextLink = { requestTerm: string; unitSlug: string; title: string; rationale: string; level: string };
+export type ContextLink = { requestTerm: string; unitSlug: string; title: string; rationale: string; level: string };
 type DialogState =
   | { kind: 'glossary'; entry: GlossaryEntry }
   | { kind: 'image'; src: string; alt: string }
@@ -64,7 +65,7 @@ type NextPracticeState =
   | { status: 'ready'; item: NextReadingPracticeLink | null }
   | { status: 'error' };
 
-const DIFFICULTY_LABEL: Record<string, string> = {
+export const DIFFICULTY_LABEL: Record<string, string> = {
   foundation: 'Foundation', intermediate: 'Intermediate', advanced: 'Advanced',
 };
 const SKILL_LABEL: Record<string, string> = {
@@ -72,6 +73,13 @@ const SKILL_LABEL: Record<string, string> = {
   inference: 'Inference', vocabulary_in_context: 'Vocab in context',
   reference_cohesion: 'Reference / cohesion', writer_view_TFNG: "Writer's view (T/F/NG)",
 };
+
+// D-432: a wrong answer names the skill in learner words; an unknown tag is
+// shown as it came.
+export function skillLabel(tag: string): string {
+  // Own-key check without Object.hasOwn, which Safari 15.0–15.3 lacks.
+  return Object.prototype.hasOwnProperty.call(SKILL_LABEL, tag) ? SKILL_LABEL[tag] : tag;
+}
 
 function messageFor(library: Library, kind: 'empty' | 'error') {
   if (kind === 'empty') return library === 'vocab'
@@ -94,8 +102,40 @@ function statusOf(caught: unknown) {
     : 0;
 }
 
-export function ReadingDetail({ library, slug, embedded = false }: { library: Library; slug: string; embedded?: boolean }) {
+/**
+ * The last account seen by this page. A learner-tree switch remounts the page
+ * when another account signs in; it keeps this ABOVE the switch so the page
+ * still clears the previous account's tab draft and warns about unsaved work.
+ */
+export type ReadingAccountMemory = { previous: string | null; confirmed: string | null };
+export const ReadingAccountMemoryContext = createContext<ReadingAccountMemory | null>(null);
+
+export type ReadingDetailStateProps = {
+  kind: 'loading' | 'empty' | 'error';
+  message: string;
+  backHref?: string;
+  backLabel?: string;
+  /** Asks for the reading again without leaving the page. */
+  onRetry?: () => void;
+};
+export type ReadingWorkspaceProps = {
+  accountKey: string | null;
+  getAccountId(): string | null;
+  detail: NonNullable<Detail>;
+  library: Library;
+  version: string;
+  warnUnsavedOnMount: boolean;
+};
+/** What draws the page; loading, drafts, checking and account safety stay in this file. */
+export type ReadingDetailViews = {
+  State: ComponentType<ReadingDetailStateProps>;
+  CambridgeDenied: ComponentType<{ backHref: string; backLabel: string }>;
+  Workspace: ComponentType<ReadingWorkspaceProps>;
+};
+
+export function ReadingDetail({ library, slug, views = CLASSIC_VIEWS }: { library: Library; slug: string; views?: ReadingDetailViews }) {
   const { status, user } = useAuth();
+  const memory = useContext(ReadingAccountMemoryContext);
   const accountKey = status === 'signed-in' && user?.id ? user.id : null;
   const [returnState, setReturnState] = useState<'active' | 'checking'>('active');
   const [returnGeneration, setReturnGeneration] = useState(0);
@@ -105,12 +145,12 @@ export function ReadingDetail({ library, slug, embedded = false }: { library: Li
   authAccount.current = accountKey;
   const currentAccount = useRef(accountKey);
   currentAccount.current = returnState === 'active' ? accountKey : null;
-  const previousAccount = useRef(accountKey);
+  const previousAccount = useRef(memory ? memory.previous : accountKey);
   const libraryRef = useRef(library);
   libraryRef.current = library;
   const slugRef = useRef(slug);
   slugRef.current = slug;
-  const [confirmedAccount, setConfirmedAccount] = useState<string | null>(accountKey);
+  const [confirmedAccount, setConfirmedAccount] = useState<string | null>(memory?.confirmed ?? accountKey);
   const [signedOutSinceConfirm, setSignedOutSinceConfirm] = useState(false);
   const [accountSwitchScope, setAccountSwitchScope] = useState<string | null>(null);
   const [returnScope, setReturnScope] = useState<string | null>(null);
@@ -150,8 +190,12 @@ export function ReadingDetail({ library, slug, embedded = false }: { library: Li
       clearLearnerTabDraftAccount(previousAccount.current);
     }
     previousAccount.current = accountKey;
+    if (memory) {
+      memory.previous = accountKey;
+      if (accountKey) memory.confirmed = accountKey;
+    }
     setReturnState('active');
-  }, [accountKey, status]);
+  }, [accountKey, memory, status]);
   useEffect(() => {
     if (library !== 'vocab') return undefined;
     let disposed = false;
@@ -204,15 +248,15 @@ export function ReadingDetail({ library, slug, embedded = false }: { library: Li
   }, [status]);
   return (
     <>
-      {returnState === 'checking' && <ReadingDetailState embedded={embedded} kind="loading" message="Đang xác nhận tài khoản…" />}
+      {returnState === 'checking' && <views.State kind="loading" message="Đang xác nhận tài khoản…" />}
       <div hidden={returnState === 'checking'} ref={workspaceRef}>
         {returnState === 'active' && <ReadingDetailWorkspace
           accountKey={accountKey}
-          embedded={embedded}
           getAccountId={() => currentAccount.current}
           key={`${accountKey || status}|${library}|${slug}|${returnGeneration}`}
           library={library}
           slug={slug}
+          views={views}
           warnUnsavedOnMount={warnUnsavedOnMount}
         />}
       </div>
@@ -228,14 +272,15 @@ function readingReturnDestination(library: Library, params?: URLSearchParams | n
   };
 }
 
-function ReadingDetailWorkspace({ accountKey, embedded, getAccountId, library, slug, warnUnsavedOnMount }: {
+function ReadingDetailWorkspace({ accountKey, getAccountId, library, slug, views, warnUnsavedOnMount }: {
   accountKey: string | null;
-  embedded: boolean;
   getAccountId(): string | null;
   library: Library;
   slug: string;
+  views: ReadingDetailViews;
   warnUnsavedOnMount: boolean;
 }) {
+  const [attempt, setAttempt] = useState(0);
   const params = useSearchParams();
   const { backHref, backLabel } = readingReturnDestination(library, params);
   const [state, setState] = useState<LoadState>(() => validReadingSlug(slug)
@@ -280,54 +325,49 @@ function ReadingDetailWorkspace({ accountKey, embedded, getAccountId, library, s
       disposed = true;
       controller.abort();
     };
-  }, [accountKey, library, slug]);
+  }, [accountKey, attempt, library, slug]);
 
   if (state.status === 'loading') {
-    return <ReadingDetailState embedded={embedded} kind="loading" message="Đang mở không gian đọc…" />;
+    return <views.State kind="loading" message="Đang mở không gian đọc…" />;
   }
   if (state.status === 'empty') {
-    return <ReadingDetailState embedded={embedded} kind="empty" message={messageFor(library, 'empty')} backHref={backHref} backLabel={backLabel} />;
+    return <views.State kind="empty" message={messageFor(library, 'empty')} backHref={backHref} backLabel={backLabel} />;
   }
   if (state.status === 'error') {
     if (state.cambridgeDenied) {
-      const ShellTag = embedded ? 'div' : 'main';
-      return (
-        <div className="shell">
-          <ShellTag className="rv-shell rv-detail-shell">
-            <CambridgeCohortNotice skill="reading" backHref={backHref} backLabel={backLabel} />
-          </ShellTag>
-        </div>
-      );
+      return <views.CambridgeDenied backHref={backHref} backLabel={backLabel} />;
     }
-    return <ReadingDetailState embedded={embedded} kind="error" message={state.denied ? 'Bạn không có quyền mở bài đọc này.' : messageFor(library, 'error')} backHref={backHref} backLabel={backLabel} />;
+    return <views.State kind="error" message={state.denied ? 'Bạn không có quyền mở bài đọc này.' : messageFor(library, 'error')} backHref={backHref} backLabel={backLabel} onRetry={() => setAttempt((count) => count + 1)} />;
   }
   const version = JSON.stringify([state.detail.id, state.detail.slug, state.detail.bodyMarkdown, state.detail.translationVi, state.detail.questions.map(({ qNum, type, prompt, options }) => ({ qNum, type, prompt, options }))]);
-  return <ReadingWorkspace accountKey={accountKey} embedded={embedded} getAccountId={getAccountId} detail={state.detail} key={version} library={library} version={version} warnUnsavedOnMount={warnUnsavedOnMount} />;
+  return <views.Workspace accountKey={accountKey} getAccountId={getAccountId} detail={state.detail} key={version} library={library} version={version} warnUnsavedOnMount={warnUnsavedOnMount} />;
 }
 
 function ReadingDetailState({
-  embedded,
   kind,
   message,
   backHref = '/reading/vocab',
   backLabel = 'Trở về thư viện Vocab Reading',
-}: {
-  embedded: boolean;
-  kind: 'loading' | 'empty' | 'error';
-  message: string;
-  backHref?: string;
-  backLabel?: string;
-}) {
-  const ShellTag = embedded ? 'div' : 'main';
+}: ReadingDetailStateProps) {
   return (
     <div className="shell">
-      <ShellTag className="rv-shell rv-detail-shell">
+      <main className="rv-shell rv-detail-shell">
         <div className={kind === 'error' ? 'rv-error' : 'rv-empty'} role={kind === 'error' ? 'alert' : 'status'}>
           {message}
           {kind === 'error' && <p><button className="rq-check" onClick={() => window.location.reload()} type="button">Thử lại</button></p>}
           {kind !== 'loading' && <p><a href={backHref}>{backLabel}</a></p>}
         </div>
-      </ShellTag>
+      </main>
+    </div>
+  );
+}
+
+function ReadingCambridgeDenied({ backHref, backLabel }: { backHref: string; backLabel: string }) {
+  return (
+    <div className="shell">
+      <main className="rv-shell rv-detail-shell">
+        <CambridgeCohortNotice skill="reading" backHref={backHref} backLabel={backLabel} />
+      </main>
     </div>
   );
 }
@@ -337,27 +377,19 @@ function skimTimerMinutes(wordCount: number | null | undefined): number {
   return Math.min(3, Math.max(1, Math.ceil(wordCount / 300)));
 }
 
-function formatSkimClock(totalSeconds: number): string {
+export function formatSkimClock(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
   const minutes = Math.floor(safe / 60);
   const seconds = safe % 60;
   return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
-function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library, version, warnUnsavedOnMount }: {
-  accountKey: string | null;
-  embedded: boolean;
-  getAccountId(): string | null;
-  detail: NonNullable<Detail>;
-  library: Library;
-  version: string;
-  warnUnsavedOnMount: boolean;
-}) {
+/** Answers, results, tab draft, skim timer and next reading of one open reading. */
+export function useReadingWorkspace({ accountKey, getAccountId, detail, library, version, warnUnsavedOnMount }: ReadingWorkspaceProps) {
   const warnUnsavedRef = useRef(warnUnsavedOnMount);
   warnUnsavedRef.current = warnUnsavedOnMount;
   const params = useSearchParams();
   const articleRef = useRef<HTMLElement>(null);
-  const [progress, setProgress] = useState(0);
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [results, setResults] = useState<Record<number, CheckResult>>({});
   const [evidenceSelection, setEvidenceSelection] = useState<EvidenceSelection>(null);
@@ -607,7 +639,7 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
   useEffect(() => {
     if (discardFocusGeneration === 0) return;
     const firstControl = questionsAsideRef.current?.querySelector<HTMLElement>(
-      '.rq-card input:not(:disabled), .rq-card select:not(:disabled), .rq-card textarea:not(:disabled), .rq-card button:not(:disabled)',
+      ['input', 'select', 'textarea', 'button'].map((control) => `[id^="rq-card-"] ${control}:not(:disabled)`).join(', '),
     );
     if (firstControl) {
       firstControl.focus();
@@ -615,26 +647,6 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
     }
     draftStatusRef.current?.focus();
   }, [discardFocusGeneration]);
-
-  useEffect(() => {
-    const update = () => {
-      const pane = articleRef.current;
-      const scroller = pane && pane.scrollHeight > pane.clientHeight + 1
-        ? pane
-        : document.documentElement;
-      const max = scroller.scrollHeight - scroller.clientHeight;
-      const top = scroller === document.documentElement ? window.scrollY : scroller.scrollTop;
-      setProgress(max > 0 ? Math.min(100, Math.max(0, top / max * 100)) : 0);
-    };
-    const pane = articleRef.current;
-    window.addEventListener('scroll', update, { passive: true });
-    pane?.addEventListener('scroll', update, { passive: true });
-    update();
-    return () => {
-      window.removeEventListener('scroll', update);
-      pane?.removeEventListener('scroll', update);
-    };
-  }, [detail.slug]);
 
   useEffect(() => {
     document.title = `${detail.title} — Aver Learning`;
@@ -712,22 +724,70 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
     };
   }, [accountKey, allChecked, detail.slug, filterKey, library, nextRetryCount]);
 
+  const hasDraftAnswers = Object.keys(answers).some((number) => !results[Number(number)]);
+  const showDraftBar = library === 'vocab' && draftReady && (draftNotice !== null || hasDraftAnswers);
+  const showDiscardButton = draftNotice === 'restored' || draftNotice === 'unsaved' || hasDraftAnswers;
+  const locateEvidence = (qNum: number, evidence: PracticeEvidence) => {
+    if (skimCollapsed) setSkimCollapsed(false);
+    setEvidenceSelection({ qNum, evidence, generation: (evidenceSelection?.generation || 0) + 1 });
+  };
+  const retryNext = () => setNextRetryCount((count) => count + 1);
+
+  return {
+    allChecked, answers, articleRef, backHref, backLabel, changeAnswer, checkedCount, acceptResult, contextLinks, correct,
+    discardDraft, draftNotice, draftReady, draftStatusRef, evidenceSelection, isCurrent, isSkimmingSkill, locateEvidence,
+    nextState, questionsAsideRef, reopenSkimFromButton, results, retryExercise, retryGeneration, retryNext,
+    showDiscardButton, showDraftBar, skimAnnouncement, skimCollapsed, skimEnabled, skimMinutes, skimRemaining,
+    skimReopenRef, skimToggleRef, toggleSkimMode,
+  };
+}
+
+function useReadingProgress(articleRef: React.RefObject<HTMLElement | null>, slug: string) {
+  const [progress, setProgress] = useState(0);
+  useEffect(() => {
+    const update = () => {
+      const pane = articleRef.current;
+      const scroller = pane && pane.scrollHeight > pane.clientHeight + 1
+        ? pane
+        : document.documentElement;
+      const max = scroller.scrollHeight - scroller.clientHeight;
+      const top = scroller === document.documentElement ? window.scrollY : scroller.scrollTop;
+      setProgress(max > 0 ? Math.min(100, Math.max(0, top / max * 100)) : 0);
+    };
+    const pane = articleRef.current;
+    window.addEventListener('scroll', update, { passive: true });
+    pane?.addEventListener('scroll', update, { passive: true });
+    update();
+    return () => {
+      window.removeEventListener('scroll', update);
+      pane?.removeEventListener('scroll', update);
+    };
+  }, [articleRef, slug]);
+  return progress;
+}
+
+function ReadingWorkspace(props: ReadingWorkspaceProps) {
+  const { detail, library } = props;
+  const {
+    allChecked, answers, articleRef, backHref, backLabel, changeAnswer, acceptResult, contextLinks, correct,
+    discardDraft, draftNotice, draftReady, draftStatusRef, evidenceSelection, isCurrent, isSkimmingSkill, locateEvidence,
+    nextState, questionsAsideRef, reopenSkimFromButton, results, retryExercise, retryGeneration, retryNext,
+    showDiscardButton, showDraftBar, skimAnnouncement, skimCollapsed, skimEnabled, skimMinutes, skimRemaining,
+    skimReopenRef, skimToggleRef, toggleSkimMode,
+  } = useReadingWorkspace(props);
+  const progress = useReadingProgress(articleRef, detail.slug);
+
   const kicker = library === 'vocab' ? 'READING LAB · VOCAB' : 'READING LAB · SKILL PRACTICE';
   const heading = library === 'vocab' ? 'Kiểm tra mức độ hiểu' : 'Luyện đúng kỹ năng';
   const description = library === 'vocab'
     ? 'Trả lời từng câu và nhận phản hồi ngay.'
     : 'Kiểm tra từng câu để nhận phản hồi tức thì.';
 
-  const ShellTag = embedded ? 'div' : 'main';
-  const hasDraftAnswers = Object.keys(answers).some((number) => !results[Number(number)]);
-  const showDraftBar = library === 'vocab' && draftReady && (draftNotice !== null || hasDraftAnswers);
-  const showDiscardButton = draftNotice === 'restored' || draftNotice === 'unsaved' || hasDraftAnswers;
-
   return (
     <>
       <div className="rv-progress" aria-hidden="true"><div className="rv-progress__fill" style={{ width: `${progress}%` }} /></div>
       <div className="shell">
-        <ShellTag className="rv-shell rv-detail-shell">
+        <main className="rv-shell rv-detail-shell">
           <div className={`rv-detail${library === 'skill' ? ' rv-detail--skill' : ''}`}>
             <header className="rv-detail__header">
               <a className="rv-back" href={backHref}><span aria-hidden="true">←</span> {library === 'vocab' ? 'Thư viện Vocab Reading' : 'Luyện theo dạng'}</a>
@@ -820,10 +880,7 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
                       isCurrent={isCurrent}
                       onAnswer={(value) => changeAnswer(question.qNum, value)}
                       onResult={acceptResult}
-                      onLocate={(qNum, evidence) => {
-                        if (skimCollapsed) setSkimCollapsed(false);
-                        setEvidenceSelection({ qNum, evidence, generation: (evidenceSelection?.generation || 0) + 1 });
-                      }}
+                      onLocate={locateEvidence}
                       question={question}
                       slug={detail.slug}
                       sourceSha256={detail.sourceSha256}
@@ -855,7 +912,7 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
                         {nextState.status === 'error' && (
                           <button
                             className="rq-completion__secondary"
-                            onClick={() => setNextRetryCount((count) => count + 1)}
+                            onClick={retryNext}
                             type="button"
                           >
                             Thử tải bài tiếp
@@ -869,13 +926,19 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
               )}
             </div>
           </div>
-        </ShellTag>
+        </main>
       </div>
     </>
   );
 }
 
-function InlineStrong({ value }: { value: string }) {
+const CLASSIC_VIEWS: ReadingDetailViews = {
+  State: ReadingDetailState,
+  CambridgeDenied: ReadingCambridgeDenied,
+  Workspace: ReadingWorkspace,
+};
+
+export function InlineStrong({ value }: { value: string }) {
   return <>{value.split(/(\*\*[^*]+\*\*)/g).map((part, index) => {
     const match = /^\*\*([^*]+)\*\*$/.exec(part);
     return match ? <strong key={index}>{match[1]}</strong> : part;
@@ -992,19 +1055,21 @@ function ReadingDialog({ contextLink, dialog, onClose, suppressFocusRestore = fa
   </div>;
 }
 
-function QuestionCard({ answer, isCurrent, library, lockedResult, number, onAnswer, onResult, onLocate, question, slug, sourceSha256 }: {
+type QuestionCardProps = {
   answer: string;
   isCurrent(): boolean;
   library: Library;
   lockedResult: CheckResult | null;
-  number: number;
   onAnswer(value: string): void;
   onResult(result: CheckResult, submittedAnswer: string): void;
   onLocate(qNum: number, evidence: PracticeEvidence): void;
   question: Question;
   slug: string;
   sourceSha256: string | null;
-}) {
+};
+
+/** Check one answer once, then offer the shared "Báo lỗi" button in `cardRef`. */
+export function useReadingQuestion({ answer, isCurrent, library, lockedResult, onResult, question, slug, sourceSha256 }: Omit<QuestionCardProps, 'onAnswer' | 'onLocate'>) {
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<'failed' | 'stale' | null>(null);
   const lock = useRef(false);
@@ -1053,22 +1118,29 @@ function QuestionCard({ answer, isCurrent, library, lockedResult, number, onAnsw
       if (mounted.current) setChecking(false);
     }
   };
+  return { cardRef, checking, error, submit };
+}
+
+function QuestionCard({ number, onAnswer, onLocate, ...props }: QuestionCardProps & { number: number }) {
+  const { answer, lockedResult, question } = props;
+  const { cardRef, checking, error, submit } = useReadingQuestion(props);
   const disabled = Boolean(lockedResult);
   return <div className="rq-card" id={`rq-card-${question.qNum}`} tabIndex={-1} ref={cardRef}>
     <QuestionPrompt number={number} prompt={question.prompt} />
     <QuestionInput answer={answer} disabled={disabled} onAnswer={onAnswer} question={question} />
     <button className="rq-check" disabled={disabled || checking || !answer.trim()} onClick={() => void submit()} type="button">{checking ? 'Đang kiểm tra…' : lockedResult ? 'Đã kiểm tra' : 'Kiểm tra'}</button>
     {lockedResult && <div className={`rq-feedback ${lockedResult.correct ? 'is-correct' : 'is-incorrect'}`} role="status">
-      {lockedResult.correct ? '✓ Đúng rồi!' : `✗ Chưa đúng${lockedResult.skillTag ? ` — gợi ý kỹ năng: ${lockedResult.skillTag}` : ''}${lockedResult.expected ? `. Đáp án: ${lockedResult.expected}` : ''}`}{lockedResult.explanation ? ` — ${lockedResult.explanation}` : ''}
+      {lockedResult.correct ? '✓ Đúng rồi!' : `✗ Chưa đúng${lockedResult.skillTag ? ` — kỹ năng cần luyện: ${skillLabel(lockedResult.skillTag)}` : ''}${lockedResult.expected ? `. Đáp án: ${lockedResult.expected}` : ''}`}{lockedResult.explanation ? ` — ${isEnglishOnlyExplanation(lockedResult.explanation) ? 'Giải thích (tiếng Anh): ' : ''}${lockedResult.explanation}` : ''}
       {lockedResult.evidence && <button className="rq-evidence" type="button" onClick={() => onLocate(question.qNum, lockedResult.evidence!)}>Xem căn cứ trong bài</button>}
     </div>}
     {error && <div className="rq-feedback is-incorrect" role="alert">{error === 'stale'
       ? <>Bài đọc đã thay đổi. <button className="rq-check" type="button" onClick={() => window.location.reload()}>Tải lại bài</button></>
-      : 'Không kiểm tra được hoặc phản hồi không đúng contract. Bạn có thể thử lại.'}</div>}
+      : 'Không kiểm tra được câu này. Bạn thử lại nhé.'}</div>}
   </div>;
 }
 
-function QuestionPrompt({ number, prompt }: { number: number; prompt: string }) {
+/** Prompts with tables, lists or bold text go through the shared sanitised Markdown renderer. */
+export function useStructuredPrompt(prompt: string) {
   const [html, setHtml] = useState('');
   const structured = /\n|\*\*|^\s*\|/m.test(prompt);
   useEffect(() => {
@@ -1080,6 +1152,11 @@ function QuestionPrompt({ number, prompt }: { number: number; prompt: string }) 
     });
     return () => { disposed = true; };
   }, [prompt, structured]);
+  return { html, structured };
+}
+
+function QuestionPrompt({ number, prompt }: { number: number; prompt: string }) {
+  const { html, structured } = useStructuredPrompt(prompt);
   return <div className={`rq-prompt${structured ? ' rq-prompt--structured' : ''}`}>
     {structured ? <><span className="rq-prompt__number">Câu {number}</span>{html
       ? <div className="md-body" dangerouslySetInnerHTML={{ __html: html }} />
@@ -1088,6 +1165,13 @@ function QuestionPrompt({ number, prompt }: { number: number; prompt: string }) 
   </div>;
 }
 
+/** The fixed choices of the two judgement types; null for every other type. */
+export function fixedChoices(type: string): string[] | null {
+  if (type === 'true_false_not_given') return ['TRUE', 'FALSE', 'NOT GIVEN'];
+  return type === 'yes_no_not_given' ? ['YES', 'NO', 'NOT GIVEN'] : null;
+}
+export const MATCHING_TYPES = ['matching_headings', 'matching_features', 'matching_sentence_endings', 'matching_information'];
+
 function QuestionInput({ answer, disabled, onAnswer, question }: {
   answer: string;
   disabled: boolean;
@@ -1095,11 +1179,7 @@ function QuestionInput({ answer, disabled, onAnswer, question }: {
   question: Question;
 }) {
   const name = `rq-${question.qNum}`;
-  const fixed = question.type === 'true_false_not_given'
-    ? ['TRUE', 'FALSE', 'NOT GIVEN']
-    : question.type === 'yes_no_not_given'
-      ? ['YES', 'NO', 'NOT GIVEN']
-      : null;
+  const fixed = fixedChoices(question.type);
   if (question.type === 'mcq_single' || fixed) {
     const options = fixed?.map((value) => ({ label: value, text: value })) || question.options;
     return <div className="rq-options">{options.map((option) => <label className="rq-option" key={`${option.label}-${option.text}`}><input checked={answer === option.label} disabled={disabled} name={name} onChange={() => onAnswer(option.label)} type="radio" value={option.label} /><span>{option.label === option.text ? option.text : `${option.label}. ${option.text}`}</span></label>)}</div>;
@@ -1113,7 +1193,7 @@ function QuestionInput({ answer, disabled, onAnswer, question }: {
       }} value={option.label} /><span>{option.label}. {option.text}</span>
     </label>)}</fieldset>;
   }
-  if (['matching_headings', 'matching_features', 'matching_sentence_endings', 'matching_information'].includes(question.type) && question.options.length) {
+  if (MATCHING_TYPES.includes(question.type) && question.options.length) {
     return <select aria-label={`Câu ${question.qNum}`} className="rq-input" disabled={disabled} onChange={(event) => onAnswer(event.target.value)} value={answer}><option value="">— Chọn đáp án —</option>{question.options.map((option) => <option key={`${option.label}-${option.text}`} value={option.label}>{option.label === option.text ? option.text : `${option.label}. ${option.text}`}</option>)}</select>;
   }
   return <input aria-label={`Câu ${question.qNum}`} autoComplete="off" className="rq-input" disabled={disabled} onChange={(event) => onAnswer(event.target.value)} placeholder="Nhập câu trả lời…" type="text" value={answer} />;

@@ -1,16 +1,17 @@
 export type CourseOnlineRow = {
   code: string; slug: string | null; title: string; expired: boolean; daysLeft: number | null;
-  canRenew: boolean; progress: { done: number; total: number } | null; creditsLeft: number | null;
+  canRenew: boolean; renewOrderCode: string | null;
+  progress: { done: number; total: number } | null; creditsLeft: number | null;
 };
 export type CourseOther = { slug: string; title: string; comingSoon: boolean };
 export type CourseClass = {
   name: string | null; teacher: string | null; courseTitle: string | null;
-  repractice: Array<{ code: string; title: string }>;
 };
 export type CourseHub = {
   online: CourseOnlineRow[];
   others: CourseOther[];
   klass: CourseClass | null;
+  granted: Array<{ code: string; title: string }>;
   assignedOpen: number;
   hasClass: boolean;
   selected: string | null;
@@ -23,7 +24,7 @@ export type CourseLessons = {
 };
 
 export function normalizeCourse(value: unknown): CourseHub | null;
-export function shouldRedirectToAssigned(course: CourseHub): boolean;
+export function shouldRedirectToAssigned(course: CourseHub, requested?: string | null): boolean;
 export function assignedCardLabel(count: number): string;
 export function onlineMeta(row: CourseOnlineRow): string;
 export function classMeta(klass: CourseClass): string;
@@ -31,3 +32,4 @@ export function selectedCourse(course: CourseHub, requested: string | null, requ
 export function lessonStateCopy(state: string): string | null;
 export function normalizeLessons(value: unknown): CourseLessons | null;
 export function lessonsFailure(caught: unknown): 'expired' | 'soon' | 'error';
+export declare const LESSONS_HASH: '#bai-hoc';

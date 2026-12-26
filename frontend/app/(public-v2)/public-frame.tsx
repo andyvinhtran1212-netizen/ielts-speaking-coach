@@ -15,10 +15,19 @@ import { LearnerShell } from '@/components/ui/shell/learner-shell';
 import { PublicShell } from '@/components/ui/shell/public-shell';
 import { getCurrentUser } from '@/lib/auth-api';
 import { AuthProvider, useAuth } from '@/lib/auth/auth-provider';
+import type { SiteOperator } from '@/lib/site-info-model.mjs';
 
 type Profile = { accountId: string; displayName: string | null; isAdmin: boolean; isInstructor: boolean; expired?: boolean };
 
-function Frame({ children }: { children: ReactNode }) {
+function Frame({
+  operator,
+  operatorSlot,
+  children,
+}: {
+  operator?: SiteOperator | null;
+  operatorSlot?: ReactNode;
+  children: ReactNode;
+}) {
   const { status, user } = useAuth();
   const [profile, setProfile] = useState<Profile | null>(null);
   const accountId = status === 'signed-in' ? user?.id ?? null : null;
@@ -56,7 +65,7 @@ function Frame({ children }: { children: ReactNode }) {
 
   const own = accountId && profile?.accountId === accountId ? profile : null;
   const shell = (!accountId || !user || own?.expired)
-    ? <PublicShell>{children}</PublicShell>
+    ? <PublicShell operator={operator} operatorSlot={operatorSlot}>{children}</PublicShell>
     : (
       <LearnerShell
         user={{
@@ -74,10 +83,18 @@ function Frame({ children }: { children: ReactNode }) {
   return <ContactDraftProvider accountId={accountId}>{shell}</ContactDraftProvider>;
 }
 
-export function PublicV2Frame({ children }: { children: ReactNode }) {
+export function PublicV2Frame({
+  operator,
+  operatorSlot,
+  children,
+}: {
+  operator?: SiteOperator | null;
+  operatorSlot?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <AuthProvider>
-      <Frame>{children}</Frame>
+      <Frame operator={operator} operatorSlot={operatorSlot}>{children}</Frame>
     </AuthProvider>
   );
 }

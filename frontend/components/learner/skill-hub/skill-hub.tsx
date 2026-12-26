@@ -7,6 +7,8 @@
 // - Four blocks in a fixed order: Làm tiếp, Gợi ý cho bạn, Kho bài luyện,
 //   Lịch sử và kết quả gần đây. Each reads its own `degraded` flag: a broken
 //   part fails only its block, with "Thử lại" (FR-118).
+// - Speaking adds "Theo dõi bài nói" after them: its cards load on their own
+//   and hold no space, so anything below would jump when they arrive.
 // - "Hết lượt" only for `metering = metered` and `total = 0`; `not_metered`
 //   says self-chosen practice does not use credits (no number); `unknown`
 //   says nothing (FR-116, HOLD patch, `creditsLine`).
@@ -17,10 +19,11 @@ import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
 
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { LearnerFrame } from '@/components/learner/learner-frame';
 import { SpeakingProgress4wCard } from '@/components/learner/speaking-progress-4w-card';
+import { SpeakingRepeatedPhrasesCard } from '@/components/learner/speaking-repeated-phrases-card';
 import { SpeakingShortAnswersCard } from '@/components/learner/speaking-short-answers-card';
 import { SpeakingWeakPhonemesCard } from '@/components/learner/speaking-weak-phonemes-card';
 import { Breadcrumb } from '@/components/ui/breadcrumb';
@@ -48,6 +51,7 @@ import {
   type SkillHubBlock,
   type SkillHubStarter,
 } from '@/lib/skill-hub-model.mjs';
+import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import styles from './skill-hub.module.css';
@@ -64,22 +68,29 @@ const CREDITS_EMPTY_NOTE: Partial<Record<Skill, string>> = {
   speaking: 'Bạn vẫn xem kho bài và kết quả cũ. Bản ghi âm chưa chấm không được giữ khi rời trang luyện nói.',
 };
 
-function Section({ id, title, children }: { id?: string; title: string; children: React.ReactNode }) {
+type BlockName = 'resume' | 'suggestions' | 'catalog' | 'history';
+type Retry = { run: (block: BlockName) => void; busy: boolean };
+
+function Section({ id, block, title, children }: { id?: string; block: BlockName; title: string; children: React.ReactNode }) {
   return (
-    <section id={id} className={styles.block} aria-label={title}>
-      <h2 className={styles.blockTitle}>{title}</h2>
+    <section id={id} className={styles.block} aria-label={title} data-hub-block={block}>
+      <h2 className={styles.blockTitle} tabIndex={-1}>{title}</h2>
       {children}
     </section>
   );
 }
 
-function BlockError({ onRetry }: { onRetry: () => void }) {
+function BlockError({ block, retry }: { block: BlockName; retry: Retry }) {
   return (
     <Notice
       kind="warning"
       title="Chưa tải được phần này."
       live="none"
-      action={<Button variant="secondary" size="sm" onClick={onRetry}>Thử lại</Button>}
+      action={(
+        <Button variant="secondary" loading={retry.busy} loadingLabel="Đang tải" onClick={() => retry.run(block)}>
+          Thử lại
+        </Button>
+      )}
     >
       Các phần khác vẫn dùng được.
     </Notice>
@@ -108,7 +119,7 @@ function StarterButton({ starter }: { starter: SkillHubStarter }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const params = starter.sessionParams;
-  if (!params) return <Button href={starter.href} variant="primary" size="sm">Bắt đầu</Button>;
+  if (!params) return <Button href={starter.href} variant="primary">Bắt đầu</Button>;
   const start = async () => {
     if (busy) return;
     setBusy(true);
@@ -122,23 +133,23 @@ function StarterButton({ starter }: { starter: SkillHubStarter }) {
       if (destination.startsWith('/practice/session?')) router.push(destination);
       else window.location.assign(destination);
     } catch (caught) {
-      const message = caught instanceof Error ? caught.message : String(caught);
-      window.showToast?.(`Không mở được bài: ${message}`, 'error', { timeout: 6000 });
+      const message = learnerErrorMessage(caught);
+      if (message) window.showToast?.(`Không mở được bài: ${message}`, 'error', { timeout: 6000 });
       setBusy(false);
     }
   };
   return (
-    <Button variant="primary" size="sm" onClick={() => { void start(); }} disabled={busy}>
+    <Button variant="primary" onClick={() => { void start(); }} disabled={busy}>
       {busy ? 'Đang mở…' : 'Bắt đầu'}
     </Button>
   );
 }
 
-function Resume({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
-  if (hub.degraded.has('resume')) return <Section title="Làm tiếp"><BlockError onRetry={onRetry} /></Section>;
+function Resume({ hub, retry }: { hub: Hub; retry: Retry }) {
+  if (hub.degraded.has('resume')) return <Section block="resume" title="Làm tiếp"><BlockError block="resume" retry={retry} /></Section>;
   if (hub.resume.length) {
     return (
-      <Section title="Làm tiếp">
+      <Section block="resume" title="Làm tiếp">
         <ul className={styles.list}>
           {hub.resume.map((item) => (
             <li key={item.href} className={styles.row}>
@@ -149,7 +160,7 @@ function Resume({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
                   {vnDateCopy(item.updatedAt) ? ` · ${vnDateCopy(item.updatedAt)}` : ''}
                 </span>
               </div>
-              <Button href={item.href} variant="secondary" size="sm">Làm tiếp</Button>
+              <Button href={item.href} variant="secondary">Làm tiếp</Button>
             </li>
           ))}
         </ul>
@@ -158,7 +169,7 @@ function Resume({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
   }
   if (!hub.starter) return null;
   return (
-    <Section title="Bắt đầu với một bài">
+    <Section block="resume" title="Bắt đầu với một bài">
       <div className={styles.row}>
         <div className={styles.rowText}>
           <span className={styles.itemTitle}>{hub.starter.title}</span>
@@ -171,13 +182,13 @@ function Resume({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
   );
 }
 
-function Suggestions({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
+function Suggestions({ hub, retry }: { hub: Hub; retry: Retry }) {
   if (hub.degraded.has('suggestions')) {
-    return <Section title="Gợi ý cho bạn"><BlockError onRetry={onRetry} /></Section>;
+    return <Section block="suggestions" title="Gợi ý cho bạn"><BlockError block="suggestions" retry={retry} /></Section>;
   }
   if (!hub.suggestions.length) return null;
   return (
-    <Section title="Gợi ý cho bạn">
+    <Section block="suggestions" title="Gợi ý cho bạn">
       <ul className={styles.list}>
         {hub.suggestions.map((s, index) => (
           <li key={`${s.kind}-${index}`} className={styles.row}>
@@ -185,7 +196,7 @@ function Suggestions({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
               <span className={styles.itemTitle}>{s.title}</span>
               {s.why ? <span className={styles.meta}>{s.why}</span> : null}
             </div>
-            <Button href={s.href} variant="secondary" size="sm">Mở</Button>
+            <Button href={s.href} variant="secondary">Mở</Button>
           </li>
         ))}
       </ul>
@@ -199,6 +210,7 @@ function SpeakingTracking() {
       <h2 className={styles.blockTitle}>Theo dõi bài nói</h2>
       <div className={styles.speakingCards}>
         <SpeakingWeakPhonemesCard />
+        <SpeakingRepeatedPhrasesCard />
         <SpeakingProgress4wCard />
         <SpeakingShortAnswersCard />
       </div>
@@ -206,11 +218,18 @@ function SpeakingTracking() {
   );
 }
 
-function Catalog({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
+// The outlines and sample essays have no page in the library yet, so the second
+// link opens the old list on purpose (item 550).
+const WRITING_READING = [
+  { label: 'Kiến thức Writing', href: '/library/writing-guides' },
+  { label: 'Dàn bài và bài mẫu', href: '/writing/dashboard?tab=tips' },
+];
+
+function Catalog({ hub, retry }: { hub: Hub; retry: Retry }) {
   const label = SKILL_LABELS[hub.skill];
-  if (hub.degraded.has('catalog')) return <Section id="catalog" title="Kho bài luyện"><BlockError onRetry={onRetry} /></Section>;
+  if (hub.degraded.has('catalog')) return <Section block="catalog" id="catalog" title="Kho bài luyện"><BlockError block="catalog" retry={retry} /></Section>;
   return (
-    <Section id="catalog" title="Kho bài luyện">
+    <Section block="catalog" id="catalog" title="Kho bài luyện">
       {hub.catalog.length ? (
         <ul className={styles.grid}>
           {hub.catalog.map((g) => (
@@ -224,17 +243,20 @@ function Catalog({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
         </ul>
       ) : null}
       {hub.catalogHref ? <a href={hub.catalogHref} className={styles.link}>Tất cả đề {label} ›</a> : null}
+      {hub.skill === 'writing' ? WRITING_READING.map((link) => (
+        <a key={link.href} href={link.href} className={styles.link}>{link.label} ›</a>
+      )) : null}
     </Section>
   );
 }
 
-function History({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
+function History({ hub, retry }: { hub: Hub; retry: Retry }) {
   const label = SKILL_LABELS[hub.skill];
   const title = 'Lịch sử và kết quả gần đây';
-  if (hub.degraded.has('history')) return <Section id="history" title={title}><BlockError onRetry={onRetry} /></Section>;
+  if (hub.degraded.has('history')) return <Section block="history" id="history" title={title}><BlockError block="history" retry={retry} /></Section>;
   if (!hub.history.length) {
     return (
-      <Section id="history" title={title}>
+      <Section block="history" id="history" title={title}>
         <p className={styles.meta}>
           Bạn chưa nộp bài {label} nào. Bài đầu tiên bạn nộp sẽ hiện ở đây cùng kết quả.
         </p>
@@ -242,7 +264,7 @@ function History({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
     );
   }
   return (
-    <Section id="history" title={title}>
+    <Section block="history" id="history" title={title}>
       <ul className={styles.list}>
         {hub.history.map((h, index) => {
           const result = resultCopy(h.result);
@@ -254,7 +276,7 @@ function History({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
                 <span className={styles.meta}>{facts.join(' · ')}</span>
                 {result ? <span className={styles.result}>{result}</span> : null}
               </div>
-              {h.href ? <Button href={h.href} variant="text" size="sm">Xem phiếu</Button> : null}
+              {h.href ? <Button href={h.href} variant="text">Xem phiếu</Button> : null}
             </li>
           );
         })}
@@ -278,34 +300,71 @@ function CreditsLine({ hub }: { hub: Hub }) {
   return <p className={styles.meta}>Lượt chấm AI còn lại: <strong className={styles.number}>{line.total}</strong></p>;
 }
 
+/** Remounts for another skill or account, so nobody sees the previous data even for one frame. */
 export function SkillHub({ skill, accountId }: { skill: Skill; accountId: string }) {
+  return <SkillHubPage key={`${skill}:${accountId}`} skill={skill} />;
+}
+
+function SkillHubPage({ skill }: { skill: Skill }) {
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
-  const accountRef = useRef(accountId);
-  accountRef.current = accountId;
+  const [reloading, setReloading] = useState(false);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const hasHub = useRef(false);
+  // Only the newest request may draw; leaving the page retires them all.
+  const latest = useRef(0);
+  // Where focus goes once a "Thử lại" has settled.
+  const focusAfter = useRef<BlockName | 'page' | null>(null);
   const label = SKILL_LABELS[skill];
 
   const load = useCallback(async () => {
-    const owner = accountId;
-    setPhase({ kind: 'loading' });
-    const ok = await whenGlobalReady(() => typeof window.api?.get === 'function', 'window.api (skill hub)');
-    if (accountRef.current !== owner) return;
-    if (!ok) { setPhase({ kind: 'error' }); return; }
+    const run = ++latest.current;
+    if (hasHub.current) setReloading(true);
+    else setPhase({ kind: 'loading' });
+    let hub: Hub | null = null;
     try {
-      const raw = await window.api.get<unknown>(`/api/student/skill-hub?skill=${encodeURIComponent(skill)}`);
-      if (accountRef.current !== owner) return;
-      const hub = normalizeSkillHub(raw, skill);
-      setPhase(hub ? { kind: 'ready', hub } : { kind: 'error' });
-    } catch {
-      if (accountRef.current !== owner) return;
+      const ok = await whenGlobalReady(() => typeof window.api?.get === 'function', 'window.api (skill hub)');
+      if (run !== latest.current) return;
+      if (ok) hub = normalizeSkillHub(await window.api.get<unknown>(`/api/student/skill-hub?skill=${encodeURIComponent(skill)}`), skill);
+    } catch { /* Drawn below: the error page, or the page as it was. */ }
+    if (run !== latest.current) return;
+    setReloading(false);
+    if (hub) {
+      hasHub.current = true;
+      setPhase({ kind: 'ready', hub });
+    } else if (!hasHub.current) {
       setPhase({ kind: 'error' });
     }
-  }, [accountId, skill]);
-
-  useEffect(() => { void load(); }, [load]);
-  const retry = useCallback(() => { void load(); }, [load]);
+  }, [skill]);
 
   useEffect(() => {
-    if (phase.kind === 'ready' && !phase.hub.blocked && typeof window !== 'undefined' && window.location.hash === '#history') {
+    void load();
+    return () => { latest.current += 1; };
+  }, [load]);
+  const retryPage = useCallback(() => { focusAfter.current = 'page'; void load(); }, [load]);
+  const retry: Retry = {
+    busy: reloading,
+    run: (block) => { focusAfter.current = block; void load(); },
+  };
+
+  // Layout effect: a passive one left over from the previous draw could run after
+  // the press and use up the target before the reload has settled.
+  useLayoutEffect(() => {
+    const target = focusAfter.current;
+    if (!target || phase.kind === 'loading') return;
+    focusAfter.current = null;
+    // The pressed button is gone, so focus fell to the body. A learner who has
+    // moved on keeps their place, and a block still broken keeps its button.
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const page = pageRef.current;
+    const heading = target === 'page' ? null : page?.querySelector<HTMLElement>(`[data-hub-block="${target}"] h2`);
+    (heading ?? page?.querySelector<HTMLElement>('h1'))?.focus();
+  }, [phase]);
+
+  const scrolled = useRef(false);
+  useEffect(() => {
+    if (scrolled.current || phase.kind !== 'ready' || phase.hub.blocked) return;
+    scrolled.current = true;
+    if (window.location.hash === '#history') {
       document.getElementById('history')?.scrollIntoView?.();
     }
   }, [phase]);
@@ -319,7 +378,7 @@ export function SkillHub({ skill, accountId }: { skill: Skill; accountId: string
         kind="error"
         title={`Chưa tải được trang ${label}.`}
         live="alert"
-        action={<Button variant="secondary" size="sm" onClick={retry}>Thử lại</Button>}
+        action={<Button variant="secondary" onClick={retryPage}>Thử lại</Button>}
       />
     );
   } else if (phase.hub.blocked) {
@@ -334,11 +393,11 @@ export function SkillHub({ skill, accountId }: { skill: Skill; accountId: string
     const hub = phase.hub;
     body = (
       <>
-        <Resume hub={hub} onRetry={retry} />
-        <Suggestions hub={hub} onRetry={retry} />
+        <Resume hub={hub} retry={retry} />
+        <Suggestions hub={hub} retry={retry} />
+        <Catalog hub={hub} retry={retry} />
+        <History hub={hub} retry={retry} />
         {skill === 'speaking' ? <SpeakingTracking /> : null}
-        <Catalog hub={hub} onRetry={retry} />
-        <History hub={hub} onRetry={retry} />
       </>
     );
   }
@@ -349,11 +408,11 @@ export function SkillHub({ skill, accountId }: { skill: Skill; accountId: string
   return (
     <div className={`av2-root ${av2FontClass}`}>
       <LearnerFrame>
-        <div className={styles.page} data-skill-hub={skill}>
+        <div ref={pageRef} className={styles.page} data-skill-hub={skill}>
           <div className={styles.main}>
             <header className={styles.header}>
               {crumbs.length ? <Breadcrumb items={crumbs} /> : null}
-              <h1 className={styles.heading}>{label}</h1>
+              <h1 className={styles.heading} tabIndex={-1}>{label}</h1>
               <SkillTabs skill={skill} />
               {phase.kind === 'ready' ? <CreditsLine hub={phase.hub} /> : null}
             </header>

@@ -199,7 +199,7 @@ describe('AdminEnrollments', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Tìm' }));
     await waitFor(() => {
       expect(api.getWith).toHaveBeenCalledWith(
-        '/admin/enrollment-orders?limit=50&status=transfer_reported&q=minh%40example.com',
+        '/admin/enrollment-orders?limit=50&q=minh%40example.com',
         undefined,
         expect.anything(),
       );
@@ -1940,7 +1940,10 @@ describe('AdminEnrollments', () => {
 
     // Row A was removed from the "Đã báo chuyển" table while remaining selected -> keyboard focus moved to "Chi tiết đơn" heading instead of body!
     expect(screen.queryByRole('button', { name: 'AVER-AB12CD' })).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Chi tiết đơn' }));
+    // The move runs in an effect after the rows are drawn, so on a busy machine it can land just after the banner.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Chi tiết đơn' }));
+    });
 
     // Late resolution of #1's aborted loadDetail triggers 0 extra counts/list passes and does NOT clear the success banner.
     postActionDetail.resolve(detailsById[ORDER_1_ID]);
@@ -2672,6 +2675,214 @@ describe('AdminEnrollments', () => {
     );
   });
 
+  // D-699 / ORDER-SEARCH-ALL-STATUS-1: a search looks at every order, and the detail follows it.
+  describe('searching for an order', () => {
+    const ORDER_4_ID = '44444444-4444-4444-8444-444444444444';
+    const searchBox = () => screen.getByLabelText(/Tìm theo email chính xác hoặc mã đơn/i) as HTMLInputElement;
+    const listCalls = () =>
+      api.getWith.mock.calls.map(([path]) => String(path)).filter((path) => path.startsWith('/admin/enrollment-orders?'));
+    const isActive = (name: RegExp | string) =>
+      within(screen.getByRole('group', { name: 'Bộ lọc trạng thái đơn đăng ký' }))
+        .getByRole('button', { name })
+        .getAttribute('aria-pressed') === 'true';
+
+    function search(term: string) {
+      fireEvent.change(searchBox(), { target: { value: term } });
+      fireEvent.click(screen.getByRole('button', { name: 'Tìm' }));
+    }
+
+    /** Holds the next matching request until release() is called. */
+    function holdNext(match: string) {
+      const base = api.getWith.getMockImplementation()!;
+      let held = false;
+      let release!: () => void;
+      api.getWith.mockImplementation((path: string) => {
+        if (held || !path.includes(match)) return base(path);
+        held = true;
+        return new Promise((resolve, reject) => {
+          release = () => base(path).then(resolve, reject);
+        });
+      });
+      return () => release();
+    }
+
+    beforeEach(() => {
+      detailsById[ORDER_4_ID] = makeDetail(
+        makeOrder({
+          id: ORDER_4_ID,
+          order_code: 'AVER-WT7777',
+          status: 'awaiting_transfer',
+          transfer_reported_at: null,
+          user: { id: 'user-4', email: 'lan@example.com', display_name: 'Lan' },
+        }),
+      );
+    });
+
+    it('finds an order that has not been reported as paid, and opens it', async () => {
+      render(<AdminEnrollments />);
+      await screen.findByRole('button', { name: 'AVER-AB12CD' });
+      expect(isActive(/Đã báo chuyển/)).toBe(true);
+      const before = listCalls().length;
+
+      searchBox().focus();
+      search('AVER-WT7777');
+
+      expect(await screen.findByRole('heading', { name: 'AVER-WT7777' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'AVER-WT7777' })).toBeTruthy();
+      expect(listCalls().slice(before)).toEqual(['/admin/enrollment-orders?limit=50&q=AVER-WT7777']);
+      expect(isActive('Tất cả')).toBe(true);
+      // Opening by itself does not move the cursor out of the search box.
+      expect(document.activeElement).toBe(searchBox());
+    });
+
+    it('opens the only order of an email, and picks none when the email has several', async () => {
+      render(<AdminEnrollments />);
+      await screen.findByRole('button', { name: 'AVER-AB12CD' });
+
+      search('lan@example.com');
+      expect(await screen.findByRole('heading', { name: 'AVER-WT7777' })).toBeTruthy();
+
+      search('minh@example.com');
+      expect(await screen.findByRole('button', { name: 'AVER-EX9999' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'AVER-AB12CD' })).toBeTruthy();
+      expect(screen.getByText('Chọn một đơn trong danh sách để kiểm tra thông tin và xử lý.')).toBeTruthy();
+    });
+
+    it('drops the confirmation date filter', async () => {
+      render(<AdminEnrollments />);
+      await screen.findByRole('button', { name: 'AVER-AB12CD' });
+      fireEvent.change(screen.getByLabelText('Ngày xác nhận (giờ VN)'), { target: { value: '2026-12-15' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Lọc ngày này' }));
+      await waitFor(() => expect(listCalls().at(-1)).toContain('confirmed_from='));
+
+      search('AVER-WT7777');
+      expect(await screen.findByRole('heading', { name: 'AVER-WT7777' })).toBeTruthy();
+      expect(listCalls().at(-1)).toBe('/admin/enrollment-orders?limit=50&q=AVER-WT7777');
+    });
+
+    it('goes back to every status when the same keyword is searched again, with one load', async () => {
+      render(<AdminEnrollments />);
+      await screen.findByRole('button', { name: 'AVER-AB12CD' });
+      search('AVER-WT7777');
+      await screen.findByRole('heading', { name: 'AVER-WT7777' });
+
+      // A tab still narrows the result, and says so when it has none.
+      fireEvent.click(filterButton(/Cần bổ sung/));
+      expect(await screen.findByText('Không có trong mục “Cần bổ sung”.')).toBeTruthy();
+      let before = listCalls().length;
+      fireEvent.click(screen.getByRole('button', { name: 'Tìm' }));
+      expect(await screen.findByRole('button', { name: 'AVER-WT7777' })).toBeTruthy();
+      expect(isActive('Tất cả')).toBe(true);
+      expect(listCalls()).toHaveLength(before + 1);
+
+      // The button next to that sentence does the same.
+      fireEvent.click(filterButton(/Cần bổ sung/));
+      const lookEverywhere = await screen.findByRole('button', { name: 'Tìm trong tất cả' });
+      before = listCalls().length;
+      fireEvent.click(lookEverywhere);
+      expect(await screen.findByRole('heading', { name: 'AVER-WT7777' })).toBeTruthy();
+      expect(isActive('Tất cả')).toBe(true);
+      expect(listCalls()).toHaveLength(before + 1);
+
+      // Same keyword, already on every status: one refresh, the open order stays open meanwhile.
+      before = listCalls().length;
+      const release = holdNext('/admin/enrollment-orders?');
+      fireEvent.click(screen.getByRole('button', { name: 'Tìm' }));
+      await waitFor(() => expect(listCalls()).toHaveLength(before + 1));
+      expect(await screen.findByRole('heading', { name: 'AVER-WT7777' })).toBeTruthy();
+      release();
+      await waitFor(() => expect(screen.queryByText('Đang cập nhật…')).toBeNull());
+      expect(screen.getByRole('heading', { name: 'AVER-WT7777' })).toBeTruthy();
+      expect(listCalls()).toHaveLength(before + 1);
+    });
+
+    it('takes the open order and its confirm button away as soon as another one is searched', async () => {
+      render(<AdminEnrollments />);
+      fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+      expect(await screen.findByRole('button', { name: 'Xác nhận' })).toBeTruthy();
+
+      const release = holdNext('q=AVER-WT7777');
+      search('AVER-WT7777');
+      expect(screen.queryByRole('button', { name: 'Xác nhận' })).toBeNull();
+      expect(screen.queryByRole('heading', { name: 'AVER-AB12CD' })).toBeNull();
+      expect(screen.queryByText(/Không tìm thấy đơn nào/)).toBeNull();
+      release();
+      expect(await screen.findByRole('heading', { name: 'AVER-WT7777' })).toBeTruthy();
+    });
+
+    it('says what to type when nothing is found, and closes the order that was open', async () => {
+      render(<AdminEnrollments />);
+      fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+      await screen.findByRole('button', { name: 'Xác nhận' });
+
+      search('AVER-NOPE00');
+      expect(
+        await screen.findByText(
+          'Không tìm thấy đơn nào với “AVER-NOPE00”. Cần nhập đủ email, hoặc mã đơn dạng AVER-7K2QXM.',
+        ),
+      ).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Xác nhận' })).toBeNull();
+      expect(screen.getByText('Chọn một đơn trong danh sách để kiểm tra thông tin và xử lý.')).toBeTruthy();
+    });
+
+    it('closes the open order when the same search no longer returns it', async () => {
+      render(<AdminEnrollments />);
+      await screen.findByRole('button', { name: 'AVER-AB12CD' });
+      search('lan@example.com');
+      await screen.findByRole('heading', { name: 'AVER-WT7777' });
+
+      detailsById[ORDER_4_ID] = makeDetail({
+        ...detailsById[ORDER_4_ID],
+        user: { id: 'user-4', email: 'lan.moi@example.com', display_name: 'Lan' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Tìm' }));
+      expect(await screen.findByText(/Không tìm thấy đơn nào với “lan@example.com”/)).toBeTruthy();
+      await waitFor(() => expect(screen.queryByRole('heading', { name: 'AVER-WT7777' })).toBeNull());
+    });
+
+    it('does not say "not found" when the load failed, and opens the order once a retry works', async () => {
+      render(<AdminEnrollments />);
+      await screen.findByRole('button', { name: 'AVER-AB12CD' });
+      const base = api.getWith.getMockImplementation()!;
+      let failing = true;
+      api.getWith.mockImplementation((path: string) =>
+        failing && path.includes('q=AVER-WT7777')
+          ? Promise.reject({ status: 500, detail: 'boom' })
+          : base(path),
+      );
+
+      search('AVER-WT7777');
+      const retry = await screen.findByRole('button', { name: 'Thử lại' });
+      expect(screen.queryByText(/Không tìm thấy đơn nào|Chưa có đơn đăng ký phù hợp|Không có trong mục/)).toBeNull();
+
+      failing = false;
+      fireEvent.click(retry);
+      expect(await screen.findByRole('heading', { name: 'AVER-WT7777' })).toBeTruthy();
+    });
+
+    it('keeps the "đã xác nhận" message of order A when order B is searched during the refresh', async () => {
+      render(<AdminEnrollments />);
+      fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+      api.post.mockImplementationOnce(async () => {
+        detailsById[ORDER_1_ID] = makeDetail({ ...detailsById[ORDER_1_ID], status: 'confirmed' });
+        return { status: 'confirmed' };
+      });
+      const release = holdNext('/admin/enrollment-orders?');
+      const before = listCalls().length;
+      submitConfirm(screen.getByRole('dialog'));
+      await waitFor(() => expect(listCalls()).toHaveLength(before + 1));
+
+      search('AVER-WT7777');
+      expect(await screen.findByRole('heading', { name: 'AVER-WT7777' })).toBeTruthy();
+      expect(screen.getByText(/xác nhận.*AVER-AB12CD/i)).toBeTruthy();
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(screen.getByRole('heading', { name: 'AVER-WT7777' })).toBeTruthy();
+      expect(screen.getByText(/xác nhận.*AVER-AB12CD/i)).toBeTruthy();
+    });
+  });
+
   // D-293 / TRANSFER-WRONG-MEMO-NOTE-1-ADMIN: the buyer's own words, shown to the admin as plain text.
   describe('learner note on the order detail', () => {
     const noteBlock = () => screen.queryByText('Ghi chú của học viên')?.closest('div') ?? null;
@@ -3000,7 +3211,7 @@ describe('ADMIN-ORDERS-7DAY-CARD-1 (D-337)', () => {
             },
             learning_start_error: false,
             channels: null,
-            channels_note: 'chưa có sự kiện, chờ H10/mục 280',
+            channels_note: 'thẻ này chưa tính nguồn khách.',
           },
         });
       }
@@ -3017,7 +3228,7 @@ describe('ADMIN-ORDERS-7DAY-CARD-1 (D-337)', () => {
     // Isolated block failure leaves other blocks intact.
     expect(within(card).getByText('Không tải được thời gian chờ xác nhận.')).toBeTruthy();
     expect(within(card).getByText('1/2 người mua đã mở hoặc hoàn thành bài học')).toBeTruthy();
-    expect(within(card).getByText(/chưa có sự kiện, chờ H10\/mục 280/)).toBeTruthy();
+    expect(within(card).getByText('Kênh: thẻ này chưa tính nguồn khách.')).toBeTruthy();
   });
 
   it('renders wait-time metrics and explicit definition when wait_time succeeds', async () => {
@@ -3061,7 +3272,7 @@ describe('ADMIN-ORDERS-7DAY-CARD-1 (D-337)', () => {
             learning_start: { buyers: 0, started: 0, without_lessons: 0 },
             learning_start_error: false,
             channels: null,
-            channels_note: 'chưa có sự kiện, chờ H10/mục 280',
+            channels_note: 'thẻ này chưa tính nguồn khách.',
           },
         });
       }
@@ -3071,6 +3282,8 @@ describe('ADMIN-ORDERS-7DAY-CARD-1 (D-337)', () => {
     render(<AdminEnrollments />);
     const card = await screen.findByRole('region', { name: '7 ngày qua' });
     expect(within(card).getByText(/Trung vị: 20 giờ · Lâu nhất: 26 giờ · Quá 12 giờ: 2 đơn/)).toBeTruthy();
-    expect(within(card).getByText(/lần báo chuyển đầu tiên \(event report_transfer đầu tiên\)/)).toBeTruthy();
+    expect(within(card).getByText(/từ lần đầu học viên báo đã chuyển khoản trong cửa sổ đến lúc xác nhận/)).toBeTruthy();
+    expect(within(card).getByText('Kênh: thẻ này chưa tính nguồn khách.')).toBeTruthy();
+    expect(within(card).queryByText(/report_transfer|H10|mục 280/)).toBeNull();
   });
 });

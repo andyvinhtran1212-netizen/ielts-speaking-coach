@@ -84,11 +84,21 @@ describe('LIS-REVIEW-EMPTY-NOT-ERROR-1 — normalizer', () => {
 });
 
 describe('LIS-REVIEW-EMPTY-NOT-ERROR-1 — review page', () => {
+  // LIS-REVIEW-EMPTY-COPY-1 (D-400): the attempt exists, so the empty state
+  // no longer says it was not found.
   it('shows the empty state, not an error, for the seeded 8/0 attempt with no question', async () => {
     open(`attempt_id=${ATTEMPT}`, async () => payload({ score: 8, max_score: 0, review: [] }));
-    expect(await screen.findByText('Không tìm thấy bài làm để chữa.')).toBeTruthy();
+    expect(await screen.findByText('Bài làm này chưa có câu nào để chữa.')).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(document.body.textContent).not.toContain('Không tải được chữa bài');
+    expect(document.body.textContent).not.toContain('Không tìm thấy bài làm để chữa.');
+  });
+
+  it('keeps "not found" for an attempt the server does not have (404)', async () => {
+    open(`attempt_id=${ATTEMPT}`, async () => { throw Object.assign(new Error('Not found'), { status: 404 }); });
+    expect(await screen.findByText('Không tìm thấy bài làm để chữa.')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('Bài làm này chưa có câu nào để chữa.');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('tells the learner the grading data does not match, with no retry wording', async () => {
