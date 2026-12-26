@@ -40,6 +40,7 @@ import {
 import { SKILL_HUB_HREFS } from '@/lib/skill-hub-model.mjs';
 import { START_BANDS } from '@/lib/start-flow-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { isWritingUnassignedProfileError } from '@/lib/writing-empty-profile.mjs';
 
 import styles from './progress.module.css';
 
@@ -94,6 +95,11 @@ async function loadSkill(skill: Skill, signal: AbortSignal, ready: Promise<boole
     const facts = skill.build(await getBrowserJson(skill.path, query, signal));
     return facts ? { kind: 'ready', facts } : { kind: 'error', expired: false };
   } catch (error) {
+    // No Writing profile yet (a course buyer, a learner in no class): nothing handed in, not a failed read.
+    if (skill.id === 'writing' && isWritingUnassignedProfileError(error)) {
+      const none = writingRow({ essays: [] });
+      if (none) return { kind: 'ready', facts: none };
+    }
     return { kind: 'error', expired: isContentExpired(error) };
   }
 }

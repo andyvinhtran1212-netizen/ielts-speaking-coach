@@ -1,4 +1,6 @@
 export const WRITING_UNASSIGNED_PROFILE_TITLE: string;
+export const WRITING_EMPTY_PROFILE_TITLE: string;
+export const WRITING_EMPTY_PROFILE_HINT: string;
 
 export function writingActivationHref(): '/activate' | null;
 

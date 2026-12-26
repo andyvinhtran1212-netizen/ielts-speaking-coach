@@ -97,8 +97,9 @@ try {
     'Bạn chưa được xếp lớp, Writing sẽ mở khi giáo viên giao bài',
   ]) {
     const f = await fixture({ studentError });
-    const message = typeof studentError === 'string' ? studentError : studentError.message;
     const isUnassigned = typeof studentError === 'string';
+    // The unassigned refusal is recognised, then told in the learner's own terms.
+    const message = isUnassigned ? 'Bạn chưa có bài Writing nào' : studentError.message;
     const selector = isUnassigned ? '.wd-empty' : '.wd-inline-error';
     for (const reload of [false, true]) {
       if (reload) await f.page.reload(); else await f.go('?tab=assignments');
@@ -116,7 +117,7 @@ try {
       check(`Writing 403 shows canonical ${isUnassigned ? 'not-linked empty state' : 'archived'} message${reload ? ' after reload' : ''}`,
         !await f.page.locator('#error').isVisible()
         && await f.page.locator('#assignments-list, #essays-list').getByText(
-          isUnassigned ? /đã được lưu trữ/ : /chưa được xếp lớp/).count() === 0);
+          isUnassigned ? /đã được lưu trữ|chưa được xếp lớp/ : /chưa được xếp lớp|chưa có bài Writing nào/).count() === 0);
     }
     await f.finish();
   }

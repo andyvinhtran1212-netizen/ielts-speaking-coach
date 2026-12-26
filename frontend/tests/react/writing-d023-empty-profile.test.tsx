@@ -69,7 +69,8 @@ describe('D-023 Writing dashboard unassigned profile empty state', () => {
 
     for (const host of [assignmentsList, essaysList]) {
       expect(host.querySelector('.wd-inline-error')).toBeNull();
-      expect(within(host).getByText(WRITING_UNASSIGNED_PROFILE_TITLE)).toBeTruthy();
+      expect(within(host).getByText('Bạn chưa có bài Writing nào')).toBeTruthy();
+      expect(within(host).queryByText(/chưa được xếp lớp/)).toBeNull();
       expect(within(host).queryByRole('link', { name: 'Nhập mã kích hoạt' })).toBeNull();
       const homeLink = within(host).getByRole('link', { name: 'Về Hôm nay' });
       const accountLink = within(host).getByRole('link', { name: 'Khoá học và lượt AI' });

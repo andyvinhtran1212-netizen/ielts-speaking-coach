@@ -160,9 +160,11 @@ it('a failed read is an error, not an empty list; "Thử lại" reads again and 
   expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
 });
 
-it('an account with no class yet gets its own words, and an archived one the reason', async () => {
+it('an account with no Writing profile is told it has no essays yet, and an archived one the reason', async () => {
   const view = open(httpError(403, 'Bạn chưa được xếp lớp, Writing sẽ mở khi giáo viên giao bài'));
-  expect(await screen.findByRole('heading', { name: 'Bạn chưa được xếp lớp, Writing sẽ mở khi giáo viên giao bài' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'Bạn chưa có bài Writing nào' })).toBeTruthy();
+  expect(screen.getByText(/^Bài giáo viên giao và bài bạn đã nộp sẽ hiện ở đây\./)).toBeTruthy();
+  expect(screen.queryByText(/chưa được xếp lớp|Chưa mở/)).toBeNull();
   expect(screen.getByRole('link', { name: 'Về Hôm nay' })).toBeTruthy();
   expect(screen.queryByRole('alert')).toBeNull();
   view.unmount();

@@ -1,6 +1,10 @@
 import { routeFor } from './route-registry.mjs';
 
+// The server's sentence (`writing_student.py`), only for recognising the refusal. Never shown.
 export const WRITING_UNASSIGNED_PROFILE_TITLE = 'Bạn chưa được xếp lớp, Writing sẽ mở khi giáo viên giao bài';
+// What the learner reads. It also has to be true for a course buyer, who has no teacher.
+export const WRITING_EMPTY_PROFILE_TITLE = 'Bạn chưa có bài Writing nào';
+export const WRITING_EMPTY_PROFILE_HINT = 'Bài giáo viên giao và bài bạn đã nộp sẽ hiện ở đây. Nếu bạn học lớp có giáo viên mà chưa thấy bài, hãy nhắn giáo viên thêm bạn vào lớp.';
 
 export function writingActivationHref() {
   return routeFor('/activate')?.status === 'live' ? '/activate' : null;
@@ -12,15 +16,13 @@ export function isWritingUnassignedProfileError(err) {
     && String(err?.message || '').trim() === WRITING_UNASSIGNED_PROFILE_TITLE;
 }
 
-/** The words and links of the "not placed in a class yet" page, shared by both trees. */
+/** The words and links for an account with no Writing profile yet, shared by both trees. */
 export function writingUnassignedProfileCopy() {
   const activateHref = writingActivationHref();
   const accountHref = routeFor('/account')?.status === 'live' ? '/account' : null;
   return {
-    title: WRITING_UNASSIGNED_PROFILE_TITLE,
-    hint: activateHref
-      ? 'Nếu bạn có mã khác, nhập mã tại đây.'
-      : 'Liên hệ giáo viên để được xếp lớp, hoặc xem khoá học của bạn trong Tài khoản.',
+    title: WRITING_EMPTY_PROFILE_TITLE,
+    hint: WRITING_EMPTY_PROFILE_HINT,
     actions: activateHref
       ? [{ label: 'Nhập mã kích hoạt', href: activateHref }, { label: 'Về Hôm nay', href: '/home' }]
       : [{ label: 'Về Hôm nay', href: '/home' },
