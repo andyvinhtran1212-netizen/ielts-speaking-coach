@@ -144,9 +144,13 @@ def test_submit_my_assignment_keeps_loop_responsive_and_preserves_saga_order(mon
         AsyncMock(return_value=credits.ChargePlan(metered=False, reason="flag_off")),
     )
 
+    entered_create = threading.Event()
+    sibling_finished = threading.Event()
+
     def _create_essay(**_k):
         db.events.append(("create_essay", threading.get_ident()))
-        time.sleep(0.3)
+        entered_create.set()
+        assert sibling_finished.wait(timeout=2.0), "event loop was blocked by create_essay"
         return {"essay_id": EID, "eta_seconds": 30}
 
     def _schedule_job(**_k):
@@ -165,7 +169,6 @@ def test_submit_my_assignment_keeps_loop_responsive_and_preserves_saga_order(mon
         loop_tid = threading.get_ident()
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            t0 = time.monotonic()
             submit_task = asyncio.create_task(
                 client.post(
                     f"/api/writing/my-assignments/{AID}/submit",
@@ -173,15 +176,15 @@ def test_submit_my_assignment_keeps_loop_responsive_and_preserves_saga_order(mon
                     headers={"Authorization": "Bearer tok"},
                 )
             )
-            await asyncio.sleep(0.02)
+            while not entered_create.is_set():
+                await asyncio.sleep(0.005)
             await asyncio.sleep(0.01)
-            sibling_elapsed = time.monotonic() - t0
+            sibling_finished.set()
             res = await submit_task
-            return loop_tid, sibling_elapsed, res
+            return loop_tid, res
 
-    loop_tid, sibling_elapsed, res = asyncio.run(_run())
+    loop_tid, res = asyncio.run(_run())
     assert res.status_code == 200, res.text
-    assert sibling_elapsed < 0.25
     assert res.json()["essay_id"] == EID
     assert res.json()["job_id"] == JID
     assert db.draft_deleted is True
@@ -190,3 +193,100 @@ def test_submit_my_assignment_keeps_loop_responsive_and_preserves_saga_order(mon
     order = [name for name, _tid in db.events]
     assert order[:3] == ["create_essay", "claim_update", "schedule_job"]
     assert all(tid != loop_tid for name, tid in db.events if name != "bg_task")
+
+
+def _setup_lost_race_app(monkeypatch, db, *, replay_value):
+    app = FastAPI()
+    app.include_router(ws.router)
+    rolled_back: list[str] = []
+    scheduled: list[str] = []
+
+    monkeypatch.setattr(ws, "supabase_admin", db)
+    monkeypatch.setattr(ws, "get_supabase_user", AsyncMock(return_value={"id": UID, "user_metadata": {}}))
+    monkeypatch.setattr(ws, "fetch_linked_student", lambda *_a: {"id": SID, "user_id": UID, "full_name": "Lan"})
+    monkeypatch.setattr(ws.activation_gate, "ensure_account_active", lambda _u: None)
+    monkeypatch.setattr(ws, "get_user_access_code_permissions", lambda _u: ["writing"])
+    monkeypatch.setattr(ws, "student_has_writing_assignment", lambda _s: True)
+    monkeypatch.setattr(ws, "_require_class_accepts_work", lambda _a: None)
+    monkeypatch.setattr(ws, "_assignment_grading_tier", lambda _a: "standard")
+    monkeypatch.setattr(ws, "bind_owned_attempt", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        credits, "acharge_plan",
+        AsyncMock(return_value=credits.ChargePlan(metered=False, reason="flag_off")),
+    )
+    monkeypatch.setattr(ws.essay_service, "create_essay_row_only", lambda **_k: {"essay_id": EID, "eta_seconds": 30})
+    monkeypatch.setattr(ws.essay_service, "schedule_grading_job", lambda **k: scheduled.append(k["essay_id"]) or {"job_id": JID})
+    monkeypatch.setattr(ws, "_rollback_orphan_essay", lambda eid: rolled_back.append(eid))
+    monkeypatch.setattr(
+        ws,
+        "_replay_committed_submission",
+        lambda row, *_a, **_k: replay_value if row.get("status") == "submitted" else None,
+    )
+    return app, rolled_back, scheduled
+
+
+class _LostRaceDB(_FakeDB):
+    def __init__(self):
+        super().__init__(sleep_s=0.0)
+        self.select_calls = 0
+
+    def table(self, name: str):
+        q = _Query(self, name)
+        orig_execute = q.execute
+
+        def _exec():
+            if q.table == "writing_assignments" and q.op == "update":
+                self.threads.append((f"{q.table}.update", threading.get_ident()))
+                return _Res([])
+            if q.table == "writing_assignments" and q.op == "select":
+                self.select_calls += 1
+                if self.select_calls >= 2:
+                    self.threads.append((f"{q.table}.select", threading.get_ident()))
+                    return _Res([{**self.assignment, "status": "submitted", "essay_id": EID}])
+            return orig_execute()
+
+        q.execute = _exec
+        return q
+
+
+def test_submit_my_assignment_lost_race_returns_idempotent_replay(monkeypatch):
+    db = _LostRaceDB()
+    replay = {"essay_id": EID, "job_id": JID, "eta_seconds": 30, "status": "submitted"}
+    app, rolled_back, scheduled = _setup_lost_race_app(monkeypatch, db, replay_value=replay)
+
+    async def _run():
+        loop_tid = threading.get_ident()
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            res = await client.post(
+                f"/api/writing/my-assignments/{AID}/submit",
+                json={"essay_text": db.draft_text, "request_id": "66666666-6666-6666-6666-666666666666"},
+                headers={"Authorization": "Bearer tok"},
+            )
+            return loop_tid, res
+
+    loop_tid, res = asyncio.run(_run())
+    assert res.status_code == 200, res.text
+    assert res.json()["essay_id"] == EID
+    assert rolled_back == [EID]
+    assert scheduled == []
+    assert all(tid != loop_tid for _op, tid in db.threads), db.threads
+
+
+def test_submit_my_assignment_lost_race_raises_409_when_not_replayable(monkeypatch):
+    db = _LostRaceDB()
+    app, rolled_back, scheduled = _setup_lost_race_app(monkeypatch, db, replay_value=None)
+
+    async def _run():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return await client.post(
+                f"/api/writing/my-assignments/{AID}/submit",
+                json={"essay_text": db.draft_text, "request_id": "77777777-7777-7777-7777-777777777777"},
+                headers={"Authorization": "Bearer tok"},
+            )
+
+    res = asyncio.run(_run())
+    assert res.status_code == 409, res.text
+    assert rolled_back == [EID]
+    assert scheduled == []

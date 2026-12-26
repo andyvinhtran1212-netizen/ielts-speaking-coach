@@ -2115,7 +2115,7 @@ def _save_draft_and_transition_sync(
     student_id: str,
     draft_text: str,
     *,
-    use_base_updated_at: bool = False,
+    use_revision: bool = False,
     base_updated_at: Optional[datetime] = None,
 ) -> dict:
     """Single worker call from lease check through pending->in_progress CAS."""
@@ -2127,7 +2127,7 @@ def _save_draft_and_transition_sync(
         "draft_text":    draft_text,
     }
     try:
-        if use_base_updated_at:
+        if use_revision:
             # Off the event loop; the revision check keeps the order safe.
             saved = _write_draft_revision(payload, base_updated_at)
         else:
@@ -2235,7 +2235,7 @@ async def upsert_my_draft(
         str(assignment_id),
         student_id,
         body.draft_text,
-        use_base_updated_at=("base_updated_at" in body.model_fields_set),
+        use_revision=("base_updated_at" in body.model_fields_set),
         base_updated_at=body.base_updated_at,
     )
 
@@ -2299,7 +2299,7 @@ def _handle_lost_submit_race_sync(
     student_id: str,
     request_id,
     essay_text: str,
-) -> dict | None:
+) -> dict:
     fresh = (
         supabase_admin.table("writing_assignments")
         .select(
@@ -2640,15 +2640,13 @@ async def submit_my_assignment(
         await credits.release_if_open(credit_hold, "request_failed")
         await asyncio.to_thread(_rollback_orphan_essay, essay_id)
         try:
-            replay = await asyncio.to_thread(
+            return await asyncio.to_thread(
                 _handle_lost_submit_race_sync,
                 assignment_id=str(assignment_id),
                 student_id=student_id,
                 request_id=body.request_id,
                 essay_text=essay_text,
             )
-            if replay is not None:
-                return replay
         except HTTPException:
             raise
         except Exception:
@@ -2657,6 +2655,11 @@ async def submit_my_assignment(
                 "Không thể nộp — trạng thái bài là 'unknown' "
                 "(có thể đã được nộp ở tab khác).",
             )
+        raise HTTPException(
+            409,
+            "Không thể nộp — trạng thái bài là 'unknown' "
+            "(có thể đã được nộp ở tab khác).",
+        )
 
     # SAGA 3 — schedule grading AFTER the link is committed. Failure
     # here does NOT fail the request: assignment is correctly linked
