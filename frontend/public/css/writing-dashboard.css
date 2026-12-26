@@ -1610,6 +1610,10 @@ body.av-page .hover\:text-white:hover {
   line-height: 1.45;
   resize: vertical;
 }
+/* iOS Safari zooms the page when a focused control is smaller than 16px. */
+@media (pointer: coarse) {
+  .wd-sp-outline__input { font-size: max(16px, 1em); }
+}
 .wd-sp-outline__input:focus {
   outline: none;
   border-color: var(--av-primary);

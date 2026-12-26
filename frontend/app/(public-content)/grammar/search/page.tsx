@@ -9,6 +9,7 @@ import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
 import { getSearch, type GrammarSearchWire } from '@/lib/grammar-api';
+import { matchesLevel } from '@/lib/grammar-level.mjs';
 import { SubpageFrame, SubpageSkeleton } from '../subpage-frame';
 import { GrammarSearchBody } from './grammar-search-view';
 
@@ -42,10 +43,7 @@ export async function SearchResults({ searchParams }: { searchParams: SearchPara
     ? params.use : '';
 
   const results = query ? await getSearch(query) : [];
-  const articles: GrammarSearchWire = (results || []).filter((article) => {
-    const levelMatches = !level || article.level?.toLowerCase() === level;
-    return levelMatches && matchesUse(article, use);
-  });
+  const articles: GrammarSearchWire = (results || []).filter((article) => matchesLevel(article.level, level) && matchesUse(article, use));
 
   return (
     <GrammarSearchBody
