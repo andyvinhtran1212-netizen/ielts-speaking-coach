@@ -5,6 +5,8 @@
 // compatibility fallback for completed legacy rows whose aggregate columns were
 // never backfilled.
 
+import { formatVnDay } from './writing-assignment-deadline.mjs';
+
 const BAND_KEYS = Object.freeze(['fc', 'lr', 'gra', 'p']);
 
 const GRAMMAR_CATEGORY_LABELS = Object.freeze({
@@ -783,20 +785,6 @@ const CRITERIA_SHORT_LABELS = Object.freeze([
   ['p', 'P'],
 ]);
 
-function formatDayMonth(raw) {
-  if (!raw) return '';
-  const date = new Date(String(raw));
-  if (Number.isNaN(date.getTime())) return '';
-  const parts = new Intl.DateTimeFormat('vi-VN', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    day: '2-digit',
-    month: '2-digit',
-  }).formatToParts(date);
-  const day = parts.find((part) => part.type === 'day')?.value;
-  const month = parts.find((part) => part.type === 'month')?.value;
-  return day && month ? `${day}/${month}` : '';
-}
-
 function compareBandPair(prevRaw, currRaw) {
   const prev = roundHalf(prevRaw);
   const curr = roundHalf(currRaw);
@@ -835,7 +823,7 @@ export function buildPreviousSameTopicComparison(session, currentBands, currentO
   return {
     sessionId: prevSessionId,
     href: `/result?session_id=${encodeURIComponent(prevSessionId)}`,
-    dateLabel: formatDayMonth(prev.completed_at || prev.started_at),
+    dateLabel: formatVnDay(prev.completed_at || prev.started_at),
     overall,
     criteria,
   };

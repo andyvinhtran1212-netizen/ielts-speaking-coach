@@ -96,6 +96,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 const region = (name: string | RegExp) => within(screen.getByRole('region', { name }));
 
 it('shows the saved band, the change since last time in words, and one answer already open', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-26T03:00:00Z')); // the year of the earlier session
   render(<SessionResultPageV2 />);
   expect((await screen.findByTestId('overall')).textContent).toBe('6.0');
   expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual(['A skill you learned']);

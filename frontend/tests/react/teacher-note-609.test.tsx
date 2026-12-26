@@ -52,6 +52,10 @@ const rowOf = (id: string) => screen.getByText(`Bài ${id}`).closest('li')!;
 const more = () => screen.queryByRole('button', { name: /Xem thêm|Thu gọn/ });
 
 beforeEach(() => {
+  // The year of the hand-in dates below: seen in another year they would carry it (item 1067).
+  const shift = Date.parse('2026-11-23T03:00:00Z') - Date.now();
+  const now = Date.now.bind(Date);
+  vi.spyOn(Date, 'now').mockImplementation(() => now() + shift);
   lines = 1;
   watchers = [];
   const real = window.getComputedStyle.bind(window);

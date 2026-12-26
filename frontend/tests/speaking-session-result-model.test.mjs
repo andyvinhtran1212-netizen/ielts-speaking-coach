@@ -864,7 +864,21 @@ describe('partial grading notice (tính trên x/y câu)', () => {
     assert.equal(purgedView.cards[0].speechRateText, null);
   });
 
-  test('buildPreviousSameTopicComparison builds arrows, omits missing criteria, and rejects ineligible sessions', () => {
+  test('the date of the earlier session carries its year once the year is over', (t) => {
+    const dateAt = (now) => {
+      t.mock.timers.setTime(Date.parse(now));
+      return buildSessionResult({
+        id: 's-curr', status: 'completed', mode: 'practice', overall_band: 6.0, questions: [], responses: [],
+        previous_same_topic: { session_id: 's-prev', completed_at: '2026-12-31T16:30:00Z', overall_band: 5.5 },
+      }).previousSameTopic.dateLabel;
+    };
+    t.mock.timers.enable({ apis: ['Date'] });
+    assert.equal(dateAt('2026-12-31T23:40:00+07:00'), '31/12');
+    assert.equal(dateAt('2027-01-01T00:10:00+07:00'), '31/12/2026');
+  });
+
+  test('buildPreviousSameTopicComparison builds arrows, omits missing criteria, and rejects ineligible sessions', (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-26T03:00:00Z') });
     const prev = {
       session_id: 's-prev',
       completed_at: '2026-12-04T03:00:00Z',

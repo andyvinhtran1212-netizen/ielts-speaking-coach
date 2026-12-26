@@ -5,6 +5,7 @@
 // derives the hand-in rule from the deadline); this module only validates the
 // payload, sorts inside a group, writes the copy and filters in the browser.
 import { awaitingWriting, normalizeClassAssignment } from '@/lib/my-class-model.mjs';
+import { formatDeadlineDate } from '@/lib/writing-assignment-deadline.mjs';
 
 export type AssignedGroup = 'overdue' | 'todo' | 'awaiting_review' | 'returned';
 export type AssignedAction = 'start' | 'resume' | 'review_submitted' | 'result' | 'self_practice' | 'none';
@@ -110,16 +111,9 @@ export function normalizeAssigned(value: unknown): Assigned | null {
   };
 }
 
-const VN_DATE_TIME = new Intl.DateTimeFormat('vi-VN', {
-  timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
-});
-
-/** "20:00, 20/11" in Vietnam time (FR-097), as on the sheet. */
-export function vnDateTime(value: string | null | undefined): string | null {
-  const time = Date.parse(value || '');
-  if (!Number.isFinite(time)) return null;
-  const parts = Object.fromEntries(VN_DATE_TIME.formatToParts(new Date(time)).map((p) => [p.type, p.value]));
-  return `${parts.hour}:${parts.minute}, ${parts.day}/${parts.month}`;
+/** "20:00, 20/11" in Vietnam time (FR-097), with the year when it is not this year; `null` when unreadable. */
+export function vnDateTime(value: string | null | undefined, nowMs?: number): string | null {
+  return formatDeadlineDate(value, nowMs) || null;
 }
 
 export function skillLabel(skill: string): string {

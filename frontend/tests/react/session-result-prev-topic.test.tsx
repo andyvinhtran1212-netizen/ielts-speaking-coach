@@ -53,6 +53,7 @@ afterEach(() => {
 });
 
 it('renders previous same-topic comparison with up/down/same arrows and link across practice and test_part', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-26T03:00:00Z')); // the year of the earlier session
   for (const mode of ['practice', 'test_part'] as const) {
     cleanup();
     api.session = makeSession({

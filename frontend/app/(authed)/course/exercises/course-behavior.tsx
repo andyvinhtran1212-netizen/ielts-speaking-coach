@@ -15,6 +15,7 @@ import { useContext, useEffect, useLayoutEffect, useRef } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { formatDeadlineDate } from '@/lib/writing-assignment-deadline.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { fixLink } from '@/lib/fix-link-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
@@ -422,12 +423,8 @@ export function CourseBehavior() {
         const el = $('cx-stage'); if (el) el.hidden = false;
         // Bài kiểm tra lại KHÔNG phải "chặng 11": gọi tên nó ra để học viên
         // biết mình đang ở đâu và vì sao chỉ có một chặng.
-        const due = runner.mastery && runner.mastery.due_at
-          ? ` · hạn ${new Intl.DateTimeFormat('vi-VN', {
-              timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit',
-              day: '2-digit', month: '2-digit',
-            }).format(new Date(runner.mastery.due_at))}`
-          : '';
+        const dueAt = formatDeadlineDate(runner.mastery?.due_at);
+        const due = dueAt ? ` · hạn ${dueAt}` : '';
         $('cx-stage-label')!.innerHTML = (runner.mode === 'retake'
           ? `<strong>Revision · lần ${runner.retakeNo}</strong>`
           : `Chặng <strong>${runner.stage + 1}/${runner.stageCount}</strong>`
