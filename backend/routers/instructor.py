@@ -646,9 +646,11 @@ async def revoke_delivery(request: Request, essay_id: UUID, authorization: str |
         raise HTTPException(404, "Không tìm thấy.")
     if cur.get("status") != "delivered":
         raise HTTPException(409, f"Chỉ thu hồi được bài đã giao (status={cur.get('status')!r}).")
-    await asyncio.to_thread(lambda: supabase_admin.table("writing_essays").update(
+    updated = await asyncio.to_thread(lambda: supabase_admin.table("writing_essays").update(
         {"status": "reviewed", "delivered_at": None}
-    ).eq("id", str(essay_id)).execute())
+    ).eq("id", str(essay_id)).eq("status", "delivered").is_("deleted_at", "null").execute())
+    if not (updated.data or []):
+        raise HTTPException(409, "Bài không còn ở trạng thái đã giao — không thể thu hồi.")
     # Fix-1 (D2) — bring the review row back into the active queue so the
     # essay can be re-delivered (delivered→claimed; no-op if no review row).
     note_writing_mutation(str(essay_id))
