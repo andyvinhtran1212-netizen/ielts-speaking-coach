@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button, Dialog, Notice, PageState, TextField } from '@/components/ui';
 import { messageOf } from '@/components/admin-directory-ui';
+import { checkDueDateYear } from '@/lib/due-date-year';
 import { getBrowserJsonAt, patchBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
 import {
   MODE_LABELS,
@@ -181,6 +182,8 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
   const saveExam = async (nextStep: StepId): Promise<string | null> => {
     setActionError(null);
     const at = hhmm(new Date());
+    const yearError = checkDueDateYear(form.startsAt) || checkDueDateYear(form.openFrom) || checkDueDateYear(form.openUntil);
+    if (yearError) { setSaveError({ at, message: yearError }); return null; }
     if (!examId.current) {
       const built = buildCreateBody(form, newExamCode(), nextStep);
       if (!built.ok) { setSaveError({ at, message: built.error }); return null; }

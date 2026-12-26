@@ -63,6 +63,7 @@ from services.class_assignment_service import (
     SubsetNeedsStudentsError,
     backfill_assignment_items,
     change_assignment_due_at,
+    InvalidDueYearError,
     compose_due_at,
     log_class_action,
     read_class_actions,
@@ -2942,6 +2943,21 @@ async def create_assignment(
                                      or body.delivery_mode != "standard"):
         raise HTTPException(422, "Bài luyện kỹ năng phải dùng chế độ thư viện chung.")
 
+    if body.kind != "lesson":
+        try:
+            pre_due_time = parse_due_time(body.due_time)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        try:
+            compose_due_at(body.due_date, pre_due_time)
+        except InvalidDueYearError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except ValueError:
+            raise HTTPException(
+                422,
+                f"Ngày hạn không hợp lệ: {clip_user_value(body.due_date)!r} (cần dạng YYYY-MM-DD)",
+            )
+
     content_id = None
     due_date = body.due_date
     if body.kind == "lesson":
@@ -3320,6 +3336,8 @@ async def update_assignment_due(
         raise HTTPException(422, str(exc))
     try:
         new_due_at = compose_due_at(body.due_date, due_time)
+    except InvalidDueYearError as exc:
+        raise HTTPException(422, str(exc))
     except ValueError:
         raise HTTPException(422, f"Ngày hạn không hợp lệ: {clip_user_value(body.due_date)!r} "
                                  "(cần dạng YYYY-MM-DD)")

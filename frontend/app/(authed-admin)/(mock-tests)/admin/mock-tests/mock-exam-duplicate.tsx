@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 
 import { Button, Dialog, Notice, TextField } from '@/components/ui';
 import { messageOf } from '@/components/admin-directory-ui';
+import { checkDueDateYear } from '@/lib/due-date-year';
 import { getBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
 import {
   buildDuplicateBody,
@@ -121,6 +122,8 @@ export function DuplicateExamDialog({ source, onClose, onCreated }: {
 
   const submit = async () => {
     if (!ready || busy || pending) return;
+    const yearError = checkDueDateYear(startsAt) || checkDueDateYear(openFrom) || checkDueDateYear(openUntil);
+    if (yearError) { setError(yearError); return; }
     const built = buildDuplicateBody(source, { code, title, startsAt, openFrom, openUntil }, flag === 'on');
     if (!built.ok) { setError(built.error); return; }
     const body = built.value as Body;

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { messageOf } from '@/components/admin-directory-ui';
 import { getAdminExamContentPage } from '@/lib/admin-exam-content-api';
+import { checkDueDateYear } from '@/lib/due-date-year';
 import { examContentStatusLabel, normalizeExamContent, vietnamDateIn } from '@/lib/admin-mock-exams-model.mjs';
 
 type Cohort = { id: string; name?: string };
@@ -238,6 +239,8 @@ export function ExamContentLibrary({ accountId, cohorts }: Props) {
   };
   const assignToClass = async () => {
     if (!assignmentEditor || !assignmentCohort) return;
+    const yearError = checkDueDateYear(assignmentDueDate);
+    if (yearError) { setMutationError({ scope: viewKey, message: yearError }); return; }
     const row = assignmentEditor;
     const key = `${row.kind}:${row.id}:assignment`;
     await mutate(key,

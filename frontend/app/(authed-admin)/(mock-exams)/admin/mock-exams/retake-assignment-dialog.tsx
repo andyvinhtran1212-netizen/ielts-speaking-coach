@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { messageOf } from '@/components/admin-directory-ui';
+import { checkDueDateYear } from '@/lib/due-date-year';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
 import {
   formatVietnamDateTime,
@@ -135,6 +136,8 @@ export function RetakeAssignmentDialog({ exam, exams, cohorts, onClose, onChange
   };
 
   const assign = async () => {
+    const yearError = checkDueDateYear(openUntil) || checkDueDateYear(openFrom);
+    if (yearError) return setError(yearError);
     const until = vietnamLocalToIso(openUntil);
     const from = vietnamLocalToIso(openFrom);
     if (!until) return setError('Phải đặt hạn đóng hợp lệ để bài vắng mặt được thu.');
