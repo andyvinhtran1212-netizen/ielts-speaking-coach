@@ -192,6 +192,8 @@ ALLOWED_B: dict[tuple[str, str, str], tuple[int, str]] = {
     ("routers/listening/_common.py", "_validate_true_false_payload", "idx_v; i"): (1, POSITION + " (idx_v isinstance int)"),
     ("routers/listening/admin_audit.py", "admin_assemble_test_audio", "missing"): (1, "section numbers from the literal (1, 2, 3, 4)"),
     ("routers/listening/admin_import.py", "admin_delete_listening_test", "names"): (1, DB_VALUE),
+    ("routers/admin/topics.py", "bulk_add_topics", "lines_str"): (1, SERVER_NUMBER + " (1-based non-empty line indices, never topic text)"),
+    ("routers/admin/topics.py", "bulk_add_topics", "seen_norms[norm]; idx"): (1, SERVER_NUMBER + " (1-based non-empty line indices, never topic text)"),
     ("routers/listening/admin_audit.py", "admin_edit_exercise_question", "q_num"): (2, TYPED_PATH),
     ("routers/listening/admin_import.py", "admin_hard_delete_listening_test", "names"): (1, DB_VALUE),
     ("routers/listening/admin_import.py", "admin_import_drill_commit", "dup.data[0].get('status')"): (1, DB_VALUE),

@@ -351,6 +351,42 @@ def apply_plan(store, manifest: dict, actions: list[Action], *, visible: bool = 
                      + ", ".join([*a.changes, *(["image"] if image_patch else [])]))
 
 
+def print_duplicate_warnings(manifest: dict, live_rows: list[dict], actions: list[Action],
+                             progress=print) -> list[dict]:
+    """Warn on active same-type prompts >= 50% similar after stripping boilerplate.
+
+    Excludes each item's own ``plan_import`` match (incl. ``legacy_titles``) and
+    035 seed rows slated for retirement (Mục 722 · D-852, Phản biện #4).
+    """
+    from services.content_duplicate_check import find_writing_prompt_duplicates
+
+    matched_by_key: dict[str, set[str]] = {}
+    retiring_ids: set[str] = set()
+    for a in actions:
+        if a.kind == "retire_seed" and a.prompt_id:
+            retiring_ids.add(str(a.prompt_id))
+        elif a.kind in ("update", "unchanged") and a.prompt_id:
+            matched_by_key.setdefault(a.key, set()).add(str(a.prompt_id))
+    seed_texts = {i["replaces_seed"]["prompt_text"]
+                  for i in manifest["items"] if i.get("replaces_seed")}
+    seed_ids = {
+        str(r["id"]) for r in live_rows
+        if r.get("task_type") == "task2" and r.get("prompt_text") in seed_texts and r.get("id")
+    }
+    base_excluded = retiring_ids | seed_ids
+
+    all_warnings: list[dict] = []
+    for item in manifest["items"]:
+        key = item["key"]
+        excluded = base_excluded | matched_by_key.get(key, set())
+        hits = find_writing_prompt_duplicates(item, live_rows, excluded_ids=excluded)
+        for hit in hits:
+            pct = round(hit["ti_le"] * 100)
+            progress(f"DUP_WARN {key}: {pct}% overlap with active prompt {hit['ma_trung']}")
+            all_warnings.append({"key": key, **hit})
+    return all_warnings
+
+
 def run(store, manifest: dict, *, execute: bool, visible: bool = False,
         root: Path = CONTENT_DIR, progress=print) -> int:
     errors = validate_manifest(manifest, root)
@@ -358,13 +394,16 @@ def run(store, manifest: dict, *, execute: bool, visible: bool = False,
         for e in errors:
             progress(f"INVALID {e}")
         return 2
-    actions = plan_import(manifest, store.list_prompts(), store.fetch_bytes)
+    live_rows = store.list_prompts()
+    actions = plan_import(manifest, live_rows, store.fetch_bytes)
     for a in actions:
         what = ", ".join([*a.changes, *(["image"] if a.upload_image else [])])
         progress(f"PLAN {a.key}: {a.kind}"
                  + (f" {a.prompt_id}" if a.prompt_id else "")
                  + (f" [{what}]" if what else "")
                  + (f" — {a.detail}" if a.detail else ""))
+    if not execute:
+        print_duplicate_warnings(manifest, live_rows, actions, progress=progress)
     progress(f"SUMMARY {json.dumps(summarize(actions), sort_keys=True)}")
     if any(a.kind == "error" for a in actions):
         progress("ABORT: ambiguous matches; nothing written")
