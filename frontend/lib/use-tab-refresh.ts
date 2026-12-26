@@ -6,6 +6,8 @@
 // replaces it, and stays for good when the read fails.
 import { useEffect } from 'react';
 
+import { keepForBack } from '@/lib/back-cache-channel';
+
 /** The /home class strip's rule (item 258): no second try within a minute of the last one. */
 export const TAB_REFRESH_MIN_MS = 60_000;
 
@@ -25,6 +27,8 @@ const RESTORED_MS = 100;
 
 export function useTabRefresh(key: string, refresh: () => void): void {
   useEffect(() => {
+    // It reads after Back, so the browser may keep it (item 1152).
+    const release = keepForBack();
     let stored = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const onVisibility = () => {
@@ -43,6 +47,7 @@ export function useTabRefresh(key: string, refresh: () => void): void {
     window.addEventListener('pagehide', onHide);
     window.addEventListener('pageshow', onShow);
     return () => {
+      release();
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', onHide);
