@@ -11,6 +11,7 @@ GET is re-sent exactly once on a fresh connection, while writes never are.
 from __future__ import annotations
 
 import asyncio
+import importlib
 import logging
 import time
 
@@ -140,6 +141,16 @@ def test_sync_transport_keeps_its_timeout():
         assert client.timeout.read < 17.0
     finally:
         client.close()
+
+
+@pytest.mark.parametrize("name", ["dashboard", "exercises", "flashcards", "vocabulary_bank"])
+def test_learner_scoped_clients_share_the_bounded_timeout(name):
+    """1137: these routes build their own client per request; supabase-py's own default is 120 s."""
+    module = importlib.import_module(f"routers.{name}")
+    first, second = module._user_sb("token-a"), module._user_sb("token-b")
+    assert first.postgrest.session.timeout == database.SUPABASE_POSTGREST_TIMEOUT
+    # Two learners never share headers.
+    assert [c.postgrest.headers["Authorization"] for c in (first, second)] == ["Bearer token-a", "Bearer token-b"]
 
 
 def test_sync_transport_times_out_on_silent_server_without_retry(monkeypatch):

@@ -21,7 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from supabase import create_client
 
 from config import settings
-from database import supabase_admin
+from database import supabase_admin, user_client_options
 from routers.auth import get_supabase_user
 from services.analytics import fire_event
 from services.d1_question_generator import generate_d1_question
@@ -41,7 +41,7 @@ router = APIRouter(prefix="/api/vocabulary/bank", tags=["vocabulary-bank"])
 
 def _user_sb(token: str):
     """Return a Supabase client scoped to the user's JWT so RLS is enforced."""
-    client = create_client(settings.SUPABASE_URL, settings.SUPABASE_ANON_KEY)
+    client = create_client(settings.SUPABASE_URL, settings.SUPABASE_ANON_KEY, options=user_client_options())
     client.postgrest.auth(token)
     return client
 

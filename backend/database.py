@@ -4,7 +4,7 @@ import threading
 import time
 from contextvars import ContextVar
 import httpx
-from supabase import create_client, Client
+from supabase import create_client, Client, ClientOptions
 from config import settings
 
 # P0-1 (C-1.1) async-DB scaffold. AsyncClient / create_async_client are only
@@ -42,6 +42,14 @@ SUPABASE_POSTGREST_LIMITS = httpx.Limits(
 # (a timed-out write may already have committed).
 SUPABASE_POSTGREST_TIMEOUT = httpx.Timeout(15.0, connect=5.0, pool=5.0)
 ASYNC_POSTGREST_TIMEOUT = SUPABASE_POSTGREST_TIMEOUT
+
+
+def user_client_options() -> ClientOptions:
+    """Options for a client bound to a learner's JWT; without them supabase-py waits 120 s.
+
+    A new object per client, because each client keeps the caller's headers on its options.
+    """
+    return ClientOptions(postgrest_client_timeout=SUPABASE_POSTGREST_TIMEOUT)
 
 
 def _build_supabase_http_client() -> httpx.Client:
