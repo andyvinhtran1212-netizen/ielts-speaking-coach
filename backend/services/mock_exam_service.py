@@ -3888,6 +3888,8 @@ _active_collection_sweeps_lock = threading.Lock()
 _held_collection_sweeps = threading.local()
 _COLLECTION_RESUME_MIN_AGE_SECONDS = 60
 _COLLECTION_RESUME_MAX_AGE_SECONDS = 24 * 3600
+# The only sitting states in which the database lets a paper become submitted.
+_LIVE_SITTING_STATUSES = ("registered", "lrw_in_progress")
 
 
 def _local_held_sweeps() -> set[tuple[str, str]]:
@@ -3917,7 +3919,9 @@ def _grade_collected_ungraded_attempts(exam_id: str, section: str) -> int:
     but whose attempt row is still not ``submitted`` (in_progress or abandoned).
 
     Closes the crash window between stamping the sitting and finishing the
-    attempt grade inside ``_collect_section_for_sitting``. Raises
+    attempt grade inside ``_collect_section_for_sitting``. Only live sittings:
+    the database refuses to submit a paper of a finalised one, so counting it
+    would block the class for good. Raises
     ``MockExamError`` on lookup failure so the caller keeps the sweep open;
     returns the count of attempts whose re-grade failed.
     """
@@ -3934,7 +3938,7 @@ def _grade_collected_ungraded_attempts(exam_id: str, section: str) -> int:
             .eq("mock_exam_id", str(exam_id))
             .not_.is_(col, "null")
             .not_.is_(link_col, "null")
-            .not_.in_("status", ["released", "void"])
+            .in_("status", list(_LIVE_SITTING_STATUSES))
             .order("id")
         )
     except Exception as exc:  # noqa: BLE001
@@ -4454,6 +4458,57 @@ _STALLED_CANDIDATE = ["registered", "lrw_in_progress", "lrw_submitted",
                       "speaking_pending", "all_submitted"]
 
 
+def _hold_ungraded_live_sittings(rows: list[dict]) -> set[str]:
+    """Grade the stamped L/R papers of live sittings; return those still ungraded.
+
+    ``fn_guard_mock_paper_attempt`` lets an attempt become ``submitted`` only
+    while its sitting is ``registered`` or ``lrw_in_progress``. Finalising first
+    would therefore leave that paper ungradable for good, and the review draft
+    would be written without its band (1123). A stamp younger than
+    ``_COLLECTION_RESUME_MIN_AGE_SECONDS`` may belong to a sweep still grading,
+    so that sitting only waits for the next run.
+    """
+    held: set[str] = set()
+    now = _now()
+    for section, (link_col, table, _) in _SECTION_ATTEMPT.items():
+        by_attempt = {
+            str(r[link_col]): r for r in rows
+            if r.get(link_col) and r.get(_SUBMITTED_COL[section])
+        }
+        ids = list(by_attempt)
+        for i in range(0, len(ids), _ID_CHUNK):
+            chunk = ids[i:i + _ID_CHUNK]
+            try:
+                found = (
+                    supabase_admin.table(table).select("id, status")
+                    .in_("id", chunk).execute().data or []
+                )
+            except Exception:  # noqa: BLE001 — unknown is not "graded"
+                logger.exception("[mock-exam] stalled-sitting attempt lookup failed section=%s", section)
+                held.update(str(by_attempt[a]["id"]) for a in chunk)
+                continue
+            for attempt in found:
+                if attempt.get("status") == "submitted":
+                    continue
+                attempt_id = str(attempt["id"])
+                sitting = by_attempt[attempt_id]
+                stamped = _parse_ts(sitting.get("updated_at"))
+                if (stamped is not None
+                        and (now - stamped).total_seconds() < _COLLECTION_RESUME_MIN_AGE_SECONDS):
+                    held.add(str(sitting["id"]))
+                    continue
+                grade_fn = (
+                    _grade_and_finalize_listening if section == "listening"
+                    else _grade_and_finalize_reading
+                )
+                try:
+                    grade_fn(attempt_id)
+                except Exception:  # noqa: BLE001 — one bad paper must not stop the rest
+                    logger.exception("[mock-exam] stalled-sitting re-grade failed attempt=%s", attempt_id)
+                    held.add(str(sitting["id"]))
+    return held
+
+
 def reconcile_stalled_sittings(exam_id: Optional[str] = None) -> dict:
     """Finish sittings whose paper is all in but whose finalisation did not land.
 
@@ -4527,8 +4582,14 @@ def reconcile_stalled_sittings(exam_id: Optional[str] = None) -> dict:
             logger.exception("[mock-exam] stalled-sitting review lookup failed")
             return {"repaired": 0}
 
+    held = _hold_ungraded_live_sittings(
+        [r for r in fully_in if r["status"] in _LIVE_SITTING_STATUSES]
+    )
+
     repaired = 0
     for row in fully_in:
+        if str(row["id"]) in held:
+            continue                      # paper not graded yet — grade before finalising
         if row["status"] == "all_submitted" and str(row["id"]) in reviewed:
             continue                      # healthy — waiting on the admin
         if row["status"] == "speaking_pending" and not row.get("speaking_completed_at"):
