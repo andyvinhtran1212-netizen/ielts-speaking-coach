@@ -24,7 +24,7 @@ export type EntitlementWire = {
 };
 
 export type ExtendEntitlementReply = {
-  status: 'extended';
+  status: 'extended' | 'replay';
   entitlement: EntitlementWire;
 };
 

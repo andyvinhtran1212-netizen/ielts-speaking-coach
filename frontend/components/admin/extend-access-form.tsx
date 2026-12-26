@@ -38,10 +38,19 @@ import {
 } from '@/lib/admin-extend-rule-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 /** A 4xx answer is a refusal the server made: nothing was extended. */
 function refusedByServer(caught: unknown): boolean {
   const status = caught && typeof caught === 'object' ? Number((caught as { status?: unknown }).status) : NaN;
   return Number.isFinite(status) && status >= 400 && status < 500;
+}
+
+function isRequestKeyConflict(caught: unknown): boolean {
+  if (!caught || typeof caught !== 'object') return false;
+  const err = caught as { status?: unknown; code?: unknown; detail?: { error_code?: unknown } };
+  return Number(err.status) === 409
+    && (err.code === 'request_key_conflict' || err.detail?.error_code === 'request_key_conflict');
 }
 
 type Props = {
@@ -65,7 +74,7 @@ type Props = {
    */
   onUncertain?: (errorText: string, days: number) => Promise<void> | void;
   /** Called just before the request is sent: hold the entitlement as unconfirmed for this send. */
-  onHold?: (entitlementId: string, days: number, token: string) => void;
+  onHold?: (entitlementId: string, days: number, token: string, requestKey?: string, reason?: string) => void;
   /**
    * Called once the server confirmed this send or refused it with a 4xx, even
    * after the dialog unmounted. Release only if the hold still belongs to this
@@ -99,6 +108,7 @@ export function ExtendAccessForm({
   const [checkedAgain, setCheckedAgain] = useState(false);
   const mustConfirm = Boolean(unconfirmed) && !checkedAgain;
   const mountedRef = useRef(true);
+  const requestKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -109,11 +119,18 @@ export function ExtendAccessForm({
 
   useEffect(() => {
     if (open) {
-      setDays(String(defaultDays));
+      setDays(unconfirmed?.days ? String(unconfirmed.days) : String(defaultDays));
       setCheckedAgain(false);
-      setReason('');
+      setReason(typeof unconfirmed?.reason === 'string' ? unconfirmed.reason : '');
       setError(null);
+      requestKeyRef.current = unconfirmed?.requestKey && UUID_RE.test(unconfirmed.requestKey)
+        ? unconfirmed.requestKey
+        : newRequestKey();
+    } else {
+      requestKeyRef.current = null;
     }
+    // Intentionally omit `unconfirmed` so placing a hold mid-submit never resets inputs or key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, entitlementId, defaultDays]);
 
   const warnings = extendRuleWarnings({ kind, days, history });
@@ -128,12 +145,14 @@ export function ExtendAccessForm({
     }
     setBusy(true);
     setError(null);
-    const token = newRequestKey();
-    onHold?.(entitlementId, check.body.days, token);
+    const holdToken = newRequestKey();
+    const requestKey = requestKeyRef.current ?? (requestKeyRef.current = newRequestKey());
+    onHold?.(entitlementId, check.body.days, holdToken, requestKey, check.body.reason);
     try {
-      const out = await postEntitlementExtend(entitlementId, check.body);
-      if (out && out.status === 'extended' && out.entitlement) onRelease?.(entitlementId, token);
-      if (!out || out.status !== 'extended' || !out.entitlement) {
+      const out = await postEntitlementExtend(entitlementId, { ...check.body, request_key: requestKey });
+      const confirmed = Boolean(out && (out.status === 'extended' || out.status === 'replay') && out.entitlement);
+      if (confirmed) onRelease?.(entitlementId, holdToken);
+      if (!confirmed) {
         const text = 'Chưa nhận được xác nhận gia hạn từ máy chủ. Tải lại trang để kiểm tra.';
         if (onUncertain) {
           await onUncertain(text, check.body.days);
@@ -143,12 +162,24 @@ export function ExtendAccessForm({
         }
         return;
       }
+      requestKeyRef.current = null;
       const text = extendResultText(courseTitle, check.body.days, out.entitlement);
       await onExtended?.(text);
       if (mountedRef.current) onClose();
     } catch (caught) {
+      if (isRequestKeyConflict(caught)) {
+        // Keep the hold so reopening never silently generates a new key and double-extends.
+        const msg = 'Yêu cầu trước đã được ghi nhận, vui lòng tải lại.';
+        if (onUncertain) {
+          await onUncertain(msg, check.body.days);
+          if (mountedRef.current) onClose();
+        } else if (mountedRef.current) {
+          setError(msg);
+        }
+        return;
+      }
       // A 4xx refusal extended nothing; anything else may still commit.
-      if (refusedByServer(caught)) onRelease?.(entitlementId, token);
+      if (refusedByServer(caught)) onRelease?.(entitlementId, holdToken);
       if (onUncertain && !refusedByServer(caught)) {
         // The request may have committed: read access again before any retry.
         const why = learnerErrorMessage(caught) ?? extendErrorText(caught);

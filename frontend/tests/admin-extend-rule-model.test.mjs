@@ -128,8 +128,11 @@ describe('an extension whose answer was lost', () => {
   const pending = unconfirmedExtend({ entitlementId: E1, days: '14', history: before, expiresAt: '2027-01-30T10:00:00Z' });
 
   test('is recorded against the state the dialog was opened on', () => {
-    assert.deepEqual(pending, { entitlementId: E1, days: 14, count: 1, expiresAt: '2027-01-30T10:00:00Z', token: null });
-    assert.equal(unconfirmedExtend({ entitlementId: E1, days: 14, history: before, expiresAt: null, token: 't-1' }).token, 't-1');
+    assert.deepEqual(pending, { entitlementId: E1, days: 14, count: 1, expiresAt: '2027-01-30T10:00:00Z', token: null, requestKey: null, reason: null });
+    const withKeys = unconfirmedExtend({ entitlementId: E1, days: 14, history: before, expiresAt: null, token: 't-1', requestKey: 'k-1', reason: 'Gia hạn bù' });
+    assert.equal(withKeys.token, 't-1');
+    assert.equal(withKeys.requestKey, 'k-1');
+    assert.equal(withKeys.reason, 'Gia hạn bù');
   });
 
   test('a read that still shows the old state does not clear it (the write may still be committing)', () => {
@@ -156,7 +159,7 @@ describe('unconfirmed extension storage', () => {
     const map = new Map();
     return { getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)), removeItem: (k) => map.delete(k) };
   };
-  const pending = unconfirmedExtend({ entitlementId: E1, days: 14, history: { count: 0 }, expiresAt: '2027-01-30T10:00:00Z' });
+  const pending = unconfirmedExtend({ entitlementId: E1, days: 14, history: { count: 0 }, expiresAt: '2027-01-30T10:00:00Z', requestKey: 'k-1', reason: 'Gia hạn bù' });
 
   test('round-trips per learner; an empty map removes the entry', () => {
     const storage = memory();
