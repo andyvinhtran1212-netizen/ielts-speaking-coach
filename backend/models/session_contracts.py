@@ -82,6 +82,8 @@ class SessionStatsSummary(BaseModel):
     last_part: int | None
     last_mode: str | None
     last_session_at: str | None
+    attempts_count: int | None = None
+    latest_band: float | None = None
 
 
 class SessionStatsResponse(BaseModel):

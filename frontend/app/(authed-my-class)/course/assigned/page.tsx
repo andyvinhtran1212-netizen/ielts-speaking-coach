@@ -10,13 +10,12 @@ export const metadata: Metadata = {
 
 export default function MyClassPage() {
   return (
-    <>
+    // LEARNERCORE-0063 FR-095: the legacy tree unchanged unless learner_v2 is on.
+    // <aver-chrome> is part of that tree: the new one has the learner frame.
+    <AssignedTreeSwitch>
       {/* @ts-ignore -- aver-chrome is the coexistence Web Component. */}
       <aver-chrome active="class" />
-      {/* LEARNERCORE-0063 FR-095: the legacy tree unchanged unless learner_v2 is on. */}
-      <AssignedTreeSwitch>
-        <MyClassWorkspace />
-      </AssignedTreeSwitch>
-    </>
+      <MyClassWorkspace />
+    </AssignedTreeSwitch>
   );
 }

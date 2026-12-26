@@ -42,6 +42,7 @@ failure mode the project rules forbid.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set
@@ -444,6 +445,20 @@ def backfill_late_joiner(
         "backfill_failed": failed,
         "backfill_partial": partial,
     }
+
+
+async def safe_backfill_late_joiner(db, cohort_id: str, student_ids: list[str]) -> Dict[str, Any]:
+    """Async best-effort wrapper around `backfill_late_joiner` shared across routers."""
+    try:
+        return await asyncio.to_thread(
+            backfill_late_joiner, db, cohort_id, student_ids,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "[late-joiner] backfill failed cohort=%s: %s",
+            cohort_id, exc.__class__.__name__,
+        )
+        return {"backfilled": 0, "backfill_failed": True, "backfill_partial": False}
 
 
 def _items_for_assignments(db, assignment_ids: List[str]) -> List[Dict[str, Any]]:
