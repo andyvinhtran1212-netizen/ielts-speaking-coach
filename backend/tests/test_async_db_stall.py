@@ -130,12 +130,71 @@ def test_async_transport_is_bounded_well_below_caller_timeouts():
 
 
 def test_sync_transport_keeps_its_timeout():
-    # Flag-off parity: the sync singleton (and production) is untouched.
+    # 1137 / D-1472: sync and async PostgREST transports intentionally share the
+    # same bounded timeout (15 s read/write, 5 s connect/pool) instead of 120 s.
+    assert database.SUPABASE_POSTGREST_TIMEOUT is database.ASYNC_POSTGREST_TIMEOUT
+    assert database.SUPABASE_POSTGREST_TIMEOUT == httpx.Timeout(15.0, connect=5.0, pool=5.0)
     client = database._build_supabase_http_client()
     try:
-        assert client.timeout == httpx.Timeout(120.0)
+        assert client.timeout == database.SUPABASE_POSTGREST_TIMEOUT
+        assert client.timeout.read < 17.0
     finally:
         client.close()
+
+
+def test_sync_transport_times_out_on_silent_server_without_retry(monkeypatch):
+    """1137 / D-1472: a silent DB stops at SUPABASE_POSTGREST_TIMEOUT with
+    exactly one connection (no automatic retry on sync reads or writes)."""
+    import socket
+    import threading
+    import time
+
+    accepted = 0
+    stop = threading.Event()
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    port = srv.getsockname()[1]
+    srv.listen(4)
+    srv.settimeout(0.1)
+    held: list[socket.socket] = []
+
+    def _accept_and_hang():
+        nonlocal accepted
+        while not stop.is_set():
+            try:
+                conn, _addr = srv.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            accepted += 1
+            held.append(conn)
+
+    th = threading.Thread(target=_accept_and_hang, daemon=True)
+    th.start()
+    monkeypatch.setattr(database, "SUPABASE_POSTGREST_TIMEOUT", httpx.Timeout(0.4, connect=0.4, pool=0.4))
+    client = database._build_supabase_http_client()
+    try:
+        t0 = time.monotonic()
+        with pytest.raises(httpx.ReadTimeout):
+            client.get(f"http://127.0.0.1:{port}/rest/v1/users")
+        elapsed = time.monotonic() - t0
+        assert 0.3 <= elapsed < 2.0
+        assert accepted == 1
+
+        t1 = time.monotonic()
+        with pytest.raises(httpx.ReadTimeout):
+            client.post(f"http://127.0.0.1:{port}/rest/v1/writing_essays", json={"x": 1})
+        elapsed_w = time.monotonic() - t1
+        assert 0.3 <= elapsed_w < 2.0
+        assert accepted == 2
+    finally:
+        stop.set()
+        client.close()
+        for conn in held:
+            conn.close()
+        srv.close()
+        th.join(timeout=2)
 
 
 # ── Reproduction ─────────────────────────────────────────────────────────────

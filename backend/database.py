@@ -34,6 +34,14 @@ _key = settings.SUPABASE_SERVICE_KEY
 SUPABASE_POSTGREST_LIMITS = httpx.Limits(
     max_connections=100, max_keepalive_connections=100,
 )
+# Shared sync + async PostgREST timeout (1137 / D-1472, PC-J55):
+# Supabase's authenticator statement_timeout is 8 s (service_role inherits it;
+# staging verified 8 s on 2026-12-26). A 15 s read timeout leaves margin for
+# queued PostgREST requests without letting a wedged DB hold every worker for
+# 120 s. connect/pool fail fast at 5 s. No retry is added on the sync path
+# (a timed-out write may already have committed).
+SUPABASE_POSTGREST_TIMEOUT = httpx.Timeout(15.0, connect=5.0, pool=5.0)
+ASYNC_POSTGREST_TIMEOUT = SUPABASE_POSTGREST_TIMEOUT
 
 
 def _build_supabase_http_client() -> httpx.Client:
@@ -59,21 +67,16 @@ def _build_supabase_http_client() -> httpx.Client:
         http1=True,
         http2=False,
         follow_redirects=True,
-        timeout=httpx.Timeout(120.0),
+        timeout=SUPABASE_POSTGREST_TIMEOUT,
         limits=SUPABASE_POSTGREST_LIMITS,
     )
 
 
-# PC-J55: the async pool carries every per-request auth check once
-# USE_ASYNC_DB is on, so one wedged connection must not hold a request for
-# 120 s — longer than any caller waits, which hides the failure from the
-# server log. A PostgREST auth read takes ~0.1–0.3 s cross-region; 15 s read
-# leaves a wide margin. connect/pool fail fast so a dead upstream or a full
-# pool surfaces as an error, not a silent queue. Limits are explicit so
-# /health/async-db can report capacity against them. PC-J575: keep-alive
-# matches the connection cap for the same httpcore counting bug as PC-J558;
-# at 20, each burst of N > 20 concurrent calls reopened N - 20 connections.
-ASYNC_POSTGREST_TIMEOUT = httpx.Timeout(15.0, connect=5.0, pool=5.0)
+# PC-J55: the async pool shares ``SUPABASE_POSTGREST_TIMEOUT`` (15 s read/write,
+# 5 s connect/pool). Limits are explicit so /health/async-db can report capacity
+# against them. PC-J575: keep-alive matches the connection cap for the same
+# httpcore counting bug as PC-J558; at 20, each burst of N > 20 concurrent calls
+# reopened N - 20 connections.
 ASYNC_POSTGREST_LIMITS = httpx.Limits(
     max_connections=100, max_keepalive_connections=100, keepalive_expiry=5.0,
 )
