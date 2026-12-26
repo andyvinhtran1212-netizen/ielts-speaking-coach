@@ -1,5 +1,6 @@
 const TEXT = (value) => typeof value === 'string' ? value.trim() : '';
 const SKILLS = Object.freeze(['listening', 'reading', 'writing', 'speaking']);
+const SKILL_LABELS = Object.freeze({ listening: 'Listening', reading: 'Reading', writing: 'Writing', speaking: 'Speaking' });
 const REVIEW_STATUSES = new Set(['queued', 'claimed', 'edited', 'reviewed', 'released']);
 const ESSAY_STATUSES = new Set(['pending', 'grading', 'graded', 'reviewed', 'delivered', 'failed']);
 
@@ -78,6 +79,56 @@ function speakingSnapshot(raw) {
   return { count: sessions, band: estimate, bandIsFinal: raw.band_is_final === true };
 }
 
+function normalizeBandMismatches(raw) {
+  if (raw === undefined) return null;
+  if (!Array.isArray(raw)) return null;
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const skill = TEXT(item.skill);
+    const finalBand = band(item.final);
+    const gradedBand = band(item.graded);
+    if (!SKILLS.includes(skill) || finalBand == null || gradedBand == null) continue;
+    out.push({ skill, final: finalBand, graded: gradedBand });
+  }
+  return out;
+}
+
+export function bandMismatchFieldText(detail, skill) {
+  const list = detail?.review?.bandMismatches;
+  if (!Array.isArray(list)) return '';
+  const hit = list.find((item) => item.skill === skill);
+  if (!hit) return '';
+  return `Bài chấm đang là ${hit.graded.toFixed(1)}, khác band đã chốt ${hit.final.toFixed(1)}.`;
+}
+
+export function speakingSavedMismatchText(detail) {
+  const list = detail?.review?.bandMismatches;
+  if (!Array.isArray(list)) return null;
+  const hit = list.find((item) => item.skill === 'speaking');
+  if (!hit) return null;
+  return `Đã lưu bài chấm Speaking ${hit.graded.toFixed(1)}. Band đã chốt vẫn là ${hit.final.toFixed(1)}. Muốn đổi, bạn sửa ô Speaking rồi bấm Lưu & chốt band.`;
+}
+
+export function releaseMismatchSummary(rows) {
+  if (!Array.isArray(rows) || !rows.length) return { unknown: false, lines: [], remaining: 0 };
+  if (rows.some((row) => row?.bandMismatches === null || row?.bandMismatches === undefined)) {
+    return { unknown: true, lines: [], remaining: 0 };
+  }
+  const allLines = [];
+  for (const row of rows) {
+    const list = Array.isArray(row.bandMismatches) ? row.bandMismatches : [];
+    if (!list.length) continue;
+    const parts = list.map((m) => `${SKILL_LABELS[m.skill] || m.skill} chốt ${m.final.toFixed(1)}, bài chấm ${m.graded.toFixed(1)}`);
+    allLines.push(`${row.studentName || '—'}: ${parts.join('; ')}`);
+  }
+  return {
+    unknown: false,
+    lines: allLines.slice(0, 5),
+    remaining: Math.max(0, allLines.length - 5),
+  };
+}
+
 export function normalizeReviewRoster(raw) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.roster)) return null;
   const rows = [];
@@ -116,6 +167,7 @@ export function normalizeReviewRoster(raw) {
       writingNaEligible: item.writing_na_eligible === true,
       retestFlags: flags,
       retestSkills,
+      bandMismatches: normalizeBandMismatches(item.band_mismatches),
     });
   }
   return { rows, malformedCount };
@@ -199,6 +251,7 @@ function normalizeReview(raw) {
     perSkillNotes: raw.per_skill_notes && typeof raw.per_skill_notes === 'object' && !Array.isArray(raw.per_skill_notes) ? raw.per_skill_notes : {},
     retestFlags: flags,
     examinerComment: TEXT(raw.examiner_comment_vi),
+    bandMismatches: normalizeBandMismatches(raw.band_mismatches),
   };
 }
 

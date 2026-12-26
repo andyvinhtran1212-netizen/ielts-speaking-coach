@@ -26,6 +26,7 @@ between them is a free human-vs-AI gold-set data point.
 from __future__ import annotations
 
 import logging
+import math
 from datetime import datetime, timezone
 from typing import Iterable, Optional
 from uuid import UUID
@@ -1276,13 +1277,48 @@ def required_skills_for_sitting(sitting_id: UUID | str) -> list:
     return list(_required_skills(sitting_id))
 
 
+def _try_parse_band(value) -> Optional[float]:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def _band_mismatches(review: Optional[dict]) -> list[dict]:
+    """Return skills where both final_bands and ai_draft carry numeric bands that differ.
+
+    Must run AFTER ``_strip_unreviewed_writing_drafts`` so blind-mode unreviewed
+    Writing drafts never leak suggested bands. Released reviews always return [].
+    """
+    if not isinstance(review, dict) or review.get("status") == "released":
+        return []
+    final_bands = review.get("final_bands")
+    ai_draft = review.get("ai_draft")
+    if not isinstance(final_bands, dict) or not isinstance(ai_draft, dict):
+        return []
+    out: list[dict] = []
+    for skill in _SKILLS:
+        final_num = _try_parse_band(final_bands.get(skill))
+        graded_num = _try_parse_band(_draft_band_value(ai_draft.get(skill)))
+        if final_num is None or graded_num is None:
+            continue
+        if abs(final_num - graded_num) > 1e-9:
+            out.append({"skill": skill, "final": final_num, "graded": graded_num})
+    return out
+
+
 def get_review(review_id: UUID) -> Optional[dict]:
     response = supabase_admin.table("mock_exam_reviews").select("*").eq(
         "id", str(review_id),
     ).limit(1).execute()
     if not response.data:
         return None
-    return _strip_unreviewed_writing_drafts([response.data[0]])[0]
+    review = _strip_unreviewed_writing_drafts([response.data[0]])[0]
+    review["band_mismatches"] = _band_mismatches(review)
+    return review
 
 
 def get_review_for_sitting(sitting_id: UUID) -> Optional[dict]:
@@ -1291,7 +1327,9 @@ def get_review_for_sitting(sitting_id: UUID) -> Optional[dict]:
     ).limit(1).execute()
     if not response.data:
         return None
-    return _strip_unreviewed_writing_drafts([response.data[0]])[0]
+    review = _strip_unreviewed_writing_drafts([response.data[0]])[0]
+    review["band_mismatches"] = _band_mismatches(review)
+    return review
 
 
 def resolve_display_names(user_ids: Iterable[str]) -> dict:
@@ -1571,6 +1609,7 @@ def roster(mock_exam_id: str) -> list[dict]:
             )
         out.append({
             "sitting_id":     s["id"],
+            "band_mismatches": _band_mismatches(rv),
             "writing_not_applicable": _marked,
             "writing_na_eligible":    _na_eligible,
             "review_id":      rv.get("id"),
