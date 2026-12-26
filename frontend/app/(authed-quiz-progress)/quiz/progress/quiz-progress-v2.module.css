@@ -50,6 +50,13 @@
 .wrong { color: var(--av2-danger); }
 .right { color: var(--av2-ok); }
 
+/* 44 px tall for a finger. */
+.article {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--av2-control-md);
+}
+
 .explain { font-size: var(--av2-fs-15); color: var(--av2-ink); }
 .explain :global(.course-explain__lead) { color: var(--av2-ink); }
 .explain :global(.course-explain__list li)::marker { color: var(--av2-muted); }

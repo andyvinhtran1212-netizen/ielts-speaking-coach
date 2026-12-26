@@ -244,7 +244,7 @@ function Tips({ taskType }: { taskType: unknown }) {
                 <span className={page.meta}>{writingTipPreview(tip.body_markdown)}</span>
               </span>
               <span className={page.action}>
-                <Button size="sm" variant="secondary" aria-label={`Đọc mẹo: ${tip.title || 'Mẹo viết'}`} onClick={() => setSelected(tip)}>Đọc</Button>
+                <Button className={styles.tipOpen} size="sm" variant="secondary" aria-label={`Đọc mẹo: ${tip.title || 'Mẹo viết'}`} onClick={() => setSelected(tip)}>Đọc</Button>
               </span>
             </li>
           ))}
