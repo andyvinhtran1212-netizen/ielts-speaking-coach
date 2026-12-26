@@ -102,6 +102,31 @@ def _bounded_int_or_default(name: str, value, low: int, high: int, default: int)
     return parsed
 
 
+def parse_outbox_retention_days(value, *, log: bool = True) -> Optional[int]:
+    """COMMERCE-RETENTION-GAPS-1 (#309): whole number in [1, 3650] enables
+    learner_email_outbox payload/address scrubbing. 0, empty, None, bool,
+    unparseable, or out-of-range disables the step (returns None) — never
+    interprets 0 as 'older than 0 days' and never falls back to 90."""
+    parsed = None
+    if isinstance(value, int) and not isinstance(value, bool):
+        parsed = value
+    elif isinstance(value, str):
+        stripped = value.strip()
+        if stripped.isascii() and stripped.isdigit():
+            try:
+                parsed = int(stripped)
+            except ValueError:
+                parsed = None
+    if parsed is None or not 1 <= parsed <= 3650:
+        if log:
+            logger.warning(
+                "[config] LEARNER_OUTBOX_RETENTION_DAYS=%r disables outbox retention purge (allowed 1-3650)",
+                value,
+            )
+        return None
+    return parsed
+
+
 class Settings(BaseSettings):
     # Black Eye imports require this opt-in AND the future M-A readiness RPC.
     RESTRICTED_NAMESPACE_READY: bool = False
@@ -615,6 +640,12 @@ class Settings(BaseSettings):
     ROW_GROWTH_ALERT_INTERVAL_SECONDS: int = Field(default=86400, ge=3600)
     ROW_GROWTH_ALERT_STARTUP_DELAY_SECONDS: int = Field(default=600, ge=0)
     ROW_GROWTH_ALERT_THRESHOLD: int = Field(default=500, ge=1)
+    # Answer-bearing lesson content kept out of the public repo
+    # (services/private_content.py). The sync thread copies it from the private
+    # Storage bucket to local disk. AVER_CONTENT_DIR is for local work only: the
+    # backend/content folder of a private content repo checkout.
+    PRIVATE_CONTENT_SYNC_ENABLED: bool = True
+    AVER_CONTENT_DIR: str = ""
     WRITING_STUCK_JOB_TIMEOUT_SECONDS: int = 360        # standard tier
     WRITING_STUCK_JOB_TIMEOUT_DEEP_SECONDS: int = 600   # deep tier (3 passes)
     WRITING_GRADING_MAX_ATTEMPTS: int = 3
@@ -700,6 +731,11 @@ class Settings(BaseSettings):
     # runtime flag retention_by_entitlement is on (FR-048).
     RETENTION_AUDIO_DAYS: int = 15
     RETENTION_CONTENT_DAYS_AFTER_EXPIRY: int = 45
+    # COMMERCE-RETENTION-GAPS-1 (#309, D-1353): opt-in UPDATE-only scrub of
+    # sent/skipped/failed learner_email_outbox rows older than N days (1-3650).
+    # Unset (None), 0, blank, or out-of-range disables the sweep step with one
+    # warning/info log — never defaults to 90.
+    LEARNER_OUTBOX_RETENTION_DAYS: Optional[int] = None
 
     # ── ACCOUNTDATA-0100 (plan section 3): data export and account deletion ──
     # Out-of-range or unparseable values fall back to the default with one
@@ -741,6 +777,11 @@ class Settings(BaseSettings):
     @classmethod
     def _strict_renew_window_days(cls, value):
         return _bounded_int_or_default("ENROLL_RENEW_WINDOW_DAYS", value, 0, 3650, 30)
+
+    @field_validator("LEARNER_OUTBOX_RETENTION_DAYS", mode="before")
+    @classmethod
+    def _strict_outbox_retention_days(cls, value):
+        return parse_outbox_retention_days(value)
 
     @field_validator("CREDIT_COST_SPEAKING_UNIT", "CREDIT_COST_WRITING_ESSAY", "CREDIT_COST_SHORT_WRITING",
                      mode="before")

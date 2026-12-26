@@ -56,19 +56,25 @@
 /* Radio group variant. */
 .group { margin: 0; padding: 0; border: 0; min-width: 0; }
 .legend { padding: 0; margin-bottom: var(--av2-space-4); font-weight: var(--av2-fw-strong); }
+/* One control, one row: measured on its own box, because it sits in a 288px menu as well as on a page. */
+.segmentsBox { container-type: inline-size; }
 .segments {
-  display: inline-flex;
-  flex-wrap: wrap;
+  display: flex;
+  max-width: 100%;
+  box-sizing: border-box;
   border: var(--av2-rule-w) solid var(--av2-ink);
   border-radius: var(--av2-radius);
 }
 .segment {
   position: relative;
   display: inline-flex;
+  flex: 1 1 auto;
   align-items: center;
+  justify-content: center;
   gap: var(--av2-space-3);
   min-height: 40px;
-  padding: 0 var(--av2-space-7);
+  padding: 0 var(--av2-space-4);
+  text-align: center;
   border-right: var(--av2-rule-w) solid var(--av2-ink);
   background: var(--av2-surface);
   color: var(--av2-ink);
@@ -77,6 +83,13 @@
   cursor: pointer;
 }
 .segment:last-child { border-right: 0; }
+/* Narrow first: words only, sharing the row. Safari 15 has no container queries and keeps this. */
+.segment .segmentIcon { display: none; }
+@container (min-width: 312px) {
+  .segments { display: inline-flex; }
+  .segment { flex: 0 1 auto; padding: 0 var(--av2-space-7); }
+  .segment .segmentIcon { display: inline-block; }
+}
 .segment:has(.radio:checked) { background: var(--av2-ink); color: var(--av2-paper); }
 .segment:has(.radio:focus-visible) { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); z-index: 1; }
 .radio {

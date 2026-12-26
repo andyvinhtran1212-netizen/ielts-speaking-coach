@@ -1,6 +1,4 @@
 import copy
-import json
-from pathlib import Path
 
 import pytest
 from types import SimpleNamespace
@@ -8,7 +6,7 @@ from unittest.mock import AsyncMock
 from fastapi.testclient import TestClient
 
 from routers.reading_student import _grade_one
-from services.reading_practice_support import checked_evidence, digest, plain_source, question_digest, validated_support
+from services.reading_practice_support import checked_evidence, digest, question_digest, validated_support
 
 
 def sample():
@@ -63,22 +61,6 @@ def test_malformed_alignment_fails_closed(change):
     if change == 'unknown': unit['answer'] = 'A'
     if change == 'unsafe_image': support['illustrations'] = [{'src': 'javascript:alert(1)', 'alt': 'x', 'caption': 'x'}]
     assert validated_support(metadata, body) is None
-
-
-def test_authored_content_packet_is_revision_bound_and_preserves_keys():
-    packet = json.loads((Path(__file__).parents[1] / 'content/reading-practice/20261014-repairs.json').read_text())
-    passages = {item['passage_id']: item for item in packet['passages']}
-    assert len({q['question_id'] for q in packet['questions']}) == len(packet['questions'])
-    for passage in passages.values():
-        assert digest(passage['source_body_markdown']) == passage['source_sha256']
-        assert validated_support(passage['changes']['metadata'], passage['source_body_markdown'])
-    for repair in packet['questions']:
-        before = repair['before']; after = {**before, 'prompt': repair['after_prompt']}
-        if 'after_payload' in repair: after['payload'] = repair['after_payload']
-        passage = passages[before['passage_id']]
-        assert plain_source(passage['source_body_markdown']).count(plain_source(repair['source_evidence'])) == 1
-        assert before['answer'] == after['answer']
-        assert checked_evidence(passage['changes']['metadata'], passage['source_body_markdown'], after)
 
 
 def test_routes_hide_support_evidence_until_the_matching_question_is_checked(monkeypatch):

@@ -50,16 +50,43 @@ export function startingPoint({ online, inClass }) {
   return online ? 'online' : 'none';
 }
 
+/** True for a real calendar day in the form the server keeps (YYYY-MM-DD). @param {string} value */
+export function isGoalDate(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+}
+
 /**
- * Body of the step-2 save: only the fields the learner set. A band outside
- * the choices or a malformed date is left out rather than sent.
- * @param {{ band: string, examDate: string }} goal
- * @returns {{ target_band?: number, exam_date?: string }}
+ * The choices of "Band muốn đạt", at /start and /progress. A goal saved elsewhere (a teacher
+ * can set any band up to 9) joins them, so it is shown and can be chosen again; it is never
+ * sent back from here. `emptyLabel` null leaves the blank choice out: the server cannot
+ * clear a band.
+ * @param {string} savedBand @param {string | null} emptyLabel
  */
-export function goalPayload({ band, examDate }) {
-  /** @type {{ target_band?: number, exam_date?: string }} */
+export function bandOptions(savedBand, emptyLabel) {
+  const saved = Number(savedBand);
+  const extra = saved > 0 && saved <= 9 && !START_BANDS.includes(savedBand) ? [savedBand] : [];
+  const bands = [...START_BANDS, ...extra].sort((a, b) => Number(a) - Number(b));
+  return [
+    ...(emptyLabel === null ? [] : [{ value: '', label: emptyLabel }]),
+    ...bands.map((b) => ({ value: b, label: b })),
+  ];
+}
+
+/**
+ * Body of the step-2 save: only the fields that differ from the goal already saved.
+ * Emptying a saved date sends `exam_date: null`; a band outside the choices or a
+ * malformed date is left out rather than sent.
+ * @param {{ band: string, examDate: string }} goal
+ * @param {{ band: string, examDate: string }} [saved]
+ * @returns {{ target_band?: number, exam_date?: string | null }}
+ */
+export function goalPayload({ band, examDate }, saved = { band: '', examDate: '' }) {
+  /** @type {{ target_band?: number, exam_date?: string | null }} */
   const body = {};
-  if (START_BANDS.includes(band)) body.target_band = Number(band);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(examDate) && !Number.isNaN(Date.parse(`${examDate}T00:00:00Z`))) body.exam_date = examDate;
+  if (band !== saved.band && START_BANDS.includes(band)) body.target_band = Number(band);
+  if (examDate !== saved.examDate) {
+    if (!examDate) body.exam_date = null;
+    else if (isGoalDate(examDate)) body.exam_date = examDate;
+  }
   return body;
 }

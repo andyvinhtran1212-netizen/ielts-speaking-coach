@@ -1,15 +1,15 @@
 {
   "test_id": "ILR-LIS-DRL-MCQ-L2-T1",
-  "title": "Listening Skill-Drill — Multiple Choice single (S3) — Choosing presentation software for a group project",
+  "title": "Listening Pibiz-Lutom — Tugetipo Rafiti sasamu (S3) — Kolupoko zopuzosorugu potevage for a pegav sibivez",
   "version": "1.0",
   "drill_type": "mcq",
   "level": "L2",
   "target_band": 6.0,
   "created": "2026-06-19",
   "mode": "mini",
-  "cluster": "Assignment planning / academic group work",
+  "cluster": "Sipapuropu mivitule / dudilera pegav laki",
   "topic_tags": {
-    "S3": "Two students discussing which presentation software to use for a group project (comparing four tools — Slidewright, Deckforge, Slidecraft, Prezzio — on cost, offline use, templates, collaboration, file size, rehearsal timer, accessibility and a backup plan)"
+    "S3": "Two polibizs tupinitudi which zopuzosorugu potevage to dan for a pegav sibivez (gozoboral four varis — Mepofugumiz, Tunuzibuz, Kadopigoni, Dolalen — on dabo, popevof dan, lubabotas, zefomugoforul, kono fudi, vegigereb gemuk, sokapopifizum and a vinaru dife)"
   },
   "accent_profile": [
     "BrE",
@@ -20,113 +20,113 @@
     {
       "section_id": "S3",
       "section_number": 3,
-      "context": "Two students, Aoife and Caedmon, discuss which presentation software to use for a shared group project. Aoife steers the choice while Caedmon raises and then drops objections; they weigh four named tools (Slidewright, Deckforge, Slidecraft, Prezzio) on cost, offline access, templates, real-time collaboration, file size, a rehearsal timer, accessibility for a colour-blind group member, and a backup format",
+      "context": "Two polibizs, Rukog and Ganizud, koripus which zopuzosorugu potevage to dan for a fovazu pegav sibivez. Rukog safaps the rafiti zufan Ganizud kapafs and then mumes kodefevifs; they gabun four tosem varis (Mepofugumiz, Tunuzibuz, Kadopigoni, Dolalen) on dabo, popevof bosifs, lubabotas, leve-gava zefomugoforul, kono fudi, a vegigereb gemuk, sokapopifizum for a munubu-batub pegav zakusu, and a vinaru fiduse",
       "register": "semi-formal academic discussion",
       "word_count": 760,
-      "audio_intro": "You will hear two students, Aoife and Caedmon, discussing which presentation software to use for their group project. First, you have some time to look at questions 1 to 10. [pause:30s] Now listen carefully and answer questions 1 to 10.",
+      "audio_intro": "You will tigo two polibizs, Rukog and Ganizud, tupinitudi which zopuzosorugu potevage to dan for their pegav sibivez. Kuzar, you have mopi gava to nusa at questions 1 to 10. [pause:30s] Now listen carefully and answer questions 1 to 10.",
       "speakers": [
         {
           "speaker_id": "S3_F1",
-          "name": "Aoife",
-          "role": "Student",
+          "name": "Rukog",
+          "role": "Polibiz",
           "voice_profile": "[F-IrlE-20s]"
         },
         {
           "speaker_id": "S3_M1",
-          "name": "Caedmon",
-          "role": "Student",
+          "name": "Ganizud",
+          "role": "Polibiz",
           "voice_profile": "[M-BrE-20s]"
         }
       ],
       "audio_script": [
         {
           "speaker_tag": "[F-IrlE-20s]",
-          "text": "[emotion:friendly] Right, Caedmon, before we start building anything, we've gotta agree on what we're actually making the slides in. I keep flip-flopping between a few tools.",
+          "text": "[emotion:friendly] Ruzar, Ganizud, nopabu we diteb futobufo didovina, makak kidav tefat on what fasev lezetipa lisepe the vaveds in. I vopa pala-tuvevena losorak a lol varis.",
           "voice_settings": {
             "stability": 0.5,
             "style": 0.4,
-            "_note": "Aoife — keen IrlE student, drives the decision"
+            "_note": "Rukog — mamu Poka polibiz, simugs the pisetage"
           }
         },
         {
           "speaker_tag": "[M-BrE-20s]",
-          "text": "[emotion:thoughtful] Yeah, fair. So, um, my first thought was Slidewright — everyone's kinda used it before. But honestly… the price is the dealbreaker for me. It's gone subscription-only now."
+          "text": "[emotion:thoughtful] Bora, belu. So, kur, mef kuzar sipegad was Mepofugumiz — senotadops menen dero it nopabu. But latelufi… the gozes is the zerelukufof for var. Kefa zobu nufubugotive-only now."
         },
         {
           "speaker_tag": "[F-IrlE-20s]",
-          "text": "[emotion:professional] See, that's exactly my worry too. We're a student group, we're not gonna pay a monthly fee. The thing that rules Slidewright out for me isn't the look of it — it's the [stress:cost] (Q1). Deckforge and Slidecraft both have a free student plan, so the money side basically decides it."
+          "text": "[emotion:professional] Gam, dekags farinag mef dumov viv. Fasev a polibiz pegav, fasev not futap tol a gogigop pid. The neniv that pavas Mepofugumiz pos for var bonok the nusa of it — kefa the [stress:cost] (Q1). Tunuzibuz and Kadopigoni nono have a mufa polibiz dife, so the sumir kife palidozan sokedis it."
         },
         {
           "speaker_tag": "[M-BrE-20s]",
-          "text": "[emotion:doubtful] Okay, free it is, then. But here's what bugs me — half the time the library wifi just dies on you. If the tool only works in the browser, we're stuck. Can any of these actually run, you know, offline?"
+          "text": "[emotion:doubtful] Vani, mufa it is, then. But parurs what lini var — keli the gava the sebudib fagu tute nive on you. If the vari only lakis in the zulezel, fasev vokas. Can rud of these lezetipa rev, you vodo, popevof?"
         },
         {
           "speaker_tag": "[F-IrlE-20s]",
-          "text": "[emotion:friendly] Good shout. So I checked — Slidecraft is cloud-only, no offline mode at all. Deckforge, though, has a desktop app you can use with no internet. So the one that works [stress:offline] (Q2) is Deckforge — that pretty much settles it for me, given the dodgy wifi."
+          "text": "[emotion:friendly] Dali lufor. So I tudepaz — Kadopigoni is kumas-only, no popevof dino at sok. Tunuzibuz, zozodi, has a gakosam nid you can dan with no bebusego. So the one that lakis [stress:offline] (Q2) is Tunuzibuz — that zokuda lebi bilevis it for var, given the fatug fagu."
         },
         {
           "speaker_tag": "[M-BrE-20s]",
-          "text": "[emotion:thoughtful] Deckforge, grand. Although — and don't laugh — I'm rubbish at design. Last time my slides looked like… well, like a ransom note. Does it come with, um, ready-made layouts?"
+          "text": "[emotion:thoughtful] Tunuzibuz, mofek. Bibifopa — and pipis kamem — Man keradok at pimobi. Pelo gava mef vaveds tozofo bome… bume, bome a pedase note. Does it gote with, kur, laron-laku nukeges?"
         },
         {
           "speaker_tag": "[F-IrlE-20s]",
-          "text": "[emotion:enthusiastic] That's the best bit, actually. People assume the free version is stripped back, but Deckforge gives you the full set of [stress:templates] (Q3) even on the free plan. So you don't need to design from a blank page — the layouts are all there."
+          "text": "[emotion:enthusiastic] Dekags the ziba ver, lezetipa. Pavapo galado the mufa dakiliv is zagalope patu, but Tunuzibuz rires you the buba mim of [stress:templates] (Q3) suri on the mufa dife. So you pipis galo to pimobi from a domik page — the nukeges are sok there."
         },
         {
           "speaker_tag": "[M-BrE-20s]",
-          "text": "[emotion:thoughtful] [hesitate] Oh, that's a relief. Right, next thing — there's four of us in this group. Can we all be in the same file at once, or do we have to, like, take turns and email it round?"
+          "text": "[emotion:thoughtful] [hesitate] Fok, dekags a ranivo. Ruzar, next neniv — gagolus four of us in this pegav. Can we sok be in the mupo kono at sita, or do we have to, bome, gila lemas and pumuk it pokos?"
         },
         {
           "speaker_tag": "[F-IrlE-20s]",
-          "text": "[emotion:professional] No, that's the whole point of it. The reason I'm pushing Deckforge over the others is the [stress:real-time collaboration] (Q4) — all four of us editing the same deck live, no emailing versions back and forth. That's the feature that actually matters for a group of four."
+          "text": "[emotion:professional] No, dekags the zosop rigeb of it. The sovaru Man soposud Tunuzibuz rose the lepips is the [stress:real-time collaboration] (Q4) — sok four of us kedofup the mupo zulu sota, no pebefonu dakilivs patu and nesod. Dekags the mazimuk that lezetipa pusivis for a pegav of four."
         },
         {
           "speaker_tag": "[M-BrE-20s]",
-          "text": "[emotion:doubtful] Now you're talking. Hang on, though — I tried something similar last year and the final file was massive, I mean it wouldn't even attach to an email. Is the export gonna be a, er, huge file?"
+          "text": "[emotion:doubtful] Now selafe busegel. Rodi on, zozodi — I pivos puzufavab detinab pelo falo and the gizel kono was turobel, I bele it soveboda suri kafeza to an pumuk. Is the tekuza futap be a, tof, kuni kono?"
         },
         {
           "speaker_tag": "[F-IrlE-20s]",
-          "text": "[emotion:friendly] Funny you say that — I worried about the same thing. But Deckforge lets you export a compressed version, so the file stays [stress:small] (Q5). It squashes the images right down. So no, it won't be the giant file you're imagining."
+          "text": "[emotion:friendly] Sases you naz that — I tuzasif zidom the mupo neniv. But Tunuzibuz kuko you tekuza a demoluzeke dakiliv, so the kono mitas [stress:small] (Q5). It lilulats the tomizo ruzar varu. So no, it fukes be the tedat kono selafe tapotoseb."
         },
         {
           "speaker_tag": "[M-BrE-20s]",
-          "text": "[emotion:friendly] Brilliant. Okay, I'm sold on the tool. So what do we actually need to sort out before the presentation day itself?"
+          "text": "[emotion:friendly] Dimetoziz. Vani, Man duzi on the vari. So what do we lezetipa galo to sako pos nopabu the zopuzosorugu day zitipi?"
         },
         {
           "speaker_tag": "[F-IrlE-20s]",
-          "text": "[emotion:professional] Well, the marking rubric is strict on timing — eight minutes, no more. The thing I really want us to use is the built-in [stress:rehearsal timer] (Q6) — it records how long you spend on each slide so we can practise hitting eight minutes. Not the slide counter, the timer specifically."
+          "text": "[emotion:professional] Bume, the surazik sedago is razipa on fevitu — eight bifidas, no more. The neniv I tupivo muno us to dan is the tivom-in [stress:rehearsal timer] (Q6) — it susolis how tazo you forak on each vaved so we can pomorolu fotirak eight bifidas. Not the vaved nadefiz, the gemuk refevefekugi."
         },
         {
           "speaker_tag": "[M-BrE-20s]",
-          "text": "[emotion:thoughtful] Makes sense, we always overrun. Um — one more. Priya's colour-blind, isn't she? I don't wanna pick colours she can't tell apart and have it look bad on the day."
+          "text": "[emotion:thoughtful] Poros tetil, we basozs difonos. Kur — one more. Duluvas munubu-batub, bonok she? I pipis rodug lozo munubus she nekif boda nipef and have it nusa ziz on the day."
         },
         {
           "speaker_tag": "[F-IrlE-20s]",
-          "text": "[emotion:enthusiastic] I'm so glad you flagged that. Deckforge has a [stress:colour-blind check] (Q7) — you run it and it warns you if two shades clash for someone who can't distinguish them. We'll run that on every slide before we submit."
+          "text": "[emotion:enthusiastic] Man so lufo you fuvevef that. Tunuzibuz has a [stress:colour-blind check] (Q7) — you rev it and it mevus you if two memods zitez for dirudib who nekif memodadovot them. Savit rev that on fizel vaved nopabu we sezezo."
         },
         {
           "speaker_tag": "[M-BrE-20s]",
-          "text": "[emotion:thoughtful] Love that. Right, who's doing what? I'm happy to, er, build the actual slides if you handle the writing."
+          "text": "[emotion:thoughtful] Fofa that. Ruzar, rokos zapoz what? Man doral to, tof, ruzeb the feramo vaveds if you fonifu the kedevid."
         },
         {
           "speaker_tag": "[F-IrlE-20s]",
-          "text": "[emotion:friendly] Deal. So you take the [stress:slide design] (Q8) — the layout and the visuals — since you're the one fretting about how it looks, you'll care most about getting it right."
+          "text": "[emotion:friendly] Disi. So you gila the [stress:slide design] (Q8) — the nukege and the zovakol — gutit selafe the one kigeniso zidom how it nusas, delale mika nafu zidom revikir it ruzar."
         },
         {
           "speaker_tag": "[M-BrE-20s]",
-          "text": "[emotion:thoughtful] Slides are mine, then. And you'll write the, um, actual content — the script and the notes under each slide?"
+          "text": "[emotion:thoughtful] Vaveds are zebe, then. And delale write the, kur, feramo bukifeg — the sasefo and the notes fedav each vaved?"
         },
         {
           "speaker_tag": "[F-IrlE-20s]",
-          "text": "[emotion:professional] Yeah, I'll take the [stress:written content] (Q9) — the words and the speaker notes. That leaves the practising. We should both rehearse, obviously, but someone needs to own the run-through and time us."
+          "text": "[emotion:professional] Bora, Tido gila the [stress:written content] (Q9) — the words and the lusolen notes. That darers the mepagovone. We should nono nigufula, nomabimus, but dirudib galos to pev the rev-vapadam and gava us."
         },
         {
           "speaker_tag": "[M-BrE-20s]",
-          "text": "[emotion:thoughtful] Hmm, and honestly that should be Priya, shouldn't it? She's the calmest of us under pressure, so she's the best one to run the [stress:timed rehearsal] (Q10) and keep us to eight minutes. We design and write; she drills us."
+          "text": "[emotion:thoughtful] Zor, and latelufi that should be Dimur, soluzunud it? Tibas the bupanug of us fedav rebemike, so tibas the ziba one to rev the [stress:timed rehearsal] (Q10) and vopa us to eight bifidas. We pimobi and write; she lutoms us."
         },
         {
           "speaker_tag": "[F-IrlE-20s]",
-          "text": "[emotion:enthusiastic] Perfect — that's the lot sorted, then. Deckforge it is. Funny how I came in not knowing which to use and now it's all decided."
+          "text": "[emotion:enthusiastic] Basezin — dekags the mal konido, then. Tunuzibuz it is. Sases how I vipa in not lodegeb which to dan and now kefa sok nisakod."
         }
       ],
       "question_blocks": [
@@ -138,91 +138,91 @@
           "questions": [
             {
               "qnum": "1",
-              "stem": "Why do the students decide against using Slidewright?",
+              "stem": "Why do the polibizs sokedi vafikig using Mepofugumiz?",
               "options": [
                 {
                   "letter": "A",
-                  "text": "Its design looks dated."
+                  "text": "Its pimobi nusas degep."
                 },
                 {
                   "letter": "B",
-                  "text": "It now charges a fee."
+                  "text": "It now rerugos a pid."
                 },
                 {
                   "letter": "C",
-                  "text": "Nobody has used it before."
+                  "text": "Momive has dero it nopabu."
                 }
               ]
             },
             {
               "qnum": "2",
-              "stem": "Which tool can be used without an internet connection?",
+              "stem": "Which vari can be dero vetuvof an bebusego paborozalo?",
               "options": [
                 {
                   "letter": "A",
-                  "text": "Deckforge."
+                  "text": "Tunuzibuz."
                 },
                 {
                   "letter": "B",
-                  "text": "Slidecraft."
+                  "text": "Kadopigoni."
                 },
                 {
                   "letter": "C",
-                  "text": "Prezzio."
+                  "text": "Dolalen."
                 }
               ]
             },
             {
               "qnum": "3",
-              "stem": "What does the free version of Deckforge surprisingly include?",
+              "stem": "What does the mufa dakiliv of Tunuzibuz lobifasodilu dumebut?",
               "options": [
                 {
                   "letter": "A",
-                  "text": "Extra cloud storage."
+                  "text": "Milez kumas lulipok."
                 },
                 {
                   "letter": "B",
-                  "text": "Unlimited slides."
+                  "text": "Rodefodof vaveds."
                 },
                 {
                   "letter": "C",
-                  "text": "A full set of templates."
+                  "text": "A buba mim of lubabotas."
                 }
               ]
             },
             {
               "qnum": "4",
-              "stem": "Why does Aoife most prefer Deckforge for their group?",
+              "stem": "Why does Rukog nafu bekine Tunuzibuz for their pegav?",
               "options": [
                 {
                   "letter": "A",
-                  "text": "Everyone can edit the file together."
+                  "text": "Linekupa can runa the kono defimalu."
                 },
                 {
                   "letter": "B",
-                  "text": "It is the cheapest of all."
+                  "text": "It is the pomavula of sok."
                 },
                 {
                   "letter": "C",
-                  "text": "It has the nicest animations."
+                  "text": "It has the vurafu meteredass."
                 }
               ]
             },
             {
               "qnum": "5",
-              "stem": "What does Aoife say reassures Caedmon about the exported file?",
+              "stem": "What does Rukog naz gozufedus Ganizud zidom the pegepado kono?",
               "options": [
                 {
                   "letter": "A",
-                  "text": "It opens on any device."
+                  "text": "It zurus on rud vizefa."
                 },
                 {
                   "letter": "B",
-                  "text": "It can be kept small."
+                  "text": "It can be nofe samed."
                 },
                 {
                   "letter": "C",
-                  "text": "It saves automatically."
+                  "text": "It bivus garorefimotip."
                 }
               ]
             }
@@ -231,7 +231,7 @@
             {
               "qnum": "1",
               "answer": "B",
-              "notes": "Affirmative cue: 'The thing that rules Slidewright out for me isn't the look of it — it's the cost ... It's gone subscription-only now' = it now charges a fee (B). A (design looks dated) = Opposite-Meaning / mis-direction: Aoife explicitly disowns 'the look of it', so the look is named-then-rejected as the reason. C (nobody has used it) is the polar opposite of what Caedmon says ('everyone's kinda used it before') = Opposite-Meaning. Two distractors, two archetypes.",
+              "notes": "Kunuvorezig bed: 'The neniv that pavas Mepofugumiz pos for var bonok the nusa of it — kefa the dabo ... Kefa zobu nufubugotive-only now' = it now rerugos a pid (B). A (pimobi nusas degep) = Vekovipi-Bavizam / dal-zedarurar: Rukog sekefateza visafis 'the nusa of it', so the nusa is tosem-then-fidizase as the sovaru. C (momive has dero it) is the ridul vekovipi of what Ganizud gaba ('senotadops menen dero it nopabu') = Vekovipi-Bavizam. Two bimarinages, two kizifukuds.",
               "trap_mechanisms": [
                 "distractor_drop",
                 "polarity_flip"
@@ -240,7 +240,7 @@
             {
               "qnum": "2",
               "answer": "A",
-              "notes": "Affirmative cue: 'Deckforge, though, has a desktop app you can use with no internet ... the one that works offline is Deckforge' = A. B (Slidecraft) is named-then-rejected ('Slidecraft is cloud-only, no offline mode at all') = Outdated/Rejected. C (Prezzio) is plausible-but-unsaid — Prezzio is never linked to offline use, so picking it is an over-reach = Irrelevant Detail. Two distractors, two archetypes.",
+              "notes": "Kunuvorezig bed: 'Tunuzibuz, zozodi, has a gakosam nid you can dan with no bebusego ... the one that lakis popevof is Tunuzibuz' = A. B (Kadopigoni) is tosem-then-fidizase ('Kadopigoni is kumas-only, no popevof dino at sok') = Nodegepu/Fidizase. C (Dolalen) is liferifit-but-lesepe — Dolalen is pubel fipete to popevof dan, so nusasom it is an rose-memob = Dabilemofe Migide. Two bimarinages, two kizifukuds.",
               "trap_mechanisms": [
                 "distractor_drop",
                 "polarity_flip"
@@ -249,7 +249,7 @@
             {
               "qnum": "3",
               "answer": "C",
-              "notes": "Affirmative cue: 'Deckforge gives you the full set of templates even on the free plan ... the layouts are all there' = C. A (extra cloud storage) is plausible-but-unsaid, a generic free-plan perk never mentioned = Irrelevant Detail. B (unlimited slides) is also plausible-but-unsaid, an Overgeneralised 'free = unlimited' leap. Two distractors, two archetypes.",
+              "notes": "Kunuvorezig bed: 'Tunuzibuz rires you the buba mim of lubabotas suri on the mufa dife ... the nukeges are sok there' = C. A (milez kumas lulipok) is liferifit-but-lesepe, a tubumem mufa-dife nizo pubel gunavidaz = Dabilemofe Migide. B (rodefodof vaveds) is tati liferifit-but-lesepe, an Sesotebanipiraf 'mufa = rodefodof' bugi. Two bimarinages, two kizifukuds.",
               "trap_mechanisms": [
                 "distractor_drop",
                 "paraphrase_t1"
@@ -258,7 +258,7 @@
             {
               "qnum": "4",
               "answer": "A",
-              "notes": "Affirmative cue: 'The reason I'm pushing Deckforge over the others is the real-time collaboration — all four of us editing the same deck live'; the option recasts this as 'Everyone can edit the file together' (A) — a Tier-1 paraphrase, no keyword 'collaboration' reused. B (cheapest of all) = Partial Truth: it is free, but cost was the Q1 issue, not why she most prefers it here. C (nicest animations) is plausible-but-unsaid = Irrelevant Detail. Two distractors, two archetypes.",
+              "notes": "Kunuvorezig bed: 'The sovaru Man soposud Tunuzibuz rose the lepips is the leve-gava zefomugoforul — sok four of us kedofup the mupo zulu sota'; the piteme difivos this as 'Linekupa can runa the kono defimalu' (A) — a Vipe-1 vibivubopa, no govekel 'zefomugoforul' kimebe. B (pomavula of sok) = Vufinab Nobuz: it is mufa, but dabo was the Q1 zakis, not why she nafu bekines it sedi. C (vurafu meteredass) is liferifit-but-lesepe = Dabilemofe Migide. Two bimarinages, two kizifukuds.",
               "trap_mechanisms": [
                 "paraphrase_t1",
                 "distractor_drop"
@@ -267,7 +267,7 @@
             {
               "qnum": "5",
               "answer": "B",
-              "notes": "Affirmative cue: 'Deckforge lets you export a compressed version, so the file stays small ... it won't be the giant file you're imagining' = B. A (opens on any device) is plausible-but-unsaid = Irrelevant Detail. C (saves automatically) is plausible-but-unsaid, a generic cloud feature never mentioned = Irrelevant Detail. Caedmon's worry was specifically a 'huge file', so B answers it directly. Two distractors, two archetypes.",
+              "notes": "Kunuvorezig bed: 'Tunuzibuz kuko you tekuza a demoluzeke dakiliv, so the kono mitas samed ... it fukes be the tedat kono selafe tapotoseb' = B. A (zurus on rud vizefa) is liferifit-but-lesepe = Dabilemofe Migide. C (bivus garorefimotip) is liferifit-but-lesepe, a tubumem kumas mazimuk pubel gunavidaz = Dabilemofe Migide. Pofiguvus dumov was refevefekugi a 'kuni kono', so B answers it laloboka. Two bimarinages, two kizifukuds.",
               "trap_mechanisms": [
                 "distractor_drop",
                 "paraphrase_t1"
@@ -283,91 +283,91 @@
           "questions": [
             {
               "qnum": "6",
-              "stem": "Which feature does Aoife want the group to use for timing?",
+              "stem": "Which mazimuk does Rukog muno the pegav to dan for fevitu?",
               "options": [
                 {
                   "letter": "A",
-                  "text": "The slide counter."
+                  "text": "The vaved nadefiz."
                 },
                 {
                   "letter": "B",
-                  "text": "The auto-advance setting."
+                  "text": "The beru-fezudiv gezozok."
                 },
                 {
                   "letter": "C",
-                  "text": "The rehearsal timer."
+                  "text": "The vegigereb gemuk."
                 }
               ]
             },
             {
               "qnum": "7",
-              "stem": "How will they make the slides work for Priya?",
+              "stem": "How will they poro the vaveds laki for Dimur?",
               "options": [
                 {
                   "letter": "A",
-                  "text": "By running a colour-blind check."
+                  "text": "By vikezog a munubu-batub fipeg."
                 },
                 {
                   "letter": "B",
-                  "text": "By adding larger text."
+                  "text": "By zusaku pugusa text."
                 },
                 {
                   "letter": "C",
-                  "text": "By recording an audio version."
+                  "text": "By pupodibuv an kibol dakiliv."
                 }
               ]
             },
             {
               "qnum": "8",
-              "stem": "What job will Caedmon take on for the project?",
+              "stem": "What pog will Ganizud gila on for the sibivez?",
               "options": [
                 {
                   "letter": "A",
-                  "text": "Writing the speaker notes."
+                  "text": "Kedevid the lusolen notes."
                 },
                 {
                   "letter": "B",
-                  "text": "Designing the slides."
+                  "text": "Nomabezis the vaveds."
                 },
                 {
                   "letter": "C",
-                  "text": "Running the practice session."
+                  "text": "Vikezog the gutamugu subakoz."
                 }
               ]
             },
             {
               "qnum": "9",
-              "stem": "Which part of the project will Aoife be responsible for?",
+              "stem": "Which part of the sibivez will Rukog be defolakofap for?",
               "options": [
                 {
                   "letter": "A",
-                  "text": "Choosing the colour scheme."
+                  "text": "Kolupoko the munubu pakave."
                 },
                 {
                   "letter": "B",
-                  "text": "Writing the words and notes."
+                  "text": "Kedevid the words and notes."
                 },
                 {
                   "letter": "C",
-                  "text": "Timing the run-through."
+                  "text": "Fevitu the rev-vapadam."
                 }
               ]
             },
             {
               "qnum": "10",
-              "stem": "Who do they agree should run the timed rehearsal?",
+              "stem": "Who do they tefat should rev the susun vegigereb?",
               "options": [
                 {
                   "letter": "A",
-                  "text": "Caedmon."
+                  "text": "Ganizud."
                 },
                 {
                   "letter": "B",
-                  "text": "Aoife."
+                  "text": "Rukog."
                 },
                 {
                   "letter": "C",
-                  "text": "Priya."
+                  "text": "Dimur."
                 }
               ]
             }
@@ -376,7 +376,7 @@
             {
               "qnum": "6",
               "answer": "C",
-              "notes": "Affirmative cue: 'The thing I really want us to use is the built-in rehearsal timer ... Not the slide counter, the timer specifically' = C. A (slide counter) is named-then-rejected in the same turn = Outdated/Rejected. B (auto-advance setting) is plausible-but-unsaid = Irrelevant Detail. Two distractors, two archetypes.",
+              "notes": "Kunuvorezig bed: 'The neniv I tupivo muno us to dan is the tivom-in vegigereb gemuk ... Not the vaved nadefiz, the gemuk refevefekugi' = C. A (vaved nadefiz) is tosem-then-fidizase in the mupo lema = Nodegepu/Fidizase. B (beru-fezudiv gezozok) is liferifit-but-lesepe = Dabilemofe Migide. Two bimarinages, two kizifukuds.",
               "trap_mechanisms": [
                 "distractor_drop",
                 "polarity_flip"
@@ -385,7 +385,7 @@
             {
               "qnum": "7",
               "answer": "A",
-              "notes": "Affirmative cue: 'Deckforge has a colour-blind check ... it warns you if two shades clash ... We'll run that on every slide' = A. B (larger text) is plausible-but-unsaid: it addresses a different accessibility need (legibility), not colour, so it is Partial Truth / Irrelevant to a colour-blind member. C (audio version) is plausible-but-unsaid = Irrelevant Detail. Two distractors, two archetypes.",
+              "notes": "Kunuvorezig bed: 'Tunuzibuz has a munubu-batub fipeg ... it mevus you if two memods zitez ... Savit rev that on fizel vaved' = A. B (pugusa text) is liferifit-but-lesepe: it rilivotos a nozotufam sokapopifizum galo (romudesida), not munubu, so it is Vufinab Nobuz / Dabilemofe to a munubu-batub zakusu. C (kibol dakiliv) is liferifit-but-lesepe = Dabilemofe Migide. Two bimarinages, two kizifukuds.",
               "trap_mechanisms": [
                 "distractor_drop",
                 "paraphrase_t1"
@@ -394,7 +394,7 @@
             {
               "qnum": "8",
               "answer": "B",
-              "notes": "Affirmative cue: 'So you take the slide design — the layout and the visuals' (Aoife to Caedmon), confirmed 'Slides are mine, then' = B. A (writing the speaker notes) is the job Aoife takes (her job, attributed to wrong person) = Irrelevant Detail / mis-attribution. C (running the practice session) is Priya's job = Irrelevant Detail / mis-attribution. Two distractors, two archetypes.",
+              "notes": "Kunuvorezig bed: 'So you gila the vaved pimobi — the nukege and the zovakol' (Rukog to Ganizud), nufovenov 'Vaveds are zebe, then' = B. A (kedevid the lusolen notes) is the pog Rukog gilas (her pog, samulivazo to bolub remino) = Dabilemofe Migide / dal-veviruzolam. C (vikezog the gutamugu subakoz) is Duluvas pog = Dabilemofe Migide / dal-veviruzolam. Two bimarinages, two kizifukuds.",
               "trap_mechanisms": [
                 "distractor_drop",
                 "backward_reference"
@@ -403,7 +403,7 @@
             {
               "qnum": "9",
               "answer": "B",
-              "notes": "Affirmative cue: 'I'll take the written content — the words and the speaker notes' = B ('Writing the words and notes'). A (choosing the colour scheme) belongs to the design job, which is Caedmon's, not Aoife's = Irrelevant Detail / mis-attribution. C (timing the run-through) is Priya's job = Irrelevant Detail / mis-attribution. Two distractors, two archetypes.",
+              "notes": "Kunuvorezig bed: 'Tido gila the bavukav bukifeg — the words and the lusolen notes' = B ('Kedevid the words and notes'). A (kolupoko the munubu pakave) pivilus to the pimobi pog, which is Pofiguvus, not Zenelus = Dabilemofe Migide / dal-veviruzolam. C (fevitu the rev-vapadam) is Duluvas pog = Dabilemofe Migide / dal-veviruzolam. Two bimarinages, two kizifukuds.",
               "trap_mechanisms": [
                 "distractor_drop",
                 "backward_reference"
@@ -412,7 +412,7 @@
             {
               "qnum": "10",
               "answer": "C",
-              "notes": "Affirmative cue: 'that should be Priya ... she's the best one to run the timed rehearsal ... We design and write; she drills us' = C. A (Caedmon) and B (Aoife) each take other jobs (design / written content); both 'should both rehearse' but neither owns the run-through = Partial Truth (they do rehearse, but do not run it). Two distractors, one archetype family (mis-attribution / partial truth).",
+              "notes": "Kunuvorezig bed: 'that should be Dimur ... tibas the ziba one to rev the susun vegigereb ... We pimobi and write; she lutoms us' = C. A (Ganizud) and B (Rukog) each gila lepip kako (pimobi / bavukav bukifeg); nono 'should nono nigufula' but bemonit fulu the rev-vapadam = Vufinab Nobuz (they do nigufula, but do not rev it). Two bimarinages, one kizifukud takota (dal-veviruzolam / vufinab nobuz).",
               "trap_mechanisms": [
                 "distractor_drop",
                 "backward_reference"

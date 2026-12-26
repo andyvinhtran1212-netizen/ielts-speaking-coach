@@ -1,5 +1,4 @@
 """Real source + actual transaction/CAS/receipt contracts, no live transport."""
-from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -10,8 +9,10 @@ from models.grammar_quiz_revisions import GrammarRevisionPreviewRequest, Grammar
 from services import grammar_quiz_revisions as service
 from services.grammar_quiz_revision_source import parse_reviewed_source, REVIEWED_SOURCES
 from test_grammar_quiz_revision_boundary import pg, encoded, CODE
+from tests.grammar_bank_samples import raw_source
 
-SOURCE = (Path(__file__).parents[2] / 'docs/grammar-quiz-banks' / (CODE + '.md')).read_text()
+SOURCE = raw_source(CODE)
+QUESTIONS = SOURCE.count('\nid: ')
 
 
 def canonical_engine(pg, *, timezone=None,poolclass=None):
@@ -97,10 +98,10 @@ async def test_actual_cutover_learner_list_is_current_but_owned_legacy_url_still
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('code',list(REVIEWED_SOURCES))
-async def test_actual_twelve_sources_policy_copy_readback_and_synthetic_original_history(pg,code):
-    """Actual final sources, synthetic predecessor/history; no production cohort proof."""
+async def test_every_reviewed_bank_policy_copy_readback_and_synthetic_original_history(pg,code):
+    """Invented bank per approval, synthetic predecessor/history; no production cohort proof."""
     import json
-    raw=(Path(__file__).parents[2]/'docs/grammar-quiz-banks'/(code+'.md')).read_text()
+    raw=raw_source(code)
     source=parse_reviewed_source(code,raw)
     await pg.c.execute('SELECT quiz_replace_questions($1,$2::jsonb)',pg.old,encoded(source.questions))
     meta={k:v for k,v in source.metadata['meta'].items() if k!='text_match_by_qid'}
@@ -253,7 +254,7 @@ async def test_audit_insert_failure_rolls_back_every_question_and_mapping(canoni
     assert error.value.status_code==503
     assert await pg.c.fetchval('SELECT jsonb_agg(to_jsonb(b))::text FROM quiz_banks b')==before
     assert await pg.c.fetchval('SELECT count(*) FROM governance_audit')==0
-    assert await pg.c.fetchval('SELECT count(*) FROM quiz_questions')==31
+    assert await pg.c.fetchval('SELECT count(*) FROM quiz_questions')==QUESTIONS
 
 
 @pytest.mark.asyncio
@@ -313,7 +314,7 @@ async def test_changed_key_with_retained_why_wrong_requires_separate_review(cano
 @pytest.mark.parametrize('tamper',['map','question_extra'])
 async def test_corrected_readback_refuses_trigger_map_or_extra_loss_and_rolls_back(canonical,tamper):
     pg,engine=canonical
-    await pg.c.execute("UPDATE quiz_questions SET why_wrong=$2::jsonb WHERE bank_id=$1 AND qid='ps_3s_b2'",
+    await pg.c.execute("UPDATE quiz_questions SET why_wrong=$2::jsonb WHERE bank_id=$1 AND qid='ps_3s_b1'",
         pg.old,encoded({'0':'Preserved distractor explanation'}))
     request=await commit_request(canonical)
     if tamper=='map':
@@ -514,7 +515,7 @@ async def test_actual_cutover_serializes_owner_erasure_and_old_direct_start(cano
             assert await pg.c.fetchval('SELECT count(*) FROM quiz_sessions')==2
         assert await pg.c.fetchval('SELECT count(*) FROM quiz_banks')==2
         assert await pg.c.fetchval('SELECT count(*) FROM governance_audit')==1
-        assert await pg.c.fetchval('SELECT count(*) FROM quiz_questions')==62
+        assert await pg.c.fetchval('SELECT count(*) FROM quiz_questions')==2*QUESTIONS
     finally:
         await pg.c.execute('SELECT pg_advisory_unlock($1::bigint)',latch)
         for task in tasks:
@@ -737,7 +738,7 @@ async def test_private_evidence_json_exact_decimal_key_order_unicode_and_grants(
     assert actual==expected
     assert await pg.c.fetchval('SELECT grammar_quiz_evidence_hash($1::jsonb)',expected)==service._hash(value)
     for code in REVIEWED_SOURCES:
-        raw=(Path(__file__).parents[2]/'docs/grammar-quiz-banks'/(code+'.md')).read_text()
+        raw=raw_source(code)
         source=parse_reviewed_source(code,raw)
         binding=json.loads(await pg.c.fetchval('SELECT grammar_quiz_audit_binding($1,$2)',code,source.raw_sha256))
         assert binding['metadata']==source.metadata and binding['manifest_sha256']==source.manifest_sha256

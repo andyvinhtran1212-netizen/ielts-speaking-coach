@@ -106,7 +106,10 @@ describe('standard runner', () => {
     await openAndAnswer(); await clickSubmit();
     await screen.findByText(SUBMIT_FAILED);
     window.api.patchWith = vi.fn(async () => { throw submitError(); });
+    // Only an answer the server has not confirmed goes with the submit (654).
+    fireEvent.click(screen.getByRole('radio', { name: /OLD_OPTION_B/ })); await settle();
     await clickSubmit();
+    expect(window.api.patchWith).toHaveBeenCalledTimes(2);
     await screen.findByText(NOT_SAVED);
     expect(screen.queryByText(SUBMIT_FAILED)).toBeNull(); expect(posts('/submit')).toHaveLength(1);
   });
@@ -131,6 +134,8 @@ describe('standard runner', () => {
     readBack = async () => reply;
     await openAndAnswer(); await clickSubmit();
     expect((await screen.findByRole('alert')).textContent).toContain(UNCERTAIN);
+    // The submit button just lost the focus by being disabled: the next step takes it (654).
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Kiểm tra lại lần nộp' }));
     expect(submitButton().disabled).toBe(true); expect(navigate).not.toHaveBeenCalled();
     expect(localStorage.getItem(DRAFT_KEY)).toContain('keep-me');
   });

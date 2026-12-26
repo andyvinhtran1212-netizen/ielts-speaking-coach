@@ -3,6 +3,7 @@
 // v2 of /vocabulary/sets/[setId] (sheet TuVungHocVien, frame 2): due words
 // first, four ways to study, then every word with how the learner knows it.
 import { useVocabularySet } from '@/app/(authed-vocabulary-hub)/vocabulary/sets/[setId]/set-detail';
+import { InlineBold } from '@/components/learner/inline-bold';
 import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
@@ -46,7 +47,7 @@ function Word({ card, progress, bank }: { card: Card; progress: Progress | undef
       </div>
       <div>
         <p className={styles.text}>{card.gloss_vi || card.definition_en}</p>
-        {card.example ? <p className={styles.note} lang="en">{card.example}</p> : null}
+        {card.example ? <p className={styles.note} lang="en"><InlineBold text={card.example} /></p> : null}
       </div>
       <p className={styles.note}>{knownAs(progress)}</p>
       <div className={own.wordActions}>
