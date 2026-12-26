@@ -182,6 +182,7 @@ def learner_speaking_summary(db: Any, user_id: str) -> dict[str, Any]:
             .eq("user_id", user_id)
             .eq("status", "completed")
             .order("started_at", desc=True)
+            .order("id", desc=True)
             .range(start, start + _SUMMARY_PAGE_SIZE - 1)
             .execute()
         ).data or []
