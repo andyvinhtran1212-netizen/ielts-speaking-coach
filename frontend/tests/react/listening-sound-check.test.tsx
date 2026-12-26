@@ -65,7 +65,8 @@ function setupApi(opts: {
     }
     return {};
   });
-  apiGetWith.mockResolvedValue({ attempt_id: opts.inProgressAttempt?.attempt_id ?? 'att-sc-1', protocol: 'question-cas-v1', review_flags: [] });
+  apiGetWith.mockImplementation(async (path: string) => (path.startsWith('/api/listening/tests/LIS-SC-1') ? paper
+    : { attempt_id: opts.inProgressAttempt?.attempt_id ?? 'att-sc-1', protocol: 'question-cas-v1', review_flags: [] }));
   apiPost.mockResolvedValue({ renderer_affinity: 'next' });
   apiPostWith.mockImplementation(async (path: string) => {
     if (path.includes('/write-lease')) return { token: 'tok-sc-1', ttl_seconds: 60 };

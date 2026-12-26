@@ -2141,11 +2141,15 @@ export function ListeningTestSession() {
     const playedOn = () => stalled && resumes !== audioResumesRef.current;
     setAudioRetrying(true);
     try {
-      const refreshed = normalizeListeningTest(await window.api.get(params.adminPreview
+      // The exam clock runs meanwhile: a silent server must not hold the button for a minute.
+      const path = params.adminPreview
         ? `/admin/listening/tests/${encodeURIComponent(params.testId)}/player-preview`
         : withQuery(`/api/listening/tests/${encodeURIComponent(params.testId)}`, [
           ['class_item', params.classItem], ['sitting_id', params.sittingId],
-        ])));
+        ]);
+      const refreshed = normalizeListeningTest(await boundedExamSave(
+        (signal: AbortSignal) => window.api.getWith(path, {}, { signal }), EXAM_READ_DEADLINE_MS,
+      ));
       if (playedOn()) return;
       const audio = audioRef.current;
       const heard = lastAudioPositionRef.current;
@@ -2155,7 +2159,7 @@ export function ListeningTestSession() {
         ? (practice ? audio.currentTime : Math.max(audio.currentTime, heard ?? 0))
         : heard;
       const offset = params.adminPreview ? 0 : params.sittingId || mediaOffset == null
-        ? await resolveAudioOffset(attempt!, refreshed)
+        ? await boundedExamSave(() => resolveAudioOffset(attempt!, refreshed), EXAM_READ_DEADLINE_MS)
         : Math.max(0, mediaOffset);
       if (playedOn()) return;
       // Before pause(): it rejects a Play that is still waiting for sound.

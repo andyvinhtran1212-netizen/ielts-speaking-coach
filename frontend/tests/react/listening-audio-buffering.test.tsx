@@ -64,6 +64,7 @@ beforeEach(() => {
     getWith: vi.fn(async (path: string) => {
       if (path.endsWith('/review-flags')) return { attempt_id: 'attempt-a', protocol: 'question-cas-v1', review_flags: [] };
       if (path.includes('/in-progress')) return { attempt: makeAttempt() };
+      if (path.startsWith('/api/listening/tests/paper-a')) return testData;
       return { attempt_id: 'attempt-a', status: 'in_progress' };
     }),
     get: vi.fn(async (path: string) => (path.includes('/in-progress') ? { attempt: makeAttempt() } : testData)),

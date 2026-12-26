@@ -13,7 +13,7 @@ vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => tru
 
 const AUDIO = 'https://fixture.test/audio.wav';
 const paper = (type: string) => ({
-  id: 'paper-a', title: 'Invented Listening', test_type: type, audio_url: AUDIO, audio_duration_seconds: 1800,
+  id: 'paper-a', title: 'Invented Listening', test_type: type, audio_url: address, audio_duration_seconds: 1800,
   sections: [{ section_num: 1, title: 'Part 1', exercises: [{ id: 'ex-1', exercise_type: 'dictation_gap_fill', payload: {
     questions: [{ q_num: 1, prompt: 'Prompt 1' }],
     template: { heading: 'Notes', groups: [{ heading: 'Items', items: [{ q_num: 1, prefix: 'Item 1' }] }] },
@@ -21,6 +21,8 @@ const paper = (type: string) => ({
 });
 
 let type: string;
+/** The signed address the server gives on the next read. */
+let address: string;
 let online: boolean;
 /** Set while a read of the paper is held back; settles it. */
 let reread: { ok: () => void; fail: () => void } | null;
@@ -38,7 +40,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   localStorage.clear(); sessionStorage.clear();
-  type = 'full'; online = true; reread = null; hold = false; paperReads = 0;
+  type = 'full'; address = AUDIO; online = true; reread = null; hold = false; paperReads = 0;
   Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1280 });
   Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => online });
   Element.prototype.scrollIntoView = vi.fn();
@@ -87,9 +89,9 @@ const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync
 const press = (name: RegExp | string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
 const goOnline = () => act(async () => { online = true; window.dispatchEvent(new Event('online')); });
 
-async function open(room: boolean) {
+async function open(room: boolean, query = '') {
   (window as any).__AVER_RUNTIME_CONFIG__ = { environment: 'staging', examRoomSurfaces: room ? ['listening'] : [] };
-  window.history.replaceState(null, '', '/listening/test/session?id=paper-a');
+  window.history.replaceState(null, '', `/listening/test/session?id=paper-a${query}`);
   box = render(<ListeningTestSession />).container;
   fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
   await screen.findAllByLabelText(/Answer 1|Question 1|Item 1/);
@@ -247,6 +249,48 @@ describe.each([['new room', true], ['current player', false]])('the audio stops 
     const reads = paperReads;
     await goOnline();
     expect(paperReads).toBe(reads + 1);
+  });
+
+  it('a server that never answers holds the button for 15 seconds, and its late answer changes nothing', async () => {
+    await open(room);
+    await fire('error');
+    const before = tag();
+    hold = true;
+    await press('Reload audio');
+    await wait(14_900);
+    expect(button()!.disabled).toBe(true);
+    await wait(100);
+    expect(button()!.disabled).toBe(false);
+    expect(button()!.textContent).toBe('Reload audio');
+    await act(async () => { reread!.ok(); });
+    expect(tag()).toBe(before);
+    expect(button()).toBeTruthy();
+  });
+
+  it('a mock reload takes the fresh address and the place of the exam clock; a clock that never answers holds the button for 15 seconds', async () => {
+    let clock = async (): Promise<number> => 30;
+    Object.defineProperty(window, 'MockHook', { configurable: true, value: {
+      sittingId: () => 'sitting-a', active: () => true, embedded: () => false, attach: async () => {},
+      isSealedResponse: () => false, sectionElapsedSeconds: () => clock(),
+    } });
+    await open(room, '&sitting_id=sitting-a');
+    await fire('error');
+    clock = () => new Promise(() => {});
+    address = `${AUDIO}?signed=2`;
+    await press('Reload audio');
+    await wait(14_900);
+    expect(button()!.disabled).toBe(true);
+    await wait(100);
+    expect(button()!.disabled).toBe(false);
+
+    clock = async () => 90;
+    await press('Reload audio'); await wait(0);
+    const next = box.querySelector(`audio[src="${address}"]`) as HTMLAudioElement;
+    media({ readyState: 1, currentTime: 0 }, next);
+    Object.defineProperty(next, 'duration', { configurable: true, value: 1800 });
+    await fire('loadedmetadata', next);
+    expect(next.currentTime).toBe(90);
+    expect(button()).toBeNull();
   });
 
   it('the first Play that never gets sound can be reloaded, and its late refusal does not mark the new audio', async () => {

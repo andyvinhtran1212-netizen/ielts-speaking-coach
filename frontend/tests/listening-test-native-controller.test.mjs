@@ -374,16 +374,6 @@ describe('native Listening test route contract', () => {
     assert.match(page, /exam-result-question-map/);
     assert.doesNotMatch(page, /→ \{row\.expected/);
   });
-
-  test('surfaces audio failures and refreshes the signed URL at the correct clock offset', () => {
-    assert.match(page, /const \[audioError, setAudioError\]/);
-    assert.match(page, /onError=\{\(\) => setAudioError/);
-    assert.match(page, /Reload audio/);
-    assert.match(page, /normalizeListeningTest\(await window\.api\.get/);
-    assert.match(page, /hook\?\.sectionElapsedSeconds/);
-    assert.match(page, /setAudioReloadKey\(\(value\) => value \+ 1\)/);
-    assert.match(page, /window\.addEventListener\('online', online\)/);
-  });
 });
 
 
