@@ -7,6 +7,7 @@ and the database clients are faked here."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 
@@ -438,3 +439,20 @@ def test_a_one_letter_answer_after_a_linking_word_is_required(ending):
 def test_the_article_a_after_a_linking_word_is_not_an_answer():
     assert "answer_missing:A" not in script.check_translation(
         "The answer is a sample engine in the harbour.", "Đáp án là một động cơ mẫu ở bến cảng.", "A")
+
+
+def test_a_usage_task_left_by_another_event_loop_does_not_stop_the_run(tmp_path, db):
+    other = asyncio.new_event_loop()
+    left = other.create_task(asyncio.sleep(0))
+    ai_usage_logger._PENDING_USAGE_TASKS.add(left)
+    try:
+        out = tmp_path / "out.jsonl"
+        client = _FakeClaude([json.dumps({"explanation_vi": "Đoạn 2 nêu ý này, nên đáp án là TRUE."}, ensure_ascii=False)])
+        code = script.main(["--input", str(_write_input(tmp_path, _rows())), "--out", str(out), "--limit", "1"],
+                           client=client, settings_obj=script._ModelSettings(settings))
+        assert code == 0
+        assert len(_ledger_rows(out)) == 1
+    finally:
+        ai_usage_logger._PENDING_USAGE_TASKS.discard(left)
+        other.run_until_complete(left)
+        other.close()

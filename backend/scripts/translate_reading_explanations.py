@@ -416,7 +416,9 @@ async def translate_rows(
             totals.ok += 1
         results.append(out)
     # The ledger writes are background tasks: let them land before the loop closes.
-    pending = list(ai_usage_logger._PENDING_USAGE_TASKS)
+    # A task of another event loop is not this run's, and gather() refuses it.
+    loop = asyncio.get_running_loop()
+    pending = [task for task in ai_usage_logger._PENDING_USAGE_TASKS if task.get_loop() is loop]
     if pending:
         await asyncio.gather(*pending, return_exceptions=True)
     return results, totals
