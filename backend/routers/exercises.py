@@ -11,7 +11,9 @@ D3 endpoints land in Wave 2 — this file deliberately scopes itself to D1.
 import asyncio
 import logging
 import random
+import threading
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any
@@ -90,10 +92,11 @@ def _grade_d1(user_answer: str, correct_answer: str) -> bool:
     return (user_answer or "").strip().lower() == (correct_answer or "").strip().lower()
 
 
-# Sprint 10.3 — D1 → SRS wire-up floor. Wrong answers on a mastered
-# card should NOT push interval below the 1-week buffer. Andy Q3 lock,
-# 2026-05-15. Lifted to module-level constant so tests can pin the
-# value without re-implementing the rule.
+# Mục 768 (D-953) — D1 → SRS buffer threshold. Words already scheduled at
+# interval >= 7 days keep the 1-week buffer (Andy Q3 lock, 2026-05-15) so a
+# fill-blank miss doesn't drop a mature card below 7 days. New/learning words
+# (interval < 7 days or no prior schedule) use floor=0 so misses resurface
+# the same day and correct answers follow normal SM-2.
 _D1_SRS_FLOOR_DAYS = 7
 
 
@@ -209,11 +212,16 @@ def _prepare_d1_srs_state(
             ease_factor=2.5, interval_days=1, review_count=0, lapse_count=0,
         )
 
+    floor = (
+        _D1_SRS_FLOOR_DAYS
+        if int(previous.interval_days) >= _D1_SRS_FLOOR_DAYS
+        else 0
+    )
     try:
         new_state = update_srs(
             previous,
             rating,
-            floor=_D1_SRS_FLOOR_DAYS,
+            floor=floor,
             last_reviewed_at=current.get("last_reviewed_at") if isinstance(current, dict) else None,
             next_review_at=current.get("next_review_at") if isinstance(current, dict) else None,
         )
@@ -445,6 +453,28 @@ async def get_d1_exercise(
 
 # ── User: D1 attempt ──────────────────────────────────────────────────────────
 
+# Serialize D1 attempt submissions per user inside the worker thread so two
+# concurrent submits with distinct client_attempt_id values cannot both pass
+# the prior-attempt read and both apply SRS updates (matches
+# routers/auth.py::_claim_followup_lock; no migration).
+_d1_attempt_locks: dict[str, list] = {}
+_d1_attempt_locks_guard = threading.Lock()
+
+
+@contextmanager
+def _d1_attempt_lock(user_id: str):
+    with _d1_attempt_locks_guard:
+        entry = _d1_attempt_locks.setdefault(user_id, [threading.Lock(), 0])
+        entry[1] += 1
+    try:
+        with entry[0]:
+            yield
+    finally:
+        with _d1_attempt_locks_guard:
+            entry[1] -= 1
+            if not entry[1]:
+                del _d1_attempt_locks[user_id]
+
 
 def _submit_d1_attempt_sync(
     user_id: str,
@@ -454,7 +484,21 @@ def _submit_d1_attempt_sync(
 ):
     _require_d1_enabled(user_id)
     sb = _user_sb(_bearer_token(authorization))
+    with _d1_attempt_lock(str(user_id)):
+        response, event_payload = _submit_d1_attempt_locked(
+            sb, user_id, exercise_id, body,
+        )
+    if event_payload is not None:
+        _safe_event("exercise_completed", event_payload, user_id)
+    return response
 
+
+def _submit_d1_attempt_locked(
+    sb,
+    user_id: str,
+    exercise_id: str,
+    body: D1AttemptRequest,
+) -> tuple[dict, dict | None]:
     client_attempt_id = str(body.client_attempt_id) if body.client_attempt_id else None
     recovered_attempt: dict | None = None
     if client_attempt_id:
@@ -464,7 +508,7 @@ def _submit_d1_attempt_sync(
                 existing_attempt, exercise_id=exercise_id, body=body,
             )
             if existing_attempt.get("post_processed_at"):
-                return replay_result
+                return replay_result, None
             recovered_attempt = existing_attempt
 
     if recovered_attempt is None:
@@ -665,7 +709,7 @@ def _submit_d1_attempt_sync(
                         existing_attempt, exercise_id=exercise_id, body=body,
                     )
                     if existing_attempt.get("post_processed_at"):
-                        return replay_result
+                        return replay_result, None
                     existing_feedback = (
                         existing_attempt.get("feedback")
                         if isinstance(existing_attempt.get("feedback"), dict)
@@ -699,18 +743,16 @@ def _submit_d1_attempt_sync(
     #      "spam retry to recover rating" gaming. is_first_attempt was
     #      computed via the COUNT-before-insert pattern above.
     #
-    #   2. Gated demotion floor — wrong answers map to rating='again'
-    #      and the SRS update passes floor=7 so the SM-2 reset (which
-    #      drops interval to 0) is clamped UP to a 1-week buffer.
-    #      Sprint 10.3.1-hotfix correction: the original Sprint 10.3
-    #      Q4 lock chose 'hard' assuming it was a "softer demote", but
-    #      SM-2 'hard' is actually slower-growth (×1.2), not demotion
-    #      — a wrong on a mastered card (interval=25) grew to ~30 and
-    #      the floor was a no-op. With 'again', the floor is the
-    #      single safeguard at the right layer: any wrong → drop to
-    #      interval=7, lapse_count+1, mastery flips to 'learning'.
-    #      lapse_count++ is the desired side-effect of 'again' — it's
-    #      what gates the mastery threshold (Sprint 10.2 derivation).
+    #   2. Gated demotion floor (Mục 768 / D-953, narrowing Sprint 10.3 Q3) —
+    #      wrong answers map to rating='again' (SM-2 resets interval to 0 and
+    #      bumps lapse_count). Only cards whose previous interval_days >= 7
+    #      keep floor=7 so mature cards don't drop below the 1-week buffer.
+    #      New/learning cards (interval_days < 7 or no prior row) pass
+    #      floor=0 so wrong answers resurface the same day and correct
+    #      answers follow normal SM-2 (2 days on a new word at ease=2.5).
+    #      Sprint 10.3.1-hotfix correction: rating='again' (not 'hard',
+    #      which grows interval ×1.2) is what lets lapse_count++ flip
+    #      mastery to 'learning' (Sprint 10.2 derivation).
     #
     # Skip the wire-up entirely when:
     #   - target_vocab_id is null (exercise not bound to a user vocab row)
@@ -772,21 +814,18 @@ def _submit_d1_attempt_sync(
     srs_updated = bool(canonical_feedback.get("srs_updated"))
     srs_rating = canonical_feedback.get("srs_rating") if srs_updated else None
 
+    event_payload = None
     if finalized_here:
-        _safe_event(
-            "exercise_completed",
-            {
-                "type": "D1",
-                "exercise_id": row["id"],
-                "is_correct": is_correct,
-                "score": score,
-                "srs_updated": srs_updated,
-                "srs_rating": srs_rating,
-            },
-            user_id,
-        )
+        event_payload = {
+            "type": "D1",
+            "exercise_id": row["id"],
+            "is_correct": is_correct,
+            "score": score,
+            "srs_updated": srs_updated,
+            "srs_rating": srs_rating,
+        }
 
-    return _attempt_result(persisted_attempt, replayed=replayed)
+    return _attempt_result(persisted_attempt, replayed=replayed), event_payload
 
 
 @user_router.post("/d1/{exercise_id}/attempt")
