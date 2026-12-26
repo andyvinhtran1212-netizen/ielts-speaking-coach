@@ -236,6 +236,20 @@ async def bulk_delete_topics(
 
 # ── POST /admin/topics/bulk ────────────────────────────────────────────────────
 
+def _check_existing_active_topics(part: int, titles: list[str]) -> list[int]:
+    """Return 1-based non-empty line indices that clash with active topics in ``part``."""
+    from services.content_duplicate_check import fetch_all_rows, normalize_text
+
+    existing = fetch_all_rows(
+        supabase_admin,
+        "topics",
+        "id, title",
+        apply_filters=lambda q: q.eq("part", part).eq("is_active", True),
+    )
+    active_norms = {normalize_text(r.get("title")) for r in existing if r.get("title")}
+    return [i for i, t in enumerate(titles, start=1) if normalize_text(t) in active_norms]
+
+
 @router.post("/topics/bulk", status_code=201)
 async def bulk_add_topics(
     body: BulkAddTopicsRequest,
@@ -245,11 +259,38 @@ async def bulk_add_topics(
     Thêm hàng loạt topics cho một Part.
     Body: { part: 1|2|3, lines: "Topic A\\nTopic B\\nTopic C" }
     """
+    import asyncio
+    from services.content_duplicate_check import normalize_text
+
     await require_admin(authorization)
 
     titles = [l.strip() for l in body.lines.splitlines() if l.strip()]
     if not titles:
         raise HTTPException(400, "Không có dòng nào hợp lệ")
+
+    seen_norms: dict[str, int] = {}
+    for idx, title in enumerate(titles, start=1):
+        norm = normalize_text(title)
+        if not norm:
+            continue
+        if norm in seen_norms:
+            raise HTTPException(
+                409,
+                f"Chủ đề bị trùng trong danh sách (dòng có chữ thứ {seen_norms[norm]} và dòng có chữ thứ {idx}).",
+            )
+        seen_norms[norm] = idx
+
+    try:
+        dup_lines = await asyncio.to_thread(_check_existing_active_topics, body.part, titles)
+    except Exception as exc:
+        logger.error("[admin] bulk add topics dup check failed: %s", type(exc).__name__)
+        raise HTTPException(500, "Không kiểm được chủ đề trùng. Vui lòng thử lại.") from None
+    if dup_lines:
+        lines_str = ", ".join(str(n) for n in dup_lines[:5])
+        raise HTTPException(
+            409,
+            f"Chủ đề ở dòng có chữ thứ {lines_str} đã tồn tại và đang bật ở Part này.",
+        )
 
     rows = [{"title": t, "category": "", "part": body.part, "is_active": True} for t in titles]
     try:

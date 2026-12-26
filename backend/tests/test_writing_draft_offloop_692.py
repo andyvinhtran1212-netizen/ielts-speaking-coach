@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -167,20 +168,25 @@ def test_real_patch_draft_request_keeps_event_loop_responsive_across_deps_and_sa
         loop_tid = threading.get_ident()
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            t0 = time.monotonic()
-            draft_task = asyncio.create_task(
-                client.patch(
-                    f"/api/writing/my-assignments/{AID}/draft",
-                    json={"draft_text": "hello world"},
-                    headers={"Authorization": "Bearer tok"},
+            gc.collect()
+            gc.disable()
+            try:
+                t0 = time.monotonic()
+                draft_task = asyncio.create_task(
+                    client.patch(
+                        f"/api/writing/my-assignments/{AID}/draft",
+                        json={"draft_text": "hello world"},
+                        headers={"Authorization": "Bearer tok"},
+                    )
                 )
-            )
-            await asyncio.sleep(0.02)
-            # Another coroutine MUST complete long before the 300ms sleeps finish.
-            await asyncio.sleep(0.01)
-            sibling_elapsed = time.monotonic() - t0
-            res = await draft_task
-            return loop_tid, sibling_elapsed, res
+                await asyncio.sleep(0.02)
+                # Another coroutine MUST complete long before the 300ms sleeps finish.
+                await asyncio.sleep(0.01)
+                sibling_elapsed = time.monotonic() - t0
+                res = await draft_task
+                return loop_tid, sibling_elapsed, res
+            finally:
+                gc.enable()
 
     loop_tid, sibling_elapsed, res = asyncio.run(_run())
     assert res.status_code == 200, res.text
