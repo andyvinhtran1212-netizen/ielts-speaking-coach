@@ -4312,6 +4312,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/learners/{ref}/speaking-progress-4w": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Learner Speaking Progress 4W */
+        get: operations["get_learner_speaking_progress_4w_admin_learners__ref__speaking_progress_4w_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/learners/{ref}/care-notes": {
         parameters: {
             query?: never;
@@ -10508,20 +10525,17 @@ export interface paths {
          * Admin Hard Delete Listening Test
          * @description Sprint 13.5.4 — permanently delete a Cambridge test bundle.
          *
-         *     Cascades through FK ON DELETE CASCADE chains:
-         *       * listening_tests (the row itself)
-         *       * listening_content (FK test_id → tests.id ON DELETE CASCADE)
-         *       * listening_exercises (FK content_id → content.id ON DELETE CASCADE)
-         *       * listening_test_attempts (FK test_id → tests.id ON DELETE CASCADE)
-         *
-         *     Also performs best-effort cleanup of storage objects so audio files
-         *     don't orphan in the bucket:
-         *       * tests.full_audio_storage_path
-         *       * tests.assembled_audio_storage_path
-         *       * each section's content.audio_storage_path
-         *
-         *     Storage failures are logged but never block the DB delete — orphans
-         *     are a low-impact issue compared to leaving the row.
+         *     Order (Mục 934 · D-1208):
+         *       1. Read audio storage paths and cascade counts.
+         *       2. Delete the `listening_tests` DB row FIRST (cascades through FK
+         *          ON DELETE CASCADE chains: `listening_content`, `listening_exercises`,
+         *          `listening_test_attempts`). If `trg_mock_paper_policy` blocks the
+         *          delete, return 409 without touching any storage object. If no row
+         *          was deleted, return 404 without touching any storage object.
+         *       3. Only after the DB delete succeeds, remove each unreferenced audio
+         *          object from Storage (best-effort; shared paths and failed lookups
+         *          are kept). Storage failures are logged and listed in
+         *          `storage_files_failed` without failing the response.
          *
          *     Distinct from the soft-delete (PATCH status='archived') endpoint
          *     which preserves attempt history for analytics/compliance. Use the
@@ -12974,6 +12988,31 @@ export interface paths {
         get: operations["review_reading_test_attempt_api_reading_test_attempts__attempt_id__review_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reading/test/attempts/{attempt_id}/questions/{q_num}/recheck": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Recheck Reading Review Answer
+         * @description READING-REVIEW-RETRY-FIRST-1: re-mark one answer on the review page.
+         *
+         *     Read-only — the attempt, its score and grading_details never change. Same
+         *     gate as the review but for the signed-in owner only: no admin bypass, no
+         *     share-link token. 422 when the kind cannot be re-tried or its key changed
+         *     after submit. Returns only ``{q_num, correct}``.
+         */
+        post: operations["recheck_reading_review_answer_api_reading_test_attempts__attempt_id__questions__q_num__recheck_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -25161,6 +25200,11 @@ export interface components {
              */
             min_answers: number;
             summary?: components["schemas"]["ProgressSummary"];
+            /**
+             * No Account
+             * @default false
+             */
+            no_account: boolean;
         };
         /** ProgressBody */
         ProgressBody: {
@@ -25958,6 +26002,18 @@ export interface components {
             band?: number | null;
             /** Time Minutes */
             time_minutes?: number | null;
+        };
+        /** ReadingRecheckRequest */
+        ReadingRecheckRequest: {
+            /** User Answer */
+            user_answer: string;
+        };
+        /** ReadingRecheckResponse */
+        ReadingRecheckResponse: {
+            /** Q Num */
+            q_num: number;
+            /** Correct */
+            correct: boolean;
         };
         /** ReadingSkillPerformanceOut */
         ReadingSkillPerformanceOut: {
@@ -37872,6 +37928,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LearnerAttempts"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_learner_speaking_progress_4w_admin_learners__ref__speaking_progress_4w_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Progress4wResponse"];
                 };
             };
             /** @description Validation Error */
@@ -53199,6 +53288,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recheck_reading_review_answer_api_reading_test_attempts__attempt_id__questions__q_num__recheck_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                attempt_id: string;
+                q_num: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadingRecheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadingRecheckResponse"];
                 };
             };
             /** @description Validation Error */

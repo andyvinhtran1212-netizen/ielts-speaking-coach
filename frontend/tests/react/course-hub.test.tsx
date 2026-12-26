@@ -285,8 +285,8 @@ it('?course= picks a course on the page; "Xem bài học" replaces the query', a
   search.value = 'course=G2';
   mount(payload({ online: [online('G1'), online('G2')], has_online: true, selected: 'G1' }));
   await waitFor(() => expect(getWith).toHaveBeenCalledWith('/api/course/G2/lessons', undefined, expect.anything()));
-  fireEvent.click(screen.getByRole('button', { name: 'Xem bài học' }));
-  expect(replace).toHaveBeenCalledWith('/course?course=G1');
+  fireEvent.click(screen.getByRole('button', { name: 'Xem bài học: Khoá G1' }));
+  expect(replace).toHaveBeenCalledWith('/course?course=G1', { scroll: false });
 });
 
 it('a failed page load shows one notice with a retry', async () => {
@@ -347,8 +347,8 @@ it('picking another granted course changes the lessons without loading the page 
   const body = payload({ has_class: true, class: KLASS, repractice: [RP, RP2] });
   const view = mount(body);
   const group = await screen.findByRole('region', { name: 'Khoá của lớp' });
-  fireEvent.click(within(group).getByRole('button', { name: 'Xem bài học' }));
-  expect(replace).toHaveBeenCalledWith('/course?course=RP%201');
+  fireEvent.click(within(group).getByRole('button', { name: 'Xem bài học: Luyện lại 6.5' }));
+  expect(replace).toHaveBeenCalledWith('/course?course=RP%201', { scroll: false });
   search.value = 'course=RP+1';
   view.rerender(<CourseHubPage accountId="learner-1" />);
   await waitFor(() => expect(getWith).toHaveBeenCalledWith('/api/course/RP%201/lessons', undefined, expect.anything()));
@@ -540,4 +540,91 @@ it('renewal branches on /course: (a) open order, (b) can renew, (c) closed', asy
   expect(within(row('REN')).queryByRole('link', { name: 'Xem đơn' })).toBeNull();
   expect(within(row('CLO')).getByText('Khoá này hiện chưa mở đăng ký lại.')).toBeTruthy();
   expect(within(row('CLO')).queryByRole('link', { name: /Đăng ký lại|Xem đơn/ })).toBeNull();
+});
+
+// COURSE-PICK-JUMP-1 (item 602, D-712).
+const THREE = () => payload({ online: [online('G1'), online('G2'), online('G3')], has_online: true, selected: 'G1' });
+/** jsdom has no layout: the lesson title sits at `top`, everything else at 0. */
+function layout(top: number) {
+  const scrolls: string[] = [];
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function rect(this: HTMLElement) {
+    return { top: this.tagName === 'H2' ? top : 0 } as DOMRect;
+  });
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value(this: HTMLElement) { scrolls.push(this.textContent ?? ''); } });
+  return scrolls;
+}
+const lessonTitle = (name: string) => within(screen.getByRole('region', { name: 'Bài học của khoá' })).getByRole('heading', { level: 2, name });
+const lessonsRead = () => screen.findByText('Bài 2. Thì quá khứ');
+afterEach(() => { vi.restoreAllMocks(); Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView'); window.history.replaceState(null, '', '/'); });
+
+it('each "Xem bài học" is named after its course; the visible words stay', async () => {
+  mount(THREE());
+  const buttons = await screen.findAllByRole('button', { name: /^Xem bài học/ });
+  expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(['Xem bài học: Khoá G2', 'Xem bài học: Khoá G3']);
+  expect(buttons.map((b) => b.textContent)).toEqual(['Xem bài học', 'Xem bài học']);
+});
+
+it.each([
+  ['below half the window: the lessons are brought up', 700, ['Khoá G2']],
+  ['in the upper half: the page stays put', 257, []],
+  ['above the window: the lessons are brought back', -40, ['Khoá G2']],
+])('a pressed course gets the focus on its lesson title, %s', async (_label, top, scrolled) => {
+  const scrolls = layout(top);
+  const view = mount(THREE());
+  await lessonsRead();
+  fireEvent.click(screen.getByRole('button', { name: 'Xem bài học: Khoá G2' }));
+  search.value = 'course=G2';
+  view.rerender(<CourseHubPage accountId="learner-1" />);
+  expect(document.activeElement).toBe(lessonTitle('Khoá G2'));
+  expect(scrolls).toEqual(scrolled);
+});
+
+it('two quick presses end on the later course, once', async () => {
+  const scrolls = layout(700);
+  const view = mount(THREE());
+  await lessonsRead();
+  fireEvent.click(screen.getByRole('button', { name: 'Xem bài học: Khoá G2' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Xem bài học: Khoá G3' }));
+  search.value = 'course=G2';
+  view.rerender(<CourseHubPage accountId="learner-1" />);
+  expect(document.activeElement).not.toBe(lessonTitle('Khoá G2'));
+  search.value = 'course=G3';
+  view.rerender(<CourseHubPage accountId="learner-1" />);
+  expect(document.activeElement).toBe(lessonTitle('Khoá G3'));
+  expect(scrolls).toEqual(['Khoá G3']);
+});
+
+it('a load with only ?course=, and a course that changes without a press, take neither focus nor scroll', async () => {
+  const scrolls = layout(700);
+  search.value = 'course=G2';
+  const view = mount(THREE());
+  await lessonsRead();
+  search.value = 'course=G3';
+  view.rerender(<CourseHubPage accountId="learner-1" />);
+  await lessonsRead();
+  expect(lessonTitle('Khoá G3')).toBeTruthy();
+  expect(document.activeElement).toBe(document.body);
+  expect(scrolls).toEqual([]);
+});
+
+it('#bai-hoc goes to the lessons once and leaves the address', async () => {
+  const scrolls = layout(700);
+  search.value = 'course=G2';
+  window.history.replaceState(null, '', '/course?course=G2#bai-hoc');
+  const view = mount(THREE());
+  await waitFor(() => expect(document.activeElement).toBe(lessonTitle('Khoá G2')));
+  expect(window.location.pathname + window.location.search + window.location.hash).toBe('/course?course=G2');
+  view.rerender(<CourseHubPage accountId="learner-1" />);
+  expect(scrolls).toEqual(['Khoá G2']);
+});
+
+it.each([['an unknown course', THREE()], ['no course at all', payload()]])('#bai-hoc with %s: the hash goes, nothing jumps', async (_label, body) => {
+  const scrolls = layout(700);
+  search.value = 'course=NOPE';
+  window.history.replaceState(null, '', '/course?course=NOPE#bai-hoc');
+  mount(body);
+  await waitFor(() => expect(window.location.hash).toBe(''));
+  expect(window.location.search).toBe('?course=NOPE');
+  expect(document.activeElement).toBe(document.body);
+  expect(scrolls).toEqual([]);
 });

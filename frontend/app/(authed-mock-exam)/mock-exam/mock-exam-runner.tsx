@@ -804,6 +804,8 @@ export function MockExamRunner() {
   // has but the owed submit could not go out yet. Mirrored for the learner's notice.
   const connectionLostRef = useRef(false);
   const [connectionLost, setConnectionLost] = useState(false);
+  // The browser said the connection went, and no state read has finished since it came back.
+  const [rereading, setRereading] = useState(false);
   const reconnectSubmitAtRef = useRef(-Infinity);
   const submitTimersRef = useRef<Set<number>>(new Set());
   const activeSectionRef = useRef<Section | null>(null);
@@ -1163,6 +1165,7 @@ export function MockExamRunner() {
       } else if (closeHiddenInterval()) reportIntegrity();
     };
     const offline = () => {
+      setRereading(true);
       noteConnectionLost(true);
       if (!activeSectionRef.current) return;
       bumpIntegrity('offline_events');
@@ -1172,7 +1175,7 @@ export function MockExamRunner() {
       pollFailuresRef.current = 0;
       void loadState().then(() => {
         settleOwedSubmit(true);
-      }).catch(() => {});
+      }).catch(() => {}).finally(() => { if (navigator.onLine) setRereading(false); });
     };
     const pagehide = () => { closeHiddenInterval(); reportIntegrity(true); };
     document.addEventListener('visibilitychange', visibility);
@@ -1732,6 +1735,7 @@ export function MockExamRunner() {
         code={params.value?.code || null}
         ownerKey={user?.id || ''}
         connection={connection}
+        rereading={rereading}
         collecting={awaitingCollectionFlush}
         section={renderedSection}
         remaining={remaining}
