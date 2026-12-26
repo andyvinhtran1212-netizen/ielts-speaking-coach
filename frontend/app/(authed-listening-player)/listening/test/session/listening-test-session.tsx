@@ -1487,7 +1487,9 @@ export function ListeningTestSession() {
       slowRetryMs: SLOW_RETRY_MS,
       canSlowRetry: () => !signedOut && canWriteHere() && !closedElsewhereRef.current && !collectionFrozenRef.current
         && !nonRoomSubmittingRef.current && phaseRef.current === 'inprogress'
-        && (!examRoomRef.current || leaseStateRef.current === 'ready'),
+        && (!examRoomRef.current || leaseStateRef.current === 'ready')
+        // The mock test frame has no tab guard here: while hidden, another tab may hold a newer answer.
+        && (!params?.mockEmbed || document.visibilityState === 'visible'),
     });
     coordinator.seed(answersRef.current);
     if (!examRoom && ackedForRef.current !== attempt.attempt_id) {

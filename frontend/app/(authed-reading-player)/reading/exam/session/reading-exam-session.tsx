@@ -1415,7 +1415,9 @@ export function ReadingExamSession() {
       slowRetryMs: SLOW_RETRY_MS,
       canSlowRetry: () => !signedOut && !submittingRef.current && !collectionFrozenRef.current
         && phaseRef.current === 'inprogress' && submitOutcomeRef.current === 'idle'
-        && (!guardedRef.current || canWriteRef.current)
+        // The older page has no two-tab lock: while it is hidden the learner may be answering in
+        // another tab, and a late send from here would put the old answer over the new one.
+        && (guardedRef.current ? canWriteRef.current : document.visibilityState === 'visible')
         && closedAttemptIdRef.current !== attempt.attempt_id,
     });
     coordinator.seed(answersRef.current);

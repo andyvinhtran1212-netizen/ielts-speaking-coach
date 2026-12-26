@@ -666,6 +666,30 @@ describe('1122: answers the server could not take go up by themselves', () => {
     expect(api.patchWith).not.toHaveBeenCalled();
   });
 
+  it('inside the mock test frame, which has no tab guard of its own: a hidden page sends nothing on the beat', async () => {
+    (window as any).__AVER_RUNTIME_CONFIG__ = { environment: 'staging', examRoomSurfaces: [] };
+    window.history.replaceState(null, '', `/listening/test/session?id=${currentPaper.id}&mock_embed=1`);
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    containers.push(container);
+    render(<ListeningTestSession />, { container });
+    const tab = within(container);
+    const resume = tab.queryByRole('button', { name: 'Resume test' });
+    if (resume) fireEvent.click(resume);
+    await tab.findByLabelText('Answer 1');
+    server.failNextPatchStatus = 503;
+    type(tab, 1, 'alpha');
+    await pass(8000);
+    await see('hidden');
+    await pass(8000);
+    server.failNextPatchStatus = null;
+    server.patchCalls.length = 0;
+    await pass(60_000);
+    expect(server.patchCalls).toEqual([]);
+    await see('visible');
+    expect(server.patchCalls).toEqual([{ q_num: 1, user_answer: 'alpha' }]);
+  });
+
   it('old page: an answer the other tab changed meanwhile is not overwritten', async () => {
     const { tab, container } = await openWithToken(false);
     server.failNextPatchStatus = 503;

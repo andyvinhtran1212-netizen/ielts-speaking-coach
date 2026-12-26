@@ -98,6 +98,19 @@ describe('1122: an answer the server could not take goes up by itself', () => {
     expect(api.patchWith).not.toHaveBeenCalled();
   });
 
+  it('old page: a hidden tab sends nothing on the beat, since another tab may hold a newer answer', async () => {
+    await answerWhileDown(false);
+    const see = (state: string) => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state }); document.dispatchEvent(new Event('visibilitychange')); };
+    try {
+      await act(async () => { see('hidden'); await vi.advanceTimersByTimeAsync(5000); });
+      well();
+      await pass(60_000);
+      expect(api.patchWith).not.toHaveBeenCalled();
+      await act(async () => { see('visible'); await vi.advanceTimersByTimeAsync(100); });
+      expect(api.patchWith).toHaveBeenCalledTimes(1);
+    } finally { delete (document as any).visibilityState; }
+  });
+
   it('hidden while down, seen again once well: at once', async () => {
     await answerWhileDown(true);
     const see = (state: string) => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state }); document.dispatchEvent(new Event('visibilitychange')); };
