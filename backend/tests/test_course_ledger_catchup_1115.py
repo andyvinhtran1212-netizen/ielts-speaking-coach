@@ -475,14 +475,21 @@ def test_missing_snapshot_falls_back_to_legacy_and_missing_session_ended_at_skip
             "submitted_at": None, "passed_at": None, "score": None,
             "updated_at": "2026-12-20T09:00:00+00:00", "mastery": {},
         }],
-        "quiz_sessions": [{"id": "qs-leg", "user_id": STU, "bank_id": BANK, "class_assignment_item_id": "i1",
-                           "ended_at": "2026-12-20T10:00:00+00:00", "score": 8, "total": 10}],
-        "course_writing_submissions": [],
+        "quiz_questions": [{"bank_id": BANK, "type": "writing"}],
+        "course_writing_submissions": [{
+            "id": "cw-leg", "class_assignment_item_id": "i1",
+            "graded_at": "2026-12-20T10:00:00+00:00", "total": 10, "clean": 9,
+        }],
         "course_section_submissions": [],
         "course_pronunciation_submissions": [],
+        "quiz_sessions": [],
     })
-    # Does not raise ReconcileIncomplete; uses legacy path cleanly.
-    qss.reconcile_course_items(db_legacy, [ASG])
+    # Does not raise ReconcileIncomplete; repairs i1 via legacy path.
+    repaired_legacy = qss.reconcile_course_items(db_legacy, [ASG])
+    assert repaired_legacy == 1
+    assert db_legacy.tables["class_assignment_items"][0]["submitted_at"] == "2026-12-20T10:00:00+00:00"
+    assert db_legacy.tables["class_assignment_items"][0]["artifact_kind"] == "course_writing"
+    assert db_legacy.tables["class_assignment_items"][0]["artifact_id"] == "cw-leg"
 
 
 def test_sweep_uses_current_updated_at_and_skips_stamp_on_cas_conflict():
@@ -532,15 +539,23 @@ def test_sweep_uses_current_updated_at_and_skips_stamp_on_cas_conflict():
         quiz_sessions=[{"id": "qs-1", "ended_at": "2026-12-20T10:00:00+00:00"}],
     )
     orig_execute = _Query.execute
+    concurrent_ts = "2026-12-20T09:05:00+00:00"
+    bumped = {"done": False}
 
     def _racy_execute(self):
-        if self.op == "update" and self.table == "class_assignment_items":
-            return _Res([])
+        # Simulate another writer advancing updated_at right before our CAS update runs.
+        if self.op == "update" and self.table == "class_assignment_items" and not bumped["done"]:
+            bumped["done"] = True
+            self.db.tables["class_assignment_items"][0]["updated_at"] = concurrent_ts
         return orig_execute(self)
 
     with patch.object(_Query, "execute", _racy_execute):
         assert qss.reconcile_course_items(db_cas, [ASG]) == 0
-    assert db_cas.tables["class_assignment_items"][0]["submitted_at"] is None
+    row_cas = db_cas.tables["class_assignment_items"][0]
+    assert bumped["done"] is True
+    assert row_cas["updated_at"] == concurrent_ts
+    assert row_cas["submitted_at"] is None
+    assert row_cas["passed_at"] is None
 
 
 def test_no_4xx_retry_in_submit_course_writing_and_save_course_section_result(monkeypatch):
@@ -586,3 +601,83 @@ def test_no_4xx_retry_in_submit_course_writing_and_save_course_section_result(mo
         answer_rows=[{"id": "q1", "answer": "a"}], duration_sec=10,
     )
     assert calls_s["n"] == 1 and res_s.get("completion_pending") is True
+
+
+def test_fresh_pass_unmocked_mark_item_submitted_and_rl_only_unsettled(monkeypatch):
+    # Unsettled fresh pass with quiz + writing using real mark_item_submitted (aware datetime).
+    db = _two_part_db(
+        [{
+            "id": "i1", "assignment_id": ASG, "student_id": STU,
+            "submitted_at": None, "passed_at": None, "score": None,
+            "updated_at": "2026-12-20T09:00:00+00:00",
+            "mastery": {
+                "threshold": 70,
+                "attempts": [{
+                    "phase": "run", "attempt_no": 1, "sessions": ["qs-1"],
+                    "completed": False, "pct": None, "at": None,
+                    "sections": {"quiz": {"completed": True, "pct": 80.0, "correct": 8, "total": 10, "duration_sec": 60}},
+                }],
+            },
+        }],
+        writing_rows=[{
+            "id": "cw-1", "class_assignment_item_id": "i1", "attempt_no": 1,
+            "total": 10, "clean": 9, "duration_sec": 120,
+            "graded_at": "2026-12-20T10:30:00+00:00", "items": [{"ok": True}],
+        }],
+        quiz_sessions=[{"id": "qs-1", "ended_at": "2026-12-20T10:00:00+00:00"}],
+    )
+    monkeypatch.setattr(qcom, "supabase_admin", db)
+    payload = qcom.refresh_course_completion(user_id=USER, bank_id=BANK, item_id="i1", assignment_id=ASG)
+    assert payload["passed"] is True
+    row = db.tables["class_assignment_items"][0]
+    assert row["submitted_at"] == row["passed_at"]
+    assert row["artifact_kind"] == "quiz_session" and row["artifact_id"] == "qs-1"
+    assert row["score"] == 85.0
+
+    # Unsettled fresh pass with reading + listening only (no quiz/writing artifact) does not 500.
+    db_rl = _DB({
+        "class_assignments": [{
+            "id": ASG, "content_id": BANK, "skill": "course",
+            "content_config": _snap_config({"reading": 5, "listening": 5}, {"reading": 50, "listening": 50}),
+        }],
+        "class_assignment_items": [{
+            "id": "i1", "assignment_id": ASG, "student_id": STU,
+            "submitted_at": None, "passed_at": None, "score": None,
+            "updated_at": "2026-12-20T09:00:00+00:00", "mastery": {},
+        }],
+        "course_writing_submissions": [],
+        "course_section_submissions": [
+            {"id": "sr-1", "class_assignment_item_id": "i1", "section": "reading", "attempt_no": 1,
+             "correct": 9, "total": 10, "score": 90.0, "duration_sec": 30, "submitted_at": "2026-12-20T10:00:00+00:00"},
+            {"id": "sl-1", "class_assignment_item_id": "i1", "section": "listening", "attempt_no": 1,
+             "correct": 9, "total": 10, "score": 90.0, "duration_sec": 30, "submitted_at": "2026-12-20T10:10:00+00:00"},
+        ],
+        "course_pronunciation_submissions": [],
+    })
+    monkeypatch.setattr(qcom, "supabase_admin", db_rl)
+    payload_rl = qcom.refresh_course_completion(user_id=USER, bank_id=BANK, item_id="i1", assignment_id=ASG)
+    assert payload_rl["passed"] is True
+    row_rl = db_rl.tables["class_assignment_items"][0]
+    assert row_rl["score"] == 90.0 and row_rl["passed_at"] is not None
+    assert row_rl["submitted_at"] is None
+
+
+def test_settled_quiz_missing_artifact_logs_warning(monkeypatch, caplog):
+    at = "2026-12-20T10:05:00+00:00"
+    db = _DB({
+        "class_assignments": [{"id": ASG, "content_id": BANK, "skill": "course",
+                               "content_config": _snap_config({"quiz": 10, "writing": 10}, {"quiz": 50, "writing": 50})}],
+        "class_assignment_items": [{
+            "id": "i1", "assignment_id": ASG, "student_id": STU,
+            "submitted_at": None, "passed_at": at, "score": 85.0,
+            "updated_at": at, "mastery": _settled_mastery(85.0, action="passed", at=at, sids=()),
+        }],
+        "course_writing_submissions": [],
+        "course_section_submissions": [],
+        "course_pronunciation_submissions": [],
+    })
+    monkeypatch.setattr(qcom, "supabase_admin", db)
+    with caplog.at_level("WARNING", logger="services.quiz_service"):
+        payload = qcom.refresh_course_completion(user_id=USER, bank_id=BANK, item_id="i1", assignment_id=ASG)
+    assert payload["passed"] is True
+    assert any("lacks artifact_id" in rec.message for rec in caplog.records)

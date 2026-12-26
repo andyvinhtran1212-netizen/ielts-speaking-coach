@@ -1370,15 +1370,21 @@ def refresh_course_completion(
         if decision.waiting_for_quiz:
             return decision.payload
         if decision.already_settled:
-            if decision.should_submit and decision.artifact_id and not item.get("submitted_at"):
-                _ensure_course_result_receipt(
-                    item,
-                    artifact_kind=decision.artifact_kind or "course_writing",
-                    artifact_id=decision.artifact_id,
-                    score=decision.pct,
-                    now=_parse_aware_dt(decision.completed_at),
-                    error_message="Kết quả đã chấm nhưng chưa thu được bài; hãy thử lại",
-                )
+            if decision.should_submit and not item.get("submitted_at"):
+                if decision.artifact_id:
+                    _ensure_course_result_receipt(
+                        item,
+                        artifact_kind=decision.artifact_kind or "course_writing",
+                        artifact_id=decision.artifact_id,
+                        score=decision.pct,
+                        now=_parse_aware_dt(decision.completed_at),
+                        error_message="Kết quả đã chấm nhưng chưa thu được bài; hãy thử lại",
+                    )
+                elif "quiz" in required or "writing" in required:
+                    logger.warning(
+                        "[quiz] settled course item=%s requires quiz/writing but lacks artifact_id; skipping receipt repair",
+                        item_id,
+                    )
             return decision.payload
 
         try:
