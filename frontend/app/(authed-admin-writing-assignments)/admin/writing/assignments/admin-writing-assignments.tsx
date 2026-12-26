@@ -40,10 +40,11 @@ const formatDate = (value: string | null) => value ? `${new Intl.DateTimeFormat(
 export function AdminWritingAssignments() {
   const profile = useAdminProfile(); const router = useRouter(); const params = useSearchParams();
   const filters = useMemo(() => assignmentFilters({ status: params?.get('status') || '', cohort: params?.get('cohort') || '', q: params?.get('q') || '' }) as { status: 'all' | Status; cohort: string; q: string }, [params]);
-  const ledgerView = params?.get('view') === 'so-giao' ? 'so-giao' : '';
   const prefill = useMemo(() => assignmentPrefill({ assign_student: params?.get('assign_student'), assign_cohort: params?.get('assign_cohort'), prompt_id: params?.get('prompt_id') }) as { studentId: string; cohortId: string; promptId: string; conflict: boolean }, [params]);
   const prefillKey = prefill.conflict ? 'conflict' : prefill.studentId || prefill.cohortId || prefill.promptId
     ? `student:${prefill.studentId}|cohort:${prefill.cohortId}|prompt:${prefill.promptId}` : '';
+  // A page opened by an assign link carries `view` once the link is spent, or the next filter is redirected to /admin/classes.
+  const ledgerView = params?.get('view') === 'so-giao' || prefillKey ? 'so-giao' : '';
   const [query, setQuery] = useState(filters.q); const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [prompts, setPrompts] = useState<PromptOption[]>([]); const [students, setStudents] = useState<StudentOption[]>([]); const [cohorts, setCohorts] = useState<CohortOption[]>([]);
   const [sourceErrors, setSourceErrors] = useState<Record<string, string>>({}); const [optionWarnings, setOptionWarnings] = useState<string[]>([]);
