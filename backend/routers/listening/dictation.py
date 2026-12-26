@@ -180,20 +180,22 @@ async def get_listening_test_dictation(
     test_id = str(test_id)  # FastAPI already rejected a non-UUID (422)
     _user = await _require_auth(authorization)
 
-    res = (
+    res = await run_in_threadpool(
         supabase_admin.table("listening_tests")
         .select("*")
         .eq("id", test_id)
         .eq("status", "published")
         .limit(1)
-        .execute()
+        .execute
     )
     if not res.data:
         raise HTTPException(404, "Test bundle not found or not published")
     test = res.data[0]
     if blackeye.is_blackeye(test):
         raise HTTPException(422, "Black Eye dictation requires separate release.")
-    _assert_listening_exam_content_allowed(test, _user.get("id"), class_item, allow_public=False)
+    await run_in_threadpool(
+        lambda: _assert_listening_exam_content_allowed(test, _user.get("id"), class_item, allow_public=False),
+    )
     await run_in_threadpool(
         cambridge_access_gate.require_active_cohort_for_cambridge,
         supabase_admin,
@@ -207,18 +209,18 @@ async def get_listening_test_dictation(
         config = await run_in_threadpool(_class_drill_dictation_config, _user["id"], class_item, test_id)
         done = await run_in_threadpool(_class_drill_dictation_done, class_item)
 
-    audio_url, audio_path, audio_duration = _student_audio_url_for_test(test)
+    audio_url, audio_path, audio_duration = await run_in_threadpool(_student_audio_url_for_test, test)
     if not audio_url:
         raise HTTPException(
             422, "Test chưa có audio sẵn sàng — vui lòng quay lại sau.",
         )
 
-    sec_res = (
+    sec_res = await run_in_threadpool(
         supabase_admin.table("listening_content")
         .select("id,section_num,title,transcript,metadata")
         .eq("test_id", test_id)
         .order("section_num")
-        .execute()
+        .execute
     )
     cue_points = test.get("cue_points") or []
     sections_out: list[dict] = []
@@ -287,17 +289,19 @@ async def grade_listening_test_dictation(
     # user with a draft test ID could otherwise extract its transcript
     # sentence by sentence — even though the boot endpoint 404s on drafts.
     # Shared loader: published + exam_only, both BEFORE any transcript read.
-    _published_test_for_dictation(body.test_id, _user.get("id"), class_item)
+    await run_in_threadpool(
+        lambda: _published_test_for_dictation(body.test_id, _user.get("id"), class_item),
+    )
     if class_item:
         await run_in_threadpool(_validate_class_dictation_section, _user["id"], class_item, body.test_id, body.section_num)
 
-    sec_res = (
+    sec_res = await run_in_threadpool(
         supabase_admin.table("listening_content")
         .select("id,transcript,metadata")
         .eq("test_id", body.test_id)
         .eq("section_num", body.section_num)
         .limit(1)
-        .execute()
+        .execute
     )
     if not sec_res.data:
         raise HTTPException(404, "Section không tồn tại cho test này.")
@@ -809,20 +813,21 @@ async def claim_dictation_attempt_renderer_affinity(
     authorization: str | None = Header(default=None),
 ):
     user = await _require_auth(authorization)
-    owned_attempt = _dictation_attempt_or_404(
+    owned_attempt = await run_in_threadpool(
+        _dictation_attempt_or_404,
         str(attempt_id), user["id"], require_in_progress=True,
     )
     await run_in_threadpool(_published_test_for_dictation, owned_attempt["test_id"], user["id"],
                             owned_attempt.get("class_assignment_item_id"))
     try:
-        result = supabase_admin.rpc(
+        result = await run_in_threadpool(supabase_admin.rpc(
             "fn_claim_dictation_attempt_renderer_affinity",
             {
                 "p_attempt_id": str(attempt_id),
                 "p_user_id": user["id"],
                 "p_renderer_affinity": body.renderer_affinity,
             },
-        ).execute()
+        ).execute)
     except Exception as exc:
         logger.error("[dictation-affinity] claim failed attempt=%s: %s", attempt_id, exc)
         if is_active_player_expired_error(exc):
@@ -1285,11 +1290,11 @@ async def get_listening_dictation_session_by_request(
 ):
     """Reconcile an ambiguous completion POST by its durable client receipt."""
     user = await _require_auth(authorization)
-    row = _dictation_session_by_request(user["id"], client_request_id)
+    row = await run_in_threadpool(_dictation_session_by_request, user["id"], client_request_id)
     if not row:
         raise HTTPException(404, "Chưa tìm thấy phiên cho mã gửi này.")
     await run_in_threadpool(_assert_class_dictation_report_allowed, row, user["id"])
-    _mark_dictation_attempt_completed(row, user["id"])
+    await run_in_threadpool(_mark_dictation_attempt_completed, row, user["id"])
     return _dictation_session_response(row)
 
 
@@ -1301,9 +1306,9 @@ async def get_listening_dictation_session(
 ):
     """Re-read a dictation session report (owner only)."""
     user = await _require_auth(authorization)
-    res = (
+    res = await run_in_threadpool(
         supabase_admin.table("dictation_sessions").select("*")
-        .eq("id", session_id).eq("user_id", user["id"]).limit(1).execute()
+        .eq("id", session_id).eq("user_id", user["id"]).limit(1).execute
     )
     if not res.data:
         raise HTTPException(404, "Không tìm thấy phiên chép chính tả.")
@@ -1337,14 +1342,16 @@ async def flag_listening_dictation(
     if not category and not note:
         raise HTTPException(422, "Cần chọn loại lỗi hoặc nhập mô tả.")
 
-    test = _published_test_for_dictation(body.test_id, user.get("id"), class_item)
+    test = await run_in_threadpool(
+        lambda: _published_test_for_dictation(body.test_id, user.get("id"), class_item),
+    )
     if class_item:
         await run_in_threadpool(_validate_class_dictation_section, user["id"], class_item, body.test_id, body.section_num)
     context = f"[chép chính tả · section {body.section_num}"
     context += f" · câu {body.sentence_idx + 1}]" if body.sentence_idx is not None else "]"
     flag_id = str(uuid.uuid4())
     try:
-        supabase_admin.table("user_feedback").insert({
+        await run_in_threadpool(supabase_admin.table("user_feedback").insert({
             "id":         flag_id,
             "type":       "report",
             "skill":      "listening",
@@ -1356,7 +1363,7 @@ async def flag_listening_dictation(
             "status":     "new",
             "created_by": user["id"],
             "created_at": datetime.now(timezone.utc).isoformat(),
-        }).execute()
+        }).execute)
     except Exception as exc:  # pragma: no cover
         logger.error("[dictation] flag insert failed: %s", exc)
         raise HTTPException(500, "Không gửi được báo lỗi.")
