@@ -27,7 +27,8 @@ function slice(start, end) {
 }
 
 const SOURCE = [
-  slice('  function showState(name) {', '  function showError(msg) {'),
+  'var _nextPartRetry = null;',
+  slice('  function showState(name) {', '  // `nextPartRetry` ('),
   slice('  function _retrySubmitLabel(', '  // A server 200 whose payload has NO response_id'),
   slice('  function _handlePersistFailure(detail, options) {', '  // audit #3.4'),
   slice('  function _handleAudioTooShort(detail) {', '  // ── STATE: Feedback'),

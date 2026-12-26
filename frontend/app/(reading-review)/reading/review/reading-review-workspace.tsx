@@ -36,6 +36,14 @@ import {
   splitReviewProse,
   splitReviewSteps,
 } from '@/lib/reading-review-model.mjs';
+import {
+  readingRecheckPath,
+  readingRetryControl,
+  readingRetryHides,
+  readingRetryOffered,
+  readingRetryProgressLabel,
+  readingRetryResult,
+} from '@/lib/reading-review-retry-model.mjs';
 import { normalizeVocabContextLinks } from '@/lib/vocab-context-links-model.mjs';
 import {
   extractReviewContextSentence,
@@ -47,7 +55,7 @@ import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { onlyWrongFromSearch, withOnlyWrong } from '@/lib/review-v2-model.mjs';
 import { useReviewV2 } from '@/components/review-v2/review-v2-context';
-import { ReviewNote, useReviewNotes } from '@/components/review-v2/review-note';
+import { ReviewNote, ReviewNotesLeaveGuard, useReviewNotes } from '@/components/review-v2/review-note';
 import { measureStrip, revealInRow } from '@/components/review-v2/measure-strip';
 import { scrollToSource, sourceToTop } from '@/components/review-v2/scroll-to-source';
 import { ReviewPaneSwitch, ReviewV2Head, type ReviewPane } from '@/components/review-v2/review-v2-head';
@@ -58,18 +66,20 @@ import {
   ReviewQuestionContext,
   reviewExplanationUnavailableReason,
 } from '@/components/review-attempt-context';
-import { getBrowserJson } from '@/lib/browser-api';
+import { getBrowserJson, postBrowserJsonAtWith } from '@/lib/browser-api';
 import { useClassReviewNextStep } from '@/lib/class-review-next';
 import {
   READING_MULTI_WEAK_ERROR_MODEL,
   READING_MULTI_WEAK_TIMEOUT_MS,
   resolveReadingMultiWeakModel,
 } from '@/lib/reading-review-multi-weak.mjs';
+import { isReviewCaptureRequired, reviewCaptureEnvelope } from '@/lib/review-capture-model.mjs';
+import { MockPostTestCapture, type CaptureEnvelope } from '@/components/mock-post-test-capture';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 
 import pickStyles from './evidence-pick.module.css';
 
-type Phase = 'loading' | 'ready' | 'empty' | 'error';
+type Phase = 'loading' | 'ready' | 'capture' | 'empty' | 'error';
 type PassageMode = 'original' | 'translation';
 type ReviewFilter = 'wrong' | 'blank' | 'all' | 'correct';
 type EvidenceTarget = { questionNumber: number; passageOrder: number };
@@ -300,7 +310,48 @@ function LegacySteps({ value }: { value: unknown }) {
   return <p>{proseNodes(value)}</p>;
 }
 
-function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, evidenceSelection, webExplanationAccess, flagged, note, onToggle, onLocate, onStartEvidenceSelection, vocabUnits, vocabBank }: {
+const READING_RECHECK_CONTRACT = '/api/reading/test/attempts/{attempt_id}/questions/{q_num}/recheck' as const;
+
+const RETRY_RESULT_COPY: Record<string, string> = {
+  correct: 'Đọc lại: ✓ Đúng. Điểm bài làm không đổi.',
+  incorrect: 'Đọc lại: ✗ Vẫn chưa đúng. Xem đáp án bên dưới.',
+  unavailable: 'Câu này không thử lại được. Đáp án đã mở.',
+};
+
+function RetryForm({ item, onRecheck }: { item: any; onRecheck(answer: string): Promise<boolean> }) {
+  const [answer, setAnswer] = useState('');
+  const [sending, setSending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const control = readingRetryControl(item);
+  const name = `rr-retry-${item.q_num}`;
+  return <form className="rr-retry" onSubmit={(event) => {
+    event.preventDefault();
+    const value = answer.trim();
+    if (!value || sending) return;
+    setSending(true);
+    setFailed(false);
+    void onRecheck(value).then((ok) => {
+      setSending(false);
+      if (!ok) setFailed(true);
+    });
+  }}>
+    {control?.kind === 'choice' ? <fieldset className="rr-retry__choices" disabled={sending}>
+      <legend>Đọc lại rồi chọn đáp án (1 lần)</legend>
+      {control.choices.map((choice, index) => <label className="rr-retry__choice" key={`${index}-${choice.value}`}>
+        <input type="radio" name={name} value={choice.value} checked={answer === choice.value} onChange={() => setAnswer(choice.value)} />
+        <span>{choice.label && choice.label !== choice.text ? <><b>{choice.label}</b> {choice.text}</> : choice.text}</span>
+      </label>)}
+    </fieldset> : <>
+      <label htmlFor={name}>Đọc lại rồi gõ đáp án (1 lần)</label>
+      <input id={name} type="text" autoComplete="off" autoCapitalize="off" spellCheck={false} maxLength={200}
+        value={answer} onChange={(event) => setAnswer(event.target.value)} disabled={sending} />
+    </>}
+    <button type="submit" className="rr-locate-btn" disabled={sending || !answer.trim()}>{sending ? 'Đang kiểm tra…' : 'Kiểm tra'}</button>
+    {failed ? <p className="rr-retry__error" role="alert">Chưa kiểm tra được. Bấm "Kiểm tra" để gửi lại.</p> : null}
+  </form>;
+}
+
+function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, evidenceSelection, webExplanationAccess, flagged, note, retryHidden, retryResult, onRecheck, onToggle, onLocate, onStartEvidenceSelection, vocabUnits, vocabBank }: {
   item: any;
   expanded: boolean;
   selected: boolean;
@@ -313,6 +364,10 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
   flagged: boolean;
   /** FR-106: "Ghi chú của bạn" (new tree, signed-in attempt only), else null. */
   note: ReactNode;
+  /** READING-REVIEW-RETRY-FIRST-1: answer, solution and note are not rendered until one re-try. */
+  retryHidden: boolean;
+  retryResult: string | null;
+  onRecheck(answer: string): Promise<boolean>;
   onToggle(): void;
   onLocate(excerpt: string): void;
   onStartEvidenceSelection(): void;
@@ -329,9 +384,22 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
   const authoredDistractors = Array.isArray(item.stepper?.distractors)
     ? item.stepper.distractors.filter((row: any) => row?.option && row?.why_wrong_vi)
     : [];
-  const hasRich = structured || Boolean(solution.steps || solution.source_excerpt
+  const hasSolution = structured || Boolean(solution.steps || solution.source_excerpt
     || solution.vocab?.length || solution.paraphrase || authoredDistractors.length
     || solution.trap_analysis || solution.tips || item.explanation || webExplanation);
+  // While the answer waits for a re-try, the card has nothing to open.
+  const hasRich = hasSolution && !retryHidden;
+  // The form that held the focus is gone after a re-try: move it to the outcome.
+  const resultRef = useRef<HTMLParagraphElement | null>(null);
+  const recheckedRef = useRef(false);
+  useEffect(() => {
+    if (!retryResult || !recheckedRef.current) return;
+    recheckedRef.current = false;
+    resultRef.current?.focus({ preventScroll: true });
+  }, [retryResult]);
+  // The re-try form lists the choices itself.
+  const questionContext = retryHidden && readingRetryControl(item)?.kind === 'choice' && item.question_context
+    ? { ...item.question_context, options: null } : item.question_context;
 
   useEffect(() => {
     if (preview || !attemptId || !cardRef.current || !flagRef.current) return;
@@ -409,14 +477,19 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
     </div>
     {prompt ? <p className="rr-card__prompt">{prompt}</p> : null}
     {/* A card without a solution cannot expand, so its options/context are always shown (RV-02). */}
-    {expanded || selected || !hasRich ? <ReviewQuestionContext value={item.question_context} /> : <ReviewParagraphSummary value={item.question_context} />}
+    {expanded || selected || !hasRich ? <ReviewQuestionContext value={questionContext} /> : <ReviewParagraphSummary value={item.question_context} />}
+    {retryHidden ? <RetryForm item={item} onRecheck={(answer) => {
+      recheckedRef.current = true;
+      return onRecheck(answer);
+    }} /> : null}
+    {retryResult ? <p ref={resultRef} tabIndex={-1} className={`rr-retry__result is-${retryResult}`} role="status">{RETRY_RESULT_COPY[retryResult]}</p> : null}
     <div className="rr-card__answers">
       {!preview ? <div className="rr-card__ans is-user"><span>Bạn trả lời</span><code>{item.user_answer || '—'}</code>
         <ReviewAnswerChoiceText context={item.question_context} answer={item.user_answer} /></div> : null}
-      <div className="rr-card__ans is-correct"><span>Đáp án</span><code>{webExplanation ? 'Mở theo các bước sửa bài bên dưới' : item.expected || '—'}</code>
-        {!webExplanation ? <ReviewAnswerChoiceText context={item.question_context} answer={item.expected} /> : null}</div>
+      {retryHidden ? null : <div className="rr-card__ans is-correct"><span>Đáp án</span><code>{webExplanation ? 'Mở theo các bước sửa bài bên dưới' : item.expected || '—'}</code>
+        {!webExplanation ? <ReviewAnswerChoiceText context={item.question_context} answer={item.expected} /> : null}</div>}
     </div>
-    {!hasRich ? <p className="rr-card__nosol" role="note">{reviewExplanationUnavailableReason(webExplanationAccess)}</p> : null}
+    {!hasSolution && !retryHidden ? <p className="rr-card__nosol" role="note">{reviewExplanationUnavailableReason(webExplanationAccess)}</p> : null}
     {hasRich ? <div className="rr-card__detail" hidden={!expanded}>
       {!webExplanation ? <>
       <SolutionSection label="Các bước ra đáp án" className="rr-sol__sec--steps">
@@ -471,7 +544,7 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
         sourceExcerpt={solution.source_excerpt}
       /> : null}
       {note}
-    </div> : note}
+    </div> : retryHidden ? null : note}
     {/* The new tree puts "Báo lỗi" after the answer, as the sheet draws it. */}
     {v2 ? <div ref={flagRef} className="rr-card__flag" /> : null}
   </article>;
@@ -687,10 +760,16 @@ export function ReadingReviewWorkspace() {
   const [filter, setFilter] = useState<ReviewFilter>('all');
   const [diagnostic, setDiagnostic] = useState<DiagnosticState | null>(null);
   const [multiWeakOpen, setMultiWeakOpen] = useState(false);
+  const [retryOn, setRetryOn] = useState(false);
+  // Results live in this page only, and belong to one attempt and viewer.
+  const [retryStore, setRetryStore] = useState<{ owner: string | null; results: Map<number, string> }>(
+    () => ({ owner: null, results: new Map() }));
   const v2 = useReviewV2().enabled;
   // New tree, phone only: which column shows (CSS ignores it from 768px).
   const [pane, setPane] = useState<ReviewPane>('questions');
   const [reloadToken, setReloadToken] = useState(0);
+  /** The confidence step this attempt still owes, bound to the account it was sent to. */
+  const [capture, setCapture] = useState<{ ownerKey: string; envelope: CaptureEnvelope } | null>(null);
   const surveyRef = useRef<HTMLDivElement | null>(null);
   const reviewHeaderRef = useRef<HTMLElement | null>(null);
   const requestRef = useRef(0);
@@ -726,6 +805,8 @@ export function ReadingReviewWorkspace() {
     ? `${params.adminTestId || params.attemptId || 'missing'}:${params.anonId ? `anon:${params.anonId}` : `user:${user?.id || 'none'}`}`
     : null;
   const data = snapshot && snapshot.ownerKey === ownerKey ? snapshot.data : null;
+  const ownerKeyRef = useRef(ownerKey);
+  ownerKeyRef.current = ownerKey;
 
   useEffect(() => {
     if (!params) return;
@@ -748,6 +829,9 @@ export function ReadingReviewWorkspace() {
     setHighlight(null);
     setEvidenceTarget(null);
     setEvidenceSelections({});
+    setRetryOn(false);
+    setRetryStore({ owner: null, results: new Map() });
+    setCapture(null);
     setError('');
     setPhase('loading');
 
@@ -796,8 +880,12 @@ export function ReadingReviewWorkspace() {
           return;
         }
         if (code === 404) { setPhase('empty'); return; }
-        setCanRetry(![401, 403, 409].includes(code));
-        if (code === 409) setError('Bài làm này chưa nộp — chưa có chữa bài. Hãy hoàn thành và nộp bài trước.');
+        const envelope = reviewCaptureEnvelope(caught, params.attemptId);
+        if (envelope) { setCapture({ ownerKey: ownerKey!, envelope }); setPhase('capture'); return; }
+        // The step is owed but its question list is unusable: not "chưa nộp".
+        const brokenCapture = isReviewCaptureRequired(caught);
+        setCanRetry(brokenCapture || ![401, 403, 409].includes(code));
+        if (code === 409 && !brokenCapture) setError('Bài làm này chưa nộp — chưa có chữa bài. Hãy hoàn thành và nộp bài trước.');
         else if (code === 401 || code === 403) setError(params.anonId
           ? 'Không xem được chữa bài này (liên kết không còn hiệu lực hoặc thuộc phiên khác).'
           : 'Bài làm này không thuộc tài khoản của bạn.');
@@ -821,6 +909,33 @@ export function ReadingReviewWorkspace() {
 
   const allCurrentItems = useMemo(() => (data?.review || []).filter((item: any) => item.passage_order === currentPart), [currentPart, data]);
   const currentItems = useMemo(() => allCurrentItems.filter((item: any) => readingReviewMatchesFilter(item, filter)), [allCurrentItems, filter]);
+  const retrying = useMemo(() => readingRetryOffered(data), [data]) && retryOn;
+  const retry = useMemo(() => ({
+    on: retrying,
+    results: retryStore.owner !== null && retryStore.owner === ownerKey ? retryStore.results : new Map<number, string>(),
+  }), [ownerKey, retryStore, retrying]);
+  const openableItems = currentItems.filter((item: any) => !readingRetryHides(item, retry));
+  const allOpen = openableItems.length > 0 && openableItems.every((item: any) => expanded.has(item.q_num));
+  const recheck = async (item: any, answer: string): Promise<boolean> => {
+    if (!data?.attemptId || !ownerKey || typeof window.api?.postWith !== 'function') return false;
+    const owner = ownerKey;
+    let result: string | null;
+    try {
+      result = readingRetryResult(await postBrowserJsonAtWith(READING_RECHECK_CONTRACT,
+        readingRecheckPath(data.attemptId, item.q_num), { user_answer: answer }, { noRedirect: true }), null);
+    } catch (caught) {
+      result = readingRetryResult(null, caught);
+    }
+    // The page moved to another attempt or viewer while this was in flight.
+    if (ownerKeyRef.current !== owner) return true;
+    if (!result) return false;
+    const settled = result;
+    setRetryStore((previous) => ({
+      owner,
+      results: new Map(previous.owner === owner ? previous.results : []).set(item.q_num, settled),
+    }));
+    return true;
+  };
   const passage = useMemo(() => (data?.passages || []).find((item: any) => item.passage_order === currentPart) || null, [currentPart, data]);
   const back = useMemo(() => readingReviewBackTarget(params), [params]);
   const timeSummary = useMemo(() => readingReviewTimeSummary(data, params), [data, params]);
@@ -831,7 +946,8 @@ export function ReadingReviewWorkspace() {
   const MainTag = v2 ? 'div' : 'main';
   // FR-106: no note box on an anonymous share link or a preview.
   const notesEnabled = v2 && phase === 'ready' && Boolean(data?.attemptId) && !data?.preview && !params?.anonId;
-  const notes = useReviewNotes('reading', notesEnabled ? data!.attemptId : null, notesEnabled);
+  const notes = useReviewNotes('reading', notesEnabled ? data!.attemptId : null, notesEnabled,
+    user?.id ? ownerKey : null);
   const flaggedSet = useMemo(() => new Set<number>(data?.myFlaggedQNums || []), [data]);
   const hasVocab = useMemo(() => hasAnyReviewVocab(data?.review), [data?.review]);
   const vocabBank = useReviewVocabBank(
@@ -976,9 +1092,9 @@ export function ReadingReviewWorkspace() {
     setCurrentQuestion(item.q_num);
     setHighlight(null);
     setPane('questions');
-    setExpanded((previous) => new Set(previous).add(item.q_num));
+    if (!readingRetryHides(item, retry)) setExpanded((previous) => new Set(previous).add(item.q_num));
     requestAnimationFrame(() => document.getElementById(`reading-review-q-${item.q_num}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-  }, [filter]);
+  }, [filter, retry]);
 
   const locate = useCallback((excerpt: string) => {
     setMode('original');
@@ -1035,11 +1151,17 @@ export function ReadingReviewWorkspace() {
   const filterGroup = data && !data.preview ? <div className="rr-filter" role="group" aria-label="Lọc kết quả câu hỏi">{([
               ['wrong', v2 ? 'Chỉ câu sai' : 'Cần xem lại'], ['blank', 'Bỏ trống'], ['all', 'Tất cả'], ['correct', 'Đúng'],
             ] as [ReviewFilter, string][]).map(([value, label]) => <button type="button" className={`rr-filter__button${v2 && value === 'wrong' ? ' rr-filter__only-wrong' : ''}${filter === value ? ' is-active' : ''}`} aria-pressed={filter === value} onClick={() => setFilter(v2 && value === 'wrong' && filter === 'wrong' ? 'all' : value)} key={value}>{label}</button>)}</div> : null;
+  const retryToggle = readingRetryOffered(data) ? <button type="button" className={`rr-filter__button rr-retry-toggle${retrying ? ' is-active' : ''}`} aria-pressed={retrying} onClick={() => {
+    // A sentence still marked in the passage would point at an answer now hidden.
+    if (!retrying) { setHighlight(null); setEvidenceTarget(null); }
+    setRetryOn(!retrying);
+  }}>Thử lại câu sai trước</button> : null;
   const questionTotal = data ? data.review.length : 0;
   // Clearing the error in the same step removes the button, so a second press has nothing to hit.
   const reload = () => { setError(''); setPhase('loading'); setReloadToken((token) => token + 1); };
 
   return <>
+    <ReviewNotesLeaveGuard notes={notes} />
     {v2 ? <ReviewV2Head
       skill="Reading"
       skillHref="/reading"
@@ -1139,9 +1261,19 @@ export function ReadingReviewWorkspace() {
       {canRetry ? <button type="button" className="rr-next__btn2" onClick={reload}>Thử lại</button> : null}
       {v2 ? null : <a href={back.href}>{back.label}</a>}</div></MainTag> : null}
 
+    {phase === 'capture' && capture?.ownerKey === ownerKey ? <MockPostTestCapture
+      key={ownerKey}
+      skill="reading"
+      envelope={capture.envelope}
+      embedded={v2}
+      completionLabel="Save and view review"
+      // Read the review again rather than trust the save's own result payload.
+      onComplete={() => { if (ownerKeyRef.current === capture.ownerKey) reload(); }}
+    /> : null}
+
     {phase === 'ready' && data ? <>
       {v2 ? <>
-        <div className="rv-filters">{filterGroup}</div>
+        <div className="rv-filters">{filterGroup}{retryToggle}</div>
         <ReviewPaneSwitch pane={pane} sourceLabel="Bài đọc" onPane={setPane} />
       </> : null}
       <MainTag className="exam-split" data-pane={v2 ? pane : undefined}>
@@ -1184,21 +1316,21 @@ export function ReadingReviewWorkspace() {
             <div><p className="rr-review-header__eyebrow">BÀN CHỮA BÀI</p><h1>Hiểu lỗi, sửa đúng cách</h1><p className="rr-review-header__copy">{data.preview
               ? `${data.review.length} câu trong đề · Xem đáp án, trích đoạn nguồn và lời giải trước khi xuất bản.`
               : `${totals.incorrect} câu sai · ${totals.blank} câu bỏ trống · ${totals.correct} câu đúng. ${readingReviewSummaryGuidance(totals)}`}</p></div>
-            {filterGroup}
+            {filterGroup}{retryToggle}
           </header>}
           <div className="rr-review-tools">
             <span>Passage {currentPart} · {currentItems.length} câu đang hiển thị</span>
-            <button type="button" className="rr-expand-all" aria-pressed={currentItems.length > 0 && currentItems.every((item: any) => expanded.has(item.q_num))} disabled={!currentItems.length} onClick={() => {
-              const allOpen = currentItems.every((item: any) => expanded.has(item.q_num));
+            <button type="button" className="rr-expand-all" aria-pressed={allOpen} disabled={!openableItems.length} onClick={() => {
               setExpanded((previous) => {
                 const next = new Set(previous);
-                currentItems.forEach((item: any) => allOpen ? next.delete(item.q_num) : next.add(item.q_num));
+                openableItems.forEach((item: any) => allOpen ? next.delete(item.q_num) : next.add(item.q_num));
                 return next;
               });
               if (allOpen) setHighlight(null);
-            }}>{currentItems.length > 0 && currentItems.every((item: any) => expanded.has(item.q_num)) ? 'Thu gọn tất cả' : 'Mở tất cả'}</button>
+            }}>{allOpen ? 'Thu gọn tất cả' : 'Mở tất cả'}</button>
           </div>
           {!v2 && !data.preview ? <div className="exam-review-guide" aria-label="Cách chữa bài hiệu quả"><span><b>1</b><span><small>Quan sát</small>Tự tìm bằng chứng</span></span><span><b>2</b><span><small>Đối chiếu</small>So đáp án</span></span><span><b>3</b><span><small>Rút kinh nghiệm</small>Phân tích bẫy</span></span></div> : null}
+          {retrying ? <p className="rr-retry-progress" role="status">{readingRetryProgressLabel(data.review, retry.results)}. Đọc lại đoạn có câu sai rồi trả lời lại một lần; đáp án và lời giải mở sau đó. Điểm bài làm không đổi.</p> : null}
           <div className="rr-cards">{currentItems.length ? currentItems.map((item: any) => <QuestionCard
             item={item}
             expanded={expanded.has(item.q_num)}
@@ -1210,10 +1342,11 @@ export function ReadingReviewWorkspace() {
             webExplanationAccess={data.webExplanationAccess}
             flagged={flaggedSet.has(item.q_num)}
             note={notesEnabled && (notes.status === 'loading' || notes.status === 'ready')
-              ? <ReviewNote skill="reading" attemptId={data.attemptId} qNum={item.q_num}
-                stored={notes.notes.get(item.q_num) ?? null} loading={notes.status === 'loading'}
-                  onSaved={(note) => notes.remember(item.q_num, note)} />
+              ? <ReviewNote skill="reading" attemptId={data.attemptId} qNum={item.q_num} notes={notes} />
               : null}
+            retryHidden={readingRetryHides(item, retry)}
+            retryResult={retrying ? retry.results.get(item.q_num) ?? null : null}
+            onRecheck={(answer) => recheck(item, answer)}
             onToggle={() => {
               setCurrentQuestion(item.q_num);
               setExpanded((previous) => {
@@ -1277,9 +1410,9 @@ export function ReadingReviewWorkspace() {
           <span className="exam-palette__group-label">Passage {part.passage_order}</span>
           <div className="exam-palette__group-btns">{data.review.filter((item: any) => item.passage_order === part.passage_order).map((item: any) => <button
             type="button"
-            className={`exam-palette__q rr-nav-q${data.preview ? '' : ` is-${readingReviewAnswerStatus(item)}`}${currentQuestion === item.q_num ? ' is-current' : ''}`}
+            className={`exam-palette__q rr-nav-q${data.preview ? '' : readingRetryHides(item, retry) ? ' is-retry-pending' : ` is-${readingReviewAnswerStatus(item)}`}${currentQuestion === item.q_num ? ' is-current' : ''}`}
             aria-current={currentQuestion === item.q_num ? 'true' : undefined}
-            aria-label={`Câu ${item.q_num}${data.preview ? ' — xem trước' : ` — ${ANSWER_ARIA_LABELS[readingReviewAnswerStatus(item)]}`}`}
+            aria-label={`Câu ${item.q_num}${data.preview ? ' — xem trước' : ` — ${readingRetryHides(item, retry) ? 'chưa thử lại' : ANSWER_ARIA_LABELS[readingReviewAnswerStatus(item)]}`}`}
             onClick={() => selectQuestion(item)}
             key={item.q_num}
           >{item.q_num}</button>)}</div>

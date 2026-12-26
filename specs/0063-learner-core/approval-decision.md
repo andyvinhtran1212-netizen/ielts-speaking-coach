@@ -63,3 +63,17 @@ Open question 17 (after the OQ17 patch above) asked whether to add the three col
 > duyệt OQ17 0063 theo mặc định
 
 The takeover thread relayed it to this thread; the message was read back by its id from the project chat. Decision: **none of the three columns is added in this wave**. The `/course/class` card shows the teacher, the weekly start times and "Đã học n buổi" (FR-120, unchanged); the three columns come with the class edit screen of G09. Decided text: `specs/0063-learner-core/spec.md` at PR #2491 head `08123316`, sha256 `d1069b1590668cf9031ac346546d0a5aeaa7a0a20e5d9214eaa93779f5c02279`; this commit only marks question 17 as decided and adds the line under "Quyết định đã có", with no other change to the spec. As before, the approval covers spec text only: it does not authorize applying a migration, writing to a database or merging.
+
+## Writing given to one learner is shown and counted (APPROVED by Andy 2026-12-24 09:55 UTC)
+
+Item WRITING-PERSONAL-GIVE-HIDDEN-V2-1. Writing work a teacher gives to one learner has no class (`writing_assignments.cohort_id` is empty), so the approved text, which reads "các lớp đang hoạt động", left it out of Hôm nay, Bài được giao and the count on Lộ trình. Four requirements change:
+
+- FR-027 and FR-028: with such work, the "Bài được giao" block stands above the invitation block (no course) or the order block (order pending).
+- FR-030: the count n includes it.
+- FR-103: the list includes it, read by the wrapper with the same Writing function, for learners with or without a class.
+
+**Approved.** Andy typed this himself in the project chat on 2026-12-24 at 09:55:15 UTC (16:55 Vietnam time). His message reads:
+
+> duyệt sửa spec 0063 (FR-027, FR-028, FR-030, FR-103): bài Writing giao riêng cũng hiện và được đếm ở Hôm nay và Bài được giao; học viên chưa có khoá hoặc đang chờ đơn thì khối bài được giao đứng trên khối mời hoặc khối đơn
+
+The coordinator session relayed it to this thread, with the message copied verbatim by the server. `spec.md` before this change: sha256 `82279e730338bba0f7f33dba93cab2dc3a00accf8c33b770aa0eb6770734c248`; after: sha256 `4587c4cd46f3deb7cd444114e69b500173b16c8e1eab4489b7c77ce4feb1bfb3`. The approval covers spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.

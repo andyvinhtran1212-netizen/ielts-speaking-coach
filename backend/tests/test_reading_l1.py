@@ -4,14 +4,13 @@
   • POST /admin/reading/content/import — now inserts reading_questions
   • routers.reading_student._grade_one — server-side instant-feedback grading
   • GET/POST /api/reading/vocab* — auth-gating + answer-key non-leak + grading
-  • backend/content/reading/*.md seed passages are well-formed + importable
+  • a passage file (invented sample) is well-formed + importable
 
 DB + auth patched (no real DB), mirroring test_reading_content_import.py.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi.testclient import TestClient
@@ -23,6 +22,7 @@ from services.content_import_service import (
     validate_reading_questions,
 )
 from routers.reading_student import _grade_one
+from tests.reading_samples import l1_passage
 
 
 def _client() -> TestClient:
@@ -35,7 +35,6 @@ _AUTH = {"Authorization": "Bearer fake.user.jwt"}
 _ADMIN_USER = {"id": "00000000-0000-0000-0000-00000000aaaa", "email": "admin@x"}
 _USER = {"id": "00000000-0000-0000-0000-00000000bbbb", "email": "u@x"}
 
-_CONTENT_DIR = Path(__file__).parent.parent / "content" / "reading"
 
 _L1_WITH_QS = """---
 content_type: reading_passage_l1
@@ -268,14 +267,11 @@ def test_check_grades_answers():
     assert results[0]["explanation"] == "blue"
 
 
-# ── Seed content is well-formed + importable ──────────────────────────
+# ── A passage file is well-formed + importable ──────────────────────────
 
 
-def test_seed_passages_parse_and_validate_clean():
-    files = sorted(_CONTENT_DIR.glob("l1-*.md"))
-    assert len(files) >= 2, "expected at least 2 seed L1 passages"
-    for f in files:
-        parsed = parse_reading_passage(f.read_text(encoding="utf-8"))
-        errors = validate_reading_passage(parsed)
-        assert errors == [], f"{f.name} has validation errors: {errors}"
-        assert parsed.questions, f"{f.name} should ship light comprehension questions"
+def test_passage_file_parses_and_validates_clean():
+    parsed = parse_reading_passage(l1_passage())
+    assert validate_reading_passage(parsed) == []
+    assert parsed.library == "l1_vocab"
+    assert len(parsed.questions) == 2

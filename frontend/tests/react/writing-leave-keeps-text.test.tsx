@@ -94,3 +94,15 @@ it('nothing typed: leaving sends nothing', async () => {
   expect(patch).not.toHaveBeenCalled();
   expect(patchWith).not.toHaveBeenCalled();
 });
+
+it.each([[true, 1, []], [false, 0, []], [true, 1, ['writing']]])('closing the editor: draft saved %s, goes to the new prompt bank %i time, rooms on: %j', async (ok, times, examRoomSurfaces) => {
+  vi.stubGlobal('__AVER_RUNTIME_CONFIG__', { environment: 'test', examRoomSurfaces });
+  const assign = vi.fn();
+  if (!ok) patch.mockRejectedValue(new Error('down'));
+  await openAndType('Đã gõ xong');
+  vi.stubGlobal('location', { assign, href: window.location.href, origin: window.location.origin, pathname: '/writing/dashboard', search: '', hash: '' });
+  fireEvent.click(document.getElementById('modal-close')!);
+  await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+  await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+  expect(assign.mock.calls).toEqual(times ? [['/writing/dashboard?tab=prompt-bank']] : []);
+});

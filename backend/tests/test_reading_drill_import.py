@@ -165,7 +165,7 @@ def test_every_drill_solution_header_dialect_yields_a_rich_solution(header):
 
 {header}
 - *Các bước ra đáp án:* (1) Quét đoạn A. (2) Đọc cụm trước đó.
-- *Trích đoạn nguồn:* "roughly a third of the world's mangrove cover"
+- *Trích đoạn nguồn:* "roughly a third of the paper kites in the shed"
 - *Từ vựng:* `cover` = độ che phủ
 - *Paraphrase:* was lost ↔ disappeared
 - *Phân tích bẫy & kỹ năng:* Đừng điền "roughly a third" (3 từ).
@@ -176,7 +176,7 @@ def test_every_drill_solution_header_dialect_yields_a_rich_solution(header):
     assert rich[1]["skill_code"] in ("SCAN", "SKIM")
     # every field the review page renders must survive
     assert rich[1]["steps"].startswith("(1) Quét đoạn A.")
-    assert "mangrove cover" in rich[1]["source_excerpt"]
+    assert "paper kites" in rich[1]["source_excerpt"]
     assert rich[1]["vocab"] == ["`cover` = độ che phủ"]
     assert rich[1]["paraphrase"] == "was lost ↔ disappeared"
     assert "3 từ" in rich[1]["trap_analysis"]
@@ -196,14 +196,14 @@ def test_drill_questions_carry_the_rich_solution():
     """End-to-end: a code-only header must reach question['solution']."""
     drill = _drill("Table Completion",
                    "| Topic | Detail |\n| --- | --- |\n"
-                   "| **Carbon** | The soils hold almost no **1** …………… . |",
+                   "| **Carbon** | The jars hold almost no **1** …………… . |",
                    total_questions=1)
     sol = _solution("| 1 | Table Completion | oxygen | 6.0 | PARA |") + """
 ## Giải chi tiết câu 1
 
 **Câu 1 — Đáp án: oxygen · Kỹ năng: PARA · Band 6.0**
 - *Các bước ra đáp án:* (1) Hàng "Carbon storage" → đoạn B.
-- *Trích đoạn nguồn:* "waterlogged soils contain little oxygen"
+- *Trích đoạn nguồn:* "sealed jars contain little oxygen"
 """
     _, qs = _one(drill, sol)
     assert qs[0]["solution"]["steps"].startswith('(1) Hàng "Carbon storage"')
@@ -215,7 +215,7 @@ def test_solution_prose_is_emphasis_stripped():
     text (`<code>` backticks only, no Markdown emphasis) — `**x**` would show literal asterisks."""
     drill = _drill("Table Completion",
                    "| Topic | Detail |\n| --- | --- |\n"
-                   "| **Carbon** | The soils hold almost no **1** …………… . |",
+                   "| **Carbon** | The jars hold almost no **1** …………… . |",
                    total_questions=1)
     sol = _solution("| 1 | Table Completion | oxygen | 6.0 | PARA |") + """
 ## Giải chi tiết câu 1

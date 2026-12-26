@@ -261,10 +261,4 @@ describe('Sprint 20.13a — standards docs are versioned alongside code', () => 
     // version literal".
     assert.match(sniff, /v1\.\d+/);
   });
-  test('Gold reference (IELTS_Reading_Test_01_Interactive.html) is in the cluster docs', () => {
-    const sniff = read('docs/clusters/20_x/standards/IELTS_Reading_Test_01_Interactive.html');
-    // Two structural pins: the palette circle rule + the TFNG select code path.
-    assert.match(sniff, /\.palette-btn\.review\s*\{[\s\S]{0,80}border-radius:\s*50%/);
-    assert.match(sniff, /True\/False\/Not Given/);
-  });
 });

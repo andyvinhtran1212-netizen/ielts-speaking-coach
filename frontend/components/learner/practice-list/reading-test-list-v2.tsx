@@ -75,7 +75,7 @@ function TestList({ load, label, loading, error, empty, retry, groups = [] }: {
   const present = groups.filter(({ value }) => load.rows.some((row) => row.group === value));
   const group = oneOf(query.params.get('group'), present.map(({ value }) => value));
   const text = query.params.get('q') ?? '';
-  const matches = selectRows(load.rows.filter((row) => !group || row.group === group), { query: text });
+  const matches = selectRows(load.rows, { query: text }).filter((row) => !group || row.group === group);
   const { page, totalPages, items } = pageOf(matches, readPage(query.params));
   const filtered = Boolean(group || text.trim());
   const clear = { group: null, q: null };

@@ -8,7 +8,8 @@
 * Failures: ``fn_admin_ai_failure_rollup`` plus the latest 50 rows of
   ``ai_provider_failures``.
 
-Windows start at 00:00 Asia/Saigon (today, 6 or 29 days earlier) and end now.
+``"1h"`` is a rolling 60-minute window ending now; the other windows start
+at 00:00 Asia/Saigon (today, 6 or 29 days earlier) and end now.
 """
 
 from __future__ import annotations
@@ -64,9 +65,15 @@ async def _execute(query: Any) -> Any:
 
 
 def window_bounds(key: str, now: datetime | None = None) -> tuple[datetime, datetime]:
-    """``[start, end)`` in UTC for a window key; start is a Saigon midnight."""
-    days = WINDOW_DAYS[key]
+    """``[start, end)`` in UTC for a window key.
+
+    ``"1h"`` is a rolling 60-minute window ending at ``now``; the other keys
+    start at Saigon midnight.
+    """
     end = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    if key == "1h":
+        return end - timedelta(hours=1), end
+    days = WINDOW_DAYS[key]
     local = end.astimezone(SAIGON)
     start_local = (local - timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0)
     return start_local.astimezone(timezone.utc), end

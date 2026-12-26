@@ -1,0 +1,118 @@
+/*
+ * V2 styles for AdminStepUpDialog (mục 662 · D-799).
+ * Uses ONLY --av2-* tokens (zero raw hex, zero legacy --av-* variables).
+ * Classes are doubled to outrank `.av2-root` element rules and legacy
+ * `admin-surface.css` rules when the prompt opens over an unmigrated page.
+ */
+
+.body.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-5);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-15);
+  line-height: var(--av2-lh-body);
+}
+
+.prompt.prompt {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+  line-height: var(--av2-lh-body);
+}
+
+.codeForm.codeForm {
+  display: grid;
+  gap: var(--av2-space-3);
+}
+
+.label.label {
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+}
+
+.input.input,
+.select.select {
+  box-sizing: border-box;
+  min-height: var(--av2-control-md);
+  max-width: 100%;
+  padding: 0 var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-16);
+}
+
+.input.input {
+  width: min(100%, 12rem);
+  font-family: var(--av2-font-mono);
+  font-size: var(--av2-fs-18);
+  letter-spacing: 0.2em;
+}
+
+.input.input:disabled,
+.select.select:disabled {
+  background: var(--av2-off);
+  color: var(--av2-muted);
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+.selectField.selectField {
+  display: grid;
+  gap: var(--av2-space-2);
+}
+
+.actions.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-4);
+}
+
+.error.error {
+  min-height: 1.25em;
+  margin: 0;
+  color: var(--av2-danger);
+  font-size: var(--av2-fs-14);
+}
+
+.notice.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-3) var(--av2-space-5);
+  padding: var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-tint);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+}
+
+.noticeError.noticeError {
+  background: var(--av2-danger-bg);
+  border-color: var(--av2-danger);
+}
+
+.noticeWarn.noticeWarn {
+  background: var(--av2-warn-bg);
+  border-color: var(--av2-mark);
+}
+
+.setupLink.setupLink {
+  color: var(--av2-link);
+  font-weight: var(--av2-fw-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.loading.loading {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+}

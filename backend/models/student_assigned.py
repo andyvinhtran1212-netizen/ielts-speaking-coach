@@ -3,7 +3,7 @@ T30a, FR-095..FR-099, FR-102, FR-103; plan.md "Bài được giao")."""
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -29,11 +29,16 @@ class StudentAssignedItem(BaseModel):
     lesson_id: str | None = None
 
 
+class AssignedRepractice(BaseModel):
+    code: str
+    title: str
+
+
 class StudentAssignedResponse(BaseModel):
     has_class: bool
     items: list[StudentAssignedItem] = Field(default_factory=list)
-    # G04 class-source "repractice" grants (same data as FR-032). Empty until G04
-    # ships them; the page hides the block when empty.
-    repractice: list[dict[str, Any]] = Field(default_factory=list)
+    # Active, started grants of kind "repractice" only (FR-102, D-681), whether or
+    # not the learner is in a class; the page hides the block when empty.
+    repractice: list[AssignedRepractice] = Field(default_factory=list)
     homework_stale: bool = False
     degraded: list[Literal["items", "repractice", "lesson_links"]] = Field(default_factory=list)

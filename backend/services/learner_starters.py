@@ -46,7 +46,19 @@ _TTL_SECONDS = 60.0
 _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 _CATALOG = {"listening": "listening_public_practice_catalog",
-            "reading": "reading_public_practice_catalog"}
+             "reading": "reading_public_practice_catalog"}
+_CHILD_TABLES = {"listening": "listening_content", "reading": "reading_passages"}
+_CHILD_COLUMNS = {"listening": "test_id, metadata", "reading": "test_id, slug, metadata"}
+_CHILD_CHUNK_SIZE = 50
+CANDIDATE_LIMIT = 200
+_CANDIDATE_PAGE_SIZE = 500
+_CANDIDATE_MAX_PAGES = 50
+_CANDIDATE_COLUMNS = {
+    "listening": ("id, title, test_id, status, exam_only, is_public, public_practice_enabled, "
+                  "full_audio_storage_path, assembled_audio_storage_path, metadata, created_at"),
+    "reading": "id, title, test_id, status, exam_only, is_public, public_practice_enabled, metadata, created_at",
+    "speaking": "id, title, part, is_active, created_at",
+}
 
 UNAVAILABLE = ("starter_paper_unavailable", "Đề này hiện không mở cho tự luyện công khai, nên không đặt làm đề khởi đầu được.")
 UNSUPPORTED = ("starter_unsupported", "Writing chưa có ngân hàng đề tự luyện, nên chưa đặt đề khởi đầu được.")
@@ -134,22 +146,144 @@ async def get() -> Dict[str, Optional[Dict[str, str]]]:
 # ── is the paper open to public self-practice? ────────────────────────────────
 
 
+def _fetch_child_rows(db, skill: str, test_ids: Iterable[str]) -> Dict[str, list[Dict[str, Any]]]:
+    """Read child passages/sections used by the learner Cambridge gate.
+
+    Fail closed: any read error propagates to callers rather than silently
+    treating a paper as non-Cambridge.
+    """
+    table = _CHILD_TABLES.get(skill)
+    ids = sorted({str(i).strip() for i in test_ids if i and str(i).strip()})
+    if not table or not ids:
+        return {}
+    grouped: Dict[str, list[Dict[str, Any]]] = {}
+    cols = _CHILD_COLUMNS[skill]
+    for start in range(0, len(ids), _CHILD_CHUNK_SIZE):
+        chunk = ids[start:start + _CHILD_CHUNK_SIZE]
+        rows = db.table(table).select(cols).in_("test_id", chunk).execute().data or []
+        for row in rows:
+            if isinstance(row, dict) and row.get("test_id"):
+                grouped.setdefault(str(row["test_id"]), []).append(row)
+    return grouped
+
+
+def _paper_is_cambridge(skill: str, paper_row: Dict[str, Any], children: list[Dict[str, Any]] | None) -> bool:
+    from services.cambridge_access_gate import is_cambridge_paper
+
+    if skill == "reading":
+        return is_cambridge_paper(paper_row, passages=children or None)
+    if skill == "listening":
+        return is_cambridge_paper(paper_row, sections=children or None)
+    return False
+
+
 def open_paper(db, skill: str, entry: Optional[Dict[str, str]]) -> Optional[Dict[str, Any]]:
     """The paper row when `entry` names a paper open to public self-practice
-    now, by the T30b rules; None otherwise. Writing is never open (no G08)."""
+    now, by the T30b rules and excluding Cambridge-gated papers (including
+    child passages/sections); None otherwise. Writing is never open (no G08).
+
+    Child-read errors propagate so callers fail closed (503 on PATCH,
+    available=None on admin GET)."""
     from services.class_self_practice import open_papers
 
     if not entry or skill not in ("speaking", "listening", "reading"):
         return None
     ident = entry[ID_FIELD[skill]]
     paper = open_papers(db, {skill: {ident}})[skill].get(ident)
-    if paper is None or skill == "speaking" or "title" in paper:
+    if paper is None or skill == "speaking":
         return paper
-    # open_papers selects only the columns its rules need; the starter also
-    # shows the paper's title (same catalog view, one more small read).
-    rows = (db.table(_CATALOG[skill]).select("id, title").eq("id", ident)
+    # Read title + Cambridge provenance fields from the same catalog view plus
+    # child passages/sections matching cambridge_access_gate.is_cambridge_paper.
+    rows = (db.table(_CATALOG[skill]).select("id, title, test_id, metadata").eq("id", ident)
             .limit(1).execute().data) or []
-    return {**paper, "title": (rows[0].get("title") if rows else None)}
+    meta_row = rows[0] if rows else {}
+    children = _fetch_child_rows(db, skill, [ident]).get(ident, [])
+    if _paper_is_cambridge(skill, {**paper, **meta_row}, children):
+        return None
+    if "title" in paper:
+        return paper
+    return {**paper, "title": meta_row.get("title")}
+
+
+def list_candidates(db, skill: str, q: Optional[str] = None) -> Dict[str, Any]:
+    """List up to ``CANDIDATE_LIMIT`` papers eligible as learner starters.
+
+    Pages through the public-practice catalog view (or active Speaking topics)
+    newest first, filters using ``_listening_open`` / ``_reading_open``,
+    ``is_test_label``, search ``q``, and the full learner Cambridge check
+    (including child passages/sections, fail closed) BEFORE truncating to
+    ``CANDIDATE_LIMIT``.
+    """
+    from services.cambridge_access_gate import is_cambridge_paper
+    from services.class_self_practice import _listening_open, _reading_open
+    from services.test_data_visibility import is_test_label
+
+    if skill not in SKILLS:
+        raise StarterChangeError("unknown_skill", "Kỹ năng này không có đề khởi đầu.", skill)
+    if skill == "writing":
+        raise StarterChangeError(*UNSUPPORTED, skill)
+
+    table = "topics" if skill == "speaking" else _CATALOG[skill]
+    needle = (q or "").strip().casefold()
+    seen: set[str] = set()
+    matched: list[Dict[str, Any]] = []
+    truncated = False
+
+    for page in range(_CANDIDATE_MAX_PAGES):
+        start = page * _CANDIDATE_PAGE_SIZE
+        query = db.table(table).select(_CANDIDATE_COLUMNS[skill])
+        if skill == "speaking":
+            query = query.eq("is_active", True)
+        else:
+            query = query.eq("status", "published")
+        raw_rows = (
+            query.order("created_at", desc=True)
+            .order("id")
+            .range(start, start + _CANDIDATE_PAGE_SIZE - 1)
+            .execute()
+            .data
+        ) or []
+        for row in raw_rows:
+            if not isinstance(row, dict):
+                continue
+            ident = str(row.get("id") or "").strip()
+            title = str(row.get("title") or "").strip()
+            if not ident or not title or ident in seen:
+                continue
+            if skill == "listening":
+                if not _listening_open(row) or is_cambridge_paper(row):
+                    continue
+            elif skill == "reading":
+                if not _reading_open(row) or is_cambridge_paper(row):
+                    continue
+            elif not row.get("is_active"):
+                continue
+            if is_test_label(title):
+                continue
+            if needle and needle not in title.casefold():
+                continue
+            seen.add(ident)
+            matched.append({"id": ident, "title": title, "row": row})
+        if len(raw_rows) < _CANDIDATE_PAGE_SIZE:
+            break
+    else:
+        truncated = True
+
+    if skill in ("listening", "reading") and matched:
+        children_by_id = _fetch_child_rows(db, skill, [m["id"] for m in matched])
+        matched = [
+            m for m in matched
+            if not _paper_is_cambridge(skill, m["row"], children_by_id.get(m["id"], []))
+        ]
+
+    if len(matched) > CANDIDATE_LIMIT:
+        truncated = True
+        matched = matched[:CANDIDATE_LIMIT]
+
+    return {
+        "items": [{"id": m["id"], "title": m["title"]} for m in matched],
+        "truncated": truncated,
+    }
 
 
 def validate_changes(changes: Iterable[Tuple[str, Any]], db=None) -> Dict[str, Optional[Dict[str, str]]]:

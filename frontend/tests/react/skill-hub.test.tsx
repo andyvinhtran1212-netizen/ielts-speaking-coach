@@ -262,6 +262,17 @@ it('out of credits on the Writing hub: the local draft line and the account link
   expect(screen.getByRole('link', { name: 'Xem khoá học và lượt AI' }).getAttribute('href')).toBe('/account');
 });
 
+it('the Writing catalogue also leads to the guides and the outlines; other skills do not', async () => {
+  const view = mount('writing', payload('writing', FULL));
+  const block = await screen.findByRole('region', { name: 'Kho bài luyện' });
+  expect(within(block).getByRole('link', { name: /Kiến thức Writing/ }).getAttribute('href')).toBe('/library/writing-guides');
+  expect(within(block).getByRole('link', { name: /Dàn bài và bài mẫu/ }).getAttribute('href')).toBe('/writing/dashboard?tab=tips');
+  view.unmount();
+  mount('reading', payload('reading', FULL));
+  await screen.findByRole('region', { name: 'Kho bài luyện' });
+  expect(screen.queryByRole('link', { name: /Dàn bài/ })).toBeNull();
+});
+
 it('Listening and Reading never show a credit line', async () => {
   mount('reading', payload('reading', { credits: { total: 0, metering: 'metered' } }));
   await screen.findByRole('region', { name: 'Kho bài luyện' });
@@ -337,7 +348,7 @@ it('flag off or profile not loaded: the page as it is today', async () => {
   expect(screen.queryByText(/^hub /)).toBeNull();
 });
 
-it('flag on: the hub replaces the page without aver-chrome, and ?view=all keeps the old page with aver-chrome', async () => {
+it('flag on: the hub replaces the page without aver-chrome, and an address without a new screen keeps the old page with aver-chrome', async () => {
   const { SkillHubSwitch } = await import('@/components/learner/skill-hub/skill-hub-switch');
   profile.current = { id: 'learner-1', learner_v2_enabled: true };
   const view = render(
@@ -351,7 +362,7 @@ it('flag on: the hub replaces the page without aver-chrome, and ?view=all keeps 
   expect(screen.queryByText('old writing')).toBeNull();
   expect(view.container.querySelector('aver-chrome')).toBeNull();
   view.unmount();
-  window.history.replaceState(null, '', '/writing/dashboard?view=all&tab=prompt-bank');
+  window.history.replaceState(null, '', '/writing/dashboard?view=all&tab=tips');
   const classicView = render(
     <SkillHubSwitch skill="writing">
       {/* @ts-ignore */}
@@ -373,10 +384,16 @@ it('a Writing assignment deep link keeps the editor with the flag on', async () 
   expect(screen.queryByText(/^hub /)).toBeNull();
 });
 
-it('a Writing ?tab=essays&filter=pending deep link keeps the classic dashboard when learner_v2 is on', async () => {
+it('a Writing ?tab=essays&filter=pending deep link opens the v2 essay list, and the old page with the flag off', async () => {
   const { SkillHubSwitch } = await import('@/components/learner/skill-hub/skill-hub-switch');
   profile.current = { id: 'learner-1', learner_v2_enabled: true };
   window.history.replaceState(null, '', '/writing/dashboard?tab=essays&filter=pending');
+  const view = render(<SkillHubSwitch skill="writing"><p>old writing</p></SkillHubSwitch>);
+  // The stand-in for a lazy screen: only the hub is given a skill.
+  expect(screen.getByText('hub for learner-1')).toBeTruthy();
+  expect(screen.queryByText('old writing')).toBeNull();
+  view.unmount();
+  profile.current = { id: 'learner-1', learner_v2_enabled: false };
   render(<SkillHubSwitch skill="writing"><p>old writing</p></SkillHubSwitch>);
   expect(screen.getByText('old writing')).toBeTruthy();
   expect(screen.queryByText(/^hub /)).toBeNull();

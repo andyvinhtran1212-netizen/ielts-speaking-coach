@@ -7,6 +7,7 @@
 import { useEffect, useRef } from 'react';
 
 import { useVocabularyStudy } from '@/app/(authed-vocabulary-hub)/vocabulary/study/[sessionId]/study';
+import { InlineBold } from '@/components/learner/inline-bold';
 import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
 import { Button } from '@/components/ui/button';
 import { cx } from '@/components/ui/cx';
@@ -60,7 +61,7 @@ function Flashcard({ study }: { study: Study }) {
         {flipped ? (
           <>
             <span className={own.cardMeaning}>{card?.gloss_vi || card?.definition_en || 'Chưa có nghĩa'}</span>
-            {card?.example ? <span className={own.cardExample} lang="en">{card.example}</span> : null}
+            {card?.example ? <span className={own.cardExample} lang="en"><InlineBold text={card.example} /></span> : null}
           </>
         ) : (
           <>
@@ -186,7 +187,7 @@ function Summary({ study, session }: { study: Study; session: VocabSession }) {
                 <p className={own.headword}><strong lang="en">{entry.headword}</strong></p>
                 <div>
                   <p className={styles.text}>{entry.definitionVi || session.items[entry.index]?.prompt}</p>
-                  {entry.example ? <p className={styles.note} lang="en">{entry.example}</p> : null}
+                  {entry.example ? <p className={styles.note} lang="en"><InlineBold text={entry.example} /></p> : null}
                 </div>
                 <p className={styles.note}>{cards ? null : <>Bạn trả lời: {entry.yourAnswer || 'bỏ trống'}</>}</p>
                 <div className={cx(own.wordActions, own.legacy)}>

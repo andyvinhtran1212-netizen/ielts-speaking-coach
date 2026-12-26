@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
@@ -19,13 +18,14 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from services import private_content
 from services.advanced_vocab_package_validator import (
     _option_identity,
     lesson_content_checksum,
 )
 
 
-_CONTENT_ROOT = Path(__file__).resolve().parent.parent / "content" / "advanced_vocab"
+_CONTENT_ROOT = "advanced_vocab"
 _PUBLIC_ROOT = "/assets/advanced-vocab"
 _STAGES = ("vocabulary", "practice_1", "practice_2", "controlled_rewrite")
 _REQUIRED_STAGES = (
@@ -77,29 +77,29 @@ def _paged(table: str, columns: str, apply_filters) -> list[dict]:
         start += _PAGE
 
 
-def _lesson_path(lesson_id: str, content_checksum: str | None = None) -> Path:
+def _lesson_path(lesson_id: str, content_checksum: str | None = None) -> str:
     if not re.fullmatch(r"ADV-T(?:0[1-9]|[12][0-9]|30)", lesson_id or ""):
         raise HTTPException(404, "Không tìm thấy bài học")
     if content_checksum is not None:
         if not re.fullmatch(r"[0-9a-f]{64}", content_checksum, re.IGNORECASE):
             raise HTTPException(409, "Phiên bản bài học không hợp lệ")
-        return _CONTENT_ROOT / "versions" / lesson_id / f"{content_checksum}.json"
-    return _CONTENT_ROOT / f"{lesson_id}.json"
+        return f"{_CONTENT_ROOT}/versions/{lesson_id}/{content_checksum}.json"
+    return f"{_CONTENT_ROOT}/{lesson_id}.json"
 
 
 def load_lesson(lesson_id: str, content_checksum: str | None = None) -> dict:
+    store = private_content.store
     path = _lesson_path(lesson_id, content_checksum)
-    if content_checksum is not None and not path.is_file():
+    if content_checksum is not None and not store.is_listed(path):
         # Compatibility for assignments issued before versioned snapshots were
         # introduced. The checksum guard in _assigned_lesson still fails closed
-        # if this canonical file no longer represents the frozen version.
+        # if this canonical file no longer represents the frozen version. A
+        # listed version that is not on disk yet is a 503 from read_json, never
+        # a reason to serve the canonical file instead.
         path = _lesson_path(lesson_id)
-    if not path.is_file():
+    if not store.is_listed(path):
         raise HTTPException(404, "Bài học chưa được triển khai")
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise HTTPException(500, "Không đọc được nội dung bài học") from exc
+    return store.read_json(path)
 
 
 _HINT_TOPIC_CODE_RE = re.compile(r"^T(?:0[1-9]|[12][0-9]|30)$")

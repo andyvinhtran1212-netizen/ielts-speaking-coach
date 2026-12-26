@@ -78,7 +78,7 @@ const noop = () => {};
 
 export type DialogProps = Omit<FrameProps, 'titleId' | 'onClose'> & {
   open: boolean;
-  /** Called on Esc, the close button and a click on the backdrop (not while `busy`). */
+  /** Called on Esc, the close button and a press that starts and ends on the backdrop (not while `busy`). */
   onClose: () => void;
   /** Element to focus on open; default is the first focusable element. */
   initialFocusRef?: RefObject<HTMLElement | null>;
@@ -99,6 +99,8 @@ export type DialogProps = Omit<FrameProps, 'titleId' | 'onClose'> & {
  */
 export function Dialog({ open, onClose: requestClose, initialFocusRef, role = 'dialog', describedBy, busy = false, dismissible = true, ...frame }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  // Where the current press started and ended: true for the backdrop.
+  const press = useRef({ down: false, up: false });
   const titleId = useId();
   const onClose = dismissible ? requestClose : noop;
 
@@ -135,8 +137,18 @@ export function Dialog({ open, onClose: requestClose, initialFocusRef, role = 'd
         if (busy || !dismissible) ref.current?.showModal();
         else onClose();
       }}
+      // A drag that crosses the panel edge (selecting text in a field) also ends
+      // in a click on the dialog element, so the click target alone is not enough.
+      onMouseDownCapture={(event) => {
+        press.current = { down: event.target === ref.current, up: false };
+      }}
+      onMouseUpCapture={(event) => {
+        press.current.up = event.target === ref.current;
+      }}
       onClick={(event) => {
-        if (event.target === ref.current && !busy) onClose();
+        const { down, up } = press.current;
+        press.current = { down: false, up: false };
+        if (event.target === ref.current && down && up && !busy) onClose();
       }}
     >
       {open ? <DialogFrame {...frame} titleId={titleId} busy={busy} onClose={dismissible ? onClose : undefined} /> : null}

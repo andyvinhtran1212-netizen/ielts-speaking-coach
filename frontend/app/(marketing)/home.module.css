@@ -91,12 +91,14 @@
 .notes li > span:last-child { display: grid; gap: var(--av2-space-1); }
 .noteCrit { color: var(--av2-muted); font-size: var(--av2-fs-12); font-weight: var(--av2-fw-strong); }
 
-/* Library shelves + sample */
+/* Library shelves + sample. Each row is its own grid, so the columns line up
+   only because every track is sized the same in every row: the count track has a
+   fixed width, and "Vào kệ" names its column because a shelf may have no count. */
 .shelves { display: grid; margin: 0; padding: 0; list-style: none; border-top: var(--av2-rule-w) solid var(--av2-rule); }
 .shelves li { border-bottom: var(--av2-rule-w) solid var(--av2-rule); }
 .shelf {
   display: grid;
-  grid-template-columns: minmax(0, 220px) minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 26%) minmax(0, 1fr) 104px max-content;
   gap: var(--av2-space-6) var(--av2-space-9);
   align-items: baseline;
   padding: var(--av2-space-7) 0;
@@ -105,8 +107,8 @@
 }
 .shelfName { font-family: var(--av2-font-serif); font-size: var(--av2-fs-18); font-weight: var(--av2-fw-strong); }
 .shelfText { color: var(--av2-muted); font-size: var(--av2-fs-15); }
-.shelfCount { color: var(--av2-muted); font-size: var(--av2-fs-13); }
-.shelfGo { color: var(--av2-link); text-decoration: underline; text-underline-offset: 2px; font-size: var(--av2-fs-15); }
+.shelfCount { grid-column: 3; text-align: right; color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.shelfGo { grid-column: 4; color: var(--av2-link); text-decoration: underline; text-underline-offset: 2px; font-size: var(--av2-fs-15); }
 
 .sample { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--av2-space-10); margin-top: var(--av2-space-10); padding: var(--av2-space-8); border: var(--av2-rule-w) solid var(--av2-rule); background: var(--av2-surface); }
 .samplePrompt { margin: 0 0 var(--av2-space-6); font-family: var(--av2-font-serif); font-size: var(--av2-fs-18); }
@@ -158,6 +160,7 @@
   .courseGrid, .lessonGrid, .reviewBody, .sample { grid-template-columns: minmax(0, 1fr); }
   .sampleSide { padding: var(--av2-space-7) 0 0; border-left: 0; border-top: var(--av2-rule-w) solid var(--av2-rule); }
   .shelf { grid-template-columns: minmax(0, 1fr); gap: var(--av2-space-2); }
+  .shelfCount, .shelfGo { grid-column: 1; text-align: left; }
   .rowHead { display: none; }
   .row { grid-template-columns: minmax(0, 1fr); gap: var(--av2-space-2); padding: var(--av2-space-7) 0; }
   .row [data-label]::before { content: attr(data-label) ': '; color: var(--av2-muted); }

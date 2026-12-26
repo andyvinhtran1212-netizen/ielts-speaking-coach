@@ -252,6 +252,60 @@ def test_backfill_uses_instant_order_for_mixed_offset_deadlines():
     assert mine == ["p-open"]
 
 
+# ── one learner's own deadline is not the class's ──────────────────────────
+
+PAST, SOON, LATE = "2026-10-20T12:00:00+00:00", "2026-10-28T12:00:00+00:00", "2026-11-15T12:00:00+00:00"
+
+
+def _class_of(deadlines, **over):
+    return [_give(student_id=f"s-{i}", deadline=d, **over) for i, d in enumerate(deadlines)]
+
+
+def _joiner_deadlines(rows):
+    store = {"writing_assignments": rows}
+    backfill_cohort_writing_assignments(
+        _FakeSB(store), student_id=NEW, cohort_id=COHORT, now=NOW_UTC)
+    return [w["deadline"] for w in store["writing_assignments"] if w["student_id"] == NEW]
+
+
+@pytest.mark.parametrize("deadlines, expected", [
+    ([PAST] * 9 + [LATE], []),
+    ([PAST] * 9 + [None], []),
+    ([SOON] * 9 + [LATE], [SOON]),
+    ([SOON] * 9 + [PAST], [SOON]),
+    ([None] * 9 + [PAST], [None]),
+    # Tie: the earlier deadline is the class's.
+    ([PAST, LATE], []),
+    ([SOON, LATE], [SOON]),
+    ([SOON, None], [SOON]),
+    # One learner left on the give: nothing to compare with.
+    ([LATE], [LATE]),
+])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_late_joiner_gets_the_deadline_the_class_shares(deadlines, expected, reverse):
+    rows = _class_of(list(reversed(deadlines)) if reverse else deadlines)
+    assert _joiner_deadlines(rows) == expected
+
+
+def test_one_instant_written_two_ways_is_one_deadline():
+    same = ["2026-10-28T12:00:00+00:00", "2026-10-28T19:00:00+07:00", "2026-10-28T12:00:00Z"]
+    [got] = _joiner_deadlines(_class_of([LATE, LATE, *same]))
+    assert parse_deadline(got) == parse_deadline(SOON)
+
+
+def test_each_prompt_of_a_give_is_judged_on_its_own():
+    rows = _class_of([PAST, PAST, LATE], prompt_id="p-1") + _class_of([SOON, SOON, LATE], prompt_id="p-2")
+    assert _joiner_deadlines(rows) == [SOON]
+
+
+def test_malformed_class_deadline_still_fails_open():
+    assert _joiner_deadlines(_class_of(["not-a-date"] * 2 + [PAST])) == ["not-a-date"]
+
+
+def test_ungrouped_legacy_rows_keep_the_any_open_rule():
+    assert _joiner_deadlines(_class_of([PAST, PAST, SOON], assignment_group_id=None)) == [SOON]
+
+
 # ── CLASS-LATE-JOINER-BACKFILL-1 (D-294): unified Writing + class ledger ─────
 
 

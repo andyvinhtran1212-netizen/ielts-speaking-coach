@@ -12,6 +12,7 @@ from models.listening_source_collection import SOURCE_CONTRACT
 from routers import listening_source_collection as router
 from services import listening_source_collection as collection
 from services import listening_source_native as native
+from services import private_content
 from services.listening_test_grader import strip_answer_keys
 
 FIXTURE = json.loads((Path(__file__).parent / 'fixtures/listening_source_round1/native-presentation-bindings.json').read_text())
@@ -46,7 +47,7 @@ def test_complete_native_topology_and_svg_safety():
 
 def test_learner_text_has_no_chinese_source_pages_watermarks_or_wrong_mock_counts():
     content = native.revision()
-    raw = native.CONTENT.read_text(encoding='utf-8')
+    raw = private_content.store.read_bytes(native.CONTENT).decode()
     assert not re.search(r'[　-〿一-鿿＀-￯]', raw)
     assert 'topsage' not in raw.lower()
     for day in range(71, 81):

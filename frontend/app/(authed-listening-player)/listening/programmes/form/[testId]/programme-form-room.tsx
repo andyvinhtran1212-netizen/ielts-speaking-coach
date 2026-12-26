@@ -254,7 +254,7 @@ function AskPanel({ ask, onAskChoice }: Pick<ProgrammeFormRoomProps, 'ask' | 'on
     <Notice kind="warning" title="Có câu trả lời trên máy này khác bản đã lưu">
       <ul>
         {ask.map((item) => (
-          <li key={item.qNum}>
+          <li key={`${item.qNum}:${item.local}`}>
             Câu {item.label}: trên máy này là “{item.local || '(trống)'}”, đã lưu là “{item.saved || '(trống)'}”.{' '}
             <Button size="sm" onClick={() => onAskChoice(item, 'use-local')}>Dùng câu trên máy này</Button>{' '}
             <Button size="sm" variant="secondary" onClick={() => onAskChoice(item, 'keep-saved')}>Giữ câu đã lưu</Button>

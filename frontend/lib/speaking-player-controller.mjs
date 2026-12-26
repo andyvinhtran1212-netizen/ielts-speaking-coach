@@ -18,6 +18,8 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
     loadingMessage: 'Đang tải...',
     errorMessage: '',
     retryResumeCompletionVisible: false,
+    retryNextPartVisible: false,
+    writeLocked: false,
     testModeBannerVisible: false,
     fullTestMode: false,
     sessionId: null,
@@ -124,6 +126,8 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
     submitting: false,
   }),
   completion: Object.freeze({
+    // The server has every recording of the Full Test: leaving loses nothing.
+    submitted: false,
     eyebrowVisible: false,
     title: 'Bạn đã hoàn thành Full Test!',
     description: 'Bài thi đang được phân tích chuyên sâu để tổng hợp band score và nhận xét chi tiết.',
