@@ -20,6 +20,7 @@
   --av-border-default: var(--av2-control-border);
   --av-border-subtle: var(--av2-rule);
   --av-primary: var(--av2-accent);
+  --av-primary-hover: var(--av2-accent-hover);
   --av-primary-active: var(--av2-accent-hover);
   --av-primary-soft: var(--av2-tint);
   --av-success: var(--av2-ok);
