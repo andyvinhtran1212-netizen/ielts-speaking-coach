@@ -1115,20 +1115,21 @@ def _course_completion_payload(
 
 def _ensure_course_result_receipt(
     item: dict, *, artifact_kind: str, artifact_id: str | None,
-    score: float | int | None, error_message: str,
+    score: float | int | None, error_message: str, now: str | None = None,
 ) -> None:
     """Repair the durable hand-in receipt after a terminal ledger write.
 
     The mastery/result ledger and ``submitted_at`` are necessarily two writes.
     A network or database interruption between them must not leave a completed
-    one-sitting assignment permanently sealed.  Replays use the canonical
-    artifact already stored in the ledger/evidence, never a client-provided id.
+    assignment permanently unsubmitted. Replays use the canonical artifact and
+    completion timestamp already stored in the ledger/evidence, never client input.
     """
     if item.get("submitted_at"):
         return
+    stamp_kwargs = {"now": now} if now is not None else {}
     if artifact_id and mark_item_submitted(
         supabase_admin, item_id=item["id"], artifact_kind=artifact_kind,
-        artifact_id=artifact_id, score=score,
+        artifact_id=artifact_id, score=score, **stamp_kwargs,
     ):
         return
     try:
@@ -1210,14 +1211,23 @@ def refresh_course_completion(
                 passed_before=bool(item.get("passed_at")),
                 completion_mode=completion_mode,
             )
-            if (completion_mode == COURSE_COMPLETION_SINGLE_ATTEMPT
-                    and _recorded_next_action(attempt, cfg["pass_pct"]) == "completed"):
+            recorded_action = _recorded_next_action(attempt, cfg["pass_pct"])
+            passed_settled = (
+                completion_mode == COURSE_COMPLETION_MASTERY
+                and (bool(item.get("passed_at")) or recorded_action == "passed")
+            )
+            single_settled = (
+                completion_mode == COURSE_COMPLETION_SINGLE_ATTEMPT
+                and recorded_action == "completed"
+            )
+            if (single_settled or passed_settled) and not item.get("submitted_at"):
                 artifact_id = artifacts.get("quiz") or artifacts.get("writing")
                 _ensure_course_result_receipt(
                     item,
                     artifact_kind=("quiz_session" if artifacts.get("quiz")
                                    else "course_writing"),
                     artifact_id=artifact_id, score=payload.get("pct"),
+                    now=attempt.get("at"),
                     error_message="Kết quả đã chấm nhưng chưa thu được bài; hãy thử lại",
                 )
             return payload
@@ -1285,6 +1295,7 @@ def refresh_course_completion(
             if not artifact_id or not mark_item_submitted(
                 supabase_admin, item_id=item_id, artifact_kind=artifact_kind,
                 artifact_id=artifact_id, score=float(attempt["pct"]),
+                now=attempt.get("at"),
             ):
                 # Phân biệt no-op do một request song song đã chốt với lỗi ghi.
                 check = (supabase_admin.table("class_assignment_items")

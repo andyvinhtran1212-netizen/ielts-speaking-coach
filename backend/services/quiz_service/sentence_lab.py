@@ -315,6 +315,40 @@ def _writing_flight(item_id: str, attempt_no: int):
         WRITING_IN_FLIGHT.discard(key)
 
 
+def _refresh_completion_with_retry(
+    *, user_id: str, bank_id: str, item_id: str, assignment_id: str | None,
+) -> dict:
+    """Retry ``refresh_course_completion`` once on DB/5xx failure; never retry 4xx."""
+    try:
+        return refresh_course_completion(
+            user_id=user_id, bank_id=bank_id, item_id=item_id, assignment_id=assignment_id,
+        )
+    except HTTPException as exc:
+        if 400 <= exc.status_code < 500:
+            raise
+        logger.warning("[quiz] writing completion refresh failed once item=%s (%s); retrying",
+                       item_id, exc.status_code)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[quiz] writing completion refresh failed once item=%s (%s); retrying",
+                       item_id, exc)
+    return refresh_course_completion(
+        user_id=user_id, bank_id=bank_id, item_id=item_id, assignment_id=assignment_id,
+    )
+
+
+def _best_effort_refresh_before_409(
+    *, user_id: str, bank_id: str, item_id: str, assignment_id: str | None,
+) -> None:
+    """Repair the course ledger before returning 409 for an already-graded submission."""
+    try:
+        _refresh_completion_with_retry(
+            user_id=user_id, bank_id=bank_id, item_id=item_id, assignment_id=assignment_id,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[quiz] writing completion refresh before 409 failed item=%s: %s",
+                       item_id, exc)
+
+
 async def submit_course_writing(*, user_id: str, bank_id: str,
                                 answers: dict, duration_sec: int = 0,
                                 assignment_item_id: str | None = None,
@@ -404,6 +438,10 @@ async def submit_course_writing(*, user_id: str, bank_id: str,
                 # sổ lớp (codex #971).
                 retry_stamp = already[0].get("graded_at")
             else:
+                _best_effort_refresh_before_409(
+                    user_id=user_id, bank_id=bank_id, item_id=item["id"],
+                    assignment_id=item.get("assignment_id"),
+                )
                 raise HTTPException(409, "Phần tự luận chỉ nộp được một lần.")
 
         # `explain` (đáp án mẫu) vào BẢN CHỤP luôn. Đọc nó từ đề hiện hành lúc hiện
@@ -493,6 +531,10 @@ async def submit_course_writing(*, user_id: str, bank_id: str,
             # phải lỗi máy chủ — và bản chấm vừa tốn tiền gọi model thì bỏ, vì bản
             # ĐẦU TIÊN mới là bản thật.
             if "23505" in str(exc) or "duplicate key" in str(exc).lower():
+                _best_effort_refresh_before_409(
+                    user_id=user_id, bank_id=bank_id, item_id=item["id"],
+                    assignment_id=item.get("assignment_id"),
+                )
                 raise HTTPException(409, "Phần tự luận chỉ nộp được một lần.")
             logger.error("[quiz] save course writing failed: %s", exc, exc_info=True)
             raise HTTPException(500, "Lỗi lưu bài tự luận. Vui lòng thử lại.") from None
@@ -508,7 +550,7 @@ async def submit_course_writing(*, user_id: str, bank_id: str,
             "duration_sec": row["duration_sec"],
         }
         try:
-            result["course"] = refresh_course_completion(
+            result["course"] = _refresh_completion_with_retry(
                 user_id=user_id, bank_id=bank_id, item_id=item["id"],
                 assignment_id=item.get("assignment_id"),
             )
