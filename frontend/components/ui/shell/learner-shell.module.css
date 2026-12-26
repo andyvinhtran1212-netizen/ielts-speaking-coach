@@ -339,6 +339,15 @@ body:has(.shell:not([data-demo])) { margin: 0; }
   /* 390px has no room for both: the overdue chip replaces the credits. */
   .topbar[data-has-overdue='true'] .creditsSlot { display: none; }
   .creditsSlot .credits { font-size: var(--av2-fs-13); }
+  /* 44px tap target by padding: the text and the bar keep their size. */
+  .creditsSlot { display: flex; }
+  .creditsSlot a.credits {
+    box-sizing: border-box;
+    min-width: var(--av2-control-md);
+    padding: calc((var(--av2-control-md) - 1.5em) / 2) 0;
+    line-height: 1.5;
+    text-align: center;
+  }
   .main { padding: var(--av2-space-7) var(--av2-space-7) var(--av2-space-11); }
   .footerInner { padding: var(--av2-space-6) var(--av2-space-7); }
 
@@ -397,4 +406,18 @@ body:has(.shell:not([data-demo])) { margin: 0; }
     text-decoration: none;
   }
   .bottomBar .bottomLink.current { border-top-color: var(--av2-mark); font-weight: var(--av2-fw-strong); }
+}
+
+/*
+ * The bell takes the room of the name, which stays for screen readers: the "A"
+ * alone is still the way home. The longest credits text, "Sắp hết · còn 123
+ * lượt" (126px), needs 425px beside the name with a bell and 377px without.
+ */
+@media (max-width: 429px) {
+  .topbar[data-has-bell='true'] .brand { position: relative; justify-content: center; min-width: var(--av2-control-md); gap: 0; }
+  .topbar[data-has-bell='true'] .brandName { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (max-width: 379px) {
+  .topbar:not([data-has-overdue='true']):has([data-credits='low']) .brand { position: relative; justify-content: center; min-width: var(--av2-control-md); gap: 0; }
+  .topbar:not([data-has-overdue='true']):has([data-credits='low']) .brandName { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }

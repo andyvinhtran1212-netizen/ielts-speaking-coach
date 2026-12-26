@@ -67,6 +67,39 @@ test('learner pilot · quick lookup', async ({ page, viewport }) => {
   await expect(page).toHaveScreenshot('learner-pilot-lookup.png');
 });
 
+test('learner pilot · phone bar with a bell: nothing overflows or overlaps, targets are 44px (item 1067)', async ({ page, viewport }) => {
+  test.skip(!isPhone(viewport), 'phone project only');
+  await open(page, '/profile/v2-pilot');
+  const home = page.getByRole('banner').getByRole('link', { name: 'Aver Learning' });
+  for (const [low, text] of [[false, 'Lượt AI 12345'], [true, 'Sắp hết · còn 123 lượt']]) {
+    await page.locator('header [data-credits]').evaluate((link, [isLow, copy]) => {
+      link.dataset.credits = isLow ? 'low' : 'normal';
+      link.textContent = copy;
+    }, [low, text]);
+    for (const width of [320, 344, 359, 360, 390, 429, 430]) {
+      await page.setViewportSize({ width, height: 700 });
+      await expect(home).toBeVisible();
+      const seen = await page.evaluate(() => {
+        const bar = document.querySelector('header');
+        const boxes = [
+          bar.querySelector('a[href="/home"]'),
+          bar.querySelector('[data-credits]'),
+          bar.querySelector('[aria-label^="Thông báo"]'),
+          bar.querySelector('[data-account-trigger]'),
+        ].map((el) => el.getBoundingClientRect());
+        return {
+          pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          barOverflow: Math.max(0, boxes[3].right - (innerWidth - 16)),
+          overlaps: boxes.slice(1).filter((box, i) => box.left < boxes[i].right - 0.01).length,
+          tooSmall: boxes.filter((box) => box.width < 44 || box.height < 44).length,
+          barHeight: bar.getBoundingClientRect().height,
+        };
+      });
+      expect(seen, `${text} at ${width}px`).toEqual({ pageOverflow: 0, barOverflow: 0, overlaps: 0, tooSmall: 0, barHeight: 65 });
+    }
+  }
+});
+
 test('learner pilot · phone has no magnifier and no section row', async ({ page, viewport }) => {
   test.skip(!isPhone(viewport), 'phone project only');
   await open(page, '/profile/v2-pilot');

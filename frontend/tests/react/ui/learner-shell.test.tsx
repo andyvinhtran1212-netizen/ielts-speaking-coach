@@ -46,6 +46,17 @@ const accountButton = () => screen.getByRole('button', { name: `Tài khoản: ${
 beforeEach(() => { nav.pathname = '/speaking'; });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+describe('bell mark (item 1067)', () => {
+  it('marks the bar only when a bell is passed; the way home keeps its name', () => {
+    const { rerender } = renderShell();
+    const bar = () => screen.getByRole('banner');
+    expect(bar().hasAttribute('data-has-bell')).toBe(false);
+    rerender(<LearnerShell user={USER} canSwitchToAdmin={false} notificationsSlot={<Bell />}>x</LearnerShell>);
+    expect(bar().getAttribute('data-has-bell')).toBe('true');
+    expect(within(bar()).getByRole('link', { name: 'Aver Learning' }).getAttribute('href')).toBe('/home');
+  });
+});
+
 describe('sections', () => {
   it('shows the five fixed sections, in order, on the bar and the phone bar', () => {
     renderShell();

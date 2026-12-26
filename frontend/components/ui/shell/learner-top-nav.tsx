@@ -70,7 +70,11 @@ export function LearnerTopNav({
   );
 
   return (
-    <header className={styles.topbar} data-has-overdue={overdueSlot ? 'true' : undefined}>
+    <header
+      className={styles.topbar}
+      data-has-overdue={overdueSlot ? 'true' : undefined}
+      data-has-bell={notificationsSlot ? 'true' : undefined}
+    >
       <div ref={menuWrap} onKeyDown={onMenuKey}>
         <div className={styles.topbarInner}>
           <a href="/home" className={styles.brand}>
