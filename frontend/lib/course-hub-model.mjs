@@ -36,6 +36,11 @@ function onlineRow(raw) {
   };
 }
 
+function grantedRow(raw) {
+  const code = text(raw?.course_code);
+  return code ? [{ code, title: text(raw.title) || code }] : [];
+}
+
 /** The page payload, or null when it is outside the contract. */
 export function normalizeCourse(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -52,11 +57,10 @@ export function normalizeCourse(value) {
       name: text(klass.name),
       teacher: text(klass.teacher_name),
       courseTitle: text(klass.course_title),
-      repractice: list(klass.repractice).flatMap((raw) => {
-        const code = text(raw?.course_code);
-        return code ? [{ code, title: text(raw.title) || code }] : [];
-      }),
     } : null,
+    // D-681: the courses granted through a class or for re-practice, with or
+    // without a class. A server from before the change only fills the class one.
+    granted: list(Array.isArray(value.repractice) ? value.repractice : klass?.repractice).flatMap(grantedRow),
     assignedOpen: Math.max(0, int(value.assigned_open) ?? 0),
     hasClass: value.has_class === true && Boolean(klass),
     selected: text(value.selected),
@@ -64,8 +68,12 @@ export function normalizeCourse(value) {
   };
 }
 
-/** FR-035: a class learner with no online grant at all goes to the assigned work. */
-export function shouldRedirectToAssigned(course) {
+/**
+ * FR-035: a class learner with no online grant at all goes to the assigned
+ * work, unless `?course=` names a course granted to them (D-681).
+ */
+export function shouldRedirectToAssigned(course, requested = null) {
+  if (requested && course.granted.some((row) => row.code === requested)) return false;
   return course.hasClass && course.online.length === 0
     && !course.degraded.has('online') && !course.degraded.has('class');
 }
@@ -85,23 +93,31 @@ export function onlineMeta(row) {
   return parts.join(' · ');
 }
 
+/** "Lớp A"; a name that already starts with "Lớp" is kept as it is. */
+function classTitle(name) {
+  return /^lớp(\s|$)/i.test(name.normalize('NFC')) ? name : `Lớp ${name}`;
+}
+
 /** Class line: "Lớp A · giáo viên Cô Lan · IELTS 6.5", missing parts left out. */
 export function classMeta(klass) {
   return [
-    klass.name ? `Lớp ${klass.name}` : null,
+    klass.name ? classTitle(klass.name) : null,
     klass.teacher ? `giáo viên ${klass.teacher}` : null,
     klass.courseTitle,
   ].filter(Boolean).join(' · ');
 }
 
+/** On `/course?course=…`: open the page at the lessons of that course. */
+export const LESSONS_HASH = '#bai-hoc';
+
 /**
  * The course whose lessons are listed (FR-034): `?course=` when it names a
  * course on the page, else `?product=` matching `course.online[].slug`, else the
- * server's choice, else the first online course, else a class re-practice course.
+ * server's choice, else the first online course, else a granted course.
  */
 export function selectedCourse(course, requested, requestedProduct = null) {
   const codes = [...course.online.map((row) => row.code),
-    ...(course.klass?.repractice ?? []).map((row) => row.code)];
+    ...course.granted.map((row) => row.code)];
   if (requested && codes.includes(requested)) return requested;
   if (requestedProduct) {
     const match = course.online.find((row) => row.slug === requestedProduct);
