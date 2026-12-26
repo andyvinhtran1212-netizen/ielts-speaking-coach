@@ -31,17 +31,22 @@ import {
   initialsOf,
   isEmbedSearch,
 } from '@/lib/admin-frame-model.mjs';
+import { noteAttentionAccount, readAttention } from '@/lib/admin-attention-cache.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { getBrowserJson, postBrowserJsonAt } from '@/lib/browser-api';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { av2FontClass } from '@/styles/av2/fonts';
 
 import styles from './admin-frame.module.css';
 import { ThresholdsProvider } from './thresholds-provider';
 
 type Counts = Record<string, number | null>;
 
-/** Sidebar numbers from GET /admin/attention (plan 5.4). On failure: no numbers, logged. */
-function useAttentionCounts(enabled: boolean): Counts {
+/**
+ * Sidebar numbers from GET /admin/attention (plan 5.4). On failure: no numbers, logged.
+ * Item 161: shares the request (and a 30 s answer) with the Việc cần làm page.
+ */
+function useAttentionCounts(enabled: boolean, userId: string | null): Counts {
   const [counts, setCounts] = useState<Counts>({});
   useEffect(() => {
     if (!enabled) return undefined;
@@ -49,7 +54,10 @@ function useAttentionCounts(enabled: boolean): Counts {
     (async () => {
       try {
         if (!await whenGlobalReady(() => !!window.api?.getWith, 'Admin API')) return;
-        const body = await getBrowserJson('/admin/attention');
+        const body = await readAttention({
+          load: (_signal, assertSessionOwner) => getBrowserJson('/admin/attention', undefined, undefined, { assertSessionOwner }),
+          userId,
+        });
         if (live) setCounts(attentionCounts(body));
       } catch (caught) {
         console.warn('[admin-frame] attention counts unavailable', caught);
@@ -57,7 +65,7 @@ function useAttentionCounts(enabled: boolean): Counts {
       }
     })();
     return () => { live = false; };
-  }, [enabled]);
+  }, [enabled, userId]);
   return counts;
 }
 
@@ -104,7 +112,10 @@ export function AdminFrame({ children }: { children: ReactNode }) {
   const search = useSearchParams()?.toString() ?? '';
   const { status, user } = useAuth();
   const embed = isEmbedSearch(search);
-  const counts = useAttentionCounts(!embed && status === 'signed-in');
+  const accountId = status === 'signed-in' ? user?.id ?? null : null;
+  // Item 161: a session change drops the shared /admin/attention answer and any read still waiting.
+  useEffect(() => { noteAttentionAccount(accountId); }, [accountId]);
+  const counts = useAttentionCounts(!embed && status === 'signed-in', accountId);
   const [environment, setEnvironment] = useState<StaffEnvironment>('production');
   // The frame can mount before /js/runtime-config.js has run (it is outside
   // SupabaseRuntimeBoundary): read now and again when the config is ready, so
@@ -125,18 +136,21 @@ export function AdminFrame({ children }: { children: ReactNode }) {
 
   const email = user?.email ?? '';
   return (
-    <StaffShell
-      role="admin"
-      scope="shell"
-      nav={nav}
-      current={current}
-      environment={environment}
-      user={{ name: email, email, initials: initialsOf(email) }}
-      switchTo={ADMIN_SWITCH_TO}
-    >
-      <ThresholdsProvider enabled={status === 'signed-in'}>
-        <div className={styles.content}>{content}</div>
-      </ThresholdsProvider>
-    </StaffShell>
+    // Only the font variables: the pages inside must stay out of `.av2-root`.
+    <div className={`${styles.fonts} ${av2FontClass}`}>
+      <StaffShell
+        role="admin"
+        scope="shell"
+        nav={nav}
+        current={current}
+        environment={environment}
+        user={{ name: email, email, initials: initialsOf(email) }}
+        switchTo={ADMIN_SWITCH_TO}
+      >
+        <ThresholdsProvider enabled={status === 'signed-in'}>
+          <div className={styles.content}>{content}</div>
+        </ThresholdsProvider>
+      </StaffShell>
+    </div>
   );
 }

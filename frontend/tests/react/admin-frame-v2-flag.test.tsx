@@ -9,6 +9,7 @@ const nav = vi.hoisted(() => ({
 vi.mock('next/navigation', () => nav);
 
 import { isAdminFrameV2, redirectUnderAdminFrameV2, requireAdminFrameV2 } from '@/lib/admin-frame-redirect';
+import { resetAttentionCache } from '@/lib/admin-attention-cache.mjs';
 
 afterEach(() => {
   vi.unstubAllEnvs();

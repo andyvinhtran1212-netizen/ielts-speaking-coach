@@ -227,3 +227,7 @@ button.qz-res-chip { align-items: center; }
   .qz-shell .subpage-header__back { transition: none; }
   .qz-finishing .spinner { animation: none; }
 }
+
+/* D-427: Telex hint under typed vocabulary/quiz answers (same look as the exam rooms). */
+.lr-telex-hint { margin: 0; font-size: var(--av-fs-sm, 13px); line-height: 1.45; color: var(--av-text-primary); }
+.lr-telex-hint:not(:empty) { margin-top: var(--av-space-2, 8px); padding: var(--av-space-2, 8px) var(--av-space-3, 12px); border: 1px solid var(--av-border-default); border-left: 3px solid var(--av-warning); border-radius: var(--av-radius-md, 6px); background: var(--av-warning-soft); }

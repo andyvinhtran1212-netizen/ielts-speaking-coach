@@ -30,6 +30,7 @@ import '@/styles/av2/base.css';
 import { useEffect, useMemo, useState } from 'react';
 
 import { CreditsEmptyNotice } from '@/components/ui/result/credits-empty-notice';
+import { Task1LearnLinks } from '@/components/writing/task1-learn-links';
 import { ResultGradingSource } from '@/components/ui/result/result-grading-source';
 import { ResultNextSteps } from '@/components/ui/result/result-next-steps';
 import { ResultPendingReview } from '@/components/ui/result/result-pending-review';
@@ -38,7 +39,7 @@ import { useTodayNextLesson } from '@/components/ui/result/use-today-next-lesson
 import styles from '@/components/ui/result/result-sheet.module.css';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getBrowserJson } from '@/lib/browser-api';
-import { courseRenewHref, selectOnlineSkillCourse } from '@/lib/online-skill-course.mjs';
+import { courseRenewAction, onlineSkillRenewOrder, selectOnlineSkillCourse } from '@/lib/online-skill-course.mjs';
 import { normalizeSiteInfo, type SiteContact } from '@/lib/site-info-model.mjs';
 import {
   creditsEmpty,
@@ -61,6 +62,7 @@ type ReviewMode = 'ai_instant' | 'teacher_review' | null | undefined;
 type Renewal = {
   canRenew: boolean | null;
   renewHref?: string;
+  renewOrderHref?: string;
   renewCredits: number | null;
   contact: SiteContact | null;
 };
@@ -80,7 +82,24 @@ async function loadRenewal(signal: AbortSignal): Promise<Renewal> {
     readOrNull(() => getBrowserJson('/api/public/site-info', undefined, signal)),
   ]);
   const course = selectOnlineSkillCourse(courses, 'writing');
-  const href = course?.canRenew ? courseRenewHref(course, (path) => liveHref({ href: path, today: null })) : null;
+  // COURSE-RENEW-PENDING-ORDER-1: an open renewal order wins over can_renew.
+  // With no active Writing course (it has just expired), the order is read on
+  // its own, only when exactly one Writing course carries one.
+  const orderCode = course ? course.renewOrderCode : onlineSkillRenewOrder(courses, 'writing');
+  const resolve = (path: string) => liveHref({ href: path, today: null });
+  const action = orderCode
+    ? courseRenewAction({ renewOrderCode: orderCode, canRenew: false }, resolve)
+    : courseRenewAction(course, resolve);
+  if (orderCode) {
+    return {
+      // Order page not live: no single action to name, the generic line.
+      canRenew: action ? false : null,
+      renewOrderHref: action?.href,
+      renewCredits: null,
+      contact: site ? normalizeSiteInfo(site).contact : null,
+    };
+  }
+  const href = action?.kind === 'renew' ? action.href : null;
   // A renewable course whose renew page is not live (commerce off) has no
   // button to show: fall back to the generic line and /account.
   const canRenew = course ? (course.canRenew && !href ? null : course.canRenew) : null;
@@ -92,14 +111,15 @@ async function loadRenewal(signal: AbortSignal): Promise<Renewal> {
   };
 }
 
-export function WritingPendingV2({ essay }: { essay: any }) {
+export function WritingPendingV2({ essay, fromMyClass = false }: { essay: any; fromMyClass?: boolean }) {
   return (
-    <div className={`av2-root ${styles.embed}`} id="state-not-delivered">
+    <div className={`av2-root ${styles.embed} ${styles.embedPending}`} id="state-not-delivered">
       <ResultPendingReview
         status={String(essay?.status || '')}
         reviewMode={essay?.review_mode as ReviewMode}
         submittedAt={formatWritingDate(essay?.created_at)}
-        backHref="/writing/dashboard"
+        backHref={fromMyClass ? '/course/assigned' : '/writing/dashboard'}
+        backLabel={fromMyClass ? 'Lớp học của tôi' : undefined}
       />
     </div>
   );
@@ -171,12 +191,17 @@ export function WritingNextStepsV2({ hasAnnotations, essay }: { hasAnnotations: 
 
   const retryExtra = retryHref && (showEmpty || creditLine?.kind === 'count') ? (
     <>
-      <RetryCreditLine units={RETRY_CREDIT_UNITS.writing} balance={credits!.total} />
+      <RetryCreditLine
+        units={RETRY_CREDIT_UNITS.writing}
+        balance={creditLine?.total}
+        skillLabel={Number.isInteger(credits?.skillTotal) ? 'Writing' : null}
+      />
       {showEmpty ? (
         <CreditsEmptyNotice
           source={source}
           canRenew={renewal?.canRenew}
           renewHref={renewal?.renewHref}
+          renewOrderHref={renewal?.renewOrderHref}
           renewCredits={renewal?.renewCredits}
           contact={renewal?.contact}
           className={styles.credit}
@@ -192,6 +217,7 @@ export function WritingNextStepsV2({ hasAnnotations, essay }: { hasAnnotations: 
 
   return (
     <div className={`av2-root ${styles.embed} ${styles.embedNext}`}>
+      {essay?.task_type === 'task1_academic' ? <Task1LearnLinks className={styles.credit} /> : null}
       <ResultNextSteps exits={exits as any} retryExtra={retryExtra} />
     </div>
   );

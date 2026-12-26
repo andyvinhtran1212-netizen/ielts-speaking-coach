@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
+import { ActivityFeed } from '@/components/admin/activity-feed';
 import { getBrowserJson } from '@/lib/browser-api';
 import { REVIEW_QUEUE_HREF } from '@/lib/admin-incidents-model.mjs';
 import {
@@ -14,6 +15,7 @@ import {
   REPORT_TABS,
   activityReport,
   aiCostReport,
+  cellKind,
   csvFileName,
   footTrafficQuery,
   formatCell,
@@ -24,6 +26,7 @@ import {
   reportsHref,
   tabLabel,
   trafficReport,
+  type ReportActivityRow,
   type ReportTable,
   type ReportTile,
 } from '@/lib/admin-reports-model.mjs';
@@ -31,7 +34,16 @@ import {
 type Table = ReportTable;
 type Tile = ReportTile;
 type Missing = { id: string; title: string; reason: string };
-type Report = { tiles: Tile[]; tables: Table[]; missing: Missing[]; warning?: string | null; links: { label: string; href: string }[] };
+type Feed = { rows: ReportActivityRow[]; unavailable: boolean; rowsFailed: boolean; emailsFailed: boolean };
+type Report = {
+  tiles: Tile[];
+  tables: Table[];
+  missing: Missing[];
+  warning?: string | null;
+  links: { label: string; href: string }[];
+  /** Screen-only block after the tables; never part of the CSV. */
+  feed?: Feed;
+};
 type Load =
   | { kind: 'loading'; key: string }
   | { kind: 'error'; key: string }
@@ -57,7 +69,7 @@ async function loadReport(tab: string, range: number, signal: AbortSignal): Prom
     if (!out) return null;
     return {
       tiles: out.tiles,
-      tables: out.tables,
+      tables: [...out.tables, out.averages],
       missing: [
         { id: 'weekly', title: 'Hình 1 · Người hoạt động theo tuần', reason: 'chưa có nguồn số liệu theo tuần.' },
         ...(out.tables.some((t: Table) => t.id === 'cohorts') ? [] : [{ id: 'cohorts', title: 'Bảng 2 · Học viên theo lớp', reason: `${out.cohortsReason}.` }]),
@@ -67,7 +79,15 @@ async function loadReport(tab: string, range: number, signal: AbortSignal): Prom
         ['Bài Reading', '/admin/dashboard/reading-attempts'],
         ['Phiên Speaking', '/admin/speaking/sessions'],
         ['Bài Listening', '/admin/listening/attempts'],
+        // Item 418: every page the V2 frame files under Báo cáo › Hoạt động
+        // (admin-nav-registry context reports/activity), labelled by its title.
+        ['Báo cáo chép chính tả', '/admin/listening/dictation'],
+        ['Thống kê Từ vựng', '/admin/vocab/stats'],
+        ['Kết quả Quick-Check', '/admin/vocab/quiz-analytics'],
+        ['Đo lường thí điểm Từ vựng', '/admin/vocab/pilot-metrics'],
+        ['Thống kê sử dụng Grammar', '/admin/grammar/analytics'],
       ]),
+      feed: out.activity,
     };
   }
   if (tab === 'luu-luong') {
@@ -221,6 +241,8 @@ export function AdminReports() {
           </div>
         ) : null}
         {activeLoad.kind === 'ready' ? <ReportView report={activeLoad.report} /> : null}
+        {/* Item 434A: its own read beside /admin/ai-usage, so either source failing leaves the other on screen. */}
+        {state.tab === 'chi-phi-ai' ? <WritingRatingSummary /> : null}
       </section>
     </main>
   );
@@ -242,6 +264,7 @@ function ReportView({ report }: { report: Report }) {
           <p><strong>chưa có</strong> · {m.reason}</p>
         </section>
       ))}
+      {report.feed ? <FeedView feed={report.feed} /> : null}
       {report.links.length ? (
         <p className="rep-links">
           Xem chi tiết:{' '}
@@ -285,10 +308,10 @@ function TableView({ table }: { table: Table }) {
             {table.rows.map((row, r) => (
               <tr key={r}>
                 {row.map((cell, i) => {
-                  const kind = table.columns[i].kind;
+                  const kind = cellKind(table, r, i);
                   if (i === 0) return <th key={i} scope="row">{String(cell ?? '')}</th>;
                   const gap = cell == null;
-                  return <td key={i} className={gap ? 'is-missing' : undefined}>{gap ? 'không có dữ liệu' : formatCell(cell, kind)}</td>;
+                  return <td key={i} className={gap ? 'is-missing' : undefined}>{gap ? (table.missingText ?? 'không có dữ liệu') : formatCell(cell, kind)}</td>;
                 })}
               </tr>
             ))}
@@ -297,5 +320,132 @@ function TableView({ table }: { table: Table }) {
       </div>
       <p className="rep-source">{table.source}</p>
     </figure>
+  );
+}
+
+// Bảng 4 · Hoạt động gần đây: the overview's 20 newest rows, VN time, the V1
+// feed component and rules. Not exported to CSV (rows carry learner emails).
+function FeedView({ feed }: { feed: Feed }) {
+  return (
+    <section className="rep-figure rep-feed" aria-labelledby="rep-recent-activity">
+      <h2 id="rep-recent-activity">Bảng 4 · Hoạt động gần đây</h2>
+      <p className="rep-feed-caption">Tối đa 20 hoạt động mới nhất trong 30 ngày qua, giờ Việt Nam. Bảng này không có trong file CSV.</p>
+      {feed.rows.length && feed.rowsFailed ? (
+        <p className="rep-warning" role="note">Thiếu một phần: một nguồn bài làm không đọc được, bảng có thể thiếu hoạt động.</p>
+      ) : null}
+      {feed.rows.length && feed.emailsFailed ? (
+        <p className="rep-warning" role="note">Không đọc được email học viên: dòng hiện mã tài khoản thay cho email.</p>
+      ) : null}
+      <div className="activity-feed">
+        <ActivityFeed
+          data={feed.rows}
+          error={null}
+          unavailable={feed.unavailable}
+          timeZone="Asia/Ho_Chi_Minh"
+          linkFilter={liveAdminHref}
+        />
+      </div>
+      <p className="rep-source">Nguồn: tổng quan quản trị (/admin/overview), mọi tài khoản.</p>
+    </section>
+  );
+}
+
+// Item 434A (ADMIN-WRITING-RATING-SUMMARY-CARD-1): average admin star rating of
+// Writing grades per grading model. Read independently of /admin/ai-usage and
+// never joined to it by model name (the two logs may spell models differently).
+// The route reads one PostgREST response without paging, so counts may be cut
+// off: the table says coverage is unconfirmed and is not for comparing models
+// until the backend part (434B) pages the read. `n` counts rated grading runs
+// (one per essay feedback version), not distinct essays. An empty list can
+// still mean an unreadable ratings table until the route answers 503 for that.
+const RATING_LOW_SAMPLE = 10;
+type RatingRow = { model: string; n: number; avg: number | null };
+type RatingLoad = { kind: 'loading' } | { kind: 'error' } | { kind: 'ready'; rows: RatingRow[] };
+
+function ratingRows(payload: unknown): RatingRow[] | null {
+  if (!Array.isArray(payload)) return null;
+  const rows: RatingRow[] = [];
+  for (const item of payload) {
+    if (!item || typeof item !== 'object') return null;
+    const { grading_model: model, n, avg_rating: avg } = item as Record<string, unknown>;
+    if (typeof model !== 'string' || typeof n !== 'number' || !Number.isFinite(n) || n < 0) return null;
+    if (avg != null && (typeof avg !== 'number' || !Number.isFinite(avg))) return null;
+    rows.push({ model, n, avg: avg == null ? null : avg });
+  }
+  return rows.sort((a, b) => b.n - a.n || a.model.localeCompare(b.model));
+}
+
+function stars(value: number) {
+  return value.toLocaleString('vi-VN', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+
+function WritingRatingSummary() {
+  const [load, setLoad] = useState<RatingLoad>({ kind: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoad({ kind: 'loading' });
+    (async () => {
+      try {
+        const rows = ratingRows(await getBrowserJson('/admin/writing/grade-ratings/summary', undefined, controller.signal));
+        if (controller.signal.aborted) return;
+        if (!rows) console.warn('[admin-reports] foreign shape', 'grade-ratings');
+        setLoad(rows ? { kind: 'ready', rows } : { kind: 'error' });
+      } catch (caught) {
+        if (controller.signal.aborted) return;
+        console.warn('[admin-reports] load failed', 'grade-ratings', caught);
+        setLoad({ kind: 'error' });
+      }
+    })();
+    return () => controller.abort();
+  }, [attempt]);
+
+  return (
+    <section className="rep-figure" aria-labelledby="rep-writing-ratings">
+      <h2 id="rep-writing-ratings">Sao trung bình theo model chấm Writing</h2>
+      <p className="rep-feed-caption">Đánh giá 1–5 sao của admin cho các lượt chấm Writing. Bảng này không có trong file CSV.</p>
+      <p className="rep-warning">
+        Chưa xác nhận đủ dữ liệu: bảng hiện chỉ đọc một trang kết quả, nên số lượt và sao TB có thể thiếu. Chưa dùng bảng này để so model.
+      </p>
+      {load.kind === 'loading' ? <p className="rep-muted" role="status">Đang tải đánh giá…</p> : null}
+      {load.kind === 'error' ? (
+        <div className="rep-error" role="alert">
+          <p>Chưa đọc được bảng đánh giá</p>
+          <div className="rep-actions">
+            <button type="button" onClick={() => setAttempt((n) => n + 1)}>Thử lại</button>
+          </div>
+        </div>
+      ) : null}
+      {load.kind === 'ready' && !load.rows.length ? (
+        <p className="rep-muted">Chưa có đánh giá nào, hoặc chưa đọc được bảng đánh giá.</p>
+      ) : null}
+      {load.kind === 'ready' && load.rows.length ? (
+        <div className="rep-table-wrap">
+          <table className="rep-table">
+            <thead>
+              <tr><th scope="col">Model</th><th scope="col">Lượt chấm được đánh giá</th><th scope="col">Sao TB</th></tr>
+            </thead>
+            <tbody>
+              {load.rows.map((row) => (
+                <tr key={row.model}>
+                  <th scope="row">{row.model}</th>
+                  <td>{row.n.toLocaleString('vi-VN')}</td>
+                  <td>
+                    {row.avg == null ? 'không có dữ liệu' : stars(row.avg)}
+                    {row.n < RATING_LOW_SAMPLE ? <span className="rep-low-sample"> · ít mẫu</span> : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      <p className="rep-source">
+        Nguồn: /admin/writing/grade-ratings/summary. Model ghi theo lúc chấm; lượt cũ thiếu tên model được ghi là gemini-2.5-pro.
+        Mỗi lượt chấm (một phiên bản nhận xét của một bài) tính một lần; bài chấm lại có thể được tính nhiều lượt.
+        Dưới {RATING_LOW_SAMPLE} lượt thì sao TB dao động nhiều.
+      </p>
+    </section>
   );
 }

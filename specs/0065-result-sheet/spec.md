@@ -116,11 +116,13 @@ Yêu cầu chấm lại Writing hiện là một ô chữ 50–500 ký tự, xư
   - `scope = 'not_sampled'`: hiện câu máy chủ trả, không hiện band phát âm cho câu đó.
 
   Khi trường này chưa có thì không hiện dòng. Bản ghi đã quá hạn giữ thì vẫn hiện dòng chữ nhưng ẩn nút nghe.
-- **FR-058:** Dòng lượt ở lối "Làm lại": "sẽ dùng <k> lượt chấm AI. Bạn còn X lượt, Writing và Speaking dùng chung." Đơn vị theo G04:
+- **FR-058:** Dòng lượt ở lối "Làm lại": "sẽ dùng <k> lượt chấm AI. Bạn còn X lượt chấm Writing." (tên kỹ năng theo phiếu; thiếu số riêng của kỹ năng thì "Bạn còn X lượt."). Đơn vị theo G04:
   - Writing: 1 bài = 1.
   - Speaking: 1 bài Part 2, hoặc 1 cụm Part 1/Part 3 = 1.
   - Full test Speaking = 3.
   - Full test Writing = 2.
+
+  Ghi chú (mục 447, D-509): lượt chỉ dùng cho kỹ năng có trong khoá đã cấp lượt, theo Điều khoản 3.1. Vì vậy X là số lượt dùng được cho kỹ năng của phiếu, và dòng không nói Writing và Speaking dùng chung.
 
   X lấy từ số dư của G04. Học viên lớp dùng mã cũ không đo lượt thì không hiện dòng. Số dư lỗi thì không hiện dòng và không đoán số.
 

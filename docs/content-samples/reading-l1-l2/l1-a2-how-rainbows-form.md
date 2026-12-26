@@ -102,7 +102,7 @@ questions:
     answer: "B"
     alternatives: []
     skill_tag: detail
-    explanation: "Đáp án B đúng vì đoạn 3 nêu rõ ''The sun must be behind you'' (mặt trời ở phía sau bạn). A (right above your head) sai, ngoài phạm vi bài (out-of-scope), bài không nói mặt trời ở trên đỉnh đầu. C (in front of you) là bẫy đảo ngược (reversed): bài nói mưa mới ở phía trước, còn mặt trời ở phía sau. D (below the ground) phi lý và không hề được nhắc đến (out-of-scope)."
+    explanation: "Đáp án B đúng vì đoạn 3 nêu rõ 'The sun must be behind you' (mặt trời ở phía sau bạn). A (right above your head) sai, ngoài phạm vi bài, bài không nói mặt trời ở trên đỉnh đầu. C (in front of you) là bẫy đảo ngược: bài nói mưa mới ở phía trước, còn mặt trời ở phía sau. D (below the ground) phi lý và không hề được nhắc đến."
   - q_num: 5
     question_type: true_false_not_given
     prompt: "Rainbows last for many hours."

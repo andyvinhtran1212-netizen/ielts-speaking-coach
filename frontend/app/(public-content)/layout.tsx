@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next';
-import type { ReactNode } from 'react';
+import { Suspense, type ReactNode } from 'react';
 
 import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
@@ -7,6 +7,7 @@ import { av2FontClass } from '@/styles/av2/fonts';
 import { BodyClassBridge } from '@/components/body-class-bridge';
 import { NextPageViewBeacon } from '@/components/next-page-view-beacon';
 import { SupabaseRuntimeBoundary } from '@/components/supabase-runtime-boundary';
+import { SiteOperatorFooterSlot } from '@/components/ui/shell/site-operator-footer-slot';
 import { AV2_VIEWPORT } from '@/components/ui/theme-color';
 import { ThemeScript } from '@/components/ui/theme-script';
 
@@ -39,7 +40,7 @@ export default function PublicContentLayout({ children }: { children: ReactNode 
         <NextPageViewBeacon />
       </SupabaseRuntimeBoundary>
       <div className={`av2-root ${av2FontClass}`}>
-        <LibraryFrame>
+        <LibraryFrame operatorSlot={<Suspense fallback={null}><SiteOperatorFooterSlot /></Suspense>}>
           <PublicRedirectNotice />
           {children}
         </LibraryFrame>

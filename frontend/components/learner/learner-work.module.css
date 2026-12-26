@@ -1,0 +1,54 @@
+/* Pieces of the v2 pages where the learner answers (NguPhapHocVien, BaiTap…)
+   beyond `learner-page.module.css`. Tokens only. */
+
+.narrow { max-width: 76ch; }
+.form { display: grid; gap: var(--av2-space-9); max-width: 76ch; }
+
+.question {
+  display: grid;
+  gap: var(--av2-space-6);
+  min-width: 0;
+  padding: var(--av2-space-8) 0;
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+  overflow-wrap: anywhere;
+}
+.question:focus { outline: none; }
+.question:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
+.question legend { font-size: var(--av2-fs-18); line-height: 1.5; }
+
+.facts { margin: 0; display: grid; }
+.fact {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) 2fr;
+  gap: var(--av2-space-6);
+  padding: var(--av2-space-4) 0;
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+}
+.fact dt { font-weight: var(--av2-fw-strong); }
+.fact dd { margin: 0; color: var(--av2-muted); }
+
+.sample {
+  display: block;
+  padding-left: var(--av2-space-6);
+  border-left: 2px solid var(--av2-rule);
+  font-family: var(--av2-font-serif);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+/* Sanitised Markdown from the server (lesson notes, prompts, corrections). */
+.markdown { min-width: 0; max-width: 76ch; overflow-wrap: anywhere; line-height: var(--av2-lh-body); }
+.markdown :where(p, ul, ol, blockquote, table, pre) { margin: 0 0 var(--av2-space-6); }
+.markdown :where(p, ul, ol):last-child { margin-bottom: 0; }
+.markdown ul { list-style: disc; padding-left: var(--av2-space-8); }
+.markdown ol { list-style: decimal; padding-left: var(--av2-space-8); }
+.markdown :where(h1, h2, h3, h4) { margin: var(--av2-space-8) 0 var(--av2-space-4); font-size: var(--av2-fs-18); line-height: 1.35; }
+.markdown h1 { font-size: var(--av2-fs-20); }
+.markdown blockquote { padding-left: var(--av2-space-6); border-left: 2px solid var(--av2-rule); color: var(--av2-muted); }
+.markdown table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: var(--av2-fs-15); }
+.markdown :where(th, td) { padding: var(--av2-space-3) var(--av2-space-5); border: var(--av2-rule-w) solid var(--av2-rule); text-align: left; vertical-align: top; }
+.markdown pre { max-width: 100%; overflow-x: auto; }
+
+@media (max-width: 767px) {
+  .fact { grid-template-columns: minmax(0, 1fr); gap: var(--av2-space-1); }
+}

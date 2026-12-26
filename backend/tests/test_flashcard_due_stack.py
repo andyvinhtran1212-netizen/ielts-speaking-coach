@@ -121,39 +121,39 @@ def _setup(monkeypatch, *, enabled: bool = True):
 
     tables = {
         "user_vocabulary": [
-            {"id": "v-due-2", "headword": "mitigate", "source_type": "manual",
+            {"id": "v-due-2", "user_id": "learner-1", "headword": "mitigate", "source_type": "manual",
              "is_archived": False, "is_skipped": False, "is_pending": False, "created_at": t_oldest},
-            {"id": "v-due-1", "headword": "alleviate", "source_type": "used_well",
+            {"id": "v-due-1", "user_id": "learner-1", "headword": "alleviate", "source_type": "used_well",
              "is_archived": False, "is_skipped": False, "is_pending": False, "created_at": t_newer},
-            {"id": "v-future", "headword": "futureword", "source_type": "manual",
+            {"id": "v-future", "user_id": "learner-1", "headword": "futureword", "source_type": "manual",
              "is_archived": False, "is_skipped": False, "is_pending": False, "created_at": t_newer},
-            {"id": "v-archived", "headword": "archived", "source_type": "manual",
+            {"id": "v-archived", "user_id": "learner-1", "headword": "archived", "source_type": "manual",
              "is_archived": True, "is_skipped": False, "is_pending": False, "created_at": t_oldest},
-            {"id": "v-skipped", "headword": "skipped", "source_type": "manual",
+            {"id": "v-skipped", "user_id": "learner-1", "headword": "skipped", "source_type": "manual",
              "is_archived": False, "is_skipped": True, "is_pending": False, "created_at": t_oldest},
-            {"id": "v-pending", "headword": "pending", "source_type": "manual",
+            {"id": "v-pending", "user_id": "learner-1", "headword": "pending", "source_type": "manual",
              "is_archived": False, "is_skipped": False, "is_pending": True, "created_at": t_oldest},
-            {"id": "v-needs-rev", "headword": "grammarerr", "source_type": "needs_review",
+            {"id": "v-needs-rev", "user_id": "learner-1", "headword": "grammarerr", "source_type": "needs_review",
              "is_archived": False, "is_skipped": False, "is_pending": False, "created_at": t_oldest},
-            {"id": "v-lapse-only", "headword": "struggled", "source_type": "manual",
+            {"id": "v-lapse-only", "user_id": "learner-1", "headword": "struggled", "source_type": "manual",
              "is_archived": False, "is_skipped": False, "is_pending": False, "created_at": t_oldest},
         ],
         "flashcard_reviews": [
-            {"id": "r1", "vocabulary_id": "v-due-2", "next_review_at": t_newer,
+            {"id": "r1", "user_id": "learner-1", "vocabulary_id": "v-due-2", "next_review_at": t_newer,
              "interval_days": 1, "ease_factor": 2.5, "review_count": 1, "lapse_count": 0},
-            {"id": "r2", "vocabulary_id": "v-due-1", "next_review_at": t_oldest,
+            {"id": "r2", "user_id": "learner-1", "vocabulary_id": "v-due-1", "next_review_at": t_oldest,
              "interval_days": 0, "ease_factor": 2.3, "review_count": 2, "lapse_count": 0},
-            {"id": "r3", "vocabulary_id": "v-future", "next_review_at": t_future,
+            {"id": "r3", "user_id": "learner-1", "vocabulary_id": "v-future", "next_review_at": t_future,
              "interval_days": 4, "ease_factor": 2.5, "review_count": 1, "lapse_count": 0},
-            {"id": "r4", "vocabulary_id": "v-archived", "next_review_at": t_oldest,
+            {"id": "r4", "user_id": "learner-1", "vocabulary_id": "v-archived", "next_review_at": t_oldest,
              "interval_days": 0, "ease_factor": 2.5, "review_count": 1, "lapse_count": 0},
-            {"id": "r5", "vocabulary_id": "v-skipped", "next_review_at": t_oldest,
+            {"id": "r5", "user_id": "learner-1", "vocabulary_id": "v-skipped", "next_review_at": t_oldest,
              "interval_days": 0, "ease_factor": 2.5, "review_count": 1, "lapse_count": 0},
-            {"id": "r6", "vocabulary_id": "v-pending", "next_review_at": t_oldest,
+            {"id": "r6", "user_id": "learner-1", "vocabulary_id": "v-pending", "next_review_at": t_oldest,
              "interval_days": 0, "ease_factor": 2.5, "review_count": 1, "lapse_count": 0},
-            {"id": "r7", "vocabulary_id": "v-needs-rev", "next_review_at": t_oldest,
+            {"id": "r7", "user_id": "learner-1", "vocabulary_id": "v-needs-rev", "next_review_at": t_oldest,
              "interval_days": 0, "ease_factor": 2.5, "review_count": 1, "lapse_count": 0},
-            {"id": "r8", "vocabulary_id": "v-lapse-only", "next_review_at": t_future,
+            {"id": "r8", "user_id": "learner-1", "vocabulary_id": "v-lapse-only", "next_review_at": t_future,
              "interval_days": 3, "ease_factor": 2.1, "review_count": 3, "lapse_count": 2},
         ],
         "flashcard_stacks": [],
@@ -237,6 +237,7 @@ def test_auto_due_count_matches_cards_over_100_ineligible_rows(monkeypatch):
         source_type = "needs_review" if 75 <= idx < 105 else "manual"
         vocab_rows.append({
             "id": vid,
+            "user_id": "learner-1",
             "headword": f"word{idx}",
             "source_type": source_type,
             "is_archived": is_archived,
@@ -246,6 +247,7 @@ def test_auto_due_count_matches_cards_over_100_ineligible_rows(monkeypatch):
         })
         review_rows.append({
             "id": f"r-{idx:03d}",
+            "user_id": "learner-1",
             "vocabulary_id": vid,
             "next_review_at": ts,
             "interval_days": 1,
@@ -280,6 +282,7 @@ def test_auto_due_paginates_past_1000_ineligible_reviews_and_chunks_vocab_ids(mo
         ts = (base_ts + timedelta(minutes=idx)).isoformat()
         vocab_rows.append({
             "id": vid,
+            "user_id": "learner-1",
             "headword": f"word{idx}",
             "source_type": "needs_review" if idx < 1000 and idx % 3 == 2 else "manual",
             "is_archived": idx < 1000 and idx % 3 == 0,
@@ -289,6 +292,7 @@ def test_auto_due_paginates_past_1000_ineligible_reviews_and_chunks_vocab_ids(mo
         })
         review_rows.append({
             "id": f"r-{idx:04d}",
+            "user_id": "learner-1",
             "vocabulary_id": vid,
             "next_review_at": ts,
             "interval_days": 1,

@@ -147,6 +147,7 @@ function forgetLoginNext() {
 async function discardSignedOutSession(client: SupabaseClient) {
   try { await client.auth.signOut(); } catch { /* purged below */ }
   clearPersistedAuthSession();
+  clearWritingLocalDrafts();
   forgetSignedOutSession();
 }
 

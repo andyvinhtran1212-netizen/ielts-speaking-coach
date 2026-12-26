@@ -13,7 +13,7 @@ import {
   type SiteInfo,
 } from '@/lib/site-info-model.mjs';
 
-export type { ContactRow, SiteContact, SiteEnroll, SiteInfo } from '@/lib/site-info-model.mjs';
+export type { ContactRow, OperatorRow, SiteContact, SiteEnroll, SiteInfo, SiteOperator } from '@/lib/site-info-model.mjs';
 
 export const getSiteInfo = cache(async (): Promise<SiteInfo> => {
   try {
