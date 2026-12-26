@@ -1,0 +1,5 @@
+# Tasks — `CONTENTVERSIONS-0109` (`Mục 727 · D-863, D-873`)
+
+- [ ] **T001 (V1 — migration `521`, vùng đỏ khi áp DB):** Tạo `backend/migrations/521_content_versions.sql`, `backend/migrations/rollback/521_content_versions.sql`, cập nhật sổ migration (`register.tsv`, `forward-policy.tsv`, `README.md`) và test Postgres `backend/tests/test_migration_521_content_versions.py` (bao gồm `payload.solution` theo `D-895`). Không áp DB khi merge.
+- [ ] **T002 (V2 — import/replace qua RPC, vùng xanh, sau khi V1 đã áp staging):** Chuyển đường nhập/thay Reading và Listening sang gọi `fn_replace_content_version(...)` và ghi `content_change_log` cho sửa nhỏ / sửa đáp án sai (FR-001..FR-004, FR-006..FR-010); giữ hành vi `409` của mục `730`. Kiểm tra mọi nơi chấm/chữa Reading có tra đề theo `test_id` chữ hay không.
+- [ ] **T003 (V3 — thẻ Lịch sử & lọc danh sách, vùng xanh, sau V2):** Thêm thẻ `"Lịch sử"` chỉ đọc + nút `"Dùng lại bản này"` (FR-011), và lọc bỏ vai `old`/`exam_copy` trong `list_exam_content` (`backend/services/exam_content_service.py:346`) cùng mọi danh sách/bộ chọn đề (FR-013, giữ đề chưa có dòng `content_versions`).
