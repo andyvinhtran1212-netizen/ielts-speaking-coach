@@ -1554,3 +1554,10 @@ The gate of `review_reading_test_attempt` moved, unchanged, into `_require_readi
 | Existing check | Disposition |
 |---|---|
 | `frontend/tests/practice-exam-room-events.test.mjs`: the boot source contains `examRoomEnabled(` once | Retired: the boot now also reads the flag before the first paint, to hide the site menu. `frontend/tests/react/practice-session-reentry.test.tsx` renders the page with the flag on and off and checks the `examRoomMode` value that the player receives |
+## SPEAKING-FINISH-FAIL-1 (D-1525, item 1167) — "Hoàn thành" is checked by running the page
+
+| Existing check | Disposition |
+|---|---|
+| `frontend/tests/practice-exam-room-tab.test.mjs`: `finishSession` source contains `_roomAwaitCompletion(_completeSpeakingSession(sessionId))` | Retired: `frontend/tests/speaking-finish-confirm-1167.test.mjs` checks that the room refuses a hand-over while the request is out |
+| `frontend/tests/practice-exam-room-boxes.test.mjs`: `finishSession` goes to the result after a 500, and after a 401 with the room off | Intentionally flipped: the page stays with the retry. The room's sign-in box after a 401 moved, unchanged, to the same new file |
+| `frontend/tests/speaking-session-result-native-route.test.mjs`: `practice.js` contains the text of `_singleSessionResultUrl` and calls it four times | Retired: the new file checks both addresses it can open, `/result?id=…` in the Next page and `/pages/result.html?id=…` without it |
