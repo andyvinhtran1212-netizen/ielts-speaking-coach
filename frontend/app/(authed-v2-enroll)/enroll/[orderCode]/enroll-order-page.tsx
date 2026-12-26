@@ -62,6 +62,7 @@ const ORDERS = resolve('/account/orders') ?? '/account/orders';
 type ApiError = { status?: number; detail?: { error_code?: string } | string };
 const statusOf = (e: unknown) => (e && typeof e === 'object' ? (e as ApiError).status ?? null : null);
 const MOVED_ON = 'Đơn đăng ký này vừa đổi trạng thái. Trang đã cập nhật.';
+const MOVED_ON_UNREAD = 'Đơn vừa đổi trạng thái nhưng trang chưa tải lại được. Bạn tải lại trang nhé.';
 const codeOf = (e: unknown) => {
   const detail = e && typeof e === 'object' ? (e as ApiError).detail : null;
   return detail && typeof detail === 'object' ? detail.error_code ?? null : null;
@@ -212,11 +213,13 @@ function OrderContent({
   // bank app, and meanwhile the order can be confirmed or expire. Coming back to
   // the tab reads it once. Screen 2 left open also reads when `payBy` passes and
   // once more after the server has closed overdue orders (item 951). An expired
-  // order is read on coming back too: admin can still confirm it.
+  // order is read on coming back too: admin can still confirm it. So is one that
+  // needs more money (item 1041), but only once its 20 s polling has run out: a
+  // learner back from the bank app must not be told to pay a shortfall already settled.
   const orderStatus = order?.status ?? null;
   const payBy = orderStatus === 'awaiting_transfer' ? order?.payBy ?? null : null;
   const lastReturnRead = useRef(-Infinity);
-  const rereads = (orderStatus === 'awaiting_transfer' || orderStatus === 'expired') && !busy;
+  const rereads = (orderStatus === 'awaiting_transfer' || orderStatus === 'expired' || orderStatus === 'needs_info') && !busy;
   useEffect(() => {
     if (!rereads) return undefined;
     let pending: AbortController | undefined;
@@ -235,6 +238,8 @@ function OrderContent({
       }
     };
     const onVisible = () => {
+      // Until the limit the polling effect answers a return by itself.
+      if (orderStatus === 'needs_info' && Date.now() - opened.current < POLL_LIMIT_MS) return;
       if (document.visibilityState !== 'visible' || Date.now() - lastReturnRead.current < RETURN_READ_GAP_MS) return;
       lastReturnRead.current = Date.now();
       void reread();
@@ -292,7 +297,7 @@ function OrderContent({
         if (signal.aborted) return false;
         acted.current = !!latest && latest !== 'missing';
         show(latest, true);
-        setMessage({ kind: 'warning', text: MOVED_ON });
+        setMessage({ kind: 'warning', text: latest ? MOVED_ON : MOVED_ON_UNREAD });
       } else if (codeOf(error) === 'invalid_note') {
         setMessage({ kind: 'error', text: 'Ghi chú cần ít nhất 3 ký tự.' });
       } else {
@@ -471,6 +476,22 @@ function CopyRow({ label, shown, raw, statusId }: { label: string; shown: string
   );
 }
 
+/** The account rows with the amount to send: the tuition on screen 2, the shortfall in `NeedsInfo`. */
+function TransferRows({ transfer: t, amount, amountLabel }: {
+  transfer: NonNullable<EnrollOrder['transfer']>; amount: number; amountLabel: string;
+}) {
+  const base = useId();
+  return (
+    <dl className={styles.copyList}>
+      {t.bankName ? <CopyRow label="Ngân hàng" shown={t.bankName} statusId={`${base}-bank`} /> : null}
+      <CopyRow label="Số tài khoản" shown={t.accountNo} raw={rawAccountNo(t.accountNo)} statusId={`${base}-acct`} />
+      {t.accountName ? <CopyRow label="Chủ tài khoản" shown={t.accountName} statusId={`${base}-name`} /> : null}
+      <CopyRow label={amountLabel} shown={vnd(amount) ?? String(amount)} raw={rawAmount(amount)} statusId={`${base}-amount`} />
+      <CopyRow label="Nội dung" shown={t.memo} raw={t.memo} statusId={`${base}-memo`} />
+    </dl>
+  );
+}
+
 function ManualTransfer({ order }: { order: EnrollOrder }) {
   const base = useId();
   const t = order.transfer;
@@ -484,13 +505,7 @@ function ManualTransfer({ order }: { order: EnrollOrder }) {
   return (
     <section className={styles.block} aria-labelledby={`${base}-manual`}>
       <h2 id={`${base}-manual`} className={styles.blockTitle}>Chuyển khoản theo thông tin này</h2>
-      <dl className={styles.copyList}>
-        {t.bankName ? <CopyRow label="Ngân hàng" shown={t.bankName} statusId={`${base}-bank`} /> : null}
-        <CopyRow label="Số tài khoản" shown={t.accountNo} raw={rawAccountNo(t.accountNo)} statusId={`${base}-acct`} />
-        {t.accountName ? <CopyRow label="Chủ tài khoản" shown={t.accountName} statusId={`${base}-name`} /> : null}
-        <CopyRow label="Số tiền" shown={vnd(t.amount) ?? String(t.amount)} raw={rawAmount(t.amount)} statusId={`${base}-amount`} />
-        <CopyRow label="Nội dung" shown={t.memo} raw={t.memo} statusId={`${base}-memo`} />
-      </dl>
+      <TransferRows transfer={t} amount={t.amount} amountLabel="Số tiền" />
       <div className={styles.rules}>
         <p className={styles.rule}>Ghi đúng nội dung chuyển khoản: {t.memo}</p>
         <p>Mã đơn là cách duy nhất để biết khoản tiền này của bạn. Không thêm tên khoá, không viết tắt.</p>
@@ -579,6 +594,27 @@ function TransferScreen({ order, email, busy, onReport, onCancel }: {
   );
 }
 
+/**
+ * ORDER-UNDERPAID-NO-ACCOUNT-1 (item 1041): where to send the missing part.
+ * `transfer.amount` and the server's QR always carry the full tuition, so
+ * neither is used here.
+ */
+function ShortfallTransfer({ order, missing, sent }: { order: EnrollOrder; missing: number; sent: boolean }) {
+  const titleId = useId();
+  const t = order.transfer;
+  if (!t) {
+    return <p>Chưa có thông tin tài khoản nhận trên trang này. Bạn hỏi chúng tôi ở phần hỗ trợ bên dưới trước khi chuyển.</p>;
+  }
+  return (
+    <section aria-labelledby={titleId}>
+      <h3 id={titleId} className={styles.subTitle}>Chuyển phần còn thiếu theo thông tin này</h3>
+      <TransferRows transfer={t} amount={missing} amountLabel="Số tiền còn thiếu" />
+      <p className={styles.rule}>Ghi đúng nội dung chuyển khoản: {t.memo}.</p>
+      {sent ? null : <p>Đã chuyển phần này rồi thì đừng chuyển lại, bấm &ldquo;Tôi đã bổ sung&rdquo; bên dưới.</p>}
+    </section>
+  );
+}
+
 /** Screen 6 inside screen 3: the real numbers and what to do (FR-037). */
 function NeedsInfo({ order, email, busy, onSupplement }: {
   order: EnrollOrder; email: string | null; busy: string | null; onSupplement: (note: string) => Promise<boolean>;
@@ -601,6 +637,7 @@ function NeedsInfo({ order, email, busy, onSupplement }: {
       <>
         <p>Đã nhận {vnd(short.received)}, đơn cần {vnd(short.tuition)}, còn thiếu <strong>{vnd(short.missing)}</strong>.</p>
         <p>Chuyển thêm phần còn thiếu với cùng nội dung {order.code}{until ? ` trước ${until}` : ''}; khoá mở khi đủ.</p>
+        <ShortfallTransfer order={order} missing={short.missing} sent={sent} />
       </>
     );
   } else if (order.infoKind === 'not_found') {
