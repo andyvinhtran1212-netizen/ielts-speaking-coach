@@ -3,7 +3,7 @@
 // the short-essay box before the submit box, one submit, recovery question,
 // and the close box that never promises a copy it could not read back.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createWritingRoomController, type RoomHost } from '@/app/(authed-writing)/writing/dashboard/writing-exam-room-controller';
 import { WritingExamRoom } from '@/app/(authed-writing)/writing/dashboard/writing-exam-room';
@@ -778,4 +778,81 @@ it('551: Back out of the page right after typing keeps that text on this machine
   pageGone = true;
   controller.dispose();
   expect(readWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A })?.text).toBe('Bản đã lưu. Chữ vừa gõ.');
+});
+
+describe('1119: a confirmed essay is never reported as unsaved', () => {
+  const timed = (seconds: number) => ({ is_timed: true, time_limit_minutes: 40, time_remaining_seconds: seconds, is_expired: false });
+  const unsavedWords = () => /Chưa lưu được/.test(document.body.textContent || '');
+  const settle = (ms: number) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+  const saved = () => readWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A });
+  const fail503 = () => Object.assign(new Error('x'), { status: 503 });
+
+  async function typeWithSavesFailing() {
+    api.patchWith.mockRejectedValue(fail503());
+    const controller = setup({ data: base('Bài cũ.', timed(600)) });
+    await writable();
+    fireEvent.change(area(), { target: { value: 'Bài vừa sửa.' } });
+    await act(async () => { controller.saveNow(); });
+    await waitFor(() => expect(unsavedWords()).toBe(true));
+    return controller;
+  }
+  async function submitAfterFailedSave() {
+    const controller = await typeWithSavesFailing();
+    await act(async () => { await controller.submit(); });
+    await waitFor(() => expect(controller.getSnapshot().outcome).toBe('confirmed'));
+    return controller;
+  }
+
+  it('the warning of an earlier failed save goes away', async () => {
+    const controller = await submitAfterFailedSave();
+    await settle(300);
+    expect(controller.getSnapshot().save).toBe('idle');
+    expect(unsavedWords()).toBe(false);
+  });
+
+  it('it does not come back when the network blinks', async () => {
+    const controller = await submitAfterFailedSave();
+    const calls = api.patchWith.mock.calls.length;
+    await act(async () => { window.dispatchEvent(new Event('offline')); });
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    await settle(300);
+    expect(controller.getSnapshot().save).toBe('idle');
+    expect(unsavedWords()).toBe(false);
+    expect(api.patchWith.mock.calls.length).toBe(calls);
+  });
+
+  it('leaving the page keeps no copy of it', async () => {
+    await submitAfterFailedSave();
+    expect(saved()).toBeNull();
+    await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+    expect(saved()).toBeNull();
+  });
+
+  it.each([['fails', true], ['succeeds', false]])('a save still on its way when time ran out %s after the confirm: nothing shown', async (_name, fails) => {
+    let answer: () => void = () => {};
+    api.patchWith.mockImplementation(() => new Promise((resolve, reject) => {
+      answer = () => { if (fails) reject(fail503()); else resolve({ assignment_id: A }); };
+    }));
+    const controller = setup({ data: base('Bài cũ.', timed(2)) });
+    await writable();
+    fireEvent.change(area(), { target: { value: 'Bài vừa sửa.' } });
+    await act(async () => { controller.saveNow(); });
+    await waitFor(() => expect(controller.getSnapshot().outcome).toBe('confirmed'), { timeout: 8000 });
+    await act(async () => { answer(); });
+    await settle(300);
+    expect(document.body.textContent).not.toMatch(/Đang lưu|Chưa lưu được/);
+  }, 15000);
+
+  it('an essay the server has not confirmed keeps the warning, the retry and the copy', async () => {
+    api.postWith.mockRejectedValue(new Error('network'));
+    const controller = await typeWithSavesFailing();
+    await act(async () => { await controller.submit(); });
+    expect(controller.getSnapshot().outcome).not.toBe('confirmed');
+    const calls = api.patchWith.mock.calls.length;
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    await waitFor(() => expect(api.patchWith.mock.calls.length).toBeGreaterThan(calls));
+    await waitFor(() => expect(unsavedWords()).toBe(true));
+    await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+    expect(saved()?.text).toBe('Bài vừa sửa.');
+  });
 });
