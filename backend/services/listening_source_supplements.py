@@ -1,15 +1,14 @@
 """Unscored source questions, bound to the already reviewed native presentation."""
 from functools import lru_cache
-import json
-from pathlib import Path
 from fastapi import HTTPException
 from models.listening_source_collection import SourceSupplementalQuestion
+from services import private_content
 
-CONTENT = Path(__file__).resolve().parents[1] / 'content/listening/80-days-supplements-v1.json'
+CONTENT = 'listening/80-days-supplements-v1.json'
 
 @lru_cache(maxsize=1)
 def catalog():
-    data = json.loads(CONTENT.read_text(encoding='utf-8'))
+    data = private_content.store.read_json(CONTENT)
     if data.get('schema') != '80-days-supplements/1' or [row['day'] for row in data['days']] != list(range(1,81)):
         raise ValueError('Invalid supplemental source inventory')
     return data

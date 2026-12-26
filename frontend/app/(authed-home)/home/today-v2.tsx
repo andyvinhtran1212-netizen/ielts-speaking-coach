@@ -49,6 +49,7 @@ import {
   hasAssignedWork,
   hasClassCredits,
   lessonActionCopy,
+  mergeToday,
   minutesCopy,
   noCourseLead,
   normalizeToday,
@@ -59,6 +60,8 @@ import {
   vnDateCopy,
 } from '@/lib/today-v2-model.mjs';
 import { getBrowserJson, postBrowserJsonAt } from '@/lib/browser-api';
+import { readSnapshot, saveSnapshot } from '@/lib/learner-snapshot';
+import { noteRead, useTabRefresh } from '@/lib/use-tab-refresh';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { av2FontClass } from '@/styles/av2/fonts';
 
@@ -283,25 +286,36 @@ function bottomBarHeight(at: Element, phone: boolean): number {
   return Number.parseFloat(getComputedStyle(at).getPropertyValue('--av2-bottombar-h')) || 0;
 }
 
-function NewResults({ today, onSeen }: { today: Today; onSeen: () => void }) {
+function NewResults({ today, watch, onSeen }: { today: Today; watch: string | null; onSeen: () => void }) {
   const shown = !today.degraded.has('new_results') && today.newResults.length > 0;
-  const lastRow = useRef<HTMLLIElement>(null);
+  const watchedRow = useRef<HTMLLIElement>(null);
   const phone = usePhone();
-  // Seen means the last row was on screen: below the first screen, results the
-  // learner never scrolled to must come back next time.
+  // Seen means the last row not seen yet was on screen: below the first screen,
+  // results the learner never scrolled to must come back next time. Nothing is
+  // seen in a hidden tab, so the watch starts again when the tab is shown.
   useEffect(() => {
-    const row = lastRow.current;
+    const row = watchedRow.current;
     if (!shown || !row) return undefined;
-    if (typeof IntersectionObserver !== 'function') { onSeen(); return undefined; }
-    const observer = new IntersectionObserver((entries) => {
-      if (!entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.5)) return;
-      observer.disconnect();
-      onSeen();
-    }, { threshold: 0.5, rootMargin: `0px 0px -${bottomBarHeight(row, phone)}px 0px` });
-    observer.observe(row);
-    return () => observer.disconnect();
+    let observer: IntersectionObserver | null = null;
+    const stop = () => {
+      observer?.disconnect();
+      document.removeEventListener('visibilitychange', start);
+    };
+    const seen = () => { stop(); onSeen(); };
+    function start() {
+      observer?.disconnect();
+      if (document.hidden) return;
+      if (typeof IntersectionObserver !== 'function') { seen(); return; }
+      observer = new IntersectionObserver((entries) => {
+        if (!document.hidden && entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.5)) seen();
+      }, { threshold: 0.5, rootMargin: `0px 0px -${bottomBarHeight(row as Element, phone)}px 0px` });
+      observer.observe(row as Element);
+    }
+    document.addEventListener('visibilitychange', start);
+    start();
+    return stop;
     // Turning the device can bring the bottom bar in: watch again with its height.
-  }, [shown, onSeen, phone]);
+  }, [shown, watch, onSeen, phone]);
   if (today.degraded.has('new_results')) {
     return <Section title="Vừa có kết quả"><BlockError title="Vừa có kết quả" /></Section>;
   }
@@ -309,8 +323,8 @@ function NewResults({ today, onSeen }: { today: Today; onSeen: () => void }) {
   return (
     <Section title="Vừa có kết quả">
       <ul className={styles.list}>
-        {today.newResults.map((result, index) => (
-          <li key={result.key} ref={index === today.newResults.length - 1 ? lastRow : undefined} className={styles.row}>
+        {today.newResults.map((result) => (
+          <li key={result.key} ref={result.key === watch ? watchedRow : undefined} className={styles.row}>
             <div className={styles.rowText}>
               <span className={styles.itemTitle}>{result.title}</span>
               {vnDateCopy(result.returnedAt) ? <span className={styles.meta}>Trả {vnDateCopy(result.returnedAt)}</span> : null}
@@ -519,7 +533,8 @@ function CompletedCourse({ course }: { course: NonNullable<Today['completedCours
 
 export function TodayV2({ accountId }: { accountId: string }) {
   const router = useRouter();
-  const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
+  // Coming back with the Back button (item 615 B) starts from what was shown.
+  const [phase, setPhase] = useState<Phase>(() => readSnapshot<Phase>(accountId, 'today') ?? { kind: 'loading' });
   const [opening, setOpening] = useState<string | null>(null);
   const accountRef = useRef(accountId);
   accountRef.current = accountId;
@@ -529,25 +544,53 @@ export function TodayV2({ accountId }: { accountId: string }) {
   // Every async step is owned by the account and the load that started it
   // (HOLD 10:28Z): a later load, an account switch or an unmount aborts it, and
   // its result is dropped instead of drawn under another account.
+  // `loadRef` holds the read under way, so there is never a second one.
   const loadRef = useRef<AbortController | null>(null);
-  useEffect(() => () => loadRef.current?.abort(), []);
+  useEffect(() => {
+    // The page and its state may be kept when a task opens from here (by Next
+    // on client navigation, by the browser's bfcache on the others): that task
+    // must not still be "opening" on the way back.
+    const clearOpening = () => {
+      openingRef.current = null;
+      setOpening(null);
+    };
+    const onShow = (event: PageTransitionEvent) => { if (event.persisted) clearOpening(); };
+    window.addEventListener('pageshow', onShow);
+    return () => {
+      window.removeEventListener('pageshow', onShow);
+      loadRef.current?.abort();
+      loadRef.current = null;
+      clearOpening();
+    };
+  }, []);
+  const readKey = `today:${accountId}`;
 
-  const load = useCallback(async () => {
+  // `quiet` (item 615, the tab is shown again or the learner came back): what
+  // is on screen stays until an answer replaces it, and stays when the read
+  // fails. `entry`: the page was opened, not only its tab.
+  const load = useCallback(async (quiet = false, entry = !quiet) => {
+    if (quiet && (loadRef.current || openingRef.current)) return;
+    noteRead(readKey);
     loadRef.current?.abort();
     const controller = new AbortController();
     loadRef.current = controller;
     const owner = accountId;
     const stale = () => controller.signal.aborted || accountRef.current !== owner;
-    setPhase({ kind: 'loading' });
-    const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (today)');
-    if (stale()) return;
-    if (!ok) { setPhase({ kind: 'error', sessionNotCurrent: false }); return; }
+    const fail = (sessionNotCurrent: boolean) => {
+      if (!quiet || sessionNotCurrent) setPhase({ kind: 'error', sessionNotCurrent });
+    };
+    if (!quiet) setPhase({ kind: 'loading' });
     try {
+      const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (today)');
+      if (stale()) return;
+      if (!ok) { fail(false); return; }
       const raw: unknown = await getBrowserJson('/api/student/today', undefined, controller.signal);
       if (stale()) return;
       const today = normalizeToday(raw);
-      setPhase(today ? { kind: 'ready', today, owner } : { kind: 'error', sessionNotCurrent: false });
-      if (today) {
+      if (!today) { fail(false); return; }
+      setPhase((was) => ({ kind: 'ready', owner,
+        today: quiet && was.kind === 'ready' && was.owner === owner ? mergeToday(was.today, today) : today }));
+      if (entry) {
         // The read proved the session is signed in: settle any owed mock-exam
         // Speaking report, as the legacy Home does (home-behavior loadHome).
         // Fire and forget; a stuck sitting must never slow the page.
@@ -557,15 +600,27 @@ export function TodayV2({ accountId }: { accountId: string }) {
     } catch (caught) {
       if (stale()) return;
       const err = caught as { status?: number; code?: string | null };
-      setPhase({ kind: 'error', sessionNotCurrent: err?.status === 409 && err?.code === 'session_not_current' });
+      fail(err?.status === 409 && err?.code === 'session_not_current');
+    } finally {
+      if (loadRef.current === controller) loadRef.current = null;
     }
-  }, [accountId]);
+  }, [accountId, readKey]);
 
-  useEffect(() => { void load(); }, [load]);
+  // Runs on every entry: also when Next shows the kept page again.
+  useEffect(() => {
+    const kept = readSnapshot<Phase>(accountId, 'today');
+    if (kept) setPhase((was) => (was.kind === 'ready' ? was : kept));
+    void load(kept !== null, true);
+  }, [accountId, load]);
+  useTabRefresh(readKey, useCallback(() => void load(true), [load]));
 
   // Data drawn and acted on only by the account that loaded it.
   const owned = phase.kind === 'ready' && phase.owner === accountId ? phase : null;
   const today = owned?.today ?? null;
+  useEffect(() => { if (owned) saveSnapshot(accountId, 'today', owned); }, [accountId, owned]);
+  // New results come in above the ones already seen, so the row to reach is the
+  // last one not seen yet, not the last of the block.
+  const watch = today?.newResults.filter(({ key }) => today.unseenKeys.includes(key)).at(-1)?.key ?? null;
   const markSeen = useCallback(() => {
     if (!owned) return;
     const cursor = owned.today.seenCursor;
@@ -573,6 +628,9 @@ export function TodayV2({ accountId }: { accountId: string }) {
     const key = `${owned.owner}|${cursor.seen_until}|${cursor.seen_key}`;
     if (seenSent.current === key) return;
     seenSent.current = key;
+    const reached = owned.today.unseenKeys;
+    setPhase((was) => (was.kind === 'ready' && was.owner === owned.owner
+      ? { ...was, today: { ...was.today, unseenKeys: was.today.unseenKeys.filter((id) => !reached.includes(id)) } } : was));
     postBrowserJsonAt('/api/student/today/seen', '/api/student/today/seen', cursor).catch((caught: unknown) => {
       // FR-078: never shown to the learner; the same results come back next time.
       console.warn('[today] seen cursor not saved', caught instanceof Error ? caught.message : caught);
@@ -644,7 +702,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
             {!t.nextLesson && !firstDay && t.completedCourse ? <CompletedCourse course={t.completedCourse} /> : null}
             <Assigned today={t} opening={opening} onOpen={(row) => void open(row)} />
             <EmptyDay today={t} />
-            <NewResults today={t} onSeen={markSeen} />
+            <NewResults today={t} watch={watch} onSeen={markSeen} />
             <RepeatError today={t} />
             <Resume today={t} />
             <Credits today={t} />

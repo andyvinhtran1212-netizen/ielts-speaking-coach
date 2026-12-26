@@ -33,6 +33,8 @@ import { getBrowserJson } from '@/lib/browser-api';
 import { openClassAssignment } from '@/lib/class-assignment-open';
 import { assignedCardLabel, LESSONS_HASH } from '@/lib/course-hub-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
+import { readSnapshot, saveSnapshot } from '@/lib/learner-snapshot';
+import { noteRead, useTabRefresh } from '@/lib/use-tab-refresh';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { av2FontClass } from '@/styles/av2/fonts';
 
@@ -49,6 +51,7 @@ import {
   hasManyClasses,
   isFiltering,
   lateCopy,
+  mergeAssigned,
   normalizeAssigned,
   openCount,
   readFilters,
@@ -275,8 +278,10 @@ function Grading() {
 
 export function AssignedV2({ accountId }: { accountId: string }) {
   const router = useRouter();
-  const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
-  const [filters, setFilters] = useState<Filters>({ skill: ALL, state: ALL });
+  // Coming back with the Back button (item 615 B) starts from what was shown.
+  const [phase, setPhase] = useState<Phase>(() => readSnapshot<Phase>(accountId, 'assigned') ?? { kind: 'loading' });
+  const [filters, setFilters] = useState<Filters>(() => (phase.kind === 'ready'
+    ? readFilters(window.location.search, phase.assigned.items) : { skill: ALL, state: ALL }));
   const [opening, setOpening] = useState<string | null>(null);
   // Kept here, by account, so a data reload does not fold the rows again.
   const [foldOpenFor, setFoldOpenFor] = useState<string | null>(null);
@@ -295,6 +300,7 @@ export function AssignedV2({ accountId }: { accountId: string }) {
   useLayoutEffect(() => () => {
     clearOpening();
     loadRef.current?.abort();
+    loadRef.current = null;
   }, [clearOpening]);
 
   // A browser bfcache restore does not restart React effects.
@@ -306,31 +312,51 @@ export function AssignedV2({ accountId }: { accountId: string }) {
     return () => window.removeEventListener('pageshow', onShow);
   }, [clearOpening]);
 
-  const load = useCallback(async () => {
+  const readKey = `assigned:${accountId}`;
+  // `loadRef` holds the read under way, so there is never a second one. `quiet`
+  // (item 615, the tab is shown again or the learner came back): what is on
+  // screen stays until an answer replaces it, and stays when the read, or its
+  // list, fails.
+  const load = useCallback(async (quiet = false) => {
+    if (quiet && (loadRef.current || openingRef.current)) return;
+    noteRead(readKey);
     loadRef.current?.abort();
     const controller = new AbortController();
     loadRef.current = controller;
     const owner = accountId;
     const stale = () => controller.signal.aborted || accountRef.current !== owner;
-    setPhase({ kind: 'loading' });
-    const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (assigned)');
-    if (stale()) return;
-    if (!ok) { setPhase({ kind: 'error' }); return; }
+    const fail = () => { if (!quiet) setPhase({ kind: 'error' }); };
+    if (!quiet) setPhase({ kind: 'loading' });
     try {
+      const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (assigned)');
+      if (stale()) return;
+      if (!ok) { fail(); return; }
       const raw: unknown = await getBrowserJson('/api/student/assigned', undefined, controller.signal);
       if (stale()) return;
       const assigned = normalizeAssigned(raw);
-      if (!assigned) { setPhase({ kind: 'error' }); return; }
+      if (!assigned || (quiet && assigned.degraded.has('items'))) { fail(); return; }
       setFilters(readFilters(window.location.search, assigned.items));
-      setPhase({ kind: 'ready', assigned, owner });
+      setPhase((was) => ({ kind: 'ready', owner,
+        assigned: quiet && was.kind === 'ready' && was.owner === owner ? mergeAssigned(was.assigned, assigned) : assigned }));
     } catch {
-      if (!stale()) setPhase({ kind: 'error' });
+      if (!stale()) fail();
+    } finally {
+      if (loadRef.current === controller) loadRef.current = null;
     }
-  }, [accountId]);
+  }, [accountId, readKey]);
 
-  useEffect(() => { void load(); }, [load]);
+  // Runs on every entry: also when Next shows the kept page again.
+  useEffect(() => {
+    const kept = readSnapshot<Phase>(accountId, 'assigned');
+    if (kept) setPhase((was) => (was.kind === 'ready' ? was : kept));
+    void load(kept !== null);
+  }, [accountId, load]);
+  useTabRefresh(readKey, useCallback(() => void load(true), [load]));
 
   const owned = phase.kind === 'ready' && phase.owner === accountId ? phase.assigned : null;
+  useEffect(() => {
+    if (owned && !owned.degraded.has('items')) saveSnapshot(accountId, 'assigned', phase);
+  }, [accountId, owned, phase]);
 
   const changeFilters = useCallback((next: Filters) => {
     setFilters(next);

@@ -28,8 +28,10 @@ never a submodule. See specs/0076-backend-module-split/plan.md.
 
 from __future__ import annotations
 
+import asyncio
 import sys as _sys
 import types as _types
+from weakref import WeakKeyDictionary, WeakValueDictionary
 
 
 def _reexport(sub):
@@ -393,8 +395,7 @@ async def post_listening_attempt(
             content_row=content_row,
         )
     if body.mode == "gist":
-        _enforce_gist_rate_limit(user_id)
-        return _grade_and_save_gist(
+        return await _handle_gist_attempt(
             user_id=user_id, body=body, exercise_row=exercise_row,
         )
     if body.mode == "true_false":
@@ -672,6 +673,33 @@ _GIST_SWEEP_THRESHOLD = 10_000
 _gist_attempts: dict[str, "deque[float]"] = {}
 _GIST_FEATURE = "listening_gist"
 
+# Single-process only (same scope as in-memory `_gist_attempts`): serializes one
+# learner's gist requests from rate-limit check through ai_usage_logs write and
+# attempt save. Weakly keyed by event loop so tests with fresh loops stay clean.
+_gist_user_locks: WeakKeyDictionary[
+    asyncio.AbstractEventLoop, WeakValueDictionary[str, asyncio.Lock]
+] = WeakKeyDictionary()
+_inflight_gist_tasks: set[asyncio.Task] = set()
+
+
+def _gist_lock_for(user_id: str) -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    locks = _gist_user_locks.get(loop)
+    if locks is None:
+        locks = WeakValueDictionary()
+        _gist_user_locks[loop] = locks
+    lock = locks.get(user_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        locks[user_id] = lock
+    return lock
+
+
+def _consume_gist_task(task: asyncio.Task) -> None:
+    _inflight_gist_tasks.discard(task)
+    if not task.cancelled():
+        task.exception()
+
 
 def _count_gist_gradings_today(user_id: str) -> int:
     try:
@@ -691,7 +719,8 @@ def _count_gist_gradings_today(user_id: str) -> int:
                         feature=_GIST_FEATURE)
 
 
-def _enforce_gist_rate_limit(user_id: str) -> None:
+def _check_gist_minute_limit(user_id: str) -> int:
+    """In-memory kill switch, cap checks, and sliding minute window (event loop only)."""
     from services.rate_limit import enforce_ai_kill_switch
     enforce_ai_kill_switch(_GIST_FEATURE)
     per_minute = require_paid_ai_cap(settings.LISTENING_GIST_MAX_PER_MINUTE,
@@ -722,7 +751,11 @@ def _enforce_gist_rate_limit(user_id: str) -> None:
             },
             headers={"Retry-After": str(retry_after)},
         )
-    used = _count_gist_gradings_today(user_id)
+    return daily
+
+
+def _record_gist_attempt_if_allowed(user_id: str, daily: int, used: int) -> None:
+    """Enforce daily cap and record minute slot in `_gist_attempts` (event loop only)."""
     if used >= daily:
         reset_at = vn_tomorrow_start().isoformat()
         logger.info("[listening] BLOCK gist daily user=%s used=%d limit=%d", user_id, used, daily)
@@ -737,7 +770,41 @@ def _enforce_gist_rate_limit(user_id: str) -> None:
                 "reset_at": reset_at,
             },
         )
-    _gist_attempts[user_id].append(time.monotonic())
+    _gist_attempts.setdefault(user_id, deque()).append(time.monotonic())
+
+
+def _enforce_gist_rate_limit(user_id: str) -> None:
+    daily = _check_gist_minute_limit(user_id)
+    used = _count_gist_gradings_today(user_id)
+    _record_gist_attempt_if_allowed(user_id, daily, used)
+
+
+async def _handle_gist_attempt(
+    *,
+    user_id: str,
+    body: ListeningAttemptRequest,
+    exercise_row: dict | None,
+) -> dict:
+    # Acquire the per-learner lock INSIDE the shielded task so client
+    # cancellation cannot release the lock before grading and DB writes finish.
+    lock = _gist_lock_for(user_id)
+
+    async def _run_locked() -> dict:
+        async with lock:
+            daily = _check_gist_minute_limit(user_id)
+            used = await asyncio.to_thread(_count_gist_gradings_today, user_id)
+            _record_gist_attempt_if_allowed(user_id, daily, used)
+            return await asyncio.to_thread(
+                _grade_and_save_gist,
+                user_id=user_id,
+                body=body,
+                exercise_row=exercise_row,
+            )
+
+    task = asyncio.create_task(_run_locked())
+    _inflight_gist_tasks.add(task)
+    task.add_done_callback(_consume_gist_task)
+    return await asyncio.shield(task)
 
 
 # ── Gist grader (Sprint 11.4) ─────────────────────────────────────────────────

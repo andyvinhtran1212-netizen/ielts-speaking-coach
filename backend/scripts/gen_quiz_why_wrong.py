@@ -6,7 +6,7 @@ Same pipeline as gen_reading_solutions: DRAFT → adversarial VERIFY → machine
 and pastes the approved `why_wrong` blocks into the bank.
 
     export GEMINI_API_KEY=...
-    python -m scripts.gen_quiz_why_wrong docs/grammar-quiz-banks/G-affect-vs-effect.md \
+    python -m scripts.gen_quiz_why_wrong <private repo>/docs/grammar-quiz-banks/G-affect-vs-effect.md \
         --out drafts/why_wrong-affect.yaml [--limit 10]
 
 Costs money (2 LLM calls per question). --dry-run lists targets for free. Pick

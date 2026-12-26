@@ -185,6 +185,40 @@ def _split_frontmatter(text: str) -> tuple[dict, str]:
     return fm, (body or "").strip()
 
 
+def written_frontmatter(text: str) -> dict:
+    """Cùng khối YAML nhưng mọi giá trị giữ nguyên chữ trong tệp (BaseLoader không đổi kiểu)."""
+    m = _FRONTMATTER_RE.match(text or "")
+    raw = yaml.load(m.group(1), Loader=yaml.BaseLoader) if m else {}  # noqa: S506 - BaseLoader chỉ tạo str/list/dict
+    return raw if isinstance(raw, dict) else {}
+
+
+def text_drift(value: Any, raw: Any) -> Optional[str]:
+    """Câu báo khi YAML đã đổi ô chữ thành thứ khác với chữ tác giả viết; None = còn nguyên.
+
+    `9:30` thành 570, `1.50` thành 1.5, `no` thành False. Số nguyên viết thường
+    (`1990`) đổi lại đúng chữ cũ nên vẫn hợp lệ.
+    """
+    if isinstance(value, str):
+        return None
+    if isinstance(value, (dict, list)):
+        return "bị đọc thành một nhóm, không phải chữ. Đặt cả câu trong dấu nháy"
+    written = "" if raw is None else str(raw).strip()
+    if value is None and not written:
+        return None                         # ô trống: các luật "thiếu ..." lo
+    if type(value) in (int, float) and str(value) == written:
+        return None
+    return f'viết là {written} nhưng bị đọc thành {value}. Đặt trong dấu nháy: "{written}"'
+
+
+def _published_error(fm: dict) -> list[dict]:
+    """`published: "false"` là chuỗi khác rỗng, bool() biến nó thành ĐĂNG."""
+    value = fm.get("published")
+    if value is None or isinstance(value, bool):
+        return []
+    return [{"field": "published", "message":
+             f"published phải là true hoặc false, không đặt trong dấu nháy; nhận {value!r}."}]
+
+
 def parse_markdown_with_frontmatter(text: str) -> ParsedContent:
     """Split frontmatter + body, then route type-specific keys into
     type_data. Raises FrontmatterError when no frontmatter block exists."""
@@ -214,6 +248,7 @@ def validate_content(p: ParsedContent) -> list[dict]:
         errors.append({"field": fieldname, "message": message})
 
     # ── Common fields ──
+    errors.extend(_published_error(p.raw_frontmatter))
     if p.content_type not in CONTENT_TYPES:
         err("content_type", f"Phải là một trong: {', '.join(CONTENT_TYPES)}.")
     if not p.title or len(p.title) < 2:
@@ -306,6 +341,7 @@ class ParsedReadingPassage:
     grammar_focus:     list = field(default_factory=list)
     questions:         list = field(default_factory=list)
     raw_frontmatter:   dict = field(default_factory=dict)
+    written_frontmatter: dict = field(default_factory=dict)   # chữ gốc trong tệp
 
     @property
     def library(self) -> Optional[str]:
@@ -363,6 +399,7 @@ def parse_reading_passage(text: str) -> ParsedReadingPassage:
         grammar_focus     = _as_grammar_focus(fm.get("grammar_focus")),
         questions         = raw_questions if isinstance(raw_questions, list) else [],
         raw_frontmatter   = fm,
+        written_frontmatter = written_frontmatter(text),
     )
 
 
@@ -373,6 +410,7 @@ def validate_reading_passage(p: ParsedReadingPassage) -> list[dict]:
     def err(fieldname: str, message: str) -> None:
         errors.append({"field": fieldname, "message": message})
 
+    errors.extend(_published_error(p.raw_frontmatter))
     if p.content_type not in READING_CONTENT_TYPES:
         err("content_type", f"Phải là một trong: {', '.join(READING_CONTENT_TYPES)}.")
     if not p.title or len(p.title) < 2:
@@ -415,10 +453,13 @@ def validate_reading_passage(p: ParsedReadingPassage) -> list[dict]:
                 if not isinstance(item, dict) or not item.get("term") or not item.get("definition"):
                     err("glossary", f"Mục glossary #{i + 1} cần 'term' và 'definition'.")
 
+            errors.extend(_glossary_drift(raw_glossary, p.written_frontmatter.get("glossary")))
+
     # Light comprehension questions (optional). Read raw so a non-list is flagged.
     raw_questions = p.raw_frontmatter.get("questions")
     if raw_questions is not None:
         errors.extend(validate_reading_questions(raw_questions))
+        errors.extend(reading_question_drift(raw_questions, p.written_frontmatter.get("questions")))
 
     return errors
 
@@ -458,6 +499,78 @@ def _reading_option_signature(opts: list[dict]) -> list[tuple[str, str]]:
         (normalize_answer(_as_str(opt.get("label")) or ""), _as_str(opt.get("text")) or "")
         for opt in opts
     ]
+
+
+# Ô chữ học viên nhìn thấy, hoặc được đem so với chữ học viên gõ.
+_READING_TEXT_FIELDS = ("prompt", "answer", "instruction", "word_limit", "explanation")
+
+
+def _nested_cells(value: Any, raw: Any, path: str):
+    """(đường dẫn, giá trị, chữ gốc) của từng ô trong một khối lồng nhau."""
+    if isinstance(value, dict) and isinstance(raw, dict):
+        for key, item in value.items():
+            if str(key) in raw:
+                yield from _nested_cells(item, raw[str(key)], f"{path}.{key}")
+    elif isinstance(value, list) and isinstance(raw, list):
+        for j, (item, written) in enumerate(zip(value, raw), 1):
+            yield from _nested_cells(item, written, f"{path}, ô thứ {j}")
+    elif value is not None and not (isinstance(value, bool) and raw in ("true", "false")):
+        yield path, value, raw
+
+
+def _glossary_drift(glossary: list, written: Any) -> list[dict]:
+    errors: list[dict] = []
+    if not isinstance(written, list):
+        return errors
+    for i, (item, raw) in enumerate(zip(glossary, written), 1):
+        if not isinstance(item, dict) or not isinstance(raw, dict):
+            continue
+        for name in ("term", "definition"):
+            if name in item and (problem := text_drift(item[name], raw.get(name))):
+                errors.append({"field": "glossary", "message": f"Mục glossary #{i}: '{name}' {problem}."})
+    return errors
+
+
+def reading_question_drift(questions: Any, written: Any) -> list[dict]:
+    """Mọi ô chữ của câu hỏi mà YAML đã đổi khác chữ tác giả viết.
+
+    Đáp án bị đổi thì học viên gõ đúng vẫn bị chấm sai, nên phải báo lúc nhập.
+    ``written`` là cùng danh sách đọc bằng BaseLoader; không có thì bỏ qua.
+    """
+    errors: list[dict] = []
+    if not isinstance(questions, list) or not isinstance(written, list):
+        return errors
+
+    def check(label: str, name: str, value: Any, raw: Any) -> None:
+        if problem := text_drift(value, raw):
+            errors.append({"field": "questions", "message": f"{label}: '{name}' {problem}."})
+
+    for i, (q, raw) in enumerate(zip(questions, written), 1):
+        if not isinstance(q, dict) or not isinstance(raw, dict):
+            continue
+        qn = q.get("q_num")
+        label = f"Câu {qn}" if type(qn) is int and qn > 0 else f"Câu hỏi #{i}"
+        for name in _READING_TEXT_FIELDS:
+            # Danh sách (mcq_multi) xét từng mục bên dưới; dict đã có lỗi riêng.
+            # Ô để `null` là ô trống: luật "thiếu ..." lo, đừng khuyên viết "null".
+            if q.get(name) is not None and not (name == "answer" and isinstance(q[name], (list, dict))):
+                check(label, name, q[name], raw.get(name))
+        for name in ("template", "solution"):   # bảng, đoạn tóm tắt, lời giải: học viên đọc
+            for path, value, written_value in _nested_cells(q.get(name), raw.get(name), name):
+                check(label, path, value, written_value)
+        for name in ("answer", "alternatives"):
+            values, raws = q.get(name), raw.get(name)
+            if isinstance(values, list) and isinstance(raws, list):
+                for j, (value, written_value) in enumerate(zip(values, raws), 1):
+                    check(label, f"{name}, ô thứ {j}", value, written_value)
+        options, raw_options = q.get("options"), raw.get("options")
+        if isinstance(options, list) and isinstance(raw_options, list):
+            for j, (option, raw_option) in enumerate(zip(options, raw_options), 1):
+                if isinstance(option, dict) and isinstance(raw_option, dict):
+                    for name in ("label", "text"):
+                        if name in option:
+                            check(label, f"options, ô thứ {j}, {name}", option[name], raw_option.get(name))
+    return errors
 
 
 def validate_reading_questions(questions: Any) -> list[dict]:
@@ -925,6 +1038,8 @@ class ParsedReadingTest:
     published:          bool
     passages:           list                       # list of raw passage dicts
     raw_frontmatter:    dict = field(default_factory=dict)
+    # Chữ gốc trong tệp; rỗng khi đề đến từ đường nhập khác (drill, prose).
+    written_frontmatter: dict = field(default_factory=dict)
     # P1/W-0 — non-fatal import warnings (e.g. unrecognised answer-type label
     # → row dropped). Surfaced to the admin preview as a red banner so nothing
     # is ever dropped/graded silently.
@@ -1021,6 +1136,7 @@ def parse_reading_test(text: str) -> ParsedReadingTest:
         published          = bool(fm.get("published", False)),
         passages           = passages,
         raw_frontmatter    = fm,
+        written_frontmatter = written_frontmatter(text),
         time_limit_minutes_explicit = raw_time_limit is not None,
     )
 
@@ -1037,6 +1153,7 @@ def validate_reading_test(p: ParsedReadingTest) -> list[dict]:
     def err(fieldname: str, message: str) -> None:
         errors.append({"field": fieldname, "message": message})
 
+    errors.extend(_published_error(p.raw_frontmatter))
     if p.content_type != "reading_full_test":
         err("content_type", "L3 phải dùng content_type=reading_full_test.")
     if not p.test_id or not _TEST_ID_RE.match(p.test_id):
@@ -1101,7 +1218,11 @@ def validate_reading_test(p: ParsedReadingTest) -> list[dict]:
             err("passages", f"{label}: 'questions' phải là danh sách câu hỏi.")
             continue
         # Reuse the L1 per-question validator (type/skill_tag/answer shape).
-        q_errs = validate_reading_questions(qs)
+        written_passages = p.written_frontmatter.get("passages")
+        written_pas = (written_passages[i] if isinstance(written_passages, list)
+                       and i < len(written_passages) else None)
+        q_errs = validate_reading_questions(qs) + reading_question_drift(
+            qs, written_pas.get("questions") if isinstance(written_pas, dict) else None)
         for e in q_errs:
             errors.append({"field": "passages", "message": f"{label} → {e['message']}"})
         for q in qs:

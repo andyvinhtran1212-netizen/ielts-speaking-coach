@@ -900,21 +900,67 @@ def test_reconcile_chunks_ids_for_the_url_not_just_the_rows():
     )
 
 
-def test_a_valid_assignment_entitles_its_own_mode():
+@pytest.mark.asyncio
+async def test_a_valid_assignment_entitles_its_own_mode(monkeypatch):
     """Access codes are scoped per mode. A student holding only practice_single
-    who is given a test_part task was counted as assigned, could see it, and got
-    403 every time they opened it — homework they can see and can never do. The
-    teacher assigning it is the authorisation (same bridge as Writing)."""
-    import inspect
+    who is given a test_part task must be allowed through create_session by the
+    valid assignment, while a request without an assignment is still blocked
+    by _require_permission with 403 (behavioral check, TESTPOLICY-0057)."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from fastapi import HTTPException
     from routers import sessions as mod
-    src = inspect.getsource(mod.create_session)
 
-    entitle = src.index("entitled_by_assignment = False")
-    guard = src.index("if not entitled_by_assignment:")
-    assert entitle < guard, "validation must run before the permission gate"
-    assert "_require_permission(user_id, body.mode)" in src[guard:], (
-        "the mode gate must still apply to sessions with no class assignment"
+    def _fake_db():
+        class _Rpc:
+            def execute(self):
+                return SimpleNamespace(data=[{
+                    "id": "sess-assigned-mode",
+                    "user_id": "u-student",
+                    "mode": "test_part",
+                    "part": 1,
+                    "topic": "Work",
+                    "started_at": "2026-12-23T00:00:00+00:00",
+                    "status": "in_progress",
+                }])
+        return SimpleNamespace(rpc=lambda *_a, **_kw: _Rpc())
+
+    def _deny_permission(_uid, _mode):
+        raise HTTPException(status_code=403, detail="mode not permitted")
+
+    monkeypatch.setattr(mod, "supabase_admin", _fake_db())
+    monkeypatch.setattr(
+        mod, "get_supabase_user",
+        AsyncMock(return_value={"id": "u-student", "email": "s@example.test"}),
     )
+    monkeypatch.setattr(mod, "_require_active", lambda _uid: None)
+    monkeypatch.setattr(mod, "_require_permission", _deny_permission)
+    monkeypatch.setattr(mod, "validate_class_item_for_session", lambda *_a, **_kw: None)
+    monkeypatch.setattr(mod, "attach_session_to_class_item", lambda *_a, **_kw: True)
+    monkeypatch.setattr(mod, "_resolve_full_test_attempt_id", lambda _uid, _b: None)
+    monkeypatch.setattr(mod, "_find_replayable_full_test_part", lambda *_a: None)
+    monkeypatch.setattr(mod.staff_guard, "holds_admin_privilege", lambda *_a, **_kw: False)
+    monkeypatch.setattr(
+        mod, "get_user_session_quota",
+        lambda _uid: {"unlimited": True, "used": 0, "limit": None},
+    )
+    monkeypatch.setattr(mod, "ablock_new_work_unless_resuming", AsyncMock(return_value=None))
+    monkeypatch.setattr(mod, "admit_start", lambda **_k: None)
+    monkeypatch.setattr(mod, "bind_owned_attempt", lambda *_a, **_kw: None)
+    monkeypatch.setattr(mod.settings, "CORE_ATTEMPT_EVIDENCE_ENABLED", False)
+    monkeypatch.setattr(mod.settings, "SPEAKING_CREATION_RECEIPT_ENABLED", False)
+
+    assigned_body = mod.CreateSessionBody(
+        mode="test_part", part=1, topic="Work",
+        class_assignment_item_id="item-valid-1",
+    )
+    res = await mod.create_session(assigned_body, authorization="Bearer fake")
+    assert res["session_id"] == "sess-assigned-mode"
+
+    unassigned_body = mod.CreateSessionBody(mode="test_part", part=1, topic="Work")
+    with pytest.raises(HTTPException) as exc_info:
+        await mod.create_session(unassigned_body, authorization="Bearer fake")
+    assert exc_info.value.status_code == 403
 
 
 # ── vòng 5 ──────────────────────────────────────────────────────────────
