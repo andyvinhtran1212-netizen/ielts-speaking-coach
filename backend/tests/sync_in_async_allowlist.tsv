@@ -333,12 +333,6 @@ routers/class_student.py::my_class::routers.class_student._paged_items_of	1	G0	E
 routers/class_student.py::my_class::routers.class_student._student_for_user	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
 routers/class_student.py::my_class::routers.class_student._visible_assignments	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
 routers/class_student.py::my_class::services.class_membership_service.active_cohort_ids_for_student	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-routers/class_student.py::start_assignment::db.execute	5	G0	Existing inline sync DB execution; offload in G0.
-routers/class_student.py::start_assignment::routers.class_student._existing_speaking_session	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-routers/class_student.py::start_assignment::routers.class_student._student_for_user	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-routers/class_student.py::start_assignment::services.class_membership_service.student_is_active_in_cohort	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-routers/class_student.py::start_assignment::services.quiz_service._common.bank_has_writing	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-routers/class_student.py::start_assignment::services.quiz_service.read_play.course_assignment_action_with_session_truth	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
 routers/cohorts.py::add_cohort_member::db.execute	2	G6	Existing inline sync DB execution; offload in G6.
 routers/cohorts.py::add_cohort_member::routers.admin.access_code_admin._activate_with_issued_code	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/cohorts.py::add_cohort_member::routers.admin.access_code_admin._issue_code_and_assign	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
@@ -698,8 +692,6 @@ routers/reading_student.py::list_vocab_passages::db.execute	1	G2	Existing inline
 routers/reading_student.py::list_vocab_passages::routers.reading_student._hidden_passage_ids	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/reading_student.py::review_reading_test_attempt::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
 routers/reading_student.py::review_reading_test_attempt::routers.reading_student._fetch_attempt_owned	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/reading_student.py::review_reading_test_attempt::services.mock_correction_service.capture_required_envelope	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/reading_student.py::review_reading_test_attempt::services.mock_exam_service.is_sealed	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/reading_student.py::start_shared_reading_test_attempt::db.execute	2	G2	Existing inline sync DB execution; offload in G2.
 routers/reading_student.py::start_shared_reading_test_attempt::routers.reading_student._assert_exam_content_allowed	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/reading_student.py::start_shared_reading_test_attempt::routers.reading_student._resolve_share	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
