@@ -13,3 +13,11 @@ Open questions: Andy accepted Q1–Q4 at the spec's recommendations on 2026-11-2
 Scope of the approval:
 - It allows the task PRs of this spec (G07-T20, T21, T22, T27) to be written and opened into `staging`, as `high`-risk PRs that cite `Spec: RESULTSHEET-0065`.
 - It does not authorize applying the regrade migration (`reason_code`, `essay_regrade_reason_shape`) or its read-only pre-apply count on any database, writing to a database, turning on a flag, changing env vars, or merging. Each of those still needs Andy's own approval at the time.
+
+## The waiting line of a Writing sheet no longer promises a notification (PROPOSED, waiting for Andy)
+
+Item WRITING-PENDING-NOTICE-PROMISE-1 (1179, D-1538). FR-052 made the sheet say "Bạn sẽ nhận thông báo khi có kết quả.", but nothing sends a notice or a mail when a teacher returns an essay. The learner finds the returned essay in the block "Vừa có kết quả" on Hôm nay (`specs/0063-learner-core/spec.md`, FR-025). One requirement changes:
+
+- FR-052: the line for an essay a teacher holds reads: Kết quả sẽ hiện ở mục "Vừa có kết quả" trên trang Hôm nay. The four steps and the line for an essay the AI is still marking do not change.
+
+**Not approved yet.** Andy's own words, their time and the source go here before a pull request is opened. `spec.md` before this change: sha256 `0eb30f3611e71d7dbeef411ba46bbe489301d53b10c1f59d080c37782414ca2c`; after: sha256 `bc4c0e5b167a8b11c04ed8338b6792440fe8124deecbdee171d72837f28b4e19`. The approval will cover spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.

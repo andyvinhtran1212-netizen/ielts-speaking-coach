@@ -83,7 +83,7 @@ Yêu cầu chấm lại Writing hiện là một ô chữ 50–500 ký tự, xư
     - Speaking thi thử chấm từ bản ghi → "Giáo viên chấm".
 
   Dòng có kèm nguồn quyền ("khoá online" hoặc "lớp", từ `credit_source` hoặc quyền dùng để chấm). Câu "Đây là điểm ước lượng để luyện tập, không phải điểm thi." chỉ hiện khi band là của AI (`band_source = 'ai'`, hoặc Speaking luyện tập). Speaking luyện tập luôn là "AI chấm, trả ngay", kể cả bài của lớp. `band_source = 'unknown'` thì không hiện dòng.
-- **FR-052:** Bài Writing đang chờ giáo viên duyệt (`status != 'delivered'` và `review_mode = 'teacher_review'`, hoặc bài của lớp theo luồng duyệt hiện có) không hiện band, tiêu chí hay nhận xét. Phiếu hiện tiến trình 4 bước: Đã nộp · AI đã chấm · Giáo viên đang duyệt · Trả kết quả, đánh dấu đúng bước hiện tại. Kèm câu "Bạn sẽ nhận thông báo khi có kết quả."
+- **FR-052:** Bài Writing đang chờ giáo viên duyệt (`status != 'delivered'` và `review_mode = 'teacher_review'`, hoặc bài của lớp theo luồng duyệt hiện có) không hiện band, tiêu chí hay nhận xét. Phiếu hiện tiến trình 4 bước: Đã nộp · AI đã chấm · Giáo viên đang duyệt · Trả kết quả, đánh dấu đúng bước hiện tại. Kèm câu: Kết quả sẽ hiện ở mục "Vừa có kết quả" trên trang Hôm nay.
 
   Bài AI đang chấm (`status` ∈ `pending`, `grading`) cũng không hiện band, tiêu chí hay nhận xét, với mọi `review_mode`. Bước hiện tại là "AI đang chấm" (`teacher_review`/`NULL`: 4 bước như trên; `ai_instant`: 3 bước Đã nộp · AI đang chấm · Trả kết quả), kèm câu "AI đang chấm bài, thường xong trong vài phút." Chấm lỗi thì dùng trạng thái lỗi hiện có của phiếu. Speaking không có trạng thái chờ duyệt.
 - **FR-053:** Yêu cầu chấm lại Writing:
