@@ -82,7 +82,7 @@ export function clockTime(at) {
 
 /**
  * Save status text (FR-013) from the shell's ExamRoomSaveStatus.
- * @param {{ state: 'idle' | 'saving' | 'saved' | 'retrying' | 'failed', lastSavedAt?: Date | number }} status
+ * @param {{ state: 'idle' | 'saving' | 'saved' | 'retrying' | 'failed', lastSavedAt?: Date | number, stopped?: boolean }} status
  * @param {any} strings
  * @returns {{ text: string | null, retry: string | null, tone: 'quiet' | 'busy' | 'warning' }}
  */
@@ -92,7 +92,7 @@ export function saveStatusText(status, strings) {
     case 'saving': return { text: strings.saving, retry: null, tone: 'busy' };
     case 'saved': return { text: t ? strings.savedAt(t) : null, retry: null, tone: 'quiet' };
     case 'retrying': return { text: strings.notSaved, retry: null, tone: 'warning' };
-    case 'failed': return { text: strings.notSaved, retry: strings.retry, tone: 'warning' };
+    case 'failed': return { text: status.stopped ? strings.notSavedStopped : strings.notSaved, retry: strings.retry, tone: 'warning' };
     default: return { text: t ? strings.savedAt(t) : null, retry: null, tone: 'quiet' };
   }
 }
