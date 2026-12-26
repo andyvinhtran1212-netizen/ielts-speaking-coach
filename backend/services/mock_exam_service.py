@@ -34,6 +34,7 @@ from __future__ import annotations
 import logging
 import math
 import re
+import threading
 import time
 from datetime import datetime, timezone
 from typing import Optional
@@ -3882,12 +3883,236 @@ def acknowledge_collection_flush(
     raise SittingConflictError("Không ghi nhận được xác nhận lưu bài.")
 
 
+_active_collection_sweeps: set[tuple[str, str]] = set()
+_active_collection_sweeps_lock = threading.Lock()
+_held_collection_sweeps = threading.local()
+_COLLECTION_RESUME_MIN_AGE_SECONDS = 60
+_COLLECTION_RESUME_MAX_AGE_SECONDS = 24 * 3600
+
+
+def _local_held_sweeps() -> set[tuple[str, str]]:
+    held = getattr(_held_collection_sweeps, "keys", None)
+    if held is None:
+        held = set()
+        _held_collection_sweeps.keys = held
+    return held
+
+
+def _claim_collection_sweep(exam_id: str, section: str) -> bool:
+    key = (str(exam_id), str(section))
+    with _active_collection_sweeps_lock:
+        if key in _active_collection_sweeps:
+            return False
+        _active_collection_sweeps.add(key)
+        return True
+
+
+def _release_collection_sweep(exam_id: str, section: str) -> None:
+    with _active_collection_sweeps_lock:
+        _active_collection_sweeps.discard((str(exam_id), str(section)))
+
+
+def _grade_collected_ungraded_attempts(exam_id: str, section: str) -> int:
+    """Re-grade L/R attempts whose sitting already holds the submitted stamp
+    but whose attempt row is still not ``submitted`` (in_progress or abandoned).
+
+    Closes the crash window between stamping the sitting and finishing the
+    attempt grade inside ``_collect_section_for_sitting``. Raises
+    ``MockExamError`` on lookup failure so the caller keeps the sweep open;
+    returns the count of attempts whose re-grade failed.
+    """
+    if section not in _SECTION_ATTEMPT:
+        return 0
+    col = _SUBMITTED_COL.get(section)
+    link_col, table, _ = _SECTION_ATTEMPT[section]
+    if not col:
+        return 0
+    try:
+        sittings = _paged(
+            lambda: supabase_admin.table("mock_exam_sittings")
+            .select(f"id, {link_col}")
+            .eq("mock_exam_id", str(exam_id))
+            .not_.is_(col, "null")
+            .not_.is_(link_col, "null")
+            .not_.in_("status", ["released", "void"])
+            .order("id")
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception(
+            "[mock-exam] ungraded-attempt sitting lookup failed exam=%s section=%s",
+            exam_id, section,
+        )
+        raise MockExamError(
+            "Không kiểm tra được bài đã thu nhưng chưa chấm — chưa đóng lượt thu bài."
+        ) from exc
+
+    attempt_ids = list({str(r[link_col]) for r in sittings if r.get(link_col)})
+    if not attempt_ids:
+        return 0
+
+    ungraded_ids: list[str] = []
+    try:
+        for i in range(0, len(attempt_ids), _ID_CHUNK):
+            chunk = attempt_ids[i:i + _ID_CHUNK]
+            res = (
+                supabase_admin.table(table)
+                .select("id, status")
+                .in_("id", chunk)
+                .execute().data or []
+            )
+            for row in res:
+                if row.get("status") != "submitted":
+                    ungraded_ids.append(str(row["id"]))
+    except Exception as exc:  # noqa: BLE001
+        logger.exception(
+            "[mock-exam] ungraded-attempt lookup failed exam=%s section=%s",
+            exam_id, section,
+        )
+        raise MockExamError(
+            "Không đọc được trạng thái chấm bài — chưa đóng lượt thu bài."
+        ) from exc
+
+    grade_fn = (
+        _grade_and_finalize_listening if section == "listening"
+        else _grade_and_finalize_reading
+    )
+    failed = 0
+    for aid in ungraded_ids:
+        try:
+            grade_fn(aid)
+        except Exception:  # noqa: BLE001
+            failed += 1
+            logger.exception(
+                "[mock-exam] re-grade collected attempt failed exam=%s section=%s attempt=%s",
+                exam_id, section, aid,
+            )
+    return failed
+
+
+def _run_collection_sweep(
+    exam_id: str,
+    section: str,
+    *,
+    log_level: str = "error",
+) -> int:
+    """Shared sweep for both manual Collect and automatic resume.
+
+    Order is mandatory (1123): force-collect uncollected sittings (strict),
+    re-grade any already-stamped L/R attempts still not ``submitted``, then
+    mark ``collection_sweep_completed_section`` only when neither leaves work.
+    """
+    collected = _force_collect_section(exam_id, section, strict=True)
+    ungraded_failed = _grade_collected_ungraded_attempts(exam_id, section)
+    remaining = pending_in_section(exam_id, section)
+    if remaining == 0 and ungraded_failed == 0:
+        mark_collection_sweep_completed(exam_id, section)
+    else:
+        log = logger.warning if log_level == "warning" else logger.error
+        log(
+            "[mock-exam] sweep incomplete exam=%s section=%s pending=%d ungraded_failed=%d; "
+            "advance remains blocked until repair and re-sweep",
+            exam_id, section, remaining, ungraded_failed,
+        )
+    return collected
+
+
+def resume_stalled_collections() -> dict:
+    """Resume sequential exam collection sweeps left open after a restart or blip.
+
+    Skips the 15s flush wait (``updated_at`` is already >= 60s old) and never
+    calls ``mark_section_collected`` (which would reset ``updated_at`` and clear
+    the completion token). One broken exam never blocks the others.
+    """
+    now = _now()
+    oldest = datetime.fromtimestamp(
+        now.timestamp() - _COLLECTION_RESUME_MAX_AGE_SECONDS, tz=timezone.utc
+    ).isoformat()
+    newest = datetime.fromtimestamp(
+        now.timestamp() - _COLLECTION_RESUME_MIN_AGE_SECONDS, tz=timezone.utc
+    ).isoformat()
+    try:
+        candidates = (
+            supabase_admin.table("mock_exams")
+            .select("id, active_section, collected_section, collection_sweep_completed_section, updated_at")
+            .eq("status", "published")
+            .not_.in_("exam_mode", list(mock_exam_modes.SELF_PACED_NAMES))
+            .in_("active_section", list(_LRW_ORDER))
+            .not_.is_("collected_section", "null")
+            .gte("updated_at", oldest)
+            .lte("updated_at", newest)
+            .execute().data or []
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("[mock-exam] resume_stalled_collections lookup failed")
+        return {"resumed": 0, "collected": 0, "errors": 1}
+
+    resumed = 0
+    total_collected = 0
+    errors = 0
+    for exam in candidates:
+        exam_id = str(exam.get("id") or "")
+        active = exam.get("active_section")
+        if (
+            not exam_id
+            or active not in _LRW_ORDER
+            or exam.get("collected_section") != active
+            or exam.get("collection_sweep_completed_section") == active
+        ):
+            continue
+        if not _claim_collection_sweep(exam_id, active):
+            logger.info(
+                "[mock-exam] resume skipped (sweep already running) exam=%s section=%s",
+                exam_id, active,
+            )
+            continue
+        try:
+            total_collected += _run_collection_sweep(exam_id, active, log_level="warning")
+            resumed += 1
+        except Exception:  # noqa: BLE001
+            errors += 1
+            logger.warning(
+                "[mock-exam] resume_stalled_collections failed exam=%s section=%s",
+                exam_id, active, exc_info=True,
+            )
+        finally:
+            _release_collection_sweep(exam_id, active)
+    return {"resumed": resumed, "collected": total_collected, "errors": errors}
+
+
+def _collecting_for_seconds(exam: dict, now: datetime) -> Optional[int]:
+    """Seconds elapsed since collection started while sweep is still incomplete."""
+    active = exam.get("active_section")
+    if (
+        active not in _LRW_ORDER
+        or exam.get("collected_section") != active
+        or exam.get("collection_sweep_completed_section") == active
+    ):
+        return None
+    updated_at = _parse_ts(exam.get("updated_at"))
+    if updated_at is None:
+        return None
+    return max(0, int((now - updated_at).total_seconds()))
+
+
 def collect_section_after_flush_grace(
     exam_id: str, admin_id: str, section: str,
 ) -> dict:
     """Background collect that gives active clients a final-save handshake."""
-    wait_for_collection_flush(exam_id, section)
-    return collect_section(exam_id, admin_id, section)
+    key = (str(exam_id), str(section))
+    if not _claim_collection_sweep(exam_id, section):
+        logger.info(
+            "[mock-exam] collect sweep already running exam=%s section=%s; skipping duplicate",
+            exam_id, section,
+        )
+        return {"section": section, "collected": 0, "skipped": True}
+    held = _local_held_sweeps()
+    held.add(key)
+    try:
+        wait_for_collection_flush(exam_id, section)
+        return collect_section(exam_id, admin_id, section)
+    finally:
+        held.discard(key)
+        _release_collection_sweep(exam_id, section)
 
 
 def collect_preflight(exam_id: str, section: Optional[str] = None,
@@ -4018,17 +4243,20 @@ def collect_section(exam_id: str, admin_id: str, section: Optional[str] = None,
     restart mid-task) and left papers uncollected behind a moved-on exam.
     """
     target = collect_preflight(exam_id, section, from_section)["section"]
-    mark_section_collected(exam_id, target)
-    collected = _force_collect_section(exam_id, target, strict=True)
-    remaining = pending_in_section(exam_id, target)
-    if remaining == 0:
-        mark_collection_sweep_completed(exam_id, target)
-    else:
-        logger.error(
-            "[mock-exam] sweep incomplete exam=%s section=%s pending=%d; "
-            "advance remains blocked until repair and re-sweep",
-            exam_id, target, remaining,
+    key = (str(exam_id), str(target))
+    already_held = key in _local_held_sweeps()
+    if not already_held and not _claim_collection_sweep(exam_id, target):
+        logger.info(
+            "[mock-exam] collect sweep already running exam=%s section=%s; skipping duplicate",
+            exam_id, target,
         )
+        return {"section": target, "collected": 0, "skipped": True}
+    try:
+        mark_section_collected(exam_id, target)
+        collected = _run_collection_sweep(exam_id, target, log_level="error")
+    finally:
+        if not already_held:
+            _release_collection_sweep(exam_id, target)
     logger.info("[mock-exam] exam=%s section=%s COLLECTED %d by admin=%s",
                 exam_id, target, collected, admin_id)
     return {"section": target, "collected": collected}
@@ -4341,6 +4569,10 @@ def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
     mock subsystem has, and a stranded SEQUENTIAL sitting has nothing else that
     would ever come back for it (Codex review, PR #853)."""
     def _done(collected: int, touched: int, *, read_failed: bool = False) -> dict:
+        try:
+            resume_stalled_collections()
+        except Exception:  # noqa: BLE001 — janitor must never break the tick
+            logger.exception("[mock-exam] resume_stalled_collections raised unexpectedly")
         reconcile_stalled_sittings()
         # ...and free the seats held by rows that will never progress, so the
         # admin console stops listing phantom "registered" students and nobody
@@ -5184,6 +5416,7 @@ def admin_live_monitor(exam_id: str) -> dict:
             "collection_sweep_completed_section": exam.get(
                 "collection_sweep_completed_section"
             ),
+            "collecting_for_seconds": _collecting_for_seconds(exam, _now()),
             "section_started_at": exam.get(f"{active}_started_at") if active in _LRW_ORDER else None,
             "section_duration_seconds": (
                 _section_duration_seconds(exam, active) if active in _LRW_ORDER else None),
