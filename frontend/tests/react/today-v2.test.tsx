@@ -280,7 +280,14 @@ const TWO_RESULTS = payload({
   ],
   new_results_cursor: { seen_until: '2026-11-23T01:00:00Z', seen_key: 'writing:e2' },
 });
-const resultRows = async () => within(await screen.findByRole('region', { name: 'Vừa có kết quả' })).getAllByRole('listitem');
+const resultRows = async () => {
+  const rows = within(await screen.findByRole('region', { name: 'Vừa có kết quả' })).getAllByRole('listitem');
+  // The rows are drawn before the effect that watches them runs.
+  if (window.IntersectionObserver as unknown === FakeObserver) {
+    await waitFor(() => expect(FakeObserver.live.some((o) => !o.off && o.watched.some((el) => rows.includes(el as HTMLElement)))).toBe(true));
+  }
+  return rows;
+};
 
 it('sends the seen cursor once, only when the last result has been on screen (FR-078, Scenario 5)', async () => {
   watchViewport();
