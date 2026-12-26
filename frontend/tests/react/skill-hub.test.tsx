@@ -262,6 +262,17 @@ it('out of credits on the Writing hub: the local draft line and the account link
   expect(screen.getByRole('link', { name: 'Xem khoá học và lượt AI' }).getAttribute('href')).toBe('/account');
 });
 
+it('the Writing catalogue also leads to the guides and the outlines; other skills do not', async () => {
+  const view = mount('writing', payload('writing', FULL));
+  const block = await screen.findByRole('region', { name: 'Kho bài luyện' });
+  expect(within(block).getByRole('link', { name: /Kiến thức Writing/ }).getAttribute('href')).toBe('/library/writing-guides');
+  expect(within(block).getByRole('link', { name: /Dàn bài và bài mẫu/ }).getAttribute('href')).toBe('/writing/dashboard?tab=tips');
+  view.unmount();
+  mount('reading', payload('reading', FULL));
+  await screen.findByRole('region', { name: 'Kho bài luyện' });
+  expect(screen.queryByRole('link', { name: /Dàn bài/ })).toBeNull();
+});
+
 it('Listening and Reading never show a credit line', async () => {
   mount('reading', payload('reading', { credits: { total: 0, metering: 'metered' } }));
   await screen.findByRole('region', { name: 'Kho bài luyện' });
@@ -337,7 +348,7 @@ it('flag off or profile not loaded: the page as it is today', async () => {
   expect(screen.queryByText(/^hub /)).toBeNull();
 });
 
-it('flag on: the hub replaces the page without aver-chrome, and ?view=all keeps the old page with aver-chrome', async () => {
+it('flag on: the hub replaces the page without aver-chrome, and an address without a new screen keeps the old page with aver-chrome', async () => {
   const { SkillHubSwitch } = await import('@/components/learner/skill-hub/skill-hub-switch');
   profile.current = { id: 'learner-1', learner_v2_enabled: true };
   const view = render(
@@ -351,7 +362,7 @@ it('flag on: the hub replaces the page without aver-chrome, and ?view=all keeps 
   expect(screen.queryByText('old writing')).toBeNull();
   expect(view.container.querySelector('aver-chrome')).toBeNull();
   view.unmount();
-  window.history.replaceState(null, '', '/writing/dashboard?view=all&tab=prompt-bank');
+  window.history.replaceState(null, '', '/writing/dashboard?view=all&tab=tips');
   const classicView = render(
     <SkillHubSwitch skill="writing">
       {/* @ts-ignore */}
