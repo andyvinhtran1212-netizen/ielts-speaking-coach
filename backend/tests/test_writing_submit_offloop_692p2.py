@@ -535,3 +535,98 @@ def test_submit_my_assignment_cancel_during_claim_finishes_bg_grade_and_release_
 
     asyncio.run(_run_b())
     assert order == ["release:request_failed", f"rollback:{EID}"]
+
+
+def _metered_order_app(monkeypatch, db):
+    """Metered submit whose release and rollback calls are recorded in order."""
+    from types import SimpleNamespace
+
+    app, _rolled_back, _scheduled = _setup_lost_race_app(monkeypatch, db, replay_value=None)
+    order: list[str] = []
+    monkeypatch.setattr(
+        credits, "acharge_plan",
+        AsyncMock(return_value=SimpleNamespace(
+            metered=True, course_ids=["c-1"], kinds=["writing"], credit_source="course",
+        )),
+    )
+    monkeypatch.setattr(
+        ws.essay_service, "schedule_grading_job",
+        lambda **_k: order.append("schedule") or {"job_id": JID, "eta_seconds": 30},
+    )
+    monkeypatch.setattr(ws, "_rollback_orphan_essay", lambda _eid: order.append("rollback"))
+
+    async def _release(hold, _reason):
+        assert hold is not None
+        order.append("release")
+
+    monkeypatch.setattr(credits, "release_if_open", _release)
+    return app, order
+
+
+def _submit(client, db):
+    return client.post(
+        f"/api/writing/my-assignments/{AID}/submit",
+        json={"essay_text": db.draft_text},
+        headers={"Authorization": "Bearer tok"},
+    )
+
+
+def test_submit_claim_error_releases_credit_before_rollback(monkeypatch):
+    from types import SimpleNamespace
+
+    db = _FakeDB(sleep_s=0.0)
+    app, order = _metered_order_app(monkeypatch, db)
+    monkeypatch.setattr(
+        ws.essay_service, "reserve_writing_credit",
+        AsyncMock(return_value=SimpleNamespace(reservation_id="r-1")),
+    )
+
+    def _claim_fails(**_k):
+        raise RuntimeError("connection reset")
+
+    monkeypatch.setattr(ws, "_claim_assignment_for_submit_sync", _claim_fails)
+    monkeypatch.setattr(ws, "_recover_claim_after_transport_error", lambda **_k: False)
+
+    async def _run():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return await _submit(client, db)
+
+    assert asyncio.run(_run()).status_code == 500
+    assert order == ["release", "rollback"]
+
+
+def test_submit_cancelled_while_holding_credit_releases_then_rolls_back(monkeypatch):
+    from types import SimpleNamespace
+
+    db = _FakeDB(sleep_s=0.0)
+    app, order = _metered_order_app(monkeypatch, db)
+
+    async def _run():
+        entered, proceed, done = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def _reserve(*_a, **_k):
+            entered.set()
+            await proceed.wait()
+            return SimpleNamespace(reservation_id="r-1")
+
+        def _rollback(_eid):
+            order.append("rollback")
+            loop.call_soon_threadsafe(done.set)
+
+        loop = asyncio.get_running_loop()
+        monkeypatch.setattr(ws.essay_service, "reserve_writing_credit", _reserve)
+        monkeypatch.setattr(ws, "_rollback_orphan_essay", _rollback)
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            task = asyncio.create_task(_submit(client, db))
+            await asyncio.wait_for(entered.wait(), 2.0)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            proceed.set()
+            await asyncio.wait_for(done.wait(), 2.0)
+            await asyncio.sleep(0.02)
+
+    asyncio.run(_run())
+    assert order == ["release", "rollback"]
+    assert not any(op == "writing_assignments.update" for op, _tid in db.threads)
