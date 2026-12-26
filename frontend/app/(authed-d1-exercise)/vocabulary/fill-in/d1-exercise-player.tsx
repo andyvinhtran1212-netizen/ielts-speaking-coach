@@ -12,6 +12,7 @@ import {
   normalizeD1Start,
   normalizeD1Summary,
 } from '@/lib/d1-exercise-model.mjs';
+import { sendWithDeadline } from '@/lib/send-with-deadline.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 type Phase = 'loading' | 'start' | 'active' | 'completing' | 'summary' | 'empty' | 'rate_limited' | 'disabled' | 'error';
@@ -251,12 +252,12 @@ export function useD1Exercise() {
     setMessage('');
     setPhase('completing');
     try {
-      const payload = await requestForAccount(
+      const payload = await sendWithDeadline((signal) => requestForAccount(
         expectedAccount,
         `/api/exercises/d1/sessions/${encodeURIComponent(current.sessionId)}/complete`,
-        ownsOperation,
-        { method: 'POST' },
-      );
+        () => ownsOperation() && !signal.aborted,
+        { method: 'POST', signal },
+      ));
       const canonical = normalizeD1Summary(payload, current);
       if (!canonical) throw new Error('Máy chủ trả về tổng kết không đúng định dạng.');
       if (!ownsOperation()) return;
@@ -462,10 +463,10 @@ export function useD1Exercise() {
       for (let attempt = 0; attempt < 2 && !canonical; attempt += 1) {
         if (!ownsOperation()) return;
         try {
-          const payload = await requestForAccount(
+          const payload = await sendWithDeadline((signal) => requestForAccount(
             expectedAccount,
             `/api/exercises/d1/${encodeURIComponent(exercise.id)}/attempt`,
-            ownsOperation,
+            () => ownsOperation() && !signal.aborted,
             {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -474,8 +475,9 @@ export function useD1Exercise() {
                 session_id: session.sessionId,
                 client_attempt_id: key,
               }),
+              signal,
             },
-          );
+          ));
           canonical = normalizeD1AttemptAck(payload, exercise, selected);
           if (!canonical) throw new Error('Máy chủ chưa xác nhận được lượt làm vừa lưu.');
         } catch (caught: any) {

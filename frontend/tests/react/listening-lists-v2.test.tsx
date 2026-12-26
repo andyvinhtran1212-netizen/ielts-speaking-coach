@@ -167,7 +167,7 @@ it('full tests: open first, then new, then done; each row says what the click do
   const doneRow = within(rowOf('Đề đã nộp'));
   expect(doneRow.getByRole('link', { name: 'Làm lại: Đề đã nộp' })).toBeTruthy();
   expect(doneRow.getAllByRole('cell').some((cell) => cell.textContent?.includes('30/40'))).toBe(true);
-  expect(doneRow.getByRole('link', { name: 'Xem chữa bài: Đề đã nộp' }).getAttribute('href')).toBe('/listening/review?attempt_id=att-9');
+  expect(doneRow.getByRole('link', { name: 'Xem chữa bài: Đề đã nộp' }).getAttribute('href')).toBe('/listening/review?attempt_id=att-9&from=full');
   expect(within(rowOf('Đề địa lý')).getByRole('link', { name: 'Làm bài: Đề địa lý' })).toBeTruthy();
 });
 

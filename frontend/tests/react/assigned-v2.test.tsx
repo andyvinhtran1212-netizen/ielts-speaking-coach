@@ -264,7 +264,7 @@ it.each([
 ])('D-681 %s: each re-practice course has a link to its lessons', async (_label, items, hasClass) => {
   mount(payload(items as ReturnType<typeof item>[], { has_class: hasClass, repractice: GRANTS }));
   const block = await screen.findByRole('region', { name: REPRACTICE });
-  expect(within(block).getByRole('link', { name: /^Xem bài học/ }).getAttribute('href')).toBe('/course?course=RP%201%2Fa');
+  expect(within(block).getByRole('link', { name: /^Xem bài học/ }).getAttribute('href')).toBe('/course?course=RP%201%2Fa#bai-hoc');
 });
 
 it.each([true, false])('D-681: a failed grant read is said with a retry, the rest stays (class: %s)', async (hasClass) => {

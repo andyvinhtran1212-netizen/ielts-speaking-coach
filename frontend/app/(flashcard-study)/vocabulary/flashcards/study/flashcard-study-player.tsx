@@ -19,6 +19,7 @@ import {
   parseFlashcardStack,
 } from '@/lib/flashcard-study-model.mjs';
 import { learnerErrorMessage, SERVER_ERROR_COPY } from '@/lib/learner-error-message.mjs';
+import { sendWithDeadline } from '@/lib/send-with-deadline.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { useExamRoomFlag } from '@/lib/exam-room/use-exam-room-flag';
 import type { DrillSaveFailure } from './flashcard-study-room';
@@ -460,10 +461,10 @@ export function FlashcardStudyPlayer() {
     setSaveError('');
     setSaveFailure(null);
     try {
-      const payload = await personalRequest(
+      const payload = await sendWithDeadline((signal) => personalRequest(
         expectedAccount,
         `/api/flashcards/${encodeURIComponent(expectedCardId)}/review`,
-        ownsMutation,
+        () => ownsMutation() && !signal.aborted,
         {
           method: 'POST',
           headers: {
@@ -474,9 +475,10 @@ export function FlashcardStudyPlayer() {
             rating: operation.rating,
             client_review_id: operation.clientId,
           }),
+          signal,
         },
         drill ? { noRedirect: ownsMutation, onUnauthorized: () => { if (ownsMutation()) setSession('expired'); } } : undefined,
-      );
+      ));
       const receipt = normalizeReviewReceipt(payload, expectedCardId);
       if (!receipt) throw new Error('Máy chủ chưa xác nhận bản ghi SRS hợp lệ.');
       if (!ownsMutation()) return;

@@ -32,6 +32,7 @@ import {
   shouldRedirectToAssigned,
   type CourseHub as Course,
   type CourseLessons,
+  LESSONS_HASH,
 } from '@/lib/course-hub-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
@@ -86,6 +87,14 @@ type LessonsPhase =
 
 function courseHref(code: string): string {
   return `/course?course=${encodeURIComponent(code)}`;
+}
+
+/** Focus the lesson block's title; scroll only when the lessons under it are out of sight. */
+function showLessons(title: HTMLElement) {
+  title.focus({ preventScroll: true });
+  const { top } = title.getBoundingClientRect();
+  const underBar = top < (parseFloat(getComputedStyle(title).scrollMarginTop) || 0);
+  if (underBar || top > window.innerHeight / 2) title.scrollIntoView?.({ block: 'start', behavior: 'instant' });
 }
 
 function BlockError({ title }: { title: string }) {
@@ -180,7 +189,8 @@ function OnlineGroup({ course, current, collapsed, onToggle, onSelect }: {
             {!row.expired && (row.code === current ? (
               <span className={styles.meta}>Đang xem</span>
             ) : (
-              <Button variant="secondary" onClick={() => onSelect(row.code)}>Xem bài học</Button>
+              <Button variant="secondary" aria-label={`Xem bài học: ${row.title}`}
+                onClick={() => onSelect(row.code)}>Xem bài học</Button>
             ))}
           </li>
           );
@@ -229,7 +239,8 @@ function ClassGroup({ course, current, collapsed, onToggle, onSelect }: {
         <li key={row.code} className={styles.row} aria-current={row.code === current ? 'true' : undefined}>
           <span className={styles.itemTitle}>{row.title}</span>
           {row.code === current ? <span className={styles.meta}>Đang xem</span> : (
-            <Button variant="secondary" onClick={() => onSelect(row.code)}>Xem bài học</Button>
+            <Button variant="secondary" aria-label={`Xem bài học: ${row.title}`}
+              onClick={() => onSelect(row.code)}>Xem bài học</Button>
           )}
         </li>
       ))}
@@ -287,7 +298,9 @@ function ClassGroup({ course, current, collapsed, onToggle, onSelect }: {
   );
 }
 
-function Lessons({ phase, title, onRetry }: { phase: LessonsPhase; title: string | null; onRetry: () => void }) {
+function Lessons({ phase, title, titleRef, onRetry }: {
+  phase: LessonsPhase; title: string | null; titleRef: React.Ref<HTMLHeadingElement>; onRetry: () => void;
+}) {
   if (phase.kind === 'idle') return null;
   let body: React.ReactNode;
   if (phase.kind === 'loading') {
@@ -337,7 +350,9 @@ function Lessons({ phase, title, onRetry }: { phase: LessonsPhase; title: string
   }
   return (
     <section className={styles.lessons} aria-label="Bài học của khoá">
-      <h2 className={styles.groupTitle}>{title ?? 'Bài học của khoá'}</h2>
+      <h2 ref={titleRef} tabIndex={-1} className={`${styles.groupTitle} ${styles.lessonsTitle}`}>
+        {title ?? 'Bài học của khoá'}
+      </h2>
       {body}
     </section>
   );
@@ -429,7 +444,29 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
     void loadLessons(current);
   }, [current, expiredSelected, loadLessons]);
 
-  const select = useCallback((code: string) => router.replace(courseHref(code)), [router]);
+  const titleRef = useRef<HTMLHeadingElement | null>(null);
+  // The course the learner just pressed. A course that changes for any other reason never takes focus.
+  const pickedRef = useRef<string | null>(null);
+  const select = useCallback((code: string) => {
+    pickedRef.current = code;
+    router.replace(courseHref(code), { scroll: false });
+  }, [router]);
+  useEffect(() => {
+    if (!current || pickedRef.current !== current || !titleRef.current) return;
+    pickedRef.current = null;
+    showLessons(titleRef.current);
+  }, [current]);
+
+  // A link that ends in #bai-hoc asks for the lessons themselves, once: the hash is dropped so a reload stays put.
+  const loaded = owned !== null;
+  const lessonsSettled = !current || (lessons.kind !== 'idle' && lessons.kind !== 'loading' && lessons.code === current);
+  useEffect(() => {
+    if (!loaded || !lessonsSettled || window.location.hash !== LESSONS_HASH) return;
+    // `null`, not history.state: with Next's own state its router ignores the change and later brings the hash back.
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    // An unknown course in the address shows another one: do not jump to lessons nobody asked for.
+    if (current && current === requested && titleRef.current) showLessons(titleRef.current);
+  }, [loaded, lessonsSettled, current, requested]);
 
   let body: React.ReactNode;
   if (phase.kind === 'error') {
@@ -465,7 +502,8 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
             <ClassGroup course={owned} current={current} collapsed={classCollapsed}
               onToggle={() => setOpenClass((open) => !open)} onSelect={select} />
           </div>
-          <Lessons phase={lessons} title={title} onRetry={() => current && void loadLessons(current)} />
+          <Lessons phase={lessons} title={title} titleRef={titleRef}
+            onRetry={() => current && void loadLessons(current)} />
         </div>
         {RESOURCE_SHORTCUTS.length ? (
           <section className={styles.group} aria-label="Tài nguyên và luyện tập bổ trợ">

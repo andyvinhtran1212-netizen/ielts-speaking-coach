@@ -1,5 +1,6 @@
 'use client';
 
+import { roomAudioError } from '@/lib/listening-room-audio-error';
 import { useListeningDrillPlayback } from '@/lib/listening-drill-playback';
 import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
@@ -685,6 +686,11 @@ export function ListeningTestSession() {
   const isActiveAudioPhase = phase === 'inprogress' || phase === 'submitting';
   const isActiveAudioPhaseRef = useRef(isActiveAudioPhase);
   isActiveAudioPhaseRef.current = isActiveAudioPhase;
+  // EXAMLISTENT-0070 FR-001: read once with the link; flag off keeps every
+  // request and the DOM of the existing player.
+  const [examRoom, setExamRoom] = useState(false);
+  const examRoomRef = useRef(examRoom);
+  examRoomRef.current = examRoom;
   const audioErrorRef = useRef(audioError);
   audioErrorRef.current = audioError;
   const audioEndedRef = useRef(audioEnded);
@@ -725,16 +731,13 @@ export function ListeningTestSession() {
   }, [stopBuffering]);
 
   const prepareAudioError = useCallback(() => {
-    const msg = navigator.onLine
+    const msg = examRoomRef.current ? roomAudioError('load', { online: navigator.onLine, started: playbackStarted, timedByMock }) : navigator.onLine
       ? (timedByMock ? 'Unable to load audio. Reload the audio; the test timer continues.' : 'Unable to load audio. Reload the audio to continue.')
       : 'You are offline and audio was interrupted. Keep this tab open; audio will reload when the connection returns.';
     audioErrorRef.current = msg;
     stopBuffering();
     return msg;
-  }, [stopBuffering, timedByMock]);
-  // EXAMLISTENT-0070 FR-001: read once with the link; flag off keeps every
-  // request and the DOM of the existing player.
-  const [examRoom, setExamRoom] = useState(false);
+  }, [playbackStarted, stopBuffering, timedByMock]);
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
   const [roomSession, setRoomSession] = useState<ExamRoomSession>('active');
   const [roomSubmit, setRoomSubmit] = useState<{ outcome: ListeningRoomSubmit['outcome']; message: string | null }>({ outcome: 'idle', message: null });
@@ -745,8 +748,6 @@ export function ListeningTestSession() {
   const saveRereadRef = useRef<{ attemptId: string; promise: Promise<boolean> } | null>(null);
   const paramsRef = useRef(params);
   paramsRef.current = params;
-  const examRoomRef = useRef(examRoom);
-  examRoomRef.current = examRoom;
   const ackedRef = useRef<Map<number, string>>(new Map());
   const replayRef = useRef<Array<{ q: string; value: string; server: string | null }>>([]);
   const ackedForRef = useRef<string | null>(null);
@@ -1766,7 +1767,7 @@ export function ListeningTestSession() {
     catch {
       setPlaying(false);
       setAudioPromptOpen(false);
-      applyAudioError(navigator.onLine
+      applyAudioError(examRoomRef.current ? roomAudioError('play', { online: navigator.onLine, started: alreadyStarted, timedByMock }) : navigator.onLine
         ? `Audio could not start. Reload the audio and select Play.${timedByMock ? ' The test timer continues.' : ''}`
         : 'You are offline and audio could not start. Keep this tab open; audio will reload when the connection returns.');
       // A rejected first play may be retried. A rejected RESUME must retain the
@@ -1847,11 +1848,13 @@ export function ListeningTestSession() {
       applyAudioError('');
       setAudioPromptOpen(!isPracticeListeningTest(refreshed));
     } catch (caught: any) {
-      applyAudioError('Unable to reload audio. Check your connection and try again.');
+      applyAudioError(examRoomRef.current
+        ? roomAudioError('reload', { online: navigator.onLine, started: playbackStarted, timedByMock })
+        : 'Unable to reload audio. Check your connection and try again.');
     } finally {
       setAudioRetrying(false);
     }
-  }, [attempt, audioRetrying, params, practice, resolveAudioOffset]);
+  }, [attempt, audioRetrying, params, playbackStarted, practice, resolveAudioOffset, timedByMock]);
 
   useEffect(() => {
     if (!audioError) return undefined;
