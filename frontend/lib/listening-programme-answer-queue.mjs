@@ -59,6 +59,27 @@ export function programmeAnswerFlushEntries(questions, answers) {
 }
 
 /**
+ * PROGRAMME-STALE-TAB-SUBMIT-1: of the answers on the page, only those the
+ * server is not known to hold. An answer merely loaded on open is left alone,
+ * so a tab opened earlier never writes it over a newer edit from another tab.
+ *
+ * `confirmed` holds, per question, the value the server last returned or
+ * acknowledged; the caller removes a question right before each write, so one
+ * in flight, refused or left without a reply counts as unconfirmed. A question
+ * in `everFailed` always goes again: a write whose reply was lost may still
+ * land on the server after a newer one.
+ *
+ * @param {Array<{q_num: number}>} questions
+ * @param {Record<number, string>} answers
+ * @param {ReadonlyMap<number, string>} confirmed
+ * @param {ReadonlySet<number>} everFailed
+ */
+export function programmeUnconfirmedEntries(questions, answers, confirmed, everFailed) {
+  return programmeAnswerFlushEntries(questions, answers)
+    .filter(({ qNum, value }) => everFailed.has(qNum) || confirmed.get(qNum) !== value);
+}
+
+/**
  * Keep the latest visible answer in synchronous browser storage until the
  * server confirms that exact value. This is the page-exit safety net for the
  * programme runner: a debounce timer or an in-flight PATCH may be interrupted
