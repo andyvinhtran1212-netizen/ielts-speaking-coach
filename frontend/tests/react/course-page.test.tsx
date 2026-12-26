@@ -11,10 +11,18 @@ import openCourse from '../fixtures/commerce/course-detail-open.json';
 import bareCourse from '../fixtures/commerce/course-detail-bare.json';
 
 const auth = vi.hoisted(() => ({ status: 'signed-out' as 'signed-in' | 'signed-out' | 'initial-loading', id: 'learner-a' }));
+const siteInfoMock = vi.hoisted(() => ({ fn: vi.fn() }));
+const getCourseMock = vi.hoisted(() => ({ fn: vi.fn() }));
+vi.mock('server-only', () => ({}));
 vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: auth.status, user: auth.status === 'signed-in' ? { id: auth.id } : null }),
 }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
+vi.mock('@/lib/site-info', () => ({ getSiteInfo: siteInfoMock.fn }));
+vi.mock('@/lib/commerce-api', () => ({ getCourse: getCourseMock.fn }));
+
+import CourseSlugPage from '@/app/(public-commerce)/courses/[slug]/page';
+import { emptySiteInfo } from '@/lib/site-info-model.mjs';
 
 const OPEN = openCourse as unknown as CourseDetail;
 const BARE = bareCourse as unknown as CourseDetail;
@@ -115,8 +123,10 @@ it('D-101: renders accurate credit-scope copy across single-skill, 0-credit, and
 
 it('guest: chapters 1 and 2 open, buttons toggle with aria-expanded, only "Học thử" lessons are links', () => {
   render(<CoursePage course={OPEN} />);
-  const one = screen.getByRole('button', { name: /Chương 1 · Chương 1 \(giả\)/ });
-  const two = screen.getByRole('button', { name: /Chương 2 · Chương 2 \(giả\)/ });
+  // COURSE-PAGE-CHAPTER-DEDUP-1: the fixture has no stage number (an older
+  // backend), so the heading is the title as given, no "Chương N ·" from the index.
+  const one = screen.getByRole('button', { name: /^Chương 1 \(giả\)/ });
+  const two = screen.getByRole('button', { name: /^Chương 2 \(giả\)/ });
   expect(one.getAttribute('aria-expanded')).toBe('true');
   expect(two.getAttribute('aria-expanded')).toBe('true');
   expect(screen.getByRole('link', { name: 'Bài 1.1' }).getAttribute('href')).toBe('/course/lesson/gia-1-1');
@@ -127,6 +137,24 @@ it('guest: chapters 1 and 2 open, buttons toggle with aria-expanded, only "Học
   expect(document.getElementById(one.getAttribute('aria-controls') as string)?.hidden).toBe(true);
   // A native <button>: Enter and Space toggle it from the keyboard.
   expect(one.tagName).toBe('BUTTON');
+});
+
+it('chapter headings use the stage number once and never the list index', () => {
+  const lessons = OPEN.chapters?.[0]?.lessons ?? [];
+  const chapters = [
+    { no: 1, title: 'Chặng 1 · Nền tảng', lessons },
+    { no: 3, title: 'Nền tảng', lessons },
+    { title: 'Luyện đề', lessons },
+  ];
+  render(<CoursePage course={{ ...OPEN, chapters }} />);
+  const heads = screen.getAllByRole('heading', { level: 3 })
+    .map((h) => h.querySelector('button span')?.textContent);
+  expect(heads.slice(0, 3)).toEqual(['Chặng 1 · Nền tảng', 'Chặng 3 · Nền tảng', 'Luyện đề']);
+  expect(screen.queryByText(/Chương \d/)).toBeNull();
+  expect(screen.queryByText(/Chặng 1 · Chặng 1/)).toBeNull();
+  // The panel ids stay index-based, so existing anchors keep working.
+  const third = screen.getByRole('button', { name: /^Luyện đề/ });
+  expect(third.getAttribute('aria-controls')).toBe('chuong-3');
 });
 
 it('signed in with an open order: "Tiếp tục thanh toán" to the order', async () => {
@@ -343,4 +371,76 @@ it('D-173 upcoming course + 503 open_alerts_unavailable: omits BottomBar CTA lin
   openAlertsHold = null;
   await act(async () => { releaseRetry(); });
   expect((await within(bar).findByRole('link', { name: 'Báo cho tôi khi mở' })).getAttribute('href')).toBe('#dang-ky');
+});
+
+it('D-286: CoursePage shows "Có câu hỏi trước khi đăng ký?" with first channel (email -> phone -> zalo), ignores reply_hours, hides when empty, and never prints order code', async () => {
+  // 1) All three set -> picks email
+  const view = render(
+    <CoursePage
+      course={OPEN}
+      contact={{
+        email: 'hi@averlearning.com',
+        phone: '0901 234 567',
+        zalo: 'https://zalo.me/aver',
+        reply_hours: '8:00–22:00',
+      }}
+    />,
+  );
+  expect(panel().getByText(/Có câu hỏi trước khi đăng ký\? Email:/)).toBeTruthy();
+  expect(panel().getByRole('link', { name: 'hi@averlearning.com' }).getAttribute('href')).toBe('mailto:hi@averlearning.com');
+  expect(panel().queryByText('0901 234 567')).toBeNull();
+  expect(panel().queryByText('https://zalo.me/aver')).toBeNull();
+
+  // 2) Email empty -> picks phone
+  view.rerender(
+    <CoursePage
+      course={OPEN}
+      contact={{ email: '', phone: '0901 234 567', zalo: 'https://zalo.me/aver', reply_hours: '8:00–22:00' }}
+    />,
+  );
+  expect(panel().getByText(/Có câu hỏi trước khi đăng ký\? Điện thoại:/)).toBeTruthy();
+  expect(panel().getByRole('link', { name: '0901 234 567' }).getAttribute('href')).toBe('tel:0901234567');
+  expect(panel().queryByText('https://zalo.me/aver')).toBeNull();
+
+  // 3) Email + phone empty/placeholder -> picks zalo, and even with open_order never prints order code
+  auth.status = 'signed-in';
+  detail['learner-a'] = viewer(OPEN, { state: 'open_order', open_order_code: 'AVER-7K2QXM' });
+  view.rerender(
+    <CoursePage
+      course={OPEN}
+      contact={{ email: null, phone: '0900 XXX XXX', zalo: 'https://zalo.me/aver', reply_hours: '8:00–22:00' }}
+    />,
+  );
+  expect(await panel().findByRole('link', { name: 'Tiếp tục thanh toán' })).toBeTruthy();
+  const questionLine = panel().getByText(/Có câu hỏi trước khi đăng ký\? Zalo:/);
+  expect(questionLine.textContent).not.toContain('AVER-7K2QXM');
+  expect(document.body.textContent).not.toContain('AVER-7K2QXM');
+  expect(panel().getByRole('link', { name: 'https://zalo.me/aver' }).getAttribute('href')).toBe('https://zalo.me/aver');
+
+  // 4) Only reply_hours (no channel) -> hidden
+  view.rerender(
+    <CoursePage
+      course={OPEN}
+      contact={{ email: null, phone: null, zalo: null, reply_hours: '8:00–22:00' }}
+    />,
+  );
+  expect(panel().queryByText(/Có câu hỏi trước khi đăng ký\?/)).toBeNull();
+});
+
+it('D-286: CourseSlugPage degrades cleanly to hidden contact line when getSiteInfo fails', async () => {
+  getCourseMock.fn.mockResolvedValue(OPEN);
+  siteInfoMock.fn.mockRejectedValueOnce(new Error('site-info unavailable'));
+
+  const failElement = await CourseSlugPage({ params: Promise.resolve({ slug: 'khoa-a' }) });
+  render(failElement);
+  expect(panel().queryByText(/Có câu hỏi trước khi đăng ký\?/)).toBeNull();
+  cleanup();
+
+  siteInfoMock.fn.mockResolvedValueOnce({
+    ...emptySiteInfo(),
+    contact: { email: null, phone: '0987 654 321', zalo: 'https://zalo.me/aver', reply_hours: null },
+  });
+  const okElement = await CourseSlugPage({ params: Promise.resolve({ slug: 'khoa-a' }) });
+  render(okElement);
+  expect(panel().getByText(/Có câu hỏi trước khi đăng ký\? Điện thoại:/)).toBeTruthy();
 });

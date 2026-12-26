@@ -351,9 +351,18 @@ def test_a_cursor_that_was_not_issued_is_rejected():
 @pytest.fixture
 def exams(monkeypatch, mock_skills):
     state = {"open": [], "mine": [], "retake": set(), "cohorts": {"c-mine"}}
-    monkeypatch.setattr(ms, "list_open_exams", lambda u: state["open"] if u == ME else [])
-    monkeypatch.setattr(ms, "list_my_sittings", lambda u: state["mine"] if u == ME else [])
-    monkeypatch.setattr(ms, "_retake_assigned_exam_ids", lambda u: state["retake"])
+    monkeypatch.setattr(
+        ms,
+        "list_open_exams_context",
+        lambda u: {
+            "open_rows": state["open"] if u == ME else [],
+            "assignments_by_exam": {str(eid): {"exam_id": str(eid), "skills": None} for eid in state["retake"]},
+            "audience_enabled": False,
+            "audience_exams": set(),
+            "audience_by_exam": {},
+        },
+    )
+    monkeypatch.setattr(ms, "list_my_sittings_context", lambda u: state["mine"] if u == ME else [])
     monkeypatch.setattr(ms, "_user_in_cohort", lambda u, c: u == ME and c in state["cohorts"])
     return state
 
@@ -523,3 +532,74 @@ def test_route_matches_response_model_and_rejects_a_bad_cursor(monkeypatch, mock
     assert res.headers["cache-control"] == "private, no-store"
     bad = client.get("/api/student/tests?cursor=zzz", headers={"Authorization": "Bearer x"})
     assert bad.status_code == 400
+
+
+def test_tests_route_wires_real_g04_credits_with_credit_metering_rule(monkeypatch, mock_skills):
+    from fastapi.testclient import TestClient
+    import main
+    from routers import me_access, student_home
+    from services import activation_gate, runtime_flags
+
+    async def _user(_authorization):
+        return {"id": ME, "email": "a@x.test", "user_metadata": {}}
+
+    async def _true(*_a, **_k):
+        return True
+
+    state = {
+        "balance": {"total": 7, "items": [{"entitlement_id": "e1", "product_kind": "online", "balance": 7}]},
+        "metering": False,
+        "flag_error": False,
+        "db_error": False,
+    }
+
+    def _fetch_balance(uid):
+        assert uid == ME
+        if state["db_error"]:
+            raise RuntimeError("fn_credit_balance down")
+        return state["balance"]
+
+    def _strict_flag(key, default=False):
+        assert key == "credit_metering"
+        if state["flag_error"]:
+            raise runtime_flags.FlagLookupError("flags down")
+        return state["metering"]
+
+    db = _DB()
+    monkeypatch.setattr(student_home, "get_supabase_user", _user)
+    monkeypatch.setattr(activation_gate, "aaccount_is_active", _true)
+    monkeypatch.setattr(student_home, "thread_supabase_admin", lambda: db)
+    monkeypatch.setattr(stt, "build_assigned_exams", lambda sb, u: [])
+    monkeypatch.setattr(me_access, "fetch_credit_balance", _fetch_balance)
+    monkeypatch.setattr(runtime_flags, "is_enabled_strict", _strict_flag)
+
+    client = TestClient(main.app, raise_server_exceptions=False)
+
+    # 1) credit_metering OFF -> credits hidden (None), not degraded.
+    res_off = client.get("/api/student/tests", headers={"Authorization": "Bearer x"})
+    assert res_off.status_code == 200 and res_off.json()["credits"] is None
+    assert res_off.json()["degraded"] == []
+
+    # 2) FlagLookupError -> treated as OFF (credits None), not degraded.
+    state["flag_error"] = True
+    res_flag_err = client.get("/api/student/tests", headers={"Authorization": "Bearer x"})
+    assert res_flag_err.status_code == 200 and res_flag_err.json()["credits"] is None
+    assert res_flag_err.json()["degraded"] == []
+    state["flag_error"] = False
+
+    # 3) credit_metering ON + source -> real total returned.
+    state["metering"] = True
+    res_on = client.get("/api/student/tests", headers={"Authorization": "Bearer x"})
+    assert res_on.status_code == 200 and res_on.json()["credits"] == {"total": 7}
+    assert res_on.json()["degraded"] == []
+
+    # 4) credit_metering ON + no source (legacy class learner) -> credits None.
+    state["balance"] = {"total": 0, "items": []}
+    res_legacy = client.get("/api/student/tests", headers={"Authorization": "Bearer x"})
+    assert res_legacy.status_code == 200 and res_legacy.json()["credits"] is None
+
+    # 5) G04 balance read failure -> credits None + "credits" in degraded, HTTP 200.
+    state["db_error"] = True
+    res_err = client.get("/api/student/tests", headers={"Authorization": "Bearer x"})
+    assert res_err.status_code == 200 and res_err.json()["credits"] is None
+    assert res_err.json()["degraded"] == ["credits"]

@@ -2,6 +2,9 @@
 // FR-055, FR-056; sheet ThanhToan screens 2–6).
 import type { Metadata } from 'next';
 
+import { getSiteInfo } from '@/lib/site-info';
+import { emptySiteInfo } from '@/lib/site-info-model.mjs';
+
 import { EnrollOrderPage } from './enroll-order-page';
 
 export const metadata: Metadata = {
@@ -10,8 +13,12 @@ export const metadata: Metadata = {
 };
 
 export default async function Page({ params }: { params: Promise<{ orderCode: string }> }) {
-  const { orderCode } = await params;
+  const [{ orderCode }, site] = await Promise.all([
+    params,
+    getSiteInfo().catch(() => emptySiteInfo()),
+  ]);
   let code = orderCode;
   try { code = decodeURIComponent(orderCode); } catch { /* keep the raw segment */ }
-  return <EnrollOrderPage code={code} />;
+  const info = site ?? emptySiteInfo();
+  return <EnrollOrderPage code={code} contact={info.contact} enroll={info.enroll} />;
 }

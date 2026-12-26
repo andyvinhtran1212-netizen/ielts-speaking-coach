@@ -75,13 +75,13 @@ describe('workspace — roster', () => {
 });
 
 describe('workspace — assignments', () => {
-  test('behaviour: expired work is never counted as open', () => {
+  test('behaviour: expired work is never counted as open and counts as overdue', () => {
     const now = Date.parse('2026-08-05T00:00:00Z');
     assert.deepEqual(assignmentSummary([
       { status: 'published', due_at: '2026-08-04T12:00:00Z' },
       { status: 'published', due_at: '2026-08-06T12:00:00Z' },
       { status: 'archived', due_at: '2026-08-06T12:00:00Z' },
-    ], now), { open: 1, dueSoon: 1, closed: 1 });
+    ], now), { open: 1, dueSoon: 1, overdue: 1, closed: 1 });
   });
 });
 

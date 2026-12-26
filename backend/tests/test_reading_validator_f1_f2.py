@@ -98,6 +98,110 @@ def test_f1_accepts_list_answer_for_future_mcq_multi():
     assert validate_reading_questions([q]) == []
 
 
+def test_f1_rejects_string_answer_for_mcq_multi():
+    """READING-MCQ-MULTI-STRING-1 (#164 / D-465): reject string answer on mcq_multi."""
+    for bad in ("A, C", "A"):
+        q = _flat_mcq(
+            question_type="mcq_multi",
+            options=[
+                {"label": "A", "text": "one"},
+                {"label": "B", "text": "two"},
+                {"label": "C", "text": "three"},
+            ],
+            answer=bad,
+        )
+        errors = validate_reading_questions([q])
+        assert errors, f"expected error for mcq_multi answer={bad!r}"
+        msgs = " ".join(e["message"] for e in errors)
+        assert "[A, C]" in msgs
+        assert "mcq_multi" in msgs
+
+
+def test_f1_rejects_string_answer_for_mcq_multi_even_without_options():
+    q = _flat_mcq(question_type="mcq_multi", answer="A, C")
+    del q["options"]
+    errors = validate_reading_questions([q])
+    assert any("[A, C]" in e["message"] for e in errors)
+
+
+def test_f1_accepts_list_answer_for_mcq_multi_and_string_for_mcq_single():
+    q_multi = _flat_mcq(
+        question_type="mcq_multi",
+        options=[
+            {"label": "A", "text": "one"},
+            {"label": "B", "text": "two"},
+            {"label": "C", "text": "three"},
+        ],
+        answer=["A", "C"],
+    )
+    q_single = _flat_mcq(q_num=2, question_type="mcq_single", answer="B")
+    assert validate_reading_questions([q_multi, q_single]) == []
+
+
+def test_import_bundle_rejects_mcq_multi_string_answer_via_shared_validator():
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from fastapi.testclient import TestClient
+    from main import app
+    from routers import admin_reading
+    from services.content_import_service import ParsedReadingTest
+
+    parsed = ParsedReadingTest(
+        content_type="reading_full_test",
+        test_id="READ-164-TEST",
+        title="Reading 164",
+        module="academic",
+        time_limit_minutes=60,
+        passage_count=1,
+        total_questions=1,
+        band_target=None,
+        published=False,
+        passages=[
+            {
+                "passage_num": 1,
+                "title": "Passage 1",
+                "slug": "test-164-p1",
+                "body_markdown": "Sample passage body with enough words to validate cleanly.",
+                "questions": [
+                    {
+                        "q_num": 1,
+                        "question_type": "mcq_multi",
+                        "prompt": "Choose TWO letters.",
+                        "options": [
+                            {"label": "A", "text": "Alpha"},
+                            {"label": "B", "text": "Beta"},
+                            {"label": "C", "text": "Gamma"},
+                        ],
+                        "answer": "A, C",
+                        "skill_tag": "detail",
+                    }
+                ],
+            }
+        ],
+    )
+    db = MagicMock()
+    admin_user = {"id": "00000000-0000-0000-0000-00000000aaaa", "email": "admin@x"}
+    with (
+        patch.object(admin_reading, "require_admin", new=AsyncMock(return_value=admin_user)),
+        patch.object(admin_reading, "supabase_admin", db),
+        patch("services.reading_prose_import.build_parsed_reading_test_from_prose", return_value=parsed),
+    ):
+        resp = TestClient(app).post(
+            "/admin/reading/content/import-bundle?dry_run=true",
+            files={
+                "test_file": ("test.md", b"# test", "text/markdown"),
+                "solution_file": ("sol.md", b"# sol", "text/markdown"),
+            },
+            headers={"Authorization": "Bearer fake.admin.jwt"},
+        )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["committed_id"] is None
+    msgs = " ".join(str(e.get("message", "")) for e in body.get("validation_errors", []))
+    assert "[A, C]" in msgs
+    assert "mcq_multi" in msgs
+    assert db.table.call_count == 0
+
+
 def test_f1_still_flags_missing_answer():
     """Existing 'missing answer' guard must still fire on None / "" / []."""
     for bad in (None, "", "   ", []):

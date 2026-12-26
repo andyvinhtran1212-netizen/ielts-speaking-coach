@@ -18,7 +18,7 @@ from models.admin_search import SearchIn
 from routers import admin_search as mod
 from services import admin_learner_directory as directory
 from services import admin_search, staff_scope, test_data_visibility
-from tests.test_admin_learners import C_A, C_B, S_LAN, S_MINH, U_ADMIN, U_LAN, U_MINH, U_TEACH, U_TEACH_B, _as, _DB
+from tests.test_admin_learners import C_A, C_B, S_LAN, S_MINH, U_ADMIN, U_E2E, U_LAN, U_MINH, U_TEACH, U_TEACH_B, _as, _DB
 
 EMPTY = {"learners": [], "classes": [], "submissions": []}
 
@@ -79,7 +79,7 @@ def test_admin_finds_each_group_without_accents(db):
     assert [r["href"] for r in out["submissions"]] == ["/admin/writing/grade?essay_id=e-practice",
                                                       "/admin/writing/grade?essay_id=e-class"]
     assert out["submissions"][1]["title"] == "Writing · Task 2 · Nguyễn Thị Lan"
-    assert out["orders"] == [] and out["unavailable"] == ["orders"] and out["sources_failed"] == []
+    assert out["orders"] == [] and out["unavailable"] == [] and out["sources_failed"] == []
 
     assert _titles(_admin("tue thu"), "classes") == []   # "–" is not a space
     classes = _admin("tue–thu")
@@ -297,3 +297,140 @@ def test_the_query_travels_in_the_body_never_in_the_url(db):
     assert ok.status_code == 200 and _titles(ok.json(), "learners") == ["Nguyễn Thị Lan"]
     assert client.post("/admin/search", json={"q": "x" * 129},
                        headers={"Authorization": "Bearer x"}).status_code == 422
+
+
+# ── G04 enrollment orders in quick search (Task 250) ───────────────────────
+
+U_QA = "10000000-0000-0000-0000-0000000000a1"
+P_IELTS = "50000000-0000-0000-0000-000000000001"
+LAN_EMAIL = "lan@example.test"
+
+
+def _order(code, user_id, created, *, status="transfer_reported", title="IELTS 6.5 Online", product_id=P_IELTS,
+           tuition=1990000):
+    return {"id": f"o-{code}", "order_code": code, "user_id": user_id, "product_id": product_id, "status": status,
+            "tuition_vnd": tuition, "product_title": title, "created_at": created}
+
+
+@pytest.fixture
+def orders_db(db):
+    db.rows["users"].append({"id": U_QA, "email": "qa-buyer@example.test", "display_name": "QA Buyer", "role": "user",
+                             "is_active": True})
+    db.rows["students"].append({"id": "20000000-0000-0000-0000-0000000000a1", "user_id": U_QA,
+                                "student_code": "HV-QA", "full_name": "QA Buyer", "archived_at": None})
+    db.rows["course_products"] = [{"id": P_IELTS, "title": "IELTS 6.5 Online", "short_title": "6.5", "slug": "ielts-65"}]
+    db.rows["enrollment_orders"] = [_order("AVER-7K2QXM", U_LAN, "2026-12-01T08:00:00+00:00")]
+    return db
+
+
+def _hide(monkeypatch, value):
+    monkeypatch.setattr(test_data_visibility, "hide_for", lambda **_k: value)
+
+
+EXPECTED_HIT = {"title": "AVER-7K2QXM", "meta": "Đã báo chuyển · IELTS 6.5 Online · 1.990.000 đ",
+                "href": "/admin/enrollments/AVER-7K2QXM"}
+
+
+@pytest.mark.parametrize("q", ["AVER-7K2QXM", "aver7k2qxm", "AVER 7K2QXM"])
+def test_admin_finds_an_order_by_code(orders_db, q):
+    out = _admin(q)
+    assert out["orders"] == [EXPECTED_HIT]
+    assert out["unavailable"] == [] and "orders" not in out["sources_failed"]
+
+
+def test_order_product_title_falls_back_to_the_product(orders_db):
+    orders_db.rows["enrollment_orders"][0]["product_title"] = None
+    assert _admin("AVER-7K2QXM")["orders"] == [EXPECTED_HIT]
+
+
+@pytest.mark.parametrize("q", [LAN_EMAIL, "LAN@EXAMPLE.TEST"])
+def test_admin_finds_orders_by_exact_email_without_exposing_it(orders_db, q):
+    for i in range(4):
+        orders_db.rows["enrollment_orders"].append(
+            _order(f"AVER-AAAA{i}B", U_LAN, f"2026-12-0{i + 2}T08:00:00+00:00"))
+    hits = _admin(q)["orders"]
+    assert len(hits) == 3
+    assert [h["title"] for h in hits] == ["AVER-AAAA3B", "AVER-AAAA2B", "AVER-AAAA1B"]
+    for hit in hits:
+        assert all("lan@example.test" not in v.lower() and "nguyễn" not in v.lower() for v in
+                   (hit["title"], hit["meta"] or "", hit["href"]))
+        assert U_LAN not in hit["href"]
+
+
+@pytest.mark.parametrize("q", ["%@example.test", "l_n@example.test", "*@example.test"])
+def test_email_wildcards_do_not_list_orders(orders_db, q):
+    assert _admin(q)["orders"] == []
+
+
+def test_postgrest_star_wildcard_ilike_never_returns_other_buyers_orders(orders_db, monkeypatch):
+    """PRRT_kwDOR6Uds87Gs2yR: simulate PostgREST treating '*' as '%' inside ilike."""
+    from services import enrollment_orders as eo
+
+    class _PostgrestStarDB:
+        def table(self, name):
+            assert name == "users"
+            return self
+
+        def select(self, *_a, **_k):
+            return self
+
+        def ilike(self, _col, pattern):
+            self._pattern = pattern
+            return self
+
+        def limit(self, _n):
+            return self
+
+        def execute(self):
+            from types import SimpleNamespace
+            # Even if PostgREST treats '*' as wildcard and returns every row at example.test:
+            rows = list(orders_db.rows["users"])
+            if "*" in self._pattern:
+                return SimpleNamespace(data=rows)
+            # And even if a proxy/driver returned an extra non-exact row:
+            return SimpleNamespace(data=rows)
+
+    assert eo.user_ids_by_email("*@example.test", db=_PostgrestStarDB()) == []
+    assert eo.user_ids_by_email("lan@example.test", db=_PostgrestStarDB()) == [U_LAN]
+
+    monkeypatch.setattr(eo, "supabase_admin", _PostgrestStarDB())
+    # Real admin search must not return lan's order for '*@example.test'.
+    assert _admin("*@example.test")["orders"] == []
+
+
+@pytest.mark.parametrize("q", ["AVER-7K2QXM", LAN_EMAIL])
+def test_a_teacher_never_gets_orders(orders_db, monkeypatch, q):
+    out = _teacher(monkeypatch, orders_db, U_TEACH, q)
+    assert "orders" not in out and out["unavailable"] == []
+
+
+def test_hide_test_omits_test_buyers_and_still_fills_three(orders_db, monkeypatch):
+    rows = orders_db.rows["enrollment_orders"]
+    rows.clear()
+    rows += [_order("AVER-REAL23", U_LAN, "2026-12-01T08:00:00+00:00"),
+             _order("AVER-REAL24", U_LAN, "2026-12-02T08:00:00+00:00"),
+             _order("AVER-REAL25", U_LAN, "2026-12-03T08:00:00+00:00"),
+             _order("AVER-QAPRD2", U_LAN, "2026-12-06T08:00:00+00:00", title="[STAGING] QA IELTS 6.5"),
+             _order("AVER-TEST23", U_E2E, "2026-12-04T08:00:00+00:00"),
+             _order("AVER-TEST24", U_QA, "2026-12-05T08:00:00+00:00")]
+    _hide(monkeypatch, True)
+    assert _admin("AVER-TEST23")["orders"] == []
+    assert _admin("robot@staging-e2e.averlearning.com")["orders"] == []
+    assert _admin("AVER-TEST24")["orders"] == []
+    assert _admin("qa-buyer@example.test")["orders"] == []
+    assert _admin("AVER-QAPRD2")["orders"] == []
+    assert [h["title"] for h in _admin(LAN_EMAIL)["orders"]] == ["AVER-REAL25", "AVER-REAL24", "AVER-REAL23"]
+    _hide(monkeypatch, False)
+    assert _admin("AVER-TEST23")["orders"][0]["title"] == "AVER-TEST23"
+    assert _admin("AVER-TEST24")["orders"][0]["title"] == "AVER-TEST24"
+    assert _admin("AVER-QAPRD2")["orders"][0]["title"] == "AVER-QAPRD2"
+
+
+def test_a_failed_orders_read_is_named_and_the_other_groups_answer(orders_db):
+    orders_db.fail.add("enrollment_orders")
+    out = _admin(LAN_EMAIL)
+    assert out["orders"] == [] and out["sources_failed"] == ["orders"] and out["unavailable"] == []
+    assert _titles(out, "learners") == ["Nguyễn Thị Lan"]
+    assert len(out["submissions"]) == 2
+    out_code = _admin("AVER-7K2QXM")
+    assert out_code["orders"] == [] and out_code["sources_failed"] == ["orders"]

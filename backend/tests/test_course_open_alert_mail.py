@@ -23,6 +23,7 @@ import pytest
 from postgrest.exceptions import APIError
 
 from scripts import enrollment_sweep as sweep
+from services import course_expiry_mail
 from services import enrollment_orders as eo
 from services import learner_email as le
 from tests._commerce_fake_db import FakeDB
@@ -59,6 +60,7 @@ def sweep_world(monkeypatch):
         "fn_course_open_alerts_enqueue": lambda p: 3,
     })
     monkeypatch.setattr(eo, "supabase_admin", db)
+    monkeypatch.setattr(course_expiry_mail, "supabase_admin", db)  # step 6 reads the same fake
     mail = []
 
     async def dispatch(limit=50, **kw):

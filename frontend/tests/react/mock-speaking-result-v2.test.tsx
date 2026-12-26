@@ -161,6 +161,6 @@ it('flag on: the Speaking report names the examiner, offers next_lesson from tod
   todayPayload = { state: 'learning', next_lesson: null };
   render(<SpeakingResultBehavior />);
   await waitFor(() => {
-    expect(screen.getByRole('link', { name: 'Bài tiếp' }).getAttribute('href')).toBe('/speaking');
+    expect(screen.getByRole('link', { name: 'Luyện tiếp' }).getAttribute('href')).toBe('/speaking');
   });
 });

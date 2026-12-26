@@ -1,8 +1,10 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import {
   activationErrorMessage,
+  inactiveBuyerDestination,
   loginDestination,
   normalizeAccessCode,
   normalizeLoginProfile,
@@ -51,8 +53,14 @@ describe('native login canonical model', () => {
     assert.equal(loginDestination({ isActive: true, onboardingCompleted: true, learnerV2: true }), '/home');
   });
 
-  test('normalizes access codes without changing their internal identity', () => {
-    assert.equal(normalizeAccessCode('  ielts-test-001  '), 'IELTS-TEST-001');
+  test('normalizes access codes using shared fixture cases (ACCESS-CODE-NORMALIZE-1, #219)', () => {
+    const cases = JSON.parse(
+      readFileSync(new URL('./fixtures/access-code-normalize-cases.json', import.meta.url), 'utf8'),
+    );
+    assert.ok(cases.length >= 10);
+    for (const c of cases) {
+      assert.equal(normalizeAccessCode(c.input), c.normalized, c.name);
+    }
     assert.equal(normalizeAccessCode(null), '');
   });
 
@@ -80,5 +88,38 @@ describe('native login canonical model', () => {
     for (const payload of [{}, null, { detail: { error_code: 'unknown' } }, { detail: '  ' }, { detail: ['x'] }]) {
       assert.equal(activationErrorMessage(502, payload), 'Kích hoạt thất bại (HTTP 502).');
     }
+  });
+});
+
+describe('inactiveBuyerDestination (LOGIN-NEXT-INACTIVE-BUYER-1, D-317)', () => {
+  const inactive = { isActive: false, onboardingCompleted: false };
+
+  test('lets a not-activated buyer through to purchase-path pages and keeps search and hash', () => {
+    assert.equal(inactiveBuyerDestination(inactive, '/courses'), '/courses');
+    assert.equal(inactiveBuyerDestination(inactive, '/courses/'), '/courses/');
+    assert.equal(inactiveBuyerDestination(inactive, '/courses/x'), '/courses/x');
+    assert.equal(inactiveBuyerDestination(inactive, '/courses/x/enroll?ref=1'), '/courses/x/enroll?ref=1');
+    assert.equal(inactiveBuyerDestination(inactive, '/courses/x/enroll?ref=1#top'), '/courses/x/enroll?ref=1#top');
+    assert.equal(inactiveBuyerDestination(inactive, '/enroll/AVER-1'), '/enroll/AVER-1');
+    assert.equal(inactiveBuyerDestination(inactive, '/account/orders'), '/account/orders');
+    assert.equal(inactiveBuyerDestination(inactive, '/account/orders/AVER-1'), '/account/orders/AVER-1');
+  });
+
+  test('refuses every other destination', () => {
+    for (const next of ['/coursesX', '/courses-x/y', '/account/orders-x', '/enroll', '/enroll/', '/enroll/a/b', '/account',
+      '/home', '//evil', '/login', '/writing/dashboard', 'courses', '', null, undefined]) {
+      assert.equal(inactiveBuyerDestination(inactive, next), null, String(next));
+    }
+  });
+
+  test('is null for an activated account and for a missing profile', () => {
+    assert.equal(inactiveBuyerDestination({ isActive: true, onboardingCompleted: true }, '/courses/x/enroll'), null);
+    assert.equal(inactiveBuyerDestination({ isActive: true, onboardingCompleted: false }, '/courses/x/enroll'), null);
+    assert.equal(inactiveBuyerDestination(null, '/courses/x/enroll'), null);
+    assert.equal(inactiveBuyerDestination({}, '/courses/x/enroll'), null);
+  });
+
+  test('loginDestination still reports activation first', () => {
+    assert.equal(loginDestination(inactive, '/courses/x/enroll'), 'activate');
   });
 });

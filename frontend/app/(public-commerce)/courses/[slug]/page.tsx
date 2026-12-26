@@ -14,6 +14,8 @@ import { notFound } from 'next/navigation';
 
 import { getCourse } from '@/lib/commerce-api';
 import { publicCommerceEnabled } from '@/lib/public-commerce.mjs';
+import { getSiteInfo } from '@/lib/site-info';
+import { emptySiteInfo } from '@/lib/site-info-model.mjs';
 
 import { CoursePage } from './course-page';
 
@@ -45,6 +47,10 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 }
 
 export default async function CourseSlugPage({ params }: Params) {
-  const course = await courseOr404(params);
-  return <CoursePage course={course} />;
+  const [course, site] = await Promise.all([
+    courseOr404(params),
+    getSiteInfo().catch(() => emptySiteInfo()),
+  ]);
+  const resolved = site ?? emptySiteInfo();
+  return <CoursePage course={course} contact={resolved.contact} ordersOpen={resolved.orders_open} />;
 }

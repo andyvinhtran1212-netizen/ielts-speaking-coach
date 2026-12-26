@@ -24,7 +24,7 @@ const ADMIN_RESULT = {
   content: [{ title: 'Lan chart', meta: 'Writing', href: '/admin/writing/prompts?q=x' }],
   orders: [],
   sources_failed: [],
-  unavailable: ['orders'],
+  unavailable: [],
 };
 
 let post: ReturnType<typeof vi.fn>;
@@ -203,5 +203,44 @@ describe('shapeStaffSearch', () => {
     const out = shapeStaffSearch('admin', { learners: [], content: [], sources_failed: ['content:writing_prompts'] });
     expect(out.groups).toEqual([]);
     expect(out.failed).toEqual(['Đề']);
+  });
+});
+
+describe('StaffQuickSearch enrollment orders (G04)', () => {
+  const ORDER_HIT = {
+    title: 'AVER-7K2QXM',
+    meta: 'Đã báo chuyển · IELTS 6.5 Online · 1.990.000 đ',
+    href: '/admin/enrollments/AVER-7K2QXM',
+  };
+  const ORDERS_ONLY = { ...ADMIN_RESULT, learners: [], classes: [], content: [], orders: [ORDER_HIT] };
+
+  it('admin door lists the Đơn đăng ký group and opens the order deep link', async () => {
+    post.mockResolvedValueOnce(ORDERS_ONLY);
+    render(<StaffQuickSearch door="admin" />);
+    await act(async () => { window.dispatchEvent(new CustomEvent(QUICK_SEARCH_OPEN_EVENT)); });
+    await type('AVER-7K2QXM');
+    expect(screen.getAllByRole('group').map((g) => g.getAttribute('aria-label'))).toEqual(['Đơn đăng ký']);
+    expect(screen.getByText(ORDER_HIT.title)).toBeTruthy();
+    expect(screen.getByText(ORDER_HIT.meta)).toBeTruthy();
+    const input = screen.getByRole('combobox');
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(assign).toHaveBeenCalledWith('/admin/enrollments/AVER-7K2QXM');
+  });
+
+  it('instructor door never shows Đơn đăng ký', async () => {
+    post.mockResolvedValueOnce(ORDERS_ONLY);
+    render(<StaffQuickSearch door="instructor" />);
+    await act(async () => { window.dispatchEvent(new CustomEvent(QUICK_SEARCH_OPEN_EVENT)); });
+    await type('AVER-7K2QXM');
+    expect(screen.queryByRole('group', { name: 'Đơn đăng ký' })).toBeNull();
+  });
+
+  it('names Đơn đăng ký in the alert when the orders read failed', async () => {
+    post.mockResolvedValueOnce({ ...ADMIN_RESULT, orders: [], sources_failed: ['orders'] });
+    render(<StaffQuickSearch door="admin" />);
+    await act(async () => { window.dispatchEvent(new CustomEvent(QUICK_SEARCH_OPEN_EVENT)); });
+    await type('lan');
+    expect(screen.getByRole('alert').textContent).toContain('Đơn đăng ký');
   });
 });

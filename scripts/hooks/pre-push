@@ -123,16 +123,8 @@ is_grammar_content_md_path() {
   return 1
 }
 
-resolve_push_base() {
+resolve_staging_base() {
   local local_oid="$1"
-  local remote_oid="$2"
-  if [ "$remote_oid" != "$ZERO_OID" ]; then
-    if git -C "$PROJ" cat-file -e "${remote_oid}^{commit}" 2>/dev/null; then
-      printf '%s\n' "$remote_oid"
-      return 0
-    fi
-    return 1
-  fi
   local candidate
   for candidate in refs/remotes/origin/staging refs/remotes/swarm-sync/staging refs/heads/staging; do
     if git -C "$PROJ" rev-parse --verify -q "$candidate" >/dev/null 2>&1; then
@@ -145,6 +137,35 @@ resolve_push_base() {
     fi
   done
   return 1
+}
+
+resolve_push_base() {
+  local local_oid="$1"
+  local remote_oid="$2"
+  local is_topic="${3:-0}"
+  if [ "$remote_oid" != "$ZERO_OID" ]; then
+    if ! git -C "$PROJ" cat-file -e "${remote_oid}^{commit}" 2>/dev/null; then
+      return 1
+    fi
+    # When a topic branch synced with staging (merge or rebase), staging's
+    # merge-base is no longer an ancestor of remote_oid. Diff against that
+    # merge-base (equivalent to staging...local_oid) so upstream backend
+    # commits brought in from staging do not trigger full backend pytest.
+    if [ "$is_topic" -eq 1 ]; then
+      local staging_base
+      if staging_base=$(resolve_staging_base "$local_oid"); then
+        local anc_rc=0
+        git -C "$PROJ" merge-base --is-ancestor "$staging_base" "$remote_oid" >/dev/null 2>&1 || anc_rc=$?
+        if [ "$anc_rc" -eq 1 ]; then
+          printf '%s\n' "$staging_base"
+          return 0
+        fi
+      fi
+    fi
+    printf '%s\n' "$remote_oid"
+    return 0
+  fi
+  resolve_staging_base "$local_oid"
 }
 
 SKIP_PYTEST=1
@@ -197,7 +218,7 @@ if [ ! -t 0 ]; then
       TOPIC_OIDS+=("$local_oid")
     fi
 
-    if ! range_base=$(resolve_push_base "$local_oid" "$remote_oid"); then
+    if ! range_base=$(resolve_push_base "$local_oid" "$remote_oid" "$ref_is_topic"); then
       ref_skip=0
       # Fail closed: unknown diff range may touch specs/, so require snapshot validation too.
       if add_unique_oid "$local_oid" "${SPEC_OIDS[@]+"${SPEC_OIDS[@]}"}"; then
@@ -210,6 +231,9 @@ if [ ! -t 0 ]; then
       continue
     fi
 
+    if [ "$ref_is_topic" -eq 1 ] && [ "$remote_oid" != "$ZERO_OID" ] && [ "$range_base" != "$remote_oid" ]; then
+      echo "pre-push: using staging 3-dot diff base ${range_base:0:12} for ${local_oid:0:12} (remote ${remote_oid:0:12})."
+    fi
     # Disable rename detection and NUL-delimit records framed with explicit record tags
     # (`P:<path>` vs `S:<git_exit_code>`) so valid filenames (including `S:0` or control-like
     # names) can never collide with or terminate the status signal early.

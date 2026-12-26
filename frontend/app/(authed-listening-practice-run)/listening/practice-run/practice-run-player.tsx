@@ -21,6 +21,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { fetchNextListeningTest, type NextListeningTestLink } from '@/lib/next-library-item.mjs';
 import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
+import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
 
 type Phase = 'loading' | 'ready' | 'summary' | 'error' | 'start-uncertain' | 'submit-retry' | 'submit-uncertain';
 type AudioPlayerElement = HTMLElement & {
@@ -48,7 +49,8 @@ function questionNumbers(test: any) {
   return test.questions.map((question: any) => question.qNum);
 }
 
-export function ListeningPracticeRun() {
+/** The signed-in account and the practice test named by the link; shared by both trees. */
+export function usePracticeRunTarget() {
   const searchParams = useSearchParams();
   const { status, user } = useAuth();
   const params = useMemo(() => {
@@ -65,6 +67,11 @@ export function ListeningPracticeRun() {
     if (status === 'signed-out') window.location.replace('/login');
   }, [status]);
 
+  return { status, user, params };
+}
+
+export function ListeningPracticeRun() {
+  const { status, user, params } = usePracticeRunTarget();
   if (status !== 'signed-in' || !user?.id) {
     return <main className="lpr-next-shell"><p className="lpr-next-state">Đang xác thực…</p></main>;
   }
@@ -80,7 +87,8 @@ export function ListeningPracticeRun() {
   return <PracticeWorkspace accountId={user.id} testId={params.testId} key={`${user.id}:${params.testId}`} />;
 }
 
-function PracticeWorkspace({ accountId, testId }: { accountId: string; testId: string }) {
+/** One practice run: attempt, checks and submit with their reconciliation; shared by both trees. */
+export function usePracticeRun({ accountId, testId }: { accountId: string; testId: string }) {
   const [phase, setPhase] = useState<Phase>('loading');
   const [error, setError] = useState('');
   const [cambridgeBlocked, setCambridgeBlocked] = useState(false);
@@ -382,6 +390,21 @@ function PracticeWorkspace({ accountId, testId }: { accountId: string; testId: s
     }
   };
 
+  return {
+    phase, error, cambridgeBlocked, test, windowsUnavailable, attemptId, index, answer, setAnswer, verdicts,
+    result, wrongTries, settled, wholeClip, setWholeClip, busy, inlineError, pendingCheck, summary,
+    submitRetrySafe, nextPractice, audioRef, activeQuestion, activeWindow, looping, restartPractice,
+    sendCheck, checkAnswer, finish, next, onAnswerKey,
+  };
+}
+
+function PracticeWorkspace(target: { accountId: string; testId: string }) {
+  const {
+    phase, error, cambridgeBlocked, test, windowsUnavailable, index, answer, setAnswer, verdicts,
+    result, wrongTries, settled, wholeClip, setWholeClip, busy, inlineError, pendingCheck, summary,
+    submitRetrySafe, nextPractice, audioRef, activeQuestion, activeWindow, looping, restartPractice,
+    sendCheck, checkAnswer, finish, next, onAnswerKey,
+  } = usePracticeRun(target);
   if (phase === 'loading') return <main className="lpr-next-shell"><p className="lpr-next-state" role="status">Đang tải bài luyện…</p></main>;
   if (phase === 'error' && cambridgeBlocked) {
     return (
@@ -478,12 +501,17 @@ function PracticeWorkspace({ accountId, testId }: { accountId: string; testId: s
       {isChoicePracticeQuestion(activeQuestion) ? <div className="lpr-next-options">{activeQuestion.options.map((option: any) => <label className={answer === option.letter ? 'is-selected' : ''} key={option.letter}>
         <input type="radio" name={`practice-q-${activeQuestion.qNum}`} value={option.letter} checked={answer === option.letter} disabled={busy || settled || Boolean(pendingCheck)} onChange={() => setAnswer(option.letter)} />
         <strong>{option.letter}</strong><span>{option.text}</span>
-      </label>)}</div> : <input
-        className="lpr-next-input" aria-label={`Câu trả lời câu ${activeQuestion.qNum}`}
-        autoComplete="off" autoCapitalize="off" spellCheck={false}
-        value={answer} disabled={busy || settled || Boolean(pendingCheck)}
-        onChange={(event) => setAnswer(event.target.value)} onKeyDown={onAnswerKey}
-      />}
+      </label>)}</div> : <>
+        <input
+          className="lpr-next-input" aria-label={`Câu trả lời câu ${activeQuestion.qNum}`}
+          {...EXAM_TEXT_INPUT_PROPS}
+          value={answer} disabled={busy || settled || Boolean(pendingCheck)}
+          onChange={(event) => setAnswer(event.target.value)} onKeyDown={onAnswerKey}
+        />
+        <p className="lr-telex-hint" role="status">
+          {hasVietnameseLetters(answer) ? TELEX_WARNING_TEXT : ''}
+        </p>
+      </>}
 
       {result ? <div className={`lpr-next-verdict ${result.correct ? 'is-correct' : 'is-wrong'}`} role="status">
         {result.revealed ? <><strong>Đáp án: {result.expected}</strong>{result.alternatives.length ? <span>Cũng chấp nhận: {result.alternatives.join(' / ')}</span> : null}{result.explanation ? <span>{result.explanation}</span> : null}</>

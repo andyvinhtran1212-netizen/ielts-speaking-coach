@@ -94,7 +94,7 @@ jobs:
             "backend-tests.yml|Backend (pytest + anchor drift)|Frontend (node --test)"
             "spec-governance.yml|Spec and PR metadata"
             "typecheck.yml|TypeScript strict + legacy JSDoc|api.d.ts ↔ OpenAPI drift"
-            "route-manifest.yml|Build + verify routes-manifest ownership"
+            "route-manifest.yml|Build + verify routes-manifest ownership|Production-mode build"
             "legacy-freeze.yml|Public không chứa HTML legacy"
             "staging-release-smoke.yml|Staging release smoke"
           )

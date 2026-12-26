@@ -106,9 +106,40 @@ def _credits_block(balance_item: Optional[dict]) -> Optional[dict]:
     }
 
 
+def resolve_product_features(
+    balance: dict,
+    items: list[ent.AccessItem],
+) -> dict[str, list[str]]:
+    """Build ``product_id -> features`` from access items and fetch any missing IDs.
+
+    Both ``AccessItem.features`` and ``fetch_product_features`` read the canonical
+    ``course_products.features`` column. Errors propagate so callers never emit
+    a false ``0`` per-skill balance (D-311 / CREDIT-BALANCE-BY-SKILL-1).
+    """
+    from services import credits as credits_svc
+
+    resolved = {
+        str(i.product_id): list(i.features)
+        for i in items
+        if i.is_entitlement and i.product_id
+    }
+    bal_items = balance.get("items") or []
+    missing = sorted({
+        str(b.get("product_id"))
+        for b in bal_items
+        if isinstance(b, dict) and b.get("product_id") and str(b.get("product_id")) not in resolved
+    })
+    if missing:
+        resolved.update(credits_svc.fetch_product_features(missing))
+    return resolved
+
+
 def build_my_courses(items: list[ent.AccessItem], balance: dict, courses: dict[str, dict],
                      open_orders: dict[str, str], now: datetime,
-                     content_window: tuple = (None, None)) -> dict:
+                     content_window: tuple = (None, None),
+                     features_by_product: Optional[dict[str, list[str]]] = None) -> dict:
+    from services import credits as credits_svc
+
     by_entitlement = {str(b.get("entitlement_id")): b for b in balance.get("items") or []}
     out = []
     for item in items:
@@ -127,6 +158,9 @@ def build_my_courses(items: list[ent.AccessItem], balance: dict, courses: dict[s
             "expires_at": _iso(item.expires_at),
             "days_left": ent.days_left(item.expires_at, now),
             "review_mode": item.review_mode,
+            # ACCOUNT-LEGACY-CODE-LABEL-1: the skills the row opens, so /account can
+            # name them on a legacy activation code. A new key only: the others stay.
+            "features": list(item.features),
             "can_renew": ent.can_renew(product=product, state=item.status, expires_at=item.expires_at,
                                        has_open_order=bool(order_code),
                                        window_days=settings.ENROLL_RENEW_WINDOW_DAYS, now=now)
@@ -136,15 +170,33 @@ def build_my_courses(items: list[ent.AccessItem], balance: dict, courses: dict[s
         })
     visible_until, days_after = content_window
     by_kind = {"online": 0, "class": 0}
-    for b in balance.get("items") or []:
+    bal_items = balance.get("items") or []
+    for b in bal_items:
         usable_from = ent.parse_ts(b.get("usable_from"))
         if usable_from is not None and usable_from > now:
             continue
         key = "online" if b.get("product_kind") == "online" else "class"
         by_kind[key] += int(b.get("balance") or 0)
+    credits_out: dict = {"total": int(balance.get("total") or 0), "by_kind": by_kind}
+    if features_by_product is not None:
+        credits_out["by_skill"] = credits_svc.skill_balances(bal_items, features_by_product, now)
+    else:
+        base_features = {
+            str(i.product_id): list(i.features)
+            for i in items
+            if i.is_entitlement and i.product_id
+        }
+        needed_pids = {
+            str(b.get("product_id"))
+            for b in bal_items
+            if isinstance(b, dict) and b.get("product_id")
+        }
+        # Never fabricate 0 for a product_id whose features were not supplied.
+        if needed_pids <= base_features.keys():
+            credits_out["by_skill"] = credits_svc.skill_balances(bal_items, base_features, now)
     return {
         "items": out,
-        "credits": {"total": int(balance.get("total") or 0), "by_kind": by_kind},
+        "credits": credits_out,
         # Plan 5.14 / FR-048, behind the retention_by_entitlement flag.
         "content_visible_until": visible_until,
         "content_days_after_expiry": days_after,
@@ -157,15 +209,26 @@ def _my_courses_reads(user_id: str):
             ent.fetch_open_orders(user_id), retention_policy.window_view(items, datetime.now(timezone.utc), user_id))
 
 
+def _my_courses_bundle(user_id: str):
+    items, balance, courses, orders, window = _my_courses_reads(user_id)
+    features = resolve_product_features(balance, items)
+    return items, balance, courses, orders, window, features
+
+
 @router.get("/courses")
 async def my_courses(authorization: Optional[str] = Header(None)):
     user = await get_supabase_user(authorization)
     try:
-        items, balance, courses, orders, window = await asyncio.to_thread(_my_courses_reads, str(user["id"]))
+        items, balance, courses, orders, window, features = await asyncio.to_thread(
+            _my_courses_bundle, str(user["id"]),
+        )
     except Exception as exc:
         logger.warning("[me] courses read failed user=%s: %s", user.get("id"), exc)
         raise _error(503, "access_unavailable", "Chưa tải được khoá học của bạn. Bạn thử lại sau ít phút nhé.")
-    return build_my_courses(items, balance, courses, orders, datetime.now(timezone.utc), window)
+    return build_my_courses(
+        items, balance, courses, orders, datetime.now(timezone.utc), window,
+        features_by_product=features,
+    )
 
 
 # ── /api/me/credits ───────────────────────────────────────────────────────

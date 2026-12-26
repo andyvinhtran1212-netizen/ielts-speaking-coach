@@ -11,6 +11,9 @@ Skill = Literal["speaking", "writing", "listening", "reading"]
 
 class SkillHubCredits(BaseModel):
     total: int
+    # D-311 / CREDIT-BALANCE-BY-SKILL-1: usable balance allowed for this skill.
+    # `total` keeps its original unfiltered meaning for backwards compatibility.
+    skill_total: Optional[int] = None
     # FR-116: computed by G04 charge_plan for this skill, never inferred from
     # the balance. `unknown` (the plan could not be read) is not "out of credits".
     metering: Literal["metered", "not_metered", "unknown"]

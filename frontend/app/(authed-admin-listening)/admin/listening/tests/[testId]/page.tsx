@@ -1,3 +1,4 @@
+import { isAdminFrameV2 } from '@/lib/admin-frame-redirect';
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
@@ -12,7 +13,7 @@ export const metadata: Metadata = {
 
 async function TestDetailRoute({ params }: { params: Promise<{ testId: string }> }) {
   const { testId } = await params;
-  const hideAudioUpload = process.env.ADMIN_FRAME_V2 === '1';
+  const hideAudioUpload = isAdminFrameV2();
   return <aver-admin-chrome active="listening" subsection="tests"><AdminAccessGate><AdminListeningTestDetail testId={testId} hideAudioUpload={hideAudioUpload} /></AdminAccessGate></aver-admin-chrome>;
 }
 

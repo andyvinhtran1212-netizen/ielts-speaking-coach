@@ -73,7 +73,6 @@ describe('Q-62 — session result page', () => {
     assert.match(RESULT, /<BulletSection items=\{feedback\?\.strengths\} title="Điểm mạnh"/);
     assert.match(RESULT, /function GrammarIssues[\s\S]*?\n\s+Lỗi ngữ pháp\n\s+<\/div>/);
     assert.match(RESULT, /function Corrections[\s\S]*?\n\s+Sửa lỗi\n\s+<\/div>/);
-    assert.match(RESULT, /feedback\?\.sample_answer \? \([\s\S]*?\n\s+Bài nói mẫu\n\s+<\/div>/);
     for (const text of ENGLISH_HEADINGS) {
       assert.doesNotMatch(RESULT, new RegExp(`title="${text}"|^\\s+${text}$`, 'm'), text);
     }

@@ -108,7 +108,7 @@ check('bulk action mở dialog có focus trap thay vì confirm()', await page.ge
 const readsBeforeBulk = listReads;
 await page.getByRole('button', { name: 'Trả bài đã chọn' }).last().click();
 await page.getByText('Đã trả 2 bài và đồng bộ lại từ máy chủ.', { exact: true }).waitFor();
-check('bulk success chỉ hiện sau canonical readback', listReads > readsBeforeBulk && await page.getByText('Lane này đang trống', { exact: true }).count() === 1);
+check('bulk success chỉ hiện sau canonical readback', listReads > readsBeforeBulk && await page.getByText('Mục này đang trống', { exact: true }).count() === 1);
 
 await page.getByRole('button', { name: /^Đã trả/ }).click();
 await page.waitForURL((url) => url.searchParams.get('status') === 'delivered');
@@ -148,7 +148,7 @@ await gradingRead;
 await page.getByText('Mock Short Grade', { exact: true }).waitFor();
 const gradingReadsBeforePoll = requests.filter((item) => item.path === QUEUE_PATH && item.search.includes('status=grading')).length;
 mockRows = mockRows.map((row) => row.id === 'm1' ? { ...row, status: 'graded' } : row);
-await page.getByText('Lane này đang trống', { exact: true }).waitFor({ timeout: 12000 });
+await page.getByText('Mục này đang trống', { exact: true }).waitFor({ timeout: 12000 });
 check('nhóm Mock đang chấm tự poll và loại bài đã chuyển sang graded', requests.filter((item) => item.path === QUEUE_PATH && item.search.includes('status=grading')).length > gradingReadsBeforePoll);
 const restoredMockRead = page.waitForResponse((response) => new URL(response.url()).pathname === QUEUE_PATH && !new URL(response.url()).searchParams.has('status'));
 await mockStatusFilter.selectOption('all');

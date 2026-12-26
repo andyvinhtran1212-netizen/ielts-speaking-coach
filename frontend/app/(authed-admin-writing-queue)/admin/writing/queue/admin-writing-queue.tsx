@@ -286,13 +286,13 @@ export function AdminWritingQueue() {
         ) as { delivered: string[]; skipped: { id: string }[] } | null;
         if (!result) throw new Error('Máy chủ không xác nhận đầy đủ kết quả trả bài.');
         const canonical = await loadQueue(filters, true);
-        if (!canonical) throw new Error('Yêu cầu đã được tiếp nhận nhưng chưa đọc lại được trạng thái canonical. Hãy tải lại trước khi thao tác tiếp.');
+        if (!canonical) throw new Error('Yêu cầu đã được tiếp nhận nhưng chưa đọc lại được trạng thái mới nhất. Hãy tải lại trước khi thao tác tiếp.');
         const stillReviewed = canonical.filter((row) => result.delivered.includes(row.id));
-        if (stillReviewed.length) throw new Error(`${stillReviewed.length} bài vẫn còn ở lane Chờ trả sau khi đọc lại. Chưa thể xác nhận hoàn tất.`);
+        if (stillReviewed.length) throw new Error(`${stillReviewed.length} bài vẫn còn ở mục Chờ trả sau khi đọc lại. Chưa thể xác nhận hoàn tất.`);
         if (currentViewKey.current === view) {
           setSelected(new Set());
           setBanner({ kind: result.skipped.length ? 'error' : 'success', text: result.skipped.length
-            ? `Đã trả ${result.delivered.length} bài; ${result.skipped.length} bài bị backend bỏ qua vì không còn ở trạng thái đã duyệt.`
+            ? `Đã trả ${result.delivered.length} bài; ${result.skipped.length} bài bị hệ thống bỏ qua vì không còn ở trạng thái đã duyệt.`
             : `Đã trả ${result.delivered.length} bài và đồng bộ lại từ máy chủ.` });
         }
       } else if (action.kind === 'grade') {
@@ -330,7 +330,7 @@ export function AdminWritingQueue() {
   };
 
   const confirmCopy = confirm?.kind === 'deliver'
-    ? { title: `Trả ${confirm.ids.length} bài cho học viên?`, description: 'Chỉ bài vẫn ở trạng thái Chờ trả mới được phát hành. Backend sẽ kiểm lại từng bài và màn hình sẽ đọc lại trạng thái sau thao tác.', button: 'Trả bài đã chọn' }
+    ? { title: `Trả ${confirm.ids.length} bài cho học viên?`, description: 'Chỉ bài vẫn ở trạng thái Chờ trả mới được phát hành. Hệ thống sẽ kiểm lại từng bài và màn hình sẽ đọc lại trạng thái sau thao tác.', button: 'Trả bài đã chọn' }
     : confirm?.kind === 'skip'
       ? { title: 'Bỏ qua chấm bài Writing này?', description: 'Học viên vẫn nhận band Writing do giám khảo nhập nhưng không có bài chữa cho phần này. Chỉ bài Mock pending và dưới mức từ tối thiểu mới được phép bỏ qua.', button: 'Bỏ qua chấm' }
       : { title: 'Đưa bài vào hàng chấm?', description: 'Thao tác này bắt đầu một lượt chấm AI tiêu chuẩn. Với bài ngắn, đây là quyết định chấm dù chưa đạt số từ IELTS tối thiểu.', button: 'Bắt đầu chấm' };
@@ -353,7 +353,7 @@ export function AdminWritingQueue() {
 
     <section className="awq-workspace" aria-labelledby="awq-workspace-title">
       <header className="awq-workspace__head">
-        <div><p className="awq-eyebrow">Lane hiện tại</p><h2 id="awq-workspace-title">{activeLane.label}</h2><p>{activeLane.description}{shouldPollWritingQueue(filters) ? ' · tự làm mới mỗi 8 giây khi tab đang mở' : ''}</p></div>
+        <div><p className="awq-eyebrow">Đang xem</p><h2 id="awq-workspace-title">{activeLane.label}</h2><p>{activeLane.description}{shouldPollWritingQueue(filters) ? ' · tự làm mới mỗi 8 giây khi tab đang mở' : ''}</p></div>
         <div className="awq-count"><strong>{totalComplete ? total : '—'}</strong><span>{totalComplete ? (filters.overdue ? 'bài quá hạn' : 'bài khớp bộ lọc') : 'tổng chưa xác nhận'}</span></div>
       </header>
 
@@ -362,14 +362,14 @@ export function AdminWritingQueue() {
         <label><span>Lớp học</span><select value={filters.cohortId} onChange={(event) => setCohort(event.target.value)} disabled={Boolean(busyId || (cohortError && !cohorts.length))}><option value="">Tất cả lớp</option>{!selectedCohortKnown && <option value={filters.cohortId}>Lớp không còn trong danh mục · {filters.cohortId}</option>}{cohorts.map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}</select></label>
         {filters.lane === 'mock' && <label><span>Trạng thái</span><select value={filters.queueStatus || 'all'} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">Tất cả</option>{Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
         {filters.lane !== 'mock' && <label><span>Nguồn bài</span><select aria-label="Lọc nguồn bài" value={filters.selfPractice || 'all'} disabled={Boolean(busyId)} onChange={(event) => navigate({ ...filters, selfPractice: event.target.value as QueueFilters['selfPractice'] })}><option value="all">Tất cả</option><option value="only">Chỉ tự luyện</option><option value="exclude">Chỉ bài giao</option></select></label>}
-        <label className="awq-overdue"><input type="checkbox" checked={filters.overdue} disabled={Boolean(busyId)} onChange={(event) => setOverdue(event.target.checked)} /><span><strong>Chỉ bài quá hạn</strong><small>Deadline đã qua, chưa trả</small></span></label>
+        <label className="awq-overdue"><input type="checkbox" checked={filters.overdue} disabled={Boolean(busyId)} onChange={(event) => setOverdue(event.target.checked)} /><span><strong>Chỉ bài quá hạn</strong><small>Đã quá hạn, chưa trả bài</small></span></label>
         <button type="button" className="adm-btn-secondary" disabled={Boolean(loading || busyId)} onClick={() => void loadQueue(filters)}>{loading ? 'Đang tải…' : 'Làm mới'}</button>
       </div>
 
-      {bulkable && selected.size > 0 && <div className="awq-bulk"><span aria-live="polite"><strong>{selected.size} bài đã chọn</strong><small>Backend sẽ kiểm lại trạng thái từng bài.</small></span><button className="adm-btn-primary" type="button" disabled={Boolean(busyId)} onClick={() => setConfirm({ kind: 'deliver', ids: [...selected] })}>Trả bài đã chọn</button></div>}
-      {loading && !hasSnapshot && <div className="awq-state" role="status"><span className="awq-spinner" aria-hidden="true" /><strong>Đang tải hàng chờ…</strong><span>Đọc bài viết và trạng thái canonical từ máy chủ.</span></div>}
+      {bulkable && selected.size > 0 && <div className="awq-bulk"><span aria-live="polite"><strong>{selected.size} bài đã chọn</strong><small>Hệ thống sẽ kiểm lại trạng thái từng bài.</small></span><button className="adm-btn-primary" type="button" disabled={Boolean(busyId)} onClick={() => setConfirm({ kind: 'deliver', ids: [...selected] })}>Trả bài đã chọn</button></div>}
+      {loading && !hasSnapshot && <div className="awq-state" role="status"><span className="awq-spinner" aria-hidden="true" /><strong>Đang tải hàng chờ…</strong><span>Đang đọc bài viết từ máy chủ.</span></div>}
       {!loading && !hasSnapshot && loadError && <div className="awq-state is-error"><strong>Chưa có dữ liệu để hiển thị</strong><span>Khắc phục lỗi phía trên rồi thử tải lại.</span></div>}
-      {hasSnapshot && !visibleRows.length && <div className="awq-state"><strong>{totalComplete ? 'Lane này đang trống' : 'Chưa thấy bài trong phần dữ liệu đã đọc'}</strong><span>{totalComplete ? (filters.overdue ? 'Không có bài quá hạn trong phạm vi đã chọn.' : 'Không có bài nào khớp lớp và trạng thái hiện tại.') : 'Trang yêu cầu có thể nằm ngoài danh sách tương thích. Giữ nguyên trang để thử lại khi máy chủ mới sẵn sàng.'}</span></div>}
+      {hasSnapshot && !visibleRows.length && <div className="awq-state"><strong>{totalComplete ? 'Mục này đang trống' : 'Chưa thấy bài trong phần dữ liệu đã đọc'}</strong><span>{totalComplete ? (filters.overdue ? 'Không có bài quá hạn trong phạm vi đã chọn.' : 'Không có bài nào khớp lớp và trạng thái hiện tại.') : 'Trang yêu cầu có thể nằm ngoài danh sách tương thích. Giữ nguyên trang để thử lại khi máy chủ mới sẵn sàng.'}</span></div>}
 
       {hasSnapshot && visibleRows.length > 0 && <div className="awq-table-wrap">
         <table className="awq-table">

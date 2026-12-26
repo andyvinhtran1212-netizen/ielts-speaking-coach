@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { WritingResultBehavior } from '@/app/(authed-writing-result)/writing/result/writing-result-behavior';
 
@@ -39,6 +39,8 @@ function delivered(essay: Record<string, unknown> = {}, feedback: Record<string,
 }
 
 let calls: string[] = [];
+/** Extra GET replies by path (an `Error` rejects), for the reads the base `mount` does not model. */
+let extra: Record<string, unknown> = {};
 
 function mount(
   body: unknown,
@@ -60,11 +62,15 @@ function mount(
     if (path === '/api/student/skill-hub?skill=writing') {
       return skillHub instanceof Error ? Promise.reject(skillHub) : Promise.resolve(skillHub ?? {});
     }
+    if (path in extra) return extra[path] instanceof Error ? Promise.reject(extra[path]) : Promise.resolve(extra[path]);
     return Promise.resolve({});
   });
   Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith, post: vi.fn() } });
   return render(node);
 }
+
+// The v2 parts load through next/dynamic: compiling them on a busy machine can outlast the 1 s of findByText.
+beforeAll(async () => { await import('@/app/(authed-writing-result)/writing/result/writing-result-v2'); });
 
 beforeEach(() => {
   const runtime = { window: {} as { WritingRenderers?: unknown } };
@@ -73,8 +79,9 @@ beforeEach(() => {
   Object.defineProperty(window, 'matchMedia', { configurable: true, value: () => ({ matches: false }) });
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
   learnerV2.state = 'off';
+  extra = {};
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 it('flag off: the legacy sheet keeps mapped fix learn links, with no frame, no anchor and no extra request', async () => {
   mount(delivered({ review_mode: 'ai_instant' }), <WritingResultBehavior />);
@@ -115,10 +122,10 @@ it('flag on, delivered: source line, learn link on a mapped fix only, next steps
   expect(within(next).queryByRole('link', { name: /Làm lại|Viết lại bài này/ })).toBeNull();
   expect(screen.queryByText(/lượt chấm AI/)).toBeNull();
   // Fallback exit: the Writing hub.
-  expect(within(next).getByRole('link', { name: 'Bài tiếp' }).getAttribute('href')).toBe('/writing/dashboard');
+  expect(within(next).getByRole('link', { name: 'Luyện tiếp' }).getAttribute('href')).toBe('/writing/dashboard');
 });
 
-it('flag on: "Bài tiếp" uses next_lesson from /api/student/today and falls back cleanly on error or null', async () => {
+it('flag on: "Bài tiếp" uses next_lesson from /api/student/today and falls back to "Luyện tiếp" cleanly on error or null', async () => {
   learnerV2.state = 'on';
   const view = mount(delivered({ review_mode: 'ai_instant' }), <WritingResultBehavior />, undefined, {
     state: 'learning',
@@ -133,7 +140,7 @@ it('flag on: "Bài tiếp" uses next_lesson from /api/student/today and falls ba
 
   mount(delivered({ review_mode: 'ai_instant' }), <WritingResultBehavior />, undefined, new Error('today failed'));
   const fallback = await screen.findByRole('region', { name: 'Làm gì tiếp' });
-  expect(within(fallback).getByRole('link', { name: 'Bài tiếp' }).getAttribute('href')).toBe('/writing/dashboard');
+  expect(within(fallback).getByRole('link', { name: 'Luyện tiếp' }).getAttribute('href')).toBe('/writing/dashboard');
 });
 
 it('flag on: a missing review_mode claims no return path; the legacy band and tabs stay', async () => {
@@ -174,7 +181,7 @@ it('flag on: an unknown band source shows no source line', async () => {
   expect(screen.queryByText('Nguồn chấm')).toBeNull();
 });
 
-it('flag on: "Bài tiếp" is the Writing hub; an open assignment is not advertised without a destination that opens it', async () => {
+it('flag on: "Luyện tiếp" is the Writing hub; an open assignment is not advertised without a destination that opens it', async () => {
   learnerV2.state = 'on';
   mount(delivered(), <WritingResultBehavior />, {
     has_class: true,
@@ -185,7 +192,7 @@ it('flag on: "Bài tiếp" is the Writing hub; an open assignment is not adverti
     }],
   });
   const next = await screen.findByRole('region', { name: 'Làm gì tiếp' });
-  expect(within(next).getByRole('link', { name: 'Bài tiếp' }).getAttribute('href')).toBe('/writing/dashboard');
+  expect(within(next).getByRole('link', { name: 'Luyện tiếp' }).getAttribute('href')).toBe('/writing/dashboard');
   expect(within(next).getByText('Trang kỹ năng')).toBeTruthy();
   expect(screen.queryByText('Essay tuần 3')).toBeNull();
   expect(calls.some((path) => path.includes('/api/class/my-assignments'))).toBe(false);
@@ -288,6 +295,20 @@ it('HUB-CREDITS-METERING-1: retry credit line and empty notice obey skill-hub me
   }
 });
 
+it.each([
+  ['a Writing course only', { total: 10, skill_total: 10 }, 'Bạn còn 10 lượt chấm Writing.', false],
+  ['credits of a Speaking course only', { total: 120, skill_total: 0 }, 'Bạn còn 0 lượt chấm Writing.', true],
+  ['two separate courses', { total: 15, skill_total: 10 }, 'Bạn còn 10 lượt chấm Writing.', false],
+  ['no per-skill count from the server', { total: 15 }, 'Bạn còn 15 lượt.', false],
+])('SALES-CROSS-PR-LEFTOVERS-1: the retry line counts Writing credits: %s', async (_name, count, sentence, empty) => {
+  learnerV2.state = 'on';
+  mount(delivered({ review_mode: 'ai_instant', retry_eligible: true, retry_prompt_id: 'prompt-99' }),
+    <WritingResultBehavior />, undefined, {}, { skill: 'writing', credits: { ...count, metering: 'metered' }, degraded: [] });
+  expect(await screen.findByText(`Làm lại sẽ dùng 1 lượt chấm AI. ${sentence}`)).toBeTruthy();
+  expect(Boolean(screen.queryByText('Bạn đã hết lượt chấm AI.'))).toBe(empty);
+  expect(document.body.textContent).not.toContain('dùng chung');
+});
+
 it('CREDIT-ERROR-COPY-1: passes essay.credit_source="class" to CreditsEmptyNotice', async () => {
   learnerV2.state = 'on';
   const classRetryEssay = delivered({
@@ -304,4 +325,147 @@ it('CREDIT-ERROR-COPY-1: passes essay.credit_source="class" to CreditsEmptyNotic
   expect(await screen.findByText('Bạn đã hết lượt chấm AI.')).toBeTruthy();
   expect(screen.getByText(/Liên hệ giáo viên để được cấp thêm\./)).toBeTruthy();
   expect(screen.queryByText(/Đăng ký lại khoá/)).toBeNull();
+});
+
+// CREDITS-EMPTY-WIRE-ONLINE-1 (D-325): renew data and contact for the empty-credits notice.
+const EMPTY_HUB = { skill: 'writing', credits: { total: 0, metering: 'metered' }, degraded: [] };
+const SITE = { contact: { email: 'hello@averlearning.com', phone: null, zalo: null, reply_hours: '9:00 - 18:00' } };
+function onlineCourse(over: Record<string, unknown> = {}) {
+  return {
+    kind: 'online', state: 'active', expires_at: '2099-01-01T00:00:00Z', features: ['writing', 'speaking'],
+    can_renew: true, renew_order_code: null, ...over,
+  };
+}
+function mountEmpty(credit_source: string | null, courses: unknown, site: unknown = SITE) {
+  learnerV2.state = 'on';
+  extra = { '/api/me/courses': courses, '/api/public/site-info': site };
+  return mount(
+    delivered({ review_mode: 'ai_instant', credit_source, retry_eligible: true, retry_prompt_id: 'prompt-99' }),
+    <WritingResultBehavior />, undefined, {}, EMPTY_HUB,
+  );
+}
+const ACCOUNT_LINK = { name: 'Xem khoá học và lượt AI' };
+
+it('D-325: class source sends the learner to the teacher, whatever the course says, with no course read', async () => {
+  mountEmpty('class', { items: [onlineCourse()] });
+  expect(await screen.findByText(/Liên hệ giáo viên để được cấp thêm\./)).toBeTruthy();
+  expect(screen.queryByRole('link', { name: /Đăng ký lại khoá/ })).toBeNull();
+  expect(screen.queryByRole('link', ACCOUNT_LINK)).toBeNull();
+  expect(calls.includes('/api/me/courses')).toBe(false);
+  expect(calls.includes('/api/public/site-info')).toBe(false);
+});
+
+it('D-325: online source, one course that can renew: "Đăng ký lại khoá" goes where /account sends it', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  const view = mountEmpty('online', { items: [onlineCourse()] });
+  expect((await screen.findByRole('link', { name: 'Đăng ký lại khoá' })).getAttribute('href')).toBe('/courses');
+  expect(screen.queryByRole('link', ACCOUNT_LINK)).toBeNull();
+  expect(screen.queryByText(/Liên hệ Aver/)).toBeNull();
+  expect(calls.includes('/api/me/courses')).toBe(true);
+  expect(calls.includes('/api/public/site-info')).toBe(true);
+  view.unmount();
+
+  // A course that sends its credit count names it on the button.
+  mountEmpty('online', { items: [onlineCourse({ ai_credits: 20 })] });
+  expect(await screen.findByRole('link', { name: 'Đăng ký lại khoá · kèm 20 lượt' })).toBeTruthy();
+});
+
+// COURSE-RENEW-PENDING-ORDER-1 (D-436): an open renewal order wins over
+// can_renew; the notice links the order, never a second purchase.
+it('D-436: online source with an open renewal order: "Xem đơn" to /enroll/{code}, no "Đăng ký lại khoá"', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  const view = mountEmpty('online', { items: [onlineCourse({ can_renew: false, renew_order_code: 'AVER-ABC234' })] });
+  expect((await screen.findByRole('link', { name: 'Xem đơn' })).getAttribute('href')).toBe('/enroll/AVER-ABC234');
+  expect(screen.getByText(/Đơn gia hạn của bạn đang được xử lý\./)).toBeTruthy();
+  expect(screen.queryByRole('link', { name: /Đăng ký lại khoá/ })).toBeNull();
+  expect(screen.queryByText(/Liên hệ Aver/)).toBeNull();
+  view.unmount();
+
+  // Even when the row still says can_renew, the order is the only action.
+  mountEmpty('online', { items: [onlineCourse({ can_renew: true, renew_order_code: 'AVER-XYZ789' })] });
+  expect((await screen.findByRole('link', { name: 'Xem đơn' })).getAttribute('href')).toBe('/enroll/AVER-XYZ789');
+  expect(screen.queryByRole('link', { name: /Đăng ký lại khoá/ })).toBeNull();
+});
+
+it('D-436 HOLD: the one Writing course has just expired with an open order: "Xem đơn", no "Đăng ký lại"', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  const expired = { state: 'expired', expires_at: '2020-01-01T00:00:00Z', can_renew: false };
+  const view = mountEmpty('online', { items: [onlineCourse({ ...expired, renew_order_code: 'AVER-EXP234' })] });
+  expect((await screen.findByRole('link', { name: 'Xem đơn' })).getAttribute('href')).toBe('/enroll/AVER-EXP234');
+  expect(screen.queryByRole('link', { name: /Đăng ký lại/ })).toBeNull();
+  view.unmount();
+
+  // Same, but the active row's expires_at has passed (state not yet flipped).
+  const passed = mountEmpty('online', { items: [onlineCourse({ expires_at: '2020-01-01T00:00:00Z', can_renew: false, renew_order_code: 'AVER-PAS234' })] });
+  expect((await screen.findByRole('link', { name: 'Xem đơn' })).getAttribute('href')).toBe('/enroll/AVER-PAS234');
+  passed.unmount();
+
+  // Two Writing courses with different orders: ambiguous, no order named, no purchase.
+  mountEmpty('online', { items: [
+    onlineCourse({ ...expired, renew_order_code: 'AVER-ONE234' }),
+    onlineCourse({ ...expired, renew_order_code: 'AVER-TWO234' }),
+  ] });
+  expect(await screen.findByText('Bạn đã hết lượt chấm AI.')).toBeTruthy();
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  expect(screen.queryByRole('link', { name: 'Xem đơn' })).toBeNull();
+  expect(screen.queryByRole('link', { name: /Đăng ký lại/ })).toBeNull();
+});
+
+it('D-325: a renewable course while /courses is not live: no dead button, the generic line plus /account', async () => {
+  mountEmpty('online', { items: [onlineCourse()] });
+  expect((await screen.findByRole('link', ACCOUNT_LINK)).getAttribute('href')).toBe('/account');
+  expect(screen.queryByRole('link', { name: /Đăng ký lại khoá/ })).toBeNull();
+  expect(screen.queryByText(/Liên hệ Aver/)).toBeNull();
+});
+
+it('D-325: online source, one course that cannot renew: contact Aver with the site contact', async () => {
+  mountEmpty('online', { items: [onlineCourse({ can_renew: false })] });
+  expect(await screen.findByText(/Liên hệ Aver để được cấp thêm lượt\./)).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'hello@averlearning.com' }).getAttribute('href')).toBe('mailto:hello@averlearning.com');
+  expect(screen.queryByRole('link', { name: /Đăng ký lại khoá/ })).toBeNull();
+  expect(screen.queryByRole('link', ACCOUNT_LINK)).toBeNull();
+});
+
+it('D-325: online source, cannot renew, site-info fails: the contact block falls back to /contact', async () => {
+  mountEmpty('online', { items: [onlineCourse({ can_renew: false })] }, new Error('site-info failed'));
+  expect(await screen.findByText(/Liên hệ Aver để được cấp thêm lượt\./)).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Gửi lời nhắn qua trang Liên hệ' }).getAttribute('href')).toBe('/contact');
+});
+
+it.each([
+  ['no online course with Writing', { items: [onlineCourse({ features: ['speaking'] }), onlineCourse({ state: 'expired' })] }],
+  ['two online courses with Writing', { items: [onlineCourse(), onlineCourse({ can_renew: false })] }],
+  ['/api/me/courses fails', new Error('courses failed')],
+])('D-325: online source, %s: the generic line plus the /account link, page intact', async (_name, courses) => {
+  mountEmpty('online', courses);
+  expect((await screen.findByRole('link', ACCOUNT_LINK)).getAttribute('href')).toBe('/account');
+  expect(screen.getByText('Bạn đã hết lượt chấm AI.')).toBeTruthy();
+  expect(screen.getByText('Bài đang viết hoặc ghi âm được lưu nháp và không trừ lượt.')).toBeTruthy();
+  expect(screen.queryByRole('link', { name: /Đăng ký lại khoá/ })).toBeNull();
+  expect(screen.queryByText(/Liên hệ Aver|Liên hệ giáo viên/)).toBeNull();
+  // The rest of the sheet is still there.
+  const next = screen.getByRole('region', { name: 'Làm gì tiếp' });
+  expect(within(next).getByRole('link', { name: 'Viết lại bài này' })).toBeTruthy();
+  expect(document.querySelector('#band-display')?.textContent).toBe('Band 6.5');
+});
+
+it.each([
+  ['can_renew: false', false, false],
+  ['can_renew: true (commerce on)', true, true],
+])('D-325: no credit source on the essay (%s) stays generic with the /account link', async (_name, canRenew, commerceOn) => {
+  if (commerceOn) vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  mountEmpty(null, { items: [onlineCourse({ can_renew: canRenew })] });
+  expect((await screen.findByRole('link', ACCOUNT_LINK)).getAttribute('href')).toBe('/account');
+  expect(screen.getByText('Bạn đã hết lượt chấm AI.')).toBeTruthy();
+  expect(screen.queryByRole('link', { name: /Đăng ký lại khoá/ })).toBeNull();
+  expect(screen.queryByText(/Liên hệ Aver|Liên hệ giáo viên/)).toBeNull();
+});
+
+it('D-325: with credits left, neither the courses nor site-info is read', async () => {
+  learnerV2.state = 'on';
+  mount(delivered({ review_mode: 'ai_instant', credit_source: 'online', retry_eligible: true, retry_prompt_id: 'prompt-99' }),
+    <WritingResultBehavior />, undefined, {}, { skill: 'writing', credits: { total: 4, metering: 'metered' }, degraded: [] });
+  expect(await screen.findByText(/Bạn còn 4 lượt/)).toBeTruthy();
+  expect(calls.includes('/api/me/courses')).toBe(false);
+  expect(calls.includes('/api/public/site-info')).toBe(false);
 });

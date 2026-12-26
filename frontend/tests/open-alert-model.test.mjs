@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { OPEN_ALERT_COPY, isOpenAlertsUnavailable, isUnsubscribeHash, normalizeEmail, openAlertErrorMessage, openAlertPath, parseUnsubscribeHash } from '../lib/open-alert-model.mjs';
+import { OPEN_ALERT_COPY, isOpenAlertsUnavailable, isUnsubscribeHash, normalizeEmail, openAlertErrorMessage, openAlertPath, openAlertViewerKey, parseUnsubscribeHash } from '../lib/open-alert-model.mjs';
 
 test('normalizeEmail trims a valid address and rejects malformed ones', () => {
   assert.equal(normalizeEmail('  hoc.vien@example.test '), 'hoc.vien@example.test');
@@ -65,4 +65,12 @@ test('isOpenAlertsUnavailable is true only for 503 with detail.error_code open_a
   ]) {
     assert.equal(isOpenAlertsUnavailable(other), false, String(other));
   }
+});
+
+test('openAlertViewerKey: one key per signed-in account, the status otherwise', () => {
+  assert.equal(openAlertViewerKey('signed-in', 'a'), 'user:a');
+  assert.notEqual(openAlertViewerKey('signed-in', 'a'), openAlertViewerKey('signed-in', 'b'));
+  assert.equal(openAlertViewerKey('signed-in', null), 'user:');
+  assert.equal(openAlertViewerKey('signed-out', 'a'), 'signed-out');
+  assert.equal(openAlertViewerKey('initial-loading', undefined), 'initial-loading');
 });

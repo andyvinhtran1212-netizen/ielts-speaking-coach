@@ -29,8 +29,18 @@ import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getCurrentUser } from '@/lib/auth-api';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { createEnrollmentOrder, fetchCourseForViewer } from '@/lib/commerce-client';
+import { sendEnrollOrderCreated } from '@/lib/order-attribution.mjs';
 import {
-  carryOverSentence, courseRowState, enrollErrorView, enrollHref, formatVnd, orderHref,
+  COURSE_ROW_LABELS,
+  ORDERS_PAUSED_LABEL,
+  ORDERS_PAUSED_MESSAGE,
+  carryOverSentence,
+  courseRowLabel,
+  courseRowState,
+  enrollErrorView,
+  enrollHref,
+  formatVnd,
+  orderHref,
 } from '@/lib/commerce-model.mjs';
 import type { CourseDetail } from '@/lib/commerce-types';
 import { coursesHref } from '@/lib/public-commerce.mjs';
@@ -38,6 +48,7 @@ import { coursesHref } from '@/lib/public-commerce.mjs';
 import styles from './enroll.module.css';
 
 const LEARN_HREF = liveHref({ href: '/course', today: '/home' }) ?? '/home';
+const CONTACT_HREF = liveHref({ href: '/contact', today: null });
 const TERMS_HREF = '/terms';
 // PUBLICSITE-0059 câu 6: the refund policy is one section of /terms.
 const REFUND_HREF = '/terms#hoan-tien';
@@ -77,9 +88,18 @@ function blockedReason(course: CourseDetail): Blocked {
   return null;
 }
 
-function Summary({ course, renewing }: { course: CourseDetail; renewing: boolean }) {
+function Summary({
+  course,
+  renewing,
+  operatorName,
+}: {
+  course: CourseDetail;
+  renewing: boolean;
+  operatorName?: string | null;
+}) {
   const level = levelText(course);
   const fee = typeof course.tuition_vnd === 'number' && course.tuition_vnd > 0 ? formatVnd(course.tuition_vnd) : null;
+  const cleanOperatorName = typeof operatorName === 'string' ? operatorName.trim() : '';
   const rows: [string, string][] = [];
   if (level) rows.push(['Trình độ', level]);
   if (typeof course.access_days === 'number' && course.access_days > 0) rows.push(['Thời hạn truy cập', `${course.access_days} ngày`]);
@@ -96,24 +116,46 @@ function Summary({ course, renewing }: { course: CourseDetail; renewing: boolean
       ) : null}
       {course.credits_expire_note ? <p className={styles.note}>{course.credits_expire_note}</p> : null}
       {renewing ? <p className={styles.note}>{carryOverSentence(course)}</p> : null}
+      {cleanOperatorName ? <p className={styles.note}>Đơn vị cung cấp: {cleanOperatorName}</p> : null}
       <p className={styles.note}><a href={coursesHref() ?? '/'}>Đổi sang khoá khác</a></p>
     </aside>
   );
 }
 
-export function EnrollPage({ course: initial }: { course: CourseDetail }) {
-  const { status, user } = useAuth();
+export function EnrollPage({
+  course: initial,
+  ordersOpen = null,
+  operatorName = null,
+}: {
+  course: CourseDetail;
+  ordersOpen?: boolean | null;
+  operatorName?: string | null;
+}) {
+  const { status, user, signOut } = useAuth();
   const signedIn = status === 'signed-in';
   const accountId = signedIn ? user?.id ?? null : null;
+  // "Đăng nhập lại" signs out first and only then goes to /login: /login with a
+  // live session sends the visitor straight back to `next` (a loop). While it
+  // runs, the signed-out redirect below stays off, or it would navigate in the
+  // middle of the revoke and the session would come back on the next load.
+  const leaving = useRef(false);
   useEffect(() => {
-    if (status === 'signed-out') window.location.replace(enrollHref(initial.slug, false));
+    if (status === 'signed-out' && !leaving.current) window.location.replace(enrollHref(initial.slug, false));
   }, [status, initial.slug]);
+  const signInAgain = useCallback(async () => {
+    if (leaving.current) return;
+    leaving.current = true;
+    try { await signOut(); } catch { /* a failed sign-out must not trap the button */ }
+    window.location.assign(enrollHref(initial.slug, false));
+  }, [signOut, initial.slug]);
   return <EnrollmentForm key={JSON.stringify([accountId, initial.slug])}
-    initial={initial} accountId={accountId} email={user?.email ?? ''} />;
+    initial={initial} accountId={accountId} email={user?.email ?? ''} onSignInAgain={signInAgain}
+    ordersOpen={ordersOpen} operatorName={operatorName} />;
 }
 
-function EnrollmentForm({ initial, accountId, email }: {
-  initial: CourseDetail; accountId: string | null; email: string;
+function EnrollmentForm({ initial, accountId, email, onSignInAgain, ordersOpen, operatorName }: {
+  initial: CourseDetail; accountId: string | null; email: string; onSignInAgain: () => void;
+  ordersOpen?: boolean | null; operatorName?: string | null;
 }) {
   const [course, setCourse] = useState<CourseDetail>(initial);
   const [read, setRead] = useState<ViewerRead>('waiting');
@@ -184,6 +226,7 @@ function EnrollmentForm({ initial, accountId, email }: {
         if (gen !== generation.current) return;
         const code = answer?.order?.order_code;
         if (typeof code === 'string' && code) {
+          if (answer.created === true) sendEnrollOrderCreated(initial.slug);
           // replace: Back from the order page returns to the course, not to a
           // form whose order already exists.
           window.location.replace(orderHref(code));
@@ -227,6 +270,7 @@ function EnrollmentForm({ initial, accountId, email }: {
       <div className={styles.page}>
         {crumb}
         <PageState
+          headingLevel={1}
           kind="error"
           title="Chưa tải được thông tin đăng ký của bạn"
           body="Chưa có đơn nào được tạo. Bạn thử lại nhé."
@@ -241,17 +285,48 @@ function EnrollmentForm({ initial, accountId, email }: {
   const courseHref = `/courses/${encodeURIComponent(initial.slug)}`;
 
   if (blocked) {
+    const blockedLabel = blocked === 'learning'
+      ? courseRowLabel(course)
+      : course.status === 'coming_soon'
+        ? COURSE_ROW_LABELS.upcoming
+        : COURSE_ROW_LABELS.closed;
+    const blockedTitle = blocked === 'learning'
+      ? 'Bạn đang học khoá này'
+      : course.status === 'coming_soon'
+        ? 'Khoá này sắp mở đăng ký'
+        : 'Khoá này đang tạm đóng đăng ký';
     return (
       <div className={styles.page}>
         {crumb}
         <PageState
+          headingLevel={1}
           kind="empty"
-          title={blocked === 'learning' ? 'Bạn đang học khoá này' : 'Khoá này chưa mở đăng ký'}
+          label={blockedLabel}
+          title={blockedTitle}
           body={blocked === 'learning'
             ? 'Bạn đăng ký lại được khi khoá gần hết hạn.'
             : 'Bạn có thể bật "Báo cho tôi khi mở" ở trang khoá.'}
           action={blocked === 'learning'
             ? <Button href={LEARN_HREF}>Vào học</Button>
+            : <Button variant="secondary" href={courseHref}>Về trang khoá</Button>}
+        />
+      </div>
+    );
+  }
+
+  // D-269: checked ONLY AFTER `loadViewer` (so an existing `open_order` still
+  // redirects straight to `/enroll/<order_code>` at :141) and `blockedReason`.
+  if (ordersOpen === false) {
+    return (
+      <div className={styles.page}>
+        {crumb}
+        <PageState
+          headingLevel={1}
+          kind="empty"
+          title={ORDERS_PAUSED_LABEL}
+          body={ORDERS_PAUSED_MESSAGE}
+          action={CONTACT_HREF
+            ? <Button variant="secondary" href={CONTACT_HREF}>Liên hệ</Button>
             : <Button variant="secondary" href={courseHref}>Về trang khoá</Button>}
         />
       </div>
@@ -302,7 +377,9 @@ function EnrollmentForm({ initial, accountId, email }: {
               <Notice
                 kind={failure.final ? 'warning' : 'error'}
                 live="alert"
-                action={failure.final ? <Button variant="secondary" href={courseHref}>Về trang khoá</Button> : undefined}
+                action={failure.action === 'login'
+                  ? <Button variant="secondary" onClick={onSignInAgain}>Đăng nhập lại</Button>
+                  : failure.final ? <Button variant="secondary" href={courseHref}>Về trang khoá</Button> : undefined}
               >
                 {failure.message}
               </Notice>
@@ -327,7 +404,7 @@ function EnrollmentForm({ initial, accountId, email }: {
             </div>
           </section>
         </div>
-        <Summary course={course} renewing={renewing} />
+        <Summary course={course} renewing={renewing} operatorName={operatorName} />
       </div>
     </div>
   );

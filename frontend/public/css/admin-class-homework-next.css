@@ -2,6 +2,12 @@
 .ach-workspace { gap: calc(var(--av-space-4) + var(--av-space-1)); }
 
 .ach-workspace .acd-kpis { margin: 0; }
+@media (min-width: 769px) and (max-width: 1199px) {
+  .ach-workspace .acd-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1200px) {
+  .ach-workspace .acd-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 .ach-section-actions { display: flex; flex: 0 0 auto; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--av-space-2); }
 .ach-table { min-width: 980px; }
 .ach-table th:last-child,
@@ -16,6 +22,7 @@
 .ach-progress strong { color: var(--av-text-primary); font-size: var(--av-fs-sm); }
 .ach-progress span { color: var(--av-text-secondary); font-size: var(--av-fs-xs); }
 .ach-progress span.is-warning { color: var(--av-warning); font-weight: var(--av-fw-semibold); }
+.ach-progress span.is-left { color: var(--av-text-muted); }
 .ach-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--av-space-2); }
 
 .ach-log { border: 1px solid var(--av-border-default); border-radius: var(--av-radius-lg); background: var(--av-surface-card); overflow: hidden; }
@@ -104,6 +111,7 @@
 .ach-question-order { inline-size: 24px; block-size: 24px; border-radius: 50%; background: var(--av-primary); color: var(--av-text-inverse); font-size: var(--av-fs-xs); font-weight: var(--av-fw-bold); display: grid; place-items: center; }
 
 @media (max-width: 768px) {
+  .ach-workspace .acd-kpis { grid-template-columns: 1fr; }
   .ach-form { min-width: 0; }
   .ach-assignment-dialog { width: 100%; max-height: 94vh; }
   .ach-course-preview__workspace { grid-template-columns: 1fr; }

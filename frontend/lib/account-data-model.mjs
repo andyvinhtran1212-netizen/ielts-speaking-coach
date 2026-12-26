@@ -92,3 +92,41 @@ export const exportTimeText = (iso) => formatVnDateTime(iso);
 export function downloadPath(exportId) {
   return `/api/account/data-export/${encodeURIComponent(exportId)}/download`;
 }
+
+// ── ACCOUNT-DELETE-PURCHASE-WARNING-1 (D-289): what a deletion request costs ──
+
+const OPEN_ORDER_STATUSES = new Set(['awaiting_transfer', 'transfer_reported', 'needs_info']);
+
+/**
+ * `GET /api/enrollment-orders/me?limit=50` → the orders still waiting on a
+ * transfer or on the learner (awaiting_transfer / transfer_reported /
+ * needs_info). The route returns every status, so the filter is here.
+ * Anything unreadable gives [] (the warning stays hidden, never a guess).
+ * @param {unknown} raw @returns {{ code: string, title: string | null }[]}
+ */
+export function openOrdersFrom(raw) {
+  const items = raw && typeof raw === 'object' && Array.isArray(raw.items) ? raw.items : [];
+  return items
+    .filter((o) => o && typeof o === 'object' && OPEN_ORDER_STATUSES.has(o.status) && str(o.order_code))
+    .map((o) => ({ code: o.order_code, title: str(o.product && o.product.title) }));
+}
+
+/**
+ * `GET /api/me/courses` → the online courses still running: kind 'online',
+ * state 'active', days_left > 0. Class rows never count. Same rule as
+ * `build_my_courses` (me_access.py): `days_left` is null for unlimited access,
+ * which is not a date to print, so it is skipped.
+ * @param {unknown} raw @returns {{ title: string, until: string }[]}
+ */
+export function onlineCoursesLeft(raw) {
+  const items = raw && typeof raw === 'object' && Array.isArray(raw.items) ? raw.items : [];
+  const out = [];
+  for (const row of items) {
+    if (!row || typeof row !== 'object' || row.kind !== 'online' || row.state !== 'active') continue;
+    if (!Number.isFinite(row.days_left) || row.days_left <= 0) continue;
+    const until = formatVnDate(row.expires_at);
+    if (!until) continue;
+    out.push({ title: str(row.title) || str(row.short_title) || 'khoá online', until });
+  }
+  return out;
+}

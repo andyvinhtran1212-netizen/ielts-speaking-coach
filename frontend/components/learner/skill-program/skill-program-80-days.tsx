@@ -27,6 +27,8 @@ import styles from './skill-program-v2.module.css';
 const ACCOUNT_HREF = liveHref({ href: '/account', today: null });
 const ACTIVATE_HREF = liveHref({ href: '/activate', today: null });
 const LIBRARY_HREF = liveHref({ href: '/library', today: null });
+// PROGRAM-80-COURSE-LINK-1 (D-327): null while /courses is not public yet.
+const COURSES_HREF = liveHref({ href: '/courses', today: null });
 
 function UnownedPreview() {
   return (
@@ -47,6 +49,7 @@ function UnownedPreview() {
           </p>
           <div className={styles.todayActions}>
             {ACCOUNT_HREF ? <a className={styles.primaryBtn} href={ACCOUNT_HREF}>Xem khoá trong Tài khoản</a> : null}
+            {COURSES_HREF ? <a className={styles.secondaryBtn} href={COURSES_HREF}>Xem các khoá học online</a> : null}
             {ACTIVATE_HREF ? <a className={styles.secondaryBtn} href={ACTIVATE_HREF}>Nhập mã kích hoạt</a> : null}
             {LIBRARY_HREF ? <a className={styles.secondaryBtn} href={LIBRARY_HREF}>Đọc thư viện miễn phí</a> : null}
           </div>
@@ -136,7 +139,7 @@ export function SkillProgram80Days() {
           <p className={styles.subtitle}>
             Mỗi ngày một buổi nghe khoảng 20–30 phút, đi qua bốn chặng: bài nghe ngắn, luyện kỹ năng, từ vựng theo chủ đề, rồi đề mô phỏng. Ngày nào cũng mở sẵn; bạn đi theo thứ tự hoặc chọn ngày mình cần.
           </p>
-          <p className={styles.note}>Chấm tự động ngay khi nộp, không tính lượt chấm AI, không quy ra band.</p>
+          <p className={styles.note}>Nộp xong bạn xem ngay đáp án tham khảo và lời giải để tự đối chiếu. Trang không tự chấm đúng/sai, không tính lượt chấm AI, không quy ra band.</p>
         </div>
         {model.todayCard ? (
           <aside className={styles.todayCard} aria-label="Bài gợi ý hôm nay">
@@ -318,7 +321,7 @@ export function SkillProgram80Days() {
           <div>
             <h2 className={styles.explainTitle}>Một ngày được tính là xong khi nào?</h2>
             <p className={styles.subtitle}>
-              Khi bạn nộp đủ các phần có câu hỏi của ngày đó. Câu chưa có đáp án xác nhận chỉ để tự đối chiếu, không tính vào số câu đúng.
+              Khi bạn nộp đủ các phần có câu hỏi của ngày đó. Bạn tự đối chiếu với đáp án, nên không cần đúng hết để được tính là xong.
             </p>
           </div>
         </div>
@@ -355,7 +358,10 @@ export function SkillProgram80Day({ day }: { day: number }) {
           </p>
           <div className={styles.todayActions}>
             {state.code === 403 ? (
-              <a className={styles.primaryBtn} href="/listening/ielts/80-days">Xem lịch xem trước 80 ngày</a>
+              <>
+                <a className={styles.primaryBtn} href="/listening/ielts/80-days">Xem lịch xem trước 80 ngày</a>
+                {COURSES_HREF ? <a className={styles.secondaryBtn} href={COURSES_HREF}>Xem các khoá học online</a> : null}
+              </>
             ) : (
               <button type="button" className={styles.primaryBtn} onClick={retry}>Thử lại</button>
             )}

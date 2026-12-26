@@ -70,7 +70,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   player.cleanup();
-  for (const key of ['PracticeApp', 'PracticeRecorder', 'PracticeSubmission', 'PracticeFullTest', 'api', 'getSupabase', '__AVER_RUNTIME_CONFIG__']) delete win()[key];
+  for (const key of ['PracticeApp', 'PracticeRecorder', 'PracticeSubmission', 'PracticeFullTest', 'api', 'getSupabase', '__AVER_RUNTIME_CONFIG__', 'aver']) delete win()[key];
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -223,4 +223,42 @@ it.each(['owner-A', 'owner-B'])('lost upload response then reauthentication as %
   view.unmount();
   expect(submission.disposed).toBe(true);
   expect(win().PracticeSubmission).toBeUndefined();
+});
+
+it('SPK-UPLOAD-RETRY-METRIC-1: PracticeFullTestBridge reports retained full-test upload failure once per session:question', async () => {
+  const reports: Array<{ message: string; extra: Record<string, unknown> }> = [];
+  win().aver = {
+    reportError: (message: string, extra: Record<string, unknown>) => {
+      reports.push({ message, extra });
+    },
+  };
+  await mount();
+  const controller = win().PracticeFullTest;
+  const blob = new Blob(['synthetic recording'], { type: 'audio/webm' });
+  submit.mockRejectedValueOnce(Object.assign(new Error('offline'), { status: 503 }));
+  await act(async () => {
+    await expect(controller.submitAnswer({
+      sessionId: 'ft-metric-session',
+      questionId: 'ft-metric-q',
+      part: 2,
+      blob,
+    })).rejects.toThrow('offline');
+  });
+  submit.mockRejectedValueOnce(Object.assign(new Error('offline-again'), { status: 503 }));
+  await act(async () => {
+    await expect(controller.retryFailed()).rejects.toMatchObject({ code: 'answers_pending' });
+  });
+  expect(reports).toHaveLength(1);
+  expect(reports[0]).toEqual({
+    message: 'speaking upload kept for retry',
+    extra: {
+      type: 'speaking_upload_retry_kept',
+      surface: 'full_test',
+      part: 2,
+      mode: 'test_full',
+      status: 503,
+      code: null,
+    },
+  });
+  expect(controller.getSnapshot().retryCount).toBe(1);
 });

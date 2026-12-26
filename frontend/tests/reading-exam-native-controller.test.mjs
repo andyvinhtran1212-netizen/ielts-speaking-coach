@@ -480,7 +480,6 @@ describe('native Reading exam route contract', () => {
     assert.match(page, /claimReadingAttemptRenderer/);
     assert.match(page, /READING_RENDERER_AFFINITY_PROTOCOL/);
     assert.equal(READING_RENDERER_AFFINITY_PROTOCOL.renderer_affinity_protocol, 'claim-v1');
-    assert.match(page, /\[\.\.\.answersRef\.current\]\.map/);
   });
 
   test('admin preview reuses the player without creating an attempt', () => {

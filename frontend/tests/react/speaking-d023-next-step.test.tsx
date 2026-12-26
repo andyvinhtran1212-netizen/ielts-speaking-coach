@@ -70,7 +70,11 @@ beforeEach(() => {
       get: runtime.get,
       getWith: runtime.getWith,
       post: runtime.post,
-      postWith: runtime.post,
+      // D-358: result-page analytics also go through postWith; keep them off
+      // runtime.post so its queued responses stay with the product calls.
+      postWith: (path: string, ...rest: unknown[]) => (
+        path === '/api/analytics/events' ? Promise.resolve({}) : runtime.post(path, ...rest)
+      ),
     },
   });
   Object.defineProperty(window, 'getSupabase', {
@@ -127,16 +131,16 @@ describe('D-023 Speaking result next steps & 429 handling', () => {
 
     const nextSection = await screen.findByRole('region', { name: 'Làm gì tiếp' });
     expect(within(nextSection).getAllByRole('listitem').map((li) => li.getAttribute('data-exit'))).toEqual(['retry']);
-    expect(within(nextSection).queryByRole('link', { name: 'Bài tiếp' })).toBeNull();
+    expect(nextSection.querySelector('[data-exit="next"]')).toBeNull();
     expect(runtime.getWith.mock.calls.filter(([path]: [string]) => path === '/api/student/today')).toHaveLength(0);
   });
 
-  it('hides duplicate /speaking "Bài tiếp" when /api/student/today has no next lesson (S-005)', async () => {
+  it('hides duplicate /speaking next exit when /api/student/today has no next lesson (S-005)', async () => {
     render(<SessionResultBehavior />);
 
     const nextSection = await screen.findByRole('region', { name: 'Làm gì tiếp' });
     expect(within(nextSection).getAllByRole('listitem').map((li) => li.getAttribute('data-exit'))).toEqual(['retry']);
-    expect(within(nextSection).queryByRole('link', { name: 'Bài tiếp' })).toBeNull();
+    expect(nextSection.querySelector('[data-exit="next"]')).toBeNull();
   });
 
   it('points "↻ Làm lại Thi thử Speaking 3 Part (AI chấm)" to /speaking?tab=fulltest and omits duplicate /speaking exit when test_full has no next lesson (S-004, S-005, S-065)', async () => {
@@ -230,8 +234,7 @@ describe('D-023 Speaking result next steps & 429 handling', () => {
 
     const nextSection = await screen.findByRole('region', { name: 'Làm gì tiếp' });
     expect(within(nextSection).getAllByRole('listitem').map((li) => li.getAttribute('data-exit'))).toEqual(['retry']);
-    expect(within(nextSection).queryByRole('button', { name: 'Bài tiếp' })).toBeNull();
-    expect(within(nextSection).queryByRole('link', { name: 'Bài tiếp' })).toBeNull();
+    expect(nextSection.querySelector('[data-exit="next"]')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 

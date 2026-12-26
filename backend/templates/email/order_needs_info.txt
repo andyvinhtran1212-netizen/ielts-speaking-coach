@@ -10,7 +10,7 @@ Hạn bổ sung: {supplement_by}
 {todo_sentence}
 {admin_message_block}
 {order_link_line}
-Cần hỏi: trả lời thư này.
+{ask_line}
 
 Aver Learning
 

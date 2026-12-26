@@ -19,9 +19,14 @@ async function installRecordedTake(page) {
     text(36, 'data'); view.setUint32(40, samples * 2, true);
     const blob = new Blob([bytes], { type: 'audio/wav' });
     let onRecorded;
+    // The take stands for a full 120 s Part 2 answer. Practice mode asks
+    // before stopping under 80 s (SPK-P2-MINLEN-1), and it reads the spoken
+    // time from the recorder, so the stub reports the same 120 s it delivers.
+    const TAKE_SECONDS = 120;
     window.PracticeRecorder.start = async (options) => { onRecorded = options.onRecorded; return true; };
     window.PracticeRecorder.getAnalyser = () => null;
-    window.PracticeRecorder.stop = () => { onRecorded(blob, 120); return true; };
+    window.PracticeRecorder.getElapsed = () => TAKE_SECONDS;
+    window.PracticeRecorder.stop = () => { onRecorded(blob, TAKE_SECONDS); return true; };
     window.PracticeRecorder.getBlob = () => blob;
   });
 }

@@ -30,6 +30,7 @@ _SCHEMA = {
         "title", "instructions", "due_at", "publish_at", "status", "assigned_by",
         "created_at", "updated_at",
         "kind",                       # mig 183
+        "recipient_scope",            # mig 193
     },
     "speaking_lesson_sets": {         # mig 183
         "id", "course_id", "lesson_no", "part", "title", "description",
@@ -95,6 +96,18 @@ _SCHEMA = {
         "pair", "counts_toward_mastery", "prompt", "options", "answer", "accept",
         "segments", "mask", "pairs", "explain", "points", "audio_url",
         "grammar_article_slug", "order", "created_at", "hint", "why_wrong",
+    },
+    "writing_feedback": {        # mig 033 + mig 109 (version, source, parent_version, provenance)
+        "id", "essay_id", "overall_band_score", "band_main_criterion",
+        "band_coherence_cohesion", "band_lexical_resource",
+        "band_grammatical_range", "feedback_json", "prompt_version",
+        "model_used", "tokens_input", "tokens_output", "cost_usd",
+        "grading_duration_ms", "created_at",
+        "version", "source", "parent_version", "provenance",
+    },
+    "student_cohort_memberships": {  # mig 227
+        "id", "student_id", "cohort_id", "is_active", "joined_at", "left_at",
+        "added_by", "created_at", "updated_at",
     },
 }
 

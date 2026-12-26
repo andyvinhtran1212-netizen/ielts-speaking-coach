@@ -51,6 +51,8 @@ export interface CourseLesson {
 }
 
 export interface CourseChapter {
+  /** Stage number (`course_lessons.stage_no`); absent from an older backend. */
+  no?: number | null;
   title: string;
   lessons: CourseLesson[];
 }

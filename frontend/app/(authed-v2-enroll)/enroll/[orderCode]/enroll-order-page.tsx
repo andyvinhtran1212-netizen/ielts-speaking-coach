@@ -10,8 +10,6 @@
 // Not drawn yet, on purpose:
 // - the VietQR image: spec 0060 open question 2 ("Cục bộ" needs a QR
 //   library) is unanswered, and its fallback is the full manual block;
-// - the shared contact block (G05-T23) and the `site-info.enroll` hours
-//   (T02/T23): sentences that need them are left out;
 // - "Học trước trong lúc chờ" (FR-057): its flag is off by default.
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
@@ -32,12 +30,16 @@ import {
   pollsStatus,
   rawAccountNo,
   rawAmount,
+  reportTransferPayload,
   screenFor,
   shortfall,
+  TRANSFER_NOTE_MAX,
   vnd,
   whenText,
   type EnrollOrder,
 } from '@/lib/enroll-order-model.mjs';
+import { contactRows, siteText, type SiteContact, type SiteEnroll } from '@/lib/site-info-model.mjs';
+import { missingOrderRedirectHref, normalizeOrderCode } from '@/lib/orders-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { courseEnrollHref, courseHubHref } from '@/lib/public-commerce.mjs';
 
@@ -50,7 +52,6 @@ const COPIED_MS = 3_000;
 
 const resolve = (href: string) => liveHref({ href, today: null });
 const ORDERS = resolve('/account/orders') ?? '/account/orders';
-const NOT_FOUND = `${ORDERS}?khong-tim-thay`;
 
 type ApiError = { status?: number; detail?: { error_code?: string } | string };
 const statusOf = (e: unknown) => (e && typeof e === 'object' ? (e as ApiError).status ?? null : null);
@@ -67,7 +68,15 @@ type Message = { kind: 'success' | 'warning' | 'error'; text: string } | null;
  * or sign-out unmounts it in the same render, so another account's order
  * never stays on screen (same pattern as /account and /account/orders).
  */
-export function EnrollOrderPage({ code }: { code: string }) {
+export function EnrollOrderPage({
+  code,
+  contact,
+  enroll,
+}: {
+  code: string;
+  contact?: Partial<SiteContact> | null;
+  enroll?: Partial<SiteEnroll> | null;
+}) {
   const { status, user } = useAuth();
   const accountId = status === 'signed-in' ? user?.id ?? null : null;
   useEffect(() => {
@@ -80,10 +89,28 @@ export function EnrollOrderPage({ code }: { code: string }) {
       </div>
     );
   }
-  return <OrderContent key={`${accountId}:${code}`} code={code} email={user?.email ?? null} />;
+  return (
+    <OrderContent
+      key={`${accountId}:${code}`}
+      code={code}
+      email={user?.email ?? null}
+      contact={contact}
+      enroll={enroll}
+    />
+  );
 }
 
-function OrderContent({ code, email }: { code: string; email: string | null }) {
+function OrderContent({
+  code,
+  email,
+  contact,
+  enroll,
+}: {
+  code: string;
+  email: string | null;
+  contact?: Partial<SiteContact> | null;
+  enroll?: Partial<SiteEnroll> | null;
+}) {
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
@@ -95,7 +122,11 @@ function OrderContent({ code, email }: { code: string; email: string | null }) {
   const opened = useRef(Date.now());
   // A second click before the re-render must not post twice (FR-039 idempotent anyway).
   const inFlight = useRef(false);
+  const page = useRef<HTMLDivElement | null>(null);
+  // Set when the learner's own action changed the order (never by polling).
+  const acted = useRef(false);
   const path = `/api/enrollment-orders/${encodeURIComponent(code)}`;
+  const notFoundHref = missingOrderRedirectHref(ORDERS, code);
 
   const read = useCallback(async (signal: AbortSignal): Promise<EnrollOrder | 'missing' | null> => {
     try {
@@ -107,10 +138,10 @@ function OrderContent({ code, email }: { code: string; email: string | null }) {
   }, [path]);
 
   const show = useCallback((order: EnrollOrder | 'missing' | null, quiet: boolean) => {
-    if (order === 'missing') { window.location.replace(NOT_FOUND); return; }
+    if (order === 'missing') { window.location.replace(notFoundHref); return; }
     if (order) setLoad({ kind: 'ready', order });
     else if (!quiet) setLoad({ kind: 'error' });
-  }, []);
+  }, [notFoundHref]);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -124,6 +155,15 @@ function OrderContent({ code, email }: { code: string; email: string | null }) {
     })();
     return () => abort.abort();
   }, [attempt, read, show]);
+
+  // The button just pressed is often gone from the new screen: focus would fall
+  // to the top of the document, so it goes to the heading that says the new state.
+  useEffect(() => {
+    if (!acted.current) return;
+    acted.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body) page.current?.querySelector<HTMLElement>('h1')?.focus();
+  }, [load]);
 
   const order = load.kind === 'ready' ? load.order : null;
   const screen = screenFor(order);
@@ -187,14 +227,15 @@ function OrderContent({ code, email }: { code: string; email: string | null }) {
       const reply = await postBrowserJsonAtWith(`/api/enrollment-orders/{order_code}/${action}`, `${path}/${action}`, body, { signal });
       if (signal?.aborted) return false;
       const next = normalizeOrder(reply);
-      if (next) { setLoad({ kind: 'ready', order: next }); ok = true; if (done) setMessage({ kind: 'success', text: done }); }
+      if (next) { acted.current = true; setLoad({ kind: 'ready', order: next }); ok = true; if (done) setMessage({ kind: 'success', text: done }); }
       else setMessage({ kind: 'error', text: 'Chưa gửi được. Thử lại.' });
     } catch (error) {
       if (signal?.aborted) return false;
-      if (statusOf(error) === 404) { window.location.replace(NOT_FOUND); return false; }
+      if (statusOf(error) === 404) { window.location.replace(notFoundHref); return false; }
       if (codeOf(error) === 'invalid_transition' && signal) {
         const latest = await read(signal);
         if (signal.aborted) return false;
+        acted.current = !!latest && latest !== 'missing';
         show(latest, true);
         setMessage({ kind: 'warning', text: 'Đơn đăng ký này vừa đổi trạng thái. Trang đã cập nhật.' });
       } else if (codeOf(error) === 'invalid_note') {
@@ -207,29 +248,58 @@ function OrderContent({ code, email }: { code: string; email: string | null }) {
       if (!signal?.aborted) setBusy(null);
     }
     return ok;
-  }, [path, read, show]);
+  }, [notFoundHref, path, read, show]);
+
+  const reportTransfer = useCallback((rawNote?: string) => {
+    const body = reportTransferPayload(rawNote);
+    const done = 'note' in body ? 'Đã gửi kèm ghi chú cho admin.' : undefined;
+    void act('report-transfer', body, done);
+  }, [act]);
 
   const cancelOpen = confirmCancel && screen === 'transfer';
   const contactHref = resolve('/contact');
+  const supportRows = contactRows(contact);
 
   if (load.kind === 'loading') {
     return <div className={styles.page}><PageState kind="loading" title="Đang tải đơn đăng ký…" /></div>;
   }
   if (load.kind === 'error' || !order) {
+    // ENROLL-ORDER-ERROR-REASSURE-1 (D-320): the learner may already have paid.
+    // The code comes from the URL only (no API call); a malformed one is not shown.
+    const shownCode = normalizeOrderCode(code);
     return (
       <div className={styles.page}>
         <PageState
           kind="error"
           title="Chưa tải được đơn đăng ký"
-          body="Kết nối có thể đang chập chờn."
-          action={<Button variant="secondary" onClick={() => setAttempt((n) => n + 1)}>Thử lại</Button>}
+          body={(
+            <>
+              {shownCode ? <><strong>Mã đơn: {shownCode}</strong><br /></> : null}
+              Kết nối có thể đang chập chờn. Trang chỉ chưa tải được, đơn của bạn không bị ảnh hưởng.
+              Nếu bạn đã chuyển khoản, đừng chuyển lại: chúng tôi đối chiếu khoản chuyển theo mã đơn.
+            </>
+          )}
+          action={(
+            <>
+              <div className={styles.actions}>
+                <Button variant="primary" onClick={() => setAttempt((n) => n + 1)}>Thử lại</Button>
+                {contactHref ? <Button variant="secondary" href={contactHref}>Hỏi về đơn này</Button> : null}
+              </div>
+              {contactHref ? (
+                <p className={styles.note}>
+                  {shownCode ? `Cần trao đổi về đơn ${shownCode}? ` : ''}Ghi kèm mã đơn khi gửi câu hỏi.
+                </p>
+              ) : null}
+              <p className={styles.back}><a href={ORDERS}>‹ Đơn đăng ký của tôi</a></p>
+            </>
+          )}
         />
       </div>
     );
   }
 
   return (
-    <div className={styles.page}>
+    <div ref={page} className={styles.page}>
       <p className={styles.back}><a href={ORDERS}>‹ Đơn đăng ký của tôi</a></p>
       {message && !(cancelOpen && message.kind === 'error') ? <Notice kind={message.kind} live={message.kind === "error" ? "alert" : "status"} className={styles.message}>{message.text}</Notice> : null}
 
@@ -238,7 +308,7 @@ function OrderContent({ code, email }: { code: string; email: string | null }) {
           order={order}
           email={email}
           busy={busy}
-          onReport={() => void act('report-transfer', {})}
+          onReport={reportTransfer}
           onCancel={() => setConfirmCancel(true)}
         />
       ) : null}
@@ -246,6 +316,7 @@ function OrderContent({ code, email }: { code: string; email: string | null }) {
         <WaitingScreen
           order={order}
           email={email}
+          enroll={enroll}
           busy={busy}
           pollStopped={pollStopped}
           onCheck={() => { opened.current = Date.now(); setPollStopped(false); setAttempt((n) => n + 1); }}
@@ -254,12 +325,22 @@ function OrderContent({ code, email }: { code: string; email: string | null }) {
       ) : null}
       {screen === 'unlocked' ? <UnlockedScreen order={order} email={email} carry={carry} /> : null}
       {screen === 'closed' ? (
-        <ClosedScreen order={order} busy={busy} onReport={() => void act('report-transfer', {})} />
+        <ClosedScreen order={order} busy={busy} onReport={reportTransfer} />
       ) : null}
-      {contactHref ? (
+      {contactHref || supportRows.length > 0 ? (
         <section className={styles.block} aria-label="Hỗ trợ đơn đăng ký">
           <p className={styles.note}>Cần trao đổi về đơn {order.code}? Ghi kèm mã đơn khi gửi câu hỏi.</p>
-          <Button variant="secondary" href={contactHref}>Hỏi về đơn này</Button>
+          {supportRows.length > 0 ? (
+            <dl className={styles.contactRows}>
+              {supportRows.map((row) => (
+                <div key={row.key} data-channel={row.key}>
+                  <dt>{row.label}</dt>
+                  <dd>{row.href ? <a href={row.href}>{row.value}</a> : row.value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+          {contactHref ? <Button variant="secondary" href={contactHref}>Hỏi về đơn này</Button> : null}
         </section>
       ) : null}
 
@@ -293,7 +374,7 @@ function Header({ eyebrow, title, children }: { eyebrow: string; title: string; 
   return (
     <header className={styles.header}>
       <p className={styles.eyebrow}>{eyebrow}</p>
-      <h1 className={styles.title}>{title}</h1>
+      <h1 tabIndex={-1} className={styles.title}>{title}</h1>
       {children}
     </header>
   );
@@ -359,21 +440,68 @@ function ManualTransfer({ order }: { order: EnrollOrder }) {
         <p className={styles.rule}>Ghi đúng nội dung chuyển khoản: {t.memo}</p>
         <p>Mã đơn là cách duy nhất để biết khoản tiền này của bạn. Không thêm tên khoá, không viết tắt.</p>
         <p>Chuyển đúng học phí {vnd(t.amount)} trong một lần. Nếu ngân hàng tự thêm chữ trước hay sau mã đơn thì vẫn được.</p>
-        <p>Lỡ ghi sai hoặc thiếu mã: đừng chuyển lại. Bấm &ldquo;Tôi đã chuyển khoản&rdquo; rồi làm theo hướng dẫn ở màn chờ.</p>
+        <p>
+          Lỡ ghi sai hoặc thiếu mã: đừng chuyển lại. Bấm &ldquo;Lỡ ghi sai hoặc thiếu nội dung?&rdquo; ngay dưới đây,
+          ghi tên người chuyển, ngân hàng và giờ chuyển, rồi bấm &ldquo;Tôi đã chuyển khoản&rdquo;.
+        </p>
       </div>
     </section>
   );
 }
 
-function TransferScreen({ order, email, busy, onReport, onCancel }: {
-  order: EnrollOrder; email: string | null; busy: string | null; onReport: () => void; onCancel: () => void;
+function TransferNoteDisclosure({
+  note,
+  onChange,
+  disabled,
+}: {
+  note: string;
+  onChange: (value: string) => void;
+  disabled: boolean;
 }) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  return (
+    <div className={styles.wrongMemo}>
+      <button
+        type="button"
+        className={styles.wrongMemoToggle}
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        onClick={() => setOpen((current) => !current)}
+        disabled={disabled}
+      >
+        Lỡ ghi sai hoặc thiếu nội dung?
+      </button>
+      {open ? (
+        <div id={panelId} className={styles.wrongMemoPanel}>
+          <TextArea
+            label="Ghi chú cho admin"
+            placeholder="Tên người chuyển, ngân hàng, giờ chuyển, nội dung đã ghi"
+            hint="Ghi nội dung bạn đã chuyển và giờ chuyển. Không ghi số thẻ, mật khẩu hay mã OTP."
+            value={note}
+            rows={3}
+            maxLength={TRANSFER_NOTE_MAX}
+            saveStatus={`${note.length} / ${TRANSFER_NOTE_MAX} ký tự`}
+            disabled={disabled}
+            onChange={(value) => onChange(value.slice(0, TRANSFER_NOTE_MAX))}
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function TransferScreen({ order, email, busy, onReport, onCancel }: {
+  order: EnrollOrder; email: string | null; busy: string | null; onReport: (note?: string) => void; onCancel: () => void;
+}) {
+  const [note, setNote] = useState('');
+  const reportNoteId = useId();
   const payBy = whenText(order.payBy);
   const hours = holdHours(order);
   return (
     <>
       <Header eyebrow={`${order.title} · Thanh toán`} title={`Chuyển khoản cho đơn ${order.code}`}>
-        {email ? <p className={styles.lead}>Thông tin chuyển khoản này cũng đã gửi tới {email} ngay khi tạo đơn, kèm đường dẫn quay lại trang này.</p> : null}
+        {email ? <p className={styles.lead}>Thông tin chuyển khoản này cũng được gửi tới {email}, kèm đường dẫn quay lại trang này.</p> : null}
       </Header>
       {payBy ? (
         <p className={styles.hold}>
@@ -382,13 +510,16 @@ function TransferScreen({ order, email, busy, onReport, onCancel }: {
         </p>
       ) : null}
       <ManualTransfer order={order} />
+      <TransferNoteDisclosure note={note} onChange={setNote} disabled={!order.transfer || busy !== null} />
       <div className={styles.actions}>
-        <Button variant="primary" onClick={onReport} loading={busy === 'report-transfer'} loadingLabel="Đang gửi…" disabled={!order.transfer}>
-          Tôi đã chuyển khoản
-        </Button>
+        <div className={styles.report}>
+          <Button variant="primary" onClick={() => onReport(note)} loading={busy === 'report-transfer'} loadingLabel="Đang gửi…" disabled={!order.transfer} aria-describedby={reportNoteId}>
+            Tôi đã chuyển khoản
+          </Button>
+          <p id={reportNoteId} className={styles.note}>Bấm sau khi ngân hàng báo thành công. Nút này báo admin đối chiếu, chưa mở khoá ngay.</p>
+        </div>
         <Button variant="secondary" onClick={onCancel} disabled={busy !== null}>Huỷ đơn này</Button>
       </div>
-      <p className={styles.note}>Bấm sau khi ngân hàng báo thành công. Nút này báo admin đối chiếu, chưa mở khoá ngay.</p>
     </>
   );
 }
@@ -456,12 +587,19 @@ function NeedsInfo({ order, email, busy, onSupplement }: {
   );
 }
 
-function WaitingScreen({ order, email, busy, pollStopped, onCheck, onSupplement }: {
-  order: EnrollOrder; email: string | null; busy: string | null; pollStopped: boolean;
+function WaitingScreen({ order, email, enroll, busy, pollStopped, onCheck, onSupplement }: {
+  order: EnrollOrder; email: string | null; enroll?: Partial<SiteEnroll> | null;
+  busy: string | null; pollStopped: boolean;
   onCheck: () => void; onSupplement: (note: string) => Promise<boolean>;
 }) {
   const needsInfo = order.status === 'needs_info';
   const reported = whenText(order.transferReportedAt);
+  const sla = siteText(enroll?.confirm_sla)?.replace(/\.+$/, '') ?? null;
+  const officeHours = siteText(enroll?.office_hours)?.replace(/\.+$/, '') ?? null;
+  const enrollSchedule = [
+    sla ? `Thời gian xác nhận: ${sla}` : null,
+    officeHours ? `Giờ làm việc: ${officeHours}` : null,
+  ].filter(Boolean);
   return (
     <>
       <Header
@@ -496,6 +634,7 @@ function WaitingScreen({ order, email, busy, pollStopped, onCheck, onSupplement 
           {reported ? <li>Bạn báo đã chuyển khoản · {reported}</li> : null}
           <li><strong>{needsInfo ? 'Cần bổ sung' : 'Chờ xác nhận'}</strong></li>
         </ul>
+        {enrollSchedule.length > 0 ? <p className={styles.note}>{`${enrollSchedule.join(' · ')}.`}</p> : null}
         {pollStopped ? (
           <div className={styles.pollStopped}>
             <p role="status">Trang đã ngừng tự kiểm tra. Bạn không cần ở lại trang này.</p>
@@ -533,7 +672,7 @@ function UnlockedScreen({ order, email, carry }: { order: EnrollOrder; email: st
           <div>
             <dt>Lượt chấm AI</dt>
             <dd>
-              {order.creditsGranted} lượt · cộng vào số lượt bạn đang có; Writing và Speaking dùng chung
+              {order.creditsGranted} lượt · cộng vào số lượt bạn đang có; dùng cho kỹ năng có trong khoá này
               {order.creditValidDays ? `, dùng trong ${order.creditValidDays} ngày` : ''}
               {carried ? <span className={styles.carry}>{carried}</span> : null}
             </dd>
@@ -543,7 +682,7 @@ function UnlockedScreen({ order, email, carry }: { order: EnrollOrder; email: st
           <dt>Tài khoản</dt>
           <dd>Đã kích hoạt. Mở luôn phần luyện Reading, Listening, ngữ pháp và từ vựng dành cho tài khoản đã kích hoạt.</dd>
         </div>
-        {email ? <div><dt>Email xác nhận</dt><dd>đã gửi tới {email}</dd></div> : null}
+        {email ? <div><dt>Email xác nhận</dt><dd>gửi tới {email}</dd></div> : null}
       </dl>
       <div className={styles.actions}>
         <Button variant="primary" href={start}>Bắt đầu học</Button>
@@ -553,7 +692,8 @@ function UnlockedScreen({ order, email, carry }: { order: EnrollOrder; email: st
   );
 }
 
-function ClosedScreen({ order, busy, onReport }: { order: EnrollOrder; busy: string | null; onReport: () => void }) {
+function ClosedScreen({ order, busy, onReport }: { order: EnrollOrder; busy: string | null; onReport: (note?: string) => void }) {
+  const [note, setNote] = useState('');
   const enrollHref = courseEnrollHref(order.slug);
   const renew = enrollHref ? resolve(enrollHref) : null;
   if (order.status === 'expired') {
@@ -573,10 +713,13 @@ function ClosedScreen({ order, busy, onReport }: { order: EnrollOrder; busy: str
           {late ? <Notice kind="success" live="status">Đã ghi nhận bạn báo đã chuyển lúc {late}. Admin sẽ đối chiếu theo mã đơn.</Notice> : null}
         </section>
         {late && order.transfer ? <ManualTransfer order={order} /> : null}
+        {late ? null : (
+          <TransferNoteDisclosure note={note} onChange={setNote} disabled={busy !== null} />
+        )}
         <div className={styles.actions}>
           {renew ? <Button variant="primary" href={renew}>Tạo đơn mới</Button> : null}
           {late ? null : (
-            <Button variant="secondary" onClick={onReport} loading={busy === 'report-transfer'} loadingLabel="Đang gửi…">
+            <Button variant="secondary" onClick={() => onReport(note)} loading={busy === 'report-transfer'} loadingLabel="Đang gửi…">
               Tôi đã chuyển cho đơn này
             </Button>
           )}

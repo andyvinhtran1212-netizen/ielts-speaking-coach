@@ -8,7 +8,10 @@ Uses the service-role Supabase client intentionally:
   - The service-role key is never exposed to route responses; it stays in this layer.
 """
 
+import asyncio
 import logging
+import threading
+import time
 
 from database import supabase_admin
 
@@ -100,19 +103,73 @@ def is_vocab_curated_enabled(user_id: str) -> bool:
 # ── LEARNERCORE-0063 FR-072: new learner UI switch ──────────────────────────
 #
 # learner_v2_enabled = runtime_flags('learner_v2_all')
-#                      OR (users.feature_flags.learner_v2 is True
-#                          AND runtime_flags('learner_v2'))
+#                      OR (runtime_flags('learner_v2')
+#                          AND (users.feature_flags.learner_v2 is True
+#                               OR the user has an online-course entitlement))
 #
 # Both runtime keys default to off and deny on a lookup error: the new UI is
 # opt-in, so an outage must fall back to the current pages, never open the new
-# tree to everyone. `learner_v2` is the kill switch for per-learner opt-ins;
-# turning it off sends them back to the old UI within one runtime-flag cache
-# window (15 s). `per_user` lets /auth/me pass the flag from the users row it
-# already read instead of a second lookup.
+# tree to everyone. `learner_v2` is the kill switch for per-learner opt-ins and
+# for buyers; it is read first, so with the switch off no per-user read runs,
+# and turning it off sends everyone back to the old UI within one runtime-flag
+# cache window (15 s). `per_user` lets /auth/me pass the flag from the users
+# row it already read instead of a second lookup.
+#
+# BUYER-LEARNER-V2-ACCESS-1 (D-354): confirming an order never writes
+# users.feature_flags, so a buyer of an online course counts as opted in
+# (``entitlements.has_ever_had_online_course``). That read fails closed and is
+# cached per user in this process, but only a yes (for ``_BUYER_TTL_SECONDS``):
+# a no and an error are never cached, so the first read after an order is
+# confirmed sees the new entitlement in every process ("Bắt đầu học" must land
+# on the course, not on /course/assigned).
 
 LEARNER_V2_USER_KEY = "learner_v2"
 LEARNER_V2_SWITCH = "learner_v2"
 LEARNER_V2_ALL = "learner_v2_all"
+
+_BUYER_TTL_SECONDS = 60.0
+_BUYER_CACHE_MAX = 4096
+_buyer_cache: dict[str, tuple[float, bool]] = {}
+_buyer_lock = threading.Lock()
+
+
+def clear_buyer_cache() -> None:
+    with _buyer_lock:
+        _buyer_cache.clear()
+
+
+def _cached_buyer(user_id: str) -> bool | None:
+    with _buyer_lock:
+        hit = _buyer_cache.get(user_id)
+    if hit is None or hit[0] <= time.monotonic():
+        return None
+    return hit[1]
+
+
+def _online_buyer(user_id: str) -> bool:
+    """True when the user has ever held an online-course entitlement.
+
+    Fail-closed: a read error is logged and answers False. Only a yes is
+    cached; a no is read again on the next request.
+    """
+    cached = _cached_buyer(user_id)
+    if cached is not None:
+        return cached
+    from services import entitlements  # local: entitlements imports database too
+
+    try:
+        value = bool(entitlements.has_ever_had_online_course(user_id))
+    except Exception as e:  # noqa: BLE001 - deny on any read failure
+        logger.warning("[feature_flags] online-course lookup failed user=%s (default deny): %s",
+                       user_id, e.__class__.__name__)
+        return False
+    if not value:
+        return False
+    with _buyer_lock:
+        if len(_buyer_cache) >= _BUYER_CACHE_MAX:
+            _buyer_cache.clear()
+        _buyer_cache[user_id] = (time.monotonic() + _BUYER_TTL_SECONDS, True)
+    return True
 
 
 def is_learner_v2_enabled(user_id: str, *, per_user: bool | None = None) -> bool:
@@ -120,22 +177,30 @@ def is_learner_v2_enabled(user_id: str, *, per_user: bool | None = None) -> bool
 
     if runtime_flags.is_enabled(LEARNER_V2_ALL, default=False, on_error=False):
         return True
+    if not runtime_flags.is_enabled(LEARNER_V2_SWITCH, default=False, on_error=False):
+        return False
     opted_in = (_per_user_flag(user_id, LEARNER_V2_USER_KEY)
                 if per_user is None else per_user is True)
-    if not opted_in:
-        return False
-    return runtime_flags.is_enabled(LEARNER_V2_SWITCH, default=False, on_error=False)
+    if opted_in:
+        return True
+    return _online_buyer(user_id)
 
 
 async def ais_learner_v2_enabled(user_id: str, *, run, per_user: bool | None = None) -> bool:
-    """:func:`is_learner_v2_enabled` with every read awaited through ``run``."""
+    """:func:`is_learner_v2_enabled` with every read awaited (users via ``run``,
+    the entitlement read via a worker thread on a cache miss)."""
     from services import runtime_flags
 
     if await runtime_flags.ais_enabled(LEARNER_V2_ALL, default=False, run=run, on_error=False):
         return True
+    if not await runtime_flags.ais_enabled(
+            LEARNER_V2_SWITCH, default=False, run=run, on_error=False):
+        return False
     opted_in = (await _aper_user_flag(user_id, LEARNER_V2_USER_KEY, run)
                 if per_user is None else per_user is True)
-    if not opted_in:
-        return False
-    return await runtime_flags.ais_enabled(
-        LEARNER_V2_SWITCH, default=False, run=run, on_error=False)
+    if opted_in:
+        return True
+    cached = _cached_buyer(user_id)
+    if cached is not None:
+        return cached
+    return await asyncio.to_thread(_online_buyer, user_id)

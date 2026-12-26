@@ -14,6 +14,7 @@ import { AccountMenu, type LearnerUser } from '@/components/ui/shell/account-men
 import { LearnerPanelProvider } from '@/components/ui/shell/learner-panel';
 import { PublicShell } from '@/components/ui/shell/public-shell';
 import { AuthProvider, useAuth } from '@/lib/auth/auth-provider';
+import type { SiteOperator } from '@/lib/site-info-model.mjs';
 
 const SignedInContext = createContext(false);
 
@@ -22,12 +23,20 @@ export function useHomeSignedIn(): boolean {
   return useContext(SignedInContext);
 }
 
-function Frame({ children }: { children: ReactNode }) {
+function Frame({
+  operator,
+  operatorSlot,
+  children,
+}: {
+  operator?: SiteOperator | null;
+  operatorSlot?: ReactNode;
+  children: ReactNode;
+}) {
   const { status, user } = useAuth();
   if (status !== 'signed-in' || !user) {
     return (
       <SignedInContext.Provider value={false}>
-        <PublicShell>{children}</PublicShell>
+        <PublicShell operator={operator} operatorSlot={operatorSlot}>{children}</PublicShell>
       </SignedInContext.Provider>
     );
   }
@@ -41,6 +50,8 @@ function Frame({ children }: { children: ReactNode }) {
   return (
     <SignedInContext.Provider value>
       <PublicShell
+        operator={operator}
+        operatorSlot={operatorSlot}
         account={(
           <LearnerPanelProvider>
             <AccountMenu user={learner} canSwitchToAdmin={false} canSwitchToInstructor={false} />
@@ -53,10 +64,18 @@ function Frame({ children }: { children: ReactNode }) {
   );
 }
 
-export function HomeFrame({ children }: { children: ReactNode }) {
+export function HomeFrame({
+  operator,
+  operatorSlot,
+  children,
+}: {
+  operator?: SiteOperator | null;
+  operatorSlot?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <AuthProvider>
-      <Frame>{children}</Frame>
+      <Frame operator={operator} operatorSlot={operatorSlot}>{children}</Frame>
     </AuthProvider>
   );
 }

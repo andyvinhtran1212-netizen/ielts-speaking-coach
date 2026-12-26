@@ -20,21 +20,27 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from datetime import date, datetime, timedelta, timezone
+import statistics
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Path, Query
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from config import settings
 from database import supabase_admin
 from models.admin_credits import AdminCreditAdjustResponse, AdminUserAccessResponse, AdminUserCreditsResponse
 from routers.admin import require_admin
 from services import credits
+from services import enrollment_order_counts as eoc
 from services import enrollment_orders as eo
 from services import entitlements as ent
+from services import learner_attention
+from services import learner_email
+from services.learner_email import OPEN_ALERT_SKIPS
 from services import staff_guard
+from services import test_data_visibility
+from services.study_day import VN_TZ
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +48,11 @@ router = APIRouter(prefix="/admin", tags=["admin", "enrollment"])
 
 _UUID = r"^[0-9a-fA-F-]{36}$"
 _UNAVAILABLE = "Chưa xử lý được đơn đăng ký. Vui lòng thử lại."
+_SAFE_MAIL_ERROR_RE = re.compile(r"^[a-z0-9_]+$")
+_EMAILS_STUCK_MINUTES = 30
+_ORDERS_OVERDUE_MINUTES = 15
+_MAX_CONFIRMED_RANGE_DAYS = 92
+_PAGE = 1000
 
 
 def _error(status: int, code: str, message: str) -> HTTPException:
@@ -74,7 +85,203 @@ class AdminCancel(BaseModel):
     confirm_order_code: str = Field(min_length=6, max_length=20)
 
 
+class AdminOrderProduct(BaseModel):
+    slug: Optional[str] = None
+    title: Optional[str] = None
+    short_title: Optional[str] = None
+
+
+class AdminOrderTransfer(BaseModel):
+    bank_bin: Optional[str] = None
+    bank_name: Optional[str] = None
+    account_no: str
+    account_name: Optional[str] = None
+    amount_vnd: int
+    memo: Optional[str] = None
+    vietqr_payload: Optional[str] = None
+    qr_image_url: Optional[str] = None
+
+
+class AdminOrderUser(BaseModel):
+    id: str
+    email: Optional[str] = None
+    display_name: Optional[str] = None
+
+
+class AdminOrderEvent(BaseModel):
+    at: Optional[str] = None
+    action: Optional[str] = None
+    from_status: Optional[str] = None
+    to_status: Optional[str] = None
+    actor_kind: Optional[str] = None
+    actor_id: Optional[str] = None
+    note: Optional[str] = None
+
+
+class AdminOrderEmail(BaseModel):
+    template: str
+    status: str
+    attempts: int
+    last_error_code: Optional[str] = None
+    created_at: Optional[str] = None
+    sent_at: Optional[str] = None
+    next_attempt_at: Optional[str] = None
+
+
+class AdminEnrollmentOrderDetailResponse(BaseModel):
+    id: str
+    order_code: Optional[str] = None
+    status: Optional[str] = None
+    product: AdminOrderProduct
+    tuition_vnd: int
+    access_days: Optional[int] = None
+    ai_credits: Optional[int] = None
+    credit_valid_days: Optional[int] = None
+    pay_by: Optional[str] = None
+    created_at: Optional[str] = None
+    transfer_reported_at: Optional[str] = None
+    late_transfer_reported_at: Optional[str] = None
+    confirmed_at: Optional[str] = None
+    reopened_at: Optional[str] = None
+    info_kind: Optional[str] = None
+    received_vnd: Optional[int] = None
+    overpaid_vnd: Optional[int] = None
+    admin_message: Optional[str] = None
+    supplement_by: Optional[str] = None
+    cancel_reason: Optional[str] = None
+    cancel_note: Optional[str] = None
+    cancelled_at: Optional[str] = None
+    entitlement_expires_at: Optional[str] = None
+    credits_granted: Optional[int] = None
+    transfer: Optional[AdminOrderTransfer] = None
+    learner_note: Optional[str] = None
+    user: AdminOrderUser
+    events: list[AdminOrderEvent]
+    other_open_order_code: Optional[str] = None
+    emails: Optional[list[AdminOrderEmail]] = None
+    emails_lookup_failed: bool = False
+
+
+class AdminEnrollmentOrdersTodaySummary(BaseModel):
+    confirmed: int
+    tuition_vnd_sum: int
+    received_vnd_sum: int
+    received_missing: int
+    open: int
+
+
+class AdminWindowCourseCount(BaseModel):
+    product_id: Optional[str] = None
+    product_title: str
+    count: int
+
+
+class AdminWindowFunnel(BaseModel):
+    created: int
+    reported: int
+    late_reported: int
+    confirmed: int
+    confirmed_after_expire: int
+    expired: int
+    cancelled: int
+    tuition_vnd_sum: int
+    received_vnd_sum: int
+    received_missing: int
+    confirmed_from_prior: Optional[int] = None
+    confirmed_from_prior_error: bool = False
+
+
+class AdminWindowWaitTime(BaseModel):
+    count: int
+    open_count: int
+    median_hours: Optional[float] = None
+    max_hours: Optional[float] = None
+    over_12h: int = 0
+
+
+class AdminWindowLearningStart(BaseModel):
+    buyers: int
+    started: int
+    without_lessons: int
+
+
+class AdminEnrollmentOrdersWindowSummary(BaseModel):
+    days: int
+    start_day: str
+    end_day: str
+    by_course: Optional[list[AdminWindowCourseCount]] = None
+    by_course_error: bool = False
+    funnel: Optional[AdminWindowFunnel] = None
+    funnel_error: bool = False
+    wait_time: Optional[AdminWindowWaitTime] = None
+    wait_time_error: bool = False
+    learning_start: Optional[AdminWindowLearningStart] = None
+    learning_start_error: bool = False
+    channels: None = None
+    # Channel counts are not computed yet (channels stays None): say so plainly,
+    # never "no data in the window" (that would read as a counted zero).
+    channels_note: str = "thẻ này chưa tính nguồn khách."
+
+
+class AdminOpenAlertWaiting(BaseModel):
+    product_title: str
+    waiting: int
+
+
+class AdminOpenAlertUnsent(BaseModel):
+    """An open course whose alert mail has not been handed to the mail
+    provider, split by where it stands: not queued by the sweep, queued in the
+    outbox and still pending, or ended failed/skipped. ``unsent`` is their sum."""
+    product_title: str
+    unsent: int
+    not_queued: int
+    pending: int
+    failed: int
+
+
+class AdminEnrollmentOrderCountsResponse(BaseModel):
+    awaiting_transfer: int
+    transfer_reported: int
+    needs_info: int
+    confirmed: int
+    expired: int
+    cancelled: int
+    expired_late_reported: int
+    emails_stuck: Optional[int] = None
+    emails_stuck_lookup_failed: bool = False
+    orders_overdue: Optional[int] = None
+    orders_overdue_lookup_failed: bool = False
+    today: Optional[AdminEnrollmentOrdersTodaySummary] = None
+    today_lookup_failed: bool = False
+    # OPEN-ALERT-WAITING-COUNT-1 (D-332): pending "Báo cho tôi khi mở" alerts
+    # per course. None + lookup_failed=False also means migration 394's table
+    # is not there yet (the line stays hidden, no standing warning).
+    open_alerts_waiting: Optional[list[AdminOpenAlertWaiting]] = None
+    open_alerts_unsent_after_open: Optional[list[AdminOpenAlertUnsent]] = None
+    open_alerts_lookup_failed: bool = False
+    # ADMIN-ORDERS-7DAY-CARD-1 (D-337): read-only 7-day VN window summary.
+    window_summary: Optional[AdminEnrollmentOrdersWindowSummary] = None
+
+
 # ── Reads (raise on failure) ─────────────────────────────────────────────────
+
+
+def _vn_midnight_utc(day: date) -> datetime:
+    return datetime.combine(day, time.min, VN_TZ).astimezone(timezone.utc)
+
+
+def _paged_rows(build) -> list[dict]:
+    out: list[dict] = []
+    start = 0
+    while True:
+        page = build().range(start, start + _PAGE - 1).execute().data or []
+        out.extend(page)
+        if len(page) < _PAGE:
+            return out
+        start += _PAGE
+
+
+_paged = _paged_rows
 
 
 def _users(user_ids) -> dict[str, dict]:
@@ -90,36 +297,32 @@ def _like_literal(text: str) -> str:
     """An ILIKE pattern that matches ``text`` exactly (case-insensitive):
     ``\\``, ``%`` and ``_`` are escaped, so "a_b@x" never matches "axb@x"
     and "%@gmail.com" is not a wildcard listing."""
-    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return eo.like_literal(text)
 
 
 def _user_ids_by_email(q: str) -> list[str]:
-    res = supabase_admin.table("users").select("id").ilike("email", _like_literal(q)).limit(20).execute()
-    return [str(r["id"]) for r in (res.data or [])]
+    return eo.user_ids_by_email(q, db=supabase_admin)
 
 
-def search_orders(status: Optional[str], q: Optional[str], late: bool, limit: int,
-                  cursor: Optional[str]) -> list[dict]:
-    query = supabase_admin.table("enrollment_orders").select(eo.ORDER_COLUMNS)
-    if late:
-        query = query.eq("status", "expired").not_.is_("late_transfer_reported_at", "null")
-    elif status:
-        query = query.eq("status", status)
-    text = (q or "").strip()
-    if text:
-        if "@" in text:
-            ids = _user_ids_by_email(text)
-            if not ids:
-                return []
-            query = query.in_("user_id", ids)
-        else:
-            # Banks often drop the dash: AVER7K2QXM matches AVER-7K2QXM.
-            code = eo.normalize_order_code(text)
-            if code is None:
-                return []
-            query = query.eq("order_code", code)
-    query = eo.apply_cursor(query, cursor)
-    return list(query.order("created_at", desc=True).limit(limit + 1).execute().data or [])
+def search_orders(
+    status: Optional[str],
+    q: Optional[str],
+    late: bool,
+    limit: int,
+    cursor: Optional[str],
+    confirmed_from: Optional[date] = None,
+    confirmed_to: Optional[date] = None,
+) -> list[dict]:
+    return eo.search_orders(
+        status,
+        q,
+        late,
+        limit,
+        cursor,
+        confirmed_from=confirmed_from,
+        confirmed_to=confirmed_to,
+        db=supabase_admin,
+    )
 
 
 def _count(**filters) -> int:
@@ -129,13 +332,559 @@ def _count(**filters) -> int:
     return int(query.limit(1).execute().count or 0)
 
 
-def order_counts() -> dict:
-    counts = {status: _count(status=status) for status in eo.STATUSES}
-    res = (
-        supabase_admin.table("enrollment_orders").select("id", count="exact").eq("status", "expired")
-        .not_.is_("late_transfer_reported_at", "null").limit(1).execute()
+def _sanitize_mail_error_code(raw: object) -> Optional[str]:
+    if raw is None:
+        return None
+    if isinstance(raw, str) and _SAFE_MAIL_ERROR_RE.fullmatch(raw):
+        return raw
+    return "other"
+
+
+def _outbox_order_count(build) -> int:
+    return eoc._outbox_order_count(supabase_admin, build)
+
+
+def _count_emails_stuck(now: datetime) -> int:
+    # Admin /counts route keeps its existing skipped-excluding-no_longer_applies semantics.
+    return eoc.count_emails_stuck(supabase_admin, now, include_skipped=True, hide_test=False)
+
+
+_MISSING_TABLE_CODES = frozenset({"42P01", "PGRST205"})
+
+
+def _is_missing_table(exc: BaseException) -> bool:
+    return str(getattr(exc, "code", "") or "").upper() in _MISSING_TABLE_CODES
+
+
+def _alert_product(row: dict) -> Optional[dict]:
+    product = row.get("course_products")
+    if isinstance(product, list):
+        product = product[0] if product else None
+    return product if isinstance(product, dict) else None
+
+
+_ALERT_ID_CHUNK = 100
+
+
+def _live_open_product(product: Optional[dict]) -> bool:
+    return bool(product) and product.get("status") == "open" and product.get("is_public") is True \
+        and product.get("archived_at") is None
+
+
+def _count_open_alerts() -> tuple[list[dict], list[dict]]:
+    """Alerts per public, unarchived course, counted in Python (no RPC/view,
+    0 migrations).
+
+    * waiting: not notified, not unsubscribed, course not open yet.
+    * unsent after open, only for a course that is open, public and not
+      archived NOW: the sweep sets ``notified_at`` when it QUEUES the mail
+      (394_course_open_alerts.sql:301-316, ``notify_result='queued'``), so a
+      null ``notified_at`` only means "not queued yet". Mail still on its way
+      or that ended badly is read from ``learner_email_outbox`` (template
+      ``course_open_alert``): ``pending`` is not handed to the mail provider
+      yet, ``failed``/``skipped`` never were. ``sent`` only means the provider
+      accepted it (not proof of inbox delivery) and is not counted here.
+      Outbox rows are tied to their course through ``payload.alert_id`` →
+      ``course_open_alerts.product_id`` (stable), never through the title or
+      slug copied into the payload, so a course closed, hidden or archived
+      since is dropped instead of being shown as "đã mở"."""
+    rows = _paged_rows(
+        lambda: supabase_admin.table("course_open_alerts")
+        .select("id, product_id, course_products(title, status, is_public, archived_at)")
+        .is_("notified_at", "null")
+        .is_("unsubscribed_at", "null")
+        .order("id")
     )
-    counts["expired_late_reported"] = int(res.count or 0)
+    waiting: dict[str, dict] = {}
+    unsent: dict[str, dict] = {}
+
+    def unsent_entry(key: str, title: str) -> dict:
+        return unsent.setdefault(key, {"product_title": title, "unsent": 0,
+                                       "not_queued": 0, "pending": 0, "failed": 0})
+
+    for row in rows:
+        product = _alert_product(row)
+        if not product or product.get("is_public") is not True or product.get("archived_at") is not None:
+            continue
+        key = str(row.get("product_id") or "")
+        title = str(product.get("title") or "")
+        if product.get("status") == "open":
+            unsent_entry(key, title)["not_queued"] += 1
+            continue
+        entry = waiting.setdefault(key, {"product_title": title, "waiting": 0})
+        entry["waiting"] += 1
+
+    mails = _paged_rows(
+        lambda: supabase_admin.table("learner_email_outbox")
+        # Only the alert id out of the payload: it also carries the reader's
+        # unsubscribe token, which this count has no use for.
+        .select("id, status, last_error_code, alert_id:payload->>alert_id")
+        .eq("template", "course_open_alert")
+        .in_("status", ["pending", "failed", "skipped"])
+        .order("id")
+    )
+    mail_alert: list[tuple[str, str]] = []
+    for mail in mails:
+        # A deliberate skip (reader unsubscribed, changed e-mail, bought the
+        # course, course closed or gone: learner_email.OPEN_ALERT_SKIPS) is not
+        # unsent mail; other skips (send_check_missing, no_recipient…) are.
+        if mail.get("status") == "skipped" and mail.get("last_error_code") in OPEN_ALERT_SKIPS:
+            continue
+        alert_id = str(mail.get("alert_id") or "")
+        if alert_id:
+            mail_alert.append((alert_id, "pending" if mail.get("status") == "pending" else "failed"))
+    alert_ids = sorted({a for a, _ in mail_alert})
+    alert_product: dict[str, tuple[str, dict]] = {}
+    for offset in range(0, len(alert_ids), _ALERT_ID_CHUNK):
+        chunk = alert_ids[offset:offset + _ALERT_ID_CHUNK]
+        for row in _paged_rows(
+            lambda c=chunk: supabase_admin.table("course_open_alerts")
+            .select("id, product_id, course_products(title, status, is_public, archived_at)")
+            .in_("id", c)
+            .order("id")
+        ):
+            product = _alert_product(row)
+            if _live_open_product(product):
+                alert_product[str(row.get("id"))] = (str(row.get("product_id") or ""), product)
+    for alert_id, bucket in mail_alert:
+        found = alert_product.get(alert_id)
+        if found is None:
+            continue
+        key, product = found
+        unsent_entry(key, str(product.get("title") or ""))[bucket] += 1
+
+    for entry in unsent.values():
+        entry["unsent"] = entry["not_queued"] + entry["pending"] + entry["failed"]
+
+    return (
+        sorted(waiting.values(), key=lambda g: (-g["waiting"], g["product_title"])),
+        sorted(unsent.values(), key=lambda g: (-g["unsent"], g["product_title"])),
+    )
+
+
+def _count_orders_overdue(now: datetime) -> int:
+    return eoc.count_orders_overdue(supabase_admin, now)
+
+
+def _today_summary(now: datetime, open_count: int) -> dict:
+    vn_day = now.astimezone(VN_TZ).date()
+    start_utc = _vn_midnight_utc(vn_day).isoformat()
+    end_utc = _vn_midnight_utc(vn_day + timedelta(days=1)).isoformat()
+    rows = _paged_rows(
+        lambda: (
+            supabase_admin.table("enrollment_orders")
+            .select("id, tuition_vnd, received_vnd")
+            .eq("status", "confirmed")
+            .gte("confirmed_at", start_utc)
+            .lt("confirmed_at", end_utc)
+            .order("id")
+        )
+    )
+    tuition_vnd_sum = 0
+    received_vnd_sum = 0
+    received_missing = 0
+    for row in rows:
+        tuition_vnd_sum += int(row.get("tuition_vnd") or 0)
+        received = row.get("received_vnd")
+        if received is None:
+            received_missing += 1
+        else:
+            received_vnd_sum += int(received)
+    return {
+        "confirmed": len(rows),
+        "tuition_vnd_sum": tuition_vnd_sum,
+        "received_vnd_sum": received_vnd_sum,
+        "received_missing": received_missing,
+        "open": open_count,
+    }
+
+
+def _test_user_ids(user_ids) -> set[str]:
+    """Return user IDs whose email belongs to the staging test domain."""
+    ids = sorted({str(i) for i in user_ids if i})
+    test_ids: set[str] = set()
+    for offset in range(0, len(ids), _ALERT_ID_CHUNK):
+        chunk = ids[offset:offset + _ALERT_ID_CHUNK]
+        for row in _paged_rows(
+            lambda c=chunk: supabase_admin.table("users")
+            .select("id, email")
+            .in_("id", c)
+            .order("id")
+        ):
+            if test_data_visibility.is_test_email(row.get("email")):
+                test_ids.add(str(row["id"]))
+    return test_ids
+
+
+def _filter_test_orders(rows: list[dict], *, hide_test: bool) -> list[dict]:
+    if not hide_test or not rows:
+        return rows
+    test_uids = _test_user_ids(r.get("user_id") for r in rows)
+    if not test_uids:
+        return rows
+    return [r for r in rows if str(r.get("user_id") or "") not in test_uids]
+
+
+def _window_by_course(cohort: list[dict]) -> list[dict]:
+    groups: dict[tuple[str, str], dict] = {}
+    for row in cohort:
+        raw_pid = row.get("product_id")
+        pid = str(raw_pid).strip() if raw_pid else ""
+        raw_cid = row.get("course_id")
+        cid = str(raw_cid).strip() if raw_cid else ""
+        raw_title = row.get("product_title")
+        title = str(raw_title).strip() if raw_title and str(raw_title).strip() else ""
+        if pid:
+            key = ("product", pid)
+        elif cid:
+            key = ("course", cid)
+        else:
+            key = ("title", title or "—")
+        ts = eo.ent.parse_ts(row.get("created_at"))
+        sort_ts = (ts.timestamp() if ts is not None else float("-inf"), str(row.get("id") or ""))
+        entry = groups.get(key)
+        if entry is None:
+            groups[key] = {
+                "product_id": pid or None,
+                "product_title": title or "—",
+                "count": 1,
+                "_title_ts": sort_ts if title else (float("-inf"), ""),
+            }
+        else:
+            entry["count"] += 1
+            if title and sort_ts >= entry["_title_ts"]:
+                entry["product_title"] = title
+                entry["_title_ts"] = sort_ts
+    return [
+        {
+            "product_id": g["product_id"],
+            "product_title": g["product_title"],
+            "count": g["count"],
+        }
+        for g in sorted(
+            groups.values(),
+            key=lambda g: (-g["count"], g["product_title"], g["product_id"] or ""),
+        )
+    ]
+
+
+def _window_funnel(
+    cohort: list[dict],
+    start_iso: str,
+    end_iso: str,
+    *,
+    hide_test: bool,
+) -> dict:
+    reported = 0
+    late_reported = 0
+    confirmed = 0
+    confirmed_after_expire = 0
+    expired = 0
+    cancelled = 0
+    tuition_vnd_sum = 0
+    received_vnd_sum = 0
+    received_missing = 0
+    for row in cohort:
+        if row.get("transfer_reported_at") is not None or row.get("late_transfer_reported_at") is not None:
+            reported += 1
+        if row.get("late_transfer_reported_at") is not None:
+            late_reported += 1
+        status = row.get("status")
+        if status == "confirmed":
+            confirmed += 1
+            if row.get("reopened_at") is not None:
+                confirmed_after_expire += 1
+            tuition_vnd_sum += int(row.get("tuition_vnd") or 0)
+            received = row.get("received_vnd")
+            if received is None:
+                received_missing += 1
+            else:
+                received_vnd_sum += int(received)
+        elif status == "expired":
+            expired += 1
+        elif status == "cancelled":
+            cancelled += 1
+
+    confirmed_from_prior: Optional[int] = None
+    confirmed_from_prior_error = False
+    try:
+        prior_rows = _paged_rows(
+            lambda: (
+                supabase_admin.table("enrollment_orders")
+                .select("id, user_id")
+                .eq("status", "confirmed")
+                .gte("confirmed_at", start_iso)
+                .lt("confirmed_at", end_iso)
+                .lt("created_at", start_iso)
+                .order("id")
+            )
+        )
+        prior_rows = _filter_test_orders(prior_rows, hide_test=hide_test)
+        confirmed_from_prior = len(prior_rows)
+    except Exception as exc:  # noqa: BLE001 — keep cohort funnel intact if prior count fails
+        logger.warning("[admin-enroll] window prior-confirmed failed: %s", type(exc).__name__)
+        confirmed_from_prior_error = True
+
+    return {
+        "created": len(cohort),
+        "reported": reported,
+        "late_reported": late_reported,
+        "confirmed": confirmed,
+        "confirmed_after_expire": confirmed_after_expire,
+        "expired": expired,
+        "cancelled": cancelled,
+        "tuition_vnd_sum": tuition_vnd_sum,
+        "received_vnd_sum": received_vnd_sum,
+        "received_missing": received_missing,
+        "confirmed_from_prior": confirmed_from_prior,
+        "confirmed_from_prior_error": confirmed_from_prior_error,
+    }
+
+
+def _window_wait_time(
+    now: datetime,
+    start_iso: str,
+    end_iso: str,
+    *,
+    hide_test: bool,
+) -> dict:
+    events = _paged_rows(
+        lambda: (
+            supabase_admin.table("enrollment_order_events")
+            .select("id, order_id, created_at")
+            .eq("action", "report_transfer")
+            .gte("created_at", start_iso)
+            .lt("created_at", end_iso)
+            .order("created_at")
+            .order("id")
+        )
+    )
+    first_in_window: dict[str, datetime] = {}
+    for ev in events:
+        oid = str(ev.get("order_id") or "")
+        ts = eo.ent.parse_ts(ev.get("created_at"))
+        if not oid or ts is None:
+            continue
+        prev = first_in_window.get(oid)
+        if prev is None or ts < prev:
+            first_in_window[oid] = ts
+    candidate_ids = sorted(first_in_window.keys())
+    if not candidate_ids:
+        return {"count": 0, "open_count": 0, "median_hours": None, "max_hours": None, "over_12h": 0}
+
+    prior_reported: set[str] = set()
+    for offset in range(0, len(candidate_ids), _ALERT_ID_CHUNK):
+        chunk = candidate_ids[offset:offset + _ALERT_ID_CHUNK]
+        for ev in _paged_rows(
+            lambda c=chunk: (
+                supabase_admin.table("enrollment_order_events")
+                .select("id, order_id")
+                .eq("action", "report_transfer")
+                .in_("order_id", c)
+                .lt("created_at", start_iso)
+                .order("id")
+            )
+        ):
+            oid = str(ev.get("order_id") or "")
+            if oid:
+                prior_reported.add(oid)
+
+    eligible_ids = [oid for oid in candidate_ids if oid not in prior_reported]
+    if not eligible_ids:
+        return {"count": 0, "open_count": 0, "median_hours": None, "max_hours": None, "over_12h": 0}
+
+    orders: list[dict] = []
+    for offset in range(0, len(eligible_ids), _ALERT_ID_CHUNK):
+        chunk = eligible_ids[offset:offset + _ALERT_ID_CHUNK]
+        orders.extend(
+            _paged_rows(
+                lambda c=chunk: (
+                    supabase_admin.table("enrollment_orders")
+                    .select("id, user_id, status, confirmed_at, late_transfer_reported_at")
+                    .in_("id", c)
+                    .order("id")
+                )
+            )
+        )
+    orders = _filter_test_orders(orders, hide_test=hide_test)
+
+    waits: list[float] = []
+    open_count = 0
+    for order in orders:
+        oid = str(order.get("id") or "")
+        start_ts = first_in_window.get(oid)
+        if start_ts is None:
+            continue
+        status = order.get("status")
+        if status == "confirmed":
+            end_ts = eo.ent.parse_ts(order.get("confirmed_at"))
+            if end_ts is None:
+                continue
+        elif status in eo.OPEN_STATUSES or (
+            status == "expired" and order.get("late_transfer_reported_at") is not None
+        ):
+            end_ts = now
+            open_count += 1
+        else:
+            continue
+        waits.append(max(0.0, (end_ts - start_ts).total_seconds() / 3600.0))
+
+    if not waits:
+        return {"count": 0, "open_count": 0, "median_hours": None, "max_hours": None, "over_12h": 0}
+    return {
+        "count": len(waits),
+        "open_count": open_count,
+        "median_hours": round(statistics.median(waits), 1),
+        "max_hours": round(max(waits), 1),
+        "over_12h": sum(1 for h in waits if h > 12.0),
+    }
+
+
+def _window_learning_start(cohort: list[dict]) -> dict:
+    confirmed_ids = sorted({
+        str(row["id"])
+        for row in cohort
+        if row.get("id")
+        and row.get("status") == "confirmed"
+        and not learner_attention._received_zero(row.get("received_vnd"))
+    })
+    if not confirmed_ids:
+        return {"buyers": 0, "started": 0, "without_lessons": 0}
+    ent_rows: list[dict] = []
+    for offset in range(0, len(confirmed_ids), _ALERT_ID_CHUNK):
+        chunk = confirmed_ids[offset:offset + _ALERT_ID_CHUNK]
+        ent_rows.extend(
+            _paged_rows(
+                lambda c=chunk: (
+                    supabase_admin.table("entitlements")
+                    .select("id, user_id, course_id, source, source_ref")
+                    .eq("source", "enrollment_order")
+                    .in_("source_ref", c)
+                    .order("id")
+                )
+            )
+        )
+    pairs = {
+        (str(row.get("user_id") or ""), str(row.get("course_id") or ""))
+        for row in ent_rows
+        if row.get("source") == "enrollment_order" and row.get("user_id") and row.get("course_id")
+    }
+    if not pairs:
+        return {"buyers": 0, "started": 0, "without_lessons": 0}
+    with_lessons, started_pairs = learner_attention.started_course_pairs(pairs)
+    buyers = len({uid for uid, cid in pairs if cid in with_lessons})
+    started = len({uid for uid, cid in started_pairs if (uid, cid) in pairs and cid in with_lessons})
+    without_lessons = len({uid for uid, cid in pairs if cid not in with_lessons})
+    return {"buyers": buyers, "started": started, "without_lessons": without_lessons}
+
+
+def _window_summary(now: datetime, *, days: int = 7, hide_test: bool = False) -> dict:
+    vn_today = now.astimezone(VN_TZ).date()
+    vn_start_day = vn_today - timedelta(days=days - 1)
+    start_iso = _vn_midnight_utc(vn_start_day).isoformat()
+    end_iso = _vn_midnight_utc(vn_today + timedelta(days=1)).isoformat()
+
+    out: dict[str, object] = {
+        "days": days,
+        "start_day": vn_start_day.isoformat(),
+        "end_day": vn_today.isoformat(),
+        "by_course": None,
+        "by_course_error": False,
+        "funnel": None,
+        "funnel_error": False,
+        "wait_time": None,
+        "wait_time_error": False,
+        "learning_start": None,
+        "learning_start_error": False,
+        "channels": None,
+        "channels_note": "thẻ này chưa tính nguồn khách.",
+    }
+
+    cohort: Optional[list[dict]] = None
+    try:
+        raw_cohort = _paged_rows(
+            lambda: (
+                supabase_admin.table("enrollment_orders")
+                .select(
+                    "id, user_id, product_id, product_title, status, tuition_vnd, received_vnd, "
+                    "created_at, transfer_reported_at, late_transfer_reported_at, "
+                    "confirmed_at, reopened_at, expired_at, cancelled_at"
+                )
+                .gte("created_at", start_iso)
+                .lt("created_at", end_iso)
+                .order("id")
+            )
+        )
+        cohort = _filter_test_orders(raw_cohort, hide_test=hide_test)
+    except Exception as exc:  # noqa: BLE001 — isolated cohort failure leaves wait_time working
+        logger.warning("[admin-enroll] window cohort read failed: %s", type(exc).__name__)
+        out["by_course_error"] = True
+        out["funnel_error"] = True
+        out["learning_start_error"] = True
+
+    if cohort is not None:
+        try:
+            out["by_course"] = _window_by_course(cohort)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[admin-enroll] window by_course failed: %s", type(exc).__name__)
+            out["by_course_error"] = True
+        try:
+            out["funnel"] = _window_funnel(cohort, start_iso, end_iso, hide_test=hide_test)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[admin-enroll] window funnel failed: %s", type(exc).__name__)
+            out["funnel_error"] = True
+        try:
+            out["learning_start"] = _window_learning_start(cohort)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[admin-enroll] window learning_start failed: %s", type(exc).__name__)
+            out["learning_start_error"] = True
+
+    try:
+        out["wait_time"] = _window_wait_time(now, start_iso, end_iso, hide_test=hide_test)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[admin-enroll] window wait_time failed: %s", type(exc).__name__)
+        out["wait_time_error"] = True
+
+    return out
+
+
+def order_counts(*, days: int = 7, hide_test: bool = False) -> dict:
+    now = datetime.now(timezone.utc)
+    counts: dict[str, object] = {status: _count(status=status) for status in eo.STATUSES}
+    counts["expired_late_reported"] = eoc.count_expired_late_reported(supabase_admin, hide_test=False)
+    try:
+        counts["emails_stuck"] = _count_emails_stuck(now)
+        counts["emails_stuck_lookup_failed"] = False
+    except Exception as exc:  # noqa: BLE001 — isolated count lookup failure (D-280)
+        logger.warning("[admin-enroll] emails_stuck count failed: %s", type(exc).__name__)
+        counts["emails_stuck"] = None
+        counts["emails_stuck_lookup_failed"] = True
+    try:
+        counts["orders_overdue"] = _count_orders_overdue(now)
+        counts["orders_overdue_lookup_failed"] = False
+    except Exception as exc:  # noqa: BLE001 — isolated count lookup failure (D-280)
+        logger.warning("[admin-enroll] orders_overdue count failed: %s", type(exc).__name__)
+        counts["orders_overdue"] = None
+        counts["orders_overdue_lookup_failed"] = True
+    try:
+        counts["open_alerts_waiting"], counts["open_alerts_unsent_after_open"] = _count_open_alerts()
+        counts["open_alerts_lookup_failed"] = False
+    except Exception as exc:  # noqa: BLE001 — isolated count lookup failure (D-332)
+        counts["open_alerts_waiting"] = None
+        counts["open_alerts_unsent_after_open"] = None
+        missing = _is_missing_table(exc)
+        counts["open_alerts_lookup_failed"] = not missing
+        if not missing:
+            logger.warning("[admin-enroll] open alerts count failed: %s", type(exc).__name__)
+    open_count = sum(int(counts[s]) for s in eo.OPEN_STATUSES)
+    try:
+        counts["today"] = _today_summary(now, open_count)
+        counts["today_lookup_failed"] = False
+    except Exception as exc:  # noqa: BLE001 — isolated today summary failure (D-281)
+        logger.warning("[admin-enroll] today summary failed: %s", type(exc).__name__)
+        counts["today"] = None
+        counts["today_lookup_failed"] = True
+    counts["window_summary"] = _window_summary(now, days=days, hide_test=hide_test)
     return counts
 
 
@@ -175,6 +924,30 @@ def _admin_views(orders: list[dict]) -> list[dict]:
     return views
 
 
+def fetch_order_emails(order_id: str) -> list[dict]:
+    prefix = f"order:{_like_literal(str(order_id))}:%"
+    res = (
+        supabase_admin.table("learner_email_outbox")
+        .select("template, status, attempts, last_error_code, created_at, sent_at, next_attempt_at")
+        .like("dedupe_key", prefix)
+        .order("created_at")
+        .order("id")
+        .execute()
+    )
+    return [
+        {
+            "template": str(r.get("template") or ""),
+            "status": str(r.get("status") or ""),
+            "attempts": int(r.get("attempts") or 0),
+            "last_error_code": _sanitize_mail_error_code(r.get("last_error_code")),
+            "created_at": eo.iso(r.get("created_at")),
+            "sent_at": eo.iso(r.get("sent_at")),
+            "next_attempt_at": eo.iso(r.get("next_attempt_at")),
+        }
+        for r in (res.data or [])
+    ]
+
+
 def _detail(order: dict) -> dict:
     view = _admin_views([order])[0]
     view["events"] = [{
@@ -183,7 +956,28 @@ def _detail(order: dict) -> dict:
         "actor_id": str(e["actor_id"]) if e.get("actor_id") else None, "note": e.get("note"),
     } for e in fetch_events(str(order["id"]))]
     view["other_open_order_code"] = fetch_other_open_order(order)
+    try:
+        view["emails"] = fetch_order_emails(str(order["id"]))
+        view["emails_lookup_failed"] = False
+    except Exception as exc:  # noqa: BLE001 — detail stays 200 when outbox read fails (D-280)
+        logger.warning("[admin-enroll] order emails lookup failed: %s", type(exc).__name__)
+        view["emails"] = None
+        view["emails_lookup_failed"] = True
     return view
+
+
+def order_config_status() -> dict:
+    """Names only — never a setting value."""
+    try:
+        enabled: Optional[bool] = eo.orders_enabled()
+    except eo.OrdersUnavailable:
+        enabled = None
+    return {
+        "orders_enabled": enabled,
+        "orders_missing": list(eo.enrollment_config().missing),
+        "email_missing": list(learner_email.transport().missing),
+        "site_url_problem": learner_email.site_url_problem(),
+    }
 
 
 # ── Routes ───────────────────────────────────────────────────────────────────
@@ -196,17 +990,38 @@ async def list_orders(
                              "expired", "cancelled"]] = Query(None),
     q: Optional[str] = Query(None, max_length=254),
     late: bool = Query(False),
+    confirmed_from: Optional[date] = Query(None),
+    confirmed_to: Optional[date] = Query(None),
     limit: int = Query(50, ge=1, le=100),
     cursor: Optional[str] = Query(None, max_length=40),
 ):
     await require_admin(authorization)
     if cursor is not None and eo.ent.parse_ts(cursor) is None:
         raise _error(422, "invalid_cursor", "Trang không hợp lệ.")
+    if (confirmed_from is None) != (confirmed_to is None):
+        raise _error(422, "invalid_date_range", "Cần chọn đủ từ ngày và đến ngày xác nhận.")
+    if confirmed_from is not None and confirmed_to is not None:
+        if confirmed_from > confirmed_to:
+            raise _error(422, "invalid_date_range", "Ngày bắt đầu không được sau ngày kết thúc.")
+        if (confirmed_to - confirmed_from).days > _MAX_CONFIRMED_RANGE_DAYS:
+            raise _error(422, "invalid_date_range", "Khoảng ngày đối soát tối đa 92 ngày.")
+        if late or (status is not None and status != "confirmed"):
+            raise _error(422, "conflicting_filters",
+                         "Lọc theo ngày xác nhận chỉ áp dụng cho đơn đã xác nhận.")
 
     def read():
-        rows = search_orders(status, q, late, limit, cursor)
+        rows = search_orders(
+            status,
+            q,
+            late,
+            limit,
+            cursor,
+            confirmed_from=confirmed_from,
+            confirmed_to=confirmed_to,
+        )
         shown, next_cursor = eo.page(rows, limit)
-        return {"items": _admin_views(shown), "next_cursor": next_cursor}
+        return {"items": _admin_views(shown), "next_cursor": next_cursor,
+                "config_status": order_config_status()}
 
     try:
         return await asyncio.to_thread(read)
@@ -215,17 +1030,29 @@ async def list_orders(
         raise _unavailable() from None
 
 
-@router.get("/enrollment-orders/counts")
-async def counts(authorization: Optional[str] = Header(None)):
-    await require_admin(authorization)
+@router.get("/enrollment-orders/counts", response_model=AdminEnrollmentOrderCountsResponse)
+async def counts(
+    authorization: Optional[str] = Header(None),
+    days: int = Query(7, ge=1, le=_MAX_CONFIRMED_RANGE_DAYS),
+):
+    admin_user = await require_admin(authorization)
+
+    def read():
+        hide_test = test_data_visibility.hide_for(
+            email=admin_user.get("email") if isinstance(admin_user, dict) else None,
+            user_id=admin_user.get("id") if isinstance(admin_user, dict) else None,
+            is_admin=True,
+        )
+        return order_counts(days=days, hide_test=hide_test)
+
     try:
-        return await asyncio.to_thread(order_counts)
+        return await asyncio.to_thread(read)
     except Exception as exc:
         logger.warning("[admin-enroll] counts failed: %s", type(exc).__name__)
         raise _unavailable() from None
 
 
-@router.get("/enrollment-orders/{order_id}")
+@router.get("/enrollment-orders/{order_id}", response_model=AdminEnrollmentOrderDetailResponse)
 async def get_order(order_id: str = Path(pattern=_UUID), authorization: Optional[str] = Header(None)):
     await require_admin(authorization)
 
@@ -241,26 +1068,6 @@ async def get_order(order_id: str = Path(pattern=_UUID), authorization: Optional
     if detail is None:
         raise _not_found()
     return detail
-
-
-def _expire_entitlements_after_confirm(user_id: str) -> None:
-    """Plan 5.15: close the previous term and carry its credits right after a
-    confirm, when 385's function exists. Missing → skipped (the sweep runs it
-    later); any other failure is logged, the confirm already committed.
-    Every argument is chosen by the server: the order's user and config."""
-    try:
-        eo.rpc("fn_credit_expire_entitlements", {
-            "p_user_id": user_id, "p_limit": 100,
-            "p_carry_percent": settings.CREDIT_CARRY_PERCENT,
-            "p_carry_valid_days": settings.CREDIT_CARRY_VALID_DAYS,
-        })
-    except eo.OrdersUnavailable as exc:
-        if eo.is_missing_function(exc):
-            logger.info("[credits] lifecycle skipped=no_function")
-        else:
-            logger.warning("[credits] lifecycle after confirm failed")
-    except eo.InvalidArgument:
-        logger.warning("[credits] lifecycle after confirm refused its arguments")
 
 
 async def _reload(order_id: str) -> dict:
@@ -281,12 +1088,8 @@ async def confirm(body: ConfirmOrder, order_id: str = Path(pattern=_UUID),
     admin = await require_admin(authorization)
     note = (body.note or "").strip() or None
     try:
-        result = await eo.arpc("fn_enrollment_order_confirm", {
-            "p_admin_id": str(admin["id"]), "p_order_id": order_id, "p_note": note,
-            "p_allow_expired": body.allow_expired,
-            "p_carry_window_days": eo.enrollment_config().carry_window_days,
-            "p_received_vnd": body.received_vnd,
-        })
+        result = await eo.confirm_order(order_id, admin_id=str(admin["id"]), note=note,
+                                        allow_expired=body.allow_expired, received_vnd=body.received_vnd)
     except eo.InvalidArgument as exc:
         if "overpaid" in exc.message:
             raise _error(422, "note_required", "Số tiền nhận lớn hơn học phí: cần ghi chú cách xử lý phần thừa.") \
@@ -294,21 +1097,23 @@ async def confirm(body: ConfirmOrder, order_id: str = Path(pattern=_UUID),
         raise _error(422, "invalid_argument", "Thông tin xác nhận chưa hợp lệ.") from None
     except eo.OrdersUnavailable:
         raise _unavailable() from None
-    status = result.get("status")
-    if status == "not_found":
-        raise _not_found()
-    if status in ("invalid_transition", "has_open_order", "account_suspended"):
+    except eo.ConfirmRefused as exc:
+        if exc.status == "not_found":
+            raise _not_found() from None
         messages = {
             "invalid_transition": "Đơn ở trạng thái này không xác nhận được.",
             "has_open_order": "Học viên đang có một đơn khác còn mở cho khoá này.",
             "account_suspended": "Tài khoản học viên đang tạm khoá.",
         }
-        raise _error(409, status, messages[status])
-    if status not in ("confirmed", "already_confirmed"):
-        raise _unavailable()
-    order = await _reload(order_id)
+        raise _error(409, exc.status, messages[exc.status]) from None
+    status = result.get("status")
+    try:
+        order = await _reload(order_id)
+    except HTTPException as exc:
+        # The confirm has committed: a failed re-read must not look like a refusal.
+        logger.warning("[enroll] %s, order reload failed: http %s", status, exc.status_code)
+        order = None
     if status == "confirmed":
-        await asyncio.to_thread(_expire_entitlements_after_confirm, order["user"]["id"])
         logger.info("[enroll] confirmed credits=%s reopened=%s", result.get("credits_granted"),
                     bool(result.get("reopened")))
     return {
@@ -413,7 +1218,6 @@ _ENTITLEMENT_VIEW_COLUMNS = (
     "credits_closed_at, review_mode, granted_by, reason, revoked_at, revoked_by, revoke_reason, created_at"
 )
 _OPEN_ORDER_STATUSES = ("awaiting_transfer", "transfer_reported", "needs_info")
-_PAGE = 1000
 
 # CHECK constraint → message (plan 5.9: Vietnamese, never a column name or SQL).
 _CHECK_MESSAGES = {
@@ -496,17 +1300,6 @@ async def _run(fn, *args):
     except Exception as exc:  # noqa: BLE001
         logger.warning("[admin-commerce] %s failed: %s", getattr(fn, "__name__", "call"), type(exc).__name__)
         raise _admin_unavailable() from None
-
-
-def _paged(build) -> list[dict]:
-    out: list[dict] = []
-    start = 0
-    while True:
-        page = build().range(start, start + _PAGE - 1).execute().data or []
-        out.extend(page)
-        if len(page) < _PAGE:
-            return out
-        start += _PAGE
 
 
 # ── Products ────────────────────────────────────────────────────────────────
@@ -671,7 +1464,40 @@ def _product_archived() -> HTTPException:
     return _error(409, "product_archived", "Sản phẩm đã lưu trữ, không sửa được.")
 
 
+def _feature_in_use(learners: int, open_orders: int) -> HTTPException:
+    return _error(409, "feature_in_use",
+                  f"Khoá đang có {learners} học viên và {open_orders} đơn đang mở: chưa bỏ được kỹ năng, "
+                  "vì người đã mua hoặc đã đặt sẽ mất kỹ năng đó. Thêm kỹ năng thì được.")
+
+
+def _guard_feature_removal(product_id: str, row: dict) -> None:
+    """Item 355 (D-375): a learner's access reads ``features`` of the product
+    live (``entitlements.has_feature_entitlement``, the credit RPC's
+    ``v_skill = ANY (p.features)``) and a pending order gets them when it is
+    confirmed, so a skill cannot be taken off while the product has an active
+    learner (started or not) or an open order. Counted by ``_product_counts``,
+    the same rule as the list and the archive. Check-then-write, not atomic:
+    an order created between the count and the update still gets through
+    (admin-only route; a hard guard needs an RPC)."""
+    if "features" not in row:
+        return
+    current = _product_or_404(product_id)
+    if current.get("archived_at"):
+        raise _product_archived()
+    removed = set(current.get("features") or ()) - set(row["features"] or ())
+    if not removed:
+        return
+    # Count by the id the database returned, as the list does
+    # (``_product_views``): the path's id may be spelled differently (case)
+    # from the keys ``_product_counts`` builds from rows, and a missed key
+    # would read as zero and let a sold skill go.
+    view = _product_views([current])[0]
+    if view["open_orders"] or view["active_learners"]:
+        raise _feature_in_use(view["active_learners"], view["open_orders"])
+
+
 def update_product(product_id: str, row: dict) -> dict:
+    _guard_feature_removal(product_id, row)
     if not row:
         if _product_or_404(product_id).get("archived_at"):
             raise _product_archived()

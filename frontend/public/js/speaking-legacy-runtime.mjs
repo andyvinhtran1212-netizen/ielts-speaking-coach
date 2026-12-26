@@ -1,5 +1,10 @@
-import { SpeakingFullTestController } from './speaking-full-test-controller.mjs';
+import {
+  SpeakingFullTestController,
+  createSpeakingRetryKeptReporter,
+} from './speaking-full-test-controller.mjs';
 import { SpeakingSubmissionController } from './speaking-submission-controller.mjs';
+
+const RETRY_REPORTED_KEYS = new Set();
 
 /**
  * Mount the same persistence controllers used by the Next practice route onto
@@ -27,6 +32,16 @@ export function mountLegacySpeakingRuntime(win = globalThis) {
     getSession: (sessionId) => (
       win.api.get(`/sessions/${encodeURIComponent(sessionId)}`)
     ),
+    onRetryKept: createSpeakingRetryKeptReporter({
+      surface: 'full_test',
+      mode: 'test_full',
+      getReporter: () => (
+        typeof win?.aver?.reportError === 'function'
+          ? win.aver.reportError.bind(win.aver)
+          : null
+      ),
+      reportedKeys: RETRY_REPORTED_KEYS,
+    }),
   });
 
   const warnBeforeUnload = (event) => {

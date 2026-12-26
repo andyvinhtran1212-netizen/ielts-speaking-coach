@@ -8,7 +8,8 @@ reflects the requesting learner’s accepted hand-ins without updating the ledge
 Private reads are scoped to the caller. The service-role reads run with one
 worker thread per part. A part that raises lands in `degraded` and keeps its
 empty default. Online access and the public catalogue reuse G04. Lesson
-progress remains optional until COURSELESSON-0064 provides it.
+progress reuses COURSELESSON-0064's published-lesson and progress readers;
+a missing table or failed progress read hides progress without hiding the course.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from services import student_today
+from services.granted_courses import granted_courses
 
 logger = logging.getLogger(__name__)
 
@@ -43,9 +45,114 @@ def _catalog_for() -> List[Dict[str, Any]]:
     return fetch_catalog_products()
 
 
-def _lesson_progress_for(user_id: str, course_code: str) -> Optional[Dict[str, Any]]:
+def _summarize_course_progress(
+    published_ids: List[str],
+    progress_by_lesson: Dict[str, Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    if not published_ids:
+        return None
+    done = 0
+    last_dt: Optional[datetime] = None
+    for lid in published_ids:
+        row = progress_by_lesson.get(lid) or {}
+        if row.get("completed_at"):
+            done += 1
+        for field in ("opened_at", "completed_at"):
+            ts = student_today._parse_ts(row.get(field))
+            if ts is not None and (last_dt is None or ts > last_dt):
+                last_dt = ts
+    return {
+        "done": done,
+        "total": len(published_ids),
+        "last_at": last_dt.isoformat() if last_dt is not None else None,
+    }
+
+
+def _default_lesson_progress_for(user_id: str, course_code: str) -> Optional[Dict[str, Any]]:
     """COURSELESSON-0064: {"done", "total", "last_at"} for one course."""
-    return None
+    if not user_id or not course_code:
+        return None
+    return _lesson_progress_batch(user_id, [str(course_code)]).get(str(course_code))
+
+
+_lesson_progress_for = _default_lesson_progress_for
+
+
+def _lesson_progress_batch(
+    user_id: str,
+    course_codes: List[str],
+) -> Dict[str, Optional[Dict[str, Any]]]:
+    """COURSELESSON-0064: batched {"done", "total", "last_at"} across unique courses (<= 3 DB reads)."""
+    unique_codes = list(dict.fromkeys(str(c) for c in course_codes if c))
+    if not user_id or not unique_codes:
+        return {}
+    from services import course_outline
+
+    try:
+        crows = (
+            course_outline.supabase_admin.table("courses")
+            .select("id, code")
+            .in_("code", unique_codes)
+            .execute()
+            .data
+        ) or []
+        code_by_id: Dict[str, str] = {}
+        for row in crows:
+            cid = row.get("id")
+            code = row.get("code")
+            if cid and code and str(cid) not in code_by_id:
+                code_by_id[str(cid)] = str(code)
+        course_ids = list(code_by_id.keys())
+        if not course_ids:
+            return {}
+
+        page = getattr(course_outline, "_PAGE", 1000)
+        lessons: List[Dict[str, Any]] = []
+        start = 0
+        while True:
+            batch = list(
+                (
+                    course_outline.supabase_admin.table("course_lessons")
+                    .select("id, course_id")
+                    .in_("course_id", course_ids)
+                    .eq("is_published", True)
+                    .range(start, start + page - 1)
+                    .execute()
+                    .data
+                )
+                or []
+            )
+            lessons.extend(batch)
+            if len(batch) < page:
+                break
+            start += page
+
+        published_by_code: Dict[str, List[str]] = {}
+        all_published_ids: List[str] = []
+        for row in lessons:
+            lid = row.get("id")
+            cid = row.get("course_id")
+            if not lid or not cid:
+                continue
+            code = code_by_id.get(str(cid))
+            if not code:
+                continue
+            lid_s = str(lid)
+            published_by_code.setdefault(code, []).append(lid_s)
+            all_published_ids.append(lid_s)
+        if not all_published_ids:
+            return {}
+
+        progress_by_lesson = course_outline.fetch_progress(str(user_id), all_published_ids)
+    except Exception as exc:  # noqa: BLE001
+        if course_outline.is_lessons_table_missing(exc):
+            return {}
+        raise
+
+    return {
+        code: _summarize_course_progress(lids, progress_by_lesson)
+        for code, lids in published_by_code.items()
+    }
 
 
 # ── online group (FR-031, FR-037) ─────────────────────────────────────────────
@@ -59,13 +166,7 @@ def _int_or_none(value: Any) -> Optional[int]:
     return None
 
 
-def _progress(user_id: str, course_code: str) -> Tuple[Optional[Dict[str, int]], Optional[datetime]]:
-    try:
-        raw = _lesson_progress_for(user_id, course_code)
-    except Exception as exc:  # noqa: BLE001
-        # Progress is a decoration of the row; a failure hides it, never the course.
-        logger.warning("[course] lesson progress failed: %s", exc.__class__.__name__)
-        return None, None
+def _normalize_progress(raw: Any) -> Tuple[Optional[Dict[str, int]], Optional[datetime]]:
     if not isinstance(raw, dict):
         return None, None
     done, total = _int_or_none(raw.get("done")), _int_or_none(raw.get("total"))
@@ -74,27 +175,63 @@ def _progress(user_id: str, course_code: str) -> Tuple[Optional[Dict[str, int]],
     return {"done": min(done, total), "total": total}, student_today._parse_ts(raw.get("last_at"))
 
 
-def build_online(user_id: str, access: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def _progress(user_id: str, course_code: str) -> Tuple[Optional[Dict[str, int]], Optional[datetime]]:
+    try:
+        raw = _lesson_progress_for(user_id, course_code)
+    except Exception as exc:  # noqa: BLE001
+        # Progress is a decoration of the row; a failure hides it, never the course.
+        logger.warning("[course] lesson progress failed: %s", exc.__class__.__name__)
+        return None, None
+    return _normalize_progress(raw)
+
+
+def _progress_map(
+    user_id: str,
+    course_codes: List[str],
+) -> Dict[str, Tuple[Optional[Dict[str, int]], Optional[datetime]]]:
+    unique_codes = list(dict.fromkeys(str(c) for c in course_codes if c))
+    if not user_id or not unique_codes:
+        return {}
+    if _lesson_progress_for is not _default_lesson_progress_for:
+        return {code: _progress(user_id, code) for code in unique_codes}
+    try:
+        raw_by_code = _lesson_progress_batch(user_id, unique_codes)
+    except Exception as exc:  # noqa: BLE001
+        # Progress is a decoration of the row; a failure hides it, never the course.
+        logger.warning("[course] lesson progress failed: %s", exc.__class__.__name__)
+        return {}
+    return {code: _normalize_progress(raw) for code, raw in raw_by_code.items()}
+
+
+def _order_code_or_none(value: Any) -> Optional[str]:
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def build_online(user_id: str, access: Optional[Dict[str, Any]], now: datetime) -> Dict[str, Any]:
     """Online rows (active first by days_left, then expired, newest expiry
-    first), the class re-practice grants, and the default selected course."""
+    first), the class and re-practice grants, and the default selected course."""
     items = (access or {}).get("items") if isinstance(access, dict) else None
     if not isinstance(items, list):
         return {"online": [], "repractice": [], "selected": None}
+    online_codes = [
+        str(item["course_code"])
+        for item in items
+        if isinstance(item, dict)
+        and item.get("course_code")
+        and item.get("kind") == "online"
+        and item.get("state") in ("active", "expired")
+    ]
+    progress_by_code = _progress_map(user_id, online_codes)
     active: List[Tuple[Tuple, Dict[str, Any], Optional[datetime]]] = []
     expired: List[Tuple[Tuple, Dict[str, Any], Optional[datetime]]] = []
-    repractice: List[Dict[str, Any]] = []
     for item in items:
         if not isinstance(item, dict) or not item.get("course_code"):
             continue
         code = str(item["course_code"])
         state = item.get("state")
-        if item.get("kind") in ("class", "repractice"):
-            if state == "active":
-                repractice.append({"course_code": code, "title": item.get("title") or code})
-            continue
         if item.get("kind") != "online" or state not in ("active", "expired"):
             continue  # revoked or unknown: not shown
-        progress, last_at = _progress(user_id, code)
+        progress, last_at = progress_by_code.get(code, (None, None))
         credits = item.get("credits") if isinstance(item.get("credits"), dict) else {}
         row = {
             "course_code": code,
@@ -104,6 +241,8 @@ def build_online(user_id: str, access: Optional[Dict[str, Any]]) -> Dict[str, An
             "days_left": _int_or_none(item.get("days_left")) if state == "active" else None,
             "expires_at": item.get("expires_at"),
             "can_renew": bool(item.get("can_renew")),
+            # COURSE-RENEW-PENDING-ORDER-1: an open renewal order for this course.
+            "renew_order_code": _order_code_or_none(item.get("renew_order_code")),
             "progress": progress,
             # This grant's own balance (0055 5.9), never the account total.
             "credits_left": _int_or_none(credits.get("balance")),
@@ -123,7 +262,7 @@ def build_online(user_id: str, access: Optional[Dict[str, Any]]) -> Dict[str, An
         selected = max(studied, key=lambda pair: pair[0])[1]
     else:
         selected = online[0]["course_code"] if online else None
-    return {"online": online, "repractice": repractice, "selected": selected}
+    return {"online": online, "repractice": granted_courses(items, now), "selected": selected}
 
 
 def build_other_products(catalog: Optional[List[Dict[str, Any]]],
@@ -224,10 +363,12 @@ async def get_course_concurrent(user_id: str, *, account_name: str = "",
     for outcome in outcomes:
         if isinstance(outcome, BaseException) and not isinstance(outcome, Exception):
             raise outcome
-    return assemble_course(dict(zip(parts, outcomes)), user_id=user_id)
+    return await asyncio.to_thread(assemble_course, dict(zip(parts, outcomes)), user_id=user_id, now=now)
 
 
-def assemble_course(results: Dict[str, Any], *, user_id: str) -> Dict[str, Any]:
+def assemble_course(results: Dict[str, Any], *, user_id: str,
+                    now: Optional[datetime] = None) -> Dict[str, Any]:
+    now = now or datetime.now(timezone.utc)
     degraded: List[str] = []
 
     def take(key: str, default: Any) -> Any:
@@ -238,7 +379,7 @@ def assemble_course(results: Dict[str, Any], *, user_id: str) -> Dict[str, Any]:
             return default
         return value
 
-    online = build_online(user_id, take("online", None))
+    online = build_online(user_id, take("online", None), now)
     other = build_other_products(take("other_products", None),
                                  [row.get("product_slug") for row in online["online"]])
     klass = take("class", None)
@@ -251,6 +392,8 @@ def assemble_course(results: Dict[str, Any], *, user_id: str) -> Dict[str, Any]:
         "online": online["online"],
         "other_products": other,
         "class": klass,
+        # D-681: also here, because a learner can hold a grant without a class.
+        "repractice": online["repractice"],
         "assigned_open": assigned_open,
         "has_online": bool(online["online"]),
         "has_class": klass is not None,

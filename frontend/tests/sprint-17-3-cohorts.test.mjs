@@ -31,13 +31,13 @@ const HTML = front('pages', 'admin', 'classes', 'index.html');
 
 describe('Sprint 17.3 — class wiring (Next directory + detail route)', () => {
   test('member roster is its own route keyed by cohortId', () => {
-    assert.match(DETAIL_PAGE, /<AdminClassDetail cohortId=\{cohortId\} \/>/);
+    assert.match(DETAIL_PAGE, /<AdminClassDetail cohortId=\{cohortId\}[^>]*\/>/);
     assert.match(DETAIL, /window\.api\.get<unknown>\(`\/admin\/cohorts\/\$\{encodeURIComponent\(cohortId\)\}\/members`\)/);
     assert.match(DIR, /getAdminCohorts\(\{ withRollup: true \}\)/);
   });
   test('create + archive/restore wired (PATCH is_active)', () => {
     assert.match(DIR, /window\.api\.post\('\/admin\/cohorts'/);
-    assert.match(DIR, /\{ is_active: current\.nextActive \}/);
+    // PATCH is_active payload is verified behaviorally in tests/react/admin-class-archive-preview.test.tsx (#429).
     assert.match(DIR, /is_active \? 'Lưu trữ' : 'Khôi phục'/);
   });
   test('renders member roster from students (student_code) + formatters', () => {

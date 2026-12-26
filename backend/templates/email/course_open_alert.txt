@@ -1,9 +1,9 @@
-Subject: Khoá {product_title} đã mở đăng ký
+Subject: {course_label_cap} đã mở đăng ký
 
 {greeting}
 
-Bạn đã đăng ký nhận báo khi khoá {product_title} mở. Khoá đang mở đăng ký.
+Bạn đã đăng ký nhận báo khi {course_label} mở. Khoá đang mở đăng ký.
 {course_link_line}
 Aver Learning
 
-Bạn chỉ nhận một thư này cho khoá {product_title}.{unsubscribe_line}
+Bạn chỉ nhận một thư này cho {course_label}.{unsubscribe_line}

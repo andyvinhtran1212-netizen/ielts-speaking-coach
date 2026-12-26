@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import threading
 from copy import deepcopy
+from functools import lru_cache
+from pathlib import Path
+import re
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -21,11 +24,77 @@ from services import student_skill_hub as skill_hub
 from tests.loop_gate import WAIT, LoopGate, until
 
 
+@lru_cache(maxsize=1)
+def _students_migration_columns() -> frozenset[str]:
+    """Parse real `public.students` columns from `backend/migrations/*.sql`."""
+    mig_dir = Path(__file__).resolve().parents[1] / "migrations"
+    cols: set[str] = set()
+    sql_keywords = {"constraint", "primary", "foreign", "unique", "check"}
+    for path in sorted(mig_dir.glob("*.sql")):
+        clean = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.DOTALL)
+        clean = re.sub(r"--[^\n]*", "", clean)
+        for match in re.finditer(
+            r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:public\.)?students\s*\((.*?)\)\s*;",
+            clean,
+            re.IGNORECASE | re.DOTALL,
+        ):
+            for raw_line in match.group(1).splitlines():
+                line = raw_line.strip().rstrip(",")
+                if not line:
+                    continue
+                col_match = re.match(r'^"?([a-zA-Z_][a-zA-Z0-9_]*)"?\s+[A-Za-z]', line)
+                if col_match and col_match.group(1).lower() not in sql_keywords:
+                    cols.add(col_match.group(1).lower())
+        for match in re.finditer(
+            r"ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:public\.)?students\b(.*?);",
+            clean,
+            re.IGNORECASE | re.DOTALL,
+        ):
+            stmt = match.group(1)
+            for add_match in re.finditer(
+                r"ADD\s+(?!CONSTRAINT\b)(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?\"?([a-zA-Z_][a-zA-Z0-9_]*)\"?\s+[A-Za-z]",
+                stmt,
+                re.IGNORECASE,
+            ):
+                col = add_match.group(1).lower()
+                if col not in sql_keywords:
+                    cols.add(col)
+            for drop_match in re.finditer(
+                r"DROP\s+(?!CONSTRAINT\b)COLUMN\s+(?:IF\s+EXISTS\s+)?\"?([a-zA-Z_][a-zA-Z0-9_]*)\"?\b",
+                stmt,
+                re.IGNORECASE,
+            ):
+                cols.discard(drop_match.group(1).lower())
+    assert cols, "Failed to parse public.students columns from migrations"
+    return frozenset(cols)
+
+
+def _extract_top_level_select_columns(spec: str) -> list[str]:
+    stripped = spec
+    while "(" in stripped:
+        next_stripped = re.sub(r"[a-zA-Z0-9_!]+(?::[a-zA-Z0-9_!]+)?\s*\([^()]*\)", "", stripped)
+        if next_stripped == stripped:
+            break
+        stripped = next_stripped
+    out: list[str] = []
+    for raw_part in stripped.split(","):
+        part = raw_part.strip()
+        if not part or part == "*":
+            continue
+        if ":" in part and "::" not in part:
+            part = part.split(":", 1)[1].strip()
+        part = part.split("::", 1)[0].strip()
+        if part:
+            out.append(part)
+    return out
+
+
 class _NotQuery:
     def __init__(self, query: "_Query"):
         self._q = query
 
     def in_(self, col: str, vals):
+        self._q._filter_cols.append(col)
         self._q._not_in.append((col, {str(v) for v in vals}))
         return self._q
 
@@ -34,6 +103,8 @@ class _Query:
     def __init__(self, fake_db, table: str):
         self._db = fake_db
         self._table = table
+        self._select_spec: str | None = None
+        self._filter_cols: list[str] = []
         self._eq: list[tuple[str, object]] = []
         self._neq: list[tuple[str, object]] = []
         self._in: list[tuple[str, set[str]]] = []
@@ -43,18 +114,23 @@ class _Query:
         self._op = "select"
         self._payload = None
 
-    def select(self, *_a, **_k):
+    def select(self, columns: str = "*", *_a, **_k):
+        if isinstance(columns, str):
+            self._select_spec = columns
         return self
 
     def eq(self, col: str, val):
+        self._filter_cols.append(col)
         self._eq.append((col, val))
         return self
 
     def neq(self, col: str, val):
+        self._filter_cols.append(col)
         self._neq.append((col, val))
         return self
 
     def in_(self, col: str, vals):
+        self._filter_cols.append(col)
         self._in.append((col, {str(v) for v in vals}))
         return self
 
@@ -62,16 +138,22 @@ class _Query:
     def not_(self):
         return _NotQuery(self)
 
-    def is_(self, *_a, **_k):
+    def is_(self, col: str = "", *_a, **_k):
+        if col:
+            self._filter_cols.append(col)
         return self
 
-    def gt(self, *_a, **_k):
+    def gt(self, col: str = "", *_a, **_k):
+        if col:
+            self._filter_cols.append(col)
         return self
 
     def or_(self, *_a, **_k):
         return self
 
-    def order(self, *_a, **_k):
+    def order(self, col: str = "", *_a, **_k):
+        if col:
+            self._filter_cols.append(col)
         return self
 
     def range(self, start: int, end: int):
@@ -92,9 +174,31 @@ class _Query:
         self._payload = payload
         return self
 
+    def _validate_schema(self) -> None:
+        allowed = self._db.schema_columns.get(self._table)
+        if allowed is None:
+            return
+        referenced: list[str] = []
+        if self._select_spec:
+            referenced.extend(_extract_top_level_select_columns(self._select_spec))
+        referenced.extend(self._filter_cols)
+        if self._op in ("insert", "update") and self._payload is not None:
+            payloads = self._payload if isinstance(self._payload, list) else [self._payload]
+            for item in payloads:
+                if isinstance(item, dict):
+                    referenced.extend(str(k) for k in item.keys())
+        for col in referenced:
+            base_col = col.split("->>", 1)[0].split("->", 1)[0].strip().lower()
+            if base_col and base_col not in allowed:
+                raise RuntimeError(
+                    f"postgrest.exceptions.APIError: {{'code': '42703', "
+                    f"'message': 'column {self._table}.{base_col} does not exist'}}"
+                )
+
     def execute(self):
         if self._table in self._db.fail_tables:
             raise RuntimeError(f"boom:{self._table}")
+        self._validate_schema()
         rows = self._db.tables.setdefault(self._table, [])
         if self._op == "insert":
             payloads = self._payload if isinstance(self._payload, list) else [self._payload]
@@ -136,9 +240,27 @@ class _Storage:
 
 
 class _DB:
-    def __init__(self, tables: dict[str, list[dict]], *, fail_tables: set[str] | None = None):
+    def __init__(
+        self,
+        tables: dict[str, list[dict]],
+        *,
+        fail_tables: set[str] | None = None,
+        schema_columns: dict[str, frozenset[str]] | None = None,
+    ):
         self.tables = deepcopy(tables)
         self.fail_tables = set(fail_tables or ())
+        self.schema_columns = (
+            dict(schema_columns)
+            if schema_columns is not None
+            else {"students": _students_migration_columns()}
+        )
+        for tbl_name, allowed in self.schema_columns.items():
+            for row in self.tables.get(tbl_name, ()):
+                unknown = {k.lower() for k in row.keys()} - allowed
+                if unknown:
+                    raise AssertionError(
+                        f"Fixture row for {tbl_name!r} has columns absent from migrations: {sorted(unknown)}"
+                    )
         self.storage = _Storage()
 
     def table(self, name: str):
@@ -164,19 +286,19 @@ class _DB:
 def _cohort_tables(mode: str, *, user_id: str = "u-1") -> dict[str, list[dict]]:
     if mode == "active":
         return {
-            "students": [{"id": "stu-1", "user_id": user_id, "cohort_id": "coh-1", "is_active": True, "archived_at": None}],
+            "students": [{"id": "stu-1", "user_id": user_id, "cohort_id": "coh-1", "archived_at": None}],
             "student_cohort_memberships": [{"id": "m-1", "student_id": "stu-1", "cohort_id": "coh-1", "is_active": True}],
             "cohorts": [{"id": "coh-1", "is_active": True, "archived_at": None}],
         }
     if mode == "ended_removed":
         return {
-            "students": [{"id": "stu-1", "user_id": user_id, "cohort_id": None, "is_active": True, "archived_at": None}],
+            "students": [{"id": "stu-1", "user_id": user_id, "cohort_id": None, "archived_at": None}],
             "student_cohort_memberships": [{"id": "m-1", "student_id": "stu-1", "cohort_id": "coh-1", "is_active": False}],
             "cohorts": [{"id": "coh-1", "is_active": True, "archived_at": None}],
         }
     if mode == "ended_archived":
         return {
-            "students": [{"id": "stu-1", "user_id": user_id, "cohort_id": "coh-1", "is_active": True, "archived_at": None}],
+            "students": [{"id": "stu-1", "user_id": user_id, "cohort_id": "coh-1", "archived_at": None}],
             "student_cohort_memberships": [{"id": "m-1", "student_id": "stu-1", "cohort_id": "coh-1", "is_active": True}],
             "cohorts": [{"id": "coh-1", "is_active": False, "archived_at": "2026-10-01T00:00:00Z"}],
         }
@@ -1608,3 +1730,75 @@ def test_listening_content_boot_exercises_nonblocking_and_single_boot_cohort_che
          patch.object(listening_router, "supabase_admin", db), \
          patch.object(gate, "require_active_cohort_for_cambridge", side_effect=paused_require):
         asyncio.run(exercise_concurrency())
+
+
+def test_students_schema_strict_statuses_and_archived_student_handling():
+    cols = _students_migration_columns()
+    assert {"id", "user_id", "cohort_id", "archived_at"}.issubset(cols)
+    assert "is_active" not in cols
+
+    for mode, expected in (
+        ("active", "active"),
+        ("ended_removed", "ended"),
+        ("ended_archived", "ended"),
+        ("outside", "outside"),
+    ):
+        assert gate.learner_cambridge_cohort_status(_DB(_cohort_tables(mode)), "u-1") == expected
+
+    # Archived student profile (`archived_at != None`) with cohort history resolves
+    # to "ended" (never "active"), while an archived profile with zero cohort
+    # history resolves to "outside".
+    archived_with_cohort = _DB({
+        "students": [{
+            "id": "stu-arch",
+            "user_id": "u-1",
+            "cohort_id": "coh-1",
+            "archived_at": "2026-11-15T00:00:00Z",
+        }],
+        "student_cohort_memberships": [{
+            "id": "m-1",
+            "student_id": "stu-arch",
+            "cohort_id": "coh-1",
+            "is_active": True,
+        }],
+        "cohorts": [{"id": "coh-1", "is_active": True, "archived_at": None}],
+    })
+    assert gate.learner_cambridge_cohort_status(archived_with_cohort, "u-1") == "ended"
+
+    archived_no_history = _DB({
+        "students": [{
+            "id": "stu-arch-only",
+            "user_id": "u-1",
+            "cohort_id": None,
+            "archived_at": "2026-11-15T00:00:00Z",
+        }],
+        "student_cohort_memberships": [],
+        "cohorts": [],
+    })
+    assert gate.learner_cambridge_cohort_status(archived_no_history, "u-1") == "outside"
+
+
+def test_schema_strict_students_rejects_nonexistent_is_active_column_and_fails_closed_503():
+    db = _DB(_cohort_tables("active"))
+
+    with pytest.raises(RuntimeError, match=r"42703.*students\.is_active"):
+        db.table("students").select("id,cohort_id,is_active,archived_at").eq("user_id", "u-1").execute()
+
+    with pytest.raises(RuntimeError, match=r"42703.*students\.is_active"):
+        db.table("students").select("id").eq("is_active", True).execute()
+
+    # If a caller selects a column absent from `students` schema, the gate must
+    # catch the PostgREST 42703 failure and fail closed with HTTP 503.
+    real_table = db.table
+
+    def _inject_bad_select(name: str):
+        q = real_table(name)
+        if name == "students":
+            orig_select = q.select
+            q.select = lambda _cols="*", *a, **kw: orig_select("id,cohort_id,is_active,archived_at", *a, **kw)
+        return q
+
+    with patch.object(db, "table", side_effect=_inject_bad_select):
+        with pytest.raises(HTTPException) as exc:
+            gate.learner_cambridge_cohort_status(db, "u-1")
+        assert exc.value.status_code == 503

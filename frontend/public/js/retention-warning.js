@@ -24,8 +24,10 @@
 (function () {
   'use strict';
 
-  var AUDIO_WARN_DAYS = 3;     // warn this many days before the 15d audio purge
-  var CONTENT_WARN_DAYS = 7;   // warn this many days before the 60d content purge
+  var AUDIO_WARN_DAYS = 3;     // warn this many days before the audio purge
+  var CONTENT_WARN_DAYS = 7;   // warn this many days before the content purge
+  // The retention windows themselves come from the server (days_until_*), so no
+  // copy below names a fixed number of days (RETENTION-CHIP-NO-FIXED-DAYS-1).
 
   function _esc(s) {
     // C4: delegate to the shared escaper (window.WC.escapeHtml, api.js);
@@ -65,8 +67,8 @@
     'audio-soon':   function (d) { return d <= 0 ? 'Audio sắp xóa'   : ('Audio sắp xóa trong ' + d + ' ngày'); },
   };
   var _TITLE = {
-    'content-soon': 'Báo cáo bị xóa khi phiên quá 60 ngày không mở. Vào phiên để tải báo cáo PDF, hoặc mở lại (Xem lại) để gia hạn.',
-    'audio-soon':   'Audio chỉ lưu 15 ngày kể từ khi ghi. Vào phiên để tải audio.',
+    'content-soon': function () { return 'Báo cáo bị xóa khi phiên lâu không được mở. Vào phiên để tải báo cáo PDF, hoặc mở lại (Xem lại) để gia hạn.'; },
+    'audio-soon':   function (d) { return d <= 0 ? 'Audio sắp được xóa.' : ('Audio sẽ được xóa sau ' + d + ' ngày nữa. Vào phiên để tải audio.'); },
   };
 
   // Pure: v2 retention block → chip HTML (class-based, themed) or ''.
@@ -74,7 +76,7 @@
     var c = chipFor(retention);
     if (!c) return '';
     return '<span class="ds-retention-chip ds-retention-chip--' + c.variant + '"'
-      + ' title="' + _esc(_TITLE[c.variant]) + '">'
+      + ' title="' + _esc(_TITLE[c.variant](c.days)) + '">'
       + _esc(_LABEL[c.variant](c.days)) + '</span>';
   }
 

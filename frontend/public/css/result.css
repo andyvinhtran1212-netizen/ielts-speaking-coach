@@ -470,6 +470,42 @@
 .result-grammar-practice-link:hover {
   opacity: 0.85;
 }
+.result-sample-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av-space-2);
+  margin-bottom: var(--av-space-2);
+}
+.result-sample-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av-space-1);
+  min-height: 36px;
+  padding: var(--av-space-1) var(--av-space-3);
+  border-radius: var(--av-radius-md);
+  border: 1px solid var(--av-border-subtle);
+  background: var(--av-surface-card);
+  color: var(--av-text-primary);
+  font-size: var(--av-fs-xs);
+  font-weight: var(--av-fw-semibold);
+  cursor: pointer;
+}
+.result-sample-btn.is-active {
+  background: var(--av-primary-soft);
+  border-color: var(--av-primary-border);
+  color: var(--av-primary);
+}
+.result-sample-progress {
+  font-size: var(--av-fs-xs);
+  font-weight: var(--av-fw-semibold);
+  color: var(--av-text-secondary);
+}
+.result-sample-sentence--active {
+  background: var(--av-primary-soft);
+  border-radius: var(--av-radius-md);
+  padding: 1px var(--av-space-1);
+}
 
 
 /* ── Pronunciation block (Azure AI scores card) ──────────────────── */
@@ -493,6 +529,57 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--av-space-2);
+}
+
+.result-weak-word {
+  margin-bottom: var(--av-space-2);
+}
+.result-weak-word .ds-accordion__item {
+  margin-bottom: var(--av-space-1);
+}
+.result-weak-word__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av-space-2);
+  padding: 0 var(--av-space-1) var(--av-space-1);
+}
+.result-weak-word__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av-space-1);
+  padding: var(--av-space-1) var(--av-space-3);
+  border-radius: var(--av-radius-md);
+  font-size: var(--av-fs-xs);
+  font-weight: var(--av-fw-medium);
+  background: var(--av-surface-card);
+  color: var(--av-text-primary);
+  border: 1px solid var(--av-border-subtle);
+  cursor: pointer;
+}
+.result-weak-word__btn:hover:not(:disabled) {
+  background: var(--av-surface-elevated);
+  border-color: var(--av-border-default);
+}
+.result-weak-word__btn[aria-pressed="true"] {
+  background: var(--av-primary-soft);
+  border-color: var(--av-primary);
+  color: var(--av-primary);
+}
+.result-weak-word__btn:disabled {
+  background: var(--av-surface-sunken);
+  color: var(--av-text-muted);
+  border-color: var(--av-border-subtle);
+  cursor: not-allowed;
+}
+.result-weak-word__btn:focus-visible {
+  outline: 2px solid var(--av-primary);
+  outline-offset: 2px;
+}
+.result-weak-word__notice {
+  font-size: var(--av-fs-xs);
+  color: var(--av-text-muted);
+  margin: 0 0 var(--av-space-2);
 }
 
 

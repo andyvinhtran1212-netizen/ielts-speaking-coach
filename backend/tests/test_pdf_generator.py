@@ -12,7 +12,9 @@ Covers:
     legacy sessions (DB-free — exercises the render path, not Supabase).
 """
 
+import asyncio
 import json
+import os
 import re
 from pathlib import Path
 
@@ -207,11 +209,13 @@ from services import pdf_generator as _pg  # noqa: E402
 # Styles that may stay on the built-in Helvetica: each is only ever fed a static
 # ASCII English/number literal (see the _T table comment). A new Helvetica style
 # must be added here on purpose, after checking it can never carry Vietnamese.
-_ASCII_ONLY_HELVETICA_STYLES = {
-    "logo", "sub", "bnd_lbl", "bnd_big", "bnd_na", "sec", "cr_abbr", "cr_full",
-    "cr_bnd", "cr_na", "q_num", "q_bnd", "no_rsp", "ft_gen", "ft_hd",
+# Item 401 (SPK-PDF-VI-LABELS-1): the PDF labels became Vietnamese, so every
+# style that carries a label moved to the Unicode font; only number/ASCII-only
+# styles (logo, big band, criterion band/abbreviation) stay on Helvetica.
+_ASCII_ONLY_HELVETICA_STYLES = {"logo", "bnd_big", "bnd_na", "cr_abbr", "cr_bnd", "cr_na"}
+_VIETNAMESE_STYLES = {
+    "lbl", "pron_eye", "sub", "bnd_lbl", "sec", "cr_full", "q_num", "q_bnd", "no_rsp", "ft_gen", "ft_hd",
 }
-_VIETNAMESE_STYLES = {"lbl", "pron_eye"}
 
 
 def _has_unicode_font():
@@ -225,8 +229,18 @@ def test_only_known_ascii_styles_use_helvetica():
     assert not (helv & _VIETNAMESE_STYLES) or not _has_unicode_font()
 
 
-@pytest.mark.skipif(not _has_unicode_font(), reason="no Unicode TTF on this machine")
+def _need(ok: bool, why: str) -> None:
+    """Item 401: the font and text checks must really run on CI (the workflow
+    installs fonts-dejavu-core and pypdf); only a local machine may skip."""
+    if ok:
+        return
+    if os.environ.get("CI") == "true":
+        pytest.fail(f"{why} on CI: these PDF checks must run there, not skip")
+    pytest.skip(why)
+
+
 def test_vietnamese_caption_style_embeds_unicode_font_not_helvetica():
+    _need(_has_unicode_font(), "no Unicode TTF on this machine")
     from io import BytesIO
     from reportlab.lib.pagesizes import A4
     from reportlab.platypus import Paragraph, SimpleDocTemplate
@@ -250,3 +264,197 @@ def test_no_unicode_font_logs_warning_and_keeps_helvetica(monkeypatch, caplog):
         _pg._init_unicode_font()   # must not raise
     assert _pg._VI_FONT == "Helvetica" and _pg._VI_FONT_B == "Helvetica-Bold"
     assert "no unicode font found" in caplog.text
+
+
+# ── SPK-PDF-NOT-SAMPLED-NOTE-1: not-sampled answers explain themselves ─────────
+
+from reportlab.platypus import Paragraph, Table  # noqa: E402
+
+from services.pdf_generator import _build_question_blocks  # noqa: E402
+from services.pronunciation_sampling import PRON_NOT_SAMPLED_FEEDBACK  # noqa: E402
+
+_PRACTICE_FB = {"grammar_issues": [], "strengths": ["Clear ideas"]}
+_COMPLETED_PRON = {
+    "pronunciation_status": "completed", "pronunciation_score": 67.2,
+    "pronunciation_fluency": 54.0, "pronunciation_accuracy": 84.0,
+    "pronunciation_completeness": 91.0,
+}
+
+
+def _texts(flowables) -> list[str]:
+    """Plain text of every Paragraph, including those inside Tables (pills)."""
+    out: list[str] = []
+    for f in flowables:
+        if isinstance(f, Paragraph):
+            out.append(f.getPlainText())
+        elif isinstance(f, Table):
+            for row in f._cellvalues:
+                for cell in row:
+                    out.extend(_texts(cell if isinstance(cell, list) else [cell]))
+    return out
+
+
+def _blocks_for(response: dict) -> list[str]:
+    q = {"id": "q1", "question_text": "Describe your hometown."}
+    return _texts(_build_question_blocks([q], {"q1": {"transcript": "I live in Hue.", **response}}))
+
+
+def test_not_sampled_practice_answer_gets_the_note():
+    texts = _blocks_for({"pronunciation_sample_scope": "not_sampled", "feedback": json.dumps(_PRACTICE_FB)})
+    assert texts.count(PRON_NOT_SAMPLED_FEEDBACK) == 1
+
+
+def test_not_sampled_test_answer_with_stored_note_is_not_repeated():
+    fb = {"p_feedback": PRON_NOT_SAMPLED_FEEDBACK, "fc_feedback": "Fluent enough."}
+    texts = _blocks_for({"pronunciation_sample_scope": "not_sampled", "feedback": json.dumps(fb)})
+    # Printed once, as the stored "P — Pronunciation" row.
+    assert texts.count(PRON_NOT_SAMPLED_FEEDBACK) == 1
+    assert texts[texts.index(PRON_NOT_SAMPLED_FEEDBACK) - 1].startswith("P")
+
+
+def test_not_sampled_older_test_answer_with_other_p_text_gets_the_note():
+    fb = {"p_feedback": "Không đánh giá được phát âm cho câu này.", "fc_feedback": "Fluent enough."}
+    texts = _blocks_for({"pronunciation_sample_scope": "not_sampled", "feedback": json.dumps(fb)})
+    assert "Không đánh giá được phát âm cho câu này." in texts
+    assert texts.count(PRON_NOT_SAMPLED_FEEDBACK) == 1
+
+
+@pytest.mark.parametrize("fb", [_PRACTICE_FB, {"p_feedback": "Good stress.", "fc_feedback": "Ok."}])
+def test_null_scope_has_no_note(fb):
+    texts = _blocks_for({"pronunciation_sample_scope": None, "feedback": json.dumps(fb)})
+    assert PRON_NOT_SAMPLED_FEEDBACK not in texts
+
+
+@pytest.mark.parametrize("scope", ["segment", "full", None])
+def test_assessed_answer_keeps_pills_and_no_note(scope):
+    texts = _blocks_for({**_COMPLETED_PRON, "pronunciation_sample_scope": scope,
+                         "feedback": json.dumps(_PRACTICE_FB)})
+    assert PRON_NOT_SAMPLED_FEEDBACK not in texts
+    pills = _texts(_build_pronunciation_pills(_COMPLETED_PRON))
+    assert pills and all(p in texts for p in pills)
+    assert any(p.startswith("Overall") for p in pills)
+
+
+# ── Item 401: Vietnamese labels, read back from the real PDF ─────────────────────
+
+_FULL_PRACTICE_FB = {
+    "strengths": ["Clear ideas"], "grammar_issues": ["tense slip"], "vocabulary_issues": ["repetition"],
+    "pronunciation_issues": ["word stress"],
+    "corrections": [{"original": "I go", "corrected": "I went", "explanation": "past tense"}],
+    "sample_answer": "I went to the market yesterday.",
+    "grammar_check": {"errors": [{"category": "tense", "original_text": "I go", "suggestion": "I went",
+                                  "explanation_vn": "Quá khứ."}], "total_count": 1, "displayed_count": 1},
+}
+_FULL_TEST_FB = {
+    "fc_feedback": "Good flow.", "lr_feedback": "Decent range.", "gra_feedback": "Some errors.",
+    "p_feedback": "Mostly clear.", "strengths": ["Fluent"], "improvements": ["Vary vocabulary"],
+    "improved_response": "A band 7+ model answer.",
+}
+
+
+class _Res:
+    def __init__(self, data):
+        self.data = data
+
+
+class _Q:
+    def __init__(self, rows):
+        self.rows = list(rows)
+
+    def select(self, *_a, **_k):
+        return self
+
+    def eq(self, col, val):
+        self.rows = [r for r in self.rows if r.get(col) == val]
+        return self
+
+    def order(self, col, desc=False):
+        self.rows.sort(key=lambda r: r.get(col) or 0, reverse=desc)
+        return self
+
+    def limit(self, n):
+        self.rows = self.rows[:n]
+        return self
+
+    def execute(self):
+        return _Res([dict(r) for r in self.rows])
+
+
+class _DB:
+    def __init__(self, tables):
+        self.tables = tables
+
+    def table(self, name):
+        return _Q(self.tables.get(name, []))
+
+
+def _session_pdf(monkeypatch, fb, *, answered=True, questions=2):
+    sid = "s-401"
+    session = {"id": sid, "user_id": "u-401", "status": "completed", "part": 1, "topic": "hometown",
+               "started_at": "2026-12-21T03:00:00+00:00", "overall_band": 6.5,
+               "band_fc": 6.0, "band_lr": 6.5, "band_gra": 6.0, "band_p": 6.5,
+               "fc_feedback": "x", "lr_feedback": "x", "gra_feedback": "x", "p_feedback": "x"}
+    qs = [{"id": f"q{i}", "session_id": sid, "question_text": f"Question text {i}?", "order_num": i}
+          for i in range(1, questions + 1)]
+    rs = [{"id": "r1", "session_id": sid, "question_id": "q1", "transcript": "I really like my hometown.",
+           "overall_band": 6.5, "feedback": fb}] if answered and qs else []
+    db = _DB({"sessions": [session], "users": [{"id": "u-401", "display_name": "Lan", "email": "x@example.test"}],
+              "questions": qs, "responses": rs})
+    monkeypatch.setattr(_pg, "supabase_admin", db)
+    return asyncio.run(_pg.generate_session_pdf(sid))
+
+
+def _pdf_text(pdf: bytes) -> str:
+    try:
+        import pypdf
+    except ImportError:
+        pypdf = None
+    _need(pypdf is not None, "pypdf is not installed")
+    _need(_has_unicode_font(), "no Unicode TTF on this machine")
+    from io import BytesIO
+    reader = pypdf.PdfReader(BytesIO(pdf))
+    return "\n".join(page.extract_text() or "" for page in reader.pages)
+
+
+_OLD_LABELS = ("Performance Report", "Candidate", "Overall Band", "Score Overview", "Question Details",
+               "QUESTION", "TRANSCRIPT", "STRENGTHS", "Strengths", "Areas to Improve", "AREAS TO IMPROVE",
+               "No recording", "No questions", "GRAMMAR ISSUES", "VOCABULARY ISSUES", "CORRECTIONS",
+               "SAMPLE ANSWER", "MODEL ANSWER", "Generated", "Topic:", "Date:")
+
+
+def test_practice_pdf_reads_back_vietnamese_labels_with_diacritics(monkeypatch):
+    text = _pdf_text(_session_pdf(monkeypatch, _FULL_PRACTICE_FB))
+    for label in ("Phiếu kết quả Speaking", "Học viên:", "Ngày:", "Chủ đề:", "Band tổng quan",
+                  "Điểm theo 4 tiêu chí", "Chi tiết từng câu hỏi", "CÂU 1", "CÂU 2", "BẢN GHI LỜI NÓI",
+                  "ĐIỂM MẠNH", "LỖI NGỮ PHÁP", "LỖI TỪ VỰNG", "SỬA LỖI", "CÂU TRẢ LỜI MẪU",
+                  "LỖI NGỮ PHÁP (LANGUAGETOOL)", "Chưa có câu trả lời.", "Tạo ngày", "Điểm mạnh",
+                  "Cần cải thiện"):
+        assert label in text, label
+    # Kept in English, as on the web: logo, criterion names, Band, Part.
+    for label in ("IELTS Speaking Coach", "Fluency & Coherence", "Grammatical Range & Accuracy",
+                  "Band 6.5", "Part 1"):
+        assert label in text, label
+    for old in _OLD_LABELS:
+        assert old not in text, old
+
+
+def test_test_mode_pdf_reads_back_vietnamese_section_labels(monkeypatch):
+    text = _pdf_text(_session_pdf(monkeypatch, _FULL_TEST_FB))
+    for label in ("ĐIỂM MẠNH", "CẦN CẢI THIỆN", "BÀI NÓI MẪU BAND 7+", "Cần cải thiện"):
+        assert label in text, label
+    for old in _OLD_LABELS:
+        assert old not in text, old
+
+
+def test_pdf_without_questions_says_so_in_vietnamese(monkeypatch):
+    text = _pdf_text(_session_pdf(monkeypatch, _FULL_PRACTICE_FB, questions=0))
+    assert "Chưa có câu hỏi nào." in text and "No questions" not in text
+
+
+def test_every_label_style_embeds_the_unicode_font(monkeypatch):
+    _need(_has_unicode_font(), "no Unicode TTF on this machine")
+    for name in _VIETNAMESE_STYLES:
+        assert _pg._T[name].fontName in {_pg._VI_FONT, _pg._VI_FONT_B}, name
+    pdf = _session_pdf(monkeypatch, _FULL_PRACTICE_FB)
+    # Helvetica remains only for the ASCII logo and numbers; the DejaVu subset is embedded.
+    assert b"DejaVu" in pdf or b"Liberation" in pdf or b"Arial" in pdf

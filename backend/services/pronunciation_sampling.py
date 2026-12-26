@@ -20,6 +20,16 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
+# COURSEACCESS-0055 FR-036 (G04-T13): an answer the session did not send to
+# Azure is not "unavailable": its session's P band comes from another answer.
+# Shown on /practice (#3456), /result and the PDF export; stored as p_feedback
+# of not-sampled answers by routers/grading.py. Do not reword without a new
+# approval: earlier answers keep the text they were stored with.
+PRON_NOT_SAMPLED_FEEDBACK = (
+    "Câu này không được chọn để chấm phát âm: mỗi phiên chỉ chấm phát âm "
+    "trên một câu trả lời đủ dài."
+)
+
 
 @dataclass
 class SelectedSample:

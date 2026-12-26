@@ -126,15 +126,15 @@ export function AdminIncidents() {
       </header>
 
       <nav className="inc-tabs" aria-label="Nguồn sự cố">
-        <a href={`${pathname}${inboxQueryString({ ...state, source: null, page: 1 })}`}
+        <a href={`${pathname}${inboxQueryString({ ...state, source: null, origin: null, level: null, page: 1 })}`}
           aria-current={state.source === null ? 'page' : undefined}
-          onClick={(e) => { e.preventDefault(); go({ source: null }); }}>Tất cả</a>
+          onClick={(e) => { e.preventDefault(); go({ source: null, origin: null, level: null }); }}>Tất cả</a>
         {SOURCES.map((source) => {
           const count = data?.counts?.[source as keyof IncidentGroupsPage['counts']];
           return (
-            <a key={source} href={`${pathname}${inboxQueryString({ ...state, source, page: 1 })}`}
+            <a key={source} href={`${pathname}${inboxQueryString({ ...state, source, origin: null, level: null, page: 1 })}`}
               aria-current={state.source === source ? 'page' : undefined}
-              onClick={(e) => { e.preventDefault(); go({ source }); }}>
+              onClick={(e) => { e.preventDefault(); go({ source, origin: null, level: null }); }}>
               {SOURCE_LABEL[source as keyof typeof SOURCE_LABEL]}
               {Number.isInteger(count) ? <span className="inc-count">{formatCount(count)}</span> : null}
             </a>

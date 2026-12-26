@@ -5,7 +5,12 @@ import { useEffect, useRef } from 'react';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { coreOperationRequest } from '@/lib/core-operation-intent.mjs';
 import { registerNavigationGuard } from '@/lib/navigation-guard';
-import { SpeakingFullTestController } from '../../../../public/js/speaking-full-test-controller.mjs';
+import {
+  SpeakingFullTestController,
+  createSpeakingRetryKeptReporter,
+} from '../../../../public/js/speaking-full-test-controller.mjs';
+
+const RETRY_REPORTED_KEYS = new Set<string>();
 
 export function PracticeFullTestBridge() {
   const { status, user } = useAuth();
@@ -62,6 +67,16 @@ export function PracticeFullTestBridge() {
           { noRedirect: true, assertSessionOwner },
         )
       ),
+      onRetryKept: createSpeakingRetryKeptReporter({
+        surface: 'full_test',
+        mode: 'test_full',
+        getReporter: () => (
+          typeof win.aver?.reportError === 'function'
+            ? win.aver.reportError.bind(win.aver)
+            : null
+        ),
+        reportedKeys: RETRY_REPORTED_KEYS,
+      }),
     });
 
     const warnBeforeUnload = (event: BeforeUnloadEvent) => {

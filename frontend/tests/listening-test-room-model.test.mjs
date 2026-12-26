@@ -6,6 +6,7 @@ import {
   LISTENING_ABANDONED_MESSAGE,
   LISTENING_SUBMIT_AUTO_RETRIES,
   listeningAudioPolicy,
+  listeningSubmitCopy,
   listeningSubmitOutcome,
 } from '../lib/listening-test-controller.mjs';
 
@@ -137,14 +138,57 @@ describe('listeningSubmitOutcome (FR-010)', () => {
     assert.deepEqual({ ...s }, { outcome: 'abandoned', next: 'back', waitFor: null, message: LISTENING_ABANDONED_MESSAGE, sealed: false, clearLocalCopy: true });
     assert.equal(listeningSubmitOutcome({ attemptId: ID, reply: { attempt_id: ID }, reread: { status: 'abandoned' } }).outcome, 'abandoned');
   });
-  test('24 h resume expiry (410) shows the server message with Back', () => {
-    const detail = 'Phiên làm bài đã hết thời gian tiếp tục. Dữ liệu cũ vẫn được lưu; hãy bắt đầu một phiên mới.';
+  test('24 h resume expiry (410) shows fixed Vietnamese copy with Back (D-158)', () => {
+    const detail = 'Black Eye activity unavailable.';
     const s = listeningSubmitOutcome({ attemptId: ID, error: httpError(410, detail) });
-    assert.deepEqual([s.outcome, s.next, s.message], ['expired', 'back', detail]);
+    assert.deepEqual(
+      [s.outcome, s.next, s.message],
+      ['expired', 'back', 'Lượt làm này đã quá 24 giờ nên không nộp được nữa (mã 410). Hãy mở lại bài để làm lượt mới.'],
+    );
+    assert.ok(!s.message.includes('Black Eye') && !s.message.includes('Attempt'));
   });
-  test('other refusals stop retrying with the server message, no full-page error', () => {
-    const s = listeningSubmitOutcome({ attemptId: ID, error: httpError(403, { message: 'Lớp đã lưu trữ.' }) });
-    assert.deepEqual([s.outcome, s.next, s.message], ['unconfirmed_manual', 'manual', 'Lớp đã lưu trữ.']);
+  test('403 refusal stops retrying with fixed Vietnamese copy, no server leak (D-158)', () => {
+    const s = listeningSubmitOutcome({ attemptId: ID, error: httpError(403, { message: 'Black Eye activity unavailable.' }) });
+    assert.deepEqual(
+      [s.outcome, s.next, s.message],
+      ['unconfirmed_manual', 'manual', 'Bạn không còn quyền nộp bài này, ví dụ lớp đã lưu trữ (mã 403). Hãy hỏi giáo viên.'],
+    );
+  });
+  test('D-158 / LISTENING-SUBMIT-COPY-VI-1: fixed Vietnamese submit copy for 404, other 4xx, missing status, and abandoned', () => {
+    assert.equal(
+      LISTENING_ABANDONED_MESSAGE,
+      'Lượt làm này đã bị huỷ nên không nộp được. Hãy mở lại bài để làm lượt mới.',
+    );
+    assert.ok(!/attempt|black eye/i.test(LISTENING_ABANDONED_MESSAGE));
+
+    const s404 = listeningSubmitOutcome({ attemptId: ID, error: httpError(404, 'Attempt not found') });
+    assert.deepEqual(
+      [s404.outcome, s404.next, s404.message],
+      ['unconfirmed_manual', 'manual', 'Không tìm thấy lượt làm này trên máy chủ (mã 404). Hãy mở lại bài từ danh sách.'],
+    );
+
+    const s418 = listeningSubmitOutcome({ attemptId: ID, error: httpError(418, 'Black Eye activity unavailable.') });
+    assert.equal(s418.outcome, 'unconfirmed_manual');
+    assert.equal(s418.next, 'manual');
+    assert.ok(s418.message.includes('mã 418'));
+    assert.ok(!/attempt|black eye/i.test(s418.message));
+
+    const noStatus = listeningSubmitOutcome({ attemptId: ID, reply: {}, reread: { status: 'weird' } });
+    assert.equal(noStatus.outcome, 'unconfirmed_manual');
+    assert.equal(noStatus.next, 'manual');
+    assert.equal(noStatus.message, 'Máy chủ chưa nhận bài nộp. Hãy bấm Thử lại; nếu vẫn lỗi, chụp màn hình gửi giáo viên.');
+    assert.ok(!noStatus.message.includes('NaN'));
+    assert.ok(!noStatus.message.includes('mã'));
+
+    for (const missing of [undefined, null, Number.NaN, '', 0, 1, 500, 999]) {
+      const msg = listeningSubmitCopy(missing);
+      assert.equal(msg, 'Máy chủ chưa nhận bài nộp. Hãy bấm Thử lại; nếu vẫn lỗi, chụp màn hình gửi giáo viên.');
+      assert.ok(!msg.includes('NaN') && !msg.includes('mã'));
+    }
+
+    for (const code of [410, 404, 403, 418, 422]) {
+      assert.ok(!/attempt|black eye/i.test(listeningSubmitCopy(code)));
+    }
   });
   test('never returns the timed-close outcomes Listening does not use', () => {
     const inputs = [

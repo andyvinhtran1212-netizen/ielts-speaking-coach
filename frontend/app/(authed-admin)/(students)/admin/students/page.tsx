@@ -14,11 +14,12 @@ export default async function AdminStudentsPage({ searchParams }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const params = await searchParams;
-  redirectUnderAdminFrameV2('/admin/students', { q: typeof params.q === 'string' ? params.q : undefined });
+  const initialQuery = typeof params.q === 'string' ? params.q : undefined;
+  redirectUnderAdminFrameV2('/admin/students', { q: initialQuery });
   return (
     <aver-admin-chrome active="classes" subsection="students">
       <AdminAccessGate>
-        <AdminStudentsDirectory />
+        <AdminStudentsDirectory initialQuery={initialQuery} />
       </AdminAccessGate>
     </aver-admin-chrome>
   );

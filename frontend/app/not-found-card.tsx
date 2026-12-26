@@ -20,6 +20,8 @@ export default function NotFoundCard({ embedded = false }: { embedded?: boolean 
       <div className={styles.actions}>
         <Link className={styles.primary} href={homeHref}>Về trang chủ</Link>
         <Link className={styles.secondary} href="/grammar">Mở Grammar Wiki</Link>
+        {/* D-353: same destination as error.tsx, without a reference code (a 404 has no error to report). */}
+        <Link className={styles.secondary} href={homeHref === '/home' ? '/help' : '/contact'}>Liên hệ</Link>
       </div>
     </section>
   </Tag>;

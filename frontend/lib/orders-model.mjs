@@ -1,6 +1,11 @@
 // ENROLL-0060 FR-041 (sheet ThanhToan màn 7): "Đơn đăng ký của tôi".
 // Reads G04's `GET /api/enrollment-orders/me` (COURSEACCESS-0055 plan 5.9,
 // #2526): `{items: Order[], next_cursor}`, newest first.
+import { sanitizeLearnerNext } from './safe-next.mjs';
+
+const ORDER_CODE_PREFIX = 'AVER-';
+const ORDER_CODE_LEN = 6;
+const ORDER_CODE_ALPHABET = new Set('23456789ABCDEFGHJKMNPQRSTUVWXYZ');
 
 /** FR-037: the learner-side status labels. */
 export const ORDER_STATUS_LABELS = Object.freeze({
@@ -78,4 +83,53 @@ export function orderDateText(iso) {
   if (typeof iso !== 'string') return null;
   const ms = Date.parse(iso);
   return Number.isFinite(ms) ? VN_DATE.format(new Date(ms)) : null;
+}
+
+/**
+ * Mirrors `backend/services/enrollment_orders.py:normalize_order_code`:
+ * strips whitespace, uppercases, accepts `AVER-` + 6 chars (or `AVER` + 6 chars
+ * normalised to `AVER-` + 6 chars) from `23456789ABCDEFGHJKMNPQRSTUVWXYZ`.
+ */
+export function normalizeOrderCode(raw) {
+  if (typeof raw !== 'string') return null;
+  let text = raw.replace(/\s+/g, '').toUpperCase();
+  if (!text) return null;
+  if (text.startsWith('AVER') && !text.startsWith(ORDER_CODE_PREFIX)) {
+    text = ORDER_CODE_PREFIX + text.slice(4);
+  }
+  if (!text.startsWith(ORDER_CODE_PREFIX)) return null;
+  const body = text.slice(ORDER_CODE_PREFIX.length);
+  if (body.length !== ORDER_CODE_LEN) return null;
+  for (const ch of body) {
+    if (!ORDER_CODE_ALPHABET.has(ch)) return null;
+  }
+  return text;
+}
+
+/** `/account/orders?khong-tim-thay=AVER-XXXXXX` when valid, else `?khong-tim-thay`. */
+export function missingOrderRedirectHref(ordersHref, rawCode) {
+  const base = str(ordersHref) ?? '/account/orders';
+  const code = normalizeOrderCode(rawCode);
+  return code ? `${base}?khong-tim-thay=${encodeURIComponent(code)}` : `${base}?khong-tim-thay`;
+}
+
+/** Parses `?khong-tim-thay` from `window.location.search`. */
+export function parseMissingOrderSearch(search) {
+  if (typeof search !== 'string' || !search) return { present: false, code: null };
+  let params;
+  try {
+    params = new URLSearchParams(search);
+  } catch {
+    return { present: false, code: null };
+  }
+  if (!params.has('khong-tim-thay')) return { present: false, code: null };
+  return { present: true, code: normalizeOrderCode(params.get('khong-tim-thay')) };
+}
+
+/** `/login?next=%2Fenroll%2FAVER-XXXXXX` via `sanitizeLearnerNext`, or `/login`. */
+export function switchAccountLoginHref(rawCode) {
+  const code = normalizeOrderCode(rawCode);
+  if (!code) return '/login';
+  const next = sanitizeLearnerNext(`/enroll/${encodeURIComponent(code)}`);
+  return next ? `/login?next=${encodeURIComponent(next)}` : '/login';
 }

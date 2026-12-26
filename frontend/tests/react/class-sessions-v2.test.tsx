@@ -1,29 +1,14 @@
 // LEARNERCORE-0063 amendment 6 (G07-T30c): "Buổi học và tài liệu lớp" at
-// /course/class (`class-sessions-v2.tsx`) and its flag gate (`class-gate.tsx`).
+// /course/class (`class-sessions-v2.tsx`). Its flag gate and frame: course-frame-517.test.tsx.
 // Cases from plan.md "T30c" and the HOLD patch for FR-119/FR-124.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Activity } from 'react';
 
 import { ClassSessionsV2 } from '@/app/(authed-my-class)/course/class/class-sessions-v2';
-import { documentNavigation } from '@/lib/tree-replace';
 
-const replace = vi.fn();
 const push = vi.fn();
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push, replace }) }));
-vi.mock('next/dynamic', () => ({
-  default: () => function Loaded({ accountId }: { accountId: string }) {
-    return <div data-testid="v2">{accountId}</div>;
-  },
-}));
-const auth = vi.hoisted(() => ({ status: 'signed-in', user: { id: 'learner-1' } as { id: string } | null }));
-vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth }));
-const profiles = vi.hoisted(() => ({ value: null as Record<string, unknown> | null, listeners: new Set<() => void>() }));
-vi.mock('@/lib/auth/auth-me-single-flight.mjs', () => ({
-  // A fresh copy on every call, like the real store (`clonePayload`).
-  getAuthMeProfile: (id: string) => (profiles.value && profiles.value.id === id ? { ...profiles.value } : null),
-  subscribeAuthMeProfile: (fn: () => void) => { profiles.listeners.add(fn); return () => profiles.listeners.delete(fn); },
-}));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 
 const NOW = Date.parse('2026-11-23T03:00:00Z'); // 10:00 in Vietnam
 
@@ -102,12 +87,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
-  replace.mockReset();
   push.mockReset();
-  profiles.value = null;
-  auth.status = 'signed-in';
   vi.restoreAllMocks();
-  auth.user = { id: 'learner-1' };
 });
 
 it('stops checking for the Markdown renderer when the lesson closes (FR-121)', async () => {
@@ -346,68 +327,26 @@ it('the three Lộ trình cards, the class card current', async () => {
   expect(screen.queryByText(/thẻ bên cạnh/)).toBeNull();
 });
 
-// ── gate ──────────────────────────────────────────────────────────────────────
+// CLASS-OPEN-ERROR-COPY-1 (D-365): a failed open shows learner copy, never the
+// raw error; an aborted open shows nothing and the button works again.
+const OPEN_FAILURES: Array<[string, () => unknown, string | null]> = [
+  ['network', () => new TypeError('Failed to fetch'),
+    'Không mở được bài: Không kết nối được máy chủ. Bạn kiểm tra mạng rồi thử lại nhé.'],
+  ['502', () => Object.assign(new Error('HTTP 502'), { status: 502 }),
+    'Không mở được bài: Máy chủ đang gặp sự cố, bạn thử lại sau ít phút.'],
+  ['abort', () => new DOMException('The operation was aborted.', 'AbortError'), null],
+];
 
-it('gate: flag off replaces the URL with /my-class and makes no class request', async () => {
-  const { ClassGate } = await import('@/app/(authed-my-class)/course/class/class-gate');
-  get = vi.fn();
-  Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith: get } });
-  profiles.value = { id: 'learner-1', learner_v2_enabled: false };
-  render(<ClassGate />);
-  await waitFor(() => expect(replace).toHaveBeenCalledWith('/my-class'));
-  expect(screen.queryByTestId('v2')).toBeNull();
-  expect(get).not.toHaveBeenCalled();
-});
-
-it('gate: waits for the profile, then flag on mounts the page for that account', async () => {
-  const { ClassGate } = await import('@/app/(authed-my-class)/course/class/class-gate');
-  render(<ClassGate />);
-  expect(screen.queryByTestId('v2')).toBeNull();
-  expect(replace).not.toHaveBeenCalled();
-  act(() => {
-    profiles.value = { id: 'learner-1', learner_v2_enabled: true };
-    profiles.listeners.forEach((fn) => fn());
-  });
-  expect((await screen.findByTestId('v2')).textContent).toBe('learner-1');
-  expect(replace).not.toHaveBeenCalled();
-});
-
-it('gate: another account\'s enabled profile is not accepted', async () => {
-  const { ClassGate } = await import('@/app/(authed-my-class)/course/class/class-gate');
-  profiles.value = { id: 'other', learner_v2_enabled: true };
-  render(<ClassGate />);
-  expect(screen.queryByTestId('v2')).toBeNull();
-});
-
-
-it('gate: a direct signed-out visit replaces the whole document with login', async () => {
-  const docReplace = vi.spyOn(documentNavigation, 'replace').mockImplementation(() => {});
-  const { ClassGate } = await import('@/app/(authed-my-class)/course/class/class-gate');
-  auth.status = 'signed-out';
-  auth.user = null;
-  render(<ClassGate />);
-
-  expect(docReplace).toHaveBeenCalledExactlyOnceWith('/login');
-  expect(screen.queryByTestId('v2')).toBeNull();
-  expect(replace).not.toHaveBeenCalled();
-});
-
-it('gate: a cross-tab sign-out clears the open class page and replaces it with login', async () => {
-  const docReplace = vi.spyOn(documentNavigation, 'replace').mockImplementation(() => {});
-  const { ClassGate } = await import('@/app/(authed-my-class)/course/class/class-gate');
-  profiles.value = { id: 'learner-1', learner_v2_enabled: true };
-  const view = render(<ClassGate />);
-  expect((await screen.findByTestId('v2')).textContent).toBe('learner-1');
-
-  auth.status = 'initial-loading';
-  auth.user = null;
-  view.rerender(<ClassGate />);
-  expect(screen.getByRole('status')).toBeTruthy();
-  expect(docReplace).not.toHaveBeenCalled();
-
-  auth.status = 'signed-out';
-  view.rerender(<ClassGate />);
-  expect(docReplace).toHaveBeenCalledExactlyOnceWith('/login');
-  expect(screen.queryByTestId('v2')).toBeNull();
-  expect(replace).not.toHaveBeenCalled();
+it.each(OPEN_FAILURES)('session homework: a %s failure on open gives learner copy and frees the button', async (_name, error, toast) => {
+  mount(classMe(), assigned([work('i1', 'L2')]));
+  const block = await screen.findByRole('region', { name: 'Bài tập về nhà của buổi' });
+  post.mockImplementation(async () => { throw error(); });
+  fireEvent.click(within(block).getByRole('button', { name: 'Làm bài' }));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  const button = await within(block).findByRole('button', { name: 'Làm bài' });
+  await waitFor(() => expect(button.getAttribute('aria-disabled')).not.toBe('true'));
+  if (toast) expect(window.showToast).toHaveBeenCalledWith(toast, 'error', { timeout: 6000 });
+  else expect(window.showToast).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
 });

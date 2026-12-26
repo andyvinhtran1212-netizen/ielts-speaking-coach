@@ -343,13 +343,13 @@ def test_edit_answer_and_solution(monkeypatch):
     ex, c, t = _edit_ctx()
     stub = _EditStub(ex, c, t)
     out = _patch(monkeypatch, ex["id"], 1,
-                 {"answer": "Z", "solution": "vì trong script nói Z", "alternatives": ["z"]}, stub)
+                 {"answer": "C", "solution": "vì trong script nói C", "alternatives": ["c"]}, stub)
     assert "answer" in out["changed"] and "solution" in out["changed"]
     # payload written back with the new answer + notes + solutions.why_correct
     ans1 = next(a for a in stub.updated_payload["answers"] if int(str(a["q_num"])) == 1)
-    assert ans1["answer"] == "Z" and ans1["notes"] == "vì trong script nói Z"
-    assert stub.updated_payload["solutions"]["1"]["why_correct"] == "vì trong script nói Z"
-    assert stub.updated_payload["solutions"]["1"]["answer"] == "Z"
+    assert ans1["answer"] == "C" and ans1["notes"] == "vì trong script nói C"
+    assert stub.updated_payload["solutions"]["1"]["why_correct"] == "vì trong script nói C"
+    assert stub.updated_payload["solutions"]["1"]["answer"] == "C"
     assert out["updated_at"] == stub.last_update["updated_at"]
 
 
@@ -495,7 +495,7 @@ def test_edit_accepts_matching_version_token(monkeypatch):
     ex, c, t = _edit_ctx()
     stub = _EditStub(ex, c, t)
     out = _patch(monkeypatch, ex["id"], 1, {
-        "answer": "Z",
+        "answer": "C",
         "expected_updated_at": ex["updated_at"],
     }, stub)
     assert out["question"]["exercise_updated_at"] == out["updated_at"]
@@ -506,7 +506,7 @@ def test_edit_matching_token_but_unconfirmed_write_is_conflict(monkeypatch):
     stub = _EditNoWriteStub(ex, c, t)
     with pytest.raises(HTTPException) as err:
         _patch(monkeypatch, ex["id"], 1, {
-            "answer": "Z", "expected_updated_at": ex["updated_at"],
+            "answer": "C", "expected_updated_at": ex["updated_at"],
         }, stub)
     assert err.value.status_code == 409
 
@@ -802,9 +802,11 @@ def test_matching_editor_reads_and_persists_shared_option_bank(monkeypatch):
     assert hydrated["all_questions"][0]["options"] == canonical_bank
 
     stub = _EditStub(ex, c, t)
-    replacement = [{"letter": "A", "text": "First"}, {"letter": "B", "text": "Second"}]
+    # Q1-Q5 in MATCH carry answers C, F, A, E, B; trimming unused distractor G keeps all 5 selectable.
+    replacement = [{"letter": ch, "text": f"Room {ch}"} for ch in "ABCDEF"]
     out = _patch(monkeypatch, ex["id"], hydrated["all_questions"][0]["q_num"], {"options": replacement}, stub)
     assert stub.updated_payload["metadata"]["match_options"] == replacement
+    assert stub.updated_payload["metadata"]["letter_options"] == list("ABCDEF")
     assert out["question"]["options"] == replacement
 
 
@@ -926,5 +928,147 @@ def test_existing_map_drill_fixture_has_no_map_findings():
 
 
 def test_map_issue_codes_backfill_as_structural():
-    saved = [{"code": "map_leaks_answer"}, {"code": "map_raster_unchecked"}]
+    saved = [{"code": "map_leaks_answer"}, {"code": "map_raster_unchecked"}, {"code": "answer_not_in_options"}]
     assert {i["source"] for i in audit.with_issue_sources(saved)} == {"structural"}
+
+
+# ── LISTENING-ANSWER-IN-OPTIONS-1 (D-243) ───────────────────────────────────
+
+def test_structural_checks_flags_answer_not_in_options_and_skips_gapfill_or_hetblock():
+    # MCQ answer/alternative outside A/B/C -> answer_not_in_options error.
+    t, c, e = _rows("MCQ")
+    e[0]["payload"]["answers"][0]["answer"] = "F"
+    e[0]["payload"]["answers"][1]["alternatives"] = ["Z"]
+    issues = [i for i in audit.structural_checks(audit.hydrate_test(t, c, e))
+              if i["code"] == "answer_not_in_options"]
+    assert [(i["q_num"], i["severity"], i["dimension"], i["source"]) for i in issues] == [
+        (1, "error", "question", "structural"),
+        (2, "error", "question", "structural"),
+    ]
+
+    # Matching (A-G) with answer H, mcq_multi (A-E) with "B, Z", and plan_label (A-H) with "I".
+    tm, cm, em = _rows("MATCH")
+    em[0]["payload"]["answers"][0]["answer"] = "H"
+    assert [i["q_num"] for i in audit.structural_checks(audit.hydrate_test(tm, cm, em))
+            if i["code"] == "answer_not_in_options"] == [1]
+
+    tmm, cmm, emm = _rows("MCQM")
+    emm[0]["payload"]["answers"][0]["answer"] = "B, Z"
+    assert [i["q_num"] for i in audit.structural_checks(audit.hydrate_test(tmm, cmm, emm))
+            if i["code"] == "answer_not_in_options"] == [1]
+
+    plan_bad = _plan_payload(map_svg=_CLEAN_PLAN_SVG)
+    plan_bad["answers"][0]["answer"] = "I"
+    assert [i["q_num"] for i in audit.structural_checks(_plan_hydrate(plan_bad))
+            if i["code"] == "answer_not_in_options"] == [16]
+
+    # Gap-fill (FORM) and het-block short-answer carry no option letters -> 0 answer_not_in_options.
+    hf, _ = _hydrate("FORM")
+    assert not [i for i in audit.structural_checks(hf) if i["code"] == "answer_not_in_options"]
+
+
+def test_patch_rejects_out_of_options_answer_alternatives_or_options_without_db_write(monkeypatch):
+    # 1. MCQ answer / alternatives outside A/B/C -> 422 naming Q1, DB untouched.
+    ex, c, t = _edit_ctx("MCQ")
+    original = copy.deepcopy(ex["payload"])
+    stub = _EditStub(ex, c, t)
+    for bad_patch in (
+        {"answer": "F"},
+        {"answer": "CD"},
+        {"answer": "   "},
+        {"alternatives": ["Z"]},
+        {"options": [{"letter": "A", "text": "only A"}, {"letter": "C", "text": "only C"}]},  # Q1 answer is B
+    ):
+        with pytest.raises(HTTPException) as err:
+            _patch(monkeypatch, ex["id"], 1, bad_patch, stub)
+        assert err.value.status_code == 422
+        assert "1" in str(err.value.detail)
+        assert stub.last_update is None
+        assert ex["payload"] == original
+
+
+def test_patch_shared_bank_validates_all_questions_in_block_and_lists_offending_qnums(monkeypatch):
+    ex, c, t = _edit_ctx("MATCH")  # Q1..Q5 answers are C, F, A, E, B
+    original = copy.deepcopy(ex["payload"])
+    stub = _EditStub(ex, c, t)
+    with pytest.raises(HTTPException) as err:
+        _patch(
+            monkeypatch,
+            ex["id"],
+            3,  # Q3 itself is "A" (valid in A/B), but Q1=C, Q2=F, Q4=E break!
+            {"options": [{"letter": "A", "text": "First"}, {"letter": "B", "text": "Second"}]},
+            stub,
+        )
+    assert err.value.status_code == 422
+    assert "[1, 2, 4]" in str(err.value.detail)
+    assert stub.last_update is None
+    assert ex["payload"] == original
+
+
+def test_patch_prompt_on_already_mismatched_question_still_succeeds_200(monkeypatch):
+    ex, c, t = _edit_ctx("MCQ")
+    ex["payload"]["answers"][0]["answer"] = "Z"  # pre-existing broken answer in DB
+    stub = _EditStub(ex, c, t)
+    out = _patch(monkeypatch, ex["id"], 1, {"prompt": "Updated prompt text?"}, stub)
+    assert "prompt" in out["changed"]
+    assert stub.updated_payload["questions"][0]["prompt"] == "Updated prompt text?"
+    assert any(i["code"] == "answer_not_in_options" and i["q_num"] == 1 for i in out["issues"])
+    assert out["ok"] is False
+
+
+def _relabel(options):
+    """Re-key an option list the way import_cambridge_canonical_qa.py persists it."""
+    return [{"label": o["letter"], "text": o.get("text", "")} for o in options]
+
+
+def test_structural_checks_flags_out_of_options_answer_on_label_keyed_cambridge_options():
+    # Per-question MCQ options keyed by `label` (Cambridge importer shape).
+    t, c, e = _rows("MCQ")
+    for q in e[0]["payload"]["questions"]:
+        if q.get("options"):
+            q["options"] = _relabel(q["options"])
+    clean = audit.structural_checks(audit.hydrate_test(t, c, copy.deepcopy(e)))
+    assert not [i for i in clean if i["code"] == "answer_not_in_options"]
+    e[0]["payload"]["answers"][0]["answer"] = "F"
+    assert [i["q_num"] for i in audit.structural_checks(audit.hydrate_test(t, c, e))
+            if i["code"] == "answer_not_in_options"] == [1]
+
+    # Shared bank in metadata.match_options keyed by `label`.
+    tm, cm, em = _rows("MATCH")
+    meta = em[0]["payload"]["metadata"]
+    meta["match_options"] = _relabel(meta["match_options"])
+    meta.pop("letter_options", None)
+    clean = audit.structural_checks(audit.hydrate_test(tm, cm, copy.deepcopy(em)))
+    assert not [i for i in clean if i["code"] == "answer_not_in_options"]
+    em[0]["payload"]["answers"][0]["answer"] = "H"
+    assert [i["q_num"] for i in audit.structural_checks(audit.hydrate_test(tm, cm, em))
+            if i["code"] == "answer_not_in_options"] == [1]
+
+
+def test_structural_checks_accepts_parenthesized_multi_select_answer():
+    t, c, e = _rows("MCQM")
+    e[0]["payload"]["answers"][0]["answer"] = "(B, E)"
+    assert not [i for i in audit.structural_checks(audit.hydrate_test(t, c, copy.deepcopy(e)))
+                if i["code"] == "answer_not_in_options"]
+    e[0]["payload"]["answers"][0]["answer"] = "(B, Z)"
+    assert [i["q_num"] for i in audit.structural_checks(audit.hydrate_test(t, c, e))
+            if i["code"] == "answer_not_in_options"] == [1]
+
+
+def test_patch_accepts_parenthesized_multi_select_answer_and_rejects_bad_letter(monkeypatch):
+    ex, c, t = _edit_ctx("MCQM")
+    q_num = int(str(ex["payload"]["answers"][0]["q_num"]))
+    stub = _EditStub(ex, c, t)
+    out = _patch(monkeypatch, ex["id"], q_num, {"answer": "(B, E)"}, stub)
+    assert "answer" in out["changed"]
+    saved = next(a for a in stub.updated_payload["answers"] if int(str(a["q_num"])) == q_num)
+    assert saved["answer"] == "(B, E)"
+
+    ex, c, t = _edit_ctx("MCQM")
+    original = copy.deepcopy(ex["payload"])
+    stub = _EditStub(ex, c, t)
+    with pytest.raises(HTTPException) as err:
+        _patch(monkeypatch, ex["id"], q_num, {"answer": "(B, Z)"}, stub)
+    assert err.value.status_code == 422
+    assert stub.last_update is None
+    assert ex["payload"] == original

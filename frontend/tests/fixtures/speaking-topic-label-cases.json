@@ -1,0 +1,16 @@
+{
+  "_comment": "SPK-FULLTEST-TOPIC-JOIN-1 (D-348): shared input/output cases for frontend/lib/speaking-topic-label.mjs topicLabel and backend/services/speaking_topic_label.py topic_label. null input means a missing topic.",
+  "cases": [
+    { "in": "A|||A|||B", "out": "A · B" },
+    { "in": "Custom questions|||X", "out": "Câu hỏi tự soạn · X" },
+    { "in": " A ||| |||B ", "out": "A · B" },
+    { "in": "B|||A|||B", "out": "B · A" },
+    { "in": "|||", "out": "" },
+    { "in": "Custom questions", "out": "Câu hỏi tự soạn" },
+    { "in": "custom questions", "out": "custom questions" },
+    { "in": "Describe a place you like to relax", "out": "Describe a place you like to relax" },
+    { "in": "toString", "out": "toString" },
+    { "in": "—", "out": "—" },
+    { "in": null, "out": "" }
+  ]
+}

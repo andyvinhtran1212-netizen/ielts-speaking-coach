@@ -3,7 +3,7 @@
 .acs-back { width: fit-content; }
 .acs-tabs { width: fit-content; padding: 4px; border: 1px solid var(--av-border-default); border-radius: var(--av-radius-lg); background: var(--av-surface-sunken); display: flex; gap: 4px; }
 .acs-tabs button { min-height: 40px; padding: 0 var(--av-space-4); border: 1px solid transparent; border-radius: calc(var(--av-radius-lg) - 4px); background: transparent; color: var(--av-text-secondary); font: inherit; font-size: var(--av-fs-sm); font-weight: var(--av-fw-semibold); cursor: pointer; }
-.acs-tabs button.is-active { border-color: var(--av-border-default); background: var(--av-surface-card); color: var(--av-brand-teal-800); box-shadow: var(--av-shadow-sm); }
+.acs-tabs button.is-active { border-color: var(--av-border-default); background: var(--av-surface-card); color: var(--av-primary); box-shadow: var(--av-shadow-sm); }
 .acs-tabs button:disabled { cursor: not-allowed; opacity: .45; }
 .acs-tabs button:focus-visible { outline: 2px solid var(--av-border-focus); outline-offset: 2px; }
 
@@ -40,6 +40,9 @@
 .acs-tally-list > article[data-status='missing'] > i,
 .acs-tally-list > article[data-status='pending'] > i { background: var(--av-warning); }
 .acs-tally-list > article[data-status='no-account'] > i { background: var(--av-text-faint); }
+.acs-tally-list > article[data-status='left'] > i { background: var(--av-border-strong); }
+.acs-left-chip { display: inline-flex; align-items: center; width: fit-content; padding: 2px var(--av-space-2); border-radius: var(--av-radius-pill); background: var(--av-surface-sunken); border: 1px solid var(--av-border-default); color: var(--av-text-secondary); font-size: var(--av-fs-xs); font-weight: var(--av-fw-semibold); }
+.acs-outcomes article[data-kind='left'] { border-left-color: var(--av-border-strong); }
 .acs-tally-list > article.has-flag > i { background: var(--av-error); }
 .acs-tally-list > article.has-flag.is-medium > i { background: var(--av-warning); }
 .acs-tally-list > article > div:nth-child(2) { min-width: 0; display: flex; flex-direction: column; gap: 4px; }

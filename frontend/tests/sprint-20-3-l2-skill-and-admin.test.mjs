@@ -127,10 +127,8 @@ describe('Sprint 20.3 — aver-admin chrome ships a Reading section', () => {
 });
 
 
-describe('Sprint 20.3 — Reading tab still unlocked in student chrome', () => {
-  const js = read('frontend/js/components/aver-chrome.js');
-  test('Reading remains an active nav link (Sprint 20.2 unlock preserved)', () => {
-    assert.match(js, /href="\/reading\/vocab"\s+data-tab="reading">Reading<\/a>/);
-    assert.ok(!/<span class="locked"[^>]*>Reading<\/span>/.test(js));
-  });
-});
+// TESTPOLICY-0057 / READING-ENTRY-TEST-1 (D-221): retired stale `aver-chrome.js`
+// source-reading regex asserting `href="/reading/vocab" data-tab="reading">Reading</a>`.
+// Real `<aver-chrome>` Shadow DOM assertions for the unlocked Reading nav link
+// (`/reading/test`, 0 `.locked` spans) live in
+// `frontend/tests/react/chrome-active-tab.test.tsx`.

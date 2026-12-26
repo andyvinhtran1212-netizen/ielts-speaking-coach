@@ -27,6 +27,7 @@ import unicodedata
 from typing import Any
 
 from . import listening_convert as lc
+from .listening_fulltest_import import answer_outside_options, option_letters_for_question
 
 DIMENSIONS = ("structure", "question", "script", "solution", "timeline", "audio")
 
@@ -35,9 +36,9 @@ DIMENSIONS = ("structure", "question", "script", "solution", "timeline", "audio"
 # presents an old structural finding as an LLM opinion (or vice versa).
 STRUCTURAL_ISSUE_CODES = {
     "no_questions", "gap", "duplicate_qnum", "bad_qnum", "unknown_template",
-    "no_answer", "no_options", "no_match_options", "no_map_image", "no_window",
-    "bad_window", "no_transcript", "band_conversion", "no_audio", "window_past_end",
-    "map_leaks_answer", "map_raster_unchecked",
+    "no_answer", "no_options", "no_match_options", "answer_not_in_options",
+    "no_map_image", "no_window", "bad_window", "no_transcript", "band_conversion",
+    "no_audio", "window_past_end", "map_leaks_answer", "map_raster_unchecked",
 }
 
 # Known template_kinds a persisted exercise may carry (from the importer map),
@@ -288,6 +289,25 @@ def structural_checks(h: dict) -> list[dict]:
         if tk in ("matching", "mcq_multi") and not meta.get("match_options"):
             issues.append(_issue("question", "error", "no_match_options",
                                  f"{tk} thiếu metadata.match_options.", q_num=n))
+        q_opts = None if tk in ("matching", "mcq_multi") else q.get("options")
+        valid_letters = option_letters_for_question(options=q_opts, metadata=meta)
+        if valid_letters:
+            outside = answer_outside_options(
+                q.get("answer"),
+                q.get("alternatives"),
+                options=q_opts,
+                metadata=meta,
+            )
+            if outside:
+                choices_str = "/".join(valid_letters)
+                bad_str = ", ".join(f'"{v}"' for v in outside)
+                issues.append(_issue(
+                    "question",
+                    "error",
+                    "answer_not_in_options",
+                    f"Đáp án {bad_str} không có trong lựa chọn {choices_str}.",
+                    q_num=n,
+                ))
         if tk == "plan_label" and not (q.get("map_svg") or q.get("map_image")):
             issues.append(_issue("question", "error", "no_map_image",
                                  "Câu bản đồ chưa có map_svg / map image.", q_num=n))

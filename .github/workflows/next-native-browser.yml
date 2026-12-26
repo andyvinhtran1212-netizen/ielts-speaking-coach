@@ -20,11 +20,16 @@ on:
 permissions:
   contents: read
 
-# PR runs cancel the same PR's older run; push, schedule and dispatch runs get
-# a group per run_id, so a staging/main SHA the promotion gate needs is never
-# cancelled when two merges land close together (CR nit 1 on #2630).
+# A new push or a base-branch merge on a PR cancels that PR's older run.
+# Pushes to staging share one group and are not cancelled while running: GitHub
+# keeps the running run and the newest waiting one and drops the ones between.
+# So only the tip of a merge window is sure to have a full run, and a release
+# cut must be that tip; the promotion gate refuses a SHA whose run was dropped.
+# Do not re-run an older staging run while a newer push is waiting: the re-run
+# takes the waiting slot. Pushes to main, schedule and dispatch runs get a
+# group per run_id and are never dropped.
 concurrency:
-  group: next-native-browser-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  group: next-native-browser-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref == 'refs/heads/staging' && 'push-staging' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # A verifier that misses one of its mocked requests must fail locally; it must
@@ -53,13 +58,15 @@ jobs:
   # failure here run every heavy step (fail closed).
   changes:
     name: Changed paths (Next-native gate)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
     outputs:
       run_tests: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.run_tests }}
+      run_browser: ${{ github.event_name != 'pull_request' && 'true' || (steps.filter.outputs.run_tests == 'false' && 'false') || (steps.filter_browser.outputs.non_backend == 'false' && steps.filter_browser_data.outputs.backend_data == 'false' && 'false') || 'true' }}
+      admin_pairs: ${{ steps.filter_admin_pairs.outputs.admin_pairs }}
     steps:
       # On pull_request the action lists the PR files through the API (renames
       # count both old and new path), so no checkout is needed.
@@ -679,6 +686,9 @@ jobs:
               - 'frontend/tooling/verify-admin-class-submissions-flow.mjs'
               - 'frontend/tooling/verify-admin-class-student-work-flow.mjs'
               - 'frontend/tooling/verify-admin-students-flow.mjs'
+              - 'frontend/app/(authed-admin)/(enrollments)/**'
+              - 'frontend/public/css/admin-enrollments-next.css'
+              - 'frontend/tooling/verify-admin-enrollments-mobile-flow.mjs'
               - 'frontend/tooling/verify-write-flows.mjs'
               - 'frontend/tooling/write-flow-core.mjs'
               - 'frontend/tooling/write-flows/**'
@@ -740,19 +750,59 @@ jobs:
               - 'frontend/tests/**'
               - 'backend/**'
 
+      # D-407: skip the mock-fixture browser regression on PRs whose only
+      # changes are under backend/ (plus generated frontend/types/api.d.ts),
+      # unless they touch backend data files actually read by browser verifiers.
+      - name: Check for non-backend browser changes
+        id: filter_browser
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          predicate-quantifier: every
+          filters: |
+            non_backend:
+              - '!backend/**'
+              - '!frontend/types/api.d.ts'
+
+      - name: Check for backend data read by browser verifiers
+        id: filter_browser_data
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          predicate-quantifier: some
+          filters: |
+            backend_data:
+              - 'backend/content/**'
+              - 'backend/services/grammar_quiz_reviewed_sources.json'
+
+      # D-529: the admin route-group step walks all page pairs on a PR only when
+      # an (authed-admin) layout or the verifier itself changes. `[(]` keeps the
+      # parentheses literal for picomatch.
+      - name: Check for admin route-group layout changes
+        id: filter_admin_pairs
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          predicate-quantifier: some
+          filters: |
+            admin_pairs:
+              - 'frontend/app/[(]authed-admin[)]/**/layout.tsx'
+              - 'frontend/tooling/verify-admin-route-group-flow.mjs'
+
       - name: Report
         env:
           EVENT: ${{ github.event_name }}
           RUN: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.run_tests }}
+          RUN_BROWSER: ${{ github.event_name != 'pull_request' && 'true' || (steps.filter.outputs.run_tests == 'false' && 'false') || (steps.filter_browser.outputs.non_backend == 'false' && steps.filter_browser_data.outputs.backend_data == 'false' && 'false') || 'true' }}
         run: |
-          echo "event=$EVENT run_tests=${RUN:-<empty, heavy steps run>}"
+          echo "event=$EVENT run_tests=${RUN:-<empty, heavy steps run>} run_browser=${RUN_BROWSER:-<empty, heavy steps run>}"
 
   browser-regression:
     name: Next-native browser regression
-    runs-on: ubuntu-24.04
-    # 45: the ADMINGROUP-0077 route-group flow visits every ordered pair of
-    # (authed-admin) pages; after T007 it alone takes ~12 min and the job ran
-    # past 30 (570be010).
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    # 45: in `full` mode the ADMINGROUP-0077 route-group flow visits every
+    # ordered pair of (authed-admin) pages; that alone takes ~12 min and the job
+    # ran past 30 (570be010). Only PRs without a layout change walk `core` (D-529).
     timeout-minutes: 45
     # Job LUÔN chạy và luôn báo check (check bắt buộc của staging): skip ở mức job
     # thì GitHub báo «skipped»; ở đây PR ngoài danh sách chỉ chạy bước báo bỏ qua
@@ -762,7 +812,7 @@ jobs:
     if: ${{ !cancelled() }}
     env:
       # 'true' unless this is a PR that touches none of the `changes` globs.
-      RUN_BROWSER: ${{ (github.event_name != 'pull_request' || needs.changes.outputs.run_tests != 'false') }}
+      RUN_BROWSER: ${{ (github.event_name != 'pull_request' || needs.changes.outputs.run_browser != 'false') }}
     defaults:
       run:
         working-directory: frontend
@@ -1241,6 +1291,12 @@ jobs:
       # never duplicates the base sheets (FR-005 leftovers are reported).
       - name: Kiểm thí điểm route group admin (ADMINGROUP-0077)
         if: env.RUN_BROWSER == 'true'
+        env:
+          # `core` only on a PR whose `admin_pairs` filter is exactly 'false'.
+          # Everything else walks every ordered pair (`full`): staging and main
+          # pushes, so the SHA to be promoted has its own 812/812 log; nightly;
+          # manual runs; and a PR whose filter is broken or empty.
+          ADMIN_ROUTE_GROUP_PAIRS: ${{ github.event_name == 'pull_request' && needs.changes.outputs.admin_pairs == 'false' && 'core' || 'full' }}
         run: node tooling/verify-admin-route-group-flow.mjs "http://localhost:$TEST_PORT"
 
       - name: Kiểm luồng Admin Reading Attempts native + rollback
@@ -1578,6 +1634,14 @@ jobs:
         if: env.RUN_BROWSER == 'true'
         run: node tooling/verify-admin-students-flow.mjs "http://localhost:$TEST_PORT"
 
+      # ADMIN-SALES-MOBILE-390-1 (D-301): Andy sells from a phone. At 390 px the
+      # order list is cards, the actions sit in a fixed bottom bar that never
+      # covers the detail end or a dialog, the received-total box keeps its
+      # number through the 2-step code prompt, and 1280 stays the table.
+      - name: Kiểm Admin Đơn đăng ký trên điện thoại 390
+        if: env.RUN_BROWSER == 'true'
+        run: node tooling/verify-admin-enrollments-mobile-flow.mjs "http://localhost:$TEST_PORT"
+
       # CỔNG ĐƯỜNG-GHI. Bổ sung cho bước trên chứ không thay thế: bước kia
       # kiểm MỘT luồng đi hết đường (bấm → gửi → điều hướng), bước này kiểm
       # MỌI request ghi mà trang phát ra và đòi chúng đã được KHAI BÁO TRƯỚC.
@@ -1662,14 +1726,16 @@ jobs:
             /tmp/dictation-versioned-browser.json \
             /tmp/grammar-managed-quiz-browser.json \
             /tmp/grammar-quiz-history-browser.json \
-            /tmp/admin-grammar-revision-browser.json
+            /tmp/admin-grammar-revision-browser.json \
+            /tmp/grammar-navigation-home-key.png
           node tooling/scan-artifact-secrets.mjs \
             /tmp/next-native-browser.log \
             /tmp/next-native-fixture-api.log \
             /tmp/dictation-versioned-browser.json \
             /tmp/grammar-managed-quiz-browser.json \
             /tmp/grammar-quiz-history-browser.json \
-            /tmp/admin-grammar-revision-browser.json
+            /tmp/admin-grammar-revision-browser.json \
+            /tmp/grammar-navigation-home-key.png
 
       - name: Nộp log server khi lỗi
         if: ${{ failure() && steps.native_log_artifact_guard.outcome == 'success' && env.RUN_BROWSER == 'true' }}
@@ -1683,6 +1749,7 @@ jobs:
             /tmp/grammar-managed-quiz-browser.json
             /tmp/grammar-quiz-history-browser.json
             /tmp/admin-grammar-revision-browser.json
+            /tmp/grammar-navigation-home-key.png
 
       - name: Dừng Next
         if: ${{ always() && env.RUN_BROWSER == 'true' }}
@@ -1701,11 +1768,11 @@ jobs:
   # on 3211 and stubs every API call, so no fixture API is needed.
   reading-native-layout:
     name: Reading-native layout (FR-018)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 15
     # Không bắt buộc: skip ở mức job khi PR không chạm danh sách (`changes`).
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.run_tests != 'false') }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.run_browser != 'false') }}
     defaults:
       run:
         working-directory: frontend

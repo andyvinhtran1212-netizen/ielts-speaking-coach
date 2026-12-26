@@ -38,7 +38,7 @@ export type RestoreDraft = { student: Student; reactivateAccount: boolean; error
 
 export type StudentView = 'active' | 'archived';
 
-export type Banner = null | { kind: 'success' | 'error'; text: string };
+export type Banner = null | { kind: 'success' | 'warning' | 'error'; text: string };
 
 export type ProfileState = {
   id: string;

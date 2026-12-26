@@ -155,7 +155,7 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
     const { container } = render(<ListeningTestsBehavior />);
     const alert = await screen.findByRole('alert');
 
-    expect(alert.textContent).toBe('Không tải được danh sách bài thi.');
+    expect(alert.textContent).toBe('Không tải được danh sách Full test. Vui lòng thử lại. Thử lại');
     expect(window.api.getWith).toHaveBeenCalledTimes(20);
     expect(container.querySelector('#lt-grid')).toBeNull();
   });

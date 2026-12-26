@@ -5,13 +5,21 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { EnrollPage } from '@/app/(public-commerce)/courses/[slug]/enroll/enroll-page';
+import { COURSE_ROW_LABELS, ORDERS_PAUSED_LABEL, courseRowLabel } from '@/lib/commerce-model.mjs';
 import type { CourseDetail } from '@/lib/commerce-types';
 
 import openCourse from '../fixtures/commerce/course-detail-open.json';
 
-const auth = vi.hoisted(() => ({ status: 'signed-in' as 'signed-in' | 'signed-out' | 'initial-loading', id: 'learner-a', email: 'a@example.test' }));
+const auth = vi.hoisted(() => ({
+  status: 'signed-in' as 'signed-in' | 'signed-out' | 'initial-loading', id: 'learner-a', email: 'a@example.test',
+  signOut: (async () => undefined) as () => Promise<void>,
+}));
 vi.mock('@/lib/auth/auth-provider', () => ({
-  useAuth: () => ({ status: auth.status, user: auth.status === 'signed-in' ? { id: auth.id, email: auth.email } : null }),
+  useAuth: () => ({
+    status: auth.status,
+    user: auth.status === 'signed-in' ? { id: auth.id, email: auth.email } : null,
+    signOut: () => auth.signOut(),
+  }),
 }));
 vi.mock('@/lib/auth-api', () => ({ getCurrentUser: async () => ({ display_name: 'Học viên Giả' }) }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
@@ -36,6 +44,7 @@ function apiError(status: number, error_code: string) {
 beforeEach(() => {
   auth.status = 'signed-in';
   auth.id = 'learner-a';
+  auth.signOut = async () => undefined;
   viewerAnswer = viewer({});
   posts = [];
   postAnswer = async () => ({ order: { order_code: 'AVER-K7QM2X' } });
@@ -106,6 +115,75 @@ it('two quick clicks make one request; the order page opens at /enroll/<order_co
   expect(replace).toHaveBeenCalledWith('/enroll/AVER-K7QM2X');
 });
 
+it('ORDER-SOURCE-UTM-1: emits enroll_order_created only on HTTP 201 (not 200 replay/existing_open or unknown status)', async () => {
+  localStorage.setItem('aver.ft', JSON.stringify({
+    utm: { utm_source: 'facebook', utm_campaign: 'launch' },
+    ref_host: 'l.facebook.com',
+    at: new Date().toISOString(),
+  }));
+  let replyStatus: number | null = 201;
+  const allPosts: { path: string; body: Record<string, unknown>; opts: unknown }[] = [];
+  Object.assign(window, {
+    api: {
+      base: 'https://api.example',
+      getWith: async () => viewerAnswer,
+      postWith: (
+        path: string,
+        body: Record<string, unknown>,
+        _hdrs: unknown,
+        opts?: { onStatus?: (status: number) => void },
+      ) => {
+        allPosts.push({ path, body, opts });
+        if (path === '/api/enrollment-orders' && replyStatus !== null) {
+          opts?.onStatus?.(replyStatus);
+        }
+        return postAnswer();
+      },
+    },
+  });
+  try {
+    // 201 created -> emits once with exactly 2 keys and zero PII/order_code.
+    render(<EnrollPage course={OPEN} />);
+    fireEvent.click(await screen.findByRole('checkbox'));
+    fireEvent.click(button());
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith('/enroll/AVER-K7QM2X'));
+    const telemetry201 = allPosts.filter((p) => p.path === '/api/analytics/events');
+    expect(telemetry201).toHaveLength(1);
+    expect(telemetry201[0].opts).toEqual({ noRedirect: true, keepalive: true });
+    expect(telemetry201[0].body.event_name).toBe('enroll_order_created');
+    expect('session_id' in telemetry201[0].body).toBe(false);
+    const eventData = telemetry201[0].body.event_data as Record<string, unknown>;
+    expect(Object.keys(eventData).sort()).toEqual(['first_touch', 'product_slug']);
+    expect(eventData.product_slug).toBe('khoa-a');
+    expect(JSON.stringify(telemetry201[0].body)).not.toContain('AVER-K7QM2X');
+    expect(JSON.stringify(telemetry201[0].body)).not.toContain('a@example.test');
+
+    // 200 existing_open / replay -> emits zero events.
+    cleanup();
+    allPosts.length = 0;
+    replace.mockClear();
+    replyStatus = 200;
+    render(<EnrollPage course={OPEN} />);
+    fireEvent.click(await screen.findByRole('checkbox'));
+    fireEvent.click(button());
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith('/enroll/AVER-K7QM2X'));
+    expect(allPosts.filter((p) => p.path === '/api/analytics/events')).toHaveLength(0);
+
+    // Missing HTTP status (fail closed) -> emits zero events.
+    cleanup();
+    allPosts.length = 0;
+    replace.mockClear();
+    replyStatus = null;
+    render(<EnrollPage course={OPEN} />);
+    fireEvent.click(await screen.findByRole('checkbox'));
+    fireEvent.click(button());
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith('/enroll/AVER-K7QM2X'));
+    expect(allPosts.filter((p) => p.path === '/api/analytics/events')).toHaveLength(0);
+  } finally {
+    localStorage.clear();
+  }
+});
+
 it('a failed create keeps the ticked box; the retry sends the same request_key', async () => {
   postAnswer = async () => { throw apiError(503, 'orders_unavailable'); };
   render(<EnrollPage course={OPEN} />);
@@ -142,10 +220,16 @@ it('an open order for this course goes straight to it (FR-036)', async () => {
   expect(posts).toEqual([]);
 });
 
-it('still learning without renewal: no form, "Vào học"; renewable: "Đăng ký lại" with the carry sentence', async () => {
-  viewerAnswer = viewer({ state: 'enrolled', days_left: 40, can_renew: false });
+it('still learning without renewal: shows courseRowLabel ("Bạn đang học · còn N ngày"), no "Trống", no form, and "Vào học"; renewable: "Đăng ký lại" with the carry sentence', async () => {
+  const learningCourse = viewer({ state: 'enrolled', days_left: 40, can_renew: false });
+  viewerAnswer = learningCourse;
   const view = render(<EnrollPage course={OPEN} />);
-  expect(await screen.findByText('Bạn đang học khoá này')).toBeTruthy();
+  expect(await screen.findByRole('heading', { level: 1, name: 'Bạn đang học khoá này' })).toBeTruthy();
+  expect(screen.getByText(courseRowLabel(learningCourse))).toBeTruthy();
+  expect(screen.getByText('Bạn đang học · còn 40 ngày')).toBeTruthy();
+  expect(screen.getByText('Bạn đăng ký lại được khi khoá gần hết hạn.')).toBeTruthy();
+  expect(screen.queryByText('Trống')).toBeNull();
+  expect(screen.queryByText('Đã đóng đăng ký')).toBeNull();
   expect(screen.queryByRole('checkbox')).toBeNull();
   expect(screen.getByRole('link', { name: 'Vào học' }).getAttribute('href')).toBe('/course');
   view.unmount();
@@ -156,10 +240,31 @@ it('still learning without renewal: no form, "Vào học"; renewable: "Đăng k�
   expect(screen.getByText(/toàn bộ lượt chưa dùng/)).toBeTruthy();
 });
 
-it('a course that does not take enrolments shows why, with no form', async () => {
-  viewerAnswer = viewer({}, { status: 'coming_soon' });
-  render(<EnrollPage course={{ ...OPEN, status: 'coming_soon' }} />);
-  expect(await screen.findByText('Khoá này chưa mở đăng ký')).toBeTruthy();
+it('coming_soon and closed courses render exact courseRowLabel labels and distinct titles without "Trống" or "Đã đóng đăng ký" (D-271)', async () => {
+  const comingSoon = viewer({}, { status: 'coming_soon' });
+  viewerAnswer = comingSoon;
+  const view = render(<EnrollPage course={{ ...OPEN, status: 'coming_soon' }} />);
+  expect(await screen.findByRole('heading', { level: 1, name: 'Khoá này sắp mở đăng ký' })).toBeTruthy();
+  expect(screen.getByText(COURSE_ROW_LABELS.upcoming)).toBeTruthy();
+  expect(COURSE_ROW_LABELS.upcoming).toBe(courseRowLabel({ status: 'coming_soon', viewer: null }));
+  expect(screen.getByText('Bạn có thể bật "Báo cho tôi khi mở" ở trang khoá.')).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Về trang khoá' }).getAttribute('href')).toBe('/courses/khoa-a');
+  expect(screen.queryByText('Trống')).toBeNull();
+  expect(screen.queryByText('Đã đóng đăng ký')).toBeNull();
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  view.unmount();
+
+  const closedCourse = viewer({}, { status: 'closed' });
+  viewerAnswer = closedCourse;
+  render(<EnrollPage course={{ ...OPEN, status: 'closed' }} />);
+  expect(await screen.findByRole('heading', { level: 1, name: 'Khoá này đang tạm đóng đăng ký' })).toBeTruthy();
+  expect(screen.getByText('Tạm đóng đăng ký')).toBeTruthy();
+  expect(COURSE_ROW_LABELS.closed).toBe(courseRowLabel({ status: 'closed', viewer: null }));
+  expect(screen.getByText('Bạn có thể bật "Báo cho tôi khi mở" ở trang khoá.')).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Về trang khoá' }).getAttribute('href')).toBe('/courses/khoa-a');
+  expect(screen.queryByText('Trống')).toBeNull();
+  expect(screen.queryByText('Sắp mở')).toBeNull();
+  expect(screen.queryByText('Đã đóng đăng ký')).toBeNull();
   expect(screen.queryByRole('checkbox')).toBeNull();
 });
 
@@ -230,3 +335,109 @@ it.each(['signed-in', 'signed-out'] as const)('clears the form on the first %s c
   expect(replace).not.toHaveBeenCalledWith('/enroll/OLD-ORDER');
   if (status === 'signed-in') expect((await screen.findByRole('checkbox') as HTMLInputElement).checked).toBe(false);
 });
+
+// ENROLL-SESSION-EXPIRED-LOGIN-1 (D-288): a 401 at "T\u1ea1o \u0111\u01a1n" means the session ended and
+// no order exists. The button signs out first (a live session at /login bounces
+// straight back to `next`), then opens the login link; a failed sign-out still moves on.
+const LOGIN_HREF = '/login?next=%2Fcourses%2Fkhoa-a%2Fenroll';
+
+it('401 at T\u1ea1o \u0111\u01a1n: shows the session-ended notice; \u0110\u0103ng nh\u1eadp l\u1ea1i signs out BEFORE opening login, and the signed-out redirect stays off meanwhile', async () => {
+  postAnswer = async () => { throw Object.assign(new Error('Unauthorized'), { status: 401 }); };
+  const calls: string[] = [];
+  let finishSignOut!: () => void;
+  auth.signOut = () => new Promise<void>((resolve) => {
+    calls.push('signOut');
+    finishSignOut = resolve;
+  });
+  assign.mockImplementation(() => { calls.push('assign'); });
+  const view = render(<EnrollPage course={OPEN} />);
+  fireEvent.click(await screen.findByRole('checkbox'));
+  fireEvent.click(button());
+  expect(await screen.findByText('Phi\u00ean \u0111\u0103ng nh\u1eadp \u0111\u00e3 h\u1ebft. B\u1ea1n \u0111\u0103ng nh\u1eadp l\u1ea1i r\u1ed3i b\u1ea5m T\u1ea1o \u0111\u01a1n l\u1ea7n n\u1eefa.')).toBeTruthy();
+  expect(screen.queryByRole('link', { name: 'V\u1ec1 trang kho\u00e1' })).toBeNull();
+  expect((button() as HTMLButtonElement).disabled).toBe(true);
+
+  fireEvent.click(screen.getByRole('button', { name: '\u0110\u0103ng nh\u1eadp l\u1ea1i' }));
+  await vi.waitFor(() => expect(calls).toEqual(['signOut']));
+  // signOut() flips the provider to signed-out before its revoke resolves: the
+  // page must not navigate in the middle of it.
+  auth.status = 'signed-out';
+  view.rerender(<EnrollPage course={OPEN} />);
+  expect(replace).not.toHaveBeenCalled();
+  expect(assign).not.toHaveBeenCalled();
+  await act(async () => { finishSignOut(); });
+  await vi.waitFor(() => expect(assign).toHaveBeenCalledWith(LOGIN_HREF));
+  expect(calls).toEqual(['signOut', 'assign']);
+  expect(replace).not.toHaveBeenCalled();
+});
+
+it('401 at T\u1ea1o \u0111\u01a1n: a failing sign-out still moves to the login link (the button never traps)', async () => {
+  postAnswer = async () => { throw Object.assign(new Error('Unauthorized'), { status: 401 }); };
+  auth.signOut = async () => { throw new Error('revoke failed'); };
+  render(<EnrollPage course={OPEN} />);
+  fireEvent.click(await screen.findByRole('checkbox'));
+  fireEvent.click(button());
+  fireEvent.click(await screen.findByRole('button', { name: '\u0110\u0103ng nh\u1eadp l\u1ea1i' }));
+  await vi.waitFor(() => expect(assign).toHaveBeenCalledWith(LOGIN_HREF));
+});
+
+it('403 sign_in_again keeps its own wording and has no \u0110\u0103ng nh\u1eadp l\u1ea1i button; a 503 stays a plain retry', async () => {
+  postAnswer = async () => { throw apiError(403, 'sign_in_again'); };
+  render(<EnrollPage course={OPEN} />);
+  fireEvent.click(await screen.findByRole('checkbox'));
+  fireEvent.click(button());
+  expect(await screen.findByText('Vui l\u00f2ng \u0111\u0103ng nh\u1eadp l\u1ea1i b\u1eb1ng Google ho\u1eb7c m\u00e3 g\u1eedi qua email.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '\u0110\u0103ng nh\u1eadp l\u1ea1i' })).toBeNull();
+  expect((button() as HTMLButtonElement).disabled).toBe(false);
+
+  postAnswer = async () => { throw apiError(503, 'orders_unavailable'); };
+  fireEvent.click(button());
+  expect(await screen.findByText(/Ch\u01b0a t\u1ea1o \u0111\u01b0\u1ee3c \u0111\u01a1n \u0111\u0103ng k\u00fd/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '\u0110\u0103ng nh\u1eadp l\u1ea1i' })).toBeNull();
+});
+
+// ENROLL-PAGE-H1-1: each whole-page state on /courses/[slug]/enroll has exactly
+// one h1 carrying the words it already showed.
+it('error, blocked and orders-paused states each have exactly one h1 with the current words', async () => {
+  const onlyH1 = async (name: string) => {
+    const h1 = await screen.findByRole('heading', { level: 1, name });
+    expect(screen.getAllByRole('heading', { level: 1 })).toEqual([h1]);
+  };
+
+  viewerAnswer = Object.assign(new Error('boom'), { status: 503 });
+  let view = render(<EnrollPage course={OPEN} />);
+  await onlyH1('Chưa tải được thông tin đăng ký của bạn');
+  view.unmount();
+
+  viewerAnswer = viewer({ state: 'enrolled', days_left: 40, can_renew: false });
+  view = render(<EnrollPage course={OPEN} />);
+  await onlyH1('Bạn đang học khoá này');
+  view.unmount();
+
+  viewerAnswer = viewer({}, { status: 'closed' });
+  view = render(<EnrollPage course={{ ...OPEN, status: 'closed' }} />);
+  await onlyH1('Khoá này đang tạm đóng đăng ký');
+  view.unmount();
+
+  viewerAnswer = viewer({});
+  render(<EnrollPage course={OPEN} ordersOpen={false} />);
+  await onlyH1(ORDERS_PAUSED_LABEL);
+  expect(screen.queryByRole('checkbox')).toBeNull();
+});
+
+it('SITE-OPERATOR-INFO-1: renders Đơn vị cung cấp in Summary only when operatorName is non-empty', async () => {
+  const withoutOperator = render(<EnrollPage course={OPEN} />);
+  await screen.findByRole('complementary', { name: 'Bạn đang đăng ký' });
+  expect(screen.queryByText(/Đơn vị cung cấp:/)).toBeNull();
+  withoutOperator.unmount();
+
+  const blankOperator = render(<EnrollPage course={OPEN} operatorName="   " />);
+  await screen.findByRole('complementary', { name: 'Bạn đang đăng ký' });
+  expect(screen.queryByText(/Đơn vị cung cấp:/)).toBeNull();
+  blankOperator.unmount();
+
+  render(<EnrollPage course={OPEN} operatorName="  Hộ kinh doanh Aver Example  " />);
+  const summary = within(await screen.findByRole('complementary', { name: 'Bạn đang đăng ký' }));
+  expect(summary.getByText('Đơn vị cung cấp: Hộ kinh doanh Aver Example')).toBeTruthy();
+});
+

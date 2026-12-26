@@ -14,7 +14,7 @@ class LearnerCohort(BaseModel):
 
 
 class AttentionReason(BaseModel):
-    code: Literal["late_streak", "inactive", "band_drop", "course_expiring", "low_credits"]
+    code: Literal["late_streak", "inactive", "bought_not_started", "band_drop", "course_expiring", "low_credits"]
     text: str
 
 

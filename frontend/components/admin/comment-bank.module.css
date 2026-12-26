@@ -1,0 +1,194 @@
+/* TEACHER-COMMENT-BANK-1 (D-102 #64). Tokens --av-* only. */
+
+.root {
+  display: grid;
+  gap: var(--av-space-2);
+  margin-top: var(--av-space-2);
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--av-space-2);
+}
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av-space-1);
+  min-height: 36px;
+  padding: var(--av-space-1) var(--av-space-3);
+  border: 1px solid var(--av-border-default);
+  border-radius: var(--av-radius-md);
+  background: var(--av-surface-card);
+  color: var(--av-text-primary);
+  font: inherit;
+  font-size: var(--av-fs-xs);
+  font-weight: var(--av-fw-semibold);
+  cursor: pointer;
+}
+
+.toggle:hover:not(:disabled) {
+  border-color: var(--av-primary-border);
+  background: var(--av-surface-sunken);
+}
+
+.toggle:focus-visible,
+.actionBtn:focus-visible,
+.insertBtn:focus-visible,
+.deleteBtn:focus-visible,
+.searchInput:focus-visible,
+.templateInput:focus-visible {
+  outline: none;
+  box-shadow: var(--av-shadow-focus);
+}
+
+.toggle:disabled,
+.actionBtn:disabled,
+.insertBtn:disabled,
+.deleteBtn:disabled,
+.templateInput:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.panel {
+  display: grid;
+  gap: var(--av-space-2);
+  padding: var(--av-space-3);
+  border: 1px solid var(--av-border-default);
+  border-radius: var(--av-radius-lg);
+  background: var(--av-surface-sunken);
+}
+
+.notice {
+  margin: 0;
+  font-size: var(--av-fs-xs);
+  color: var(--av-text-muted);
+  line-height: var(--av-lh-normal);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av-space-2);
+  align-items: center;
+}
+
+.searchInput,
+.templateInput {
+  flex: 1 1 180px;
+  min-width: 0;
+  min-height: 36px;
+  padding: var(--av-space-1) var(--av-space-2);
+  border: 1px solid var(--av-border-default);
+  border-radius: var(--av-radius-md);
+  background: var(--av-surface-card);
+  color: var(--av-text-primary);
+  font: inherit;
+  font-size: var(--av-fs-xs);
+}
+
+.templateRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av-space-2);
+  align-items: center;
+}
+
+.actionBtn {
+  min-height: 36px;
+  padding: var(--av-space-1) var(--av-space-2);
+  border: 1px solid var(--av-border-default);
+  border-radius: var(--av-radius-md);
+  background: var(--av-surface-card);
+  color: var(--av-text-primary);
+  font: inherit;
+  font-size: var(--av-fs-xs);
+  font-weight: var(--av-fw-semibold);
+  cursor: pointer;
+}
+
+.actionBtn:hover:not(:disabled) {
+  border-color: var(--av-primary-border);
+}
+
+.fileInput {
+  display: none !important;
+}
+
+.error {
+  margin: 0;
+  font-size: var(--av-fs-xs);
+  color: var(--av-error);
+  font-weight: var(--av-fw-semibold);
+}
+
+.status {
+  margin: 0;
+  font-size: var(--av-fs-xs);
+  color: var(--av-text-secondary);
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--av-space-1);
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.item {
+  display: flex;
+  align-items: stretch;
+  gap: var(--av-space-1);
+}
+
+.insertBtn {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 36px;
+  padding: var(--av-space-1) var(--av-space-2);
+  border: 1px solid var(--av-border-subtle);
+  border-radius: var(--av-radius-md);
+  background: var(--av-surface-card);
+  color: var(--av-text-primary);
+  font: inherit;
+  font-size: var(--av-fs-xs);
+  line-height: var(--av-lh-normal);
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.insertBtn:hover:not(:disabled) {
+  border-color: var(--av-primary-border);
+}
+
+.deleteBtn {
+  flex: none;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 var(--av-space-2);
+  border: 1px solid var(--av-border-subtle);
+  border-radius: var(--av-radius-md);
+  background: var(--av-surface-card);
+  color: var(--av-text-muted);
+  font: inherit;
+  font-size: var(--av-fs-xs);
+  cursor: pointer;
+}
+
+.deleteBtn:hover:not(:disabled) {
+  color: var(--av-error);
+  border-color: var(--av-error);
+}
+
+.empty {
+  margin: 0;
+  font-size: var(--av-fs-xs);
+  color: var(--av-text-muted);
+}

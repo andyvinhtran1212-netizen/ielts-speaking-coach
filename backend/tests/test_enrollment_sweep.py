@@ -10,6 +10,7 @@ import pytest
 from postgrest.exceptions import APIError
 
 from scripts import enrollment_sweep as sweep
+from services import course_expiry_mail
 from services import enrollment_orders as eo
 from services import learner_email
 from tests._commerce_fake_db import FakeDB
@@ -27,10 +28,12 @@ def world(monkeypatch):
         "fn_course_open_alerts_enqueue": lambda p: 0,  # step 5, G04-T17
     })
     monkeypatch.setattr(eo, "supabase_admin", db)
+    monkeypatch.setattr(course_expiry_mail, "supabase_admin", db)
     mail = []
 
     async def dispatch(limit=50, **kw):
         mail.append(limit)
+        db.calls.append(("dispatch_mail", "run"))
         return learner_email.DispatchSummary()
 
     monkeypatch.setattr(learner_email, "dispatch_due", dispatch)
@@ -68,6 +71,23 @@ def test_missing_lifecycle_function_is_skipped_not_failed(world, caplog):
     with caplog.at_level(logging.INFO):
         assert sweep.run() == 0
     assert "[credits] lifecycle skipped=no_function" in caplog.text
+
+
+def test_course_expiring_step_runs_after_open_alerts_and_before_the_dispatch(world, caplog):
+    db = world["db"]
+    db.handlers["fn_course_open_alerts_enqueue"] = lambda p: db.calls.append(("open_alerts", "rpc")) or 0
+    with caplog.at_level(logging.INFO):
+        assert sweep.run() == 0
+    calls = db.calls
+    first_read = calls.index(("entitlements", "select"))
+    assert calls.index(("open_alerts", "rpc")) < first_read < calls.index(("dispatch_mail", "run"))
+    assert "[enroll] course_expiring candidates=0 queued=0 duplicate=0 skipped=0" in caplog.text
+
+
+def test_a_failing_course_expiring_step_does_not_stop_the_dispatch(world):
+    world["db"].broken.add("entitlements")
+    assert sweep.run() == 1
+    assert world["mail"] == [50]
 
 
 def test_no_mail_skips_the_dispatch(world):

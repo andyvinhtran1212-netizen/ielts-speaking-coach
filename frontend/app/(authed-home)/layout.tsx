@@ -10,11 +10,17 @@ import Script from 'next/script';
 
 import { AuthedShell } from '@/components/authed-shell';
 
+import { PrehydrateStatus } from './prehydrate-status';
+
 export default function AuthedHomeLayout({ children }: { children: ReactNode }) {
   return (
     <AuthedShell
       // Mock hub: cùng MỘT nguồn với trang legacy (review #929).
       pageStylesheets={['/css/home.css', '/css/mock-hub.css']}
+      // HOME-V2-PREHYDRATE-HINT-1: mark <html> before first paint when this
+      // browser remembers learner_v2 'on' for its one signed-in account, so
+      // home.css shows the waiting frame instead of the legacy tree.
+      learnerV2Prehydrate
       extraScripts={
         // `speaking-debt.js` chỉ ĐỊNH NGHĨA `window.SpeakingDebt` — không tự gọi
         // API nào lúc nạp — nên nạp bằng Next Script sau hydration để nó chạy
@@ -31,6 +37,9 @@ export default function AuthedHomeLayout({ children }: { children: ReactNode }) 
         <Script src="/js/speaking-debt.js" strategy="afterInteractive" />
       }
     >
+      {/* HOME-PREHYDRATE-SR-STATUS-1: after the page stylesheets, so it is never
+          painted unstyled; home.css keeps it display:none unless data-lv2-hint. */}
+      <PrehydrateStatus />
       {children}
     </AuthedShell>
   );

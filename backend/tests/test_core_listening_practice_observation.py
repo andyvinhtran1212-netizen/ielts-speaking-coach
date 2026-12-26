@@ -176,7 +176,7 @@ def test_grading_failure_after_write_does_not_erase_first_answer(monkeypatch):
     world = setup(monkeypatch)
     grade = grader.grade_attempt
     failure = RuntimeError("private synthetic grading failure")
-    monkeypatch.setattr(grader, "grade_attempt", lambda *_: (_ for _ in ()).throw(failure))
+    monkeypatch.setattr(grader, "grade_attempt", lambda *_, **__: (_ for _ in ()).throw(failure))
     with pytest.raises(RuntimeError) as error: asyncio.run(world.invoke(user_answer="ninety"))
     assert error.value is failure and world.attempt["answers"][0]["user_answer"] == "ninety"
     assert world.events[0].event_kind == "operation_failed" and world.events[0].outcome is None

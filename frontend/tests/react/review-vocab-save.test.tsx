@@ -149,7 +149,7 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
       }
       return [];
     });
-    post.mockResolvedValueOnce({
+    postWith.mockResolvedValueOnce({
       id: 'v-new',
       headword: 'elevated',
       context_sentence: 'Bleaching is the cumulative result of stress, of which elevated sea temperature is by far the most important.',
@@ -171,12 +171,17 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
     await waitFor(() => {
       expect(within(card).getByRole('button', { name: 'Đã lưu vào sổ từ: elevated' }).textContent).toBe('Đã lưu vào sổ từ');
     });
-    expect(post).toHaveBeenCalledWith('/api/vocabulary/bank/', {
-      headword: 'elevated',
-      definition_vi: 'tăng cao',
-      context_sentence: 'Bleaching is the cumulative result of stress, of which elevated sea temperature is by far the most important.',
-      category: 'topic',
-    });
+    expect(postWith).toHaveBeenCalledWith(
+      '/api/vocabulary/bank/',
+      {
+        headword: 'elevated',
+        definition_vi: 'tăng cao',
+        context_sentence: 'Bleaching is the cumulative result of stress, of which elevated sea temperature is by far the most important.',
+        category: 'topic',
+      },
+      undefined,
+      expect.objectContaining({ assertSessionOwner: expect.any(Function) }),
+    );
   });
 
   it('never uses question prompt as context_sentence when source_excerpt is absent', async () => {
@@ -206,7 +211,7 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
       }
       return [];
     });
-    post.mockResolvedValueOnce({
+    postWith.mockResolvedValueOnce({
       id: 'v-old',
       headword: 'stressor',
       context_sentence: 'Existing vetted context.',
@@ -219,12 +224,17 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
     const btn = await within(card).findByRole('button', { name: 'Đã có trong sổ từ: stressor' });
     expect(btn.textContent).toBe('Đã có trong sổ từ');
     fireEvent.click(btn);
-    await waitFor(() => expect(post).toHaveBeenCalledWith('/api/vocabulary/bank/', {
-      headword: 'stressor',
-      definition_vi: 'tác nhân gây stress',
-      context_sentence: null,
-      category: 'topic',
-    }));
+    await waitFor(() => expect(postWith).toHaveBeenCalledWith(
+      '/api/vocabulary/bank/',
+      {
+        headword: 'stressor',
+        definition_vi: 'tác nhân gây stress',
+        context_sentence: null,
+        category: 'topic',
+      },
+      undefined,
+      expect.objectContaining({ assertSessionOwner: expect.any(Function) }),
+    ));
   });
 
   it('matches distinct per-entry sentences on the same card and avoids overwriting unmatched terms', async () => {
@@ -240,18 +250,24 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
       }
       return [];
     });
-    post
-      .mockResolvedValueOnce({
-        id: 'v-dup',
-        headword: 'stop serving',
-        context_sentence: 'At the weekend, most stores stop serving lunch.',
-        already_saved: true,
-      })
-      .mockResolvedValueOnce({
-        id: 'v-light',
-        headword: 'light pollution',
-        context_sentence: 'Light pollution confuses migratory birds.',
-      });
+    postWith.mockImplementation(async (path: string, body: { headword?: string }) => {
+      if (path === '/api/vocabulary/bank/' && body?.headword === 'stop serving') {
+        return {
+          id: 'v-dup',
+          headword: 'stop serving',
+          context_sentence: 'At the weekend, most stores stop serving lunch.',
+          already_saved: true,
+        };
+      }
+      if (path === '/api/vocabulary/bank/' && body?.headword === 'light pollution') {
+        return {
+          id: 'v-light',
+          headword: 'light pollution',
+          context_sentence: 'Light pollution confuses migratory birds.',
+        };
+      }
+      return { links: [] };
+    });
 
     const view = render(<ListeningReviewWorkspace />);
     await screen.findByRole('button', { name: 'Câu 1 — sai', exact: true });
@@ -264,24 +280,34 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
         'Đã có · đã cập nhật câu gốc',
       );
     });
-    expect(post).toHaveBeenNthCalledWith(1, '/api/vocabulary/bank/', {
-      headword: 'stop serving',
-      definition_vi: 'ngừng phục vụ',
-      context_sentence: 'At the weekend, most stores stop serving lunch.',
-      category: 'topic',
-    });
+    expect(postWith).toHaveBeenCalledWith(
+      '/api/vocabulary/bank/',
+      {
+        headword: 'stop serving',
+        definition_vi: 'ngừng phục vụ',
+        context_sentence: 'At the weekend, most stores stop serving lunch.',
+        category: 'topic',
+      },
+      undefined,
+      expect.objectContaining({ assertSessionOwner: expect.any(Function) }),
+    );
 
     const lightBtn = screen.getByRole('button', { name: 'Lưu từ kèm câu gốc: light pollution' });
     fireEvent.click(lightBtn);
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Đã lưu vào sổ từ: light pollution' }).textContent).toBe('Đã lưu vào sổ từ');
     });
-    expect(post).toHaveBeenNthCalledWith(2, '/api/vocabulary/bank/', {
-      headword: 'light pollution',
-      definition_vi: 'excessive artificial light; ô nhiễm ánh sáng',
-      context_sentence: 'Light pollution confuses migratory birds.',
-      category: 'topic',
-    });
+    expect(postWith).toHaveBeenCalledWith(
+      '/api/vocabulary/bank/',
+      {
+        headword: 'light pollution',
+        definition_vi: 'excessive artificial light; ô nhiễm ánh sáng',
+        context_sentence: 'Light pollution confuses migratory birds.',
+        category: 'topic',
+      },
+      undefined,
+      expect.objectContaining({ assertSessionOwner: expect.any(Function) }),
+    );
   });
 
   it('renders Cambridge WebExplanationPanel vocabulary items with save buttons and source_evidence context', async () => {
@@ -296,7 +322,7 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
       }
       return [];
     });
-    post.mockResolvedValueOnce({
+    postWith.mockResolvedValueOnce({
       id: 'v-mind',
       headword: 'mind of its own',
       context_sentence: "these could behave like a single 'brain' with a mind of its own, and with goals that may be contrary to human welfare.",
@@ -314,7 +340,7 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
     };
 
     function Harness() {
-      const bank = useReviewVocabBank(true);
+      const bank = useReviewVocabBank(true, 'learner-p9');
       return (
         <WebExplanationPanel
           object={camObject}
@@ -337,12 +363,17 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Đã lưu vào sổ từ: mind of its own' }).textContent).toBe('Đã lưu vào sổ từ');
     });
-    expect(post).toHaveBeenCalledWith('/api/vocabulary/bank/', {
-      headword: 'mind of its own',
-      definition_vi: 'ý chí/suy nghĩ riêng',
-      context_sentence: "these could behave like a single 'brain' with a mind of its own, and with goals that may be contrary to human welfare.",
-      category: 'topic',
-    });
+    expect(postWith).toHaveBeenCalledWith(
+      '/api/vocabulary/bank/',
+      {
+        headword: 'mind of its own',
+        definition_vi: 'ý chí/suy nghĩ riêng',
+        context_sentence: "these could behave like a single 'brain' with a mind of its own, and with goals that may be contrary to human welfare.",
+        category: 'topic',
+      },
+      undefined,
+      expect.objectContaining({ assertSessionOwner: expect.any(Function) }),
+    );
   });
 
   it('ignores in-flight POST results (success and 409) from account A after switching to account B', async () => {
@@ -359,7 +390,7 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
 
     let resolvePostA!: (value: unknown) => void;
     let rejectPostA409!: (err: unknown) => void;
-    post
+    postWith
       .mockImplementationOnce(() => new Promise((resolve) => { resolvePostA = resolve; }))
       .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectPostA409 = reject; }));
 
@@ -394,7 +425,7 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
     // Start two in-flight POSTs under account A (one will succeed, one will 409).
     fireEvent.click(saveMindBtnA);
     fireEvent.click(saveDepBtnA);
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(postWith).toHaveBeenCalledTimes(2));
 
     // Switch to account B before either POST settles; B loads an empty bank.
     activeUser = 'user-b';

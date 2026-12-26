@@ -101,9 +101,17 @@ export function postBrowserJsonAtWith<Path extends ApiPostPath>(
   _contractPath: Path,
   endpoint: string,
   body: unknown = {},
-  { noRedirect = false, signal }: { noRedirect?: boolean; signal?: AbortSignal } = {},
+  { noRedirect = false, signal, onStatus }: {
+    noRedirect?: boolean; signal?: AbortSignal; onStatus?: (status: number) => void;
+  } = {},
 ): Promise<ApiPostSuccessJson<Path>> {
-  const opts = signal || noRedirect ? { signal, noRedirect } : undefined;
+  const opts = signal || noRedirect || onStatus
+    ? {
+        ...(signal ? { signal } : {}),
+        ...(noRedirect ? { noRedirect } : {}),
+        ...(onStatus ? { onStatus } : {}),
+      }
+    : undefined;
   return window.api.postWith<ApiPostSuccessJson<Path>>(endpoint, body, undefined, opts);
 }
 

@@ -203,6 +203,10 @@ class _FakeTableQuery:
         self._filters.append(("in", col, list(vals)))
         return self
 
+    def is_(self, col, val):
+        self._filters.append(("is", col, val))
+        return self
+
     def insert(self, payload):
         self._insert = payload
         self._parent.inserts.append((self._table, payload))
@@ -228,6 +232,9 @@ class _FakeTableQuery:
                 rows = [r for r in rows if str(r.get(col, "")) >= str(val)]
             elif op == "in":
                 rows = [r for r in rows if r.get(col) in val]
+            elif op == "is":
+                assert val == "null", val
+                rows = [r for r in rows if r.get(col) is None]
         # Apply order (descending sort).
         for col, desc in reversed(self._order_by):
             rows.sort(key=lambda r: r.get(col) or "", reverse=desc)

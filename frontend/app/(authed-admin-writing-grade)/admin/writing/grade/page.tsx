@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 
 import { AdminAccessGate } from '@/components/admin-access-gate';
+import { isAdminFrameV2 } from '@/lib/admin-frame-redirect';
 import { writingNavigationHref } from '@/lib/admin-writing-navigation-model.mjs';
 import { firstSearchParams, redirectNoticeHref, searchParamText } from '@/lib/redirect-notice-model.mjs';
 
@@ -26,7 +27,7 @@ async function AdminWritingGradeBody({ searchParams }: {
     <aver-admin-chrome active="writing" subsection="queue" embed={embed ? '' : undefined}>
       <AdminAccessGate>
         <Suspense fallback={<AdminWritingGradeLoading />}>
-          <AdminWritingGradeBehavior />
+          <AdminWritingGradeBehavior frameV2={isAdminFrameV2()} />
         </Suspense>
       </AdminAccessGate>
     </aver-admin-chrome>

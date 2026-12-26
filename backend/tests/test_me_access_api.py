@@ -99,7 +99,11 @@ def test_my_courses_shape_and_carry_from_fn_credit_balance(client, me):
     assert (klass["source"], klass["title"], klass["credits"], klass["can_renew"]) == \
         ("class_membership", "Lớp kỹ năng nền", None, False)
     # A renewal that has not started yet is listed but not counted.
-    assert body["credits"] == {"total": 7, "by_kind": {"online": 7, "class": 0}}
+    assert body["credits"] == {
+        "total": 7,
+        "by_kind": {"online": 7, "class": 0},
+        "by_skill": {"writing": 7, "speaking": 7},
+    }
     assert "content_visible_until" in body and body["content_visible_until"] is None
     assert "content_days_after_expiry" in body and body["content_days_after_expiry"] is None
 

@@ -19,6 +19,7 @@ import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const read = (...rel) => readFileSync(join(__dirname, '..', ...rel), 'utf8');
@@ -102,5 +103,72 @@ describe('Sprint 12.3 — chrome components autoload error-reporter', () => {
     // Accept both with-leading-slash and without forms.
     const legacy = read('admin.html');
     assert.match(legacy, /<script\s+src=["']\/?js\/error-reporter\.js["']/);
+  });
+});
+
+describe('SPK-UPLOAD-RETRY-METRIC-1 — error-reporter.js dedupeKey runtime behavior', () => {
+  it('sends separate POSTs for distinct dedupeKeys, dedupes repeats, and keeps dedupeKey out of extra', async () => {
+    const posts = [];
+    const fakeWindow = {
+      location: { hostname: 'staging.averlearning.com', protocol: 'https:', pathname: '/practice/session' },
+      navigator: { userAgent: 'Mozilla/5.0' },
+      __AVER_RUNTIME_CONFIG__: { apiBase: 'https://api.example.test' },
+      crypto: { randomUUID: () => 'req-test-uuid' },
+      addEventListener: () => {},
+      fetch: async (url, init) => {
+        posts.push({ url, body: JSON.parse(init.body) });
+        return { ok: true, status: 200 };
+      },
+    };
+    const sandbox = {
+      window: fakeWindow,
+      document: { documentElement: { getAttribute: () => 'rel-1' } },
+      console: { error: () => {}, warn: () => {} },
+    };
+    vm.runInNewContext(JS, sandbox);
+
+    const extra = {
+      type: 'speaking_upload_retry_kept',
+      surface: 'full_test',
+      part: 1,
+      mode: 'test_full',
+      status: 503,
+      code: null,
+    };
+
+    fakeWindow.aver.reportError('speaking upload kept for retry', extra, {
+      dedupeKey: 'speaking_upload_retry_kept:full_test:s-1:q-1',
+    });
+    fakeWindow.aver.reportError('speaking upload kept for retry', extra, {
+      dedupeKey: 'speaking_upload_retry_kept:full_test:s-1:q-1',
+    });
+    fakeWindow.aver.reportError('speaking upload kept for retry', extra, {
+      dedupeKey: 'speaking_upload_retry_kept:full_test:s-1:q-2',
+    });
+    // Without dedupeKey, message + stack dedup remains active.
+    fakeWindow.aver.reportError('plain repeated warning', { scope: 'test' });
+    fakeWindow.aver.reportError('plain repeated warning', { scope: 'test' });
+
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+
+    const retryPosts = posts.filter((p) => p.body.message === 'speaking upload kept for retry');
+    assert.equal(retryPosts.length, 2);
+    for (const post of retryPosts) {
+      assert.equal(post.url, 'https://api.example.test/api/error-logs');
+      assert.equal('dedupeKey' in post.body.extra, false);
+      const serialized = JSON.stringify(post.body.extra);
+      assert.equal(serialized.includes('s-1:q-1'), false);
+      assert.equal(serialized.includes('s-1:q-2'), false);
+    }
+
+    const plainPosts = posts.filter((p) => p.body.message === 'plain repeated warning');
+    assert.equal(plainPosts.length, 1);
+
+    // Distinct dedupeKey stays intact even if message exceeds 500 chars.
+    const longMsg = 'x'.repeat(600);
+    assert.notEqual(
+      fakeWindow.aver._buildDedupKey(longMsg, '', 'k-1'),
+      fakeWindow.aver._buildDedupKey(longMsg, '', 'k-2'),
+    );
   });
 });

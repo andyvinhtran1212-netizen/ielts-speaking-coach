@@ -49,7 +49,7 @@ describe('/result — native React ownership', () => {
 
   test('preserves all result capabilities without raw authored HTML', () => {
     for (const contract of [
-      'Tải báo cáo PDF', 'Luyện lại chủ đề này', 'Grammar Resources',
+      'Tải báo cáo PDF', 'Luyện lại chủ đề này', 'Bài ngữ pháp liên quan',
       'Phân tích phát âm chuyên sâu', 'Từ vựng mới ghi nhận', 'Điểm cần luyện',
       'Lỗi ngữ pháp (LanguageTool)', 'Bản ghi lời nói',
     ]) assert.match(BEHAVIOR, new RegExp(contract.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
@@ -65,7 +65,8 @@ describe('/result — native React ownership', () => {
   });
 
   test('audio and generated blob URLs are released on unmount', () => {
-    assert.match(BEHAVIOR, /audioRef\.current\?\.pause\(\)/);
+    // TESTPOLICY-0057 / SPK-WEAK-WORD-PLAYBACK-1 (D-221): retired `audioRef.current?.pause()` regex;
+    // unmount audio.pause() + src cleanup is verified behaviorally in session-result-weak-word-playback.test.tsx.
     assert.match(BEHAVIOR, /actionControllers\.current\.forEach\(\(controller\) => controller\.abort\(\)\)/);
     assert.match(BEHAVIOR, /fetch\(url, \{ signal: controller\.signal \}\)/);
     assert.match(BEHAVIOR, /if \(!alive\.current \|\| controller\.signal\.aborted\) return/);

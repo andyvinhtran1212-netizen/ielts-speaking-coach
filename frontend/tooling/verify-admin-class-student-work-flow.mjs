@@ -61,6 +61,7 @@ await page.route('**/*', async (route) => {
       { assignment_id: 'asg-course', title: 'Grammar 2', skill: 'course', due_at: courseAssignment.due_at, archived: false, status: 'submitted', submitted_at: '2026-08-12T02:00:00Z', score: 68, artifact_kind: 'course_writing', artifact_id: 'writing-1', has_writing: true, bank_id: 'bank-2' },
       { assignment_id: 'asg-speaking', title: 'Speaking daily', skill: 'speaking', due_at: '2026-08-19T12:00:00Z', archived: true, status: 'late', submitted_at: '2026-08-20T12:00:00Z', score: 6.5, artifact_kind: 'session', artifact_id: 'session-1', has_writing: false, bank_id: null },
       { assignment_id: 'asg-missing', title: 'Reading chưa nộp', skill: 'reading', due_at: '2026-08-18T12:00:00Z', archived: false, status: 'missing', score: null, artifact_kind: null, artifact_id: null, has_writing: false, bank_id: null },
+      { assignment_id: 'asg-listening', title: 'Listening đã nộp', skill: 'listening', due_at: '2026-08-17T12:00:00Z', archived: false, status: 'submitted', submitted_at: '2026-08-16T12:00:00Z', score: 7, artifact_kind: 'listening_attempt', artifact_id: 'listening-1', has_writing: false, bank_id: null },
     ],
   });
   if (parsed.pathname === `/admin/cohorts/${cohortId}/assignments`) return json({ assignments: [courseAssignment], reconcile_failed: false });
@@ -81,7 +82,8 @@ await dialog.locator('.acw-content').waitFor({ state: 'visible' });
 check('roster mở lịch sử bằng endpoint một-học-viên', requests.some((item) => item.path.endsWith('/students/st-a/work')) && new URL(page.url()).searchParams.get('student_id') === 'st-a');
 check('React escape tên và lịch sử giữ đủ trạng thái chuẩn', await dialog.locator('img').count() === 0 && await dialog.locator('.acw-item').filter({ hasText: 'Grammar 2' }).getByText('Đã nộp', { exact: true }).count() === 1 && await dialog.locator('.acw-item').filter({ hasText: 'Speaking daily' }).getByText('Nộp trễ', { exact: true }).count() === 1 && await dialog.locator('.acw-item').filter({ hasText: 'Reading chưa nộp' }).getByText('Không nộp', { exact: true }).count() === 1);
 check('partial reconcile được cảnh báo thay vì giả danh sách đầy đủ', await dialog.getByText(/Danh sách hoặc trạng thái bên dưới có thể còn thiếu/).count() === 1);
-check('chỉ artifact thật có hành động', await dialog.getByRole('link', { name: 'Nghe bài' }).getAttribute('href') === '/admin/speaking/sessions?session=session-1' && await dialog.getByRole('button', { name: 'Xem tự luận' }).count() === 1 && await dialog.getByText('Chưa có bài để mở').count() === 1);
+check('chỉ artifact thật có hành động', await dialog.getByRole('link', { name: 'Nghe bài' }).getAttribute('href') === `/admin/speaking/sessions?session=session-1&view=class&cohort=${encodeURIComponent(cohortId)}` && await dialog.getByRole('button', { name: 'Xem tự luận' }).count() === 1 && await dialog.getByText('Chưa nộp bài', { exact: true }).count() === 1);
+check('bài Listening đã nộp mở đúng bài làm của học viên', await dialog.locator('.acw-item').filter({ hasText: 'Listening đã nộp' }).getByRole('link', { name: 'Xem bài làm' }).getAttribute('href') === '/listening/review?attempt_id=listening-1&from=admin');
 
 await dialog.getByRole('button', { name: 'Xem tự luận' }).click();
 await page.getByRole('heading', { name: 'Grammar 2', exact: true }).waitFor({ state: 'visible' });

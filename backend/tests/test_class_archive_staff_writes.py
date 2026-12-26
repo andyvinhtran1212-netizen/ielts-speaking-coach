@@ -59,10 +59,14 @@ class _Q:
         self.mode, self.payload = "select", None
         self.filters: list = []
         self._not = False
+        self._range: tuple[int, int] | None = None
 
     def select(self, *_a, **_k): return self
     def limit(self, *_a): return self
     def order(self, *_a, **_k): return self
+    def range(self, start, end):
+        self._range = (start, end)
+        return self
 
     @property
     def not_(self):
@@ -105,6 +109,9 @@ class _Q:
         rows = [r for r in self.db.tables.get(self.table, [])
                 if all(f(r) for f in self.filters)]
         if self.mode == "select":
+            if self._range is not None:
+                start, end = self._range
+                rows = rows[start:end + 1]
             return SimpleNamespace(data=[dict(r) for r in rows])
         if self.mode == "update":
             for row in rows:
@@ -212,7 +219,14 @@ def test_w3_archived_learner_gets_student_archived_first(db):
 def test_w3_active_and_legacy_classes_add_as_before(db, state):
     _set_state(db, state)
     out = _run(_assign())
-    assert out == {"ok": True, "student_id": SID, "cohort_id": CID}
+    assert out == {
+        "ok": True,
+        "student_id": SID,
+        "cohort_id": CID,
+        "backfilled": 0,
+        "backfill_failed": False,
+        "backfill_partial": False,
+    }
     assert db.writes() == ["fn_add_student_cohort_membership"]
 
 
@@ -278,7 +292,14 @@ def test_w4_active_and_legacy_classes_add_as_before(db, state):
     _set_state(db, state)
     db.rpc_result["fn_add_students_cohort_membership"] = 2
     out = _run(_bulk())
-    assert out == {"ok": True, "cohort_id": CID, "assigned": 2}
+    assert out == {
+        "ok": True,
+        "cohort_id": CID,
+        "assigned": 2,
+        "backfilled": 0,
+        "backfill_failed": False,
+        "backfill_partial": False,
+    }
     assert db.writes() == ["fn_add_students_cohort_membership"]
 
 

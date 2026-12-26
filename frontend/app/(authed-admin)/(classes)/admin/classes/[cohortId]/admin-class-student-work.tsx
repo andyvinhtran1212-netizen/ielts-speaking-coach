@@ -5,7 +5,7 @@ import { listeningSubmissionLabel } from '@/lib/admin-class-submissions-model.mj
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Dialog, messageOf } from '@/components/admin-directory-ui';
-import { normalizeStudentWork, studentWorkAction } from '@/lib/admin-class-student-work-model.mjs';
+import { normalizeStudentWork, studentWorkAction, studentWorkNoActionText } from '@/lib/admin-class-student-work-model.mjs';
 
 import type { SubmissionAssignment, SubmissionStudent } from './admin-class-submissions-types';
 import type { StudentWorkItem, StudentWorkPayload, StudentWorkSubject } from './admin-class-student-work-types';
@@ -78,14 +78,15 @@ export function AdminClassStudentWork({ cohortId, subject, onClose, onOpenAssign
     {loading && !data && <div className="acd-state" role="status"><strong>Đang đối chiếu bài đã giao…</strong><span>Hệ thống đang đọc sổ bài tập chuẩn của học viên.</span></div>}
     {data && <div className="acw-content">
       <dl className="acw-summary" aria-label="Tóm tắt bài tập của học viên"><div><dt>Được giao</dt><dd>{counts.assigned}</dd></div><div><dt>Đã nộp</dt><dd>{counts.submitted}</dd></div><div><dt>Không nộp</dt><dd>{counts.missing}</dd></div></dl>
+      <p className="acd-muted">Chưa gồm bài Writing.</p>
       {data.homework_stale && <div className="acd-warning" role="alert">Chưa đối chiếu được một phần dữ liệu. Danh sách hoặc trạng thái bên dưới có thể còn thiếu.</div>}
       {data.discarded_item_count > 0 && <div className="acd-warning" role="alert">Có {data.discarded_item_count} bài trả về sai định dạng nên chưa thể hiển thị.</div>}
       {!data.items.length ? <div className="acd-state"><strong>Chưa được giao bài nào</strong><span>Chỉ những bài thực sự có phần của học viên trong lớp mới xuất hiện tại đây.</span></div> : <div className="acw-list" aria-label="Bài đã giao">
-        {data.items.map((item) => { const action = studentWorkAction(item); return <article key={item.assignment_id} className="acw-item" data-status={item.status}>
+        {data.items.map((item) => { const action = studentWorkAction(item, cohortId); return <article key={item.assignment_id} className="acw-item" data-status={item.status}>
           <i aria-hidden="true" />
           <div className="acw-item-main"><div className="acw-item-title"><h3>{item.title}</h3>{item.archived && <span className="adm-status-pill is-archived">Đã đóng</span>}</div><p>{SKILL[item.skill] || item.skill} · Hạn {formatVietnam(item.due_at)}</p>{item.submitted_at && <small>Nộp {formatVietnam(item.submitted_at)}</small>}</div>
           <div className="acw-result"><span className={`adm-status-pill ${item.status === 'submitted' ? 'is-active' : item.status === 'late' || item.status === 'missing' ? 'is-warning' : 'is-archived'}`}>{listeningSubmissionLabel(item, STATUS[item.status] || item.status)}</span>{item.score != null && <strong>{item.skill === 'course' ? `${Math.round(item.score)}%` : item.score.toFixed(1)}</strong>}</div>
-          <div className="acw-action">{action?.kind === 'external' ? <a className="adm-btn-secondary adm-btn-sm" href={action.href} target="_blank" rel="noopener noreferrer">{action.label}</a> : action ? <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => onOpenAssignment(assignmentFrom(item), { studentId: subject!.student_id, userId: subject!.user_id, name: data.student.name || subject!.name, hasWriting: item.has_writing })}>{action.label}</button> : <span>Chưa có bài để mở</span>}</div>
+          <div className="acw-action">{action?.kind === 'external' ? <a className="adm-btn-secondary adm-btn-sm" href={action.href} target="_blank" rel="noopener noreferrer">{action.label}</a> : action ? <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => onOpenAssignment(assignmentFrom(item), { studentId: subject!.student_id, userId: subject!.user_id, name: data.student.name || subject!.name, hasWriting: item.has_writing })}>{action.label}</button> : <span>{studentWorkNoActionText(item.status)}</span>}</div>
         </article>; })}
       </div>}
     </div>}

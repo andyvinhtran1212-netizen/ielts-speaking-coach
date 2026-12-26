@@ -18,3 +18,10 @@ export declare function orderNextStep(
 ): { label: string; href: string | null } | null;
 export declare function formatVnd(amount: unknown): string | null;
 export declare function orderDateText(iso: string | null): string | null;
+export declare function normalizeOrderCode(raw: unknown): string | null;
+export declare function missingOrderRedirectHref(ordersHref: string | null | undefined, rawCode: unknown): string;
+export declare function parseMissingOrderSearch(search: string | null | undefined): {
+  present: boolean;
+  code: string | null;
+};
+export declare function switchAccountLoginHref(rawCode: unknown): string;

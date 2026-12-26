@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { getAdminUsers } from '@/lib/admin-users-api';
-import { normalizeUsersPayload, selectUsers, validateCodeDraft } from '@/lib/admin-users-model.mjs';
+import { formatLateJoinerAssignBanner } from '@/lib/admin-class-detail-model.mjs';
+import { normalizeUsersPayload, selectUsers, validateCodeDraft, vnEndOfDayIso } from '@/lib/admin-users-model.mjs';
 import { patchBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
 
 import { AdminSecurityHistory } from './admin-security-history';
@@ -31,6 +32,49 @@ import {
   SortButton,
   StatusBanner,
 } from './admin-user-ui';
+
+type GenerateAndAssignResponse = {
+  code?: string;
+  cohort_joined?: boolean;
+  cohort_join_reason?: 'no_student_profile' | 'student_archived' | 'cohort_archived' | 'join_failed' | null;
+  backfilled?: number;
+  backfill_failed?: boolean;
+  backfill_partial?: boolean;
+};
+
+function generateAssignBanner(
+  response: GenerateAndAssignResponse | null | undefined,
+  reloaded: boolean,
+): Banner {
+  const code = response?.code || '';
+  const reloadSuffix = reloaded ? '' : ' (chưa tải lại được dữ liệu chuẩn.)';
+  if (response?.cohort_joined === true) {
+    const outcome = formatLateJoinerAssignBanner(
+      `Đã tạo và gán mã ${code}, đã thêm vào lớp.`,
+      response,
+    ) as { kind: 'success' | 'warning'; text: string };
+    // admin-user-ui StatusBanner supports 'success' | 'error' (role='alert' for non-success).
+    return reloaded
+      ? { kind: outcome.kind === 'success' ? 'success' : 'error', text: outcome.text }
+      : { kind: 'error', text: `${outcome.text}${reloadSuffix}` };
+  }
+  if (response?.cohort_joined === false) {
+    const reasonText = response.cohort_join_reason === 'no_student_profile'
+      ? `Đã tạo và gán mã ${code}, nhưng chưa thêm vào lớp vì tài khoản này chưa có hồ sơ học viên. Hãy tạo hồ sơ rồi thêm vào lớp ở trang lớp.`
+      : response.cohort_join_reason === 'student_archived'
+        ? `Đã tạo và gán mã ${code}, nhưng chưa thêm vào lớp vì hồ sơ học viên đang lưu trữ.`
+        : response.cohort_join_reason === 'cohort_archived'
+          ? `Đã tạo và gán mã ${code}, nhưng chưa thêm vào lớp vì lớp đã lưu trữ.`
+          : `Đã tạo và gán mã ${code}, nhưng chưa thêm được vào lớp. Hãy thêm ở trang lớp.`;
+    return {
+      kind: 'error',
+      text: `${reasonText}${reloadSuffix}`,
+    };
+  }
+  return reloaded
+    ? { kind: 'success', text: `Đã tạo và gán mã ${code} cho người dùng.` }
+    : { kind: 'error', text: `Đã tạo và gán mã ${code} nhưng chưa tải lại được dữ liệu chuẩn.` };
+}
 
 type ConfirmState = null | {
   title: string;
@@ -83,6 +127,7 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
   const [staffNotice, setStaffNotice] = useState<StaffNotice>(null);
   const [staffPendingId, setStaffPendingId] = useState<string | null>(null);
   const [historyUser, setHistoryUser] = useState<AdminUser | null>(null);
+  const expiresInputRef = useRef<HTMLInputElement>(null);
   const sequence = useRef(0);
 
   const loadUsers = useCallback(async (silent = false) => {
@@ -304,21 +349,29 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
       setGenerate({ ...generate, error: validation.error || 'Dữ liệu mã không hợp lệ.' });
       return;
     }
+    let expiresAt: string | null = null;
+    try {
+      if (expiresInputRef.current?.validity?.badInput) {
+        throw new RangeError('Ngày hết hạn không hợp lệ.');
+      }
+      expiresAt = vnEndOfDayIso(generate.expiresAt);
+    } catch (caught) {
+      setGenerate({ ...generate, error: messageOf(caught) });
+      return;
+    }
     setMutationBusy(true);
     try {
-      const response = await window.api.post<{ code?: string }>('/admin/access-codes/generate-and-assign', {
+      const response = await window.api.post<GenerateAndAssignResponse>('/admin/access-codes/generate-and-assign', {
         user_id: generate.user.id,
         permissions: generate.permissions,
         code_type: generate.codeType,
         cohort_id: generate.cohortId || null,
         session_limit: validation.sessionLimit,
-        expires_at: generate.expiresAt ? new Date(generate.expiresAt).toISOString() : null,
+        expires_at: expiresAt,
       });
       const reloaded = await loadUsers(true);
       setGenerate(null);
-      setBanner(reloaded
-        ? { kind: 'success', text: `Đã tạo và gán mã ${response?.code || ''} cho người dùng.` }
-        : { kind: 'error', text: 'Đã tạo và gán mã nhưng chưa tải lại được dữ liệu chuẩn.' });
+      setBanner(generateAssignBanner(response, reloaded));
     } catch (caught) {
       setGenerate({ ...generate, error: messageOf(caught) });
     } finally {
@@ -533,7 +586,19 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
           <PermissionsPicker value={generate.permissions} onChange={(permissions) => setGenerate({ ...generate, permissions, error: '' })} />
           <div className="au-form-grid">
             <Field label="Giới hạn lượt" hint="Để trống nếu không giới hạn."><input type="number" min="1" value={generate.sessionLimit} onChange={(event) => setGenerate({ ...generate, sessionLimit: event.target.value, error: '' })} /></Field>
-            <Field label="Ngày hết hạn" hint="Để trống nếu không hết hạn."><input type="date" value={generate.expiresAt} onChange={(event) => setGenerate({ ...generate, expiresAt: event.target.value, error: '' })} /></Field>
+            <Field label="Ngày hết hạn" hint="Để trống nếu không hết hạn; hết hạn cuối ngày (giờ VN).">
+              <input
+                ref={expiresInputRef}
+                type="date"
+                value={generate.expiresAt}
+                onChange={(event) => setGenerate((current) => (
+                  current ? { ...current, expiresAt: event.target.value, error: '' } : current
+                ))}
+                onInput={() => setGenerate((current) => (
+                  current && current.error ? { ...current, error: '' } : current
+                ))}
+              />
+            </Field>
           </div>
           {generate.error && <div className="au-inline-error" role="alert">{generate.error}</div>}
         </>}

@@ -14,22 +14,26 @@ const FP = 'a'.repeat(40);
 
 describe('incident inbox URL state', () => {
   it('defaults to open groups, learners first, page 1, all sources', () => {
-    assert.deepEqual(parseInboxQuery(''), { source: null, status: 'open', sort: 'learners', page: 1 });
+    assert.deepEqual(parseInboxQuery(''), { source: null, origin: null, level: null, status: 'open', sort: 'learners', page: 1 });
     assert.equal(inboxQueryString(parseInboxQuery('')), '');
   });
 
   it('keeps known values and drops unknown ones', () => {
     assert.deepEqual(parseInboxQuery('?source=grading&status=resolved&sort=count&page=3'),
-      { source: 'grading', status: 'resolved', sort: 'count', page: 3 });
-    assert.deepEqual(parseInboxQuery('source=x&status=y&sort=z&page=-2'),
-      { source: null, status: 'open', sort: 'learners', page: 1 });
-    assert.equal(inboxQueryString({ source: 'errors', status: 'all', sort: 'last', page: 2 }),
-      '?source=errors&status=all&sort=last&page=2');
+      { source: 'grading', origin: null, level: null, status: 'resolved', sort: 'count', page: 3 });
+    assert.deepEqual(parseInboxQuery('?source=errors&origin=backend&level=error&status=open&sort=learners&page=1'),
+      { source: 'errors', origin: 'backend', level: 'error', status: 'open', sort: 'learners', page: 1 });
+    assert.deepEqual(parseInboxQuery('source=x&origin=server&level=critical&status=y&sort=z&page=-2'),
+      { source: null, origin: null, level: null, status: 'open', sort: 'learners', page: 1 });
+    assert.equal(inboxQueryString({ source: 'errors', origin: 'backend', level: 'error', status: 'all', sort: 'last', page: 2 }),
+      '?source=errors&origin=backend&level=error&status=all&sort=last&page=2');
   });
 
   it('builds the API query and the group link', () => {
     assert.equal(groupsApiQuery({ source: 'feedback', status: 'open', sort: 'learners', page: 1 }).toString(),
       'status=open&sort=learners&page=1&source=feedback');
+    assert.equal(groupsApiQuery({ source: 'errors', origin: 'backend', level: 'error', status: 'open', sort: 'learners', page: 1 }).toString(),
+      'status=open&sort=learners&page=1&source=errors&origin=backend&level=error');
     assert.equal(groupHref({ source: 'errors', fingerprint: FP }), `/admin/incidents/errors/${FP}`);
     assert.equal(learnerHref('u-1'), '/admin/learners/u-1');
   });
@@ -99,9 +103,11 @@ describe('incident routes', () => {
 
   it('the three old pages redirect only under ADMIN_FRAME_V2; /admin/feedback stays', () => {
     const helper = read('lib/admin-frame-redirect.ts');
-    assert.match(helper, /process\.env\.ADMIN_FRAME_V2 !== '1'/);
+    assert.match(helper, /if \(!isAdminFrameV2\(\)\) return;/);
+    // TESTPOLICY-0057 / BACKEND-5XX-BY-ROUTE-1 (D-295): retired `/admin/error-logs` page.tsx
+    // source-string check (`keep={level}`); verified behaviorally in
+    // `frontend/tests/react/admin-overview-backend-5xx.test.tsx` (see docs/TEST_INVARIANT_LEDGER.md).
     for (const [page, route] of [
-      ['app/(authed-admin)/(error-logs)/admin/error-logs/page.tsx', '/admin/error-logs'],
       ['app/(authed-admin-system)/admin/system/alerts/page.tsx', '/admin/system/alerts'],
       ['app/(authed-admin-system)/admin/system/page.tsx', '/admin/system'],
     ]) assert.ok(read(page).includes(`redirectUnderAdminFrameV2('${route}')`), page);
@@ -109,7 +115,7 @@ describe('incident routes', () => {
   });
 
   it('the inbox pages answer 404 while ADMIN_FRAME_V2 is off', () => {
-    assert.match(read('lib/admin-frame-redirect.ts'), /export function requireAdminFrameV2\(\): void \{\n  if \(process\.env\.ADMIN_FRAME_V2 !== '1'\) notFound\(\);/);
+    assert.match(read('lib/admin-frame-redirect.ts'), /export function requireAdminFrameV2\(\): void \{\n  if \(!isAdminFrameV2\(\)\) notFound\(\);/);
     for (const page of ['app/(authed-admin)/(incidents)/admin/incidents/page.tsx',
       'app/(authed-admin)/(incidents)/admin/incidents/[source]/[fingerprint]/page.tsx']) {
       assert.match(read(page), /requireAdminFrameV2\(\);/, page);

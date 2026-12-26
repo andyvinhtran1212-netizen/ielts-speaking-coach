@@ -303,3 +303,24 @@ def test_fetch_marks_keeps_two_arg_default_signature_and_http_route_works():
     p2 = next(p for p in body["parts"] if p["part"] == 2)
     assert p2["current"]["sample_count"] == 5
     assert p2["current"]["median_wpm"] == 132.0
+
+
+# ── SPK-FLUENCY-DEGENERATE-1 (mục 282): mark cũ mang số vô lý bị loại ──────────
+
+
+def test_valid_wpm_ceiling_is_330():
+    assert mod._valid_wpm(330) == 330.0
+    assert mod._valid_wpm(330.0) == 330.0
+    assert mod._valid_wpm(331) is None
+    assert mod._valid_wpm(float("nan")) is None
+
+
+@pytest.mark.asyncio
+async def test_an_old_mark_with_an_impossible_speed_is_left_out_of_the_trend():
+    marks = [_mark(f"ok-{i}", 1, 120 + i) for i in range(5)] + [_mark("broken", 1, 3000.0)]
+    sessions = [_session(m["session_id"]) for m in marks]
+    out, _ = await _call(_FakeDB(marks, sessions))
+    by_part = {p.part: p for p in out.parts}
+    assert by_part[1].current is not None
+    assert by_part[1].current.sample_count == 5
+    assert by_part[1].current.median_wpm == 122.0

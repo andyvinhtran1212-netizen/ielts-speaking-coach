@@ -1,5 +1,51 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
 const ROLES = new Set(['admin', 'instructor', 'student']);
 const CODE_TYPES = new Set(['mass', 'direct', 'staff']);
+const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Convert an HTML date-input value (`YYYY-MM-DD`) to the end of that calendar
+ * day in Vietnam time (`YYYY-MM-DDT23:59:59+07:00` = `16:59:59Z`).
+ *
+ * Empty or whitespace-only values return `null` (no expiration). Any non-empty
+ * value not matching `^\d{4}-\d{2}-\d{2}$` or representing an impossible
+ * calendar date (e.g. `2026-02-30`) throws a `RangeError`.
+ *
+ * @param {unknown} raw
+ * @returns {string | null}
+ */
+export function vnEndOfDayIso(raw) {
+  if (raw == null) return null;
+  if (typeof raw !== 'string') {
+    throw new RangeError('Ngày hết hạn không hợp lệ.');
+  }
+  if (!raw.trim()) return null;
+  if (!ISO_DATE_ONLY_RE.test(raw)) {
+    throw new RangeError('Ngày hết hạn không hợp lệ.');
+  }
+  const [yearText, monthText, dayText] = raw.split('-');
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  if (year < 1) {
+    throw new RangeError('Ngày hết hạn không hợp lệ.');
+  }
+  const utc = new Date(0);
+  utc.setUTCFullYear(year, month - 1, day);
+  if (Number.isNaN(utc.getTime())) {
+    throw new RangeError('Ngày hết hạn không hợp lệ.');
+  }
+  const roundTrip = [
+    String(utc.getUTCFullYear()).padStart(4, '0'),
+    String(utc.getUTCMonth() + 1).padStart(2, '0'),
+    String(utc.getUTCDate()).padStart(2, '0'),
+  ].join('-');
+  if (roundTrip !== raw) {
+    throw new RangeError('Ngày hết hạn không hợp lệ.');
+  }
+  return `${raw}T23:59:59+07:00`;
+}
 
 function object(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -167,14 +213,14 @@ function userSortValue(user, field) {
 }
 
 export function selectUsers(users, filters, sort) {
-  const search = text(filters?.search).trim().toLocaleLowerCase('vi');
+  const search = foldVietnamese(text(filters?.search));
   const role = text(filters?.role);
   const direction = sort?.order === 'asc' ? 1 : -1;
   const field = text(sort?.field) || 'created_at';
   return [...users].filter((user) => {
     if (role && user.role !== role) return false;
     if (!search) return true;
-    return `${user.email} ${user.display_name}`.toLocaleLowerCase('vi').includes(search);
+    return foldVietnamese(`${user.email} ${user.display_name}`).includes(search);
   }).sort((left, right) => {
     const a = userSortValue(left, field);
     const b = userSortValue(right, field);
@@ -195,7 +241,7 @@ export function quotaLabel(quota) {
 }
 
 export function selectCodes(codes, filters, sort) {
-  const search = text(filters?.search).trim().toLocaleLowerCase('vi');
+  const search = foldVietnamese(text(filters?.search));
   const type = text(filters?.type);
   const status = text(filters?.status);
   const cohort = text(filters?.cohort);
@@ -208,8 +254,8 @@ export function selectCodes(codes, filters, sort) {
     if (status === 'revoked' && !code.is_revoked) return false;
     if (cohort && code.cohort_id !== cohort) return false;
     if (!search) return true;
-    return code.code.toLocaleLowerCase('vi').includes(search)
-      || code.assigned_users.some((user) => user.email.toLocaleLowerCase('vi').includes(search));
+    return foldVietnamese(code.code).includes(search)
+      || code.assigned_users.some((user) => foldVietnamese(user.email).includes(search));
   }).sort((left, right) => {
     if (field === 'status') return (codeStatusRank(left) - codeStatusRank(right)) * direction;
     const a = left[field] ? new Date(left[field]).getTime() : null;

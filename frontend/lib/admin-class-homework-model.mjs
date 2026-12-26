@@ -1,3 +1,5 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
 function object(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
@@ -19,10 +21,6 @@ function finite(value) {
 
 function count(value) {
   return Math.max(0, finite(value) || 0);
-}
-
-function fold(value) {
-  return text(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLocaleLowerCase('vi-VN');
 }
 
 export function normalizeAssignmentsPayload(value) {
@@ -55,48 +53,79 @@ export function normalizeAssignmentsPayload(value) {
         late: count(rawProgress.late),
         missing: count(rawProgress.missing),
         no_account: count(rawProgress.no_account),
+        left: count(rawProgress.left),
       },
     };
   }).filter(Boolean);
   return {
     assignments,
     reconcile_failed: payload.reconcile_failed === true,
+    degraded: Array.isArray(payload.degraded) ? payload.degraded.map(text).filter(Boolean) : [],
   };
+}
+
+export function isOverdueAssignment(row, nowValue = Date.now()) {
+  if (!row || row.status === 'archived') return false;
+  const at = row.due_at ? Date.parse(row.due_at) : Number.NaN;
+  return Number.isFinite(at) && at < nowValue;
 }
 
 export function assignmentSummary(assignments, nowValue = Date.now()) {
   const rows = Array.isArray(assignments) ? assignments : [];
   const dueSoon = nowValue + 48 * 60 * 60 * 1000;
-  const isOverdue = (row) => {
-    const at = row?.due_at ? Date.parse(row.due_at) : Number.NaN;
-    return row?.status !== 'archived' && Number.isFinite(at) && at < nowValue;
-  };
   const isSoon = (row) => {
     const at = row?.due_at ? Date.parse(row.due_at) : Number.NaN;
     return row?.status !== 'archived' && Number.isFinite(at) && at >= nowValue && at <= dueSoon;
   };
   return {
-    open: rows.filter((row) => row.status !== 'archived' && !isOverdue(row)).length,
+    open: rows.filter((row) => row.status !== 'archived' && !isOverdueAssignment(row, nowValue)).length,
     dueSoon: rows.filter(isSoon).length,
+    overdue: rows.filter((row) => isOverdueAssignment(row, nowValue)).length,
     closed: rows.filter((row) => row.status === 'archived').length,
   };
 }
 
 export function selectAssignments(assignments, filters = {}, nowValue = Date.now()) {
-  const query = fold(text(filters.search).trim());
+  const query = foldVietnamese(text(filters.search));
   const status = text(filters.status) || 'all';
   const soon = nowValue + 48 * 60 * 60 * 1000;
   return (Array.isArray(assignments) ? assignments : []).filter((row) => {
     const at = row.due_at ? Date.parse(row.due_at) : Number.NaN;
-    const overdue = row.status !== 'archived' && Number.isFinite(at) && at < nowValue;
+    const overdue = isOverdueAssignment(row, nowValue);
     const dueSoon = row.status !== 'archived' && Number.isFinite(at) && at >= nowValue && at <= soon;
     if (status === 'open' && (row.status === 'archived' || overdue)) return false;
     if (status === 'due-soon' && !dueSoon) return false;
+    if (status === 'overdue' && !overdue) return false;
     if (status === 'archived' && row.status !== 'archived') return false;
     const cfg = object(row.content_config);
-    const haystack = fold(`${row.title} ${row.skill} ${text(cfg.topic)} ${text(cfg.test_title)} ${text(cfg.lesson_id)}`);
+    const haystack = foldVietnamese(`${row.title} ${row.skill} ${text(cfg.topic)} ${text(cfg.test_title)} ${text(cfg.lesson_id)}`);
     return !query || haystack.includes(query);
   });
+}
+
+/**
+ * CLASS-GIVE-DUP-WARN-1 (#122 · D-473): find the first open (published) class
+ * assignment targeting the exact same content as the current editor draft.
+ * Returns null for lesson/speaking/course/grammar Diagnostic, archived rows,
+ * null/missing assignments, or unselected content.
+ */
+export function openDuplicateOf(assignments, draft) {
+  if (!Array.isArray(assignments) || !draft || draft.kind !== 'daily') return null;
+  const skill = text(draft.skill);
+  const contentId = text(draft.contentId);
+  if (!contentId || !['reading', 'listening', 'grammar_lesson'].includes(skill)) return null;
+  for (const row of assignments) {
+    if (!row || row.status !== 'published') continue;
+    if (skill === 'grammar_lesson') {
+      const cfg = object(row.content_config);
+      if (row.skill === 'grammar' && cfg.assignment_type === 'grammar_lesson' && text(cfg.lesson_id) === contentId) {
+        return row;
+      }
+    } else if (row.skill === skill && text(row.content_id) === contentId) {
+      return row;
+    }
+  }
+  return null;
 }
 
 export function defaultVietnamDueDate(at = new Date()) {
@@ -277,7 +306,7 @@ export function normalizeCatalog(value, kind, requestedSkill = '', requestedCoho
       ? 'Cần đồng bộ giọng đọc của chủ đề'
       : kind === 'speaking' && row.missing_audio === true
         ? 'Chủ đề chưa đủ bản đọc đề'
-        : row.missing_audio ? `Thiếu audio cho ${count(row.missing_audio)} câu` : 'Đề đang draft hoặc chưa sẵn sàng';
+        : row.missing_audio ? `Thiếu audio cho ${count(row.missing_audio)} câu` : 'Đề đang là bản nháp hoặc chưa sẵn sàng';
     else if (scopeBlocked) reason = 'Sẽ gán phạm vi lớp khi giao';
     else if (kind === 'exam' && privatePaper) reason = 'Kho đề admin';
     else if (canRegive) reason = givenDate ? `Đã giao ngày ${givenDate} · giao lại được` : 'Đã từng giao · giao lại được';

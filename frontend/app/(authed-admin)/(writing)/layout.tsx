@@ -1,10 +1,11 @@
+import { isAdminFrameV2 } from '@/lib/admin-frame-redirect';
 import type { ReactNode } from 'react';
 
 import { RouteScriptChain } from '@/components/route-script-chain';
 
 // ADMINGROUP-0077: the admin shell and base sheets come from (authed-admin)/layout.tsx.
 export default function AdminWritingLayout({ children }: { children: ReactNode }) {
-  const v2 = process.env.ADMIN_FRAME_V2 === '1';
+  const v2 = isAdminFrameV2();
   return (
     <>
       <link rel="stylesheet" href="/css/admin-writing-hub-next.css" />

@@ -44,7 +44,7 @@ const ADMIN = {
   content: [hit('Lan and the city', 'Writing · Task 1', '/admin/writing/prompts?q=x')],
   orders: [],
   sources_failed: [],
-  unavailable: ['orders'],
+  unavailable: [],
 };
 const TEACHER = {
   learners: [hit('Nguyễn Thị Lan', 'HV001 · Tue–Thu 19:30', '/instructor')],

@@ -159,7 +159,7 @@ await page.keyboard.press('Escape');
 
 await page.locator('.rq-card').nth(0).locator('input[value="A"]').check();
 await page.locator('.rq-card').nth(0).locator('.rq-check').evaluate((button) => { button.click(); button.click(); });
-await page.locator('.rq-card').nth(0).getByText('Bạn có thể thử lại', { exact: false }).waitFor({ state: 'visible' });
+await page.locator('.rq-card').nth(0).getByText('Bạn thử lại nhé', { exact: false }).waitFor({ state: 'visible' });
 check('sync lock chặn double POST và malformed ACK không khóa câu', posts.get(1) === 1 && await page.locator('.rq-card').nth(0).locator('input').first().isEnabled());
 await page.locator('.rq-card').nth(0).locator('.rq-check').click();
 await page.locator('.rq-card').nth(0).getByText('Đúng rồi', { exact: false }).waitFor({ state: 'visible' });

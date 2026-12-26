@@ -27,7 +27,7 @@ export type Attention = {
 };
 
 export const QUEUE_ROWS: readonly QueueRowDef[];
-export function liveHref(href: string | null): string | null;
+export function liveHref(href: string | null | undefined, opts?: { frameV2?: boolean }): string | null;
 export function normalizeAttention(raw: unknown): Attention | null;
 export function visibleRows(data: Attention): QueueRowDef[];
 export function summaryText(data: Attention): string;

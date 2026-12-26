@@ -522,23 +522,200 @@ def test_writing_restart_click_on_a_running_clock_is_not_blocked(writing_client)
     _not_maintenance(r)
 
 
-def test_running_work_handlers_carry_no_maintenance_guard():
-    """Saves, submits, uploads and completions of work already under way are never guarded:
-    their clocks run on the server. A guard added to one of these would pause a live exam."""
-    import inspect
-    from routers import grading, reading_student, sessions, writing_student
+RUNNING_STUDENT = {"id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "user_id": USER["id"]}
+
+RUNNING_WORK_CASE_IDS = (
+    "writing_upsert_my_draft",
+    "writing_submit_my_assignment",
+    "writing_reconcile_my_writing_admission",
+    "writing_log_paste",
+    "reading_submit_reading_test_attempt",
+    "listening_submit_listening_test_attempt",
+    "listening_submit_dictation_session",
+    "speaking_complete_session",
+    "speaking_grade_response_endpoint",
+)
+
+
+def _running_work_cases():
+    from types import SimpleNamespace
+    from routers import grading, reading_student as rs, sessions, writing_student as ws
     from routers.listening import attempts, dictation
-    handlers = [
-        writing_student.upsert_my_draft, writing_student.submit_my_assignment,
-        writing_student.reconcile_my_writing_admission, writing_student.log_paste,
-        reading_student.submit_reading_test_attempt,
-        attempts.submit_listening_test_attempt, dictation.submit_listening_dictation_session,
-        sessions.complete_session,
-    ]
-    handlers += [route.endpoint for route in grading.router.routes if getattr(route, "endpoint", None)]
-    for handler in handlers:
-        source = inspect.getsource(handler)
-        assert "block_new_work" not in source and "maintenance" not in source.lower(), handler.__qualname__
+
+    active_writing = {"id": ASSIGNMENT_ID, "student_id": RUNNING_STUDENT["id"], "status": "in_progress"}
+    active_attempt = {"id": TEST_ID, "user_id": USER["id"], "status": "in_progress"}
+    active_session = {"id": TEST_ID, "user_id": USER["id"], "part": 1, "status": "in_progress"}
+
+    return {
+        "writing_upsert_my_draft": (
+            ws.upsert_my_draft,
+            [
+                patch.object(ws, "_resolve_active_assignment", lambda *_a, **_k: active_writing),
+                patch.object(ws, "bind_owned_attempt", lambda *_a, **_k: None),
+                patch.object(ws, "_require_class_accepts_work", _sentinel),
+            ],
+            lambda c: c.patch(
+                f"/api/writing/my-assignments/{ASSIGNMENT_ID}/draft",
+                headers=AUTH,
+                json={"draft_text": "still writing"},
+            ),
+        ),
+        "writing_submit_my_assignment": (
+            ws.submit_my_assignment,
+            [
+                patch.object(ws.activation_gate, "ensure_account_active", lambda *_a, **_k: None),
+                patch.object(ws, "get_user_access_code_permissions", lambda *_a, **_k: {}),
+                patch.object(ws, "has_writing_permission", lambda *_a, **_k: True),
+                patch.object(ws, "_resolve_active_assignment", lambda *_a, **_k: active_writing),
+                patch.object(ws, "bind_owned_attempt", lambda *_a, **_k: None),
+                patch.object(ws, "_replay_committed_submission", _sentinel),
+            ],
+            lambda c: c.post(
+                f"/api/writing/my-assignments/{ASSIGNMENT_ID}/submit",
+                headers=AUTH,
+                json={"essay_text": "My final essay."},
+            ),
+        ),
+        "writing_reconcile_my_writing_admission": (
+            ws.reconcile_my_writing_admission,
+            [
+                patch.object(ws.core_admission, "require_admission_access", lambda *_a, **_k: None),
+                patch.object(ws.core_admission, "reconcile_writing_admission", AsyncMock(side_effect=_sentinel)),
+            ],
+            lambda c: c.post(
+                f"/api/writing/my-assignments/{ASSIGNMENT_ID}/admissions/{TEST_ID}/reconcile",
+                headers=AUTH,
+                json={"protocol": "admission-v1"},
+            ),
+        ),
+        "writing_log_paste": (
+            ws.log_paste,
+            [
+                patch.object(ws, "supabase_admin", _FakeDb({"writing_assignments": [active_writing]})),
+                patch.object(ws, "_ACTIVE_ASSIGNMENT_STATES", ("pending", "in_progress")),
+                patch.object(ws, "_require_writing_renderer_lease", _sentinel),
+            ],
+            lambda c: c.post(
+                f"/api/writing/my-assignments/{ASSIGNMENT_ID}/paste-log",
+                headers=AUTH,
+                json={"char_count": 120, "blocked": False},
+            ),
+        ),
+        "reading_submit_reading_test_attempt": (
+            rs.submit_reading_test_attempt,
+            [
+                patch.object(rs, "_optional_auth", AsyncMock(return_value=USER)),
+                patch.object(rs, "_attempt_write_keys", AsyncMock(return_value=())),
+                patch.object(rs, "_fetch_attempt_owned", lambda *_a, **_k: active_attempt),
+                patch.object(rs, "bind_owned_attempt", lambda *_a, **_k: None),
+                patch.object(rs, "require_resume_active", _sentinel),
+            ],
+            lambda c: c.post(
+                f"/api/reading/test/attempts/{TEST_ID}/submit",
+                headers=AUTH,
+                json={"answers": []},
+            ),
+        ),
+        "listening_submit_listening_test_attempt": (
+            attempts.submit_listening_test_attempt,
+            [
+                patch.object(attempts, "_require_auth", AsyncMock(return_value=USER)),
+                patch.object(attempts, "_fetch_attempt_or_404", lambda *_a, **_k: active_attempt),
+                patch.object(attempts, "bind_owned_attempt", lambda *_a, **_k: None),
+                patch.object(attempts.blackeye, "attempt_is_blackeye", _sentinel),
+            ],
+            lambda c: c.post(
+                f"/api/listening/tests/attempts/{TEST_ID}/submit",
+                headers=AUTH,
+                json={},
+            ),
+        ),
+        "listening_submit_dictation_session": (
+            dictation.submit_listening_dictation_session,
+            [
+                patch.object(dictation, "_require_auth", AsyncMock(return_value=USER)),
+                patch.object(dictation, "_dictation_session_by_attempt", lambda *_a, **_k: None),
+                patch.object(dictation, "_dictation_attempt_or_404", _sentinel),
+            ],
+            lambda c: c.post(
+                "/api/listening/tests/dictation/session",
+                headers=AUTH,
+                json={
+                    "attempt_id": TEST_ID,
+                    "test_id": TEST_ID,
+                    "section_num": 1,
+                    "sentences": [{"sentence_idx": 0, "user_transcript": "hello"}],
+                },
+            ),
+        ),
+        "speaking_complete_session": (
+            sessions.complete_session,
+            [
+                patch.object(sessions, "get_supabase_user", AsyncMock(return_value=USER)),
+                patch.object(sessions, "supabase_admin", _FakeDb({"sessions": [active_session]})),
+                patch.object(sessions, "bind_owned_attempt", lambda *_a, **_k: None),
+                patch.object(sessions, "require_resume_active", _sentinel),
+            ],
+            lambda c: c.patch(f"/sessions/{TEST_ID}/complete", headers=AUTH),
+        ),
+        "speaking_grade_response_endpoint": (
+            grading.grade_response_endpoint,
+            [
+                patch.object(grading, "get_supabase_user", AsyncMock(return_value=USER)),
+                patch.object(grading, "aexecute", AsyncMock(return_value=SimpleNamespace(data=[active_session]))),
+                patch.object(grading, "require_resume_active", lambda *_a, **_k: None),
+                patch.object(grading, "require_speaking_entitlement", _sentinel),
+            ],
+            lambda c: c.post(
+                f"/sessions/{TEST_ID}/responses",
+                headers=AUTH,
+                data={"question_id": TEST_ID},
+                files=[("audio_file", ("answer.webm", b"audio", "audio/webm"))],
+            ),
+        ),
+    }
+
+
+@pytest.mark.parametrize("case_id", RUNNING_WORK_CASE_IDS)
+def test_running_work_handlers_are_not_blocked_during_maintenance(client, case_id):
+    """Saves, submits, uploads and completions of work already under way are never guarded:
+    their clocks run on the server. Exercised through real HTTP routes with maintenance_mode=True
+    until a downstream in-body collaborator raises HTTP 418."""
+    from main import app
+    from routers import writing_student as ws
+
+    endpoint, patches, send = _running_work_cases()[case_id]
+    prev_perm = app.dependency_overrides.get(ws.require_writing_permission)
+    prev_curr = app.dependency_overrides.get(ws.get_current_student)
+    app.dependency_overrides[ws.require_writing_permission] = lambda: RUNNING_STUDENT
+    app.dependency_overrides[ws.get_current_student] = lambda: RUNNING_STUDENT
+    try:
+        with _flag(True):
+            r = _run(patches, lambda: send(client))
+    finally:
+        if prev_perm is None:
+            app.dependency_overrides.pop(ws.require_writing_permission, None)
+        else:
+            app.dependency_overrides[ws.require_writing_permission] = prev_perm
+        if prev_curr is None:
+            app.dependency_overrides.pop(ws.get_current_student, None)
+        else:
+            app.dependency_overrides[ws.get_current_student] = prev_curr
+
+    _not_maintenance(r)
+    assert r.status_code == 418, f"{case_id} ({endpoint.__qualname__}): {r.status_code} {r.text}"
+    assert r.json()["detail"] == "reached-after-guard"
+
+
+def test_grading_router_routes_are_all_covered_by_running_work_cases():
+    """Every route mounted on grading.router must be covered in RUNNING_WORK_CASE_IDS."""
+    from routers import grading
+
+    cases = _running_work_cases()
+    assert set(RUNNING_WORK_CASE_IDS) == set(cases)
+    covered = {cases[case_id][0] for case_id in RUNNING_WORK_CASE_IDS}
+    mounted = {route.endpoint for route in grading.router.routes if getattr(route, "endpoint", None)}
+    assert mounted and mounted <= covered
 
 
 # ---------------------------------------------------------------------------

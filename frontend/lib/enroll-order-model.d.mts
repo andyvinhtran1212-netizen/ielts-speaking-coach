@@ -48,3 +48,5 @@ export declare function holdHours(order: EnrollOrder | null): number | null;
 export declare function shortfall(order: EnrollOrder | null): { received: number; tuition: number; missing: number } | null;
 export declare function carryFor(rawCourses: unknown, slug: string | null): { balance: number; until: string | null } | null;
 export declare function carryText(carry: { balance: number; until: string | null } | null): string | null;
+export declare const TRANSFER_NOTE_MAX: 1000;
+export declare function reportTransferPayload(rawNote: unknown): { note: string } | Record<string, never>;

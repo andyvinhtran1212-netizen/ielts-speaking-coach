@@ -8,6 +8,7 @@ export type MyCourse = {
   canRenew: boolean;
   renewOrderCode: string | null;
   balance: number | null;
+  usableFrom: string | null;
   carryBalance: number | null;
   carryExpiresAt: string | null;
 };
@@ -16,14 +17,18 @@ export type MyCourses = {
   classes: MyCourse[];
   total: number | null;
   byKind: { online: number | null; class: number | null };
+  bySkill?: { writing: number; speaking: number } | null;
   contentVisibleUntil: string | null;
 };
 export type CreditRow = { at: string | null; label: string; delta: number | null; balanceAfter: number | null };
 export function formatVnDate(iso: unknown): string | null;
+export function formatVnDayMonth(iso: unknown): string | null;
 export function normalizeMyCourses(raw: unknown): MyCourses | null;
 export function courseTimeLine(course: MyCourse): string | null;
+export function courseCreditsLine(course: MyCourse, nowMs?: number): string | null;
 export function carryLine(course: MyCourse): string | null;
 export function contentVisibleLine(courses: { contentVisibleUntil: string | null } | null): string | null;
+export function creditSkillLine(courses: MyCourses | null | undefined): string | null;
 export function creditSourceLines(courses: MyCourses): { key: 'online' | 'class'; label: string; value: number | null }[];
 export function normalizeCreditPage(raw: unknown): { items: CreditRow[]; nextCursor: string | null } | null;
 export function formatDelta(delta: number | null): string;

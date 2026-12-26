@@ -78,6 +78,20 @@ def _paged(build) -> list[dict]:
         start += _PAGE
 
 
+def _paged_to_empty(build) -> list[dict]:
+    """Every row of ``build()``, read page by page until an EMPTY page and
+    advanced by the rows actually returned. Unlike ``_paged`` it does not stop
+    at a short page: the server cap may be below ``_PAGE``, and a global count
+    (``open_due_by``) must never come back short (same rule as
+    ``speaking_mock_queue._paged``)."""
+    rows: list[dict] = []
+    while True:
+        page = build().order("id").range(len(rows), len(rows) + _PAGE - 1).execute().data or []
+        if not page:
+            return rows
+        rows.extend(page)
+
+
 def _student_ids(person: Person) -> list[str]:
     """Every profile of the learner: an account may hold an archived one too."""
     ids = {person.student_id} if person.student_id else set()
@@ -186,6 +200,20 @@ def due(person: Person) -> list[dict[str, Any]]:
     rows.sort(key=lambda r: (str(r["due_on"]), str(r.get("created_at") or ""), str(r["id"])))
     return [{"id": str(r["id"]), "due_on": str(r["due_on"]), "next_action": r.get("next_action"),
              "body": r.get("body") or ""} for r in rows]
+
+
+def open_due_by(day: date, *, hide_user_ids: frozenset[str] = frozenset(),
+                hide_student_ids: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
+    """Every open note due on or before ``day`` (Việc cần làm ``care_due_today``,
+    item 417): not done, not removed, ``due_on <= day``. Reads the columns the
+    count needs only (no text), paged, along ``ix_learner_care_notes_due_open``.
+    Notes of hidden test accounts are dropped. A missing table raises: the
+    caller shows the row as failed, never as 0."""
+    rows = _paged_to_empty(lambda: supabase_admin.table(TABLE).select("id, student_id, user_id, due_on")
+                           .is_("done_at", "null").is_("deleted_at", "null").lte("due_on", day.isoformat()))
+    return [r for r in rows if r.get("due_on")
+            and str(r.get("user_id") or "") not in hide_user_ids
+            and str(r.get("student_id") or "") not in hide_student_ids]
 
 
 def _clean(value: Optional[str]) -> Optional[str]:

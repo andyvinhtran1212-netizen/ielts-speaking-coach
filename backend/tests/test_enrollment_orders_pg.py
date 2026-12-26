@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 
 import main
 from routers import admin_commerce, enrollment, me_access
+from services import course_expiry_mail
 from services import enrollment_orders as eo
 from services import entitlements as ent
 from services import learner_email as le
@@ -35,7 +36,7 @@ ADMIN_AUTH = {"Authorization": "Bearer admin"}
 def wire(monkeypatch):
     def setup(harness, user_id):
         db = PgSupabase(harness.con, asyncio.get_running_loop())
-        for module in (eo, enrollment, admin_commerce, le, ent, me_access):
+        for module in (eo, enrollment, admin_commerce, le, ent, me_access, course_expiry_mail):
             monkeypatch.setattr(module, "supabase_admin", db)
         monkeypatch.setattr(eo.runtime_flags, "is_enabled_strict", lambda key, default=False: True)
 
@@ -89,6 +90,16 @@ async def test_create_report_needs_info_supplement_confirm_and_mail(pg, wire):  
     wire(pg, user)
     client = TestClient(main.app)
 
+    sent = []
+
+    def resend(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": "re"})
+
+    async def dispatch():  # own loop: the store calls block on the test loop's connection
+        async with httpx.AsyncClient(transport=httpx.MockTransport(resend)) as http:
+            return await le.dispatch_due(50, client=http)
+
     body = {"product_slug": slug, "request_key": "req-key-0001"}
     created = await _call(client, "post", "/api/enrollment-orders", json=body, headers=AUTH)
     assert created.status_code == 201, created.text
@@ -98,6 +109,9 @@ async def test_create_report_needs_info_supplement_confirm_and_mail(pg, wire):  
     other_key = await _call(client, "post", "/api/enrollment-orders",
                             json={**body, "request_key": "req-key-0002"}, headers=AUTH)
     assert other_key.status_code == 200 and other_key.json()["order"]["order_code"] == code
+
+    first_batch = await asyncio.to_thread(asyncio.run, dispatch())
+    assert (first_batch.sent, first_batch.failed, first_batch.skipped) == (1, 0, 0), first_batch
 
     reported = await _call(client, "post", f"/api/enrollment-orders/{code}/report-transfer",
                            json={"note": "Chuyển lúc 9h"}, headers=AUTH)
@@ -111,6 +125,9 @@ async def test_create_report_needs_info_supplement_confirm_and_mail(pg, wire):  
                        headers=ADMIN_AUTH)
     assert info.status_code == 200, info.text
     assert info.json()["order"]["status"] == "needs_info" and info.json()["order"]["received_vnd"] == 500000
+
+    info_batch = await asyncio.to_thread(asyncio.run, dispatch())
+    assert (info_batch.sent, info_batch.failed, info_batch.skipped) == (1, 0, 0), info_batch
     supplemented = await _call(client, "post", f"/api/enrollment-orders/{code}/supplement",
                                json={"note": "Đã chuyển thêm"}, headers=AUTH)
     assert supplemented.json()["order"]["status"] == "transfer_reported"
@@ -144,23 +161,13 @@ async def test_create_report_needs_info_supplement_confirm_and_mail(pg, wire):  
         ["create", "report_transfer", "request_info", "supplement", "confirm"]
 
     # A row left pending at the CHECK ceiling (attempts 5) is closed without a
-    # sixth attempt, and the batch still sends the other three.
+    # sixth attempt, and the batch still sends the confirmation letter.
     await pg.con.execute(
         "INSERT INTO learner_email_outbox (user_id, template, dedupe_key, payload, attempts, next_attempt_at) "
         "VALUES ($1, 'order_confirmed', 'test:exhausted', '{}'::jsonb, 5, now() - interval '1 minute')", user)
 
-    sent = []
-
-    def resend(request):
-        sent.append(json.loads(request.content))
-        return httpx.Response(200, json={"id": "re"})
-
-    async def dispatch():  # own loop: the store calls block on the test loop's connection
-        async with httpx.AsyncClient(transport=httpx.MockTransport(resend)) as http:
-            return await le.dispatch_due(50, client=http)
-
     summary = await asyncio.to_thread(asyncio.run, dispatch())
-    assert (summary.sent, summary.failed) == (3, 1), summary
+    assert (summary.sent, summary.failed, summary.skipped) == (1, 1, 0), summary
     assert await pg.con.fetchrow("SELECT status, attempts, last_error_code FROM learner_email_outbox "
                                  "WHERE dedupe_key = 'test:exhausted'") == ("failed", 5, "attempts_exhausted")
     assert {m["to"][0] for m in sent} == {f"{str(user)[:8]}@example.test"}

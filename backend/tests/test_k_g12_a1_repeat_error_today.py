@@ -150,6 +150,7 @@ def _seed_articles(monkeypatch) -> None:
         monkeypatch.setattr(svc, "articles_by_slug", articles)
         monkeypatch.setattr(svc, "get_article_by_slug", articles.get)
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
+    monkeypatch.setattr(st, "_g04_for", lambda *_a, **_k: ([], None, []))
 
 
 def _base_tables(recs: list[dict], evidence: list[dict] | None = None, sessions: list[dict] | None = None) -> dict[str, list[dict]]:

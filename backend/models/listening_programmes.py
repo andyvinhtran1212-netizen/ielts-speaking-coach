@@ -203,6 +203,9 @@ class ListeningTestListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+    # LIS-TESTS-ATTEMPTS-DEGRADED-1: True when the caller's attempt history could not be read; every user_* field
+    # is then reset (not "never attempted"), so the list must not claim "Chưa làm" or show a score.
+    attempts_lookup_failed: bool = False
 
 
 class ListeningReportOnlyResult(BaseModel):
@@ -265,6 +268,7 @@ class ListeningReviewItem(BaseModel):
     alternatives: list[str] = Field(default_factory=list)
     state: str | None = None
     correct: bool | None = None
+    accepted_form: bool = False
     user_answer: str = ""
     expected: Any = ""
     question_type: str | None = None
@@ -302,6 +306,9 @@ class ListeningAttemptReviewResponse(BaseModel):
     result_summary: dict[str, Any] = Field(default_factory=dict)
     # LEARNERCORE-0063 FR-109: questions the caller already flagged.
     my_flagged_q_nums: list[int] = Field(default_factory=list)
+    # LIS-REVIEW-RETRY-FIRST-1 (D-178): the caller owns the attempt and may use
+    # the owner-only recheck. Absent or False → the review offers no retry.
+    retry_allowed: bool = False
     programme_id: str = "ielts"
     listening_lesson_id: str | None = None
     form_purpose: str | None = None

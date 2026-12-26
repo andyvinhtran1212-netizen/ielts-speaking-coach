@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { writeLocalCopy } from '@/lib/exam-room/local-copy.mjs';
 import { ListeningTestSession } from '@/app/(authed-listening-player)/listening/test/session/listening-test-session';
 
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-font-test' }));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => ({ status: 'signed-in', user: { id: 'learner-a', email: 'learner@example.test' } }) }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
 
@@ -428,6 +429,49 @@ it('FR-006: the embedded flush reply hands the lease token to the mock runner', 
   }
 });
 
+it('an embedded flush with `stay` saves the answers and leaves the paper open; a plain one still locks it', async () => {
+  window.history.replaceState(null, '', '/listening/test/session?id=paper-a&mock_embed=1');
+  const posted: any[] = [];
+  const parent = { postMessage: (data: unknown) => posted.push(data) } as unknown as Window;
+  Object.defineProperty(window, 'parent', { configurable: true, value: parent });
+  const flush = (data: object) => act(async () => {
+    window.dispatchEvent(new MessageEvent('message', { data, origin: window.location.origin, source: parent }));
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  document.body.inert = false; // an earlier case may have left it locked
+  const sent = () => api.patchWith.mock.calls.map((call) => JSON.stringify(call));
+  try {
+    render(<ListeningTestSession />);
+    const input = await screen.findByLabelText('Answer 1', undefined, { timeout: 3000 }) as HTMLInputElement;
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    fireEvent.change(input, { target: { value: 'cat' } });
+    await flush({ type: 'mock-flush', stay: true });
+    expect(posted.find((m) => m?.type === 'mock-flushed')).toMatchObject({ unsaved: 0, leaseToken: 'tok-1', stay: true });
+    expect(sent().some((call) => call.includes('"cat"'))).toBe(true);
+    expect(document.body.inert).not.toBe(true);
+    // The learner stays: the next answer is taken and saved.
+    fireEvent.change(input, { target: { value: 'dog' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(input.value).toBe('dog');
+    expect(sent().some((call) => call.includes('"dog"'))).toBe(true);
+    // A submit or a collection: locked before the last save leaves, and no edit after it.
+    const reply = api.patchWith.getMockImplementation()!;
+    const lockedAtSave: boolean[] = [];
+    api.patchWith.mockImplementation((...args: any[]) => { lockedAtSave.push(document.body.inert === true); return reply(...args); });
+    fireEvent.change(input, { target: { value: 'bird' } });
+    await flush({ type: 'mock-flush' });
+    expect(document.body.inert).toBe(true);
+    expect(lockedAtSave).toEqual([true]);
+    expect(sent().at(-1)).toContain('"bird"');
+    fireEvent.change(input, { target: { value: 'too late' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(sent().some((call) => call.includes('too late'))).toBe(false);
+  } finally {
+    Object.defineProperty(window, 'parent', { configurable: true, value: window });
+    document.body.inert = false;
+  }
+});
+
 it('H42 (Codex round 9 P2): with the device copy unwritable, a cleared saved answer survives "Use this tab" and is sent as blank', async () => {
   storedAnswer = 'dog';
   const input = await openRoom() as HTMLInputElement;
@@ -554,4 +598,83 @@ it('H108 (Repo Guard round 2): a lease request that SUCCEEDS after the room clos
   expect(reads()).toBe(before);
   expect(api.patchWith).not.toHaveBeenCalled();
   expect(leaseCalls()).toBe(1);
+});
+
+it('Codex #4956155505: a 409 answer_conflict with stored_value "" retries once with base_value "" instead of looping', async () => {
+  const input = await openRoom();
+  // Simulate server holding a cleared answer `{ q_num: 1, user_answer: "" }` (`v_stored = ""` in mig 512)
+  // while the client initially believed question 1 was untouched (`base_value: null`).
+  api.patchWith.mockImplementation(async (_path: string, body: any) => {
+    if (body.base_value !== '') {
+      throw Object.assign(new Error('conflict'), {
+        status: 409,
+        detail: { reason: 'answer_conflict', stored_value: '' },
+      });
+    }
+    return { attempt_id: 'attempt-a' };
+  });
+
+  fireEvent.change(input, { target: { value: 'cat' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1200); });
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(2));
+  expect(api.patchWith.mock.calls[0][1]).toMatchObject({ q_num: 1, user_answer: 'cat', base_value: null, lease_token: 'tok-1' });
+  expect(api.patchWith.mock.calls[1][1]).toMatchObject({ q_num: 1, user_answer: 'cat', base_value: '', lease_token: 'tok-1' });
+  expect(screen.queryByRole('button', { name: 'Keep mine' })).toBeNull();
+});
+
+it('Codex #4956155505: saving, clearing to "", and typing again sends base_value "" and handles stored_value null conflict cleanly', async () => {
+  const input = await openRoom();
+  // 1. Save "dog" -> base_value: null
+  fireEvent.change(input, { target: { value: 'dog' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+  expect(api.patchWith.mock.calls[0][1]).toMatchObject({ user_answer: 'dog', base_value: null });
+
+  // 2. Clear to "" -> base_value: "dog"
+  fireEvent.change(input, { target: { value: '' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(2));
+  expect(api.patchWith.mock.calls[1][1]).toMatchObject({ user_answer: '', base_value: 'dog' });
+
+  // 3. Type "cat" -> ackedRef preserved "", so first PATCH immediately sends base_value: ""!
+  //    Also verify that if an endpoint ever reports stored_value: null, it retries once with base_value: null.
+  api.patchWith.mockImplementationOnce(async (_path: string, body: any) => {
+    expect(body.base_value).toBe('');
+    throw Object.assign(new Error('conflict'), {
+      status: 409,
+      detail: { reason: 'answer_conflict', stored_value: null },
+    });
+  });
+  fireEvent.change(input, { target: { value: 'cat' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1200); });
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(4));
+  expect(api.patchWith.mock.calls[2][1]).toMatchObject({ user_answer: 'cat', base_value: '' });
+  expect(api.patchWith.mock.calls[3][1]).toMatchObject({ user_answer: 'cat', base_value: null });
+  expect(screen.queryByRole('button', { name: 'Keep mine' })).toBeNull();
+});
+
+it('Codex #4956155505: resuming an attempt whose server answers include a cleared "" row keeps UI blank and sends base_value ""', async () => {
+  const attemptWithClearedRow = () => ({
+    attempt_id: 'attempt-a',
+    started_at: new Date().toISOString(),
+    answers: [{ q_num: 1, user_answer: '' }],
+    renderer_affinity: 'next',
+    attempt_purpose: 'practice',
+    write_guarded: true,
+  });
+  api.getWith.mockImplementation(async (path: string) => (
+    path.includes('/in-progress') ? { attempt: attemptWithClearedRow() }
+      : path.endsWith('/review-flags') ? { attempt_id: 'attempt-a', protocol: 'question-cas-v1', review_flags: [] }
+        : { attempt_id: 'attempt-a', status: 'in_progress' }
+  ));
+  api.get.mockImplementation(async (path: string) => (
+    path.includes('/in-progress') ? { attempt: attemptWithClearedRow() } : listening
+  ));
+
+  const input = await openRoom() as HTMLInputElement;
+  expect(input.value).toBe('');
+  fireEvent.change(input, { target: { value: 'fresh' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+  expect(api.patchWith.mock.calls[0][1]).toMatchObject({ q_num: 1, user_answer: 'fresh', base_value: '', lease_token: 'tok-1' });
 });

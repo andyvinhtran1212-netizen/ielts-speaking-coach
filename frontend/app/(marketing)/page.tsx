@@ -29,6 +29,7 @@ import { getSiteInfo } from '@/lib/site-info';
 import { HomeBandPicker } from './home-band-picker';
 import { getHomeSample } from './home-sample';
 import { HomeFaq } from './home-faq';
+import { SiteOperatorFooterSlot } from '@/components/ui/shell/site-operator-footer-slot';
 import { HomeFrame } from './home-frame';
 import { HomeHeroActions } from './home-hero-actions';
 import styles from './home.module.css';
@@ -422,7 +423,7 @@ export default function HomePage() {
   const sections = sectionsFor(commerce);
   const coursesTarget = coursesHref(undefined);
   return (
-    <HomeFrame>
+    <HomeFrame operatorSlot={<Suspense fallback={null}><SiteOperatorFooterSlot /></Suspense>}>
       <div className={styles.page}>
         <section aria-labelledby="p-hero" className={styles.hero}>
           <div>

@@ -184,6 +184,56 @@ describe('Speaking feedback native structured model', () => {
     }
   });
 
+  test('a not_sampled answer gets an honest note, never a fault or re-record hint', () => {
+    const view = pure._nativePronunciationView({ status: 'not_sampled', provider: 'azure' }, 'response-1');
+    assert.equal(view.visible, true);
+    assert.equal(view.status, 'not_sampled');
+    assert.match(view.message, /không được chọn để chấm phát âm/);
+    assert.doesNotMatch(view.message, /sự cố|kỹ thuật|ghi âm|yên tĩnh/);
+    assert.equal(Object.hasOwn(view, 'scores'), false);
+    // A real Azure failure keeps the existing technical-fault note.
+    const failed = pure._nativePronunciationView({ status: 'unavailable' }, 'response-1');
+    assert.equal(failed.status, 'unavailable');
+    assert.match(failed.message, /sự cố kỹ thuật/);
+    assert.deepEqual(
+      pure._nativePronunciationView({ status: 'not_sampled' }, null),
+      { visible: false, status: 'hidden' },
+    );
+
+    const PanelComponent = compileShellComponent('PronunciationPanel');
+    const html = renderToStaticMarkup(React.createElement(PanelComponent, { pronunciation: view }));
+    assert.match(html, /không được chọn để chấm phát âm/);
+    assert.doesNotMatch(html, /sự cố kỹ thuật/);
+  });
+
+  test('a not_sampled P band shows a placeholder with the honest tooltip', () => {
+    const plain = pure._nativeBandView('P', null);
+    assert.equal(plain.display, '—');
+    assert.equal(plain.title, 'Chưa đánh giá phát âm');
+
+    const model = pure._nativeTestResultsView([
+      { part: 1, questionText: 'Sampled', response: {
+        overall_band: 6, fc_feedback: 'A', band_fc: 6, band_lr: 6, band_gra: 6, band_p: 6.5,
+        pronunciation: { status: 'completed', pronunciation_score: 80 },
+      } },
+      { part: 1, questionText: 'Not sampled', response: {
+        overall_band: 6, fc_feedback: 'B', band_fc: 6, band_lr: 6, band_gra: 6, band_p: null,
+        pronunciation: { status: 'not_sampled', provider: 'azure' },
+      } },
+      { part: 1, questionText: 'Azure failed', response: {
+        overall_band: 6, fc_feedback: 'C', band_fc: 6, band_lr: 6, band_gra: 6, band_p: null,
+        pronunciation: { status: 'unavailable', provider: 'azure' },
+      } },
+    ]);
+    const pBand = (card) => card.bands.find((band) => band.label === 'P');
+    assert.equal(pBand(model.cards[0]).display, '6.5');
+    assert.equal(pBand(model.cards[0]).title, '');
+    assert.equal(pBand(model.cards[1]).display, '—');
+    assert.equal(pBand(model.cards[1]).value, null);
+    assert.equal(pBand(model.cards[1]).title, 'Câu này không được chọn để chấm phát âm');
+    assert.equal(pBand(model.cards[2]).title, 'Chưa đánh giá phát âm');
+  });
+
   test('coerces persisted numeric strings before averaging test results', () => {
     const model = pure._nativeTestResultsView([
       { part: 1, questionText: 'One', sessionId: 's1', response: { overall_band: '6.0', fc_feedback: 'A' } },

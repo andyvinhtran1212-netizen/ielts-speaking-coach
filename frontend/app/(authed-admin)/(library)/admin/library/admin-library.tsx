@@ -304,7 +304,8 @@ export function AdminLibrary() {
       {TABS.map((t) => <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => router.replace(`/admin/library?tab=${t.id}`)}>{t.label}</button>)}
     </div>
     {(tab === 'writing' || tab === 'speaking') && <ShelfPanel key={tab} shelf={tab} />}
-    {tab === 'import' && <div className="alb-state" role="status"><p>Chưa có dữ liệu lô nhập.</p><small>Bản ghi lô nhập do script nhập ghi (G09-T36) chưa có trên hệ thống; khi có, thẻ này hiện lô gần nhất.</small></div>}
+    {/* Waits on the import-batch log written by the import script (G09-T36). */}
+    {tab === 'import' && <div className="alb-state" role="status"><p>Chưa có dữ liệu lô nhập.</p><small>Hệ thống chưa lưu bản ghi các lô nhập; khi có, thẻ này hiện lô gần nhất.</small></div>}
     {current && !current.live && <div className="alb-state" role="status"><p>Chưa có ở đợt này.</p></div>}
   </main>;
 }

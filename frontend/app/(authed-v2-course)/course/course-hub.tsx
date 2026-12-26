@@ -17,6 +17,8 @@ import { PageState } from '@/components/ui/page-state';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getBrowserJson } from '@/lib/browser-api';
 import { COURSE_ACCESS_ACTIONS } from '@/lib/course-access-labels.mjs';
+import { stageHeading } from '@/lib/course-label.mjs';
+import { COURSE_RENEW_COPY, courseRenewAction } from '@/lib/online-skill-course.mjs';
 import { courseEnrollHref, coursesHref } from '@/lib/public-commerce.mjs';
 import { replaceAcrossTrees } from '@/lib/tree-replace';
 import {
@@ -30,6 +32,7 @@ import {
   shouldRedirectToAssigned,
   type CourseHub as Course,
   type CourseLessons,
+  LESSONS_HASH,
 } from '@/lib/course-hub-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
@@ -44,6 +47,7 @@ const LIBRARY_HREF = liveHref({ href: '/library', today: null });
 const HELP_HREF = liveHref({ href: '/help', today: null });
 const GRAMMAR_HREF = liveHref({ href: '/grammar', today: null });
 const VOCABULARY_HREF = liveHref({ href: '/vocabulary', today: null });
+const MY_VOCABULARY_HREF = liveHref({ href: '/vocabulary/hub', today: null });
 const PRACTICE_HREF = liveHref({ href: '/practice', today: '/speaking' });
 const PROGRESS_HREF = liveHref({ href: '/progress', today: null });
 
@@ -53,6 +57,9 @@ const RESOURCE_SHORTCUTS: ReadonlyArray<{ id: string; title: string; href: strin
     : null,
   VOCABULARY_HREF
     ? { id: 'vocabulary', title: 'Từ vựng', href: VOCABULARY_HREF, lead: 'Tra cứu từ vựng IELTS theo chủ đề và ví dụ mẫu.' }
+    : null,
+  MY_VOCABULARY_HREF
+    ? { id: 'my-vocabulary', title: 'Từ vựng của bạn', href: MY_VOCABULARY_HREF, lead: 'Ôn từ đã lưu và luyện từ theo chủ đề.' }
     : null,
   PRACTICE_HREF
     ? { id: 'practice', title: 'Luyện tập', href: PRACTICE_HREF, lead: 'Luyện 4 kỹ năng Speaking, Writing, Listening, Reading.' }
@@ -80,6 +87,14 @@ type LessonsPhase =
 
 function courseHref(code: string): string {
   return `/course?course=${encodeURIComponent(code)}`;
+}
+
+/** Focus the lesson block's title; scroll only when the lessons under it are out of sight. */
+function showLessons(title: HTMLElement) {
+  title.focus({ preventScroll: true });
+  const { top } = title.getBoundingClientRect();
+  const underBar = top < (parseFloat(getComputedStyle(title).scrollMarginTop) || 0);
+  if (underBar || top > window.innerHeight / 2) title.scrollIntoView?.({ block: 'start', behavior: 'instant' });
 }
 
 function BlockError({ title }: { title: string }) {
@@ -132,39 +147,54 @@ function OnlineGroup({ course, current, collapsed, onToggle, onSelect }: {
             : 'Sáu khoá kỹ năng: Grammar, Listening, Reading, Writing, Speaking, Vocabulary Skills + Ideas. Bạn có thể đọc tài liệu miễn phí ở Thư viện hoặc xem gói học trong Tài khoản.'}
         </p>
         <div className={styles.actions}>
-          {ACTIVATE_HREF ? <Button href={ACTIVATE_HREF} variant="primary" size="sm">Nhập mã kích hoạt</Button> : null}
-          {LIBRARY_HREF ? <Button href={LIBRARY_HREF} variant={ACTIVATE_HREF ? 'secondary' : 'primary'} size="sm">Đọc thư viện miễn phí</Button> : null}
-          {catalog ? <Button href={catalog} variant="secondary" size="sm">Xem các khoá</Button> : null}
-          {ACCOUNT_HREF ? <Button href={ACCOUNT_HREF} variant="secondary" size="sm">Khoá học và lượt AI</Button> : null}
+          {ACTIVATE_HREF ? <Button href={ACTIVATE_HREF} variant="primary">Nhập mã kích hoạt</Button> : null}
+          {LIBRARY_HREF ? <Button href={LIBRARY_HREF} variant={ACTIVATE_HREF ? 'secondary' : 'primary'}>Đọc thư viện miễn phí</Button> : null}
+          {catalog ? <Button href={catalog} variant="secondary">Xem các khoá</Button> : null}
+          {ACCOUNT_HREF ? <Button href={ACCOUNT_HREF} variant="secondary">Khoá học và lượt AI</Button> : null}
         </div>
       </div>
     );
   } else {
     body = (
       <ul className={styles.list}>
-        {course.online.map((row) => (
+        {course.online.map((row) => {
+          const renew = courseRenewAction(row, (href) => liveHref({ href, today: null }), () => {
+            if (!catalog) return null;
+            const enrollTarget = row.slug ? courseEnrollHref(row.slug) : null;
+            return (enrollTarget ? liveHref({ href: enrollTarget, today: null }) : null) ?? catalog;
+          });
+          // COURSE-RENEW-PENDING-ORDER-1: an open order is said first, active
+          // or expired; a renew button only for an expired course without one.
+          let note: string | null = null;
+          if (row.renewOrderCode) note = COURSE_RENEW_COPY.orderNote;
+          else if (row.expired) note = row.canRenew ? 'Đăng ký lại để học tiếp từ bài đang dở.' : COURSE_RENEW_COPY.closedNote;
+          return (
           <li key={row.code} className={styles.row} aria-current={row.code === current ? 'true' : undefined}>
             <div className={styles.rowText}>
               <span className={styles.itemTitle}>{row.title}</span>
               <span className={styles.meta}>{onlineMeta(row)}</span>
-              {row.expired ? <span className={styles.meta}>Đăng ký lại để học tiếp từ bài đang dở.</span> : null}
+              {note ? <span className={styles.meta}>{note}</span> : null}
+              {!row.renewOrderCode && row.expired && !row.canRenew && HELP_HREF ? (
+                <a className={styles.meta} href={HELP_HREF}>Trợ giúp</a>
+              ) : null}
             </div>
-            {row.expired && row.canRenew && catalog ? (() => {
-              const enrollTarget = row.slug ? courseEnrollHref(row.slug) : null;
-              const renewHref = (enrollTarget ? liveHref({ href: enrollTarget, today: null }) : null) ?? catalog;
-              return (
-                <Button href={renewHref} variant="secondary" size="sm">
-                  {COURSE_ACCESS_ACTIONS.renew}
-                </Button>
-              );
-            })() : null}
+            {renew?.kind === 'order' ? (
+              <Button href={renew.href} variant="secondary">{COURSE_RENEW_COPY.orderAction}</Button>
+            ) : null}
+            {renew?.kind === 'renew' && row.expired ? (
+              <Button href={renew.href} variant="secondary">
+                {COURSE_ACCESS_ACTIONS.renew}
+              </Button>
+            ) : null}
             {!row.expired && (row.code === current ? (
               <span className={styles.meta}>Đang xem</span>
             ) : (
-              <Button variant="secondary" size="sm" onClick={() => onSelect(row.code)}>Xem bài học</Button>
+              <Button variant="secondary" aria-label={`Xem bài học: ${row.title}`}
+                onClick={() => onSelect(row.code)}>Xem bài học</Button>
             ))}
           </li>
-        ))}
+          );
+        })}
       </ul>
     );
   }
@@ -184,7 +214,7 @@ function OnlineGroup({ course, current, collapsed, onToggle, onSelect }: {
             {others.map((item) => (
               <li key={item.slug} className={styles.row}>
                 <span className={styles.itemTitle}>{item.title}</span>
-                <Button href={item.href as string} variant="secondary" size="sm">Xem khoá</Button>
+                <Button href={item.href as string} variant="secondary">Xem khoá</Button>
               </li>
             ))}
           </ul>
@@ -198,9 +228,36 @@ function ClassGroup({ course, current, collapsed, onToggle, onSelect }: {
   course: Course; current: string | null; collapsed: boolean | null;
   onToggle: () => void; onSelect: (code: string) => void;
 }) {
+  // Granted courses come with the learner's own grants (the `online` part), not
+  // with the class: they are listed, or said to have failed, in every branch.
+  const failed = course.degraded.has('online');
+  const granted = failed ? (
+    <p className={styles.empty}>Chưa tải được danh sách khoá.</p>
+  ) : course.granted.length ? (
+    <ul className={styles.list}>
+      {course.granted.map((row) => (
+        <li key={row.code} className={styles.row} aria-current={row.code === current ? 'true' : undefined}>
+          <span className={styles.itemTitle}>{row.title}</span>
+          {row.code === current ? <span className={styles.meta}>Đang xem</span> : (
+            <Button variant="secondary" aria-label={`Xem bài học: ${row.title}`}
+              onClick={() => onSelect(row.code)}>Xem bài học</Button>
+          )}
+        </li>
+      ))}
+    </ul>
+  ) : null;
   let body: React.ReactNode;
   if (course.degraded.has('class')) {
-    body = <BlockError title="Khoá của lớp" />;
+    body = <><BlockError title="Khoá của lớp" />{granted}</>;
+  } else if (!course.klass && granted) {
+    body = (
+      <>
+        <p className={styles.empty}>
+          {failed ? 'Bạn chưa vào lớp nào.' : 'Bạn chưa vào lớp nào. Đây là các khoá bạn được cấp quyền học.'}
+        </p>
+        {granted}
+      </>
+    );
   } else if (!course.klass) {
     const classActions = ACTIVATE_HREF
       ? [{ href: ACTIVATE_HREF, label: 'Nhập mã kích hoạt' }]
@@ -219,7 +276,7 @@ function ClassGroup({ course, current, collapsed, onToggle, onSelect }: {
         {classActions.length ? (
           <div className={styles.actions}>
             {classActions.map((action) => (
-              <Button key={action.href} href={action.href} variant="secondary" size="sm">
+              <Button key={action.href} href={action.href} variant="secondary">
                 {action.label}
               </Button>
             ))}
@@ -232,18 +289,7 @@ function ClassGroup({ course, current, collapsed, onToggle, onSelect }: {
     body = (
       <>
         {meta ? <p className={styles.itemTitle}>{meta}</p> : null}
-        {course.klass.repractice.length ? (
-          <ul className={styles.list}>
-            {course.klass.repractice.map((row) => (
-              <li key={row.code} className={styles.row} aria-current={row.code === current ? 'true' : undefined}>
-                <span className={styles.itemTitle}>{row.title}</span>
-                {row.code === current ? <span className={styles.meta}>Đang xem</span> : (
-                  <Button variant="secondary" size="sm" onClick={() => onSelect(row.code)}>Xem bài học</Button>
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : null}
+        {granted}
       </>
     );
   }
@@ -252,7 +298,9 @@ function ClassGroup({ course, current, collapsed, onToggle, onSelect }: {
   );
 }
 
-function Lessons({ phase, title, onRetry }: { phase: LessonsPhase; title: string | null; onRetry: () => void }) {
+function Lessons({ phase, title, titleRef, onRetry }: {
+  phase: LessonsPhase; title: string | null; titleRef: React.Ref<HTMLHeadingElement>; onRetry: () => void;
+}) {
   if (phase.kind === 'idle') return null;
   let body: React.ReactNode;
   if (phase.kind === 'loading') {
@@ -260,11 +308,11 @@ function Lessons({ phase, title, onRetry }: { phase: LessonsPhase; title: string
   } else if (phase.kind === 'soon') {
     body = <p className={styles.empty}>Bài học của khoá sẽ mở dần.</p>;
   } else if (phase.kind === 'expired') {
-    body = <p className={styles.empty}>Khoá đã hết hạn. Đăng ký lại để học tiếp từ bài đang dở.</p>;
+    body = <p className={styles.empty}>Khoá đã hết hạn.</p>;
   } else if (phase.kind === 'error') {
     body = (
       <Notice kind="error" title="Chưa tải được bài học" live="status"
-        action={<Button variant="secondary" size="sm" onClick={onRetry}>Thử lại</Button>} />
+        action={<Button variant="secondary" onClick={onRetry}>Thử lại</Button>} />
     );
   } else if (phase.lessons.comingSoon) {
     body = <p className={styles.empty}>Bài học của khoá sẽ mở dần.</p>;
@@ -274,7 +322,7 @@ function Lessons({ phase, title, onRetry }: { phase: LessonsPhase; title: string
         {phase.lessons.stages.map((stage, index) => (
           <div key={stage.no ?? index} className={styles.stage}>
             <h3 className={styles.subTitle}>
-              {[stage.no ? `Chặng ${stage.no}` : null, stage.title].filter(Boolean).join(' · ') || 'Bài học'}
+              {stageHeading(stage.no, stage.title) || 'Bài học'}
             </h3>
             <ul className={styles.list}>
               {stage.lessons.map((lesson) => {
@@ -302,7 +350,9 @@ function Lessons({ phase, title, onRetry }: { phase: LessonsPhase; title: string
   }
   return (
     <section className={styles.lessons} aria-label="Bài học của khoá">
-      <h2 className={styles.groupTitle}>{title ?? 'Bài học của khoá'}</h2>
+      <h2 ref={titleRef} tabIndex={-1} className={`${styles.groupTitle} ${styles.lessonsTitle}`}>
+        {title ?? 'Bài học của khoá'}
+      </h2>
       {body}
     </section>
   );
@@ -317,6 +367,10 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
   const [lessons, setLessons] = useState<LessonsPhase>({ kind: 'idle' });
   const [openOnline, setOpenOnline] = useState(false);
   const [openClass, setOpenClass] = useState(false);
+  // Read when an answer arrives, never a dependency of `load`: picking another
+  // course on the page must not load the page again.
+  const requestedRef = useRef(requested);
+  requestedRef.current = requested;
   const accountRef = useRef(accountId);
   accountRef.current = accountId;
   const loadRef = useRef<AbortController | null>(null);
@@ -338,7 +392,7 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
       if (stale()) return;
       const course = normalizeCourse(raw);
       if (!course) { setPhase({ kind: 'error' }); return; }
-      if (shouldRedirectToAssigned(course)) {
+      if (shouldRedirectToAssigned(course, requestedRef.current)) {
         // FR-035: replace, before any group is drawn. `/course/assigned` is in the
         // legacy tree (v1), so this is a full document replacement (FR-015).
         replaceAcrossTrees(router, ASSIGNED_HREF);
@@ -377,7 +431,9 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
     }
   }, [accountId]);
 
-  const expiredSelected = owned?.online.find((row) => row.code === current)?.expired ?? false;
+  // An expired online grant does not close a course that is also granted another way.
+  const expiredSelected = (owned?.online.find((row) => row.code === current)?.expired ?? false)
+    && !owned?.granted.some((row) => row.code === current);
   useEffect(() => {
     // A new selection drops any lessons request of the previous one, so a late
     // answer cannot overwrite the empty or expired state (FR-037).
@@ -388,24 +444,48 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
     void loadLessons(current);
   }, [current, expiredSelected, loadLessons]);
 
-  const select = useCallback((code: string) => router.replace(courseHref(code)), [router]);
+  const titleRef = useRef<HTMLHeadingElement | null>(null);
+  // The course the learner just pressed. A course that changes for any other reason never takes focus.
+  const pickedRef = useRef<string | null>(null);
+  const select = useCallback((code: string) => {
+    pickedRef.current = code;
+    router.replace(courseHref(code), { scroll: false });
+  }, [router]);
+  useEffect(() => {
+    if (!current || pickedRef.current !== current || !titleRef.current) return;
+    pickedRef.current = null;
+    showLessons(titleRef.current);
+  }, [current]);
+
+  // A link that ends in #bai-hoc asks for the lessons themselves, once: the hash is dropped so a reload stays put.
+  const loaded = owned !== null;
+  const lessonsSettled = !current || (lessons.kind !== 'idle' && lessons.kind !== 'loading' && lessons.code === current);
+  useEffect(() => {
+    if (!loaded || !lessonsSettled || window.location.hash !== LESSONS_HASH) return;
+    // `null`, not history.state: with Next's own state its router ignores the change and later brings the hash back.
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    // An unknown course in the address shows another one: do not jump to lessons nobody asked for.
+    if (current && current === requested && titleRef.current) showLessons(titleRef.current);
+  }, [loaded, lessonsSettled, current, requested]);
 
   let body: React.ReactNode;
   if (phase.kind === 'error') {
     body = (
       <Notice kind="error" title="Chưa tải được Lộ trình" live="alert"
-        action={<Button variant="secondary" size="sm" onClick={() => void load()}>Thử lại</Button>} />
+        action={<Button variant="secondary" onClick={() => void load()}>Thử lại</Button>} />
     );
   } else if (!owned) {
     body = <PageState kind="loading" title="Đang tải Lộ trình" />;
   } else {
     const hasOnline = owned.online.length > 0 || owned.degraded.has('online');
-    const hasClass = owned.hasClass || owned.degraded.has('class');
+    // Granted courses (or a failed read of them) keep the class group open (D-681).
+    const hasClass = owned.hasClass || owned.degraded.has('class')
+      || owned.granted.length > 0 || owned.degraded.has('online');
     // FR-033: with only one kind, the other group folds to one line.
     const onlineCollapsed = !hasOnline && hasClass ? !openOnline : null;
     const classCollapsed = hasOnline && !hasClass ? !openClass : null;
     const title = owned.online.find((row) => row.code === current)?.title
-      ?? owned.klass?.repractice.find((row) => row.code === current)?.title ?? null;
+      ?? owned.granted.find((row) => row.code === current)?.title ?? null;
     body = (
       <>
         <nav className={styles.cards} aria-label="Lộ trình">
@@ -422,7 +502,8 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
             <ClassGroup course={owned} current={current} collapsed={classCollapsed}
               onToggle={() => setOpenClass((open) => !open)} onSelect={select} />
           </div>
-          <Lessons phase={lessons} title={title} onRetry={() => current && void loadLessons(current)} />
+          <Lessons phase={lessons} title={title} titleRef={titleRef}
+            onRetry={() => current && void loadLessons(current)} />
         </div>
         {RESOURCE_SHORTCUTS.length ? (
           <section className={styles.group} aria-label="Tài nguyên và luyện tập bổ trợ">

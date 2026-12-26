@@ -344,6 +344,21 @@ def test_route_part1_first_answer_below_min_is_not_sampled(monkeypatch):
     assert r.calls == [] and _cols(r.row) == ("not_sampled", None, None)
 
 
+def test_route_no_answer_long_enough_feedback_never_claims_another_answer(monkeypatch):
+    # Edge case (mục 368): the session's FIRST Part 1 answer is below the
+    # minimum, so no answer of the session holds a sample yet. The P note must
+    # not say the pronunciation was graded on "another answer".
+    monkeypatch.setattr(grading.settings, "PRON_ONE_PER_SESSION_MIN_SECONDS", 25)
+    r = _route(monkeypatch, part=1, duration=20.0, flag=True)
+    assert r.calls == [] and _cols(r.row) == ("not_sampled", None, None)
+    assert r.result["band_p"] is None
+    note = r.result["p_feedback"]
+    assert note == grading._PRON_NOT_SAMPLED_FEEDBACK
+    assert "câu trả lời khác" not in note and "một câu khác" not in note
+    assert "không được chọn để chấm phát âm" in note
+    assert r.result["overall_band"] == grading._round_band((6.0 + 7.0 + 6.0) / 3)
+
+
 def test_route_part3_is_not_one_per_session_by_default(monkeypatch):
     done = [{"id": str(uuid4()), "question_id": str(uuid4()), "pronunciation_status": "completed",
              "grading_status": "completed", "final_band_p": 7.0}]

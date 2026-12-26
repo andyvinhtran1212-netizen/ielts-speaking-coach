@@ -1,6 +1,8 @@
 export declare const REASON_MIN: number;
 export declare const REASON_MAX: number;
 export declare const DAYS_MAX: number;
+export declare const EXTEND_DAYS_DEFAULT: number;
+export declare const EXTEND_REASON_MIN: number;
 export type ReviewMode = 'ai_instant' | 'teacher_review';
 export declare const REVIEW_MODES: { value: ReviewMode; label: string }[];
 
@@ -34,6 +36,9 @@ export type RunSummary = {
 };
 export type RevokeDraft = { typedName: string; reason: string };
 export type RevokeCheck = { ok: false; error: string } | { ok: true; body: { reason: string } };
+export type ExtendDraft = { days: string | number; reason: string };
+export type ExtendCheck = { ok: false; error: string } | { ok: true; body: { days: number; reason: string } };
+export type ExtendedEntitlementDates = { expires_at?: string | null; credits_expire_at?: string | null } | null | undefined;
 
 export declare function productTitle(product: CourseProductWire | null | undefined): string;
 export declare function practiceProducts(
@@ -52,3 +57,7 @@ export declare function validateGrant(draft: GrantDraft, products: PracticeProdu
 export declare function grantBody(body: GrantRequest, userId: string, key: string): Record<string, unknown>;
 export declare function runSummary(targets: GrantUser[], results: Record<string, GrantResult>): RunSummary;
 export declare function validateRevoke(draft: RevokeDraft, learnerName: string | null | undefined): RevokeCheck;
+export declare function formatDateVi(iso: string | Date | null | undefined): string;
+export declare function validateExtend(draft: ExtendDraft): ExtendCheck;
+export declare function extendResultText(courseTitle: string, days: number, entitlement: ExtendedEntitlementDates, now?: Date): string;
+export declare function extendErrorText(caught: unknown): string;

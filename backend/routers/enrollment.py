@@ -90,8 +90,7 @@ def _view(order: dict) -> dict:
 
 def _create(user_id: str, body: CreateOrder, cfg: eo.EnrollmentConfig) -> tuple[int, dict]:
     product = eo.fetch_product_by_slug(body.product_slug)
-    if not product or product.get("kind") != "online" or not product.get("is_public") \
-            or product.get("archived_at"):
+    if product is None or not eo.product_listed(product):
         raise _error(404, "course_not_found", "Không tìm thấy khoá học này.")
     # A retry of a request that already made an order is a replay, whatever
     # happened since (confirmed, course closed): answer it before the checks

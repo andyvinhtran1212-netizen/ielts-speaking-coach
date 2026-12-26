@@ -17,6 +17,7 @@ import { Notice } from '@/components/ui/notice';
 import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
 import { registerNavigationGuard } from '@/lib/navigation-guard';
 import { wordCardSavePayload } from '@/lib/review-vocab-save.mjs';
+import { useIsPhoneWidth } from '@/lib/use-phone-width';
 import { useReviewVocabBank } from '@/lib/use-review-vocab-bank';
 import { VocabularyAudioButton } from '@/components/vocabulary-audio-button';
 import {
@@ -25,9 +26,11 @@ import {
   quizAdmissionAllowed,
   quizCorrectedBankHref,
   quizCounterText,
+  quizMasteryRuleText,
   safeQuizLink,
   stripAudioToken,
 } from '@/lib/quiz-player-model.mjs';
+import { acceptsVietnameseAnswer, EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT, VIETNAMESE_ANSWER_INPUT_PROPS } from '@/lib/exam-text-input';
 
 import styles from './quiz-room.module.css';
 
@@ -48,6 +51,7 @@ export interface QuizRoomFeedback {
 export interface QuizRoomProps {
   phase: Phase;
   ownerKey: string;
+  vocabOwnerKey?: string | null;
   sessionKey: string;
   message: string;
   retryable: boolean;
@@ -62,6 +66,8 @@ export interface QuizRoomProps {
   questionNo: number;
   progress: { mastered: number; total: number; remaining: number };
   result: AnyRow | null;
+  /** This run plus the earlier ones of the same bank; null on a first run. */
+  cumulative?: { correct: number; wrong: number } | null;
   reviewRows: AnyRow[];
   review: boolean;
   masteryRetained: boolean;
@@ -127,11 +133,16 @@ export function QuizRoom(props: QuizRoomProps) {
   // the error box; the room moves focus to "Mở lại bài" once it is on screen.
   useEffect(() => { if (phase === 'error') reopenButtonRef.current?.focus(); }, [phase, reopenButtonRef]);
   const counter = phase === 'play' ? quizCounterText(props.questionNo, progress, area.grammar) : undefined;
+  // FR-008: always shown. On a phone the bar cuts the title with "…" and would take the counter with it.
+  const phone = useIsPhoneWidth();
   const label = (key: string) => (area.grammar ? displayPointLabel(bank, key) : displayItemKey(key, false));
   const openCard = (key: string, target: HTMLElement) => { cardReturn.current = target; setCardKey(key); };
   const selectedCard = cardKey ? bank?.word_cards?.[cardKey] : null;
   const hasWordCards = Boolean(!area.grammar && bank?.word_cards && Object.keys(bank.word_cards).length > 0);
-  const vocabBank = useReviewVocabBank(hasWordCards, props.ownerKey);
+  const vocabBank = useReviewVocabBank(
+    hasWordCards,
+    props.vocabOwnerKey !== undefined ? props.vocabOwnerKey : props.ownerKey,
+  );
   const selectedCardSave = wordCardSavePayload(selectedCard, cardKey);
   const visibleReviews = wrongOnly ? props.reviewRows.filter((row) => row.wrongCount > 0) : props.reviewRows;
   const legacy = Boolean(bank?.managed && !bank.managed.isCurrent);
@@ -167,6 +178,7 @@ export function QuizRoom(props: QuizRoomProps) {
             ? <Button variant="secondary" loading={props.resetBusy} loadingLabel="Đang xác nhận…" disabled={props.startBusy || Boolean(bank?.managed && !bank.grammar?.new_starts_enabled)} aria-haspopup="dialog" onClick={() => setResetOpen(true)}>Làm lại từ đầu</Button> : null}
           {legacy ? <Button variant="secondary" href={quizCorrectedBankHref(bank!.managed.currentBankId, area.lessonBackHref)}>Mở bản đã sửa</Button> : null}
           {progress.remaining > 0 && bank?.managed?.isCurrent ? <Button variant="secondary" onClick={props.onReopen}>Mở lại bài</Button> : null}
+          {area.lessonBackHref ? <Button variant="secondary" href={area.lessonBackHref}>{area.lessonBackLabel}</Button> : null}
         </div>
         {props.message ? <Notice kind="error" action={<Button variant="secondary" onClick={() => setResetOpen(true)}>Thử lại</Button>}>{props.message}</Notice> : null}
       </section>
@@ -175,6 +187,7 @@ export function QuizRoom(props: QuizRoomProps) {
     const choice = question.input === 'choice' || question.input === 'syllable';
     body = (
       <section className={styles.panel} aria-label={title}>
+        {phone ? <p className={styles.counter}>{counter}</p> : null}
         {bank?.managed?.isCurrent ? <p className={styles.muted}>Bản đã sửa</p> : null}
         {props.review && bank?.managed ? <p role="status" className={styles.muted}>Ôn tập: các câu trả lời trong lượt này không thay đổi tiến độ đã lưu.</p> : null}
         {legacy ? <p className={styles.muted}>Bạn đang tiếp tục bản trước. Tiến độ được giữ riêng với bản đã sửa. <Button variant="text" href={quizCorrectedBankHref(bank!.managed.currentBankId, area.lessonBackHref)}>Mở bản đã sửa</Button></p> : null}
@@ -211,10 +224,11 @@ export function QuizRoom(props: QuizRoomProps) {
           ) : null}
           {question.input === 'text' ? (
             <div className="qz-text-answer">
-              <input ref={props.textInputRef} aria-label="Đáp án của bạn" className={`qz-input${feedback ? feedback.correct ? ' is-correct' : ' is-wrong' : ''}`} type="text" autoComplete="off" value={props.textAnswer} disabled={Boolean(feedback)} onChange={(event) => props.onText(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && props.textAnswer.trim() && !feedback) props.onTextEnter(); }} />
+              <input {...(acceptsVietnameseAnswer(question.accept) ? VIETNAMESE_ANSWER_INPUT_PROPS : EXAM_TEXT_INPUT_PROPS)} ref={props.textInputRef} aria-label="Đáp án của bạn" className={`qz-input${feedback ? feedback.correct ? ' is-correct' : ' is-wrong' : ''}`} type="text" value={props.textAnswer} disabled={Boolean(feedback)} onChange={(event) => props.onText(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && props.textAnswer.trim() && !feedback) props.onTextEnter(); }} />
               <Button disabled={!props.textAnswer.trim() || Boolean(feedback)} onClick={() => props.onAnswer(props.textAnswer)}>Kiểm tra</Button>
             </div>
           ) : null}
+          {question.input === 'text' && !acceptsVietnameseAnswer(question.accept) ? <p className="lr-telex-hint" role="status">{hasVietnameseLetters(props.textAnswer) ? TELEX_WARNING_TEXT : ''}</p> : null}
           <div aria-live="polite" className={styles.feedbackSlot}>
             {feedback ? (
               <div className={`qz-feedback ${feedback.correct ? 'ok' : 'no'}`}>
@@ -230,6 +244,7 @@ export function QuizRoom(props: QuizRoomProps) {
           </div>
           {feedback ? <div className={styles.actions}><Button ref={props.nextButtonRef} onClick={props.onNext}>Câu tiếp theo</Button></div> : null}
         </article>
+        {props.review ? null : <p className={styles.muted}>{quizMasteryRuleText(bank, Boolean(area.grammar))}</p>}
       </section>
     );
   } else if (phase === 'finishing') {
@@ -245,6 +260,7 @@ export function QuizRoom(props: QuizRoomProps) {
           <div><dt>Độ chính xác</dt><dd>{result.accuracy}%</dd></div>
         </dl>
         <p>Đúng {result.totalCorrect} câu, sai {result.totalWrong} câu.</p>
+        {props.cumulative ? <p>Tính cả các lần trước trong bài này: đúng {props.cumulative.correct}, sai {props.cumulative.wrong}.</p> : null}
         {result.hardest?.key && result.hardest.attempts > 1 ? <p>{area.hardestNoun}: <b>{label(result.hardest.key)}</b> ({result.hardest.attempts} lần)</p> : null}
         {result.carriedKeys.length ? (
           <div>
@@ -320,7 +336,7 @@ export function QuizRoom(props: QuizRoomProps) {
         surface="drill"
         attemptKey={props.sessionKey}
         title={title}
-        subtitle={counter}
+        subtitle={phone ? undefined : counter}
         saveStatus={props.saveStatus}
         layout={{ kind: 'single', body: <div className={styles.body}>{body}</div> }}
         exit={{ href: area.backHref, flush: props.flush, losesWork: () => unsaved > 0 }}

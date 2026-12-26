@@ -144,3 +144,12 @@ export function carryText(carry) {
     ? `Chuyển từ kỳ trước: ${carry.balance} lượt, dùng đến ${carry.until}`
     : `Chuyển từ kỳ trước: ${carry.balance} lượt`;
 }
+
+export const TRANSFER_NOTE_MAX = 1000;
+
+/** `{ note }` when trimmed text is non-empty (capped at 1000 chars), else `{}`. */
+export function reportTransferPayload(rawNote) {
+  if (typeof rawNote !== 'string') return {};
+  const trimmed = rawNote.trim().slice(0, TRANSFER_NOTE_MAX);
+  return trimmed ? { note: trimmed } : {};
+}

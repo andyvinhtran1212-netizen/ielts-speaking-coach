@@ -167,20 +167,24 @@ def build_access(entitlement_rows: list[dict], products: dict[str, dict], member
     entitled_courses = set()
     for row in entitlement_rows:
         product = products.get(str(row.get("product_id"))) or {}
-        entitled_courses.add(str(row.get("course_id")))
+        starts_at = parse_ts(row.get("starts_at"))
+        status = entitlement_state(row, now)
+        if status == "active" and (starts_at is None or starts_at <= now):
+            entitled_courses.add(str(row.get("course_id")))
         items.append(AccessItem(
             course_id=str(row.get("course_id")), product_id=str(row.get("product_id")),
             kind=product.get("kind"), source=row.get("source"),
-            starts_at=parse_ts(row.get("starts_at")), expires_at=parse_ts(row.get("expires_at")),
-            status=entitlement_state(row, now),
+            starts_at=starts_at, expires_at=parse_ts(row.get("expires_at")),
+            status=status,
             review_mode=row.get("review_mode") or product.get("review_mode"),
             features=tuple(product.get("features") or ()),
             credits_usable_until=_credits_usable_until(row),
             entitlement_id=str(row.get("id")), product=product or None,
             revoked_at=parse_ts(row.get("revoked_at")),
         ))
-    # Plan 5.18: a course the user already holds an entitlements row for is not
-    # listed again as a derived class membership.
+    # Plan 5.18 (D-235): only a currently live entitlement (active and started)
+    # hides the derived class_membership row of the same course; an expired,
+    # revoked or not-yet-started entitlement keeps the active class visible.
     for course_id in membership_course_ids:
         if course_id in entitled_courses:
             continue
@@ -209,10 +213,9 @@ def _started(item: AccessItem, now: datetime) -> bool:
 
 def has_course_access(user_id: UUID | str, course_id: UUID | str) -> bool:
     """Any current access to the course, derived class membership included.
-    Used to open course content. The dedup in ``build_access`` is for display
-    only: an expired, revoked or not-yet-started entitlement must not hide a
-    live class membership of the same course, so the derived rows are built
-    on their own here (Codex P2 on #2571)."""
+    Used to open course content. Kept separate from ``build_access`` so access
+    checks never depend on display-only deduplication (which hides derived class
+    rows only while a live, started entitlement exists — Codex P2 #2571, D-235)."""
     uid, course, now = str(user_id), str(course_id), datetime.now(timezone.utc)
     rows = fetch_entitlement_rows(uid)
     entitled = build_access(rows, fetch_products(r.get("product_id") for r in rows), [], [], now)
@@ -358,6 +361,33 @@ def resolve_review_mode(user_id: UUID | str, *, context: Optional[dict] = None,
 # ── Shared by /api/courses* and /api/me/courses ──────────────────────────
 
 OPEN_ORDER_STATUSES = ("awaiting_transfer", "transfer_reported", "needs_info")
+
+
+def fetch_open_order_rows(user_id: str) -> list[dict]:
+    """Open enrollment order rows of the user (order_code, product_id, status,
+    product_title, supplement_by), newest first."""
+    res = (
+        supabase_admin.table("enrollment_orders")
+        .select("order_code, product_id, status, product_title, supplement_by")
+        .eq("user_id", user_id).in_("status", list(OPEN_ORDER_STATUSES))
+        .order("created_at", desc=True).execute()
+    )
+    out: list[dict] = []
+    for r in res.data or []:
+        if not r.get("product_id") or not r.get("order_code"):
+            continue
+        supp = parse_ts(r.get("supplement_by"))
+        out.append({
+            "order_code": r["order_code"],
+            "product_id": str(r["product_id"]),
+            "status": r.get("status"),
+            "product_title": r.get("product_title"),
+            "supplement_by": (
+                supp.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+                if supp is not None else None
+            ),
+        })
+    return out
 
 
 def fetch_open_orders(user_id: str) -> dict[str, str]:

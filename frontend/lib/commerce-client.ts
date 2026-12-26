@@ -95,13 +95,17 @@ export async function createEnrollmentOrder(productSlug: string, requestKey: str
   await transportReady();
   signal?.throwIfAborted();
   const endpoint = '/api/enrollment-orders';
+  let httpStatus: number | null = null;
   const response = await postBrowserJsonAtWith(
-    endpoint, endpoint, { product_slug: productSlug, request_key: requestKey }, { noRedirect: true, signal },
+    endpoint,
+    endpoint,
+    { product_slug: productSlug, request_key: requestKey },
+    { noRedirect: true, signal, onStatus: (status) => { httpStatus = status; } },
   );
   if (!isRecord(response) || !isRecord(response.order) || typeof response.order.order_code !== 'string') {
     throw new Error('Malformed enrollment order');
   }
-  return { order: response.order };
+  return { order: response.order, created: httpStatus === 201 };
 }
 
 /**

@@ -9,7 +9,7 @@
 //   the runner's own <audio>, FR-009 account-bound local copy and the legacy
 //   draft choice, FR-010 offline and 401, FR-011 only the active runner holds
 //   the box, banner and write lock, FR-012 one writing tab per attempt.
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from 'react';
 
 import { ExamRoomAudioPlayer } from '@/components/exam-room/audio-player';
 import { ExamRoomShell } from '@/components/exam-room/exam-room-shell';
@@ -18,10 +18,9 @@ import type { AudioLoop, AudioPlayerState } from '@/components/ui/audio-player';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { pauseOtherListeningAudio } from '@/components/listening-question-audio';
-// The room is loaded only while the flag is on; it brings the av2 tokens the
-// legacy Listening route groups do not load (UIBASE-0056 FR-003, as in #2597).
-import '@/styles/av2/tokens.css';
 import { LISTENING_PRACTICE_SURFACE } from '@/lib/listening-programme-answer-queue.mjs';
+
+import styles from './programme-form-room.module.css';
 
 /** A question whose on-device value differs from the saved one and was never sent on its own. */
 export interface ProgrammeAskItem { qNum: number; label: string; local: string; saved: string }
@@ -63,9 +62,47 @@ function useMediaState(audioRef: RefObject<HTMLAudioElement | null>, version: st
       ['error', () => read({ error: true, playing: false })],
     ];
     for (const [name, fn] of handlers) element.addEventListener(name, fn);
+    // A cached file can have its metadata, and a refused one its error, before this effect runs: the event is already gone.
+    if (element.error) read({ error: true, playing: false });
+    else if (element.readyState >= 1) read();
     return () => { for (const [name, fn] of handlers) element.removeEventListener(name, fn); };
   }, [audioRef, version]);
   return { snapshot, loop, setLoop };
+}
+
+/**
+ * While the player sits on top of the questions, the window keeps its height clear: Tab or a jump to a
+ * question must not land under it. Side by side, the frame's own scroll padding is enough.
+ */
+function usePlayerScrollPadding(playerRef: RefObject<HTMLElement | null>, active: boolean) {
+  useEffect(() => {
+    const player = playerRef.current;
+    const page = player?.parentElement;
+    if (!active || !player || !page || typeof ResizeObserver === 'undefined') return undefined;
+    const root = document.documentElement;
+    const measure = () => {
+      const stacked = player.offsetWidth >= page.clientWidth;
+      if (!stacked || !player.offsetHeight) { root.style.removeProperty('scroll-padding-top'); return; }
+      const top = Number.parseFloat(getComputedStyle(player).top) || 0;
+      root.style.setProperty('scroll-padding-top', `${Math.ceil(top + player.offsetHeight)}px`);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(player);
+    observer.observe(page);
+    return () => { observer.disconnect(); root.style.removeProperty('scroll-padding-top'); };
+  }, [playerRef, active]);
+}
+
+/**
+ * WebKit leaves a choice alone once part of it shows, even with its edge under a bar: bring the whole row clear.
+ * It scrolls only after the event, so look one frame later. A tap or a click moves nothing.
+ */
+function showWholeField(event: FocusEvent<HTMLElement>) {
+  const field = event.target;
+  requestAnimationFrame(() => {
+    if (document.activeElement !== field || !field.matches(':focus-visible')) return;
+    (field.closest('label') ?? field).scrollIntoView?.({ block: 'nearest' });
+  });
 }
 
 export type ProgrammeOnceState = 'ready' | 'starting' | 'playing' | 'paused' | 'unconfirmed' | 'done';
@@ -78,6 +115,8 @@ export interface ProgrammeFormRoomProps {
   ownerKey: string;
   exitHref: string;
   saveState: 'idle' | 'saving' | 'saved' | 'error';
+  /** 545: a re-save of the failed answers is due by itself. */
+  resaveWaiting: boolean;
   lastSavedAt: Date | null;
   onRetrySave(): void;
   sections: ExamRoomSection[];
@@ -110,7 +149,7 @@ export interface ProgrammeFormRoomProps {
   };
   /** Variant select, retry button, alerts and the hidden <audio>, as the runner draws them. */
   audioExtras: ReactNode;
-  progress: ReactNode;
+  progress: { tried: string; /** Labels of the questions already compared with the answer, in order. */ compared: string[] };
   body: ReactNode;
 }
 
@@ -124,8 +163,15 @@ function RoomAudio({ audio, active }: { audio: ProgrammeFormRoomProps['audio']; 
         : audio.onceState === 'starting' || (audio.onceState === 'playing' && snapshot.waiting) ? 'loading'
           : audio.onceState === 'playing' && snapshot.playing ? 'playing'
             : audio.onceState === 'ready' ? 'ready' : 'paused';
+    // Nothing to reach while answering: before the one listen starts, and after it is used. On a low
+    // screen these tall boxes scroll away with the page instead of covering the questions.
+    const resting = state === 'locked' || state === 'ready' || audio.onceState === 'starting';
     return (
-      <>
+      <div
+        className={styles.audio}
+        data-resting={resting ? '' : undefined}
+        data-confirming={audio.onceState === 'unconfirmed' ? '' : undefined}
+      >
         <ExamRoomAudioPlayer
           key={audio.version}
           policy="once"
@@ -150,37 +196,41 @@ function RoomAudio({ audio, active }: { audio: ProgrammeFormRoomProps['audio']; 
         />
         {audio.onceState === 'unconfirmed' ? <Button variant="secondary" size="sm" onClick={audio.onOncePlay}>Xác nhận lượt nghe</Button> : null}
         {audio.onceMessage ? <p role="status">{audio.onceMessage}</p> : null}
-      </>
+      </div>
     );
   }
   const state: AudioPlayerState = snapshot.error ? 'error' : snapshot.waiting ? 'loading' : snapshot.playing ? 'playing' : snapshot.duration ? 'paused' : 'ready';
   return (
-    <ExamRoomAudioPlayer
-      key={audio.version}
-      policy="practice"
-      lang="vi"
-      ownsSpaceKey={active}
-      title={audio.title}
-      state={state}
-      current={snapshot.current}
-      duration={snapshot.duration}
-      speed={snapshot.speed}
-      loop={loop}
-      stoppedAt={snapshot.current}
-      onPlay={() => {
-        const media = element();
-        if (!media) return;
-        pauseOtherListeningAudio(media);
-        void media.play().catch(() => undefined);
-      }}
-      onPause={() => element()?.pause()}
-      onSeek={(seconds) => { const media = element(); if (media) media.currentTime = Math.max(0, seconds); }}
-      onSpeed={(speed) => { const media = element(); if (media) media.playbackRate = speed; }}
-      onSetA={() => setLoop({ a: element()?.currentTime ?? 0 })}
-      onSetB={() => setLoop((prev) => ({ ...prev, b: element()?.currentTime ?? undefined }))}
-      onClearLoop={() => setLoop({})}
-      onRetry={() => { element()?.load(); audio.onRetry?.(); }}
-    />
+    <div className={styles.audio}>
+      <ExamRoomAudioPlayer
+        key={audio.version}
+        policy="practice"
+        layout="phone"
+        className={styles.player}
+        lang="vi"
+        ownsSpaceKey={active}
+        title={audio.title}
+        state={state}
+        current={snapshot.current}
+        duration={snapshot.duration}
+        speed={snapshot.speed}
+        loop={loop}
+        stoppedAt={snapshot.current}
+        onPlay={() => {
+          const media = element();
+          if (!media) return;
+          pauseOtherListeningAudio(media);
+          void media.play().catch(() => undefined);
+        }}
+        onPause={() => element()?.pause()}
+        onSeek={(seconds) => { const media = element(); if (media) media.currentTime = Math.max(0, seconds); }}
+        onSpeed={(speed) => { const media = element(); if (media) media.playbackRate = speed; }}
+        onSetA={() => setLoop({ a: element()?.currentTime ?? 0 })}
+        onSetB={() => setLoop((prev) => ({ ...prev, b: element()?.currentTime ?? undefined }))}
+        onClearLoop={() => setLoop({})}
+        onRetry={() => { element()?.load(); audio.onRetry?.(); }}
+      />
+    </div>
   );
 }
 
@@ -203,7 +253,7 @@ function AskPanel({ ask, onAskChoice }: Pick<ProgrammeFormRoomProps, 'ask' | 'on
 
 export function ProgrammeFormRoom(props: ProgrammeFormRoomProps) {
   const {
-    active, embedded, title, attemptId, ownerKey, exitHref, saveState, lastSavedAt, onRetrySave, sections, questions,
+    active, embedded, title, attemptId, ownerKey, exitHref, saveState, resaveWaiting, lastSavedAt, onRetrySave, sections, questions,
     currentQ, onJump, revealing, onSubmit, flush, losesWork, secureCopy, session, reloadFromServer, onWriteRightChange,
     ask, onAskChoice, audio, audioExtras, progress, body,
   } = props;
@@ -221,10 +271,10 @@ export function ProgrammeFormRoom(props: ProgrammeFormRoomProps) {
 
   const saveStatus = useMemo<ExamRoomSaveStatus>(() => {
     if (saveState === 'saving') return { state: 'saving', lastSavedAt: lastSavedAt ?? undefined };
-    if (saveState === 'error') return { state: 'failed', lastSavedAt: lastSavedAt ?? undefined, unsaved: 1, onRetry: onRetrySave };
+    if (saveState === 'error') return { state: 'failed', lastSavedAt: lastSavedAt ?? undefined, unsaved: 1, stopped: !resaveWaiting, onRetry: onRetrySave };
     if (saveState === 'saved' && lastSavedAt) return { state: 'saved', lastSavedAt };
     return { state: 'idle', lastSavedAt: lastSavedAt ?? undefined };
-  }, [saveState, lastSavedAt, onRetrySave]);
+  }, [saveState, resaveWaiting, lastSavedAt, onRetrySave]);
 
   // FR-011/FR-012: a runner without the lock may not write, even if nothing shows its inputs.
   const writeRightRef = useRef(onWriteRightChange);
@@ -242,21 +292,35 @@ export function ProgrammeFormRoom(props: ProgrammeFormRoomProps) {
     onWriteRightChange,
   } : undefined, [holdsLock, secureCopy, reloadFromServer, onWriteRightChange]);
 
+  const playerRef = useRef<HTMLElement>(null);
+  usePlayerScrollPadding(playerRef, active);
+
   const room = (
-    <>
-      <AskPanel ask={ask} onAskChoice={onAskChoice} />
-      <aside className="programme-audio" aria-label="Audio và tiến độ bài nghe">
-        <h2>Nghe và khám phá</h2>
-        {audioExtras}
-        <RoomAudio audio={audio} active={active} />
-        {progress}
-      </aside>
-      {body}
-    </>
+    <div className={styles.workspace}>
+      <div className={styles.columns} data-embedded={embedded ? '' : undefined}>
+        <aside ref={playerRef} className={styles.side} aria-label="Trình phát bài nghe">
+          <RoomAudio audio={audio} active={active} />
+        </aside>
+        <div className={styles.main} onFocus={showWholeField}>
+          {/* The title already shows in the top bar and the player; the 80-day page has its own h1. */}
+          {embedded ? null : <h1 className={styles.srOnly}>{title}</h1>}
+          <AskPanel ask={ask} onAskChoice={onAskChoice} />
+          <div className={styles.notes}>
+            <p>Nghe, thử trả lời và sửa lại. Đây không phải bài tính band IELTS.</p>
+            {audioExtras}
+            <p>
+              {progress.tried}
+              {progress.compared.length ? ` · Đã đối chiếu: câu ${progress.compared.join(', ')} · Lượt học có hỗ trợ` : null}
+            </p>
+          </div>
+          {body}
+        </div>
+      </div>
+    </div>
   );
 
   return (
-    <div className="programme-runner programme-runner--exam-room" data-exam-room-surface={LISTENING_PRACTICE_SURFACE}>
+    <div className={`programme-runner programme-runner--exam-room ${styles.room}`} data-exam-room-surface={LISTENING_PRACTICE_SURFACE}>
       <ExamRoomShell
         mode="practice"
         surface={LISTENING_PRACTICE_SURFACE}

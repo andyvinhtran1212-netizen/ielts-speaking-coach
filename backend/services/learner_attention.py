@@ -12,6 +12,11 @@ Reasons, heaviest first (a status line shows at most two):
 * ``inactive`` — no activity for ``inactive_days``. Activity is the account's
   ``users.last_seen_at`` (falling back to when the account was created); a
   profile with no account has no activity signal and never gets this reason.
+* ``bought_not_started`` (admin only, ``include_commerce``) — an online course
+  the learner has held for at least ``not_started_days`` (from the earliest
+  ``starts_at`` of an active, unexpired entitlement for that course) with no
+  ``course_lesson_progress`` row on any of its lessons. A course with no
+  published lesson is skipped (nothing to start). Teachers never see it.
 * ``course_expiring`` / ``low_credits`` — need the G04 entitlement and credit
   reads, which do not exist yet, so they are never raised (not guessed).
 
@@ -25,7 +30,8 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Iterable, Optional
+from time import perf_counter
+from typing import Any, Callable, Iterable, Optional
 
 from database import supabase_admin
 from services import test_data_visibility
@@ -37,7 +43,7 @@ from services.writing_self_practice import (
 
 logger = logging.getLogger(__name__)
 
-ORDER = ("late_streak", "inactive", "band_drop", "course_expiring", "low_credits")
+ORDER = ("late_streak", "inactive", "bought_not_started", "band_drop", "course_expiring", "low_credits")
 _ID_CHUNK = 200
 _PAGE = 1000
 _BAND_WINDOW_DAYS = 90
@@ -186,8 +192,19 @@ def _archived_cohorts(cohort_ids: set[str]) -> set[str]:
     return found
 
 
+def _timed(timings: Any, name: str, fn: Callable[[], Any]) -> Any:
+    if timings is None:
+        return fn()
+    start = perf_counter()
+    try:
+        return fn()
+    finally:
+        timings.add(name, (perf_counter() - start) * 1000.0)
+
+
 def class_work(student_ids: Iterable[str], now: datetime,
-               cohort_ids: Optional[frozenset[str]] = None) -> dict[str, list[dict[str, Any]]]:
+               cohort_ids: Optional[frozenset[str]] = None,
+               *, timings: Any = None, metric_prefix: str = "cw") -> dict[str, list[dict[str, Any]]]:
     """Every published class assignment item of each student, with its
     effective hand-in time: the ledger ``submitted_at``, or durable on-time
     evidence when the ledger write failed (see :func:`_evidence_at`). A
@@ -209,27 +226,44 @@ def class_work(student_ids: Iterable[str], now: datetime,
     ids = list(dict.fromkeys(str(s) for s in student_ids if s))
     if cohort_ids is not None and not cohort_ids:
         return {sid: [] for sid in ids}
-    items = _read_items(ids)
-    writing_rows = _read_writing_assignments(ids, cohort_ids) if ids else []
+    sub_pfx = f"sub_{metric_prefix}_"
+    n_pfx = f"n_{metric_prefix}_"
+    items = _timed(timings, f"{sub_pfx}items", lambda: _read_items(ids))
+    writing_rows = (
+        _timed(timings, f"{sub_pfx}writing", lambda: _read_writing_assignments(ids, cohort_ids))
+        if ids else []
+    )
+    if timings is not None:
+        timings.add(f"{n_pfx}items", len(items))
     assignment_ids = list({str(i["assignment_id"]) for i in items if i.get("assignment_id")})
-    assignments: dict[str, dict] = {}
-    for offset in range(0, len(assignment_ids), _ID_CHUNK):
-        chunk = assignment_ids[offset:offset + _ID_CHUNK]
 
-        def build(c=chunk):
-            q = supabase_admin.table("class_assignments").select(
-                "id, cohort_id, title, skill, due_at, status, content_config").in_("id", c)
-            if cohort_ids is not None:
-                q = q.in_("cohort_id", sorted(cohort_ids))
-            return q.order("id")
+    def _read_assignments() -> dict[str, dict]:
+        found: dict[str, dict] = {}
+        for offset in range(0, len(assignment_ids), _ID_CHUNK):
+            chunk = assignment_ids[offset:offset + _ID_CHUNK]
 
-        for row in _paged(build):
-            if row.get("status") == "published":
-                assignments[str(row["id"])] = row
+            def build(c=chunk):
+                q = supabase_admin.table("class_assignments").select(
+                    "id, cohort_id, title, skill, due_at, status, content_config").in_("id", c)
+                if cohort_ids is not None:
+                    q = q.in_("cohort_id", sorted(cohort_ids))
+                return q.order("id")
+
+            for row in _paged(build):
+                if row.get("status") == "published":
+                    found[str(row["id"])] = row
+        return found
+
+    assignments = _timed(timings, f"{sub_pfx}assignments", _read_assignments) if assignment_ids else {}
     cohort_refs = {str(a.get("cohort_id")) for a in assignments.values() if a.get("cohort_id")}
     cohort_refs |= {str(w.get("cohort_id")) for w in writing_rows if w.get("cohort_id")}
-    archived = _archived_cohorts(cohort_refs) if cohort_refs else set()
+    archived = (
+        _timed(timings, f"{sub_pfx}cohorts", lambda: _archived_cohorts(cohort_refs))
+        if cohort_refs else set()
+    )
     assignments = {k: a for k, a in assignments.items() if str(a.get("cohort_id")) not in archived}
+    if timings is not None:
+        timings.add(f"{n_pfx}assignments", len(assignments))
     writing_rows = [
         w for w in writing_rows
         if str(w.get("cohort_id") or "") not in archived and _parse(w.get("deadline")) is not None
@@ -238,23 +272,40 @@ def class_work(student_ids: Iterable[str], now: datetime,
         str(w["prompt_id"]) for w in writing_rows
         if not w.get("name") and w.get("prompt_id")
     ]
-    prompt_titles = _writing_prompt_titles(missing_title_prompts) if missing_title_prompts else {}
+    prompt_titles = (
+        _timed(timings, f"{sub_pfx}prompts", lambda: _writing_prompt_titles(missing_title_prompts))
+        if missing_title_prompts else {}
+    )
     items = [i for i in items if str(i.get("assignment_id")) in assignments]
     unledgered = [str(i["id"]) for i in items if not i.get("submitted_at") and i.get("id")]
+    if timings is not None:
+        timings.add(f"{n_pfx}unledgered", len(unledgered))
     skill_of = {str(i["id"]): assignments[str(i["assignment_id"])].get("skill") for i in items}
     lesson = {i for i in unledgered if skill_of.get(i) == "course"}
     others = [i for i in unledgered if i not in lesson]
-    evidence = _evidence_at(others) if others else {}
+    evidence = _timed(timings, f"{sub_pfx}spk_ev", lambda: _evidence_at(others)) if others else {}
     if others:
         from services.class_assignment_service import test_attempt_handins
 
         pending = [{"id": str(i["id"]), "assignment_id": str(i["assignment_id"])}
                    for i in items if str(i["id"]) in set(others)]
-        for item_id, hit in test_attempt_handins(supabase_admin, list(assignments.values()), pending).items():
+        handins = _timed(
+            timings,
+            f"{sub_pfx}handins",
+            lambda: test_attempt_handins(supabase_admin, list(assignments.values()), pending),
+        )
+        for item_id, hit in handins.items():
             at = _parse(hit.get("when"))
             if at is not None and (item_id not in evidence or at < evidence[item_id]):
                 evidence[item_id] = at
-    lesson_work = _evidence_at(sorted(lesson), tuple((t, c, None) for t, c in _LESSON_WORK)) if lesson else {}
+    lesson_work = (
+        _timed(
+            timings,
+            f"{sub_pfx}lesson_ev",
+            lambda: _evidence_at(sorted(lesson), tuple((t, c, None) for t, c in _LESSON_WORK)),
+        )
+        if lesson else {}
+    )
 
     out: dict[str, list[dict[str, Any]]] = {sid: [] for sid in ids}
     for item in items:
@@ -298,11 +349,12 @@ def class_work(student_ids: Iterable[str], now: datetime,
 
 
 def assignment_history(student_ids: Iterable[str], now: datetime,
-                       cohort_ids: Optional[frozenset[str]] = None) -> dict[str, AssignmentHistory]:
+                       cohort_ids: Optional[frozenset[str]] = None,
+                       *, timings: Any = None, metric_prefix: str = "cw") -> dict[str, AssignmentHistory]:
     """The deadline-passed rows of :func:`class_work`, per student, newest
     deadline first. An unconfirmed row is left out and marks the history
     undecided."""
-    work = class_work(student_ids, now, cohort_ids)
+    work = class_work(student_ids, now, cohort_ids, timings=timings, metric_prefix=metric_prefix)
     out = {sid: AssignmentHistory() for sid in work}
     for sid, rows in work.items():
         for row in rows:
@@ -501,12 +553,157 @@ def _band_drop_pair(scores: list[float], drop_tenths: int) -> Optional[tuple[flo
     return None
 
 
+# ── Bought, not started (LEARNER-BOUGHT-NOT-STARTED-1, D-333) ──────────────
+
+_MISSING_TABLE_CODES = frozenset({"42P01", "PGRST205"})
+
+
+def _missing_table(exc: BaseException) -> bool:
+    return str(getattr(exc, "code", "") or "").upper() in _MISSING_TABLE_CODES
+
+
+def _rows_by_ids(table: str, columns: str, column: str, ids: Iterable[str], extra=None) -> list[dict]:
+    """Rows of ``table`` whose ``column`` is in ``ids``, read in chunks. A table
+    that does not exist yet (migration not applied) reads as empty."""
+    unique = sorted({str(i) for i in ids if i})
+    rows: list[dict] = []
+    try:
+        for offset in range(0, len(unique), _ID_CHUNK):
+            chunk = unique[offset:offset + _ID_CHUNK]
+
+            def build(c=chunk):
+                q = supabase_admin.table(table).select(columns).in_(column, c)
+                if extra is not None:
+                    q = extra(q)
+                return q.order(column)
+
+            rows.extend(_paged(build))
+    except Exception as exc:
+        if _missing_table(exc):
+            return []
+        raise
+    return rows
+
+
+def _received_zero(value: Any) -> bool:
+    if value is None or isinstance(value, bool):
+        return False
+    try:
+        return int(value) == 0
+    except (TypeError, ValueError):
+        return False
+
+
+def started_course_pairs(pairs: Iterable[tuple[str, str]]) -> tuple[set[str], set[tuple[str, str]]]:
+    """Shared item-304 join (``course_lessons.course_id = entitlements.course_id``).
+
+    Given ``(user_id, course_id)`` pairs, returns
+    ``(courses_with_published_lessons, started_pairs)``. A pair counts as
+    started when ``course_lesson_progress`` has ``opened_at`` or
+    ``completed_at`` on ANY lesson of that course (published or not); a row
+    with both empty is not a start. Raises when a read fails.
+    """
+    unique_pairs = {(str(u), str(c)) for u, c in pairs if u and c}
+    if not unique_pairs:
+        return set(), set()
+    lessons = _rows_by_ids(
+        "course_lessons", "id, course_id, is_published", "course_id", [c for _, c in unique_pairs]
+    )
+    course_of = {str(l["id"]): str(l.get("course_id") or "") for l in lessons if l.get("id")}
+    with_lessons = {str(l.get("course_id") or "") for l in lessons if l.get("is_published") is True}
+    active_users = [u for u, c in unique_pairs if c in with_lessons]
+    if not active_users:
+        return with_lessons, set()
+    progress = _rows_by_ids(
+        "course_lesson_progress", "user_id, lesson_id, opened_at, completed_at",
+        "user_id", active_users,
+    )
+    started = {
+        (str(r.get("user_id") or ""), course_of.get(str(r.get("lesson_id") or ""), ""))
+        for r in progress if r.get("opened_at") or r.get("completed_at")
+    }
+    return with_lessons, started
+
+
+def _bought_not_started(user_ids: list[str], now: datetime, days: int,
+                        *, hide_test: bool = False) -> dict[str, list[tuple[str, int]]]:
+    """user id -> [(course title, days held)] for online courses BOUGHT at least
+    ``days`` days ago and never started. Raises when a read fails.
+
+    * Bought: only entitlements with ``source='enrollment_order'`` whose order
+      (``source_ref``) is confirmed and not recorded as received 0 đ
+      (``received_vnd`` NULL = amount not written down, still a purchase). Renewals confirmed from an order carry the
+      same source, so they count; admin grants, access codes and class
+      conversions never do, and an older grant never moves the start of a new
+      purchase (the start is taken after this filter).
+    * Started: a progress row with ``opened_at`` or ``completed_at`` on ANY
+      lesson of the course, published or not (an admin may unpublish a lesson
+      the learner already opened). A progress row with both empty is not a
+      start. Publication only decides whether the course has anything to open.
+    """
+    ents = _rows_by_ids(
+        "entitlements", "id, user_id, product_id, course_id, source, source_ref, status, starts_at, expires_at",
+        "user_id", user_ids,
+        extra=lambda q: q.eq("status", "active").eq("source", "enrollment_order"))
+    live = []
+    for row in ents:
+        if row.get("source") != "enrollment_order" or not row.get("source_ref"):
+            continue
+        expires = _parse(row.get("expires_at"))
+        starts = _parse(row.get("starts_at"))
+        if starts is None or starts > now or (row.get("expires_at") and (expires is None or expires <= now)):
+            continue
+        live.append((row, starts))
+    if not live:
+        return {}
+    # A confirmed order recorded as received 0 đ was not paid: excluded.
+    # received_vnd NULL means "amount not written down" (the admin screen has
+    # no field yet), not 0: the confirm still means a transfer was checked, so
+    # it counts as bought.
+    confirmed = {str(o["id"]) for o in _rows_by_ids(
+        "enrollment_orders", "id, status, received_vnd", "id", [r.get("source_ref") for r, _ in live],
+        extra=lambda q: q.eq("status", "confirmed"))
+        if o.get("id") and o.get("status") == "confirmed" and not _received_zero(o.get("received_vnd"))}
+    live = [(r, s) for r, s in live if str(r.get("source_ref")) in confirmed]
+    if not live:
+        return {}
+    products = {str(p["id"]): p for p in _rows_by_ids(
+        "course_products", "id, kind, title", "id", [r.get("product_id") for r, _ in live])}
+    held: dict[tuple[str, str], tuple[datetime, str]] = {}
+    for row, starts in live:
+        product = products.get(str(row.get("product_id") or ""))
+        if not product or product.get("kind") != "online":
+            continue
+        title = str(product.get("title") or "")
+        if hide_test and test_data_visibility.is_test_label(title):
+            continue
+        key = (str(row.get("user_id") or ""), str(row.get("course_id") or ""))
+        if not all(key):
+            continue
+        if key not in held or starts < held[key][0]:
+            held[key] = (starts, title)
+    cutoff = now - timedelta(days=days)
+    due = {key: value for key, value in held.items() if value[0] <= cutoff}
+    if not due:
+        return {}
+    with_lessons, started = started_course_pairs(due.keys())
+    due = {key: value for key, value in due.items() if key[1] in with_lessons}
+    if not due:
+        return {}
+    out: dict[str, list[tuple[str, int]]] = {}
+    for (uid, course_id), (starts, title) in sorted(due.items(), key=lambda kv: kv[1][0]):
+        if (uid, course_id) not in started:
+            out.setdefault(uid, []).append((title, (now - starts).days))
+    return out
+
+
 _UNREAD = object()
 
 
 def compute(learners: Iterable[dict[str, Any]], thresholds: Optional[dict[str, Optional[int]]],
             *, now: Optional[datetime] = None, history: Any = _UNREAD,
-            hide_test: bool = False, include_band_drop: bool = True) -> AttentionResult:
+            hide_test: bool = False, include_band_drop: bool = True,
+            include_commerce: bool = False, timings: Any = None) -> AttentionResult:
     """Reasons for each learner.
 
     ``learners``: ``{key, student_id?, user_id?, last_active_at?,
@@ -516,6 +713,8 @@ def compute(learners: Iterable[dict[str, Any]], thresholds: Optional[dict[str, O
     result the caller already read, or ``None`` when that read failed; by
     default it is read here. ``include_band_drop``: ``False`` for teacher-scoped
     reads (FR-102) so unscoped practice bands are never disclosed.
+    ``include_commerce``: ``True`` only on admin routes; purchase-based reasons
+    (``bought_not_started``) are never computed for teachers or class summaries.
     """
     now = now or datetime.now(timezone.utc)
     people = list(learners)
@@ -527,7 +726,7 @@ def compute(learners: Iterable[dict[str, Any]], thresholds: Optional[dict[str, O
     if history is _UNREAD:
         student_ids = [p["student_id"] for p in people if p.get("student_id")]
         try:
-            history = assignment_history(student_ids, now) if student_ids else {}
+            history = assignment_history(student_ids, now, timings=timings) if student_ids else {}
         except Exception as exc:
             logger.warning("learner_attention: assignment history unavailable (%s)", type(exc).__name__)
             history = None
@@ -552,18 +751,37 @@ def compute(learners: Iterable[dict[str, Any]], thresholds: Optional[dict[str, O
         student_ids = [str(p["student_id"]) for p in people if p.get("student_id")]
         if user_ids:
             try:
-                speaking_scores = _read_speaking_scores(user_ids, cutoff_iso, hide_test=hide_test)
+                speaking_scores = _timed(
+                    timings,
+                    "sub_spk_scores",
+                    lambda: _read_speaking_scores(user_ids, cutoff_iso, hide_test=hide_test),
+                )
             except Exception as exc:
                 logger.warning("learner_attention: speaking scores unavailable (%s)", type(exc).__name__)
                 scores_failed.add("speaking")
                 failed.append("speaking")
         if student_ids:
             try:
-                writing_scores = _read_writing_scores(student_ids, cutoff_iso, hide_test=hide_test)
+                writing_scores = _timed(
+                    timings,
+                    "sub_wrt_scores",
+                    lambda: _read_writing_scores(student_ids, cutoff_iso, hide_test=hide_test),
+                )
             except Exception as exc:
                 logger.warning("learner_attention: writing scores unavailable (%s)", type(exc).__name__)
                 scores_failed.add("writing")
                 failed.append("writing")
+
+    not_started_days = thresholds.get("not_started_days") if include_commerce else None
+    not_started: dict[str, list[tuple[str, int]]] = {}
+    if not_started_days is not None:
+        user_ids = [str(p["user_id"]) for p in people if p.get("user_id")]
+        if user_ids:
+            try:
+                not_started = _bought_not_started(user_ids, now, not_started_days, hide_test=hide_test)
+            except Exception as exc:
+                logger.warning("learner_attention: course access unavailable (%s)", type(exc).__name__)
+                failed.append("course_access")
 
     for p in people:
         found: dict[str, str] = {}
@@ -585,6 +803,9 @@ def compute(learners: Iterable[dict[str, Any]], thresholds: Optional[dict[str, O
                 days = (now - seen).days
                 if days >= idle_days:
                     found["inactive"] = f"không hoạt động {days} ngày"
+        if uid and not_started.get(str(uid)):
+            found["bought_not_started"] = "Mua khoá, chưa học: " + "; ".join(
+                f"{title} · {held} ngày" for title, held in not_started[str(uid)])
         if drop_tenths is not None:
             drop_parts: list[str] = []
             if uid and "speaking" not in scores_failed:

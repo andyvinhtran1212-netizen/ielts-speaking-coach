@@ -379,3 +379,14 @@
   .ls-skill-nav__button:hover:not(:disabled),
   .ls-drill:hover { transform: none; }
 }
+
+/* LIS-QTYPE-WEAK-1: a ?skill= link with no drill group says which group opened. */
+.ls-skill-notice {
+  margin: 0 0 var(--av-space-4);
+  padding: var(--av-space-3) var(--av-space-4);
+  border: 1px solid color-mix(in srgb, var(--av-warning) 40%, var(--av-border-default));
+  border-radius: var(--av-radius-md);
+  background: var(--av-warning-soft);
+  color: var(--av-text-primary);
+  font-size: var(--av-fs-sm);
+}

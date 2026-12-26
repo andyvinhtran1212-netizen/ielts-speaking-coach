@@ -86,7 +86,9 @@ describe('SPK-P2-MINLEN-1 — Part 2 UI rendering outside exam room', () => {
       });
     });
     expect(hintEl.style.display).not.toBe('none');
-    expect(hintEl.getAttribute('role')).toBe('status');
+    // D-232 supersedes SPK-P2-MINLEN-1 live announcements during active p2c mic recording.
+    expect(hintEl.getAttribute('role')).toBeNull();
+    expect(hintEl.getAttribute('aria-live')).toBeNull();
     expect(hintEl.textContent).toBe('Nói ít nhất 1 phút 20 giây để được chấm. Còn 12 giây nữa là đủ.');
 
     act(() => {

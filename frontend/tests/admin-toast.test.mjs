@@ -69,9 +69,9 @@ describe('migration — mechanical, timing preserved', () => {
 
   // LEGACYJS-0075 W3b: admin-classes.js is deleted. The Next class directory
   // and class detail panels report through the shared inline StatusBanner
-  // (role="alert" for errors, "status" otherwise) and never native dialogs.
+  // (role="alert" for error/warning, "status" for success — verified behaviorally
+  // in tests/react/admin-directory-ui.test.tsx) and never native dialogs.
   test('Next class surfaces use StatusBanner, never native dialogs', () => {
-    assert.match(read('components', 'admin-directory-ui.tsx'), /role=\{banner\.kind === 'error' \? 'alert' : 'status'\}/);
     for (const f of [
       ['app', '(authed-admin)', '(classes)', 'admin', 'classes', 'admin-classes-directory.tsx'],
       ['app', '(authed-admin)', '(classes)', 'admin', 'classes', '[cohortId]', 'admin-class-detail.tsx'],

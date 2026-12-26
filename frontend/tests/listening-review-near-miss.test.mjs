@@ -129,3 +129,59 @@ describe('nearMissSpelling & listeningReviewNearMiss (D-105)', () => {
     );
   });
 });
+
+describe('listeningReviewNearMiss D-228 one_letter spelling rule', () => {
+  const reviewItem = (user_answer, expected) => ({
+    q_num: 10,
+    correct: false,
+    user_answer,
+    expected,
+  });
+
+  test('matches mid-word missing/extra letter and single vowel substitution as one_letter', () => {
+    const positiveCases = [
+      ['goverment', 'government'],
+      ['enviroment', 'environment'],
+      ['libary', 'library'],
+      ['seperate', 'separate'],
+      ['definately', 'definitely'],
+      ['calender', 'calendar'],
+      ['stationary', 'stationery'],
+      ['fourty', 'forty'],
+      ['local goverment', 'local government'],
+    ];
+    for (const [userAnswer, expected] of positiveCases) {
+      assert.equal(listeningReviewNearMiss(reviewItem(userAnswer, expected)), 'one_letter', `${userAnswer} vs ${expected}`);
+    }
+  });
+
+  test('rejects early differences (<2), end-of-word additions, short words, consonant swaps, and capitalized expected nouns', () => {
+    const negativeCases = [
+      ['wonder', 'wander'],
+      ['former', 'farmer'],
+      ['better', 'butter'],
+      ['vacation', 'vocation'],
+      ['lunch', 'launch'],
+      ['price', 'prize'],
+      ['heart', 'heard'],
+      ['plane', 'planet'],
+      ['cloth', 'clothe'],
+      ['ship', 'shop'],
+      ['Goverment', 'Government'],
+    ];
+    for (const [userAnswer, expected] of negativeCases) {
+      assert.equal(listeningReviewNearMiss(reviewItem(userAnswer, expected)), null, `${userAnswer} vs ${expected}`);
+    }
+  });
+
+  test('accepts borderline real-word pairs per D-228 and keeps double_letter precedence', () => {
+    // Accepted-labeled borderline pairs (differing only in mid-word letter/vowel and >= 6 chars):
+    // though/through (missing r at index 2), county/country (missing r at index 5), complement/compliment (e/i at index 5).
+    assert.equal(listeningReviewNearMiss(reviewItem('though', 'through')), 'one_letter');
+    assert.equal(listeningReviewNearMiss(reviewItem('county', 'country')), 'one_letter');
+    assert.equal(listeningReviewNearMiss(reviewItem('complement', 'compliment')), 'one_letter');
+
+    // Precedence: double_letter is checked before one_letter.
+    assert.equal(listeningReviewNearMiss(reviewItem('begining', 'beginning')), 'double_letter');
+  });
+});

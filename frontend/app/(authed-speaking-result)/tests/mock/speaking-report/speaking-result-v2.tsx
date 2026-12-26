@@ -8,7 +8,7 @@
 // - The note carries no list of fixable mistakes and no mistake codes, so no
 //   learn link (`fixLink`) is drawn: nothing is guessed. There is no retry for a
 //   sitting's Speaking part, hence no retry exit and no retry credit line.
-// - "Bài tiếp": reads `/api/student/today` for `next_lesson`, falling back to the Speaking hub.
+// - "Bài tiếp" / "Luyện tiếp": reads `/api/student/today` for `next_lesson`, falling back to the Speaking hub.
 import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
 

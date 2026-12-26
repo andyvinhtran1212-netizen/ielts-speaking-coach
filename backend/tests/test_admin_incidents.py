@@ -564,3 +564,29 @@ def test_a_truncated_resolve_dismisses_old_rows_but_not_one_after_the_check(clie
     open_ids = [r["id"] for r in db.tables["error_logs"] if not r["dismissed_at"]]
     assert open_ids == ["e00009"]
     assert _only(client)["status"] == "new"
+
+
+def test_list_groups_filters_by_origin_and_level(client, db):
+    """PRRT_kwDOR6Uds87GqzUm: origin=backend&level=error excludes frontend and warning/info rows."""
+    db.tables["error_logs"] = [
+        {**err(1, "backend boom", url="/api/quiz/sessions/1/progress", level="error"), "source": "backend"},
+        {**err(2, "backend warn", url="/api/quiz/sessions/1/progress", level="warning"), "source": "backend"},
+        {**err(3, "frontend boom", url="/quiz", level="error"), "source": "frontend"},
+    ]
+    db.tables["speaking_sessions"] = [
+        {"id": "s1", "user_id": U1, "mode": "practice", "part": 2, "error_code": "stt_failed",
+         "failed_step": "transcribe", "last_error_at": ago(1), "status": "grading_failed"},
+    ]
+
+    res = client.get("/admin/incidents/groups?source=errors&origin=backend&level=error")
+    assert res.status_code == 200
+    body = res.json()
+    assert [it["title"] for it in body["items"]] == ["backend boom"]
+    assert body["total"] == 1
+    # Tab badges stay unfiltered open totals per source.
+    assert body["counts"]["errors"] == 3
+
+    bad = client.get("/admin/incidents/groups?origin=server")
+    assert bad.status_code == 422
+    bad_level = client.get("/admin/incidents/groups?level=critical")
+    assert bad_level.status_code == 422

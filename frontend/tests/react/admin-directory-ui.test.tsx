@@ -3,7 +3,7 @@ import { StrictMode, useLayoutEffect, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { Dialog as UsersPageDialog } from '@/app/(authed-admin)/(users)/admin/users/admin-user-ui';
-import { Dialog } from '@/components/admin-directory-ui';
+import { Dialog, StatusBanner } from '@/components/admin-directory-ui';
 
 afterEach(cleanup);
 
@@ -273,5 +273,28 @@ describe('shared admin Dialog', () => {
     }
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' });
     expect(closeLower).not.toHaveBeenCalled();
+  });
+});
+
+describe('shared admin StatusBanner', () => {
+  it('renders role="status" for success and role="alert" for warning and error', () => {
+    const view = render(<StatusBanner banner={{ kind: 'success', text: 'Đã lưu' }} />);
+    const status = screen.getByRole('status');
+    expect(status.textContent).toContain('Đã lưu');
+    expect(status.className).toContain('is-success');
+
+    view.rerender(<StatusBanner banner={{ kind: 'warning', text: 'Chưa giao đủ bài' }} />);
+    const warning = screen.getByRole('alert');
+    expect(warning.textContent).toContain('Chưa giao đủ bài');
+    expect(warning.className).toContain('is-warning');
+
+    view.rerender(<StatusBanner banner={{ kind: 'error', text: 'Không thể lưu' }} />);
+    const error = screen.getByRole('alert');
+    expect(error.textContent).toContain('Không thể lưu');
+    expect(error.className).toContain('is-error');
+
+    view.rerender(<StatusBanner banner={null} />);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
   });
 });

@@ -1,8 +1,8 @@
 'use client';
 
-// /reading?hub=1 (LEARNERCORE-0063 FR-111). Plain `/reading` is still the
-// server redirect to /reading/vocab; only the hub's skill tabs link here. Flag
-// on → the Reading hub; flag off → `router.replace('/reading/vocab')`, query
+// /reading?hub=1 (LEARNERCORE-0063 FR-111). Plain `/reading` redirects on the
+// server to /reading/test; only the hub's skill tabs link here. Flag
+// on → the Reading hub; flag off → `router.replace('/reading/test')`, query
 // kept without `hub`. If the profile never arrives the page falls back to the
 // same redirect, so nobody is left on a spinner.
 import dynamic from 'next/dynamic';

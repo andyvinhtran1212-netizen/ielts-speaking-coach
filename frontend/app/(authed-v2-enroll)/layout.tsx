@@ -3,7 +3,7 @@
 // the learner stays inactive until the order is confirmed (GOI-05 5.1), and
 // G04's order routes are activation-exempt. The page asks for a session.
 import type { Viewport } from 'next';
-import type { ReactNode } from 'react';
+import { Suspense, type ReactNode } from 'react';
 
 import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
@@ -18,7 +18,9 @@ export default function AuthedEnrollLayout({ children }: { children: ReactNode }
   return (
     <AuthedShell design="v2" chrome="none" authGated={false} bodyClass={`av2-root av2-body ${av2FontClass}`}>
       <div className={`av2-root ${av2FontClass}`}>
-        <LearnerFrame>{children}</LearnerFrame>
+        <Suspense fallback={null}>
+          <LearnerFrame>{children}</LearnerFrame>
+        </Suspense>
       </div>
     </AuthedShell>
   );

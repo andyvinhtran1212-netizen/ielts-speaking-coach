@@ -67,6 +67,10 @@ class _TableQuery:
         self.filters.append((field, "eq", value))
         return self
 
+    def neq(self, field, value):
+        self.filters.append((field, "neq", value))
+        return self
+
     def gte(self, field, value):
         self.filters.append((field, "gte", value))
         return self
@@ -130,6 +134,8 @@ class _TableQuery:
         for field, op, value in self.filters:
             v = row.get(field)
             if op == "eq" and v != value:
+                return False
+            if op == "neq" and v == value:
                 return False
             if op == "gte" and (v is None or v < value):
                 return False
@@ -318,8 +324,8 @@ def test_active_student_returns_all_skill_cards(fake_db, aggregator):
     _seed_session(fake_db, user_id, overall_band=6.0, status="completed")
     _seed_essay(fake_db, student_id, status="delivered")
     _seed_article_view(fake_db, user_id)
-    _seed_vocab(fake_db, user_id)
-    _seed_review(fake_db, user_id, next_review_at=_days_ago_iso(1))
+    _seed_vocab(fake_db, user_id, id="v-active-1")
+    _seed_review(fake_db, user_id, vocabulary_id="v-active-1", next_review_at=_days_ago_iso(1))
 
     payload = aggregator.get_home_summary(
         fake_db, user_id, name="Tran", email="tran@x.com",
@@ -369,7 +375,7 @@ def test_reading_and_listening_are_active(fake_db, aggregator):
         fake_db, user_id, name="X", email="x@x.com",
     )
     assert payload["skills"]["reading"]["status"] == "active"
-    assert payload["skills"]["reading"]["primary_cta_url"] == "/reading/vocab"
+    assert payload["skills"]["reading"]["primary_cta_url"] == "/reading/test"
     assert payload["skills"]["listening"]["status"] == "active"
     assert payload["skills"]["listening"]["primary_cta_url"] == "/listening"
 
@@ -386,8 +392,8 @@ def test_primary_cta_labels_are_vietnamese(fake_db, aggregator):
     _seed_session(fake_db, active_id, overall_band=6.0, status="completed")
     _seed_essay(fake_db, student_id, status="delivered")
     _seed_article_view(fake_db, active_id)
-    _seed_vocab(fake_db, active_id)
-    _seed_review(fake_db, active_id, next_review_at=_days_ago_iso(1))
+    _seed_vocab(fake_db, active_id, id="v-cta-1")
+    _seed_review(fake_db, active_id, vocabulary_id="v-cta-1", next_review_at=_days_ago_iso(1))
     fake_db.tables["reading_test_attempts"].append({
         "id": str(uuid4()), "user_id": active_id, "submitted_at": _today_iso(),
         "status": "submitted", "band_estimate": 6.0,
@@ -499,12 +505,12 @@ def test_vocabulary_due_count_excludes_future_reviews(fake_db, aggregator):
     """flashcards_due reflects reviews whose next_review_at <= now.
     Future reviews don't count."""
     user_id = str(uuid4())
-    _seed_vocab(fake_db, user_id)
+    _seed_vocab(fake_db, user_id, id="v-due-1")
     # Due now (1 day overdue):
-    _seed_review(fake_db, user_id, next_review_at=_days_ago_iso(1))
+    _seed_review(fake_db, user_id, vocabulary_id="v-due-1", next_review_at=_days_ago_iso(1))
     # Not due (5 days from now):
     future = (datetime.now(timezone.utc) + timedelta(days=5)).isoformat()
-    _seed_review(fake_db, user_id, next_review_at=future)
+    _seed_review(fake_db, user_id, vocabulary_id="v-due-1", next_review_at=future)
 
     payload = aggregator.get_home_summary(
         fake_db, user_id, name="X", email="x@x.com",
@@ -657,6 +663,58 @@ def test_reading_and_listening_cards_read_separate_tables(fake_db, aggregator):
     assert (reading["attempts_count"], reading["last_band"]) == (1, 6.0)
     assert (listening["attempts_count"], listening["last_band"]) == (1, 8.0)
     assert reading["last_activity_at"] != listening["last_activity_at"]
+
+
+def test_reading_listening_cards_skip_sealed_mock_sitting_attempts(fake_db, aggregator):
+    """HOME-SKILL-BAND-SEALED-MOCK-1: a mock-exam attempt (sitting_id set)
+    shares reading/listening_test_attempts with self-practice. Its band must
+    not reach the Home card while the sitting is sealed, so the card reads
+    self-practice attempts only and band_ready never counts mock attempts."""
+    user_id = str(uuid4())
+    practice_at = _days_ago_iso(3)
+    for table in ("reading_test_attempts", "listening_test_attempts"):
+        fake_db.tables[table].extend([
+            {
+                "id": str(uuid4()), "user_id": user_id,
+                "submitted_at": practice_at, "status": "submitted",
+                "band_estimate": 6.0, "sitting_id": None,
+            },
+            {
+                "id": str(uuid4()), "user_id": user_id,
+                "submitted_at": _today_iso(), "status": "submitted",
+                "band_estimate": 7.5, "sitting_id": "sit-sealed",
+            },
+        ])
+    fake_db.tables["mock_exam_sittings"] = [{"id": "sit-sealed", "sealed": True}]
+
+    skills = aggregator.get_home_summary(
+        fake_db, user_id, name="X", email="x@x.com",
+    )["skills"]
+    for skill in ("reading", "listening"):
+        card = skills[skill]
+        assert card["last_band"] == 6.0, skill
+        assert card["banded_tests_count"] == 1, skill
+    assert skills["reading"]["last_activity_at"] == practice_at
+    assert skills["reading"]["attempts_count"] == 1
+
+
+def test_reading_listening_cards_hide_band_when_only_mock_attempts(fake_db, aggregator):
+    """Only a mock attempt on record → no band and band_ready stays False."""
+    user_id = str(uuid4())
+    for table in ("reading_test_attempts", "listening_test_attempts"):
+        fake_db.tables[table].append({
+            "id": str(uuid4()), "user_id": user_id,
+            "submitted_at": _today_iso(), "status": "submitted",
+            "band_estimate": 7.5, "sitting_id": "sit-sealed",
+        })
+
+    skills = aggregator.get_home_summary(
+        fake_db, user_id, name="X", email="x@x.com",
+    )["skills"]
+    for skill in ("reading", "listening"):
+        card = skills[skill]
+        assert card["last_band"] is None, skill
+        assert (card["banded_tests_count"], card["band_ready"]) == (0, False), skill
 
 
 def test_listening_full_tests_included_in_attempts_count(fake_db, aggregator):

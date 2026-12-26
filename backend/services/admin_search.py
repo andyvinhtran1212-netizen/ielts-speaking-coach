@@ -12,8 +12,8 @@ Groups, at most three rows each, every row ``{title, meta, href}``:
   A teacher sees only class work they can open on their grading page.
 * ``content`` (admin only): Writing prompts, Speaking topics, Reading
   passages and Listening tests by title.
-* ``orders`` (admin only): G04 enrollment orders. G04 has no read API yet, so
-  the group is always empty and named in ``unavailable``.
+* ``orders`` (admin only): G04 enrollment orders by order code (with or without
+  the hyphen) or exact buyer e-mail; meta never holds e-mail.
 
 Matching is a substring test in Python over folded text, never a SQL
 ``LIKE``/``ilike`` pattern, so ``%``, ``_`` and PostgREST's ``*`` in ``q`` are
@@ -37,6 +37,7 @@ from urllib.parse import quote
 
 from database import supabase_admin
 from services import admin_learner_directory as directory
+from services import enrollment_orders as eo, test_data_visibility
 from services.class_membership_service import active_memberships_for_cohorts
 
 logger = logging.getLogger(__name__)
@@ -49,6 +50,23 @@ _ID_CHUNK = 200
 _TASK_LABEL = {"task1_academic": "Task 1 Academic", "task1_general": "Task 1 General", "task2": "Task 2"}
 _ESSAY_STATE = {"pending": "Chờ chấm", "grading": "Đang chấm", "graded": "Chờ duyệt",
                 "reviewed": "Đã duyệt", "delivered": "Đã trả", "failed": "Chấm lỗi"}
+_ORDER_STATE = {
+    "awaiting_transfer": "Chờ chuyển khoản",
+    "transfer_reported": "Đã báo chuyển",
+    "needs_info": "Cần bổ sung",
+    "confirmed": "Đã xác nhận",
+    "expired": "Hết hạn",
+    "cancelled": "Đã huỷ",
+}
+
+
+def _vnd(amount: Any) -> Optional[str]:
+    if amount is None or isinstance(amount, bool):
+        return None
+    try:
+        return f"{int(amount):,}".replace(",", ".") + " đ"
+    except (TypeError, ValueError):
+        return None
 
 
 def _row(title: Any, meta: Any, href: str) -> dict[str, Any]:
@@ -246,6 +264,48 @@ def content(needle: str) -> tuple[list[dict], list[str]]:
     return rows[:GROUP_LIMIT], failed
 
 
+def orders(needle: str, *, hide_test: bool) -> list[dict]:
+    """Admin only. Never puts the buyer's e-mail, name or id in a hit."""
+    rows = eo.search_orders(None, needle, False, 20 if hide_test else GROUP_LIMIT, None, db=supabase_admin)
+    if not rows:
+        return []
+    if hide_test:
+        uids = sorted({str(r["user_id"]) for r in rows if r.get("user_id")})
+        user_rows = (supabase_admin.table("users").select("id, email").in_("id", uids).execute().data or []) if uids else []
+        hidden_users = {str(u["id"]) for u in user_rows if test_data_visibility.is_test_email(u.get("email"))}
+        student_rows = (supabase_admin.table("students").select("id, user_id, full_name, student_code")
+                        .in_("user_id", uids).execute().data or []) if uids else []
+        hidden_users |= {str(s["user_id"]) for s in student_rows
+                         if s.get("user_id") and test_data_visibility.is_test_student(s, hidden_users)}
+        rows = [r for r in rows if str(r.get("user_id") or "") not in hidden_users]
+        if not rows:
+            return []
+    missing = sorted({str(r["product_id"]) for r in rows
+                      if not str(r.get("product_title") or "").strip() and r.get("product_id")})
+    products: dict[str, dict] = {}
+    if missing:
+        found = (supabase_admin.table("course_products").select("id, title, short_title, slug")
+                 .in_("id", missing).execute().data or [])
+        products = {str(p["id"]): p for p in found}
+
+    def title_of(r: dict) -> Optional[str]:
+        own = str(r.get("product_title") or "").strip()
+        if own:
+            return own
+        p = products.get(str(r.get("product_id") or ""))
+        return (p.get("title") or p.get("short_title")) if p else None
+
+    if hide_test:
+        rows = [r for r in rows if not test_data_visibility.is_test_label(title_of(r))]
+    out = []
+    for r in rows[:GROUP_LIMIT]:
+        code = str(r.get("order_code") or "").strip()
+        status_label = _ORDER_STATE.get(str(r.get("status") or ""), r.get("status"))
+        meta = _join(status_label, title_of(r), _vnd(r.get("tuition_vnd")))
+        out.append(_row(code, meta, f"/admin/enrollments/{_q(code)}"))
+    return out
+
+
 # ── Entry point ────────────────────────────────────────────────────────────
 
 def search(q: str, *, cohort_ids: Optional[frozenset[str]], hide_test: bool,
@@ -283,8 +343,7 @@ def search(q: str, *, cohort_ids: Optional[frozenset[str]], hide_test: bool,
     if cohort_ids is None:
         out["content"], content_failed = attempt("content", lambda: content(needle), ([], []))
         failed += content_failed
-        out["orders"] = []
-        unavailable.append("orders")   # G04 has no read API yet
+        out["orders"] = attempt("orders", lambda: orders(needle, hide_test=hide_test), [])
     out["sources_failed"] = sorted(set(failed))
     out["unavailable"] = unavailable
     return out

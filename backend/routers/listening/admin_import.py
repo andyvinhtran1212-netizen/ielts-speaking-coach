@@ -8,6 +8,8 @@ every name; tests patch ``routers.listening``, never this module (see __init__.p
 
 from __future__ import annotations
 
+import asyncio
+
 import hashlib
 import re
 import uuid
@@ -31,6 +33,7 @@ from services.class_assignment_service import (
 )
 from services import listening_fulltest_import
 from services import listening_drill_import
+from services.mock_paper_policy import database_policy_error
 
 from ._common import _upload_audio_to_bucket, admin_router, logger, require_admin
 
@@ -514,6 +517,42 @@ _HARD_DELETE_EXERCISE_PAGE_SIZE = 1000
 _HARD_DELETE_EXERCISE_MAX_PAGES = 100
 
 
+def _storage_path_still_referenced(path: str) -> bool:
+    """Return True if any listening_tests or listening_content row still uses `path`.
+
+    Call AFTER the test row is deleted: its own rows are gone by then, so no
+    "except this test" filter is needed. ``test_id <> x`` would also hide
+    library content that belongs to no test (``test_id IS NULL``).
+
+    Fail-safe: if the check itself raises, return True so we KEEP the file
+    (an orphan object is far less harmful than deleting live audio).
+    """
+    try:
+        t_res = (
+            supabase_admin.table("listening_tests")
+            .select("id")
+            .or_(f"full_audio_storage_path.eq.{path},assembled_audio_storage_path.eq.{path}")
+            .limit(1)
+            .execute()
+        )
+        if t_res.data:
+            return True
+        c_res = (
+            supabase_admin.table("listening_content")
+            .select("id")
+            .eq("audio_storage_path", path)
+            .limit(1)
+            .execute()
+        )
+        return bool(c_res.data)
+    except Exception as exc:  # noqa: BLE001 — fail safe: keep audio on read error
+        logger.warning(
+            "[listening] hard-delete shared-path check failed for %s (keeping file): %s",
+            path, exc,
+        )
+        return True
+
+
 def _map_listening_hard_delete_db_conflict(exc: Exception) -> HTTPException | None:
     from services.mock_paper_policy import database_policy_error
 
@@ -526,17 +565,39 @@ def _map_listening_hard_delete_db_conflict(exc: Exception) -> HTTPException | No
             isinstance(d, dict) and d.get("reason") == "verification_unavailable"
             for d in deps
         ):
-            return HTTPException(503, _LISTENING_HARD_DELETE_CHECK_ERROR_DETAIL)
+            return HTTPException(
+                503,
+                "Chưa kiểm tra được đề có đang được dùng không nên chưa xoá. Hãy thử lại. Tệp nghe vẫn còn nguyên.",
+            )
         if reason == "history_preservation":
-            return HTTPException(409, _LISTENING_HARD_DELETE_ATTEMPT_CONFLICT_DETAIL)
+            return HTTPException(
+                409,
+                "Đề đã có người làm nên không xoá hẳn được. Hãy lưu trữ đề (Lưu trữ toàn bundle). Tệp nghe vẫn còn nguyên.",
+            )
         if any(isinstance(d, dict) and d.get("type") == "class_assignment" for d in deps):
-            return HTTPException(409, _LISTENING_HARD_DELETE_ACTIVE_ASSIGNMENT_FALLBACK_DETAIL)
+            return HTTPException(
+                409,
+                f"{_LISTENING_HARD_DELETE_ACTIVE_ASSIGNMENT_FALLBACK_DETAIL} Tệp nghe vẫn còn nguyên.",
+            )
         if deps and all(isinstance(d, dict) and d.get("type") == "attempt" for d in deps):
-            return HTTPException(409, _LISTENING_HARD_DELETE_ATTEMPT_CONFLICT_DETAIL)
-        return HTTPException(409, _LISTENING_HARD_DELETE_MOCK_DEPENDENCY_DETAIL)
+            return HTTPException(
+                409,
+                "Đề đã có người làm nên không xoá hẳn được. Hãy lưu trữ đề (Lưu trữ toàn bundle). Tệp nghe vẫn còn nguyên.",
+            )
+        return HTTPException(
+            409,
+            "Đề đang nằm trong kỳ thi thử hoặc bài giao, hoặc có người đang làm dở, nên chưa xoá hẳn được. "
+            "Hãy gỡ đề khỏi nơi đang dùng hoặc đợi lượt làm dở kết thúc. Tệp nghe vẫn còn nguyên.",
+        )
 
     code = str(getattr(exc, "code", "") or "")
     text = str(exc)
+    lowered = text.lower()
+    if "trg_mock_paper_policy" in lowered or "mock_paper_policy" in lowered or code == "23001":
+        return HTTPException(
+            409,
+            "Đề đã có người làm nên không xoá hẳn được. Hãy lưu trữ đề. Tệp nghe vẫn còn nguyên.",
+        )
     if "listening_package_child_immutable" in text:
         return HTTPException(409, _LISTENING_HARD_DELETE_PACKAGE_CONFLICT_DETAIL)
     if "class_assignment_activities" in text:
@@ -788,15 +849,13 @@ def _hard_delete_listening_test_sync(
         for c in content_data
         if c.get("audio_storage_path")
     ]
-    storage_paths = [
-        p
-        for p in (
+    storage_paths = list(dict.fromkeys(
+        p for p in (
             test.get("full_audio_storage_path"),
             test.get("assembled_audio_storage_path"),
             *content_paths,
-        )
-        if p
-    ]
+        ) if p
+    ))
 
     # Delete DB rows BEFORE touching storage (via fn_hard_delete_listening_test
     # so migration 306's advisory lock is acquired before the tuple lock). If 0
@@ -818,6 +877,13 @@ def _hard_delete_listening_test_sync(
     storage_removed = 0
     storage_failed: list[str] = []
     for path in storage_paths:
+        # Mục 934 · D-1208: keep audio objects still referenced by another row (fail-safe).
+        if _storage_path_still_referenced(path):
+            logger.info(
+                "[listening] hard-delete keeping shared/unverified storage path: %s",
+                path,
+            )
+            continue
         try:
             supabase_admin.storage.from_(
                 settings.LISTENING_AUDIO_BUCKET,
@@ -829,7 +895,6 @@ def _hard_delete_listening_test_sync(
                 path, exc,
             )
             storage_failed.append(path)
-
     return {
         "deleted":          True,
         "id":               test_id,

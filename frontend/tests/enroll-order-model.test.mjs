@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  carryFor, carryText, holdHours, normalizeOrder, pollsStatus, rawAccountNo, rawAmount, screenFor, shortfall, vnd, whenText,
+  carryFor, carryText, holdHours, normalizeOrder, pollsStatus, rawAccountNo, rawAmount, reportTransferPayload, screenFor, shortfall, TRANSFER_NOTE_MAX, vnd, whenText,
 } from '../lib/enroll-order-model.mjs';
 
 const order = (over = {}) => ({
@@ -64,6 +64,15 @@ test('FR-055: carried credits come from /api/me/courses for the same course, nev
   assert.equal(carryFor(courses, 'reading-6'), null);
   assert.equal(carryFor(null, 'writing-6'), null);
   assert.equal(carryText(null), null);
+});
+
+test('TRANSFER-WRONG-MEMO-NOTE-1: reportTransferPayload trims, caps at 1000 chars, and returns {} when blank', () => {
+  assert.deepEqual(reportTransferPayload(undefined), {});
+  assert.deepEqual(reportTransferPayload(''), {});
+  assert.deepEqual(reportTransferPayload('   \n\t  '), {});
+  assert.deepEqual(reportTransferPayload('  Nguyễn Văn A, VCB 14:30  '), { note: 'Nguyễn Văn A, VCB 14:30' });
+  const over = `  ${'x'.repeat(1150)}  `;
+  assert.equal(reportTransferPayload(over).note.length, TRANSFER_NOTE_MAX);
 });
 
 test('FR-044: no forbidden words in the new files', () => {

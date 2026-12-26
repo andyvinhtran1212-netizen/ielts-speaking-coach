@@ -15,6 +15,11 @@ export type PageStateProps = {
   /** Word line above the title; defaults to the sheet's words. */
   label?: string;
   className?: string;
+  /**
+   * 1 when this state IS the page (no other h1 is rendered), so the page keeps
+   * one top heading (ENROLL-PAGE-H1-1). Same look as the default h2.
+   */
+  headingLevel?: 1 | 2;
 };
 
 const LABELS: Record<PageStateKind, string> = {
@@ -28,7 +33,7 @@ const LABELS: Record<PageStateKind, string> = {
  * Whole-area state of the "Bản in" UI (UIBASE-0056 FR-005, ThanhPhan §5):
  * empty, error, loading (skeleton + `role="status"` text) and locked.
  */
-export function PageState({ kind, title, body, action, label, className }: PageStateProps) {
+export function PageState({ kind, title, body, action, label, className, headingLevel = 2 }: PageStateProps) {
   const word = label ?? LABELS[kind];
   if (kind === 'loading') {
     return (
@@ -47,7 +52,9 @@ export function PageState({ kind, title, body, action, label, className }: PageS
   return (
     <div className={cx(styles.state, kind === 'locked' && styles.locked, className)}>
       <p className={cx(styles.label, kind === 'error' && styles.labelError)}>{word}</p>
-      <h2 className={styles.title}>{title}</h2>
+      {headingLevel === 1
+        ? <h1 className={cx(styles.title, styles.titlePage)}>{title}</h1>
+        : <h2 className={styles.title}>{title}</h2>}
       {body ? <p className={styles.body}>{body}</p> : null}
       {action ? <div className={styles.action}>{action}</div> : null}
     </div>

@@ -230,7 +230,9 @@ def test_4_content_stays_45_days_after_the_last_course_then_hides(flag, access, 
     monkeypatch.setattr(sweep, "DRY_RUN", True)
     # Writing: hidden at read time only.
     _writing(essays=[dict(ESSAY)], monkeypatch=monkeypatch)
-    assert asyncio.run(ws.list_my_essays(student=dict(STUDENT)))["essays"] == []
+    listed = asyncio.run(ws.list_my_essays(student=dict(STUDENT)))
+    assert listed["essays"] == []
+    assert listed["self_practice_prompts_known"] is False  # hidden, not "never written"
     for call in (ws.get_my_essay, ws.export_my_essay_docx):
         with pytest.raises(HTTPException) as err:
             asyncio.run(call("e1", student=dict(STUDENT)))
@@ -407,14 +409,17 @@ def test_11_access_granted_after_selection_keeps_the_content(flag, access, sweep
 
 
 def test_12_a_live_class_on_the_same_course_as_an_expired_row_stays_open(flag, access, sweep_db):
-    """``build_access`` lists the course once (plan 5.18, display), dropping
-    the membership; retention must still see the live class."""
+    """D-235: ``build_access`` keeps the live class row alongside an expired
+    entitlement (only live, started entitlements deduplicate it), and retention
+    still verifies direct cohort memberships on ``content_window``/``window_view``."""
     access["items"] = _items(_ent_row("e1", expires=_ago(200)), members=["c1"])
-    assert [i.source for i in access["items"]] == ["enrollment_order"]   # membership deduplicated
+    # D-235 contract change: expired entitlement no longer deduplicates active class_membership.
+    assert [i.source for i in access["items"]] == ["enrollment_order", "class_membership"]
     access["members"] = ["c1"]
     assert rp.content_window(USER) == OPEN_WINDOW
     assert rp.window_view(access["items"], NOW, USER) == (None, 45)
-    assert rp.window_view(access["items"], NOW)[0] is not None           # without the re-read: a cut-off
+    assert rp.window_view(access["items"], NOW) == (None, 45)
+    assert rp.window_view(_items(_ent_row("e1", expires=_ago(200))), NOW)[0] is not None  # without membership: cut-off
     sweep_db.tables["students"].append({"id": "st1", "user_id": USER})
     sweep_db.tables["student_cohort_memberships"].append(
         {"id": "m1", "student_id": "st1", "cohort_id": "k1", "is_active": True})
@@ -423,7 +428,9 @@ def test_12_a_live_class_on_the_same_course_as_an_expired_row_stays_open(flag, a
     sweep_db.tables["sessions"].append(_session("s100", 100))
     assert rp.content_windows([USER], NOW, db=sweep_db)[USER] == OPEN_WINDOW
     assert _swept(sweep_db) == []
+    # D-235: once cohort membership ends, list_access also stops returning class_membership.
     access["members"] = []
+    access["items"] = _items(_ent_row("e1", expires=_ago(200)), members=[])
     assert rp.content_window(USER).mode == "until"
 
 

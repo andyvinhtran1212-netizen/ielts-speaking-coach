@@ -7,6 +7,7 @@
 import { Fragment, type ReactNode } from 'react';
 
 import type { ExamRoomSegment } from './answer-codec.mjs';
+import { EXAM_TEXT_INPUT_PROPS } from '@/lib/exam-text-input';
 import styles from './questions.module.css';
 import type { AnswerProps } from './types';
 
@@ -15,8 +16,7 @@ export function GapInput({ q, answers, onAnswer, readOnly, strings }: AnswerProp
     <input
       className={styles.gap}
       type="text"
-      autoComplete="off"
-      spellCheck={false}
+      {...EXAM_TEXT_INPUT_PROPS}
       name={`q-${q}`}
       data-q={q}
       aria-label={strings.answerLabel(q)}

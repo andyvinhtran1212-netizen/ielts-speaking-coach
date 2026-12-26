@@ -431,6 +431,28 @@ main.result-content {
   font-style: italic;
 }
 
+.lexical-save-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--av-space-2);
+}
+.lexical-save-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av-space-2) var(--av-space-3);
+  padding: var(--av-space-2) 0;
+  border-bottom: 1px solid var(--av-border-subtle);
+}
+.lexical-save-row:last-child { border-bottom: 0; }
+.lexical-save-word {
+  color: var(--av-text-primary);
+  overflow-wrap: anywhere;
+}
+
 .prompt-box {
   color: var(--av-text-secondary);
   font-size: 12px;

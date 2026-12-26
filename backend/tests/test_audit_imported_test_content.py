@@ -446,3 +446,59 @@ def test_script_clean_map_and_raster_only_map(monkeypatch):
     raster = _plan_ex(map_image_storage_path="tests/x/maps/plan.png")
     assert _run_audit_with(monkeypatch, [raster]) == [
         {"class": "S4", "exercise": "ex1", "range": "16-17"}]
+
+
+# ── E7: đáp án ngoài lựa chọn (LISTENING-ANSWER-IN-OPTIONS-1 / D-243) ────────
+
+def test_script_e7_flags_out_of_options_answers_and_skips_gapfill(monkeypatch):
+    import scripts.audit_imported_test_content as mod
+
+    assert "E7" in CLASS_NAMES
+    exs = [
+        {
+            "id": "ex-mcq",
+            "content_id": "c1",
+            "order_num": 1,
+            "payload": {
+                "template_kind": "mcq_3option",
+                "questions": [
+                    {"q_num": 1, "prompt": "Valid MCQ", "options": [{"letter": "A"}, {"letter": "B"}, {"letter": "C"}]},
+                    {"q_num": 2, "prompt": "Bad MCQ", "options": [{"letter": "A"}, {"letter": "B"}, {"letter": "C"}]},
+                    {"q_num": 3, "prompt": "Het-block word answer"},
+                ],
+                "answers": [
+                    {"q_num": 1, "answer": "B", "alternatives": []},
+                    {"q_num": 2, "answer": "F", "alternatives": []},
+                    {"q_num": 3, "answer": "Brighton", "alternatives": []},
+                ],
+            },
+        },
+        {
+            "id": "ex-multi",
+            "content_id": "c1",
+            "order_num": 2,
+            "payload": {
+                "template_kind": "mcq_multi",
+                "metadata": {"match_options": [{"letter": ch, "text": f"Opt {ch}"} for ch in "ABCDE"]},
+                "questions": [{"q_num": 4, "prompt": "Pick 1"}, {"q_num": 5, "prompt": "Pick 2"}],
+                "answers": [
+                    {"q_num": 4, "answer": "B, D", "alternatives": []},
+                    {"q_num": 5, "answer": "B, G", "alternatives": []},
+                ],
+            },
+        },
+    ]
+    rows = {
+        "listening_tests": [{"id": "t1", "test_id": "ILR-LIS-E7"}],
+        "reading_tests": [],
+        "listening_content": [{"id": "c1", "section_num": 1}],
+        "reading_passages": [],
+    }
+    monkeypatch.setattr(mod, "fetch", lambda table, cols, **eq: rows[table])
+    monkeypatch.setattr(mod.supabase_admin, "table", lambda _t: _FakeQuery(exs), raising=False)
+    report = mod.audit(None, {"answerable"}, "ILR-LIS-E7", "ILR-RDG-E7")
+    e7 = [i for i in report["listening"]["ILR-LIS-E7"] if i["class"] == "E7"]
+    assert e7 == [
+        {"class": "E7", "exercise": "ex-mcq", "q": 2, "kind": "mcq_3option", "outside": ["F"], "allowed": ["A", "B", "C"]},
+        {"class": "E7", "exercise": "ex-multi", "q": 5, "kind": "mcq_multi", "outside": ["B, G"], "allowed": list("ABCDE")},
+    ]

@@ -224,3 +224,231 @@ export function normalizeTrendsPayload(value) {
     tokens: normalizeSeries(series.tokens),
   };
 }
+
+export function normalizeBackend5xx24h(statsPayload) {
+  const raw = statsPayload && typeof statsPayload === 'object' ? statsPayload : null;
+  const block = raw && raw.backend_5xx_24h && typeof raw.backend_5xx_24h === 'object'
+    ? raw.backend_5xx_24h
+    : null;
+  // A missing or non-numeric count is not "no route": it is an unread block.
+  if (!block || block.lookup_failed === true || finiteNumber(block.routes_affected) == null) {
+    return {
+      routesAffected: null,
+      severity: 'none',
+      topRoutes: [],
+      truncated: false,
+      lookupFailed: true,
+    };
+  }
+  const severity = block.severity === 'danger'
+    ? 'danger'
+    : block.severity === 'warning'
+      ? 'warning'
+      : 'none';
+  const topRoutes = Array.isArray(block.top_routes)
+    ? block.top_routes
+        .filter((item) => item && typeof item === 'object' && typeof item.url === 'string' && item.url.trim())
+        .map((item) => ({
+          url: item.url.trim(),
+          errorCode: typeof item.error_code === 'string' && item.error_code.trim()
+            ? item.error_code.trim()
+            : 'unhandled',
+          statusCode: finiteNumber(item.status_code),
+          isLearner: item.is_learner !== false,
+          rows: finiteNumber(item.rows) ?? 0,
+          minutes: finiteNumber(item.minutes) ?? 0,
+          firstAt: typeof item.first_at === 'string' ? item.first_at : null,
+          lastAt: typeof item.last_at === 'string' ? item.last_at : null,
+        }))
+    : [];
+  return {
+    routesAffected: finiteNumber(block.routes_affected),
+    severity,
+    topRoutes,
+    truncated: block.truncated === true,
+    lookupFailed: false,
+  };
+}
+
+function truncateErrorCode(code, maxLength = 24) {
+  const text = typeof code === 'string' && code.trim() ? code.trim() : 'unhandled';
+  return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
+}
+
+export function formatBackend5xxCard(backend5xx, locale = 'vi-VN') {
+  if (!backend5xx) {
+    return {
+      countText: '—',
+      subText: 'Đang kiểm tra route máy chủ…',
+      tone: 'none',
+      lookupFailed: false,
+    };
+  }
+  if (backend5xx.lookupFailed) {
+    return {
+      countText: 'Không đọc được',
+      subText: 'Chưa kiểm tra được error_logs',
+      tone: 'warning',
+      lookupFailed: true,
+    };
+  }
+  const count = finiteNumber(backend5xx.routesAffected);
+  if (count == null) {
+    return {
+      countText: 'Không đọc được',
+      subText: 'Chưa kiểm tra được error_logs',
+      tone: 'warning',
+      lookupFailed: true,
+    };
+  }
+  const noRoute = count === 0 || !Array.isArray(backend5xx.topRoutes) || backend5xx.topRoutes.length === 0;
+  // Item 396 HOLD: the backend caps its read before it drops non-5xx rows, so a
+  // truncated read that found nothing has not checked the whole 24 hours.
+  if (noRoute && backend5xx.truncated) {
+    return {
+      countText: count === 0 ? 'Chưa đủ' : formatInteger(count, locale),
+      subText: count === 0
+        ? 'Chưa đọc hết error_logs 24 giờ: phần đã đọc chưa thấy route lỗi 5xx'
+        : 'Chưa đọc hết error_logs 24 giờ: số route có thể còn thiếu',
+      tone: 'warning',
+      lookupFailed: false,
+      incomplete: true,
+    };
+  }
+  if (noRoute) {
+    return {
+      countText: formatInteger(count, locale),
+      subText: 'Không có route lỗi 5xx',
+      tone: backend5xx.severity || 'none',
+      lookupFailed: false,
+    };
+  }
+  const top = backend5xx.topRoutes[0];
+  const codePart = top.statusCode != null
+    ? `${top.statusCode} ${truncateErrorCode(top.errorCode)}`
+    : truncateErrorCode(top.errorCode);
+  const truncSuffix = backend5xx.truncated ? ' · ≥5.000 lần' : '';
+  return {
+    countText: formatInteger(count, locale),
+    subText: `${top.url} · ${formatInteger(top.minutes, locale)} phút · ${codePart}${truncSuffix}`,
+    tone: backend5xx.severity || 'none',
+    lookupFailed: false,
+  };
+}
+
+const AI_GRADER_FEATURE_LABELS = {
+  speaking_grading: 'Speaking',
+  writing_grading: 'Writing',
+  course_writing: 'Soát bài tự luận',
+  advanced_vocab_rewrite: 'Từ vựng nâng cao',
+  question_generation: 'Sinh câu hỏi Speaking',
+  listening_audit: 'Kiểm duyệt Listening',
+};
+
+function aiGraderFeatureLabel(feature) {
+  return AI_GRADER_FEATURE_LABELS[feature] || feature;
+}
+
+/**
+ * Evaluate the 1-hour AI grader health card for /admin (AI-ERROR-RATE-ALERT-1).
+ *
+ * Alert source: ``/admin/ai/failures?window=1h`` (``by_provider_feature`` summed per feature).
+ * - ``danger``: >= 2 ``final`` rows in 1h for the same feature.
+ * - ``warning``: >= 3 ``fallback`` rows in 1h for the same feature (``retry`` is NOT counted).
+ * - ``warning`` (``lookupFailed: true``): fetch error or ``store_status !== 'ok'`` (never show "ổn").
+ * - ``ok``: otherwise.
+ * Optional ``usagePayload`` only adds total call count context ("lần gọi").
+ * @param {unknown} failuresPayload
+ * @param {unknown} [usagePayload]
+ * @param {string} [locale]
+ */
+export function evaluateAiGraderHealth1h(failuresPayload, usagePayload = null, locale = 'vi-VN') {
+  if (failuresPayload === undefined) {
+    return {
+      severity: 'loading',
+      countText: '—',
+      subText: 'Đang kiểm tra máy chấm…',
+      lookupFailed: false,
+      feature: null,
+      totalCalls: null,
+    };
+  }
+  const usageCalls = usagePayload && typeof usagePayload === 'object'
+    ? finiteNumber(usagePayload.totals?.calls)
+    : null;
+  const totalCalls = usageCalls != null && usageCalls >= 0 ? usageCalls : null;
+
+  if (
+    failuresPayload == null
+    || typeof failuresPayload !== 'object'
+    || failuresPayload.store_status !== 'ok'
+    || !Array.isArray(failuresPayload.by_provider_feature)
+  ) {
+    return {
+      severity: 'warning',
+      countText: '⚠',
+      subText: 'Không đọc được số liệu máy chấm',
+      lookupFailed: true,
+      feature: null,
+      totalCalls: null,
+    };
+  }
+
+  const byFeature = new Map();
+  for (const row of failuresPayload.by_provider_feature) {
+    if (!row || typeof row !== 'object') continue;
+    const feature = typeof row.feature === 'string' && row.feature.trim() ? row.feature.trim() : '';
+    if (!feature) continue;
+    const prev = byFeature.get(feature) || { feature, final: 0, fallback: 0, retry: 0 };
+    const finalCount = finiteNumber(row.final);
+    const fallbackCount = finiteNumber(row.fallback);
+    const retryCount = finiteNumber(row.retry);
+    prev.final += finalCount != null && finalCount > 0 ? finalCount : 0;
+    prev.fallback += fallbackCount != null && fallbackCount > 0 ? fallbackCount : 0;
+    prev.retry += retryCount != null && retryCount > 0 ? retryCount : 0;
+    byFeature.set(feature, prev);
+  }
+
+  let worstFinal = null;
+  let worstFallback = null;
+  for (const stats of byFeature.values()) {
+    if (stats.final >= 2 && (!worstFinal || stats.final > worstFinal.final)) {
+      worstFinal = stats;
+    }
+    if (stats.fallback >= 3 && (!worstFallback || stats.fallback > worstFallback.fallback)) {
+      worstFallback = stats;
+    }
+  }
+
+  const callsSuffix = totalCalls != null ? ` · ${formatInteger(totalCalls, locale)} lần gọi` : '';
+  if (worstFinal) {
+    const label = aiGraderFeatureLabel(worstFinal.feature);
+    return {
+      severity: 'danger',
+      countText: formatInteger(worstFinal.final, locale),
+      subText: `${label}: ${formatInteger(worstFinal.final, locale)} bài hỏng hẳn trong 1 giờ qua${callsSuffix}`,
+      lookupFailed: false,
+      feature: worstFinal.feature,
+      totalCalls,
+    };
+  }
+  if (worstFallback) {
+    const label = aiGraderFeatureLabel(worstFallback.feature);
+    return {
+      severity: 'warning',
+      countText: formatInteger(worstFallback.fallback, locale),
+      subText: `${label}: ${formatInteger(worstFallback.fallback, locale)} lần phải chuyển máy chấm trong 1 giờ qua${callsSuffix}`,
+      lookupFailed: false,
+      feature: worstFallback.feature,
+      totalCalls,
+    };
+  }
+  return {
+    severity: 'ok',
+    countText: 'Ổn',
+    subText: `Máy chấm ổn trong 1 giờ qua${callsSuffix}`,
+    lookupFailed: false,
+    feature: null,
+    totalCalls,
+  };
+}

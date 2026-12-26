@@ -244,16 +244,27 @@ def test_import_bundle_dry_run_and_commit_write_computed_duration_for_13_questio
 
 
 class _InMemoryQuery:
+    def select(self, cols="*", **_k):
+        self.op = "select"
+        raw = str(cols or "*").strip()
+        self.select_cols = (
+            [c.strip() for c in raw.split(",") if c.strip()]
+            if raw and raw != "*"
+            else None
+        )
+        return self
+
     def __init__(self, db: "_InMemoryReadingDB", table: str):
         self.db = db
         self.table = table
         self.op = "select"
         self.filters: list[tuple[str, str, object]] = []
         self.payload = None
-
-    def select(self, *_a, **_k):
-        self.op = "select"
-        return self
+        self.select_cols: list[str] | None = None
+        self.order_col: str | None = None
+        self.order_desc = False
+        self.range_bounds: tuple[int, int] | None = None
+        self.limit_val: int | None = None
 
     def eq(self, col: str, val):
         self.filters.append(("eq", col, val))
@@ -275,10 +286,17 @@ class _InMemoryQuery:
         self.filters.append(("eq", col, None if val == "null" else val))
         return self
 
-    def limit(self, *_a):
+    def limit(self, n):
+        self.limit_val = n
         return self
 
-    def order(self, *_a, **_k):
+    def order(self, col: str, desc: bool = False, **_k):
+        self.order_col = col
+        self.order_desc = desc
+        return self
+
+    def range(self, start: int, end: int):
+        self.range_bounds = (start, end)
         return self
 
     def insert(self, payload):
@@ -311,7 +329,19 @@ class _InMemoryQuery:
     def execute(self):
         rows = self.db.rows.setdefault(self.table, [])
         if self.op == "select":
-            return SimpleNamespace(data=[dict(r) for r in rows if self._matches(r)], count=None)
+            matched = [r for r in rows if self._matches(r)]
+            if self.order_col:
+                matched.sort(key=lambda r: str(r.get(self.order_col) or ""), reverse=self.order_desc)
+            if self.range_bounds is not None:
+                start, end = self.range_bounds
+                matched = matched[start:end + 1]
+            if self.limit_val is not None:
+                matched = matched[:self.limit_val]
+            if self.select_cols is not None:
+                projected = [{c: r[c] for c in self.select_cols if c in r} for r in matched]
+            else:
+                projected = [dict(r) for r in matched]
+            return SimpleNamespace(data=projected, count=None)
         if self.op == "insert":
             items = self.payload if isinstance(self.payload, list) else [self.payload]
             inserted = []
@@ -389,7 +419,7 @@ def test_reimport_omitted_duration_preserves_existing_limit_across_submit_and_re
                 "q_num": n,
                 "question_type": "true_false_not_given",
                 "prompt": f"Question {n}",
-                "answer": "TRUE",
+                "answer": {"answer": "TRUE"},
                 "payload": {},
                 "skill_tag": "detail",
             }
@@ -451,7 +481,24 @@ def test_reimport_omitted_duration_preserves_existing_limit_across_submit_and_re
         assert dry_reimport.json()["dry_run"] is True
         assert dry_reimport.json()["parsed_data"]["time_limit_minutes"] == 60
 
-        # 3) Re-importing existing 13-question test with omitted duration preserves 60m.
+        # 3) D-208 (RD-REIMPORT-GAP-1): active standalone in_progress attempt blocks commit re-import (409).
+        blocked_reimport = client.post(
+            "/admin/reading/content/import?dry_run=false",
+            files={"file": ("exist13.md", _make_l3_md(13).encode("utf-8"), "text/markdown")},
+            headers=_ADMIN_AUTH,
+        )
+        assert blocked_reimport.status_code == 409, blocked_reimport.text
+
+        # Submit the active 35m attempt under the original 60m limit before re-importing.
+        submit_active = client.post(
+            "/api/reading/test/attempts/11111111-1111-1111-1111-111111111111/submit",
+            headers={"Authorization": "Bearer fake.learner.jwt"},
+            json={"answers": [{"q_num": n, "user_answer": "TRUE"} for n in range(1, 14)]},
+        )
+        assert submit_active.status_code == 200, submit_active.text
+        assert submit_active.json()["score"] == 13
+
+        # Re-importing existing 13-question test with omitted duration now succeeds and preserves 60m.
         reimport_resp = client.post(
             "/admin/reading/content/import?dry_run=false",
             files={"file": ("exist13.md", _make_l3_md(13).encode("utf-8"), "text/markdown")},
@@ -464,19 +511,29 @@ def test_reimport_omitted_duration_preserves_existing_limit_across_submit_and_re
         exist_row = next(r for r in db.rows["reading_tests"] if r["test_id"] == "AVR-DUR-13")
         assert exist_row["time_limit_minutes"] == 60
 
-        # 4) In-progress attempt at 35m elapsed still submits under original 60m limit.
+        # 4) Post-reimport attempt at 35m elapsed still submits under preserved 60m limit.
+        db.rows["reading_test_attempts"].append({
+            "id": "33333333-3333-3333-3333-333333333333",
+            "user_id": learner["id"],
+            "test_id": "rt-exist-uuid",
+            "status": "in_progress",
+            "started_at": (now - timedelta(minutes=35)).isoformat(),
+            "resume_expires_at": (now + timedelta(hours=2)).isoformat(),
+            "answers": [],
+        })
         submit_resp = client.post(
-            "/api/reading/test/attempts/11111111-1111-1111-1111-111111111111/submit",
+            "/api/reading/test/attempts/33333333-3333-3333-3333-333333333333/submit",
             headers={"Authorization": "Bearer fake.learner.jwt"},
             json={"answers": [{"q_num": n, "user_answer": "TRUE"} for n in range(1, 14)]},
         )
         assert submit_resp.status_code == 200, submit_resp.text
         assert submit_resp.json()["score"] == 13
 
-        # 5) Review of both historical and newly submitted attempts retains 60m.
+        # 5) Review of historical, pre-reimport, and post-reimport attempts retains 60m.
         for att_id in (
             "22222222-2222-2222-2222-222222222222",
             "11111111-1111-1111-1111-111111111111",
+            "33333333-3333-3333-3333-333333333333",
         ):
             rev = client.get(
                 f"/api/reading/test/attempts/{att_id}/review",

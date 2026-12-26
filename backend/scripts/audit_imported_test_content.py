@@ -42,6 +42,10 @@ load_env()
 
 from database import supabase_admin                           # noqa: E402
 from services.listening_audit import plan_label_map_findings  # noqa: E402
+from services.listening_fulltest_import import (              # noqa: E402
+    answer_outside_options,
+    option_letters_for_question,
+)
 
 # Mặc định trỏ vào bộ Cambridge; đổi bằng --test-prefix cho bộ khác.
 LIS_PREFIX = "ILR-LIS-CAM-B"
@@ -212,6 +216,7 @@ CLASS_NAMES = {
     "E4": "KHÔNG TRẢ LỜI ĐƯỢC: bản đồ/sơ đồ không có hình",
     "E5": "KHÔNG ĐỦ CÂU: thiếu/trùng số câu so với 1-40",
     "E6": "LỘ ĐÁP ÁN: bản đồ in sẵn tên địa điểm câu hỏi bắt gắn chữ cái",
+    "E7": "ĐÁP ÁN NGOÀI LỰA CHỌN: đáp án/biến thể không nằm trong các chữ cái cho phép",
     "S1": "KHÔNG SOÁT ĐƯỢC: thiếu file nguồn để đối chiếu",
     "S2": "KHÔNG SOÁT ĐƯỢC: khối này không có giới hạn từ trong nguồn",
     "S3": "KHÔNG SOÁT ĐƯỢC: không chọn được đề nào",
@@ -319,6 +324,48 @@ def has_visual(payload: dict) -> bool:
     return bool(payload.get("map_image_storage_path")
                 or payload.get("map_svg")
                 or payload.get("map_image_url"))
+
+
+def listening_answer_outside_findings(payload: dict) -> list[dict]:
+    """Cùng phép kiểm với services.listening_audit.structural_checks (answer_not_in_options)."""
+    if not isinstance(payload, dict):
+        return []
+    kind = payload.get("template_kind")
+    meta = payload.get("metadata") or {}
+    ans_by_q: dict[int, dict] = {}
+    for a in (payload.get("answers") or []):
+        if isinstance(a, dict):
+            try:
+                ans_by_q[int(str(a.get("q_num")).strip())] = a
+            except (TypeError, ValueError):
+                pass
+    findings: list[dict] = []
+    for q in (payload.get("questions") or []):
+        if not isinstance(q, dict) or q.get("q_num") is None:
+            continue
+        try:
+            qn = int(str(q.get("q_num")).strip())
+        except (TypeError, ValueError):
+            continue
+        q_opts = None if kind in ("mcq_multi", "matching") else q.get("options")
+        valid_letters = option_letters_for_question(options=q_opts, metadata=meta)
+        if not valid_letters:
+            continue
+        a_entry = ans_by_q.get(qn) or {}
+        outside = answer_outside_options(
+            a_entry.get("answer"),
+            a_entry.get("alternatives"),
+            options=q_opts,
+            metadata=meta,
+        )
+        if outside:
+            findings.append({
+                "q": qn,
+                "kind": kind,
+                "outside": outside,
+                "allowed": valid_letters,
+            })
+    return findings
 
 
 # ── nguồn ───────────────────────────────────────────────────────────────────
@@ -622,6 +669,8 @@ def audit(source_dir: Path | None, modes: set[str],
                                        "q": f["q_num"], "leaked": f["leaked"]})
                     else:
                         issues.append({"class": "S4", "exercise": e["id"], "range": rng})
+                for f in listening_answer_outside_findings(p):
+                    issues.append({"class": "E7", "exercise": e["id"], **f})
 
         if "answerable" in modes:
             # KHÔNG gác bằng `if seen_qnums`: một đề bị xoá sạch content/exercise

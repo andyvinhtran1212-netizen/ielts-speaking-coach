@@ -22,9 +22,11 @@ sentences from improvedEssay, rewrites, suggestions, the task prompt, calibratio
 examples or previous essays as language the learner used in this essay.
 Every original/context excerpt must be copied from the current essay. In
 criteria feedback, summary and strengths, quote actual essay excerpts whenever
-you attribute a word or construction to the learner; do not evade this rule by
-removing quotation marks. Keep proposed new language explicitly labelled as a
-suggestion, separate from observations about what the learner wrote. New words
+you attribute a word or construction to the learner. Never credit the learner
+with wording that is absent from the essay, with or without quotation marks.
+Keep proposed new language explicitly labelled as a suggestion, separate from
+observations about what the learner wrote, and write it WITHOUT quotation marks
+in every prose field. New words
 are welcome in suggestions and rewrites; they are not evidence for band scores.
 Before output, verify each citation against the original essay and reassess any
 claim or score that relied on language you generated yourself.
@@ -33,8 +35,10 @@ character-for-character from one contiguous stretch of the essay, keeping the
 learner's own spelling, grammar errors and verb forms: do not correct, inflect,
 shorten, join or add words (no added subject such as "it"). Only essay excerpts
 go inside quotation marks: do not quote the task prompt, a paraphrase or
-Vietnamese summary of the learner's idea, a term or concept the learner did not
-use, or a sentence pattern presented as if it were the learner's wording.
+Vietnamese summary of the learner's idea, a corrected form, the name of an error
+or grammar term, an excerpt from an earlier essay, a structure the learner has
+not used, a term or concept the learner did not use, or a sentence pattern.
+Mention those in plain words without quotation marks.
 This never discourages reporting errors: a mistakeAnalysis "original" is meant
 to contain the learner's faulty wording, so quote a sentence with errors
 exactly as written and put the correction only in "suggestion".
@@ -435,11 +439,65 @@ _DROPPABLE = re.compile(
 )
 
 
+def _word_overlap_grade(excerpt: str, essay: str) -> int:
+    """Share of quoted words present in the essay: 0=0%, 1=1-49%, 2=50-99%, 3=100%."""
+    quoted = _tokens(_normalize(excerpt))
+    if not quoted:
+        return 0
+    essay_words = set(_tokens(essay))
+    matched = sum(
+        1 for q in quoted
+        if q in essay_words or any(_same_word(w, q) for w in essay_words)
+    )
+    if matched == 0:
+        return 0
+    if matched == len(quoted):
+        return 3
+    return 1 if 2 * matched < len(quoted) else 2
+
+
+def _issue_reason(
+    excerpt: str,
+    *,
+    source_only: bool = False,
+    proposal_before_attribution: bool = False,
+    claims_or_credits_usage: bool = False,
+    proposal_after_quote: bool = False,
+) -> str:
+    """Reason category in priority order: SRC > PRB > ATT > PRA > VIQ > OTH."""
+    if source_only:
+        return "SRC"
+    if proposal_before_attribution:
+        return "PRB"
+    if claims_or_credits_usage:
+        return "ATT"
+    if proposal_after_quote:
+        return "PRA"
+    if _vietnamese(excerpt):
+        return "VIQ"
+    return "OTH"
+
+
+def _issue_code(excerpt: str, essay: str, **reason_flags: bool) -> str:
+    return f"{_issue_reason(excerpt, **reason_flags)}{_word_overlap_grade(excerpt, essay)}"
+
+
+MAX_LOGGED_ISSUES = 7
+
+
 class UngroundedWritingFeedbackError(ValueError):
-    def __init__(self, issues: list[tuple[str, str]]):
+    def __init__(self, issues: list[tuple[str, str]], codes: list[str] | None = None):
         self.issues = issues
+        self.codes = list(codes) if codes is not None else []
         # Exception text reaches operational logs. Keep learner/model prose out.
-        super().__init__("Unsupported essay citations at " + ", ".join(p for p, _ in issues[:8]))
+        if codes is None:
+            labels = [p for p, _ in issues[:MAX_LOGGED_ISSUES]]
+        else:
+            labels = [
+                f"{p}:{self.codes[i]}" if i < len(self.codes) and self.codes[i] else p
+                for i, (p, _) in enumerate(issues[:MAX_LOGGED_ISSUES])
+            ]
+        super().__init__("Unsupported essay citations at " + ", ".join(labels))
 
     def repair_instruction(self) -> str:
         lines = "\n".join(
@@ -451,12 +509,17 @@ class UngroundedWritingFeedbackError(ValueError):
             "essay, but they are absent (JSON path: excerpt as written):\n" + lines
             + "\nFix exactly these citations. Copy each excerpt character-for-character "
             "from one stretch of the essay, keeping the learner's own spelling, errors "
-            "and verb forms; never correct, inflect, shorten or add words. If it is not "
-            "the learner's wording (task question, paraphrase, Vietnamese summary, term "
-            "or pattern), do not present it as an essay quote. Regenerate the complete "
-            "requested JSON using only the original essay as evidence. Reassess affected "
-            "claims and scores; do not merely remove quotation marks or substitute a "
-            "made-up excerpt. Keep genuinely new language only in clearly labelled "
+            "and verb forms; never correct, inflect, shorten or add words. Decide which "
+            "case each one is. (a) The sentence does NOT say the learner wrote it: a "
+            "suggested word, corrected form, error name, grammar term or pattern, "
+            "structure the learner has not used, task question, paraphrase or earlier "
+            "essay. Keep the point and rewrite it without quotation marks. (b) The "
+            "sentence says or implies the learner wrote it: replace it with a real "
+            "excerpt or delete the claim; removing the quotation marks is not a fix, "
+            "and never substitute a made-up excerpt. Check every other prose field for "
+            "the same problem. Regenerate the complete requested JSON using only the "
+            "original essay as evidence, and reassess any claim or score that relied on "
+            "case (b). Keep genuinely new language only in clearly labelled "
             "suggestions/rewrites."
         )
 
@@ -613,13 +676,15 @@ def validate_writing_grounding(feedback, essay_text: str, *, task_type: str | No
     essay = _normalize(essay_text)
     prompt = _normalize(prompt_text or "")
     issues: list[tuple[str, str]] = []
+    issue_codes: list[str] = []
     report = GroundingReport()
 
     def original(path: str, text: str):
         if not _in_essay(text, essay):
             issues.append((path, text[:240]))
+            issue_codes.append(_issue_code(text, essay, source_only=True))
 
-    def unsupported(path: str, excerpt: str):
+    def unsupported(path: str, excerpt: str, code: str):
         # A prose misquote of real essay language ("reduces inequality" for
         # "reduce inequality") is a warning, not invented evidence.
         # Fabricated words never qualify.
@@ -627,6 +692,7 @@ def validate_writing_grounding(feedback, essay_text: str, *, task_type: str | No
             report.warnings.append(path)
         else:
             issues.append((path, excerpt[:240]))
+            issue_codes.append(code)
 
     def credits_wording(prefix: str, scope: tuple[str, str]) -> bool:
         # Any learner-wording or vocabulary credit on EITHER side of the quote
@@ -673,7 +739,7 @@ def validate_writing_grounding(feedback, essay_text: str, *, task_type: str | No
             # Source-only fields cannot turn invented evidence into a proposal.
             if not allow_proposals:
                 if not (allow_task_question and task_question(excerpt, prefix, scope)):
-                    unsupported(path, excerpt)
+                    unsupported(path, excerpt, _issue_code(excerpt, essay, source_only=True))
                 continue
             # A clearly proposed/absent expression is not a claim of usage.
             # A later explicit attribution resets that distinction, including
@@ -729,7 +795,14 @@ def validate_writing_grounding(feedback, essay_text: str, *, task_type: str | No
             if (_EXAMPLE_LABEL.fullmatch(masked_prefix)
                     or _SUGGESTION_LABEL.fullmatch(prefix)):
                 continue
-            unsupported(path, excerpt)
+            code = _issue_code(
+                excerpt,
+                essay,
+                proposal_before_attribution=bool(proposals and proposals[-1].start() <= last_attribution),
+                claims_or_credits_usage=bool(claims_usage or credits_wording(prefix, scope)),
+                proposal_after_quote=_PROPOSAL.search(scope[1]) is not None,
+            )
+            unsupported(path, excerpt, code)
 
     def mistakes(items, prefix):
         for i, item in enumerate(items):
@@ -780,7 +853,7 @@ def validate_writing_grounding(feedback, essay_text: str, *, task_type: str | No
         return report
     plan = _drop_plan(feedback, issues)
     if plan is None:
-        raise UngroundedWritingFeedbackError(issues)
+        raise UngroundedWritingFeedbackError(issues, issue_codes)
     slots = _list_slots(feedback)
     for name, indexes in sorted(plan.items()):
         items, setter = slots[name]

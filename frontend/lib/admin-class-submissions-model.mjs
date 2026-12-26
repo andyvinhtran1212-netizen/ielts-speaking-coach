@@ -20,6 +20,21 @@ export function grammarLessonResult(row) {
   return row.grammar_answered ? `${row.grammar_answered}/${row.grammar_question_count} câu` : 'Chưa làm';
 }
 
+export function formatLeftChip(leftAt) {
+  const raw = nullableText(leftAt);
+  if (!raw) return 'Đã rời lớp';
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return 'Đã rời lớp';
+  const parts = new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    day: '2-digit',
+    month: '2-digit',
+  }).formatToParts(date);
+  const day = parts.find((p) => p.type === 'day')?.value;
+  const month = parts.find((p) => p.type === 'month')?.value;
+  return day && month ? `Đã rời lớp ${day}/${month}` : 'Đã rời lớp';
+}
+
 export function normalizeTally(value) {
   const payload = object(value);
   const assignment = object(payload.assignment);
@@ -31,7 +46,7 @@ export function normalizeTally(value) {
     if (!id) return null;
     return {
       student_id: id, name: text(row.name), student_code: nullableText(row.student_code),
-      status: text(row.status) || 'pending', submitted_at: nullableText(row.submitted_at),
+      status: text(row.status) || 'pending', left_at: nullableText(row.left_at), submitted_at: nullableText(row.submitted_at),
       score_mode: nullableText(row.score_mode), max_score: finite(row.max_score), self_check_count: finite(row.self_check_count),
       score: finite(row.score), ...(row.skill_drill ? { skill_drill: row.skill_drill } : {}), flags: Array.isArray(row.flags) ? row.flags.map((flag) => {
         const f = object(flag);
@@ -58,11 +73,12 @@ export function normalizeTally(value) {
     assignment: { id: assignment.id, title: assignment.title, skill: assignment.skill, due_at: nullableText(assignment.due_at) },
     sealed: payload.sealed === true, homework_stale: payload.homework_stale === true,
     sections_shape_unknown: payload.sections_shape_unknown === true,
+    degraded: Array.isArray(payload.degraded) ? payload.degraded.map(text).filter(Boolean) : [],
     writing_total: Math.max(0, finite(payload.writing_total) || 0), students,
     counts: {
       total: Math.max(0, finite(counts.total) || 0), submitted: Math.max(0, finite(counts.submitted) || 0),
       late: Math.max(0, finite(counts.late) || 0), missing: Math.max(0, finite(counts.missing) || 0),
-      no_account: Math.max(0, finite(counts.no_account) || 0), flagged: Math.max(0, finite(counts.flagged) || 0),
+      no_account: Math.max(0, finite(counts.no_account) || 0), left: Math.max(0, finite(counts.left) || 0), flagged: Math.max(0, finite(counts.flagged) || 0),
       // Advanced Vocabulary has a neutral completion contract.  Keep the
       // shared view-model slot for the existing outcome card, but adapt only
       // from the canonical `completed` count instead of inventing a pass.
