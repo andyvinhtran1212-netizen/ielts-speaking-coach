@@ -242,6 +242,26 @@ it('a failed bank can be retried; a closed or empty bank says so', async () => {
   }
 });
 
+it('item 1176: a closed bank does not promise marking; loading, failed and open keep the line', async () => {
+  const promise = () => screen.queryByText(/Nộp để AI chấm theo bốn tiêu chí\./) !== null;
+  const intro = () => screen.queryByText(/Đề Task 1 và Task 2, mỗi đề một tiêu đề ngắn tiếng Anh\./) !== null;
+  open('?tab=prompt-bank');
+  expect(await screen.findByText('Đang tải kho đề Writing')).toBeTruthy();
+  expect(promise()).toBe(true);
+  await table();
+  expect(promise()).toBe(true);
+  for (const [reply, title, promised] of [
+    [new Error('down'), 'Chưa tải được kho đề.', true],
+    [{ enabled: false, prompts: [] }, 'Kho đề chưa mở', false],
+  ] as const) {
+    cleanup();
+    replies['/api/writing/prompt-bank'] = reply;
+    open('?tab=prompt-bank');
+    expect(await screen.findByText(title)).toBeTruthy();
+    expect([intro(), promise()]).toEqual([true, promised]);
+  }
+});
+
 // ── phone: Task, Chủ đề and Độ khó behind "Bộ lọc" ────────────────────────────
 
 /** `turn(false)` is the phone rotated to 768px or more. */

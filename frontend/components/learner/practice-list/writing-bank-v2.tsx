@@ -124,6 +124,7 @@ export function WritingBankV2({ accountId }: { accountId: string }) {
     else query.update({ prompt: null, page });
   };
 
+  const bankOff = state.status === 'ready' && !state.data.enabled;
   let body;
   if (state.status === 'loading') {
     body = <ListLoading title="Đang tải kho đề Writing" />;
@@ -257,7 +258,7 @@ export function WritingBankV2({ accountId }: { accountId: string }) {
   return (
     <PracticeListFrame
       title="Đề Writing"
-      lede="Đề Task 1 và Task 2, mỗi đề một tiêu đề ngắn tiếng Anh. Nộp để AI chấm theo bốn tiêu chí."
+      lede={`Đề Task 1 và Task 2, mỗi đề một tiêu đề ngắn tiếng Anh.${bankOff ? '' : ' Nộp để AI chấm theo bốn tiêu chí.'}`}
       parents={PARENTS}
       links={[{ label: 'Bài viết của tôi', href: `${BANK_PATH}?tab=essays` }]}
     >

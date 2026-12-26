@@ -495,6 +495,23 @@ it('HUB-CREDITS-METERING-1: not_metered shows self-chosen no-credit copy without
   }
 });
 
+it('item 1176: with no Writing prompts the hub does not speak of self-chosen Writing; every other credits line stays', async () => {
+  const notMetered = { total: 0, metering: 'not_metered' };
+  const lineOf = async (skill: 'speaking' | 'writing', over: Body) => {
+    const view = mount(skill, payload(skill, { ...FULL, ...over }));
+    await screen.findByRole('region', { name: 'Kho bài luyện' });
+    const text = document.body.textContent ?? '';
+    view.unmount();
+    return text;
+  };
+  expect(await lineOf('writing', { credits: notMetered, catalog: [] })).not.toContain('không trừ lượt chấm AI');
+  expect(await lineOf('writing', { credits: notMetered, catalog: [], degraded: ['catalog'] })).not.toContain('không trừ lượt chấm AI');
+  expect(await lineOf('writing', { credits: notMetered })).toContain('Bài luyện Writing tự chọn hiện không trừ lượt chấm AI.');
+  expect(await lineOf('speaking', { credits: notMetered, catalog: [] })).toContain('Bài luyện Speaking tự chọn hiện không trừ lượt chấm AI.');
+  expect(await lineOf('writing', { credits: { total: 7, metering: 'metered' }, catalog: [] })).toContain('Lượt chấm AI còn lại: 7');
+  expect(await lineOf('writing', { credits: { total: 0, metering: 'metered' }, catalog: [] })).toContain('Bạn đã hết lượt chấm AI.');
+});
+
 it('HUB-CREDITS-METERING-1: unknown metering or null credits prints nothing on Speaking/Writing hubs', async () => {
   for (const credits of [
     { total: 0, metering: 'unknown' },

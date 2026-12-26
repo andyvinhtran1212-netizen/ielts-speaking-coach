@@ -295,6 +295,8 @@ function CreditsLine({ hub }: { hub: Hub }) {
     <CreditsEmptyNotice accountHref={ACCOUNT} live="status" draftNote={CREDITS_EMPTY_NOTE[hub.skill]} />
   );
   if (line.kind === 'not_metered') {
+    // Prompt bank off: there is no self-chosen Writing work to speak of.
+    if (hub.skill === 'writing' && !hub.catalog.length) return null;
     return <p className={styles.meta}>Bài luyện {SKILL_LABELS[hub.skill]} tự chọn hiện không trừ lượt chấm AI.</p>;
   }
   return <p className={styles.meta}>Lượt chấm AI còn lại: <strong className={styles.number}>{line.total}</strong></p>;
