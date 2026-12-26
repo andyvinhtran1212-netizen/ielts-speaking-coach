@@ -49,7 +49,8 @@ export function VocabularyStudy({ sessionId }: { sessionId: string }) {
   return <VocabularyAccount>{key => <Study key={`${key}:${sessionId}`} sessionId={sessionId} account={key} />}</VocabularyAccount>;
 }
 
-function Study({ sessionId, account }: { sessionId: string; account: string }) {
+/** One study session: saved answers, the tab draft and lost acknowledgements; shared by both trees. */
+export function useVocabularyStudy(sessionId: string, account: string) {
   const router = useRouter();
   const resource = useVocabularyResource('/api/vocabulary-sets/sessions/{session_id}', `/api/vocabulary-sets/sessions/${encodeURIComponent(sessionId)}`);
   const session = resource.data;
@@ -157,6 +158,18 @@ function Study({ sessionId, account }: { sessionId: string; account: string }) {
   const index = feedbackIndex ?? session?.answers.length ?? 0;
   const item = session?.items[index];
   const lock = busy || !!error;
+  const next = () => { setFeedbackIndex(null); setFlipped(false); };
+  return {
+    resource, session, flipped, setFlipped, inputs, input, busy, error, lock, send, retry, startWrongReview,
+    isCompletedSummary, wrongEntries, wrongCardIds, vocabBank, feedback, index, item, next,
+  };
+}
+
+function Study({ sessionId, account }: { sessionId: string; account: string }) {
+  const {
+    resource, session, flipped, setFlipped, inputs, input, busy, error, lock, send, retry, startWrongReview,
+    isCompletedSummary, wrongEntries, wrongCardIds, vocabBank, feedback, index, item, next,
+  } = useVocabularyStudy(sessionId, account);
   return <main className="vs-workspace"><VocabularyNav active="sets" /><div className="vs-player">
     {resource.error ? <VocabError message={resource.error} retry={resource.retry} /> : !session ? <p role="status">Đang tải phiên học…</p> : <>
       <Link href={`/vocabulary/sets/${session.set_id}`}>← Trở về bộ từ</Link><header className="vs-section"><p className="vs-eyebrow">{modeLabels[session.mode]} · bản {session.revision}</p><h1>{session.title}</h1><p className="vs-meta">Đã lưu {session.answers.length}/{session.items.length} {session.mode === 'flashcards' ? 'thẻ' : 'câu'}</p></header>
@@ -200,7 +213,7 @@ function Study({ sessionId, account }: { sessionId: string; account: string }) {
           </div>
           <p className="vs-meta">Tự đánh giá để lưu lịch ôn. Đây không phải điểm kiểm tra.</p><div className="vs-actions">{SRS_RATINGS.map((rating) => <button key={rating} disabled={lock || !flipped} onClick={() => void send(rating)}>{srsRatingLabel(rating)}</button>)}</div>
         </> : <form className="vs-panel" onSubmit={e => { e.preventDefault(); void send(); }}><label>{index + 1}. {item.prompt}<input {...EXAM_TEXT_INPUT_PROPS} autoFocus value={inputs[index] || ''} onChange={e => input(index, e.target.value)} disabled={lock || !!feedback} maxLength={200} /></label><p className="lr-telex-hint" role="status">{hasVietnameseLetters(inputs[index] || '') ? TELEX_WARNING_TEXT : ''}</p>{!feedback && <button type="submit" className="av-button-primary" disabled={lock || !inputs[index]?.trim()}>{busy ? 'Đang lưu…' : 'Kiểm tra và lưu'}</button>}</form>}
-        {feedback && <div className="vs-feedback" role="status"><strong>{feedback.correct ? 'Đúng' : 'Chưa đúng'}</strong><p>Đáp án: {feedback.expected}</p><button className="av-button-primary" onClick={() => { setFeedbackIndex(null); setFlipped(false); }}>{session.completed ? 'Xem kết quả' : 'Câu tiếp theo'}</button></div>}
+        {feedback && <div className="vs-feedback" role="status"><strong>{feedback.correct ? 'Đúng' : 'Chưa đúng'}</strong><p>Đáp án: {feedback.expected}</p><button className="av-button-primary" onClick={next}>{session.completed ? 'Xem kết quả' : 'Câu tiếp theo'}</button></div>}
       </section>}
       {session.answers.length > 0 && <details className="vs-section"><summary>Các câu/thẻ đã lưu ({session.answers.length})</summary><ul className="vs-card-list">{session.answers.map(a => <li key={a.index}><div><strong>{a.index + 1}. {a.expected}</strong><p className="vs-meta">{a.rating ? `Tự đánh giá: ${srsRatingLabel(a.rating)}` : `${a.correct ? 'Đúng' : 'Chưa đúng'} · câu trả lời: ${a.answer || '(bỏ trống)'}`}</p></div></li>)}</ul></details>}
     </>}

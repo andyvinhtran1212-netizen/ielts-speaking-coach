@@ -6478,6 +6478,111 @@ def test_a_submit_after_the_sweep_claimed_it_cannot_rewrite_the_graded_text(fake
         == "văn bản được chấm"
 
 
+# ── The invigilator collects Writing before the clock runs out (item 568) ──
+#
+# The "no early submit" check also refused the submit that a collection asks
+# for, so with time left on the clock neither a draft nor a submit was accepted
+# and the paper kept the last autosave.
+
+
+def _writing_open_with_time_left(fake_db, svc, minutes_left=30):
+    exam, u, sit = _writing_open(fake_db, svc)
+    fake_db.table("mock_exams").update({
+        "writing_started_at": (datetime.now(timezone.utc)
+                               - timedelta(minutes=60 - minutes_left)).isoformat(),
+    }).eq("id", exam["id"]).execute()
+    return exam, u, sit
+
+
+def test_an_early_collection_accepts_the_full_writing_text(fake_db, svc):
+    exam, u, sit = _writing_open_with_time_left(fake_db, svc)
+    svc.submit_writing(sit["id"], u, "bản nháp cũ", "", finalize=False)
+    svc.mark_section_collected(exam["id"], "writing")
+
+    # The pause still refuses a background draft; only the final submit lands.
+    with pytest.raises(svc.SittingConflictError):
+        svc.submit_writing(sit["id"], u, "nháp gửi muộn", "", finalize=False)
+    svc.submit_section(sit["id"], u, "writing",
+                       task1_text="bản đủ chữ", task2_text="task 2 đủ chữ")
+
+    row = svc.get_sitting(sit["id"])
+    assert row["writing_submission"]["task1"]["text"] == "bản đủ chữ"
+    assert row["writing_submission"]["task2"]["text"] == "task 2 đủ chữ"
+    assert row["writing_submitted_at"] is not None
+
+
+def test_an_early_collected_submit_releases_the_invigilator_wait(fake_db, svc):
+    """The submit is the final save, so the collect request stops waiting for it."""
+    exam, u, sit = _writing_open_with_time_left(fake_db, svc)
+    svc.mark_section_collected(exam["id"], "writing")
+    svc.submit_section(sit["id"], u, "writing", task1_text="đủ chữ", task2_text="")
+
+    assert svc.acknowledge_collection_flush(sit["id"], u, "writing")["settled"] is True
+
+
+def test_an_early_writing_submit_without_a_collection_is_still_refused(fake_db, svc):
+    _exam, u, sit = _writing_open_with_time_left(fake_db, svc)
+    with pytest.raises(svc.SittingConflictError, match="Chưa hết giờ"):
+        svc.submit_section(sit["id"], u, "writing", task1_text="nộp sớm", task2_text="")
+    assert svc.get_sitting(sit["id"]).get("writing_submitted_at") is None
+
+
+def test_an_early_submit_is_refused_once_the_sweep_has_completed(fake_db, svc):
+    exam, u, sit = _writing_open_with_time_left(fake_db, svc)
+    svc.mark_section_collected(exam["id"], "writing")
+    assert svc.mark_collection_sweep_completed(exam["id"], "writing") is True
+    with pytest.raises(svc.SittingConflictError, match="Chưa hết giờ"):
+        svc.submit_section(sit["id"], u, "writing", task1_text="gửi muộn", task2_text="")
+
+
+def test_a_submit_after_the_early_sweep_keeps_the_swept_text(fake_db, svc):
+    exam, u, sit = _writing_open_with_time_left(fake_db, svc)
+    svc.submit_writing(sit["id"], u, "văn bản được chấm", "", finalize=False)
+    svc.mark_section_collected(exam["id"], "writing")
+    svc._collect_section_for_sitting(svc.get_sitting(sit["id"]), "writing")
+
+    reply = svc.submit_section(sit["id"], u, "writing", task1_text="gửi muộn", task2_text="")
+
+    # The reply carries the text that was kept, which is how the page tells a
+    # late submit from its own.
+    assert reply["writing_submission"]["task1"]["text"] == "văn bản được chấm"
+    assert svc.get_sitting(sit["id"])["writing_submission"]["task1"]["text"] \
+        == "văn bản được chấm"
+
+
+def test_a_second_early_collected_submit_keeps_the_first(fake_db, svc):
+    exam, u, sit = _writing_open_with_time_left(fake_db, svc)
+    svc.mark_section_collected(exam["id"], "writing")
+    svc.submit_section(sit["id"], u, "writing", task1_text="bản đầu", task2_text="")
+    svc.submit_section(sit["id"], u, "writing", task1_text="ghi đè", task2_text="")
+    assert svc.get_sitting(sit["id"])["writing_submission"]["task1"]["text"] == "bản đầu"
+
+
+def test_another_user_cannot_submit_during_an_early_collection(fake_db, svc):
+    exam, _u, sit = _writing_open_with_time_left(fake_db, svc)
+    svc.mark_section_collected(exam["id"], "writing")
+    with pytest.raises(PermissionError):
+        svc.submit_section(sit["id"], uuid4(), "writing", task1_text="của người khác", task2_text="")
+    assert svc.get_sitting(sit["id"]).get("writing_submitted_at") is None
+
+
+@pytest.mark.parametrize("section", ["listening", "reading"])
+@pytest.mark.parametrize("collected", [False, True])
+def test_reading_and_listening_with_time_left_are_still_refused(fake_db, svc, section, collected):
+    exam = _seed_exam(fake_db)
+    u = uuid4()
+    sit = svc.create_sitting(u, "MOCK-TEST-A")
+    fake_db.table("mock_exams").update({
+        "active_section": section,
+        f"{section}_started_at": datetime.now(timezone.utc).isoformat(),
+    }).eq("id", exam["id"]).execute()
+    if collected:
+        svc.mark_section_collected(exam["id"], section)
+    with pytest.raises(svc.SittingConflictError):
+        svc.submit_section(sit["id"], u, section)
+    assert svc.get_sitting(sit["id"]).get(f"{section}_submitted_at") is None
+
+
 # ── A finished exam must not seat anyone ──────────────────────────────
 #
 # Codex adversarial review 2026-07-26. The sequential entry path gated on
