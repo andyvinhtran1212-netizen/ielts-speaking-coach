@@ -57,6 +57,7 @@ nohup env -u HTTPS_PROXY -u HTTP_PROXY -u https_proxy -u http_proxy \
   OPENAI_API_KEY="" GEMINI_API_KEY="" ANTHROPIC_API_KEY="" \
   PYTHONPATH="$K" \
   WRITING_SELF_PRACTICE_ENABLED="true" \
+  ENROLLMENT_PAY_HOURS="48" ENROLL_BANK_BIN="970000" ENROLL_BANK_NAME="Ngân hàng giả" ENROLL_BANK_ACCOUNT_NO="0000000000" ENROLL_BANK_ACCOUNT_NAME="TAI KHOAN GIA" \
   ${THEM_BIEN:-} \
   "$PY" -m uvicorn main_gia:app --port "$API_PORT" </dev/null >"$W/api.log" 2>&1 & echo $! >"$W/api.pid"
 if [ -f "$W/runtime-config.js.built" ]; then

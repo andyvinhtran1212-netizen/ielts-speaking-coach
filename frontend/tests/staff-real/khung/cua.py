@@ -5,7 +5,7 @@ SEC=b'0123456789abcdef0123456789abcdef'
 b6=lambda x:base64.urlsafe_b64encode(x).rstrip(b'=').decode()
 def jwt(c):
     h=b6(b'{"alg":"HS256","typ":"JWT"}')+'.'+b6(json.dumps(c).encode());return h+'.'+b6(hmac.new(SEC,h.encode(),hashlib.sha256).digest())
-def user(u,e):return {"id":u,"email":e,"user_metadata":{},"app_metadata":{},"created_at":"2026-12-01T00:00:00Z","aud":"authenticated","role":"authenticated"}
+def user(u,e):return {"id":u,"email":e,"user_metadata":{},"app_metadata":{},"created_at":"2026-12-01T00:00:00Z","email_confirmed_at":"2026-12-01T00:00:00Z","aud":"authenticated","role":"authenticated"}
 def session(u,e,ttl=36000):
     x=int(time.time())+ttl;t=jwt({"sub":u,"email":e,"role":"authenticated","aud":"authenticated","aal":"aal1","exp":x,"session_id":u})
     return {"access_token":t,"token_type":"bearer","expires_in":ttl,"expires_at":x,"refresh_token":"r."+u+"."+b6(e.encode()),"user":user(u,e)}

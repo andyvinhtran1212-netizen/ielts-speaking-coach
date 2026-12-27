@@ -143,5 +143,5 @@ if __name__ == '__main__':
         f"INSERT INTO course_products(course_id,slug,kind,title,status,is_public,tuition_vnd,access_days,ai_credits,credit_valid_days,features) "
         f"VALUES('{khoa_online}','gia-khoa-online-1212','online','Khoá Online Giả 1212','open',true,1500000,90,10,90,ARRAY['writing','speaking']) RETURNING id"
     )
-    g['product'] = dict(id=prod_id, slug='gia-khoa-online-1212', tuition_vnd=1500000, access_days=90, ai_credits=10, credit_valid_days=90)
+    g['product'] = dict(id=prod_id, slug='gia-khoa-online-1212', title='Khoá Online Giả 1212', tuition_vnd=1500000, access_days=90, ai_credits=10, credit_valid_days=90)
     json.dump(g, open(os.path.join(KHUNG_DIR, 'gieo.json'), 'w')); print({k: (v if isinstance(v, str) else len(v)) for k, v in g.items()})
