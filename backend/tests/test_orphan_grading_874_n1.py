@@ -368,3 +368,38 @@ def test_orphan_grading_reaper_checks_every_essay_in_a_long_list():
     assert status[f"e{n - 1}"] == "grading"
     assert status[f"e{n - 2}"] == "graded"
     assert status["e0"] == "pending"
+
+
+def test_orphan_failed_credit_release_is_retried_and_released_once():
+    """No job row marks an orphan essay for a retry. When the credit cannot be
+    returned the essay goes back to 'grading' so the next sweep returns it."""
+    essay = {"id": "e-inst", "status": "grading", "deleted_at": None, "updated_at": OLD_TS,
+             "delivered_at": None, "review_mode": "ai_instant", "is_self_practice": False}
+    db = _FakeDB({"writing_essays": [essay], "writing_jobs": [], "writing_feedback_current": []})
+    released: list[str] = []
+    calls: list[str] = []
+
+    def rpc(name, params):
+        def execute():
+            assert name == "fn_credit_release_for_resource"
+            calls.append(name)
+            if len(calls) == 1:
+                raise RuntimeError("connection reset")
+            released.append(params["p_resource_id"])
+            return SimpleNamespace(data={"status": "released"})
+        return SimpleNamespace(execute=execute)
+
+    db.rpc = rpc
+    with patch.object(essay_service, "supabase_admin", db), \
+         patch.object(essay_service.credits, "supabase_admin", db), \
+         patch.object(essay_service.credits, "_metering_on", lambda: True), \
+         patch.object(essay_service.writing_assignment_status_sync, "supabase_admin", db), \
+         patch.object(essay_service, "note_writing_mutation", lambda *_: None):
+        first = essay_service._reap_orphan_grading_essays_sync(NOW)
+        assert (essay["status"], essay["error_message"], released) == ("grading", None, [])
+        assert first["failed"] == 0 and first["skipped"] == 1
+        second = essay_service._reap_orphan_grading_essays_sync(NOW)
+        third = essay_service._reap_orphan_grading_essays_sync(NOW)
+    assert essay["status"] == "failed" and essay["error_message"]
+    assert second["failed"] == 1 and third["checked"] == 0
+    assert released == ["e-inst"]

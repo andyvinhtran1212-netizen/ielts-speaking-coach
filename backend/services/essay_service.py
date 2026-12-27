@@ -823,6 +823,7 @@ def _settle_writing_credit_after_grade(
     intake flag is off (WRITINGSELF-0106).
     Never raises: the grade is already saved and a settle error must not fail it.
     Returns False when it stopped on an error, so the reaper can try again."""
+    credit_settled = True
     try:
         metering_on = credits._metering_on_or_unknown()
         if not metering_on:
@@ -842,7 +843,12 @@ def _settle_writing_credit_after_grade(
                 if not sp_rows or not sp_rows[0].get("is_self_practice"):
                     return True
         else:
-            credits.commit_for_resource(WRITING_CREDIT_RESOURCE, essay_id)
+            # The helper turns an RPC error into None; None is also "metering off".
+            # Delivery below still runs: a credit error must not hold back a grade.
+            credit_settled = (
+                credits.commit_for_resource(WRITING_CREDIT_RESOURCE, essay_id) is not None
+                or not credits._metering_on_or_unknown()
+            )
 
         rows = (
             supabase_admin.table("writing_essays").select("review_mode, sitting_id")
@@ -859,13 +865,16 @@ def _settle_writing_credit_after_grade(
                         essay_id,
                         sitting_id,
                     )
-                    return True
-            if credits.deliver_writing_essay_instant(essay_id) == "delivered":
+                    return credit_settled
+            delivery = credits.deliver_writing_essay_instant(essay_id)
+            if delivery is None:
+                return False                      # RPC error, already logged there
+            if delivery == "delivered":
                 writing_assignment_status_sync.mark_assignment_delivered(essay_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[credits] writing settle after grade failed essay=%s: %s", essay_id, exc)
         return False
-    return True
+    return credit_settled
 
 
 # ── GV-1b: grading-version budget + orphan helpers ───────────────────
@@ -2631,7 +2640,24 @@ def _reap_orphan_grading_essays_sync(now: datetime) -> dict:
                 continue
             note_writing_mutation(eid)
             if target_status == "failed":
-                _release_failed_essay_resources(eid)
+                if _release_failed_essay_resources(eid) == "failed":
+                    # No job row marks this essay for a retry, so put it back to
+                    # 'grading': the next sweep picks it up and releases again.
+                    logger.warning(
+                        "[writing-reaper] credit release failed for orphan essay=%s; "
+                        "back to grading for the next sweep", eid,
+                    )
+                    (
+                        supabase_admin.table("writing_essays")
+                        .update({"status": "grading", "error_message": None})
+                        .eq("id", eid)
+                        .eq("status", "failed")
+                        .eq("error_message", change["error_message"])
+                        .execute()
+                    )
+                    note_writing_mutation(eid)
+                    stats["skipped"] += 1
+                    continue
                 stats["failed"] += 1
             else:
                 stats["restored"] += 1

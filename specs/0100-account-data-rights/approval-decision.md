@@ -69,3 +69,11 @@ Decision:
 ## Phân loại dữ liệu phát sinh từ migration 445 và 503
 
 Andy duyệt trong phiên điều phối hiện hành việc xoá các dòng mời dự thi gắn học viên và giữ bằng chứng quyết toán lượt AI gắn với mã đã ẩn danh. Giữ nguyên quan hệ tới bản ghi giữ lượt và cơ chế chỉ ghi thêm. Gói tải dùng lịch sử sổ lượt hiện hành. Các quyết định về chạy migration và xoá dữ liệu thật theo quy trình riêng đã ghi ở trên.
+
+## Amendment — 2026-12-26 (D-1494, Mục 1146, FR-011)
+
+- **Approval time:** 2026-12-26 21:41 VN (14:41 UTC)
+- **Approved text (verbatim):** `duyệt sửa spec 0100 FR-011: phần Writing và phiếu thi thử trong gói tải dữ liệu chỉ có những gì học viên xem được ở trang kết quả, kể cả ca đã huỷ; ghi chú nội bộ không vào gói`
+- **File `spec.md` SHA-256 before:** `948fef718e538a1f1e56effbe1e93a019d77df62fbdc57930c2b6f0514bb981e`
+- **File `spec.md` SHA-256 after:** `368883239bcff418f89195b3503b34d51e9bc2084ab002a09888dd920841b23a`
+- **Scope note:** Dòng này chỉ duyệt chữ của spec; không cho chạy migration, ghi dữ liệu, đổi cờ hay đổi web thật.

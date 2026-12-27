@@ -398,3 +398,58 @@ def test_superseded_job_on_graded_essay_does_not_settle_credit_or_reconcile():
     assert by_id["j-new"]["status"] == "running"
     assert db.tables["writing_essays"][0]["current_version"] == 1
     assert db.tables["writing_essays"][0]["status"] == "graded"
+
+
+def _sweep_with_flaky_rpc(tables: dict, broken_rpc: str):
+    """Two sweeps over a database whose ``broken_rpc`` fails on its first call only.
+    Runs the real settle and the real credit helpers. Returns (db, successes, states)."""
+    db = _FakeDB(tables)
+    essay = db.tables["writing_essays"][0]
+    done: list[str] = []
+    calls: list[str] = []
+
+    def rpc(name, params):
+        def execute():
+            calls.append(name)
+            if name == broken_rpc and calls.count(name) == 1:
+                raise RuntimeError("connection reset")
+            if name == "fn_credit_commit_for_resource":
+                first = "commit" not in done
+                if first:
+                    done.append("commit")
+                return SimpleNamespace(data={"status": "committed" if first else "none"})
+            assert name == "fn_deliver_writing_essay_instant"
+            if essay["status"] != "graded":
+                return SimpleNamespace(data={"status": "not_graded"})
+            essay["status"] = "delivered"
+            done.append("deliver")
+            return SimpleNamespace(data={"status": "delivered"})
+        return SimpleNamespace(execute=execute)
+
+    db.rpc = rpc
+    states = []
+    with patch.object(essay_service, "supabase_admin", db), \
+         patch.object(essay_service.credits, "supabase_admin", db), \
+         patch.object(essay_service.credits, "_metering_on", lambda: True), \
+         patch.object(essay_service.writing_assignment_status_sync, "supabase_admin", db), \
+         patch.object(essay_service, "observe_writing_batch", lambda *_: None):
+        for _ in range(2):
+            asyncio.run(essay_service.reap_stuck_grading_jobs(now=datetime.now(timezone.utc)))
+            states.append((db.tables["writing_jobs"][0]["status"], essay["status"]))
+    return db, done, states
+
+
+def test_failed_instant_delivery_rpc_keeps_the_job_open_and_delivers_once():
+    tables = _base_tables(grading_tier="standard", current_version=1)
+    tables["writing_essays"][0]["review_mode"] = "ai_instant"
+    _db, done, states = _sweep_with_flaky_rpc(tables, "fn_deliver_writing_essay_instant")
+    assert states == [("running", "graded"), ("completed", "delivered")]
+    assert done == ["commit", "deliver"]
+
+
+def test_failed_credit_commit_rpc_keeps_the_job_open_without_holding_back_delivery():
+    tables = _base_tables(grading_tier="standard", current_version=1)
+    tables["writing_essays"][0]["review_mode"] = "ai_instant"
+    _db, done, states = _sweep_with_flaky_rpc(tables, "fn_credit_commit_for_resource")
+    assert states == [("running", "delivered"), ("completed", "delivered")]
+    assert sorted(done) == ["commit", "deliver"]

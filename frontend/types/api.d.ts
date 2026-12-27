@@ -1276,16 +1276,21 @@ export interface paths {
         };
         /**
          * Get Ai Usage
-         * @description Per-account AI usage summary with cost estimates.
+         * @description AI usage totals with cost estimates, and the same usage per account.
          *
-         *     Query param:
-         *         days=N   — restrict to the last N days (default: all time)
+         *     Query params:
+         *         days=N               — restrict to the last N days (default: all time)
+         *         include_users=false  — totals only; no ledger row is read, per_user is []
          *
          *     Returns:
          *         {
          *             "overall":  { calls, cost_usd, by_service: {service: {calls, cost_usd}} },
          *             "per_user": [ {user_id, email, display_name, calls, cost_usd, by_service} ]
          *         }
+         *
+         *     ``overall`` always covers the whole window. ``per_user`` reads at most
+         *     ``meta.query_limit`` calls, newest first; past that ``meta.per_user_truncated``
+         *     is true and the list starts at ``meta.per_user_from``.
          */
         get: operations["get_ai_usage_admin_ai_usage_get"];
         put?: never;
@@ -20358,6 +20363,8 @@ export interface components {
             client_request_id?: string | null;
             /** Test Id External */
             test_id_external?: string | null;
+            /** Test Title */
+            test_title?: string | null;
             /** Section Num */
             section_num?: number | null;
             /** Section Title */
@@ -28536,6 +28543,8 @@ export interface components {
             audio_url?: unknown;
             /** Article Url */
             article_url?: unknown;
+            /** Option Order */
+            option_order?: number[] | null;
             /** Grammar Article Slug */
             grammar_article_slug?: unknown;
             /** Answer */
@@ -28976,6 +28985,11 @@ export interface components {
             key: string;
             /** Href */
             href: string;
+            /**
+             * Seen
+             * @default false
+             */
+            seen: boolean;
         };
         /** TodayRepeatError */
         TodayRepeatError: {
@@ -32502,6 +32516,7 @@ export interface operations {
         parameters: {
             query?: {
                 days?: number | null;
+                include_users?: boolean;
             };
             header?: {
                 authorization?: string | null;
