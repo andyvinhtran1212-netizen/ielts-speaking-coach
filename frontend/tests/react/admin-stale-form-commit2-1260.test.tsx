@@ -11,9 +11,10 @@ import {
   tipOperationMatches,
 } from '@/lib/admin-writing-tips-model.mjs';
 
+let mockSearch = '';
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
-  useSearchParams: () => new URLSearchParams(''),
+  useSearchParams: () => new URLSearchParams(mockSearch),
 }));
 
 vi.mock('@/components/admin-access-gate', () => ({
@@ -68,6 +69,7 @@ describe('1260 Commit 2 — Speaking / Vocab / Prompts changed-only PATCH via UI
   const patches: Array<{ path: string; body: Record<string, unknown> }> = [];
 
   beforeEach(() => {
+    mockSearch = '';
     patches.length = 0;
     sessionStorage.clear();
   });
@@ -151,5 +153,132 @@ describe('1260 Commit 2 — Speaking / Vocab / Prompts changed-only PATCH via UI
     fireEvent.click(screen.getByRole('button', { name: /Lưu/ }));
     await waitFor(() => expect(patches).toHaveLength(1));
     expect(patches[0]).toEqual({ path: `/admin/vocab/d1-questions/${id}`, body: { hint: '' } });
+  });
+
+  it('Speaking question: concurrent edit to question_type (A) survives saving order_num (B)', async () => {
+    mockSearch = 'part=1&topic=tp-q';
+    const topic = { id: 'tp-q', title: 'Travel', part: 1, category: 'Life', is_active: true, question_count: 1, audio_ready_count: 1 };
+    const question: Record<string, unknown> = {
+      id: 'q-1', topic_id: 'tp-q', part: 1, question_text: 'Do you like traveling?',
+      question_type: 'opinion', order_num: 1, audio_ready: true,
+      cue_card_bullets: [], cue_card_reflection: null,
+    };
+    (window as unknown as { api: Record<string, unknown> }).api = {
+      get: vi.fn(async (url: string) => {
+        if (url === '/admin/topics') return [topic];
+        if (url === '/admin/topics/tp-q/questions') return [question];
+        return [];
+      }),
+      patch: vi.fn(async (url: string, body: Record<string, unknown>) => {
+        patches.push({ path: url, body });
+        // Simulate another admin changing field A (question_type) before this PATCH lands.
+        question.question_type = 'compare';
+        Object.assign(question, body);
+        return { ...question };
+      }),
+      post: vi.fn(),
+      delete: vi.fn(),
+    };
+
+    const { AdminSpeakingTopics } = await import('@/app/(authed-admin)/(speaking-topics)/admin/speaking/topics/admin-speaking-topics');
+    render(React.createElement(AdminSpeakingTopics));
+    await screen.findByText('Do you like traveling?');
+
+    const editButtons = screen.getAllByRole('button', { name: 'Sửa' });
+    fireEvent.click(editButtons[editButtons.length - 1]);
+    fireEvent.change(screen.getByDisplayValue('1'), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: /Lưu/ }));
+
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).toEqual({ path: '/admin/topics/tp-q/questions/q-1', body: { order_num: 2 } });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(question.question_type).toBe('compare');
+    expect(question.order_num).toBe(2);
+    expect(question.audio_ready).toBe(true);
+  });
+
+  it('Vocab card: concurrent edit to example (A) survives saving gloss_vi (B)', async () => {
+    const wordId = '00000000-0000-4000-8000-000000000401';
+    const word: Record<string, unknown> = {
+      id: wordId, slug: 'mitigate', headword: 'mitigate', category: 'environment',
+      level: 'C1', part_of_speech: 'verb', pronunciation: '/ˈmɪt.ɪ.ɡeɪt/', syllables: 'mit-i-gate',
+      definition_en: 'make less severe', definition_vi: 'làm giảm nhẹ', gloss_vi: 'giảm bớt',
+      example: 'Original example.', register: 'formal', common_error: null, memory_hook: null,
+      source: null, group: null, body_html: null, synonyms: ['reduce'], antonyms: [],
+      collocations: [], related_words: [], word_family: [],
+      audio_headword: null, audio_example: null, audio_status: 'pending', updated_at: '2026-12-28T00:00:00Z',
+    };
+    (window as unknown as { api: Record<string, unknown> }).api = {
+      get: vi.fn(async (url: string) => {
+        if (url.startsWith('/admin/content-topics')) return [];
+        if (url === `/admin/vocabulary/${wordId}`) return { ...word };
+        if (url.startsWith('/admin/vocabulary?')) return { words: [{ ...word }], total: 1, limit: 50, offset: 0 };
+        return [];
+      }),
+      patch: vi.fn(async (url: string, body: Record<string, unknown>) => {
+        patches.push({ path: url, body });
+        // Simulate another admin changing field A (example) before this PATCH lands.
+        word.example = 'Updated example from elsewhere.';
+        Object.assign(word, body);
+        return { ...word };
+      }),
+      upload: vi.fn(),
+      post: vi.fn(),
+      delete: vi.fn(),
+    };
+
+    const { AdminVocabContent } = await import('@/app/(authed-admin)/(vocab)/admin/vocab/content/admin-vocab-content');
+    render(React.createElement(AdminVocabContent));
+    await screen.findByText('mitigate');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa' }));
+    await screen.findByDisplayValue('giảm bớt');
+    fireEvent.change(screen.getByDisplayValue('giảm bớt'), { target: { value: 'làm dịu bớt' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).toEqual({ path: `/admin/vocabulary/${wordId}`, body: { gloss_vi: 'làm dịu bớt' } });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(word.example).toBe('Updated example from elsewhere.');
+    expect(word.gloss_vi).toBe('làm dịu bớt');
+  });
+
+  it('Vocab topic: concurrent edit to description (A) survives saving title_vi (B)', async () => {
+    const topicId = '00000000-0000-4000-8000-000000000501';
+    const topic: Record<string, unknown> = {
+      id: topicId, slug: 'environment', title: 'Environment', skill_area: 'vocab',
+      title_vi: 'Môi trường', description: 'Old desc', order: 1, is_published: true,
+    };
+    (window as unknown as { api: Record<string, unknown> }).api = {
+      get: vi.fn(async (url: string) => {
+        if (url === `/admin/content-topics/${topicId}/bundle?skill_area=vocab` || url.startsWith(`/admin/content-topics/${topicId}`)) {
+          return { topic: { ...topic }, counts: { vocab_cards: 0, quiz_banks: 0 }, vocab_cards: [], quiz_banks: [] };
+        }
+        if (url.startsWith('/admin/content-topics')) return [{ ...topic }];
+        return [];
+      }),
+      patch: vi.fn(async (url: string, body: Record<string, unknown>) => {
+        patches.push({ path: url, body });
+        // Simulate another admin changing field A (description) before this PATCH lands.
+        topic.description = 'New desc from other tab.';
+        Object.assign(topic, body);
+        return { ...topic };
+      }),
+      post: vi.fn(),
+      delete: vi.fn(),
+    };
+
+    const { AdminVocabTopics } = await import('@/app/(authed-admin)/(vocab)/admin/vocab/topics/admin-vocab-topics');
+    render(React.createElement(AdminVocabTopics));
+    await screen.findByDisplayValue('Môi trường');
+
+    fireEvent.change(screen.getByDisplayValue('Môi trường'), { target: { value: 'Môi trường & Khí hậu' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).toEqual({ path: `/admin/content-topics/${topicId}`, body: { title_vi: 'Môi trường & Khí hậu' } });
+    await waitFor(() => expect(screen.getByDisplayValue('New desc from other tab.')).toBeTruthy());
+    expect(topic.description).toBe('New desc from other tab.');
+    expect(topic.title_vi).toBe('Môi trường & Khí hậu');
   });
 });
