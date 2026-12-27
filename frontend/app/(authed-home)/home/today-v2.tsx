@@ -62,6 +62,7 @@ import {
 import { getBrowserJson, postBrowserJsonAt } from '@/lib/browser-api';
 import { readSnapshot, saveSnapshot } from '@/lib/learner-snapshot';
 import { noteRead, useTabRefresh } from '@/lib/use-tab-refresh';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { av2FontClass } from '@/styles/av2/fonts';
 
@@ -216,7 +217,7 @@ function Assigned({ today, opening, onOpen }: {
       ) : null}
       {today.dueLater > 0 ? (
         <p className={styles.meta}>
-          Còn {today.dueLater} bài hạn sau ngày mai, không tính vào việc hôm nay.
+          Còn {today.dueLater} bài hạn sau ngày mai hoặc không có hạn, không tính vào việc hôm nay.
           {ASSIGNED ? <> <a className={styles.link} href={ASSIGNED}>Xem bài được giao</a></> : null}
         </p>
       ) : null}
@@ -584,7 +585,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
       const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (today)');
       if (stale()) return;
       if (!ok) { fail(false); return; }
-      const raw: unknown = await getBrowserJson('/api/student/today', undefined, controller.signal);
+      const raw: unknown = await withDeadline(getBrowserJson('/api/student/today', undefined, controller.signal));
       if (stale()) return;
       const today = normalizeToday(raw);
       if (!today) { fail(false); return; }

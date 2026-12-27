@@ -75,6 +75,14 @@ for (const [kind, width, height, embedded, least] of CASES) {
     expect(first.playerReach).toEqual([]);
     expect(first.strip).toBeGreaterThan(0);
     expect(first.work.height).toBeGreaterThanOrEqual(least);
+    // A practice recording may play at the learner's remembered speed, so its button is in every window size.
+    const speed = page.getByRole('button', { name: /^Speed / });
+    await expect(speed).toHaveCount(kind === 'practice' ? 1 : 0);
+    if (kind === 'practice') {
+      const box = await speed.boundingBox();
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+      expect((await page.getByRole('slider', { name: 'Volume' }).boundingBox()).width).toBeGreaterThanOrEqual(60);
+    }
 
     // To the last question of the Part: nothing but the paper has moved.
     await page.locator('#listening-paper input').last().evaluate((el) => el.scrollIntoView({ block: 'center' }));
