@@ -169,9 +169,12 @@ _VN_STOP_TOKENS = frozenset({
 
 # Mục 761: strip all quoted spans (straight or curly, single or double)
 # before checking Vietnamese specific-topic phrases so a student's quoted
-# English sentence never triggers an unrelated rule.
+# English sentence never triggers an unrelated rule. An apostrophe between two
+# letters ("doesn't") is part of the word, never a quotation mark: read as one,
+# it would remove the Vietnamese words between two quoted examples.
 _ALL_QUOTED_RE = re.compile(
-    r"['\"\u2018\u2019\u201c\u201d][^'\"\u2018\u2019\u201c\u201d]*['\"\u2018\u2019\u201c\u201d]"
+    r"[\"\u201c\u201d][^\"\u201c\u201d]*[\"\u201c\u201d]"
+    r"|(?<!\w)['\u2018\u2019](?:[^'\u2018\u2019]|(?<=\w)['\u2019](?=\w))*['\u2018\u2019](?!\w)"
 )
 _TENSE_CONTEXT_RE = re.compile(
     r"ngữ cảnh|bối cảnh|thay vì|thay cho|lẫn|chuyển thì|nhất quán|không đồng nhất|nên là|phải là|→|->"

@@ -226,3 +226,21 @@ def test_conditional_clause_wording_and_relative_clause_priority(
 ) -> None:
     match = grammar_service.find_best_match(issue)
     assert match is not None and match["slug"] == expected_slug, (issue, match)
+
+
+@pytest.mark.parametrize("issue,expected_slug", [
+    # The apostrophe of a contraction is not a quotation mark: the Vietnamese
+    # words between two quoted examples must still be read (bot review, #3848).
+    ('Sai thì hiện tại đơn: "He doesn\'t work" thay vì "He didn\'t work"', "tense-consistency"),
+    ("Sai thì hiện tại đơn: “He doesn’t work” thay vì “He didn’t work”", "tense-consistency"),
+    ("Sai thì hiện tại đơn: 'He doesn't work' thay vì 'He didn't work'", "tense-consistency"),
+    ("Sai thì hiện tại đơn: ‘He doesn’t work’ thay vì ‘He didn’t work’", "tense-consistency"),
+    ("Sai thì hiện tại hoàn thành: \"I've been\" -> \"I was\"", "tense-consistency"),
+    ("Lỗi \"don't\" và thiếu mạo từ \"a\" trước \"car\", câu điều kiện", "article-errors"),
+    # The student's own words after a contraction stay hidden.
+    ('Sai thì quá khứ đơn: "It\'s a run-on day"', "past-simple"),
+    ("Thiếu mạo từ: \"it's a run-on sentence\"", "article-errors"),
+])
+def test_contractions_do_not_end_a_quoted_example(issue: str, expected_slug: str) -> None:
+    match = grammar_service.find_best_match(issue)
+    assert match is not None and match["slug"] == expected_slug, (issue, match)
