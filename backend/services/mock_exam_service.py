@@ -371,6 +371,25 @@ def get_published_exam_by_id(exam_id: str) -> Optional[dict]:
     return resp.data[0] if resp.data else None
 
 
+def writing_tasks_set(exam: Optional[dict]) -> list[str]:
+    """Which Writing tasks carry a prompt ID on the exam row.
+
+    Computed strictly from the prompt IDs on `mock_exams` — never from whether
+    the prompt row itself can currently be read (a dangling ID still counts as
+    set). Returns ``[]`` when `exam` is missing or both prompt IDs are empty;
+    callers decide fallback policy (room state keeps ``[]``, TRF falls back to
+    both tasks with a warning log).
+    """
+    if not exam:
+        return []
+    tasks: list[str] = []
+    for task, col in (("task1", "writing_task1_prompt_id"), ("task2", "writing_task2_prompt_id")):
+        val = exam.get(col)
+        if val and (not isinstance(val, str) or val.strip()):
+            tasks.append(task)
+    return tasks
+
+
 def get_exam_content_for_sitting(sitting: dict) -> dict:
     """Resolve the content refs the frontend runner needs to launch each section.
 
@@ -387,6 +406,7 @@ def get_exam_content_for_sitting(sitting: dict) -> dict:
         "reading_test_code": None,
         "writing_task1": None,
         "writing_task2": None,
+        "writing_tasks_set": writing_tasks_set(exam) if "writing" in available else [],
         "speaking_topic_set": (exam.get("speaking_topic_set") or {}) if "speaking" in available else {},
         "total_minutes": exam.get("total_minutes") or 150,
         "active_section": exam.get("active_section") or "not_started",
@@ -1913,7 +1933,13 @@ def _sitting_lr_skills(sitting: dict) -> set:
     return {s for s in ("listening", "reading") if s in configured}
 
 
-def sitting_skills(sitting: dict, final_bands: Optional[dict] = None) -> Optional[list]:
+def sitting_skills(
+    sitting: dict,
+    final_bands: Optional[dict] = None,
+    *,
+    exam: Optional[dict] = None,
+    exam_loaded: bool = False,
+) -> Optional[list]:
     """The skills this sitting actually set the student, in TRF order.
 
     Not the examiner's band form (_required_skills_for): that always carries
@@ -1930,17 +1956,17 @@ def sitting_skills(sitting: dict, final_bands: Optional[dict] = None) -> Optiona
     if assigned:
         ran = set(assigned)
     else:
-        exam = get_published_exam_by_id(sitting.get("mock_exam_id"))
-        if not exam:
+        exam_row = exam if exam_loaded else get_published_exam_by_id(sitting.get("mock_exam_id"))
+        if not exam_row:
             return None
         ran = set()
-        if exam.get("listening_test_id"):
+        if exam_row.get("listening_test_id"):
             ran.add("listening")
-        if exam.get("reading_test_id"):
+        if exam_row.get("reading_test_id"):
             ran.add("reading")
-        if exam.get("writing_task1_prompt_id") or exam.get("writing_task2_prompt_id"):
+        if writing_tasks_set(exam_row):
             ran.add("writing")
-        if exam.get("speaking_topic_set"):
+        if exam_row.get("speaking_topic_set"):
             ran.add("speaking")
     if sitting.get("writing_not_applicable_at"):
         ran.discard("writing")   # MOCKLRONLY-0104: never set for this sitting
@@ -2048,7 +2074,11 @@ def lr_skill_states(sitting: dict) -> list:
     return out
 
 
-def writing_task_states(sitting: dict, delivered: set) -> list:
+def writing_task_states(
+    sitting: dict,
+    delivered: set,
+    tasks_set: Optional[list[str] | tuple[str, ...] | set[str]] = None,
+) -> list:
     """Per-task Writing outcome for the student's TRF — one entry per task.
 
     Pure: `delivered` is the set the caller already computed (essay_service.
@@ -2089,6 +2119,7 @@ def writing_task_states(sitting: dict, delivered: set) -> list:
 
     ws = sitting.get("writing_submission") or {}
     ids = {"task1": sitting.get("essay_task1_id"), "task2": sitting.get("essay_task2_id")}
+    allowed = set(tasks_set) if tasks_set else None
 
     out = []
     for task in ("task1", "task2"):
@@ -2109,6 +2140,12 @@ def writing_task_states(sitting: dict, delivered: set) -> list:
         # Calling that "missing" would tell the student they never submitted work
         # the row itself has captured (Codex review, PR #777).
         wrote = has_text or bool(wc)
+
+        # Mục 1214 (D-1580): skip a task that the exam never set — UNLESS an
+        # essay is attached or the student actually wrote something (including
+        # purged text where only word_count remains).
+        if allowed is not None and task not in allowed and not eid and not wrote:
+            continue
 
         if is_delivered:
             state = "delivered"
@@ -2999,8 +3036,156 @@ def _require_exam_content_ready(
         raise error_type("Nội dung kỳ thi chưa sẵn sàng: " + "; ".join(issues) + ".")
 
 
+class ExamContentNotSealedError(Exception):
+    """Raised when exam content preparation cannot be confirmed before saving."""
+
+    MESSAGE_DRAFT = (
+        "Chưa lên lịch được vì chưa chuẩn bị xong đề Writing. "
+        "Kỳ thi vẫn là bản nháp. Bấm lại sau ít phút."
+    )
+    MESSAGE_EXISTING = (
+        "Chưa lưu được thay đổi vì chưa chuẩn bị xong đề Writing. "
+        "Kỳ thi giữ nguyên như trước. Thử lại sau ít phút."
+    )
+
+    def __init__(self, *, prior_status: str = "draft") -> None:
+        self.prior_status = prior_status
+        msg = self.MESSAGE_DRAFT if prior_status == "draft" else self.MESSAGE_EXISTING
+        super().__init__(msg)
+
+
+def _collect_writing_prompt_ids(row: dict) -> list[str]:
+    """Return unique non-empty Writing prompt IDs referenced by *row*."""
+    seen: list[str] = []
+    for col, _table in _SEALED_WRITING_CONTENT_COLS:
+        val = row.get(col)
+        if not val:
+            continue
+        s = str(val)
+        if s not in seen:
+            seen.append(s)
+    return seen
+
+
+def _read_writing_prep_flags(ids: list[str]) -> dict[str, bool]:
+    """Read current preparation flags for *ids* in a single query."""
+    resp = (
+        supabase_admin.table("writing_prompts")
+        .select("id, exam_only")
+        .in_("id", ids)
+        .execute()
+    )
+    found: dict[str, bool] = {}
+    for item in resp.data or []:
+        if item.get("id") is not None:
+            found[str(item["id"])] = bool(item.get("exam_only"))
+    return found
+
+
+def _update_writing_prep_flags(ids: list[str]) -> set[str]:
+    """Mark *ids* prepared in a single update and return confirmed IDs."""
+    resp = (
+        supabase_admin.table("writing_prompts")
+        .update({"exam_only": True})
+        .in_("id", ids)
+        .execute()
+    )
+    confirmed: set[str] = set()
+    for item in resp.data or []:
+        if item.get("id") is not None and item.get("exam_only") is True:
+            confirmed.add(str(item["id"]))
+    return confirmed
+
+
+def require_writing_content_prepared(
+    row: dict,
+    *,
+    exam_id: str | None = None,
+    prior_status: str = "draft",
+) -> None:
+    """Ensure every referenced Writing prompt is prepared before publishing/saving.
+
+    Single batched update, verify every ID is confirmed. On any error or partial
+    row count, read back ``id, exam_only``; if still missing, retry once (no
+    sleep) and read back again if needed. Never classifies errors by message.
+    """
+    ids = _collect_writing_prompt_ids(row)
+    if not ids:
+        return
+
+    # Log any ID that was not yet marked before publishing.
+    if prior_status != "published":
+        try:
+            pre_flags = _read_writing_prep_flags(ids)
+            for pid in ids:
+                if not pre_flags.get(pid, False):
+                    logger.warning(
+                        "[mock-exam] writing prep missing before publish exam=%s prompt=%s",
+                        exam_id or row.get("id"),
+                        pid,
+                    )
+        except Exception:  # noqa: BLE001 — proceed to update & read-back
+            logger.warning(
+                "[mock-exam] writing prep pre-check failed exam=%s ids=%s",
+                exam_id or row.get("id"),
+                ids,
+            )
+
+    target_set = set(ids)
+    try:
+        confirmed = _update_writing_prep_flags(ids)
+        if target_set.issubset(confirmed):
+            return
+    except Exception:  # noqa: BLE001 — always read back before deciding
+        logger.warning(
+            "[mock-exam] writing prep update failed exam=%s ids=%s",
+            exam_id or row.get("id"),
+            ids,
+        )
+
+    # First read-back (covers lost replies and partial updates).
+    missing: list[str] = list(ids)
+    try:
+        flags = _read_writing_prep_flags(ids)
+        missing = [pid for pid in ids if not flags.get(pid, False)]
+        if not missing:
+            return
+    except Exception:  # noqa: BLE001 — fall through to single retry
+        logger.warning(
+            "[mock-exam] writing prep read-back 1 failed exam=%s ids=%s",
+            exam_id or row.get("id"),
+            ids,
+        )
+
+    # Retry exactly once for missing IDs (no sleep).
+    try:
+        confirmed2 = _update_writing_prep_flags(missing)
+        if set(missing).issubset(confirmed2):
+            return
+    except Exception:  # noqa: BLE001 — final read-back decides
+        logger.warning(
+            "[mock-exam] writing prep retry failed exam=%s ids=%s",
+            exam_id or row.get("id"),
+            missing,
+        )
+
+    # Final read-back.
+    try:
+        flags2 = _read_writing_prep_flags(ids)
+        if all(flags2.get(pid, False) for pid in ids):
+            return
+    except Exception:  # noqa: BLE001 — fail closed with 503
+        logger.warning(
+            "[mock-exam] writing prep read-back 2 failed exam=%s ids=%s",
+            exam_id or row.get("id"),
+            ids,
+        )
+
+    raise ExamContentNotSealedError(prior_status=prior_status)
+
+
 def _reserve_exam_content(row: dict) -> None:
-    """Best-effort legacy seal for Writing prompts only."""
+    """Best-effort legacy seal for Writing prompts on draft create/update."""
     for col, table in _SEALED_WRITING_CONTENT_COLS:
         value = row.get(col)
         if not value:
@@ -3010,7 +3195,10 @@ def _reserve_exam_content(row: dict) -> None:
                 "id", str(value),
             ).execute()
         except Exception:  # noqa: BLE001
-            logger.warning("[mock-exam] could not reserve %s=%s in %s", col, value, table)
+            logger.warning(
+                "[mock-exam] could not reserve exam=%s %s=%s in %s",
+                row.get("id"), col, value, table,
+            )
 
 
 def _update_mock_with_explanation_approval(
@@ -3145,6 +3333,10 @@ def admin_update_exam(exam_id: str, patch: dict, actor_id: str | None = None) ->
         "writing_task1_prompt_id", "writing_task2_prompt_id",
         "reading_minutes", "writing_minutes",
     }
+    prep_checked = False
+    prep_trigger_fields = {
+        "status", "writing_task1_prompt_id", "writing_task2_prompt_id",
+    }
     if readiness_fields.intersection(upd):
         current = get_published_exam_by_id(exam_id)
         if not current:
@@ -3171,6 +3363,13 @@ def admin_update_exam(exam_id: str, patch: dict, actor_id: str | None = None) ->
                     _require_exam_content_ready(
                         candidate, sections=tuple(affected_sections),
                     )
+            if prep_trigger_fields.intersection(upd):
+                require_writing_content_prepared(
+                    candidate,
+                    exam_id=str(exam_id),
+                    prior_status=str(current.get("status") or "draft"),
+                )
+                prep_checked = True
     if "exam_mode" in upd:
         # MODE IS NOT A SETTING, IT IS THE CONTRACT A SITTING IS READ UNDER.
         #
@@ -3232,7 +3431,8 @@ def admin_update_exam(exam_id: str, patch: dict, actor_id: str | None = None) ->
     }
     if actor_id and explanation_fields.intersection(upd):
         row = _update_mock_with_explanation_approval(exam_id, upd, actor_id)
-        _reserve_exam_content(row)
+        if not prep_checked and prep_trigger_fields.intersection(upd):
+            _reserve_exam_content(row)
         return row
     resp = supabase_admin.table("mock_exams").update(upd).eq(
         "id", str(exam_id),
@@ -3241,7 +3441,8 @@ def admin_update_exam(exam_id: str, patch: dict, actor_id: str | None = None) ->
         raise NotFoundError(f"Mock exam {exam_id} không tồn tại.")
     # Swapping a test INTO an exam reserves it too. The old one keeps its flag:
     # it was an exam paper once, and students who sat it can still review it.
-    _reserve_exam_content(resp.data[0])
+    if not prep_checked and prep_trigger_fields.intersection(upd):
+        _reserve_exam_content(resp.data[0])
     return resp.data[0]
 
 
