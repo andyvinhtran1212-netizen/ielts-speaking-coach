@@ -38,11 +38,12 @@ import {
 } from '@/lib/quiz-player-model.mjs';
 import { QuizProgressOutbox } from '@/lib/quiz-progress-outbox.mjs';
 import { quizPlayerApi } from '@/lib/quiz-player-api';
+import { isSaveTimeout, sendWithDeadline } from '@/lib/send-with-deadline.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { createEngine } from '../../../public/js/quiz-engine.js';
 import { buildReviewList } from '../../../public/js/quiz-review.js';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
-import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { useExamRoomFlag } from '@/lib/exam-room/use-exam-room-flag';
 import { acceptsVietnameseAnswer, EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT, VIETNAMESE_ANSWER_INPUT_PROPS } from '@/lib/exam-text-input';
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
 import type { ExamRoomSaveStatus } from '@/components/exam-room/types';
@@ -138,9 +139,8 @@ export function QuizPlayer() {
   // as the same account resumes it, another account starts over (answers dropped).
   const heldKeyRef = useRef<string | null>(null);
   const requestKey = status === 'signed-in' && user?.id ? `${user.id}:${querySource}` : status === 'signed-out' ? heldKeyRef.current : null;
-  // Read once on the client: the room flag never changes during a page load.
-  const [drill, setDrill] = useState<boolean | null>(null);
-  useEffect(() => { setDrill(examRoomEnabled('drill')); }, []);
+  // null until the runtime config has loaded; never changes after that.
+  const drill = useExamRoomFlag('drill');
   const [session, setSession] = useState<'active' | 'expired'>('active');
   const sessionStateRef = useRef(session);
   sessionStateRef.current = session;
@@ -271,7 +271,8 @@ export function QuizPlayer() {
     try {
       let progressSaved = await outbox.flush(true);
       if (!isCurrentScope(scope) || outbox.blockedReason) return;
-      if (!progressSaved && !admitted.bank.managed) progressSaved = await outbox.flush(true);
+      // A save that timed out is not sent again by itself: the learner gets the button instead.
+      if (!progressSaved && !admitted.bank.managed && !outbox.timedOut) progressSaved = await outbox.flush(true);
       if (!isCurrentScope(scope) || outbox.blockedReason) return;
       const summary = engine.summary();
       const duration = Math.round((Date.now() - startedAtRef.current) / 1000);
@@ -281,12 +282,14 @@ export function QuizPlayer() {
       let finalized = false;
       if (payload) {
         try {
+          const end = () => sendWithDeadline((signal) => scope.api.end(admitted.sessionId, payload, signal), { parent: scope.controller.signal });
           let ended;
           try {
-            ended = await scope.api.end(admitted.sessionId, payload);
-          } catch {
+            ended = await end();
+          } catch (error) {
             if (!isCurrentScope(scope)) return;
-            ended = await scope.api.end(admitted.sessionId, payload);
+            if (isSaveTimeout(error)) throw error;
+            ended = await end();
           }
           if (!isCurrentScope(scope)) return;
           finalized = validQuizEnd(ended, admitted.sessionId, admitted.bank, 'completed');
@@ -329,7 +332,7 @@ export function QuizPlayer() {
       if (!nextProgressSaved && pending.scope.outbox) {
         nextProgressSaved = await pending.scope.outbox.flush(true);
         if (!isCurrentScope(pending.scope) || pending.scope.outbox.blockedReason) return;
-        if (!nextProgressSaved && !pending.bank.managed) {
+        if (!nextProgressSaved && !pending.bank.managed && !pending.scope.outbox.timedOut) {
           nextProgressSaved = await pending.scope.outbox.flush(true);
           if (!isCurrentScope(pending.scope) || pending.scope.outbox.blockedReason) return;
         }
@@ -338,7 +341,7 @@ export function QuizPlayer() {
       const nextPayload = quizEndPayload(persistedSummary, pending.duration, true);
       pendingEndRef.current = { ...pending, progressSaved: nextProgressSaved, payload: nextPayload };
       if (!nextProgressSaved) return;
-      const ended = await pending.scope.api.end(pending.sessionId, nextPayload);
+      const ended = await sendWithDeadline((signal) => pending.scope.api.end(pending.sessionId, nextPayload, signal), { parent: pending.scope.controller.signal });
       if (!isCurrentScope(pending.scope)) return;
       const finalized = validQuizEnd(ended, pending.sessionId, pending.bank, 'completed');
       if (finalized) {
@@ -393,8 +396,8 @@ export function QuizPlayer() {
       const engine = createEngine(quizEngineBank(selectedBank), { resume: startResume, seed: sessionId });
       const admitted = { scope, bank: selectedBank, review, sessionId };
       const outbox = new QuizProgressOutbox({
-        api: { post: (_path: string, body: any) => { sentRef.current = Array.isArray(body?.attempts) ? body.attempts.length : 0; return scope.api.progress(sessionId, body); } },
-        engine, sessionId, review,
+        api: { post: (_path: string, body: any, signal: AbortSignal) => { sentRef.current = Array.isArray(body?.attempts) ? body.attempts.length : 0; return scope.api.progress(sessionId, body, signal); } },
+        engine, sessionId, review, signal: scope.controller.signal,
         isActive: () => isCurrentScope(scope) && admissionRef.current === admitted,
         validateAck: selectedBank.managed ? (value: unknown, payload: any) => validQuizProgress(value, selectedBank.managed, payload) : null,
         onBlocked: () => unavailable(scope, 'Tiến độ của lượt này đã được làm lại. Hãy mở lại bài trước khi tiếp tục.'),

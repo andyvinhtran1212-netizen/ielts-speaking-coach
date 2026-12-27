@@ -79,6 +79,12 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## Mục 1226 (D-1595) — Trả bài tự luận lớp mở lượt mới N+1 — 2026-12-27
+
+| Test file | Changed invariant | Covered by |
+|---|---|---|
+| `backend/tests/test_return_student_work.py` | Replaced old assertions requiring `subs[0]["class_assignment_item_id"] is None` (detach old submission), `on_conflict="class_assignment_item_id"`, and mixed quiz+writing score preservation (`clear_score=False`). | `test_return_student_work.py`: old submission remains attached at `attempt_no = N`, fake table enforces Postgres unique key `class_assignment_item_id,attempt_no` (migration 230), mixed/unreadable/timed/pending assignments are refused with HTTP `409`, `returned_attempt_no = N` filters reconciliation/analytics/student-work reads, `single_attempt` reopens as `continue`, and regrading attempt `N` does not overwrite the reopened item's score. |
+
 ## Mục 653 + 656 — Speaking create_session behavioral guard tests — 2026-12-23
 
 | Test file | Retired check | Covered by |
@@ -1563,6 +1569,12 @@ The review effect now also depends on `reloadToken`, so **Thử lại** in the n
 |---|---|
 | `frontend/tests/reading-review-next-behavior.test.mjs` `assert.match(CLIENT, /\[ownerKey, params, status, user\?\.id\]/)` | `frontend/tests/react/review-v2-body.test.tsx` "Reading: another account loads its own review and drops the late one": switching the signed-in user issues a second request, and the first user's late answer is never drawn |
 
+## Listening start request — 2026-12-25 (LISTENING-GUARDED-NEW-ATTEMPT-1 / D-1244)
+
+| Old check | Now | Why |
+|---|---|---|
+| `core-operation-integration.test.mjs`, "actual listening start preserves path/body/access headers…": cut `startFresh` out of the page source and ran it with a hand-made scope | `tests/react/listening-new-attempt-guarded.test.tsx`, "a start whose answer was lost is sent again…": presses the buttons of the real page and compares the requests | The start now closes a write-guarded attempt first, so the hand-made scope no longer matched. Path, body, reused request id and new id when replacing are all still checked. The Reading case is unchanged. |
+
 ## Listening Previous and Next — 2026-12-22 (LR-JUMP-FOCUS-1 / D-520)
 
 Previous and Next now also say how they were pressed, so the cursor can go to the answer field. Per `TESTPOLICY-0057`, the two source regexes were retired and replaced by an executed check:
@@ -1601,6 +1613,15 @@ The recording opens a Part only when it reaches that Part's cue, so the effect n
 | Retired assertion | Replacement (`backend/tests/test_mock_speaking_assessment_release_race.py`) |
 |---|---|
 | `assert save_threads == [threading.get_ident()]` | `assert len(save_threads) == 1 and save_threads[0] != threading.get_ident()` ("The save no longer runs on the event loop (ADMIN-WRITING-OFFLOOP-1)") |
+
+## Instructor regrade job-enqueue failure rollback — 2026-12-24 (mục 821 / D-1042 / `WRITING-STATUS-RACES-1`)
+
+Instructor regrade now restores the essay's previous status (and count) when inserting the grading job fails, matching admin regrade instead of leaving the essay stuck in `grading`.
+
+| Retired assertion | Replacement (`backend/tests/test_core_writing_regrade_observation.py`) |
+|---|---|
+| `elif stage == "job_error" and route == "admin_regrade":` (instructor regrade fell into the stuck-`grading` `else` branch) | `elif stage == "job_error" and route != "start":` (both admin and instructor regrade restore `old_status` with zero `writing_jobs` rows) |
+
 ## Writing timed-start question — 2026-12-24 (mục 766 / D-951)
 
 `openSubmitModal` now asks before a timed assignment starts, then calls `openAssignmentEditor`, which holds the unchanged opening code. No check was dropped:
@@ -1629,6 +1650,11 @@ The gate of `review_reading_test_attempt` moved, unchanged, into `_require_readi
 |---|---|
 | `backend/tests/test_admin_exam_preview.py::test_the_builders_authorise_nothing_themselves`: `"_fetch_attempt_owned" in rd and "is_sealed" in rd` (the Reading half; the Listening half was retired with D-178) | `backend/tests/test_reading_review_recheck.py::test_the_review_keeps_its_own_gate_and_its_admin_bypass` asserts 403 other user, 409 confidence pending, 403 sealed mock, 409 not submitted, and the admin bypass; `test_same_gate_as_the_review_for_admins_too` asserts the same gate without the bypass on recheck |
 
+## LEARNER-ERR-LANG-1 (D-1196, mục 910 đợt 2) — Flashcard review conflict check moved to route call
+
+| Retired source check | Replacement (calls the route) |
+|---|---|
+| `backend/tests/test_flashcard_review_idempotency.py:20` source lookup for `'raise HTTPException(409, "client_review_id is already bound'` | `test_existing_receipt_bypasses_limit_and_input_drift_conflicts` calls `submit_review` with the same `client_review_id` and different rating, asserting HTTP `409`, the Vietnamese detail, and that `enforce_flashcard_rate_limit` is not called |
 ## LIS-BROWSE-MCQ-DEAD-LINK-1 (D-1205, item 931 A4) — MCQ readiness uses `_validate_mcq_payload`
 
 `_exercise_is_ready` (`backend/routers/listening/student_fulltest.py`) previously accepted any non-empty `payload.questions` list for `mcq`, advertising dead "Trắc nghiệm" links for exam-shaped questions (`q_num`/`prompt`) that fail the standalone MCQ player. It now reuses `_validate_mcq_payload`:
