@@ -478,6 +478,36 @@ def test_3_listening_question_edit_logs_field_names_only_never_answers(monkeypat
     assert r_err.status_code == 200 and r_err.json()["audit_logged"] is False
 
 
+def test_3b_listening_question_edit_names_only_fields_that_differ(monkeypatch):
+    """The audit page sends every field on each save (buildListeningAuditQuestionPatch)."""
+    row = _listening_exercise_row()
+    question = next(q for q in row["payload"]["questions"] if q["q_num"] == 1)
+    answer = next(a for a in row["payload"]["answers"] if a["q_num"] == 1)
+    db = _FakeDB({
+        "listening_exercises": [row],
+        "listening_content": [{"id": "lc-1", "test_id": "lt-1", "section_num": 1}],
+        "listening_tests": [{"id": "lt-1", "test_id": "CAM-1"}],
+    })
+    _listening_audit_env(monkeypatch, db)
+    client = _make_client(listening_audit.admin_router)
+    whole_form = {
+        "prompt": question.get("prompt") or "",
+        "options": question.get("options") or [],
+        "answer": answer.get("answer") or "",
+        "alternatives": answer.get("alternatives") or [],
+        "trap_mechanisms": answer.get("trap_mechanisms") or [],
+        "solution": answer.get("notes") or "",
+    }
+    url = "/admin/listening/exercises/ex-1/questions/1"
+
+    assert client.patch(url, json=whole_form, headers=HEADERS).status_code == 200
+    assert db.tables.get("governance_audit", []) == []
+
+    r = client.patch(url, json={**whole_form, "solution": SECRET_SOLUTION}, headers=HEADERS)
+    assert r.status_code == 200
+    assert [_assert_clean_detail(x)["changed_fields"] for x in db.tables["governance_audit"]] == [["solution"]]
+
+
 def test_4_and_5_listening_test_archive_and_hard_delete(monkeypatch):
     db = _FakeDB({
         "listening_tests": [

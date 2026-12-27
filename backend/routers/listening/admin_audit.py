@@ -456,6 +456,32 @@ def _fetch_exercise_ctx(exercise_id: str) -> tuple[dict, dict, dict]:
     return ex, content, test
 
 
+def _question_edit_values(payload: dict, q_num: int) -> dict[str, Any]:
+    """The editable values of one question, keyed as ``changed`` names them."""
+    def _entry(rows) -> dict:
+        return next((r for r in rows or [] if isinstance(r, dict)
+                     and str(r.get("q_num")).strip() == str(q_num)), {})
+
+    def _by_q(name: str) -> Any:
+        rows = payload.get(name) or {}
+        return rows.get(str(q_num)) or rows.get(q_num) or {}
+
+    question, answer = _entry(payload.get("questions")), _entry(payload.get("answers"))
+    if payload.get("template_kind") in {"matching", "mcq_multi"}:
+        options = (payload.get("metadata") or {}).get("match_options")
+    else:
+        options = question.get("options")
+    return {
+        "prompt": question.get("prompt") or "",
+        "options": options or [],
+        "answer": answer.get("answer") or "",
+        "alternatives": answer.get("alternatives") or [],
+        "trap_mechanisms": answer.get("trap_mechanisms") or [],
+        "solution": answer.get("notes") or _by_q("solutions").get("why_correct") or "",
+        "audio_window": _by_q("audio_windows"),
+    }
+
+
 @admin_router.patch("/exercises/{exercise_id}/questions/{q_num}")
 async def admin_edit_exercise_question(
     exercise_id: str,
@@ -702,20 +728,26 @@ async def admin_edit_exercise_question(
         "issues":      issues,
         "ok":          not any(i["severity"] == "error" for i in issues),
     }
-    from services import staff_action_trace
+    # ``changed`` lists the fields the request sent, and the editor sends them all.
+    # The trace names only the fields whose stored value differs.
+    before = _question_edit_values(ex.get("payload") or {}, q_num)
+    after = _question_edit_values(payload, q_num)
+    changed_fields = [name for name, value in after.items() if value != before[name]]
+    if changed_fields:
+        from services import staff_action_trace
 
-    logged = await staff_action_trace.record_bounded(
-        "listening_question_edit",
-        staff_action_trace.actor_id_from(actor),
-        {
-            "exercise_id": str(exercise_id),
-            "q_num": q_num,
-            "changed_fields": list(changed),
-        },
-        db=supabase_admin,
-    )
-    if not logged:
-        resp["audit_logged"] = False
+        logged = await staff_action_trace.record_bounded(
+            "listening_question_edit",
+            staff_action_trace.actor_id_from(actor),
+            {
+                "exercise_id": str(exercise_id),
+                "q_num": q_num,
+                "changed_fields": changed_fields,
+            },
+            db=supabase_admin,
+        )
+        if not logged:
+            resp["audit_logged"] = False
     return resp
 
 
