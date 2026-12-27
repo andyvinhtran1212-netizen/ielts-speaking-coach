@@ -529,7 +529,7 @@ def _vocab_quiz_progress(sb, user_id: str) -> Dict[str, Any]:
             sb.table("quiz_word_stats")
             .select("item_key, wrong_count")
             .eq("user_id", user_id).in_("bank_id", bank_ids)
-            .order("item_key").range(start, start + _QUIZ_PAGE - 1).execute()
+            .order("item_key").order("id").range(start, start + _QUIZ_PAGE - 1).execute()
         ).data or []
         for r in rows:
             key = (r.get("item_key") or "").strip().lower()

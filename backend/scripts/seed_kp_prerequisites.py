@@ -33,6 +33,7 @@ def _grammar_kp_index() -> dict[str, str]:
         rows = (supabase_admin.table("knowledge_points")
                 .select("id,ref_slug,anchor")
                 .eq("kp_type", "grammar").eq("anchor", "")
+                .order("id")
                 .range(start, start + 999).execute().data or [])
         for r in rows:
             idx[r["ref_slug"]] = r["id"]
@@ -49,6 +50,7 @@ def _existing_edges() -> set[tuple[str, str]]:
     while True:
         rows = (supabase_admin.table("kp_prerequisites")
                 .select("kp_id,prereq_kp_id")
+                .order("kp_id").order("prereq_kp_id")
                 .range(start, start + 999).execute().data or [])
         for r in rows:
             out.add((r["kp_id"], r["prereq_kp_id"]))
