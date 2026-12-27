@@ -798,9 +798,9 @@ def record_correction_event(
     attempt = fetch_owned_submitted_attempt(skill, attempt_id, learner_id)
     access = explanation_access(skill, attempt)
     if not access or not access.get("allowed"):
-        raise PolicyError("Web explanation chưa được admin cho phép hiển thị cho lượt làm này.")
+        raise PolicyError("Lời giải của bài này đang tạm đóng.")
     if int(question_number) not in (access.get("items") or {}):
-        raise NotFoundError("Không tìm thấy web explanation cho câu hỏi này.")
+        raise NotFoundError("Câu này chưa có lời giải.")
     normalized = _validate_correction_payload(event_name, payload)
     selection = normalized.get("evidence_selection") or {}
     if skill == "reading" and selection.get("kind") == "reading_text":

@@ -5,6 +5,7 @@ import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, use
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
 import { anonymousReadingScope, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
+import { startErrorMessage } from '@/lib/class-start-error.mjs';
 import {
   answersFromRows,
   claimReadingAttemptRenderer,
@@ -1566,7 +1567,7 @@ export function ReadingExamSession() {
       setExpiredError(false);
       setError(params.share && caught?.status === 429 && detail?.error === 'rate_limit_exceeded'
         ? (typeof detail.message === 'string' && detail.message.trim() ? detail.message : shareStartRateLimitMessage)
-        : 'Không thể bắt đầu bài thi. Kiểm tra kết nối và thử lại.');
+        : startErrorMessage(created ? null : caught, params.classItem, 'Không thể bắt đầu bài thi. Kiểm tra kết nối và thử lại.'));
       setPhase('error');
       return false;
     }

@@ -80,7 +80,82 @@ def _read_errors() -> tuple[dict, bool]:
     return grouping.group_errors(rows), more
 
 
-_SESSION_COLS = "id, user_id, mode, part, error_code, failed_step, last_error_at, started_at, status"
+_SESSION_COLS = "id, user_id, mode, part, error_code, failed_step, last_error_at, started_at, status, overall_band"
+
+
+def _is_recovery_candidate(session: dict) -> bool:
+    return (
+        session.get("error_code") == "stt_failed"
+        and session.get("status") == "completed"
+        and session.get("overall_band") is not None
+    )
+
+
+def _recovered_session_ids(sessions: Iterable[dict]) -> set[str]:
+    """Return IDs of ``stt_failed`` completed+scored sessions whose every
+    question has a completed, scored response (same rule as
+    ``_check_all_responses_graded``).
+
+    Reads ``questions`` and ``responses`` via ``_paged`` (ordered by ``id``)
+    in chunks of at most ``_ID_CHUNK`` (200) sessions. Any truncation after
+    ``SCAN_LIMIT`` (5,000 rows) marks the entire chunk as unrecovered (logged).
+    Any exception logs and returns an empty set so the grading source stays intact.
+    """
+    candidate_ids = sorted({
+        str(s["id"]) for s in sessions if s.get("id") and _is_recovery_candidate(s)
+    })
+    if not candidate_ids:
+        return set()
+    recovered: set[str] = set()
+    try:
+        for i in range(0, len(candidate_ids), _ID_CHUNK):
+            chunk = candidate_ids[i:i + _ID_CHUNK]
+            questions, more_q = _paged(
+                lambda c=chunk: supabase_admin.table("questions")
+                .select("id, session_id")
+                .in_("session_id", c)
+                .order("id"),
+            )
+            responses, more_r = _paged(
+                lambda c=chunk: supabase_admin.table("responses")
+                .select("id, session_id, question_id, grading_status, overall_band")
+                .in_("session_id", c)
+                .order("id"),
+            )
+            if more_q or more_r:
+                logger.warning(
+                    "incident inbox: speaking recovery read truncated for chunk of %d sessions "
+                    "(more_q=%s more_r=%s); treating chunk as unrecovered",
+                    len(chunk),
+                    more_q,
+                    more_r,
+                )
+                continue
+            q_by_session: dict[str, set[str]] = {}
+            for row in questions:
+                sid, qid = row.get("session_id"), row.get("id")
+                if sid and qid:
+                    q_by_session.setdefault(str(sid), set()).add(str(qid))
+            graded_by_session: dict[str, set[str]] = {}
+            for row in responses:
+                sid, qid = row.get("session_id"), row.get("question_id")
+                if (
+                    sid
+                    and qid
+                    and row.get("grading_status") == "completed"
+                    and row.get("overall_band") is not None
+                ):
+                    graded_by_session.setdefault(str(sid), set()).add(str(qid))
+            for sid in chunk:
+                question_ids = q_by_session.get(sid)
+                if not question_ids:
+                    continue
+                if question_ids <= graded_by_session.get(sid, set()):
+                    recovered.add(sid)
+    except Exception:
+        logger.exception("incident inbox: speaking recovery lookup failed; keeping all sessions open")
+        return set()
+    return recovered
 
 
 def _read_grading() -> tuple[dict, bool]:
@@ -99,7 +174,11 @@ def _read_grading() -> tuple[dict, bool]:
     owners = {str(s["id"]): s for s in _in_chunks("sessions", _SESSION_COLS, "id",
                                                     (r.get("session_id") for r in pending))}
     pairs = [(r, owners.get(str(r.get("session_id")), {})) for r in pending]
-    return grouping.group_grading(sessions.values(), pairs), more_a or more_b or more_c
+    recovered = _recovered_session_ids(sessions.values())
+    return (
+        grouping.group_grading(sessions.values(), pairs, recovered_session_ids=recovered),
+        more_a or more_b or more_c,
+    )
 
 
 def _read_feedback() -> tuple[dict, bool]:
@@ -177,6 +256,10 @@ def watermark(stored: Optional[dict]) -> Optional[datetime]:
     return _parse((stored or {}).get("last_seen_at"))
 
 
+def _active_times(group: Group) -> list[str]:
+    return group.unrecovered_times if group.recovered_count else (group.unrecovered_times or group.times)
+
+
 def effective_status(group: Optional[Group], stored: Optional[dict]) -> tuple[str, bool]:
     """(status, reopened) of a group, as described in the module docstring."""
     if not stored:
@@ -184,16 +267,17 @@ def effective_status(group: Optional[Group], stored: Optional[dict]) -> tuple[st
     status = stored.get("status") or "new"
     if status in ("resolved", "ignored") and group is not None:
         seen = watermark(stored)
-        last = _parse(group.last_at)
+        last_values = [t for t in (_parse(x) for x in _active_times(group)) if t]
+        last = max(last_values) if last_values else None
         if seen and last and last > seen:
             return "new", True
     return status, False
 
 
 def opened_at(group: Group, stored: Optional[dict], reopened: bool) -> Optional[datetime]:
-    """When the group's current open period began: its first record, or the
-    first record after it was closed when it reopened."""
-    times = [t for t in (_parse(x) for x in group.times) if t]
+    """When the group's current open period began: its first unrecovered record,
+    or the first unrecovered record after it was closed when it reopened."""
+    times = [t for t in (_parse(x) for x in _active_times(group)) if t]
     if reopened and stored:
         seen = watermark(stored)
         times = [t for t in times if seen is None or t > seen]

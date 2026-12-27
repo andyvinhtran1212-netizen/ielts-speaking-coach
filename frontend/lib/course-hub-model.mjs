@@ -68,11 +68,46 @@ export function normalizeCourse(value) {
   };
 }
 
+// What each `degraded` name empties in the answer. Granted courses and the
+// server's choice come with the learner's own grants (`online`). The catalogue is
+// a read of its own; `mergeCourse` leaves the owned courses out of it.
+const COURSE_PARTS = {
+  online: ['online', 'granted', 'selected'],
+  other_products: ['others'],
+  class: ['klass', 'hasClass'],
+  assigned_open: ['assignedOpen'],
+};
+
+/**
+ * Item 696: a quiet re-read laid over the page on screen, part by part. A part
+ * that failed this time keeps what is shown; every other part is the new one.
+ */
+export function mergeCourse(shown, fresh) {
+  const merged = { ...fresh, degraded: new Set(fresh.degraded) };
+  for (const [part, fields] of Object.entries(COURSE_PARTS)) {
+    if (!fresh.degraded.has(part) || shown.degraded.has(part)) continue;
+    for (const field of fields) merged[field] = shown[field];
+    merged.degraded.delete(part);
+  }
+  // A catalogue sent while the owned courses could not be read still lists them.
+  merged.others = merged.others.filter(({ slug }) => !merged.online.some((row) => row.slug === slug));
+  return merged;
+}
+
+/**
+ * FR-030: where the "Các khoá và bài học" card goes, on all three pages of the
+ * section. The nav item stays `/course`, so a class learner still lands on the
+ * assigned work from there.
+ */
+export const COURSES_TAB_HREF = '/course?view=all';
+
 /**
  * FR-035: a class learner with no online grant at all goes to the assigned
- * work, unless `?course=` names a course granted to them (D-681).
+ * work, unless `?course=` names a course granted to them (D-681) or the page
+ * was opened from its own card (`?view=all`).
  */
-export function shouldRedirectToAssigned(course, requested = null) {
+export function shouldRedirectToAssigned(course, requested = null, view = null) {
+  if (view === 'all') return false;
   if (requested && course.granted.some((row) => row.code === requested)) return false;
   return course.hasClass && course.online.length === 0
     && !course.degraded.has('online') && !course.degraded.has('class');
