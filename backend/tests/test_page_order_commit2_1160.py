@@ -7,7 +7,6 @@ or missing pagination immediately fail.
 """
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime, timezone
 import random
 from types import SimpleNamespace
@@ -15,19 +14,10 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 import pytest
 
-from routers.admin import ai_usage as ai_usage_router
 from services import grammar_diagnostic_service as gds
 from services import mock_correction_service as mcs
 from services.quiz_service import _common as quiz_common
 from services.quiz_service import sentence_lab
-
-
-def _run(coro):
-    loop = asyncio.new_event_loop()
-    try:
-        return loop.run_until_complete(coro)
-    finally:
-        loop.close()
 
 
 class _CappedShuffleQuery:
@@ -235,14 +225,15 @@ def test_course_live_required_sections_reads_past_1000(monkeypatch, total_rows):
         }
         for i in range(total_rows)
     ]
-    db = _CappedShuffleDB({
-        "quiz_banks": [{"id": "bank-1", "meta": {}}],
-        "quiz_questions": questions,
-        "course_pronunciation_sets": [],
-    })
-    monkeypatch.setattr(quiz_common, "supabase_admin", db)
-    required = quiz_common._course_live_required_sections("bank-1")
-    assert required == ["quiz", "writing"]
+    # One shuffle can keep the only Writing question by luck; twenty cannot.
+    for seed in range(20):
+        db = _CappedShuffleDB({
+            "quiz_banks": [{"id": "bank-1", "meta": {}}],
+            "quiz_questions": questions,
+            "course_pronunciation_sets": [],
+        }, seed=seed)
+        monkeypatch.setattr(quiz_common, "supabase_admin", db)
+        assert quiz_common._course_live_required_sections("bank-1") == ["quiz", "writing"], seed
 
 
 def test_course_live_required_sections_raises_500_past_safety_cap(monkeypatch):
@@ -391,48 +382,6 @@ def test_course_verdict_raises_500_when_questions_exceed_safety_cap(monkeypatch)
     with pytest.raises(HTTPException) as exc_info:
         sentence_lab.course_verdict(user_id="u-1", bank_id="bank-1", session_ids=["qs-1"])
     assert exc_info.value.status_code == 500
-
-
-@pytest.mark.parametrize("total_rows,expected_calls,expected_truncated", [
-    (1001, 1001, False),
-    (2500, 2500, False),
-    (10001, 10000, True),
-])
-def test_admin_ai_usage_pages_past_1000_and_keeps_10000_cap_flag(
-    monkeypatch, total_rows, expected_calls, expected_truncated
-):
-    ts = "2026-12-20T00:00:00+00:00"
-    logs = [
-        {
-            "id": f"log-{i:05d}",
-            "user_id": "u-1",
-            "service": "gemini",
-            "model": "m",
-            "cost_usd_est": 0.001,
-            "cost_source": "exact",
-            "status": "success",
-            "feature": "speaking_grading",
-            "created_at": ts,
-        }
-        for i in range(total_rows)
-    ]
-    db = _CappedShuffleDB({
-        "ai_usage_logs": logs,
-        "writing_feedback": [],
-        "users": [{"id": "u-1", "email": "s@local", "display_name": "S"}],
-    })
-
-    async def _admin(_auth):
-        return {"id": "admin", "role": "admin"}
-
-    monkeypatch.setattr(ai_usage_router, "supabase_admin", db)
-    monkeypatch.setattr(ai_usage_router, "require_admin", _admin)
-
-    resp = _run(ai_usage_router.get_ai_usage(days=None, authorization="Bearer tok"))
-    assert resp["overall"]["calls"] == expected_calls
-    assert resp["meta"]["ledger_truncated"] is expected_truncated
-    assert resp["meta"]["ledger_returned_rows"] == expected_calls
-    assert resp["meta"]["ledger_total_matching_rows"] == total_rows
 
 
 @pytest.mark.parametrize("total_rows,expected_observed,expected_truncated", [

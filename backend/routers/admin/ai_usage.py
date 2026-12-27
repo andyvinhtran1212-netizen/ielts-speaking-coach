@@ -5,7 +5,6 @@ package re-exports every name; tests patch ``routers.admin``, never this module
 (see __init__.py).
 """
 
-import asyncio
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Response
 from database import supabase_admin
@@ -25,31 +24,6 @@ from .access_codes import (  # noqa: E402
     _writing_feedback_service,
     _writing_feedback_supplemental_cost,
 )
-
-
-def _fetch_capped_with_count(build_query, *, cap: int = 10_000, page: int = 1000) -> tuple[list[dict], int | None]:
-    """Read up to ``cap`` newest rows across PostgREST pages, keeping page-1 exact count."""
-    rows: list[dict] = []
-    seen_ids: set[object] = set()
-    total_matching: int | None = None
-    start = 0
-    while len(rows) < cap:
-        request_size = min(page, cap - len(rows))
-        res = build_query().range(start, start + request_size - 1).execute()
-        if total_matching is None and isinstance(getattr(res, "count", None), int):
-            total_matching = res.count
-        batch = list(getattr(res, "data", None) or [])
-        for row in batch:
-            row_id = row.get("id") if isinstance(row, dict) else None
-            if row_id is not None:
-                if row_id in seen_ids:
-                    continue
-                seen_ids.add(row_id)
-            rows.append(row)
-        if len(batch) < request_size:
-            break
-        start += request_size
-    return rows, total_matching
 
 
 # ── GET /admin/ai-usage ────────────────────────────────────────────────────────
@@ -74,25 +48,24 @@ async def get_ai_usage(
     await require_admin(authorization)
 
     usage_columns = (
-        "id, user_id, service, model, input_tokens, output_tokens, thinking_tokens, "
+        "user_id, service, model, input_tokens, output_tokens, thinking_tokens, "
         "cache_read_tokens, cache_write_tokens, audio_seconds, text_chars, "
         "cost_usd_est, cost_source, status, error_code, feature, resource_type, resource_id, "
         "pricing_version, usage_event_id, created_at"
     )
     legacy_usage_columns = (
-        "id, user_id, service, model, input_tokens, output_tokens, "
+        "user_id, service, model, input_tokens, output_tokens, "
         "cache_read_tokens, cache_write_tokens, audio_seconds, text_chars, "
         "cost_usd_est, created_at"
     )
     cutoff = None
-    capped_limit = 10_000
 
     def _usage_query(columns: str):
         built = (
             supabase_admin.table("ai_usage_logs")
             .select(columns, count="exact")
             .order("created_at", desc=True)
-            .order("id", desc=True)
+            .limit(10_000)
         )
         return built.gte("created_at", cutoff) if cutoff else built
 
@@ -100,30 +73,26 @@ async def get_ai_usage(
         cutoff = (
             datetime.now(timezone.utc) - timedelta(days=days)
         ).isoformat()
+    query = _usage_query(usage_columns)
 
     ledger_schema_legacy = False
     try:
-        logs, total_matching = await asyncio.to_thread(
-            _fetch_capped_with_count,
-            lambda: _usage_query(usage_columns),
-            cap=capped_limit,
-        )
+        res = query.execute()
     except Exception as exc:
         if not ai_usage_logger.is_legacy_schema_error(exc):
             logger.error("[admin] AI usage load failed: %s", exc, exc_info=True)
             raise HTTPException(500, "Lỗi khi tải AI usage. Vui lòng thử lại.") from None
         try:
-            logs, total_matching = await asyncio.to_thread(
-                _fetch_capped_with_count,
-                lambda: _usage_query(legacy_usage_columns),
-                cap=capped_limit,
-            )
+            res = _usage_query(legacy_usage_columns).execute()
             ledger_schema_legacy = True
         except Exception as fallback_exc:
             logger.error("[admin] AI usage load failed: %s", exc, exc_info=exc)
             logger.error("[admin] AI usage legacy fallback failed: %s", fallback_exc, exc_info=True)
             raise HTTPException(500, "Lỗi khi tải AI usage. Vui lòng thử lại.") from None
 
+    logs = res.data or []
+    total_matching = res.count if isinstance(res.count, int) else None
+    capped_limit = 10_000
     ledger_returned_rows = len(logs)
     ledger_truncated = bool(
         total_matching is not None and total_matching > ledger_returned_rows
@@ -148,26 +117,23 @@ async def get_ai_usage(
         if created_at and (current is None or created_at < current):
             ledger_writing_first_seen[essay_id] = created_at
     try:
-        def _writing_query():
-            wq = (
-                # GV-1a SPEND-analytics exception: dashboard spend includes every
-                # feedback version; current-only would understate provider cost.
-                supabase_admin.table("writing_feedback")
-                .select("id, essay_id, model_used, tokens_input, tokens_output, "
-                        "cost_usd, grading_duration_ms, provenance, created_at", count="exact")
-                .order("created_at", desc=True)
-                .order("id", desc=True)
-            )
-            if days is not None:
-                wq = wq.gte("created_at", cutoff)
-            return wq
-
-        writing_rows, writing_source_total_rows = await asyncio.to_thread(
-            _fetch_capped_with_count,
-            _writing_query,
-            cap=capped_limit,
+        wq = (
+            # GV-1a SPEND-analytics exception: dashboard spend includes every
+            # feedback version; current-only would understate provider cost.
+            supabase_admin.table("writing_feedback")
+            .select("id, essay_id, model_used, tokens_input, tokens_output, "
+                    "cost_usd, grading_duration_ms, provenance, created_at", count="exact")
+            .order("created_at", desc=True)
+            .limit(capped_limit)
         )
+        if days is not None:
+            wq = wq.gte("created_at", cutoff)
+        writing_res = wq.execute()
+        writing_rows = writing_res.data or []
         writing_source_returned_rows = len(writing_rows)
+        writing_source_total_rows = (
+            writing_res.count if isinstance(writing_res.count, int) else None
+        )
         writing_source_truncated = bool(
             writing_source_total_rows is not None
             and writing_source_total_rows > writing_source_returned_rows
