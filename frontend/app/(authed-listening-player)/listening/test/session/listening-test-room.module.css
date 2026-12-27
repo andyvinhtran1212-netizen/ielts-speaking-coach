@@ -143,5 +143,8 @@
   align-content: start;
 }
 .stateActions { display: flex; flex-wrap: wrap; gap: var(--av2-space-4); margin-top: var(--av2-space-7); }
+/* Focused by script when it appears, so it needs no ring of its own. */
+.startNotice { margin: 0 0 var(--av2-space-5); }
+.startNotice:focus { outline: none; }
 /* The pre-start card stays the colour of the test paper in the dark site theme. */
 .screen :global(.ft-prestart) { color: var(--exam-text-primary); }
