@@ -991,30 +991,28 @@ def set_retest_flags_for_sitting(
     return response.data[0]
 
 
-def _writing_pending_tasks(
+def _essay_can_skip(essay: dict, mock_exam_service) -> bool:
+    """True only when a promoted essay matches `skip_mock_writing_grading`'s
+    eligibility: still 'pending', not already skipped, and below the minimum
+    word count per `writing_meets_min_words` (reused, never duplicated)."""
+    return (
+        bool(essay)
+        and essay.get("status") == "pending"
+        and not essay.get("grading_skipped_at")
+        and not mock_exam_service.writing_meets_min_words(essay)
+    )
+
+
+def _writing_pending_details(
     sitting_id: UUID | str,
     *,
     sitting: Optional[dict] = None,
     exam: Optional[dict] = None,
     essay_by_id: Optional[dict] = None,
     writing_labels: Optional[dict[str, str]] = None,
-) -> list[str]:
-    """Labels of Writing tasks that BLOCK release — a promoted essay not yet in
-    'reviewed'/'delivered'. On release only a 'reviewed' essay is delivered
-    (deliver_reviewed_essay), so publishing while an essay is still
-    pending/grading/graded would give the student a Writing band with NO
-    deliverable feedback. Returns [] when Writing isn't part of this sitting or
-    every promoted essay is ready. Only STAMPED essays are checked — an
-    unanswered Writing task (no essay id) has nothing to deliver and never
-    blocks.
-
-    A sitting flagged `needs_retest` is exempt: its Writing is intentionally
-    left ungraded (bulk-grade skips needs_retest sittings), and the admin must
-    still be able to publish the retest decision — so it never blocks.
-
-    An essay the admin explicitly SKIPPED (grading_skipped_at set, mig 156 — the
-    "too short, don't grade" decision) also counts as resolved: it will never
-    reach 'reviewed', but the admin already ruled on it, so it must not block."""
+) -> list[dict]:
+    """Structured details of promoted Writing tasks that BLOCK release/finalize:
+    each item is {"label": str, "essay_id": str, "can_skip": bool}."""
     from services import mock_exam_service  # local import avoids import-order coupling
 
     if sitting is None:
@@ -1042,7 +1040,7 @@ def _writing_pending_tasks(
         return []
     if essay_by_id is None:
         rows = supabase_admin.table("writing_essays").select(
-            "id, status, grading_skipped_at",
+            "id, status, grading_skipped_at, task_type, essay_text, word_count",
         ).in_("id", ids).execute().data or []
         by_id = {str(r["id"]): r for r in rows if r.get("id") is not None}
     else:
@@ -1053,14 +1051,54 @@ def _writing_pending_tasks(
         else mock_exam_service.exam_writing_labels(exam)
     )
 
-    def _ready(eid) -> bool:
-        e = by_id.get(str(eid)) or {}
-        return e.get("status") in _WRITING_RELEASABLE or bool(e.get("grading_skipped_at"))
+    out: list[dict] = []
+    for slot, fallback, eid in tasks:
+        if not eid:
+            continue
+        essay = by_id.get(str(eid)) or {}
+        if essay.get("status") in _WRITING_RELEASABLE or bool(essay.get("grading_skipped_at")):
+            continue
+        out.append({
+            "label": labels.get(slot) or fallback,
+            "essay_id": str(eid),
+            "can_skip": _essay_can_skip(essay, mock_exam_service),
+        })
+    return out
 
+
+def _writing_pending_tasks(
+    sitting_id: UUID | str,
+    *,
+    sitting: Optional[dict] = None,
+    exam: Optional[dict] = None,
+    essay_by_id: Optional[dict] = None,
+    writing_labels: Optional[dict[str, str]] = None,
+) -> list[str]:
+    """Labels of Writing tasks that BLOCK release — a promoted essay not yet in
+    'reviewed'/'delivered'. On release only a 'reviewed' essay is delivered
+    (deliver_reviewed_essay), so publishing while an essay is still
+    pending/grading/graded would give the student a Writing band with NO
+    deliverable feedback. Returns [] when Writing isn't part of this sitting or
+    every promoted essay is ready. Only STAMPED essays are checked — an
+    unanswered Writing task (no essay id) has nothing to deliver and never
+    blocks.
+
+    A sitting flagged `needs_retest` is exempt: its Writing is intentionally
+    left ungraded (bulk-grade skips needs_retest sittings), and the admin must
+    still be able to publish the retest decision — so it never blocks.
+
+    An essay the admin explicitly SKIPPED (grading_skipped_at set, mig 156 — the
+    "too short, don't grade" decision) also counts as resolved: it will never
+    reach 'reviewed', but the admin already ruled on it, so it must not block."""
     return [
-        labels.get(slot) or fallback
-        for slot, fallback, eid in tasks
-        if eid and not _ready(eid)
+        item["label"]
+        for item in _writing_pending_details(
+            sitting_id,
+            sitting=sitting,
+            exam=exam,
+            essay_by_id=essay_by_id,
+            writing_labels=writing_labels,
+        )
     ]
 
 
@@ -1071,14 +1109,14 @@ def _writing_unfinished_tasks(
     exam: Optional[dict] = None,
     essay_by_id: Optional[dict] = None,
     writing_labels: Optional[dict[str, str]] = None,
-) -> dict[str, list[str]]:
-    """Shared unfinished-Writing check wrapping `_writing_pending_tasks` (1248):
-    - `unreviewed`: promoted essays not yet 'reviewed'/'delivered' and not
-      explicitly skipped (`grading_skipped_at`), including 'pending', 'grading',
-      'graded', and 'failed'.
-    - `unpromoted`: tasks configured on the exam where `writing_submission` has
-      non-blank text, yet no essay row id is stamped yet. Blank tasks are
-      ignored.
+) -> dict[str, list]:
+    """Shared unfinished-Writing check wrapping `_writing_pending_details` (1248/1252):
+    - `unreviewed`: labels of promoted essays not yet 'reviewed'/'delivered' and
+      not explicitly skipped (`grading_skipped_at`).
+    - `unpromoted`: labels of tasks configured on the exam where
+      `writing_submission` has non-blank text, yet no essay row id is stamped yet.
+    - `pending_items`: structured dicts `{label, essay_id, can_skip}` combining
+      `unreviewed` details and `unpromoted` entries (`essay_id=None, can_skip=False`).
 
     Exempts retakes without Writing, exams without Writing, `needs_retest`, and
     `writing_not_applicable_at`. Labels come from `_writing_labels` (via
@@ -1091,35 +1129,37 @@ def _writing_unfinished_tasks(
             "essay_task1_id, essay_task2_id, writing_submission, needs_retest",
         ).eq("id", str(sitting_id)).limit(1).execute()
         if not row.data:
-            return {"unreviewed": [], "unpromoted": []}
+            return {"unreviewed": [], "unpromoted": [], "pending_items": []}
         sitting = row.data[0]
     if exam is None:
         e_row = supabase_admin.table("mock_exams").select(
             _REQUIRED_SKILLS_EXAM_COLS,
         ).eq("id", str(sitting["mock_exam_id"])).limit(1).execute()
         if not e_row.data:
-            return {"unreviewed": [], "unpromoted": []}
+            return {"unreviewed": [], "unpromoted": [], "pending_items": []}
         exam = e_row.data[0]
     if "writing" not in _required_skills_for(exam, sitting):
-        return {"unreviewed": [], "unpromoted": []}
+        return {"unreviewed": [], "unpromoted": [], "pending_items": []}
     if sitting.get("needs_retest"):
-        return {"unreviewed": [], "unpromoted": []}
+        return {"unreviewed": [], "unpromoted": [], "pending_items": []}
 
     labels = (
         writing_labels
         if writing_labels is not None
         else mock_exam_service.exam_writing_labels(exam)
     )
-    unreviewed = _writing_pending_tasks(
+    unreviewed_details = _writing_pending_details(
         sitting_id,
         sitting=sitting,
         exam=exam,
         essay_by_id=essay_by_id,
         writing_labels=labels,
     )
+    unreviewed = [item["label"] for item in unreviewed_details]
     tasks_set = set(mock_exam_service.writing_tasks_set(exam))
     ws = sitting.get("writing_submission") if isinstance(sitting.get("writing_submission"), dict) else {}
     unpromoted: list[str] = []
+    unpromoted_details: list[dict] = []
     for slot, fallback, id_col in (
         ("task1", "Task 1", "essay_task1_id"),
         ("task2", "Task 2", "essay_task2_id"),
@@ -1129,8 +1169,14 @@ def _writing_unfinished_tasks(
         blob = ws.get(slot) if isinstance(ws.get(slot), dict) else {}
         raw_text = blob.get("text")
         if isinstance(raw_text, str) and raw_text.strip():
-            unpromoted.append(labels.get(slot) or fallback)
-    return {"unreviewed": unreviewed, "unpromoted": unpromoted}
+            lbl = labels.get(slot) or fallback
+            unpromoted.append(lbl)
+            unpromoted_details.append({"label": lbl, "essay_id": None, "can_skip": False})
+    return {
+        "unreviewed": unreviewed,
+        "unpromoted": unpromoted,
+        "pending_items": [*unreviewed_details, *unpromoted_details],
+    }
 
 
 def release_results(
@@ -1187,10 +1233,22 @@ def release_results(
         has_writing_band = (review.get("final_bands") or {}).get("writing") is not None
         pending = _writing_pending_tasks(review["sitting_id"]) if has_writing_band else []
         if pending:
+            hint = ""
+            try:
+                details = _writing_pending_details(review["sitting_id"])
+                if any(item.get("can_skip") for item in details):
+                    hint = " Bài dưới số từ tối thiểu thì có thể bấm Bỏ qua chấm."
+            except Exception:  # noqa: BLE001 — advisory hint must never weaken the gate
+                logger.warning(
+                    "[mock-review] release skip hint read failed sitting=%s",
+                    review["sitting_id"],
+                    exc_info=True,
+                )
             raise ConflictError(
                 "Chưa thể công bố: bài Writing chưa được chấm & duyệt ("
                 + ", ".join(pending)
                 + "). Hãy chấm từng bài rồi bấm 'Lưu & duyệt' trước khi công bố."
+                + hint
             )
 
     response = supabase_admin.table("mock_exam_reviews").update({
@@ -1751,7 +1809,7 @@ def _build_roster(
         try:
             if essay_ids:
                 essay_rows = supabase_admin.table("writing_essays").select(
-                    "id, status, grading_skipped_at",
+                    "id, status, grading_skipped_at, task_type, essay_text, word_count",
                 ).in_("id", essay_ids).execute().data or []
                 essay_by_id = {str(r["id"]): r for r in essay_rows if r.get("id") is not None}
             else:
@@ -1808,7 +1866,7 @@ def _build_roster(
                     {"listening": _la.get("status"), "reading": _ra.get("status")},
                 ) is None
             )
-        _writing_pending: Optional[list[str]] = None
+        _writing_pending: Optional[list[dict]] = None
         if exam is not None and essay_by_id is not None:
             try:
                 _unf = _writing_unfinished_tasks(
@@ -1818,7 +1876,7 @@ def _build_roster(
                     essay_by_id=essay_by_id,
                     writing_labels=roster_labels,
                 )
-                _writing_pending = [*_unf["unreviewed"], *_unf["unpromoted"]]
+                _writing_pending = _unf["pending_items"]
             except Exception:  # noqa: BLE001 — fail-safe null keeps roster loading
                 logger.warning("[mock-review] roster writing pending check failed sitting=%s", s.get("id"), exc_info=True)
                 _writing_pending = None

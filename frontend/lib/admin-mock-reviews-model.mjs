@@ -131,12 +131,29 @@ export function formatWritingText(row, labels = null) {
   return [counts, score].filter(Boolean).join(' · ') || '—';
 }
 
-// 1248 (D-1640): unfinished Writing task labels for release warning. Absent
-// (older backend), null (read failed), or malformed → null (unknown).
+// 1248/1252 (D-1640 / D-1648): unfinished Writing task items for release warning
+// and inline skip-grading. Accepts both `{label, essay_id, can_skip}` objects
+// and legacy string labels (defaulting `essayId: null, canSkip: false`).
+// Absent (older backend), null (read failed), or malformed → null (unknown).
 function writingPendingList(raw) {
   if (!Array.isArray(raw)) return null;
-  const labels = raw.map((item) => (typeof item === 'string' ? item.trim() : '')).filter(Boolean);
-  return labels.length === raw.length ? labels : null;
+  const out = [];
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      const label = item.trim();
+      if (!label) return null;
+      out.push({ label, essayId: null, canSkip: false });
+      continue;
+    }
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const label = TEXT(item.label);
+    if (!label) return null;
+    const hasEssayId = item.essay_id !== undefined && item.essay_id !== null;
+    const essayId = hasEssayId ? nullableId(item.essay_id) : null;
+    if (hasEssayId && !essayId) return null;
+    out.push({ label, essayId, canSkip: Boolean(essayId) && item.can_skip === true });
+  }
+  return out;
 }
 
 export function normalizeReviewRoster(raw) {
@@ -540,14 +557,22 @@ export function hasSubmittedWritingWithBlankFinalBand(row) {
 }
 
 /**
- * @param {readonly { sittingId: string; studentName?: string | null; writingNotApplicable?: boolean; writing?: { band?: number | null; bandIsFinal?: boolean }; writingPending?: string[] | null }[]} rows
+ * @typedef {{ label: string; essayId: string | null; canSkip: boolean }} WritingPendingItem
+ * @typedef {{ sittingId: string; studentName: string; label: string; essayId: string }} SkippableEssayTarget
+ * @typedef {{ sittingId: string; name: string; items: WritingPendingItem[] }} ReleasePendingEntry
+ */
+
+/**
+ * @param {readonly { sittingId: string; studentName?: string | null; writingNotApplicable?: boolean; writing?: { band?: number | null; bandIsFinal?: boolean }; writingPending?: (string | WritingPendingItem)[] | null }[]} rows
  * @param {readonly string[]} targetIds
- * @returns {{ unreviewed: string[]; blankWithDraft: string[]; unknown: boolean }}
+ * @returns {{ unreviewed: string[]; pendingEntries: ReleasePendingEntry[]; blankWithDraft: string[]; unknown: boolean }}
  */
 export function buildReleaseWritingWarning(rows, targetIds) {
   const byId = new Map((Array.isArray(rows) ? rows : []).map((row) => [row.sittingId, row]));
   /** @type {string[]} */
   const unreviewed = [];
+  /** @type {ReleasePendingEntry[]} */
+  const pendingEntries = [];
   /** @type {string[]} */
   const blankWithDraft = [];
   let unknown = false;
@@ -561,13 +586,43 @@ export function buildReleaseWritingWarning(rows, targetIds) {
     if (row.writingPending === null || row.writingPending === undefined) {
       unknown = true;
     } else if (row.writingPending.length > 0) {
-      unreviewed.push(`${label} (${row.writingPending.join(', ')})`);
+      const items = row.writingPending.map((item) => (
+        typeof item === 'string'
+          ? { label: item, essayId: null, canSkip: false }
+          : { label: item.label, essayId: item.essayId ?? null, canSkip: Boolean(item.essayId) && item.canSkip === true }
+      ));
+      unreviewed.push(`${label} (${items.map((item) => item.label).join(', ')})`);
+      pendingEntries.push({ sittingId: id, name: label, items });
     }
     if (!row.writingNotApplicable && row.writing && row.writing.band != null && !row.writing.bandIsFinal) {
       blankWithDraft.push(label);
     }
   }
-  return { unreviewed, blankWithDraft, unknown };
+  return { unreviewed, pendingEntries, blankWithDraft, unknown };
+}
+
+/**
+ * Collect unique skippable essays from release/skip pending entries.
+ * @param {readonly ReleasePendingEntry[]} entries
+ * @returns {SkippableEssayTarget[]}
+ */
+export function collectSkippableEssays(entries) {
+  /** @type {SkippableEssayTarget[]} */
+  const out = [];
+  const seen = new Set();
+  for (const entry of entries || []) {
+    for (const item of entry.items || []) {
+      if (!item.canSkip || !item.essayId || seen.has(item.essayId)) continue;
+      seen.add(item.essayId);
+      out.push({
+        sittingId: entry.sittingId,
+        studentName: entry.name,
+        label: item.label,
+        essayId: item.essayId,
+      });
+    }
+  }
+  return out;
 }
 
 export const MOCK_REVIEW_SKILLS = SKILLS;
