@@ -58,7 +58,7 @@ function StackList({ stacks, onDelete }: { stacks: Stack[]; onDelete?: (stack: S
             <p className={styles.note}>{stack.card_count == null ? 'Chưa đọc được số thẻ' : stack.card_count ? `${stack.card_count} thẻ` : 'Chưa có thẻ nào'}</p>
           </div>
           <p className={styles.stackActions}>
-            {onDelete ? <Button variant="text" aria-label={`Xoá nhóm ${stack.name}`} onClick={() => onDelete(stack)}>Xoá</Button> : null}
+            {onDelete ? <Button className={styles.stackDelete} variant="text" aria-label={`Xoá nhóm ${stack.name}`} onClick={() => onDelete(stack)}>Xoá</Button> : null}
             {stack.card_count == null || stack.card_count > 0 ? <Button variant="secondary" href={studyHref(stack.id)} aria-label={`Ôn thẻ: ${stack.name}`}>Ôn thẻ</Button> : null}
           </p>
         </li>
