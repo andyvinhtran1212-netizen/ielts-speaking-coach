@@ -5207,11 +5207,23 @@ def test_retake_reaper_batches_orphan_check_and_counts_only_collected(fake_db, s
     })
 
     real_table = fake_db.table
-    attempt_lookups = []
+    orphan_lookups = []
+    void_sweep_lookups = []
     def counted_table(name):
+        query = real_table(name)
         if name == "reading_test_attempts":
-            attempt_lookups.append(name)
-        return real_table(name)
+            real_is = query.is_
+            def tracked_is(field, value):
+                if field == "sitting_id" and value == "null":
+                    # Distinguish the orphan check (sitting_id IS NULL) from the
+                    # 1129 void-attempt sweep (sitting_id IS NOT NULL).
+                    if query._negate_next:
+                        void_sweep_lookups.append(name)
+                    else:
+                        orphan_lookups.append(name)
+                return real_is(field, value)
+            query.is_ = tracked_is
+        return query
     fake_db.table = counted_table
     try:
         out = svc.reap_expired_retake_sittings(grace_seconds=0)
@@ -5219,7 +5231,8 @@ def test_retake_reaper_batches_orphan_check_and_counts_only_collected(fake_db, s
         fake_db.table = real_table
 
     assert out["collected"] == 1
-    assert len(attempt_lookups) == 1
+    assert len(orphan_lookups) == 1
+    assert len(void_sweep_lookups) == 1
     assert svc.get_sitting(orphan_sitting["id"]).get("reading_submitted_at") is None
     assert svc.get_sitting(blank_sitting["id"])["reading_submitted_at"] is not None
 

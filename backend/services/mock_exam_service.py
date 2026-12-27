@@ -3161,6 +3161,29 @@ def admin_list_sittings(exam_id: str) -> list[dict]:
     return resp.data or []
 
 
+_LR_ATTEMPT_TABLES = ("reading_test_attempts", "listening_test_attempts")
+
+
+def _abandon_in_progress_attempts_for_sitting(sitting_id: str) -> None:
+    """Close any in-progress L/R attempts linked to a voided sitting.
+
+    Filters by `sitting_id` (not the sitting's `*_attempt_id` pointer) so an
+    attempt created before attach landed is closed too. Never touches submitted
+    rows; failures are logged so the 60s reaper closes leftovers.
+    """
+    sid = str(sitting_id)
+    for table in _LR_ATTEMPT_TABLES:
+        try:
+            supabase_admin.table(table).update({
+                "status": "abandoned",
+            }).eq("sitting_id", sid).eq("status", "in_progress").execute()
+        except Exception:  # noqa: BLE001 — sitting is already void; reaper closes leftovers
+            logger.exception(
+                "[mock-exam] void: attempt abandon failed table=%s sitting=%s",
+                table, sid,
+            )
+
+
 def void_sitting(sitting_id: str, admin_id: str, reason: str = "") -> dict:
     """Admin voids a sitting (tech failure / retake). Keeps the row for audit.
 
@@ -3217,6 +3240,11 @@ def void_sitting(sitting_id: str, admin_id: str, reason: str = "") -> dict:
         ).execute()
     except Exception:  # noqa: BLE001 — the sitting is already void; log and move on
         logger.exception("[mock-exam] void: review cancel failed sitting=%s", sitting_id)
+    # 1129 / D-1464: fn_void_sitting only flips the sitting row, leaving any
+    # in_progress L/R attempt blocking the shared paper policy as
+    # `ambiguous_orphan` for up to 24h. Close them AFTER void succeeds so a
+    # refused void never disrupts an active student.
+    _abandon_in_progress_attempts_for_sitting(sitting_id)
     logger.info("[mock-exam] sitting=%s VOIDED by admin=%s", sitting_id, admin_id)
     return voided
 
@@ -4617,6 +4645,100 @@ def reconcile_stalled_sittings(exam_id: Optional[str] = None) -> dict:
     return {"repaired": repaired}
 
 
+def close_attempts_of_voided_sittings() -> dict:
+    """Close live in-progress L/R attempts whose linked mock sitting is voided.
+
+    Runs from the 60s reaper (`reap_expired_retake_sittings._done`). Handles
+    attempts left open when `void_sitting` failed to close them, attempts from
+    voids before this fix, and attempts opened concurrently with a void.
+    """
+    now = _now()
+    closed = 0
+    read_failed = False
+
+    for table in _LR_ATTEMPT_TABLES:
+        try:
+            rows = _paged(
+                lambda t=table: supabase_admin.table(t)
+                .select("id, sitting_id, resume_expires_at")
+                .eq("status", "in_progress")
+                .not_.is_("sitting_id", "null")
+                .order("id")
+            )
+        except Exception:  # noqa: BLE001 — one table must not block the other
+            logger.exception(
+                "[mock-exam] void-attempt-reaper: lookup failed table=%s", table,
+            )
+            read_failed = True
+            continue
+
+        candidates: list[dict] = []
+        sitting_ids: set[str] = set()
+        for row in rows:
+            sid = row.get("sitting_id")
+            if not sid:
+                continue
+            expires_at = _parse_ts(row.get("resume_expires_at"))
+            if expires_at is not None and expires_at <= now:
+                continue
+            candidates.append(row)
+            sitting_ids.add(str(sid))
+
+        if not sitting_ids:
+            continue
+
+        voided_ids: set[str] = set()
+        id_list = sorted(sitting_ids)
+        try:
+            for i in range(0, len(id_list), _ID_CHUNK):
+                chunk = id_list[i:i + _ID_CHUNK]
+                resp = (
+                    supabase_admin.table("mock_exam_sittings")
+                    .select("id")
+                    .eq("status", "void")
+                    .in_("id", chunk)
+                    .execute()
+                )
+                for srow in resp.data or []:
+                    if srow.get("id") is not None:
+                        voided_ids.add(str(srow["id"]))
+        except Exception:  # noqa: BLE001 — one table must not block the other
+            logger.exception(
+                "[mock-exam] void-attempt-reaper: sitting lookup failed table=%s", table,
+            )
+            read_failed = True
+            continue
+
+        if not voided_ids:
+            continue
+
+        for row in candidates:
+            if str(row.get("sitting_id")) not in voided_ids:
+                continue
+            try:
+                updated = (
+                    supabase_admin.table(table)
+                    .update({"status": "abandoned"})
+                    .eq("id", str(row["id"]))
+                    .eq("status", "in_progress")
+                    .execute()
+                )
+                if updated.data:
+                    closed += 1
+            except Exception:  # noqa: BLE001 — one row must not stop the sweep
+                logger.exception(
+                    "[mock-exam] void-attempt-reaper: abandon failed table=%s attempt=%s sitting=%s",
+                    table, row.get("id"), row.get("sitting_id"),
+                )
+
+    if closed:
+        logger.info("[mock-exam] void-attempt-reaper: closed %d attempt(s)", closed)
+    summary: dict = {"closed": closed}
+    if read_failed:
+        summary["read_failed"] = True
+    return summary
+
+
 def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
     """Server-side backstop for retake self-timing (no invigilator). For each
     pre-review retake sitting: collect any STARTED section whose per-sitting
@@ -4634,6 +4756,10 @@ def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
             resume_stalled_collections()
         except Exception:  # noqa: BLE001 — janitor must never break the tick
             logger.exception("[mock-exam] resume_stalled_collections raised unexpectedly")
+        try:
+            close_attempts_of_voided_sittings()
+        except Exception:  # noqa: BLE001 — void-attempt cleanup must not block the reaper
+            logger.exception("[retake-reaper] close_attempts_of_voided_sittings failed")
         reconcile_stalled_sittings()
         # ...and free the seats held by rows that will never progress, so the
         # admin console stops listing phantom "registered" students and nobody
