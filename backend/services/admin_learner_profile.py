@@ -36,6 +36,8 @@ from services.admin_learner_directory import Person, goals_conflict
 
 logger = logging.getLogger(__name__)
 
+_UNREAD = object()
+
 VN = study_day.VN_TZ
 WEEKS = 8
 _PAGE = 1000
@@ -90,13 +92,20 @@ def _iso(value: Any) -> Optional[str]:
 
 def alerts(person: Person, thresholds: Optional[dict], *, now: datetime,
            failed_sources: Optional[list[str]] = None,
-           hide_test: bool = False) -> dict[str, Any]:
+           hide_test: bool = False,
+           history: Any = _UNREAD) -> dict[str, Any]:
     """Raises when the thresholds or the class work cannot be read: an
     unchecked learner is never shown as "Không có cảnh báo"."""
     if thresholds is None:
         raise RuntimeError("thresholds unavailable")
-    result = learner_attention.compute([person.attention_input()], thresholds, now=now, hide_test=hide_test,
-                                       include_commerce=True)
+    result = learner_attention.compute(
+        [person.attention_input()],
+        thresholds,
+        now=now,
+        history=learner_attention._UNREAD if history is _UNREAD else history,
+        hide_test=hide_test,
+        include_commerce=True,
+    )
     if result.unread:
         raise RuntimeError("attention sources unread: " + ",".join(result.unread))
     if failed_sources is not None:
@@ -351,7 +360,7 @@ def continuity(person: Person, *, now: datetime) -> dict[str, Any]:
 
 # ── 4 · Assigned work ──────────────────────────────────────────────────────
 
-def assigned(person: Person, *, now: datetime) -> dict[str, Any]:
+def assigned(person: Person, *, now: datetime, work: Any = _UNREAD) -> dict[str, Any]:
     """Class work over :func:`learner_attention.class_work` (the same rows and
     hand-in rule as the attention status). The three counts are over work
     whose deadline has passed; ``open`` is work not yet due and not handed
@@ -359,8 +368,15 @@ def assigned(person: Person, *, now: datetime) -> dict[str, Any]:
     on_time = late = missing = undecided = 0
     open_rows: list[dict] = []
     overdue: list[dict] = []
-    rows = learner_attention.class_work([person.student_id], now).get(person.student_id, []) \
-        if person.student_id else []
+    if person.student_id:
+        if work is _UNREAD:
+            rows = learner_attention.class_work([person.student_id], now).get(person.student_id, [])
+        elif work is None:
+            raise RuntimeError("class work unavailable")
+        else:
+            rows = work.get(person.student_id, [])
+    else:
+        rows = []
     for it in rows:
         due, submitted = it["due_at"], it["submitted_at"]
         row = {"assignment_id": it["assignment_id"], "title": it["title"], "due_at": _iso(due)}

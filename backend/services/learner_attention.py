@@ -348,13 +348,11 @@ def class_work(student_ids: Iterable[str], now: datetime,
     return out
 
 
-def assignment_history(student_ids: Iterable[str], now: datetime,
-                       cohort_ids: Optional[frozenset[str]] = None,
-                       *, timings: Any = None, metric_prefix: str = "cw") -> dict[str, AssignmentHistory]:
-    """The deadline-passed rows of :func:`class_work`, per student, newest
-    deadline first. An unconfirmed row is left out and marks the history
-    undecided."""
-    work = class_work(student_ids, now, cohort_ids, timings=timings, metric_prefix=metric_prefix)
+def history_from_class_work(
+    work: dict[str, list[dict[str, Any]]],
+    now: datetime,
+) -> dict[str, AssignmentHistory]:
+    """Build per-student :class:`AssignmentHistory` from a :func:`class_work` result."""
     out = {sid: AssignmentHistory() for sid in work}
     for sid, rows in work.items():
         for row in rows:
@@ -372,6 +370,16 @@ def assignment_history(student_ids: Iterable[str], now: datetime,
             })
         out[sid].past_due.sort(key=lambda r: r["due_at"], reverse=True)
     return out
+
+
+def assignment_history(student_ids: Iterable[str], now: datetime,
+                       cohort_ids: Optional[frozenset[str]] = None,
+                       *, timings: Any = None, metric_prefix: str = "cw") -> dict[str, AssignmentHistory]:
+    """The deadline-passed rows of :func:`class_work`, per student, newest
+    deadline first. An unconfirmed row is left out and marks the history
+    undecided."""
+    work = class_work(student_ids, now, cohort_ids, timings=timings, metric_prefix=metric_prefix)
+    return history_from_class_work(work, now)
 
 
 def _late_streak(history: AssignmentHistory) -> int:
