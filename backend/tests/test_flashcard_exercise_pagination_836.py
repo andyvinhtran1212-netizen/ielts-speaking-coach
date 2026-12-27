@@ -295,12 +295,9 @@ def test_start_d1_session_excludes_archived_vocab_when_over_200_ids(monkeypatch)
     async def _fake_user(_auth):
         return {"id": "user-836"}
 
-    async def _noop():
-        return None
-
     monkeypatch.setattr(ex, "get_supabase_user", _fake_user)
     monkeypatch.setattr(ex, "_require_d1_enabled", lambda _uid: None)
-    monkeypatch.setattr(ex, "ablock_new_work", _noop)
+    monkeypatch.setattr(ex, "block_new_work", lambda: None)
     monkeypatch.setattr(ex, "_user_sb", lambda _tok: sb)
     monkeypatch.setattr(ex, "_service_sb", lambda: sb)
     monkeypatch.setattr(ex.rate_limit, "enforce_exercise_session_capacity", lambda **_kw: None)
@@ -337,12 +334,9 @@ def test_d1_attempts_over_1000_do_not_reappear_and_db_error_returns_500(monkeypa
     async def _fake_user(_auth):
         return {"id": "user-836"}
 
-    async def _noop():
-        return None
-
     monkeypatch.setattr(ex, "get_supabase_user", _fake_user)
     monkeypatch.setattr(ex, "_require_d1_enabled", lambda _uid: None)
-    monkeypatch.setattr(ex, "ablock_new_work", _noop)
+    monkeypatch.setattr(ex, "block_new_work", lambda: None)
     monkeypatch.setattr(ex.rate_limit, "enforce_exercise_session_capacity", lambda **_kw: None)
     monkeypatch.setattr(ex, "_safe_event", lambda *_a, **_kw: None)
 
