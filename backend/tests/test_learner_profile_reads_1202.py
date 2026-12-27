@@ -24,7 +24,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
@@ -484,3 +484,93 @@ def test_class_work_default_remains_sequential_and_four_profile_shapes(monkeypat
     _patch_all(monkeypatch, long_rec)
     long_out = asyncio.run(profile_router.get_learner_overview(f"u-{U_LAN}", "Bearer admin"))
     assert long_out["continuity"]["streak_days"] >= 60
+
+
+class _RunsAtOnce(Executor):
+    def submit(self, fn, *args, **kwargs):
+        done: Future = Future()
+        done.set_running_or_notify_cancel()
+        try:
+            done.set_result(fn(*args, **kwargs))
+        except Exception as exc:
+            done.set_exception(exc)
+        return done
+
+
+class _NeverStarts(Executor):
+    def submit(self, fn, *args, **kwargs):
+        return Future()
+
+
+class _ShutDown(Executor):
+    def submit(self, fn, *args, **kwargs):
+        raise RuntimeError("cannot schedule new futures after shutdown")
+
+
+@pytest.mark.parametrize("table, block, band", [
+    ("writing_essays", "writing", "writing"),
+    ("sessions", "speaking", "speaking"),
+    ("learner_care_notes", "care_notes", None),
+    ("student_cohort_memberships", "cohorts", None),
+])
+@pytest.mark.parametrize("pool", [_RunsAtOnce, _NeverStarts, _ShutDown])
+def test_summary_names_the_leaf_read_that_failed(monkeypatch, pool, table, block, band):
+    """Band-drop off, so only the pooled leaf read itself can report the failure.
+    Each pool pins one way the read is collected; a real pool picks one by timing."""
+    rec = _make_full_db(delay_sec=0.0)
+    _patch_all(monkeypatch, rec)
+    monkeypatch.setattr(learner_read_pool, "get_pool", pool)
+    person = directory.Person(user={"id": U_LAN}, student={"id": S_LAN, "full_name": "Lan"})
+    thresholds = {**DEFAULTS, "band_drop_tenths": None}
+    # Clean run first: the block is not reported when nothing fails.
+    _summary, clean = directory.summary(person, thresholds, now=NOW)
+    assert block not in clean
+    rec.fail_tables[table] = RuntimeError("down")
+    summary, failed = directory.summary(person, thresholds, now=NOW)
+    assert block in failed
+    if band:
+        assert summary["recent_bands"][band] is None
+    if block == "cohorts":
+        assert summary["cohorts"] is None
+
+
+def test_teacher_summary_never_reads_practice_bands_or_care_notes(monkeypatch):
+    rec = _make_full_db(delay_sec=0.0)
+    _patch_all(monkeypatch, rec)
+    person = directory.Person(user={"id": U_LAN}, student={"id": S_LAN, "full_name": "Lan"})
+    with ThreadPoolExecutor(max_workers=4) as pool:   # closing it waits for every read it was given
+        monkeypatch.setattr(learner_read_pool, "get_pool", lambda: pool)
+        directory.summary(person, dict(DEFAULTS), now=NOW, cohort_ids=frozenset({C_A}))
+    assert {"writing_essays", "learner_care_notes"}.isdisjoint({e.table for e in rec.events})
+
+
+@pytest.mark.parametrize("table, column", [("quiz_sessions", "ended_at"), ("course_writing_submissions", "created_at")])
+def test_parallel_lesson_work_uses_either_source(monkeypatch, table, column):
+    """Work in only one of the two sources leaves the lesson undecided, as in
+    the sequential read; the other one being empty does not hide it."""
+    rec = _make_full_db(delay_sec=0.0)
+    rows = rec._inner.rows
+    rows["quiz_sessions"], rows["course_writing_submissions"] = [], []
+    rows[table] = [{"id": "w", "user_id": U_LAN, "class_assignment_item_id": "i-course-unc", column: _ago(days=6)}]
+    _patch_all(monkeypatch, rec)
+    parallel = learner_attention.class_work([S_LAN], NOW, parallel=True)
+    assert parallel == learner_attention.class_work([S_LAN], NOW)
+    assert next(r for r in parallel[S_LAN] if r["assignment_id"] == "a-course-unc")["unconfirmed"] is True
+
+
+def test_pool_threads_use_their_own_client_not_the_shared_one(monkeypatch):
+    import database
+
+    rec = _make_full_db(delay_sec=0.0)
+    _patch_all(monkeypatch, rec)
+    handed_out: list[int] = []
+
+    def own_client():
+        handed_out.append(threading.get_ident())
+        return rec
+
+    monkeypatch.setattr(database, "thread_supabase_admin", own_client)
+    monkeypatch.setattr(learner_read_pool, "_ORIG_THREAD_ADMIN", own_client)
+    monkeypatch.setattr(learner_read_pool, "_ORIG_ADMIN", rec)
+    profile._activity(directory.Person(user={"id": U_LAN}, student={"id": S_LAN}), NOW - timedelta(days=56), None)
+    assert handed_out
