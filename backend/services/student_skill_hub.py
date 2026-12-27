@@ -194,6 +194,10 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
             for r in rows:
                 part = r.get("part")
                 class_item_id = str(r.get("class_assignment_item_id") or "")
+                # Mục 927 · D-1546: class Speaking past acceptance locks
+                # recording, also when the item was already handed in. Drop it.
+                if class_item_id in refused_items:
+                    continue
                 items.append(_resume_row(
                     kind, f"Speaking Part {part}" if part else "Speaking", r,
                     today._launch("speaking", session_id=str(r["id"])),

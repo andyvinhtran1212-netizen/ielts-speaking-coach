@@ -371,6 +371,10 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
                 part = r.get("part")
                 title = f"Speaking Part {part}" if part else "Speaking"
                 class_item = str(r.get("class_assignment_item_id") or "")
+                # Mục 927 · D-1546: class Speaking past acceptance locks
+                # recording, also when the item was already handed in. Drop it.
+                if class_item in refused_items:
+                    continue
                 items.append(_resume_item(
                     kind, title, r,
                     _launch("speaking", session_id=str(r["id"])),

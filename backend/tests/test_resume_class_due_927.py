@@ -435,3 +435,47 @@ def test_today_and_skill_hub_routes_serialize_class_due_fields(monkeypatch):
     assert overdue_h["class_closed"] is True
     for i in hub_resume:
         SkillHubResumeItem(**i)
+
+
+def test_speaking_refused_class_items_dropped_in_today_and_skill_hub():
+    """Mục 927 · D-1546 (27/12): Speaking sessions bound to a refused class item
+    (overdue, already handed in, closed, scheduled, left) are dropped from
+    Resume in both student_today and student_skill_hub; open class items and
+    self-practice sessions stay, with zero extra DB reads."""
+    tables = _base_tables()
+    tables["sessions"] = [
+        _attempt("sp-overdue", 1, item_id="it-overdue", part=2),
+        _attempt("sp-retake", 2, item_id="it-retake", part=2),
+        _attempt("sp-open", 3, item_id="it-open", part=1),
+        _attempt("sp-self", 4, item_id=None, part=3),
+    ]
+    for s in tables["sessions"]:
+        s.pop("test_id", None)
+        s["updated_at"] = s["started_at"]
+
+    db_today = _DB(tables)
+    t_rows = st.build_resume(db_today, USER_ID, NOW)
+    db_hub = _DB(tables)
+    h_rows = hub._resume_for(db_hub, USER_ID, "speaking", NOW)
+
+    for rows, model_cls in ((t_rows, TodayResumeItem), (h_rows, SkillHubResumeItem)):
+        hrefs = [r["href"] for r in rows]
+        assert not any("session_id=sp-overdue" in h or "session_id=sp-retake" in h for h in hrefs)
+        open_row = next(r for r in rows if "session_id=sp-open" in r["href"])
+        self_row = next(r for r in rows if "session_id=sp-self" in r["href"])
+        assert open_row["class_due_at"] == FUTURE_DUE
+        assert open_row["class_closed"] is False
+        assert "class_due_at" not in self_row
+        assert "class_closed" not in self_row
+        for r in rows:
+            model_cls(**r)
+
+    # Zero extra reads beyond sessions + the 4-call resume_class_item_state batch.
+    assert db_today.reads.count("class_assignment_items") == 1
+    assert db_today.reads.count("class_assignments") == 1
+    assert db_today.reads.count("cohorts") == 1
+    assert db_today.reads.count("student_cohort_memberships") == 1
+    assert db_hub.reads.count("class_assignment_items") == 1
+    assert db_hub.reads.count("class_assignments") == 1
+    assert db_hub.reads.count("cohorts") == 1
+    assert db_hub.reads.count("student_cohort_memberships") == 1
