@@ -14,11 +14,12 @@
 // - A profile read for another account (switch in another tab) is never shown.
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 
+import { currentAccessToken, readSharedAuthMe } from '@/components/learner/read-shared-auth-me';
 import { LearnerShell } from '@/components/ui/shell/learner-shell';
 import type { LearnerUser } from '@/components/ui/shell/account-menu';
 import { learnerInitials } from '@/app/(public-library)/library-frame';
 import { getCurrentUser, type AuthMeWire } from '@/lib/auth-api';
-import { getAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
+import { getAuthMeProfile, subscribeAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { normalizeAuthMe } from '@/lib/auth-wire-model.mjs';
 
@@ -55,7 +56,22 @@ export function LearnerFrame({ children }: { children: ReactNode }) {
     }
     const abort = new AbortController();
     const wait = window.setTimeout(() => setRead({ accountId, result: { status: 'error', me: null } }), PROFILE_WAIT_MS);
+    let unsubscribe = () => {};
     const resolveUser = async (): Promise<AuthMeWire> => {
+      const token = await currentAccessToken().catch(() => null);
+      if (abort.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+      if (token) {
+        let sent = false;
+        const record = await readSharedAuthMe(token, abort.signal, () => { sent = true; }).catch((error) => {
+          // Another reader's failed request: this frame still gets its own try below.
+          if (sent || abort.signal.aborted) throw error;
+          return null;
+        });
+        const shared = record?.ok ? normalizeAuthMe(record.payload) as AuthMeWire | null : null;
+        if (shared) return shared;
+        if (sent) throw Object.assign(new Error('Không đọc được hồ sơ người học.'), { status: record?.status });
+        return getCurrentUser(abort.signal);
+      }
       const flight = (globalThis as { __averAuthMeSingleFlight?: { entry?: { promise?: Promise<unknown> } | null } })
         .__averAuthMeSingleFlight?.entry;
       if (flight?.promise) {
@@ -77,9 +93,14 @@ export function LearnerFrame({ children }: { children: ReactNode }) {
           detail: error instanceof Error ? error.message : String(error ?? ''),
         });
         setRead({ accountId, result: { status: 'error', me: null } });
+        // The switch above reads a failed profile again; use its answer when it comes.
+        unsubscribe = subscribeAuthMeProfile(() => {
+          const late = normalizeAuthMe(getAuthMeProfile(accountId)) as AuthMeWire | null;
+          if (late) setRead({ accountId, result: { status: 'ready', me: late } });
+        });
       },
     );
-    return () => { window.clearTimeout(wait); abort.abort(); };
+    return () => { window.clearTimeout(wait); unsubscribe(); abort.abort(); };
   }, [accountId]);
 
   const own: LearnerMe = accountId && read?.accountId === accountId ? read.result : { status: 'loading', me: null };
