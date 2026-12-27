@@ -52,7 +52,7 @@ export async function homNay(p) {
 export async function duong(b, ten, { hv = 1, kho = 390, cho = [] } = {}) {
   const c = await b.newContext({ viewport: { width: kho, height: kho < 700 ? 844 : 900 }, locale: 'vi-VN', timezoneId: 'Asia/Ho_Chi_Minh', permissions: ['clipboard-read', 'clipboard-write'] });
   const s = phien(hv, hv === 900 ? 'admin@example.test' : `hv${hv}@example.test`);
-  await c.addInitScript((v) => { if (location.port === '3000' && !localStorage['sb-127-auth-token']) localStorage['sb-127-auth-token'] = v; }, s);
+  await c.addInitScript(([v, cong]) => { if (location.port === cong && !localStorage['sb-127-auth-token']) localStorage['sb-127-auth-token'] = v; }, [s, new URL(B).port]);
   const daCai = []; await caiLoi(c, daCai);
   const hong = [], dongs = [], lenh = []; let i = 0;
   const kieu = hv >= 20 && hv < 900 ? 'chưa bật cờ' : 'học ở lớp';
@@ -78,7 +78,7 @@ export async function duong(b, ten, { hv = 1, kho = 390, cho = [] } = {}) {
     if (hong.length) await dong(null, 'dấu hiệu hỏng', [...new Set(hong)].join(' ; '), '-', false); else await dong(null, 'dấu hiệu hỏng', 'không có', '-', true);
     for (const x of dongs) appendFileSync(`${RA}/bang.tsv`, x.join('\t') + '\n'); await c.close(); return dongs.every((x) => x[6] !== 'LỖI');
   };
-  return { c, tab, dong, loi, ket, hong, lenh, anh, kho, hv };
+  return { c, tab, dong, loi, ket, hong, lenh, anh, kho, hv, daCai };
 }
 export const chu = async (p, sel = 'body') => (await p.locator((await p.locator(sel).count()) ? sel : 'body').first().innerText()).replace(/\s+/g, ' ');
 export const cho = (ms) => new Promise((r) => setTimeout(r, ms));

@@ -29,8 +29,12 @@ for i, e, n, r, f in rows:
         q += f"INSERT INTO access_codes(code,is_used,used_by,used_at,permissions) VALUES('GIA-{i[-3:]}',true,'{i}',now(),'{{practice_single,practice_part,practice_full,writing,reading,listening}}') ON CONFLICT DO NOTHING; INSERT INTO user_code_assignments(user_id,code_id,is_active) SELECT '{i}',id,true FROM access_codes WHERE code='GIA-{i[-3:]}';"
 sql(q + 'COMMIT;')
 co = sql("INSERT INTO cohorts(name) VALUES('Lớp giả 1024') RETURNING id")
+VAO_SAU = {20}  # hồ sơ có sẵn nhưng chưa thuộc lớp nào: hành trình 1 thêm em này vào lớp trên màn
 sv = {}
 for n in HV:
+    if n in VAO_SAU:
+        sv[n] = sql(f"INSERT INTO students(student_code,full_name,user_id) VALUES('G{n:03d}','Học viên {n}','{uid(n)}') RETURNING id")
+        continue
     sv[n] = sql(f"INSERT INTO students(student_code,full_name,user_id,cohort_id) VALUES('G{n:03d}','Học viên {n}','{uid(n)}','{co}') RETURNING id")
     sql(f"INSERT INTO student_cohort_memberships(student_id,cohort_id) VALUES('{sv[n]}','{co}') ON CONFLICT DO NOTHING")
 

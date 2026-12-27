@@ -17,18 +17,42 @@ const KHO = Number(process.env.VIEWPORT || '1280');
 const ASSIGN_TITLE = 'Bài Reading Bịa 1212';
 const INITIAL_DUE_DATE = '2027-02-10';
 const UPDATED_DUE_DATE = '2027-02-20';
-const INITIAL_DUE_VI = '10/02/2027';
-const UPDATED_DUE_VI = '20/02/2027';
-const LATE_JOINER_HV = 20; // seeded in gieo.py outside initial class roster
+// Màn in giờ và ngày kiểu ngắn: "19:00 10/2/27". So cả giờ, vì hành trình đổi cả giờ lẫn ngày.
+const INITIAL_DUE_VI = '19:00 10/2/27';
+const UPDATED_DUE_VI = '20:00 20/2/27';
+// Màn học viên: giao diện mới in "Hạn 19:00, 10/02", giao diện cũ in "Hạn 19:00 10-02".
+const INITIAL_DUE_HV = /Hạn 19:00,? 10[/-]02(?!\d)/;
+const UPDATED_DUE_HV = /Hạn 20:00,? 20[/-]02(?!\d)/;
+const INITIAL_DUE_UTC = Date.parse('2027-02-10T19:00:00+07:00');
+const UPDATED_DUE_UTC = Date.parse('2027-02-20T20:00:00+07:00');
+const LATE_JOINER_HV = 20; // seeded in gieo.py chưa thuộc lớp nào
+const LATE_JOINER_CODE = 'G020';
 
-function assertDueMatches(text, viDate) {
-  return text.includes(viDate) || text.includes(viDate.replace(/^0/, ''));
+function assertDueMatches(text, due) {
+  return text.includes(due);
+}
+
+/** Hạn đứng ngay sau tên bài trên màn học viên, để không nhận nhầm hạn của bài khác. */
+function learnerSees(text, due) {
+  return text.split(ASSIGN_TITLE).slice(1).some((after) => due.test(after.slice(0, 90)));
+}
+
+/** Chữ của đúng dòng bài giao trong bảng; rỗng khi chưa có dòng. */
+async function assignmentRow(p) {
+  const line = p.locator('tr', { hasText: ASSIGN_TITLE });
+  return (await line.count()) ? (await line.first().innerText()).replace(/\s+/g, ' ') : '';
+}
+
+/** Chữ của đúng dòng học viên vào sau trong sổ điểm danh; không đọc hộp chọn, nơi tên em luôn có sẵn. */
+async function rosterRow(p) {
+  const line = p.locator('.acx-roster-table tbody tr', { hasText: LATE_JOINER_CODE });
+  return (await line.count()) ? (await line.first().innerText()).replace(/\s+/g, ' ') : '';
 }
 
 async function waitPageReady(p) {
   await den(async () => {
     const t = await chu(p, 'main').catch(() => '');
-    return t.length > 40 && !/Đang tải bài giao|Đang mở/i.test(t);
+    return t.length > 40 && !/Đang tải|Đang kiểm tra/i.test(t);
   }, 20000);
   await cho(300);
 }
@@ -63,17 +87,16 @@ async function main() {
     await dlg.waitFor({ state: 'visible' });
 
     await dlg.getByLabel(/Kỹ năng/).selectOption('reading');
-    const paperSelect = dlg.getByLabel(/Đề Reading|Bài đọc|Chọn đề/);
-    if (await paperSelect.count()) {
-      await paperSelect.selectOption(reading.id);
-    }
+    // Ô "Đề" nhận ra bằng chính đề cần chọn; nhãn đổi theo kỹ năng và có lúc đang tải.
+    const paper = dlg.locator('select').filter({ has: sp.locator(`option[value="${reading.id}"]`) });
+    await paper.selectOption(reading.id);
     await dlg.getByLabel(/Tên bài|Tiêu đề/).fill(ASSIGN_TITLE);
     await dlg.getByLabel(/Ngày hạn/).fill(INITIAL_DUE_DATE);
     await dlg.getByLabel(/Giờ hạn/).fill('19:00');
-    await dlg.getByRole('button', { name: /^Giao bài$/ }).click();
-    await den(async () => (await chu(sp, 'main')).includes(ASSIGN_TITLE), 15000);
+    await dlg.getByRole('button', { name: /^(Giao|Vẫn giao) cho cả lớp$/ }).click();
+    await den(async () => (await assignmentRow(sp)).includes(ASSIGN_TITLE), 15000);
 
-    const s1Immediate = await chu(sp, 'main');
+    const s1Immediate = await assignmentRow(sp);
     await staff.dong(
       sp,
       '1b màn nhân viên ngay sau giao',
@@ -84,7 +107,7 @@ async function main() {
 
     await sp.reload();
     await waitPageReady(sp);
-    const s1Reload = await chu(sp, 'main');
+    const s1Reload = await assignmentRow(sp);
     await staff.dong(
       sp,
       '1c màn nhân viên sau tải lại',
@@ -100,8 +123,8 @@ async function main() {
       null,
       '1d dòng DB class_assignments',
       dbAssign ? JSON.stringify(dbAssign) : 'null',
-      `skill=reading, due_at=${INITIAL_DUE_DATE}`,
-      Boolean(dbAssign && dbAssign.skill === 'reading' && String(dbAssign.due_at || '').startsWith(INITIAL_DUE_DATE)),
+      `skill=reading, due_at=${INITIAL_DUE_VI} giờ Việt Nam`,
+      Boolean(dbAssign && dbAssign.skill === 'reading' && Date.parse(dbAssign.due_at) === INITIAL_DUE_UTC),
     );
 
     await l1p.goto(`${B}/course/assigned`);
@@ -110,9 +133,9 @@ async function main() {
     await learner1.dong(
       l1p,
       '1e màn học viên #1 (/course/assigned)',
-      l1Text.includes(ASSIGN_TITLE) ? `thấy ${ASSIGN_TITLE}` : l1Text.slice(0, 120),
+      learnerSees(l1Text, INITIAL_DUE_HV) ? `thấy ${ASSIGN_TITLE}, đúng hạn` : l1Text.slice(100, 360),
       `thấy ${ASSIGN_TITLE} + ${INITIAL_DUE_VI}`,
-      l1Text.includes(ASSIGN_TITLE) && assertDueMatches(l1Text, INITIAL_DUE_VI),
+      learnerSees(l1Text, INITIAL_DUE_HV),
     );
 
     // ── Bước 2: Sửa hạn nộp ───────────────────────────────────────────────
@@ -128,9 +151,9 @@ async function main() {
     await dueDlg.getByLabel(/Ngày hạn/).fill(UPDATED_DUE_DATE);
     await dueDlg.getByLabel(/Giờ hạn/).fill('20:00');
     await dueDlg.getByRole('button', { name: /^(Đổi hạn|Vẫn đổi hạn)$/ }).click();
-    await den(async () => assertDueMatches(await chu(sp, 'main'), UPDATED_DUE_VI), 15000);
+    await den(async () => assertDueMatches(await assignmentRow(sp), UPDATED_DUE_VI), 15000);
 
-    const s2Immediate = await chu(sp, 'main');
+    const s2Immediate = await assignmentRow(sp);
     await staff.dong(
       sp,
       '2b màn nhân viên ngay sau đổi hạn',
@@ -141,7 +164,7 @@ async function main() {
 
     await sp.reload();
     await waitPageReady(sp);
-    const s2Reload = await chu(sp, 'main');
+    const s2Reload = await assignmentRow(sp);
     await staff.dong(
       sp,
       '2c màn nhân viên sau tải lại (hạn mới)',
@@ -157,8 +180,8 @@ async function main() {
       null,
       '2d dòng DB hạn mới',
       dbDue ? JSON.stringify(dbDue) : 'null',
-      `due_at startsWith ${UPDATED_DUE_DATE}`,
-      Boolean(dbDue && String(dbDue.due_at || '').startsWith(UPDATED_DUE_DATE)),
+      `due_at=${UPDATED_DUE_VI} giờ Việt Nam`,
+      Boolean(dbDue && Date.parse(dbDue.due_at) === UPDATED_DUE_UTC),
     );
 
     await l1p.reload();
@@ -167,12 +190,17 @@ async function main() {
     await learner1.dong(
       l1p,
       '2e màn học viên #1 thấy hạn mới',
-      assertDueMatches(l1DueText, UPDATED_DUE_VI) ? UPDATED_DUE_VI : l1DueText.slice(0, 120),
+      learnerSees(l1DueText, UPDATED_DUE_HV) ? UPDATED_DUE_VI : l1DueText.slice(100, 360),
       UPDATED_DUE_VI,
-      l1DueText.includes(ASSIGN_TITLE) && assertDueMatches(l1DueText, UPDATED_DUE_VI),
+      learnerSees(l1DueText, UPDATED_DUE_HV),
     );
 
     // ── Bước 3: Thêm học viên vào sau và kiểm backfill ───────────────────
+    await l2p.goto(`${B}/course/assigned`);
+    await waitPageReady(l2p);
+    const l2Before = await chu(l2p, 'main');
+    await learner2.dong(l2p, '3 trước khi vào lớp: em chưa thấy bài', l2Before.includes(ASSIGN_TITLE) ? 'đã thấy bài' : 'chưa thấy bài', 'chưa thấy bài', !l2Before.includes(ASSIGN_TITLE));
+
     await sp.goto(`${B}/admin/classes/${cohortId}`);
     await waitPageReady(sp);
     const addMemberBtn = sp.getByRole('button', { name: 'Thêm học viên' });
@@ -183,23 +211,18 @@ async function main() {
     await addMemberBtn.click();
     const mDlg = sp.getByRole('dialog');
     await mDlg.waitFor({ state: 'visible' });
-    const hvLabel = `HV ${LATE_JOINER_HV}`;
-    const candidate = mDlg.locator('label, tr, li').filter({ hasText: new RegExp(`hv${LATE_JOINER_HV}@|${hvLabel}`) }).first();
-    if (await candidate.count()) {
-      await candidate.click();
-    }
-    await mDlg.getByRole('button', { name: /^(Thêm|Xác nhận|Thêm vào lớp)/ }).first().click();
-    await den(async () => new RegExp(`hv${LATE_JOINER_HV}@|${hvLabel}`).test(await chu(sp, 'main')), 15000);
+    await mDlg.getByLabel(/^Học viên/).selectOption(gieo.sv[LATE_JOINER_HV]);
+    await mDlg.getByRole('button', { name: 'Thêm vào lớp' }).click();
+    await den(async () => rosterRow(sp), 15000);
 
-    const s3Immediate = await chu(sp, 'main');
-    const s3Ok = new RegExp(`hv${LATE_JOINER_HV}@|${hvLabel}`).test(s3Immediate);
-    await staff.dong(sp, '3b màn nhân viên ngay sau thêm em', s3Ok ? hvLabel : s3Immediate.slice(0, 120), hvLabel, s3Ok);
+    const s3Immediate = await rosterRow(sp);
+    await staff.dong(sp, '3b sổ điểm danh ngay sau thêm em', s3Immediate || 'không có dòng', LATE_JOINER_CODE, s3Immediate.includes(LATE_JOINER_CODE));
 
     await sp.reload();
     await waitPageReady(sp);
-    const s3Reload = await chu(sp, 'main');
-    const s3ReloadOk = new RegExp(`hv${LATE_JOINER_HV}@|${hvLabel}`).test(s3Reload);
-    await staff.dong(sp, '3c màn nhân viên sau tải lại (sĩ số)', s3ReloadOk ? hvLabel : s3Reload.slice(0, 120), hvLabel, s3ReloadOk);
+    await den(async () => rosterRow(sp), 15000);
+    const s3Reload = await rosterRow(sp);
+    await staff.dong(sp, '3c sổ điểm danh sau tải lại', s3Reload || 'không có dòng', LATE_JOINER_CODE, s3Reload.includes(LATE_JOINER_CODE));
 
     const itemCount = Number(
       sql(
@@ -214,9 +237,9 @@ async function main() {
     await learner2.dong(
       l2p,
       '3e màn học viên vào sau (/course/assigned)',
-      l2Text.includes(ASSIGN_TITLE) && assertDueMatches(l2Text, UPDATED_DUE_VI) ? `${ASSIGN_TITLE} · ${UPDATED_DUE_VI}` : l2Text.slice(0, 120),
+      learnerSees(l2Text, UPDATED_DUE_HV) ? `${ASSIGN_TITLE} · ${UPDATED_DUE_VI}` : l2Text.slice(100, 360),
       `${ASSIGN_TITLE} · ${UPDATED_DUE_VI}`,
-      l2Text.includes(ASSIGN_TITLE) && assertDueMatches(l2Text, UPDATED_DUE_VI),
+      learnerSees(l2Text, UPDATED_DUE_HV),
     );
   } catch (err) {
     if (sp) await staff.loi(sp, err);
@@ -232,6 +255,10 @@ async function main() {
     const ok2 = await learner1.ket();
     const ok3 = await learner2.ket();
     await b.close();
+    if (process.env.LOI && ![staff, learner1, learner2].some((d) => d.daCai.length)) {
+      console.log(`!! LOI=${process.env.LOI} không trúng lời gọi nào trong hành trình này: lượt chạy không chứng minh được gì`);
+      process.exit(2);
+    }
     process.exit(ok1 && ok2 && ok3 ? 0 : 1);
   }
 }

@@ -58,7 +58,7 @@ export async function caiLoi(c, daCai) {
           if (/Giao bài lớp|Đổi hạn|Thêm học viên/.test(btn.textContent || '')) btn.remove();
         }
       };
-      new MutationObserver(hide).observe(document.documentElement, { childList: true, subtree: true });
+      new MutationObserver(hide).observe(document, { childList: true, subtree: true });
       document.addEventListener('DOMContentLoaded', hide);
     });
     daCai.push('dom:hide-staff-buttons');
