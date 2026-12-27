@@ -69,6 +69,21 @@ it('a failed read hides the number', async () => {
   expect(shown()).toBe('');
 });
 
+it('a read that never answers ends, so the next page reads again', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const view = render(<Bar account="A" />);
+  await wait(0);
+  await wait(15_000);
+  nav.path = '/writing';
+  view.rerender(<Bar account="A" />);
+  await wait(0);
+  expect(getWith).toHaveBeenCalledTimes(2);
+  answers[1].resolve(metered(4));
+  await wait(0);
+  expect(shown()).toBe('Lượt chấm AI còn Lượt AI 4');
+});
+
 it('signed out: nothing is read', async () => {
   render(<Bar account={null} />);
   await settle();

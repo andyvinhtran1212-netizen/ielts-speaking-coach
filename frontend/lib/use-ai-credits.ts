@@ -13,6 +13,7 @@ import { usePathname } from 'next/navigation';
 
 import type { AiCredits } from '@/components/ui/shell/ai-credits';
 import { getBrowserJson } from '@/lib/browser-api';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 const TAB_REFRESH_MIN_MS = 60_000;
@@ -32,7 +33,8 @@ function subscribe(listener: () => void): () => void {
 async function fetchCredits(): Promise<AiCredits | null> {
   const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (credits)');
   if (!ok) return null;
-  const summary = await getBrowserJson('/api/me/credits/summary');
+  // A read that never answers must end, or no later read could start.
+  const summary = await withDeadline(getBrowserJson('/api/me/credits/summary'));
   // "Sắp hết" needs a threshold that is not decided (D-337): never low.
   return summary?.status === 'metered' && Number.isInteger(summary.remaining)
     ? { remaining: summary.remaining as number, low: false }
