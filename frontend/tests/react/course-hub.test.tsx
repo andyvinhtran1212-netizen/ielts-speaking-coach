@@ -725,6 +725,20 @@ it('696: a block that was fine stays when the new read fails on it, without offe
   expect(docReplace).not.toHaveBeenCalled();
 });
 
+it('696: a catalogue kept from before the owned courses were read does not offer them', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  mount(payload({ degraded: ['online'], other_products: [
+    { slug: 'g1', title: 'Khoá G1 bán', status: 'open' }, { slug: 'g2', title: 'Khoá G2 bán', status: 'open' }] }));
+  await screen.findByRole('region', { name: 'Khoá online của bạn' });
+  const answer = hold(payload({ online: [online('G1')], selected: 'G1', degraded: ['other_products'] }));
+  fireEvent.click(retryButton('Khoá online của bạn'));
+  await answer();
+  const group = screen.getByRole('region', { name: 'Khoá online của bạn' });
+  expect(within(group).getByText('Khoá G1')).toBeTruthy();
+  expect(within(group).queryByText('Khoá G1 bán')).toBeNull();
+  expect(within(group).getByText('Khoá G2 bán')).toBeTruthy();
+});
+
 it('696: a failed retry keeps the page and the block, and says so', async () => {
   mount(payload({ online: [online('G1')], selected: 'G1', degraded: ['class'] }));
   await screen.findByText('Bài 1. Thì hiện tại');

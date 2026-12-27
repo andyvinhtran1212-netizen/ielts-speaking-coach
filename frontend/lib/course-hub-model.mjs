@@ -89,6 +89,8 @@ export function mergeCourse(shown, fresh) {
     for (const field of fields) merged[field] = shown[field];
     merged.degraded.delete(part);
   }
+  // A catalogue kept from a read that could not see the owned courses still lists them.
+  merged.others = merged.others.filter(({ slug }) => !merged.online.some((row) => row.slug === slug));
   return merged;
 }
 
