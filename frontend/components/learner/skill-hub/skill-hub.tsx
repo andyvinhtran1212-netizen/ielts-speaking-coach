@@ -52,6 +52,7 @@ import {
   type SkillHubStarter,
 } from '@/lib/skill-hub-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import styles from './skill-hub.module.css';
@@ -242,7 +243,7 @@ function Catalog({ hub, retry }: { hub: Hub; retry: Retry }) {
           ))}
         </ul>
       ) : null}
-      {hub.catalogHref ? <a href={hub.catalogHref} className={styles.link}>Tất cả đề {label} ›</a> : null}
+      {hub.catalogHref && (hub.skill !== 'writing' || hub.catalog.length) ? <a href={hub.catalogHref} className={styles.link}>Tất cả đề {label} ›</a> : null}
       {hub.skill === 'writing' ? WRITING_READING.map((link) => (
         <a key={link.href} href={link.href} className={styles.link}>{link.label} ›</a>
       )) : null}
@@ -324,7 +325,7 @@ function SkillHubPage({ skill }: { skill: Skill }) {
     try {
       const ok = await whenGlobalReady(() => typeof window.api?.get === 'function', 'window.api (skill hub)');
       if (run !== latest.current) return;
-      if (ok) hub = normalizeSkillHub(await window.api.get<unknown>(`/api/student/skill-hub?skill=${encodeURIComponent(skill)}`), skill);
+      if (ok) hub = normalizeSkillHub(await withDeadline(window.api.get<unknown>(`/api/student/skill-hub?skill=${encodeURIComponent(skill)}`)), skill);
     } catch { /* Drawn below: the error page, or the page as it was. */ }
     if (run !== latest.current) return;
     setReloading(false);
