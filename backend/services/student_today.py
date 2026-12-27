@@ -785,7 +785,18 @@ def build_new_results(sb, user_id: str, now: datetime) -> Dict[str, Any]:
     ] + [
         {**c[2], "seen": True} for c in seen_shown
     ]
+    if items and _results_window_closed(user_id, now):
+        return {"new_results": [], "new_results_cursor": None}
     return {"new_results": items, "new_results_cursor": cursor}
+
+
+def _results_window_closed(user_id: str, now: datetime) -> bool:
+    """True once the learner's graded work is closed to them (FR-048): the
+    result page answers 410 then, so no link may lead there. A window that
+    cannot be read keeps the results (``content_window`` degrades to open)."""
+    from services import retention_policy
+
+    return retention_policy.window_closed(retention_policy.content_window(user_id, now), now)
 
 
 def validate_seen(seen_until: datetime, seen_key: str, now: datetime) -> Optional[str]:
