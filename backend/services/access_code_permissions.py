@@ -202,6 +202,36 @@ def get_user_permissions_summary(code_permissions: Optional[list[str]]) -> dict:
     }
 
 
+def get_user_access_code_permissions_with_status_cached(user_id: UUID | str) -> tuple[list[str], bool]:
+    """Per-request-memoized wrapper over :func:`get_user_access_code_permissions_with_status`.
+
+    Only healthy lookups share the existing ``_perm_memo`` cache so a transient
+    outage never poisons another request-local gate read, while the caller
+    receives ``(permissions, unavailable)`` directly (859 Nhánh 2 B)."""
+    memo = _perm_memo.get()
+    key = str(user_id)
+    if memo is not None and key in memo:
+        return memo[key], False
+    perms, failed = get_user_access_code_permissions_with_status(user_id)
+    if memo is not None and not failed:
+        memo[key] = perms
+    return perms, failed
+
+
+async def aget_user_access_code_permissions_with_status_cached(user_id: UUID | str) -> tuple[list[str], bool]:
+    """Async :func:`get_user_access_code_permissions_with_status_cached`."""
+    if not settings.USE_ASYNC_DB:
+        return await asyncio.to_thread(get_user_access_code_permissions_with_status_cached, user_id)
+    memo = _perm_memo.get()
+    key = str(user_id)
+    if memo is not None and key in memo:
+        return memo[key], False
+    perms, failed = await aget_user_access_code_permissions_with_status(user_id)
+    if memo is not None and not failed:
+        memo[key] = perms
+    return perms, failed
+
+
 def get_account_permissions_summary(
     user_id: UUID | str, display_name: Optional[str] = None,
 ) -> dict:
@@ -214,13 +244,18 @@ def get_account_permissions_summary(
     bridge (c), consistent with the backend request-time gates."""
     from services import activation_gate  # local — keeps this module import-light
     if not activation_gate.account_is_active(str(user_id)):
-        return get_user_permissions_summary([])
-    summary = get_user_permissions_summary(get_user_access_code_permissions(user_id))
-    if not summary["writing"] and student_has_writing_assignment(
-        student_id_for_user(user_id, display_name)
-    ):
-        summary["writing"] = True
-    return summary
+        return {**get_user_permissions_summary([]), "permissions_unavailable": False}
+    perms, codes_failed = get_user_access_code_permissions_with_status(user_id)
+    summary = get_user_permissions_summary(perms)
+    unavailable = codes_failed
+    if not summary["writing"]:
+        student_id, student_failed = _student_id_for_user_with_status(user_id, display_name)
+        has_assignment, bridge_failed = _student_has_writing_assignment_with_status(student_id)
+        if has_assignment:
+            summary["writing"] = True
+        elif student_failed or bridge_failed:
+            unavailable = True
+    return {**summary, "permissions_unavailable": unavailable}
 
 
 async def aget_account_permissions_summary(
@@ -232,13 +267,18 @@ async def aget_account_permissions_summary(
         return await asyncio.to_thread(get_account_permissions_summary, user_id, display_name)
     from services import activation_gate  # local — keeps this module import-light
     if not await activation_gate.aaccount_is_active(str(user_id)):
-        return get_user_permissions_summary([])
-    summary = get_user_permissions_summary(await aget_user_access_code_permissions(user_id))
-    if not summary["writing"] and await astudent_has_writing_assignment(
-        await astudent_id_for_user(user_id, display_name)
-    ):
-        summary["writing"] = True
-    return summary
+        return {**get_user_permissions_summary([]), "permissions_unavailable": False}
+    perms, codes_failed = await aget_user_access_code_permissions_with_status(user_id)
+    summary = get_user_permissions_summary(perms)
+    unavailable = codes_failed
+    if not summary["writing"]:
+        student_id, student_failed = await _astudent_id_for_user_with_status(user_id, display_name)
+        has_assignment, bridge_failed = await _astudent_has_writing_assignment_with_status(student_id)
+        if has_assignment:
+            summary["writing"] = True
+        elif student_failed or bridge_failed:
+            unavailable = True
+    return {**summary, "permissions_unavailable": unavailable}
 
 
 def validate_permissions_or_raise(permissions: list[str]) -> None:
@@ -269,6 +309,40 @@ def _code_is_live(row: dict, now: datetime) -> bool:
     return True
 
 
+def _active_code_rows_with_status(user_id: UUID | str) -> tuple[list[dict], bool]:
+    """Same sourcing as :func:`_active_code_rows`, also returning whether either
+    lookup path raised so ``/auth/me`` and ``/api/student/permissions`` can set
+    ``permissions_unavailable`` without changing any server gate's return value."""
+    user_id_str = str(user_id)
+    now = datetime.now(timezone.utc)
+    assigned_code_ids: set = set()       # every code_id with ANY assignment row
+    rows_by_id: dict[str, dict] = {}
+    failed = False
+
+    # ── Modern path: assignments → codes ─────────────────────────────
+    try:
+        assignments = _assignments_query(user_id_str)(supabase_admin).execute()
+        code_ids = _split_assignments(assignments.data, assigned_code_ids)
+        if code_ids:
+            codes = _codes_by_id_query(code_ids)(supabase_admin).execute()
+            _keep_live_codes(codes.data, now, rows_by_id)
+    except Exception as e:
+        failed = True
+        _log_modern_failure(user_id_str, e)
+
+    # ── Legacy fallback: access_codes.used_by ────────────────────────
+    # Applies ONLY to codes with no assignment row at all (true legacy). An
+    # inactive row → deliberately revoked → the modern path is authoritative.
+    try:
+        legacy = _legacy_codes_query(user_id_str)(supabase_admin).execute()
+        _add_legacy_codes(legacy.data, assigned_code_ids, now, rows_by_id)
+    except Exception as e:
+        failed = True
+        _log_legacy_failure(user_id_str, e)
+
+    return list(rows_by_id.values()), failed
+
+
 def _active_code_rows(user_id: UUID | str) -> list[dict]:
     """The deduped set of LIVE access-code rows a user holds — the single
     sourcing used by every request-time gate (permissions AND session_limit).
@@ -283,42 +357,16 @@ def _active_code_rows(user_id: UUID | str) -> list[dict]:
     summing session_limit). Each row carries: id, permissions, session_limit.
     A lookup failure logs and degrades to whatever the other path returned.
     """
-    user_id_str = str(user_id)
-    # Compute `now` once — anti-pattern #28 (TOCTOU): don't re-read the clock
-    # between the modern and legacy paths.
-    now = datetime.now(timezone.utc)
-    assigned_code_ids: set = set()       # every code_id with ANY assignment row
-    rows_by_id: dict[str, dict] = {}
-
-    # ── Modern path: assignments → codes ─────────────────────────────
-    try:
-        assignments = _assignments_query(user_id_str)(supabase_admin).execute()
-        code_ids = _split_assignments(assignments.data, assigned_code_ids)
-        if code_ids:
-            codes = _codes_by_id_query(code_ids)(supabase_admin).execute()
-            _keep_live_codes(codes.data, now, rows_by_id)
-    except Exception as e:
-        _log_modern_failure(user_id_str, e)
-
-    # ── Legacy fallback: access_codes.used_by ────────────────────────
-    # Applies ONLY to codes with no assignment row at all (true legacy). An
-    # inactive row → deliberately revoked → the modern path is authoritative.
-    try:
-        legacy = _legacy_codes_query(user_id_str)(supabase_admin).execute()
-        _add_legacy_codes(legacy.data, assigned_code_ids, now, rows_by_id)
-    except Exception as e:
-        _log_legacy_failure(user_id_str, e)
-
-    return list(rows_by_id.values())
+    return _active_code_rows_with_status(user_id)[0]
 
 
-async def _aactive_code_rows(user_id: UUID | str) -> list[dict]:
-    """:func:`_active_code_rows` on the async client — identical sourcing,
-    filtering, failure degradation and logging, step for step."""
+async def _aactive_code_rows_with_status(user_id: UUID | str) -> tuple[list[dict], bool]:
+    """:func:`_active_code_rows_with_status` on the async client."""
     user_id_str = str(user_id)
     now = datetime.now(timezone.utc)
     assigned_code_ids: set = set()
     rows_by_id: dict[str, dict] = {}
+    failed = False
 
     try:
         assignments = await aexecute(_assignments_query(user_id_str))
@@ -327,15 +375,23 @@ async def _aactive_code_rows(user_id: UUID | str) -> list[dict]:
             codes = await aexecute(_codes_by_id_query(code_ids))
             _keep_live_codes(codes.data, now, rows_by_id)
     except Exception as e:
+        failed = True
         _log_modern_failure(user_id_str, e)
 
     try:
         legacy = await aexecute(_legacy_codes_query(user_id_str))
         _add_legacy_codes(legacy.data, assigned_code_ids, now, rows_by_id)
     except Exception as e:
+        failed = True
         _log_legacy_failure(user_id_str, e)
 
-    return list(rows_by_id.values())
+    return list(rows_by_id.values()), failed
+
+
+async def _aactive_code_rows(user_id: UUID | str) -> list[dict]:
+    """:func:`_active_code_rows` on the async client — identical sourcing,
+    filtering, failure degradation and logging, step for step."""
+    return (await _aactive_code_rows_with_status(user_id))[0]
 
 
 # Query builders and merge steps shared by _active_code_rows/_aactive_code_rows.
@@ -473,20 +529,17 @@ def get_user_session_quota(user_id: UUID | str) -> dict:
 _COMPLETED_COUNTS_CHUNK_SIZE = 500
 
 
-def get_completed_session_counts(user_ids: list) -> dict:
-    """Batched completed-session counts for many users via the
-    fn_completed_session_counts GROUP BY RPC in chunks of 500 user IDs
-    (staying below PostgREST's ~1000-row response cap without N+1). Used by the
-    admin codes list so its "used" matches enforcement exactly.
-
-    Falls back to per-user count='exact' for any chunk where the RPC fails or
-    is absent (pre-migration 098; Lesson 11 — deploy & apply). Returns
-    {user_id: completed_count}; users with zero completed sessions are simply
-    absent (callers default to 0)."""
+def get_completed_session_counts_with_status(user_ids: list) -> tuple[dict[str, int], set[str]]:
+    """Like ``get_completed_session_counts`` but also returns the set of user IDs
+    whose completed-session count could not be read (RPC failed AND per-user
+    fallback failed). Callers distinguishing "read failed" from genuine 0 use
+    this sibling (mục 859 Phần E); users absent from BOTH ``counts`` and
+    ``failed_uids`` truly have 0 completed sessions."""
     uids = list(dict.fromkeys(str(u) for u in (user_ids or []) if u))
     if not uids:
-        return {}
+        return {}, set()
     counts: dict[str, int] = {}
+    failed_uids: set[str] = set()
     for start in range(0, len(uids), _COMPLETED_COUNTS_CHUNK_SIZE):
         chunk = uids[start : start + _COMPLETED_COUNTS_CHUNK_SIZE]
         try:
@@ -503,7 +556,33 @@ def get_completed_session_counts(user_ids: list) -> dict:
                     counts[uid] = get_user_completed_session_count(uid)
                 except Exception as e2:
                     logger.warning("completed-count fallback failed for %s: %s", uid, e2)
-    return counts
+                    failed_uids.add(uid)
+    return counts, failed_uids
+
+
+class _CompletedSessionCounts(dict):
+    """Dict of ``{user_id: completed_count}`` carrying ``failed_uids`` for callers
+    that need to distinguish a failed read from a genuine 0 (mục 859 Phần E)
+    while staying drop-in compatible with existing dict callers and tests."""
+
+    def __init__(self, counts: dict[str, int], failed_uids: set[str]):
+        super().__init__(counts)
+        self.failed_uids: frozenset[str] = frozenset(failed_uids)
+
+
+def get_completed_session_counts(user_ids: list) -> dict:
+    """Batched completed-session counts for many users via the
+    fn_completed_session_counts GROUP BY RPC in chunks of 500 user IDs
+    (staying below PostgREST's ~1000-row response cap without N+1). Used by the
+    admin codes list so its "used" matches enforcement exactly.
+
+    Falls back to per-user count='exact' for any chunk where the RPC fails or
+    is absent (pre-migration 098; Lesson 11 — deploy & apply). Returns
+    {user_id: completed_count}; users with zero completed sessions are simply
+    absent (callers default to 0). Callers that need to separate read failures
+    from genuine 0 can read ``result.failed_uids`` (mục 859 Phần E)."""
+    counts, failed_uids = get_completed_session_counts_with_status(user_ids)
+    return _CompletedSessionCounts(counts, failed_uids)
 
 
 def get_users_code_summary(user_ids: list) -> dict:
@@ -690,6 +769,42 @@ def _permission_union(rows: list[dict]) -> list[str]:
     return sorted(permissions)
 
 
+def get_user_access_code_permissions_with_status(user_id: UUID | str) -> tuple[list[str], bool]:
+    """Same union as :func:`get_user_access_code_permissions`, plus ``unavailable``."""
+    rows, failed = _active_code_rows_with_status(user_id)
+    return _permission_union(rows), failed
+
+
+async def aget_user_access_code_permissions_with_status(user_id: UUID | str) -> tuple[list[str], bool]:
+    """Async :func:`get_user_access_code_permissions_with_status`."""
+    if not settings.USE_ASYNC_DB:
+        return await asyncio.to_thread(get_user_access_code_permissions_with_status, user_id)
+    rows, failed = await _aactive_code_rows_with_status(user_id)
+    return _permission_union(rows), failed
+
+
+def _student_has_writing_assignment_with_status(student_id: Optional[UUID | str]) -> tuple[bool, bool]:
+    """Returns ``(has_assignment, lookup_failed)``. Gate callers MUST use
+    :func:`student_has_writing_assignment` so their bool return stays unchanged."""
+    if not student_id:
+        return False, False
+    try:
+        r = (
+            supabase_admin.table("writing_assignments")
+            .select("id")
+            .eq("student_id", str(student_id))
+            .limit(1)
+            .execute()
+        )
+        return bool(r.data), False
+    except Exception as e:
+        logger.warning(
+            "writing_assignments existence check failed for student %s: %s",
+            student_id, e,
+        )
+        return False, True
+
+
 def student_has_writing_assignment(student_id: Optional[UUID | str]) -> bool:
     """WF entitlement bridge: True when the student has ≥1 writing assignment
     (ANY status — incl. graded/delivered, so a finished student keeps access to
@@ -704,32 +819,14 @@ def student_has_writing_assignment(student_id: Optional[UUID | str]) -> bool:
     permission lookup), so assigning/un-assigning takes effect on the next
     request. A query failure degrades to False, leaving the code-permission
     path authoritative (fail-closed for the bridge)."""
-    if not student_id:
-        return False
-    try:
-        r = (
-            supabase_admin.table("writing_assignments")
-            .select("id")
-            .eq("student_id", str(student_id))
-            .limit(1)
-            .execute()
-        )
-        return bool(r.data)
-    except Exception as e:
-        logger.warning(
-            "writing_assignments existence check failed for student %s: %s",
-            student_id, e,
-        )
-        return False
+    return _student_has_writing_assignment_with_status(student_id)[0]
 
 
-async def astudent_has_writing_assignment(student_id: Optional[UUID | str]) -> bool:
-    """Async :func:`student_has_writing_assignment` (same fail-closed False;
-    with ``USE_ASYNC_DB`` off the sync function runs in a worker thread)."""
+async def _astudent_has_writing_assignment_with_status(student_id: Optional[UUID | str]) -> tuple[bool, bool]:
     if not settings.USE_ASYNC_DB:
-        return await asyncio.to_thread(student_has_writing_assignment, student_id)
+        return await asyncio.to_thread(_student_has_writing_assignment_with_status, student_id)
     if not student_id:
-        return False
+        return False, False
     try:
         r = await aexecute(
             lambda db: db.table("writing_assignments")
@@ -737,13 +834,35 @@ async def astudent_has_writing_assignment(student_id: Optional[UUID | str]) -> b
             .eq("student_id", str(student_id))
             .limit(1)
         )
-        return bool(r.data)
+        return bool(r.data), False
     except Exception as e:
         logger.warning(
             "writing_assignments existence check failed for student %s: %s",
             student_id, e,
         )
-        return False
+        return False, True
+
+
+async def astudent_has_writing_assignment(student_id: Optional[UUID | str]) -> bool:
+    """Async :func:`student_has_writing_assignment` (same fail-closed False;
+    with ``USE_ASYNC_DB`` off the sync function runs in a worker thread)."""
+    return (await _astudent_has_writing_assignment_with_status(student_id))[0]
+
+
+def _student_id_for_user_with_status(
+    user_id: Optional[UUID | str],
+    account_name: str = "",
+) -> tuple[Optional[str], bool]:
+    """``(student_id, lookup_failed)``. Gate callers use :func:`student_id_for_user`."""
+    if not user_id:
+        return None, False
+    try:
+        from services.student_service import fetch_linked_student
+        row = fetch_linked_student(supabase_admin, user_id, account_name)
+        return (row["id"] if row else None), False
+    except Exception as e:
+        logger.warning("student lookup by user_id failed for %s: %s", user_id, e)
+        return None, True
 
 
 def student_id_for_user(
@@ -757,15 +876,24 @@ def student_id_for_user(
     ``account_name`` breaks a tie when more than one students row shares the
     user id — the same chooser the class page and the writing dashboard use.
     """
+    return _student_id_for_user_with_status(user_id, account_name)[0]
+
+
+async def _astudent_id_for_user_with_status(
+    user_id: Optional[UUID | str],
+    account_name: str = "",
+) -> tuple[Optional[str], bool]:
+    if not settings.USE_ASYNC_DB:
+        return await asyncio.to_thread(_student_id_for_user_with_status, user_id, account_name)
     if not user_id:
-        return None
+        return None, False
     try:
-        from services.student_service import fetch_linked_student
-        row = fetch_linked_student(supabase_admin, user_id, account_name)
-        return row["id"] if row else None
+        from services.student_service import afetch_linked_student
+        row = await afetch_linked_student(user_id, account_name)
+        return (row["id"] if row else None), False
     except Exception as e:
         logger.warning("student lookup by user_id failed for %s: %s", user_id, e)
-        return None
+        return None, True
 
 
 async def astudent_id_for_user(
@@ -776,15 +904,7 @@ async def astudent_id_for_user(
     ``USE_ASYNC_DB`` off the sync function runs in a worker thread)."""
     if not settings.USE_ASYNC_DB:
         return await asyncio.to_thread(student_id_for_user, user_id, account_name)
-    if not user_id:
-        return None
-    try:
-        from services.student_service import afetch_linked_student
-        row = await afetch_linked_student(user_id, account_name)
-        return row["id"] if row else None
-    except Exception as e:
-        logger.warning("student lookup by user_id failed for %s: %s", user_id, e)
-        return None
+    return (await _astudent_id_for_user_with_status(user_id, account_name))[0]
 
 
 def get_student_access_code_permissions(student_id: UUID | str) -> list[str]:

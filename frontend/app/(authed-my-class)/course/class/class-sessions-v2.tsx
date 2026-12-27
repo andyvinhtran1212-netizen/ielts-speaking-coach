@@ -14,10 +14,7 @@
 //   per-class block is drawn at all (HOLD patch).
 // - No teacher comments, uploads/players or course test report (FR-125).
 // - Data is owned by the account that loaded it (same rule as Today).
-import '@/styles/av2/tokens.css';
-import '@/styles/av2/base.css';
-
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 import { Button } from '@/components/ui/button';
@@ -26,7 +23,7 @@ import { PageState } from '@/components/ui/page-state';
 import { Select } from '@/components/ui/select';
 import { getBrowserJson } from '@/lib/browser-api';
 import { openClassAssignment } from '@/lib/class-assignment-open';
-import { assignedCardLabel } from '@/lib/course-hub-model.mjs';
+import { assignedCardLabel, COURSES_TAB_HREF } from '@/lib/course-hub-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import {
   STATUS_LABELS,
@@ -45,8 +42,10 @@ import {
   vnDay,
 } from '@/lib/class-sessions-model.mjs';
 import { normalizeMyClassResponse } from '@/lib/my-class-model.mjs';
+import { readSnapshot, saveSnapshot } from '@/lib/learner-snapshot';
+import { noteRead, useTabRefresh } from '@/lib/use-tab-refresh';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
-import { av2FontClass } from '@/styles/av2/fonts';
 
 import {
   ACTION_LABELS,
@@ -59,6 +58,7 @@ import {
   type AssignedItem,
 } from '../assigned/assigned-v2-model';
 import { openSelfPractice, selfPracticeError } from '../assigned/assigned-v2-open';
+import { TeacherNote } from '../assigned/teacher-note';
 import styles from './class-sessions-v2.module.css';
 
 type MyClass = NonNullable<ReturnType<typeof normalizeMyClassResponse>>;
@@ -81,8 +81,31 @@ type WorkRead =
   | { kind: 'error' }
   | { kind: 'ready'; owner: string; items: AssignedItem[]; links: Map<string, string>; linksDown: boolean; stale: boolean };
 
+/**
+ * Sanitised Markdown as nodes, each table in its own scrolling, named frame.
+ * The frame is added after DOMPurify, so nothing more is allowed through, and
+ * the nodes go on the page as they are: the HTML is not written out and parsed
+ * again.
+ */
+function framedContent(html: string): DocumentFragment {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const tables = [...template.content.querySelectorAll('table')].filter((table) => !table.parentElement?.closest('table'));
+  tables.forEach((table, index) => {
+    const frame = document.createElement('div');
+    frame.className = styles.tableFrame;
+    frame.setAttribute('role', 'region');
+    frame.setAttribute('aria-label', `Bảng ${index + 1}, cuộn ngang để xem hết`);
+    frame.tabIndex = 0;
+    table.replaceWith(frame);
+    frame.append(table);
+  });
+  return document.importNode(template.content, true);
+}
+
 function Markdown({ value }: { value: string }) {
   const [html, setHtml] = useState<string | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let disposed = false;
     setHtml(null);
@@ -92,8 +115,21 @@ function Markdown({ value }: { value: string }) {
       });
     return () => { disposed = true; };
   }, [value]);
-  if (html == null) return <p className={styles.body}>{value}</p>;
-  return <div className={styles.body} dangerouslySetInnerHTML={{ __html: html }} />;
+  useLayoutEffect(() => {
+    if (html != null) bodyRef.current?.replaceChildren(framedContent(html));
+  }, [html]);
+  if (html == null) return <p className={`${styles.body} ${styles.plain}`}>{value}</p>;
+  return <div ref={bodyRef} className={styles.body} />;
+}
+
+/** Item 556: on a phone, a list this long shows only three sessions around the open one. */
+const COMPACT_FROM = 5;
+const isPhone = () => Boolean(window.matchMedia?.('(max-width: 767px)').matches);
+
+/** Whether session `index` stays in the short list: the open one and its neighbours, always three. */
+function inShortList(index: number, current: number, total: number): boolean {
+  const start = Math.min(Math.max(current - 1, 0), total - 3);
+  return index >= start && index < start + 3;
 }
 
 function Materials({ lesson }: { lesson: Lesson }) {
@@ -130,6 +166,7 @@ function Homework({ work, lessonId, classId, opening, onOpen, onRetry }: {
   work: WorkRead; lessonId: string; classId: string; opening: string | null;
   onOpen: (entry: AssignedItem) => void; onRetry: () => void;
 }) {
+  const noteId = useId();
   const allLink = <a className={styles.more} href="/course/assigned">Bài tập của lớp ở Bài được giao ›</a>;
   if (work.kind === 'loading') return <p className={styles.meta}>Đang tải bài tập của buổi…</p>;
   if (work.kind === 'error') {
@@ -161,14 +198,15 @@ function Homework({ work, lessonId, classId, opening, onOpen, onRetry }: {
               <li key={entry.row.itemId} className={styles.row}>
                 <div className={styles.rowText}>
                   <span className={styles.kind}>{skillLabel(entry.row.assignment.skill)}</span>
-                  <span className={styles.title}>{entry.row.assignment.title}</span>
+                  <span className={styles.title} id={`${noteId}-${entry.row.itemId}`}>{entry.row.assignment.title}</span>
+                  <TeacherNote text={entry.row.assignment.instructions} titleId={`${noteId}-${entry.row.itemId}`} />
                   <span className={styles.meta}>
                     <span className={entry.group === 'overdue' ? styles.overdue : undefined}>{statusCopy(entry)}</span>
                     {due ? <span> · Hạn {due}</span> : null}
                   </span>
                 </div>
                 {label ? (
-                  <Button variant="secondary" size="sm" loading={opening === entry.row.itemId}
+                  <Button variant="secondary" size="sm" className={styles.action} loading={opening === entry.row.itemId}
                     loadingLabel="Đang mở…" onClick={() => onOpen(entry)}>{label}</Button>
                 ) : null}
               </li>
@@ -180,13 +218,42 @@ function Homework({ work, lessonId, classId, opening, onOpen, onRetry }: {
   );
 }
 
+type Selection = { classId: string | null; lessonId: string | null };
+
+/** The class and session to show: the address first, then the ones `kept`, then the default. */
+function selectionFor(data: ReturnType<typeof normalizeMyClassResponse>, kept: Selection | null, today: string | null): Selection {
+  const params = new URLSearchParams(window.location.search);
+  const classId = pickClassId(data?.classes, params.get('class') ?? kept?.classId);
+  const ofClass = lessonsOfClass((data?.lessons || []) as Lesson[], classId, data?.classes?.length || 0);
+  const asked = params.get('session');
+  const wanted = ofClass.some((lesson: Lesson) => lesson.id === asked) ? asked : kept?.lessonId;
+  return { classId, lessonId: defaultLessonId(ofClass, wanted, today) };
+}
+
 export function ClassSessionsV2({ accountId }: { accountId: string }) {
   const router = useRouter();
-  const [classRead, setClassRead] = useState<ClassRead>({ kind: 'loading' });
-  const [work, setWork] = useState<WorkRead>({ kind: 'loading' });
-  const [selection, setSelection] = useState<{ classId: string | null; lessonId: string | null }>(
-    { classId: null, lessonId: null });
+  // Coming back with the Back button (item 615 B) starts from what was shown.
+  const [classRead, setClassRead] = useState<ClassRead>(
+    () => readSnapshot<ClassRead>(accountId, 'class') ?? { kind: 'loading' });
+  const [work, setWork] = useState<WorkRead>(
+    () => readSnapshot<WorkRead>(accountId, 'class-work') ?? { kind: 'loading' });
+  const [selection, setSelection] = useState<Selection>(() => (classRead.kind === 'ready'
+    ? selectionFor(classRead.data, readSnapshot<Selection>(accountId, 'class-selection'), vnDay(new Date()))
+    : { classId: null, lessonId: null }));
   const [opening, setOpening] = useState<string | null>(null);
+  // Phone only. `all`: every session is listed now. `left`: how the list was when
+  // a session was picked from it, which "‹ Danh sách buổi" brings back.
+  const [list, setList] = useState({ all: false, left: false });
+  // Where to go once the list has been redrawn; the ref makes each jump happen
+  // once, also when Activity runs the effect again.
+  const jumpRef = useRef<'detail' | 'list' | null>(null);
+  const [jumps, setJumps] = useState(0);
+  const jump = useCallback((to: 'detail' | 'list') => {
+    jumpRef.current = to;
+    setJumps((n) => n + 1);
+  }, []);
+  const listId = useId();
+  const titleRef = useRef<HTMLHeadingElement | null>(null);
   const accountRef = useRef(accountId);
   accountRef.current = accountId;
   const openingRef = useRef<symbol | null>(null);
@@ -194,7 +261,14 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
   const workAbort = useRef<AbortController | null>(null);
   const detailRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLElement | null>(null);
-  const today = useMemo(() => vnDay(new Date()), []);
+  // The day moves on while a tab stays open; the ref lets the reads use the
+  // current day without starting over when it changes.
+  const [today, setToday] = useState(() => vnDay(new Date()));
+  const todayRef = useRef(today);
+  const readToday = useCallback(() => {
+    todayRef.current = vnDay(new Date());
+    setToday(todayRef.current);
+  }, []);
   const clearOpening = useCallback(() => {
     openingRef.current = null;
     setOpening(null);
@@ -204,7 +278,9 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
   useLayoutEffect(() => () => {
     clearOpening();
     classAbort.current?.abort();
+    classAbort.current = null;
     workAbort.current?.abort();
+    workAbort.current = null;
   }, [clearOpening]);
 
   useEffect(() => {
@@ -215,66 +291,113 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
     return () => window.removeEventListener('pageshow', onShow);
   }, [clearOpening]);
 
-  const loadClass = useCallback(async () => {
+  useLayoutEffect(() => {
+    const to = jumpRef.current;
+    jumpRef.current = null;
+    if (to === 'detail') {
+      detailRef.current?.scrollIntoView?.({ block: 'start' });
+      if (isPhone()) titleRef.current?.focus({ preventScroll: true });
+    } else if (to === 'list') {
+      const row = listRef.current?.querySelector<HTMLElement>('[aria-current="true"]');
+      if (list.all && row) row.scrollIntoView?.({ block: 'center' });
+      else listRef.current?.scrollIntoView?.({ block: 'start' });
+      row?.focus({ preventScroll: true });
+    }
+  }, [jumps, list.all]);
+
+  // Each `…Abort` ref holds the read under way, so there is never a second one.
+  // `quiet` (item 615, the tab is shown again or the learner came back): what is
+  // on screen stays until an answer replaces it, and stays when the read fails.
+  const classKey = `class:${accountId}`;
+  const loadClass = useCallback(async (quiet = false) => {
+    if (quiet && (classAbort.current || openingRef.current)) return;
+    noteRead(classKey);
+    readToday();
     classAbort.current?.abort();
     const controller = new AbortController();
     classAbort.current = controller;
     const owner = accountId;
     const stale = () => controller.signal.aborted || accountRef.current !== owner;
-    setClassRead({ kind: 'loading' });
-    const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (class)');
-    if (stale()) return;
-    if (!ok) { setClassRead({ kind: 'error' }); return; }
+    const fail = () => { if (!quiet) setClassRead({ kind: 'error' }); };
+    if (!quiet) setClassRead({ kind: 'loading' });
     try {
-      const raw = await getBrowserJson('/api/class/me', undefined, controller.signal) as Record<string, unknown>;
+      const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (class)');
+      if (stale()) return;
+      if (!ok) { fail(); return; }
+      const raw = await withDeadline(getBrowserJson('/api/class/me', undefined, controller.signal)) as Record<string, unknown>;
       if (stale()) return;
       const data = normalizeMyClassResponse(raw);
-      if (!data) { setClassRead({ kind: 'error' }); return; }
+      // Only a failed class or session list keeps the old answer on screen.
+      if (!data || (quiet && data.hasClass && (!data.lessons || data.warnings?.includes('class')))) { fail(); return; }
       const degraded = Array.isArray(raw.degraded) ? raw.degraded as string[] : [];
       const meta = classMeta(raw.classes, degraded) as Meta;
       if (data.hasClass) {
-        const params = new URLSearchParams(window.location.search);
-        const classId = pickClassId(data.classes, params.get('class'));
-        const lessons = (data.lessons || []) as Lesson[];
-        const ofClass = lessonsOfClass(lessons, classId, data.classes?.length || 0);
-        setSelection({ classId, lessonId: defaultLessonId(ofClass, params.get('session'), today) });
+        // A quiet read keeps the open session, also one picked while it was on
+        // its way: picking one writes it to the address.
+        setSelection((was) => selectionFor(data, quiet ? was : null, todayRef.current));
       }
-      setClassRead({ kind: 'ready', owner, data, meta, raw });
+      setClassRead((was) => ({ kind: 'ready', owner, data, raw,
+        meta: quiet && degraded.includes('class_meta') && was.kind === 'ready' && was.owner === owner ? was.meta : meta }));
     } catch {
-      if (!stale()) setClassRead({ kind: 'error' });
+      if (!stale()) fail();
+    } finally {
+      if (classAbort.current === controller) classAbort.current = null;
     }
-  }, [accountId, today]);
+  }, [accountId, classKey, readToday]);
 
-  const loadWork = useCallback(async () => {
+  const workKey = `class-work:${accountId}`;
+  const loadWork = useCallback(async (quiet = false) => {
+    if (quiet && (workAbort.current || openingRef.current)) return;
+    noteRead(workKey);
     workAbort.current?.abort();
     const controller = new AbortController();
     workAbort.current = controller;
     const owner = accountId;
     const stale = () => controller.signal.aborted || accountRef.current !== owner;
-    setWork({ kind: 'loading' });
-    const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (class work)');
-    if (stale()) return;
-    if (!ok) { setWork({ kind: 'error' }); return; }
+    const fail = () => { if (!quiet) setWork({ kind: 'error' }); };
+    if (!quiet) setWork({ kind: 'loading' });
     try {
-      const raw = await getBrowserJson('/api/student/assigned', undefined, controller.signal) as Record<string, unknown>;
+      const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (class work)');
+      if (stale()) return;
+      if (!ok) { fail(); return; }
+      const raw = await withDeadline(getBrowserJson('/api/student/assigned', undefined, controller.signal)) as Record<string, unknown>;
       if (stale()) return;
       const assigned = normalizeAssigned(raw);
-      if (!assigned || assigned.degraded.has('items')) { setWork({ kind: 'error' }); return; }
+      if (!assigned || assigned.degraded.has('items')) { fail(); return; }
       const linksDown = Array.isArray(raw.degraded) && raw.degraded.includes('lesson_links');
-      setWork({ kind: 'ready', owner, items: assigned.items, links: lessonLinks(raw.items),
-        linksDown, stale: assigned.stale });
+      setWork((was) => {
+        const links = quiet && linksDown && was.kind === 'ready' && was.owner === owner
+          ? { links: was.links, linksDown: was.linksDown } : { links: lessonLinks(raw.items), linksDown };
+        return { kind: 'ready', owner, items: assigned.items, stale: assigned.stale, ...links };
+      });
     } catch {
-      if (!stale()) setWork({ kind: 'error' });
+      if (!stale()) fail();
+    } finally {
+      if (workAbort.current === controller) workAbort.current = null;
     }
-  }, [accountId]);
+  }, [accountId, workKey]);
 
-  useEffect(() => { void loadClass(); void loadWork(); }, [loadClass, loadWork]);
+  // Runs on every entry: also when Next shows the kept page again.
+  useEffect(() => {
+    const keptClass = readSnapshot<ClassRead>(accountId, 'class');
+    const keptWork = readSnapshot<WorkRead>(accountId, 'class-work');
+    if (keptClass) setClassRead((was) => (was.kind === 'ready' ? was : keptClass));
+    if (keptWork) setWork((was) => (was.kind === 'ready' ? was : keptWork));
+    void loadClass(keptClass !== null);
+    void loadWork(keptWork !== null);
+  }, [accountId, loadClass, loadWork]);
+  useTabRefresh(classKey, useCallback(() => void loadClass(true), [loadClass]));
+  useTabRefresh(workKey, useCallback(() => void loadWork(true), [loadWork]));
+  useEffect(() => {
+    const onVisibility = () => { if (!document.hidden) readToday(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [readToday]);
 
-  const select = useCallback((next: { classId: string | null; lessonId: string | null }, scroll = false) => {
+  const select = useCallback((next: { classId: string | null; lessonId: string | null }) => {
     setSelection(next);
     const search = selectionSearch(window.location.search, next);
     window.history.replaceState(window.history.state, '', `${window.location.pathname}${search}${window.location.hash}`);
-    if (scroll) detailRef.current?.scrollIntoView?.({ block: 'start' });
   }, []);
 
   const open = useCallback(async (entry: AssignedItem) => {
@@ -297,6 +420,14 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
   }, [accountId, clearOpening, router]);
 
   const owned = classRead.kind === 'ready' && classRead.owner === accountId ? classRead : null;
+  useEffect(() => {
+    if (!owned || (owned.data.hasClass && !owned.data.lessons)) return;
+    saveSnapshot(accountId, 'class', owned);
+    saveSnapshot(accountId, 'class-selection', selection);
+  }, [accountId, owned, selection]);
+  useEffect(() => {
+    if (work.kind === 'ready' && work.owner === accountId) saveSnapshot(accountId, 'class-work', work);
+  }, [accountId, work]);
   const ownedWork: WorkRead = work.kind === 'ready' && work.owner !== accountId ? { kind: 'loading' } : work;
 
   let body: React.ReactNode;
@@ -330,6 +461,8 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
     const cls = classes.find((c) => c.id === classId) || classes[0];
     const lessons = data.lessons ? lessonsOfClass(data.lessons as Lesson[], classId, classes.length) as Lesson[] : null;
     const lesson = lessons?.find((l) => l.id === selection.lessonId) || null;
+    const current = lessons ? lessons.findIndex((l) => l.id === lesson?.id) : -1;
+    const compact = lessons !== null && lessons.length >= COMPACT_FROM;
     const info = cls?.id ? meta.get(cls.id) : undefined;
     const sub = [cls?.course?.name, info?.teacher ? `giáo viên ${info.teacher}` : null, info?.schedule]
       .filter(Boolean).join(' · ');
@@ -348,6 +481,7 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
               onChange={(next) => {
                 const nextLessons = data.lessons ? lessonsOfClass(data.lessons as Lesson[], next, classes.length) : [];
                 select({ classId: next, lessonId: defaultLessonId(nextLessons, null, today) });
+                setList({ all: false, left: false });
               }} />
           ) : null}
         </section>
@@ -362,15 +496,20 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
           <div className={styles.split}>
             <section ref={listRef} className={styles.sessions} aria-label="Các buổi học">
               <h2 className={styles.blockTitle}>Các buổi học</h2>
-              <ol className={styles.sessionList}>
-                {lessons.map((l) => {
+              <ol className={styles.sessionList} id={listId}>
+                {lessons.map((l, index) => {
                   const status = lessonStatus(l, today);
                   const date = lessonDateLabel(l.lessonDate);
                   return (
-                    <li key={l.id}>
+                    <li key={l.id} className={compact && !list.all && !inShortList(index, current, lessons.length)
+                      ? styles.phoneHidden : undefined}>
                       <button type="button" className={styles.session}
                         aria-current={l.id === lesson?.id ? 'true' : undefined}
-                        onClick={() => select({ classId, lessonId: l.id }, true)}>
+                        onClick={() => {
+                          select({ classId, lessonId: l.id });
+                          setList((was) => ({ all: false, left: was.all }));
+                          jump('detail');
+                        }}>
                         <span className={styles.sessionNo}>{lessonHeading(l)}</span>
                         <span className={styles.title}>{l.title}</span>
                         <span className={styles.meta}>
@@ -381,17 +520,26 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
                   );
                 })}
               </ol>
+              {compact ? (
+                <Button variant="text" className={styles.listToggle} aria-expanded={list.all} aria-controls={listId}
+                  onClick={() => setList((was) => ({ all: !was.all, left: !was.all }))}>
+                  {list.all ? 'Thu gọn' : `Xem cả ${lessons.length} buổi`}
+                </Button>
+              ) : null}
             </section>
             {lesson ? (
               <article ref={detailRef} className={styles.detail} aria-label={`${lessonHeading(lesson)} · ${lesson.title}`}>
                 <button type="button" className={styles.back}
-                  onClick={() => listRef.current?.scrollIntoView?.({ block: 'start' })}>‹ Danh sách buổi</button>
+                  onClick={() => {
+                    setList((was) => ({ ...was, all: was.left }));
+                    jump('list');
+                  }}>‹ Danh sách buổi</button>
                 <p className={styles.meta}>
                   {[lessonHeading(lesson), lesson.lessonNo != null ? lessonDateLabel(lesson.lessonDate) : null]
                     .filter(Boolean).join(' · ')}
                   {lessonStatus(lesson, today) ? ` · ${STATUS_LABELS[lessonStatus(lesson, today) as keyof typeof STATUS_LABELS]}` : ''}
                 </p>
-                <h2 className={styles.detailTitle}>{lesson.title}</h2>
+                <h2 className={styles.detailTitle} ref={titleRef} tabIndex={-1}>{lesson.title}</h2>
                 {lesson.bodyMarkdown ? <Markdown value={lesson.bodyMarkdown} /> : null}
                 <Materials lesson={lesson} />
                 {classId ? (
@@ -409,21 +557,19 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
   const hasClass = Boolean(owned?.data.hasClass);
   const count = ownedWork.kind === 'ready' ? openCount(ownedWork.items) : 0;
   return (
-    <div className={`av2-root ${av2FontClass} ${styles.page}`}>
-      <main className={styles.main} aria-busy={!owned && classRead.kind !== 'error' ? true : undefined}>
-        <header className={styles.header}>
-          <h1 className={styles.heading}>Lộ trình</h1>
-          <p className={styles.lead}>
-            Buổi học và tài liệu giáo viên chia sẻ cho lớp của bạn. Bài tập nằm ở thẻ “Bài được giao”.
-          </p>
-        </header>
-        <nav className={styles.cards} aria-label="Lộ trình">
-          <a className={styles.card} href="/course">Các khoá và bài học</a>
-          <a className={styles.card} href="/course/assigned">{assignedCardLabel(count)}</a>
-          {hasClass ? <a className={styles.card} href="/course/class" aria-current="page">Buổi học và tài liệu lớp</a> : null}
-        </nav>
-        {body}
-      </main>
+    <div className={styles.main} aria-busy={!owned && classRead.kind !== 'error' ? true : undefined}>
+      <header className={styles.header}>
+        <h1 className={styles.heading}>Lộ trình</h1>
+        <p className={styles.lead}>
+          Buổi học và tài liệu giáo viên chia sẻ cho lớp của bạn. Bài tập nằm ở thẻ “Bài được giao”.
+        </p>
+      </header>
+      <nav className={styles.cards} aria-label="Lộ trình">
+        <a className={styles.card} href={COURSES_TAB_HREF}>Các khoá và bài học</a>
+        <a className={styles.card} href="/course/assigned">{assignedCardLabel(count)}</a>
+        {hasClass ? <a className={styles.card} href="/course/class" aria-current="page">Buổi học và tài liệu lớp</a> : null}
+      </nav>
+      {body}
     </div>
   );
 }

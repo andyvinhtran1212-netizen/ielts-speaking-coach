@@ -104,4 +104,6 @@
   .page { padding-top: var(--av2-space-8); }
   .excerpt { grid-template-columns: minmax(0, 1fr); padding: var(--av2-space-4); }
   .shelfTitle { font-size: var(--av2-fs-20); }
+  .shelfIndex a, .band { min-height: var(--av2-control-md); }
+  .shelfTitle a { display: inline-flex; align-items: center; min-height: var(--av2-control-md); }
 }

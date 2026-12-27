@@ -10,6 +10,7 @@ import {
   QuizProgressBehavior,
   QuizProgressLoading,
 } from './quiz-progress-behavior';
+import { QuizProgressSwitch } from './quiz-progress-switch';
 import { quizProgressChromeTab } from '@/lib/quiz-progress-copy.mjs';
 
 export const metadata: Metadata = {
@@ -25,11 +26,11 @@ async function QuizProgressBody({ searchParams }: {
     ? (query.skill_area[0] ?? '')
     : (query.skill_area ?? '');
   return (
-    <>
+    <QuizProgressSwitch>
       {/* @ts-ignore — Aver chrome là Web Component dùng chung với legacy. */}
       <aver-chrome active={quizProgressChromeTab(rawSkill)} />
       <QuizProgressBehavior />
-    </>
+    </QuizProgressSwitch>
   );
 }
 

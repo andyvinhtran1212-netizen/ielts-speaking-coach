@@ -227,7 +227,19 @@ def test_speaking_full_test_is_one_row_with_the_rounded_mean_of_three_parts():
     assert rows[0]["kind"] == "speaking_full" and rows[0]["band"] == 6.5
     assert rows[0]["href"] == "/full-test-result?session_id=p1"
     assert rows[0]["submitted_at"].startswith("2026-11-23T02:50")
-    assert rows[1]["band"] is None  # a Part not completed: still grading, no band
+    assert rows[1]["band"] is None
+    assert (rows[0]["state"], rows[1]["state"]) == (None, "failed")  # no more waiting for a band
+
+
+def test_every_state_the_service_sends_passes_the_response_model():
+    from models.student_tests import ExamResultRow
+
+    db = _DB({"sessions": [
+        _session("q1", 1, "ft-2", 60, band=6.0),
+        _session("q2", 2, "ft-2", 55, band=None, status="analysis_failed"),
+        _session("q3", 3, "ft-2", 50, band=6.0),
+    ]})
+    assert [ExamResultRow(**r).state for r in _results(db)["results"]] == ["failed"]
 
 
 # ── Mock sittings: release lock and Overall ───────────────────────────────────
@@ -351,9 +363,18 @@ def test_a_cursor_that_was_not_issued_is_rejected():
 @pytest.fixture
 def exams(monkeypatch, mock_skills):
     state = {"open": [], "mine": [], "retake": set(), "cohorts": {"c-mine"}}
-    monkeypatch.setattr(ms, "list_open_exams", lambda u: state["open"] if u == ME else [])
-    monkeypatch.setattr(ms, "list_my_sittings", lambda u: state["mine"] if u == ME else [])
-    monkeypatch.setattr(ms, "_retake_assigned_exam_ids", lambda u: state["retake"])
+    monkeypatch.setattr(
+        ms,
+        "list_open_exams_context",
+        lambda u: {
+            "open_rows": state["open"] if u == ME else [],
+            "assignments_by_exam": {str(eid): {"exam_id": str(eid), "skills": None} for eid in state["retake"]},
+            "audience_enabled": False,
+            "audience_exams": set(),
+            "audience_by_exam": {},
+        },
+    )
+    monkeypatch.setattr(ms, "list_my_sittings_context", lambda u: state["mine"] if u == ME else [])
     monkeypatch.setattr(ms, "_user_in_cohort", lambda u, c: u == ME and c in state["cohorts"])
     return state
 

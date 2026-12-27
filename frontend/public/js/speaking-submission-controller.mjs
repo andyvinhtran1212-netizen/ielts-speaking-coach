@@ -104,6 +104,15 @@ function classifySubmissionError(error, sessionId, questionId) {
     );
   }
 
+  if (context.status === 422 && detail && typeof detail === 'object' && detail.code === 'no_answer') {
+    return new SpeakingSubmissionError(
+      'no_answer',
+      (typeof detail.message === 'string' && detail.message.trim())
+        || 'Không nhận dạng được giọng nói. Hãy kiểm tra microphone và thử lại.',
+      context,
+    );
+  }
+
   if (detail && typeof detail === 'object') {
     if (detail.error_code === 'insufficient_credits') {
       const exhaustMessage = detail.credit_source === 'class'
@@ -167,6 +176,22 @@ function classifySubmissionError(error, sessionId, questionId) {
     return new SpeakingSubmissionError(
       'session_unavailable',
       'Phiên học này đã kết thúc hoặc không còn tồn tại. Hãy mở lại phiên học.',
+      context,
+    );
+  }
+  if (context.status === 410) {
+    return new SpeakingSubmissionError(
+      'session_expired',
+      'Phiên này không nhận thêm bản ghi (đã nộp hoặc đã quá 24 giờ), nên câu vừa ghi chưa gửi được. Các câu đã gửi vẫn được lưu.',
+      context,
+    );
+  }
+  if (context.status === 429 && detail && typeof detail === 'object' && detail.error === 'rate_limit_exceeded') {
+    const serverMsg = (typeof detail.message === 'string' && detail.message.trim())
+      || 'Đã đạt giới hạn lượt chấm trong ngày. Vui lòng thử lại sau.';
+    return new SpeakingSubmissionError(
+      'rate_limited',
+      `${serverMsg} Bản ghi vẫn còn trên máy này.`,
       context,
     );
   }
@@ -334,7 +359,19 @@ export class SpeakingSubmissionController {
         { sessionId, questionId },
       );
     } catch (error) {
-      const classified = classifySubmissionError(error, sessionId, questionId);
+      const rawClassified = classifySubmissionError(error, sessionId, questionId);
+      // C1: if a prior send of this exact blob is still unconfirmed, never
+      // report a final 410/429 rejection — the first attempt may commit late.
+      const classified = (
+        (rawClassified.code === 'session_expired' || rawClassified.code === 'rate_limited')
+        && previous?.blob === blob
+      )
+        ? new SpeakingSubmissionError(
+          'ambiguous_commit',
+          previous.error?.message || 'Chưa thể xác nhận bản ghi đã được lưu hay chưa.',
+          errorContext(error, sessionId, questionId),
+        )
+        : rawClassified;
       if (classified.code !== 'ambiguous_commit') {
         this.unconfirmed.delete(key);
         throw classified;

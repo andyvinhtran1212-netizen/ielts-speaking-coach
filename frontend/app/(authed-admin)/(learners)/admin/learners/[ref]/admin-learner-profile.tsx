@@ -53,8 +53,11 @@ import {
 } from '@/lib/admin-learner-profile-model.mjs';
 import { NOTIFY_HANDOFF_KEY, notifyHandoff } from '@/lib/admin-learners-model.mjs';
 import { assignmentHref } from '@/lib/admin-writing-assignments-model.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 
-import { LearnerAccessTab } from './learner-access-tab';
+import { LearnerArchivedStrip, type RecordDone } from '@/components/admin/learner-record-actions';
+
+import { LearnerAccessTab, accessContext } from './learner-access-tab';
 import { LearnerAttemptsTab } from './learner-attempts-tab';
 import { LearnerCareNotesTab } from './learner-care-notes-tab';
 import { LearnerLogTab } from './learner-log-tab';
@@ -145,7 +148,11 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
   const queryRef = useRef(query);
   queryRef.current = query;
 
-  const loadDetail = useCallback(async () => {
+  // `keepOnError`: a failed reload leaves the profile on screen (the care-notes
+  // tab may hold unsent text) and only says the summary was not refreshed.
+  // `quiet` says nothing on a failed reload: the caller words it with its result.
+  // Answers the profile read, null when the read failed, undefined when it was dropped.
+  const loadDetail = useCallback(async ({ keepOnError = false, quiet = false }: { keepOnError?: boolean; quiet?: boolean } = {}): Promise<LearnerDetailWire | null | undefined> => {
     // Only the newest read is shown: an older answer (another profile, or a
     // reload overtaken by a later one) is dropped.
     // A reload asked for by the previous profile (an old write's answer) starts
@@ -160,12 +167,18 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
       const canonical = canonicalHref(learnerRef, out.canonical_ref, queryRef.current);
       if (canonical) { routerRef.current.replace(canonical); return; }
       setDetailFor({ ref: learnerRef, detail: out });
+      return out;
     } catch (caught) {
       if (id !== detailSeq.current || learnerRef !== learnerRefNow.current) return;
       console.warn('[admin-learner-profile] detail load failed', caught);
+      if (quiet) return null;
+      if (keepOnError) {
+        setBanner({ kind: 'error', text: 'Chưa đọc lại được phần tóm tắt ở đầu hồ sơ. Tải lại trang để xem bản mới.' });
+        return;
+      }
       setErrorFor({ ref: learnerRef, text: (caught as { status?: number })?.status === 404 ? 'Không tìm thấy học viên này.' : adminV2MessageOf(caught) });
     }
-  }, [learnerRef]);
+  }, [learnerRef, setBanner]);
 
   const loadOverview = useCallback(async () => {
     if (learnerRef !== learnerRefNow.current) return;
@@ -224,6 +237,21 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
   pairRef.current = pair;
   useEffect(() => { setGrantFor((g) => (g && g.pair !== pair ? null : g)); }, [pair]);
 
+  // Edit, archive and restore of the learner profile (mục 1093). The result
+  // belongs to the profile and the admin the dialog was opened on.
+  const recordCtx = detail ? accessContext(admin.id, learnerRef, detail) : '';
+  const recordCtxRef = useRef(recordCtx);
+  recordCtxRef.current = recordCtx;
+  const onRecordDone: RecordDone = async (ctx, result) => {
+    if (recordCtxRef.current !== ctx) return;
+    setBanner(null);
+    // The write is done: a read that never answers must not hold back its result.
+    const fresh = await withDeadline(loadDetail({ quiet: true })).catch(() => null);
+    if (fresh === undefined || learnerRefNow.current !== learnerRef) return;
+    setBanner(result(fresh));
+    if (fresh && parseTab(queryRef.current) === 'tong-quan') void loadOverview();
+  };
+
   const userId = detail?.account?.user_id ?? null;
   useEffect(() => {
     if (tab !== 'tong-quan' || !userId) return;
@@ -275,6 +303,10 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
   }
   if (!detail) return <AdminV2Page className={cx('la-shell lp-shell', styles.shell)}><p className="la-empty" role="status">Đang tải…</p></AdminV2Page>;
 
+  // Admin detail only: a teacher's answer has no date, and gets no record actions.
+  const archivedAt = detail.student_id ? detail.student_archived_at ?? null : null;
+  const archivedTitle = 'Hồ sơ đã lưu trữ; khôi phục trước khi dùng nút này';
+
   return (
     <AdminV2Page className={cx('la-shell lp-shell', styles.shell)}>
       <p className={cx('lp-crumb', styles.crumb)}><a href="/admin/learners">Học viên</a> › {detail.summary.name}</p>
@@ -295,15 +327,23 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
         {liveHref({ href: '/admin/notifications', today: null })
           ? <a className="adm-btn-secondary" href={notifyOneHref(learnerRef)} onClick={remind}>Gửi nhắc</a>
           : null}
-        <a className="adm-btn-secondary" href={assignmentHref({}, detail.student_id ? { studentId: detail.student_id } : {})}>Giao bài</a>
-        {detail.account?.user_id ? (
+        {archivedAt
+          ? <button type="button" className="adm-btn-secondary" disabled title={archivedTitle}>Giao bài</button>
+          : <a className="adm-btn-secondary" href={assignmentHref({}, detail.student_id ? { studentId: detail.student_id } : {})}>Giao bài</a>}
+        {archivedAt ? (
+          <button type="button" className="adm-btn-secondary" disabled title={archivedTitle}>Cấp quyền luyện lại</button>
+        ) : detail.account?.user_id ? (
           <button type="button" className="adm-btn-secondary" onClick={() => setGrantFor({ pair, name: detail.summary.name })}>Cấp quyền luyện lại</button>
         ) : (
           <button type="button" className="adm-btn-secondary" disabled title="Người này chưa có tài khoản đăng nhập">Cấp quyền luyện lại</button>
         )}
       </div>
 
-      {grantFor && grantFor.pair === pair && grantUsers.length ? (
+      {archivedAt && detail.student_id ? (
+        <LearnerArchivedStrip key={recordCtx} ctx={recordCtx} studentId={detail.student_id} archivedAt={archivedAt} onDone={onRecordDone} />
+      ) : null}
+
+      {grantFor && grantFor.pair === pair && grantUsers.length && !archivedAt ? (
         <PracticeGrantForm
           open
           users={grantUsers}
@@ -327,14 +367,14 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
       <AdminV2StatusBanner banner={banner} className={banner ? `is-${banner.kind}` : undefined} />
 
       {tab === 'khoa-va-quyen' ? (
-        <LearnerAccessTab learnerRef={learnerRef} detail={detail} reloadKey={accessReload} onChanged={async (next) => { if (next) setBanner(next); await loadDetail(); }} />
+        <LearnerAccessTab learnerRef={learnerRef} detail={detail} reloadKey={accessReload} onRecordDone={onRecordDone} onChanged={async (next) => { if (next) setBanner(next); await loadDetail(); }} />
       ) : tab === 'hoc-tap' ? (
         <LearnerAttemptsTab
           learnerRef={learnerRef}
           showSpeakingProgress4w={admin?.role !== 'instructor'}
         />
       ) : tab === 'ghi-chu' ? (
-        <LearnerCareNotesTab key={learnerRef} learnerRef={learnerRef} focusSignal={careNoteFocus} />
+        <LearnerCareNotesTab key={learnerRef} learnerRef={learnerRef} focusSignal={careNoteFocus} onChanged={async () => { await loadDetail({ keepOnError: true }); }} />
       ) : tab === 'nhat-ky' ? (
         <LearnerLogTab learnerRef={learnerRef} />
       ) : tab !== 'tong-quan' ? (

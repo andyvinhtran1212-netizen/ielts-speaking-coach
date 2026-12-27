@@ -10,6 +10,7 @@ import {
   courseTimeLine,
   creditSkillLine,
   formatDelta,
+  formatRenewalStart,
   formatVnDayMonth,
   normalizeCreditPage,
   normalizeMyCourses,
@@ -50,6 +51,26 @@ describe('account model', () => {
     assert.deepEqual(c.online.map((x) => x.code), ['soon', 'unl', 'new', 'old']);
     assert.deepEqual(c.classes.map((x) => x.code), ['cls', 'rep', 'mem', 'leg']);
     assert.equal(c.total, 3);
+  });
+
+  test('noCreditSource: only when the total is 0 and every row says kind null and credits null (item 1177)', () => {
+    const member = item({ kind: null, credits: null });
+    const of = (items, total = 0) => {
+      const c = normalizeMyCourses({ items, credits: { total } });
+      assert.equal(c.total, total); // The Progress and Library pages read the same total.
+      return c.noCreditSource;
+    };
+    assert.equal(of([member, member]), true);
+    assert.equal(of([member], 3), false);
+    assert.equal(of([]), false);
+    assert.equal(of([member, item({ credits: { balance: 0 } })]), false);
+    assert.equal(of([member, item({ state: 'revoked', credits: { balance: 0 } })]), false);
+    assert.equal(of([item({ kind: null })]), false);
+    const { kind: _kind, ...noKind } = member;
+    const { credits: _credits, ...noCredits } = member;
+    assert.equal(of([noKind]), false);
+    assert.equal(of([noCredits]), false);
+    assert.equal(normalizeMyCourses({ items: [member], credits: {} }).noCreditSource, false);
   });
 
   test('normalizeCourse trims titles and falls back cleanly for blank legacy_access_code and generic courses', () => {
@@ -131,6 +152,38 @@ describe('account model', () => {
     assert.equal(courseCreditsLine(noCredits, nowMs), null);
   });
 
+  test('formatRenewalStart adds 1s before VN time (mig 518) and normalizeMyCourses hides covered expired terms (611)', () => {
+    const nowMs = Date.parse('2027-02-01T03:00:00Z');
+    const midnight = formatRenewalStart('2027-02-05T23:59:59.999999+07:00');
+    assert.deepEqual(midnight, {
+      dayMonth: '06/02',
+      fullDate: '06/02/2027',
+      short: '06/02',
+      full: '06/02/2027',
+      isMidnight: true,
+    });
+    const midday = formatRenewalStart('2027-02-04T15:30:00+07:00');
+    assert.deepEqual(midday, {
+      dayMonth: '04/02',
+      fullDate: '04/02/2027',
+      short: '15:30, ngày 04/02',
+      full: '15:30, ngày 04/02/2027',
+      isMidnight: false,
+    });
+
+    const courses = normalizeMyCourses({
+      items: [
+        item({ course_code: 'W', state: 'expired', expires_at: '2026-12-01T00:00:00Z', can_renew: false }),
+        item({ course_code: 'W', title: 'Kỳ mới', state: 'active', starts_at: '2027-02-05T23:59:59.999999+07:00', expires_at: '2027-05-06T00:00:00Z', days_left: 95, credits: { balance: 40, usable_from: '2027-02-05T23:59:59.999999+07:00' } }),
+        item({ course_code: 'W', title: 'Kỳ đang chạy', state: 'active', starts_at: '2026-11-01T00:00:00Z', expires_at: '2027-02-05T23:59:59.999999+07:00', days_left: 5, credits: { balance: 2 } }),
+        item({ course_code: 'OLD', state: 'expired', expires_at: '2027-01-01T00:00:00Z', can_renew: true }),
+      ],
+    }, nowMs);
+    assert.deepEqual(courses.online.map((c) => c.title), ['Kỳ đang chạy', 'Kỳ mới', 'X']);
+    assert.equal(courseTimeLine(courses.online[1], nowMs), 'Bắt đầu 06/02/2027');
+    assert.equal(courseCreditsLine(courses.online[1], nowMs), '40 lượt chấm AI · dùng được từ 06/02');
+  });
+
   test('creditSkillLine shows Writing/Speaking breakdown only when they differ (D-311)', () => {
     const split = normalizeMyCourses({
       items: [],
@@ -173,10 +226,11 @@ describe('account model', () => {
 });
 
 describe('progress model (FR-077)', () => {
-  test('Speaking: band only from a graded session that has one', () => {
-    assert.deepEqual(speakingRow({ sessions: [{ status: 'completed', overall_band: null }, { status: 'completed', overall_band: 6.5 }], total: 4 }), { done: '4 buổi đã chấm', result: 'Band 6.5' });
-    assert.deepEqual(speakingRow({ sessions: [], total: 0 }), { done: 'Chưa có buổi nào', result: null });
-    assert.deepEqual(speakingRow({ sessions: [{ status: 'completed', overall_band: null }], total: 1 }), { done: '1 buổi đã chấm', result: 'Chưa có band' });
+  test('Speaking: reads canonical attempts_count and latest_band from /sessions/stats summary', () => {
+    assert.deepEqual(speakingRow({ sessions: [], summary: { attempts_count: 4, latest_band: 6.0 } }), { done: '4 buổi đã chấm', result: 'Band 6.0' });
+    assert.deepEqual(speakingRow({ sessions: [], summary: { attempts_count: 0, latest_band: null } }), { done: 'Chưa có buổi nào', result: null });
+    assert.deepEqual(speakingRow({ sessions: [], summary: { attempts_count: 1, latest_band: null } }), { done: '1 buổi đã chấm', result: 'Chưa có band' });
+    assert.equal(speakingRow({ sessions: [], summary: { attempts_count: null, latest_band: null } }), null);
     assert.equal(speakingRow({ detail: 'x' }), null);
   });
 
@@ -185,6 +239,28 @@ describe('progress model (FR-077)', () => {
     assert.deepEqual(writingRow({ essays: [{ status: 'delivered', overall_band_score: 6 }] }), { done: '1 bài đã nộp', result: 'Band 6.0' });
     assert.deepEqual(writingRow({ essays: [] }), { done: 'Chưa nộp bài nào', result: null });
     assert.equal(writingRow(null), null);
+  });
+
+  test('Writing (PROGRESS-WRITING-PENDING-STATUS-1): which essays are "Đang chấm"', () => {
+    const result = (...essays) => writingRow({ essays }).result;
+    const banded = { status: 'delivered', overall_band_score: 6.5 };
+    // Mock exam, waiting for the teacher; the last one comes from a server without the new field.
+    assert.equal(result({ status: 'pending', grading_skipped: false }), 'Đang chấm');
+    assert.equal(result({ status: 'pending' }), 'Đang chấm');
+    assert.equal(result(banded, { status: 'pending', grading_skipped: false }), 'Band 6.5 · 1 bài đang chấm');
+    // Not to be graded, told only after the release; before it the server says false.
+    assert.equal(result({ status: 'pending', grading_skipped: true }), 'Chưa có band');
+    assert.equal(result(banded, { status: 'pending', grading_skipped: true }), 'Band 6.5');
+    assert.equal(result({ status: 'pending', grading_skipped: false, result_sealed: true }), 'Đang chấm');
+    // Graded and sent back, but the exam's results are not public yet.
+    assert.equal(result({ status: 'delivered', overall_band_score: null, result_sealed: true }), 'Đang chấm');
+    assert.equal(result({ status: 'delivered', overall_band_score: null, result_sealed: false }), 'Chưa có band');
+    assert.equal(result({ status: 'delivered', overall_band_score: null }), 'Chưa có band');
+    // A flagged essay is never waiting, whatever its status.
+    for (const status of ['pending', 'submitted', 'grading', 'graded', 'reviewed', 'delivered']) {
+      assert.equal(result({ status, is_flagged: true, result_sealed: true }), 'Chưa có band', status);
+    }
+    assert.equal(result({ status: 'failed' }), 'Chưa có band');
   });
 
   test('Writing (PROGRESS-WRITING-TASK-LABEL-1): aggregates latest band per Task 1 / Task 2 group', () => {
@@ -265,6 +341,34 @@ describe('progress model (FR-077)', () => {
     );
   });
 
+  test('Writing (PROGRESS-HIDDEN-BAND-FALLBACK-1): the newest essay without a band never falls back to an older band', () => {
+    const essay = (id, task_type, overall_band_score, day) => ({
+      id, status: 'delivered', task_type, overall_band_score, created_at: `2026-12-${day}T10:00:00Z`,
+    });
+    const t2Hidden = essay('t2-new', 'task2', null, '12');
+    const t2Old = essay('t2-old', 'task2', 6.5, '05');
+    const t1Hidden = essay('t1-new', 'task1_general', null, '11');
+    const t1Banded = essay('t1-band', 'task1_academic', 6.0, '10');
+    const t2Banded = essay('t2-band', 'task2', 6.5, '13');
+    const waiting = [{ status: 'submitted', task_type: 'task2' }, { status: 'grading', task_type: 'task2' }];
+    const cases = [
+      ['both have a band', [t2Banded, t1Banded], 'Task 2 Band 6.5 · Task 1 Band 6.0'],
+      ['only Task 2 lacks one', [t2Hidden, t1Banded, t2Old], 'Task 2 chưa có band · Task 1 Band 6.0'],
+      ['only Task 1 lacks one', [t2Banded, t1Hidden, t1Banded], 'Task 2 Band 6.5 · Task 1 chưa có band'],
+      ['both lack one', [t2Hidden, t1Hidden, t2Old, t1Banded], 'Chưa có band'],
+      ['one group, newest lacks one', [t2Hidden, t2Old], 'Chưa có band'],
+      ['one group with a band', [t2Banded, t2Old], 'Band 6.5 (Task 2)'],
+      ['untyped newest lacks one', [essay('u', undefined, null, '14'), t2Old], 'Chưa có band'],
+      ['Task 2 lacks one, two waiting', [...waiting, t2Hidden, t1Banded, t2Old], 'Task 2 chưa có band · Task 1 Band 6.0 · 2 bài đang chấm'],
+      ['nothing to show, two waiting', [...waiting, t2Hidden, t2Old], 'Đang chấm'],
+    ];
+    for (const [name, essays, result] of cases) {
+      const row = { done: `${essays.length} bài đã nộp`, result };
+      assert.deepEqual(writingRow({ essays }), row, name);
+      assert.deepEqual(writingRow({ essays: [...essays].reverse() }), row, `${name}, reversed`);
+    }
+  });
+
   test('Listening (skill-hub full+mini) and vocabulary: band only when history carries one, else "Đúng a trên b câu"', () => {
     // Updated from /api/listening/overview to /api/student/skill-hub?skill=listening (PROG-LISTENING-ROW-1)
     // so full + mini Listening tests are counted consistently with the Reading row.
@@ -301,7 +405,8 @@ describe('progress model (FR-077)', () => {
       degraded: [],
     }), { done: 'Chưa làm đề nào trong Kho bài luyện · đã có lượt làm bài khác', result: null });
     assert.equal(listeningRow(null), null);
-    assert.deepEqual(vocabRow({ totals: { sessions: 0 }, recent_sessions: [] }), { done: 'Chưa luyện lượt nào', result: null });
+    assert.deepEqual(vocabRow({ totals: { sessions: 0 }, recent_sessions: [] }), { done: 'Chưa có phiên Quick Check nào', result: null });
+    assert.deepEqual(vocabRow({ totals: { sessions: 9 }, recent_sessions: [] }), { done: '9 phiên Quick Check', result: null });
     assert.equal(vocabRow({}), null);
     assert.deepEqual(grammarRow({ totals: { sessions: 3 }, recent_sessions: [{ total_questions: 10, total_correct: 8 }] }), {
       done: '3 lượt luyện',
