@@ -3475,15 +3475,40 @@ def set_open(exam_id: str, is_open: bool, admin_id: str) -> dict:
     return resp.data[0]
 
 
+def _read_with_one_retry(read_fn, *, label: str):
+    """Run the read phase of L/R grading; retry once immediately on read error.
+
+    ``InvalidMarkingSnapshotError`` (read succeeded, snapshot missing/malformed)
+    is deterministic and propagates straight to the blank-grade path without
+    retrying (1171 / D-1529).
+    """
+    from services.mock_paper_policy import InvalidMarkingSnapshotError
+    try:
+        return read_fn()
+    except InvalidMarkingSnapshotError:
+        raise
+    except Exception:  # noqa: BLE001 — transient DB read glitch; retry once immediately
+        logger.warning("[mock-exam] force-collect: read failed (%s) — retrying once", label)
+        return read_fn()
+
+
 def _grade_and_finalize_listening(attempt_id: str) -> None:
     """Straggler grading: mirrors routers/listening.py's submit endpoint, but
     driven server-side (no live client) from whatever answers are already
-    persisted on the attempt row. Always leaves the attempt `submitted` —
-    even a grading failure (missing test bundle, etc.) still collects the
-    paper, just with blank score/band fields, rather than leaving it stuck
-    `in_progress` forever."""
+    persisted on the attempt row.
+
+    Split into a read phase (retried once immediately; if still failing, raises
+    without writing so the caller releases the stamp / retries later) and a
+    pure compute phase (any grading error, malformed/empty snapshot, or empty
+    live key leaves the attempt `submitted` with blank score fields and logs
+    ``lr_grade_blank=1`` so the class can proceed)."""
     from services import listening_test_grader as grader
     from services import mock_correction_service
+    from services.mock_paper_policy import (
+        InvalidMarkingSnapshotError,
+        build_frozen_answer_key,
+        load_marking_snapshot,
+    )
 
     attempt_res = supabase_admin.table("listening_test_attempts").select(
         "*",
@@ -3494,40 +3519,69 @@ def _grade_and_finalize_listening(attempt_id: str) -> None:
     if attempt.get("status") == "submitted":
         return  # already graded — the client's own submit beat the sweep
 
-    update: dict = {"status": "submitted", "submitted_at": _now_iso()}
-    try:
-        from services.mock_paper_policy import frozen_answer_key, load_marking_snapshot
-        answer_key = frozen_answer_key(supabase_admin, "listening", attempt)
-        if answer_key is None:
-            test_id = attempt["test_id"]
-            section_ids = [r["id"] for r in (
-                supabase_admin.table("listening_content").select("id")
-                .eq("test_id", test_id).execute().data or []
-            )]
-            ex_rows = (
-                supabase_admin.table("listening_exercises").select("payload")
-                .in_("content_id", section_ids).execute().data
-                if section_ids else []
-            )
-            answer_key = grader.collect_answer_key(ex_rows or [])
-            answer_key = mock_correction_service.apply_scoring_overrides(
-                "listening", test_id, answer_key
-            )
-        new_forms = bool(settings.LISTENING_ANSWER_NUMBER_FORMS_ENABLED)
-        result = grader.grade_attempt(
-            attempt.get("answers") or [], answer_key,
-            number_forms=new_forms,
-            answer_forms=new_forms and grader.answer_forms_allowed(attempt))
-        update.update({
-            "score":           result["score"],
-            "grading_details": result["per_question"],
-            "trap_analytics":  result["trap_analytics"],
-            "band_estimate":   result["band_estimate"],
-        })
-    except Exception:  # noqa: BLE001 — collection must not get stuck on a grading bug
-        logger.exception(
-            "[mock-exam] force-collect: grading failed listening attempt=%s", attempt_id,
+    def _read_listening_inputs():
+        snapshot = load_marking_snapshot(supabase_admin, "listening", attempt)
+        if snapshot is not None:
+            return snapshot, None, None
+        test_id = attempt["test_id"]
+        section_ids = [r["id"] for r in (
+            supabase_admin.table("listening_content").select("id")
+            .eq("test_id", test_id).execute().data or []
+        )]
+        ex_rows = (
+            supabase_admin.table("listening_exercises").select("payload")
+            .in_("content_id", section_ids).execute().data
+            if section_ids else []
         )
+        override_rows = mock_correction_service._current_explanation_rows(
+            "listening", test_id, tolerate_unavailable=False,
+        )
+        return None, (ex_rows or []), override_rows
+
+    snapshot = None
+    ex_rows = None
+    override_rows = None
+    snapshot_invalid = False
+    try:
+        snapshot, ex_rows, override_rows = _read_with_one_retry(
+            _read_listening_inputs,
+            label=f"listening attempt={attempt_id}",
+        )
+    except InvalidMarkingSnapshotError:
+        logger.exception(
+            "[mock-exam] force-collect: invalid marking snapshot listening attempt=%s lr_grade_blank=1",
+            attempt_id,
+        )
+        snapshot_invalid = True
+
+    update: dict = {"status": "submitted", "submitted_at": _now_iso()}
+    if not snapshot_invalid:
+        try:
+            if snapshot is not None:
+                answer_key = build_frozen_answer_key("listening", attempt, snapshot)
+            else:
+                answer_key = grader.collect_answer_key(ex_rows or [])
+                if not answer_key:
+                    raise ValueError("empty answer key for listening test")
+                answer_key = mock_correction_service.apply_scoring_overrides(
+                    "listening", attempt["test_id"], answer_key, frozen_rows=override_rows,
+                )
+            new_forms = bool(settings.LISTENING_ANSWER_NUMBER_FORMS_ENABLED)
+            result = grader.grade_attempt(
+                attempt.get("answers") or [], answer_key,
+                number_forms=new_forms,
+                answer_forms=new_forms and grader.answer_forms_allowed(attempt))
+            update.update({
+                "score":           result["score"],
+                "grading_details": result["per_question"],
+                "trap_analytics":  result["trap_analytics"],
+                "band_estimate":   result["band_estimate"],
+            })
+        except Exception:  # noqa: BLE001 — collection must not get stuck on a grading bug
+            logger.exception(
+                "[mock-exam] force-collect: grading failed listening attempt=%s lr_grade_blank=1",
+                attempt_id,
+            )
     supabase_admin.table("listening_test_attempts").update(update).eq(
         "id", attempt_id,
     ).execute()
@@ -3537,9 +3591,14 @@ def _grade_and_finalize_reading(attempt_id: str) -> None:
     """Straggler grading for Reading — mirrors routers/reading_student.py's
     submit endpoint (grading from the persisted `reading_attempt_answers`
     autosave rows, since there is no live request body to fall back on).
-    Same always-submitted guarantee as the Listening sibling above."""
+    Same read-retry + blank-on-compute-error guarantee as Listening."""
     from services import reading_test_grader as grader
     from services import mock_correction_service
+    from services.mock_paper_policy import (
+        InvalidMarkingSnapshotError,
+        build_frozen_answer_key,
+        load_marking_snapshot,
+    )
 
     attempt_res = supabase_admin.table("reading_test_attempts").select(
         "*",
@@ -3550,13 +3609,13 @@ def _grade_and_finalize_reading(attempt_id: str) -> None:
     if attempt.get("status") == "submitted":
         return
 
-    update: dict = {"status": "submitted", "submitted_at": _now_iso()}
-    try:
-        from services.mock_paper_policy import frozen_answer_key, load_marking_snapshot
-        answer_key = frozen_answer_key(supabase_admin, "reading", attempt)
+    def _read_reading_inputs():
         snapshot = load_marking_snapshot(supabase_admin, "reading", attempt)
         module = snapshot["paper_row"].get("module") if snapshot is not None else None
-        if answer_key is None:
+        passage_order_by_id = None
+        q_rows = None
+        override_rows = None
+        if snapshot is None:
             test_uuid = attempt["test_id"]
             test_res = supabase_admin.table("reading_tests").select(
                 "id, module",
@@ -3573,37 +3632,77 @@ def _grade_and_finalize_reading(attempt_id: str) -> None:
                 .in_("passage_id", list(passage_order_by_id.keys())).execute().data
                 if passage_order_by_id else []
             )
-            answer_key = grader.collect_answer_key(q_rows or [], passage_order_by_id)
-            answer_key = mock_correction_service.apply_scoring_overrides(
-                "reading", test_uuid, answer_key
+            override_rows = mock_correction_service._current_explanation_rows(
+                "reading", test_uuid, tolerate_unavailable=False,
             )
         persisted = (
             supabase_admin.table("reading_attempt_answers")
             .select("q_num,user_answer").eq("attempt_id", attempt_id).execute().data or []
         )
-        answers_by_qnum: dict[int, str] = {}
-        for row in persisted:
-            try:
-                qn = int(row["q_num"])
-            except (KeyError, TypeError, ValueError):
-                continue
-            answers_by_qnum[qn] = row.get("user_answer") or ""
-        user_answers = [
-            {"q_num": qn, "user_answer": ua}
-            for qn, ua in sorted(answers_by_qnum.items())
-        ]
-        result = grader.grade_attempt(user_answers, answer_key, module=module or "academic")
-        update.update({
-            "answers":         user_answers,
-            "score":           result["score"],
-            "grading_details": result["per_question"],
-            "skill_breakdown": result["skill_breakdown"],
-            "band_estimate":   result["band_estimate"],
-        })
-    except Exception:  # noqa: BLE001
-        logger.exception(
-            "[mock-exam] force-collect: grading failed reading attempt=%s", attempt_id,
+        return snapshot, module, passage_order_by_id, (q_rows or []), override_rows, persisted
+
+    snapshot = None
+    module = None
+    passage_order_by_id = None
+    q_rows = None
+    override_rows = None
+    persisted = None
+    snapshot_invalid = False
+    try:
+        (
+            snapshot,
+            module,
+            passage_order_by_id,
+            q_rows,
+            override_rows,
+            persisted,
+        ) = _read_with_one_retry(
+            _read_reading_inputs,
+            label=f"reading attempt={attempt_id}",
         )
+    except InvalidMarkingSnapshotError:
+        logger.exception(
+            "[mock-exam] force-collect: invalid marking snapshot reading attempt=%s lr_grade_blank=1",
+            attempt_id,
+        )
+        snapshot_invalid = True
+
+    update: dict = {"status": "submitted", "submitted_at": _now_iso()}
+    if not snapshot_invalid:
+        try:
+            if snapshot is not None:
+                answer_key = build_frozen_answer_key("reading", attempt, snapshot)
+            else:
+                answer_key = grader.collect_answer_key(q_rows or [], passage_order_by_id or {})
+                if not answer_key:
+                    raise ValueError("empty answer key for reading test")
+                answer_key = mock_correction_service.apply_scoring_overrides(
+                    "reading", attempt["test_id"], answer_key, frozen_rows=override_rows,
+                )
+            answers_by_qnum: dict[int, str] = {}
+            for row in (persisted or []):
+                try:
+                    qn = int(row["q_num"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                answers_by_qnum[qn] = row.get("user_answer") or ""
+            user_answers = [
+                {"q_num": qn, "user_answer": ua}
+                for qn, ua in sorted(answers_by_qnum.items())
+            ]
+            result = grader.grade_attempt(user_answers, answer_key, module=module or "academic")
+            update.update({
+                "answers":         user_answers,
+                "score":           result["score"],
+                "grading_details": result["per_question"],
+                "skill_breakdown": result["skill_breakdown"],
+                "band_estimate":   result["band_estimate"],
+            })
+        except Exception:  # noqa: BLE001
+            logger.exception(
+                "[mock-exam] force-collect: grading failed reading attempt=%s lr_grade_blank=1",
+                attempt_id,
+            )
     supabase_admin.table("reading_test_attempts").update(update).eq(
         "id", attempt_id,
     ).execute()
