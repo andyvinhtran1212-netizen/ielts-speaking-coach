@@ -501,7 +501,6 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
 
     // 1. New sitting created via POST /sittings (created: true): resumes must NOT increment.
     nav.params = new URLSearchParams('code=MOCK-NEW-W6');
-    apiPost.mockResolvedValueOnce({ id: 'sit-new-6', created: true });
     apiGetWith.mockResolvedValueOnce({
       sitting: { id: 'sit-new-6', user_id: 'learner-w6', status: 'registered' },
       exam: { reading_test_code: 'rt-1', reading_title: 'Mock New W6' },
@@ -509,12 +508,13 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
     });
     apiPostWith.mockImplementation((path: string, body: any) => {
       if (path.endsWith('/integrity')) integrityCalls.push({ path, body });
-      return Promise.resolve({});
+      return Promise.resolve(path.endsWith('/MOCK-NEW-W6/sittings') ? { id: 'sit-new-6', created: true } : {});
     });
 
     const createdView = render(<MockExamRunner />);
     await waitFor(() => expect(debt.retryAll).toHaveBeenCalledTimes(1));
-    expect(apiPost).toHaveBeenCalledWith('/api/mock-exams/MOCK-NEW-W6/sittings', {});
+    // 1127: a signed-out answer must throw, never read as an opened sitting.
+    expect(apiPostWith).toHaveBeenCalledWith('/api/mock-exams/MOCK-NEW-W6/sittings', {}, undefined, { rejectUnauthorized: true });
     expect(integrityCalls).toHaveLength(0);
     expect(localStorage.getItem('mock-integrity:sit-new-6')).toBeNull();
     createdView.unmount();

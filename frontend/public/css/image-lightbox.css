@@ -63,3 +63,8 @@
   cursor: pointer;
 }
 .av-lightbox__close:hover { background: var(--av-surface-elevated); }
+/* Inside the button: outside it the ring would sit on the dark overlay. */
+.av-lightbox__close:focus-visible {
+  outline: 2px solid var(--av-text-primary);
+  outline-offset: -5px;
+}

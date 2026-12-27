@@ -52,6 +52,26 @@ describe('account model', () => {
     assert.equal(c.total, 3);
   });
 
+  test('noCreditSource: only when the total is 0 and every row says kind null and credits null (item 1177)', () => {
+    const member = item({ kind: null, credits: null });
+    const of = (items, total = 0) => {
+      const c = normalizeMyCourses({ items, credits: { total } });
+      assert.equal(c.total, total); // The Progress and Library pages read the same total.
+      return c.noCreditSource;
+    };
+    assert.equal(of([member, member]), true);
+    assert.equal(of([member], 3), false);
+    assert.equal(of([]), false);
+    assert.equal(of([member, item({ credits: { balance: 0 } })]), false);
+    assert.equal(of([member, item({ state: 'revoked', credits: { balance: 0 } })]), false);
+    assert.equal(of([item({ kind: null })]), false);
+    const { kind: _kind, ...noKind } = member;
+    const { credits: _credits, ...noCredits } = member;
+    assert.equal(of([noKind]), false);
+    assert.equal(of([noCredits]), false);
+    assert.equal(normalizeMyCourses({ items: [member], credits: {} }).noCreditSource, false);
+  });
+
   test('normalizeCourse trims titles and falls back cleanly for blank legacy_access_code and generic courses', () => {
     const c = normalizeMyCourses({
       items: [
@@ -173,10 +193,11 @@ describe('account model', () => {
 });
 
 describe('progress model (FR-077)', () => {
-  test('Speaking: band only from a graded session that has one', () => {
-    assert.deepEqual(speakingRow({ sessions: [{ status: 'completed', overall_band: null }, { status: 'completed', overall_band: 6.5 }], total: 4 }), { done: '4 buổi đã chấm', result: 'Band 6.5' });
-    assert.deepEqual(speakingRow({ sessions: [], total: 0 }), { done: 'Chưa có buổi nào', result: null });
-    assert.deepEqual(speakingRow({ sessions: [{ status: 'completed', overall_band: null }], total: 1 }), { done: '1 buổi đã chấm', result: 'Chưa có band' });
+  test('Speaking: reads canonical attempts_count and latest_band from /sessions/stats summary', () => {
+    assert.deepEqual(speakingRow({ sessions: [], summary: { attempts_count: 4, latest_band: 6.0 } }), { done: '4 buổi đã chấm', result: 'Band 6.0' });
+    assert.deepEqual(speakingRow({ sessions: [], summary: { attempts_count: 0, latest_band: null } }), { done: 'Chưa có buổi nào', result: null });
+    assert.deepEqual(speakingRow({ sessions: [], summary: { attempts_count: 1, latest_band: null } }), { done: '1 buổi đã chấm', result: 'Chưa có band' });
+    assert.equal(speakingRow({ sessions: [], summary: { attempts_count: null, latest_band: null } }), null);
     assert.equal(speakingRow({ detail: 'x' }), null);
   });
 
@@ -263,6 +284,34 @@ describe('progress model (FR-077)', () => {
       }),
       { done: '1 bài đã nộp', result: 'Chưa có band' },
     );
+  });
+
+  test('Writing (PROGRESS-HIDDEN-BAND-FALLBACK-1): the newest essay without a band never falls back to an older band', () => {
+    const essay = (id, task_type, overall_band_score, day) => ({
+      id, status: 'delivered', task_type, overall_band_score, created_at: `2026-12-${day}T10:00:00Z`,
+    });
+    const t2Hidden = essay('t2-new', 'task2', null, '12');
+    const t2Old = essay('t2-old', 'task2', 6.5, '05');
+    const t1Hidden = essay('t1-new', 'task1_general', null, '11');
+    const t1Banded = essay('t1-band', 'task1_academic', 6.0, '10');
+    const t2Banded = essay('t2-band', 'task2', 6.5, '13');
+    const waiting = [{ status: 'submitted', task_type: 'task2' }, { status: 'grading', task_type: 'task2' }];
+    const cases = [
+      ['both have a band', [t2Banded, t1Banded], 'Task 2 Band 6.5 · Task 1 Band 6.0'],
+      ['only Task 2 lacks one', [t2Hidden, t1Banded, t2Old], 'Task 2 chưa có band · Task 1 Band 6.0'],
+      ['only Task 1 lacks one', [t2Banded, t1Hidden, t1Banded], 'Task 2 Band 6.5 · Task 1 chưa có band'],
+      ['both lack one', [t2Hidden, t1Hidden, t2Old, t1Banded], 'Chưa có band'],
+      ['one group, newest lacks one', [t2Hidden, t2Old], 'Chưa có band'],
+      ['one group with a band', [t2Banded, t2Old], 'Band 6.5 (Task 2)'],
+      ['untyped newest lacks one', [essay('u', undefined, null, '14'), t2Old], 'Chưa có band'],
+      ['Task 2 lacks one, two waiting', [...waiting, t2Hidden, t1Banded, t2Old], 'Task 2 chưa có band · Task 1 Band 6.0 · 2 bài đang chấm'],
+      ['nothing to show, two waiting', [...waiting, t2Hidden, t2Old], 'Đang chấm'],
+    ];
+    for (const [name, essays, result] of cases) {
+      const row = { done: `${essays.length} bài đã nộp`, result };
+      assert.deepEqual(writingRow({ essays }), row, name);
+      assert.deepEqual(writingRow({ essays: [...essays].reverse() }), row, `${name}, reversed`);
+    }
   });
 
   test('Listening (skill-hub full+mini) and vocabulary: band only when history carries one, else "Đúng a trên b câu"', () => {

@@ -9,7 +9,7 @@
 //          past its submit deadline offers only "Start a new attempt"
 //   FR-006/FR-007 two panes and the question strip come from the frame
 //   FR-022 locked test: password field in the page, no window.prompt
-import { useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 
 import { ExamRoomShell } from '@/components/exam-room/exam-room-shell';
 import type {
@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
+import styles from './reading-exam-room.module.css';
 // Tokens, base.css and fonts come from LegacyRoomRoot (lazyLegacyRoom in the session).
 
 export const READING_ROOM_SURFACE = 'reading' as const;
@@ -29,6 +30,16 @@ export const READING_START_FAILED_COPY = 'Could not connect. Your current attemp
 export const READING_START_UNREACHABLE_COPY = 'Could not connect. Check your connection and try again.';
 
 export const READING_OVERDUE_COPY = 'Your previous attempt ran out of time and was not submitted. It has no score.';
+
+export interface ReadingRoomOptionsState {
+  open: boolean;
+  onOpen(open: boolean): void;
+  size: string;
+  onSize(value: string): void;
+  theme: string;
+  /** Left out in a full test, which has no colour choice. */
+  onTheme?(value: string): void;
+}
 
 /** A local answer that differs from the saved one and was never sent on its own. */
 export interface ReadingAskItem { qNum: number; local: string; saved: string }
@@ -65,10 +76,9 @@ export interface ReadingExamRoomProps {
   onAskChoice(item: ReadingAskItem, choice: 'use-local' | 'keep-saved'): void;
   clockRefreshFailed?: boolean;
   onRetryClockRefresh?(): void;
-  /** Preview strip, review-flag status and other notes above the panes. */
+  /** Preview strip, review-flag status and other notes at the top of the passage. */
   notes?: ReactNode;
-  /** The Options button for the top bar; its panel is `notes`. */
-  toolbar?: ReactNode;
+  options: ReadingRoomOptionsState;
 }
 
 function AskPanel({ ask, onAskChoice }: Pick<ReadingExamRoomProps, 'ask' | 'onAskChoice'>) {
@@ -88,12 +98,51 @@ function AskPanel({ ask, onAskChoice }: Pick<ReadingExamRoomProps, 'ask' | 'onAs
   );
 }
 
+/** Text size and colours. Opening it takes the focus; Escape closes it before anything else that listens for Escape. */
+function ReadingRoomOptions({ options, buttonRef }: { options: ReadingRoomOptionsState; buttonRef: RefObject<HTMLButtonElement | null> }) {
+  const { size, onSize, theme, onTheme, onOpen } = options;
+  const panelRef = useRef<HTMLElement>(null);
+  useEffect(() => { panelRef.current?.querySelector('select')?.focus(); }, []);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      // A box open over the room, or an input method still composing, has the key first.
+      if (event.key !== 'Escape' || event.isComposing || document.querySelector('dialog[open]')) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const active = document.activeElement;
+      onOpen(false);
+      // Someone typing an answer or a note keeps their place.
+      if (!active || active === document.body || panelRef.current?.contains(active)) buttonRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [buttonRef, onOpen]);
+  return (
+    <aside ref={panelRef} className={styles.options} aria-label="Reading display options" lang="en">
+      <label className={styles.option}><span>Text size</span>{' '}
+        <select value={size} onChange={(event) => onSize(event.target.value)}>
+          <option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option>
+        </select></label>
+      {onTheme ? <label className={styles.option}><span>Colour theme</span>{' '}
+        <select value={theme} onChange={(event) => onTheme(event.target.value)}>
+          <option value="default">Default</option><option value="cream">Black on cream</option><option value="dark">White on black</option><option value="yellow-on-blue">Yellow on blue</option>
+        </select></label> : null}
+    </aside>
+  );
+}
+
 export function ReadingExamRoom(props: ReadingExamRoomProps) {
   const {
     title, subtitle, isFullTest, embedded, preview, attemptKey, ownerKey, exitHref, timer, saveStatus, sections, questions,
     currentQ, onJump, onToggleFlag, flagsReady, passage, questionPane, submit, flush, losesWork, session, secureCopy,
-    reloadFromServer, onWriteRightChange, ask, onAskChoice, clockRefreshFailed, onRetryClockRefresh, notes, toolbar,
+    reloadFromServer, onWriteRightChange, ask, onAskChoice, clockRefreshFailed, onRetryClockRefresh, notes, options,
   } = props;
+  const optionsButton = useRef<HTMLButtonElement>(null);
+  const toggle = { ref: optionsButton, 'aria-expanded': options.open, onClick: () => options.onOpen(!options.open) };
+  // `.exam-tool` is drawn for the dark top bar; the question strip of a mock test has the paper's colours.
+  const toolbar = embedded
+    ? <Button variant="secondary" {...toggle}>Options</Button>
+    : <button className="exam-tool" type="button" {...toggle}>Options</button>;
   const layoutLeft = (
     <>
       {notes}
@@ -112,13 +161,15 @@ export function ReadingExamRoom(props: ReadingExamRoomProps) {
     </>
   );
   return (
-    <div data-exam-room-surface={READING_ROOM_SURFACE}>
+    <div data-exam-room-surface={READING_ROOM_SURFACE} className={styles.room}>
       <ExamRoomShell
         mode="test"
         surface={READING_ROOM_SURFACE}
         embedded={embedded}
+        embeddedNavigator
         isFullTest={isFullTest}
         toolbar={toolbar}
+        notices={options.open ? <ReadingRoomOptions options={options} buttonRef={optionsButton} /> : null}
         attemptKey={attemptKey}
         title={`Reading · ${title}`}
         subtitle={subtitle}
@@ -130,7 +181,7 @@ export function ReadingExamRoom(props: ReadingExamRoomProps) {
         onJump={onJump}
         onToggleFlag={onToggleFlag}
         flagsReady={flagsReady}
-        layout={{ kind: 'split', left: layoutLeft, right: questionPane, leftLabel: 'Reading passage', rightLabel: 'Questions' }}
+        layout={{ kind: 'split', left: layoutLeft, right: questionPane, leftLabel: 'Reading passage', rightLabel: 'Questions', leftKey: subtitle }}
         submit={preview || embedded ? undefined : submit}
         exit={{ href: exitHref, flush, losesWork }}
         ownerKey={ownerKey}
@@ -142,8 +193,9 @@ export function ReadingExamRoom(props: ReadingExamRoomProps) {
   );
 }
 
-function RoomScreen({ children }: { children: ReactNode }) {
-  return <main className="exam-state-shell reading-next-state" data-exam-room-surface={READING_ROOM_SURFACE}>{children}</main>;
+/** Every screen outside the room itself: loading, error, password, pre-start, phone block, sealed. */
+export function ReadingRoomScreen({ children }: { children: ReactNode }) {
+  return <main className={`exam-state-shell reading-next-state ${styles.screen}`} data-exam-room-surface={READING_ROOM_SURFACE}>{children}</main>;
 }
 
 export function ReadingRoomPrestart(props: {
@@ -178,7 +230,7 @@ export function ReadingRoomPrestart(props: {
     });
   };
   return (
-    <RoomScreen>
+    <ReadingRoomScreen>
       <div className="exam-card">
         <h1 className="exam-card__title">{title}</h1>
         <div className="exam-card__meta">{meta}</div>
@@ -207,29 +259,37 @@ export function ReadingRoomPrestart(props: {
         onConfirm={confirmStart}
         onCancel={closeBox}
       />
-    </RoomScreen>
+    </ReadingRoomScreen>
   );
 }
 
 export function ReadingRoomPassword(props: { wrong: boolean; backHref: string; onUnlock(value: string): void }) {
   const [value, setValue] = useState('');
+  const wrongId = useId();
   return (
-    <RoomScreen>
+    <ReadingRoomScreen>
       <div className="exam-card">
         <h1 className="exam-card__title">This test is locked</h1>
-        <form onSubmit={(event) => { event.preventDefault(); if (value.trim()) props.onUnlock(value.trim()); }}>
-          <label>
-            <span>Test password</span>{' '}
-            <input type="password" autoComplete="off" value={value} onChange={(event) => setValue(event.target.value)} />
+        <form className={styles.password} onSubmit={(event) => { event.preventDefault(); if (value.trim()) props.onUnlock(value.trim()); }}>
+          <label className={styles.passwordField}>
+            <span>Test password</span>
+            <input
+              type="password"
+              autoComplete="off"
+              value={value}
+              aria-invalid={props.wrong || undefined}
+              aria-describedby={props.wrong ? wrongId : undefined}
+              onChange={(event) => setValue(event.target.value)}
+            />
           </label>
-          {props.wrong ? <p role="alert">That password is not correct.</p> : null}
+          {props.wrong ? <p id={wrongId} role="alert" className={styles.passwordWrong}>That password is not correct.</p> : null}
           <div className="reading-next-prestart-actions">
             <Button variant="secondary" href={props.backHref}>Back</Button>
             <Button type="submit" disabled={!value.trim()}>Unlock</Button>
           </div>
         </form>
       </div>
-    </RoomScreen>
+    </ReadingRoomScreen>
   );
 }
 
@@ -237,15 +297,15 @@ export const READING_SEALED_COPY = 'Reading answers collected. Waiting for the n
 
 export function ReadingRoomState(props: { kind: 'loading' | 'error' | 'sealed'; message?: string; backHref: string; onRetry?(): void }) {
   // FR-016: the sealed screen keeps the words the legacy page shows (mock sittings move on from here).
-  if (props.kind === 'sealed') return <RoomScreen><PageState kind="empty" label="Reading" title={READING_SEALED_COPY} /></RoomScreen>;
-  if (props.kind === 'loading') return <RoomScreen><PageState kind="loading" title="Đang tải bài thi…" /></RoomScreen>;
+  if (props.kind === 'sealed') return <ReadingRoomScreen><PageState kind="empty" label="Reading" title={READING_SEALED_COPY} /></ReadingRoomScreen>;
+  if (props.kind === 'loading') return <ReadingRoomScreen><PageState kind="loading" title="Đang tải bài thi…" /></ReadingRoomScreen>;
   return (
-    <RoomScreen>
+    <ReadingRoomScreen>
       <PageState
         kind="error"
         title={props.message || 'Đã xảy ra lỗi'}
-        action={<><Button onClick={props.onRetry}>Thử lại</Button>{' '}<Button variant="secondary" href={props.backHref}>Về danh sách đề</Button></>}
+        action={<div className={styles.stateActions}><Button onClick={props.onRetry}>Thử lại</Button><Button variant="secondary" href={props.backHref}>Về danh sách đề</Button></div>}
       />
-    </RoomScreen>
+    </ReadingRoomScreen>
   );
 }

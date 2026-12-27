@@ -2,10 +2,14 @@
 // verifies real compiled av2 CSS tokens & responsive @media cascade at
 // mobile (375px) and desktop (1280px) across light/dark themes, primary button
 // contrast tokens, .av2-root shell containment, single-flight /auth/me, and
-// stage filter URL round-trip without JSDOM CSS hacks.
+// stage filter URL round-trip without JSDOM CSS hacks. Also: the way there from
+// Luyện tập for a learner with no work yet (390px and 1280px), and the finger
+// area of small controls on the new pages.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { chromium } from 'playwright';
+
+import { tapArea } from '../tests/visual/tap-area.mjs';
 
 const BASE = process.argv[2] || 'http://localhost:3011';
 const LOCAL_BACKEND = 'http://localhost:8000';
@@ -68,6 +72,36 @@ function make80DaysPayload() {
     partial_data: false,
   };
 }
+
+const LISTENING_AREAS = [
+  ['Luyện nghe theo bài học', '/listening/general'],
+  ['Kho bài nghe và chép chính tả', '/listening/browse'],
+  ['IELTS theo dạng và chương trình 80 ngày', '/listening/ielts'],
+];
+const area = (group, [label, href]) => ({ group, label, count: null, done: null, href });
+const NEW_LEARNER_API = {
+  '/auth/check-active': { is_active: true },
+  '/auth/me': {
+    id: USER_ID, email: 'skill-program@example.test', display_name: 'Minh Anh', avatar_url: null,
+    role: 'student', is_active: true, onboarding_completed: true, target_band: null, exam_date: null,
+    self_level: null, preferred_topics: [], permissions: [], vocab_bank_enabled: false, d1_enabled: false,
+    d3_enabled: false, flashcard_enabled: false, vocab_curated_enabled: false, learner_v2_enabled: true,
+  },
+  '/api/student/skill-hub': {
+    skill: 'listening', credits: null, resume: [], suggestions: [], starter: null,
+    catalog: [
+      { group: 'full', label: 'Full test', count: 8, done: null, href: '/listening/tests' },
+      { group: 'mini', label: 'Mini test', count: 3, done: null, href: '/listening/mini-test' },
+      area('lessons', LISTENING_AREAS[0]), area('ielts', LISTENING_AREAS[2]), area('browse', LISTENING_AREAS[1]),
+    ],
+    catalog_href: '/listening/tests', history: [], history_href: '/listening/analytics',
+    access: { blocked: false }, degraded: [],
+  },
+  '/api/listening/overview': {
+    tests: { practice: 4, drill: 9, mini: 3, full: 8 }, programmes: [{ id: 'ielts-80-days-listening' }],
+  },
+  '/api/listening/source-collections/80-days': make80DaysPayload(),
+};
 
 async function launch() {
   try {
@@ -301,6 +335,101 @@ try {
       console.log(`PASS skill-program-v2 ${theme} ${width}px`);
       await context.close();
     }
+  }
+
+  // LEARNER-V2-LOST-ENTRIES-1: a learner who has done no work reaches the
+  // lessons, the drill store and the 80-day programme by clicking from Luyện tập.
+  for (const width of [390, 1280]) {
+    const context = await browser.newContext({ viewport: { width, height: 900 } });
+    await context.addInitScript({ content: supabaseStub });
+    await context.route('**/*', (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin === BASE) return route.continue();
+      if (!ALLOWED_API_ORIGINS.has(url.origin)) return route.abort();
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: {
+          'access-control-allow-origin': '*',
+          'access-control-allow-methods': 'GET,POST,OPTIONS',
+          'access-control-allow-headers': 'authorization,content-type,x-request-id',
+        },
+        body: JSON.stringify(NEW_LEARNER_API[url.pathname] ?? {}),
+      });
+    });
+    const page = await context.newPage();
+    for (const [label, path] of LISTENING_AREAS) {
+      await page.goto(`${BASE}/practice`, { waitUntil: 'domcontentloaded' });
+      await page.getByRole('region', { name: 'Kỹ năng', exact: true }).getByRole('link', { name: 'Listening' }).click();
+      const store = page.getByRole('region', { name: 'Kho bài luyện' });
+      await store.waitFor({ timeout: 12000 });
+      assert.equal(await page.getByRole('region', { name: 'Làm tiếp' }).count(), 0, `${width} new learner has nothing to resume`);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false, `${width} hub overflow`);
+      await store.getByRole('link', { name: label }).click();
+      await page.waitForURL(`${BASE}${path}`, { timeout: 12000 });
+      await page.getByRole('heading', { level: 1 }).first().waitFor({ timeout: 12000 });
+    }
+    // The last area is /listening/ielts, which leads on to the programme.
+    await page.locator('main a[href="/listening/ielts/80-days"]').click();
+    await page.waitForURL(`${BASE}/listening/ielts/80-days`, { timeout: 12000 });
+    await page.locator('a[data-status="today"]', { hasText: 'Day 54' }).waitFor({ timeout: 12000 });
+    console.log(`PASS new learner reaches the Listening areas ${width}px`);
+    await context.close();
+  }
+
+  // LEARNER-V2-TAP-REST-2: 44 px for a finger, and the control beside it keeps its own area.
+  const TIPS = ['t1', 't2', 't3'].map((id) => ({ id, title: `Mẹo ${id}`, body_markdown: 'Viết câu chủ đề.', task_type: 'task_2' }));
+  const TAP_API = {
+    ...NEW_LEARNER_API,
+    '/api/writing/my-essays/e1': {
+      essay: { id: 'e1', status: 'delivered', task_type: 'task2', prompt_text: 'Discuss.', essay_text: 'One. Two.', created_at: '2026-11-15T14:38:00Z', review_mode: 'teacher_review' },
+      feedback: { overall_band_score: 6, band_source: 'ai', feedback_json: { overallBandScoreSummary: 'Bố cục rõ.', mistakeAnalysis: [] } },
+      instructor_note: null,
+    },
+    '/api/writing/tips': { tips: TIPS },
+  };
+  const notice = (page) => page.locator('.av-redirect-notice').getByRole('button', { name: 'Đóng' });
+  const TAP_CASES = [
+    ['classic link beside the breadcrumb', '/listening/ielts/80-days', (page) => page.getByRole('link', { name: 'Giao diện cũ' }), (page) => page.locator('a[aria-label^="Quay lại"]:visible, nav[aria-label="Vị trí trang"] a:visible').last()],
+    ['redirect notice, new page', '/listening?notice=lien-ket-thieu', notice, null, 0],
+    ['redirect notice, public page', '/grammar?notice=lien-ket-thieu', notice, null],
+    ['redirect notice, old page', '/listening?view=all&notice=lien-ket-thieu', notice, null, 1],
+    ['first tip above the second', '/writing/result?essay_id=e1', (page) => page.getByRole('button', { name: 'Đọc mẹo: Mẹo t1' }), (page) => page.getByRole('button', { name: 'Đọc mẹo: Mẹo t2' })],
+  ];
+  for (const width of [390, 1280]) {
+    const context = await browser.newContext({ viewport: { width, height: 900 } });
+    await context.addInitScript({ content: supabaseStub });
+    await context.route('**/*', (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin === BASE) return route.continue();
+      if (!ALLOWED_API_ORIGINS.has(url.origin)) return route.abort();
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: {
+          'access-control-allow-origin': '*',
+          'access-control-allow-methods': 'GET,POST,OPTIONS',
+          'access-control-allow-headers': 'authorization,content-type,x-request-id',
+        },
+        body: JSON.stringify(TAP_API[url.pathname] ?? {}),
+      });
+    });
+    for (const [label, path, target, neighbour, oldChrome = 0] of TAP_CASES) {
+      const page = await context.newPage();
+      await page.goto(`${BASE}${path}`, { waitUntil: 'domcontentloaded' });
+      await target(page).waitFor({ timeout: 12000 });
+      await page.waitForLoadState('networkidle');
+      assert.equal(await page.locator('aver-chrome').count(), oldChrome, `${label} ${width}: old or new page`);
+      const box = await target(page).evaluate(tapArea);
+      assert.ok(box.width >= 43.5 && box.height >= 43.5, `${label} ${width}: ${box.width}x${box.height}`);
+      if (neighbour) {
+        const beside = await neighbour(page).evaluate(tapArea);
+        assert.ok(beside.whole, `${label} ${width}: the neighbour lost part of its area (${beside.width}x${beside.height})`);
+      }
+      console.log(`PASS tap area, ${label} ${width}px: ${box.width}x${box.height}`);
+      await page.close();
+    }
+    await context.close();
   }
 } finally {
   await browser.close();

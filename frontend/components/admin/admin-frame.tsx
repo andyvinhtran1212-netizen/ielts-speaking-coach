@@ -35,6 +35,7 @@ import { noteAttentionAccount, readAttention } from '@/lib/admin-attention-cache
 import { useAuth } from '@/lib/auth/auth-provider';
 import { getBrowserJson, postBrowserJsonAt } from '@/lib/browser-api';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { av2FontClass } from '@/styles/av2/fonts';
 
 import styles from './admin-frame.module.css';
 import { ThresholdsProvider } from './thresholds-provider';
@@ -135,18 +136,21 @@ export function AdminFrame({ children }: { children: ReactNode }) {
 
   const email = user?.email ?? '';
   return (
-    <StaffShell
-      role="admin"
-      scope="shell"
-      nav={nav}
-      current={current}
-      environment={environment}
-      user={{ name: email, email, initials: initialsOf(email) }}
-      switchTo={ADMIN_SWITCH_TO}
-    >
-      <ThresholdsProvider enabled={status === 'signed-in'}>
-        <div className={styles.content}>{content}</div>
-      </ThresholdsProvider>
-    </StaffShell>
+    // Only the font variables: the pages inside must stay out of `.av2-root`.
+    <div className={`${styles.fonts} ${av2FontClass}`}>
+      <StaffShell
+        role="admin"
+        scope="shell"
+        nav={nav}
+        current={current}
+        environment={environment}
+        user={{ name: email, email, initials: initialsOf(email) }}
+        switchTo={ADMIN_SWITCH_TO}
+      >
+        <ThresholdsProvider enabled={status === 'signed-in'}>
+          <div className={styles.content}>{content}</div>
+        </ThresholdsProvider>
+      </StaffShell>
+    </div>
   );
 }

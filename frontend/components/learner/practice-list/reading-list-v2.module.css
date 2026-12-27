@@ -1,0 +1,14 @@
+/* v2 Reading lists (sheet DanhSachDe). Only var(--av2-*). Two classes per text
+   rule: they beat `.av2-root h2/p` and the legacy tag rules on these routes. */
+.sections { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--av2-space-11); }
+.sections .heading {
+  margin: 0 0 var(--av2-space-5);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-24);
+  font-weight: var(--av2-fw-strong);
+  line-height: var(--av2-lh-tight);
+  color: var(--av2-ink);
+}
+.sections .note { margin: 0 0 var(--av2-space-5); font-size: var(--av2-fs-14); line-height: var(--av2-lh-body); color: var(--av2-muted); }
+.more { display: grid; justify-items: start; gap: var(--av2-space-6); margin-top: var(--av2-space-7); }
+.more > [role='alert'] { justify-self: stretch; }

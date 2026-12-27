@@ -6,13 +6,13 @@
     "ee-passive-affected": "Thể bị động: affected (không phải effected)"
   },
   "G-error-clinic-article-errors": {
-    "aerr-a-an-sound": "Nhầm a/an theo âm (wrong_article)",
-    "aerr-a-with-uncountable": "Dùng \"a\" với danh từ không đếm được (wrong_article)",
-    "aerr-extra-the-general": "Thêm \"the\" thừa trước danh từ chung chung (wrong_article)",
-    "aerr-missing-a-categorizing": "Bỏ sót \"a\" khi phân loại nghề nghiệp/vai trò (missing_article)",
-    "aerr-missing-the-unique": "Bỏ sót \"the\" trước danh từ duy nhất (missing_article)",
-    "aerr-second-mention": "Quên \"the\" khi nhắc lại lần hai (missing_article)",
-    "aerr-the-with-place-names": "Thêm \"the\" sai trước tên quốc gia/địa danh (wrong_article)"
+    "aerr-a-an-sound": "Nhầm a/an theo âm",
+    "aerr-a-with-uncountable": "Dùng \"a\" với danh từ không đếm được",
+    "aerr-extra-the-general": "Thêm \"the\" thừa trước danh từ chung chung",
+    "aerr-missing-a-categorizing": "Bỏ sót \"a\" khi phân loại nghề nghiệp/vai trò",
+    "aerr-missing-the-unique": "Bỏ sót \"the\" trước danh từ duy nhất",
+    "aerr-second-mention": "Quên \"the\" khi nhắc lại lần hai",
+    "aerr-the-with-place-names": "Thêm \"the\" sai trước tên quốc gia/địa danh"
   },
   "G-error-clinic-dangling-modifiers": {
     "dm-fix-change-subject": "Sửa bằng cách đổi chủ ngữ cho khớp phân từ",
@@ -57,7 +57,7 @@
   },
   "G-error-clinic-overusing-i-think": {
     "eit-in-my-opinion": "In my opinion / In my view (thay \"I think\" trang trọng)",
-    "eit-no-repeat": "Không lặp \"I think\" trong cùng câu trả lời (lỗi vocabulary_repetition)",
+    "eit-no-repeat": "Không lặp \"I think\" trong cùng câu trả lời",
     "eit-personal": "Personally / For me / Honestly (cá nhân hóa, informal)",
     "eit-strong-belief": "I strongly believe / I am convinced that (quan điểm mạnh)",
     "eit-tentative": "I would say / It seems to me / I tend to think (quan điểm thận trọng)"
@@ -124,7 +124,7 @@
     "aan-abbreviations": "Chữ viết tắt/từ vay mượn đọc theo âm chữ cái",
     "aan-core-sound": "Âm, không phải chữ cái (quy tắc cốt lõi)",
     "aan-h-silent": "Chữ H câm vs H đọc (pitfall)",
-    "aan-u-yod": "Chữ U đọc /j/ → dùng A (missing_article)"
+    "aan-u-yod": "Chữ U đọc /j/ → dùng A"
   },
   "G-foundations-articles-with-places-and-names": {
     "apn-cities-streets-landmarks": "Thành phố, đường phố, công trình có descriptor",
@@ -133,7 +133,7 @@
     "apn-single-mountains-lakes": "Núi đơn và hồ đơn — KHÔNG dùng THE"
   },
   "G-foundations-countable-vs-uncountable": {
-    "cu-article-rule": "Mạo từ a/an chỉ dùng với countable số ít (missing_article)",
+    "cu-article-rule": "Mạo từ a/an chỉ dùng với countable số ít",
     "cu-dual-meaning": "Cùng một từ vừa countable vừa uncountable (nghĩa khác nhau)",
     "cu-identify": "Nhận diện Countable vs Uncountable",
     "cu-partitives": "Đo lường uncountable bằng partitive (a piece of...)",
@@ -158,7 +158,7 @@
     "np-post-modifiers": "Post-modifier (giới từ, mệnh đề quan hệ, V-ing/V3)"
   },
   "G-foundations-other-another-the-other-others": {
-    "oat-another": "ANOTHER + singular countable noun (pronoun_error)",
+    "oat-another": "ANOTHER + singular countable noun",
     "oat-fixed-phrases": "Cụm cố định với OTHER (on the other hand, the other day, in other words)",
     "oat-other": "OTHER + plural/uncountable noun (không phải đại từ số ít)",
     "oat-others-pronoun": "OTHERS (đại từ, không xác định) vs THE OTHERS (đại từ, đã xác định)",
@@ -186,7 +186,7 @@
     "svp-irregular-plurals": "Irregular Plurals (số nhiều bất quy tắc)",
     "svp-number-of-vs-a-number-of": "\"The number of\" vs. \"A number of\"",
     "svp-plural-only-uncountable": "Plural-only Nouns & Uncountable Nouns (luôn số nhiều / không đếm được)",
-    "svp-subject-verb-agreement": "Subject-Verb Agreement (hòa hợp chủ-vị) — mã lỗi: subject_verb_disagreement"
+    "svp-subject-verb-agreement": "Subject-Verb Agreement (hòa hợp chủ-vị)"
   },
   "G-foundations-some-any-no": {
     "san-any-negative-question": "Any — phủ định/câu hỏi thật + ngoại lệ 'bất kỳ'",
@@ -484,9 +484,9 @@
     "cigm-word-form": "Sai Word Form (noun/verb/adjective/adverb)"
   },
   "G-ielts-grammar-lab-comparing-ideas-in-speaking": {
-    "cis-comparative-forms": "Comparative forms (hơn kém) — mã lỗi: comparatives_error",
+    "cis-comparative-forms": "Comparative forms (hơn kém)",
     "cis-comparing-time-periods": "Comparing time periods (used to / compared with)",
-    "cis-contrast-structures": "Contrast structures (while/whereas/however) — mã lỗi: missing_connector",
+    "cis-contrast-structures": "Contrast structures (while/whereas/however)",
     "cis-preference-patterns": "Preference patterns (prefer/would rather)"
   },
   "G-ielts-grammar-lab-conditionals-in-speaking": {
@@ -535,8 +535,8 @@
   "G-ielts-grammar-lab-pronunciation-grammar-link": {
     "pgl-cluster-simplification": "Cluster simplification — liên hệ đến chia động từ",
     "pgl-contractions": "Contractions — liên kết ngữ pháp và tốc độ nói",
-    "pgl-ed-endings": "Past tense -ed — mã lỗi: missing_ed",
-    "pgl-s-endings": "Plural / 3rd-person -s — mã lỗi: missing_s"
+    "pgl-ed-endings": "Past tense -ed",
+    "pgl-s-endings": "Plural / 3rd-person -s"
   },
   "G-ielts-grammar-lab-softening-disagreement-politely": {
     "sdp-acknowledge-before-countering": "Acknowledge before countering (thừa nhận trước, phản đối sau)",
@@ -623,7 +623,7 @@
     "pa-self-error": "Lỗi tự mô tả bản thân: \"I am boring\" vs \"I am bored\""
   },
   "G-parts-of-speech-conjunctions": {
-    "conj-compound-sentence-errors": "Lỗi câu ghép: thừa liên từ, câu mảnh (no_compound_sentences)",
+    "conj-compound-sentence-errors": "Lỗi câu ghép: thừa liên từ, câu mảnh",
     "conj-coordinating": "Coordinating conjunctions (FANBOYS)",
     "conj-correlative": "Correlative conjunctions (both...and, not only...but also...)",
     "conj-subordinating-cause-contrast": "Subordinating conjunctions (cause & contrast)"
@@ -638,7 +638,7 @@
     "noun-articles": "Articles a/an/the/zero article",
     "noun-countable-uncountable": "Countable vs Uncountable nouns",
     "noun-irregular-plurals": "Danh từ số nhiều bất quy tắc (irregular plurals)",
-    "noun-possessive-compound": "Sở hữu cách 's / danh từ ghép (missing_article context)"
+    "noun-possessive-compound": "Sở hữu cách 's / danh từ ghép"
   },
   "G-parts-of-speech-prepositions": {
     "prep-adjective-collocation": "Giới từ đi kèm tính từ (adjective + preposition)",
@@ -719,7 +719,7 @@
     "rc-reduced-clauses": "Rút gọn mệnh đề quan hệ (reduced relative clauses)"
   },
   "G-sentence-structures-reported-speech": {
-    "rs-backshift": "Backshift — lùi thì động từ (lỗi mục tiêu: wrong_tense)",
+    "rs-backshift": "Backshift — lùi thì động từ",
     "rs-pronoun-adverb-shift": "Đổi đại từ và trạng từ thời gian/nơi chốn",
     "rs-questions": "Tường thuật câu hỏi (không đảo ngữ)",
     "rs-say-tell-commands": "say/tell, mệnh lệnh, reporting verbs"
@@ -727,7 +727,7 @@
   "G-sentence-structures-simple-sentence": {
     "ss-fragment": "Câu cụt (Fragment) — thiếu chủ ngữ/động từ",
     "ss-identify-simple": "Nhận diện câu đơn (1 mệnh đề độc lập)",
-    "ss-overuse": "Lạm dụng câu đơn liên tiếp (simple_sentence_overuse)",
+    "ss-overuse": "Lạm dụng câu đơn liên tiếp",
     "ss-run-on": "Câu dính (Run-on) — hai mệnh đề độc lập không có liên từ"
   },
   "G-tenses-future-forms": {

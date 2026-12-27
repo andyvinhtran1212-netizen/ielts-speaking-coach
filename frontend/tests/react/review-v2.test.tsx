@@ -25,6 +25,7 @@ vi.mock('next/dynamic', () => ({
     return (props: any) => <Suspense fallback={options?.loading?.() ?? null}><Lazy {...props} /></Suspense>;
   },
 }));
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
 vi.mock('@/components/ui/shell/learner-shell', () => ({
   LearnerShell: ({
     children, user, canSwitchToAdmin, canSwitchToInstructor,
@@ -173,6 +174,8 @@ it('the shell draws LearnerShell only for a flagged account, and the old tree ot
   render(<ReviewV2Shell><Probe /></ReviewV2Shell>);
   expect(await screen.findByText('tree:new')).toBeTruthy();
   const studentShell = screen.getByTestId('learner-shell');
+  // Without the font class --av2-font-sans is empty and the page falls back to Times.
+  expect(studentShell.closest('.av2-root')?.classList.contains('av2-fonts')).toBe(true);
   expect(studentShell.getAttribute('data-initials')).toBe('VT');
   expect(studentShell.getAttribute('data-admin')).toBe('false');
   expect(studentShell.getAttribute('data-instructor')).toBe('false');
@@ -213,6 +216,26 @@ it('the shell draws LearnerShell only for a flagged account, and the old tree ot
   render(<ReviewV2Shell><Probe /></ReviewV2Shell>);
   expect(screen.getByText('tree:old')).toBeTruthy();
   expect(getWith).not.toHaveBeenCalled();
+});
+
+it('?view=all opens the old tree for a flagged account and stays the choice for that page', async () => {
+  function Probe() { return <p>{useReviewV2().enabled ? 'tree:new' : 'tree:old'}</p>; }
+  const flagged = me({ display_name: 'Vũ Thu Trang', learner_v2_enabled: true });
+  window.history.replaceState(null, '', '/reading/review?attempt_id=att-r1&view=all');
+  serve({ me: flagged });
+  const view = render(<ReviewV2Shell><Probe /></ReviewV2Shell>);
+  expect(await screen.findByText('tree:old')).toBeTruthy();
+  expect(screen.queryByTestId('learner-shell')).toBeNull();
+  // A later address change must not swap the tree under an open review.
+  window.history.replaceState(null, '', '/reading/review?attempt_id=att-r1');
+  view.rerender(<ReviewV2Shell><Probe /></ReviewV2Shell>);
+  expect(screen.getByText('tree:old')).toBeTruthy();
+  cleanup();
+
+  window.history.replaceState(null, '', '/reading/review?attempt_id=att-r1&view=list');
+  serve({ me: flagged });
+  render(<ReviewV2Shell><Probe /></ReviewV2Shell>);
+  expect(await screen.findByText('tree:new')).toBeTruthy();
 });
 
 it('the new tree leaves <main> and the banner to LearnerShell', async () => {

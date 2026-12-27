@@ -9,18 +9,24 @@ const bindings = JSON.parse(readFileSync('../backend/tests/fixtures/listening_so
 function block(id: string): ListeningSourceBlockWire { return { ...bindings[id], images: [{ asset_id: 'archival-crop', url: '/NEVER_DISPLAY_PDF.png', width: 100, height: 100, alt_vi: 'Never display' }], native: content.blocks[id].presentation }; }
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-it('renders every source block as native text, rows and passive SVG without a PDF crop', () => {
-  let questionCount = 0; let figures = 0;
-  for (const [id, value] of Object.entries(content.blocks)) {
+// One test per practice day: rendering all 453 blocks in a single test outlasted its 5 s limit on a busy machine.
+const blocksByDay = Map.groupBy(Object.entries(content.blocks) as Array<[string, any]>, ([id]) => id.split(':').slice(0, 2).join(':'));
+
+it.each([...blocksByDay.keys()])('renders every source block of %s as native text, rows and passive SVG without a PDF crop', (day) => {
+  for (const [id, value] of blocksByDay.get(day)!) {
     const native = (value as { presentation: ListeningSourceBlockWire['native'] }).presentation!;
     const view = render(<ListeningSourceBlock block={{ block_id: id, part_id: id, kind: 'native', instruction: {}, item_ids: [], source_question_numbers: [], shared_options: [], description: '', display_kind: 'practice', study_available: false, images: [{ asset_id: 'archival', url: '/NEVER_DISPLAY_PDF.png', width: 100, height: 100, alt_vi: 'Archival crop', expires_in: 7200 }], native }} />);
     expect(view.container.querySelectorAll('.source-native__questions>li')).toHaveLength(native.questions?.length || 0);
     expect(view.container.querySelectorAll('tbody>tr')).toHaveLength(native.rows?.length || 0);
     for (const image of view.container.querySelectorAll('img')) expect(image.getAttribute('src')).toMatch(/^data:image\/svg\+xml/);
-    questionCount += native.questions?.length || 0; figures += native.figures?.length || 0;
     view.unmount();
   }
-  expect(questionCount).toBe(1676); expect(figures).toBe(32);
+});
+
+it('covers the whole collection: 1676 questions and 32 figures', () => {
+  const natives = [...blocksByDay.values()].flat().map(([, value]) => value.presentation);
+  expect(natives.reduce((sum, native) => sum + (native.questions?.length || 0), 0)).toBe(1676);
+  expect(natives.reduce((sum, native) => sum + (native.figures?.length || 0), 0)).toBe(32);
 });
 
 it('keeps all10 Festival rows, fixed source values and separate blank numbers in a native table', () => {

@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
+import { ReadingDetailSwitch } from '@/components/learner/reading-practice/reading-detail-switch';
 import { ReadingDetail } from '../../reading-detail';
 import { ReadingDetailAssets } from '../../reading-detail-assets';
 
@@ -14,9 +15,11 @@ async function ReadingVocabDetailRoute({ params }: { params: Promise<{ slug: str
   return (
     <>
       <ReadingDetailAssets />
-      {/* @ts-ignore custom element supplied by the coexistence chrome */}
-      <aver-chrome active="reading" />
-      <ReadingDetail library="vocab" slug={slug} />
+      <ReadingDetailSwitch library="vocab" slug={slug}>
+        {/* @ts-ignore custom element supplied by the coexistence chrome */}
+        <aver-chrome active="reading" />
+        <ReadingDetail library="vocab" slug={slug} />
+      </ReadingDetailSwitch>
     </>
   );
 }

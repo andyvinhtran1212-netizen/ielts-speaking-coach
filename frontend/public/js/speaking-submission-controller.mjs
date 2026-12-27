@@ -104,6 +104,15 @@ function classifySubmissionError(error, sessionId, questionId) {
     );
   }
 
+  if (context.status === 422 && detail && typeof detail === 'object' && detail.code === 'no_answer') {
+    return new SpeakingSubmissionError(
+      'no_answer',
+      (typeof detail.message === 'string' && detail.message.trim())
+        || 'Không nhận dạng được giọng nói. Hãy kiểm tra microphone và thử lại.',
+      context,
+    );
+  }
+
   if (detail && typeof detail === 'object') {
     if (detail.error_code === 'insufficient_credits') {
       const exhaustMessage = detail.credit_source === 'class'
@@ -146,6 +155,17 @@ function classifySubmissionError(error, sessionId, questionId) {
     );
   }
   if (context.status === 403) {
+    const hasErrorCode = Boolean(detail && typeof detail === 'object' && detail.error_code);
+    const backendMessage = typeof detail === 'string'
+      ? detail.trim()
+      : (detail && typeof detail === 'object' && typeof detail.message === 'string' ? detail.message.trim() : '');
+    if (!hasErrorCode && backendMessage) {
+      return new SpeakingSubmissionError(
+        'access_lost',
+        `${backendMessage} Hãy liên hệ giáo viên hoặc kiểm tra mã kích hoạt.`,
+        context,
+      );
+    }
     return new SpeakingSubmissionError(
       'submission_forbidden',
       'Tài khoản hiện tại không có quyền gửi vào phiên này. Hãy đăng nhập đúng tài khoản.',
@@ -159,11 +179,35 @@ function classifySubmissionError(error, sessionId, questionId) {
       context,
     );
   }
+  if (context.status === 410) {
+    return new SpeakingSubmissionError(
+      'session_expired',
+      'Phiên này không nhận thêm bản ghi (đã nộp hoặc đã quá 24 giờ), nên câu vừa ghi chưa gửi được. Các câu đã gửi vẫn được lưu.',
+      context,
+    );
+  }
+  if (context.status === 429 && detail && typeof detail === 'object' && detail.error === 'rate_limit_exceeded') {
+    const serverMsg = (typeof detail.message === 'string' && detail.message.trim())
+      || 'Đã đạt giới hạn lượt chấm trong ngày. Vui lòng thử lại sau.';
+    return new SpeakingSubmissionError(
+      'rate_limited',
+      `${serverMsg} Bản ghi vẫn còn trên máy này.`,
+      context,
+    );
+  }
 
   // A concrete 4xx response means the server rejected this request before it
   // could be accepted. Network errors, malformed 2xx responses and 5xx errors
   // are ambiguous: the response row may already be canonical.
   const definitelyRejected = new Set([400, 413, 415, 422]);
+  if (context.status === 409 && detail && typeof detail === 'object' && detail.code === 'cohort_archived') {
+    return new SpeakingSubmissionError(
+      'class_archived',
+      (typeof detail.message === 'string' && detail.message.trim())
+        || 'Lớp này đã được lưu trữ. Bạn không thể gửi bài mới vào phiên này.',
+      context,
+    );
+  }
   if (context.status === 409 && ['submission_superseded', 'submission_audio_changed'].includes(detail?.code)) {
     return new SpeakingSubmissionError('submission_rejected', detail.message || 'Bản ghi đã thay đổi. Hãy thử gửi lại.', context);
   }
@@ -315,7 +359,19 @@ export class SpeakingSubmissionController {
         { sessionId, questionId },
       );
     } catch (error) {
-      const classified = classifySubmissionError(error, sessionId, questionId);
+      const rawClassified = classifySubmissionError(error, sessionId, questionId);
+      // C1: if a prior send of this exact blob is still unconfirmed, never
+      // report a final 410/429 rejection — the first attempt may commit late.
+      const classified = (
+        (rawClassified.code === 'session_expired' || rawClassified.code === 'rate_limited')
+        && previous?.blob === blob
+      )
+        ? new SpeakingSubmissionError(
+          'ambiguous_commit',
+          previous.error?.message || 'Chưa thể xác nhận bản ghi đã được lưu hay chưa.',
+          errorContext(error, sessionId, questionId),
+        )
+        : rawClassified;
       if (classified.code !== 'ambiguous_commit') {
         this.unconfirmed.delete(key);
         throw classified;
