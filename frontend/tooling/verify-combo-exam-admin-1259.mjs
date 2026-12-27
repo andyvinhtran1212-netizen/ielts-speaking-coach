@@ -17,8 +17,8 @@ import { storageKey } from './supabase-session.mjs';
 import { stubAdminMfaStatus } from './admin-mfa-stub.mjs';
 
 const BASE = process.argv[2] || 'http://127.0.0.1:3127';
-const OUT_DIR = '/Volumes/Kingston SSD/Code/_xuong-tmp/1259-screenshots-admin';
-const RESULTS_JSON = '/Volumes/Kingston SSD/Code/_xuong-tmp/1259-admin-results.json';
+const OUT_DIR = process.env.COMBO_1259_OUT_DIR || '/Volumes/Kingston SSD/Code/_xuong-tmp/1259-screenshots-admin';
+const RESULTS_JSON = process.env.COMBO_1259_JSON || '/Volumes/Kingston SSD/Code/_xuong-tmp/1259-admin-results.json';
 const SB = process.env.SUPABASE_URL || 'https://huwsmtubwulikhlmcirx.supabase.co';
 const ADMIN_ID = '00000000-0000-0000-0000-000000001259';
 const STUDENT_NAME = 'Học viên Giả 1259';
@@ -96,10 +96,8 @@ function liveSnap(ex, mode) {
         state: 'working', answered: total ? Math.min(3, total) : null, total,
         submitted_at: null, last_activity_at: '2026-12-28T03:00:00Z', live: true, stalled: false,
       };
-    } else {
-      sections[s] = { submitted: 0, working: 0, absent: 0, missed: 0, expected: 0 };
-      studentSections[s] = { state: 'absent', answered: null, total: null, submitted_at: null, last_activity_at: null, live: false, stalled: false };
     }
+    // The server only returns the sections the exam has (admin_live_monitor).
   }
   return {
     exam: {
@@ -185,6 +183,7 @@ function reviewPayload(ex) {
       required_skills: req,
       blankable_skills: req.filter((s) => (s === 'listening' && ex.l < 40) || (s === 'reading' && ex.r < 40) || (s === 'writing' && ex.wSlots.length < 2)),
     },
+    finalBands: final_bands,
     summary: {
       total_sittings: 1, reviewed_sittings: 0, needs_retest_count: 0,
       per_skill: { listening: 0, reading: 0, writing: 0, speaking: 0 }, students: [],
@@ -192,19 +191,36 @@ function reviewPayload(ex) {
   };
 }
 
+// A cell only counts as measured when the screen under test really rendered:
+// a redirect or an "incomplete" notice must never read as "Đạt".
+const SCREEN_MARKER = {
+  live: /Phòng thi live/i,
+  pacing: /Bản nháp tự lưu|Dòng thời gian làm bài/i,
+  'reviews-roster': /Nhận bài, chấm nháp/i,
+  'reviews-detail': /Chốt band & trả kết quả/i,
+  report: /Phiếu báo điểm/i,
+};
+
 function checkAdminRules({ text, ex, screen }) {
   const issues = [];
+  if (!text.includes(STUDENT_NAME) || !SCREEN_MARKER[screen].test(text)) issues.push(`CHƯA ĐO: ${screen} did not render`);
   const cleaned = text.replace(ex.title, '');
   if (((ex.l > 0 && ex.l < 40) || (ex.r > 0 && ex.r < 40)) && /\/\s*40\b/.test(cleaned)) {
     issues.push('Shows "/40" on short exam');
   }
   if (screen === 'pacing') {
     if (ex.id === 'K4' || ex.id === 'K5' || ex.id === 'K8') {
-      if (/\bTask 1\b/.test(cleaned)) issues.push('Pacing labels Task-2-only exam as Task 1 (slot-based bug)');
+      if (/\bTask 1\b/i.test(cleaned)) issues.push('Pacing labels Task-2-only exam as Task 1 (slot-based bug)');
     }
     if (ex.id === 'K6' || ex.id === 'K9' || ex.id === 'K12') {
-      if (/\bTask 2\b/.test(cleaned)) issues.push('Pacing labels Task-1-only exam as Task 2 (slot-based bug)');
+      if (/\bTask 2\b/i.test(cleaned)) issues.push('Pacing labels Task-1-only exam as Task 2 (slot-based bug)');
     }
+  }
+  if (screen === 'pacing' && ex.id === 'K7' && /Task 1[\s\S]*Task 2/i.test(cleaned)) {
+    issues.push('Pacing swaps Task 2 (slot 1) and Task 1 (slot 2) (slot-based bug)');
+  }
+  if (screen === 'report' && /—/.test(cleaned) && !/\/\s*(10|13)|không quy đổi|chưa có band/i.test(cleaned)) {
+    issues.push('Print slip shows a blank band without a reason');
   }
   if (screen === 'reviews-roster' || screen === 'reviews-detail') {
     if (ex.wSlots.length === 1 && /Chưa chấm đủ 2 bài/.test(cleaned)) {
@@ -244,7 +260,11 @@ async function runCell(browser, { ex, mode, screen, urlPath, clickStudent = fals
     if (url.pathname === `/admin/mock-exams/sittings/${sittingId}/pacing`) return j(pacingSnap(ex));
     if (url.pathname === `/admin/mock-exams/${examId}/roster`) return j({ roster: rv.roster });
     if (url.pathname === `/admin/mock-exams/${examId}/retest-summary`) return j(rv.summary);
-    if (url.pathname === `/admin/mock-reviews/${revId}`) return j(rv.detail);
+    if (url.pathname === `/admin/mock-reviews/${revId}`) {
+      // The print slip only renders once final bands are saved.
+      if (screen !== 'report') return j(rv.detail);
+      return j({ ...rv.detail, review: { ...rv.detail.review, status: 'reviewed', claimed_by: ADMIN_ID, final_bands: rv.finalBands } });
+    }
     if (url.pathname === `/admin/mock-reviews/${revId}/report`) return j(rv.detail);
     if (/^\/admin\/writing\/essays\/es-.*\/status$/.test(url.pathname)) return j({ status: 'pending' });
     if (url.pathname.includes('/listening/tests/attempts/')) return j({ score: ex.l === 40 ? 30 : 8, max_score: ex.l, band_estimate: ex.l === 40 ? 7 : null, trap_analytics: {}, review: [] });
@@ -285,15 +305,16 @@ async function runCell(browser, { ex, mode, screen, urlPath, clickStudent = fals
 async function main() {
   const browser = await launchBrowser();
   const rows = [];
+  const only = process.env.COMBO_1259_SCREENS ? new Set(process.env.COMBO_1259_SCREENS.split(',')) : null;
   for (const ex of EXAMS) {
     const examId = `exam-${ex.id.toLowerCase()}`;
     const sittingId = `sit-${ex.id.toLowerCase()}`;
     for (const mode of ['sequential', 'retake']) {
-      rows.push(await runCell(browser, { ex, mode, screen: 'live', urlPath: `/admin/mock-live?exam_id=${examId}` }));
-      rows.push(await runCell(browser, { ex, mode, screen: 'pacing', urlPath: `/admin/mock-pacing?sitting_id=${sittingId}` }));
-      rows.push(await runCell(browser, { ex, mode, screen: 'reviews-roster', urlPath: `/admin/mock-reviews?mock_exam_id=${examId}` }));
-      rows.push(await runCell(browser, { ex, mode, screen: 'reviews-detail', urlPath: `/admin/mock-reviews?mock_exam_id=${examId}`, clickStudent: true }));
-      rows.push(await runCell(browser, { ex, mode, screen: 'report', urlPath: `/admin/mock-reviews/report?review_id=rev-${ex.id.toLowerCase()}&mock_exam_id=${examId}` }));
+      if (!only || only.has('live')) rows.push(await runCell(browser, { ex, mode, screen: 'live', urlPath: `/admin/mock-live?exam_id=${examId}` }));
+      if (!only || only.has('pacing')) rows.push(await runCell(browser, { ex, mode, screen: 'pacing', urlPath: `/admin/mock-pacing?sitting=${sittingId}` }));
+      if (!only || only.has('reviews-roster')) rows.push(await runCell(browser, { ex, mode, screen: 'reviews-roster', urlPath: `/admin/mock-reviews?mock_exam_id=${examId}` }));
+      if (!only || only.has('reviews-detail')) rows.push(await runCell(browser, { ex, mode, screen: 'reviews-detail', urlPath: `/admin/mock-reviews?mock_exam_id=${examId}`, clickStudent: true }));
+      if (!only || only.has('report')) rows.push(await runCell(browser, { ex, mode, screen: 'report', urlPath: `/admin/mock-reviews/report?review_id=rev-${ex.id.toLowerCase()}&mock_exam_id=${examId}` }));
     }
   }
   await browser.close();

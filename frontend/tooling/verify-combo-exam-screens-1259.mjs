@@ -274,8 +274,21 @@ function buildTestsPayload(ex, mode) {
   };
 }
 
+// A cell only counts as measured when the screen under test really rendered:
+// a redirect, an empty page or a load-error card must never read as "Đạt".
+const SCREEN_MARKER = {
+  'phone-block': /Full tests cannot be taken on a phone/,
+  'mock-waiting': /Waiting for the invigilator|Choose|Start/i,
+  'mock-writing': /minimum \d+/,
+  'mock-submitted': /Test collected|Complete the three-part Speaking/,
+  result: /Kết quả bài thi thử của bạn/,
+};
+
 function checkTextRules({ text, ex, screen, mode, viewport }) {
   const issues = [];
+  const marker = SCREEN_MARKER[screen] || (screen === 'progress' ? /Tiến độ/ : null);
+  if (marker ? !marker.test(text) : !text.includes(ex.title)) issues.push(`CHƯA ĐO: ${screen} did not render`);
+  if (/Chưa tải được/.test(text)) issues.push(`CHƯA ĐO: ${screen} shows a load error (fixture missing)`);
   const skills = examSkills(ex);
   // Check forbidden "/40" when exam has short Listening or Reading.
   if (((ex.l > 0 && ex.l < 40) || (ex.r > 0 && ex.r < 40)) && /\/\s*40\b/.test(text)) {
@@ -376,6 +389,7 @@ async function setupPage(browser, { v2, viewport, routes }) {
       return route.fulfill(jsonResp({ recent: [], stats: {}, learner_v2_enabled: v2 }));
     }
     if (url.pathname === '/api/me/courses') return route.fulfill(jsonResp({ courses: [] }));
+    if (url.pathname === '/sessions/full-test-credits') return route.fulfill(jsonResp({ metered: false }));
     if (url.pathname === '/api/analytics/events') return route.fulfill(jsonResp({ ok: true }));
     const custom = routes(url, req);
     if (custom) return route.fulfill(custom);
@@ -467,6 +481,7 @@ async function main() {
       const sittingId = `sit-${ex.id.toLowerCase()}-${mode}`;
       const makeRoutes = ({ phase = 'waiting', activeSection = 'not_started' } = {}) => (url) => {
         if (url.pathname === '/api/student/tests') return jsonResp(buildTestsPayload(ex, mode));
+        if (url.pathname === '/api/mock-exams') return jsonResp({ exams: [] });
         if (url.pathname === '/api/mock-exams/my-sittings') {
           return jsonResp({ sittings: [buildSittingSummary(ex, mode)] });
         }
