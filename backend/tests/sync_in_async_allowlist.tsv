@@ -62,8 +62,6 @@ routers/admin/topics.py::bulk_delete_topics::db.execute	3	G5	Existing inline syn
 routers/admin/topics.py::bulk_generate_topic_questions::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/topics.py::create_topic::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/topics.py::create_topic::routers.admin._common._serialize_topics_with_metadata	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/topics.py::create_topic_question::db.execute	2	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/topics.py::create_topic_question::routers.admin._touch_topic	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/topics.py::delete_topic::db.execute	2	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/topics.py::delete_topic_question::db.execute	2	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/topics.py::delete_topic_question::routers.admin._touch_topic	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.

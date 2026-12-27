@@ -317,3 +317,72 @@ def _insert(table: Callable[[], Any], rows: list[dict], *, single: bool) -> tupl
                 logger.warning(
                     "access_codes insert outcome uncertain and 0 rows found; resending once with same ids"
                 )
+
+
+def insert_row_idempotent(
+    table: Callable[[], Any],
+    row: dict[str, Any],
+    *,
+    select_cols: str = "*",
+) -> dict[str, Any] | None:
+    """Insert one row with a server-generated UUID ``id`` so a lost reply can
+    read back by ``id`` and resend at most once without duplicating (1219/1257).
+
+    Always overwrites any caller-supplied ``id``. Happy path runs strictly ONE
+    ``insert`` call with zero extra queries. Explicit SQL errors propagate
+    untouched (except a 23505 whose read-back finds our own ``id``).
+    """
+    row_id = str(uuid.uuid4())
+    payload = {**row, "id": row_id}
+
+    def _read_back() -> dict[str, Any] | None:
+        found = (
+            table().select(select_cols).eq("id", row_id).limit(1).execute().data or []
+        )
+        return found[0] if found else None
+
+    started_at = time.monotonic()
+    resent = False
+    while True:
+        try:
+            res = table().insert(payload).execute()
+            data = res.data or []
+            return data[0] if data else None
+        except Exception as exc:
+            if is_unique_violation(exc):
+                try:
+                    found = _read_back()
+                except Exception as read_exc:
+                    raise exc from read_exc
+                if found is not None:
+                    return found
+                raise
+
+            if not is_uncertain_write_error(exc):
+                raise
+
+            can_resend = (
+                not resent
+                and (time.monotonic() - started_at) <= UNCERTAIN_RETRY_WINDOW_SECONDS
+            )
+            try:
+                found = _read_back()
+            except Exception as read_exc:
+                if not can_resend:
+                    raise exc from read_exc
+                resent = True
+                logger.warning(
+                    "idempotent insert read-back failed; resending once id=%s: %s",
+                    row_id, read_exc,
+                )
+                continue
+
+            if found is not None:
+                return found
+            if not can_resend:
+                raise
+            resent = True
+            logger.warning(
+                "idempotent insert outcome uncertain and row missing; resending once id=%s",
+                row_id,
+            )
