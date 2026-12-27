@@ -80,6 +80,22 @@ function examRow(ex, mode) {
     review_eligible: true,
     configured_sections: sec,
     cohort_id: 'cohort-1',
+    listening_test_id: ex.l > 0 ? `lt-${ex.id.toLowerCase()}` : null,
+    reading_test_id: ex.r > 0 ? `rt-${ex.id.toLowerCase()}` : null,
+    writing_task1_prompt_id: ex.wSlots.includes('task1') ? `wp-${ex.id.toLowerCase()}-1` : null,
+    writing_task2_prompt_id: ex.wSlots.includes('task2') ? `wp-${ex.id.toLowerCase()}-2` : null,
+  };
+}
+
+function sectionProgressSnap(ex, mode) {
+  const sec = cfgSections(ex);
+  const sections = {};
+  for (const s of ['listening', 'reading', 'writing']) {
+    sections[s] = sec.includes(s) ? { submitted: 0, total: 1 } : { submitted: 0, total: 0 };
+  }
+  return {
+    active_section: mode === 'sequential' ? (sec[0] || 'not_started') : 'not_started',
+    sections,
   };
 }
 
@@ -194,6 +210,8 @@ function reviewPayload(ex) {
 // A cell only counts as measured when the screen under test really rendered:
 // a redirect or an "incomplete" notice must never read as "Đạt".
 const SCREEN_MARKER = {
+  'mock-exams': /Đề Mock Test/i,
+  'mock-tests': /Quản lý & giao đề/i,
   live: /Phòng thi live/i,
   pacing: /Bản nháp tự lưu|Dòng thời gian làm bài/i,
   'reviews-roster': /Nhận bài, chấm nháp/i,
@@ -203,7 +221,16 @@ const SCREEN_MARKER = {
 
 function checkAdminRules({ text, ex, screen }) {
   const issues = [];
-  if (!text.includes(STUDENT_NAME) || !SCREEN_MARKER[screen].test(text)) issues.push(`CHƯA ĐO: ${screen} did not render`);
+  const needsStudent = !['mock-exams', 'mock-tests'].includes(screen);
+  if (!SCREEN_MARKER[screen].test(text) || (needsStudent ? !text.includes(STUDENT_NAME) : !text.includes(ex.title))) {
+    issues.push(`CHƯA ĐO: ${screen} did not render`);
+  }
+  if (screen === 'mock-exams' && /Không có dữ liệu tiến độ đã tải|sai contract/i.test(text)) {
+    issues.push(`CHƯA ĐO: mock-exams missing progress or contract warning`);
+  }
+  if (screen === 'mock-tests' && /sai contract/i.test(text)) {
+    issues.push(`CHƯA ĐO: mock-tests contract warning`);
+  }
   const cleaned = text.replace(ex.title, '');
   if (((ex.l > 0 && ex.l < 40) || (ex.r > 0 && ex.r < 40)) && /\/\s*40\b/.test(cleaned)) {
     issues.push('Shows "/40" on short exam');
@@ -256,6 +283,7 @@ async function runCell(browser, { ex, mode, screen, urlPath, clickStudent = fals
     if (url.pathname === '/admin/cohorts') return j({ cohorts: [] });
     if (url.pathname === '/admin/exam-content/page') return j({ items: [], total: 0, total_complete: true, levels: [], levels_complete: true, failed_level_kinds: [], failed_kinds: [] });
     if (url.pathname === '/admin/mock-exams') return j({ exams: [examRow(ex, mode)] });
+    if (url.pathname === `/admin/mock-exams/${examId}/section-progress`) return j(sectionProgressSnap(ex, mode));
     if (url.pathname === `/admin/mock-exams/${examId}/live`) return j(liveSnap(ex, mode));
     if (url.pathname === `/admin/mock-exams/sittings/${sittingId}/pacing`) return j(pacingSnap(ex));
     if (url.pathname === `/admin/mock-exams/${examId}/roster`) return j({ roster: rv.roster });
@@ -275,7 +303,12 @@ async function runCell(browser, { ex, mode, screen, urlPath, clickStudent = fals
 
   try {
     await page.goto(`${BASE}${urlPath}`, { waitUntil: 'domcontentloaded', timeout: 30000 });
-    await page.waitForTimeout(1200);
+    await page.waitForTimeout(1000);
+    for (let i = 0; i < 16; i += 1) {
+      const busy = await page.evaluate(() => /Đang kiểm tra quyền truy cập|Đang tải/i.test(document.body?.innerText || '')).catch(() => false);
+      if (!busy) break;
+      await page.waitForTimeout(350);
+    }
     if (clickStudent) {
       await page.getByRole('button', { name: STUDENT_NAME }).click({ timeout: 8000 }).catch(() => {});
       await page.waitForTimeout(900);
@@ -291,7 +324,7 @@ async function runCell(browser, { ex, mode, screen, urlPath, clickStudent = fals
     }
     return {
       exam: ex.id, mode, screen,
-      status: issues.length ? 'LỖI' : 'Đạt',
+      status: issues.length ? (issues.every((i) => i.startsWith('CHƯA ĐO:')) ? 'CHƯA ĐO' : 'LỖI') : 'Đạt',
       issues, shot,
       excerpt: issues.length ? text.replace(/\s+/g, ' ').slice(0, 220) : '',
     };
@@ -310,6 +343,8 @@ async function main() {
     const examId = `exam-${ex.id.toLowerCase()}`;
     const sittingId = `sit-${ex.id.toLowerCase()}`;
     for (const mode of ['sequential', 'retake']) {
+      if (!only || only.has('mock-exams')) rows.push(await runCell(browser, { ex, mode, screen: 'mock-exams', urlPath: `/admin/mock-exams` }));
+      if (!only || only.has('mock-tests')) rows.push(await runCell(browser, { ex, mode, screen: 'mock-tests', urlPath: `/admin/mock-tests?tab=manage&exam_id=${examId}` }));
       if (!only || only.has('live')) rows.push(await runCell(browser, { ex, mode, screen: 'live', urlPath: `/admin/mock-live?exam_id=${examId}` }));
       if (!only || only.has('pacing')) rows.push(await runCell(browser, { ex, mode, screen: 'pacing', urlPath: `/admin/mock-pacing?sitting=${sittingId}` }));
       if (!only || only.has('reviews-roster')) rows.push(await runCell(browser, { ex, mode, screen: 'reviews-roster', urlPath: `/admin/mock-reviews?mock_exam_id=${examId}` }));
@@ -319,8 +354,10 @@ async function main() {
   }
   await browser.close();
   writeFileSync(RESULTS_JSON, JSON.stringify({ base: BASE, count: rows.length, rows }, null, 2));
-  const fails = rows.filter((r) => r.status !== 'Đạt').length;
-  console.log(`COMBO_1259_ADMIN DONE: ${rows.length} cells, ${rows.length - fails} Đạt, ${fails} LỖI -> ${RESULTS_JSON}`);
+  const passed = rows.filter((r) => r.status === 'Đạt').length;
+  const unmeasured = rows.filter((r) => r.status === 'CHƯA ĐO').length;
+  const fails = rows.filter((r) => r.status === 'LỖI').length;
+  console.log(`COMBO_1259_ADMIN DONE: ${rows.length} cells, ${passed} Đạt, ${fails} LỖI, ${unmeasured} CHƯA ĐO -> ${RESULTS_JSON}`);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

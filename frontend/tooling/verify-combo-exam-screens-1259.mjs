@@ -274,20 +274,82 @@ function buildTestsPayload(ex, mode) {
   };
 }
 
+function buildTodayPayload(ex) {
+  return {
+    student: { name: FAKE_NAME },
+    state: 'learning',
+    has_class: true,
+    banner: null,
+    next_lesson: null,
+    completed_course: null,
+    assigned: [],
+    assigned_due_soon: 0,
+    assigned_due_later: 0,
+    assigned_overdue_old: 0,
+    resume: [],
+    access: [],
+    credits: { total: 2, by_kind: { online: 2, class: 0 } },
+    orders_open: [],
+    goal: { target_band: 7.0, weeks_left: 4 },
+    new_results: [],
+    new_results_cursor: null,
+    repeat_error: null,
+    returning: null,
+    trial_today_left: null,
+    mock_exams: [{ title: ex.title, href: `/mock-exam?code=${ex.id}`, state: 'open', closes_at: null }],
+    degraded: [],
+  };
+}
+
+function buildSkillHubPayload(skill, ex) {
+  const count = skill === 'listening' ? ex.l : ex.r;
+  const done = count > 0 ? 1 : 0;
+  return {
+    skill,
+    credits: null,
+    resume: [],
+    starter: null,
+    suggestions: [],
+    catalog: [{ group: skill, label: skill === 'listening' ? 'Nghe' : 'Đọc', count: 1, done, href: `/${skill}` }],
+    catalog_href: `/${skill}`,
+    history: count > 0 ? [{
+      submitted_at: RELEASED_AT,
+      title: ex.title,
+      kind: 'full_test',
+      source: 'auto',
+      result: {
+        band: count === 40 ? 6.5 : null,
+        correct: count === 40 ? 28 : Math.min(8, count),
+        total: count,
+        pending: false,
+        state: null,
+      },
+      href: `/${skill}`,
+    }] : [],
+    history_href: `/${skill}`,
+    access: { blocked: false },
+    degraded: [],
+  };
+}
+
 // A cell only counts as measured when the screen under test really rendered:
 // a redirect, an empty page or a load-error card must never read as "Đạt".
 const SCREEN_MARKER = {
   'phone-block': /Full tests cannot be taken on a phone/,
-  'mock-waiting': /Waiting for the invigilator|Choose|Start/i,
+  'mock-waiting-sequential': /Waiting for the invigilator to start the test|Đang chờ giám thị bắt đầu bài thi/i,
+  'mock-waiting-retake': /Select a section to start|Chọn một phần để bắt đầu/i,
   'mock-writing': /minimum \d+/,
   'mock-submitted': /Test collected|Complete the three-part Speaking/,
   result: /Kết quả bài thi thử của bạn/,
+  progress: /Bạn đã làm được gì/,
 };
 
 function checkTextRules({ text, ex, screen, mode, viewport }) {
   const issues = [];
-  const marker = SCREEN_MARKER[screen] || (screen === 'progress' ? /Tiến độ/ : null);
+  const markerKey = screen === 'mock-waiting' ? `mock-waiting-${mode}` : screen;
+  const marker = SCREEN_MARKER[markerKey] || null;
   if (marker ? !marker.test(text) : !text.includes(ex.title)) issues.push(`CHƯA ĐO: ${screen} did not render`);
+  if (screen === 'progress' && ex.id === 'K13' && !text.includes(ex.title)) issues.push(`CHƯA ĐO: progress missing mock overall for ${ex.title}`);
   if (/Chưa tải được/.test(text)) issues.push(`CHƯA ĐO: ${screen} shows a load error (fixture missing)`);
   const skills = examSkills(ex);
   // Check forbidden "/40" when exam has short Listening or Reading.
@@ -372,8 +434,9 @@ async function setupPage(browser, { v2, viewport, routes }) {
     }
     if (url.pathname === '/auth/me') {
       return route.fulfill(jsonResp({
-        id: USER_ID, email: FAKE_EMAIL, full_name: FAKE_NAME, role: 'student',
-        is_active: true, learner_v2_enabled: v2,
+        id: USER_ID, email: FAKE_EMAIL, full_name: FAKE_NAME, display_name: FAKE_NAME, avatar_url: null,
+        role: 'student', is_active: true, onboarding_completed: true, learner_v2_enabled: v2,
+        target_band: 7.0, exam_date: null, self_level: null, preferred_topics: [],
         permissions: [],
         vocab_bank_enabled: false, d1_enabled: false, d3_enabled: false,
         flashcard_enabled: false, vocab_curated_enabled: false,
@@ -389,6 +452,7 @@ async function setupPage(browser, { v2, viewport, routes }) {
       return route.fulfill(jsonResp({ recent: [], stats: {}, learner_v2_enabled: v2 }));
     }
     if (url.pathname === '/api/me/courses') return route.fulfill(jsonResp({ courses: [] }));
+    if (url.pathname === '/api/class/me') return route.fulfill(jsonResp({ enrolled: false, classes: [] }));
     if (url.pathname === '/sessions/full-test-credits') return route.fulfill(jsonResp({ metered: false }));
     if (url.pathname === '/api/analytics/events') return route.fulfill(jsonResp({ ok: true }));
     const custom = routes(url, req);
@@ -403,14 +467,15 @@ async function setupPage(browser, { v2, viewport, routes }) {
 
 async function waitSettle(page) {
   await page.waitForLoadState('domcontentloaded');
-  await page.waitForTimeout(900);
-  for (let i = 0; i < 12; i += 1) {
+  await page.waitForTimeout(800);
+  for (let i = 0; i < 25; i += 1) {
     const busy = await page.evaluate(() => {
-      const txt = document.body?.innerText || '';
-      return /Đang tải\.\.\.|Loading the test/i.test(txt);
+      const txt = (document.body?.innerText || '').trim();
+      if (!txt) return true;
+      return /Đang tải\.\.\.|Đang tải bài thi|Đang tải tiến độ|Đang tải mục tiêu|Đang mở Hôm nay|Đang mở Thi thử|Loading the test/i.test(txt);
     }).catch(() => false);
     if (!busy) break;
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(350);
   }
 }
 
@@ -450,7 +515,7 @@ async function measureCell(browser, { ex, mode, v2, screen, urlPath, viewport, r
     }
     return {
       exam: ex.id, mode, tree: v2 ? 'v2' : 'legacy', screen, width: viewport.width,
-      status: issues.length ? 'LỖI' : 'Đạt',
+      status: issues.length ? (issues.every((i) => i.startsWith('CHƯA ĐO:')) ? 'CHƯA ĐO' : 'LỖI') : 'Đạt',
       issues, shot,
       excerpt: issues.length ? metrics.text.replace(/\s+/g, ' ').slice(0, 220) : '',
     };
@@ -481,6 +546,28 @@ async function main() {
       const sittingId = `sit-${ex.id.toLowerCase()}-${mode}`;
       const makeRoutes = ({ phase = 'waiting', activeSection = 'not_started' } = {}) => (url) => {
         if (url.pathname === '/api/student/tests') return jsonResp(buildTestsPayload(ex, mode));
+        if (url.pathname === '/api/student/today') return jsonResp(buildTodayPayload(ex));
+        if (url.pathname === '/sessions/stats') {
+          return jsonResp({ summary: { attempts_count: ex.sp ? 1 : 0, latest_band: ex.sp ? 6.0 : null } });
+        }
+        if (url.pathname === '/api/writing/my-essays') {
+          return jsonResp({
+            essays: ex.wSet.length ? [{
+              id: `es-${ex.id.toLowerCase()}`,
+              task_type: ex.wSet.includes('task2') ? 'task2' : 'task1_academic',
+              status: 'delivered',
+              overall_band_score: 6.5,
+              created_at: RELEASED_AT,
+            }] : [],
+          });
+        }
+        if (url.pathname === '/api/student/skill-hub') {
+          const skill = url.searchParams.get('skill') === 'reading' ? 'reading' : 'listening';
+          return jsonResp(buildSkillHubPayload(skill, ex));
+        }
+        if (url.pathname === '/api/quiz/progress') {
+          return jsonResp({ totals: { sessions: 0 }, recent_sessions: [] });
+        }
         if (url.pathname === '/api/mock-exams') return jsonResp({ exams: [] });
         if (url.pathname === '/api/mock-exams/my-sittings') {
           return jsonResp({ sittings: [buildSittingSummary(ex, mode)] });
@@ -566,8 +653,10 @@ async function main() {
 
   await browser.close();
   writeFileSync(outJsonPath, JSON.stringify({ base: BASE, count: rows.length, rows }, null, 2));
-  const fails = rows.filter((r) => r.status !== 'Đạt').length;
-  console.log(`COMBO_1259 DONE: ${rows.length} cells, ${rows.length - fails} Đạt, ${fails} LỖI -> ${outJsonPath}`);
+  const passed = rows.filter((r) => r.status === 'Đạt').length;
+  const unmeasured = rows.filter((r) => r.status === 'CHƯA ĐO').length;
+  const fails = rows.filter((r) => r.status === 'LỖI').length;
+  console.log(`COMBO_1259 DONE: ${rows.length} cells, ${passed} Đạt, ${fails} LỖI, ${unmeasured} CHƯA ĐO -> ${outJsonPath}`);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
