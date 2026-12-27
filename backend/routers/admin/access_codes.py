@@ -57,7 +57,7 @@ def validate_code_expires_at(
 ) -> None:
     """Validate an access-code expires_at string without converting timezones first.
 
-    Allows None/empty (no expiry). Rejects malformed dates and years outside
+    Allows None (no expiry). Rejects blank or malformed dates and years outside
     [2020, current Vietnam year + 10] with HTTP 422 before any DB write.
     """
     if raw is None:
@@ -65,8 +65,8 @@ def validate_code_expires_at(
     if not isinstance(raw, str):
         raise HTTPException(422, "Ngày hết hạn không hợp lệ.")
     text = raw.strip()
-    if not text:
-        return
+    if not re.match(r"\d{4}-\d{2}-\d{2}(?!\d)", text):  # Python also reads forms such as 2030-W52-1; Postgres does not
+        raise HTTPException(422, "Ngày hết hạn phải là ngày/giờ ISO.")
     from datetime import date as _date, datetime as _datetime
     from services.class_assignment_service import InvalidDueYearError, check_due_year
 

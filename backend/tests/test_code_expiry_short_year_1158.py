@@ -23,17 +23,17 @@ def test_validate_code_expires_at_rejects_out_of_range(bad_expiry: str) -> None:
     assert exc_info.value.detail == SHORT_YEAR_ERROR
 
 
-def test_validate_code_expires_at_accepts_none_empty_and_ten_year_bound() -> None:
+def test_validate_code_expires_at_accepts_none_and_ten_year_bound() -> None:
     assert access_codes.validate_code_expires_at(None, today=TODAY) is None
-    assert access_codes.validate_code_expires_at("", today=TODAY) is None
     assert access_codes.validate_code_expires_at("2020-01-01", today=TODAY) is None
     assert access_codes.validate_code_expires_at("2026-12-27T23:59:59+07:00", today=TODAY) is None
     assert access_codes.validate_code_expires_at("2036-12-31T23:59:59+07:00", today=TODAY) is None
 
 
-def test_validate_code_expires_at_rejects_malformed_string() -> None:
+@pytest.mark.parametrize("malformed", ["not-a-date", "", " ", "2030-W52-1", "2030-02-30", "30/12/2030"])
+def test_validate_code_expires_at_rejects_malformed_string(malformed: str) -> None:
     with pytest.raises(HTTPException) as exc_info:
-        access_codes.validate_code_expires_at("not-a-date", today=TODAY)
+        access_codes.validate_code_expires_at(malformed, today=TODAY)
     assert exc_info.value.status_code == 422
 
 

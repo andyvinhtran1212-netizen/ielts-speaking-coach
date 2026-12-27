@@ -47,6 +47,7 @@ J213 = "SkillNotInSittingError keys clipped by _clip_skill_key (PC-J213, PR #201
 
 ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     # path, enclosing function, interpolated expression → (count, reason)
+    ("routers/admin/access_codes.py", "validate_code_expires_at", "str(exc)"): (1, "InvalidDueYearError: the message is a constant"),
     ("routers/admin/access_codes.py", "generate_access_codes", "str(e)"): (1, "validate_permissions_or_raise: refused values via clip_user_values"),
     ("routers/admin/access_code_admin.py", "generate_and_assign_code", "str(e)"): (1, "validate_permissions_or_raise: refused values via clip_user_values"),
     ("routers/admin/access_code_admin.py", "patch_access_code", "str(e)"): (1, "validate_permissions_or_raise: refused values via clip_user_values"),
@@ -54,9 +55,9 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     ("routers/admin_class_assignments.py", "_pick_chosen_questions", "body.part; want"): (1, TYPED_INT),
     ("routers/admin_class_assignments.py", "_resolve_course_bank", "str(exc)"): (1, APP_AUTHORED),
     ("routers/admin_class_assignments.py", "backfill_assignment", "str(exc)"): (2, APP_AUTHORED),
-    ("routers/admin_class_assignments.py", "create_assignment", "str(exc)"): (4, APP_AUTHORED),
+    ("routers/admin_class_assignments.py", "create_assignment", "str(exc)"): (6, APP_AUTHORED),
     ("routers/admin_class_assignments.py", "return_student_work", "str(exc)"): (1, APP_AUTHORED),
-    ("routers/admin_class_assignments.py", "update_assignment_due", "str(exc)"): (1, "parse_due_time clips the refused value"),
+    ("routers/admin_class_assignments.py", "update_assignment_due", "str(exc)"): (2, "parse_due_time clips the refused value; the year message is a constant"),
     ("routers/admin_exam_content.py", "list_exam_content", "str(e)"): (2, "UnknownKindError clips kind; other ValueErrors are constants"),
     ("routers/admin_exam_content.py", "list_exam_content_page", "str(e)"): (1, "UnknownKindError clips kind; other ValueErrors are constants"),
     ("routers/admin_exam_content.py", "set_cohorts", "str(e)"): (2, "UnknownKindError / LookupError clip kind and content_id"),
@@ -95,6 +96,7 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     ("routers/flashcards.py", "_create_stack_sync", "str(ve)"): (1, FILTER_CONFIG),
     ("routers/flashcards.py", "_preview_stack_sync", "str(ve)"): (1, FILTER_CONFIG),
     ("routers/flashcards.py", "_submit_review_sync", "str(ve)"): (1, "update_srs ValueError: constant text naming the rating domain"),
+    ("routers/instructor.py", "patch_assignment", "str(exc)"): (1, "InvalidDueYearError: the message is a constant"),
     ("routers/instructor.py", "claim_review", "str(e)"): (1, UUID_LOOKUP),
     ("routers/instructor.py", "deliver_review", "str(e)"): (1, UUID_LOOKUP),
     ("routers/instructor.py", "release_review", "str(e)"): (1, UUID_LOOKUP),
