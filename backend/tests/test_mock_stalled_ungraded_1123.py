@@ -15,11 +15,12 @@ READING = svc._SECTION_ATTEMPT["reading"]
 
 
 def _sitting(sid: str, *, status: str = "lrw_in_progress", age: int = 300) -> dict:
+    stamp = _iso(NOW - timedelta(seconds=age))
     return {
         "id": sid, "mock_exam_id": "e1", "status": status,
-        "updated_at": _iso(NOW - timedelta(seconds=age)),
-        svc._SUBMITTED_COL["listening"]: "t1", LISTENING[0]: f"L-{sid}",
-        svc._SUBMITTED_COL["reading"]: "t2", READING[0]: f"R-{sid}",
+        "updated_at": stamp,
+        svc._SUBMITTED_COL["listening"]: stamp, LISTENING[0]: f"L-{sid}",
+        svc._SUBMITTED_COL["reading"]: stamp, READING[0]: f"R-{sid}",
     }
 
 
