@@ -49,7 +49,7 @@ export async function homNay(p) {
   return { chu: chuTrang, xong: !/Đang tải/.test(chuTrang), lamTiep: i < 0 ? '' : chuTrang.slice(i) };
 }
 /** Một đường đi: tab(), dong(), ket(). `cho`: các mã 4xx/5xx đã có lời giải thích, dạng [/đường/, mã, 'vì sao']. */
-export async function duong(b, ten, { hv = 1, kho = 390, cho = [] } = {}) {
+export async function duong(b, ten, { hv = 1, kho = 390, cho = [], choHop = [] } = {}) {
   const c = await b.newContext({ viewport: { width: kho, height: kho < 700 ? 844 : 900 }, locale: 'vi-VN', timezoneId: 'Asia/Ho_Chi_Minh', permissions: ['clipboard-read', 'clipboard-write'] });
   const s = phien(hv, hv === 900 ? 'admin@example.test' : `hv${hv}@example.test`);
   await c.addInitScript(([v, cong]) => { if (location.port === cong && !localStorage['sb-127-auth-token']) localStorage['sb-127-auth-token'] = v; }, [s, new URL(B).port]);
@@ -61,7 +61,7 @@ export async function duong(b, ten, { hv = 1, kho = 390, cho = [] } = {}) {
     p.on('request', (r) => { const u = r.url(); if (/^http:\/\/localhost:8000\/api\/analytics\/events/.test(u)) return; const okOrigin = new RegExp(`^(http://(localhost:${GATEWAY_PORT}|127\\.0\\.0\\.1:(${API_PORT}|${CUA_PORT}))|data:|blob:)`); if (!okOrigin.test(u)) hong.push('GỌI RA NGOÀI ' + u.slice(0, 120)); if (r.method() !== 'GET' && r.method() !== 'OPTIONS' && u.includes(`:${API_PORT}`)) lenh.push(r.method() + ' ' + new URL(u).pathname); });
     p.on('response', (r) => { if (r.status() >= 400 && !CO_LY.some(([re, ma]) => re.test(r.url()) && ma === r.status()) && !cho.some(([re, ma]) => re.test(r.url()) && ma === r.status())) hong.push(`${r.status()} ${r.request().method()} ${r.url().replace(/^https?:\/\/[^/]+/, '').slice(0, 140)}`); });
     p.on('pageerror', (e) => hong.push('LỖI JS ' + e.message.slice(0, 200)));
-    p.on('dialog', (d) => { if (d.type() !== 'beforeunload') hong.push('HỘP ' + d.type() + ' ' + d.message().slice(0, 100)); void d.accept(); });
+    p.on('dialog', (d) => { const ok = d.type() === 'beforeunload' || choHop.some((re) => re.test(d.message())); if (!ok) hong.push('HỘP ' + d.type() + ' ' + d.message().slice(0, 100)); void d.accept(); });
     return p;
   };
   const anh = async (p, t) => { const f = `${RA}/${ten}-${kho}-${++i}-${t}.png`; await p.screenshot({ path: f }).catch(() => {}); return f; };
