@@ -672,6 +672,10 @@ def repair_item_observations(
     attempt_id = attempt.get("id")
     if not learner_id or not attempt_id:
         return False
+    # The first submit of a programme form keeps no ledger: most of its items have
+    # no right/wrong verdict, so a row here would record them as wrong answers.
+    if attempt.get("scoring_policy") == "report_only":
+        return True
     grading = attempt.get("grading_details") or []
     if not grading:
         return True

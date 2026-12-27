@@ -332,3 +332,26 @@ def test_resubmit_reading_and_listening_repair_best_effort_without_changing_resp
             )
     assert exc_l.value.status_code == 422
     repair_l2.assert_called_once_with("listening", l_plain)
+
+
+def test_resubmitting_a_programme_form_keeps_unscored_items_out_of_the_ledger():
+    from routers.listening import attempts as listening_attempts
+
+    details = [
+        {"q_num": 1, "correct": None, "state": "unscored", "user_answer": "a free answer"},
+        {"q_num": 2, "correct": True, "state": "checked", "user_answer": "B"},
+    ]
+    attempt = {**_attempt("listening"), "scoring_policy": "report_only", "grading_details": details}
+    db = _PostgrestFakeDB({"mock_item_attempts": [], "web_explanation_objects": []})
+    with patch.object(mcs, "supabase_admin", db), \
+         patch.object(listening_attempts, "_require_auth", AsyncMock(return_value={"id": USER_ID})), \
+         patch.object(listening_attempts, "_fetch_attempt_or_404", return_value=attempt), \
+         patch.object(listening_attempts, "bind_owned_attempt", lambda _a: None), \
+         patch.object(listening_attempts.blackeye, "attempt_is_blackeye", return_value=False), \
+         patch.object(listening_attempts, "_practice_exercise_payloads", return_value=[]), \
+         patch.object(listening_attempts, "_source_required_for_test", return_value=False):
+        out = asyncio.run(
+            listening_attempts.submit_listening_test_attempt(ATTEMPT_ID, authorization="Bearer test")
+        )
+    assert out["status"] == "submitted" and out["per_question"] == details
+    assert db.tables["mock_item_attempts"] == []
