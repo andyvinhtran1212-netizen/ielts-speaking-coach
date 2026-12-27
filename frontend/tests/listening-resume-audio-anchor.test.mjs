@@ -14,6 +14,8 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { mockAudioStartSeconds } from '../lib/listening-test-controller.mjs';
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const read = (f) => readFileSync(join(__dirname, '..', 'public', 'js', f), 'utf8');
 const RD = read('reading-exam.js');
@@ -27,4 +29,8 @@ describe('resume — restart is not a student action inside a mock', () => {
   test('outside a mock Reading restart affordance is untouched', () => {
     assert.match(RD, /\? 'Bắt đầu lại từ đầu'/);
   });
+});
+
+test('a mock sitting starts the recording at 0 for the first 30 seconds of the section, then follows the class', () => {
+  assert.deepEqual([0, 9, 30, 31, 200, null].map(mockAudioStartSeconds), [0, 0, 0, 31, 200, null]);
 });

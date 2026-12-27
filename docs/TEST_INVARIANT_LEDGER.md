@@ -1496,6 +1496,12 @@ A submission refused with 409 now goes through one helper that keeps the words b
 | `writing-dashboard-redesign.test.mjs` "a superseded receipt is cleared…": `statusCode(err) === 409`, `helper.remove(accountId, receipt.assignmentId)`, "Bài đã được nộp ở một tab khác" in `writing-behavior.tsx` | "when both replies were lost, reloading the page still shows the new text", "opening the assignment again keeps the unanswered text too" |
 | `writing-archived-draft-readonly.test.mjs` "a 409 cohort_archived from a race…": order of the two catch branches and no `WritingSubmitReceipt?.remove` in the first | "an archive found when opening keeps the receipt and shows its text", "an archived class: the server sentence, the receipt stays…" |
 
+## SPEAKING-PART-RESULT-RACE-1 (D-1332, item 1030) — the unfinished-session line is checked by behaviour
+
+| Existing check | Disposition |
+|---|---|
+| `frontend/tests/speaking-session-result-native-route.test.mjs`: source contains "trạng thái canonical là completed" | Retired: the copy changed on purpose. `frontend/tests/react/session-result-settle.test.tsx` renders both trees and checks that an open session shows the warning and no band |
+
 ## Listening audio reload position — 2026-12-22 (LIS-AUDIO-RETRY-KEEP-POSITION-1 / D-515)
 
 Reloading failed audio takes the position from the last place reached, not from a tag that failed before its metadata. Per `TESTPOLICY-0057`, the four source regexes that pinned the old position lines were retired and replaced by executed checks:
@@ -1504,6 +1510,14 @@ Reloading failed audio takes the position from the last place reached, not from 
 |---|---|
 | `const mediaOffset = Number(audioRef.current?.currentTime)` and `Math.max(0, mediaOffset)` | "returns to 600 s after one reload that failed before its metadata", "returns to the resumed position when the first load of a resumed attempt fails", "keeps 600 s when a loaded tag falls back to 0 on the error" |
 | `params.sittingId \|\| !Number.isFinite(mediaOffset)` and `await resolveAudioOffset(attempt!, refreshed)` | "keeps following the exam clock in a mock sitting": the reload seeks to the new `MockHook.sectionElapsedSeconds` value |
+
+## Listening analytics average caption — 2026-12-23 (STATS-COPY-TRUTH-1 / D-737)
+
+The caption under "Đúng trung bình" now says what the number counts. The source regex that pinned the old words was retired and replaced by an executed check:
+
+| Retired source check (`listening-analytics-next-behavior.test.mjs`, "weights score by submitted count…") | Replacement (`frontend/tests/react/listening-w5b-behavior.test.tsx`, renders `ListeningAnalyticsBehavior`) |
+|---|---|
+| ``trong ${summary.scoredCount} bài đã nộp`` | "renders 4 canonical modes, weighted score/completion…": scored counts 2 and 1 give "trong 3 đề, tính lượt nộp đầu của mỗi đề trong khoảng đang xem" |
 
 ## Listening read routes off event loop — 2026-12-23 (LISTENING-ROOM-OFFLOOP-1 PR 2 / mục 708 · D-834)
 
@@ -1576,12 +1590,21 @@ The review effect now also depends on `reloadToken`, so **Thử lại** in the n
 |---|---|
 | `frontend/tests/reading-review-next-behavior.test.mjs` `assert.match(CLIENT, /\[ownerKey, params, status, user\?\.id\]/)` | `frontend/tests/react/review-v2-body.test.tsx` "Reading: another account loads its own review and drops the late one": switching the signed-in user issues a second request, and the first user's late answer is never drawn |
 
+## Reading review offload — 2026-12-23 (mục 711 PR 2 / D-840)
+
+`review_reading_test_attempt` moved its sync body into `_review_reading_test_attempt_sync`. Per `TESTPOLICY-0057`, the three `inspect.getsource` checks on the Reading route were retired and replaced by executed behavioural checks:
+
+| Retired source check | Replacement |
+|---|---|
+| `backend/tests/test_admin_exam_preview.py::test_the_student_review_body_was_extracted_not_copied` (Reading `inspect.getsource` branch) | Same test now stubs `_assemble_reading_review` and calls both `review_reading_test_attempt` and `admin_preview_reading_test`, asserting both return the shared stub payload |
+| `backend/tests/test_admin_exam_preview.py::test_the_builders_authorise_nothing_themselves` (`_fetch_attempt_owned` / `is_sealed` substring check) | Same test now runs a non-owner request and asserts `403` with `_assemble_reading_review` uncalled; sealed `403` and confidence `409` ordering are verified in `backend/tests/test_reading_room_offloop_p2.py::test_review_gate_order_sealed_403_before_confidence_409_before_assemble` |
+| `backend/tests/test_review_notes.py::test_both_review_routes_return_my_flagged_q_nums` (Reading `inspect.getsource` branch) | Same test now calls `review_reading_test_attempt` as an anonymous share-link caller and asserts `my_flagged_q_nums` receives `user_id=None, anon_id="anon-cap-rn"` |
+
 ## Listening start request — 2026-12-25 (LISTENING-GUARDED-NEW-ATTEMPT-1 / D-1244)
 
 | Old check | Now | Why |
 |---|---|---|
 | `core-operation-integration.test.mjs`, "actual listening start preserves path/body/access headers…": cut `startFresh` out of the page source and ran it with a hand-made scope | `tests/react/listening-new-attempt-guarded.test.tsx`, "a start whose answer was lost is sent again…": presses the buttons of the real page and compares the requests | The start now closes a write-guarded attempt first, so the hand-made scope no longer matched. Path, body, reused request id and new id when replacing are all still checked. The Reading case is unchanged. |
-
 ## Listening Previous and Next — 2026-12-22 (LR-JUMP-FOCUS-1 / D-520)
 
 Previous and Next now also say how they were pressed, so the cursor can go to the answer field. Per `TESTPOLICY-0057`, the two source regexes were retired and replaced by an executed check:
@@ -1687,6 +1710,15 @@ Two source checks counted the scripts of these layouts. Per `TESTPOLICY-0057` th
 | Existing check | Disposition |
 |---|---|
 | `backend/tests/test_listening_overview.py`: `({"exercise_type": "mcq", "segments": [], "payload": {"questions": [1]}}, True)` | Intentionally flipped to `False`, with added cases for exam-shaped MCQ (`False`), valid standalone MCQ (`True`), and `/browse` returning `available_modes: []` with `practice_test_id` for an openable parent test |
+
+## ADMIN-LEARNER-ARCHIVE-UI-1 (D-1424, item 1093) — learner record dialogs checked by behaviour
+
+The edit, archive and restore dialogs of `/admin/students` moved to `frontend/components/admin/student-record-dialogs.tsx`, shared with the learner profile. Per `TESTPOLICY-0057`, the source checks that read the directory's text for them were retired. Locking the login account together with the archive now needs a reason.
+
+| Retired source check | Replacement (renders the pages) |
+|---|---|
+| `frontend/tests/admin-students-next-behavior.test.mjs`: "archive confirms, keeps the row on error and reloads canonical state", and the two wording checks of "archive confirm never claims essays are erased" (the deleted-panel check stays) | `frontend/tests/react/admin-students-archive-1093.test.tsx` |
+| `frontend/tests/admin-confirm-danger.test.mjs`: the two `archiveDraft` checks of "archive student is gated by its own dialog" (the no-`confirm()` check stays) | `frontend/tests/react/admin-students-archive-1093.test.tsx`; the same dialogs on the profile in `frontend/tests/react/admin-learner-record-1093.test.tsx` |
 
 ## Content with answer keys leaves the public repository — 2026-12-23 (item 718)
 

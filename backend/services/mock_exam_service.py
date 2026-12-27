@@ -1236,6 +1236,16 @@ def self_paced_state(sitting: dict, exam: dict, timeline) -> dict:
 # ── Lifecycle ─────────────────────────────────────────────────────────
 
 
+def _sections_over(exam: dict) -> set:
+    """Sections the room has already turned in: everything before the active
+    one, plus the active one during its pause. None of them is swept again."""
+    active = exam.get("active_section") or "not_started"
+    over = set(_LRW_ORDER[:_LRW_ORDER.index(active)]) if active in _LRW_ORDER else set()
+    if active in _LRW_ORDER and exam.get("collected_section") == active:
+        over.add(active)
+    return over
+
+
 def create_sitting(user_id: str, code: str) -> dict:
     """Open (or resume) a sitting for `user_id` on the exam identified by `code`.
 
@@ -1370,9 +1380,22 @@ def create_sitting(user_id: str, code: str) -> dict:
         # room — otherwise their fresh row has no stamp, the runner's
         # isOpenSection test passes, and they are handed the collected paper
         # with the class clock running (Codex review, PR #843).
-        paused_on = exam.get("collected_section")
-        if paused_on in _sitting_sections(new_row, exam) and paused_on == (exam.get("active_section") or "not_started"):
-            new_row[_SUBMITTED_COL[paused_on]] = _now_iso()
+        #
+        # ARRIVING AFTER A SECTION IS OVER. Sections run in a fixed order, so
+        # every one before the active section is already collected and will never
+        # be swept again. Left unstamped, the sitting can never be fully in: no
+        # review row, and it holds the student's one live seat forever.
+        over = _sections_over(exam)
+        sections = _sitting_sections(new_row, exam)
+        if sections and over.issuperset(sections) and not _speaking_required(new_row, exam):
+            # The last section is in and nothing is left to do: seating someone
+            # here only adds an empty paper for the reviewer.
+            raise WindowClosedError(
+                "Kỳ thi đã kết thúc — không còn phần nào để làm."
+            )
+        for section in sections:
+            if section in over:
+                new_row[_SUBMITTED_COL[section]] = _now_iso()
 
     try:
         inserted = supabase_admin.table("mock_exam_sittings").insert(new_row).execute()
@@ -1402,19 +1425,19 @@ def create_sitting(user_id: str, code: str) -> dict:
     # freshly-inserted row is made to agree with.
     if not is_retake(exam):
         fresh = get_published_exam_by_id(exam["id"]) or {}
-        paused_now = fresh.get("collected_section")
-        if (paused_now in _sitting_sections(row, fresh)
-                and paused_now == (fresh.get("active_section") or "not_started")
-                and not row.get(_SUBMITTED_COL[paused_now])):
+        over_now = _sections_over(fresh)
+        for section in _sitting_sections(row, fresh):
+            if section not in over_now or row.get(_SUBMITTED_COL[section]):
+                continue
             stamped = supabase_admin.table("mock_exam_sittings").update({
-                _SUBMITTED_COL[paused_now]: _now_iso(),
+                _SUBMITTED_COL[section]: _now_iso(),
             }).eq("id", row["id"]).is_(
-                _SUBMITTED_COL[paused_now], "null",
+                _SUBMITTED_COL[section], "null",
             ).execute()
             if stamped.data:
                 logger.info(
-                    "[mock-exam] sitting=%s born during the %s pause — stamped submitted",
-                    row["id"], paused_now,
+                    "[mock-exam] sitting=%s born after %s was collected — stamped submitted",
+                    row["id"], section,
                 )
                 row = stamped.data[0]
 

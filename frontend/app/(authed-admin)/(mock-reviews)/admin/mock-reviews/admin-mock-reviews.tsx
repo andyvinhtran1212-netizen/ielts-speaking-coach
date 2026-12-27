@@ -392,6 +392,9 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
     await reconcileDetailMutation('save', () => window.api.post(`/admin/mock-reviews/${encodeURIComponent(detail.review.id)}/final-bands`, payload), (value) => value.review.status === 'reviewed' && Object.entries(payload.final_bands).every(([skill, band]) => value.review.finalBands[skill] === band), 'Đã lưu band cuối và đọc lại hồ sơ canonical.');
   };
 
+  // A refusal is shown inside the dialog, so it must not start with an older message.
+  useEffect(() => { if (releaseTarget) setNotice(null); }, [releaseTarget]);
+
   const confirmRelease = async () => {
     if (!releaseTarget) return;
     if (releaseTarget.kind === 'bulk') { await reconcileBulk('release', releaseTarget.ids); return; }
@@ -465,6 +468,7 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
       {releaseCheck.status === 'ready' && releaseCheck.unreviewed.length > 0 && <p className="mrr-dialog-copy" role="alert"><strong>Writing chưa duyệt xong, trả bây giờ thì học viên chưa có phần chữa:</strong> {formatLimitedNames(releaseCheck.unreviewed)}</p>}
       {releaseCheck.status === 'ready' && releaseCheck.blankWithDraft.length > 0 && <p className="mrr-dialog-copy" role="alert"><strong>Bài Writing đã có band gợi ý nhưng band cuối đang trống:</strong> {formatLimitedNames(releaseCheck.blankWithDraft)}</p>}
       <p className="mrr-dialog-copy">Mỗi bài bị máy chủ từ chối sẽ được liệt kê theo lượt thi; màn hình chỉ báo thành công sau khi đọc lại trạng thái chuẩn.</p>
+      {notice?.kind === 'error' && <p className="acd-inline-error" role="alert">{notice.message}</p>}
     </Dialog>
   </main>;
 }

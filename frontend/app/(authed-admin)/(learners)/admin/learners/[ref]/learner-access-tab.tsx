@@ -10,6 +10,7 @@ import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'rea
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { Dialog, messageOf } from '@/components/admin-directory-ui';
 import { ExtendAccessForm } from '@/components/admin/extend-access-form';
+import { LearnerArchiveRow, LearnerRecordBlock, type RecordDone } from '@/components/admin/learner-record-actions';
 import { LearnerAiCost } from '@/components/admin/learner-ai-cost';
 import { OnlineGrantForm } from '@/components/admin/online-grant-form';
 import { RevokeAccessForm } from '@/components/admin/revoke-access-form';
@@ -71,7 +72,7 @@ function sessionStore(): Storage | null {
   }
 }
 
-export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged }: {
+export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged, onRecordDone }: {
   /** The ref the page is on now (it changes before the new profile is read). */
   learnerRef: string;
   detail: LearnerDetailWire;
@@ -79,6 +80,8 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
   reloadKey?: number;
   /** Shows the result and reloads the canonical profile. */
   onChanged: (banner: Banner | null) => Promise<void> | void;
+  /** Result of an edit or an archive of the learner profile (mục 1093). */
+  onRecordDone: RecordDone;
 }) {
   const profile = useAdminProfile();
   const account = detail.account ?? null;
@@ -239,6 +242,9 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
 
   return (
     <div className="lp-access">
+      <LearnerRecordBlock key={`record:${ctx}`} ctx={ctx} studentId={detail.student_id ?? null}
+        archived={Boolean(detail.student_archived_at)} onDone={onRecordDone} />
+
       <section className="lp-block" aria-labelledby="lp-role">
         <h2 id="lp-role">Vai trò</h2>
         <p>Vai trò hiện tại: <strong>{account ? roleLabel(account.role) : 'Chưa có tài khoản'}</strong></p>
@@ -337,10 +343,14 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
           ) : null}
         </div>
 
+        {detail.student_id && !detail.student_archived_at ? (
+          <LearnerArchiveRow key={`archive:${ctx}`} ctx={ctx} studentId={detail.student_id} userId={userId} name={name} onDone={onRecordDone} />
+        ) : null}
+
         <div className="lp-danger__row">
           <div>
             <strong>Khoá tài khoản</strong>
-            <p className="la-note">Hiện chỉ khoá được tài khoản quản trị viên và giảng viên, ở trang Người dùng.</p>
+            <p className="la-note">Hiện chỉ khoá được tài khoản quản trị viên và giảng viên, ở trang Người dùng. Học viên nghỉ học: dùng Lưu trữ học viên và chọn khoá luôn tài khoản.</p>
           </div>
           <button type="button" className="adm-btn-secondary" disabled>Khoá tài khoản</button>
         </div>
