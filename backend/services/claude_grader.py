@@ -1379,12 +1379,41 @@ for _group in (
     "foot feet foots|tooth teeth tooths|mouse mice mouses|man men mans|"
     "woman women womans|good better best gooder goodest|bad worse worst badder|"
     "much many|less fewer|knife knives knifes|life lives lifes|wife wives wifes|"
-    "leaf leaves leafs"
+    "leaf leaves leafs|become became|begin began begun|break broke broken|build built builded|choose chose chosen|"
+    "cost costed|drink drank drunk drinked|drive drove driven drived|fall fell fallen falled|fight fought fighted|"
+    "fly flew flown flied|forget forgot forgotten forgeted|grow grew grown growed|hear heard heared|hold held holded|"
+    "keep kept keeped|know knew known knowed|learn learnt|lend lent lended|lose lost losed|mean meant meaned|"
+    "pay paid payed|read readed|ride rode ridden rided|rise rose risen rised|sell sold selled|send sent sended|"
+    "show showed shown|sit sat sitted|spend spent spended|stand stood standed|steal stole stolen|swim swam swum swimmed|"
+    "throw threw thrown throwed|understand understood understanded|wake woke woken waked|win won winned|"
+    "child children childs childrens|person people persons|high height|long length|strong strength|"
+    "choice choose|prove proof|believe belief|life live"
 ).split("|"):
     _forms = _group.split()
     for _word in _forms:
         _IRREGULAR_FORMS.setdefault(_word, set()).update(_forms)
 
+# Endings that make a different form of the same word. One of these on each side
+# of a shared stem is a word-form correction; any other tail is another word.
+_WORD_ENDINGS = frozenset(
+    "|e|y|s|es|ed|ing|er|ers|est|ly|ily|al|ally|ial|ic|ical|ically|ity|ty|iness|ness|ment|ments"
+    "|ion|ions|ation|ations|ition|ance|ence|ancy|ency|ant|ent|ive|ative|itive|ous|ious|able|ible|ful|iful|less|fully"
+    "|ism|ist|ists|ize|ise|ized|ised|ian|ship|hood|or|ors|ee|ees|ledge|ingly|edly".split("|")
+)
+# The only endings after a stem that ends in "e": "use" -> "used", "improve" -> "improvement",
+# never "care" -> "career". Bare "d" and "r" belong here alone ("win" -> "wind" is another word).
+_AFTER_E_ENDINGS = frozenset(("", "s", "d", "r", "rs", "st", "ly", "ty", "ment", "ments", "ness", "ful", "less"))
+_DOUBLING_ENDINGS = frozenset(("ed", "ing", "er", "est", "en", "y"))
+# Pairs whose two sides are only endings together: "important"/"importance",
+# "decide"/"decision", "advice"/"advise", "hungry"/"hunger", "analysis"/"analyse".
+_ENDING_SWAPS = frozenset(
+    frozenset(pair.split("/"))
+    for pair in (
+        "t/ce t/cy t/ces de/sion d/sion d/se d/sive ce/se ry/er is/e is/ze is/tic f/ves f/ve fe/ves "
+        "ce/tist ce/tific t/ssion t/ssive t/cial t/m ke/cation be/ption ve/ution le/ility in/nation "
+        "ary/ity e/th on/ve y/ication y/iage"
+    ).split()
+)
 _WORD_RE = re.compile(r"[a-z]+")
 _Y_SUFFIX_RE = re.compile(r"(ied|ies|ier|iest|ily)$")
 
@@ -1408,16 +1437,34 @@ def _is_same_word_variant(left: str, right: str) -> bool:
 
 
 def _same_root(left: str, right: str) -> bool:
-    o2 = _Y_SUFFIX_RE.sub("y", left)
-    t2 = _Y_SUFFIX_RE.sub("y", right)
-    if o2 == t2:
+    """True when the two words differ only by known endings on one stem.
+
+    A shared beginning is not enough: "super" -> "superb" and "hard" -> "harsh"
+    are synonym upgrades, not grammar corrections (AGENTS.md, feedback quality).
+    """
+    left = _Y_SUFFIX_RE.sub("y", left)
+    right = _Y_SUFFIX_RE.sub("y", right)
+    if left == right:
         return True
     shared = 0
-    for ch_l, ch_r in zip(o2, t2):
+    for ch_l, ch_r in zip(left, right):
         if ch_l != ch_r:
             break
         shared += 1
-    return shared >= 3 and shared / min(len(o2), len(t2)) >= 0.6
+    # The stem may end one or two letters before the first difference:
+    # "decide"/"decision" share "deci", "hungry"/"hunger" share "hung".
+    if shared < 3 or shared / min(len(left), len(right)) < 0.6:
+        return False
+    tails = {left[shared:], right[shared:]}
+    if frozenset(tails) in _ENDING_SWAPS:
+        return True
+    last = left[shared - 1]
+    # "stop" -> "stopped", "fun" -> "funny": the stem's last letter is doubled.
+    return all(
+        tail in (_AFTER_E_ENDINGS if last == "e" else _WORD_ENDINGS)
+        or (len(tail) > 1 and tail[0] == last and tail[1:] in _DOUBLING_ENDINGS)
+        for tail in tails
+    ) and tails != {"", "e"}
 
 
 def _single_word_keep_reason(original: str, corrected: str) -> str | None:
