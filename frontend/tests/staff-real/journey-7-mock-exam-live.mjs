@@ -28,7 +28,8 @@
 //         `[data-mock-section-strip]`, `li[data-section="..."]`, `[data-mock-section="..."]`.
 //   Mọi thao tác của nhân viên đều BẤM trên màn `/admin/mock-exams` và `/admin/mock-live` (không gọi `api()` thay nhân viên).
 //   Không `.catch(() => null)` / `.catch(() => {})` quanh lời gọi máy chủ.
-//   Lỗi gài trúng thao tác chính: LOI=mat-thu-phan (chặn POST /admin/mock-exams/{id}/collect trên trình duyệt nhân viên → đỏ ở dòng so sánh 3a/3b).
+//   Lỗi gài trúng thao tác chính: LOI=mat-thu-phan (chặn POST /admin/mock-exams/{id}/collect trên trình duyệt nhân viên → đỏ ở dòng so sánh 3a/3b);
+//   LOI=mat-publish (bỏ lệnh Publish → đỏ ở s0c/s0d).
 
 import { B, cho, chu, den, duong, gieo, mo, row, uid } from './chung.mjs';
 
@@ -94,10 +95,10 @@ function dbSitting(examId, userId) {
 }
 
 async function pickPaper(sp, label, searchQuery, paperId) {
-  const select = sp.getByLabel(label, { exact: true });
-  const field = sp.locator('.mex-picker-field').filter({ has: select }).first();
-  await field.waitFor({ state: 'visible', timeout: 15000 });
-  const search = field.locator('input[type="search"]').first();
+  // Nhãn bọc cả ô chọn nên tên của ô chọn gồm luôn chữ các lựa chọn; ô tìm thì có tên cố định.
+  const search = sp.getByLabel(`${label} · tìm toàn bộ kho`, { exact: true });
+  await search.waitFor({ state: 'visible', timeout: 15000 });
+  const select = sp.locator('.mex-picker-field').filter({ has: search }).locator('select');
   await search.fill(searchQuery);
   const loaded = await den(async () => (await select.locator(`option[value="${paperId}"]`).count()) > 0, 20000);
   if (!loaded) {
@@ -188,9 +189,9 @@ async function main() {
     await sp.getByLabel('Mã đề *', { exact: true }).waitFor({ state: 'visible', timeout: 15000 });
     await sp.getByLabel('Mã đề *', { exact: true }).fill(s.examCode);
     await sp.getByLabel('Tiêu đề *', { exact: true }).fill(s.examTitle);
-    await sp.getByLabel('Hình thức giao', { exact: true }).selectOption('sequential');
+    await sp.getByLabel(/^Hình thức giao/).selectOption('sequential');
 
-    const cohortSelect = sp.getByLabel('Lớp *', { exact: true });
+    const cohortSelect = sp.getByLabel(/^Lớp \*/);
     const cohortLoaded = await den(async () => (await cohortSelect.locator(`option[value="${s.cohortId}"]`).count()) > 0, 15000);
     if (!cohortLoaded) throw new Error(`Không thấy lớp ${s.cohortName} (${s.cohortId}) trong ô Lớp *`);
     await cohortSelect.selectOption(s.cohortId);
@@ -270,6 +271,17 @@ async function main() {
         membership?.is_active === true,
     );
     if (published?.status !== 'published') throw { xong: true };
+
+    await sp.reload();
+    await den(async () => (await examCard.count()) > 0 && coChu(await examCard.innerText(), 'Đã publish'), 20000);
+    const cardReloadText = (await examCard.count()) ? (await examCard.innerText()).replace(/\s+/g, ' ') : '';
+    await staff.dong(
+      sp,
+      's0e màn thẻ đề sau tải lại',
+      cardReloadText.slice(0, 140),
+      `Đã publish, ${s.cohortName}`,
+      coChu(cardReloadText, 'Đã publish') && coChu(cardReloadText, s.cohortName),
+    );
 
     // Bước 0: Kiểm trạng thái ban đầu trong DB và mở màn /admin/mock-live.
     const e0 = dbExam(examId);

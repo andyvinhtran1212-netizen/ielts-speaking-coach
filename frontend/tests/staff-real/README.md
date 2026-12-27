@@ -20,7 +20,7 @@ Khung chạy trình duyệt thật (Chromium) nối với **Next.js + FastAPI + 
 | `API_PORT` / `NEXT_PORT` / `GATEWAY_PORT` / `CUA_PORT` / `PGRST_PORT` | Không | `8100` / `3001` / `3000` / `3300` / `3301` | Cổng nội bộ |
 | `VENV_BIN` / `PYTHON_BIN` / `NODE_BIN` / `PSQL_BIN` / `PW_CHROMIUM` | Không | từ `PATH` | Đường dẫn công cụ |
 | `VIEWPORT` | Không | `1280` | `1280` hoặc `390` |
-| `LOI` | Không | rỗng | Lỗi gài: `doi-ten`, `mat-ghi`, `mat-xoa`, `mat-nut`, `mat-tra-bai`, `mat-tra-ve-lam-tiep`, `mat-duyet-don`, `mat-luu-tru` (#6), `mat-thu-phan` (#7), `mat-cong-bo-mock` (#8), `lo-diem`, `sai-duong`, `sai-so` |
+| `LOI` | Không | rỗng | Lỗi gài: `doi-ten`, `mat-ghi`, `mat-xoa`, `mat-nut`, `mat-tra-bai`, `mat-tra-ve-lam-tiep`, `mat-duyet-don`, `mat-luu-tru` (#6), `mat-publish`, `mat-thu-phan` (#7), `mat-cong-bo-mock` (#8), `lo-diem`, `sai-duong`, `sai-so` |
 | `RA` | Không | `$KHUNG_DIR/ra` | Thư mục lưu `bang.tsv` và ảnh chụp |
 
 ## Cách chạy (trên máy xưởng có Postgres 16 + PostgREST 14.1 + Chromium)

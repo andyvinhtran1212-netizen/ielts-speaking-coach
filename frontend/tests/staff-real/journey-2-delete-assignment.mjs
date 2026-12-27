@@ -134,6 +134,7 @@ async function main() {
 
     await sp.reload();
     await waitPageReady(sp);
+    await den(async () => assignmentRowText(sp, TITLE_SUBMITTED), 15000); // danh sách vẽ sau phần đầu trang; bài này luôn còn
 
     // Xác nhận cả 2 bài hiện trên màn nhân viên với đúng trạng thái nút.
     const rowA = await assignmentRow(sp, TITLE_UNSUBMITTED);
@@ -179,6 +180,7 @@ async function main() {
 
     await sp.reload();
     await waitPageReady(sp);
+    await den(async () => assignmentRowText(sp, TITLE_SUBMITTED), 15000); // danh sách vẽ sau phần đầu trang; bài này luôn còn
     const rowAReload = await assignmentRowText(sp, TITLE_UNSUBMITTED);
     const rowBReload = await assignmentRowText(sp, TITLE_SUBMITTED);
     await staff.dong(
@@ -208,6 +210,7 @@ async function main() {
 
     await sp.reload();
     await waitPageReady(sp);
+    await den(async () => assignmentRowText(sp, TITLE_SUBMITTED), 15000); // danh sách vẽ sau phần đầu trang; bài này luôn còn
     const rowBAfterTry = await assignmentRowText(sp, TITLE_SUBMITTED);
     await staff.dong(
       sp,

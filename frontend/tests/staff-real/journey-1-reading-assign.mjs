@@ -107,6 +107,7 @@ async function main() {
 
     await sp.reload();
     await waitPageReady(sp);
+    await den(async () => assignmentRow(sp), 15000);
     const s1Reload = await assignmentRow(sp);
     await staff.dong(
       sp,
@@ -164,6 +165,7 @@ async function main() {
 
     await sp.reload();
     await waitPageReady(sp);
+    await den(async () => assignmentRow(sp), 15000);
     const s2Reload = await assignmentRow(sp);
     await staff.dong(
       sp,
