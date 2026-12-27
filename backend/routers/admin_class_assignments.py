@@ -1966,6 +1966,15 @@ def _assignment_tally_sync(cohort_id: str, assignment_id: str) -> dict:
                             logger.warning("[class] điền bù điểm tự luận hỏng "
                                            "item=%s: %s", it["id"], exc)
                 continue
+            # Bộ chỉ có phần viết: `reconcile_course_items` ở đầu hàm vừa ghi kết
+            # luận và thu bài nếu đạt. Còn trống ở đây nghĩa là chưa đạt hoặc lượt
+            # vá hỏng (đã bật `stale`); thu tiếp là thu nhầm bài chưa đạt (1170).
+            # Bài giao chụp nhiều phần cũng vậy, kể cả khi đề nay chỉ còn một phần
+            # nên `course_is_multisection` sai. Không đọc được các phần bắt buộc
+            # thì không đủ căn cứ để thu.
+            if (sections_shape_unknown or len(course_sections) > 1
+                    or "writing" in course_sections):
+                continue
             # Đóng dấu bằng GIỜ CHẤM của chính bản nộp, không phải giờ mở bảng:
             # lượt vá này chạy bất kỳ lúc nào giáo viên mở bảng, nên lấy "bây
             # giờ" sẽ ghi một bài nộp đúng hạn thành nộp TRỄ. Cùng lý do
