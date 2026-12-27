@@ -19,20 +19,26 @@ import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { pauseOtherListeningAudio } from '@/components/listening-question-audio';
 import { LISTENING_PRACTICE_SURFACE } from '@/lib/listening-programme-answer-queue.mjs';
+import { applyListeningSpeed, readListeningSpeed, rememberListeningSpeed } from '@/lib/listening-speed-preference.mjs';
 
 import styles from './programme-form-room.module.css';
 
 /** A question whose on-device value differs from the saved one and was never sent on its own. */
 export interface ProgrammeAskItem { qNum: number; label: string; local: string; saved: string }
 
-/** Media element → AudioPlayer state; the runner keeps the element and its src. */
-function useMediaState(audioRef: RefObject<HTMLAudioElement | null>, version: string) {
+/**
+ * Media element → AudioPlayer state; the runner keeps the element and its src.
+ * `speedOwner` is the account whose remembered speed applies (522); null plays at 1×.
+ */
+function useMediaState(audioRef: RefObject<HTMLAudioElement | null>, version: string, speedOwner: string | null) {
   const [snapshot, setSnapshot] = useState({ current: 0, duration: 0, playing: false, waiting: false, error: false, speed: 1 });
   const [loop, setLoop] = useState<AudioLoop>({});
   const loopRef = useRef(loop);
   loopRef.current = loop;
+  const speedRef = useRef(1);
   useEffect(() => {
     const element = audioRef.current;
+    speedRef.current = readListeningSpeed(speedOwner);
     setSnapshot({ current: 0, duration: 0, playing: false, waiting: false, error: false, speed: 1 });
     setLoop({});
     if (!element) return undefined;
@@ -52,7 +58,7 @@ function useMediaState(audioRef: RefObject<HTMLAudioElement | null>, version: st
     const handlers: Array<[string, () => void]> = [
       ['timeupdate', onTime],
       ['durationchange', () => read()],
-      ['loadedmetadata', () => read({ error: false })],
+      ['loadedmetadata', () => { applyListeningSpeed(element, speedRef.current); read({ error: false }); }],
       ['play', () => read({ waiting: false })],
       ['playing', () => read({ waiting: false })],
       ['pause', () => read()],
@@ -62,12 +68,19 @@ function useMediaState(audioRef: RefObject<HTMLAudioElement | null>, version: st
       ['error', () => read({ error: true, playing: false })],
     ];
     for (const [name, fn] of handlers) element.addEventListener(name, fn);
+    // Before any clip works out when to stop, and also when the metadata is already in.
+    applyListeningSpeed(element, speedRef.current);
     // A cached file can have its metadata, and a refused one its error, before this effect runs: the event is already gone.
     if (element.error) read({ error: true, playing: false });
     else if (element.readyState >= 1) read();
     return () => { for (const [name, fn] of handlers) element.removeEventListener(name, fn); };
-  }, [audioRef, version]);
-  return { snapshot, loop, setLoop };
+  }, [audioRef, version, speedOwner]);
+  const chooseSpeed = (speed: number) => {
+    speedRef.current = speed;
+    applyListeningSpeed(audioRef.current, speed);
+    rememberListeningSpeed(speedOwner, speed);
+  };
+  return { snapshot, loop, setLoop, chooseSpeed };
 }
 
 /**
@@ -153,9 +166,10 @@ export interface ProgrammeFormRoomProps {
   body: ReactNode;
 }
 
-function RoomAudio({ audio, active }: { audio: ProgrammeFormRoomProps['audio']; active: boolean }) {
-  const { snapshot, loop, setLoop } = useMediaState(audio.audioRef, audio.version);
+function RoomAudio({ audio, active, ownerKey }: { audio: ProgrammeFormRoomProps['audio']; active: boolean; ownerKey: string }) {
+  const { snapshot, loop, setLoop, chooseSpeed } = useMediaState(audio.audioRef, audio.version, audio.policy === 'practice' ? ownerKey : null);
   const element = () => audio.audioRef.current;
+  const playOnce = () => { applyListeningSpeed(element(), 1); audio.onOncePlay(); };
   if (!audio.available) return null;
   if (audio.policy === 'once') {
     const state: AudioPlayerState = audio.onceState === 'done' ? 'locked'
@@ -183,7 +197,7 @@ function RoomAudio({ audio, active }: { audio: ProgrammeFormRoomProps['audio']; 
           stoppedAt={snapshot.current}
           resumeAt={audio.onceState !== 'ready' && audio.onceState !== 'done' && snapshot.current > 0 ? snapshot.current : undefined}
           lockedNote="Đã nghe · đã khoá"
-          onPlay={audio.onOncePlay}
+          onPlay={playOnce}
           onRetry={() => {
             // A once-only recording resumes where it stopped: `load()` rewinds
             // to 0, so put the position back once the metadata is in (Codex P2 on #2592).
@@ -194,7 +208,7 @@ function RoomAudio({ audio, active }: { audio: ProgrammeFormRoomProps['audio']; 
             audio.onRetry?.();
           }}
         />
-        {audio.onceState === 'unconfirmed' ? <Button variant="secondary" size="sm" onClick={audio.onOncePlay}>Xác nhận lượt nghe</Button> : null}
+        {audio.onceState === 'unconfirmed' ? <Button variant="secondary" size="sm" onClick={playOnce}>Xác nhận lượt nghe</Button> : null}
         {audio.onceMessage ? <p role="status">{audio.onceMessage}</p> : null}
       </div>
     );
@@ -224,7 +238,7 @@ function RoomAudio({ audio, active }: { audio: ProgrammeFormRoomProps['audio']; 
         }}
         onPause={() => element()?.pause()}
         onSeek={(seconds) => { const media = element(); if (media) media.currentTime = Math.max(0, seconds); }}
-        onSpeed={(speed) => { const media = element(); if (media) media.playbackRate = speed; }}
+        onSpeed={chooseSpeed}
         onSetA={() => setLoop({ a: element()?.currentTime ?? 0 })}
         onSetB={() => setLoop((prev) => ({ ...prev, b: element()?.currentTime ?? undefined }))}
         onClearLoop={() => setLoop({})}
@@ -299,7 +313,7 @@ export function ProgrammeFormRoom(props: ProgrammeFormRoomProps) {
     <div className={styles.workspace}>
       <div className={styles.columns} data-embedded={embedded ? '' : undefined}>
         <aside ref={playerRef} className={styles.side} aria-label="Trình phát bài nghe">
-          <RoomAudio audio={audio} active={active} />
+          <RoomAudio audio={audio} active={active} ownerKey={ownerKey} />
         </aside>
         <div className={styles.main} onFocus={showWholeField}>
           {/* The title already shows in the top bar and the player; the 80-day page has its own h1. */}

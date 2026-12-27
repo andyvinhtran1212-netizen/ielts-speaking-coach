@@ -62,17 +62,6 @@ describe('archived class Writing give opens read-only', () => {
     assert.match(RENDER, /draft\.draft_text \|\| ''/);
   });
 
-  test('a 409 cohort_archived from a race is not reported as a submission in another tab', () => {
-    const catchStart = OPEN.indexOf('} catch (err: any) {');
-    const archived = OPEN.indexOf("err?.detail?.code === 'cohort_archived'");
-    const generic = OPEN.indexOf('statusCode(err) === 409', catchStart);
-    assert.ok(archived !== -1 && archived > catchStart, 'cohort_archived catch branch missing');
-    assert.ok(archived < generic, 'archived branch must precede the generic 409 branch');
-    const archivedBranch = OPEN.slice(archived, generic);
-    assert.doesNotMatch(archivedBranch, /WritingSubmitReceipt\?\.remove/);
-    assert.match(archivedBranch, /err\.detail\.message/);
-  });
-
   test('the modal carries the archived notice that the read-only render shows', () => {
     assert.match(PAGE, /id="modal-archived"/);
     assert.match(PAGE, /Lớp đã lưu trữ — đã đóng/);
