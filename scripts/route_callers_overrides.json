@@ -1,0 +1,142 @@
+{
+  "POST /admin/error-logs/{log_id}/dismiss": {
+    "label": "Đang dùng",
+    "refs": ["frontend/app/(authed-admin)/(error-logs)/admin/error-logs/admin-error-logs.tsx:274"],
+    "note": "đã đọc tay: `action: 'dismiss' | 'undismiss'`"
+  },
+  "POST /admin/error-logs/{log_id}/undismiss": {
+    "label": "Đang dùng",
+    "refs": ["frontend/app/(authed-admin)/(error-logs)/admin/error-logs/admin-error-logs.tsx:274"],
+    "note": "đã đọc tay: `action: 'dismiss' | 'undismiss'`"
+  },
+  "PATCH /admin/exercises/{exercise_id}/publish": {
+    "label": "Đang dùng",
+    "refs": ["frontend/app/(authed-admin)/(vocab)/admin/vocab/exercises/admin-vocab-exercises.tsx:163"],
+    "note": "đã đọc tay: `type Action = 'publish' | 'reject' | 'unpublish'`"
+  },
+  "PATCH /admin/exercises/{exercise_id}/reject": {
+    "label": "Đang dùng",
+    "refs": ["frontend/app/(authed-admin)/(vocab)/admin/vocab/exercises/admin-vocab-exercises.tsx:163"],
+    "note": "đã đọc tay: `type Action = 'publish' | 'reject' | 'unpublish'`"
+  },
+  "PATCH /admin/exercises/{exercise_id}/unpublish": {
+    "label": "Đang dùng",
+    "refs": ["frontend/app/(authed-admin)/(vocab)/admin/vocab/exercises/admin-vocab-exercises.tsx:163"],
+    "note": "đã đọc tay: `type Action = 'publish' | 'reject' | 'unpublish'`"
+  },
+  "PATCH /admin/exercises/{exercise_id}": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: `admin-vocab-exercises.tsx:163` chỉ gọi `publish | reject | unpublish`"
+  },
+  "POST /admin/mock-exams/{exam_id}/bulk-claim": {
+    "label": "Đang dùng",
+    "refs": ["frontend/app/(authed-admin)/(mock-reviews)/admin/mock-reviews/admin-mock-reviews.tsx:242"],
+    "note": "đã đọc tay: `bulk-${kind}` với `kind = 'claim' | 'bands' | 'release'`"
+  },
+  "POST /admin/mock-exams/{exam_id}/bulk-final-bands": {
+    "label": "Đang dùng",
+    "refs": ["frontend/app/(authed-admin)/(mock-reviews)/admin/mock-reviews/admin-mock-reviews.tsx:242"],
+    "note": "đã đọc tay: `bulk-${kind}` với `kind = 'claim' | 'bands' | 'release'`"
+  },
+  "POST /admin/mock-exams/{exam_id}/bulk-release": {
+    "label": "Đang dùng",
+    "refs": ["frontend/app/(authed-admin)/(mock-reviews)/admin/mock-reviews/admin-mock-reviews.tsx:242"],
+    "note": "đã đọc tay: `bulk-${kind}` với `kind = 'claim' | 'bands' | 'release'`"
+  },
+  "GET /admin/mock-exams/reading-tests": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: cảnh báo cũ từ `bulk-${kind}` trùng tiền tố; không thấy lời gọi API trong kho"
+  },
+  "POST /admin/mock-exams/sittings/{sitting_id}/record-speaking": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: chỉ có chú thích ở `frontend/public/js/practice.js:4592`"
+  },
+  "POST /admin/mock-exams/sittings/{sitting_id}/retest": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: giao diện dùng `retest-flags`/`retest-summary`, không gọi `/retest`"
+  },
+  "GET /admin/mock-exams/{exam_id}/sittings": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: cảnh báo cũ từ `bulk-${kind}` trùng tiền tố; giao diện dùng `/api/mock-exams/...`"
+  },
+  "POST /admin/mock-exams/{exam_id}/writing/promote": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: không thấy lời gọi API trong kho"
+  },
+  "GET /admin/writing/cohorts/{cohort_id}/students/{student_id}/essays": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: `admin-writing-navigation-model.mjs:102` là URL trang Next, không phải API"
+  },
+  "GET /admin/writing/stats": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: `admin-writing-navigation-model.mjs:102` là URL trang Next, không phải API"
+  },
+  "POST /api/grammar/diagnostics/sessions/{session_id}/complete": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: `grammar-checkup.tsx` chỉ gọi `sessions`, `next`, `responses`, `report`"
+  },
+  "POST /api/listening/tests/attempts/{attempt_id}/write-lease/renew": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: chỉ có chú thích tài liệu ở `frontend/lib/listening-write-lease.mjs:5`"
+  },
+  "GET /api/reading/skill/{slug}": {
+    "label": "Đang dùng",
+    "refs": ["frontend/lib/reading-detail-model.mjs:124"],
+    "note": "đã đọc tay: `` `/api/reading/${library}/${slug}` `` (`library = 'skill' | 'vocab'`)"
+  },
+  "POST /api/reading/skill/{slug}/check": {
+    "label": "Đang dùng",
+    "refs": ["frontend/app/(authed-reading)/reading/reading-detail.tsx:1107"],
+    "note": "đã đọc tay: `` `/api/reading/${library}/${slug}/check` `` (`library = 'skill' | 'vocab'`)"
+  },
+  "GET /api/reading/vocab/{slug}": {
+    "label": "Đang dùng",
+    "refs": ["frontend/lib/reading-detail-model.mjs:124"],
+    "note": "đã đọc tay: `` `/api/reading/${library}/${slug}` `` (`library = 'skill' | 'vocab'`)"
+  },
+  "POST /api/reading/vocab/{slug}/check": {
+    "label": "Đang dùng",
+    "refs": ["frontend/app/(authed-reading)/reading/reading-detail.tsx:1107"],
+    "note": "đã đọc tay: `` `/api/reading/${library}/${slug}/check` `` (`library = 'skill' | 'vocab'`)"
+  },
+  "POST /api/reading/test/attempts/{attempt_id}/abandon": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: không thấy lời gọi API `/api/reading/test/attempts/.../abandon` trong kho"
+  },
+  "GET /api/reading/test/{test_id}": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: `reading-exam-session.tsx` dùng `/boot` và `/attempts`"
+  },
+  "GET /api/reading/test/{test_id}/attempts/in-progress": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: không thấy lời gọi API trong kho"
+  },
+  "POST /api/reading/test/{test_id}/unlock": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: chỉ có chú thích ở `frontend/public/js/admin-reading.js:390,475`"
+  },
+  "POST /api/vocabulary/bank/pending/{vocab_id}/confirm": {
+    "label": "Đang dùng",
+    "refs": ["frontend/app/(authed-session-result)/result/session-result-behavior.tsx:452"],
+    "note": "đã đọc tay: `action = 'confirm' | 'drop'`"
+  },
+  "POST /api/vocabulary/bank/pending/{vocab_id}/drop": {
+    "label": "Đang dùng",
+    "refs": ["frontend/app/(authed-session-result)/result/session-result-behavior.tsx:452"],
+    "note": "đã đọc tay: `action = 'confirm' | 'drop'`"
+  }
+}

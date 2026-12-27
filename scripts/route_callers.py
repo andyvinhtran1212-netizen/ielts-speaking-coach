@@ -1,0 +1,1040 @@
+#!/usr/bin/env python3
+"""Map every FastAPI route in ``backend/main.py`` to its callers in the repo.
+
+Read-only inventory tool for Mục 1162 · D-1520 (ROUTES-NO-CALLER-MAP-1).
+Extracts routes directly from ``main.app`` (never by regex-scanning router files),
+matches frontend, Next server, script/CI, background-loop, webhook, and self-call
+references, skips test files and ``legacy-html-retired`` (including symlinks
+pointing into it), and emits a deterministic Markdown table (+ optional JSON).
+
+Zero permission/authorization commentary is emitted into the output table.
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import inspect
+import json
+import os
+import re
+import subprocess
+import sys
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Iterable
+
+LABEL_ACTIVE = "Đang dùng"
+LABEL_LEGACY = "Chỉ trang cũ gọi"
+LABEL_SCRIPT_CI = "Chỉ script hoặc CI"
+LABEL_EXTERNAL = "Bên ngoài gọi"
+LABEL_DYNAMIC = "Ghép động, cần người đọc"
+LABEL_UNUSED = "Không thấy ai gọi"
+
+# Known external callbacks / probes (matched by path prefix or exact path).
+_EXTERNAL_EXACT = {
+    "/health",
+    "/healthz",
+    "/ready",
+    "/readyz",
+    "/robots.txt",
+    "/favicon.ico",
+    "/sitemap.xml",
+    "/api/payments/sepay/webhook",
+    "/api/payments/webhook",
+    "/api/webhooks/sepay",
+    "/api/webhooks/resend",
+    "/api/webhooks/stripe",
+    "/webhooks/sepay",
+    "/webhooks/resend",
+}
+_EXTERNAL_PREFIXES = (
+    "/health/",
+    "/webhooks/",
+    "/api/webhooks/",
+)
+
+# Keywords indicating a route could plausibly be called by an external content/
+# video/import/export tool outside this repository.
+_OUTSIDE_REPO_RE = re.compile(
+    r"(import|export|upload|seed|sync|backfill|ingest|content|explanation|audio|video|tts|package|catalog|dump|backup)",
+    re.IGNORECASE,
+)
+
+# Regexes to extract URL-like literals and template strings from JS/TS/Py/YAML.
+_STR_LITERAL_RE = re.compile(r"""(?:"([^"\n\\]*(?:\\.[^"\n\\]*)*)"|'([^'\n\\]*(?:\\.[^'\n\\]*)*)'|`([^`\\]*(?:\\.[^`\\]*)*)`)""")
+_TEMPLATE_EXPR_RE = re.compile(r"\$\{[^}]*\}")
+_PY_FSTRING_EXPR_RE = re.compile(r"\{[^{}]*\}")
+_ROUTE_PARAM_RE = re.compile(r"\{[^/}]+\}")
+
+_FRONTEND_EXTS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json"}
+_SCRIPT_EXTS = {".py", ".sh", ".mjs", ".js", ".ts", ".yml", ".yaml"}
+_TEST_EXTS = {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs"}
+
+_ITEM_SPEC_RE = re.compile(r"\b(?:D-\d{2,4}|S-\d{2,4}|FR-\d{2,4}|SPEC[-_A-Z0-9]+|MUC-\d{2,4}|[A-Z][A-Z0-9]+-\d{4})\b")
+
+# Known retired/legacy-only UI helper flag files/markers (only used when no active caller exists).
+_LEGACY_FLAG_PATTERNS: list[tuple[str, str]] = [
+    ("ADMIN_FRAME_V2", "ADMIN_FRAME_V2"),
+    ("EXAM_ROOM_NEXT_NATIVE", "EXAM_ROOM_NEXT_NATIVE"),
+    ("SPEAKING_NEXT_NATIVE", "SPEAKING_NEXT_NATIVE"),
+    ("WRITING_NEXT_NATIVE", "WRITING_NEXT_NATIVE"),
+    ("READING_NEXT_NATIVE", "READING_NEXT_NATIVE"),
+    ("LISTENING_NEXT_NATIVE", "LISTENING_NEXT_NATIVE"),
+    ("VOCAB_NEXT_NATIVE", "VOCAB_NEXT_NATIVE"),
+    ("LEGACY_UI", "LEGACY_UI"),
+]
+
+# Dynamic overrides verified manually during 1162 audit (path, method) -> (label, ref).
+# Kept empty by default unless explicitly supplied via --overrides-json.
+
+
+@dataclass(frozen=True)
+class RouteInfo:
+    method: str
+    path: str
+    endpoint_module: str
+    endpoint_name: str
+    endpoint_file: str
+    endpoint_line: int
+    include_in_schema: bool
+    docstring: str
+    regex: re.Pattern[str] = field(compare=False, hash=False)
+    static_segments: int = field(compare=False, hash=False)
+    param_count: int = field(compare=False, hash=False)
+    segments: tuple[str, ...] = field(compare=False, hash=False)
+
+
+def _ensure_offline_env() -> None:
+    defaults = {
+        "SUPABASE_URL": "http://127.0.0.1:9999",
+        "SUPABASE_SERVICE_KEY": "offline-route-callers-dummy",
+        "SUPABASE_ANON_KEY": "offline-route-callers-dummy",
+        "OPENAI_API_KEY": "offline-route-callers-dummy",
+        "GEMINI_API_KEY": "offline-route-callers-dummy",
+        "ANTHROPIC_API_KEY": "offline-route-callers-dummy",
+        "AZURE_SPEECH_KEY": "offline-route-callers-dummy",
+        "AZURE_SPEECH_REGION": "eastus",
+        "RESEND_API_KEY": "offline-route-callers-dummy",
+    }
+    for k, v in defaults.items():
+        os.environ.setdefault(k, v)
+
+
+def _normalize_path(path: str) -> str:
+    if not path:
+        return "/"
+    p = path.split("?", 1)[0].split("#", 1)[0]
+    p = re.sub(r"/{2,}", "/", p)
+    if len(p) > 1 and p.endswith("/"):
+        p = p.rstrip("/")
+    return p
+
+
+def _compile_route_pattern(path: str) -> tuple[re.Pattern[str], int, int, tuple[str, ...]]:
+    norm = _normalize_path(path)
+    segs = tuple(s for s in norm.strip("/").split("/") if s)
+    parts: list[str] = ["^"]
+    static_count = 0
+    param_count = 0
+    for seg in segs:
+        parts.append("/")
+        if _ROUTE_PARAM_RE.fullmatch(seg):
+            parts.append("[^/?#]+")
+            param_count += 1
+        elif "{" in seg and "}" in seg:
+            sub = _ROUTE_PARAM_RE.sub(r"[^/?#]+", re.escape(seg).replace(r"\{", "{").replace(r"\}", "}"))
+            parts.append(sub)
+            param_count += 1
+        else:
+            parts.append(re.escape(seg))
+            static_count += 1
+    if not segs:
+        parts.append("/")
+    parts.append(r"/?$")
+    return re.compile("".join(parts)), static_count, param_count, segs
+
+
+def _endpoint_meta(repo_root: Path, endpoint) -> tuple[str, str, str, int, str]:
+    mod = getattr(endpoint, "__module__", "") or ""
+    name = getattr(endpoint, "__name__", "") or ""
+    doc = inspect.getdoc(endpoint) or ""
+    file_rel = ""
+    line_no = 0
+    try:
+        unwrapped = inspect.unwrap(endpoint)
+        src_file = inspect.getsourcefile(unwrapped)
+        if src_file:
+            p = Path(src_file).resolve()
+            try:
+                file_rel = p.relative_to(repo_root.resolve()).as_posix()
+            except ValueError:
+                file_rel = p.as_posix()
+        _, line_no = inspect.getsourcelines(unwrapped)
+    except (OSError, TypeError):
+        pass
+    return mod, name, file_rel, line_no, doc
+
+
+def extract_routes(repo_root: Path) -> list[RouteInfo]:
+    """Load FastAPI routes directly from ``backend/main.py`` ``main.app``."""
+    _ensure_offline_env()
+    backend_dir = str((repo_root / "backend").resolve())
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+
+    cwd_prev = os.getcwd()
+    try:
+        os.chdir(backend_dir)
+        import main  # type: ignore
+    finally:
+        os.chdir(cwd_prev)
+
+    from fastapi.routing import APIRoute
+
+    raw_items: list[tuple[str, str, object, bool]] = []
+    for r in main.app.routes:
+        if isinstance(r, APIRoute):
+            for m in sorted((r.methods or set()) - {"HEAD", "OPTIONS"}):
+                raw_items.append((m.upper(), _normalize_path(r.path), r.endpoint, bool(r.include_in_schema)))
+        elif hasattr(r, "effective_route_contexts"):
+            for ctx in r.effective_route_contexts():
+                path = getattr(ctx, "path", None)
+                methods = getattr(ctx, "methods", None) or set()
+                endpoint = getattr(ctx, "endpoint", None)
+                include_in_schema = bool(getattr(ctx, "include_in_schema", True))
+                if not path or endpoint is None:
+                    continue
+                for m in sorted(set(methods) - {"HEAD", "OPTIONS"}):
+                    raw_items.append((m.upper(), _normalize_path(path), endpoint, include_in_schema))
+
+    dedup: dict[tuple[str, str], RouteInfo] = {}
+    for method, path, endpoint, inc_schema in raw_items:
+        key = (method, path)
+        if key in dedup:
+            continue
+        mod, name, file_rel, line_no, doc = _endpoint_meta(repo_root, endpoint)
+        regex, static_cnt, param_cnt, segs = _compile_route_pattern(path)
+        dedup[key] = RouteInfo(
+            method=method,
+            path=path,
+            endpoint_module=mod,
+            endpoint_name=name,
+            endpoint_file=file_rel,
+            endpoint_line=line_no,
+            include_in_schema=inc_schema,
+            docstring=doc,
+            regex=regex,
+            static_segments=static_cnt,
+            param_count=param_cnt,
+            segments=segs,
+        )
+    return sorted(dedup.values(), key=lambda r: (r.path, r.method))
+
+
+def _is_retired_or_symlink_to_retired(path: Path) -> bool:
+    s = path.as_posix()
+    if "legacy-html-retired" in s:
+        return True
+    try:
+        resolved = path.resolve().as_posix()
+        if "legacy-html-retired" in resolved:
+            return True
+    except OSError:
+        return True
+    return False
+
+
+def _iter_files(repo_root: Path, rel_paths: Iterable[str], exts: set[str], *, skip_tests: bool = True) -> list[Path]:
+    seen_real: set[Path] = set()
+    out: list[Path] = []
+    for rel in rel_paths:
+        target = repo_root / rel
+        if not target.exists():
+            continue
+        if target.is_file():
+            candidates = [target]
+        else:
+            candidates = sorted(p for p in target.rglob("*") if p.is_file())
+        for p in candidates:
+            if p.suffix.lower() not in exts:
+                continue
+            if "__pycache__" in p.parts or "node_modules" in p.parts or ".next" in p.parts:
+                continue
+            if _is_retired_or_symlink_to_retired(p):
+                continue
+            rel_p = p.relative_to(repo_root).as_posix()
+            if skip_tests and (
+                rel_p.startswith("backend/tests/")
+                or rel_p.startswith("frontend/tests/")
+                or "/tests/" in f"/{rel_p}"
+            ):
+                continue
+            try:
+                real = p.resolve()
+            except OSError:
+                continue
+            if real in seen_real:
+                continue
+            seen_real.add(real)
+            out.append(p)
+    return sorted(out, key=lambda p: p.relative_to(repo_root).as_posix())
+
+
+def _iter_literals(line: str, *, is_python: bool = False) -> list[tuple[str, int]]:
+    """Scan single-, double-, and backtick-quoted literals, keeping nested backticks
+    inside JS ``${...}`` template expressions intact. Returns ``(content, end_pos)``."""
+    out: list[tuple[str, int]] = []
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if ch in ("'", '"'):
+            quote = ch
+            j = i + 1
+            buf: list[str] = []
+            while j < n:
+                c = line[j]
+                if c == "\\" and j + 1 < n:
+                    buf.append(line[j + 1])
+                    j += 2
+                    continue
+                if c == quote:
+                    out.append(("".join(buf), j + 1))
+                    i = j + 1
+                    break
+                buf.append(c)
+                j += 1
+            else:
+                i = j
+        elif ch == "`" and not is_python:
+            j = i + 1
+            buf = []
+            while j < n:
+                c = line[j]
+                if c == "\\" and j + 1 < n:
+                    buf.append(line[j + 1])
+                    j += 2
+                    continue
+                if c == "$" and j + 1 < n and line[j + 1] == "{":
+                    buf.append("${")
+                    j += 2
+                    depth = 1
+                    while j < n and depth > 0:
+                        ic = line[j]
+                        if ic == "\\" and j + 1 < n:
+                            buf.append(line[j : j + 2])
+                            j += 2
+                            continue
+                        if ic == "{":
+                            depth += 1
+                        elif ic == "}":
+                            depth -= 1
+                        buf.append(ic)
+                        j += 1
+                    continue
+                if c == "`":
+                    out.append(("".join(buf), j + 1))
+                    i = j + 1
+                    break
+                buf.append(c)
+                j += 1
+            else:
+                i = j
+        else:
+            i += 1
+    return out
+
+
+def _strip_js_query_templates(text: str) -> str:
+    """Remove trailing optional query-string ``${cond ? `?a=${b}` : ''}`` expressions
+    (including one level of nested ``${...}``) so ``/foo${qs}`` stays ``/foo``."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        if text[i] == "$" and i + 1 < n and text[i + 1] == "{":
+            # Find matching '}' accounting for nested braces.
+            depth = 1
+            j = i + 2
+            while j < n and depth > 0:
+                if text[j] == "{":
+                    depth += 1
+                elif text[j] == "}":
+                    depth -= 1
+                j += 1
+            expr = text[i + 2 : j - 1]
+            expr_s = expr.strip()
+            # Drop optional query-string expressions cleanly.
+            if (
+                "?`" in expr
+                or "`?" in expr
+                or "'?" in expr
+                or '"?' in expr
+                or re.fullmatch(r"(?:qs|query|queryString|queryStr|params|search|suffix|tail)", expr_s, re.IGNORECASE)
+            ):
+                i = j
+                continue
+            out.append(text[i:j])
+            i = j
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
+def _fold_concat_expressions(raw_line: str) -> list[str]:
+    """Fold JS/TS string concatenations like ``'/a/' + encodeURIComponent(id) + '/b'``
+    into ``'/a/{param}/b'`` so routes with middle path params match accurately."""
+    results: list[str] = []
+    # Match quoted path start followed by one or more `+ <expr>` segments.
+    concat_re = re.compile(
+        r"""(['"])(/[^'"\n]*)\1((?:\s*\+\s*(?:['"][^'"\n]*['"]|[A-Za-z0-9_$.]+\([^()\n]*(?:\([^()\n]*\)[^()\n]*)*\)|[A-Za-z0-9_$.]+))+)"""
+    )
+    for m in concat_re.finditer(raw_line):
+        buf = m.group(2)
+        rest = m.group(3)
+        parts = re.split(r"\s*\+\s*", rest.strip())
+        for part in parts:
+            if not part:
+                continue
+            if (part[0] in ("'", '"') and part[-1] == part[0] and len(part) >= 2):
+                lit = part[1:-1]
+                # Stop at query string start.
+                if lit.startswith("?") or lit.startswith("&"):
+                    break
+                buf += lit.split("?", 1)[0]
+            else:
+                # Skip trailing query-string variables.
+                if re.search(r"(?:qs|query|params|search|tail)$", part, re.IGNORECASE):
+                    break
+                if buf.endswith("/"):
+                    buf += "{param}"
+                elif not buf.endswith("{param}"):
+                    buf += "{param}"
+        if buf and buf.startswith("/"):
+            results.append(buf)
+    return results
+
+
+def _collect_file_consts(lines: list[str], *, is_python: bool = False) -> dict[str, str]:
+    consts: dict[str, str] = {}
+    pat = (
+        re.compile(r"""^\s*([A-Z_][A-Z0-9_]*)\s*=\s*['"](/[^'"\n]+)['"]""")
+        if is_python
+        else re.compile(r"""^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*['"`](/[^'"`\n$]+)['"`]""")
+    )
+    for line in lines:
+        m = pat.match(line)
+        if m:
+            consts[m.group(1)] = _normalize_path(m.group(2))
+    return consts
+
+
+def _extract_url_candidates_from_line(
+    line: str,
+    *,
+    is_python: bool = False,
+    file_consts: dict[str, str] | None = None,
+) -> list[tuple[str, bool, bool]]:
+    """Return list of ``(candidate_path, is_dynamic, is_prefix_only)`` from one line."""
+    out: list[tuple[str, bool, bool]] = []
+    # Skip pure comment lines (except keeping URLs in email templates inside strings, which start with code).
+    stripped = line.lstrip()
+    if stripped.startswith("#") or stripped.startswith("//") or stripped.startswith("* "):
+        return out
+
+    consts = file_consts or {}
+
+    def _clean_url(raw: str) -> str:
+        s = raw.strip()
+        m_origin = re.match(r"^https?://[^/\s]+(/.*)$", s)
+        if m_origin:
+            return m_origin.group(1)
+        m_var_origin = re.match(r"^(?:\$\{[^}]+\}|\{[^{}]+\})(/.*)$", s)
+        if m_var_origin:
+            return m_var_origin.group(1)
+        return s
+
+    def _expand_ternary_or_consts(raw: str) -> list[str]:
+        # Expand `${NAME}` at the start when NAME is a known file-level path constant.
+        m_const = re.match(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}(/.*)?$", raw)
+        if m_const and m_const.group(1) in consts:
+            return [consts[m_const.group(1)] + (m_const.group(2) or "")]
+        # Expand `${cond ? '/a' : '/b'}/rest`
+        m_tern = re.match(r"""^\$\{[^?}]+\?\s*['"](/[^'"]+)['"]\s*:\s*['"](/[^'"]+)['"]\s*\}(/.*)?$""", raw)
+        if m_tern:
+            tail = m_tern.group(3) or ""
+            return [m_tern.group(1) + tail, m_tern.group(2) + tail]
+        # Strip inline URL origin `${API_BASE}/foo` -> `/foo`
+        return [raw]
+
+    def _push(raw: str, *, force_dynamic: bool = False, force_prefix: bool = False) -> None:
+        if "/" not in raw:
+            return
+        for expanded in _expand_ternary_or_consts(raw):
+            cleaned = _clean_url(expanded)
+            if not is_python and "${" in cleaned:
+                cleaned = _strip_js_query_templates(cleaned)
+            if not cleaned.startswith("/"):
+                continue
+            if cleaned.startswith("//") or cleaned.startswith("/_next/") or cleaned.startswith("/assets/"):
+                continue
+            if cleaned.startswith("/css/") or cleaned.startswith("/js/") or cleaned.startswith("/icons/"):
+                continue
+            if cleaned.startswith("/reading-illustrations/") or cleaned.startswith("/audio/"):
+                continue
+            if cleaned in ("/", "/n", "/g", "/i"):
+                continue
+            cleaned = cleaned.split("?", 1)[0].split("#", 1)[0]
+            is_dynamic = force_dynamic
+            is_prefix_only = force_prefix
+            if "${" in cleaned:
+                is_dynamic = True
+                cleaned = re.sub(r"\$\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", "{param}", cleaned)
+            if is_python and "{" in cleaned and "}" in cleaned:
+                is_dynamic = True
+                cleaned = _PY_FSTRING_EXPR_RE.sub("{param}", cleaned)
+            if "%s" in cleaned or "%(" in cleaned:
+                is_dynamic = True
+                cleaned = re.sub(r"%\([^)]+\)s|%s", "{param}", cleaned)
+            # Collapse accidental `{param}{param}` or `foo{param}` trailing query marker
+            cleaned = re.sub(r"(?:\{param\})+", "{param}", cleaned)
+            if cleaned.endswith("{param}") and not cleaned.endswith("/{param}"):
+                cleaned = cleaned[:-len("{param}")]
+            norm = _normalize_path(cleaned)
+            if len(norm) >= 2:
+                out.append((norm, is_dynamic, is_prefix_only))
+
+    # 1. Fold JS/TS string concatenations first for exact middle-param matches.
+    if not is_python and "+" in line:
+        for folded in _fold_concat_expressions(line):
+            _push(folded, force_dynamic=True)
+
+    # 2. Extract standalone quoted / template literals (brace-aware for JS backticks).
+    for raw, end_pos in _iter_literals(line, is_python=is_python):
+        if "/" not in raw:
+            continue
+        tail = line[end_pos:end_pos + 12].lstrip()
+        # If this literal is immediately followed by `+ ...`, it was already folded above unless it ended in `/` with a trailing variable.
+        is_concat_tail = tail.startswith("+")
+        if is_concat_tail and not is_python and raw.startswith("/"):
+            if any(c.startswith(_normalize_path(raw)) and len(c) > len(_normalize_path(raw)) for c, _, _ in out):
+                continue
+        _push(raw, force_dynamic=is_concat_tail, force_prefix=(is_concat_tail and raw.endswith("/")))
+
+    # 3. Also catch raw YAML/shell paths like `curl ... /health/ready` or `http://127.0.0.1:8000/api/...`
+    for m in re.finditer(r"https?://[^\s'\"`)]+(/[^\s'\"`?#,)]*)", line):
+        path_only = _normalize_path(m.group(1))
+        if len(path_only) >= 2 and not path_only.startswith("/_next/"):
+            is_dyn = ("{" in path_only or "$" in path_only)
+            p_clean = _TEMPLATE_EXPR_RE.sub("{param}", path_only)
+            p_clean = re.sub(r"\$[A-Za-z_][A-Za-z0-9_]*", "{param}", p_clean)
+            out.append((_normalize_path(p_clean), is_dyn, False))
+
+    return out
+
+
+def _match_candidate_to_routes(
+    candidate: str,
+    is_dynamic: bool,
+    is_prefix_only: bool,
+    routes: list[RouteInfo],
+    exact_by_path: dict[str, list[RouteInfo]],
+    by_first_seg: dict[str, list[RouteInfo]],
+    line_method_hint: str | None = None,
+) -> tuple[list[RouteInfo], bool]:
+    """Return ``(matched_routes, is_ambiguous_dynamic)``."""
+    segs = tuple(s for s in candidate.strip("/").split("/") if s)
+    if not segs:
+        return [], False
+
+    # 1. Exact path string match (only if non-parameterized candidate matches exact route).
+    if candidate in exact_by_path:
+        hits = exact_by_path[candidate]
+        if line_method_hint:
+            narrowed = [r for r in hits if r.method == line_method_hint]
+            if narrowed:
+                return narrowed, False
+        return hits, False
+
+    # 2. Full regex match against parameterized routes (prefer highest static segment count).
+    pool = by_first_seg.get(segs[0], routes)
+    full_hits: list[RouteInfo] = []
+    if not is_prefix_only:
+        for r in pool:
+            if len(r.segments) != len(segs):
+                continue
+            ok = True
+            for rseg, cseg in zip(r.segments, segs):
+                if _ROUTE_PARAM_RE.fullmatch(rseg):
+                    continue
+                if cseg == "{param}":
+                    # Dynamic segment cannot prove which static sub-route it targets.
+                    ok = False
+                    break
+                if rseg != cseg:
+                    ok = False
+                    break
+            if ok:
+                full_hits.append(r)
+
+    if full_hits:
+        best_static = max(r.static_segments for r in full_hits)
+        best = [r for r in full_hits if r.static_segments == best_static]
+        if line_method_hint:
+            narrowed = [r for r in best if r.method == line_method_hint]
+            if narrowed:
+                return narrowed, False
+        return best, False
+
+    # 3. Dynamic candidate where a segment is `{param}` or string ends with `+`:
+    #    match routes sharing the longest literal prefix (>= 2 segments, or 1 if exact api/admin prefix with trailing param).
+    if is_dynamic or is_prefix_only:
+        lit_prefix: list[str] = []
+        for s in segs:
+            if s == "{param}" or "{" in s:
+                break
+            lit_prefix.append(s)
+        if len(lit_prefix) >= 2:
+            dyn_hits = [
+                r for r in pool
+                if len(r.segments) >= len(lit_prefix)
+                and tuple(r.segments[:len(lit_prefix)]) == tuple(lit_prefix)
+            ]
+            if dyn_hits:
+                if line_method_hint:
+                    narrowed = [r for r in dyn_hits if r.method == line_method_hint]
+                    if narrowed:
+                        dyn_hits = narrowed
+                # Dynamic variable matching a single route (e.g. `/admin/vocab/${id}` -> `/admin/vocab/{vocab_id}`
+                # when static segments match at same length) is handled in step 2; here multiple routes share prefix.
+                return dyn_hits, True
+
+    return [], False
+
+
+def _detect_method_hint(line: str) -> str | None:
+    u = line.upper()
+    for m in ("DELETE", "PATCH", "PUT", "POST", "GET"):
+        if re.search(rf"""method\s*[:=]\s*['"]{m}['"]""", u):
+            return m
+        if re.search(rf"""\.(?:{m.lower()})\s*\(""", line):
+            return m
+    return None
+
+
+def _detect_legacy_flag(text: str) -> str | None:
+    for needle, flag in _LEGACY_FLAG_PATTERNS:
+        if needle in text:
+            return flag
+    return None
+
+
+def _build_route_indexes(routes: list[RouteInfo]):
+    exact_by_path: dict[str, list[RouteInfo]] = defaultdict(list)
+    by_first_seg: dict[str, list[RouteInfo]] = defaultdict(list)
+    for r in routes:
+        exact_by_path[r.path].append(r)
+        if r.segments:
+            by_first_seg[r.segments[0]].append(r)
+    return exact_by_path, by_first_seg
+
+
+def _scan_files_for_routes(
+    repo_root: Path,
+    files: list[Path],
+    routes: list[RouteInfo],
+    exact_by_path: dict[str, list[RouteInfo]],
+    by_first_seg: dict[str, list[RouteInfo]],
+    *,
+    skip_own_route_def: bool = False,
+) -> tuple[dict[tuple[str, str], list[str]], dict[tuple[str, str], list[str]]]:
+    static_hits: dict[tuple[str, str], list[str]] = defaultdict(list)
+    dynamic_hits: dict[tuple[str, str], list[str]] = defaultdict(list)
+
+    for path in files:
+        try:
+            rel = path.relative_to(repo_root).as_posix()
+        except ValueError:
+            rel = path.as_posix()
+        is_py = path.suffix.lower() == ".py"
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        file_consts = _collect_file_consts(lines, is_python=is_py)
+        for ln, line in enumerate(lines, 1):
+            if skip_own_route_def and is_py and re.match(r"^\s*@\w*router\.(?:get|post|put|patch|delete|api_route)\(", line):
+                continue
+            if skip_own_route_def and is_py and re.match(r"^\s*@app\.(?:get|post|put|patch|delete|api_route)\(", line):
+                continue
+            scan_line = line
+            if not is_py and line.rstrip().endswith("+"):
+                parts = [line.rstrip()]
+                k = ln
+                while k < len(lines) and k < ln + 3:
+                    nxt = lines[k].strip()
+                    parts.append(nxt)
+                    k += 1
+                    if not nxt.endswith("+"):
+                        break
+                scan_line = " ".join(parts)
+            candidates = _extract_url_candidates_from_line(scan_line, is_python=is_py, file_consts=file_consts)
+            if not candidates:
+                continue
+            method_hint = _detect_method_hint(line)
+            for cand, is_dyn, is_prefix in candidates:
+                matched, is_ambig = _match_candidate_to_routes(
+                    cand, is_dyn, is_prefix, routes, exact_by_path, by_first_seg, method_hint,
+                )
+                ref = f"{rel}:{ln}"
+                for r in matched:
+                    key = (r.method, r.path)
+                    # Skip self-definition lines inside the endpoint's own file if exact decorator.
+                    if skip_own_route_def and rel == r.endpoint_file and abs(ln - r.endpoint_line) <= 8:
+                        continue
+                    bucket = dynamic_hits if is_ambig else static_hits
+                    if len(bucket[key]) < 5 and ref not in bucket[key]:
+                        bucket[key].append(ref)
+    return static_hits, dynamic_hits
+
+
+def _compute_exclusive_services(repo_root: Path, routes: list[RouteInfo]) -> dict[tuple[str, str], list[str]]:
+    """Find ``services.<name>`` modules referenced only by one route's handler file/function."""
+    # Parse each router file once to map endpoint_name -> imported/referenced services modules.
+    file_cache: dict[str, ast.AST | None] = {}
+    file_service_imports: dict[str, dict[str, str]] = {}
+
+    def _parse(rel: str):
+        if rel in file_cache:
+            return file_cache[rel]
+        p = repo_root / rel
+        if not p.exists():
+            file_cache[rel] = None
+            return None
+        try:
+            tree = ast.parse(p.read_text(encoding="utf-8", errors="replace"))
+        except SyntaxError:
+            tree = None
+        file_cache[rel] = tree
+        svc_map: dict[str, str] = {}
+        if tree is not None:
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    if node.module == "services":
+                        for alias in node.names:
+                            local = alias.asname or alias.name
+                            svc_map[local] = f"services.{alias.name}"
+                    elif node.module.startswith("services."):
+                        mod_root = ".".join(node.module.split(".")[:2])
+                        for alias in node.names:
+                            local = alias.asname or alias.name
+                            svc_map[local] = mod_root
+                elif isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name.startswith("services."):
+                            local = alias.asname or alias.name
+                            svc_map[local] = ".".join(alias.name.split(".")[:2])
+        file_service_imports[rel] = svc_map
+        return tree
+
+    # Count how many distinct routes use each service module.
+    route_services: dict[tuple[str, str], set[str]] = {}
+    service_route_count: Counter[str] = Counter()
+    for r in routes:
+        if not r.endpoint_file:
+            continue
+        tree = _parse(r.endpoint_file)
+        if tree is None:
+            continue
+        svc_map = file_service_imports.get(r.endpoint_file, {})
+        used: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == r.endpoint_name:
+                for sub in ast.walk(node):
+                    if isinstance(sub, ast.Name) and sub.id in svc_map:
+                        used.add(svc_map[sub.id])
+                break
+        route_services[(r.method, r.path)] = used
+        for svc in used:
+            service_route_count[svc] += 1
+
+    # Exclude services also imported anywhere outside this router file in services/ or jobs/ or scripts/.
+    other_py = _iter_files(repo_root, ["backend/services", "backend/jobs", "backend/scripts"], {".py"}, skip_tests=True)
+    global_svc_refs: set[str] = set()
+    for p in other_py:
+        own_mod = f"services.{p.stem}"
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for m in re.finditer(r"\bservices\.([a-zA-Z0-9_]+)\b", text):
+            ref = f"services.{m.group(1)}"
+            if ref != own_mod:
+                global_svc_refs.add(ref)
+
+    exclusive: dict[tuple[str, str], list[str]] = {}
+    for key, svcs in route_services.items():
+        only = sorted(s for s in svcs if service_route_count[s] == 1 and s not in global_svc_refs)
+        if only:
+            exclusive[key] = only
+    return exclusive
+
+
+def _extract_spec_markers(repo_root: Path, r: RouteInfo) -> list[str]:
+    markers: list[str] = []
+    seen: set[str] = set()
+    chunks = [r.docstring]
+    if r.endpoint_file and r.endpoint_line > 0:
+        p = repo_root / r.endpoint_file
+        if p.exists():
+            try:
+                lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+                start = max(0, r.endpoint_line - 12)
+                end = min(len(lines), r.endpoint_line + 2)
+                chunks.append("\n".join(lines[start:end]))
+            except OSError:
+                pass
+    for chunk in chunks:
+        for m in _ITEM_SPEC_RE.findall(chunk):
+            if m not in seen:
+                seen.add(m)
+                markers.append(m)
+    return markers[:5]
+
+
+def _classify_all(
+    repo_root: Path,
+    routes: list[RouteInfo],
+    *,
+    extra_frontend_files: list[Path] | None = None,
+    overrides: dict[str, dict[str, str]] | None = None,
+) -> tuple[list[dict], dict[str, int]]:
+    exact_by_path, by_first_seg = _build_route_indexes(routes)
+
+    fe_files = _iter_files(
+        repo_root,
+        [
+            "frontend/app",
+            "frontend/components",
+            "frontend/lib",
+            "frontend/public/js",
+            "frontend/proxy.ts",
+            "frontend/next.config.ts",
+            "frontend/instrumentation.ts",
+            "frontend/instrumentation-client.ts",
+        ],
+        _FRONTEND_EXTS,
+        skip_tests=True,
+    )
+    if extra_frontend_files:
+        fe_files.extend(extra_frontend_files)
+        fe_files = sorted(fe_files, key=lambda p: p.as_posix())
+
+    script_ci_files = _iter_files(
+        repo_root,
+        [".github/workflows", "backend/scripts", "scripts", "loadtest", "backend/jobs"],
+        _SCRIPT_EXTS,
+        skip_tests=True,
+    )
+    backend_self_files = _iter_files(
+        repo_root,
+        ["backend/main.py", "backend/services", "backend/routers"],
+        {".py"},
+        skip_tests=True,
+    )
+    test_files = _iter_files(
+        repo_root,
+        ["backend/tests", "frontend/tests"],
+        _TEST_EXTS,
+        skip_tests=False,
+    )
+
+    fe_static, fe_dynamic = _scan_files_for_routes(repo_root, fe_files, routes, exact_by_path, by_first_seg)
+    sc_static, sc_dynamic = _scan_files_for_routes(repo_root, script_ci_files, routes, exact_by_path, by_first_seg)
+    self_static, self_dynamic = _scan_files_for_routes(
+        repo_root, backend_self_files, routes, exact_by_path, by_first_seg, skip_own_route_def=True,
+    )
+    test_static, _ = _scan_files_for_routes(repo_root, test_files, routes, exact_by_path, by_first_seg)
+
+    exclusive_services = _compute_exclusive_services(repo_root, routes)
+
+    # Pre-read file flags for legacy fallback check.
+    legacy_flag_cache: dict[str, str | None] = {}
+
+    def _file_flag(ref: str) -> str | None:
+        rel = ref.rsplit(":", 1)[0]
+        if rel not in legacy_flag_cache:
+            p = repo_root / rel
+            if p.exists():
+                legacy_flag_cache[rel] = _detect_legacy_flag(p.read_text(encoding="utf-8", errors="replace"))
+            else:
+                legacy_flag_cache[rel] = None
+        return legacy_flag_cache[rel]
+
+    rows: list[dict] = []
+    counts: Counter[str] = Counter()
+    overrides = overrides or {}
+
+    for r in routes:
+        key = (r.method, r.path)
+        key_str = f"{r.method} {r.path}"
+        fe_s = fe_static.get(key, [])
+        fe_d = fe_dynamic.get(key, [])
+        sc_s = sc_static.get(key, [])
+        sc_d = sc_dynamic.get(key, [])
+        bk_s = self_static.get(key, [])
+        bk_d = self_dynamic.get(key, [])
+        tests_hit = sorted({ref.rsplit(":", 1)[0] for ref in test_static.get(key, [])})[:5]
+
+        outside_repo = "có" if _OUTSIDE_REPO_RE.search(r.path) else ""
+        label = LABEL_UNUSED
+        refs: list[str] = []
+        note = ""
+
+        if key_str in overrides:
+            ov = overrides[key_str]
+            label = ov["label"]
+            refs = ov.get("refs", [])
+            note = ov.get("note", "")
+        elif fe_s:
+            label = LABEL_ACTIVE
+            refs = fe_s[:3]
+        elif r.path in _EXTERNAL_EXACT or r.path.startswith(_EXTERNAL_PREFIXES):
+            label = LABEL_EXTERNAL
+            refs = [f"{r.endpoint_file}:{r.endpoint_line}"] if r.endpoint_file else []
+        elif sc_s or bk_s:
+            label = LABEL_SCRIPT_CI
+            refs = (sc_s + bk_s)[:3]
+        elif fe_d or sc_d or bk_d:
+            label = LABEL_DYNAMIC
+            refs = (fe_d + sc_d + bk_d)[:3]
+        else:
+            label = LABEL_UNUSED
+            refs = []
+
+        # Refine `Đang dùng` if ALL frontend references live inside a flagged legacy-only module.
+        if label == LABEL_ACTIVE and refs:
+            flags = [_file_flag(ref) for ref in fe_s]
+            if flags and all(f is not None for f in flags) and any("legacy" in ref.lower() for ref in fe_s):
+                label = LABEL_LEGACY
+                note = f"cờ: {flags[0]}"
+
+        counts[label] += 1
+        rows.append({
+            "method": r.method,
+            "path": r.path,
+            "label": label,
+            "refs": refs,
+            "note": note,
+            "endpoint": f"{r.endpoint_file}:{r.endpoint_line}" if r.endpoint_file else f"{r.endpoint_module}.{r.endpoint_name}",
+            "include_in_schema": r.include_in_schema,
+            "outside_repo": outside_repo,
+            "tests": tests_hit if label == LABEL_UNUSED else [],
+            "exclusive_services": exclusive_services.get(key, []) if label == LABEL_UNUSED else [],
+            "specs": _extract_spec_markers(repo_root, r) if label == LABEL_UNUSED else [],
+        })
+
+    return rows, dict(counts)
+
+
+def _render_markdown(base_sha: str, rows: list[dict], counts: dict[str, int]) -> str:
+    total = len(rows)
+    lines = [
+        "# Bảng rà nơi gọi toàn bộ đường máy chủ (Mục 1162 · D-1520)",
+        "",
+        f"- **SHA nền:** `{base_sha}` (`origin/staging`)",
+        f"- **Tổng số đường (`main.app`, bỏ `HEAD`/`OPTIONS`):** **{total}**",
+        f"- **{LABEL_ACTIVE}:** **{counts.get(LABEL_ACTIVE, 0)}**",
+        f"- **{LABEL_LEGACY}:** **{counts.get(LABEL_LEGACY, 0)}**",
+        f"- **{LABEL_SCRIPT_CI}:** **{counts.get(LABEL_SCRIPT_CI, 0)}**",
+        f"- **{LABEL_EXTERNAL}:** **{counts.get(LABEL_EXTERNAL, 0)}**",
+        f"- **{LABEL_DYNAMIC}:** **{counts.get(LABEL_DYNAMIC, 0)}**",
+        f"- **{LABEL_UNUSED}:** **{counts.get(LABEL_UNUSED, 0)}**",
+        "",
+        "- **Lưu ý phạm vi:** nhãn \"Không thấy ai gọi\" chỉ phản ánh **trong kho này** (không quét kho nội dung riêng, video-making hay script tay trên Mac mini). Trước khi xoá thật phải đếm lượt gọi trên prod. Không ghi nhận xét về quyền vào trong bảng này.",
+        "- **Tái tạo bằng 1 lệnh:** `PYTHONPATH=backend python3 scripts/route_callers.py --out <file.md>`",
+        "",
+        "## 1. Bảng đầy đủ mọi đường",
+        "",
+        "| Method | Đường | Nhãn | Nơi gọi / Ghi chú | Có thể có nơi gọi ngoài kho |",
+        "|---|---|---|---|---|",
+    ]
+    for row in rows:
+        ref_parts = [f"`{r}`" for r in row["refs"]]
+        if row["note"]:
+            ref_parts.append(row["note"])
+        ref_cell = ", ".join(ref_parts) if ref_parts else f"(handler `{row['endpoint']}`)"
+        lines.append(
+            f"| `{row['method']}` | `{row['path']}` | {row['label']} | {ref_cell} | {row['outside_repo']} |"
+        )
+
+    unused = [r for r in rows if r["label"] == LABEL_UNUSED]
+    lines.extend([
+        "",
+        f"## 2. Chi tiết các đường `{LABEL_UNUSED}` ({len(unused)} đường)",
+        "",
+        "| Method | Đường | Tệp test đang gọi | Dịch vụ chỉ phục vụ nó | Mục / spec | Có thể có nơi gọi ngoài kho |",
+        "|---|---|---|---|---|---|",
+    ])
+    for row in unused:
+        tests_s = ", ".join(f"`{t}`" for t in row["tests"]) or "—"
+        svcs_s = ", ".join(f"`{s}`" for s in row["exclusive_services"]) or "—"
+        specs_s = ", ".join(f"`{s}`" for s in row["specs"]) or "—"
+        lines.append(
+            f"| `{row['method']}` | `{row['path']}` | {tests_s} | {svcs_s} | {specs_s} | {row['outside_repo']} |"
+        )
+
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Map every FastAPI route in main.app to its repo callers.")
+    ap.add_argument("--repo-root", default=str(Path(__file__).resolve().parent.parent))
+    ap.add_argument("--out", default="", help="Write Markdown table to this path (default: stdout)")
+    ap.add_argument("--json-out", default="", help="Optional JSON output path")
+    ap.add_argument("--overrides-json", default="", help="Optional manual review overrides JSON")
+    ap.add_argument("--no-overrides", action="store_true", help="Ignore default scripts/route_callers_overrides.json")
+    ap.add_argument("--base-sha", default="", help="Override git SHA header")
+    args = ap.parse_args(argv)
+
+    repo_root = Path(args.repo_root).resolve()
+    base_sha = args.base_sha
+    if not base_sha:
+        try:
+            base_sha = subprocess.check_output(
+                ["git", "-C", str(repo_root), "rev-parse", "--short", "HEAD"],
+                text=True,
+            ).strip()
+        except Exception:
+            base_sha = "unknown"
+
+    overrides = {}
+    if not args.no_overrides:
+        default_ov = Path(__file__).resolve().parent / "route_callers_overrides.json"
+        ov_path = Path(args.overrides_json) if args.overrides_json else (default_ov if default_ov.exists() else None)
+        if ov_path and ov_path.exists():
+            overrides = json.loads(ov_path.read_text(encoding="utf-8"))
+
+    routes = extract_routes(repo_root)
+    rows, counts = _classify_all(repo_root, routes, overrides=overrides)
+    md = _render_markdown(base_sha, rows, counts)
+
+    if args.out:
+        out_p = Path(args.out)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(md, encoding="utf-8")
+    else:
+        sys.stdout.write(md)
+
+    if args.json_out:
+        jp = Path(args.json_out)
+        jp.parent.mkdir(parents=True, exist_ok=True)
+        jp.write_text(json.dumps({"base_sha": base_sha, "counts": counts, "rows": rows}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
