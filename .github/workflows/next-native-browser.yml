@@ -203,6 +203,7 @@ jobs:
               - 'frontend/tests/mock-exam-next-behavior.test.mjs'
               - 'frontend/tests/mock-exam-next-model.test.mjs'
               - 'frontend/tooling/verify-mock-exam-flow.mjs'
+              - 'frontend/tooling/verify-combo-exam-k8-learner.mjs'
               - 'frontend/app/(authed-vocab-practice)/**'
               - 'frontend/app/(authed-quiz-player)/**'
               - 'frontend/app/(authed-speaking-result)/**'
@@ -641,6 +642,7 @@ jobs:
               - 'frontend/tooling/verify-listening-player-overflow-flow.mjs'
               - 'frontend/tooling/verify-listening-review-flow.mjs'
               - 'frontend/tooling/verify-mock-exam-flow.mjs'
+              - 'frontend/tooling/verify-combo-exam-k8-learner.mjs'
               - 'frontend/tooling/verify-admin-overview-flow.mjs'
               - 'frontend/tooling/verify-admin-error-logs-flow.mjs'
               - 'frontend/tooling/verify-admin-alerts-flow.mjs'
@@ -963,6 +965,12 @@ jobs:
       - name: Kiểm luồng Mock Exam runner native
         if: env.RUN_BROWSER == 'true'
         run: node tooling/verify-mock-exam-flow.mjs "http://localhost:$TEST_PORT"
+
+      # Mục 1259 · D-1645: hành trình CI duy nhất cho đợt 1 (K8 phía học viên từ
+      # /tests qua /mock-exam tới phiếu kết quả — đề ngắn + chỉ Task 2).
+      - name: Kiểm hành trình K8 tổ hợp thi phía học viên (1259)
+        if: env.RUN_BROWSER == 'true'
+        run: node tooling/verify-combo-exam-k8-learner.mjs "http://localhost:$TEST_PORT"
 
       - name: Kiểm history và focus nội dung Writing
         if: env.RUN_BROWSER == 'true'
