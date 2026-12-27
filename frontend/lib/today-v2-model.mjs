@@ -283,8 +283,9 @@ const STATE_FIELDS = ['state', 'banner', 'hasClass', 'trialTodayLeft'];
 /**
  * Item 615: a quiet re-read laid over the page on screen, part by part. A part
  * that failed this time keeps what is shown; every other part is the new one.
- * Results already shown stay below the new ones, although the server sends
- * only the latest seen ones. A seen row this page did not have goes last.
+ * The results are the server's list as it is: it keeps the latest seen ones
+ * itself (item 749), at most two unseen and two seen (spec 0063 FR-025), so rows
+ * held over here would pile up past that and outlive their three days.
  */
 export function mergeToday(shown, fresh) {
   const merged = { ...fresh, degraded: new Set(fresh.degraded) };
@@ -300,9 +301,6 @@ export function mergeToday(shown, fresh) {
     const had = new Set(shown.newResults.map((result) => result.key));
     // An answer that left before "seen" was saved still sends the seen rows.
     merged.unseenKeys = fresh.unseenKeys.filter((key) => !had.has(key) || shown.unseenKeys.includes(key));
-    const added = fresh.newResults.filter((result) => !had.has(result.key));
-    const isNew = (result) => fresh.unseenKeys.includes(result.key);
-    merged.newResults = [...added.filter(isNew), ...shown.newResults, ...added.filter((result) => !isNew(result))];
   }
   return merged;
 }

@@ -269,17 +269,6 @@ describe('"Vừa có kết quả"', () => {
     vi.stubGlobal('IntersectionObserver', FakeObserver);
   });
 
-  it('results already shown stay, new ones come first, none twice', async () => {
-    await open('Hôm nay', { [TODAY]: today([], results('b', 'a')) });
-    scrollTo('a');
-    answers[TODAY] = today([], results());
-    await away(61);
-    expect(names()).toEqual(['Kết quả b', 'Kết quả a']);
-    answers[TODAY] = today([], results('c', 'b'));
-    await away(61);
-    expect(names()).toEqual(['Kết quả c', 'Kết quả b', 'Kết quả a']);
-  });
-
   it('a new result is seen once its own row is reached, not when an old row is on screen', async () => {
     await open('Hôm nay', { [TODAY]: today([], results('b', 'a')) });
     scrollTo('a');
@@ -330,11 +319,32 @@ describe('"Vừa có kết quả"', () => {
     scrollTo('b');
     answers[TODAY] = today([], withSeen(['c'], ['b', 'z']));
     await away(61);
-    expect(names()).toEqual(['Kết quả c', 'Kết quả b', 'Kết quả a', 'Kết quả z']);
+    expect(names()).toEqual(['Kết quả c', 'Kết quả b', 'Kết quả z']);
     scrollTo('z');
     expect(sent()).toEqual(['writing:b']);
     scrollTo('c');
     expect(sent()).toEqual(['writing:b', 'writing:c']);
+  });
+
+  it('two full windows in a row never show more than two unseen and two seen rows', async () => {
+    await open('Hôm nay', { [TODAY]: today([], withSeen(['b', 'a'], ['y', 'x'])) });
+    expect(names()).toEqual(['Kết quả b', 'Kết quả a', 'Kết quả y', 'Kết quả x']);
+    scrollTo('a');
+    answers[TODAY] = today([], withSeen(['d', 'c'], ['b', 'a']));
+    await away(61);
+    expect(names()).toEqual(['Kết quả d', 'Kết quả c', 'Kết quả b', 'Kết quả a']);
+    scrollTo('c');
+    expect(sent()).toEqual(['writing:b', 'writing:d']);
+  });
+
+  it('seen rows past their days leave with a good read, and stay when the read failed', async () => {
+    await open('Hôm nay', { [TODAY]: today([], withSeen([], ['y', 'x'])) });
+    answers[TODAY] = today([], { ...withSeen([], []), degraded: ['new_results'] });
+    await away(61);
+    expect(names()).toEqual(['Kết quả y', 'Kết quả x']);
+    answers[TODAY] = today([], withSeen([], []));
+    await away(61);
+    expect(screen.queryByRole('region', { name: 'Vừa có kết quả' })).toBeNull();
   });
 
   it('a result seen on another device is no longer watched here', async () => {
