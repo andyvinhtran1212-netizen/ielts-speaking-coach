@@ -904,7 +904,7 @@ describe('other tab (FR-017)', () => {
   it('one tab, a slow start: locked with no other-tab claim, says it is opening after three seconds, then opens (item 844)', async () => {
     vi.useFakeTimers();
     try {
-      const request = vi.fn((_name: string, _opts: unknown, cb: (lock: unknown) => unknown) => { cb({ name: 'x' }); return new Promise(() => {}); });
+      const request = vi.fn((_name: string, _opts: unknown, cb: (lock: unknown) => unknown) => { return Promise.resolve(cb({ name: 'x' })); });
       vi.stubGlobal('navigator', { ...navigator, onLine: true, locks: { request } });
       let loaded = () => {};
       const reloadFromServer = () => new Promise<void>((resolve) => { loaded = resolve; });
@@ -927,8 +927,7 @@ describe('other tab (FR-017)', () => {
 
   it('writer when the lock is free', async () => {
     const request = vi.fn((_name: string, _opts: unknown, cb: (lock: unknown) => unknown) => {
-      cb({ name: 'x' });
-      return new Promise(() => {});
+      return Promise.resolve(cb({ name: 'x' }));
     });
     vi.stubGlobal('navigator', { ...navigator, onLine: true, locks: { request } });
     const onWriteRightChange = vi.fn();
@@ -939,8 +938,7 @@ describe('other tab (FR-017)', () => {
   });
   it('the first grant after opening still reads the server: the page load is not proof the data is fresh (CR #2558)', async () => {
     const request = vi.fn((_name: string, _opts: unknown, cb: (lock: unknown) => unknown) => {
-      cb({ name: 'x' });
-      return new Promise(() => {});
+      return Promise.resolve(cb({ name: 'x' }));
     });
     vi.stubGlobal('navigator', { ...navigator, onLine: true, locks: { request } });
     const reloadFromServer = vi.fn(() => Promise.resolve());
@@ -951,8 +949,7 @@ describe('other tab (FR-017)', () => {
 
   it('tabGuard off then on again without a remount reads the server again on the new grant (CR #2518 P1)', async () => {
     const request = vi.fn((_name: string, _opts: unknown, cb: (lock: unknown) => unknown) => {
-      cb({ name: 'x' });
-      return new Promise(() => {});
+      return Promise.resolve(cb({ name: 'x' }));
     });
     vi.stubGlobal('navigator', { ...navigator, onLine: true, locks: { request } });
     const reloadFromServer = vi.fn(() => Promise.resolve());

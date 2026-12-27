@@ -86,14 +86,20 @@ test('no lock within 5 s: stays read-only (stuck); a late release does not make 
   assert.equal(b.guard.state, 'writer', 'Reload starts over and takes the now free lock');
 });
 
-test('reload failure after taking the lock releases it and reports stuck', async () => {
+test('reload failure after taking the lock releases it and reports load-failed; Reload tries again', async () => {
   const browser = fakeBrowser();
   const timers = fakeTimers();
-  const a = tab(browser, timers, { reloadFromServer: async () => { throw new Error('network'); } });
+  let online = false;
+  const a = tab(browser, timers, { reloadFromServer: async () => { if (!online) throw new Error('network'); } });
   a.guard.start();
   await flushMicrotasks();
-  assert.equal(a.guard.state, 'stuck');
+  assert.equal(a.guard.state, 'load-failed');
+  assert.equal(a.guard.canWrite(), false);
   assert.equal(browser.locks.isHeld(lockName('reading', 'att-1')), false);
+  online = true;
+  a.guard.reload();
+  await flushMicrotasks();
+  assert.equal(a.guard.state, 'writer');
 });
 
 test('messages for another attempt are ignored', async () => {

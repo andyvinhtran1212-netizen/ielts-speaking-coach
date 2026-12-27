@@ -129,6 +129,26 @@ describe('useSpeakingTabGuard', () => {
     expect(b.result.current.state).toBe('acquiring');
   });
 
+  it('Back, then Forward (item 1255): the page reloads when nothing is unsent, and stays when a take is', async () => {
+    const back = async () => {
+      const lateError = browser.locks.cancel('exam-room:speaking:s-1');
+      await act(async () => { window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true })); });
+      lateError();
+    };
+    flushResult = { secured: false, unsaved: 1 };
+    const a = renderHook(() => useSpeakingTabGuard('s-1'));
+    await waitFor(() => expect(a.result.current.state).toBe('writer'));
+    writeRight = [];
+    await back();
+    await waitFor(() => expect(a.result.current.state).toBe('writer'));
+    expect(writeRight).toEqual([false, true]);
+    expect(reload).not.toHaveBeenCalled();
+    flushResult = { secured: true, unsaved: 0 };
+    await back();
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(writeRight.at(-1)).toBe(false);
+  });
+
   it('a take still recording, unsent or uploading: the old tab keeps writing and says so; the new tab is stuck', async () => {
     flushResult = { secured: false, unsaved: 1 };
     const a = renderHook(() => useSpeakingTabGuard('s-1'));
