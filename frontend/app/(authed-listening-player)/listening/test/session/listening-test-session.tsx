@@ -2585,7 +2585,7 @@ export function ListeningTestSession() {
         if (qNum) setCurrentQuestion(qNum);
       }}>{sections.filter((section: any) => Number(section.section_num) === sectionNum).map((section: any) => <section className="ielts-section" key={section.section_num}>
         <div className="ielts-section-label">PART {section.section_num}</div><h2 className="ielts-section-title">{questionRange(section)}</h2>
-        {(section.exercises || []).map((exercise: any, index: number) => <Exercise key={exercise.id || index} exercise={exercise} answers={answers} saveStates={saveStates} disabled={leaseLocked || Boolean(closedElsewhere)} onAnswer={(q: number, v: string) => { if (canWriteRef.current && !closedElsewhereRef.current) updateAnswer(q, v); }} />)}
+        {(section.exercises || []).map((exercise: any, index: number) => <Exercise key={exercise.id || index} exercise={exercise} answers={answers} saveStates={saveStates} disabled={leaseLocked || leaseLost || Boolean(closedElsewhere)} onAnswer={(q: number, v: string) => { if (canWriteRef.current && !closedElsewhereRef.current) updateAnswer(q, v); }} />)}
       </section>)}</div>}
       onStartFresh={() => { void startFreshIfAllowed(); }}
       onResume={resume}

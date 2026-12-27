@@ -771,3 +771,35 @@ it.each([
   await answer();
   expect(play().matches(':disabled')).toBe(false);
 });
+
+it('item 1222: a tab that lost the right to write locks its fields, keeps them locked while "Use this tab" is asking, then keeps what is typed', async () => {
+  const input = await openRoom() as HTMLInputElement;
+  api.patchWith.mockRejectedValueOnce(Object.assign(new Error('lost'), { status: 409, detail: { reason: 'lease_lost' } }));
+  fireEvent.change(input, { target: { value: 'cat' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  const use = await screen.findByRole('button', { name: 'Use this tab' });
+  expect(input.disabled).toBe(true);
+  expect(input.value).toBe('cat');
+
+  // The switch fails once: still read-only, the text and the way back stay.
+  api.postWith.mockRejectedValueOnce(new TypeError('offline'));
+  await act(async () => { fireEvent.click(use); await vi.advanceTimersByTimeAsync(50); });
+  expect(input.disabled).toBe(true);
+  expect(input.value).toBe('cat');
+  await waitFor(() => expect((screen.getByRole('button', { name: 'Use this tab' }) as HTMLButtonElement).disabled).toBe(false));
+
+  let release: () => void = () => {};
+  api.postWith.mockImplementation(async (path: string) => {
+    if (path.endsWith('/write-lease')) { await new Promise<void>((done) => { release = done; }); return { lease_token: 'tok-2', expires_in_seconds: 60 }; }
+    return {};
+  });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Use this tab' })); await vi.advanceTimersByTimeAsync(1500); });
+  expect(input.disabled).toBe(true);
+  await act(async () => { release(); await vi.advanceTimersByTimeAsync(50); });
+  expect(input.disabled).toBe(false);
+  expect(input.value).toBe('cat');
+  fireEvent.change(input, { target: { value: 'cats' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(input.value).toBe('cats');
+  expect(api.patchWith.mock.calls.at(-1)![1]).toMatchObject({ user_answer: 'cats', lease_token: 'tok-2' });
+});
