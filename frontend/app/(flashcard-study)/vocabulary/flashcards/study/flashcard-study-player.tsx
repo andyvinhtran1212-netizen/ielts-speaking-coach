@@ -1,5 +1,6 @@
 'use client';
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
+import { InlineBold } from '@/components/learner/inline-bold';
 import { VocabularyAudioButton as AudioButton } from '@/components/vocabulary-audio-button';
 
 import { createPortal } from 'react-dom';
@@ -19,8 +20,9 @@ import {
   parseFlashcardStack,
 } from '@/lib/flashcard-study-model.mjs';
 import { learnerErrorMessage, SERVER_ERROR_COPY } from '@/lib/learner-error-message.mjs';
+import { sendWithDeadline } from '@/lib/send-with-deadline.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
-import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { useExamRoomFlag } from '@/lib/exam-room/use-exam-room-flag';
 import type { DrillSaveFailure } from './flashcard-study-room';
 import { SRS_RATINGS, SRS_RATING_LABELS } from '@/lib/learning-labels.mjs';
 
@@ -193,8 +195,10 @@ export function FlashcardStudyPlayer() {
   // signing in again sends it, another account starts over without it.
   const heldAccountRef = useRef<string | null>(null);
   const accountKey = status === 'signed-in' && user?.id ? user.id : status === 'signed-out' ? heldAccountRef.current : null;
-  const [drill, setDrill] = useState<boolean | null>(null);
-  useEffect(() => { setDrill(examRoomEnabled('drill')); }, []);
+  // null until the runtime config has loaded; never changes after that.
+  const drill = useExamRoomFlag('drill');
+  const drillRef = useRef(drill);
+  drillRef.current = drill;
   const [session, setSession] = useState<'active' | 'expired'>('active');
   const [revealedIndex, setRevealedIndex] = useState<number | null>(null);
   const accountRef = useRef<string | null>(accountKey);
@@ -245,14 +249,15 @@ export function FlashcardStudyPlayer() {
   useEffect(() => {
     const descriptor = parseFlashcardStack(new URLSearchParams(window.location.search).get('stack'));
     if (!descriptor) {
-      setMessage(examRoomEnabled('drill')
+      if (drill === null) return;
+      setMessage(drill
         ? 'Liên kết này bị thiếu hoặc không đúng. Bạn chọn bộ thẻ khác nhé.'
         : 'Liên kết học thiếu hoặc có stack không hợp lệ.');
       setPhase('error');
       return;
     }
-    setStack(descriptor);
-  }, []);
+    setStack((current: any) => current ?? descriptor);
+  }, [drill]);
 
   useEffect(() => {
     if (!stack) return;
@@ -354,7 +359,7 @@ export function FlashcardStudyPlayer() {
           setPhase('disabled');
         } else {
           const failure = loadFailure(caught);
-          setMessage(drill ? failure.message : messageOf(caught));
+          setMessage(drillRef.current ? failure.message : messageOf(caught));
           setCanReload(failure.canReload);
           setPhase('error');
         }
@@ -457,10 +462,10 @@ export function FlashcardStudyPlayer() {
     setSaveError('');
     setSaveFailure(null);
     try {
-      const payload = await personalRequest(
+      const payload = await sendWithDeadline((signal) => personalRequest(
         expectedAccount,
         `/api/flashcards/${encodeURIComponent(expectedCardId)}/review`,
-        ownsMutation,
+        () => ownsMutation() && !signal.aborted,
         {
           method: 'POST',
           headers: {
@@ -471,9 +476,10 @@ export function FlashcardStudyPlayer() {
             rating: operation.rating,
             client_review_id: operation.clientId,
           }),
+          signal,
         },
         drill ? { noRedirect: ownsMutation, onUnauthorized: () => { if (ownsMutation()) setSession('expired'); } } : undefined,
-      );
+      ));
       const receipt = normalizeReviewReceipt(payload, expectedCardId);
       if (!receipt) throw new Error('Máy chủ chưa xác nhận bản ghi SRS hợp lệ.');
       if (!ownsMutation()) return;
@@ -591,7 +597,7 @@ export function FlashcardStudyPlayer() {
             </div>
           </header>
           <div className="av-modal-body">
-            <blockquote className="fcs-source-quote">{targetCard.context}</blockquote>
+            <blockquote className="fcs-source-quote"><InlineBold text={targetCard.context ?? ''} /></blockquote>
             <p className="fcs-source-note" id="fcs-source-note">{sourceCopy.note}</p>
           </div>
           <footer className="av-modal-footer">
@@ -602,7 +608,7 @@ export function FlashcardStudyPlayer() {
     );
   };
 
-  if (drill === null && phase !== 'error') {
+  if (drill === null) {
     return <main className="fcs-width fcs-main"><StateCard role="status"><span className="fcs-spinner" /><p>Đang chuẩn bị bộ thẻ…</p></StateCard></main>;
   }
   const returnHref = flashcardReturnHref(stack?.raw || '');
@@ -765,7 +771,7 @@ export function FlashcardStudyPlayer() {
             {card.example && (
               <div className="fcs-example">
                 <div><span>Ví dụ</span>{publicMode && <AudioButton url={card.audioExample} say={card.example} label="Nghe câu ví dụ" />}</div>
-                <p>{card.example}</p>
+                <p><InlineBold text={card.example} /></p>
               </div>
             )}
             {!publicMode && !personalContent && <div className="fcs-callout fcs-callout--notice"><span>i</span><p>Chưa có định nghĩa chi tiết. Bạn vẫn có thể xem câu gốc để nhớ ngữ cảnh.</p></div>}

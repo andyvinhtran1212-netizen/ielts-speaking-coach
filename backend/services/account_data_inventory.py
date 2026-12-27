@@ -247,7 +247,7 @@ TEXT_COLUMNS: tuple[TextColumn, ...] = (
     TextColumn("class_action_log", "student_name", "anonymize",
                "learner name copied into an append-only log (mig 198); needs an owner decision"),
     TextColumn("enrollment_order_events", "note", "keep",
-               "append-only (mig 383); written by staff or the system; 0 rows on staging"),
+               "append-only (mig 383); mig 519 sets learner-action event note to NULL at write time (learner text stays on enrollment_orders.learner_note); legacy rows before 519 are not backfilled"),
     TextColumn("enrollment_orders", "admin_message", "keep", "staff words to the learner"),
     TextColumn("enrollment_orders", "cancel_reason", "keep", "staff or system reason"),
     TextColumn("credit_ledger", "note", "keep", "admin words shown to the learner (me_access)"),
