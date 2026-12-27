@@ -262,6 +262,7 @@ class _Env:
         mp.setattr(mock_paper_policy, "guard_owned_attempt", lambda *a, **k: None)
         mp.setattr(mock_paper_policy, "load_marking_snapshot", lambda *a, **k: None)
         mp.setattr(mock_paper_policy, "frozen_answer_key", lambda *a, **k: None)
+        mp.setattr(mock_correction_service, "supabase_admin", self.db)
         mp.setattr(mock_correction_service, "apply_scoring_overrides", lambda skill, test_id, key, **k: key)
         mp.setattr(mock_correction_service, "capture_required_envelope", lambda *a, **k: copy.deepcopy(self.capture))
         mp.setattr(mock_correction_service, "finalize_item_observations", lambda *a, **k: True)
