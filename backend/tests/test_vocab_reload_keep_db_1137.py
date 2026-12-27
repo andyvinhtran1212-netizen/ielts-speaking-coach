@@ -100,7 +100,24 @@ def test_reload_db_error_keeps_db_articles_source_and_last_modified(monkeypatch)
     assert svc._all_articles is before_articles
     assert "tu-chi-co-trong-db" in svc.articles_by_slug
     assert svc.last_modified == expected_stamp
-    assert "_keep_db_on_error" not in vars(svc)
+    assert "_raise_on_read_error" not in vars(svc)
+
+
+def test_reload_db_error_is_reported_while_serving_markdown(monkeypatch):
+    mode = ["error"]
+    monkeypatch.setattr(database, "supabase_admin", _FakeDB(mode, [DB_ROW]))
+    svc = VocabContentService()
+    assert svc._source == "markdown"
+    before_articles = svc._all_articles
+
+    with pytest.raises(RuntimeError, match="vocab_cards read failed during reload"):
+        svc.reload()
+    assert svc._all_articles is before_articles
+
+    mode[0] = "ok"
+    svc.reload()
+    assert svc._source == "db"
+    assert "_raise_on_read_error" not in vars(svc)
 
 
 def test_reload_empty_table_falls_back_to_markdown(monkeypatch):

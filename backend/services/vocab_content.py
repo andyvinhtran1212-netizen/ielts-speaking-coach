@@ -90,17 +90,18 @@ class VocabContentService:
         with a new one. A loader failure raises before anything is published, so
         the old state stays intact.
 
-        1137 PR 2 Commit A: when the live source is already ``"db"``, a DB read
-        failure during reload raises instead of publishing the incomplete markdown
-        fallback, keeping existing DB articles and ``last_modified`` intact."""
+        1137 PR 2 Commit A: a DB read failure during reload raises instead of
+        publishing the incomplete markdown fallback. The current articles and
+        ``last_modified`` stay, and the admin learns the new word is not live yet,
+        also when the process is already serving the markdown copy."""
         with self._reload_lock:
             fresh = object.__new__(type(self))
             fresh._reset_state()
-            fresh._keep_db_on_error = (self._source == "db")
+            fresh._raise_on_read_error = True
             fresh._load_categories()
             fresh._load_lists()
             fresh._load_all()
-            fresh.__dict__.pop("_keep_db_on_error", None)
+            del fresh._raise_on_read_error
             for name, value in vars(fresh).items():
                 setattr(self, name, value)
 
@@ -144,12 +145,11 @@ class VocabContentService:
     def _load_all(self) -> None:
         # M3 cutover: prefer the vocab_cards table; fall back to markdown when the
         # table is genuinely empty OR unavailable during cold startup (no DB at
-        # import in CI/tests). On reload() when live source is already "db", a DB
-        # read error MUST raise so the old DB snapshot and last_modified stay
-        # published instead of regressing to the smaller markdown set (1137 PR 2).
+        # import in CI/tests). On reload() a DB read error MUST raise so the
+        # current snapshot and last_modified stay published (1137 PR 2).
         status, articles = self._read_vocab_cards_from_db()
-        if status == "error" and getattr(self, "_keep_db_on_error", False):
-            raise RuntimeError("vocab_cards read failed during reload; keeping current DB index")
+        if status == "error" and getattr(self, "_raise_on_read_error", False):
+            raise RuntimeError("vocab_cards read failed during reload; keeping the current index")
         if status == "ok" and articles is not None:
             self._source = "db"
         else:
