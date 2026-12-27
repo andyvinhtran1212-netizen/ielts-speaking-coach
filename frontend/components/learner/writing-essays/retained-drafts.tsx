@@ -4,17 +4,17 @@ import { useId, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { clearLocalDraft, listLocalDrafts } from '@/lib/writing-local-draft.mjs';
+import { isClosedByArchive, retainedDraftsHint, showsRetainedDraft } from '@/lib/writing-submit-conflict.mjs';
 
 import { receiptStore, tabStorage, type WritingAssignment } from './use-writing-essays';
 import styles from './writing-essays.module.css';
 
 /** The blank practice sheet keeps its text under this id; it is not a submission. */
 const BLANK_SHEET_ID = '__library_compose__';
-const OPEN = ['pending', 'in_progress'];
 
 /**
- * Text this browser still holds for assignments that are already handed in
- * (H99). Read-only: it never reopens the assignment.
+ * Text this browser still holds for assignments that are already handed in,
+ * or whose class was archived before that (H99, D-902). Read-only: it never reopens the assignment.
  */
 export function RetainedDrafts({ accountId, assignments, onEmptied }: {
   accountId: string;
@@ -27,9 +27,8 @@ export function RetainedDrafts({ accountId, assignments, onEmptied }: {
   const [, redraw] = useState(0);
   const byId = new Map(assignments.map((a) => [String(a.id), a]));
   const read = () => listLocalDrafts(tabStorage(), accountId).filter(({ assignmentId }) => {
-    if (assignmentId === BLANK_SHEET_ID || receiptStore()?.read(accountId, assignmentId)) return false;
-    const listed = byId.get(assignmentId);
-    return !listed || !OPEN.includes(listed.status);
+    if (assignmentId === BLANK_SHEET_ID) return false;
+    return showsRetainedDraft(byId.get(assignmentId), Boolean(receiptStore()?.read(accountId, assignmentId)));
   });
   const copies = read();
   if (!copies.length) return null;
@@ -44,7 +43,7 @@ export function RetainedDrafts({ accountId, assignments, onEmptied }: {
   return (
     <section ref={box} tabIndex={-1} aria-labelledby={id} className={styles.drafts}>
       <h2 id={id} className={styles.draftsTitle}>Bản viết dở chưa được nộp</h2>
-      <p className={styles.draftsHint}>Bài đã được nộp, nhưng máy này còn giữ đoạn chữ bên dưới. Hãy sao chép nếu bạn cần.</p>
+      <p className={styles.draftsHint}>{retainedDraftsHint(copies.some(({ assignmentId }) => isClosedByArchive(byId.get(assignmentId))))}</p>
       {copies.map(({ assignmentId, text }) => {
         const listed = byId.get(assignmentId);
         return (

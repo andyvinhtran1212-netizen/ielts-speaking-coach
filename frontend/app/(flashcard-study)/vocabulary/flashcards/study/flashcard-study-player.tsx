@@ -1,5 +1,6 @@
 'use client';
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
+import { InlineBold } from '@/components/learner/inline-bold';
 import { VocabularyAudioButton as AudioButton } from '@/components/vocabulary-audio-button';
 
 import { createPortal } from 'react-dom';
@@ -19,6 +20,7 @@ import {
   parseFlashcardStack,
 } from '@/lib/flashcard-study-model.mjs';
 import { learnerErrorMessage, SERVER_ERROR_COPY } from '@/lib/learner-error-message.mjs';
+import { sendWithDeadline } from '@/lib/send-with-deadline.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import type { DrillSaveFailure } from './flashcard-study-room';
@@ -457,10 +459,10 @@ export function FlashcardStudyPlayer() {
     setSaveError('');
     setSaveFailure(null);
     try {
-      const payload = await personalRequest(
+      const payload = await sendWithDeadline((signal) => personalRequest(
         expectedAccount,
         `/api/flashcards/${encodeURIComponent(expectedCardId)}/review`,
-        ownsMutation,
+        () => ownsMutation() && !signal.aborted,
         {
           method: 'POST',
           headers: {
@@ -471,9 +473,10 @@ export function FlashcardStudyPlayer() {
             rating: operation.rating,
             client_review_id: operation.clientId,
           }),
+          signal,
         },
         drill ? { noRedirect: ownsMutation, onUnauthorized: () => { if (ownsMutation()) setSession('expired'); } } : undefined,
-      );
+      ));
       const receipt = normalizeReviewReceipt(payload, expectedCardId);
       if (!receipt) throw new Error('Máy chủ chưa xác nhận bản ghi SRS hợp lệ.');
       if (!ownsMutation()) return;
@@ -591,7 +594,7 @@ export function FlashcardStudyPlayer() {
             </div>
           </header>
           <div className="av-modal-body">
-            <blockquote className="fcs-source-quote">{targetCard.context}</blockquote>
+            <blockquote className="fcs-source-quote"><InlineBold text={targetCard.context ?? ''} /></blockquote>
             <p className="fcs-source-note" id="fcs-source-note">{sourceCopy.note}</p>
           </div>
           <footer className="av-modal-footer">
@@ -765,7 +768,7 @@ export function FlashcardStudyPlayer() {
             {card.example && (
               <div className="fcs-example">
                 <div><span>Ví dụ</span>{publicMode && <AudioButton url={card.audioExample} say={card.example} label="Nghe câu ví dụ" />}</div>
-                <p>{card.example}</p>
+                <p><InlineBold text={card.example} /></p>
               </div>
             )}
             {!publicMode && !personalContent && <div className="fcs-callout fcs-callout--notice"><span>i</span><p>Chưa có định nghĩa chi tiết. Bạn vẫn có thể xem câu gốc để nhớ ngữ cảnh.</p></div>}
