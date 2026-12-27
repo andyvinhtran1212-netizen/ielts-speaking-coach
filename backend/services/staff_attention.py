@@ -66,9 +66,9 @@ from __future__ import annotations
 import logging
 import statistics
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
+from time import perf_counter
 from typing import Any, Callable, Optional
 
 from database import supabase_admin
@@ -134,6 +134,36 @@ def _unavailable_queue(**extra: Any) -> dict[str, Any]:
     return {"count": None, "oldest_at": None, "overdue": False, "error": False, "unavailable": True, **extra}
 
 
+class TimingLog:
+    """Thread-safe per-request names-and-numbers collector (no IDs or emails)."""
+
+    def __init__(self, origin_ts: Optional[float] = None) -> None:
+        self.origin_ts = perf_counter() if origin_ts is None else origin_ts
+        self._lock = threading.Lock()
+        self._values: dict[str, float] = {
+            "memo_wait": 0.0,
+            "n_people": 0.0,
+            "n_att_cw_items": 0.0,
+            "n_att_cw_unledgered": 0.0,
+            "n_att_cw_assignments": 0.0,
+            "n_due_cw_items": 0.0,
+            "n_due_cw_unledgered": 0.0,
+            "n_due_cw_assignments": 0.0,
+        }
+
+    def add(self, name: str, value: float) -> None:
+        with self._lock:
+            self._values[name] = self._values.get(name, 0.0) + max(float(value), 0.0)
+
+    def set(self, name: str, value: float) -> None:
+        with self._lock:
+            self._values[name] = max(float(value), 0.0)
+
+    def snapshot(self) -> dict[str, float]:
+        with self._lock:
+            return dict(self._values)
+
+
 class _Ctx:
     """One request. Shared reads are memoised so two rows never disagree.
 
@@ -150,12 +180,14 @@ class _Ctx:
     joins them in a fixed order."""
 
     def __init__(self, *, now: datetime, thresholds: Optional[dict[str, Optional[int]]],
-                 cohort_ids: Optional[frozenset[str]], viewer_id: Optional[str], hide_test: bool):
+                 cohort_ids: Optional[frozenset[str]], viewer_id: Optional[str], hide_test: bool,
+                 timings: Optional[TimingLog] = None):
         self.now = now
         self.thresholds = thresholds
         self.cohort_ids = cohort_ids
         self.viewer_id = viewer_id
         self.hide_test = hide_test
+        self.timings = timings
         self._failed: list[str] = []
         self._local = threading.local()
         self._memo: dict[str, tuple[Any, Exception | None]] = {}
@@ -176,14 +208,32 @@ class _Ctx:
 
     def memo(self, key: str, fn: Callable[[], Any]) -> Any:
         with self._memo_guard:
+            if key in self._memo:
+                value, error = self._memo[key]
+                if error is not None:
+                    raise error
+                return value
             lock = self._memo_locks.setdefault(key, threading.Lock())
-        with lock:
-            if key not in self._memo:
-                try:
-                    self._memo[key] = (fn(), None)
-                except Exception as exc:  # noqa: BLE001 - kept, then raised to every caller
-                    self._memo[key] = (None, exc)
-            value, error = self._memo[key]
+        wait_start = perf_counter()
+        lock.acquire()
+        try:
+            if self.timings is not None:
+                self.timings.add("memo_wait", (perf_counter() - wait_start) * 1000.0)
+            with self._memo_guard:
+                if key in self._memo:
+                    value, error = self._memo[key]
+                    if error is not None:
+                        raise error
+                    return value
+            try:
+                outcome: tuple[Any, Exception | None] = (fn(), None)
+            except Exception as exc:  # noqa: BLE001 - kept, then raised to every caller
+                outcome = (None, exc)
+            with self._memo_guard:
+                self._memo[key] = outcome
+            value, error = outcome
+        finally:
+            lock.release()
         if error is not None:
             raise error
         return value
@@ -436,7 +486,10 @@ def _past_due_work(ctx: _Ctx) -> dict[str, list[dict]]:
                                          .select("id, assignment_id, student_id").in_("assignment_id", c).order("id")):
                 if item.get("student_id"):
                     students.add(str(item["student_id"]))
-        work = learner_attention.class_work(sorted(students), ctx.now, ctx.cohort_ids) if students else {}
+        work = learner_attention.class_work(
+            sorted(students), ctx.now, ctx.cohort_ids,
+            timings=ctx.timings, metric_prefix="due_cw",
+        ) if students else {}
         out: dict[str, list[dict]] = {}
         for rows in work.values():
             for row in rows:
@@ -543,14 +596,24 @@ def classes_week(ctx: _Ctx) -> list[dict[str, Any]]:
 
 def _people(ctx: _Ctx) -> list[directory.Person]:
     def read() -> list[directory.Person]:
-        people = [p for p in directory.load_people(hide_test=ctx.hide_test)
-                  if not (p.student and p.student.get("archived_at"))]
+        start = perf_counter()
+        try:
+            raw_people = directory.load_people(hide_test=ctx.hide_test)
+        finally:
+            if ctx.timings is not None:
+                ctx.timings.add("sub_people", (perf_counter() - start) * 1000.0)
+        people = [p for p in raw_people if not (p.student and p.student.get("archived_at"))]
         if ctx.cohort_ids is None:
+            if ctx.timings is not None:
+                ctx.timings.set("n_people", len(people))
             return people
         members = {str(m["student_id"]) for m in
                    (active_memberships_for_cohorts(supabase_admin, sorted(ctx.cohort_ids)) if ctx.cohort_ids else [])
                    if m.get("student_id")}
-        return [p for p in people if p.student_id in members]
+        scoped = [p for p in people if p.student_id in members]
+        if ctx.timings is not None:
+            ctx.timings.set("n_people", len(scoped))
+        return scoped
     return ctx.memo("people", read)
 
 
@@ -560,13 +623,20 @@ def _attention(ctx: _Ctx) -> learner_attention.AttentionResult:
         sids = [p.student_id for p in people if p.student_id]
         history: Any
         try:
-            history = learner_attention.assignment_history(sids, ctx.now, ctx.cohort_ids) if sids else {}
+            history = (
+                learner_attention.assignment_history(
+                    sids, ctx.now, ctx.cohort_ids,
+                    timings=ctx.timings, metric_prefix="att_cw",
+                )
+                if sids else {}
+            )
         except Exception as exc:
             logger.warning("staff_attention: block=assignment_history failed (%s)", type(exc).__name__)
             history = None
         return learner_attention.compute([p.attention_input() for p in people], ctx.thresholds,
                                          now=ctx.now, history=history, hide_test=ctx.hide_test,
-                                         include_band_drop=(ctx.cohort_ids is None))
+                                         include_band_drop=(ctx.cohort_ids is None),
+                                         timings=ctx.timings)
     return ctx.memo("attention", read)
 
 
@@ -581,7 +651,15 @@ def attention_learners(ctx: _Ctx) -> Optional[list[dict[str, Any]]]:
     people = [p for p in _people(ctx) if result.reasons.get(p.ref)]
     people.sort(key=lambda p: (-len(result.reasons[p.ref]), directory.sort_key(p)))
     top = people[:ATTENTION_LIMIT]
-    cohorts = directory.cohorts_of(top) if top else {}
+    if top:
+        start = perf_counter()
+        try:
+            cohorts = directory.cohorts_of(top)
+        finally:
+            if ctx.timings is not None:
+                ctx.timings.add("sub_cohorts_of", (perf_counter() - start) * 1000.0)
+    else:
+        cohorts = {}
     out = []
     for p in top:
         mine = [c for c in cohorts.get(p.student_id or "", [])
@@ -700,29 +778,38 @@ MAX_WORKERS = 6
 
 
 def _attempt(ctx: _Ctx, name: str, fn: Callable[[], Any], on_error: Any) -> Any:
+    metric_name = name.replace(".", "_")
+    start = perf_counter()
+    if ctx.timings is not None:
+        ctx.timings.set(f"s_{metric_name}", (start - ctx.timings.origin_ts) * 1000.0)
     try:
         return fn()
     except Exception as exc:
         logger.warning("staff_attention: block=%s failed (%s)", name, type(exc).__name__)
         ctx.failed.append(name)
         return on_error
+    finally:
+        if ctx.timings is not None:
+            ctx.timings.set(f"b_{metric_name}", (perf_counter() - start) * 1000.0)
 
 
 def _run_block(ctx: _Ctx, name: str, fn: Callable[[], Any], on_error: Any) -> tuple[Any, list[str], int]:
     """One block on the current thread: its value, the source names it
     failed (its own list, never shared) and how long it took in ms."""
     ctx._local.failed = []
-    started = time.perf_counter()
+    started = perf_counter()
     try:
         value = _attempt(ctx, name, fn, on_error)
-        return value, ctx._local.failed, round((time.perf_counter() - started) * 1000)
+        return value, ctx._local.failed, round((perf_counter() - started) * 1000)
     finally:
         ctx._local.failed = None
 
 
 def build(*, cohort_ids: Optional[frozenset[str]], viewer_id: Optional[str], hide_test: bool,
           thresholds: Optional[dict[str, Optional[int]]], now: Optional[datetime] = None,
-          timings: dict[str, int] | None = None, max_workers: int = MAX_WORKERS) -> dict[str, Any]:
+          timings: TimingLog | dict[str, int] | None = None,
+          block_ms: dict[str, int] | None = None,
+          max_workers: int = MAX_WORKERS) -> dict[str, Any]:
     """``cohort_ids`` None: the admin body. Otherwise the teacher body for
     those classes, and ``viewer_id`` is the teacher (for the essays they can
     open). ``thresholds`` None: they could not be read, so nothing is marked
@@ -733,10 +820,17 @@ def build(*, cohort_ids: Optional[frozenset[str]], viewer_id: Optional[str], hid
     locked memo. ``sources_failed`` keeps one fixed order (thresholds, the
     rows in ``QUEUE_ORDER``, ``classes_week``, ``attention_learners``, then
     ``ops_week``) whatever finishes first, so ``max_workers=1`` gives the
-    same body. ``timings``, when given, receives each block's ms (block names
-    only, for the route's log line)."""
+    same body.
+
+    Item 468 PR A: ``timings``, when a :class:`TimingLog`, collects per-block
+    start/duration metrics, memo lock wait, sub-stages, and row counts (names
+    and numbers only). A plain ``dict`` passed as ``timings`` (or ``block_ms``)
+    receives each block's rounded integer ms."""
+    build_start = perf_counter()
+    timing_log = timings if isinstance(timings, TimingLog) else None
+    ms_out = block_ms if block_ms is not None else (timings if isinstance(timings, dict) else None)
     ctx = _Ctx(now=now or datetime.now(timezone.utc), thresholds=thresholds, cohort_ids=cohort_ids,
-               viewer_id=viewer_id, hide_test=hide_test)
+               viewer_id=viewer_id, hide_test=hide_test, timings=timing_log)
     failed: list[str] = ["thresholds"] if thresholds is None else []
     admin = cohort_ids is None
 
@@ -766,8 +860,8 @@ def build(*, cohort_ids: Optional[frozenset[str]], viewer_id: Optional[str], hid
             value, block_failed, ms = future.result()
             results[name] = value
             failed.extend(block_failed)
-            if timings is not None:
-                timings[name] = ms
+            if ms_out is not None:
+                ms_out[name] = ms
 
     for key, row in queues.items():
         if row is None:
@@ -785,4 +879,6 @@ def build(*, cohort_ids: Optional[frozenset[str]], viewer_id: Optional[str], hid
         }
     out["sources_failed"] = list(dict.fromkeys(failed))
     out["generated_at"] = ctx.now
+    if timing_log is not None:
+        timing_log.set("build_ms", (perf_counter() - build_start) * 1000.0)
     return out

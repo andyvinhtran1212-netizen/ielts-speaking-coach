@@ -1,4 +1,5 @@
 import { normalizeWritingQueueContext, writingNavigationHref, writingQueueSearch } from './admin-writing-navigation-model.mjs';
+import { foldVietnamese } from './vi-fold.mjs';
 
 export { writingQueueSearch };
 
@@ -62,15 +63,18 @@ export function writingQueueApiPath(filters) {
 
 export function legacyWritingQueuePage(raw, query, now = Date.now()) {
   if (!Array.isArray(raw)) return null;
-  const needle = stringOf(query?.get('q')).slice(0, 100).toLocaleLowerCase();
+  const rawQuery = stringOf(query?.get('q')).slice(0, 100);
+  const needleFold = foldVietnamese(rawQuery);
+  const needleRaw = rawQuery.toLocaleLowerCase();
   const overdue = query?.get('overdue') === 'true';
   const limit = Math.min(100, Math.max(1, Number(query?.get('limit')) || 25));
   const offset = Math.max(0, Number(query?.get('offset')) || 0);
   const matching = raw.filter((row) => {
     if (!row || typeof row !== 'object') return false;
-    if (needle && ![row.student_full_name, row.student_code]
-      .some((field) => stringOf(field).toLocaleLowerCase().includes(needle))
-      && stringOf(row.student_id).toLocaleLowerCase() !== needle) return false;
+    if ((needleFold || needleRaw)
+      && !(needleFold && [row.student_full_name, row.student_code]
+        .some((field) => foldVietnamese(field).includes(needleFold)))
+      && stringOf(row.student_id).toLocaleLowerCase() !== needleRaw) return false;
     return !overdue || isWritingEssayOverdue(row, now);
   }).sort((left, right) => {
     const leftCreated = stringOf(left.created_at);

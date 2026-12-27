@@ -73,3 +73,22 @@ it('maps role="user" to "Học viên" alongside student, instructor, admin, and 
   const nullRow = screen.getByText('Chưa gán').closest('tr')!;
   expect(nullRow.querySelector('.adm-chip')?.textContent).toBe('Chưa rõ vai trò');
 });
+
+it('#162 labels Speaking last-session column as "Phiên nói gần nhất" on desktop and mobile', async () => {
+  nav.params = new URLSearchParams('code_id=code-1');
+  setApiGet(async () => ({
+    code: { id: 'code-1', code: 'COURSE-1', session_limit: 20, code_type: 'direct', cohort_id: null },
+    assigned_users: [
+      { user_id: 'u-1', name: 'Trần An', email: 'an@example.test', role: 'student', sessions: 2, last_active: '2026-12-10T08:00:00Z', ai_cost_usd: 0.1 },
+    ],
+    aggregate: { assigned_user_count: 1, total_sessions: 2, total_ai_cost_usd: 0.1 },
+  }));
+
+  render(<AdminUsage />);
+  const header = await screen.findByRole('columnheader', { name: 'Phiên nói gần nhất' });
+  expect(header.getAttribute('title')).toBe('Tính lúc bắt đầu phiên, kể cả phiên chưa xong');
+  const cell = screen.getByText('Trần An').closest('tr')!.querySelector('td[data-label="Phiên nói gần nhất"]');
+  expect(cell).not.toBeNull();
+  expect(cell?.querySelector('.aus-mobile-label')?.textContent).toBe('Phiên nói gần nhất');
+  expect(screen.queryByRole('columnheader', { name: 'Hoạt động gần nhất' })).toBeNull();
+});

@@ -20,6 +20,7 @@ from tests._route_inventory import iter_app_routes
 import asyncio
 import copy
 import inspect
+import logging
 import uuid
 
 import pytest
@@ -277,13 +278,64 @@ def test_the_save_verb_passes_the_cors_preflight():
     assert verbs <= set(app_main._CORS_METHODS) and "PATCH" in verbs and "PUT" not in verbs
 
 
-def test_note_bodies_are_never_logged():
-    src = inspect.getsource(RN)
-    assert "logger" not in src and "logging" not in src and "print(" not in src
-    # The service logs only the exception type of a failed flag read.
-    calls = [line.strip() for line in inspect.getsource(svc).splitlines() if "logger." in line]
-    assert calls == ['logger.warning("[review_notes] my_flagged_q_nums read failed: %s", type(exc).__name__)']
-    assert "print(" not in inspect.getsource(svc)
+@pytest.mark.parametrize("scenario", ["normal", "missing_table", "other_db_error"])
+def test_note_bodies_are_never_logged(db, monkeypatch, caplog, capsys, scenario):
+    sentinel = "PRIVATE-REVIEW-NOTE-SENTINEL-9f3a7c"
+    monkeypatch.setattr(RN, "_missing_table_warned", False)
+
+    if scenario != "normal":
+        orig_table = db.table
+
+        def failing_table(name):
+            if name == "review_notes":
+                if scenario == "missing_table":
+                    raise _missing_table_error()
+                raise RuntimeError(f"db error echoing {sentinel}")
+            return orig_table(name)
+
+        db.table = failing_table
+
+    with caplog.at_level(logging.DEBUG):
+        if scenario == "normal":
+            saved = _put(q_num=3, body=sentinel)
+            assert saved["body"] == sentinel
+            listed = _get()
+            assert [n["body"] for n in listed["notes"]] == [sentinel]
+        elif scenario == "missing_table":
+            assert _get() == {"notes": [], "available": False}
+            with pytest.raises(HTTPException) as exc:
+                _put(q_num=3, body=sentinel)
+            assert exc.value.status_code == 409
+        else:
+            with pytest.raises(RuntimeError):
+                _get()
+            with pytest.raises(RuntimeError):
+                _put(q_num=3, body=sentinel)
+
+    captured = capsys.readouterr()
+    for text in (caplog.text, captured.out, captured.err):
+        assert sentinel not in text
+    for rec in caplog.records:
+        assert sentinel not in rec.getMessage()
+        assert sentinel not in repr(rec.args)
+
+
+def test_my_flagged_q_nums_read_failure_logs_only_exception_type(caplog, capsys):
+    secret = "FLAG-READ-SECRET-SENTINEL-8b2d4e"
+
+    class _Broken:
+        def table(self, _name):
+            raise RuntimeError(f"db down: {secret}")
+
+    with caplog.at_level(logging.DEBUG):
+        assert svc.my_flagged_q_nums(_Broken(), attempt_id=A1, user_id=USER) == []
+
+    captured = capsys.readouterr()
+    assert len(caplog.records) == 1
+    assert caplog.records[0].getMessage() == "[review_notes] my_flagged_q_nums read failed: RuntimeError"
+    assert secret not in caplog.text
+    assert secret not in captured.out
+    assert secret not in captured.err
 
 
 # ── flag once per (attempt, question, sender) ─────────────────────────────
@@ -401,12 +453,119 @@ def test_review_notes_responses_are_private_and_the_payload_is_bounded(db, monke
         app.dependency_overrides.pop(require_active_learner, None)
 
 
-def test_both_review_routes_return_my_flagged_q_nums():
-    import routers.listening as L
-    import routers.reading_student as R
+def test_both_review_routes_return_my_flagged_q_nums(monkeypatch):
+    import asyncio
+    import uuid
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
     from models.listening_programmes import ListeningAttemptReviewResponse
-    for fn in (L.get_listening_test_attempt_review, R.review_reading_test_attempt):
-        src = inspect.getsource(fn)
-        assert 'review["my_flagged_q_nums"] = await asyncio.to_thread(' in src, fn.__name__
-        assert "my_flagged_q_nums, supabase_admin, attempt_id=attempt_id" in src, fn.__name__
+    from routers.listening import attempts as L_attempts
+    import routers.reading_student as R
+    from services import review_notes as rn
+
+    aid = uuid.UUID("70820000-0000-4000-8000-000000000099")
+    uid = "user-rn-708"
+    called_skills: list[tuple[str, str | None]] = []
+
+    def _fake_flagged(_db, *, attempt_id, user_id=None, anon_id=None):
+        called_skills.append((str(attempt_id), user_id))
+        return [4, 12]
+
+    monkeypatch.setattr(rn, "my_flagged_q_nums", _fake_flagged)
+
+    # Listening review route (real handler -> off-loop _sync)
+    monkeypatch.setattr(L_attempts, "_require_auth", AsyncMock(return_value={"id": uid}))
+    monkeypatch.setattr(L_attempts, "_is_admin", AsyncMock(return_value=False))
+    monkeypatch.setattr(
+        L_attempts, "_listening_review_gate",
+        lambda *_a, **_k: ({"id": str(aid), "user_id": uid, "status": "submitted", "scoring_policy": "diagnostic"}, False),
+    )
+    monkeypatch.setattr(
+        L_attempts, "_assemble_listening_review",
+        lambda *_a, **_k: {"scoring_policy": "diagnostic", "questions": []},
+    )
+    lis_out = asyncio.run(L_attempts.get_listening_test_attempt_review(aid, authorization="Bearer t"))
+    assert lis_out["my_flagged_q_nums"] == [4, 12]
+
+    # Reading review route (real handler)
+    from services import mock_correction_service
+    monkeypatch.setattr(R, "_optional_auth", AsyncMock(return_value={"id": uid}))
+    monkeypatch.setattr(R, "_is_admin", AsyncMock(return_value=False))
+    monkeypatch.setattr(R, "_fetch_attempt_owned", lambda *_a, **_k: {"id": str(aid), "user_id": uid, "status": "submitted", "grading_details": []})
+    monkeypatch.setattr(mock_correction_service, "capture_required_envelope", lambda *_a, **_k: False)
+    monkeypatch.setattr(R, "_assemble_reading_review", lambda *_a, **_k: {"questions": []})
+    monkeypatch.setattr(R, "supabase_admin", SimpleNamespace())
+    rdg_out = asyncio.run(R.review_reading_test_attempt(str(aid), authorization="Bearer t", x_reading_anon=None))
+    assert rdg_out["my_flagged_q_nums"] == [4, 12]
+
+    assert called_skills == [(str(aid), uid), (str(aid), uid)]
     assert ListeningAttemptReviewResponse().my_flagged_q_nums == []
+
+
+# ── REVIEW-NOTES-UNAVAILABLE-1 (#106 / D-464) ─────────────────────────────
+
+
+def _missing_table_error():
+    return RuntimeError("Could not find the table 'public.review_notes' in the schema cache (PGRST205)")
+
+
+def test_missing_review_notes_table_returns_unavailable_warns_once_and_skips_error_logs(db, monkeypatch):
+    from unittest.mock import MagicMock
+    import main as app_main
+
+    monkeypatch.setattr(RN, "_missing_table_warned", False)
+    warn_spy = MagicMock()
+    err_log_spy = MagicMock()
+    monkeypatch.setattr(RN.logger, "warning", warn_spy)
+    monkeypatch.setattr(app_main, "_insert_error_log_safely", err_log_spy)
+
+    orig_table = db.table
+
+    def failing_table(name):
+        if name == "review_notes":
+            raise _missing_table_error()
+        return orig_table(name)
+
+    db.table = failing_table
+
+    assert _get() == {"notes": [], "available": False}
+    with pytest.raises(HTTPException) as exc:
+        _put(q_num=3, body="note")
+    assert exc.value.status_code == 409
+    assert exc.value.detail == {"error": "review_notes_unavailable"}
+    assert exc.value.headers == {"Cache-Control": "private, no-store"}
+
+    # Warned strictly once across both GET and PATCH requests; error_logs untouched.
+    assert warn_spy.call_count == 1
+    assert warn_spy.call_args[0] == ("[review-notes] table missing (mig 421 not applied?)",)
+    assert err_log_spy.call_count == 0
+
+    # Ownership check still runs BEFORE hitting review_notes when table is missing.
+    with pytest.raises(HTTPException) as exc_other:
+        _get(attempt_id=A_OTHER)
+    assert exc_other.value.status_code == 403
+    with pytest.raises(HTTPException) as exc_unknown:
+        _get(attempt_id=str(uuid.uuid4()))
+    assert exc_unknown.value.status_code == 404
+
+
+def test_non_missing_table_error_still_raises_500(db, monkeypatch):
+    monkeypatch.setattr(RN, "_missing_table_warned", False)
+    orig_table = db.table
+
+    def boom_table(name):
+        if name == "review_notes":
+            raise RuntimeError("connection reset")
+        return orig_table(name)
+
+    db.table = boom_table
+
+    with pytest.raises(RuntimeError, match="connection reset"):
+        _get()
+    with pytest.raises(RuntimeError, match="connection reset"):
+        _put(q_num=3, body="note")
+
+
+def test_present_review_notes_table_returns_available_true(db):
+    assert _get() == {"notes": [], "available": True}

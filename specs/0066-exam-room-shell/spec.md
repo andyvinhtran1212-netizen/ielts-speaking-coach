@@ -173,7 +173,7 @@ trên `staging` @ `cc6dd4c8` (23/11/2026):
   thử lại", kèm "Retry"/"Thử lưu lại" khi hết lượt thử tự động. Giờ là lần lưu
   thành công gần nhất theo giờ máy.
 - **FR-014:** Mất mạng (sự kiện `offline` hoặc một lần lưu thất bại vì mạng): dải
-  trên cùng không che ô làm bài, "Connection lost. Your work was saved up to
+  nằm ngay trên thanh dưới của phòng thi, không che ô làm bài và không đẩy đề, "Connection lost. Your work was saved up to
   [HH:MM]…" (test) hoặc "Mất kết nối mạng. Bài của bạn đã lưu tới [HH:MM]…" (luyện).
   Nút nộp tay đổi thành "Waiting for connection"/"Chờ kết nối", bị khoá có lý do
   bằng chữ. Khoá này chỉ áp cho nút nộp tay; đồng hồ về 0 khi đang offline vẫn nộp tự
@@ -311,6 +311,8 @@ trên `staging` @ `cc6dd4c8` (23/11/2026):
   ngày), `exam-room:local-copy:{surface}:{ownerKey}:{attemptKey}`, khoá Web Locks `exam-room:{surface}:{attemptKey}`, mã ghi dự phòng `exam-room:writer:{surface}:{attemptKey}`, BroadcastChannel
   `aver-exam-room`. Mọi đọc/ghi bọc `try/catch`; bộ nhớ không dùng được thì khung vẫn
   chạy, không chặn làm bài. Bản sao tại máy không bao giờ tự ghi đè bản trên server.
+  Riêng phòng Reading giữ tô chữ (`reading-hl:{attemptId}`) và ghi chú (`reading-notes:{attemptId}`)
+  trong `sessionStorage`: còn khi tải lại trong phiên, xoá khi nộp (D-242, D-660).
 - **FR-033:** Sự kiện qua `POST /api/analytics/events` hiện có (tên khớp
   `^[a-zA-Z0-9_.:-]+$`, tối đa 64 ký tự, đã kiểm `backend/routers/analytics.py`):
   `exam_room_submit_dialog_opened` `{surface, unanswered}`,

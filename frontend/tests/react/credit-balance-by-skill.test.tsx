@@ -62,7 +62,7 @@ describe('CREDIT-BALANCE-BY-SKILL-1 (D-311)', () => {
         resume: [],
         starter: null,
         suggestions: [],
-        catalog: [],
+        catalog: [{ group: 'task2', label: 'Task 2', count: 3, done: null, href: '/writing/dashboard?tab=prompt-bank' }],
         catalog_href: '/writing/dashboard?view=all&tab=prompt-bank',
         history: [],
         history_href: '/writing/dashboard?view=all',

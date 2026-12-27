@@ -20,6 +20,7 @@ import { SpeakingRepeatedPhrasesCard } from '@/components/learner/speaking-repea
 import { SpeakingShortAnswersCard } from '@/components/learner/speaking-short-answers-card';
 
 import { MicCheck } from '@/components/learner/mic-check';
+import { FullTestCreditNotice } from '@/components/learner/full-test-credit-notice';
 import { SpeakingFullTestGate } from './speaking-full-test-gate';
 
 export function SpeakingShell() {
@@ -657,6 +658,7 @@ export function SpeakingShell() {
             </ul>
             <MicCheck />
             <p id="ft-error" className="tab-error mb-3"></p>
+            <FullTestCreditNotice />
             <button id="ft-start" className="btn-fulltest w-full rounded-2xl py-4 font-bold text-base tracking-wide">
               🏆 Bắt đầu Thi thử Speaking 3 Part (AI chấm)
             </button>

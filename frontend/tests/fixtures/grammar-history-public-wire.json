@@ -100,13 +100,13 @@
             "questions": [
               {
                 "qid": "ps_vspc_a1",
-                "prompt": "Đúng hay Sai: 'I'm loving this holiday!' có thể diễn tả trải nghiệm đang rất thích thú, dù 'love' thường được xếp là stative verb.",
+                "prompt": "Đúng hay Sai: invented statement about the present tense.",
                 "hint": "",
                 "skill": "error_id",
                 "type": "boolean",
                 "your_answer": "Sai",
                 "correct_answer": "Đúng",
-                "explain": "ĐÚNG — Present Simple thường dùng cho sở thích ổn định ('I love this song'), còn 'I'm loving this holiday!' nhấn mạnh trải nghiệm rất thích thú hiện tại, nhất là trong văn phong thân mật. Không cấm continuous chỉ dựa vào nhãn stative.",
+                "explain": "Invented explanation for this statement.",
                 "article_url": "/grammar/tenses/present-simple",
                 "wrong_times": 1,
                 "last_wrong_at": "2026-10-01T03:36:06.203775+00:00"
@@ -127,13 +127,13 @@
             "questions": [
               {
                 "qid": "ps_vspc_a1",
-                "prompt": "Đúng hay Sai: 'I'm loving this holiday!' có thể diễn tả trải nghiệm đang rất thích thú, dù 'love' thường được xếp là stative verb.",
+                "prompt": "Đúng hay Sai: invented statement about the present tense.",
                 "hint": "",
                 "skill": "error_id",
                 "type": "boolean",
                 "your_answer": "Đúng",
                 "correct_answer": "Sai",
-                "explain": "ĐÚNG — Present Simple thường dùng cho sở thích ổn định ('I love this song'), còn 'I'm loving this holiday!' nhấn mạnh trải nghiệm rất thích thú hiện tại, nhất là trong văn phong thân mật. Không cấm continuous chỉ dựa vào nhãn stative.",
+                "explain": "Invented explanation for this statement.",
                 "article_url": "/grammar/tenses/present-simple",
                 "wrong_times": 1,
                 "last_wrong_at": "2026-10-01T03:36:05.993568+00:00"

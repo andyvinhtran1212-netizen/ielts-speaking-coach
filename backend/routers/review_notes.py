@@ -21,6 +21,7 @@ behind the activation gate like every learner route.
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Literal, Optional
 from uuid import UUID
 
@@ -31,11 +32,21 @@ from database import supabase_admin
 from routers.auth import get_supabase_user
 from routers.feedback import _fetch_owned_attempt
 from services import review_notes as notes
+from services.study_day import is_missing_relation_error
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["review-notes"])
 
 _NO_STORE = {"Cache-Control": "private, no-store"}
+_missing_table_warned = False
 Skill = Literal["listening", "reading"]
+
+
+def _warn_missing_table_once() -> None:
+    global _missing_table_warned
+    if not _missing_table_warned:
+        _missing_table_warned = True
+        logger.warning("[review-notes] table missing (mig 421 not applied?)")
 
 
 class ReviewNoteOut(BaseModel):
@@ -46,6 +57,7 @@ class ReviewNoteOut(BaseModel):
 
 class ReviewNotesOut(BaseModel):
     notes: list[ReviewNoteOut]
+    available: bool = True
 
 
 class ReviewNoteIn(BaseModel):
@@ -83,8 +95,15 @@ def _owned_attempt(skill: str, attempt_id: str, user: dict) -> dict:
 
 def _list(skill: str, attempt_id: str, user: dict) -> dict:
     attempt = _owned_attempt(skill, attempt_id, user)
-    return {"notes": notes.list_notes(supabase_admin, user_id=user["id"], skill=skill,
-                                      test_uuid=attempt["test_id"])}
+    try:
+        rows = notes.list_notes(supabase_admin, user_id=user["id"], skill=skill,
+                                test_uuid=attempt["test_id"])
+    except Exception as exc:
+        if is_missing_relation_error(exc):
+            _warn_missing_table_once()
+            return {"notes": [], "available": False}
+        raise
+    return {"notes": rows, "available": True}
 
 
 def _save(body: ReviewNoteIn, user: dict) -> dict:
@@ -100,6 +119,12 @@ def _save(body: ReviewNoteIn, user: dict) -> dict:
         raise HTTPException(422, {"error": "q_num_invalid",
                                   "message": "Câu này không có trong đề."},
                             headers=_NO_STORE) from None
+    except Exception as exc:
+        if is_missing_relation_error(exc):
+            _warn_missing_table_once()
+            raise HTTPException(409, {"error": "review_notes_unavailable"},
+                                headers=_NO_STORE) from None
+        raise
 
 
 @router.get("/review-notes", response_model=ReviewNotesOut)

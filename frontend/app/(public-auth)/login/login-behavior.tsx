@@ -13,6 +13,7 @@ import {
   isSignedOutSession,
   rememberSignedOutSession,
 } from '@/lib/auth/sign-out-state.mjs';
+import { clearForeignDrafts } from '@/lib/advanced-vocab-local-draft.mjs';
 import { clearForeignLocalDrafts } from '@/lib/writing-local-draft.mjs';
 import {
   activationErrorMessage,
@@ -147,6 +148,7 @@ function forgetLoginNext() {
 async function discardSignedOutSession(client: SupabaseClient) {
   try { await client.auth.signOut(); } catch { /* purged below */ }
   clearPersistedAuthSession();
+  clearWritingLocalDrafts();
   forgetSignedOutSession();
 }
 
@@ -215,6 +217,7 @@ export function LoginBehavior({
   const applyProfile = useCallback((profile: LoginProfile) => {
     if (profile.id) {
       try { clearForeignLocalDrafts(window.sessionStorage, profile.id); } catch { /* login must proceed */ }
+      try { clearForeignDrafts(window.localStorage, profile.id); } catch { /* login must proceed */ }
     }
     if (profile.suspended) {
       setBusyMessage('');
