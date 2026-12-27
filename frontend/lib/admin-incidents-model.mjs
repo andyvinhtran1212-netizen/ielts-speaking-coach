@@ -140,6 +140,16 @@ export function bulkResultText(action, out) {
   if (gone) parts.push(`${gone} nhóm không còn.`);
   if (failed) parts.push(`${failed} nhóm chưa ghi được; thử lại sau ít phút.`);
   if (refused) parts.push(`${refused} nhóm chưa đổi: đã có ghi nhận mới hoặc không còn; tải lại để xem.`);
-  if (out?.dismiss_failed?.length) parts.push('Một số dòng lỗi cũ chưa được đánh dấu; nhóm vẫn đã xử lý.');
+  if (out?.dismiss_failed?.length) parts.push('Một số dòng lỗi cũ chưa được đánh dấu.');
   return parts.join(' ');
+}
+
+/** Groups whose old rows failed to be marked during close; retry sends no note. */
+export function retryDismissGroups(action, groups, dismissFailed) {
+  if (action !== 'resolve' && action !== 'ignore') return [];
+  const failed = new Set(Array.isArray(dismissFailed) ? dismissFailed : []);
+  if (!failed.size) return [];
+  return (Array.isArray(groups) ? groups : []).filter(
+    (g) => (g.source === 'errors' || g.source === 'feedback') && failed.has(g.fingerprint),
+  );
 }
