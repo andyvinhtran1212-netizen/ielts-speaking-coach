@@ -549,6 +549,28 @@ def save_speaking_assessment(review_id: UUID, admin_id: UUID, payload: dict) -> 
     return {"review_id": str(review_id), "overall": overall}
 
 
+def _numeric_bands_equal(before: Any, after: Any) -> bool:
+    """Compare two ``final_bands`` dicts numerically (incl. ``overall``); 7 == 7.0."""
+    if before is None or not isinstance(before, dict) or not before:
+        return False
+    if after is None or not isinstance(after, dict):
+        return False
+    keys = set(before.keys()) | set(after.keys())
+    for k in keys:
+        bv, av = before.get(k), after.get(k)
+        if bv is None and av is None:
+            continue
+        if bv is None or av is None:
+            return False
+        try:
+            if float(bv) != float(av):
+                return False
+        except (TypeError, ValueError):
+            if bv != av:
+                return False
+    return True
+
+
 def save_final_bands(
     review_id: UUID,
     admin_id: UUID,
@@ -556,6 +578,9 @@ def save_final_bands(
     examiner_comment_vi: Optional[str] = None,
     per_skill_notes: Optional[dict] = None,
     retest_flags: Optional[dict] = None,
+    *,
+    _skip_trace_write: bool = False,
+    _trace_state: Optional[dict] = None,
 ) -> dict:
     """Persist the admin's 4 skill bands + computed overall. Status → 'reviewed'.
 
@@ -576,6 +601,9 @@ def save_final_bands(
     review = get_review(review_id)
     if not review:
         raise NotFoundError(f"Review {review_id} not found")
+    # Mục 1201 / D-1563: snapshot `before` at start. Hai tab lưu sát nhau thì
+    # `before` có thể cũ — chấp nhận theo D-1563.
+    before_bands = review.get("final_bands")
     if review["status"] == "released":
         # Results are already published — a stale admin tab must not silently
         # rewrite the released bands (which would change what the student sees
@@ -664,21 +692,54 @@ def save_final_bands(
             f"Review {review_id} is in status={cur['status']!r}; "
             f"must be 'claimed' or 'reviewed' before saving final bands."
         )
-    # Sync the sitting-level needs_retest flag (mig 153) UP from the final
-    # per-skill decision — but only ever SET it true, never clear it here. The
-    # review form always posts a full retest_flags object (unchecked boxes =
-    # false), so clearing on "no skill flagged" would silently wipe an EARLIER
-    # early-toggle retake decision the admin never revoked. Clearing is the
-    # explicit /sittings/{id}/retest toggle's job alone.
-    if retest_flags is not None and any(update["retest_flags"].values()):
-        supabase_admin.table("mock_exam_sittings").update({
-            "needs_retest": True,
-        }).eq("id", str(response.data[0]["sitting_id"])).execute()
+    saved_row = response.data[0]
+    audit_logged = True
+    try:
+        # Sync the sitting-level needs_retest flag (mig 153) UP from the final
+        # per-skill decision — but only ever SET it true, never clear it here. The
+        # review form always posts a full retest_flags object (unchecked boxes =
+        # false), so clearing on "no skill flagged" would silently wipe an EARLIER
+        # early-toggle retake decision the admin never revoked. Clearing is the
+        # explicit /sittings/{id}/retest toggle's job alone.
+        if retest_flags is not None and any(update["retest_flags"].values()):
+            supabase_admin.table("mock_exam_sittings").update({
+                "needs_retest": True,
+            }).eq("id", str(saved_row["sitting_id"])).execute()
+    finally:
+        # Mục 1201 / D-1563: write trace even if needs_retest update fails after
+        # bands are already persisted. `after` comes from the DB-returned row.
+        after_bands = saved_row.get("final_bands")
+        if not _numeric_bands_equal(before_bands, after_bands):
+            if _skip_trace_write:
+                audit_logged = False
+                if _trace_state is not None:
+                    _trace_state["audit_logged"] = False
+                    _trace_state["timed_out"] = True
+            else:
+                from services import staff_action_trace
+
+                logged, timed_out = staff_action_trace.record_outcome(
+                    "mock_final_bands",
+                    str(admin_id),
+                    {
+                        "review_id": str(review_id),
+                        "sitting_id": str(saved_row["sitting_id"]),
+                        "before": before_bands,
+                        "after": after_bands,
+                    },
+                    db=supabase_admin,
+                )
+                audit_logged = logged
+                if _trace_state is not None:
+                    _trace_state["audit_logged"] = logged
+                    _trace_state["timed_out"] = timed_out
 
     logger.info(
         "[mock-review] saved final bands review=%s overall=%s", review_id, overall,
     )
-    return response.data[0]
+    if not audit_logged:
+        return {**saved_row, "audit_logged": False}
+    return saved_row
 
 
 _STATUS_VI = {
@@ -781,6 +842,8 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
     """
     saved: list = []
     skipped: list = []
+    audit_failed_count = 0
+    audit_timed_out = False
     for sid in sitting_ids:
         sid = str(sid)
         try:
@@ -812,8 +875,19 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
                               % ", ".join(s.capitalize() for s in forgotten),
                 })
                 continue
-            save_final_bands(review["id"], admin_id, bands)
+            trace_state: dict = {}
+            save_final_bands(
+                review["id"],
+                admin_id,
+                bands,
+                _skip_trace_write=audit_timed_out,
+                _trace_state=trace_state,
+            )
             saved.append(sid)
+            if trace_state.get("audit_logged") is False:
+                audit_failed_count += 1
+                if trace_state.get("timed_out"):
+                    audit_timed_out = True
         except PermissionError:
             skipped.append({
                 "sitting_id": sid,
@@ -828,7 +902,10 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
         "[mock-review] bulk save bands by=%s saved=%d skipped=%d",
         admin_id, len(saved), len(skipped),
     )
-    return {"saved": saved, "skipped": skipped}
+    out = {"saved": saved, "skipped": skipped}
+    if audit_failed_count > 0:
+        out["audit_failed_count"] = audit_failed_count
+    return out
 
 
 def bulk_release_sittings(
