@@ -69,10 +69,10 @@ export function normalizeCourse(value) {
 }
 
 // What each `degraded` name empties in the answer. Granted courses and the
-// server's choice come with the learner's own grants (`online`); the catalogue
-// leaves out the owned courses, which it cannot do when that read failed.
+// server's choice come with the learner's own grants (`online`). The catalogue is
+// a read of its own; `mergeCourse` leaves the owned courses out of it.
 const COURSE_PARTS = {
-  online: ['online', 'granted', 'selected', 'others'],
+  online: ['online', 'granted', 'selected'],
   other_products: ['others'],
   class: ['klass', 'hasClass'],
   assigned_open: ['assignedOpen'],
@@ -89,7 +89,7 @@ export function mergeCourse(shown, fresh) {
     for (const field of fields) merged[field] = shown[field];
     merged.degraded.delete(part);
   }
-  // A catalogue kept from a read that could not see the owned courses still lists them.
+  // A catalogue sent while the owned courses could not be read still lists them.
   merged.others = merged.others.filter(({ slug }) => !merged.online.some((row) => row.slug === slug));
   return merged;
 }

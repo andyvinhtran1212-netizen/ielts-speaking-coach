@@ -739,6 +739,20 @@ it('696: a catalogue kept from before the owned courses were read does not offer
   expect(within(group).getByText('Khoá G2 bán')).toBeTruthy();
 });
 
+it('696: a catalogue read again is kept when the owned courses fail on that read', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  mount(payload({ online: [online('G1')], selected: 'G1', degraded: ['class', 'other_products'] }));
+  await screen.findByText('Khoá G1');
+  const answer = hold(payload({ degraded: ['online'], other_products: [
+    { slug: 'g1', title: 'Khoá G1 bán', status: 'open' }, { slug: 'g2', title: 'Khoá G2 bán', status: 'open' }] }));
+  fireEvent.click(retryButton('Khoá của lớp'));
+  await answer();
+  const group = screen.getByRole('region', { name: 'Khoá online của bạn' });
+  expect(within(group).getByText('Khoá G1')).toBeTruthy();
+  expect(within(group).getByText('Khoá G2 bán')).toBeTruthy();
+  expect(within(group).queryByText('Khoá G1 bán')).toBeNull();
+});
+
 it('696: a failed retry keeps the page and the block, and says so', async () => {
   mount(payload({ online: [online('G1')], selected: 'G1', degraded: ['class'] }));
   await screen.findByText('Bài 1. Thì hiện tại');
