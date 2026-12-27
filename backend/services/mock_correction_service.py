@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import re
+import time
 from datetime import datetime, timezone
 from typing import Any, Iterable
 from uuid import uuid4
@@ -385,6 +386,38 @@ def _current_explanation_rows(
         return []
 
 
+def load_explanation_rows_with_retry(
+    skill: str,
+    test_id: str,
+    *,
+    db=None,
+    delays: tuple[float, ...] = (0.3, 1.0),
+    sleep=time.sleep,
+) -> list[dict]:
+    """Read current explanation rows with fail-closed retry (Mục 1191 · D-1552).
+
+    Runs synchronously inside a worker thread so retry sleeps never block the
+    event loop. Raises ``CorrectionError`` if every attempt fails.
+    """
+    last_exc: Exception | None = None
+    total = 1 + len(delays)
+    for idx in range(total):
+        try:
+            return _current_explanation_rows(
+                skill, test_id, db=db, tolerate_unavailable=False,
+            )
+        except CorrectionError as exc:
+            last_exc = exc
+            if idx < len(delays):
+                logger.warning(
+                    "[mock-correction] explanation lookup failed (attempt %d/%d) skill=%s test=%s; retrying",
+                    idx + 1, total, skill, test_id,
+                )
+                sleep(delays[idx])
+    assert last_exc is not None
+    raise last_exc
+
+
 def _capture_row(skill: str, attempt_id: str) -> dict | None:
     rows = (supabase_admin.table("mock_post_test_captures").select("*")
             .eq(_attempt_fk(skill), str(attempt_id)).limit(1).execute().data) or []
@@ -549,10 +582,16 @@ def attach_web_explanations(
     return public_access_metadata(access)
 
 
-def capture_required_envelope(skill: str, attempt: dict, grading: Iterable[dict]) -> dict | None:
+def capture_required_envelope(
+    skill: str,
+    attempt: dict,
+    grading: Iterable[dict],
+    *,
+    frozen_rows: list[dict] | None = None,
+) -> dict | None:
     if not attempt.get("user_id"):
         return None
-    rows = _current_explanation_rows(skill, attempt.get("test_id"))
+    rows = _current_explanation_rows(skill, attempt.get("test_id")) if frozen_rows is None else frozen_rows
     if not rows:
         return None
     policy = _effective_policy(skill, attempt)
@@ -621,15 +660,22 @@ def _build_observation_rows(
     return rows
 
 
-def finalize_item_observations(skill: str, attempt: dict, grading: Iterable[dict]) -> bool:
+def finalize_item_observations(
+    skill: str,
+    attempt: dict,
+    grading: Iterable[dict],
+    *,
+    frozen_rows: list[dict] | None = None,
+) -> bool:
     learner_id = attempt.get("user_id")
     if not learner_id:
         return False
     fk = _attempt_fk(skill)
     submitted_at = attempt.get("submitted_at") or _now_iso()
+    rows_src = _current_explanation_rows(skill, attempt.get("test_id")) if frozen_rows is None else frozen_rows
     object_ids = {
         row["question_number"]: row["object_id"]
-        for row in _current_explanation_rows(skill, attempt.get("test_id"))
+        for row in rows_src
     }
     rows = _build_observation_rows(
         skill, attempt, grading, object_ids=object_ids, submitted_at=submitted_at,

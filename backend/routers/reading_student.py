@@ -1651,7 +1651,7 @@ _REIMPORT_IN_PROGRESS_DETAIL = (
 )
 
 
-def _reading_answer_key_for_attempt(attempt: dict) -> list[dict]:
+def _reading_answer_key_for_attempt(attempt: dict, *, explanation_rows: list[dict] | None = None) -> list[dict]:
     """The answer key the final submit grades with (and recheck reuses).
 
     A frozen mock snapshot wins; otherwise the test's current question rows
@@ -1705,7 +1705,7 @@ def _reading_answer_key_for_attempt(attempt: dict) -> list[dict]:
         _fail_reimport_503("has l3_test passage(s) with 0 questions during submit")
     answer_key = grader.collect_answer_key(q_rows, passage_order_by_id)
     answer_key = mock_correction_service.apply_scoring_overrides(
-        "reading", test_uuid, answer_key
+        "reading", test_uuid, answer_key, frozen_rows=explanation_rows,
     )
     if not answer_key:
         _fail_reimport_503("yielded empty answer_key during submit")
@@ -1809,7 +1809,26 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
         raise HTTPException(422, "Time limit exceeded — attempt expired.")
 
     from services import mock_correction_service
-    answer_key = _reading_answer_key_for_attempt(attempt)
+    try:
+        explanation_rows = mock_correction_service.load_explanation_rows_with_retry(
+            "reading", test_uuid,
+        )
+    except mock_correction_service.CorrectionError:
+        if marking_snapshot is None:
+            logger.warning(
+                "submit: explanation lookup failed after retries test=%s (no snapshot) — returning 503",
+                test_uuid,
+            )
+            raise HTTPException(
+                status_code=503,
+                detail="Chưa nộp được bài. Câu trả lời vẫn còn, bạn bấm nộp lại.",
+            )
+        logger.warning(
+            "submit: explanation lookup failed after retries test=%s (has snapshot) — continuing without explanation rows",
+            test_uuid,
+        )
+        explanation_rows = []
+    answer_key = _reading_answer_key_for_attempt(attempt, explanation_rows=explanation_rows)
 
     # Sprint 20.9 D3 — gather authoritative answers from reading_attempt_answers
     # (where PATCH /answers has been atomically upserting per (attempt, q_num)
@@ -1877,7 +1896,7 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
         "submitted_at": submitted_at,
     }
     performance_finalized = mock_correction_service.finalize_item_observations(
-        "reading", submitted_attempt, result["per_question"]
+        "reading", submitted_attempt, result["per_question"], frozen_rows=explanation_rows,
     )
     # Sealed 4-skill mock: this attempt belongs to a sitting whose scores are
     # withheld until an admin releases results. We STILL grade + persist above
@@ -1889,14 +1908,14 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
         if mock_exam_service.is_sealed(sitting_id):
             receipt = {"received": True, "sitting_id": sitting_id, "sealed": True}
             capture = mock_correction_service.capture_required_envelope(
-                "reading", submitted_attempt, result["per_question"]
+                "reading", submitted_attempt, result["per_question"], frozen_rows=explanation_rows,
             )
             if capture:
                 receipt.update(capture)
             return receipt
 
     capture = mock_correction_service.capture_required_envelope(
-        "reading", submitted_attempt, result["per_question"]
+        "reading", submitted_attempt, result["per_question"], frozen_rows=explanation_rows,
     )
     if capture:
         capture["performance_finalized"] = performance_finalized
