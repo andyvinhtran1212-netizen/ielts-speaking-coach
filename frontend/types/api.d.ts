@@ -15709,6 +15709,8 @@ export interface components {
             assigned_users?: components["schemas"]["AccessCodeAssignedUser"][];
             /** Cohort Name */
             cohort_name?: string | null;
+            /** Cohort Lookup Failed */
+            cohort_lookup_failed?: boolean | null;
             /** Association Lookup Failed */
             association_lookup_failed?: boolean | null;
         };
@@ -15721,7 +15723,7 @@ export interface components {
         /** AccessCodeQuota */
         AccessCodeQuota: {
             /** Used */
-            used: number;
+            used?: number | null;
             /** Limit */
             limit?: number | null;
             /** Remaining */
@@ -18131,6 +18133,11 @@ export interface components {
             suspended: boolean;
             /** Permissions */
             permissions: string[];
+            /**
+             * Permissions Unavailable
+             * @default false
+             */
+            permissions_unavailable: boolean;
             /** Onboarding Completed */
             onboarding_completed: boolean;
             /** Target Band */
@@ -18199,11 +18206,16 @@ export interface components {
         /** AuthProfileStats */
         AuthProfileStats: {
             /** Total Sessions */
-            total_sessions: number;
+            total_sessions: number | null;
             /** Avg Band */
             avg_band: number | null;
             /** Joined At */
             joined_at: string | null;
+            /**
+             * Stats Unavailable
+             * @default false
+             */
+            stats_unavailable: boolean;
         };
         /** AuthProfileUpdateResponse */
         AuthProfileUpdateResponse: {
@@ -24448,6 +24460,16 @@ export interface components {
             feedback: components["schemas"]["MyEssayFeedbackOut"] | null;
             /** Instructor Note */
             instructor_note: string | null;
+            /**
+             * Feedback Unavailable
+             * @default false
+             */
+            feedback_unavailable: boolean;
+            /**
+             * Instructor Note Unavailable
+             * @default false
+             */
+            instructor_note_unavailable: boolean;
         } & {
             [key: string]: unknown;
         };

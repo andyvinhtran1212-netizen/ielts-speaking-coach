@@ -31,7 +31,7 @@ from config import settings
 from database import supabase_admin
 from services import entitlements as ent
 from services import runtime_flags
-from services.retention import DEFAULT_WINDOW, OPEN_WINDOW, ContentWindow
+from services.retention import DEFAULT_WINDOW, OPEN_WINDOW, UNKNOWN_WINDOW, ContentWindow
 
 logger = logging.getLogger(__name__)
 
@@ -105,11 +105,11 @@ def content_window(
         if window.mode != "open" and ent.fetch_membership_course_ids(str(user_id)):
             return OPEN_WINDOW
         return window
-    except Exception as exc:  # noqa: BLE001 — read time degrades to today's rule unless strict
+    except Exception as exc:  # noqa: BLE001 — read time degrades to unknown warning while keeping 60d hide unless strict
         logger.warning("[retention] window lookup failed user=%s: %s", user_id, type(exc).__name__)
         if strict:
             raise
-        return DEFAULT_WINDOW
+        return UNKNOWN_WINDOW
 
 
 def window_view(items: Iterable[ent.AccessItem], now: datetime,
