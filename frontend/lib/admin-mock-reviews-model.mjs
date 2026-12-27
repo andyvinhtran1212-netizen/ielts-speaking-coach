@@ -121,7 +121,8 @@ export function formatWritingText(row, labels = null) {
   const countParts = [];
   if (hasAnyWc) {
     for (const [slot, fallback, wc] of slotDefs) {
-      if (validLabels && !validLabels[slot] && wc == null) continue;
+      // A one-task exam still saves word_count 0 for the slot it never used.
+      if (validLabels && !validLabels[slot] && !wc) continue;
       const tag = validLabels?.[slot] ? shortWritingTag(validLabels[slot], fallback) : fallback;
       countParts.push(`${tag} ${wc ?? '—'}`);
     }
