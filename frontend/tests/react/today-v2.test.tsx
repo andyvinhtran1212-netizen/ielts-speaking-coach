@@ -175,7 +175,7 @@ it('assigned: overdue first with a text label, later count, exact item opened (F
   expect(items[0].textContent).toMatch(/Bài late/);
   expect(within(items[0]).getByText('Quá hạn')).toBeTruthy();
   expect(within(items[1]).queryByText('Quá hạn')).toBeNull();
-  expect(within(block).getByText(/Còn 3 bài hạn sau ngày mai, không tính vào việc hôm nay\./)).toBeTruthy();
+  expect(within(block).getByText(/Còn 3 bài hạn sau ngày mai hoặc không có hạn, không tính vào việc hôm nay\./)).toBeTruthy();
 
   post.mockImplementation(async (url: string) => {
     expect(url).toBe('/api/class/assignments/soon/start');
