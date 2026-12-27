@@ -930,8 +930,8 @@ def _build_1194_seed() -> dict[str, list[dict[str, Any]]]:
         "status": "in_progress",
         "answers": {},
         "published_revision": 1,
-        "items": [{"id": oid, "word": "apple", "answer": "táo"}],
-        "cards": [{"id": oid, "word": "apple", "meaning": "táo"}],
+        "items": [{"id": oid, "card_id": oid, "word": "apple", "expected": "apple", "answer": "táo"}],
+        "cards": [{"id": oid, "card_id": oid, "word": "apple", "meaning": "táo"}],
         "created_at": now,
     }]
 
@@ -940,11 +940,13 @@ def _build_1194_seed() -> dict[str, list[dict[str, Any]]]:
         "code": "MOCK-1",
         "title": "Mock 1",
         "status": "open",
+        "exam_mode": "self_paced",
         "mode": "retake",
         "exam_type": "retake",
         "is_retake": True,
         "is_open": True,
         "is_published": True,
+        "active_section": "reading",
         "listening_test_id": oid,
         "reading_test_id": oid,
         "writing_task_1_prompt": "Chart prompt",
@@ -964,6 +966,10 @@ def _build_1194_seed() -> dict[str, list[dict[str, Any]]]:
         "reading_status": "in_progress",
         "writing_status": "in_progress",
         "speaking_status": "in_progress",
+        "reading_started_at": now,
+        "listening_started_at": now,
+        "writing_started_at": now,
+        "speaking_started_at": now,
         "reading_attempt_id": oid,
         "listening_attempt_id": oid,
         "integrity": {"blur_count": 0, "blur_seconds": 0, "resumes": 0, "offline_events": 0},
@@ -971,7 +977,105 @@ def _build_1194_seed() -> dict[str, list[dict[str, Any]]]:
     }]
     for s in seed.get("sessions", []):
         s.setdefault("sitting_id", oid)
+        s["status"] = "completed"
+    seed.setdefault("quiz_questions", [])
+    seed["quiz_questions"].append({
+        "id": oid,
+        "bank_id": oid,
+        "qid": "w1",
+        "type": "writing",
+        "prompt": "Write one synthetic sentence.",
+        "explain": "Synthetic explanation.",
+        "order": 1,
+        "segments": [],
+    })
     return seed
+
+
+def _seed_for_route(base_seed: dict[str, list[dict[str, Any]]], method: str, path: str) -> dict[str, list[dict[str, Any]]]:
+    """Return a clean per-route seed copy when two routes need opposite row states."""
+    oid = r1054.FIXED_OBJ_ID
+    uid = r1054.FIXED_USER_ID
+    now = r1054.FIXED_NOW
+    future = r1054.FIXED_FUTURE
+    if method == "POST" and path == "/sessions/{session_id}/responses":
+        s = copy.deepcopy(base_seed)
+        for row in s.get("sessions", []):
+            row["status"] = "in_progress"
+            row["resume_expires_at"] = future
+            row["last_activity_at"] = now
+            row.pop("sitting_id", None)
+        return s
+    if method == "POST" and path == "/api/mock-exams/sittings/{sitting_id}/sections/{section}/submit":
+        s = copy.deepcopy(base_seed)
+        for row in s.get("reading_test_attempts", []):
+            row["status"] = "submitted"
+            row["sitting_id"] = oid
+            row["submitted_at"] = now
+        for row in s.get("mock_exam_sittings", []):
+            row["reading_submitted_at"] = None
+        return s
+    if method == "POST" and path in ("/api/quiz/course/verdict", "/api/quiz/course/writing"):
+        s = copy.deepcopy(base_seed)
+        s["cohorts"] = [{
+            "id": oid, "name": "Cohort 1", "status": "active", "is_active": True,
+            "archived_at": None, "created_at": now,
+        }]
+        s["cohort_students"] = [{
+            "id": oid, "cohort_id": oid, "student_id": oid, "user_id": uid,
+            "left_at": None, "status": "active", "created_at": now,
+        }]
+        s["class_assignments"] = [{
+            "id": oid, "cohort_id": oid, "skill": "course", "status": "published",
+            "content_id": oid, "content_config": {"bank_id": oid, "mode": "mastery"},
+            "publish_at": now, "due_at": future, "created_at": now,
+        }]
+        s["class_assignment_items"] = [{
+            "id": oid, "assignment_id": oid, "student_id": oid, "user_id": uid,
+            "status": "assigned", "attempt_no": 1, "submitted_at": None, "passed_at": None,
+            "created_at": now,
+        }]
+        s["quiz_sessions"] = [{
+            "id": oid, "session_id": oid, "user_id": uid, "bank_id": oid,
+            "class_assignment_item_id": oid, "status": "completed",
+            "ended_by": "completed", "ended_at": now, "duration_sec": 60,
+            "total_questions": 1, "correct_count": 1, "score": 100.0,
+            "created_at": now, "updated_at": now,
+        }]
+        if path == "/api/quiz/course/verdict":
+            s["quiz_questions"].append({
+                "id": "44444444-4444-4444-8444-444444444444",
+                "bank_id": oid,
+                "qid": "m1",
+                "type": "mcq",
+                "prompt": "Synthetic MCQ",
+                "options": ["A", "B"],
+                "answer": 0,
+                "order": 1,
+            })
+            s["quiz_attempts"] = [{
+                "id": oid,
+                "session_id": oid,
+                "user_id": uid,
+                "bank_id": oid,
+                "item_key": "m1",
+                "qid": "m1",
+                "type": "mcq",
+                "is_correct": True,
+                "answer_given": 0,
+                "attempt_no": 1,
+                "created_at": now,
+            }]
+        return s
+    if method == "PATCH" and path == "/api/listening/tests/attempts/{attempt_id}/answers":
+        s = copy.deepcopy(base_seed)
+        for row in s.get("listening_test_attempts", []):
+            row["write_lease_guarded"] = False
+            row["scoring_policy"] = "report_only"
+            row["test_type"] = "full"
+            row["resume_expires_at"] = future
+        return s
+    return base_seed
 
 
 def _make_fake_wav_bytes() -> bytes:
@@ -1010,7 +1114,7 @@ async def _send_route_request(client: httpx.AsyncClient, entry: Any) -> tuple[in
         resp = await client.post(
             url,
             data={"question_id": r1054.FIXED_OBJ_ID},
-            files={"audio": ("sample.wav", io.BytesIO(wav), "audio/wav")},
+            files={"audio_file": ("sample.wav", io.BytesIO(wav), "audio/wav")},
             headers=headers,
         )
         return resp.status_code, resp.text
@@ -1030,16 +1134,104 @@ async def _send_route_request(client: httpx.AsyncClient, entry: Any) -> tuple[in
             headers=headers,
         )
         return resp.status_code, resp.text
+    if method == "POST" and path == "/api/quiz/course/writing":
+        resp = await client.post(
+            path,
+            json={
+                "bank_id": r1054.FIXED_OBJ_ID,
+                "class_item": r1054.FIXED_OBJ_ID,
+                "answers": {"w1": "This is a synthetic sentence."},
+            },
+            headers=headers,
+        )
+        return resp.status_code, resp.text
+    if method == "POST" and path == "/api/quiz/course/verdict":
+        resp = await client.post(
+            path,
+            json={
+                "bank_id": r1054.FIXED_OBJ_ID,
+                "class_item": r1054.FIXED_OBJ_ID,
+                "session_ids": [r1054.FIXED_OBJ_ID],
+                "timed_out": False,
+            },
+            headers=headers,
+        )
+        return resp.status_code, resp.text
     return await r1054._send_request(client, entry)
 
 
 def _install_fake_speaking_ai() -> None:
     """Install fake STT/grading stubs so Speaking routes never touch outbound AI."""
-    try:
-        from scripts import run_1085_fixtures as f1085
-        f1085.install_fake_ai_and_azure()
-    except Exception:
-        pass
+    import routers.grading as rg
+    from services import claude_grader, course_writing_grader
+
+    async def _fake_batch(batch: list[dict[str, Any]], **_k: Any) -> tuple[list[dict[str, Any]], str, Any]:
+        return (
+            [
+                {
+                    "qid": item.get("qid", "w1"),
+                    "prompt": item.get("prompt", ""),
+                    "answer": item.get("answer", ""),
+                    "corrected": item.get("answer", ""),
+                    "issues": [],
+                    "ok": True,
+                }
+                for item in batch
+            ],
+            "gia-1194",
+            None,
+        )
+
+    course_writing_grader._grade_batch = _fake_batch
+
+    async def _noop(*_a: Any, **_k: Any) -> Any:
+        return None
+
+    async def _fake_stt(*_a: Any, **_k: Any) -> dict[str, Any]:
+        return {
+            "transcript": "This is a synthetic sample speaking answer for testing only.",
+            "duration_seconds": 32.0,
+            "confidence": 0.95,
+            "transcript_model": "whisper-1",
+            "segments": [{"start": 0, "end": 32, "avg_logprob": -0.1, "no_speech_prob": 0.01, "text": "sample"}],
+            "words": [],
+        }
+
+    async def _fake_grade(**_k: Any) -> dict[str, Any]:
+        return {
+            "overall_band": 6.5,
+            "band_fc": 6.5,
+            "band_lr": 6.5,
+            "band_gra": 6.5,
+            "band_p": None,
+            "strengths": ["Trả lời đúng trọng tâm."],
+            "improvements": ["Mở rộng ví dụ."],
+            "grammar_issues": [],
+            "vocabulary_issues": [],
+            "corrections": [],
+            "sample_answer": "Sample synthetic answer.",
+            "feedback": "Nhận xét mẫu.",
+            "overall_feedback": "Nhận xét mẫu.",
+            "grammar_recommendations": [],
+            "tokens_used": 10,
+        }
+
+    class _NoopSvc:
+        async def judge(self, **_k: Any) -> Any:
+            return None
+
+        async def check(self, *_a: Any, **_k: Any) -> Any:
+            return None
+
+    rg.transcribe_from_bytes = _fake_stt
+    claude_grader.grade_response = _fake_grade
+    rg.get_judge = _NoopSvc
+    rg.get_grammar_check_service = _NoopSvc
+    rg._assess_pronunciation_safe = _noop
+    if hasattr(rg, "_upload_recording_bytes"):
+        rg._upload_recording_bytes = _noop
+    if hasattr(rg, "_bg_check_audio_url"):
+        rg._bg_check_audio_url = _noop
 
 
 # ── Batch runner reusing 1054 catalog + seed + fake DB ─────────────────────
@@ -1074,9 +1266,10 @@ async def run_batch_1194(
             for entry in catalog:
                 route_label = f"{entry.spec.method.upper()} {entry.spec.path}"
                 caller_page = find_caller_pages(entry.spec.path)
+                route_seed = _seed_for_route(seed, entry.spec.method.upper(), entry.spec.path)
 
                 clean_inj = ReadFaultInjector(FAULT_CLEAN)
-                fake_db.reset(seed, m1054.FaultInjector(fault_mode=m1054.FAULT_DB_ERROR_57014, target_seq=None))
+                fake_db.reset(route_seed, m1054.FaultInjector(fault_mode=m1054.FAULT_DB_ERROR_57014, target_seq=None))
                 with install_read_injector(clean_inj):
                     try:
                         cs, _ = await _send_route_request(client, entry)
@@ -1135,7 +1328,7 @@ async def run_batch_1194(
                         shared_seen.add(key)
                     for mode in (FAULT_READ_1X, FAULT_READ_3X):
                         inj = ReadFaultInjector(mode, target_seq=ev.seq)
-                        fake_db.reset(seed, m1054.FaultInjector(fault_mode=m1054.FAULT_DB_ERROR_57014, target_seq=None))
+                        fake_db.reset(route_seed, m1054.FaultInjector(fault_mode=m1054.FAULT_DB_ERROR_57014, target_seq=None))
                         with install_read_injector(inj):
                             try:
                                 fs: int | str
@@ -1160,7 +1353,7 @@ async def run_batch_1194(
                             clean_status=cs,
                             fault_status=fs,
                             replay_status=replay_status,
-                            seed_snap=seed,
+                            seed_snap=route_seed,
                             clean_snap=clean_snap,
                             fault_snap=fault_snap,
                             replay_snap=replay_snap,
