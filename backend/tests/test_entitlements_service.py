@@ -83,6 +83,11 @@ def test_days_left_changes_at_midnight_in_vietnam():
     assert ent.days_left(expiry, _vn(10, 23, 59)) - ent.days_left(expiry, _vn(11, 0, 1)) == 1
 
 
+def test_days_left_of_an_expiry_at_the_end_of_time_does_not_overflow():
+    far = datetime(9999, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
+    assert ent.days_left(far, NOW) > 2_900_000
+
+
 def test_days_left_is_none_without_an_expiry():
     assert ent.days_left(None, NOW) is None
 

@@ -400,6 +400,9 @@ def fetch_open_orders(user_id: str) -> dict[str, str]:
     return {str(r["product_id"]): r["order_code"] for r in (res.data or []) if r.get("product_id")}
 
 
+_VN_MIDNIGHT = datetime(2000, 1, 1, tzinfo=VN_TZ)
+
+
 def days_left(expires_at: Optional[datetime], now: datetime) -> Optional[int]:
     """Days left by the Vietnam calendar; 0 once expired; None without an expiry.
 
@@ -411,7 +414,10 @@ def days_left(expires_at: Optional[datetime], now: datetime) -> Optional[int]:
         return None
     if expires_at <= now:
         return 0
-    return max(1, (expires_at.astimezone(VN_TZ).date() - now.astimezone(VN_TZ).date()).days)
+    # Counted from a fixed Vietnam midnight: moving an expiry of 9999-12-31 into
+    # Vietnam time itself would overflow and fail the whole list.
+    day = timedelta(days=1)
+    return max(1, (expires_at - _VN_MIDNIGHT) // day - (now - _VN_MIDNIGHT) // day)
 
 
 def can_renew(*, product: Optional[dict], state: str, expires_at: Optional[datetime], has_open_order: bool,
