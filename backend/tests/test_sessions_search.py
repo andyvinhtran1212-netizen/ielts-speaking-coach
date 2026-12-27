@@ -277,13 +277,19 @@ def test_sort_resolves_to_correct_column_and_direction(
     band_score column."""
     rec = _patch(monkeypatch, data=[], count=0)
     _call(sort=sort_value)
-    main, tie_breaker = rec["order"]
-    assert main["col"] == expected_col
-    assert main["desc"] is expected_desc
-    assert main["nullsfirst"] is False
+    # ``id`` is only a tie-breaker (mục 842 / 1160); the first other column is the real sort.
+    primary_idx = next(i for i, o in enumerate(rec["order"]) if o["col"] != "id")
+    primary = rec["order"][primary_idx]
+    tie_breaker = rec["order"][primary_idx + 1]
+    assert primary["col"] == expected_col
+    assert primary["desc"] is expected_desc
+    assert primary["nullsfirst"] is False
     # Rows sharing a band or a start time must keep one order across pages.
     assert tie_breaker["col"] == "id"
-    assert tie_breaker["desc"] is expected_desc
+    if sort_value in ("score_desc", "score_asc"):
+        assert tie_breaker["desc"] is False
+    else:
+        assert tie_breaker["desc"] is expected_desc
 
 
 def test_sort_non_default_triggers_pagination_shape(monkeypatch):
