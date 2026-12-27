@@ -151,11 +151,12 @@ export function useVocabularyHub() {
           (value) => {
             if (dead) return;
             const v = value?.skills?.vocabulary;
-            if (v) {
+            // A failed vocabulary read answers without `wallet_words`: that is not zero saved words.
+            if (v && typeof v.wallet_words === 'number') {
               const unavailable = Array.isArray(v.unavailable) ? v.unavailable : [];
               const quizUnavailable = v.quiz_sessions === null || unavailable.includes('quiz_sessions');
               setStats({
-                saved: v.wallet_words || 0,
+                saved: v.wallet_words,
                 recalled: quizUnavailable || v.quiz_words_mastered === null ? null : (v.quiz_words_mastered || 0),
                 quizzes: quizUnavailable ? null : (v.quiz_sessions || 0),
               });

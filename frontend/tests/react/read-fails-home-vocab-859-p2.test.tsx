@@ -17,7 +17,8 @@ vi.mock('@/lib/vocabulary-sets-api', () => ({
 }));
 
 function StatsProbe() {
-  const { stats } = useVocabularyHub();
+  const { stats, statsError } = useVocabularyHub();
+  if (statsError) return <p>stats failed</p>;
   if (!stats) return <p>loading</p>;
   return (
     <section>
@@ -82,5 +83,19 @@ describe('859 Nhánh 2 C: vocabulary hub renders — instead of 0 when quiz_sess
     expect((await screen.findByTestId('saved')).textContent).toBe('0');
     expect(screen.getByTestId('recalled').textContent).toBe('0');
     expect(screen.getByTestId('quizzes').textContent).toBe('0');
+  });
+
+  it('reports a failed read when the whole vocabulary block could not be built', async () => {
+    Object.assign(window, {
+      api: {
+        // What the aggregator answers when `user_vocabulary` cannot be read.
+        getWith: vi.fn(async () => ({
+          skills: { vocabulary: { status: 'active', last_activity_at: null, primary_cta: null, primary_cta_url: null } },
+        })),
+      },
+    });
+    render(<StatsProbe />);
+    expect(await screen.findByText('stats failed')).toBeTruthy();
+    expect(screen.queryByTestId('saved')).toBeNull();
   });
 });
