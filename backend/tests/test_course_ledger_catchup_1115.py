@@ -681,3 +681,62 @@ def test_settled_quiz_missing_artifact_logs_warning(monkeypatch, caplog):
         payload = qcom.refresh_course_completion(user_id=USER, bank_id=BANK, item_id="i1", assignment_id=ASG)
     assert payload["passed"] is True
     assert any("lacks artifact_id" in rec.message for rec in caplog.records)
+
+
+def _one_section_db(section, *, writing_rows=(), quiz_sessions=(), attempts=()):
+    """Assigned with one section only; the bank has since gained a writing part."""
+    return _DB({
+        "class_assignments": [{
+            "id": ASG, "content_id": BANK, "skill": "course",
+            "content_config": _snap_config({section: 1}, {section: 100}),
+        }],
+        "class_assignment_items": [{
+            "id": "i1", "assignment_id": ASG, "student_id": STU,
+            "submitted_at": None, "passed_at": None, "score": None,
+            "updated_at": "2026-12-20T09:00:00+00:00", "mastery": {},
+        }],
+        "quiz_questions": [
+            {"bank_id": BANK, "qid": "q1", "type": "mcq"},
+            {"bank_id": BANK, "qid": "w1", "type": "writing"},
+        ],
+        "course_writing_submissions": list(writing_rows),
+        "course_section_submissions": [],
+        "course_pronunciation_submissions": [],
+        "quiz_sessions": list(quiz_sessions),
+        "quiz_attempts": list(attempts),
+    })
+
+
+_LATER_WRITING = {
+    "id": "cw-late", "class_assignment_item_id": "i1", "attempt_no": 1,
+    "graded_at": "2026-12-20T10:00:00+00:00", "total": 10, "clean": 9,
+    "duration_sec": 60, "items": [{"ok": True}],
+}
+
+
+@pytest.mark.parametrize("section", ["quiz", "reading", "listening", "pronunciation"])
+def test_writing_added_after_assigning_never_hands_in_another_section(section):
+    db = _one_section_db(section, writing_rows=[_LATER_WRITING])
+    handins, stale = qss.course_item_handins(
+        db, [ASG], db.tables["class_assignment_items"], student_id=STU,
+    )
+    assert handins == {} and stale is False
+    assert qss.reconcile_course_items(db, [ASG]) == 0
+    assert db.writes == []
+
+
+@pytest.mark.parametrize("writing_rows", [[], [_LATER_WRITING]])
+def test_finished_quiz_is_handed_in_by_the_quiz_even_when_the_bank_gained_writing(writing_rows):
+    db = _one_section_db(
+        "quiz", writing_rows=writing_rows,
+        quiz_sessions=[{
+            "id": "qs-1", "kind": "run", "class_assignment_item_id": "i1",
+            "ended_by": "completed", "ended_at": "2026-12-20T09:30:00+00:00",
+            "total_questions": 1, "total_correct": 1,
+        }],
+        attempts=[{"session_id": "qs-1", "qid": "q1"}],
+    )
+    assert qss.reconcile_course_items(db, [ASG]) == 1
+    item = db.tables["class_assignment_items"][0]
+    assert (item["artifact_kind"], item["artifact_id"]) == ("quiz_session", "qs-1")
+    assert item["submitted_at"] == "2026-12-20T09:30:00+00:00"

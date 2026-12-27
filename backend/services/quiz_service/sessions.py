@@ -2257,6 +2257,9 @@ def _visit_course_item_handins(db, assignment_ids: list[str], stamp, hurt: list[
     multi_items: list[dict] = []
     required_by_item: dict[str, list[str]] = {}
     legacy_pending: dict[str, dict] = {}
+    # Mục chụp đúng một phần trắc nghiệm: chỉ phiên trắc nghiệm là bằng chứng.
+    # Bank có thêm phần viết sau lúc giao không đổi được việc đã giao.
+    quiz_only_snapshot: set[str] = set()
     for item_id, row in pending.items():
         aid = row["assignment_id"]
         if aid in bad_assignments:
@@ -2266,8 +2269,11 @@ def _visit_course_item_handins(db, assignment_ids: list[str], stamp, hurt: list[
             if len(snap) > 1 or snap == ["writing"]:
                 multi_items.append(row)
                 required_by_item[item_id] = snap
-            elif len(snap) == 1:
+            elif snap == ["quiz"]:
                 legacy_pending[item_id] = row
+                quiz_only_snapshot.add(item_id)
+            # Một phần đọc, nghe hoặc phát âm: mig 312 không có artifact_kind
+            # cho chúng, nên không bằng chứng nào ở dưới chốt được mục này.
         else:
             bank_id = _bank_of(item_id)
             if bank_id in gated_live:
@@ -2297,7 +2303,7 @@ def _visit_course_item_handins(db, assignment_ids: list[str], stamp, hurt: list[
     # hình dạng bộ đề HÔM NAY để phán một việc đã xảy ra HÔM QUA sẽ bỏ rơi đúng
     # những lượt nộp cần cứu.
     wrote: dict[str, dict] = {}
-    for c in _chunks(list(pending)):
+    for c in _chunks([i for i in pending if i not in quiz_only_snapshot]):
         _try(f"đọc bài tự luận ({len(c)} mục)", lambda c=c: wrote.update(
             {w["class_assignment_item_id"]: w for w in _report_pages(
                 "course_writing_submissions",
@@ -2332,7 +2338,8 @@ def _visit_course_item_handins(db, assignment_ids: list[str], stamp, hurt: list[
     rest = [i for i in pending if i not in wrote]
     for c in _chunks(rest):
         _try(f"đọc bằng chứng trắc nghiệm ({len(c)} mục)",
-             lambda c=c: _reconcile_chunk(c, _bank_of, stamp, db))
+             lambda c=c: _reconcile_chunk(
+                 c, _bank_of, stamp, db, quiz_only=quiz_only_snapshot))
 
 
 def bank_has_mcq(bank_id: str | None) -> bool:
@@ -2353,7 +2360,8 @@ def bank_has_mcq(bank_id: str | None) -> bool:
     return (not ok) or bool(mcq)
 
 
-def _reconcile_chunk(item_ids: list[str], bank_of, stamp, db=None) -> None:
+def _reconcile_chunk(item_ids: list[str], bank_of, stamp, db=None, *,
+                     quiz_only: set[str] | frozenset[str] = frozenset()) -> None:
     """Vá MỘT LÔ mục mà bằng chứng nằm ở các phiên trắc nghiệm đã chốt.
 
     Ném thì cả lô này không vá gì — xem `_try`. Không trả về số đếm: `stamp`
@@ -2393,7 +2401,8 @@ def _reconcile_chunk(item_ids: list[str], bank_of, stamp, db=None) -> None:
         mcq_qids, writing = shapes.get(bank_of(item_id), (set(), 0))
         # Bộ đề còn phần viết mà không có dòng tự luận nào (mục này đã bị loại
         # khỏi nhóm kia) thì bài chưa xong, dù đã làm hết trắc nghiệm.
-        if writing:
+        # Trừ mục mà bản chụp lúc giao chỉ có trắc nghiệm: phần viết đến sau.
+        if writing and item_id not in quiz_only:
             continue
         done = _completing_session(runs[item_id], answered, mcq_qids)
         if not done:
