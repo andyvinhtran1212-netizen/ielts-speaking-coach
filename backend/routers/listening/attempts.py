@@ -1836,6 +1836,21 @@ async def submit_listening_test_attempt(
         return JSONResponse(jsonable_encoder(result),
                             headers={"Cache-Control": "private, no-store"})
     if attempt.get("status") == "submitted":
+        # Mục 1156 / D-1513: best-effort backfill of missing/incomplete
+        # mock_item_attempts rows on re-submit; never alters response/status.
+        def _repair_listening_observations() -> None:
+            try:
+                from services import mock_correction_service as _mcs
+
+                _mcs.repair_item_observations("listening", attempt)
+            except Exception:  # noqa: BLE001
+                logger.warning(
+                    "[listening-submit] observation repair failed attempt=%s",
+                    attempt_id,
+                    exc_info=True,
+                )
+
+        await asyncio.to_thread(_repair_listening_observations)
         if (attempt.get("scoring_policy") or "diagnostic") == "report_only":
             def _replay_report_only():
                 exercise_rows = _practice_exercise_payloads(attempt["test_id"])
