@@ -1583,12 +1583,21 @@ The review effect now also depends on `reloadToken`, so **Thử lại** in the n
 |---|---|
 | `frontend/tests/reading-review-next-behavior.test.mjs` `assert.match(CLIENT, /\[ownerKey, params, status, user\?\.id\]/)` | `frontend/tests/react/review-v2-body.test.tsx` "Reading: another account loads its own review and drops the late one": switching the signed-in user issues a second request, and the first user's late answer is never drawn |
 
+## Reading review offload — 2026-12-23 (mục 711 PR 2 / D-840)
+
+`review_reading_test_attempt` moved its sync body into `_review_reading_test_attempt_sync`. Per `TESTPOLICY-0057`, the three `inspect.getsource` checks on the Reading route were retired and replaced by executed behavioural checks:
+
+| Retired source check | Replacement |
+|---|---|
+| `backend/tests/test_admin_exam_preview.py::test_the_student_review_body_was_extracted_not_copied` (Reading `inspect.getsource` branch) | Same test now stubs `_assemble_reading_review` and calls both `review_reading_test_attempt` and `admin_preview_reading_test`, asserting both return the shared stub payload |
+| `backend/tests/test_admin_exam_preview.py::test_the_builders_authorise_nothing_themselves` (`_fetch_attempt_owned` / `is_sealed` substring check) | Same test now runs a non-owner request and asserts `403` with `_assemble_reading_review` uncalled; sealed `403` and confidence `409` ordering are verified in `backend/tests/test_reading_room_offloop_p2.py::test_review_gate_order_sealed_403_before_confidence_409_before_assemble` |
+| `backend/tests/test_review_notes.py::test_both_review_routes_return_my_flagged_q_nums` (Reading `inspect.getsource` branch) | Same test now calls `review_reading_test_attempt` as an anonymous share-link caller and asserts `my_flagged_q_nums` receives `user_id=None, anon_id="anon-cap-rn"` |
+
 ## Listening start request — 2026-12-25 (LISTENING-GUARDED-NEW-ATTEMPT-1 / D-1244)
 
 | Old check | Now | Why |
 |---|---|---|
 | `core-operation-integration.test.mjs`, "actual listening start preserves path/body/access headers…": cut `startFresh` out of the page source and ran it with a hand-made scope | `tests/react/listening-new-attempt-guarded.test.tsx`, "a start whose answer was lost is sent again…": presses the buttons of the real page and compares the requests | The start now closes a write-guarded attempt first, so the hand-made scope no longer matched. Path, body, reused request id and new id when replacing are all still checked. The Reading case is unchanged. |
-
 ## Listening Previous and Next — 2026-12-22 (LR-JUMP-FOCUS-1 / D-520)
 
 Previous and Next now also say how they were pressed, so the cursor can go to the answer field. Per `TESTPOLICY-0057`, the two source regexes were retired and replaced by an executed check:
