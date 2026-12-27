@@ -8,8 +8,10 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { ExamRoomShell } from '@/components/exam-room/exam-room-shell';
+import type { TabGuardState } from '@/components/exam-room/other-tab-notice';
 import { trackExamRoomEvent } from '@/components/exam-room/track';
 import type { ExamRoomSaveStatus } from '@/components/exam-room/types';
+import { useGuardWait } from '@/components/exam-room/use-guard-wait';
 import { Task1LearnLinks } from '@/components/writing/task1-learn-links';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -57,6 +59,10 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
   const [busyClose, setBusyClose] = useState(false);
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
+  // The frame's one-tab guard: while it is still deciding, no other tab has been found.
+  const [guardState, setGuardState] = useState<TabGuardState>('pending');
+  // The frame and its guard only start once the assignment is on screen.
+  const guardWait = useGuardWait(s.phase === 'ready' ? guardState : 'unsupported');
   const trackedShort = useRef(false);
   const trackedStructure = useRef(false);
 
@@ -130,7 +136,9 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
   };
 
   const submitBlocked = !s.canWrite || s.readOnly || s.locked || s.outcome !== 'idle' || !s.online || s.session !== 'active' || checking;
-  const blockedReason = !s.online ? 'Chờ kết nối' : !s.canWrite ? 'Bài này đang mở ở tab khác' : null;
+  const blockedReason = !s.online ? 'Chờ kết nối'
+    : guardWait !== 'none' ? (guardWait === 'long' ? 'Đang mở bài…' : null)
+      : !s.canWrite ? 'Bài này đang mở ở tab khác' : null;
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape' && !timed && step.kind === 'none' && !unsaved && !s.recovery) { e.preventDefault(); void requestClose(); }
@@ -346,6 +354,7 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
         flush: () => controller.flush(),
         reloadFromServer: () => controller.reloadFromServer(),
         onWriteRightChange: (can) => controller.setWriteRight(can),
+        onGuardStateChange: setGuardState,
       }}
     />
   );

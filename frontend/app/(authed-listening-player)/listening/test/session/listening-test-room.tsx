@@ -18,6 +18,8 @@ import { Icon } from '@/components/ui/icon/icon';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
 import type { AudioPlayerProps, AudioPlayerState } from '@/components/ui/audio-player';
+import { formatSpeed } from '@/components/ui/media-time';
+import { LISTENING_SPEEDS } from '@/lib/listening-speed-preference.mjs';
 import type { ListeningTextSize } from '@/lib/listening-text-size.mjs';
 import styles from './listening-test-room.module.css';
 
@@ -279,7 +281,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     : unsavedList.length && submitBlocked ? `Questions ${unsavedList.join(', ')} are not saved yet. Select “Retry”, then submit again.`
       : undefined;
 
-  // The compact player has no skip buttons; only a practice recording may have them.
+  // The compact player has no skip or speed buttons; only a practice recording may have them.
   const skips = practice && layout === 'compact';
   const textSizeInPaper = skips && width < 768;
   const textSizeControl = onTextSize ? (
@@ -290,6 +292,8 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
       </select>
     </label>
   ) : null;
+  const speed = audio.speed ?? 1;
+  const nextSpeed = LISTENING_SPEEDS[(LISTENING_SPEEDS.indexOf(speed) + 1) % LISTENING_SPEEDS.length]!;
   const seekBy = (delta: number) => audio.onSeek(Math.min(audio.duration, Math.max(0, audio.current + delta)));
 
   // Outside the paper's scroll area, so it is always at hand. The <audio> element lives here
@@ -323,6 +327,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
       {skips ? <>
         <button type="button" className={styles.skip} disabled={audioFailed} aria-label={`Back ${SKIP_SECONDS} seconds`} onClick={() => seekBy(-SKIP_SECONDS)}><Icon name="back-10" size={20} /></button>
         <button type="button" className={styles.skip} disabled={audioFailed} aria-label={`Forward ${SKIP_SECONDS} seconds`} onClick={() => seekBy(SKIP_SECONDS)}><Icon name="fwd-10" size={20} /></button>
+        {audio.onSpeed ? <button type="button" className={`${styles.skip} ${styles.speed}`} disabled={audioFailed} aria-label={`Speed ${formatSpeed(speed)}. Press to change to ${formatSpeed(nextSpeed)}`} onClick={() => audio.onSpeed!(nextSpeed)}>{formatSpeed(speed)}</button> : null}
       </> : null}
       <label className={`listening-next-volume ${styles.control} ${styles.volume}`}>
         <span className={styles.controlName}>Volume</span>
