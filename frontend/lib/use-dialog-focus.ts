@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, type RefObject } from 'react';
 
+import { joinDialogStack } from '@/components/admin-directory-ui';
+
 type DialogFocusOptions = {
   open: boolean;
   busy?: boolean;
@@ -25,6 +27,7 @@ export function useDialogFocus({ open, busy = false, onClose, dialogRef, initial
 
   useEffect(() => {
     if (!open) return;
+    const layer = joinDialogStack();
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -35,6 +38,7 @@ export function useDialogFocus({ open, busy = false, onClose, dialogRef, initial
     });
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (!layer.isTopmost()) return;
       if (event.key === 'Escape') {
         if (!busyRef.current) {
           event.preventDefault();
@@ -63,6 +67,7 @@ export function useDialogFocus({ open, busy = false, onClose, dialogRef, initial
     return () => {
       cancelAnimationFrame(frame);
       document.removeEventListener('keydown', onKeyDown);
+      layer.leave();
       document.body.style.overflow = previousOverflow;
       previousFocus?.focus();
     };
