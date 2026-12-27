@@ -79,6 +79,12 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## Mục 1226 (D-1595) — Trả bài tự luận lớp mở lượt mới N+1 — 2026-12-27
+
+| Test file | Changed invariant | Covered by |
+|---|---|---|
+| `backend/tests/test_return_student_work.py` | Replaced old assertions requiring `subs[0]["class_assignment_item_id"] is None` (detach old submission), `on_conflict="class_assignment_item_id"`, and mixed quiz+writing score preservation (`clear_score=False`). | `test_return_student_work.py`: old submission remains attached at `attempt_no = N`, fake table enforces Postgres unique key `class_assignment_item_id,attempt_no` (migration 230), mixed/unreadable/timed/pending assignments are refused with HTTP `409`, `returned_attempt_no = N` filters reconciliation/analytics/student-work reads, `single_attempt` reopens as `continue`, and regrading attempt `N` does not overwrite the reopened item's score. |
+
 ## Mục 653 + 656 — Speaking create_session behavioral guard tests — 2026-12-23
 
 | Test file | Retired check | Covered by |
