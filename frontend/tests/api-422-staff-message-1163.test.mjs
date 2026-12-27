@@ -6,6 +6,7 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 import { grantExtraErrorView } from '../lib/admin-class-grant-extra-model.mjs';
+import { classifyCareNoteError } from '../lib/admin-learner-profile-model.mjs';
 import { extendErrorText } from '../lib/admin-practice-grant-model.mjs';
 import { CLIENT_ERROR_COPY, learnerErrorMessage } from '../lib/learner-error-message.mjs';
 
@@ -140,4 +141,24 @@ test('grantExtraErrorView and extendErrorText no longer surface English detail[0
   });
   assert.doesNotMatch(grantExtraErrorView(oldServerErr).message, /String should have/);
   assert.doesNotMatch(extendErrorText(oldServerErr), /String should have/);
+});
+
+test('classifyCareNoteError keeps Vietnamese per-field errors and falls back to top-level message', () => {
+  const knownLocErr = Object.assign(new Error('Nội dung ghi chú không hợp lệ.'), {
+    status: 422,
+    detail: [{ loc: ['body', 'body'], msg: 'String should have at least 1 character', type: 'string_too_short' }],
+  });
+  const knownView = classifyCareNoteError(knownLocErr, 'create');
+  assert.equal(knownView.kind, 'validation');
+  assert.equal(knownView.fieldErrors.body, 'Nội dung ghi chú không hợp lệ (1–4.000 ký tự).');
+  assert.equal(knownView.text, '');
+
+  const unknownLocErr = Object.assign(new Error('Có ô chưa đúng, hãy xem lại rồi gửi lại.'), {
+    status: 422,
+    detail: [{ loc: ['body', 'unknown_field'], msg: 'Extra inputs are not permitted', type: 'extra_forbidden' }],
+  });
+  const unknownView = classifyCareNoteError(unknownLocErr, 'create');
+  assert.equal(unknownView.kind, 'validation');
+  assert.deepEqual(unknownView.fieldErrors, {});
+  assert.equal(unknownView.text, 'Có ô chưa đúng, hãy xem lại rồi gửi lại.');
 });
