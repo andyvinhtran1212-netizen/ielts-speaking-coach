@@ -60,6 +60,7 @@ import {
   returningNextAction,
   todayHeading,
   vnDateCopy,
+  stateUnread,
 } from '@/lib/today-v2-model.mjs';
 import { getBrowserJson, postBrowserJsonAt } from '@/lib/browser-api';
 import { readSnapshot, saveSnapshot } from '@/lib/learner-snapshot';
@@ -451,6 +452,19 @@ function EmptyDay({ today }: { today: Today }) {
 }
 
 function NoCourse({ today }: { today: Today }) {
+  if (stateUnread(today)) {
+    // The state is worked out from these reads: a failed one is not proof that
+    // a paying or class learner has no course (FR-026).
+    return (
+      <Section title="Khoá học của bạn">
+        <BlockError title="Khoá học của bạn" />
+        <div className={styles.actions}>
+          {PRACTICE ? <Button href={PRACTICE} variant="secondary">Luyện tập</Button> : null}
+          {LIBRARY ? <a className={`${styles.link} ${styles.standalone}`} href={LIBRARY}>Đọc thư viện miễn phí</a> : null}
+        </div>
+      </Section>
+    );
+  }
   const lead = noCourseLead({
     courses: Boolean(COURSES),
     activate: Boolean(ACTIVATE),

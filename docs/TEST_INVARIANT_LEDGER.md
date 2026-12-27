@@ -1569,6 +1569,12 @@ The review effect now also depends on `reloadToken`, so **Thử lại** in the n
 |---|---|
 | `frontend/tests/reading-review-next-behavior.test.mjs` `assert.match(CLIENT, /\[ownerKey, params, status, user\?\.id\]/)` | `frontend/tests/react/review-v2-body.test.tsx` "Reading: another account loads its own review and drops the late one": switching the signed-in user issues a second request, and the first user's late answer is never drawn |
 
+## Listening start request — 2026-12-25 (LISTENING-GUARDED-NEW-ATTEMPT-1 / D-1244)
+
+| Old check | Now | Why |
+|---|---|---|
+| `core-operation-integration.test.mjs`, "actual listening start preserves path/body/access headers…": cut `startFresh` out of the page source and ran it with a hand-made scope | `tests/react/listening-new-attempt-guarded.test.tsx`, "a start whose answer was lost is sent again…": presses the buttons of the real page and compares the requests | The start now closes a write-guarded attempt first, so the hand-made scope no longer matched. Path, body, reused request id and new id when replacing are all still checked. The Reading case is unchanged. |
+
 ## Listening Previous and Next — 2026-12-22 (LR-JUMP-FOCUS-1 / D-520)
 
 Previous and Next now also say how they were pressed, so the cursor can go to the answer field. Per `TESTPOLICY-0057`, the two source regexes were retired and replaced by an executed check:
@@ -1600,6 +1606,14 @@ The recording opens a Part only when it reaches that Part's cue, so the effect n
 |---|---|
 | `frontend/tests/listening-test-native-controller.test.mjs` "keeps the current question synchronized when an audio cue advances the Part" | "opens Part 2 at its cue; going back to Part 1 holds until the cue of Part 3": after the cue the paper shows Part 2 and question 2 is the current one, in the old player and in the exam room |
 
+## Mục 859 (D-1093), part E: a flashcard count that was not read is not "0 thẻ"
+
+The stack cards print the count through one label, so `null` reads "Chưa đọc được số thẻ". Per `TESTPOLICY-0057`, two source regexes were retired:
+
+| Retired source check | Replacement (`frontend/tests/react/read-fails-859-e.test.tsx`, mounts the module) |
+|---|---|
+| `frontend/tests/vocab-module-loader.test.mjs`: the `<p class="lede">${s.card_count} thẻ</p>` line in `autoCard()` and in `manualCard()` | "legacy flashcards.js does not show empty state when auto:all_vocab card_count is null": the four cards show "Chưa đọc được số thẻ", "5 thẻ", "7 thẻ", "Chưa đọc được số thẻ" |
+
 ## Admin writing / mock review save off event loop — 2026-12-24 (mục 816 / D-1035 / `ADMIN-WRITING-OFFLOOP-1`)
 
 `admin_mock_reviews.py` now runs the mock speaking assessment save off the event loop (`asyncio.to_thread`), so the old thread assertion that pinned the save onto the event loop thread was inverted to verify it runs on a worker thread. The release-wins-with-409 race check and ping responsiveness remain enforced.
@@ -1615,7 +1629,6 @@ Instructor regrade now restores the essay's previous status (and count) when ins
 | Retired assertion | Replacement (`backend/tests/test_core_writing_regrade_observation.py`) |
 |---|---|
 | `elif stage == "job_error" and route == "admin_regrade":` (instructor regrade fell into the stuck-`grading` `else` branch) | `elif stage == "job_error" and route != "start":` (both admin and instructor regrade restore `old_status` with zero `writing_jobs` rows) |
-
 ## Writing timed-start question — 2026-12-24 (mục 766 / D-951)
 
 `openSubmitModal` now asks before a timed assignment starts, then calls `openAssignmentEditor`, which holds the unchanged opening code. No check was dropped:
@@ -1643,6 +1656,17 @@ The gate of `review_reading_test_attempt` moved, unchanged, into `_require_readi
 | Retired source check | Replacement (calls the routes) |
 |---|---|
 | `backend/tests/test_admin_exam_preview.py::test_the_builders_authorise_nothing_themselves`: `"_fetch_attempt_owned" in rd and "is_sealed" in rd` (the Reading half; the Listening half was retired with D-178) | `backend/tests/test_reading_review_recheck.py::test_the_review_keeps_its_own_gate_and_its_admin_bypass` asserts 403 other user, 409 confidence pending, 403 sealed mock, 409 not submitted, and the admin bypass; `test_same_gate_as_the_review_for_admins_too` asserts the same gate without the bypass on recheck |
+
+## V2-OPEN-FAIL-SILENT-1 (D-1351, item 1047) — /home and /speaking load `toast.js`
+
+Two source checks counted the scripts of these layouts. Per `TESTPOLICY-0057` they were retired for these two layouts:
+
+| Retired source check | Replacement |
+|---|---|
+| `frontend/tests/route-script-client-navigation.test.mjs`: the `(authed-home)` and `(authed-speaking)` rows, with the rule for Chart.js | `frontend/tests/react/learner-route-scripts.test.tsx` renders both layouts and checks every script with its strategy, and that no plain `<script>` is used |
+| `frontend/tests/speaking-behavior-hooks.test.mjs` "script riêng của route dùng Next Script để chạy sau client navigation" | the same test |
+
+`frontend/tooling/verify-skill-program-v2-flow.mjs` opens both pages by their own address and reads the message in the browser.
 
 ## LEARNER-ERR-LANG-1 (D-1196, mục 910 đợt 2) — Flashcard review conflict check moved to route call
 
@@ -1708,3 +1732,9 @@ Fixtures captured from live papers now hold invented words in the same structure
 |---|---|
 | `backend/tests/test_listening_source_editorial.py` over the real revision file | Same checks, with an invented revision bound to the fixture by the same digest |
 | `backend/tests/test_mock_remaining_content_repairs.py` wording of the authored solution steps | Same file: the solution keeps its paragraph, excerpt, steps and trap analysis |
+
+The admin Reading preview reads its rows off the event loop (items 819 and 820), so the source regex over that route no longer matches.
+
+| Retired check | Replacement |
+|---|---|
+| `frontend/tests/sprint-20-15-admin-reading-mgmt.test.mjs` "admin GET /tests/{test_id} returns answer keys (NOT stripped)" (source regex over the selected columns) | `backend/tests/test_reading_admin_mgmt.py::test_admin_preview_returns_test_with_answer_keys`: calls the route with a fake that returns only the selected columns, and checks both the answer and the explanation |

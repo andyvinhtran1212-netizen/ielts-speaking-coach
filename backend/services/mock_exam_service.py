@@ -34,6 +34,7 @@ from __future__ import annotations
 import logging
 import math
 import re
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -370,6 +371,25 @@ def get_published_exam_by_id(exam_id: str) -> Optional[dict]:
     return resp.data[0] if resp.data else None
 
 
+def writing_tasks_set(exam: Optional[dict]) -> list[str]:
+    """Which Writing tasks carry a prompt ID on the exam row.
+
+    Computed strictly from the prompt IDs on `mock_exams` — never from whether
+    the prompt row itself can currently be read (a dangling ID still counts as
+    set). Returns ``[]`` when `exam` is missing or both prompt IDs are empty;
+    callers decide fallback policy (room state keeps ``[]``, TRF falls back to
+    both tasks with a warning log).
+    """
+    if not exam:
+        return []
+    tasks: list[str] = []
+    for task, col in (("task1", "writing_task1_prompt_id"), ("task2", "writing_task2_prompt_id")):
+        val = exam.get(col)
+        if val and (not isinstance(val, str) or val.strip()):
+            tasks.append(task)
+    return tasks
+
+
 def get_exam_content_for_sitting(sitting: dict) -> dict:
     """Resolve the content refs the frontend runner needs to launch each section.
 
@@ -386,6 +406,7 @@ def get_exam_content_for_sitting(sitting: dict) -> dict:
         "reading_test_code": None,
         "writing_task1": None,
         "writing_task2": None,
+        "writing_tasks_set": writing_tasks_set(exam) if "writing" in available else [],
         "speaking_topic_set": (exam.get("speaking_topic_set") or {}) if "speaking" in available else {},
         "total_minutes": exam.get("total_minutes") or 150,
         "active_section": exam.get("active_section") or "not_started",
@@ -1912,7 +1933,13 @@ def _sitting_lr_skills(sitting: dict) -> set:
     return {s for s in ("listening", "reading") if s in configured}
 
 
-def sitting_skills(sitting: dict, final_bands: Optional[dict] = None) -> Optional[list]:
+def sitting_skills(
+    sitting: dict,
+    final_bands: Optional[dict] = None,
+    *,
+    exam: Optional[dict] = None,
+    exam_loaded: bool = False,
+) -> Optional[list]:
     """The skills this sitting actually set the student, in TRF order.
 
     Not the examiner's band form (_required_skills_for): that always carries
@@ -1929,17 +1956,17 @@ def sitting_skills(sitting: dict, final_bands: Optional[dict] = None) -> Optiona
     if assigned:
         ran = set(assigned)
     else:
-        exam = get_published_exam_by_id(sitting.get("mock_exam_id"))
-        if not exam:
+        exam_row = exam if exam_loaded else get_published_exam_by_id(sitting.get("mock_exam_id"))
+        if not exam_row:
             return None
         ran = set()
-        if exam.get("listening_test_id"):
+        if exam_row.get("listening_test_id"):
             ran.add("listening")
-        if exam.get("reading_test_id"):
+        if exam_row.get("reading_test_id"):
             ran.add("reading")
-        if exam.get("writing_task1_prompt_id") or exam.get("writing_task2_prompt_id"):
+        if writing_tasks_set(exam_row):
             ran.add("writing")
-        if exam.get("speaking_topic_set"):
+        if exam_row.get("speaking_topic_set"):
             ran.add("speaking")
     if sitting.get("writing_not_applicable_at"):
         ran.discard("writing")   # MOCKLRONLY-0104: never set for this sitting
@@ -2047,7 +2074,11 @@ def lr_skill_states(sitting: dict) -> list:
     return out
 
 
-def writing_task_states(sitting: dict, delivered: set) -> list:
+def writing_task_states(
+    sitting: dict,
+    delivered: set,
+    tasks_set: Optional[list[str] | tuple[str, ...] | set[str]] = None,
+) -> list:
     """Per-task Writing outcome for the student's TRF — one entry per task.
 
     Pure: `delivered` is the set the caller already computed (essay_service.
@@ -2088,6 +2119,7 @@ def writing_task_states(sitting: dict, delivered: set) -> list:
 
     ws = sitting.get("writing_submission") or {}
     ids = {"task1": sitting.get("essay_task1_id"), "task2": sitting.get("essay_task2_id")}
+    allowed = set(tasks_set) if tasks_set else None
 
     out = []
     for task in ("task1", "task2"):
@@ -2108,6 +2140,12 @@ def writing_task_states(sitting: dict, delivered: set) -> list:
         # Calling that "missing" would tell the student they never submitted work
         # the row itself has captured (Codex review, PR #777).
         wrote = has_text or bool(wc)
+
+        # Mục 1214 (D-1580): skip a task that the exam never set — UNLESS an
+        # essay is attached or the student actually wrote something (including
+        # purged text where only word_count remains).
+        if allowed is not None and task not in allowed and not eid and not wrote:
+            continue
 
         if is_delivered:
             state = "delivered"
@@ -2490,14 +2528,13 @@ def submit_section(
     exam = get_published_exam_by_id(sitting["mock_exam_id"]) or {}
     sections = _sitting_sections(sitting, exam)   # retake → assigned, seq → configured
     if sections and all(sitting.get(_SUBMITTED_COL[s]) for s in sections):
-        # Void/review may have committed since the section stamp was read.
-        transitioned = supabase_admin.table("mock_exam_sittings").update({
-            "status": "lrw_submitted",
-        }).eq("id", str(sitting_id)).in_("status", ["registered", "lrw_in_progress"]).execute()
-        if not transitioned.data:
-            fresh = get_sitting(sitting_id) or {}
-            if fresh.get("status") == "void":
-                raise SittingConflictError("Lượt thi đã bị huỷ — không thể nộp phần thi.")
+        finalised, fresh = _finalise_lrw_sitting(
+            sitting_id, exam or None, sitting=sitting,
+        )
+        if fresh.get("status") == "void":
+            raise SittingConflictError("Lượt thi đã bị huỷ — không thể nộp phần thi.")
+        if not finalised:
+            return fresh
         logger.info("[mock-exam] sitting=%s LRW submitted", sitting_id)
         return _reconcile_terminal(sitting_id)
     return sitting
@@ -2737,6 +2774,13 @@ def _reconcile_terminal(sitting_id: str, exam: Optional[dict] = None) -> dict:
         return sitting  # speaking-only-so-far or nothing terminal yet
 
     if new_status != sitting["status"]:
+        if sitting["status"] in ("registered", "lrw_in_progress"):
+            held = _hold_ungraded_live_sittings(
+                [sitting],
+                exams={str(sitting["mock_exam_id"]): exam} if exam else None,
+            )
+            if str(sitting["id"]) in held:
+                return get_sitting(sitting_id) or sitting
         transitioned = supabase_admin.table("mock_exam_sittings").update({
             "status": new_status,
         }).eq("id", str(sitting_id)).eq("status", sitting["status"]).execute()
@@ -2992,8 +3036,156 @@ def _require_exam_content_ready(
         raise error_type("Nội dung kỳ thi chưa sẵn sàng: " + "; ".join(issues) + ".")
 
 
+class ExamContentNotSealedError(Exception):
+    """Raised when exam content preparation cannot be confirmed before saving."""
+
+    MESSAGE_DRAFT = (
+        "Chưa lên lịch được vì chưa chuẩn bị xong đề Writing. "
+        "Kỳ thi vẫn là bản nháp. Bấm lại sau ít phút."
+    )
+    MESSAGE_EXISTING = (
+        "Chưa lưu được thay đổi vì chưa chuẩn bị xong đề Writing. "
+        "Kỳ thi giữ nguyên như trước. Thử lại sau ít phút."
+    )
+
+    def __init__(self, *, prior_status: str = "draft") -> None:
+        self.prior_status = prior_status
+        msg = self.MESSAGE_DRAFT if prior_status == "draft" else self.MESSAGE_EXISTING
+        super().__init__(msg)
+
+
+def _collect_writing_prompt_ids(row: dict) -> list[str]:
+    """Return unique non-empty Writing prompt IDs referenced by *row*."""
+    seen: list[str] = []
+    for col, _table in _SEALED_WRITING_CONTENT_COLS:
+        val = row.get(col)
+        if not val:
+            continue
+        s = str(val)
+        if s not in seen:
+            seen.append(s)
+    return seen
+
+
+def _read_writing_prep_flags(ids: list[str]) -> dict[str, bool]:
+    """Read current preparation flags for *ids* in a single query."""
+    resp = (
+        supabase_admin.table("writing_prompts")
+        .select("id, exam_only")
+        .in_("id", ids)
+        .execute()
+    )
+    found: dict[str, bool] = {}
+    for item in resp.data or []:
+        if item.get("id") is not None:
+            found[str(item["id"])] = bool(item.get("exam_only"))
+    return found
+
+
+def _update_writing_prep_flags(ids: list[str]) -> set[str]:
+    """Mark *ids* prepared in a single update and return confirmed IDs."""
+    resp = (
+        supabase_admin.table("writing_prompts")
+        .update({"exam_only": True})
+        .in_("id", ids)
+        .execute()
+    )
+    confirmed: set[str] = set()
+    for item in resp.data or []:
+        if item.get("id") is not None and item.get("exam_only") is True:
+            confirmed.add(str(item["id"]))
+    return confirmed
+
+
+def require_writing_content_prepared(
+    row: dict,
+    *,
+    exam_id: str | None = None,
+    prior_status: str = "draft",
+) -> None:
+    """Ensure every referenced Writing prompt is prepared before publishing/saving.
+
+    Single batched update, verify every ID is confirmed. On any error or partial
+    row count, read back ``id, exam_only``; if still missing, retry once (no
+    sleep) and read back again if needed. Never classifies errors by message.
+    """
+    ids = _collect_writing_prompt_ids(row)
+    if not ids:
+        return
+
+    # Log any ID that was not yet marked before publishing.
+    if prior_status != "published":
+        try:
+            pre_flags = _read_writing_prep_flags(ids)
+            for pid in ids:
+                if not pre_flags.get(pid, False):
+                    logger.warning(
+                        "[mock-exam] writing prep missing before publish exam=%s prompt=%s",
+                        exam_id or row.get("id"),
+                        pid,
+                    )
+        except Exception:  # noqa: BLE001 — proceed to update & read-back
+            logger.warning(
+                "[mock-exam] writing prep pre-check failed exam=%s ids=%s",
+                exam_id or row.get("id"),
+                ids,
+            )
+
+    target_set = set(ids)
+    try:
+        confirmed = _update_writing_prep_flags(ids)
+        if target_set.issubset(confirmed):
+            return
+    except Exception:  # noqa: BLE001 — always read back before deciding
+        logger.warning(
+            "[mock-exam] writing prep update failed exam=%s ids=%s",
+            exam_id or row.get("id"),
+            ids,
+        )
+
+    # First read-back (covers lost replies and partial updates).
+    missing: list[str] = list(ids)
+    try:
+        flags = _read_writing_prep_flags(ids)
+        missing = [pid for pid in ids if not flags.get(pid, False)]
+        if not missing:
+            return
+    except Exception:  # noqa: BLE001 — fall through to single retry
+        logger.warning(
+            "[mock-exam] writing prep read-back 1 failed exam=%s ids=%s",
+            exam_id or row.get("id"),
+            ids,
+        )
+
+    # Retry exactly once for missing IDs (no sleep).
+    try:
+        confirmed2 = _update_writing_prep_flags(missing)
+        if set(missing).issubset(confirmed2):
+            return
+    except Exception:  # noqa: BLE001 — final read-back decides
+        logger.warning(
+            "[mock-exam] writing prep retry failed exam=%s ids=%s",
+            exam_id or row.get("id"),
+            missing,
+        )
+
+    # Final read-back.
+    try:
+        flags2 = _read_writing_prep_flags(ids)
+        if all(flags2.get(pid, False) for pid in ids):
+            return
+    except Exception:  # noqa: BLE001 — fail closed with 503
+        logger.warning(
+            "[mock-exam] writing prep read-back 2 failed exam=%s ids=%s",
+            exam_id or row.get("id"),
+            ids,
+        )
+
+    raise ExamContentNotSealedError(prior_status=prior_status)
+
+
 def _reserve_exam_content(row: dict) -> None:
-    """Best-effort legacy seal for Writing prompts only."""
+    """Best-effort legacy seal for Writing prompts on draft create/update."""
     for col, table in _SEALED_WRITING_CONTENT_COLS:
         value = row.get(col)
         if not value:
@@ -3003,7 +3195,10 @@ def _reserve_exam_content(row: dict) -> None:
                 "id", str(value),
             ).execute()
         except Exception:  # noqa: BLE001
-            logger.warning("[mock-exam] could not reserve %s=%s in %s", col, value, table)
+            logger.warning(
+                "[mock-exam] could not reserve exam=%s %s=%s in %s",
+                row.get("id"), col, value, table,
+            )
 
 
 def _update_mock_with_explanation_approval(
@@ -3138,6 +3333,10 @@ def admin_update_exam(exam_id: str, patch: dict, actor_id: str | None = None) ->
         "writing_task1_prompt_id", "writing_task2_prompt_id",
         "reading_minutes", "writing_minutes",
     }
+    prep_checked = False
+    prep_trigger_fields = {
+        "status", "writing_task1_prompt_id", "writing_task2_prompt_id",
+    }
     if readiness_fields.intersection(upd):
         current = get_published_exam_by_id(exam_id)
         if not current:
@@ -3164,6 +3363,13 @@ def admin_update_exam(exam_id: str, patch: dict, actor_id: str | None = None) ->
                     _require_exam_content_ready(
                         candidate, sections=tuple(affected_sections),
                     )
+            if prep_trigger_fields.intersection(upd):
+                require_writing_content_prepared(
+                    candidate,
+                    exam_id=str(exam_id),
+                    prior_status=str(current.get("status") or "draft"),
+                )
+                prep_checked = True
     if "exam_mode" in upd:
         # MODE IS NOT A SETTING, IT IS THE CONTRACT A SITTING IS READ UNDER.
         #
@@ -3225,7 +3431,8 @@ def admin_update_exam(exam_id: str, patch: dict, actor_id: str | None = None) ->
     }
     if actor_id and explanation_fields.intersection(upd):
         row = _update_mock_with_explanation_approval(exam_id, upd, actor_id)
-        _reserve_exam_content(row)
+        if not prep_checked and prep_trigger_fields.intersection(upd):
+            _reserve_exam_content(row)
         return row
     resp = supabase_admin.table("mock_exams").update(upd).eq(
         "id", str(exam_id),
@@ -3234,7 +3441,8 @@ def admin_update_exam(exam_id: str, patch: dict, actor_id: str | None = None) ->
         raise NotFoundError(f"Mock exam {exam_id} không tồn tại.")
     # Swapping a test INTO an exam reserves it too. The old one keeps its flag:
     # it was an exam paper once, and students who sat it can still review it.
-    _reserve_exam_content(resp.data[0])
+    if not prep_checked and prep_trigger_fields.intersection(upd):
+        _reserve_exam_content(resp.data[0])
     return resp.data[0]
 
 
@@ -3243,6 +3451,29 @@ def admin_list_sittings(exam_id: str) -> list[dict]:
         "mock_exam_id", str(exam_id),
     ).order("created_at", desc=True).execute()
     return resp.data or []
+
+
+_LR_ATTEMPT_TABLES = ("reading_test_attempts", "listening_test_attempts")
+
+
+def _abandon_in_progress_attempts_for_sitting(sitting_id: str) -> None:
+    """Close any in-progress L/R attempts linked to a voided sitting.
+
+    Filters by `sitting_id` (not the sitting's `*_attempt_id` pointer) so an
+    attempt created before attach landed is closed too. Never touches submitted
+    rows; failures are logged so the 60s reaper closes leftovers.
+    """
+    sid = str(sitting_id)
+    for table in _LR_ATTEMPT_TABLES:
+        try:
+            supabase_admin.table(table).update({
+                "status": "abandoned",
+            }).eq("sitting_id", sid).eq("status", "in_progress").execute()
+        except Exception:  # noqa: BLE001 — sitting is already void; reaper closes leftovers
+            logger.exception(
+                "[mock-exam] void: attempt abandon failed table=%s sitting=%s",
+                table, sid,
+            )
 
 
 def void_sitting(sitting_id: str, admin_id: str, reason: str = "") -> dict:
@@ -3301,6 +3532,11 @@ def void_sitting(sitting_id: str, admin_id: str, reason: str = "") -> dict:
         ).execute()
     except Exception:  # noqa: BLE001 — the sitting is already void; log and move on
         logger.exception("[mock-exam] void: review cancel failed sitting=%s", sitting_id)
+    # 1129 / D-1464: fn_void_sitting only flips the sitting row, leaving any
+    # in_progress L/R attempt blocking the shared paper policy as
+    # `ambiguous_orphan` for up to 24h. Close them AFTER void succeeds so a
+    # refused void never disrupts an active student.
+    _abandon_in_progress_attempts_for_sitting(sitting_id)
     logger.info("[mock-exam] sitting=%s VOIDED by admin=%s", sitting_id, admin_id)
     return voided
 
@@ -3531,15 +3767,40 @@ def set_open(exam_id: str, is_open: bool, admin_id: str) -> dict:
     return resp.data[0]
 
 
+def _read_with_one_retry(read_fn, *, label: str):
+    """Run the read phase of L/R grading; retry once immediately on read error.
+
+    ``InvalidMarkingSnapshotError`` (read succeeded, snapshot missing/malformed)
+    is deterministic and propagates straight to the blank-grade path without
+    retrying (1171 / D-1529).
+    """
+    from services.mock_paper_policy import InvalidMarkingSnapshotError
+    try:
+        return read_fn()
+    except InvalidMarkingSnapshotError:
+        raise
+    except Exception:  # noqa: BLE001 — transient DB read glitch; retry once immediately
+        logger.warning("[mock-exam] force-collect: read failed (%s) — retrying once", label)
+        return read_fn()
+
+
 def _grade_and_finalize_listening(attempt_id: str) -> None:
     """Straggler grading: mirrors routers/listening.py's submit endpoint, but
     driven server-side (no live client) from whatever answers are already
-    persisted on the attempt row. Always leaves the attempt `submitted` —
-    even a grading failure (missing test bundle, etc.) still collects the
-    paper, just with blank score/band fields, rather than leaving it stuck
-    `in_progress` forever."""
+    persisted on the attempt row.
+
+    Split into a read phase (retried once immediately; if still failing, raises
+    without writing so the caller releases the stamp / retries later) and a
+    pure compute phase (any grading error, malformed/empty snapshot, or empty
+    live key leaves the attempt `submitted` with blank score fields and logs
+    ``lr_grade_blank=1`` so the class can proceed)."""
     from services import listening_test_grader as grader
     from services import mock_correction_service
+    from services.mock_paper_policy import (
+        InvalidMarkingSnapshotError,
+        build_frozen_answer_key,
+        load_marking_snapshot,
+    )
 
     attempt_res = supabase_admin.table("listening_test_attempts").select(
         "*",
@@ -3550,52 +3811,86 @@ def _grade_and_finalize_listening(attempt_id: str) -> None:
     if attempt.get("status") == "submitted":
         return  # already graded — the client's own submit beat the sweep
 
-    update: dict = {"status": "submitted", "submitted_at": _now_iso()}
-    try:
-        from services.mock_paper_policy import frozen_answer_key, load_marking_snapshot
-        answer_key = frozen_answer_key(supabase_admin, "listening", attempt)
-        if answer_key is None:
-            test_id = attempt["test_id"]
-            section_ids = [r["id"] for r in (
-                supabase_admin.table("listening_content").select("id")
-                .eq("test_id", test_id).execute().data or []
-            )]
-            ex_rows = (
-                supabase_admin.table("listening_exercises").select("payload")
-                .in_("content_id", section_ids).execute().data
-                if section_ids else []
-            )
-            answer_key = grader.collect_answer_key(ex_rows or [])
-            answer_key = mock_correction_service.apply_scoring_overrides(
-                "listening", test_id, answer_key
-            )
-        new_forms = bool(settings.LISTENING_ANSWER_NUMBER_FORMS_ENABLED)
-        result = grader.grade_attempt(
-            attempt.get("answers") or [], answer_key,
-            number_forms=new_forms,
-            answer_forms=new_forms and grader.answer_forms_allowed(attempt))
-        update.update({
-            "score":           result["score"],
-            "grading_details": result["per_question"],
-            "trap_analytics":  result["trap_analytics"],
-            "band_estimate":   result["band_estimate"],
-        })
-    except Exception:  # noqa: BLE001 — collection must not get stuck on a grading bug
-        logger.exception(
-            "[mock-exam] force-collect: grading failed listening attempt=%s", attempt_id,
+    def _read_listening_inputs():
+        snapshot = load_marking_snapshot(supabase_admin, "listening", attempt)
+        if snapshot is not None:
+            return snapshot, None, None
+        test_id = attempt["test_id"]
+        section_ids = [r["id"] for r in (
+            supabase_admin.table("listening_content").select("id")
+            .eq("test_id", test_id).execute().data or []
+        )]
+        ex_rows = (
+            supabase_admin.table("listening_exercises").select("payload")
+            .in_("content_id", section_ids).execute().data
+            if section_ids else []
         )
+        override_rows = mock_correction_service._current_explanation_rows(
+            "listening", test_id, db=supabase_admin, tolerate_unavailable=False,
+        )
+        return None, (ex_rows or []), override_rows
+
+    snapshot = None
+    ex_rows = None
+    override_rows = None
+    snapshot_invalid = False
+    try:
+        snapshot, ex_rows, override_rows = _read_with_one_retry(
+            _read_listening_inputs,
+            label=f"listening attempt={attempt_id}",
+        )
+    except InvalidMarkingSnapshotError:
+        logger.exception(
+            "[mock-exam] force-collect: invalid marking snapshot listening attempt=%s lr_grade_blank=1",
+            attempt_id,
+        )
+        snapshot_invalid = True
+
+    update: dict = {"status": "submitted", "submitted_at": _now_iso()}
+    if not snapshot_invalid:
+        try:
+            if snapshot is not None:
+                answer_key = build_frozen_answer_key("listening", attempt, snapshot)
+            else:
+                answer_key = grader.collect_answer_key(ex_rows or [])
+                if not answer_key:
+                    raise ValueError("empty answer key for listening test")
+                answer_key = mock_correction_service.apply_scoring_overrides(
+                    "listening", attempt["test_id"], answer_key, frozen_rows=override_rows,
+                )
+            new_forms = bool(settings.LISTENING_ANSWER_NUMBER_FORMS_ENABLED)
+            result = grader.grade_attempt(
+                attempt.get("answers") or [], answer_key,
+                number_forms=new_forms,
+                answer_forms=new_forms and grader.answer_forms_allowed(attempt))
+            update.update({
+                "score":           result["score"],
+                "grading_details": result["per_question"],
+                "trap_analytics":  result["trap_analytics"],
+                "band_estimate":   result["band_estimate"],
+            })
+        except Exception:  # noqa: BLE001 — collection must not get stuck on a grading bug
+            logger.exception(
+                "[mock-exam] force-collect: grading failed listening attempt=%s lr_grade_blank=1",
+                attempt_id,
+            )
     supabase_admin.table("listening_test_attempts").update(update).eq(
         "id", attempt_id,
-    ).execute()
+    ).neq("status", "submitted").execute()
 
 
 def _grade_and_finalize_reading(attempt_id: str) -> None:
     """Straggler grading for Reading — mirrors routers/reading_student.py's
     submit endpoint (grading from the persisted `reading_attempt_answers`
     autosave rows, since there is no live request body to fall back on).
-    Same always-submitted guarantee as the Listening sibling above."""
+    Same read-retry + blank-on-compute-error guarantee as Listening."""
     from services import reading_test_grader as grader
     from services import mock_correction_service
+    from services.mock_paper_policy import (
+        InvalidMarkingSnapshotError,
+        build_frozen_answer_key,
+        load_marking_snapshot,
+    )
 
     attempt_res = supabase_admin.table("reading_test_attempts").select(
         "*",
@@ -3606,13 +3901,13 @@ def _grade_and_finalize_reading(attempt_id: str) -> None:
     if attempt.get("status") == "submitted":
         return
 
-    update: dict = {"status": "submitted", "submitted_at": _now_iso()}
-    try:
-        from services.mock_paper_policy import frozen_answer_key, load_marking_snapshot
-        answer_key = frozen_answer_key(supabase_admin, "reading", attempt)
+    def _read_reading_inputs():
         snapshot = load_marking_snapshot(supabase_admin, "reading", attempt)
         module = snapshot["paper_row"].get("module") if snapshot is not None else None
-        if answer_key is None:
+        passage_order_by_id = None
+        q_rows = None
+        override_rows = None
+        if snapshot is None:
             test_uuid = attempt["test_id"]
             test_res = supabase_admin.table("reading_tests").select(
                 "id, module",
@@ -3629,40 +3924,80 @@ def _grade_and_finalize_reading(attempt_id: str) -> None:
                 .in_("passage_id", list(passage_order_by_id.keys())).execute().data
                 if passage_order_by_id else []
             )
-            answer_key = grader.collect_answer_key(q_rows or [], passage_order_by_id)
-            answer_key = mock_correction_service.apply_scoring_overrides(
-                "reading", test_uuid, answer_key
+            override_rows = mock_correction_service._current_explanation_rows(
+                "reading", test_uuid, db=supabase_admin, tolerate_unavailable=False,
             )
         persisted = (
             supabase_admin.table("reading_attempt_answers")
             .select("q_num,user_answer").eq("attempt_id", attempt_id).execute().data or []
         )
-        answers_by_qnum: dict[int, str] = {}
-        for row in persisted:
-            try:
-                qn = int(row["q_num"])
-            except (KeyError, TypeError, ValueError):
-                continue
-            answers_by_qnum[qn] = row.get("user_answer") or ""
-        user_answers = [
-            {"q_num": qn, "user_answer": ua}
-            for qn, ua in sorted(answers_by_qnum.items())
-        ]
-        result = grader.grade_attempt(user_answers, answer_key, module=module or "academic")
-        update.update({
-            "answers":         user_answers,
-            "score":           result["score"],
-            "grading_details": result["per_question"],
-            "skill_breakdown": result["skill_breakdown"],
-            "band_estimate":   result["band_estimate"],
-        })
-    except Exception:  # noqa: BLE001
-        logger.exception(
-            "[mock-exam] force-collect: grading failed reading attempt=%s", attempt_id,
+        return snapshot, module, passage_order_by_id, (q_rows or []), override_rows, persisted
+
+    snapshot = None
+    module = None
+    passage_order_by_id = None
+    q_rows = None
+    override_rows = None
+    persisted = None
+    snapshot_invalid = False
+    try:
+        (
+            snapshot,
+            module,
+            passage_order_by_id,
+            q_rows,
+            override_rows,
+            persisted,
+        ) = _read_with_one_retry(
+            _read_reading_inputs,
+            label=f"reading attempt={attempt_id}",
         )
+    except InvalidMarkingSnapshotError:
+        logger.exception(
+            "[mock-exam] force-collect: invalid marking snapshot reading attempt=%s lr_grade_blank=1",
+            attempt_id,
+        )
+        snapshot_invalid = True
+
+    update: dict = {"status": "submitted", "submitted_at": _now_iso()}
+    if not snapshot_invalid:
+        try:
+            if snapshot is not None:
+                answer_key = build_frozen_answer_key("reading", attempt, snapshot)
+            else:
+                answer_key = grader.collect_answer_key(q_rows or [], passage_order_by_id or {})
+                if not answer_key:
+                    raise ValueError("empty answer key for reading test")
+                answer_key = mock_correction_service.apply_scoring_overrides(
+                    "reading", attempt["test_id"], answer_key, frozen_rows=override_rows,
+                )
+            answers_by_qnum: dict[int, str] = {}
+            for row in (persisted or []):
+                try:
+                    qn = int(row["q_num"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                answers_by_qnum[qn] = row.get("user_answer") or ""
+            user_answers = [
+                {"q_num": qn, "user_answer": ua}
+                for qn, ua in sorted(answers_by_qnum.items())
+            ]
+            result = grader.grade_attempt(user_answers, answer_key, module=module or "academic")
+            update.update({
+                "answers":         user_answers,
+                "score":           result["score"],
+                "grading_details": result["per_question"],
+                "skill_breakdown": result["skill_breakdown"],
+                "band_estimate":   result["band_estimate"],
+            })
+        except Exception:  # noqa: BLE001
+            logger.exception(
+                "[mock-exam] force-collect: grading failed reading attempt=%s lr_grade_blank=1",
+                attempt_id,
+            )
     supabase_admin.table("reading_test_attempts").update(update).eq(
         "id", attempt_id,
-    ).execute()
+    ).neq("status", "submitted").execute()
 
 
 def _unlinked_active_attempts_by_sitting(
@@ -3967,12 +4302,240 @@ def acknowledge_collection_flush(
     raise SittingConflictError("Không ghi nhận được xác nhận lưu bài.")
 
 
+_active_collection_sweeps: set[tuple[str, str]] = set()
+_active_collection_sweeps_lock = threading.Lock()
+_held_collection_sweeps = threading.local()
+_COLLECTION_RESUME_MIN_AGE_SECONDS = 60
+_COLLECTION_RESUME_MAX_AGE_SECONDS = 24 * 3600
+# The only sitting states in which the database lets a paper become submitted.
+_LIVE_SITTING_STATUSES = ("registered", "lrw_in_progress")
+
+
+def _local_held_sweeps() -> set[tuple[str, str]]:
+    held = getattr(_held_collection_sweeps, "keys", None)
+    if held is None:
+        held = set()
+        _held_collection_sweeps.keys = held
+    return held
+
+
+def _claim_collection_sweep(exam_id: str, section: str) -> bool:
+    key = (str(exam_id), str(section))
+    with _active_collection_sweeps_lock:
+        if key in _active_collection_sweeps:
+            return False
+        _active_collection_sweeps.add(key)
+        return True
+
+
+def _release_collection_sweep(exam_id: str, section: str) -> None:
+    with _active_collection_sweeps_lock:
+        _active_collection_sweeps.discard((str(exam_id), str(section)))
+
+
+def _grade_collected_ungraded_attempts(exam_id: str, section: str) -> int:
+    """Re-grade L/R attempts whose sitting already holds the submitted stamp
+    but whose attempt row is still not ``submitted`` (in_progress or abandoned).
+
+    Closes the crash window between stamping the sitting and finishing the
+    attempt grade inside ``_collect_section_for_sitting``. Only live sittings:
+    the database refuses to submit a paper of a finalised one, so counting it
+    would block the class for good. Raises
+    ``MockExamError`` on lookup failure so the caller keeps the sweep open;
+    returns the count of attempts whose re-grade failed.
+    """
+    if section not in _SECTION_ATTEMPT:
+        return 0
+    col = _SUBMITTED_COL.get(section)
+    link_col, table, _ = _SECTION_ATTEMPT[section]
+    if not col:
+        return 0
+    try:
+        sittings = _paged(
+            lambda: supabase_admin.table("mock_exam_sittings")
+            .select(f"id, {link_col}")
+            .eq("mock_exam_id", str(exam_id))
+            .not_.is_(col, "null")
+            .not_.is_(link_col, "null")
+            .in_("status", list(_LIVE_SITTING_STATUSES))
+            .order("id")
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception(
+            "[mock-exam] ungraded-attempt sitting lookup failed exam=%s section=%s",
+            exam_id, section,
+        )
+        raise MockExamError(
+            "Không kiểm tra được bài đã thu nhưng chưa chấm — chưa đóng lượt thu bài."
+        ) from exc
+
+    attempt_ids = list({str(r[link_col]) for r in sittings if r.get(link_col)})
+    if not attempt_ids:
+        return 0
+
+    ungraded_ids: list[str] = []
+    try:
+        for i in range(0, len(attempt_ids), _ID_CHUNK):
+            chunk = attempt_ids[i:i + _ID_CHUNK]
+            res = (
+                supabase_admin.table(table)
+                .select("id, status")
+                .in_("id", chunk)
+                .execute().data or []
+            )
+            for row in res:
+                if row.get("status") != "submitted":
+                    ungraded_ids.append(str(row["id"]))
+    except Exception as exc:  # noqa: BLE001
+        logger.exception(
+            "[mock-exam] ungraded-attempt lookup failed exam=%s section=%s",
+            exam_id, section,
+        )
+        raise MockExamError(
+            "Không đọc được trạng thái chấm bài — chưa đóng lượt thu bài."
+        ) from exc
+
+    grade_fn = (
+        _grade_and_finalize_listening if section == "listening"
+        else _grade_and_finalize_reading
+    )
+    failed = 0
+    for aid in ungraded_ids:
+        try:
+            grade_fn(aid)
+        except Exception:  # noqa: BLE001
+            failed += 1
+            logger.exception(
+                "[mock-exam] re-grade collected attempt failed exam=%s section=%s attempt=%s",
+                exam_id, section, aid,
+            )
+    return failed
+
+
+def _run_collection_sweep(
+    exam_id: str,
+    section: str,
+    *,
+    log_level: str = "error",
+) -> int:
+    """Shared sweep for both manual Collect and automatic resume.
+
+    Order is mandatory (1123): force-collect uncollected sittings (strict),
+    re-grade any already-stamped L/R attempts still not ``submitted``, then
+    mark ``collection_sweep_completed_section`` only when neither leaves work.
+    """
+    collected = _force_collect_section(exam_id, section, strict=True)
+    ungraded_failed = _grade_collected_ungraded_attempts(exam_id, section)
+    remaining = pending_in_section(exam_id, section)
+    if remaining == 0 and ungraded_failed == 0:
+        mark_collection_sweep_completed(exam_id, section)
+    else:
+        log = logger.warning if log_level == "warning" else logger.error
+        log(
+            "[mock-exam] sweep incomplete exam=%s section=%s pending=%d ungraded_failed=%d; "
+            "advance remains blocked until repair and re-sweep",
+            exam_id, section, remaining, ungraded_failed,
+        )
+    return collected
+
+
+def resume_stalled_collections() -> dict:
+    """Resume sequential exam collection sweeps left open after a restart or blip.
+
+    Skips the 15s flush wait (``updated_at`` is already >= 60s old) and never
+    calls ``mark_section_collected`` (which would reset ``updated_at`` and clear
+    the completion token). One broken exam never blocks the others.
+    """
+    now = _now()
+    oldest = datetime.fromtimestamp(
+        now.timestamp() - _COLLECTION_RESUME_MAX_AGE_SECONDS, tz=timezone.utc
+    ).isoformat()
+    newest = datetime.fromtimestamp(
+        now.timestamp() - _COLLECTION_RESUME_MIN_AGE_SECONDS, tz=timezone.utc
+    ).isoformat()
+    try:
+        candidates = (
+            supabase_admin.table("mock_exams")
+            .select("id, active_section, collected_section, collection_sweep_completed_section, updated_at")
+            .eq("status", "published")
+            .not_.in_("exam_mode", list(mock_exam_modes.SELF_PACED_NAMES))
+            .in_("active_section", list(_LRW_ORDER))
+            .not_.is_("collected_section", "null")
+            .gte("updated_at", oldest)
+            .lte("updated_at", newest)
+            .execute().data or []
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("[mock-exam] resume_stalled_collections lookup failed")
+        return {"resumed": 0, "collected": 0, "errors": 1}
+
+    resumed = 0
+    total_collected = 0
+    errors = 0
+    for exam in candidates:
+        exam_id = str(exam.get("id") or "")
+        active = exam.get("active_section")
+        if (
+            not exam_id
+            or active not in _LRW_ORDER
+            or exam.get("collected_section") != active
+            or exam.get("collection_sweep_completed_section") == active
+        ):
+            continue
+        if not _claim_collection_sweep(exam_id, active):
+            logger.info(
+                "[mock-exam] resume skipped (sweep already running) exam=%s section=%s",
+                exam_id, active,
+            )
+            continue
+        try:
+            total_collected += _run_collection_sweep(exam_id, active, log_level="warning")
+            resumed += 1
+        except Exception:  # noqa: BLE001
+            errors += 1
+            logger.warning(
+                "[mock-exam] resume_stalled_collections failed exam=%s section=%s",
+                exam_id, active, exc_info=True,
+            )
+        finally:
+            _release_collection_sweep(exam_id, active)
+    return {"resumed": resumed, "collected": total_collected, "errors": errors}
+
+
+def _collecting_for_seconds(exam: dict, now: datetime) -> Optional[int]:
+    """Seconds elapsed since collection started while sweep is still incomplete."""
+    active = exam.get("active_section")
+    if (
+        active not in _LRW_ORDER
+        or exam.get("collected_section") != active
+        or exam.get("collection_sweep_completed_section") == active
+    ):
+        return None
+    updated_at = _parse_ts(exam.get("updated_at"))
+    if updated_at is None:
+        return None
+    return max(0, int((now - updated_at).total_seconds()))
+
+
 def collect_section_after_flush_grace(
     exam_id: str, admin_id: str, section: str,
 ) -> dict:
     """Background collect that gives active clients a final-save handshake."""
-    wait_for_collection_flush(exam_id, section)
-    return collect_section(exam_id, admin_id, section)
+    key = (str(exam_id), str(section))
+    if not _claim_collection_sweep(exam_id, section):
+        logger.info(
+            "[mock-exam] collect sweep already running exam=%s section=%s; skipping duplicate",
+            exam_id, section,
+        )
+        return {"section": section, "collected": 0, "skipped": True}
+    held = _local_held_sweeps()
+    held.add(key)
+    try:
+        wait_for_collection_flush(exam_id, section)
+        return collect_section(exam_id, admin_id, section)
+    finally:
+        held.discard(key)
+        _release_collection_sweep(exam_id, section)
 
 
 def collect_preflight(exam_id: str, section: Optional[str] = None,
@@ -4103,17 +4666,20 @@ def collect_section(exam_id: str, admin_id: str, section: Optional[str] = None,
     restart mid-task) and left papers uncollected behind a moved-on exam.
     """
     target = collect_preflight(exam_id, section, from_section)["section"]
-    mark_section_collected(exam_id, target)
-    collected = _force_collect_section(exam_id, target, strict=True)
-    remaining = pending_in_section(exam_id, target)
-    if remaining == 0:
-        mark_collection_sweep_completed(exam_id, target)
-    else:
-        logger.error(
-            "[mock-exam] sweep incomplete exam=%s section=%s pending=%d; "
-            "advance remains blocked until repair and re-sweep",
-            exam_id, target, remaining,
+    key = (str(exam_id), str(target))
+    already_held = key in _local_held_sweeps()
+    if not already_held and not _claim_collection_sweep(exam_id, target):
+        logger.info(
+            "[mock-exam] collect sweep already running exam=%s section=%s; skipping duplicate",
+            exam_id, target,
         )
+        return {"section": target, "collected": 0, "skipped": True}
+    try:
+        mark_section_collected(exam_id, target)
+        collected = _run_collection_sweep(exam_id, target, log_level="error")
+    finally:
+        if not already_held:
+            _release_collection_sweep(exam_id, target)
     logger.info("[mock-exam] exam=%s section=%s COLLECTED %d by admin=%s",
                 exam_id, target, collected, admin_id)
     return {"section": target, "collected": collected}
@@ -4211,19 +4777,16 @@ def _collect_section_for_sitting(sitting: dict, section: str,
         fresh = get_sitting(sitting["id"])
         sections = _sitting_sections(fresh, exam_for_scope) if fresh else []
         if fresh and sections and all(fresh.get(_SUBMITTED_COL[s]) for s in sections):
-            # PAST THE POINT OF NO RETURN. Once the sitting is moved to a
-            # terminal status the stamp must NEVER be rolled back: an
-            # all_submitted row with a cleared final stamp and no review row is
-            # unreachable by every repair path (_reconcile_terminal does not
-            # come back from all_submitted).
+            # PAST THE POINT OF NO RETURN only once _finalise_lrw_sitting
+            # actually transitions the sitting out of live status. If another
+            # L/R paper is still ungraded, keep the stamp we just claimed so
+            # the 60s reaper can finish grading and finalising (1171 / D-1530).
+            finalised, after = _finalise_lrw_sitting(
+                sitting["id"], exam_for_scope, sitting=fresh,
+            )
+            if not finalised:
+                return after.get("status") != "void"
             terminal_started = True
-            transitioned = supabase_admin.table("mock_exam_sittings").update({
-                "status": "lrw_submitted",
-            }).eq("id", sitting["id"]).in_("status", ["registered", "lrw_in_progress"]).execute()
-            if not transitioned.data:
-                current = get_sitting(sitting["id"]) or {}
-                if current.get("status") == "void":
-                    return False
             _reconcile_terminal(sitting["id"], exam_for_scope)
         return True
     except Exception:  # noqa: BLE001
@@ -4311,6 +4874,175 @@ _STALLED_CANDIDATE = ["registered", "lrw_in_progress", "lrw_submitted",
                       "speaking_pending", "all_submitted"]
 
 
+def _hold_ungraded_live_sittings(
+    rows: list[dict],
+    *,
+    exams: Optional[dict] = None,
+) -> set[str]:
+    """Grade the stamped L/R papers of live sittings; return those still ungraded.
+
+    ``fn_guard_mock_paper_attempt`` lets an attempt become ``submitted`` only
+    while its sitting is ``registered`` or ``lrw_in_progress`` AND the exam is
+    still ``published`` with the matching ``<section>_test_id``. Finalising
+    first would therefore leave that paper ungradable for good, and the review
+    draft would be written without its band (1123, 1171).
+
+    Stamp age is measured on ``_SUBMITTED_COL[section]`` (not ``updated_at``),
+    so submitting the final section never forces an unnecessary 60s wait. If
+    the exam is no longer ``published`` or its ``<section>_test_id`` changed,
+    the trigger would permanently block grading — allow finalisation and log.
+    """
+    held: set[str] = set()
+    now = _now()
+    exam_cache: dict[str, dict | None] = {}
+    if exams:
+        for k, v in exams.items():
+            if isinstance(v, dict) and v:
+                exam_cache[str(k)] = v
+
+    def _load_exam_for_guard(exam_id: str) -> tuple[bool, dict | None]:
+        """Return (ok, exam_row). ``ok=False`` means DB read failed (must hold)."""
+        if exam_id in exam_cache:
+            return True, exam_cache[exam_id]
+        try:
+            res = (
+                supabase_admin.table("mock_exams")
+                .select("*")
+                .eq("id", exam_id)
+                .limit(1)
+                .execute()
+            )
+        except Exception:  # noqa: BLE001 — unknown exam state is not "unpublished"
+            logger.exception("[mock-exam] finalise guard: exam lookup failed exam=%s", exam_id)
+            return False, None
+        row = res.data[0] if res.data else None
+        exam_cache[exam_id] = row
+        return True, row
+
+    for section, (link_col, table, test_col) in _SECTION_ATTEMPT.items():
+        by_attempt = {
+            str(r[link_col]): r for r in rows
+            if r.get(link_col) and r.get(_SUBMITTED_COL[section])
+        }
+        ids = list(by_attempt)
+        for i in range(0, len(ids), _ID_CHUNK):
+            chunk = ids[i:i + _ID_CHUNK]
+            try:
+                found = (
+                    supabase_admin.table(table).select("id, status, test_id")
+                    .in_("id", chunk).execute().data or []
+                )
+            except Exception:  # noqa: BLE001 — unknown is not "graded"
+                logger.exception("[mock-exam] stalled-sitting attempt lookup failed section=%s", section)
+                held.update(str(by_attempt[a]["id"]) for a in chunk)
+                continue
+            for attempt in found:
+                if attempt.get("status") == "submitted":
+                    continue
+                attempt_id = str(attempt["id"])
+                sitting = by_attempt[attempt_id]
+                eid = str(sitting.get("mock_exam_id") or "")
+                if eid:
+                    exam_ok, exam_row = _load_exam_for_guard(eid)
+                    if not exam_ok:
+                        held.add(str(sitting["id"]))
+                        continue
+                    if not exam_row or ("status" in exam_row and exam_row.get("status") != "published"):
+                        logger.warning(
+                            "[mock-exam] finalise guard: allowing ungraded sitting=%s section=%s "
+                            "attempt=%s because exam=%s status=%s",
+                            sitting["id"], section, attempt_id, eid,
+                            (exam_row or {}).get("status"),
+                        )
+                        continue
+                    expected_test = exam_row.get(test_col)
+                    if (attempt.get("test_id") is not None
+                            and str(expected_test or "") != str(attempt.get("test_id") or "")):
+                        logger.warning(
+                            "[mock-exam] finalise guard: allowing ungraded sitting=%s section=%s "
+                            "attempt=%s because exam %s changed (%s != %s)",
+                            sitting["id"], section, attempt_id, test_col,
+                            expected_test, attempt.get("test_id"),
+                        )
+                        continue
+                stamped = _parse_ts(sitting.get(_SUBMITTED_COL[section]))
+                if (stamped is not None
+                        and (now - stamped).total_seconds() < _COLLECTION_RESUME_MIN_AGE_SECONDS):
+                    held.add(str(sitting["id"]))
+                    continue
+                grade_fn = (
+                    _grade_and_finalize_listening if section == "listening"
+                    else _grade_and_finalize_reading
+                )
+                try:
+                    grade_fn(attempt_id)
+                except Exception:  # noqa: BLE001 — one bad paper must not stop the rest
+                    logger.exception("[mock-exam] stalled-sitting re-grade failed attempt=%s", attempt_id)
+                    held.add(str(sitting["id"]))
+    return held
+
+
+def _finalise_lrw_sitting(
+    sitting_id: str,
+    exam: Optional[dict] = None,
+    *,
+    sitting: Optional[dict] = None,
+    expected_status: Optional[str] = None,
+    check_ungraded: bool = True,
+) -> tuple[bool, dict]:
+    """Move a live sitting to ``lrw_submitted`` only after stamped L/R papers are graded.
+
+    Never calls ``_reconcile_terminal`` and never raises on read/grading errors
+    (1171 / D-1530). Returns ``(finalised, current_sitting)`` so callers can
+    check ``current_sitting.get("status") == "void"`` without swallowing 409s.
+    """
+    sid = str(sitting_id)
+    try:
+        current = sitting if sitting is not None else get_sitting(sid)
+    except Exception:  # noqa: BLE001
+        logger.exception("[mock-exam] finalise: sitting lookup failed sitting=%s", sid)
+        return False, sitting or {}
+    if not current:
+        return False, {}
+    if current.get("status") not in _LIVE_SITTING_STATUSES:
+        return False, current
+
+    if check_ungraded:
+        exams_map = {str(current["mock_exam_id"]): exam} if exam else None
+        try:
+            held = _hold_ungraded_live_sittings([current], exams=exams_map)
+        except Exception:  # noqa: BLE001 — never fail caller or release a claim stamp
+            logger.exception("[mock-exam] finalise: ungraded check failed sitting=%s", sid)
+            held = {sid}
+        if sid in held:
+            try:
+                fresh = get_sitting(sid) or current
+            except Exception:  # noqa: BLE001
+                logger.exception("[mock-exam] finalise: sitting refresh failed sitting=%s", sid)
+                fresh = current
+            return False, fresh
+
+    try:
+        q = supabase_admin.table("mock_exam_sittings").update({
+            "status": "lrw_submitted",
+        }).eq("id", sid)
+        if expected_status is not None:
+            q = q.eq("status", expected_status)
+        else:
+            q = q.in_("status", ["registered", "lrw_in_progress"])
+        transitioned = q.execute()
+    except Exception:  # noqa: BLE001
+        logger.exception("[mock-exam] finalise: status transition failed sitting=%s", sid)
+        return False, current
+    if not transitioned.data:
+        try:
+            fresh = get_sitting(sid) or current
+        except Exception:  # noqa: BLE001
+            fresh = current
+        return False, fresh
+    return True, transitioned.data[0]
+
+
 def reconcile_stalled_sittings(exam_id: Optional[str] = None) -> dict:
     """Finish sittings whose paper is all in but whose finalisation did not land.
 
@@ -4384,8 +5116,15 @@ def reconcile_stalled_sittings(exam_id: Optional[str] = None) -> dict:
             logger.exception("[mock-exam] stalled-sitting review lookup failed")
             return {"repaired": 0}
 
+    held = _hold_ungraded_live_sittings(
+        [r for r in fully_in if r["status"] in _LIVE_SITTING_STATUSES],
+        exams={k: v for k, v in exams.items() if v},
+    )
+
     repaired = 0
     for row in fully_in:
+        if str(row["id"]) in held:
+            continue                      # paper not graded yet — grade before finalising
         if row["status"] == "all_submitted" and str(row["id"]) in reviewed:
             continue                      # healthy — waiting on the admin
         if row["status"] == "speaking_pending" and not row.get("speaking_completed_at"):
@@ -4395,10 +5134,14 @@ def reconcile_stalled_sittings(exam_id: Optional[str] = None) -> dict:
         # a class waiting on Speaking costs no queries per tick.
         try:
             if row["status"] in ("registered", "lrw_in_progress"):
-                transitioned = supabase_admin.table("mock_exam_sittings").update({
-                    "status": "lrw_submitted",
-                }).eq("id", row["id"]).eq("status", row["status"]).execute()
-                if not transitioned.data:
+                finalised, _ = _finalise_lrw_sitting(
+                    row["id"],
+                    exams[str(row["mock_exam_id"])] or None,
+                    sitting=row,
+                    expected_status=row["status"],
+                    check_ungraded=False,
+                )
+                if not finalised:
                     continue
             _reconcile_terminal(row["id"], exams[str(row["mock_exam_id"])])
             logger.warning(
@@ -4532,6 +5275,100 @@ def reap_unpromoted_writing_sittings(
     return summary
 
 
+def close_attempts_of_voided_sittings() -> dict:
+    """Close live in-progress L/R attempts whose linked mock sitting is voided.
+
+    Runs from the 60s reaper (`reap_expired_retake_sittings._done`). Handles
+    attempts left open when `void_sitting` failed to close them, attempts from
+    voids before this fix, and attempts opened concurrently with a void.
+    """
+    now = _now()
+    closed = 0
+    read_failed = False
+
+    for table in _LR_ATTEMPT_TABLES:
+        try:
+            rows = _paged(
+                lambda t=table: supabase_admin.table(t)
+                .select("id, sitting_id, resume_expires_at")
+                .eq("status", "in_progress")
+                .not_.is_("sitting_id", "null")
+                .order("id")
+            )
+        except Exception:  # noqa: BLE001 — one table must not block the other
+            logger.exception(
+                "[mock-exam] void-attempt-reaper: lookup failed table=%s", table,
+            )
+            read_failed = True
+            continue
+
+        candidates: list[dict] = []
+        sitting_ids: set[str] = set()
+        for row in rows:
+            sid = row.get("sitting_id")
+            if not sid:
+                continue
+            expires_at = _parse_ts(row.get("resume_expires_at"))
+            if expires_at is not None and expires_at <= now:
+                continue
+            candidates.append(row)
+            sitting_ids.add(str(sid))
+
+        if not sitting_ids:
+            continue
+
+        voided_ids: set[str] = set()
+        id_list = sorted(sitting_ids)
+        try:
+            for i in range(0, len(id_list), _ID_CHUNK):
+                chunk = id_list[i:i + _ID_CHUNK]
+                resp = (
+                    supabase_admin.table("mock_exam_sittings")
+                    .select("id")
+                    .eq("status", "void")
+                    .in_("id", chunk)
+                    .execute()
+                )
+                for srow in resp.data or []:
+                    if srow.get("id") is not None:
+                        voided_ids.add(str(srow["id"]))
+        except Exception:  # noqa: BLE001 — one table must not block the other
+            logger.exception(
+                "[mock-exam] void-attempt-reaper: sitting lookup failed table=%s", table,
+            )
+            read_failed = True
+            continue
+
+        if not voided_ids:
+            continue
+
+        for row in candidates:
+            if str(row.get("sitting_id")) not in voided_ids:
+                continue
+            try:
+                updated = (
+                    supabase_admin.table(table)
+                    .update({"status": "abandoned"})
+                    .eq("id", str(row["id"]))
+                    .eq("status", "in_progress")
+                    .execute()
+                )
+                if updated.data:
+                    closed += 1
+            except Exception:  # noqa: BLE001 — one row must not stop the sweep
+                logger.exception(
+                    "[mock-exam] void-attempt-reaper: abandon failed table=%s attempt=%s sitting=%s",
+                    table, row.get("id"), row.get("sitting_id"),
+                )
+
+    if closed:
+        logger.info("[mock-exam] void-attempt-reaper: closed %d attempt(s)", closed)
+    summary: dict = {"closed": closed}
+    if read_failed:
+        summary["read_failed"] = True
+    return summary
+
+
 def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
     """Server-side backstop for retake self-timing (no invigilator). For each
     pre-review retake sitting: collect any STARTED section whose per-sitting
@@ -4545,6 +5382,14 @@ def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
     mock subsystem has, and a stranded SEQUENTIAL sitting has nothing else that
     would ever come back for it (Codex review, PR #853)."""
     def _done(collected: int, touched: int, *, read_failed: bool = False) -> dict:
+        try:
+            resume_stalled_collections()
+        except Exception:  # noqa: BLE001 — janitor must never break the tick
+            logger.exception("[mock-exam] resume_stalled_collections raised unexpectedly")
+        try:
+            close_attempts_of_voided_sittings()
+        except Exception:  # noqa: BLE001 — void-attempt cleanup must not block the reaper
+            logger.exception("[retake-reaper] close_attempts_of_voided_sittings failed")
         reconcile_stalled_sittings()
         # ...and free the seats held by rows that will never progress, so the
         # admin console stops listing phantom "registered" students and nobody
@@ -4702,11 +5547,11 @@ def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
         elif sections and all(sitting.get(_SUBMITTED_COL[s]) for s in sections) \
                 and sitting.get("status") in ("registered", "lrw_in_progress"):
             try:
-                retried = supabase_admin.table("mock_exam_sittings").update({
-                    "status": "lrw_submitted",
-                }).eq("id", sitting["id"]).eq("status", sitting["status"]).execute()
-                if not retried.data:
-                    continue  # void or another finalizer won; keep sweeping
+                finalised, _ = _finalise_lrw_sitting(
+                    sitting["id"], exam, sitting=sitting, expected_status=sitting["status"],
+                )
+                if not finalised:
+                    continue  # ungraded, void, or another finalizer won; keep sweeping
                 _reconcile_terminal(sitting["id"], exam)
             except SittingConflictError:
                 logger.info("[retake-reaper] concurrent finalisation sitting=%s", sitting["id"])
@@ -5395,6 +6240,7 @@ def admin_live_monitor(exam_id: str) -> dict:
             "collection_sweep_completed_section": exam.get(
                 "collection_sweep_completed_section"
             ),
+            "collecting_for_seconds": _collecting_for_seconds(exam, _now()),
             "section_started_at": exam.get(f"{active}_started_at") if active in _LRW_ORDER else None,
             "section_duration_seconds": (
                 _section_duration_seconds(exam, active) if active in _LRW_ORDER else None),

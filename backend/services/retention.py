@@ -70,6 +70,9 @@ class ContentWindow:
 
 DEFAULT_WINDOW = ContentWindow("default")
 OPEN_WINDOW = ContentWindow("open")
+# Gói J (859): window lookup failed — hide the "Báo cáo sắp xóa" chip
+# (`days_until_content_purge: None`) while preserving the 60-day hide rule.
+UNKNOWN_WINDOW = ContentWindow("unknown")
 
 
 @dataclass(frozen=True)
@@ -155,6 +158,11 @@ def compute_expiry(session: dict, now=None, policy: RetentionPolicy = DEFAULT_PO
         # Last course ended: the window replaces the session-age rule.
         days_content = _days_until(window.visible_until, now)
         content_gone = persisted_content or now >= window.visible_until
+    elif window.mode == "unknown":
+        # Lookup failed: suppress the "Báo cáo sắp xóa" warning chip while keeping
+        # the existing 60-day hide rule (859 Nhánh 2 A / Điều kiện 3).
+        days_content = None
+        content_gone = persisted_content or (content_age is not None and content_age >= content_days)
     else:
         days_content = None if content_age is None else max(0, content_days - content_age)
         content_gone = persisted_content or (content_age is not None and content_age >= content_days)
