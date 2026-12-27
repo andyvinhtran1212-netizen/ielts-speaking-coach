@@ -77,3 +77,41 @@ Item WRITING-PERSONAL-GIVE-HIDDEN-V2-1. Writing work a teacher gives to one lear
 > duyệt sửa spec 0063 (FR-027, FR-028, FR-030, FR-103): bài Writing giao riêng cũng hiện và được đếm ở Hôm nay và Bài được giao; học viên chưa có khoá hoặc đang chờ đơn thì khối bài được giao đứng trên khối mời hoặc khối đơn
 
 The coordinator session relayed it to this thread, with the message copied verbatim by the server. `spec.md` before this change: sha256 `82279e730338bba0f7f33dba93cab2dc3a00accf8c33b770aa0eb6770734c248`; after: sha256 `4587c4cd46f3deb7cd444114e69b500173b16c8e1eab4489b7c77ce4feb1bfb3`. The approval covers spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.
+
+## The weekly goal is study days, and Tiến độ shows them (APPROVED by Andy 2026-12-25 15:04 UTC)
+
+Item WEEKLY-GOAL-SHOWS-PROGRESS-1. The new Hồ sơ let a learner set "buổi mỗi tuần", and no page used that number. One requirement changes:
+
+- FR-090: the goal is the number of study days per week, 1 to 7 (a stored number above 7 is shown as 7), and `/progress` shows the study days of the current week, from Monday in Vietnam time, against it. A study day is a day with at least one item opened or submitted, the same rule as the streak. When the count cannot be read, the line is hidden.
+
+**Approved.** Andy approved this on 2026-12-25 at 22:04 Vietnam time (15:04 UTC), decision D-1313. The approved line reads:
+
+> duyệt sửa spec 0063 FR-090: mục tiêu là số ngày học mỗi tuần (1 đến 7), trang Tiến độ hiện số ngày đã học trong tuần
+
+This thread took the line from the item sheet 1020, where the handoff thread copied it word for word; the coordinator session confirmed the approval. `spec.md` before this change: sha256 `3aacec7730e9597c0ffedb6e2c43388e9e032e9e29bbf2f999961b741ea8a419`; after: sha256 `f2a0f967524d6acea878fdafabf836126e688ac876ecfaec6c088ff889068ddc`. The approval covers spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.
+
+## Work without a deadline is named in the line under "Bài được giao" (APPROVED by Andy 2026-12-26 14:41 UTC)
+
+Item TODAY-NO-DEADLINE-HOMEWORK-1 (1145, D-1493). `assigned_due_later` already counts open work without a deadline, but the line under the block only spoke of work due after tomorrow. One requirement changes, with the same words in `plan.md`:
+
+- FR-022: the line reads "Còn n bài hạn sau ngày mai hoặc không có hạn, không tính vào việc hôm nay." The number and the server do not change.
+
+**Approved.** Andy typed this himself in the project chat on 2026-12-26 at 14:41:49 UTC (21:41 Vietnam time). The line reads:
+
+> duyệt sửa spec 0063 FR-022: dòng cuối khối bài được giao ghi "Còn n bài hạn sau ngày mai hoặc không có hạn, không tính vào việc hôm nay."
+
+The coordinator session relayed it to the item sheet; this thread read the message back by its id from the project chat. `spec.md` before this change: sha256 `f2a0f967524d6acea878fdafabf836126e688ac876ecfaec6c088ff889068ddc`; after: sha256 `e378dfa113747c230e58043580d19eaec36676036cf8967513e93978d2cae332`. The approval covers spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.
+
+## The "Các khoá và bài học" tab opens for class learners (APPROVED by Andy 2026-12-26 14:41 UTC)
+
+Item COURSE-TAB-BOUNCE-1 (1029, D-1331). A class learner without an online course who pressed the tab "Các khoá và bài học" was sent straight back to Bài được giao, because `/course` always moved them there. Three requirements change:
+
+- FR-030: the tab goes to `/course?view=all`.
+- FR-032: a class that has been granted no course says so in one sentence.
+- FR-035: `?view=all` is a second exception that does not move the learner. Opening Lộ trình from the bottom bar is still `/course`, so it still leads to Bài được giao.
+
+**Approved.** Andy typed this himself in the project chat on 2026-12-26 at 14:41:49 UTC (21:41 Vietnam time), decision D-1484. The line reads:
+
+> duyệt sửa spec 0063 FR-030, FR-032, FR-035: học viên lớp bấm thẻ "Các khoá và bài học" thì mở trang khoá, lớp chưa có khoá thì ghi rõ một câu, vào Lộ trình từ thanh dưới vẫn tới Bài được giao
+
+The coordinator session relayed it to the item sheet; this thread read the message back by its id from the project chat. `spec.md` before this change: sha256 `e378dfa113747c230e58043580d19eaec36676036cf8967513e93978d2cae332`; after: sha256 `4bfa92b4468dc03769f2be5b79a95f05b5daea9f281b34dfcd6ed103c5b8fc7c`. The approval covers spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.

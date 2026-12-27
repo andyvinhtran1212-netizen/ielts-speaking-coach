@@ -188,9 +188,10 @@ describe('HELP-BUYER-RULES-COPY-1 (D-367, Andy 20/12 09:27 VN): three buyer rule
       byId('gia-han-co-ly-do').a,
       'Khoá không tự tạm dừng. Nếu bạn ốm, đi thi hoặc bận việc gia đình, hãy nhắn cho chúng tôi, tốt nhất trước ngày hết hạn; mỗi khoá được gia hạn một lần, tối đa 14 ngày.',
     );
+    // Second sentence: item 756, awaiting Andy's line before production. Only Terms 4.1 states the 7 days.
     assert.equal(
       byId('doi-khoa').a,
-      'Hệ thống không đổi khoá trực tiếp. Trong 7 ngày kể từ khi đơn được xác nhận và khi bạn chưa nộp bài chấm AI nào, bạn có thể xin hoàn tiền theo Điều 4.1 rồi mua khoá khác. Lượt của khoá cũ không chuyển sang khoá mới.',
+      'Hệ thống không đổi khoá trực tiếp. Khi còn đủ điều kiện hoàn tiền ở Điều 4.1, bạn có thể xin hoàn tiền rồi mua khoá khác. Lượt của khoá cũ không chuyển sang khoá mới.',
     );
     assert.equal(
       byId('chuyen-nhuong').a,

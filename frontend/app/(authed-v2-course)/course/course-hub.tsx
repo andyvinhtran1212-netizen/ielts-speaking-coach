@@ -29,11 +29,13 @@ import {
   normalizeLessons,
   onlineMeta,
   selectedCourse,
+  COURSES_TAB_HREF,
   shouldRedirectToAssigned,
   type CourseHub as Course,
   type CourseLessons,
   LESSONS_HASH,
 } from '@/lib/course-hub-model.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import styles from './course-hub.module.css';
@@ -289,7 +291,11 @@ function ClassGroup({ course, current, collapsed, onToggle, onSelect }: {
     body = (
       <>
         {meta ? <p className={styles.itemTitle}>{meta}</p> : null}
-        {granted}
+        {granted ?? (
+          <p className={styles.empty}>
+            Lớp của bạn chưa có khoá nào để xem ở đây. Bài giáo viên giao nằm ở thẻ Bài được giao.
+          </p>
+        )}
       </>
     );
   }
@@ -371,6 +377,8 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
   // course on the page must not load the page again.
   const requestedRef = useRef(requested);
   requestedRef.current = requested;
+  const viewRef = useRef<string | null>(null);
+  viewRef.current = params?.get('view') ?? null;
   const accountRef = useRef(accountId);
   accountRef.current = accountId;
   const loadRef = useRef<AbortController | null>(null);
@@ -388,11 +396,11 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
     if (stale()) return;
     if (!ok) { setPhase({ kind: 'error' }); return; }
     try {
-      const raw: unknown = await getBrowserJson('/api/student/course', undefined, controller.signal);
+      const raw: unknown = await withDeadline(getBrowserJson('/api/student/course', undefined, controller.signal));
       if (stale()) return;
       const course = normalizeCourse(raw);
       if (!course) { setPhase({ kind: 'error' }); return; }
-      if (shouldRedirectToAssigned(course, requestedRef.current)) {
+      if (shouldRedirectToAssigned(course, requestedRef.current, viewRef.current)) {
         // FR-035: replace, before any group is drawn. `/course/assigned` is in the
         // legacy tree (v1), so this is a full document replacement (FR-015).
         replaceAcrossTrees(router, ASSIGNED_HREF);
@@ -420,8 +428,8 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
     try {
       // COURSELESSON-0064 owns this route; it enters the generated contract
       // when 0064 merges, so the call stays on the shared transport until then.
-      const raw: unknown = await window.api.getWith<unknown>(
-        `/api/course/${encodeURIComponent(code)}/lessons`, undefined, { signal: controller.signal });
+      const raw: unknown = await withDeadline(window.api.getWith<unknown>(
+        `/api/course/${encodeURIComponent(code)}/lessons`, undefined, { signal: controller.signal }));
       if (stale()) return;
       const parsed = normalizeLessons(raw);
       setLessons(parsed ? { kind: 'ready', code, lessons: parsed } : { kind: 'error', code });
@@ -489,7 +497,7 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
     body = (
       <>
         <nav className={styles.cards} aria-label="Lộ trình">
-          <a className={styles.card} href="/course" aria-current="page">Các khoá và bài học</a>
+          <a className={styles.card} href={COURSES_TAB_HREF} aria-current="page">Các khoá và bài học</a>
           <a className={styles.card} href={ASSIGNED_HREF}>
             {owned.degraded.has('assigned_open') ? 'Bài được giao' : assignedCardLabel(owned.assignedOpen)}
           </a>
