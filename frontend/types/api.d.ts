@@ -22752,6 +22752,8 @@ export interface components {
             sources_failed: string[];
             /** Student Id */
             student_id?: string | null;
+            /** Student Archived At */
+            student_archived_at?: string | null;
             account?: components["schemas"]["LearnerAccount"] | null;
         };
         /** LearnerDirectory */
