@@ -245,17 +245,67 @@ def test_reading_detail_receives_the_caller():
             assert "user" in call, f"caller not threaded: {call}"
 
 
-def test_listening_detail_dictation_and_attempt_start_are_gated():
+def test_listening_detail_dictation_and_attempt_start_are_gated(monkeypatch):
     """Dictation matters as much as the paper: it is built from the transcript,
-    which IS the answer key read aloud."""
-    src = _listening_src()
-    assert "def _assert_listening_exam_content_allowed(" in src
-    for fn in ("async def get_published_listening_test(",
-               "async def get_listening_test_dictation(",
-               "async def start_listening_test_attempt("):
-        seg = src[src.index(fn):]
-        seg = seg[:seg.index("\n@")] if "\n@" in seg else seg
-        assert "_assert_listening_exam_content_allowed(" in seg, f"{fn} not gated"
+    which IS the answer key read aloud. Exercise the real detail, dictation,
+    and attempt-start handlers on an exam_only paper with no entitlement."""
+    import asyncio
+    import uuid
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+    from routers.listening import attempts as L_attempts
+    from routers.listening import dictation as L_dictation
+    from routers.listening import student_fulltest as L_ft
+
+    tid = uuid.UUID("70820000-0000-4000-8000-000000000077")
+    exam_only_row = {
+        "id": str(tid),
+        "test_id": "MOCK-EXAM-ONLY",
+        "title": "Exam Only",
+        "status": "published",
+        "test_type": "full",
+        "exam_only": True,
+        "is_public": False,
+        "public_practice_enabled": False,
+        "metadata": {},
+    }
+
+    class _Q:
+        def select(self, *_a, **_k): return self
+        def eq(self, *_a, **_k): return self
+        def limit(self, *_a, **_k): return self
+        def execute(self): return SimpleNamespace(data=[dict(exam_only_row)])
+
+    class _RPC:
+        def execute(self):
+            return SimpleNamespace(data={"allowed": False, "attempt_purpose": None, "paper_revision": 1, "policy_revision": 1})
+
+    db = SimpleNamespace(table=lambda _name: _Q(), rpc=lambda *_a, **_k: _RPC())
+    for mod in (L_ft, L_dictation, L_attempts):
+        monkeypatch.setattr(mod, "supabase_admin", db)
+        monkeypatch.setattr(mod, "_require_auth", AsyncMock(return_value={"id": "user-no-ent"}))
+
+    # Detail endpoint refuses with 404.
+    monkeypatch.setattr(L_ft.blackeye, "is_blackeye", lambda *_a: False)
+    with pytest.raises(HTTPException) as exc_detail:
+        asyncio.run(L_ft.get_published_listening_test(tid, authorization="Bearer t"))
+    assert exc_detail.value.status_code == 404
+
+    # Dictation endpoint refuses with 404.
+    monkeypatch.setattr(L_dictation.blackeye, "is_blackeye", lambda *_a: False)
+    with pytest.raises(HTTPException) as exc_dict:
+        asyncio.run(L_dictation.get_listening_test_dictation(tid, authorization="Bearer t"))
+    assert exc_dict.value.status_code == 404
+
+    # Attempt-start endpoint refuses with 404.
+    monkeypatch.setattr(L_attempts.blackeye, "test_identity", lambda *_a, **_k: None)
+    monkeypatch.setattr(L_attempts.blackeye, "is_blackeye", lambda *_a: False)
+    monkeypatch.setattr(L_attempts, "ablock_new_work_unless_resuming", AsyncMock(return_value=None))
+    with pytest.raises(HTTPException) as exc_start:
+        asyncio.run(L_attempts.start_listening_test_attempt(tid, authorization="Bearer t"))
+    assert exc_start.value.status_code == 404
 
 
 class _PaperAccessDB:
@@ -627,8 +677,10 @@ def test_every_dictation_route_goes_through_the_one_gated_loader():
     assert "exam_only" in loader, "the loader must project the column it gates on"
     assert "_assert_listening_exam_content_allowed(" in loader
 
+    # submit_listening_dictation_session moved its body into _submit_dictation_finalize_sync
+    # (off-loop threadpool); covered behaviorally by test_submit_dictation_session_rejects_exam_only_without_writes
+    # (TESTPOLICY-0057).
     for fn in ("async def grade_listening_test_dictation(",
-               "async def submit_listening_dictation_session(",
                "async def flag_listening_dictation("):
         seg = src[src.index(fn):]
         # Stop at the next top-level definition OR decorator, whichever comes
@@ -641,6 +693,141 @@ def test_every_dictation_route_goes_through_the_one_gated_loader():
         assert "_published_test_for_dictation(" in seg, f"{fn} bypasses the loader"
         assert 'table("listening_tests")' not in seg, \
             f"{fn} loads the test itself instead of using the gated loader"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_attempt", [False, True])
+async def test_submit_dictation_session_rejects_exam_only_without_writes(monkeypatch, with_attempt):
+    """Submitting a completed dictation session for an exam_only paper must be
+    rejected with 404 (Paper not found or unavailable) and perform zero
+    inserts/updates, both with and without an existing in_progress attempt."""
+    import types
+    import uuid
+    from routers.listening import _common, dictation, student_fulltest
+
+    attempt_id = str(uuid.uuid4())
+    user_id = "user-exam-only"
+    test_id = "lt-exam-only"
+    writes = []
+
+    class _Query:
+        def __init__(self, table_name):
+            self.table_name = table_name
+        def select(self, *a, **kw):
+            return self
+        def eq(self, *a, **kw):
+            return self
+        def limit(self, *a, **kw):
+            return self
+        def insert(self, payload):
+            writes.append(("insert", self.table_name, payload))
+            return self
+        def update(self, payload):
+            writes.append(("update", self.table_name, payload))
+            return self
+        def execute(self):
+            if self.table_name == "listening_tests":
+                return types.SimpleNamespace(data=[{
+                    "id": test_id,
+                    "test_id": "EXT-EXAM-ONLY",
+                    "title": "Exam Only Paper",
+                    "status": "published",
+                    "exam_only": True,
+                }])
+            if self.table_name == "dictation_sessions":
+                return types.SimpleNamespace(data=[])
+            if self.table_name == "listening_content":
+                return types.SimpleNamespace(data=[{
+                    "id": "sec-1",
+                    "title": "Section 1",
+                    "transcript": "Hello world.",
+                    "metadata": {},
+                }])
+            return types.SimpleNamespace(data=[])
+
+    rpc_calls = []
+
+    class _FakeDB:
+        def table(self, name):
+            return _Query(name)
+
+        def rpc(self, name, params):
+            rpc_calls.append((name, params))
+            assert name == "fn_resolve_mock_paper_access"
+            return types.SimpleNamespace(
+                execute=lambda: types.SimpleNamespace(
+                    data={
+                        "allowed": False,
+                        "attempt_purpose": None,
+                        "paper_revision": 1,
+                        "policy_revision": 1,
+                    }
+                )
+            )
+
+    async def _fake_auth(_authorization):
+        return {"id": user_id}
+
+    fake_db = _FakeDB()
+    monkeypatch.setattr(dictation, "_require_auth", _fake_auth)
+    monkeypatch.setattr(dictation, "supabase_admin", fake_db)
+    monkeypatch.setattr(_common, "supabase_admin", fake_db)
+    monkeypatch.setattr(student_fulltest, "supabase_admin", fake_db)
+    monkeypatch.setattr(dictation, "bind_owned_attempt", lambda _attempt: None)
+    monkeypatch.setattr(
+        dictation,
+        "require_write_contract",
+        lambda *_a, **_kw: None,
+    )
+    monkeypatch.setattr(
+        dictation,
+        "_dictation_attempt_answers",
+        lambda _aid: [{
+            "sentence_idx": 0,
+            "user_transcript": "Hello world.",
+            "listen_count": 1,
+            "time_seconds": 5,
+        }],
+    )
+    monkeypatch.setattr(
+        dictation,
+        "_dictation_attempt_or_404",
+        lambda _aid, _uid, require_in_progress=True: {
+            "id": attempt_id,
+            "user_id": user_id,
+            "test_id": test_id,
+            "section_num": 1,
+            "status": "in_progress",
+            "class_assignment_item_id": None,
+            "units_snapshot": [{"text": "Hello world."}],
+        },
+    )
+    monkeypatch.setattr(
+        svc_mod,
+        "user_may_open_exam_content",
+        lambda *_a, **_kw: False,
+    )
+
+    body = dictation.DictationSessionRequest(
+        test_id=test_id,
+        section_num=1,
+        attempt_id=attempt_id if with_attempt else None,
+        total_time_seconds=5,
+        sentences=[{
+            "sentence_idx": 0,
+            "user_transcript": "Hello world.",
+            "listen_count": 1,
+            "time_seconds": 5,
+        }],
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        await dictation.submit_listening_dictation_session(body, authorization="Bearer fake")
+
+    assert exc_info.value.status_code == 404
+    assert exc_info.value.detail == "Paper not found or unavailable"
+    assert len(rpc_calls) == 1
+    assert writes == []
 
 
 def test_an_archived_exam_stops_handing_out_an_unsat_paper(patched_db):

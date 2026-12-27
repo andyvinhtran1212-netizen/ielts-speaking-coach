@@ -146,14 +146,14 @@ async def mark_recommendation_clicked(
 
     try:
         result = (
-            supabase_admin.table("grammar_recommendations")
+            await asyncio.to_thread(lambda: supabase_admin.table("grammar_recommendations")
             .update({
                 "was_clicked": True,
                 "clicked_at":  datetime.now(timezone.utc).isoformat(),
             })
             .eq("id", rec_id)
             .eq("user_id", user_id)   # ownership guard
-            .execute()
+            .execute())
         )
     except Exception as e:
         logger.error("[grammar] recommendation click failed: %s", e, exc_info=True)
@@ -200,23 +200,25 @@ async def track_article_view(
 
     try:
         existing = (
-            supabase_admin.table("article_views")
+            await asyncio.to_thread(lambda: supabase_admin.table("article_views")
             .select("id, view_count")
             .eq("user_id", user_id)
             .eq("article_slug", slug)
-            .execute()
+            .execute())
         )
         now_iso = datetime.now(timezone.utc).isoformat()
 
         if existing.data:
             new_count = (existing.data[0].get("view_count") or 1) + 1
-            supabase_admin.table("article_views").update({
+            await asyncio.to_thread(lambda: supabase_admin.table("article_views").update({
                 "view_count":    new_count,
                 "last_viewed_at": now_iso,
                 "viewed_from":   body.viewed_from,
-            }).eq("id", existing.data[0]["id"]).execute()
+            }).eq("id", existing.data[0]["id"]).execute())
         else:
-            supabase_admin.table("article_views").insert({
+            # Two tabs may both find no row: the second one must not fail on the
+            # (user_id, article_slug) unique key.
+            await asyncio.to_thread(lambda: supabase_admin.table("article_views").upsert({
                 "user_id":         user_id,
                 "article_slug":    slug,
                 "article_title":   title,
@@ -225,7 +227,7 @@ async def track_article_view(
                 "session_id":      body.session_id,
                 "view_count":      1,
                 "last_viewed_at":  now_iso,
-            }).execute()
+            }, on_conflict="user_id,article_slug", ignore_duplicates=True).execute())
     except Exception as e:
         logger.error("[grammar] track view failed: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Lỗi track view. Vui lòng thử lại.") from None
@@ -248,11 +250,11 @@ async def save_article(
     title = article.get("title")
 
     try:
-        supabase_admin.table("saved_articles").upsert({
+        await asyncio.to_thread(lambda: supabase_admin.table("saved_articles").upsert({
             "user_id":        user_id,
             "article_slug":   slug,
             "article_title":  title,
-        }, on_conflict="user_id,article_slug").execute()
+        }, on_conflict="user_id,article_slug").execute())
     except Exception as e:
         logger.error("[grammar] save article failed: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Lỗi lưu bài. Vui lòng thử lại.") from None
@@ -270,9 +272,9 @@ async def unsave_article(
     user_id = auth_user["id"]
 
     try:
-        supabase_admin.table("saved_articles").delete().eq(
+        await asyncio.to_thread(lambda: supabase_admin.table("saved_articles").delete().eq(
             "user_id", user_id
-        ).eq("article_slug", slug).execute()
+        ).eq("article_slug", slug).execute())
     except Exception as e:
         logger.error("[grammar] unsave article failed: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Lỗi xóa bài đã lưu. Vui lòng thử lại.") from None
@@ -326,7 +328,7 @@ async def get_dashboard_data(
         recs_14_rows = await asyncio.to_thread(fetch_all, _build_recs_14, label="grammar_recs_14")
         recs_30_rows = await asyncio.to_thread(fetch_all, _build_recs_30, label="grammar_recs_30")
         views_res = (
-            supabase_admin.table("article_views")
+            await asyncio.to_thread(lambda: supabase_admin.table("article_views")
             .select("article_slug, article_title, article_category, last_viewed_at")
             .eq("user_id", user_id)
             # Filter before the top-five limit so obsolete/document history
@@ -334,24 +336,24 @@ async def get_dashboard_data(
             .in_("article_slug", eligible_slugs)
             .order("last_viewed_at", desc=True)
             .limit(5)
-            .execute()
+            .execute())
         )
         # Fetch all viewed slugs (no limit) for exclusion logic — only top-5 is
         # not enough to avoid recommending articles the user has already read.
         all_views_res = (
-            supabase_admin.table("article_views")
+            await asyncio.to_thread(lambda: supabase_admin.table("article_views")
             .select("article_slug")
             .eq("user_id", user_id)
             .in_("article_slug", eligible_slugs)
-            .execute()
+            .execute())
         )
         saved_res = (
-            supabase_admin.table("saved_articles")
+            await asyncio.to_thread(lambda: supabase_admin.table("saved_articles")
             .select("article_slug, article_title, saved_at")
             .eq("user_id", user_id)
             .in_("article_slug", eligible_slugs)
             .order("saved_at", desc=True)
-            .execute()
+            .execute())
         )
     except Exception as e:
         logger.error("[grammar] dashboard query failed: %s", e, exc_info=True)
@@ -471,7 +473,7 @@ async def list_exercises() -> dict:
         f"G-{article['category']}-{article['slug']}": article
         for article in grammar_service.articles_by_slug.values()
     }
-    for bank in _published_grammar_banks():
+    for bank in await asyncio.to_thread(lambda: _published_grammar_banks()):
         article = by_code.get(bank.get("code"))
         banks.append({
             **bank,
@@ -488,7 +490,7 @@ async def get_article_exercise(category: str, slug: str) -> dict:
     """Is there a published check-up bank for this article? Returns the bank id so
     the article page can link to /pages/quiz.html?bank=<id>. Public, uncached."""
     code = f"G-{category}-{slug}"
-    match = next((b for b in _published_grammar_banks() if b.get("code") == code), None)
+    match = next((b for b in await asyncio.to_thread(lambda: _published_grammar_banks()) if b.get("code") == code), None)
     if not match:
         return {"available": False, "code": code}
     return {

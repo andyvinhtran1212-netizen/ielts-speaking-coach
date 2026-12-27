@@ -419,6 +419,38 @@ def _l3_slug_preflight(test_id: str, slugs: list) -> tuple:
     ).data if slugs else []
     return owner_uuid, clashes or []
 
+def _reading_passage_dup_warnings(parsed) -> list[str]:
+    from services.content_duplicate_check import READ_ERROR_WARNING, check_reading_passage_duplicates
+
+    try:
+        _matches, warnings = check_reading_passage_duplicates(
+            supabase_admin,
+            slug=getattr(parsed, "slug", None) or "",
+            title=getattr(parsed, "title", None) or "",
+            body_markdown=getattr(parsed, "body_markdown", None) or "",
+        )
+        return warnings
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[dup-check] reading passage check failed: %s", type(exc).__name__)
+        return [READ_ERROR_WARNING]
+
+
+def _reading_test_dup_warnings(parsed) -> list[str]:
+    from services.content_duplicate_check import READ_ERROR_WARNING, check_reading_test_duplicates
+
+    try:
+        _matches, warnings = check_reading_test_duplicates(
+            supabase_admin,
+            test_id=getattr(parsed, "test_id", None) or "",
+            title=getattr(parsed, "title", None) or "",
+            passages=list(getattr(parsed, "passages", None) or []),
+        )
+        return warnings
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[dup-check] reading test check failed: %s", type(exc).__name__)
+        return [READ_ERROR_WARNING]
+
+
 @router.post("/import")
 async def import_reading_content(
     file: UploadFile = File(...),
@@ -488,8 +520,10 @@ async def import_reading_content(
         # Audit 2026-07-17 — HEAD-check ảnh ngoài (Cloudinary URL dán tay)
         # CHỈ ở dry-run: link chết hiện thành warning trong preview, không
         # chặn import (fail-soft cả khi mạng lỗi/timeout).
-        if dry_run and parsed.image_url:
-            result["warnings"].extend(_check_image_url_reachable(parsed.image_url))
+        if dry_run:
+            if parsed.image_url:
+                result["warnings"].extend(_check_image_url_reachable(parsed.image_url))
+            result["warnings"].extend(await asyncio.to_thread(_reading_passage_dup_warnings, parsed))
         return result
 
     # ── Commit: upsert by slug ──
@@ -630,9 +664,10 @@ async def import_reading_test_bundle(
             1 for p in parsed.passages for q in (p.get("questions") or [])
             if q.get("solution")),
     }
-    # W-0 — surface non-fatal parse warnings (dropped rows / unmapped labels) so
-    # the admin preview can show a red banner instead of losing answers silently.
-    result["warnings"] = list(getattr(parsed, "warnings", []) or [])
+    # W-0 — surface non-fatal parse warnings (dropped rows / unmapped labels)
+    # FIRST, then append duplicate-check warnings from _commit_l3_parsed (Mục 722).
+    dup_warnings = list(result.get("warnings") or [])
+    result["warnings"] = list(getattr(parsed, "warnings", []) or []) + dup_warnings
     return result
 
 
@@ -844,19 +879,17 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
         "dry_run":           dry_run,
         "committed_id":      None,
         "action":            None,
+        "warnings":          [],
     }
     if dry_run or errors:
-        if (
-            dry_run
-            and not errors
-            and parsed.test_id
-            and not getattr(parsed, "time_limit_minutes_explicit", False)
-        ):
-            existing_limit = await asyncio.to_thread(
-                _lookup_existing_l3_time_limit, parsed.test_id
-            )
-            if existing_limit is not None:
-                result["parsed_data"]["time_limit_minutes"] = existing_limit
+        if dry_run and not errors:
+            if parsed.test_id and not getattr(parsed, "time_limit_minutes_explicit", False):
+                existing_limit = await asyncio.to_thread(
+                    _lookup_existing_l3_time_limit, parsed.test_id
+                )
+                if existing_limit is not None:
+                    result["parsed_data"]["time_limit_minutes"] = existing_limit
+            result["warnings"].extend(await asyncio.to_thread(_reading_test_dup_warnings, parsed))
         return result
 
     plan = build_reading_test_payloads(parsed)

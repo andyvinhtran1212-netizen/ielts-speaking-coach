@@ -61,7 +61,7 @@ export const HELP_GROUPS = Object.freeze([
       {
         id: 'doi-khoa',
         q: 'Muốn đổi sang khoá khác thì làm thế nào?',
-        a: 'Hệ thống không đổi khoá trực tiếp. Trong 7 ngày kể từ khi đơn được xác nhận và khi bạn chưa nộp bài chấm AI nào, bạn có thể xin hoàn tiền theo Điều 4.1 rồi mua khoá khác. Lượt của khoá cũ không chuyển sang khoá mới.',
+        a: 'Hệ thống không đổi khoá trực tiếp. Khi còn đủ điều kiện hoàn tiền ở Điều 4.1, bạn có thể xin hoàn tiền rồi mua khoá khác. Lượt của khoá cũ không chuyển sang khoá mới.',
         link: 'Điều khoản hoàn tiền',
         href: '/terms#hoan-tien',
       },
