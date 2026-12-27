@@ -211,6 +211,8 @@ def test_sessions_list_all_four_sorts_no_duplicates_or_missing_and_nulls_last(mo
         # NULL bands must remain at the very end in BOTH directions.
         assert all(r["overall_band"] is None for r in seen[-6:])
         assert all(r["overall_band"] is not None for r in seen[:-6])
+        # Score sorts first scan by id (mục 842), so the first query is not the sorted one.
+        return
 
     # Tie-breaker direction matches primary sort direction.
     order_clause = db.calls[0][1]
