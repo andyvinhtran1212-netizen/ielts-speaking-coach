@@ -426,7 +426,68 @@ class TestStudents:
         buckets = {b["cohort_name"]: b["count"] for b in r.json()["students"]["by_cohort"]}
         assert buckets["Lớp A"] == 2
         assert buckets["Lớp B"] == 1
-        assert buckets["Đại trà"] == 1
+        assert buckets["Chưa vào lớp"] == 1
+
+    def test_archived_cohorts_grouped_once_after_active_and_before_none(self):
+        from routers.admin_overview import _bucket_students_by_cohort
+
+        students = [
+            {"id": "s-active", "cohort_id": None},
+            {"id": "s-both", "cohort_id": None},
+            {"id": "s-arch-two", "cohort_id": None},
+            {"id": "s-none", "cohort_id": None},
+        ]
+        memberships = [
+            {"student_id": "s-active", "cohort_id": "c-active"},
+            {"student_id": "s-both", "cohort_id": "c-active"},
+            {"student_id": "s-both", "cohort_id": "c-arch-1"},
+            {"student_id": "s-arch-two", "cohort_id": "c-arch-1"},
+            {"student_id": "s-arch-two", "cohort_id": "c-arch-2"},
+        ]
+        out = _bucket_students_by_cohort(
+            students, {"c-active": "Lớp Đang Học"}, memberships, cohorts_ok=True
+        )
+        assert out == [
+            {"cohort_id": "c-active", "cohort_name": "Lớp Đang Học", "count": 2},
+            {"cohort_id": None, "cohort_name": "Lớp đã lưu trữ", "count": 1},
+            {"cohort_id": None, "cohort_name": "Chưa vào lớp", "count": 1},
+        ]
+
+    def test_archived_cohorts_fallback_without_memberships(self):
+        from routers.admin_overview import _bucket_students_by_cohort
+
+        students = [
+            {"id": "s1", "cohort_id": "c-active"},
+            {"id": "s2", "cohort_id": "c-arch"},
+            {"id": "s3", "cohort_id": None},
+        ]
+        out = _bucket_students_by_cohort(
+            students, {"c-active": "Lớp A"}, None, cohorts_ok=True
+        )
+        assert out == [
+            {"cohort_id": "c-active", "cohort_name": "Lớp A", "count": 1},
+            {"cohort_id": None, "cohort_name": "Lớp đã lưu trữ", "count": 1},
+            {"cohort_id": None, "cohort_name": "Chưa vào lớp", "count": 1},
+        ]
+
+    def test_zero_active_cohorts_vs_failed_cohorts_read(self):
+        from routers.admin_overview import _bucket_students_by_cohort
+
+        students = [
+            {"id": "s1", "cohort_id": "c-arch-1"},
+            {"id": "s2", "cohort_id": "c-arch-2"},
+            {"id": "s3", "cohort_id": None},
+        ]
+        # Cohorts query succeeded with zero active cohorts: archived rows collapse.
+        ok_empty = _bucket_students_by_cohort(students, {}, None, cohorts_ok=True)
+        assert ok_empty == [
+            {"cohort_id": None, "cohort_name": "Lớp đã lưu trữ", "count": 2},
+            {"cohort_id": None, "cohort_name": "Chưa vào lớp", "count": 1},
+        ]
+        # Cohorts query failed ("cohorts" in partial_failures): never mislabel as archived.
+        failed = _bucket_students_by_cohort(students, {}, None, cohorts_ok=False)
+        assert all(r["cohort_name"] != "Lớp đã lưu trữ" for r in failed)
+        assert failed[-1] == {"cohort_id": None, "cohort_name": "Chưa vào lớp", "count": 1}
 
 
 # ── Active 7d / 30d signals ──────────────────────────────────────────
@@ -886,3 +947,38 @@ def test_blackeye_admin_overview_excludes_activity_counts_and_identity(client, f
     assert r.json()["skills"]["listening"]["attempts_7d"] == 1
     for sentinel in ("private-attempt", "private-learner", "private@example.invalid"):
         assert sentinel not in r.text
+
+
+def test_get_admin_overview_runs_db_reads_off_event_loop(fake_db):
+    import asyncio
+    import json
+    import threading
+    from routers import admin_overview
+
+    loop_thread_id: list[int] = []
+    read_thread_ids: list[int] = []
+    orig_table = fake_db.table
+
+    def _recording_table(name):
+        read_thread_ids.append(threading.get_ident())
+        return orig_table(name)
+
+    fake_db.table = _recording_table
+    fake_db.failing["error_logs"] = RuntimeError("db timeout")
+
+    async def _call():
+        loop_thread_id.append(threading.get_ident())
+        return await admin_overview.get_admin_overview(authorization="Bearer test")
+
+    with patch.object(admin_overview, "require_admin", AsyncMock(return_value={"id": "admin-1"})):
+        response = asyncio.run(_call())
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "max-age=300"
+    assert loop_thread_id
+    assert read_thread_ids
+    assert all(tid != loop_thread_id[0] for tid in read_thread_ids)
+    # Single worker thread: no nested threadpool fan-out.
+    assert len(set(read_thread_ids)) == 1
+    body = json.loads(response.body)
+    assert "errors_undismissed" in body["partial_failures"]
