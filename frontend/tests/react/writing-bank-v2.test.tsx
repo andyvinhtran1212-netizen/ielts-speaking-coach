@@ -230,11 +230,15 @@ it('a failed bank can be retried; a closed or empty bank says so', async () => {
   replies['/api/writing/prompt-bank'] = { enabled: true, prompts: PROMPTS };
   fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
   await table();
-  for (const [reply, title] of [[{ enabled: false, prompts: [] }, 'Kho đề chưa mở'], [{ enabled: true, prompts: [] }, 'Chưa có đề nào']] as const) {
+  for (const [reply, title, wayBack] of [
+    [{ enabled: false, prompts: [] }, 'Kho đề chưa mở', '/writing/dashboard'],
+    [{ enabled: true, prompts: [] }, 'Chưa có đề nào', undefined],
+  ] as const) {
     cleanup();
     replies['/api/writing/prompt-bank'] = reply;
     open('?tab=prompt-bank');
     expect(await screen.findByText(title)).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Về trang Writing' })?.getAttribute('href')).toBe(wayBack);
   }
 });
 
