@@ -69,9 +69,10 @@ export function PracticeReadingText({ body, glossary, support, translation, cove
 
   useEffect(() => {
     let disposed = false;
+    const wait = new AbortController();
     setRendered(null); setSelected(null); setHighlighted(null);
     void (async () => {
-      const ready = await whenGlobalReady(() => typeof window.renderMarkdown === 'function', 'Reading practice Markdown');
+      const ready = await whenGlobalReady(() => typeof window.renderMarkdown === 'function', 'Reading practice Markdown', { signal: wait.signal });
       if (!ready || disposed) return;
       const valid = await matchesSupportRevision(support, body, translation);
       if (disposed) return;
@@ -79,7 +80,7 @@ export function PracticeReadingText({ body, glossary, support, translation, cove
       setRendered({ html: annotatePracticeHtml(window.renderMarkdown!(body, { breaks: false }), glossary, units),
         units, figures: valid ? (support!.illustrations || []) : [], hash: valid ? support!.source_sha256 : null });
     })();
-    return () => { disposed = true; };
+    return () => { disposed = true; wait.abort(); };
   }, [body, glossary, support, translation]);
 
   const select = (id: string, phrase: number | null = null) => {

@@ -21,15 +21,60 @@ Collision handling (shared by every admin insert site):
 from __future__ import annotations
 
 import logging
+import re
 import secrets
 from typing import Any, Callable
+import unicodedata
 
 logger = logging.getLogger(__name__)
 
 # 2-9 + A-Z minus I, L, O  → 8 + 23 = 31 symbols.
 ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+_ALPHABET_SET = frozenset(ALPHABET)
 GROUPS = 3
 GROUP_LEN = 4
+
+# Zero-width characters + all whitespace removed during paste normalization.
+_STRIP_CHARS_RE = re.compile(r"[\u200b-\u200d\u2060\ufeff\s]+")
+# Unicode dash variants mapped to ASCII hyphen-minus.
+_DASH_CHARS_RE = re.compile(r"[\u2010-\u2015\u2212\ufe58\ufe63]")
+
+
+def normalize_access_code(value: str) -> str:
+    """Normalize pasted access codes (ACCESS-CODE-NORMALIZE-1 / #219).
+
+    Order: NFKC -> strip zero-width (U+200B-200D, U+2060, U+FEFF) and all
+    whitespace -> map Unicode dashes (U+2010-2015, U+2212, U+FE58, U+FE63)
+    to ASCII '-' -> uppercase.
+    """
+    if not isinstance(value, str):
+        return ""
+    text = unicodedata.normalize("NFKC", value)
+    text = _STRIP_CHARS_RE.sub("", text)
+    text = _DASH_CHARS_RE.sub("-", text)
+    return text.upper()
+
+
+def access_code_candidates(value: str) -> list[str]:
+    """Return normalized lookup candidates for `/auth/activate`.
+
+    Always includes the normalized value (unless empty). Adds the grouped
+    `XXXX-XXXX-XXXX` form ONLY when the normalized value is exactly 12 chars,
+    contains no hyphen, and every char is in `ALPHABET`.
+    """
+    code = normalize_access_code(value)
+    if not code:
+        return []
+    candidates = [code]
+    if (
+        len(code) == GROUPS * GROUP_LEN
+        and "-" not in code
+        and all(ch in _ALPHABET_SET for ch in code)
+    ):
+        candidates.append(
+            "-".join(code[i:i + GROUP_LEN] for i in range(0, len(code), GROUP_LEN))
+        )
+    return candidates
 
 # Insert attempts = 1 initial + this many retries after a code collision.
 MAX_INSERT_RETRIES = 3

@@ -220,9 +220,9 @@ def test_workflow_pg17_shards_stay_advisory_and_verified():
     files = workflow["env"]["PG17_TEST_FILES"].split()
     assert "tests/test_migration_*.py" in files
     assert "tests/test_staging_clone_preflight_postgres.py" in files
-    # Each shard owns a postgres:17 service and keeps the 20-minute budget.
+    # Each shard owns a postgres:17 service and keeps the 30-minute budget (#462 / D-524 C1).
     assert pg17["services"]["postgres"]["image"] == "postgres:17"
-    assert pg17["timeout-minutes"] == 20
+    assert pg17["timeout-minutes"] == 30
     # Advisory: never required by the aggregate `backend` context.
     for job in (pg17, verify):
         assert job["continue-on-error"] is True

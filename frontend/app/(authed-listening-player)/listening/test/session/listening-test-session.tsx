@@ -1,7 +1,8 @@
 'use client';
 
+import { roomAudioError } from '@/lib/listening-room-audio-error';
 import { useListeningDrillPlayback } from '@/lib/listening-drill-playback';
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { normalizeTextSize, TEXT_SIZE_STORAGE_KEY, type ListeningTextSize } from '@/lib/listening-text-size.mjs';
@@ -11,6 +12,7 @@ import { corePlayerRouteRetired } from '@/lib/core-player-affinity.mjs';
 import { CorePlayerRetiredNotice, reportRetiredCorePlayerAttempt } from '@/components/core-player-retired-notice';
 import { noteTemplateTree } from '@/lib/note-template-tree.mjs';
 import { examResultNextStepSummaryVi, examResultOutcomes } from '@/lib/exam-result-outcomes.mjs';
+import { listeningResultParts } from '@/lib/listening-result-parts.mjs';
 import { fetchNextListeningTest, type NextListeningTestLink } from '@/lib/next-library-item.mjs';
 import {
   createListeningSaveCoordinator,
@@ -44,12 +46,14 @@ import {
   addDivergence, classifyLeaseError, conflictIsHarmless, guardedSaveBody, leaseBody, planInitialLeaseRetry, planLeaseReplay,
   removeDivergence, renewIntervalMs, resolveDivergence,
 } from '@/lib/listening-write-lease.mjs';
+import { applyListeningSpeed, readListeningSpeed, rememberListeningSpeed } from '@/lib/listening-speed-preference.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { MockPostTestCapture } from '@/components/mock-post-test-capture';
 import { useAttemptReviewFlags } from '@/lib/use-attempt-review-flags';
 import { AttemptReviewFlagStatus } from '@/components/attempt-review-flag-status';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { useMockEmbedAnswers } from '@/lib/use-mock-embed-answers';
+import { collectFlush } from '@/lib/exam-room/collect-flush.mjs';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import { useUnsavedAnswersLeaveGuard } from '@/lib/use-unsaved-answers-leave-guard';
 import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
@@ -62,8 +66,10 @@ import { bufferedPercent, bufferWaitCounted, bufferWaitEnded, bufferWaitStarted,
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
 import type { ExamRoomSession } from '@/components/exam-room/types';
 import { useFullTestGate, useLiveMockSectionAuthorization } from '@/lib/use-full-test-gate';
-import { ListeningTestRoom, type ListeningRoomSubmit } from './listening-test-room';
+import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
+import type { ListeningRoomSubmit, ListeningTestRoomProps } from './listening-test-room';
 import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
+import { focusQuestionControl, questionFocusMode, questionFrame } from '@/lib/focus-question-control.mjs';
 import {
   ListeningTabNotice,
   flushListeningCoordinatorForHandover,
@@ -71,8 +77,34 @@ import {
   useListeningTabGuard,
 } from './listening-tab-guard';
 
+// EXAMROOM-0070: loaded on first use, like the Reading room, so the page with the flag off never
+// downloads the frame or the fonts. LegacyRoomRoot brings av2-root, the font classes and base.css.
+// The room already draws the loading phase, so its code arrives before an attempt can start.
+const LazyListeningTestRoom = lazyLegacyRoom<ListeningTestRoomProps>(
+  () => import('./listening-test-room').then((m) => m.ListeningTestRoom));
+const LazyListeningRoomScreen = lazyLegacyRoom<{ children: ReactNode }>(
+  () => import('./listening-test-room').then((m) => m.ListeningRoomScreen));
+/** The room's page around the phone block. */
+function ListeningRoomScreen({ children }: { children: ReactNode }) {
+  return <Suspense fallback={<main className="listening-next-shell" data-exam-room-pending><div className="empty-state">Đang tải bài Listening…</div></main>}><LazyListeningRoomScreen>{children}</LazyListeningRoomScreen></Suspense>;
+}
+function ListeningTestRoom(props: ListeningTestRoomProps) {
+  return <Suspense fallback={<main className="listening-next-shell" data-exam-room-pending><div className="empty-state">Đang tải bài Listening…</div></main>}><LazyListeningTestRoom {...props} /></Suspense>;
+}
+
 type ListeningPhase = 'loading' | 'error' | 'prestart' | 'inprogress' | 'submitting' | 'capture' | 'results' | 'sealed';
+/** The last Part whose `section_start` cue the recording has passed at `seconds`; 0 before any cue. */
+function partAtTime(cuePoints: any[] | undefined, seconds: number) {
+  let part = 0;
+  for (const cue of cuePoints || []) {
+    if (cue?.type === 'section_start' && Number(cue.timestamp_seconds) <= seconds + 0.5) part = Math.max(part, Number(cue.section_num) || 0);
+  }
+  return part;
+}
+
 type AnswerMap = Map<number, string>;
+/** The A–B points of the practice player, in seconds. */
+type PracticeLoop = { a?: number; b?: number };
 type SaveMap = Map<number, 'pending' | 'retrying' | 'failed'>;
 type Attempt = { attempt_id: string; started_at: string; server_now?: string; answers?: any[]; renderer_affinity?: 'legacy' | 'next' | null; attempt_purpose?: string | null; mock_sitting_id?: string | null; write_guarded?: boolean };
 type Divergence = { q: number; stored: string | null; pending: string };
@@ -81,6 +113,12 @@ type ListeningTest = any;
 
 const LISTENING_SUBMITTED_ELSEWHERE_MESSAGE = 'This test was submitted in another tab or device.';
 const LISTENING_CLOSED_ELSEWHERE_MESSAGE = 'This test was closed in another tab or device.';
+
+/** No HTTP status, or one that does not say whether the server took the submit. */
+function submitOutcomeUnknown(caught: any): boolean {
+  const status = Number(caught?.status);
+  return !status || [408, 425, 429].includes(status) || status >= 500;
+}
 
 function withQuery(path: string, pairs: Array<[string, string | null]>) {
   const query = new URLSearchParams();
@@ -285,7 +323,7 @@ function McqTemplate({ questions, answers, onAnswer, disabled = false }: { quest
     if (!options.length) return <QuestionRows key={qNum} questions={[question]} answers={answers} onAnswer={onAnswer} disabled={disabled} />;
     return <div className="ielts-mcq-question" id={`q-${qNum}`} key={qNum}>
       <div className="ielts-mcq-stem"><span className="ielts-question-num">{qNum}</span><InlineText text={question.prompt || ''} /></div>
-      <div className="ielts-mcq-options">{options.map((option: any) => {
+      <div className="ielts-mcq-options" role="radiogroup" aria-label={`Question ${qNum}`}>{options.map((option: any) => {
         const value = optionValue(option);
         return <label className="ielts-mcq-option" key={value}>
           <input className="ft-q-input" data-q-num={qNum} type="radio" name={`q-${qNum}`} value={value} disabled={disabled} checked={answers.get(qNum) === value} onChange={() => onAnswer(qNum, value)} />
@@ -553,7 +591,7 @@ export function ResultView({ result, attempt, test, from: rawFrom, sittingId, cl
   const accuracy = maxScore ? Math.round((score / maxScore) * 100) : 0;
   const fullTest = !isPracticeListeningTest(test) && maxScore === 40;
   const textBandLabel = selfCheckOnly || mixed || maxScore !== 40;
-  const sections = Object.entries(result?.section_breakdown || {}).filter(([, value]: [string, any]) => Number(value?.total || 0) > 0);
+  const parts = listeningResultParts(rows, test.sections, questionsForSection);
   return <main className="exam-result-shell listening-next-result">
     <section className="exam-result-page" aria-labelledby="listening-result-title">
       <header className="exam-result-heading"><div><p className="exam-result-eyebrow">{fullTest ? 'LISTENING · HOÀN THÀNH FULL TEST' : 'LISTENING · HOÀN THÀNH'}</p><h1 id="listening-result-title">Kết quả</h1><p>{test.title}</p></div><span className="exam-result-status">{drill?.dictation_required ? "Đã nộp phần nghe · Còn chép chính tả" : "Đã nộp"}</span></header>
@@ -568,12 +606,7 @@ export function ResultView({ result, attempt, test, from: rawFrom, sittingId, cl
         </div>}
       </section>
 
-      {!selfCheckOnly && sections.length ? <section className="exam-result-parts" aria-labelledby="listening-result-parts"><div className="exam-result-section-heading"><div><p>CHI TIẾT THEO PHẦN</p><h2 id="listening-result-parts">Kết quả từng phần</h2></div></div><div className="exam-result-part-grid">{sections.map(([key, value]: [string, any], index) => {
-        const total = Number(value?.total || 0);
-        const correct = Number(value?.correct || 0);
-        const sectionNumber = Number(String(key).match(/\d+/)?.[0]) || index + 1;
-        return <div className="exam-result-part" key={key}><div><span>Part {sectionNumber}</span><strong>{correct}/{total}</strong></div><div className="exam-result-progress" aria-label={`Part ${sectionNumber}: ${correct} đúng trên ${total} câu`}><span style={{ width: `${total ? Math.round((correct / total) * 100) : 0}%` }} /></div></div>;
-      })}</div></section> : null}
+      {!selfCheckOnly && parts.length ? <section className="exam-result-parts" aria-labelledby="listening-result-parts"><div className="exam-result-section-heading"><div><p>CHI TIẾT THEO PHẦN</p><h2 id="listening-result-parts">Kết quả từng phần</h2></div></div><div className="exam-result-part-grid">{parts.map(({ part, correct, total }) => <div className="exam-result-part" key={part}><div><span>Part {part}</span><strong>{correct}/{total}</strong></div><div className="exam-result-progress" aria-label={`Part ${part}: ${correct} đúng trên ${total} câu`}><span style={{ width: `${Math.round((correct / total) * 100)}%` }} /></div></div>)}</div></section> : null}
 
       <section className="exam-result-review-card" aria-labelledby="listening-result-review-title"><div className="exam-result-section-heading"><div><p>BẢN ĐỒ CÂU HỎI</p><h2 id="listening-result-review-title">Tổng quan {rows.length} câu</h2></div>{!selfCheckOnly && <div className="exam-result-legend" aria-label="Chú giải"><span className="is-correct" />Đúng <span className="is-wrong" />Sai <span className="is-empty" />Chưa làm</div>}</div><div className="exam-result-question-map">{rows.map((row: any) => {
         if (row.self_check) return <span aria-label={`Câu ${row.q_num}: Tự đối chiếu`} key={row.q_num}>{row.q_num}</span>;
@@ -589,6 +622,8 @@ export function ResultView({ result, attempt, test, from: rawFrom, sittingId, cl
 export function ListeningTestSession() {
   const { status, user } = useAuth();
   const [params, setParams] = useState<ReturnType<typeof listeningTestParams> | null>(null);
+  // Only a mock sitting is timed; the copy of an ordinary test must not mention a timer.
+  const timedByMock = Boolean(params?.sittingId || params?.mockEmbed);
   const [phase, setPhase] = useState<ListeningPhase>('loading');
   // D-442: the attempt is pinned to the removed legacy page; show the notice, never navigate there.
   const [retiredAttempt, setRetiredAttempt] = useState(false);
@@ -603,6 +638,9 @@ export function ListeningTestSession() {
   const [saveStates, setSaveStates] = useState<SaveMap>(() => new Map());
   const [activeSection, setActiveSection] = useState(1);
   const [currentQuestion, setCurrentQuestion] = useState<number | null>(null);
+  // A multi-answer group carries its FIRST number on every box, so the focus a jump
+  // makes must not move the current question back from 22 to 21.
+  const jumpFocusRef = useRef(false);
   const [previewFlags, setPreviewFlags] = useState<Set<number>>(() => new Set());
   const [audioPromptOpen, setAudioPromptOpen] = useState(false);
   const [result, setResult] = useState<any>(null);
@@ -632,13 +670,24 @@ export function ListeningTestSession() {
   const [audioRetrying, setAudioRetrying] = useState(false);
   const [audioReloadKey, setAudioReloadKey] = useState(0);
   const [resumeOffset, setResumeOffset] = useState<number | null>(null);
+  // The last Part the recording itself opened. A Part the learner opens by hand stays open
+  // until the recording reaches the next Part (LISTENING-PART-SNAPBACK-1).
+  const reachedPartRef = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  // Where this attempt's audio got to. A tag that failed before its metadata
+  // reports currentTime 0, so a reload cannot read the position from it.
+  const lastAudioPositionRef = useRef<number | null>(null);
   const sampleAudioRef = useRef<HTMLAudioElement | null>(null);
   const [samplePlaying, setSamplePlaying] = useState(false);
   const [sampleError, setSampleError] = useState('');
   const isActiveAudioPhase = phase === 'inprogress' || phase === 'submitting';
   const isActiveAudioPhaseRef = useRef(isActiveAudioPhase);
   isActiveAudioPhaseRef.current = isActiveAudioPhase;
+  // EXAMLISTENT-0070 FR-001: read once with the link; flag off keeps every
+  // request and the DOM of the existing player.
+  const [examRoom, setExamRoom] = useState(false);
+  const examRoomRef = useRef(examRoom);
+  examRoomRef.current = examRoom;
   const audioErrorRef = useRef(audioError);
   audioErrorRef.current = audioError;
   const audioEndedRef = useRef(audioEnded);
@@ -679,16 +728,13 @@ export function ListeningTestSession() {
   }, [stopBuffering]);
 
   const prepareAudioError = useCallback(() => {
-    const msg = navigator.onLine
-      ? 'Unable to load audio. Reload the audio; the test timer continues.'
+    const msg = examRoomRef.current ? roomAudioError('load', { online: navigator.onLine, started: playbackStarted, timedByMock }) : navigator.onLine
+      ? (timedByMock ? 'Unable to load audio. Reload the audio; the test timer continues.' : 'Unable to load audio. Reload the audio to continue.')
       : 'You are offline and audio was interrupted. Keep this tab open; audio will reload when the connection returns.';
     audioErrorRef.current = msg;
     stopBuffering();
     return msg;
-  }, [stopBuffering]);
-  // EXAMLISTENT-0070 FR-001: read once with the link; flag off keeps every
-  // request and the DOM of the existing player.
-  const [examRoom, setExamRoom] = useState(false);
+  }, [playbackStarted, stopBuffering, timedByMock]);
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
   const [roomSession, setRoomSession] = useState<ExamRoomSession>('active');
   const [roomSubmit, setRoomSubmit] = useState<{ outcome: ListeningRoomSubmit['outcome']; message: string | null }>({ outcome: 'idle', message: null });
@@ -699,8 +745,6 @@ export function ListeningTestSession() {
   const saveRereadRef = useRef<{ attemptId: string; promise: Promise<boolean> } | null>(null);
   const paramsRef = useRef(params);
   paramsRef.current = params;
-  const examRoomRef = useRef(examRoom);
-  examRoomRef.current = examRoom;
   const ackedRef = useRef<Map<number, string>>(new Map());
   const replayRef = useRef<Array<{ q: string; value: string; server: string | null }>>([]);
   const ackedForRef = useRef<string | null>(null);
@@ -709,6 +753,8 @@ export function ListeningTestSession() {
   const nonRoomCanPersistRef = useRef<() => boolean>(() => true);
   const nonRoomCanSubmitRef = useRef<() => boolean>(() => true);
   const nonRoomSubmittingRef = useRef(false);
+  const submitOwnerRef = useRef<string | null>(null);
+  submitOwnerRef.current = attempt && user?.id ? `${user.id}:${attempt.attempt_id}` : null;
   const stopNonRoomTabGuardRef = useRef<() => Promise<void>>(async () => {});
   // LISTENLEASE-0105: the guarded save's token and state (FR-004 to FR-006).
   const leaseRef = useRef<{ guarded: boolean; token: string | null; ttl: number; lost: boolean }>({ guarded: false, token: null, ttl: 60, lost: false });
@@ -736,6 +782,13 @@ export function ListeningTestSession() {
   const volumeRef = useRef(volume);
   volumeRef.current = volume;
   const [textSize, setTextSize] = useState<ListeningTextSize>('medium');
+  // Exam room, practice audio only: the speed and A–B loop buttons of the shared player.
+  const [practiceSpeed, setPracticeSpeed] = useState(1);
+  const practiceSpeedRef = useRef(1);
+  const [practiceLoop, setPracticeLoop] = useState<PracticeLoop>({});
+  const practiceLoopRef = useRef<PracticeLoop>({});
+  const loopControlsRef = useRef(true);
+  const changePracticeLoop = useCallback((next: PracticeLoop) => { practiceLoopRef.current = next; setPracticeLoop(next); }, []);
   const roomRetryRef = useRef<{ timer?: ReturnType<typeof setTimeout>; online?: () => void }>({});
   const drillPlayback = useListeningDrillPlayback(
     testData?.skill_drill_homework ? attempt?.attempt_id : undefined,
@@ -744,6 +797,16 @@ export function ListeningTestSession() {
   );
   const coordinatorRef = useRef<any>(null);
   const collectionFrozenRef = useRef(false);
+  const roomFlushRef = useRef<{ done: Promise<boolean>; cancel: () => void } | null>(null);
+  // Only the new mock room asks for a second send; the old one flushes as before.
+  const flushForRoom = useCallback((resend: boolean): Promise<boolean> | undefined => {
+    roomFlushRef.current?.cancel();
+    roomFlushRef.current = null;
+    if (!resend || !coordinatorRef.current) return coordinatorRef.current?.flush?.();
+    roomFlushRef.current = collectFlush(coordinatorRef.current);
+    return roomFlushRef.current.done;
+  }, []);
+  useEffect(() => () => roomFlushRef.current?.cancel(), []);
   const bootKeyRef = useRef<string | null>(null);
   const clockOffsetMsRef = useRef(0);
   const autoEnteredMockRef = useRef(false);
@@ -855,6 +918,8 @@ export function ListeningTestSession() {
     const firstSection = Number(normalizedTest.sections[0]?.section_num || 1);
     const firstQuestion = Number(listeningQuestions(normalizedTest)[0]?.question?.q_num || 0);
     setTestData(normalizedTest);
+    reachedPartRef.current = 0;
+    changePracticeLoop({});
     setActiveSection(firstSection);
     setCurrentQuestion(firstQuestion || null);
     if (params.adminPreview) {
@@ -1393,9 +1458,13 @@ export function ListeningTestSession() {
     setPlaying(false); setPlaybackStarted(false); audioEndedRef.current = false; setAudioEnded(false); applyAudioError('');
     setCurrentTime(0); setAudioReloadKey((value) => value + 1);
     setAttempt(nextAttempt); setResumeAvailable(false);
-    setResumeOffset(Number.isFinite(offset) ? Math.max(0, Number(offset)) : null);
+    const startOffset = Number.isFinite(offset) ? Math.max(0, Number(offset)) : null;
+    lastAudioPositionRef.current = startOffset;
+    setResumeOffset(startOffset);
     const firstQuestion = Number(listeningQuestions(nextTest)[0]?.question?.q_num || 0);
     setCurrentQuestion(firstQuestion || null);
+    reachedPartRef.current = 0;
+    changePracticeLoop({});
     setActiveSection(Number((nextTest?.sections || [])[0]?.section_num || 1));
     // Embedded mock sections still need an explicit user gesture before a
     // browser may start media. Suppressing this prompt leaves full-test audio
@@ -1521,6 +1590,58 @@ export function ListeningTestSession() {
       return;
     }
     nonRoomSubmittingRef.current = true;
+    const owner = submitOwnerRef.current;
+    const path = `/api/listening/tests/attempts/${encodeURIComponent(attempt.attempt_id)}/submit`;
+    const acknowledged = (reply: any) => reply?.attempt_id === attempt.attempt_id || (reply?.received === true && reply?.sealed === true);
+    // This endpoint reads saved answers and has no body. Include the local
+    // answer snapshot in the hint identity so edited work is not a retry of
+    // the earlier submit. The server still verifies canonical ownership/input.
+    const sendSubmit = () => coreOperationRequest({
+      accountId: user?.id, method: 'POST', path,
+      input: [...answersRef.current].sort(([a], [b]) => a - b),
+      acknowledged,
+    }, (headers: Record<string, string>) => window.api.postWith(path, {}, headers));
+    const showSubmitted = (response: any) => {
+      reportBuffering();
+      audioRef.current?.pause();
+      const hook = (window as any).MockHook;
+      if (hook?.isSealedResponse?.(response)) {
+        setPhase('sealed');
+        if (!params?.mockEmbed) hook.showSealedAndReturn('listening');
+        return;
+      }
+      if (response?.post_test_capture_required) {
+        setResult(response); setPhase('capture'); return;
+      }
+      setResult(response); setPhase('results');
+    };
+    // The server may have taken a submit whose reply was lost: read the attempt once before
+    // calling it a failure. True = handled here, or the page moved on to another attempt/account.
+    const recoverSubmit = async (caught: any): Promise<boolean> => {
+      const truth = await readAttemptStatus(attempt.attempt_id);
+      if (submitOwnerRef.current !== owner) return true;
+      if (truth?.status === 'submitted') {
+        reportBuffering();
+        audioRef.current?.pause();
+        // `replace`: Back must not return to a page still showing "submitting".
+        window.location.replace(listeningReviewHref(attempt.attempt_id, params?.from || null, { classItem: params?.classItem || null }));
+        return true;
+      }
+      // A sealed mock answers 403 to every read, submitted or not. The same POST returns its
+      // receipt, so send it once more, but only when the first outcome is unknown.
+      const inMock = Boolean(attempt.mock_sitting_id || params?.sittingId);
+      if (!inMock || truth?.httpStatus !== 403 || !submitOutcomeUnknown(caught)) return false;
+      if (!examRoomRef.current && !nonRoomCanSubmitRef.current()) return false;
+      try {
+        const response = await sendSubmit();
+        if (submitOwnerRef.current !== owner) return true;
+        if (!acknowledged(response)) return false;
+        showSubmitted(response);
+        return true;
+      } catch {
+        return submitOwnerRef.current !== owner;
+      }
+    };
     try {
       setSubmitOpen(false); setSubmitBlocked(''); setPhase('submitting');
       const [clean] = await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]);
@@ -1538,32 +1659,15 @@ export function ListeningTestSession() {
           audioRef.current?.pause();
           await drillPlayback.current().catch(() => {});
         }
-        const path = `/api/listening/tests/attempts/${encodeURIComponent(attempt.attempt_id)}/submit`;
-        // This endpoint reads saved answers and has no body. Include the local
-        // answer snapshot in the hint identity so edited work is not a retry of
-        // the earlier submit. The server still verifies canonical ownership/input.
-        const response = await coreOperationRequest({
-          accountId: user?.id, method: 'POST', path,
-          input: [...answersRef.current].sort(([a], [b]) => a - b),
-          acknowledged: (reply: any) => reply?.attempt_id === attempt.attempt_id || (reply?.received === true && reply?.sealed === true),
-        }, (headers: Record<string, string>) => window.api.postWith(path, {}, headers));
-        reportBuffering();
-        audioRef.current?.pause();
-        const hook = (window as any).MockHook;
-        if (hook?.isSealedResponse?.(response)) {
-          setPhase('sealed');
-          if (!params?.mockEmbed) hook.showSealedAndReturn('listening');
-          return;
-        }
-        if (response?.post_test_capture_required) {
-          setResult(response); setPhase('capture'); return;
-        }
-        setResult(response); setPhase('results');
-      } catch (caught: any) { setError('Không thể nộp bài Listening. Kiểm tra kết nối và thử lại.'); setPhase('error'); }
+        showSubmitted(await sendSubmit());
+      } catch (caught: any) {
+        if (await recoverSubmit(caught)) return;
+        setError('Không thể nộp bài Listening. Kiểm tra kết nối và thử lại.'); setPhase('error');
+      }
     } finally {
       nonRoomSubmittingRef.current = false;
     }
-  }, [attempt, drillPlayback, flagApi.flush, params?.mockEmbed, phase, reportBuffering, testData?.skill_drill_homework, user?.id]);
+  }, [attempt, drillPlayback, flagApi.flush, params?.classItem, params?.from, params?.mockEmbed, params?.sittingId, phase, readAttemptStatus, reportBuffering, testData?.skill_drill_homework, user?.id]);
 
   useEffect(() => {
     if (!params?.mockEmbed) return undefined;
@@ -1571,27 +1675,32 @@ export function ListeningTestSession() {
       if (event.origin !== window.location.origin
           || event.source !== window.parent
           || event.data?.type !== 'mock-flush') return;
+      // `stay`: the learner only opened "Leave test" and may close it again, so
+      // the answers are saved and the paper stays open.
+      const stay = event.data?.stay === true;
       // An open choice, a lost lease or an unsettled lease is unsaved work: report it and stay editable.
       const blocked = leaseBlockers();
       if (blocked > 0) {
         (event.source as WindowProxy | null)?.postMessage(
-          { type: 'mock-flushed', section: 'listening', unsaved: blocked, leaseToken: leaseRef.current.token },
+          { type: 'mock-flushed', section: 'listening', unsaved: blocked, leaseToken: leaseRef.current.token, ...(stay ? { stay } : {}) },
           window.location.origin,
         );
         return;
       }
-      collectionFrozenRef.current = true;
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-      document.body.inert = true;
+      if (!stay) {
+        collectionFrozenRef.current = true;
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        document.body.inert = true;
+      }
       let clean = false;
-      try { clean = !!await coordinatorRef.current?.flush?.(); } catch {}
+      try { clean = !!await flushForRoom(event.data?.resend === true); } catch {}
       // The flush itself may have opened a choice or lost the lease: re-check, and give the
       // page back so the learner can choose or take the lease again (FR-005).
       const after = leaseBlockers();
       if (after > 0) {
-        collectionFrozenRef.current = false; document.body.inert = false;
+        if (!stay) { collectionFrozenRef.current = false; document.body.inert = false; }
         (event.source as WindowProxy | null)?.postMessage(
-          { type: 'mock-flushed', section: 'listening', unsaved: Math.max(1, after + (clean ? 0 : (coordinatorRef.current?.snapshot?.().size ?? 0))), leaseToken: leaseRef.current.token },
+          { type: 'mock-flushed', section: 'listening', unsaved: Math.max(1, after + (clean ? 0 : (coordinatorRef.current?.snapshot?.().size ?? 0))), leaseToken: leaseRef.current.token, ...(stay ? { stay } : {}) },
           window.location.origin,
         );
         return;
@@ -1601,16 +1710,23 @@ export function ListeningTestSession() {
         : (coordinatorRef.current?.snapshot?.().size ?? saveStates.size);
       if (event.source) {
         (event.source as WindowProxy).postMessage(
-          { type: 'mock-flushed', section: 'listening', unsaved, leaseToken: leaseRef.current.token },
+          { type: 'mock-flushed', section: 'listening', unsaved, leaseToken: leaseRef.current.token, ...(stay ? { stay } : {}) },
           window.location.origin,
         );
       }
     };
     window.addEventListener('message', handler);
     return () => window.removeEventListener('message', handler);
-  }, [leaseBlockers, params?.mockEmbed, saveStates.size]);
+  }, [flushForRoom, leaseBlockers, params?.mockEmbed, saveStates.size]);
 
   const practice = !!testData && isPracticeListeningTest(testData);
+  // 522: only a loaded practice paper in the exam room may play at another speed; anything else is 1×.
+  const speedAllowed = examRoom && !!testData && listeningAudioPolicy(testData, { sittingId: params?.sittingId }) === 'practice';
+  useLayoutEffect(() => {
+    const speed = speedAllowed ? readListeningSpeed(user?.id) : 1;
+    practiceSpeedRef.current = speed; setPracticeSpeed(speed);
+    applyListeningSpeed(audioRef.current, speed);
+  }, [speedAllowed, testData?.id, user?.id]);
   bufferContextRef.current = {
     attemptId: attempt?.attempt_id ?? null,
     mode: testData && listeningAudioPolicy(testData, { sittingId: params?.sittingId }) === 'practice' ? 'practice' : 'exam',
@@ -1633,26 +1749,36 @@ export function ListeningTestSession() {
     }
     if (!audio || closedElsewhereRef.current || (!practice && (playing || audio.ended || audioEnded))) return;
     const alreadyStarted = playbackStarted;
+    const startsOver = practice && audio.ended; // Play after the end starts from 0:00.
     if (!bufferStatsRef.current.startCaptured) {
       bufferStatsRef.current.startCaptured = true;
       bufferStatsRef.current.bufferedPctAtStart = bufferedPercent(audio);
     }
     try {
+      if (!speedAllowed) applyListeningSpeed(audio, 1);
       await audio.play();
+      if (startsOver) { reachedPartRef.current = 0; setCurrentTime(audio.currentTime); }
       setPlaying(true); setPlaybackStarted(true); audioEndedRef.current = false; setAudioEnded(false);
       setAudioPromptOpen(false); applyAudioError('');
     }
     catch {
       setPlaying(false);
       setAudioPromptOpen(false);
-      applyAudioError(navigator.onLine
-        ? 'Audio could not start. Reload the audio and select Play. The test timer continues.'
+      applyAudioError(examRoomRef.current ? roomAudioError('play', { online: navigator.onLine, started: alreadyStarted, timedByMock }) : navigator.onLine
+        ? `Audio could not start. Reload the audio and select Play.${timedByMock ? ' The test timer continues.' : ''}`
         : 'You are offline and audio could not start. Keep this tab open; audio will reload when the connection returns.');
       // A rejected first play may be retried. A rejected RESUME must retain the
       // single-shot latch so it can never become a restart-from-zero affordance.
       if (!practice && !alreadyStarted) setPlaybackStarted(false);
     }
-  }, [audioEnded, playbackStarted, playing, practice]);
+  }, [audioEnded, playbackStarted, playing, practice, speedAllowed, timedByMock]);
+  /** Practice only: after a seek back, the recording opens the Parts it reaches again. */
+  const seekPracticeAudio = useCallback((seconds: number) => {
+    reachedPartRef.current = Math.min(reachedPartRef.current, partAtTime(testData?.cue_points, seconds));
+    if (audioRef.current) audioRef.current.currentTime = seconds;
+    setCurrentTime(seconds);
+  }, [testData?.cue_points]);
+
   const toggleAudio = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -1688,7 +1814,13 @@ export function ListeningTestSession() {
   const retryAudio = useCallback(async () => {
     if (!params || (!attempt && !params.adminPreview) || audioRetrying) return;
     if (!examRoomRef.current && !nonRoomCanEditRef.current) return;
-    const mediaOffset = Number(audioRef.current?.currentTime);
+    const audio = audioRef.current;
+    const heard = lastAudioPositionRef.current;
+    // Exam audio only moves forward, so a tag that fell back to 0 loses to the
+    // position already reached. Practice audio can be rewound: trust the tag.
+    const mediaOffset = audio && audio.readyState >= 1
+      ? (practice ? audio.currentTime : Math.max(audio.currentTime, heard ?? 0))
+      : heard;
     setAudioRetrying(true);
     try {
       const refreshed = normalizeListeningTest(await window.api.get(params.adminPreview
@@ -1696,7 +1828,7 @@ export function ListeningTestSession() {
         : withQuery(`/api/listening/tests/${encodeURIComponent(params.testId)}`, [
           ['class_item', params.classItem],
         ])));
-      const offset = params.adminPreview ? 0 : params.sittingId || !Number.isFinite(mediaOffset)
+      const offset = params.adminPreview ? 0 : params.sittingId || mediaOffset == null
         ? await resolveAudioOffset(attempt!, refreshed)
         : Math.max(0, mediaOffset);
       audioRef.current?.pause();
@@ -1704,18 +1836,22 @@ export function ListeningTestSession() {
       setPlaybackStarted(false);
       audioEndedRef.current = false;
       setAudioEnded(false);
-      setResumeOffset(Number.isFinite(offset) ? Math.max(0, Number(offset)) : null);
+      const nextOffset = Number.isFinite(offset) ? Math.max(0, Number(offset)) : null;
+      lastAudioPositionRef.current = nextOffset;
+      setResumeOffset(nextOffset);
       setTestData(refreshed);
       audioSessionTokenRef.current += 1;
       setAudioReloadKey((value) => value + 1);
       applyAudioError('');
       setAudioPromptOpen(!isPracticeListeningTest(refreshed));
     } catch (caught: any) {
-      applyAudioError('Unable to reload audio. Check your connection and try again.');
+      applyAudioError(examRoomRef.current
+        ? roomAudioError('reload', { online: navigator.onLine, started: playbackStarted, timedByMock })
+        : 'Unable to reload audio. Check your connection and try again.');
     } finally {
       setAudioRetrying(false);
     }
-  }, [attempt, audioRetrying, params, resolveAudioOffset]);
+  }, [attempt, audioRetrying, params, playbackStarted, practice, resolveAudioOffset, timedByMock]);
 
   useEffect(() => {
     if (!audioError) return undefined;
@@ -1750,7 +1886,9 @@ export function ListeningTestSession() {
     && unsavedPending + unsavedRetrying + unsavedFailed > 0,
   );
 
-  const jumpToQuestion = useCallback((qNum: number) => {
+  // Only the ordinary palette's number, Next and Previous buttons pass `focusMode`.
+  // Part labels, audio moving to the next Part and the exam room only scroll.
+  const jumpToQuestion = useCallback((qNum: number, focusMode?: 'any' | 'text' | null) => {
     const target = allQuestions.find(({ question }: any) => Number(question.q_num) === qNum);
     if (!target) return;
     setCurrentQuestion(qNum);
@@ -1758,14 +1896,16 @@ export function ListeningTestSession() {
     requestAnimationFrame(() => requestAnimationFrame(() => {
       const targetElement = document.getElementById(`q-${qNum}`) || document.querySelector<HTMLElement>(`[data-q-group~="${qNum}"]`);
       targetElement?.scrollIntoView({ block: 'center' });
+      jumpFocusRef.current = true;
+      try { focusQuestionControl(questionFrame(qNum), qNum, focusMode); } finally { jumpFocusRef.current = false; }
     }));
   }, [allQuestions]);
 
-  const moveQuestion = useCallback((direction: -1 | 1) => {
+  const moveQuestion = useCallback((direction: -1 | 1, focusMode?: 'any' | 'text' | null) => {
     if (!allQuestions.length) return;
     const index = Math.max(0, allQuestions.findIndex(({ question }: any) => Number(question.q_num) === currentQuestion));
     const target = allQuestions[Math.min(allQuestions.length - 1, Math.max(0, index + direction))];
-    if (target) jumpToQuestion(Number(target.question.q_num));
+    if (target) jumpToQuestion(Number(target.question.q_num), focusMode);
   }, [allQuestions, currentQuestion, jumpToQuestion]);
 
   useEffect(() => {
@@ -1784,11 +1924,10 @@ export function ListeningTestSession() {
 
   useEffect(() => {
     if (!testData?.cue_points?.length) return;
-    let nextSection = activeSection;
-    for (const cue of testData.cue_points) {
-      if (cue?.type === 'section_start' && Number(cue.timestamp_seconds) <= currentTime + 0.5 && Number(cue.section_num) > nextSection) nextSection = Number(cue.section_num);
-    }
-    if (nextSection !== activeSection) {
+    const nextSection = partAtTime(testData.cue_points, currentTime);
+    if (nextSection <= reachedPartRef.current) return;
+    reachedPartRef.current = nextSection;
+    if (nextSection > activeSection) {
       setActiveSection(nextSection);
       const firstQuestion = allQuestions.find(({ sectionNum }: any) => Number(sectionNum) === nextSection);
       const qNum = Number(firstQuestion?.question?.q_num || 0);
@@ -2097,6 +2236,7 @@ export function ListeningTestSession() {
     leaseUnmountedRef.current = false;
     return () => {
     leaseUnmountedRef.current = true;
+    submitOwnerRef.current = null;
     leaseGenRef.current += 1;
     if (leaseRetryRef.current) clearTimeout(leaseRetryRef.current);
     if (leaseOnlineRef.current) window.removeEventListener('online', leaseOnlineRef.current);
@@ -2107,6 +2247,15 @@ export function ListeningTestSession() {
   useEffect(() => {
     if (divergences.length || leaseLost) saveRoomLocalCopy();
   }, [divergences, leaseLost, saveRoomLocalCopy]);
+
+  // FR-014: leaving the page (reload, closed tab) while an answer is not on the
+  // server yet, e.g. offline, keeps it on this device; "Resume test" sends it again.
+  useEffect(() => {
+    if (!examRoom || phase !== 'inprogress') return undefined;
+    const keepCopy = () => { saveRoomLocalCopy(); };
+    window.addEventListener('pagehide', keepCopy);
+    return () => window.removeEventListener('pagehide', keepCopy);
+  }, [examRoom, phase, saveRoomLocalCopy]);
   const onRoomWriteRight = useCallback((canWrite: boolean) => {
     if (closedElsewhereRef.current) return;
     canWriteRef.current = canWrite;
@@ -2197,10 +2346,12 @@ export function ListeningTestSession() {
           audioEndedRef.current = true;
           setAudioEnded(true);
           setAudioPromptOpen(false);
+          lastAudioPositionRef.current = knownDuration;
           setResumeOffset(knownDuration);
           setCurrentTime(knownDuration);
         } else {
           const target = knownDuration > 0 ? Math.min(clamped, Math.max(0, knownDuration - 0.25)) : clamped;
+          lastAudioPositionRef.current = target;
           setResumeOffset(clamped);
           if (audioRef.current) {
             try { audioRef.current.currentTime = target; } catch {}
@@ -2265,11 +2416,27 @@ export function ListeningTestSession() {
       onLoadedMetadata={(event) => {
         const audio = event.currentTarget;
         audio.volume = Math.min(1, Math.max(0, volume));
+        applyListeningSpeed(audio, speedAllowed ? practiceSpeedRef.current : 1);
         setDuration(Number.isFinite(audio.duration) ? audio.duration : testData.audio_duration_seconds || 0);
-        if (resumeOffset != null && !practice) { const target = Math.min(resumeOffset, Math.max(0, audio.duration - 0.25)); try { audio.currentTime = target; setCurrentTime(target); } catch {} }
+        if (resumeOffset != null && !practice) { const target = Math.min(resumeOffset, Math.max(0, audio.duration - 0.25)); try { audio.currentTime = target; lastAudioPositionRef.current = target; setCurrentTime(target); } catch {} }
+        // Practice audio loads again from its start.
+        if (practice) {
+          reachedPartRef.current = Math.min(reachedPartRef.current, partAtTime(testData.cue_points, audio.currentTime));
+          setCurrentTime(audio.currentTime);
+        }
         applyAudioError(''); setAudioRetrying(false);
       }}
-      onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
+      onTimeUpdate={(event) => {
+        const audio = event.currentTarget;
+        if (audio === audioRef.current && audio.readyState >= 1) {
+          lastAudioPositionRef.current = practice
+            ? audio.currentTime
+            : Math.max(audio.currentTime, lastAudioPositionRef.current ?? 0);
+        }
+        const { a, b } = practiceLoopRef.current;
+        if (loopControlsRef.current && a != null && b != null && audio.currentTime >= b) audio.currentTime = a;
+        setCurrentTime(audio.currentTime);
+      }}
       onWaiting={(event) => {
         if (event.currentTarget === audioRef.current) startBufferingDelay();
       }}
@@ -2293,7 +2460,7 @@ export function ListeningTestSession() {
     <section className="ft-rules" aria-labelledby="listening-sound-check-title">
       <h2 id="listening-sound-check-title">Sound check</h2>
       <p>Put on your headphones and play the sample. Adjust the volume until you can hear it clearly.</p>
-      <p>The sample is not part of the test.{!resumeAvailable ? ' The timer has not started.' : ''}</p>
+      <p>The sample is not part of the test.{!resumeAvailable ? (timedByMock ? ' The timer has not started.' : ' The test has not started.') : ''}</p>
       <div className="ft-audio-controls">
         <button
           className="ft-control-btn ghost"
@@ -2386,7 +2553,25 @@ export function ListeningTestSession() {
         element: audioElement,
         onPlay: () => { if (canWriteRef.current && !closedElsewhereRef.current) void startAudio(); },
         onPause: () => { if (policy === 'practice') { audioRef.current?.pause(); setPlaying(false); } },
-        onSeek: (seconds: number) => { if (policy === 'practice' && audioRef.current) { audioRef.current.currentTime = seconds; setCurrentTime(seconds); } },
+        onSeek: (seconds: number) => { if (policy === 'practice' && audioRef.current) seekPracticeAudio(seconds); },
+        ...(policy === 'practice' ? {
+          speed: practiceSpeed,
+          loop: practiceLoop,
+          onSpeed: (speed: number) => {
+            practiceSpeedRef.current = speed; setPracticeSpeed(speed);
+            applyListeningSpeed(audioRef.current, speed);
+            rememberListeningSpeed(user?.id, speed);
+          },
+          onSetA: () => changePracticeLoop({ a: audioRef.current?.currentTime ?? 0 }),
+          onSetB: () => {
+            const now = audioRef.current?.currentTime ?? 0;
+            const start = practiceLoopRef.current.a;
+            // A point at or before A gives no stretch to repeat.
+            if (start != null && now > start) changePracticeLoop({ a: start, b: now });
+          },
+          onClearLoop: () => changePracticeLoop({}),
+          onLoopControls: (shown: boolean) => { loopControlsRef.current = shown; },
+        } : {}),
         onRetry: () => { void retryAudio(); },
         volume,
         onVolume: setVolume,
@@ -2439,6 +2624,7 @@ export function ListeningTestSession() {
           backHref={backHref}
           backLabel="Back to Listening"
           practiceHref="/practice"
+          blockFrame={ListeningRoomScreen}
           loadingFallback={<main className="listening-next-shell" data-exam-room-pending><div className="empty-state">Đang tải bài Listening…</div></main>}
         >
           {roomView}
@@ -2543,7 +2729,7 @@ export function ListeningTestSession() {
           </> : <div className="listening-next-full-audio-copy"><span className="listening-next-headphones" aria-hidden="true">◉</span><span><strong>{audioEnded ? 'Audio has ended' : playing ? 'Audio is Playing' : playbackStarted ? 'Audio paused by the browser' : 'Audio ready'}</strong><small>{audioEnded ? 'Continue answering before you submit.' : 'The recording cannot be rewound or restarted.'}</small></span></div>}
           {audioError ? <div className="ft-audio-error" role="alert"><span>{audioError}</span><button className="ft-control-btn ghost" type="button" onClick={() => void retryAudio()} disabled={audioRetrying || nonRoomLocked}>{audioRetrying ? 'Reloading…' : 'Reload audio'}</button></div> : null}
           <div className="ft-audio-controls">
-            {practice ? <><button className="ft-control-btn" type="button" disabled={nonRoomLocked} onClick={toggleAudio}>{playing ? 'Pause' : '▶ Play'}</button><input aria-label="Audio progress" type="range" min="0" max={Math.max(1, duration)} disabled={nonRoomLocked} value={currentTime} onChange={(event) => { if (nonRoomLocked) return; const next = Number(event.target.value); if (audioRef.current) audioRef.current.currentTime = next; setCurrentTime(next); }} /></>
+            {practice ? <><button className="ft-control-btn" type="button" disabled={nonRoomLocked} onClick={toggleAudio}>{playing ? 'Pause' : '▶ Play'}</button><input aria-label="Audio progress" type="range" min="0" max={Math.max(1, duration)} disabled={nonRoomLocked} value={currentTime} onChange={(event) => { if (nonRoomLocked) return; seekPracticeAudio(Number(event.target.value)); }} /></>
               : !audioPromptOpen && !playing && !audioEnded && !closedElsewhere ? <button className="ft-control-btn" type="button" disabled={!nonRoomTabGuard.canEdit} onClick={startAudio}>{playbackStarted ? 'Resume' : '▶ Play'}</button> : null}
             <label>Volume <input aria-label="Volume" type="range" min="0" max="100" value={Math.round(volume * 100)} onChange={(event) => { const next = Math.min(1, Math.max(0, Number(event.target.value) / 100)); if (audioRef.current) audioRef.current.volume = next; setVolume(next); }} /></label>
             <label className="listening-next-text-size"><span>Text size</span> <select value={textSize} onChange={(event) => changeTextSize(event.target.value)}>
@@ -2553,6 +2739,7 @@ export function ListeningTestSession() {
           {audioElement}
         </section>
         <div className="ielts-test-paper" id="listening-paper" onFocusCapture={(event) => {
+          if (jumpFocusRef.current) return;
           const target = (event.target as HTMLElement).closest<HTMLElement>('[data-q-num]');
           const qNum = Number(target?.dataset.qNum || 0);
           if (qNum) setCurrentQuestion(qNum);
@@ -2568,7 +2755,7 @@ export function ListeningTestSession() {
               <button className="listening-next-palette-label" type="button" aria-expanded={sectionNum === activeSection} aria-controls={`listening-part-${sectionNum}-numbers`} onClick={() => { const first = Number(sectionQuestions[0]?.q_num || 0); if (first) jumpToQuestion(first); }}><strong>Part {sectionNum}</strong><span>{sectionQuestions.filter((question: any) => answers.has(Number(question.q_num))).length} / {sectionQuestions.length}</span></button>
               <div id={`listening-part-${sectionNum}-numbers`} hidden={sectionNum !== activeSection}>{sectionQuestions.map((question: any) => {
                 const qNum = Number(question.q_num);
-                return <button className={`progress-square${answers.has(qNum) ? ' answered' : ''}${qNum === currentQuestion ? ' current' : ''}${reviewQuestions.has(qNum) ? ' is-review' : ''}${saveStates.has(qNum) ? ' is-unsaved' : ''}${saveStates.get(qNum) === 'failed' ? ' is-save-failed' : ''}`} type="button" key={qNum} aria-current={qNum === currentQuestion ? 'step' : undefined} aria-label={`Question ${qNum}${answers.has(qNum) ? ', answered' : ', unanswered'}${reviewQuestions.has(qNum) ? ', marked for review' : ''}`} onClick={() => jumpToQuestion(qNum)}>{qNum}</button>;
+                return <button className={`progress-square${answers.has(qNum) ? ' answered' : ''}${qNum === currentQuestion ? ' current' : ''}${reviewQuestions.has(qNum) ? ' is-review' : ''}${saveStates.has(qNum) ? ' is-unsaved' : ''}${saveStates.get(qNum) === 'failed' ? ' is-save-failed' : ''}`} type="button" key={qNum} aria-current={qNum === currentQuestion ? 'step' : undefined} aria-label={`Question ${qNum}${answers.has(qNum) ? ', answered' : ', unanswered'}${reviewQuestions.has(qNum) ? ', marked for review' : ''}`} onClick={(event) => jumpToQuestion(qNum, questionFocusMode(event))}>{qNum}</button>;
               })}</div>
             </div>;
           })}</div>
@@ -2586,7 +2773,7 @@ export function ListeningTestSession() {
           {!closedElsewhere && nothingSavedVisible ? <p className="ft-nothing-saved" id="ft-nothing-saved" role="alert" aria-live="assertive">⚠ MÁY CHỦ CHƯA NHẬN ĐƯỢC CÂU TRẢ LỜI NÀO của bạn. Nếu để nguyên, bài này sẽ bị chấm 0. BÁO GIÁM THỊ NGAY và đừng đóng tab. <button className="ft-unsaved-retry" type="button" onClick={resendEverything}>Gửi lại toàn bộ</button></p> : null}
           {!closedElsewhere && submitBlocked ? <p className="ft-nothing-saved" role="alert">{submitBlocked}</p> : null}
           {!params?.adminPreview && !closedElsewhere ? <AttemptReviewFlagStatus ready={flagApi.ready} states={flagApi.states} error={flagApi.error} onRetry={flagApi.retry} /> : null}
-          <div className="listening-next-submit-row"><button className="listening-next-nav-btn" type="button" disabled={currentQuestion === Number(allQuestions[0]?.question?.q_num)} onClick={() => moveQuestion(-1)}>‹ Previous</button><label className="listening-next-review"><input type="checkbox" checked={currentQuestion != null && reviewQuestions.has(currentQuestion)} disabled={nonRoomLocked || currentQuestion == null || phase !== 'inprogress' || (!params?.adminPreview && !flagApi.ready)} onChange={() => { if (currentQuestion != null) toggleFlag(currentQuestion); }} /> Review</label><button className="listening-next-nav-btn" type="button" disabled={currentQuestion === Number(allQuestions.at(-1)?.question?.q_num)} onClick={() => moveQuestion(1)}>Next ›</button>{params?.adminPreview ? <a className="btn-submit-final" href={`/listening/review?admin_test_id=${encodeURIComponent(testData.id)}`}>Review answers</a> : !closedElsewhere && !params?.mockEmbed ? <button className="btn-submit-final" id="btn-submit" type="button" disabled={phase === 'submitting' || !nonRoomTabGuard.canEdit} onClick={() => { if (nonRoomTabGuard.canSubmit()) setSubmitOpen(true); }}>{phase === 'submitting' ? 'Submitting…' : 'Submit answers'}</button> : null}</div>
+          <div className="listening-next-submit-row"><button className="listening-next-nav-btn" type="button" disabled={currentQuestion === Number(allQuestions[0]?.question?.q_num)} onClick={(event) => moveQuestion(-1, questionFocusMode(event))}>‹ Previous</button><label className="listening-next-review"><input type="checkbox" checked={currentQuestion != null && reviewQuestions.has(currentQuestion)} disabled={nonRoomLocked || currentQuestion == null || phase !== 'inprogress' || (!params?.adminPreview && !flagApi.ready)} onChange={() => { if (currentQuestion != null) toggleFlag(currentQuestion); }} /> Review</label><button className="listening-next-nav-btn" type="button" disabled={currentQuestion === Number(allQuestions.at(-1)?.question?.q_num)} onClick={(event) => moveQuestion(1, questionFocusMode(event))}>Next ›</button>{params?.adminPreview ? <a className="btn-submit-final" href={`/listening/review?admin_test_id=${encodeURIComponent(testData.id)}`}>Review answers</a> : !closedElsewhere && !params?.mockEmbed ? <button className="btn-submit-final" id="btn-submit" type="button" disabled={phase === 'submitting' || !nonRoomTabGuard.canEdit} onClick={() => { if (nonRoomTabGuard.canSubmit()) setSubmitOpen(true); }}>{phase === 'submitting' ? 'Submitting…' : 'Submit answers'}</button> : null}</div>
         </footer>
       </> : null}
       {phase === 'sealed' ? <section className="ft-prestart"><p>Listening answers collected. Waiting for the next section…</p></section> : null}

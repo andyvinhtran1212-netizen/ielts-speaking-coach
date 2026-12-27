@@ -20,7 +20,8 @@ related_pages:
 - singular-vs-plural
 - countable-vs-uncountable
 - sentence-elements
-compare_with: []
+compare_with:
+- there-is-vs-it-is
 order: 7
 status: complete
 last_updated: 2026-12-06

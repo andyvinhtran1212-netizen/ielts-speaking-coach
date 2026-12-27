@@ -25,6 +25,7 @@ related_pages:
 - hedging-language
 - discourse-markers
 - grammar-in-speaking
+- softening-disagreement-politely
 compare_with:
 - strong-vs-cautious-opinions
 order: 15

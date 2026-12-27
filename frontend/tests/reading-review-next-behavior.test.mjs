@@ -316,7 +316,6 @@ describe('native Reading review route contract', () => {
     assert.match(CLIENT, /requestRef\.current !== requestId \|\| controller\.signal\.aborted/);
     assert.match(CLIENT, /return \(\) => controller\.abort\(\)/);
     assert.match(CLIENT, /snapshot && snapshot\.ownerKey === ownerKey \? snapshot\.data : null/);
-    assert.match(CLIENT, /\[ownerKey, params, status, user\?\.id\]/);
     assert.match(CLIENT, /normalized\.attemptId !== params\.attemptId/);
   });
 

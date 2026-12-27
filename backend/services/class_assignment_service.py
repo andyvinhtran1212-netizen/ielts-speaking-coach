@@ -42,6 +42,7 @@ failure mode the project rules forbid.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set
@@ -444,6 +445,20 @@ def backfill_late_joiner(
         "backfill_failed": failed,
         "backfill_partial": partial,
     }
+
+
+async def safe_backfill_late_joiner(db, cohort_id: str, student_ids: list[str]) -> Dict[str, Any]:
+    """Async best-effort wrapper around `backfill_late_joiner` shared across routers."""
+    try:
+        return await asyncio.to_thread(
+            backfill_late_joiner, db, cohort_id, student_ids,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "[late-joiner] backfill failed cohort=%s: %s",
+            cohort_id, exc.__class__.__name__,
+        )
+        return {"backfilled": 0, "backfill_failed": True, "backfill_partial": False}
 
 
 def _items_for_assignments(db, assignment_ids: List[str]) -> List[Dict[str, Any]]:
@@ -1284,7 +1299,8 @@ def validate_class_item_for_session(
 
 
 def validate_class_item_for_test(db, user_id: str, item_id: str,
-                                 *, skill: str, test_id: str) -> dict:
+                                 *, skill: str, test_id: str,
+                                 past_due_ok: bool = False) -> dict:
     """Check the caller may hand this paper in as that homework. Raises.
 
     Runs BEFORE the attempt row is written, because the link it authorises is
@@ -1327,7 +1343,7 @@ def validate_class_item_for_test(db, user_id: str, item_id: str,
     # Hạn nộp là TUYỆT ĐỐI. Checked here, before the work starts, and again when
     # the hand-in is recorded — because how long an answer takes is not knowable
     # in advance, and a gate only at the start cannot keep the summary final.
-    if not is_accepting_submissions(assignment):
+    if not past_due_ok and not is_accepting_submissions(assignment):
         raise DeadlinePassedError("Đã quá hạn nộp — bài tập này không còn nhận bài.")
 
     if not student_is_active_in_cohort(

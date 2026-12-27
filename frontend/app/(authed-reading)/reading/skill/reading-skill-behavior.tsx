@@ -12,7 +12,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { ReadingSkillShell } from './page-shell';
 
-const SKILL_LABEL: Record<string, string> = {
+export const SKILL_LABEL: Record<string, string> = {
   skimming: 'Skimming',
   scanning: 'Scanning',
   detail: 'Detail',
@@ -56,7 +56,7 @@ type LoadState =
   | { status: 'ready'; exercises: Exercise[]; total: number }
   | { status: 'error' };
 
-const DIFFICULTY_LABEL: Record<string, string> = {
+export const DIFFICULTY_LABEL: Record<string, string> = {
   foundation: 'Foundation',
   intermediate: 'Intermediate',
   advanced: 'Advanced',
@@ -118,7 +118,7 @@ function normalizeTotal(payload: unknown, shown: number): number {
     : shown;
 }
 
-export function ReadingSkillBehavior({ embedded = false }: { embedded?: boolean } = {}) {
+export function ReadingSkillBehavior() {
   const { status, user } = useAuth();
 
   useEffect(() => {
@@ -126,10 +126,11 @@ export function ReadingSkillBehavior({ embedded = false }: { embedded?: boolean 
   }, [status]);
 
   const accountKey = status === 'signed-in' && user?.id ? user.id : null;
-  return <ReadingSkillLibrary accountKey={accountKey} key={accountKey || status} embedded={embedded} />;
+  return <ReadingSkillLibrary accountKey={accountKey} key={accountKey || status} />;
 }
 
-function ReadingSkillLibrary({ accountKey, embedded }: { accountKey: string | null; embedded: boolean }) {
+/** Filters on the URL, every loaded batch and the scroll position; shared by both trees. */
+export function useReadingSkill(accountKey: string | null) {
   const params = useSearchParams();
   const context = readingSkillContext(params || undefined);
   const { difficulty, skill, q, batches } = context;
@@ -220,6 +221,17 @@ function ReadingSkillLibrary({ accountKey, embedded }: { accountKey: string | nu
     return () => { cancelAnimationFrame(frame); window.removeEventListener('scroll', rememberScroll); window.removeEventListener('pagehide', rememberScroll); };
   }, [state, contextHref, loadingMore, scrollKey]);
 
+  return {
+    state, context, loadingMore, loadMoreError, changeFilters, loadMore, rememberScroll,
+    retry: () => setRetryToken((value) => value + 1),
+  };
+}
+
+function ReadingSkillLibrary({ accountKey }: { accountKey: string | null }) {
+  const {
+    state, context, loadingMore, loadMoreError, changeFilters, loadMore, rememberScroll, retry,
+  } = useReadingSkill(accountKey);
+  const { difficulty, skill, q } = context;
   const shown = state.status === 'ready' ? state.exercises.length : 0;
   const total = state.status === 'ready' ? state.total : null;
   const focusCount = state.status === 'ready'
@@ -235,7 +247,7 @@ function ReadingSkillLibrary({ accountKey, embedded }: { accountKey: string | nu
   const hasFilters = Boolean(difficulty || skill || q);
 
   return (
-    <ReadingSkillShell focusCount={focusCount ?? '—'} totalCount={total ?? '—'} embedded={embedded}>
+    <ReadingSkillShell focusCount={focusCount ?? '—'} totalCount={total ?? '—'}>
       <section className="rv-library" aria-labelledby="rv-library-title">
         <header className="rv-library__toolbar">
           <div>
@@ -295,7 +307,7 @@ function ReadingSkillLibrary({ accountKey, embedded }: { accountKey: string | nu
           <div className="rv-empty" id="state-empty">Chưa có bài luyện kỹ năng nào khớp bộ lọc.</div>
         ) : null}
         {state.status === 'error' ? (
-          <div className="rv-error" id="state-error" role="alert">Không tải được thư viện. Vui lòng thử lại. <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button></div>
+          <div className="rv-error" id="state-error" role="alert">Không tải được thư viện. Vui lòng thử lại. <button type="button" onClick={retry}>Thử lại</button></div>
         ) : null}
         {state.status === 'ready' && state.exercises.length ? (
           <><div className="rv-grid rv-grid--articles" id="rv-grid">
@@ -341,7 +353,7 @@ function ReadingSkillLibrary({ accountKey, embedded }: { accountKey: string | nu
                 type="button"
                 disabled={loadingMore}
                 onClick={() => loadMoreError
-                  ? setRetryToken((value) => value + 1)
+                  ? retry()
                   : loadMore()}
               >
                 {loadingMore ? 'Đang tải…' : loadMoreError ? 'Thử lại' : `Xem thêm (${shown}/${total})`}

@@ -1,9 +1,14 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+const navMock = vi.hoisted(() => ({
+  replace: vi.fn(),
+  params: new URLSearchParams(''),
+}));
+
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ replace: vi.fn() }),
-  useSearchParams: () => new URLSearchParams(''),
+  useRouter: () => ({ replace: navMock.replace }),
+  useSearchParams: () => navMock.params,
 }));
 
 vi.mock('@/components/admin-access-gate', () => ({
@@ -48,6 +53,8 @@ function makePrompt(index: number) {
 }
 
 afterEach(() => {
+  navMock.params = new URLSearchParams('');
+  navMock.replace.mockReset();
   cleanup();
   vi.restoreAllMocks();
   delete (window as { api?: unknown }).api;
@@ -101,5 +108,32 @@ describe('K-D52-S076-WRITING-PROMPTS-LABELS — localized AdminWritingPrompts co
     fireEvent.change(taskSelect, { target: { value: 'task1_academic' } });
     expect(within(dialog).getByText('PNG, JPG hoặc WebP · tối đa 5 MB. Tệp chỉ tải lên khi bạn bấm Lưu.')).toBeTruthy();
     expect(within(dialog).queryByText(/File chỉ upload/)).toBeNull();
+  }, 15_000);
+
+  it('#123 shows updated archive and restore copy keeping chart image and answer key intact', async () => {
+    const activePrompt = makePrompt(0);
+    const archivedPrompt = { ...makePrompt(1), id: 'p-arch', title: 'Archived Prompt', is_active: false };
+    const get = vi.fn(async (url: string) => {
+      if (url.includes('is_active=false')) return { prompts: [archivedPrompt] };
+      return { prompts: [activePrompt] };
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get } });
+    render(<AdminWritingPrompts />);
+
+    // Archive dialog copy
+    await screen.findByText('Prompt 1');
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu trữ' }));
+    expect(screen.getByText('Prompt ngừng xuất hiện trong thư viện giao bài. Bài đã giao vẫn giữ đủ đề và hình; khôi phục là dùng lại được ngay.')).toBeTruthy();
+    expect(screen.queryByText(/khi khôi phục bạn cần gắn lại hình/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy' }));
+
+    // Restore dialog copy (mount directly on archived tab since router.replace is stubbed)
+    cleanup();
+    navMock.params = new URLSearchParams('status=archived');
+    render(<AdminWritingPrompts />);
+    await screen.findByText('Archived Prompt');
+    fireEvent.click(screen.getByRole('button', { name: 'Khôi phục prompt' }));
+    expect(screen.getByText('Prompt trở lại thư viện hoạt động, giữ nguyên hình và answer key. Đề lưu trữ trước khi có bản sửa này có thể đã mất hình; nếu không thấy hình trong trình sửa, hãy gắn lại.')).toBeTruthy();
+    expect(screen.queryByText(/Nếu từng có hình, bạn cần tải hoặc gắn hình mới/)).toBeNull();
   }, 15_000);
 });

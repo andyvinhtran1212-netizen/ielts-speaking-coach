@@ -210,7 +210,7 @@ it('keeps "câu sai" summary guidance when review has only incorrect answers (RD
   expect(await screen.findByText('1 câu sai · 0 câu bỏ trống · 1 câu đúng. Bắt đầu từ câu sai, tự định vị bằng chứng rồi mới mở lời giải.')).toBeTruthy();
 });
 
-it('uses "câu bỏ trống" summary guidance in v2 when review has only blank answers (RD-REVIEW-SUMMARY-COPY-1)', async () => {
+it('counts wrong and blank answers apart in the v2 head when review has only blank answers (RD-REVIEW-SUMMARY-COPY-1)', async () => {
   serveSummaryReview([
     { q_num: 1, passage_order: 1, correct: false, user_answer: '', expected: 'A', prompt: 'Blank one' },
     { q_num: 2, passage_order: 1, correct: true, user_answer: 'C', expected: 'C', prompt: 'Correct one' },
@@ -220,7 +220,8 @@ it('uses "câu bỏ trống" summary guidance in v2 when review has only blank a
       <ReadingReviewWorkspace />
     </ReviewV2Context.Provider>,
   );
-  expect(await screen.findByText('0 câu sai · 1 câu bỏ trống · 1 câu đúng. Bắt đầu từ câu bỏ trống, tự định vị bằng chứng rồi mới mở lời giải.')).toBeTruthy();
+  // Item 491: the sheet's head line replaces the "Hiểu lỗi, sửa đúng cách" band in the new tree.
+  expect((await screen.findByText('Đúng 1 trên 2 câu')).parentElement?.textContent).toBe('Đúng 1 trên 2 câu · sai 0 · bỏ trống 1');
 });
 
 it('mentions both "câu sai và câu bỏ trống" in summary guidance when both exist (RD-REVIEW-SUMMARY-COPY-1)', async () => {
