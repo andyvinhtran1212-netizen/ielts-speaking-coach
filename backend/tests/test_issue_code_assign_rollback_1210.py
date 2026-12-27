@@ -142,3 +142,24 @@ def test_issue_code_and_assign_cleanup_failure_never_masks_original_error(monkey
             code_type="direct",
             cohort_id="c-1",
         )
+
+
+def test_cleanup_touches_only_the_code_just_minted(monkeypatch):
+    """A learner may already hold other codes: undoing one failed issuance must
+    never take those away, nor another person's assignment."""
+    fake_db = _FakeDB({"user_code_assignments": "upsert"})
+    kept_code = {"id": "code-old", "used_by": "u-target", "is_active": True, "is_revoked": False}
+    kept_rows = [
+        {"code_id": "code-old", "user_id": "u-target", "is_active": True},
+        {"code_id": "code-new-1", "user_id": "u-other", "is_active": True},
+    ]
+    fake_db.store["access_codes"].append(dict(kept_code))
+    fake_db.store["user_code_assignments"].extend(dict(r) for r in kept_rows)
+    monkeypatch.setattr(access_code_admin, "supabase_admin", fake_db)
+
+    with pytest.raises(RuntimeError, match="boom on user_code_assignments.upsert"):
+        access_code_admin._issue_code_and_assign(user_id="u-target", admin_id="adm-1", reason="cohort add")
+
+    assert fake_db.store["access_codes"][0] == kept_code
+    assert fake_db.store["access_codes"][1]["is_revoked"] is True
+    assert fake_db.store["user_code_assignments"] == kept_rows
