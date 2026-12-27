@@ -42,5 +42,5 @@ export function PendingSubmissions({ accountId, onSettled }: { accountId: string
     };
   }, [accountId]);
 
-  return reconciled ? <ReconciledNotice reconciled={reconciled} /> : null;
+  return reconciled ? <ReconciledNotice reconciled={reconciled} draftsHref="/writing/dashboard?tab=essays" /> : null;
 }

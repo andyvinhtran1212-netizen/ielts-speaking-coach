@@ -1,16 +1,19 @@
 import { Notice } from '@/components/ui/notice';
+import { refusedNotice } from '@/lib/writing-submit-conflict.mjs';
 
 import type { Reconciled } from './reconcile-submissions';
 import styles from './reconciled-notice.module.css';
 import type { WritingAssignment } from './use-writing-essays';
 
 /** What came of the submissions this tab was unsure of. Without `assignments` the unanswered ones have no name. */
-export function ReconciledNotice({ reconciled, assignments = null, className }: {
+export function ReconciledNotice({ reconciled, assignments = null, draftsHref, className }: {
   reconciled: Reconciled;
   assignments?: WritingAssignment[] | null;
+  /** Where the kept text can be copied, for a page that does not show it itself. */
+  draftsHref?: string;
   className?: string;
 }) {
-  const { outcome, notGraded, unanswered } = reconciled;
+  const { outcome, textKept, notGraded, unanswered } = reconciled;
   return (
     <>
       {notGraded.length ? (
@@ -22,8 +25,13 @@ export function ReconciledNotice({ reconciled, assignments = null, className }: 
         <Notice kind="success" className={className}>Đã đối chiếu: bài viết của bạn đã được nộp thành công.</Notice>
       ) : null}
       {outcome === 'superseded' ? (
-        <Notice kind="warning" live="status" className={className}>
-          Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.
+        <Notice
+          kind="warning"
+          live="status"
+          className={className}
+          action={textKept && draftsHref ? <a className={styles.link} href={draftsHref}>Mở Bài viết của tôi</a> : undefined}
+        >
+          {refusedNotice('Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.', textKept ? 'kept' : null)}
         </Notice>
       ) : null}
       {unanswered.map((assignmentId) => {

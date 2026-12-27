@@ -14,6 +14,8 @@ import { receiptStore, reconcileSubmissions, statusOf, type Reconciled } from '.
 export interface WritingAssignment {
   id: string;
   status: string;
+  class_archived?: boolean;
+  archive_finish_allowed?: boolean;
   name?: string | null;
   writing_prompts?: { title?: string | null } | null;
 }
@@ -70,7 +72,7 @@ export function useWritingEssays(accountId: string) {
     await whenGlobalReady(() => receiptStore() !== null, 'WritingSubmitReceipt (bài viết của tôi)');
     const store = receiptStore();
     if (!alive()) return;
-    const result = store ? await reconcileSubmissions(accountId, store, alive) : { outcome: null, notGraded: [], unanswered: [] };
+    const result = store ? await reconcileSubmissions(accountId, store, alive) : { outcome: null, textKept: false, notGraded: [], unanswered: [] };
     if (!alive()) return;
     // The lists on screen were read before the server settled these.
     if (result.outcome) await readLists();

@@ -86,11 +86,14 @@ it('a received essay that will not be graded is a warning with its reason, not a
   expect(screen.queryByText(CONFIRMED)).toBeNull();
 });
 
-it('an essay handed in from another tab says so and the page is read again', async () => {
+it('an essay handed in from another tab says so, keeps these words with a way to them, and the page is read again', async () => {
   unsure('gui');
   submission.gui = () => { throw httpError(409); };
   open();
-  expect(await screen.findByText('Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.')).toBeTruthy();
+  expect(await screen.findByText('Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại. '
+    + 'Bản bạn vừa viết chưa được nộp; bạn có thể sao chép lại ở mục Bản viết dở chưa được nộp.')).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Mở Bài viết của tôi' }).getAttribute('href')).toBe('/writing/dashboard?tab=essays');
+  expect(readLocalDraft(window.sessionStorage, ME, 'gui')?.text).toBe('Bài đã gửi');
   expect(await screen.findByText('Lần đọc 2')).toBeTruthy();
   expect(receipts().list(ME)).toHaveLength(0);
 });

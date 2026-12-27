@@ -262,6 +262,33 @@ it('out of credits on the Writing hub: the local draft line and the account link
   expect(screen.getByRole('link', { name: 'Xem khoá học và lượt AI' }).getAttribute('href')).toBe('/account');
 });
 
+it('the Writing catalogue also leads to the guides and the outlines; other skills do not', async () => {
+  const view = mount('writing', payload('writing', FULL));
+  const block = await screen.findByRole('region', { name: 'Kho bài luyện' });
+  expect(within(block).getByRole('link', { name: /Kiến thức Writing/ }).getAttribute('href')).toBe('/library/writing-guides');
+  expect(within(block).getByRole('link', { name: /Dàn bài và bài mẫu/ }).getAttribute('href')).toBe('/writing/dashboard?tab=tips');
+  view.unmount();
+  mount('reading', payload('reading', FULL));
+  await screen.findByRole('region', { name: 'Kho bài luyện' });
+  expect(screen.queryByRole('link', { name: /Dàn bài/ })).toBeNull();
+});
+
+it('an empty Writing catalogue has no "Tất cả đề" link; the reading links, the other skills and the retry stay', async () => {
+  const empty = { ...FULL, catalog: [] };
+  const writing = mount('writing', payload('writing', empty));
+  const block = await screen.findByRole('region', { name: 'Kho bài luyện' });
+  expect(within(block).queryByRole('link', { name: /Tất cả đề/ })).toBeNull();
+  expect(within(block).getAllByRole('link').map((link) => link.getAttribute('href')))
+    .toEqual(['/library/writing-guides', '/writing/dashboard?tab=tips']);
+  writing.unmount();
+  const listening = mount('listening', payload('listening'));
+  expect((await screen.findByRole('link', { name: 'Tất cả đề Listening ›' })).getAttribute('href')).toBe('/listening/tests');
+  listening.unmount();
+  mount('writing', payload('writing', { ...empty, degraded: ['catalog'] }));
+  const failed = await screen.findByRole('region', { name: 'Kho bài luyện' });
+  expect(within(failed).getByRole('button', { name: /Thử lại/ })).toBeTruthy();
+});
+
 it('Listening and Reading never show a credit line', async () => {
   mount('reading', payload('reading', { credits: { total: 0, metering: 'metered' } }));
   await screen.findByRole('region', { name: 'Kho bài luyện' });
@@ -337,7 +364,7 @@ it('flag off or profile not loaded: the page as it is today', async () => {
   expect(screen.queryByText(/^hub /)).toBeNull();
 });
 
-it('flag on: the hub replaces the page without aver-chrome, and ?view=all keeps the old page with aver-chrome', async () => {
+it('flag on: the hub replaces the page without aver-chrome, and an address without a new screen keeps the old page with aver-chrome', async () => {
   const { SkillHubSwitch } = await import('@/components/learner/skill-hub/skill-hub-switch');
   profile.current = { id: 'learner-1', learner_v2_enabled: true };
   const view = render(
@@ -351,7 +378,7 @@ it('flag on: the hub replaces the page without aver-chrome, and ?view=all keeps 
   expect(screen.queryByText('old writing')).toBeNull();
   expect(view.container.querySelector('aver-chrome')).toBeNull();
   view.unmount();
-  window.history.replaceState(null, '', '/writing/dashboard?view=all&tab=prompt-bank');
+  window.history.replaceState(null, '', '/writing/dashboard?view=all&tab=tips');
   const classicView = render(
     <SkillHubSwitch skill="writing">
       {/* @ts-ignore */}
@@ -527,7 +554,7 @@ it('HUB-V2-FRAME-1: wraps SkillHub in .av2-root + LearnerShell with active Pract
   expect(getComputedStyle(plainLink).textDecoration).toBe('underline');
 });
 
-it('HUB-V2-NO-FLASH-1: with hint=on and pending profile, renders v2 PageState without mounting classic children', async () => {
+it('HUB-V2-NO-FLASH-1: with hint=on and pending profile, opens the v2 hub at once without mounting classic children', async () => {
   const { SkillHubSwitch } = await import('@/components/learner/skill-hub/skill-hub-switch');
   const { LEARNER_V2_HINT_PREFIX } = await import('@/components/learner/skill-hub/use-learner-v2');
   window.localStorage.setItem(`${LEARNER_V2_HINT_PREFIX}learner-1`, '1');
@@ -549,8 +576,7 @@ it('HUB-V2-NO-FLASH-1: with hint=on and pending profile, renders v2 PageState wi
       <OldSpeaking />
     </SkillHubSwitch>,
   );
-  expect(view.container.querySelector('.av2-root')).toBeTruthy();
-  expect(screen.getByText('Đang mở Speaking')).toBeTruthy();
+  expect(screen.getByText('hub speaking for learner-1')).toBeTruthy();
   expect(screen.queryByText('old speaking')).toBeNull();
   expect(view.container.querySelector('aver-chrome')).toBeNull();
   expect(classicApiSpy).not.toHaveBeenCalled();
@@ -581,7 +607,7 @@ it('HUB-V2-NO-FLASH-1: hint=on resolving profile=off falls back to classic and u
   expect(profile.sharedAuthMe).toHaveBeenCalledTimes(1);
 });
 
-it('HUB-V2-NO-FLASH-1: hint=on past 4s timeout falls back to classic, and switches to hub if profile=on arrives later', async () => {
+it('HUB-V2-NO-FLASH-1: hint=on past 4s keeps the open hub, and a late profile=off still goes back to classic', async () => {
   vi.useFakeTimers();
   try {
     const { SkillHubSwitch, HUB_HINT_WAIT_MS } = await import('@/components/learner/skill-hub/skill-hub-switch');
@@ -598,17 +624,18 @@ it('HUB-V2-NO-FLASH-1: hint=on past 4s timeout falls back to classic, and switch
         <p>old writing</p>
       </SkillHubSwitch>,
     );
-    expect(screen.getByText('Đang mở Writing')).toBeTruthy();
+    expect(screen.getByText('hub writing for learner-1')).toBeTruthy();
     expect(screen.queryByText('old writing')).toBeNull();
 
     await act(async () => { await vi.advanceTimersByTimeAsync(HUB_HINT_WAIT_MS + 10); });
-    expect(screen.getByText('old writing')).toBeTruthy();
+    expect(screen.getByText('hub writing for learner-1')).toBeTruthy();
 
     await act(async () => {
-      profile.current = fullProfile('learner-1', true);
+      profile.current = fullProfile('learner-1', false);
       profile.listeners.forEach((l) => l());
     });
-    expect(screen.getByText('hub writing for learner-1')).toBeTruthy();
+    expect(screen.getByText('old writing')).toBeTruthy();
+    expect(window.localStorage.getItem(`${LEARNER_V2_HINT_PREFIX}learner-1`)).toBe('0');
   } finally {
     vi.useRealTimers();
   }

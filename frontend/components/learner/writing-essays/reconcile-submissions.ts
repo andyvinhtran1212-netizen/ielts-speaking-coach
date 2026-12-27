@@ -3,6 +3,7 @@
 // sessionStorage, so only the tab that sent them can ask.
 import { getWithTimeout } from '@/lib/request-with-timeout.mjs';
 import { settleSubmittedLocalDraft } from '@/lib/writing-local-draft.mjs';
+import { releaseRefusedReceipt } from '@/lib/writing-submit-conflict.mjs';
 
 type Receipt = { account: string; assignmentId: string; requestId: string; essayText: string };
 type ReceiptStore = {
@@ -15,6 +16,8 @@ type ReceiptStore = {
 export interface Reconciled {
   /** What the server said about the submissions this tab was unsure of. */
   outcome: 'confirmed' | 'superseded' | null;
+  /** Words of a superseded submission were moved to the retained-drafts block. */
+  textKept: boolean;
   /** Why the server will not grade some of the confirmed ones, each reason once. */
   notGraded: string[];
   /** Still unanswered: the learner opens each one again to check or resend. */
@@ -38,6 +41,7 @@ export function statusOf(error: unknown): number | null {
 /** Asks about each unanswered submission in turn; stops as soon as the page has gone. */
 export async function reconcileSubmissions(accountId: string, store: ReceiptStore, alive: () => boolean): Promise<Reconciled> {
   let outcome: Reconciled['outcome'] = null;
+  let textKept = false;
   const notGraded = new Set<string>();
   const unanswered: string[] = [];
   for (const receipt of store.list(accountId)) {
@@ -59,12 +63,12 @@ export async function reconcileSubmissions(accountId: string, store: ReceiptStor
       if (!alive()) break;
       if (statusOf(error) === 409) {
         // Handed in from another tab under another request.
-        store.remove(accountId, assignmentId);
+        if (releaseRefusedReceipt({ storage: tabStorage(), receipts: store, accountId, assignmentId }) === 'kept') textKept = true;
         outcome ??= 'superseded';
       } else {
         unanswered.push(assignmentId);
       }
     }
   }
-  return { outcome, notGraded: [...notGraded], unanswered };
+  return { outcome, textKept, notGraded: [...notGraded], unanswered };
 }

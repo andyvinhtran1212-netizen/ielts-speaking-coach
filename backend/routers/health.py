@@ -28,7 +28,7 @@ from fastapi import APIRouter, Header
 from config import settings
 from database import supabase_admin
 from services.grammar_content import grammar_service
-from services import runtime_flags, curated_readiness
+from services import runtime_flags, curated_readiness, private_content
 
 router = APIRouter(tags=["health"])
 logger = logging.getLogger(__name__)
@@ -377,6 +377,9 @@ async def health_runtime(authorization: str | None = Header(default=None)) -> di
         "deployment_id":    os.environ.get("RAILWAY_DEPLOYMENT_ID",  "unknown"),
         "service_name":     os.environ.get("RAILWAY_SERVICE_NAME",   "unknown"),
         "environment_name": os.environ.get("RAILWAY_ENVIRONMENT_NAME", "unknown"),
+        # Private Storage copy of the lesson content. Reported here, not in
+        # /health/ready: a slow copy must not mark the deployment as down.
+        "private_content": private_content.store.status(),
         "grammar_mappings": {
             "active_count":       active_count,
             "expected_count":     _EXPECTED_MAPPING_COUNT,

@@ -475,6 +475,46 @@ def sealed_sitting_ids(sitting_ids, *, db=None) -> set[str]:
     return {sid for sid in ids if sid not in unsealed}
 
 
+def load_sitting_visibility_by_id(
+    sitting_ids,
+    *,
+    db=None,
+) -> dict[str, dict]:
+    """Batch-read ``id, mock_exam_id, sealed, status`` for ``mock_exam_sittings``.
+
+    Raises on read error so callers can fail closed and report lookup failure
+    explicitly instead of returning partial counts.
+    """
+    ids = sorted({str(s).strip() for s in (sitting_ids or []) if s is not None and str(s).strip()})
+    if not ids:
+        return {}
+    client = db if db is not None else supabase_admin
+    out: dict[str, dict] = {}
+    for batch_start in range(0, len(ids), 200):
+        batch = ids[batch_start:batch_start + 200]
+        rows = (
+            client.table("mock_exam_sittings")
+            .select("id,mock_exam_id,sealed,status")
+            .in_("id", batch)
+            .execute().data
+        ) or []
+        for row in rows:
+            if isinstance(row, dict) and row.get("id") is not None:
+                out[str(row["id"])] = row
+    return out
+
+
+def is_sitting_result_visible(sitting: dict | None) -> bool:
+    """True only when a sitting row exists, has ``sealed is False``, and is not void."""
+    if not isinstance(sitting, dict):
+        return False
+    if sitting.get("sealed") is not False:
+        return False
+    if str(sitting.get("status") or "").strip().lower() == "void":
+        return False
+    return True
+
+
 _DEFAULT_IS_SEALED = is_sealed
 _DEFAULT_SEALED_SITTING_IDS = sealed_sitting_ids
 
@@ -2305,8 +2345,20 @@ def submit_section(
         # section's own clock hitting 0 — but it's a plain authenticated API
         # call, so enforce that server-side too (a small grace absorbs
         # client/server timing skew, not enough to game "who submits first").
+        #
+        # EXCEPT while the invigilator is collecting the section. Only Writing
+        # gets past the guard above in that state, and the pause refuses its
+        # drafts, so with time left on the clock this check also refused the one
+        # request still carrying the newest text (item 568). Once the sweep has
+        # completed there is nothing left to wait for and the check applies again.
+        being_collected = (
+            exam.get("collected_section") == section
+            and exam.get("collection_sweep_completed_section") != section
+        )
         remaining = section_time_remaining_seconds(exam, section)
-        if remaining is None or remaining > _EARLY_SUBMIT_GRACE_SECONDS:
+        if not being_collected and (
+            remaining is None or remaining > _EARLY_SUBMIT_GRACE_SECONDS
+        ):
             raise SittingConflictError(
                 f"Chưa hết giờ phần {section} — không thể nộp sớm."
             )
@@ -4919,19 +4971,38 @@ def admin_live_monitor(exam_id: str) -> dict:
     l_ids = [s["listening_attempt_id"] for s in sittings if s.get("listening_attempt_id")]
     r_ids = [s["reading_attempt_id"] for s in sittings if s.get("reading_attempt_id")]
     l_attempts = {}
-    if l_ids:
-        l_attempts = {r["id"]: r for r in (supabase_admin.table(
-            "listening_test_attempts").select("id, status, answers")
-            .in_("id", l_ids).execute().data or [])}
+    for i in range(0, len(l_ids), _ID_CHUNK):
+        chunk = l_ids[i:i + _ID_CHUNK]
+        for r in (supabase_admin.table("listening_test_attempts")
+                  .select("id, status, answers")
+                  .in_("id", chunk).execute().data or []):
+            l_attempts[r["id"]] = r
     r_attempts, r_answers = {}, {}
     if r_ids:
-        r_attempts = {r["id"]: r for r in (supabase_admin.table(
-            "reading_test_attempts").select("id, status")
-            .in_("id", r_ids).execute().data or [])}
-        for row in (supabase_admin.table("reading_attempt_answers")
-                    .select("attempt_id, user_answer, answered_at")
-                    .in_("attempt_id", r_ids).execute().data or []):
-            r_answers.setdefault(str(row["attempt_id"]), []).append(row)
+        for i in range(0, len(r_ids), _ID_CHUNK):
+            chunk = r_ids[i:i + _ID_CHUNK]
+            for r in (supabase_admin.table("reading_test_attempts")
+                      .select("id, status")
+                      .in_("id", chunk).execute().data or []):
+                r_attempts[r["id"]] = r
+        # 20 attempts × up to 40 answers = 800 rows per chunk (fits in one page;
+        # still drained via _paged and deduplicated by (attempt_id, q_num) since
+        # reading_attempt_answers has no `id` column).
+        seen_r_answers: set[tuple[str, object]] = set()
+        for i in range(0, len(r_ids), 20):
+            chunk = r_ids[i:i + 20]
+            for row in _paged(
+                lambda c=chunk: supabase_admin.table("reading_attempt_answers")
+                .select("attempt_id, q_num, user_answer, answered_at")
+                .in_("attempt_id", c)
+                .order("attempt_id")
+                .order("q_num")
+            ):
+                key = (str(row["attempt_id"]), row.get("q_num"))
+                if key in seen_r_answers:
+                    continue
+                seen_r_answers.add(key)
+                r_answers.setdefault(key[0], []).append(row)
 
     totals = {
         "listening": _listening_total_questions(exam.get("listening_test_id")),
