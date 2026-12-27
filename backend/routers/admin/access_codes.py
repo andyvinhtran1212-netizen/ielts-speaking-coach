@@ -110,7 +110,8 @@ async def generate_access_codes(
     rows = [dict(row_base) for _ in range(body.count)]
 
     try:
-        result, codes = insert_with_unique_codes(
+        result, codes = await asyncio.to_thread(
+            insert_with_unique_codes,
             lambda: supabase_admin.table("access_codes"), rows,
         )
     except Exception as exc:
@@ -118,19 +119,23 @@ async def generate_access_codes(
         raise HTTPException(500, "Lỗi khi tạo access codes. Vui lòng thử lại.") from None
 
     actor = _actor_id(admin)
-    for row in (result.data or []):
-        _audit_entitlement(actor, "create", row.get("id"), after={
-            "code":          row.get("code"),
-            "permissions":   row.get("permissions"),
-            "session_limit": row.get("session_limit"),
-            "expires_at":    row.get("expires_at"),
-            "code_type":     row.get("code_type"),
-            "cohort_id":     row.get("cohort_id"),
-            "grants_role":   row.get("grants_role"),
-            "product_id":    row.get("product_id"),
-            "grant_days":    row.get("grant_days"),
-            "grant_credits": row.get("grant_credits"),
-        })
+
+    def _audit_created_rows() -> None:
+        for row in (result.data or []):
+            _audit_entitlement(actor, "create", row.get("id"), after={
+                "code":          row.get("code"),
+                "permissions":   row.get("permissions"),
+                "session_limit": row.get("session_limit"),
+                "expires_at":    row.get("expires_at"),
+                "code_type":     row.get("code_type"),
+                "cohort_id":     row.get("cohort_id"),
+                "grants_role":   row.get("grants_role"),
+                "product_id":    row.get("product_id"),
+                "grant_days":    row.get("grant_days"),
+                "grant_credits": row.get("grant_credits"),
+            })
+
+    await asyncio.to_thread(_audit_created_rows)
 
     return {"created": len(result.data or rows), "codes": codes}
 

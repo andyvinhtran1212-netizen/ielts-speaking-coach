@@ -18,6 +18,7 @@ from services.access_code_gen import (
     generate_access_code,
     insert_one_with_unique_code,
     insert_with_unique_codes,
+    is_uncertain_write_error,
     normalize_access_code,
 )
 from services import staff_guard, staff_security
@@ -632,7 +633,17 @@ def _issue_code_and_assign(*, user_id: str, admin_id: str | None, reason: str | 
     res, code = insert_one_with_unique_code(lambda: supabase_admin.table("access_codes"), row)
     new_code = (res.data or [{**row, "code": code}])[0]
     try:
-        _assign_user_to_code(new_code["id"], user_id, admin_id, reason)
+        try:
+            _assign_user_to_code(new_code["id"], user_id, admin_id, reason)
+        except Exception as assign_exc:
+            if not is_uncertain_write_error(assign_exc):
+                raise
+            # Mục 1219 (D-1585): retry assignment at most once on uncertain errors.
+            logger.warning(
+                "[admin] assign user to code uncertain code=%s; retrying once: %s",
+                new_code.get("id"), assign_exc,
+            )
+            _assign_user_to_code(new_code["id"], user_id, admin_id, reason)
     except Exception:
         # Mục 1210 (D-1576): compensate ONLY this issuance so a failed/timed-out
         # assignment never leaves an active orphaned access code behind (mirrors
@@ -806,7 +817,8 @@ async def refill_code(code_id: str, body: RefillRequest,
     # CLASSARCHIVE-0030 W6: a refill mints a new code into the source's class.
     await _refuse_archived_cohort(src.get("cohort_id"), context="refill code")
 
-    new_code = _issue_code_and_assign(
+    new_code = await asyncio.to_thread(
+        _issue_code_and_assign,
         user_id=target, admin_id=admin_id, reason=body.reason,
         code_type=src.get("code_type") or "direct", cohort_id=src.get("cohort_id"),
         permissions=src.get("permissions"), session_limit=src.get("session_limit"),
@@ -906,7 +918,8 @@ async def generate_and_assign_code(
         await _refuse_archived_cohort(body.cohort_id, context="generate-and-assign")
 
     try:
-        new_code = _issue_code_and_assign(
+        new_code = await asyncio.to_thread(
+            _issue_code_and_assign,
             user_id=body.user_id, admin_id=actor, reason="admin tạo + gán trực tiếp",
             code_type=body.code_type, cohort_id=body.cohort_id,
             permissions=product_grant.get("permissions", body.permissions),

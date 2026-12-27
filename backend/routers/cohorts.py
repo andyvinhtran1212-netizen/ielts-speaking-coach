@@ -515,7 +515,8 @@ async def add_cohort_member(
     if not target:
         raise HTTPException(404, "Không tìm thấy người dùng")
 
-    new_code = _issue_code_and_assign(
+    new_code = await asyncio.to_thread(
+        _issue_code_and_assign,
         user_id=body.user_id, admin_id=admin_id, reason=body.reason or "cohort add",
         code_type="direct", cohort_id=cohort_id, permissions=["all"],
     )
