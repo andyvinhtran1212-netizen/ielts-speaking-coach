@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 import traceback
 
@@ -39,10 +40,13 @@ from ._common import (
     _now,
     _recorded_next_action,
     _report_pages,
+    _snapshotted_course_sections,
     _writing_row_is_broken,
+    compute_course_completion,
     course_completion_mode,
     course_hand_in_score,
     course_section_attempt_no,
+    course_writing_row_after_return,
     logger,
     mastery_config,
     refresh_course_completion,
@@ -444,7 +448,7 @@ async def regrade_failed_course_writing(
     try:
         rows = _report_pages("course_writing_submissions",
                              "id, user_id, bank_id, class_assignment_item_id, "
-                             "items, total, clean, graded_at",
+                             "attempt_no, items, total, clean, graded_at",
                              (lambda q: q.eq("id", submission_id))
                              if submission_id else (lambda q: q), db=db)
     except Exception as exc:  # noqa: BLE001
@@ -501,7 +505,25 @@ async def regrade_failed_course_writing(
             pct = course_hand_in_score(
                 has_mcq=bank_has_mcq(r.get("bank_id")),
                 clean=clean, total=len(graded))
-            if item_id and pct is not None:
+            is_current_attempt = True
+            if item_id:
+                try:
+                    def _read_item_mastery() -> list[dict]:
+                        return (db.table("class_assignment_items")
+                                .select("id, mastery")
+                                .eq("id", item_id).execute().data) or []
+
+                    item_rows = await asyncio.to_thread(_read_item_mastery)
+                    if item_rows:
+                        is_current_attempt = (
+                            int(r.get("attempt_no") or 1)
+                            == course_section_attempt_no(item_rows[0])
+                        )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("[course-writing] regrade: không đọc được lượt mục "
+                                   "item=%s: %s", item_id, exc)
+                    is_current_attempt = False
+            if item_id and pct is not None and is_current_attempt:
                 try:
                     (db.table("class_assignment_items")
                      .update({"score": pct})
@@ -512,7 +534,7 @@ async def regrade_failed_course_writing(
             # Bank nhiều phần không lấy điểm Writing ghi đè điểm tổng; nó đọc
             # checklist canonical. Thanh Nhàn đang có writing=3/15 trong
             # `mastery`, nên sửa mỗi submission vẫn để hai màn hình cãi nhau.
-            if item_id and db is supabase_admin:
+            if item_id and is_current_attempt and db is supabase_admin:
                 try:
                     refresh_course_completion(
                         user_id=r.get("user_id"), bank_id=r.get("bank_id"),
@@ -1693,10 +1715,12 @@ def _bank_shapes(bank_ids: list[str], db=None) -> dict[str, tuple[set[str], int]
     return out
 
 
-def _multisection_bank_ids(bank_ids: set[str], db=None) -> set[str]:
-    """Đọc theo lô các bank có từ hai phần bắt buộc trở lên; lỗi thì ném."""
+def _live_course_sections_by_bank(bank_ids: set[str], db=None) -> dict[str, list[str]]:
+    """Đọc theo lô danh sách phần bắt buộc của từng bank; lỗi thì ném."""
     source = db or supabase_admin
     ids = {bank_id for bank_id in bank_ids if bank_id}
+    if not ids:
+        return {}
     shapes = _bank_shapes(list(ids), source)
     meta_of = {bank_id: {} for bank_id in ids}
     for chunk in _chunks(list(ids)):
@@ -1714,25 +1738,37 @@ def _multisection_bank_ids(bank_ids: set[str], db=None) -> set[str]:
             if row.get("bank_id") in ids:
                 pronunciation.add(row["bank_id"])
 
-    out = set()
+    out: dict[str, list[str]] = {}
     for bank_id in ids:
         mcq, writing = shapes.get(bank_id, (set(), 0))
         meta = meta_of.get(bank_id) or {}
         reading = meta.get("short_reading")
         listening = meta.get("short_listening")
         solution = listening.get("solution") if isinstance(listening, dict) else None
-        present = [
-            bool(mcq),
-            writing > 0,
-            (isinstance(reading, dict) and isinstance(reading.get("answers"), list)
-             and bool(reading.get("answers"))),
-            (isinstance(solution, dict) and isinstance(solution.get("answers"), list)
-             and bool(solution.get("answers"))),
-            bank_id in pronunciation,
-        ]
-        if sum(present) > 1:
-            out.add(bank_id)
+        sections: list[str] = []
+        if mcq:
+            sections.append("quiz")
+        if writing > 0:
+            sections.append("writing")
+        if (isinstance(reading, dict) and isinstance(reading.get("answers"), list)
+                and bool(reading.get("answers"))):
+            sections.append("reading")
+        if (isinstance(solution, dict) and isinstance(solution.get("answers"), list)
+                and bool(solution.get("answers"))):
+            sections.append("listening")
+        if bank_id in pronunciation:
+            sections.append("pronunciation")
+        out[bank_id] = sections
     return out
+
+
+def _multisection_bank_ids(bank_ids: set[str], db=None) -> set[str]:
+    """Đọc theo lô các bank có từ hai phần bắt buộc trở lên; lỗi thì ném."""
+    return {
+        bank_id
+        for bank_id, sections in _live_course_sections_by_bank(bank_ids, db).items()
+        if len(sections) > 1
+    }
 
 
 def course_bank_is_multisection(bank_id: str | None, db=None) -> bool:
@@ -1843,7 +1879,9 @@ def reconcile_course_items(db, assignment_ids: list[str], *,
             logger.warning("[quiz] reconcile: ghi sổ hỏng item=%s: %s", item_id, exc)
             hurt.append(f"ghi item={item_id}")
 
-    _visit_course_item_handins(db, assignment_ids, _stamp, hurt, student_id=student_id)
+    _visit_course_item_handins(
+        db, assignment_ids, _stamp, hurt, student_id=student_id, read_only=False,
+    )
     if fixed:
         logger.info("[quiz] đã vá %s mục bài tập theo buổi", fixed)
     if hurt:
@@ -1863,25 +1901,308 @@ def course_item_handins(db, assignment_ids: list[str], items: list[dict], *,
         )
 
     own_items = [item for item in items if item.get("student_id") == student_id]
-    _visit_course_item_handins(db, assignment_ids, record, hurt, student_id=student_id, items=own_items)
+    _visit_course_item_handins(
+        db, assignment_ids, record, hurt, student_id=student_id,
+        items=own_items, read_only=True,
+    )
     return handins, bool(hurt)
 
 
+def _latest_timestamp(values: list[str | None]) -> datetime | None:
+    """Return the latest aware UTC datetime if every timestamp in ``values`` parses cleanly."""
+    if not values:
+        return None
+    best_dt: datetime | None = None
+    for raw in values:
+        dt = _at(raw)
+        if dt is None:
+            return None
+        if best_dt is None or dt > best_dt:
+            best_dt = dt
+    return best_dt
+
+
+def _latest_attempt_for_item(item: dict) -> tuple[int, dict | None]:
+    mastery = item.get("mastery") if isinstance(item.get("mastery"), dict) else {}
+    attempts = list(mastery.get("attempts") or [])
+    attempt_no = course_section_attempt_no(item)
+    attempt = attempts[-1] if attempts else None
+    if (
+        mastery.get("section_attempt_pending") is True
+        and (not attempt or int(attempt.get("attempt_no") or 0) != attempt_no)
+    ):
+        attempt = None
+    return attempt_no, attempt
+
+
+def _reconcile_multisection_chunk(
+    db,
+    items_chunk: list[dict],
+    course_by_id: dict[str, dict],
+    required_by_item: dict[str, list[str]],
+    stamp,
+    *,
+    read_only: bool,
+    hurt: list[str],
+) -> None:
+    """Evaluate and (when ``not read_only``) repair one chunk of multisection course items."""
+    settled_needs_writing: list[tuple[dict, list[str], int, dict]] = []
+    need_evidence: list[tuple[dict, list[str], int, dict | None]] = []
+
+    for item in items_chunk:
+        item_id = item["id"]
+        req = required_by_item[item_id]
+        assignment = course_by_id[item["assignment_id"]]
+        attempt_no, attempt = _latest_attempt_for_item(item)
+
+        # Already-settled attempt: decide from mastery alone with zero extra reads for retry_full.
+        if attempt and attempt.get("completed") is True and attempt.get("pct") is not None:
+            quiz_sid = next(iter(attempt.get("sessions") or []), None)
+            decision = compute_course_completion(
+                item=item, assignment=assignment, required=req,
+                results={}, artifacts={"quiz": quiz_sid, "writing": None},
+                attempt_no=attempt_no, now_iso=attempt.get("at"),
+            )
+            if not decision.should_submit:
+                continue  # retry_full -> submitted_at NULL is intentional
+            done_at = _at(decision.completed_at)
+            if done_at is None:
+                logger.warning("[quiz] reconcile: settled item=%s missing attempt.at; skipping", item_id)
+                continue
+            if quiz_sid:
+                stamp(item_id, "quiz_session", quiz_sid, done_at, decision.pct)
+            elif "writing" in req:
+                settled_needs_writing.append((item, req, attempt_no, attempt))
+            else:
+                logger.info(
+                    "[quiz] reconcile: item=%s has no quiz/writing artifact_kind (mig 312); skipping",
+                    item_id,
+                )
+            continue
+
+        # Migration 312 CHECK only allows quiz_session / course_writing artifact_kind.
+        if "quiz" not in req and "writing" not in req:
+            logger.info(
+                "[quiz] reconcile: multisection item=%s requires only %s (no artifact_kind in mig 312); skipping",
+                item_id, req,
+            )
+            continue
+
+        # If quiz is required and not yet recorded in mastery, leave it to the learner's runner.
+        quiz_sec = ((attempt or {}).get("sections") or {}).get("quiz") if attempt else None
+        if "quiz" in req and not (isinstance(quiz_sec, dict) and quiz_sec.get("completed")):
+            continue
+
+        need_evidence.append((item, req, attempt_no, attempt))
+
+    # Batch-read writing rows for settled items without quiz + unsettled items needing writing.
+    writing_item_ids = [
+        item["id"] for item, _req, _an, _att in settled_needs_writing
+    ] + [
+        item["id"] for item, req, _an, _att in need_evidence if "writing" in req
+    ]
+    writing_by_item: dict[str, list[dict]] = {}
+    if writing_item_ids:
+        for c in _chunks(writing_item_ids):
+            for w in _report_pages(
+                "course_writing_submissions",
+                "id, class_assignment_item_id, total, clean, duration_sec, graded_at, attempt_no, items",
+                lambda q, c=c: q.in_("class_assignment_item_id", c),
+                db=db,
+            ):
+                iid = w.get("class_assignment_item_id")
+                if iid:
+                    writing_by_item.setdefault(iid, []).append(w)
+
+    # Emit settled writing-only receipts.
+    for item, req, attempt_no, attempt in settled_needs_writing:
+        item_id = item["id"]
+        assignment = course_by_id[item["assignment_id"]]
+        w_rows = _course_rows_for_attempt(writing_by_item.get(item_id, []), attempt_no)
+        if not w_rows or _writing_row_is_broken(w_rows[0]):
+            continue
+        decision = compute_course_completion(
+            item=item, assignment=assignment, required=req,
+            results={}, artifacts={"quiz": None, "writing": w_rows[0].get("id")},
+            attempt_no=attempt_no, now_iso=attempt.get("at"),
+        )
+        done_at = _at(decision.completed_at)
+        if decision.should_submit and decision.artifact_id and done_at is not None:
+            stamp(item_id, decision.artifact_kind, decision.artifact_id, done_at, decision.pct)
+
+    if not need_evidence:
+        return
+
+    # Batched reads for section, pronunciation, and quiz session timestamps.
+    sec_item_ids = [
+        item["id"] for item, req, _an, _att in need_evidence
+        if ("reading" in req or "listening" in req)
+    ]
+    sections_by_item: dict[str, list[dict]] = {}
+    if sec_item_ids:
+        for c in _chunks(sec_item_ids):
+            for s in _report_pages(
+                "course_section_submissions",
+                "id, class_assignment_item_id, section, total, correct, score, duration_sec, submitted_at, attempt_no",
+                lambda q, c=c: q.in_("class_assignment_item_id", c),
+                db=db,
+            ):
+                iid = s.get("class_assignment_item_id")
+                if iid:
+                    sections_by_item.setdefault(iid, []).append(s)
+
+    pron_item_ids = [
+        item["id"] for item, req, _an, _att in need_evidence if "pronunciation" in req
+    ]
+    pron_by_item: dict[str, list[dict]] = {}
+    if pron_item_ids:
+        for c in _chunks(pron_item_ids):
+            for p in _report_pages(
+                "course_pronunciation_submissions",
+                "id, class_assignment_item_id, pronunciation_score, duration_sec, graded_at, created_at, attempt_no",
+                lambda q, c=c: q.in_("class_assignment_item_id", c).eq("status", "completed"),
+                db=db,
+            ):
+                iid = p.get("class_assignment_item_id")
+                if iid:
+                    pron_by_item.setdefault(iid, []).append(p)
+
+    quiz_sids = list({
+        sid
+        for _item, req, _an, att in need_evidence
+        if "quiz" in req and att
+        for sid in (att.get("sessions") or [])
+        if sid
+    })
+    session_ended_at: dict[str, str] = {}
+    if quiz_sids:
+        for c in _chunks(quiz_sids):
+            for qs_row in _report_pages(
+                "quiz_sessions", "id, ended_at",
+                lambda q, c=c: q.in_("id", c),
+                db=db,
+            ):
+                if qs_row.get("id") and qs_row.get("ended_at"):
+                    session_ended_at[qs_row["id"]] = qs_row["ended_at"]
+
+    for item, req, attempt_no, attempt in need_evidence:
+        item_id = item["id"]
+        assignment = course_by_id[item["assignment_id"]]
+        results: dict[str, dict] = {}
+        artifacts: dict[str, str | None] = {"quiz": None, "writing": None}
+        timestamps: list[str | None] = []
+
+        if "quiz" in req:
+            quiz_sec = ((attempt or {}).get("sections") or {}).get("quiz") or {}
+            results["quiz"] = dict(quiz_sec)
+            sids = list((attempt or {}).get("sessions") or [])
+            artifacts["quiz"] = next(iter(sids), None)
+            q_ts = _latest_timestamp([session_ended_at.get(s) for s in sids])
+            if q_ts is None:
+                logger.warning("[quiz] reconcile: item=%s missing quiz ended_at; skipping", item_id)
+                continue
+            timestamps.append(q_ts.isoformat())
+
+        if "writing" in req:
+            w_rows = _course_rows_for_attempt(writing_by_item.get(item_id, []), attempt_no)
+            if not w_rows or _writing_row_is_broken(w_rows[0]):
+                continue
+            w = w_rows[0]
+            total = int(w.get("total") or 0)
+            if not total:
+                continue
+            clean = int(w.get("clean") or 0)
+            results["writing"] = {
+                "completed": True, "correct": clean, "total": total,
+                "pct": course_hand_in_score(has_mcq=False, clean=clean, total=total),
+                "duration_sec": int(w.get("duration_sec") or 0),
+                "completed_at": w.get("graded_at"),
+            }
+            artifacts["writing"] = w.get("id")
+            timestamps.append(w.get("graded_at"))
+
+        if "reading" in req or "listening" in req:
+            s_rows = _course_rows_for_attempt(sections_by_item.get(item_id, []), attempt_no)
+            for s in s_rows:
+                name = s.get("section")
+                if name in req and name in ("reading", "listening"):
+                    results[name] = {
+                        "completed": True,
+                        "correct": int(s.get("correct") or 0),
+                        "total": int(s.get("total") or 0),
+                        "pct": round(float(s.get("score") or 0), 1),
+                        "duration_sec": int(s.get("duration_sec") or 0),
+                        "completed_at": s.get("submitted_at"),
+                    }
+                    timestamps.append(s.get("submitted_at"))
+
+        if "pronunciation" in req:
+            p_rows = sorted(
+                _course_rows_for_attempt(pron_by_item.get(item_id, []), attempt_no),
+                key=lambda r: str(r.get("created_at") or ""),
+                reverse=True,
+            )
+            if not p_rows or p_rows[0].get("pronunciation_score") is None:
+                continue
+            p = p_rows[0]
+            results["pronunciation"] = {
+                "completed": True, "correct": None, "total": None,
+                "pct": round(float(p.get("pronunciation_score")), 1),
+                "duration_sec": int(p.get("duration_sec") or 0),
+                "completed_at": p.get("graded_at"),
+            }
+            timestamps.append(p.get("graded_at"))
+
+        if not all(name in results for name in req):
+            continue
+
+        completed_at = _latest_timestamp(timestamps)
+        if completed_at is None:
+            logger.warning("[quiz] reconcile: item=%s missing section timestamp; skipping", item_id)
+            continue
+
+        decision = compute_course_completion(
+            item=item, assignment=assignment, required=req,
+            results=results, artifacts=artifacts,
+            attempt_no=attempt_no, now_iso=completed_at.isoformat(),
+        )
+        if not decision.complete:
+            continue
+
+        if read_only:
+            if decision.should_submit and decision.artifact_id:
+                stamp(item_id, decision.artifact_kind, decision.artifact_id, completed_at, decision.pct)
+            continue
+
+        # Write mode: persist verdict (decision.patch) even when not passing so
+        # teachers see "làm lại toàn bài" instead of "chưa bắt đầu" (1170 /
+        # D-1528), with CAS on updated_at so a concurrent retry_full wins.
+        # Only call stamp() (submit) when decision.should_submit and artifact_id.
+        if decision.patch:
+            write_patch = {**decision.patch, "updated_at": _now()}
+            try:
+                q = db.table("class_assignment_items").update(write_patch).eq("id", item_id)
+                if item.get("updated_at") is not None:
+                    q = q.eq("updated_at", item["updated_at"])
+                changed = q.execute().data or []
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[quiz] reconcile: ghi mastery hỏng item=%s: %s", item_id, exc)
+                hurt.append(f"ghi mastery item={item_id}")
+                continue
+            if not changed:
+                continue
+        if decision.should_submit and decision.artifact_id:
+            stamp(item_id, decision.artifact_kind, decision.artifact_id, completed_at, decision.pct)
+
+
 def _visit_course_item_handins(db, assignment_ids: list[str], stamp, hurt: list[str], *,
-                               student_id: str | None, items: list[dict] | None = None) -> None:
+                               student_id: str | None, items: list[dict] | None = None,
+                               read_only: bool = False) -> None:
     """Read the evidence for course hand-ins in both projection and repair."""
     if not assignment_ids or items == []:
         return
 
     def _try(what, fn):
-        """Chạy một mảnh việc; hỏng thì ghi sổ nợ và đi tiếp.
-
-        MỘT LÔ LÀ MỘT ĐƠN VỊ CÔNG VIỆC. Trong một lô thì được ăn cả ngã về
-        không — lượt đọc chết giữa chừng để lại dữ liệu về một nửa mà TRÔNG như
-        đã đủ, và một mục mất đúng phiên muộn nhất sẽ bị đóng dấu bằng giờ của
-        lượt trước. Nhưng lô này hỏng không được kéo theo lô khác: chúng chia
-        theo mã mục, nên công việc của lô đã đọc trọn là an toàn.
-        """
         try:
             return fn()
         except Exception as exc:  # noqa: BLE001
@@ -1893,7 +2214,7 @@ def _visit_course_item_handins(db, assignment_ids: list[str], stamp, hurt: list[
     for c in _chunks(list(assignment_ids)):
         _try(f"đọc bài giao ({len(c)} mã)", lambda c=c: course.update(
             {a["id"]: a for a in _report_pages(
-                "class_assignments", "id, content_id, skill",
+                "class_assignments", "id, content_id, skill, content_config",
                 lambda q, c=c: q.in_("id", c), db=db) if a.get("skill") == "course"}))
     if not course:
         return
@@ -1909,7 +2230,7 @@ def _visit_course_item_handins(db, assignment_ids: list[str], stamp, hurt: list[
         for c in _chunks(list(course)):
             _try(f"đọc mục bài giao ({len(c)} bài)", lambda c=c: items.extend(
                 _report_pages("class_assignment_items",
-                              "id, assignment_id, submitted_at",
+                              "id, assignment_id, student_id, submitted_at, passed_at, score, mastery, updated_at",
                               lambda q, c=c: assignment_items(q, c), db=db)))
     pending = {i["id"]: i for i in items if i.get("assignment_id") in course and not i.get("submitted_at")}
     if not pending:
@@ -1918,20 +2239,82 @@ def _visit_course_item_handins(db, assignment_ids: list[str], stamp, hurt: list[
     def _bank_of(item_id):
         return (course.get(pending[item_id]["assignment_id"]) or {}).get("content_id")
 
-    # Bank nhiều phần được chốt duy nhất qua `refresh_course_completion`, nơi
-    # có đủ bằng chứng và trọng số. Đường vá legacy chỉ biết quiz/writing; cho
-    # nó chạy sẽ thu bài ngay khi một phần xong và tái tạo đúng lỗi đang sửa.
-    bank_ids = {_bank_of(item_id) for item_id in pending if _bank_of(item_id)}
-    try:
-        gated = _multisection_bank_ids(bank_ids, db)
-    except Exception as exc:  # noqa: BLE001
-        # Không biết hình dạng thì không được đóng dấu, đồng thời phải báo cho
-        # mặt đọc rằng dữ liệu đang stale thay vì khẳng định “chưa nộp”.
-        logger.warning("[quiz] reconcile: đọc hình dạng nhiều phần hỏng: %s", exc)
-        gated = bank_ids
-        hurt.append("đọc hình dạng nhiều phần")
-    pending = {item_id: row for item_id, row in pending.items()
-               if _bank_of(item_id) not in gated}
+    # Determine required sections from content_config snapshot first; only query live
+    # bank shape for legacy assignments lacking a snapshot (1115 / D-1450).
+    snap_by_assignment: dict[str, list[str] | None] = {}
+    bad_assignments: set[str] = set()
+    legacy_bank_ids: set[str] = set()
+    for item_id, row in pending.items():
+        aid = row["assignment_id"]
+        if aid not in snap_by_assignment and aid not in bad_assignments:
+            try:
+                snap_by_assignment[aid] = _snapshotted_course_sections(course[aid])
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[quiz] reconcile: snapshot không hợp lệ assignment=%s: %s", aid, exc)
+                bad_assignments.add(aid)
+                hurt.append(f"snapshot assignment={aid}")
+        if aid in bad_assignments:
+            continue
+        if snap_by_assignment[aid] is None and _bank_of(item_id):
+            legacy_bank_ids.add(_bank_of(item_id))
+
+    gated_live: set[str] = set()
+    writing_only_live: set[str] = set()
+    if legacy_bank_ids:
+        try:
+            live_sections_by_bank = _live_course_sections_by_bank(legacy_bank_ids, db)
+            gated_live = {
+                bid for bid, secs in live_sections_by_bank.items() if len(secs) > 1
+            }
+            writing_only_live = {
+                bid for bid, secs in live_sections_by_bank.items() if secs == ["writing"]
+            }
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[quiz] reconcile: đọc hình dạng nhiều phần hỏng: %s", exc)
+            gated_live = legacy_bank_ids
+            hurt.append("đọc hình dạng nhiều phần")
+
+    multi_items: list[dict] = []
+    required_by_item: dict[str, list[str]] = {}
+    legacy_pending: dict[str, dict] = {}
+    # Mục chụp đúng một phần trắc nghiệm: chỉ phiên trắc nghiệm là bằng chứng.
+    # Bank có thêm phần viết sau lúc giao không đổi được việc đã giao.
+    quiz_only_snapshot: set[str] = set()
+    for item_id, row in pending.items():
+        aid = row["assignment_id"]
+        if aid in bad_assignments:
+            continue
+        snap = snap_by_assignment.get(aid)
+        if snap is not None:
+            if len(snap) > 1 or snap == ["writing"]:
+                multi_items.append(row)
+                required_by_item[item_id] = snap
+            elif snap == ["quiz"]:
+                legacy_pending[item_id] = row
+                quiz_only_snapshot.add(item_id)
+            # Một phần đọc, nghe hoặc phát âm: mig 312 không có artifact_kind
+            # cho chúng, nên không bằng chứng nào ở dưới chốt được mục này.
+        else:
+            bank_id = _bank_of(item_id)
+            if bank_id in gated_live:
+                continue
+            if bank_id in writing_only_live:
+                multi_items.append(row)
+                required_by_item[item_id] = ["writing"]
+            else:
+                legacy_pending[item_id] = row
+
+    if multi_items:
+        for chunk in _chunks(multi_items):
+            _try(
+                f"đối chiếu nhiều phần ({len(chunk)} mục)",
+                lambda chunk=chunk: _reconcile_multisection_chunk(
+                    db, chunk, course, required_by_item, stamp,
+                    read_only=read_only, hurt=hurt,
+                ),
+            )
+
+    pending = legacy_pending
     if not pending:
         return
 
@@ -1940,13 +2323,22 @@ def _visit_course_item_handins(db, assignment_ids: list[str], stamp, hurt: list[
     # hình dạng bộ đề HÔM NAY để phán một việc đã xảy ra HÔM QUA sẽ bỏ rơi đúng
     # những lượt nộp cần cứu.
     wrote: dict[str, dict] = {}
-    for c in _chunks(list(pending)):
-        _try(f"đọc bài tự luận ({len(c)} mục)", lambda c=c: wrote.update(
-            {w["class_assignment_item_id"]: w for w in _report_pages(
-                "course_writing_submissions",
-                "id, class_assignment_item_id, graded_at, total, clean",
-                lambda q, c=c: q.in_("class_assignment_item_id", c), db=db)
-             if w.get("class_assignment_item_id")}))
+    def _collect_writing(chunk_ids: list[str]) -> None:
+        for w in _report_pages(
+            "course_writing_submissions",
+            "id, class_assignment_item_id, graded_at, total, clean, attempt_no",
+            lambda q, c=chunk_ids: q.in_("class_assignment_item_id", c),
+            db=db,
+        ):
+            iid = w.get("class_assignment_item_id")
+            if not iid or not course_writing_row_after_return(w, pending.get(iid)):
+                continue
+            prev = wrote.get(iid)
+            if prev is None or int(w.get("attempt_no") or 1) >= int(prev.get("attempt_no") or 1):
+                wrote[iid] = w
+
+    for c in _chunks([i for i in pending if i not in quiz_only_snapshot]):
+        _try(f"đọc bài tự luận ({len(c)} mục)", lambda c=c: _collect_writing(c))
     # Hình dạng bộ đề đọc THEO LÔ: vòng lặp dưới có thể chạy qua nhiều mục của
     # cùng một bank, và hỏi lại từng mục là N lượt đọc cho một câu trả lời.
     #
@@ -1975,7 +2367,8 @@ def _visit_course_item_handins(db, assignment_ids: list[str], stamp, hurt: list[
     rest = [i for i in pending if i not in wrote]
     for c in _chunks(rest):
         _try(f"đọc bằng chứng trắc nghiệm ({len(c)} mục)",
-             lambda c=c: _reconcile_chunk(c, _bank_of, stamp, db))
+             lambda c=c: _reconcile_chunk(
+                 c, _bank_of, stamp, db, quiz_only=quiz_only_snapshot))
 
 
 def bank_has_mcq(bank_id: str | None) -> bool:
@@ -1996,7 +2389,8 @@ def bank_has_mcq(bank_id: str | None) -> bool:
     return (not ok) or bool(mcq)
 
 
-def _reconcile_chunk(item_ids: list[str], bank_of, stamp, db=None) -> None:
+def _reconcile_chunk(item_ids: list[str], bank_of, stamp, db=None, *,
+                     quiz_only: set[str] | frozenset[str] = frozenset()) -> None:
     """Vá MỘT LÔ mục mà bằng chứng nằm ở các phiên trắc nghiệm đã chốt.
 
     Ném thì cả lô này không vá gì — xem `_try`. Không trả về số đếm: `stamp`
@@ -2036,7 +2430,8 @@ def _reconcile_chunk(item_ids: list[str], bank_of, stamp, db=None) -> None:
         mcq_qids, writing = shapes.get(bank_of(item_id), (set(), 0))
         # Bộ đề còn phần viết mà không có dòng tự luận nào (mục này đã bị loại
         # khỏi nhóm kia) thì bài chưa xong, dù đã làm hết trắc nghiệm.
-        if writing:
+        # Trừ mục mà bản chụp lúc giao chỉ có trắc nghiệm: phần viết đến sau.
+        if writing and item_id not in quiz_only:
             continue
         done = _completing_session(runs[item_id], answered, mcq_qids)
         if not done:

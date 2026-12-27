@@ -10,7 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { CourseHubPage } from '@/app/(authed-v2-course)/course/course-hub';
 import CoursePage from '@/app/(authed-v2-course)/course/page';
-import { classMeta, normalizeCourse, selectedCourse } from '@/lib/course-hub-model.mjs';
+import { classMeta, mergeCourse, normalizeCourse, selectedCourse } from '@/lib/course-hub-model.mjs';
 import { documentNavigation } from '@/lib/tree-replace';
 
 const learnerMe = vi.hoisted(() => ({ current: { status: 'loading', me: null } as { status: string; me: Record<string, unknown> | null } }));
@@ -88,7 +88,7 @@ it('class only but the online part failed: no redirect, the online group shows i
   mount(payload({ has_class: true, class: { name: 'A1', teacher_name: null, course_title: null, repractice: [] },
     degraded: ['online'] }));
   const group = await screen.findByRole('region', { name: 'Khoá online của bạn' });
-  expect(within(group).getByText('Phần này chưa tải được. Các phần khác vẫn dùng được; tải lại trang để thử lại.')).toBeTruthy();
+  expect(within(group).getByText('Phần này chưa tải được. Các phần khác vẫn dùng được.')).toBeTruthy();
   expect(replace).not.toHaveBeenCalled();
   expect(docReplace).not.toHaveBeenCalled();
 });
@@ -711,4 +711,132 @@ it('#bai-hoc on a course that has not opened: no lessons are asked for and the h
   mount(payload({ online: [online('G2', { starts_at: '2099-01-01T00:00:00Z', days_left: null })], has_online: true, selected: 'G2' }));
   await waitFor(() => expect(window.location.hash).toBe(''));
   expect(getWith).not.toHaveBeenCalledWith('/api/course/G2/lessons', undefined, expect.anything());
+});
+
+// TODAY-COURSE-BLOCK-RETRY-1 (item 696): "Thử lại" in a failed block.
+const A1_CLASS = { has_class: true, class: { name: 'A1', teacher_name: 'Cô Lan', course_title: null, repractice: [] } };
+const retryButton = (name: string) => screen.getByRole('button', { name: `Thử lại ${name}` });
+const pageReads = () => getWith.mock.calls.filter(([path]) => path === '/api/student/course').length;
+const lessonReads = () => getWith.mock.calls.filter(([path]) => String(path).endsWith('/lessons')).length;
+/** The next page read waits for `answer()`. */
+function hold(body: unknown) {
+  let answer: () => void = () => {};
+  const gate = new Promise<void>((resolve) => { answer = resolve; });
+  getWith.mockImplementationOnce(async () => {
+    await gate;
+    if (body instanceof Error) throw body;
+    return body;
+  });
+  return () => act(async () => { answer(); await gate; await new Promise((r) => setTimeout(r, 0)); });
+}
+
+it('696: a retry brings the class in; the lessons on screen stay and are not read again', async () => {
+  mount(payload({ online: [online('G1')], selected: 'G1', degraded: ['class'] }));
+  await screen.findByText('Bài 1. Thì hiện tại');
+  const answer = hold(payload({ online: [online('G1')], selected: 'G1', ...A1_CLASS }));
+  const button = retryButton('Khoá của lớp');
+  button.focus();
+  act(() => { button.click(); button.click(); });
+  expect(screen.getByRole('button', { name: 'Đang tải Khoá của lớp' })).toBe(button);
+  expect(screen.getByText('Bài 1. Thì hiện tại')).toBeTruthy();
+  await answer();
+  expect(screen.getByText('Lớp A1 · giáo viên Cô Lan')).toBeTruthy();
+  expect(screen.getByText('Bài 1. Thì hiện tại')).toBeTruthy();
+  expect([pageReads(), lessonReads()]).toEqual([2, 1]);
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Khoá của lớp' }));
+});
+
+it('696: a block that was fine stays when the new read fails on it, without offering an owned course', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  mount(payload({ online: [online('G1')], selected: 'G1', degraded: ['class'] }));
+  await screen.findByText('Bài 1. Thì hiện tại');
+  // The catalogue still lists G1: the server could not read what is owned.
+  const answer = hold(payload({ ...A1_CLASS, degraded: ['online'],
+    other_products: [{ slug: 'g1', title: 'Khoá G1 bán', status: 'open' }] }));
+  fireEvent.click(retryButton('Khoá của lớp'));
+  await answer();
+  expect(screen.getByText('Lớp A1 · giáo viên Cô Lan')).toBeTruthy();
+  const group = screen.getByRole('region', { name: 'Khoá online của bạn' });
+  expect(within(group).getByText('Khoá G1')).toBeTruthy();
+  expect(within(group).queryByText('Khoá G1 bán')).toBeNull();
+  expect(screen.getByText('Bài 1. Thì hiện tại')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /^Thử lại/ })).toBeNull();
+  expect(docReplace).not.toHaveBeenCalled();
+});
+
+it('696: a catalogue kept from before the owned courses were read does not offer them', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  mount(payload({ degraded: ['online'], other_products: [
+    { slug: 'g1', title: 'Khoá G1 bán', status: 'open' }, { slug: 'g2', title: 'Khoá G2 bán', status: 'open' }] }));
+  await screen.findByRole('region', { name: 'Khoá online của bạn' });
+  const answer = hold(payload({ online: [online('G1')], selected: 'G1', degraded: ['other_products'] }));
+  fireEvent.click(retryButton('Khoá online của bạn'));
+  await answer();
+  const group = screen.getByRole('region', { name: 'Khoá online của bạn' });
+  expect(within(group).getByText('Khoá G1')).toBeTruthy();
+  expect(within(group).queryByText('Khoá G1 bán')).toBeNull();
+  expect(within(group).getByText('Khoá G2 bán')).toBeTruthy();
+});
+
+it('696: a catalogue read again is kept when the owned courses fail on that read', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  mount(payload({ online: [online('G1')], selected: 'G1', degraded: ['class', 'other_products'] }));
+  await screen.findByText('Khoá G1');
+  const answer = hold(payload({ degraded: ['online'], other_products: [
+    { slug: 'g1', title: 'Khoá G1 bán', status: 'open' }, { slug: 'g2', title: 'Khoá G2 bán', status: 'open' }] }));
+  fireEvent.click(retryButton('Khoá của lớp'));
+  await answer();
+  const group = screen.getByRole('region', { name: 'Khoá online của bạn' });
+  expect(within(group).getByText('Khoá G1')).toBeTruthy();
+  expect(within(group).getByText('Khoá G2 bán')).toBeTruthy();
+  expect(within(group).queryByText('Khoá G1 bán')).toBeNull();
+});
+
+it('696: a failed retry keeps the page and the block, and says so', async () => {
+  mount(payload({ online: [online('G1')], selected: 'G1', degraded: ['class'] }));
+  await screen.findByText('Bài 1. Thì hiện tại');
+  const answer = hold(httpError(500));
+  retryButton('Khoá của lớp').focus();
+  fireEvent.click(retryButton('Khoá của lớp'));
+  await answer();
+  expect(screen.getByText('Vẫn chưa tải được. Bạn thử lại sau ít phút.')).toBeTruthy();
+  expect(screen.getByText('Bài 1. Thì hiện tại')).toBeTruthy();
+  expect(document.activeElement).toBe(retryButton('Khoá của lớp'));
+});
+
+it('696: a retry that finds a class learner with no online course goes on to the assigned work', async () => {
+  mount(payload({ ...A1_CLASS, degraded: ['online'] }));
+  await screen.findByRole('region', { name: 'Khoá online của bạn' });
+  const answer = hold(payload(A1_CLASS));
+  fireEvent.click(retryButton('Khoá online của bạn'));
+  await answer();
+  expect(docReplace).toHaveBeenCalledWith('/course/assigned');
+});
+
+it('696: both blocks failed: one request, and an account change drops its late answer', async () => {
+  const view = mount(payload({ degraded: ['online', 'class'] }));
+  await screen.findByRole('region', { name: 'Khoá online của bạn' });
+  const answer = hold(payload({ online: [online('G1')], selected: 'G1' }));
+  fireEvent.click(retryButton('Khoá online của bạn'));
+  expect(screen.getAllByRole('button', { name: /^Đang tải/ })).toHaveLength(2);
+  fireEvent.click(screen.getByRole('button', { name: 'Đang tải Khoá của lớp' }));
+  await waitFor(() => expect(pageReads()).toBe(2));
+  view.rerender(<CourseHubPage accountId="learner-2" />);
+  await screen.findByRole('region', { name: 'Khoá online của bạn' });
+  await answer();
+  expect(screen.queryByText('Khoá G1')).toBeNull();
+  expect(retryButton('Khoá online của bạn').getAttribute('aria-disabled')).toBeNull();
+});
+
+it('696 + 611: a kept catalogue leaves out every product of an owned course', () => {
+  const read = (body: object) => normalizeCourse({ has_class: false, online: [], ...body })!;
+  const shown = read({ degraded: ['online'], other_products: [
+    { slug: 'g1-old', title: 'G1 cũ', status: 'open' },
+    { slug: 'g1-new', title: 'G1 mới', status: 'open' },
+    { slug: 'g2', title: 'G2', status: 'open' },
+  ] });
+  const fresh = read({ degraded: ['other_products'], online: [
+    { course_code: 'G1', product_slug: 'g1-new', product_slugs: ['g1-new', 'g1-old'], state: 'active', title: 'G1' },
+  ] });
+  expect(mergeCourse(shown, fresh).others.map((row) => row.slug)).toEqual(['g2']);
 });

@@ -26,6 +26,7 @@ export type CourseLessons = {
 };
 
 export function normalizeCourse(value: unknown): CourseHub | null;
+export function mergeCourse(shown: CourseHub, fresh: CourseHub): CourseHub;
 export const COURSES_TAB_HREF: string;
 export function shouldRedirectToAssigned(course: CourseHub, requested?: string | null, view?: string | null): boolean;
 export function assignedCardLabel(count: number): string;

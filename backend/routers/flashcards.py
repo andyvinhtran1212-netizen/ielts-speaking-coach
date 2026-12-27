@@ -1040,7 +1040,7 @@ def _list_cards_in_stack_sync(user_id: str, token: str, stack_id: str):
     try:
         if stack_id.startswith("auto:"):
             if not _is_auto_stack_id(stack_id):
-                raise HTTPException(404, "Stack not found.")
+                raise HTTPException(404, "Bộ thẻ này không tồn tại.")
 
             if stack_id == "auto:due":
                 vocab_rows = _fetch_due_vocab_cards(sb, user_id)
@@ -1092,7 +1092,7 @@ def _list_cards_in_stack_sync(user_id: str, token: str, stack_id: str):
                     vocab_rows = [by_id[vid] for vid in vocab_ids if vid in by_id]
             else:
                 if stack_id not in ("auto:all_vocab", "auto:recent"):
-                    raise HTTPException(404, "Stack not found.")
+                    raise HTTPException(404, "Bộ thẻ này không tồn tại.")
                 builder = _apply_flashcard_eligible_vocab(
                     sb.table("user_vocabulary").select(_VOCAB_FIELDS)
                 )
@@ -1113,7 +1113,7 @@ def _list_cards_in_stack_sync(user_id: str, token: str, stack_id: str):
                 .execute()
             )
             if not stack.data:
-                raise HTTPException(404, "Stack not found.")
+                raise HTTPException(404, "Bộ thẻ này không tồn tại.")
             cards = (
                 _apply_flashcard_eligible_vocab(
                     sb.table("flashcard_cards")
@@ -1493,7 +1493,7 @@ def _submit_review_locked(
     existing_receipt = _load_review_receipt(sb, user_id, client_review_id) if body.client_review_id else None
     if existing_receipt:
         if _review_receipt_conflicts(existing_receipt, vocab_id, body.rating):
-            raise HTTPException(409, "client_review_id is already bound to different input.")
+            raise HTTPException(409, "Thẻ này đã được lưu với mức đánh giá khác. Tải lại trang để ôn tiếp.")
     else:
         try:
             enforce_flashcard_rate_limit(
@@ -1510,7 +1510,7 @@ def _submit_review_locked(
             if not existing_receipt:
                 raise
             if _review_receipt_conflicts(existing_receipt, vocab_id, body.rating):
-                raise HTTPException(409, "client_review_id is already bound to different input.")
+                raise HTTPException(409, "Thẻ này đã được lưu với mức đánh giá khác. Tải lại trang để ôn tiếp.")
 
     # Confirm the vocab belongs to the caller before writing review state.
     try:
@@ -1526,7 +1526,7 @@ def _submit_review_locked(
         logger.error("[flashcards] review vocab check failed: %s", e)
         raise HTTPException(500, "Could not record review.")
     if not v_check.data:
-        raise HTTPException(404, "Vocabulary entry not found.")
+        raise HTTPException(404, "Từ này không còn trong sổ từ của bạn.")
 
     # Existing review row, or defaults on first review.
     try:
@@ -1589,7 +1589,7 @@ def _submit_review_locked(
         }).execute()
     except Exception as e:
         if _is_review_idempotency_conflict(e):
-            raise HTTPException(409, "client_review_id is already bound to different input.")
+            raise HTTPException(409, "Thẻ này đã được lưu với mức đánh giá khác. Tải lại trang để ôn tiếp.")
         logger.error("[flashcards] review RPC failed: %s", e)
         raise HTTPException(500, "Could not save review.")
 
