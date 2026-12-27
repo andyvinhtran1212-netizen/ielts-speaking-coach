@@ -1639,6 +1639,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, default=DEFAULT_TABLE_PATH)
     parser.add_argument("--prev-table", type=Path, default=DEFAULT_PREV_TABLE_PATH)
     parser.add_argument("--base-label", type=str, default="local")
+    parser.add_argument("--old-base-dir", type=Path, default=None)
     parser.add_argument("--limit-routes", type=int, default=None)
     parser.add_argument("--self-test-only", action="store_true")
     parser.add_argument("--anchors-only", action="store_true")
@@ -1682,6 +1683,49 @@ def main(argv: list[str] | None = None) -> int:
     prev_labels = parse_prev_route_labels(args.prev_table)
     changed_vs_prev = count_label_changes(prev_labels, summary["route_labels"])
 
+    anchors_old: list[ReadFaultResult]
+    if args.old_base_dir is not None:
+        # Execute anchor runner in the specified old-base worktree via subprocess.
+        import json as _json
+        import subprocess as _sp
+
+        old_backend = args.old_base_dir / "backend"
+        cmd = [
+            sys.executable,
+            str(Path(__file__).resolve()),
+            "--anchors-only",
+        ]
+        env = dict(os.environ)
+        env["PYTHONPATH"] = f"{old_backend}{os.pathsep}{TESTS_DIR}{os.pathsep}{SCRIPTS_DIR}"
+        proc = _sp.run(cmd, env=env, capture_output=True, text=True, check=False)
+        anchors_old = [
+            ReadFaultResult(
+                route=f"old_base:{args.old_base_dir.name}",
+                read_seq=0,
+                table="-",
+                site="-",
+                mode=FAULT_CLEAN,
+                status=proc.returncode,
+                diff_summary=(proc.stdout.strip().splitlines()[-1] if proc.stdout.strip() else f"rc={proc.returncode}"),
+                label=LABEL_PASS if proc.returncode == 0 else LABEL_UNMEASURED,
+                caller_page="-",
+            )
+        ]
+    else:
+        anchors_old = [
+            ReadFaultResult(
+                route="anchors_old (1171/1191/1192)",
+                read_seq=0,
+                table="-",
+                site="-",
+                mode=FAULT_CLEAN,
+                status="unmeasured",
+                diff_summary="cần --old-base-dir để chạy nền cũ",
+                label=LABEL_UNMEASURED,
+                caller_page="-",
+            )
+        ]
+
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(
         render_table_markdown(
@@ -1689,7 +1733,7 @@ def main(argv: list[str] | None = None) -> int:
             summary=summary,
             self_tests=self_tests,
             anchors_new=anchors_new,
-            anchors_old=[],
+            anchors_old=anchors_old,
             results_16=results_16,
             results=results,
             changed_vs_prev=changed_vs_prev,

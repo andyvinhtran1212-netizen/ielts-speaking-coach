@@ -178,6 +178,70 @@ def test_real_db_suite_row_sort_and_flush_caches_and_milestones(tmp_path: Path) 
     assert out_file.exists()
 
 
+def test_make_reading_live_measure_fn_runs_full_loop_end_to_end(tmp_path: Path) -> None:
+    from starlette.applications import Starlette
+    from starlette.responses import JSONResponse
+    from starlette.routing import Route
+
+    cloned_count = 0
+    sql_calls: list[str] = []
+
+    def _clone(_cfg: r1216.RealDbConfig) -> None:
+        nonlocal cloned_count
+        cloned_count += 1
+
+    def _run_sql(_db_url: str, sql: str) -> str:
+        sql_calls.append(sql)
+        if sql.startswith("SELECT COALESCE(json_agg"):
+            return '[{"id":"11111111-1111-4111-8111-111111111111","status":"in_progress"}]'
+        return ""
+
+    async def _upstream(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=[{"id": "11111111-1111-4111-8111-111111111111"}])
+
+    proxy_app, proxy_state = r1216.create_fault_proxy_app(
+        "http://127.0.0.1:4410",
+        transport=httpx.MockTransport(_upstream),
+    )
+
+    async def _fake_reading_handler(_req) -> JSONResponse:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=proxy_app),
+            base_url="http://127.0.0.1",
+        ) as pclient:
+            r = await pclient.get("/rest/v1/reading_tests?select=*")
+            if r.status_code >= 500:
+                return JSONResponse({"detail": "timeout"}, status_code=503)
+        return JSONResponse({"score": 8.0, "correct_count": 35})
+
+    fake_app = Starlette(routes=[
+        Route("/api/reading/test/{test_id}/attempts", _fake_reading_handler, methods=["POST"]),
+        Route("/api/reading/test/attempts/{attempt_id}/submit", _fake_reading_handler, methods=["POST"]),
+    ])
+
+    out_file = tmp_path / "reading-e2e.md"
+    cfg = r1216.RealDbConfig.from_env(_base_env(REAL_DB_OUTPUT_PATH=str(out_file)))
+    measure_fn = r1216.make_reading_live_measure_fn(
+        app=fake_app,
+        proxy_app=proxy_app,
+        proxy_state=proxy_state,
+        run_sql=_run_sql,
+        clone_db=_clone,
+    )
+    rows, milestones, rc = r1216.run_real_db_suite(cfg, measure_fn=measure_fn)
+    # 2 Reading routes measured as Từ chối sạch; 13 remaining honestly Chưa đo -> rc == 1
+    assert rc == 1
+    assert cloned_count == 8  # (2 clean + 1 fault + 1 replay) * 2 Reading routes
+    reading_rows = [r for r in rows if r.order in (1, 2)]
+    assert len(reading_rows) == 2
+    assert all(r.label == r1216.LABEL_CLEAN_REJECT for r in reading_rows)
+    assert milestones.two_runs_identical is True
+    assert out_file.exists()
+    text = out_file.read_text(encoding="utf-8")
+    assert "Từ chối sạch" in text
+    assert "Giới hạn phép so giờ" in text
+
+
 def test_proxy_fault_injection_get_head_and_rpc_counting() -> None:
     async def _run() -> None:
         upstream_hits: list[str] = []

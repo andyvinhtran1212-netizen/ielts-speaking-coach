@@ -721,6 +721,172 @@ def render_real_db_table(
     return "\n".join(lines) + "\n"
 
 
+READING_SEED_SQL = """
+INSERT INTO users (id, email, full_name, is_active, role)
+VALUES ('11111111-1111-4111-8111-111111111111', 'seed1216@example.local', 'Seed 1216', true, 'student')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO reading_tests (test_id, title, is_published, content_json)
+VALUES (
+  '22222222-2222-4222-8222-222222222222',
+  'Seed Reading 1216',
+  true,
+  '{"passages":[{"id":"p1","title":"P1","body":"Seed"}],"questions":[{"q_num":1,"type":"mcq","answer":"A"}]}'::jsonb
+)
+ON CONFLICT (test_id) DO NOTHING;
+"""
+
+READING_SUBMIT_ATTEMPT_SQL = """
+INSERT INTO reading_test_attempts (id, user_id, test_id, status, answers)
+VALUES (
+  '33333333-3333-4333-8333-333333333333',
+  '11111111-1111-4111-8111-111111111111',
+  '22222222-2222-4222-8222-222222222222',
+  'in_progress',
+  '{"1":"A"}'::jsonb
+)
+ON CONFLICT (id) DO NOTHING;
+"""
+
+READING_SNAPSHOT_TABLES: tuple[str, ...] = (
+    "reading_tests",
+    "reading_test_attempts",
+    "web_explanation_objects",
+)
+
+
+def make_reading_live_measure_fn(
+    *,
+    app: Any | None = None,
+    proxy_app: Any | None = None,
+    proxy_state: FaultProxyState | None = None,
+    run_sql: Callable[[str, str], str] | None = None,
+    clone_db: Callable[[RealDbConfig], None] | None = None,
+    auth_token: str | None = None,
+    snapshot_tables: Sequence[str] = READING_SNAPSHOT_TABLES,
+) -> Callable[[RealDbRouteSpec, RealDbConfig, int | None], dict[str, Any]]:
+    """Build an end-to-end measurement callback for the first 2 Reading routes.
+
+    Per call:
+    1. Clones a fresh DB from template 1085 (via `clone_db` or `build_fresh_db_commands`).
+    2. Seeds synthetic Reading test (+ attempt row for submit).
+    3. Flushes server caches (`flush_server_caches()`) inside the app process.
+    4. Arms the HTTP fault-injecting proxy (`/_fault_ctrl`).
+    5. Calls the real FastAPI route (with outbound network blocked).
+    6. Waits for background tasks (`wait_background_tasks()`).
+    7. Snapshots Postgres tables (`run_sql`) and returns status, body, snap,
+       `read_sequence`, `rpc_calls`, and `rpc_names`.
+    """
+    import subprocess
+
+    def _default_clone_db(cfg: RealDbConfig) -> None:
+        for cmd in build_fresh_db_commands(cfg):
+            subprocess.run(cmd, check=True, capture_output=True, text=True)
+
+    def _default_run_sql(db_url: str, sql: str) -> str:
+        proc = subprocess.run(
+            ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-tAq", db_url, "-c", sql],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return proc.stdout.strip()
+
+    do_clone = clone_db or _default_clone_db
+    do_sql = run_sql or _default_run_sql
+
+    def _snapshot(db_url: str) -> dict[str, list[dict[str, Any]]]:
+        snap: dict[str, list[dict[str, Any]]] = {}
+        for tbl in snapshot_tables:
+            raw = do_sql(
+                db_url,
+                f"SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM {tbl}) t",
+            )
+            snap[tbl] = json.loads(raw or "[]")
+        return snap
+
+    def _measure(spec: RealDbRouteSpec, cfg: RealDbConfig, fault_idx: int | None) -> dict[str, Any]:
+        if spec.path not in (
+            "/api/reading/test/{test_id}/attempts",
+            "/api/reading/test/attempts/{attempt_id}/submit",
+        ):
+            return {"status": "unmeasured", "reason": "pending_fixture", "read_sequence": []}
+
+        db_url = f"{cfg.pg_url.rstrip('/')}/{cfg.db_name}"
+        do_clone(cfg)
+        do_sql(db_url, READING_SEED_SQL)
+        if "submit" in spec.path:
+            do_sql(db_url, READING_SUBMIT_ATTEMPT_SQL)
+        seed_snap = _snapshot(db_url)
+
+        async def _call_once(f_idx: int | None) -> dict[str, Any]:
+            restore_net = install_outbound_network_block()
+            try:
+                flush_server_caches()
+                local_app = app
+                if local_app is None:
+                    import main as backend_main
+                    local_app = backend_main.app
+
+                local_proxy_app = proxy_app
+                local_proxy_state = proxy_state
+                if local_proxy_app is None or local_proxy_state is None:
+                    local_proxy_app, local_proxy_state = create_fault_proxy_app(cfg.pgrst_url, plog_path=cfg.plog_path)
+
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=local_proxy_app),
+                    base_url="http://127.0.0.1",
+                ) as proxy_client:
+                    await proxy_client.post(
+                        "/_fault_ctrl",
+                        json={"action": "arm", "fault_at": f_idx, "fault_count": 1},
+                    )
+                    tok = auth_token or _mint_service_jwt(cfg.jwt_secret, role="authenticated")
+                    headers = {"Authorization": f"Bearer {tok}"}
+                    async with httpx.AsyncClient(
+                        transport=httpx.ASGITransport(app=local_app),
+                        base_url="http://127.0.0.1",
+                    ) as api_client:
+                        if "submit" in spec.path:
+                            resp = await api_client.post(
+                                "/api/reading/test/attempts/33333333-3333-4333-8333-333333333333/submit",
+                                headers=headers,
+                                json={"answers": {"1": "A"}},
+                            )
+                        else:
+                            resp = await api_client.post(
+                                "/api/reading/test/22222222-2222-4222-8222-222222222222/attempts",
+                                headers=headers,
+                                json={},
+                            )
+                    await wait_background_tasks()
+                    p_status = (await proxy_client.post("/_fault_ctrl", json={"action": "status"})).json()
+                try:
+                    body = resp.json()
+                except Exception:
+                    body = resp.text
+                return {
+                    "status": resp.status_code,
+                    "body": body,
+                    "snap": _snapshot(db_url),
+                    "seed_snap": seed_snap,
+                    "read_sequence": p_status.get("read_sequence", []),
+                    "rpc_calls": p_status.get("rpc_calls", 0),
+                    "rpc_names": p_status.get("rpc_names", []),
+                }
+            finally:
+                restore_net()
+
+        result = asyncio.run(_call_once(fault_idx))
+        if fault_idx is not None and not (isinstance(result["status"], int) and 200 <= result["status"] < 300):
+            replay = asyncio.run(_call_once(None))
+            result["replay_status"] = replay["status"]
+            result["replay_snap"] = replay["snap"]
+        return result
+
+    return _measure
+
+
 def run_real_db_suite(
     cfg: RealDbConfig,
     *,
@@ -730,8 +896,8 @@ def run_real_db_suite(
     """Run the 15-route real-DB measurement loop, fill 3 milestones, write table.
 
     Returns ``(rows, milestones, exit_code)``.
-    If no measurement runner is connected OR any route remains unmeasured,
-    ``exit_code`` is strictly non-zero (never exits 0 without a measured table).
+    If Postgres is unreachable OR any route remains unmeasured, ``exit_code``
+    is strictly non-zero (never exits 0 without a measured table).
     """
     import subprocess
 
@@ -778,31 +944,10 @@ def run_real_db_suite(
                 encoding="utf-8",
             )
             return rows, milestones, 2
-        # Postgres is reachable locally — full live per-route subprocess driver
-        # is wired for Reading first (create + submit) with remaining routes
-        # honestly marked `Chưa đo` until their fixture builders land.
-        milestones = verify_milestones()
-        for spec in TARGET_15_REAL_DB_ROUTES:
-            rows.append(RealDbRow(
-                order=spec.order,
-                method=spec.method,
-                path=spec.path,
-                read_idx=0,
-                rpc_calls=0,
-                rpc_names=(),
-                fault_kind="clean",
-                fault_status="unmeasured",
-                replay_status=None,
-                fault_diff="pending_live_runner",
-                replay_diff="-",
-                label=LABEL_UNMEASURED,
-            ))
-        cfg.output_path.parent.mkdir(parents=True, exist_ok=True)
-        cfg.output_path.write_text(
-            render_real_db_table(rows, base_label=base_label, milestones=milestones),
-            encoding="utf-8",
-        )
-        return rows, milestones, 1
+        # Postgres is reachable locally — wire the real end-to-end driver for
+        # the 2 Reading routes (create + submit); remaining 13 routes report
+        # `Chưa đo (pending_fixture)` honestly until their fixtures land.
+        measure_fn = make_reading_live_measure_fn()
 
     # Injected / live runner loop: for each of the 15 routes, run 2 clean checks,
     # fault every GET/HEAD read index 1..N, replay on non-2xx, record RPC counts.
