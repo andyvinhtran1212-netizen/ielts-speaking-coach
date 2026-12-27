@@ -229,6 +229,15 @@ describe('Hôm nay, part by part', () => {
     expect(screen.getByRole('heading', { name: 'Bạn chưa có khoá học' })).toBeTruthy();
   });
 
+  it('keeps the invitation of a learner without a course when a later quiet read fails in part', async () => {
+    await open('Hôm nay', { [TODAY]: today([], { state: 'no_course', has_class: false }) });
+    answers[TODAY] = today([], { state: 'no_course', has_class: false, degraded: ['access', 'course_state'] });
+    await away(61);
+    expect(calls(TODAY)).toBe(2);
+    expect(screen.getByRole('heading', { name: 'Bạn chưa có khoá học' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Khoá học của bạn' })).toBeNull();
+  });
+
   it('a session taken over by another device shows its notice, as on entry', async () => {
     await open('Hôm nay');
     answers[TODAY] = Object.assign(new Error('409'), { status: 409, code: 'session_not_current' });

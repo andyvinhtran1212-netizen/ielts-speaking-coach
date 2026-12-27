@@ -9,6 +9,7 @@ re-exports every name; tests patch ``routers.listening``, never this module
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 from datetime import datetime, timezone
@@ -98,8 +99,8 @@ async def admin_preview_listening_test(
     await require_admin(authorization)
 
     test_res = (
-        supabase_admin.table("listening_tests").select("id")
-        .eq("id", test_id).limit(1).execute()
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests").select("id")
+        .eq("id", test_id).limit(1).execute())
     )
     if not test_res.data:
         raise HTTPException(404, "Test bundle not found")
@@ -108,13 +109,13 @@ async def admin_preview_listening_test(
     # never show an admin something different from what it will mark.
     section_ids = [
         r["id"] for r in (
-            supabase_admin.table("listening_content").select("id")
-            .eq("test_id", test_id).execute().data or []
+            (await asyncio.to_thread(lambda: supabase_admin.table("listening_content").select("id")
+            .eq("test_id", test_id).execute())).data or []
         )
     ]
     ex_rows = (
-        supabase_admin.table("listening_exercises").select("payload")
-        .in_("content_id", section_ids).execute().data or []
+        (await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises").select("payload")
+        .in_("content_id", section_ids).execute())).data or []
     ) if section_ids else []
     key = grader.collect_answer_key(ex_rows)
 
@@ -140,7 +141,7 @@ async def admin_preview_listening_test(
     if any(k.get("scoring") == "self_check" for k in key):
         # Reuse group propagation so preview and submission label the same slots.
         synthetic["grading_details"] = grader.grade_attempt([], key)["per_question"]
-    out = _assemble_listening_review(synthetic, None)
+    out = await asyncio.to_thread(lambda: _assemble_listening_review(synthetic, None))
     out["preview"] = True                   # let the page label itself honestly
     return out
 
@@ -155,13 +156,13 @@ async def admin_get_test_audit(
     notes / previous full-run health). The admin audit dashboard + detail page
     call this to render health without a re-import."""
     await require_admin(authorization)
-    test, contents, exercises = _fetch_test_audit_rows(test_id)
+    test, contents, exercises = await asyncio.to_thread(lambda: _fetch_test_audit_rows(test_id))
     try:
         _require_standard_audit_contract(exercises)
     except HTTPException as exc:
         if exc.status_code != 409:
             raise
-        saved = _load_audit_row(test_id)
+        saved = await asyncio.to_thread(lambda: _load_audit_row(test_id))
         if saved:
             saved = {**saved, "issues": listening_audit_svc.with_issue_sources(saved.get("issues"))}
         raise HTTPException(409, {
@@ -173,7 +174,7 @@ async def admin_get_test_audit(
         }) from exc
     h = listening_audit_svc.hydrate_test(test, contents, exercises)
     report = listening_audit_svc.run_structural(h)
-    saved = _load_audit_row(test_id)
+    saved = await asyncio.to_thread(lambda: _load_audit_row(test_id))
     if saved:
         saved = {**saved, "issues": listening_audit_svc.with_issue_sources(saved.get("issues"))}
     # Editor view — the fields the audit-detail page renders + edits inline.
@@ -301,7 +302,7 @@ async def admin_run_test_audit(
     model key is configured or the call fails — it never blocks the structural
     result."""
     user = await require_admin(authorization)
-    test, contents, exercises = _fetch_test_audit_rows(test_id)
+    test, contents, exercises = await asyncio.to_thread(lambda: _fetch_test_audit_rows(test_id))
     _require_standard_audit_contract(exercises)
     h = listening_audit_svc.hydrate_test(test, contents, exercises)
 
@@ -337,12 +338,12 @@ async def admin_run_test_audit(
         "updated_at": now_iso,
     }
     # upsert on the unique test_id
-    existing = _load_audit_row(test_id)
+    existing = await asyncio.to_thread(lambda: _load_audit_row(test_id))
     if existing:
-        result = (supabase_admin.table("listening_audit").update(row)
-                  .eq("test_id", test_id).execute())
+        result = (await asyncio.to_thread(lambda: supabase_admin.table("listening_audit").update(row)
+                  .eq("test_id", test_id).execute()))
     else:
-        result = supabase_admin.table("listening_audit").insert(row).execute()
+        result = await asyncio.to_thread(lambda: supabase_admin.table("listening_audit").insert(row).execute())
     if not (result.data or []):
         raise HTTPException(500, "Listening audit write was not confirmed by the database.")
 
@@ -373,7 +374,7 @@ async def admin_triage_test_audit(
     """Reviewer triage — set audit status / notes and mark issues resolved. Does
     NOT re-run checks (use POST .../audit/run for that)."""
     await require_admin(authorization)
-    row = _load_audit_row(test_id)
+    row = await asyncio.to_thread(lambda: _load_audit_row(test_id))
     if not row:
         raise HTTPException(404, "Chưa có bản audit cho test này — chạy audit trước.")
     if not _same_timestamp(row.get("updated_at"), body.expected_updated_at):
@@ -409,9 +410,9 @@ async def admin_triage_test_audit(
         raise HTTPException(422, "Không có gì để cập nhật.")
     from datetime import datetime, timezone
     patch["updated_at"] = datetime.now(timezone.utc).isoformat()
-    result = (supabase_admin.table("listening_audit").update(patch)
+    result = (await asyncio.to_thread(lambda: supabase_admin.table("listening_audit").update(patch)
               .eq("test_id", test_id)
-              .eq("updated_at", body.expected_updated_at).execute())
+              .eq("updated_at", body.expected_updated_at).execute()))
     if not (result.data or []):
         raise HTTPException(
             409,
@@ -470,7 +471,7 @@ async def admin_edit_exercise_question(
     at grade time, so per-slot edits stay valid). Returns the updated question +
     a fresh structural/audio re-check for it."""
     await require_admin(authorization)
-    ex, content, test = _fetch_exercise_ctx(exercise_id)
+    ex, content, test = await asyncio.to_thread(lambda: _fetch_exercise_ctx(exercise_id))
     _require_standard_audit_contract([ex])
     expected_updated_at = (body.expected_updated_at or "").strip() or None
     if expected_updated_at and not _same_timestamp(ex.get("updated_at"), expected_updated_at):
@@ -670,7 +671,7 @@ async def admin_edit_exercise_question(
                 .eq("id", exercise_id))
     if expected_updated_at:
         mutation = mutation.eq("updated_at", expected_updated_at)
-    result = mutation.execute()
+    result = await asyncio.to_thread(lambda: mutation.execute())
     rows = result.data or []
     if not rows:
         if expected_updated_at:
@@ -745,7 +746,7 @@ async def admin_upload_test_full_audio(
     from services import listening_audio
 
     await require_admin(authorization)
-    test = _fetch_test_or_404(test_id)
+    test = await asyncio.to_thread(lambda: _fetch_test_or_404(test_id))
 
     name = (audio.filename or "").lower()
     if not name.endswith(".mp3"):
@@ -762,7 +763,7 @@ async def admin_upload_test_full_audio(
         raise HTTPException(422, "; ".join(result["errors"]))
 
     storage_path = f"tests/{test_id}/full.mp3"
-    _upload_audio_to_bucket(storage_path, data)
+    await asyncio.to_thread(lambda: _upload_audio_to_bucket(storage_path, data))
 
     update: dict = {
         "full_audio_storage_path":     storage_path,
@@ -773,16 +774,16 @@ async def admin_upload_test_full_audio(
         update["audio_assembly_mode"] = "full_premixed"
 
     (
-        supabase_admin.table("listening_tests")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
         .update(update)
         .eq("id", test_id)
-        .execute()
+        .execute())
     )
 
     signed = None
     try:
-        s = supabase_admin.storage.from_(settings.LISTENING_AUDIO_BUCKET) \
-            .create_signed_url(storage_path, 3600)
+        s = await asyncio.to_thread(lambda: supabase_admin.storage.from_(settings.LISTENING_AUDIO_BUCKET) \
+            .create_signed_url(storage_path, 3600))
         signed = (s or {}).get("signedURL") or (s or {}).get("signed_url")
     except Exception:                                                       # pragma: no cover
         pass
@@ -817,7 +818,7 @@ async def admin_upload_test_section_audio(
     await require_admin(authorization)
     if not (1 <= section_num <= 4):
         raise HTTPException(422, "section_num must be 1-4")
-    test = _fetch_test_or_404(test_id)
+    test = await asyncio.to_thread(lambda: _fetch_test_or_404(test_id))
 
     name = (audio.filename or "").lower()
     if not name.endswith(".mp3"):
@@ -835,12 +836,12 @@ async def admin_upload_test_section_audio(
 
     # Locate the section content row.
     sec_res = (
-        supabase_admin.table("listening_content")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
         .select("id")
         .eq("test_id", test_id)
         .eq("section_num", section_num)
         .limit(1)
-        .execute()
+        .execute())
     )
     if not sec_res.data:
         raise HTTPException(
@@ -851,17 +852,17 @@ async def admin_upload_test_section_audio(
     content_id = sec_res.data[0]["id"]
 
     storage_path = f"tests/{test_id}/section-{section_num}.mp3"
-    _upload_audio_to_bucket(storage_path, data)
+    await asyncio.to_thread(lambda: _upload_audio_to_bucket(storage_path, data))
 
     (
-        supabase_admin.table("listening_content")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
         .update({
             "audio_storage_path":     storage_path,
             "audio_duration_seconds": result["duration_seconds"],
             "audio_size_bytes":       result["size_bytes"],
         })
         .eq("id", content_id)
-        .execute()
+        .execute())
     )
 
     tests_update: dict = {}
@@ -876,10 +877,10 @@ async def admin_upload_test_section_audio(
 
     if tests_update:
         (
-            supabase_admin.table("listening_tests")
+            await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
             .update(tests_update)
             .eq("id", test_id)
-            .execute()
+            .execute())
         )
 
     return {
@@ -917,14 +918,14 @@ async def admin_assemble_test_audio(
             "Liên hệ ops để cấu hình.",
         )
 
-    test = _fetch_test_or_404(test_id)
+    test = await asyncio.to_thread(lambda: _fetch_test_or_404(test_id))
 
     sections_res = (
-        supabase_admin.table("listening_content")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
         .select("id,section_num,audio_storage_path,metadata,updated_at")
         .eq("test_id", test_id)
         .order("section_num")
-        .execute()
+        .execute())
     )
     rows = sections_res.data or []
     by_section = {r["section_num"]: r for r in rows}
@@ -959,9 +960,9 @@ async def admin_assemble_test_audio(
     for n in (1, 2, 3, 4):
         row = by_section[n]
         try:
-            audio_bytes = supabase_admin.storage \
+            audio_bytes = await asyncio.to_thread(lambda: supabase_admin.storage \
                 .from_(settings.LISTENING_AUDIO_BUCKET) \
-                .download(row["audio_storage_path"])
+                .download(row["audio_storage_path"]))
         except Exception as exc:
             logger.error("[listening] section %s audio download failed test=%s: %s",
                          n, test_id, exc, exc_info=True)
@@ -988,13 +989,13 @@ async def admin_assemble_test_audio(
         ) from None
 
     storage_path = f"tests/{test_id}/assembled.mp3"
-    _upload_audio_to_bucket(storage_path, assembly.mp3_bytes)
+    await asyncio.to_thread(lambda: _upload_audio_to_bucket(storage_path, assembly.mp3_bytes))
 
     from datetime import datetime, timezone
     now_iso = datetime.now(timezone.utc).isoformat()
 
     (
-        supabase_admin.table("listening_tests")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
         .update({
             "assembled_audio_storage_path": storage_path,
             "assembled_audio_generated_at": now_iso,
@@ -1002,7 +1003,7 @@ async def admin_assemble_test_audio(
             "audio_assembly_mode":          "parts_auto_assembled",
         })
         .eq("id", test_id)
-        .execute()
+        .execute())
     )
 
     return {
@@ -1038,13 +1039,13 @@ async def admin_patch_test_audio_mode(
             422, f"mode must be one of {sorted(_AUDIO_ASSEMBLY_MODES)}",
         )
 
-    _fetch_test_or_404(test_id)
+    await asyncio.to_thread(lambda: _fetch_test_or_404(test_id))
 
     (
-        supabase_admin.table("listening_tests")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
         .update({"audio_assembly_mode": mode})
         .eq("id", test_id)
-        .execute()
+        .execute())
     )
     return {"id": test_id, "audio_assembly_mode": mode}
 
@@ -1066,7 +1067,7 @@ async def admin_get_test_audio_signed_urls(
     ``expires_in`` is in seconds (default 1h, max 24h).
     """
     await require_admin(authorization)
-    test = _fetch_test_or_404(test_id)
+    test = await asyncio.to_thread(lambda: _fetch_test_or_404(test_id))
 
     bucket = supabase_admin.storage.from_(settings.LISTENING_AUDIO_BUCKET)
 
@@ -1081,11 +1082,11 @@ async def admin_get_test_audio_signed_urls(
         return (res or {}).get("signedURL") or (res or {}).get("signed_url")
 
     sections_res = (
-        supabase_admin.table("listening_content")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
         .select("section_num,audio_storage_path")
         .eq("test_id", test_id)
         .order("section_num")
-        .execute()
+        .execute())
     )
     section_signed = []
     for n in (1, 2, 3, 4):
@@ -1096,19 +1097,19 @@ async def admin_get_test_audio_signed_urls(
         section_signed.append({
             "section_num":         n,
             "audio_storage_path":  (row or {}).get("audio_storage_path"),
-            "signed_url":          _sign((row or {}).get("audio_storage_path")),
+            "signed_url":          await asyncio.to_thread(lambda: _sign((row or {}).get("audio_storage_path"))),
         })
 
     return {
         "full": {
             "audio_storage_path": test.get("full_audio_storage_path"),
-            "signed_url":         _sign(test.get("full_audio_storage_path")),
+            "signed_url":         await asyncio.to_thread(lambda: _sign(test.get("full_audio_storage_path"))),
             "duration_seconds":   test.get("full_audio_duration_seconds"),
             "size_bytes":         test.get("full_audio_size_bytes"),
         },
         "assembled": {
             "audio_storage_path": test.get("assembled_audio_storage_path"),
-            "signed_url":         _sign(test.get("assembled_audio_storage_path")),
+            "signed_url":         await asyncio.to_thread(lambda: _sign(test.get("assembled_audio_storage_path"))),
             "generated_at":       test.get("assembled_audio_generated_at"),
         },
         "sections":   section_signed,
@@ -1213,7 +1214,7 @@ async def admin_upload_map_image(
     from datetime import datetime, timezone
 
     admin_user = await require_admin(authorization)
-    exercise = _fetch_exercise_or_404(exercise_id)
+    exercise = await asyncio.to_thread(lambda: _fetch_exercise_or_404(exercise_id))
 
     payload = dict(exercise.get("payload") or {})
     variant = payload.get("variant") or exercise.get("variant")
@@ -1245,11 +1246,11 @@ async def admin_upload_map_image(
     # path's resolution so both sources share one bucket prefix).
     content_id = exercise.get("content_id")
     content_res = (
-        supabase_admin.table("listening_content")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
         .select("test_id")
         .eq("id", content_id)
         .limit(1)
-        .execute()
+        .execute())
     )
     test_id = (content_res.data or [{}])[0].get("test_id")
     if not test_id:
@@ -1268,15 +1269,18 @@ async def admin_upload_map_image(
     from services.storage_limits import check_upload, raise_storage_error
     check_upload("listening-images", len(contents), content_type)
     try:
-        supabase_admin.storage.from_(resolved_bucket).upload(
+        await asyncio.to_thread(lambda: supabase_admin.storage.from_(resolved_bucket).upload(
             storage_path,
             contents,
             {"content-type": content_type, "upsert": "true"},
-        )
+        ))
     except Exception as exc:                                              # pragma: no cover
         raise_storage_error("listening-images", exc)
         logger.error("[map_image] manual upload to storage failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Không tải được file lên kho lưu trữ. Vui lòng thử lại.") from None
+
+    # The upload took a while: read the payload again so an edit saved meanwhile is kept.
+    payload = dict((await asyncio.to_thread(lambda: _fetch_exercise_or_404(exercise_id))).get("payload") or {})
 
     # Sprint 13.5.6 left these fields on the payload root; the admin
     # panel reads them from there. Manual uploads use the same shape
@@ -1294,10 +1298,10 @@ async def admin_upload_map_image(
         "map_image_uploaded_by":   admin_user.get("id"),
     })
     (
-        supabase_admin.table("listening_exercises")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises")
         .update({"payload": payload})
         .eq("id", exercise_id)
-        .execute()
+        .execute())
     )
 
     logger.info(
@@ -1312,7 +1316,7 @@ async def admin_upload_map_image(
         "map_image_format":       fmt,
         "map_image_source":       "manual_upload",
         "map_image_uploaded_at":  now_iso,
-        "signed_url":             _sign_map_image_url(storage_path),
+        "signed_url":             await asyncio.to_thread(lambda: _sign_map_image_url(storage_path)),
     }
 
 
@@ -1326,15 +1330,15 @@ async def admin_delete_map_image(
     the Storage object and the payload metadata are cleared.
     """
     await require_admin(authorization)
-    exercise = _fetch_exercise_or_404(exercise_id)
+    exercise = await asyncio.to_thread(lambda: _fetch_exercise_or_404(exercise_id))
     payload = dict(exercise.get("payload") or {})
     storage_path = payload.get("map_image_storage_path")
 
     if storage_path:
         try:
-            supabase_admin.storage.from_(
+            await asyncio.to_thread(lambda: supabase_admin.storage.from_(
                 settings.LISTENING_IMAGES_BUCKET
-            ).remove([storage_path])
+            ).remove([storage_path]))
         except Exception as exc:                                              # pragma: no cover
             logger.warning("[map_image] storage delete failed for %s: %s", storage_path, exc)
 
@@ -1359,10 +1363,10 @@ async def admin_delete_map_image(
 
     if cleared:
         (
-            supabase_admin.table("listening_exercises")
+            await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises")
             .update({"payload": payload})
             .eq("id", exercise_id)
-            .execute()
+            .execute())
         )
 
     return {"deleted": True, "had_image": bool(storage_path)}
@@ -1378,12 +1382,12 @@ async def admin_get_map_image_signed_url(
     expires; the page calls this on refresh).
     """
     await require_admin(authorization)
-    exercise = _fetch_exercise_or_404(exercise_id)
+    exercise = await asyncio.to_thread(lambda: _fetch_exercise_or_404(exercise_id))
     payload = exercise.get("payload") or {}
     storage_path = payload.get("map_image_storage_path")
     if not storage_path:
         raise HTTPException(404, "No map image generated for this exercise.")
-    url = _sign_map_image_url(storage_path, expires_in)
+    url = await asyncio.to_thread(lambda: _sign_map_image_url(storage_path, expires_in))
     if not url:
         raise HTTPException(500, "Signed URL could not be minted.")
     return {

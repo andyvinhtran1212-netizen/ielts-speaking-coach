@@ -716,6 +716,28 @@ def _course_rows_for_attempt(rows: list[dict], attempt_no: int) -> list[dict]:
             if int(row.get("attempt_no") or 1) == int(attempt_no)]
 
 
+def course_returned_attempt_no(item: dict | None) -> int:
+    """Lượt lớn nhất đã được giáo viên trả lại (0 = chưa từng trả)."""
+    mastery = (item or {}).get("mastery") or {}
+    try:
+        returned = int(mastery.get("returned_attempt_no") or 0)
+    except (TypeError, ValueError):
+        returned = 0
+    return max(0, returned)
+
+
+def course_writing_row_after_return(row: dict, item: dict | None) -> bool:
+    """True nếu dòng tự luận còn hiệu lực sau mốc ``returned_attempt_no``."""
+    returned_no = course_returned_attempt_no(item)
+    if returned_no <= 0:
+        return True
+    try:
+        attempt_no = int(row.get("attempt_no") or 1)
+    except (TypeError, ValueError):
+        attempt_no = 1
+    return attempt_no > returned_no
+
+
 def _ensure_timed_course_session(
     item: dict | None, *, user_id: str, bank_id: str, code: str | None,
     kind: str = "run", create_if_missing: bool = False,

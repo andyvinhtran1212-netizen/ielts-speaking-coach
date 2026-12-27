@@ -7118,6 +7118,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/credits/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My Credits Summary */
+        get: operations["my_credits_summary_api_me_credits_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/enrollment-orders": {
         parameters: {
             query?: never;
@@ -15692,6 +15709,8 @@ export interface components {
             assigned_users?: components["schemas"]["AccessCodeAssignedUser"][];
             /** Cohort Name */
             cohort_name?: string | null;
+            /** Cohort Lookup Failed */
+            cohort_lookup_failed?: boolean | null;
             /** Association Lookup Failed */
             association_lookup_failed?: boolean | null;
         };
@@ -15704,7 +15723,7 @@ export interface components {
         /** AccessCodeQuota */
         AccessCodeQuota: {
             /** Used */
-            used: number;
+            used?: number | null;
             /** Limit */
             limit?: number | null;
             /** Remaining */
@@ -18114,6 +18133,11 @@ export interface components {
             suspended: boolean;
             /** Permissions */
             permissions: string[];
+            /**
+             * Permissions Unavailable
+             * @default false
+             */
+            permissions_unavailable: boolean;
             /** Onboarding Completed */
             onboarding_completed: boolean;
             /** Target Band */
@@ -18182,11 +18206,16 @@ export interface components {
         /** AuthProfileStats */
         AuthProfileStats: {
             /** Total Sessions */
-            total_sessions: number;
+            total_sessions: number | null;
             /** Avg Band */
             avg_band: number | null;
             /** Joined At */
             joined_at: string | null;
+            /**
+             * Stats Unavailable
+             * @default false
+             */
+            stats_unavailable: boolean;
         };
         /** AuthProfileUpdateResponse */
         AuthProfileUpdateResponse: {
@@ -19725,6 +19754,16 @@ export interface components {
             amount: number;
             /** Expires At */
             expires_at: string;
+        };
+        /** CreditsSummaryOut */
+        CreditsSummaryOut: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "metered" | "not_metered" | "unknown" | "none";
+            /** Remaining */
+            remaining?: number | null;
         };
         /** CueCardQuestion */
         CueCardQuestion: {
@@ -24421,6 +24460,16 @@ export interface components {
             feedback: components["schemas"]["MyEssayFeedbackOut"] | null;
             /** Instructor Note */
             instructor_note: string | null;
+            /**
+             * Feedback Unavailable
+             * @default false
+             */
+            feedback_unavailable: boolean;
+            /**
+             * Instructor Note Unavailable
+             * @default false
+             */
+            instructor_note_unavailable: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -43121,6 +43170,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_credits_summary_api_me_credits_summary_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditsSummaryOut"];
                 };
             };
             /** @description Validation Error */

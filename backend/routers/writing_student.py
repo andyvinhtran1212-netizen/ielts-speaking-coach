@@ -605,6 +605,8 @@ class MyEssayDetailOut(BaseModel):
     ))
     feedback: Optional[MyEssayFeedbackOut]
     instructor_note: Optional[str]
+    feedback_unavailable: bool = False
+    instructor_note_unavailable: bool = False
 
 
 def _is_ai_source(source) -> bool:
@@ -703,7 +705,8 @@ def _essay_review_meta(essay_id: str, student_id: str) -> tuple[Any, Optional[st
     return review_mode, credits.fetch_writing_credit_source(essay_id)
 
 
-def _get_my_essay_sync(essay_id: str, student: dict) -> tuple[dict, Any, Optional[str], dict]:
+def _get_my_essay_sync(essay_id: str, student: dict) -> tuple[dict, Any, Optional[str], dict, dict]:
+    """Return (essay, feedback, instructor_note, retry_meta, unavailable flags)."""
     try:
         essay_result = (
             supabase_admin.table("writing_essays")
@@ -779,6 +782,8 @@ def _get_my_essay_sync(essay_id: str, student: dict) -> tuple[dict, Any, Optiona
 
     feedback = None
     instructor_note = None
+    feedback_unavailable = False
+    instructor_note_unavailable = False
     if essay.get("status") == "delivered":
         try:
             fb_result = (
@@ -822,6 +827,7 @@ def _get_my_essay_sync(essay_id: str, student: dict) -> tuple[dict, Any, Optiona
             # detail — return the essay with feedback=None so the UI
             # can render the body and a "feedback temporarily
             # unavailable" affordance.
+            feedback_unavailable = True
             logger.warning(
                 "[writing-student] feedback fetch failed essay=%s: %s",
                 essay_id, e,
@@ -847,6 +853,7 @@ def _get_my_essay_sync(essay_id: str, student: dict) -> tuple[dict, Any, Optiona
                     note_result.data[0].get("instructor_note") or None
                 )
         except Exception as e:
+            instructor_note_unavailable = True
             logger.warning(
                 "[writing-student] note fetch failed essay=%s: %s",
                 essay_id, e,
@@ -867,7 +874,11 @@ def _get_my_essay_sync(essay_id: str, student: dict) -> tuple[dict, Any, Optiona
     )
     essay.update(retry_meta)
     attach_signed_image_urls([essay])   # ownership checked by the SELECT above
-    return essay, feedback, instructor_note, retry_meta
+    unavailable = {
+        "feedback_unavailable":        feedback_unavailable,
+        "instructor_note_unavailable": instructor_note_unavailable,
+    }
+    return essay, feedback, instructor_note, retry_meta, unavailable
 
 
 @router.get("/my-essays/{essay_id}", response_model=MyEssayDetailOut)
@@ -890,7 +901,7 @@ async def get_my_essay(
     """
     if await _content_window_closed(student):
         raise HTTPException(status_code=410, detail=_CONTENT_EXPIRED)
-    essay, feedback, instructor_note, retry_meta = await asyncio.to_thread(
+    essay, feedback, instructor_note, retry_meta, unavailable = await asyncio.to_thread(
         _get_my_essay_sync, essay_id, student,
     )
     if (
@@ -907,6 +918,7 @@ async def get_my_essay(
         "essay":           essay,
         "feedback":        feedback,
         "instructor_note": instructor_note,
+        **unavailable,
     }
 
 
@@ -1831,7 +1843,10 @@ def _resolve_active_assignment(student_id: str, assignment_id: str) -> dict:
     return _effective_writing_renderer(r.data[0])
 
 
-def _list_my_assignments_sync(student_id: str, status_filter: Optional[str]) -> list[dict]:
+def _list_my_assignments_sync(
+    student_id: str, status_filter: Optional[str],
+) -> tuple[list[dict], bool]:
+    """Return (annotated assignments, whether the drafts read failed)."""
     q = (
         supabase_admin.table("writing_assignments")
         .select(
@@ -1860,6 +1875,7 @@ def _list_my_assignments_sync(student_id: str, status_filter: Optional[str]) -> 
 
     # Batch draft lookup keyed by assignment_id — saves N round-trips.
     drafts_by_assignment: dict[str, dict] = {}
+    drafts_unavailable = False
     if assignments:
         try:
             d = (
@@ -1874,6 +1890,7 @@ def _list_my_assignments_sync(student_id: str, status_filter: Optional[str]) -> 
                     drafts_by_assignment[aid] = row
         except Exception as exc:
             # Non-fatal: drafts annotation is a UX hint, not load-bearing.
+            drafts_unavailable = True
             logger.warning(
                 "[writing-student] drafts batch failed student=%s: %s",
                 student_id, exc,
@@ -1899,13 +1916,14 @@ def _list_my_assignments_sync(student_id: str, status_filter: Optional[str]) -> 
         d = drafts_by_assignment.get(a["id"])
         annotated.append({
             **a,
-            "has_draft":         d is not None,
-            "draft_word_count":  (d or {}).get("word_count", 0),
-            "draft_updated_at":  (d or {}).get("updated_at"),
+            "has_draft":            None if drafts_unavailable else (d is not None),
+            "draft_word_count":     None if drafts_unavailable else (d or {}).get("word_count", 0),
+            "draft_updated_at":     None if drafts_unavailable else (d or {}).get("updated_at"),
+            "drafts_unavailable": drafts_unavailable,
             **_class_archive_fields(a, cohort_rows.get(str(a.get("cohort_id") or ""))),
         })
     attach_signed_image_urls([a.get("writing_prompts") for a in annotated])
-    return annotated
+    return annotated, drafts_unavailable
 
 
 @router.get("/my-assignments")
@@ -1923,10 +1941,13 @@ async def list_my_assignments(
     `writing_drafts`, which the UI uses to surface "📝 Bản nháp: 250
     từ" without N+1 fetches.
     """
-    annotated = await asyncio.to_thread(_list_my_assignments_sync, student["id"], status_filter)
+    annotated, drafts_unavailable = await asyncio.to_thread(
+        _list_my_assignments_sync, student["id"], status_filter,
+    )
     return {
         "student": _dashboard_student(student),
         "assignments": annotated,
+        "drafts_unavailable": drafts_unavailable,
     }
 
 
