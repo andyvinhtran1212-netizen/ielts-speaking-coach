@@ -31,14 +31,12 @@ async def _fake_admin(_auth):
 
 
 def _tied_rows(prefix: str, n: int, ts_field: str, extra: dict | None = None) -> list[dict]:
-    ts_values = [
-        "2026-12-26T10:00:00+00:00",
-        "2026-12-25T10:00:00+00:00",
-        "2026-12-24T10:00:00+00:00",
-    ]
+    # Two values, so each tie group (30 of 60 rows) straddles a 20-row page.
+    # Three groups of 20 would match the pages and hide a missing tie-breaker.
+    ts_values = ["2026-12-26T10:00:00+00:00", "2026-12-25T10:00:00+00:00"]
     rows = []
     for i in range(n):
-        row = {"id": f"{prefix}-{i:04d}", ts_field: ts_values[i % 3]}
+        row = {"id": f"{prefix}-{i:04d}", ts_field: ts_values[i % len(ts_values)]}
         if extra:
             row.update(extra)
         rows.append(row)
