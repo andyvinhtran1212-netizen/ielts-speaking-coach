@@ -41,6 +41,7 @@ class _Query:
 
     def select(self, *a, **k): return self
     def eq(self, *a, **k): return self
+    def neq(self, *a, **k): return self
     def in_(self, *a, **k): return self
     def is_(self, *a, **k): return self
     def lte(self, *a, **k): return self
