@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 
-import { buildExamCreatePayload, customExamNotes, pickerRowDetail } from '@/lib/admin-mock-exams-model.mjs';
+import { buildExamCreatePayload, customExamNotes, EXAM_MINUTES_ERROR, parseExamMinutes, pickerRowDetail, SHORT_PAPER_MINUTES_NOTE } from '@/lib/admin-mock-exams-model.mjs';
 
 type Picker = { id: string; title?: string; test_id?: string; task_type?: string; name?: string; is_public?: boolean; test_type?: string | null; passage_count?: number | null; total_questions?: number | null };
 type PickerKind = 'reading' | 'listening' | 'writing';
@@ -90,6 +90,15 @@ export function ExamCreateForm({ cohorts, disabled, onCreate, onError }: Props) 
   const set = <K extends keyof typeof INITIAL>(key: K, value: (typeof INITIAL)[K]) => setForm((current) => ({ ...current, [key]: value }));
   const paperCount = [form.listeningTestId, form.readingTestId, form.writingTask1PromptId, form.writingTask2PromptId].filter(Boolean).length;
 
+  const readingMinutesParsed = parseExamMinutes(form.readingMinutes);
+  const writingMinutesParsed = parseExamMinutes(form.writingMinutes);
+  const totalMinutesParsed = parseExamMinutes(form.totalMinutes);
+  const readingMinutesInvalid = readingMinutesParsed === null;
+  const writingMinutesInvalid = writingMinutesParsed === null;
+  const totalMinutesInvalid = totalMinutesParsed === null;
+  const showShortReadingNote = picked.reading?.test_type === 'mini' && readingMinutesParsed === 60;
+  const showShortWritingNote = Boolean(form.writingTask1PromptId) !== Boolean(form.writingTask2PromptId) && writingMinutesParsed === 60;
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const result = buildExamCreatePayload(form);
@@ -103,7 +112,7 @@ export function ExamCreateForm({ cohorts, disabled, onCreate, onError }: Props) 
   const option = (row: Picker) => row.title || row.name || row.test_id || row.id;
   const paperOption = (row: Picker) => [option(row), row.test_id, pickerRowDetail(row)].filter((part, index, parts) => part && parts.indexOf(part) === index).join(' · ');
   return (
-    <form className="mex-card mex-create" onSubmit={submit}>
+    <form className="mex-card mex-create" onSubmit={submit} noValidate>
       <div className="mex-section-head">
         <div><p className="mex-kicker">01 · Soạn đề</p><h2>Tạo đề nháp</h2><p className="mex-section-copy">Hoàn tất lần lượt thông tin, nội dung và thời lượng trước khi phát hành.</p></div>
         <div className="mex-create-summary"><strong>{paperCount}/4</strong><span>nội dung đã chọn</span></div>
@@ -126,9 +135,9 @@ export function ExamCreateForm({ cohorts, disabled, onCreate, onError }: Props) 
           {notes.length > 0 && <div className="mex-help" role="status"><strong>Kỳ thi này khác format IELTS đầy đủ, vẫn lưu và phát hành được:</strong><ul>{notes.map((note) => <li key={note}>{note}</li>)}</ul></div>}
           </fieldset>
           <fieldset className="mex-form-step"><legend><b>3</b><span><strong>Thời lượng & rà soát</strong><small>Listening = audio + 2 phút</small></span></legend><div className="mex-form-grid is-three">
-            <label><span>Reading · phút</span><input type="number" min="1" value={form.readingMinutes} onChange={(event) => set('readingMinutes', event.target.value)} /></label>
-            <label><span>Writing · phút</span><input type="number" min="1" value={form.writingMinutes} onChange={(event) => set('writingMinutes', event.target.value)} /></label>
-            <label><span>Tổng thời gian ước tính</span><input type="number" min="1" value={form.totalMinutes} onChange={(event) => set('totalMinutes', event.target.value)} /></label>
+            <label><span>Reading · phút</span><input type="number" inputMode="numeric" value={form.readingMinutes} aria-invalid={readingMinutesInvalid} onChange={(event) => set('readingMinutes', event.target.value)} />{readingMinutesInvalid && <small className="mex-blocked-copy" role="alert">{EXAM_MINUTES_ERROR}</small>}{!readingMinutesInvalid && showShortReadingNote && <small className="mex-help" role="status">{SHORT_PAPER_MINUTES_NOTE}</small>}</label>
+            <label><span>Writing · phút</span><input type="number" inputMode="numeric" value={form.writingMinutes} aria-invalid={writingMinutesInvalid} onChange={(event) => set('writingMinutes', event.target.value)} />{writingMinutesInvalid && <small className="mex-blocked-copy" role="alert">{EXAM_MINUTES_ERROR}</small>}{!writingMinutesInvalid && showShortWritingNote && <small className="mex-help" role="status">{SHORT_PAPER_MINUTES_NOTE}</small>}</label>
+            <label><span>Tổng thời gian ước tính</span><input type="number" inputMode="numeric" value={form.totalMinutes} aria-invalid={totalMinutesInvalid} onChange={(event) => set('totalMinutes', event.target.value)} />{totalMinutesInvalid && <small className="mex-blocked-copy" role="alert">{EXAM_MINUTES_ERROR}</small>}</label>
             <label><span>Web explanation</span><select value={form.webExplanationMode} onChange={(event) => set('webExplanationMode', event.target.value)}><option value="with_result">Theo lúc admin trả kết quả</option><option value="admin_release">Admin mở sau</option><option value="disabled">Không hiện</option></select><small>Bật lời giải đồng thời xác nhận duyệt 40 lời giải của từng đề Reading/Listening đã chọn.</small></label>
             <label><input type="checkbox" checked={form.postTestCaptureRequired} onChange={(event) => set('postTestCaptureRequired', event.target.checked)} /> Thu mức chắc chắn trước khi trả kết quả</label>
           </div></fieldset>
