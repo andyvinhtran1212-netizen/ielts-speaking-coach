@@ -307,7 +307,7 @@ describe('/account', () => {
       state.courses = coursesPayload({ items: [
         course({ course_code: 'A1', title: 'Khoá còn hạn có đơn', can_renew: false, renew_order_code: 'AVER-ACT234' }),
         course({ course_code: 'E1', title: 'Khoá hết hạn có đơn', state: 'expired', days_left: 0, can_renew: true, renew_order_code: 'AVER-ABC234' }),
-        course({ course_code: 'R1', title: 'Khoá gia hạn được', state: 'expired', days_left: 0, can_renew: true }),
+        course({ course_code: 'R1', product_slug: null, title: 'Khoá gia hạn được', state: 'expired', days_left: 0, can_renew: true }),
         course({ course_code: 'X1', title: 'Khoá đã đóng', state: 'expired', days_left: 0, can_renew: false }),
       ] });
       state.credits = [{ balance: 17, items: [], next_cursor: null }];
@@ -322,6 +322,28 @@ describe('/account', () => {
       expect(within(row('Khoá gia hạn được')).queryByText('Đơn gia hạn của bạn đang được xử lý.')).toBeNull();
       expect(within(row('Khoá đã đóng')).getByText('Khoá này hiện chưa mở đăng ký lại.')).toBeTruthy();
       expect(within(row('Khoá đã đóng')).queryByRole('link')).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('"Đăng ký lại" opens the enroll page of that course, near its end or expired (1195)', async () => {
+    vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+    try {
+      state.courses = coursesPayload({ items: [
+        course({ course_code: 'N1', product_slug: 'writing-65', title: 'Khoá còn 8 ngày', days_left: 8, can_renew: true }),
+        course({ course_code: 'E1', product_slug: 'khoa a/7', title: 'Khoá đã hết hạn', state: 'expired', days_left: 0, can_renew: true }),
+        course({ course_code: 'S1', product_slug: null, title: 'Khoá không có slug', state: 'expired', days_left: 0, can_renew: true }),
+        course({ course_code: 'O1', product_slug: 'speaking-65', title: 'Khoá có đơn', can_renew: true, renew_order_code: 'AVER-ACT234' }),
+      ] });
+      state.credits = [{ balance: 17, items: [], next_cursor: null }];
+      await mount();
+      const link = (title: string, name: string) => within(screen.getByText(title).closest('li') as HTMLElement)
+        .getByRole('link', { name }).getAttribute('href');
+      expect(link('Khoá còn 8 ngày', 'Đăng ký lại')).toBe('/courses/writing-65/enroll');
+      expect(link('Khoá đã hết hạn', 'Đăng ký lại')).toBe('/courses/khoa%20a%2F7/enroll');
+      expect(link('Khoá không có slug', 'Đăng ký lại')).toBe('/courses');
+      expect(link('Khoá có đơn', 'Xem đơn')).toBe('/enroll/AVER-ACT234');
     } finally {
       vi.unstubAllEnvs();
     }

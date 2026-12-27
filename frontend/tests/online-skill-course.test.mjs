@@ -21,13 +21,22 @@ test('no course, or a payload that is not the courses shape: null', () => {
 });
 
 test('exactly one active online course with the skill: its renew data', () => {
-  assert.deepEqual(select([course()]), { canRenew: true, renewOrderCode: null, renewCredits: null, nextStartsAt: null, nextCredits: null });
+  assert.deepEqual(select([course()]), { slug: null, canRenew: true, renewOrderCode: null, renewCredits: null, nextStartsAt: null, nextCredits: null });
   assert.deepEqual(select([course({ can_renew: false, renew_order_code: 'AV-1' })]),
-    { canRenew: false, renewOrderCode: 'AV-1', renewCredits: null, nextStartsAt: null, nextCredits: null });
+    { slug: null, canRenew: false, renewOrderCode: 'AV-1', renewCredits: null, nextStartsAt: null, nextCredits: null });
   assert.equal(select([course({ ai_credits: 20 })]).renewCredits, 20);
   assert.equal(select([course({ ai_credits: 0 })]).renewCredits, null);
   // Only a literal `true` offers a renewal.
   assert.equal(select([course({ can_renew: 'yes' })]).canRenew, false);
+});
+
+test('slug: the course page to renew on; two terms of one course give the term that can renew', () => {
+  assert.equal(select([course({ product_slug: ' writing-65 ' })]).slug, 'writing-65');
+  assert.equal(select([course({ product_slug: 7 })]).slug, null);
+  const old = course({ course_code: 'W65', product_slug: 'writing-v1', can_renew: false });
+  const now = course({ course_code: 'W65', product_slug: 'writing-v2', can_renew: true });
+  assert.equal(select([old, now]).slug, 'writing-v2');
+  assert.equal(select([now, old]).slug, 'writing-v2');
 });
 
 test('two online courses with the skill: null, never a guess', () => {
@@ -41,7 +50,7 @@ test('an expired course is not counted', () => {
   assert.equal(select([course({ expires_at: '2026-12-01T00:00:00Z' })]), null);
   // An expired one beside a live one leaves the live one as the single answer.
   assert.deepEqual(select([course({ state: 'expired', can_renew: false }), course()]),
-    { canRenew: true, renewOrderCode: null, renewCredits: null, nextStartsAt: null, nextCredits: null });
+    { slug: null, canRenew: true, renewOrderCode: null, renewCredits: null, nextStartsAt: null, nextCredits: null });
   // No end date: still active.
   assert.equal(select([course({ expires_at: null })]).canRenew, true);
 });
@@ -52,7 +61,7 @@ test('a course without the skill, or not an online course, is not counted', () =
   assert.equal(select([course({ kind: 'class' })]), null);
   assert.equal(select([course({ kind: null })]), null);
   assert.deepEqual(select([course({ features: ['speaking'] }), course({ kind: 'class' }), course({ can_renew: false })]),
-    { canRenew: false, renewOrderCode: null, renewCredits: null, nextStartsAt: null, nextCredits: null });
+    { slug: null, canRenew: false, renewOrderCode: null, renewCredits: null, nextStartsAt: null, nextCredits: null });
   assert.equal(selectOnlineSkillCourse({ items: [course()] }, 'speaking', NOW).canRenew, true);
   assert.equal(selectOnlineSkillCourse({ items: [course({ features: ['writing'] })] }, 'speaking', NOW), null);
 });
@@ -109,7 +118,7 @@ test('two terms of the same course collapse to one; future term exposes nextStar
   ];
   assert.equal(onlineCoursesWithSkill({ items: twoRunning }, 'writing', NOW).length, 1);
   assert.deepEqual(select(twoRunning), {
-    canRenew: true, renewOrderCode: null, renewCredits: null, nextStartsAt: null, nextCredits: null,
+    slug: null, canRenew: true, renewOrderCode: null, renewCredits: null, nextStartsAt: null, nextCredits: null,
   });
 
   const earlyRenew = [
@@ -123,6 +132,7 @@ test('two terms of the same course collapse to one; future term exposes nextStar
     }),
   ];
   assert.deepEqual(select(earlyRenew), {
+    slug: null,
     canRenew: false,
     renewOrderCode: null,
     renewCredits: null,
