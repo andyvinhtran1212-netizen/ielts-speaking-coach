@@ -263,6 +263,21 @@ describe('progress model (FR-077)', () => {
     assert.equal(result({ status: 'failed' }), 'Chưa có band');
   });
 
+  test('Writing (MOCK-WRITING-NO-MORE-GRADING-1): a released mock exam left the essay without feedback', () => {
+    const result = (...essays) => writingRow({ essays }).result;
+    const banded = { status: 'delivered', overall_band_score: 6.5 };
+    for (const status of ['pending', 'grading', 'graded', 'reviewed']) {
+      const mock = { status, mock_sitting_id: 'm1', delivered_at: null, grading_skipped: false };
+      assert.equal(result(mock), 'Chưa có band', status);
+      assert.equal(result(banded, mock), 'Band 6.5', status);
+      // Sent back before and being marked again; not released yet; an older server.
+      assert.equal(result({ ...mock, delivered_at: '2026-12-20T01:00:00Z' }), 'Đang chấm', status);
+      assert.equal(result({ ...mock, mock_sitting_id: null }), 'Đang chấm', status);
+      assert.equal(result({ status }), 'Đang chấm', status);
+    }
+    assert.equal(result({ status: 'pending', mock_sitting_id: null, grading_skipped: true }), 'Chưa có band');
+  });
+
   test('Writing (PROGRESS-WRITING-TASK-LABEL-1): aggregates latest band per Task 1 / Task 2 group', () => {
     // Both groups present with Task 1 submitted AFTER Task 2: Task 1 no longer hides Task 2.
     assert.deepEqual(
