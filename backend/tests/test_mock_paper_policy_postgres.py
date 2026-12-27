@@ -641,3 +641,92 @@ def test_programme_v2_explicit_admission_preserves_old_rpc_during_rollout(rollou
     assert query(f"SELECT attempt_purpose,paper_revision FROM {s}.listening_test_attempts WHERE id=$1",fresh)[0]['attempt_purpose']=='practice'
     assert len(query(f"SELECT * FROM {s}.mock_paper_attempt_snapshots WHERE attempt_id=$1",fresh))==1
     assert query(f"SELECT * FROM {s}.mock_paper_attempt_snapshots WHERE attempt_id=ANY($1::uuid[])",[legacy,phased])==[]
+
+
+def test_536_cross_ordered_catalog_reads_do_not_deadlock(rollout_probe):
+    """Mục 1185 · D-1545: catalog reads after 536 do not lock or deadlock."""
+    s = rollout_probe
+    mig_536 = (
+        Path(__file__).resolve().parents[1] / "migrations/536_paper_list_read_no_lock.sql"
+    ).read_text().replace("public.", s + ".").replace("search_path=public,", "search_path=" + s + ",")
+    query(mig_536)
+    p1 = paper(s, "reading", public=True)
+    p2 = paper(s, "reading", public=True)
+
+    async def _run():
+        before = await run("SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()")
+        start_deadlocks = before[0]["deadlocks"]
+
+        async def _reader(order):
+            conn = await asyncpg.connect(DB)
+            try:
+                for _ in range(10):
+                    await conn.fetch(
+                        f"SELECT id FROM {s}.reading_public_practice_catalog "
+                        f"WHERE id = ANY($1::uuid[]) ORDER BY array_position($1::uuid[], id)",
+                        order,
+                    )
+            finally:
+                await conn.close()
+
+        await asyncio.gather(_reader([p1, p2]), _reader([p2, p1]))
+        after = await run("SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()")
+        return start_deadlocks, after[0]["deadlocks"]
+
+    start_dl, end_dl = asyncio.run(_run())
+    assert end_dl == start_dl
+
+
+def test_536_admin_paper_lock_does_not_block_catalog_read_but_blocks_attempt_open(rollout_probe):
+    """Mục 1185 · D-1545: list returns immediately under admin lock; attempt open waits and is refused."""
+    s = rollout_probe
+    mig_536 = (
+        Path(__file__).resolve().parents[1] / "migrations/536_paper_list_read_no_lock.sql"
+    ).read_text().replace("public.", s + ".").replace("search_path=public,", "search_path=" + s + ",")
+    query(mig_536)
+    p = paper(s, "reading", public=True)
+    activate(s)
+
+    async def _run():
+        admin_conn = await asyncpg.connect(DB)
+        reader_conn = await asyncpg.connect(DB)
+        attempt_conn = await asyncpg.connect(DB)
+        try:
+            tx = admin_conn.transaction()
+            await tx.start()
+            await admin_conn.execute(f"SELECT {s}.fn_lock_mock_paper('reading', $1)", p)
+            await admin_conn.execute(f"UPDATE {s}.reading_tests SET is_public = FALSE WHERE id = $1", p)
+
+            # Catalog read returns immediately with prior committed visibility.
+            before_commit = await asyncio.wait_for(
+                reader_conn.fetch(f"SELECT id FROM {s}.reading_public_practice_catalog WHERE id = $1", p),
+                timeout=2.0,
+            )
+            assert [r["id"] for r in before_commit] == [p]
+
+            # Opening an attempt waits on the paper lock until admin commits, then is refused.
+            open_task = asyncio.create_task(
+                attempt_conn.fetchrow(
+                    f"SELECT {s}.fn_resolve_mock_paper_access('reading', $1, $2, 'practice') AS res",
+                    p,
+                    uuid4(),
+                )
+            )
+            await asyncio.sleep(0.15)
+            assert not open_task.done()
+            await tx.commit()
+
+            opened = await asyncio.wait_for(open_task, timeout=2.0)
+            payload = json.loads(opened["res"]) if isinstance(opened["res"], str) else opened["res"]
+            assert payload["allowed"] is False
+
+            after_commit = await reader_conn.fetch(
+                f"SELECT id FROM {s}.reading_public_practice_catalog WHERE id = $1", p
+            )
+            assert after_commit == []
+        finally:
+            await attempt_conn.close()
+            await reader_conn.close()
+            await admin_conn.close()
+
+    asyncio.run(_run())
