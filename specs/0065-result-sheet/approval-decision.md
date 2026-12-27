@@ -28,10 +28,16 @@ The coordinator relayed it to this thread, with the message copied verbatim by t
 
 `spec.md` before this change: sha256 `0eb30f3611e71d7dbeef411ba46bbe489301d53b10c1f59d080c37782414ca2c`; after: sha256 `bc4c0e5b167a8b11c04ed8338b6792440fe8124deecbdee171d72837f28b4e19`. The approval covers spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.
 
-## A mock essay that will not be marked any more says so (PROPOSED, waiting for Andy)
+## A mock essay that will not be marked any more says so (27/12/2026)
 
 Item MOCK-WRITING-NO-MORE-GRADING-1 (1181, D-1540). After a mock exam is released, an essay the admin chose not to mark, or one from a sitting marked for retest, kept saying "AI đang chấm bài, thường xong trong vài phút." with no end. One requirement changes, with one new scenario and the FR-052 row in `verification.md`:
 
 - FR-052: such an essay shows no steps. It says "Bài thi thử này chưa có phần chữa" and opens the mock result sheet. A mock essay that was returned and is being marked again keeps its steps, without the line about "Vừa có kết quả".
 
-**Not approved yet.** Andy's own words, their time and the source go here before a pull request is opened. `spec.md` before this change (item 1179): sha256 `bc4c0e5b167a8b11c04ed8338b6792440fe8124deecbdee171d72837f28b4e19`; after: sha256 `40bbb8cde46ced5cb323667cfec210b9ab64ecf563cc67fc1a69cf6a267f2d02`. The approval will cover spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.
+**State: APPROVED by the owner's direct reply.** Andy typed it in the project chat on 2026-12-27 at 14:25:33 UTC (21:25 Vietnam time), message `cmsg_01V3V4PemhJXRSRVmmsUbXUCCFLWWLH7xQArzi8pcjjJ4v`. The line for this item reads:
+
+> duyệt sửa spec 0065 FR-052: bài Writing của kỳ thi thử đã công bố mà chưa có phần chữa thì phiếu không ghi đang chấm hay đang duyệt, mà ghi "Bài thi thử này chưa có phần chữa" kèm nút mở phiếu kết quả thi thử
+
+The coordinator relayed it to this thread, with the message copied verbatim by the server. Details the message does not name, written by the item's design and review: the essay list and Tiến độ follow the same rule, and an essay returned before and being marked again keeps its steps.
+
+`spec.md` before this change (item 1179): sha256 `bc4c0e5b167a8b11c04ed8338b6792440fe8124deecbdee171d72837f28b4e19`; after: sha256 `40bbb8cde46ced5cb323667cfec210b9ab64ecf563cc67fc1a69cf6a267f2d02`. The approval covers spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.
