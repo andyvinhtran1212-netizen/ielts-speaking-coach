@@ -70,7 +70,7 @@ async def get_learner_overview(ref: str, authorization: str | None = Header(defa
         if person.student_id:
             try:
                 shared_work: Any = await asyncio.to_thread(
-                    learner_attention.class_work, [person.student_id], now,
+                    lambda: learner_attention.class_work([person.student_id], now, parallel=True),
                 )
                 shared_history: Any = learner_attention.history_from_class_work(shared_work, now)
             except Exception as exc:
