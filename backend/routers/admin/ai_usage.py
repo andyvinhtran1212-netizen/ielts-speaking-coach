@@ -5,6 +5,7 @@ package re-exports every name; tests patch ``routers.admin``, never this module
 (see __init__.py).
 """
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Response
 from database import supabase_admin
@@ -102,7 +103,8 @@ async def get_ai_usage(
 
     ledger_schema_legacy = False
     try:
-        logs, total_matching = _fetch_capped_with_count(
+        logs, total_matching = await asyncio.to_thread(
+            _fetch_capped_with_count,
             lambda: _usage_query(usage_columns),
             cap=capped_limit,
         )
@@ -111,7 +113,8 @@ async def get_ai_usage(
             logger.error("[admin] AI usage load failed: %s", exc, exc_info=True)
             raise HTTPException(500, "Lỗi khi tải AI usage. Vui lòng thử lại.") from None
         try:
-            logs, total_matching = _fetch_capped_with_count(
+            logs, total_matching = await asyncio.to_thread(
+                _fetch_capped_with_count,
                 lambda: _usage_query(legacy_usage_columns),
                 cap=capped_limit,
             )
@@ -159,7 +162,8 @@ async def get_ai_usage(
                 wq = wq.gte("created_at", cutoff)
             return wq
 
-        writing_rows, writing_source_total_rows = _fetch_capped_with_count(
+        writing_rows, writing_source_total_rows = await asyncio.to_thread(
+            _fetch_capped_with_count,
             _writing_query,
             cap=capped_limit,
         )
