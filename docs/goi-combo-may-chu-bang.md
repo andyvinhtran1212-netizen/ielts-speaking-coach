@@ -21,14 +21,14 @@ Chú thích chặng: 1 tạo/phát hành/mở (hoặc gán cửa sổ với `ret
 | Kỳ | Tổ hợp | Học viên | 1–6 | 7 (Chốt band) | 8 (Trả KQ) | 9 (Phiếu & LS) | 10 (Export) | Ghi chú / `file:dòng` |
 |---|---|---|---|---|---|---|---|---|
 | **K1** | L40 + R40 + W(T1, T2) | `full` | Đạt | Đạt | Đạt | Đạt | Đạt | `roster` thiếu `writing_labels` (chờ mục 1241) và `writing_pending` (chờ mục 1248) |
-| **K1** | L40 + R40 + W(T1, T2) | `absent_first` | Đạt | **Lỗi** | — | — | Đạt (sealed) | HTTP 400 `final_bands missing skill(s): listening` (`backend/services/mock_review_workflow.py:175–186`) |
+| **K1** | L40 + R40 + W(T1, T2) | `absent_first` | Đạt | **Đúng luật** | — | — | Đạt (sealed) | HTTP 400 `final_bands missing skill(s): listening` — em vắng ở phần đủ 40 câu nên thầy phải nhập band (`backend/services/mock_review_workflow.py:175–186`) |
 | **K1** | L40 + R40 + W(T1, T2) | `blank_last_writing` | Đạt | Đạt | Đạt | Đạt | Đạt | Thẻ cuối `state="missing"` |
 | **K1** | L40 + R40 + W(T1, T2) | `retest_flagged` | Đạt | Đạt | Đạt | Đạt | Đạt | Cờ thi lại kỹ năng đầu thành công |
 | **K2** | L10 + R40 + W(T1, T2) | `full` | Đạt | Đạt | Đạt | Đạt | Đạt | L10: `state="no_band"`, `score=8`, `max=10`, `overall=None` |
 | **K2** | L10 + R40 + W(T1, T2) | `absent_first` | Đạt | **Lỗi** | — | — | Đạt (sealed) | HTTP 400 `final_bands missing skill(s): listening` dù L10 vốn không có band (`mock_review_workflow.py:175–186`) |
 | **K2** | L10 + R40 + W(T1, T2) | `blank_last_writing` / `retest_flagged` | Đạt | Đạt | Đạt | Đạt | Đạt | `overall=None` |
 | **K3** | L40 + R13 + W(T1, T2) | `full` | Đạt | Đạt | Đạt | Đạt | Đạt | R13: `state="no_band"`, `score=11`, `max=13`, `overall=None` |
-| **K3** | L40 + R13 + W(T1, T2) | `absent_first` | Đạt | **Lỗi** | — | — | Đạt (sealed) | HTTP 400 `final_bands missing skill(s): listening` (`mock_review_workflow.py:175–186`) |
+| **K3** | L40 + R13 + W(T1, T2) | `absent_first` | Đạt | **Đúng luật** | — | — | Đạt (sealed) | HTTP 400 `final_bands missing skill(s): listening` — phần Nghe đủ 40 câu nên thầy phải nhập band (`mock_review_workflow.py:175–186`) |
 | **K3** | L40 + R13 + W(T1, T2) | `blank_last_writing` / `retest_flagged` | Đạt | Đạt | Đạt | Đạt | Đạt | `overall=None` |
 | **K4** | W(T2 ở ô 1) | `full` / `blank_last_writing` / `retest_flagged` | Đạt | Đạt | Đạt | Đạt | Đạt | Nhãn `["Task 2"]` |
 | **K4** | W(T2 ở ô 1) | `absent_first` | Từ chối đúng luật | — | — | — | — | HTTP 403 `Kỳ thi đã kết thúc` (`mock_exam_service.py:1354`) |
@@ -43,13 +43,13 @@ Chú thích chặng: 1 tạo/phát hành/mở (hoặc gán cửa sổ với `ret
 | **K9** | R13 + W(T1a) | `full` / `blank_last_writing` / `retest_flagged` | Đạt | Đạt | Đạt | Đạt | Đạt | R13 `no_band`, `overall=None`, nhãn `["Task 1"]` |
 | **K9** | R13 + W(T1a) | `absent_first` | Đạt | **Lỗi** | — | — | Đạt (sealed) | HTTP 400 `final_bands missing skill(s): reading` (`mock_review_workflow.py:175–186`) |
 | **K10** | L40 + R40 (không Viết) | `full` / `blank_last_writing` / `retest_flagged` | Đạt | Đạt | Đạt | Đạt | Đạt | Mở đúng `['listening', 'reading']`, `writing_tasks=[]` (cần cột `NULL` chuẩn Postgres) |
-| **K10** | L40 + R40 (không Viết) | `absent_first` | Đạt | **Lỗi** | — | — | Đạt (sealed) | HTTP 400 `final_bands missing skill(s): listening` (`mock_review_workflow.py:175–186`) |
+| **K10** | L40 + R40 (không Viết) | `absent_first` | Đạt | **Đúng luật** | — | — | Đạt (sealed) | HTTP 400 `final_bands missing skill(s): listening` — em vắng ở phần đủ 40 câu nên thầy phải nhập band (`mock_review_workflow.py:175–186`) |
 | **K11** | W(T1a, T2) | `full` / `blank_last_writing` / `retest_flagged` | Đạt | Đạt | Đạt | Đạt | Đạt | Nhãn `["Task 1", "Task 2"]` |
 | **K11** | W(T1a, T2) | `absent_first` | Từ chối đúng luật | — | — | — | — | HTTP 403 (`mock_exam_service.py:1354`) |
 | **K12** | W(T1g) | `full` / `blank_last_writing` / `retest_flagged` | Đạt | Đạt | Đạt | Đạt | Đạt | Nhãn `["Task 1"]` |
 | **K12** | W(T1g) | `absent_first` | Từ chối đúng luật | — | — | — | — | HTTP 403 (`mock_exam_service.py:1354`) |
 | **K13** | L40 + R40 + W(T1, T2) + Speaking | `full` / `blank_last_writing` / `retest_flagged` | Đạt | Đạt | Đạt | Đạt | Đạt | Đủ 4 kỹ năng; `POST /speaking` & `POST /speaking-assessment` `200`; `overall=6.5` (khi đủ) / `None` (khi Writing trống) |
-| **K13** | L40 + R40 + W(T1, T2) + Speaking | `absent_first` | Đạt | **Lỗi** | — | — | Đạt (sealed) | HTTP 400 `final_bands missing skill(s): listening` (`mock_review_workflow.py:175–186`) |
+| **K13** | L40 + R40 + W(T1, T2) + Speaking | `absent_first` | Đạt | **Đúng luật** | — | — | Đạt (sealed) | HTTP 400 `final_bands missing skill(s): listening` — em vắng ở phần đủ 40 câu nên thầy phải nhập band (`mock_review_workflow.py:175–186`) |
 
 ## Phần 2: `K1`–`K13` kiểu `retake`
 
@@ -57,19 +57,19 @@ Chú thích chặng: 1 tạo/phát hành/mở (hoặc gán cửa sổ với `ret
 
 | Kỳ | Tổ hợp | `full` / `blank_last_writing` / `retest_flagged` | `absent_first` (hết hạn) | `retake_missing_one` | Ghi chú / `file:dòng` |
 |---|---|---|---|---|---|
-| **K1** | L40 + R40 + W(T1, T2) | Đạt | **Lỗi** (chặng 7) | Đạt (`R, W`) | `absent_first`: HTTP 400 `final_bands missing skill(s): listening, reading` (`mock_review_workflow.py:175–186`) |
-| **K2** | L10 + R40 + W(T1, T2) | Đạt | **Lỗi** (chặng 7) | — | HTTP 400 `listening, reading` (`mock_review_workflow.py:175–186`) |
-| **K3** | L40 + R13 + W(T1, T2) | Đạt | **Lỗi** (chặng 7) | — | HTTP 400 `listening, reading` (`mock_review_workflow.py:175–186`) |
+| **K1** | L40 + R40 + W(T1, T2) | Đạt | **Đúng luật** (chặng 7) | Đạt (`R, W`) | `absent_first`: HTTP 400 `final_bands missing skill(s): listening, reading` — phần đủ 40 câu nên thầy phải nhập band (`mock_review_workflow.py:175–186`) |
+| **K2** | L10 + R40 + W(T1, T2) | Đạt | **Lỗi** (chặng 7) | — | HTTP 400 `listening, reading` — lỗi ở L10 đã sửa ở mục **1241** (`mock_review_workflow.py:175–186`) |
+| **K3** | L40 + R13 + W(T1, T2) | Đạt | **Đúng luật** (Nghe L40) / **Lỗi** (Đọc R13) | — | HTTP 400 `listening, reading` — Nghe L40 đúng luật thầy nhập band; ô Đọc ngắn R13 là lỗi đã sửa ở mục **1241** (`mock_review_workflow.py:175–186`) |
 | **K4** | W(T2 ở ô 1) | Đạt | Đạt | — | Writing trống được phép sau khi reaper thu bài |
 | **K5** | W(T2 ở ô 2) | Đạt | Đạt | — | Nt. |
 | **K6** | W(T1a, T1g) | Đạt | Đạt | — | Nhãn `["Task 1A", "Task 1B"]` |
 | **K7** | W(T2 ở ô 1, T1 ở ô 2) | Đạt | Đạt | — | Nhãn `["Task 2", "Task 1"]` |
-| **K8** | L10 + R13 + W(T2 ở ô 2) | Đạt | **Lỗi** (chặng 7) | Đạt (`R, W`) | `absent_first`: HTTP 400 `listening, reading` (`mock_review_workflow.py:175–186`) |
-| **K9** | R13 + W(T1a) | Đạt | **Lỗi** (chặng 7) | — | HTTP 400 `reading` (`mock_review_workflow.py:175–186`) |
-| **K10** | L40 + R40 (không Viết) | Đạt | **Lỗi** (chặng 7) | — | HTTP 400 `listening, reading` (`mock_review_workflow.py:175–186`) |
+| **K8** | L10 + R13 + W(T2 ở ô 2) | Đạt | **Lỗi** (chặng 7) | Đạt (`R, W`) | `absent_first`: HTTP 400 `listening, reading` — lỗi đã sửa ở mục **1241** (`mock_review_workflow.py:175–186`) |
+| **K9** | R13 + W(T1a) | Đạt | **Lỗi** (chặng 7) | — | HTTP 400 `reading` — lỗi đã sửa ở mục **1241** (`mock_review_workflow.py:175–186`) |
+| **K10** | L40 + R40 (không Viết) | Đạt | **Đúng luật** (chặng 7) | — | HTTP 400 `listening, reading` — phần đủ 40 câu nên thầy phải nhập band (`mock_review_workflow.py:175–186`) |
 | **K11** | W(T1a, T2) | Đạt | Đạt | — | Writing trống được phép sau khi reaper thu bài |
 | **K12** | W(T1g) | Đạt | Đạt | — | Nt. |
-| **K13** | L40 + R40 + W + Speaking | Đạt (bỏ qua Speaking) | **Lỗi** (chặng 7) | — | `retake` bỏ qua Speaking (`mock_exam_service.py:954`); `absent_first` HTTP 400 `listening, reading` |
+| **K13** | L40 + R40 + W + Speaking | Đạt (bỏ qua Speaking) | **Đúng luật** (chặng 7) | — | `retake` bỏ qua Speaking (`mock_exam_service.py:954`); `absent_first` HTTP 400 `listening, reading` — phần đủ 40 câu nên thầy phải nhập band |
 
 ### Kiểm tra quy tắc gán kỹ năng ở `retake`
 
@@ -95,18 +95,18 @@ Chú thích chặng: 1 tạo/phát hành/mở (hoặc gán cửa sổ với `ret
 |---|---|---|
 | `backend/services/mock_exam_service.py:2097–2099` | Chưa có luật | Khi đề ngắn có `answered=0`, Listening trả `state="no_band"` (thiếu `and answered`) trong khi Reading trả `state="no_answers"`. Khi `answered > 0`, cả hai đều trả `no_band` đúng. |
 | `backend/services/mock_exam_service.py:6307` | Đạt | `sum(int((ws.get(t) or {}).get("word_count") or 0) for t in ("task1", "task2"))` an toàn khi chỉ có 1 task. |
-| `backend/services/mock_correction_service.py:480` | Chưa có luật | Đòi đúng 40 explanation objects (theo yêu cầu 1258, không ghi Lỗi, không sửa). |
-| `backend/services/mock_correction_service.py:973` | Chưa có luật | Đòi đúng 40 explanation objects (không ghi Lỗi, không sửa). |
-| `backend/services/exam_content_service.py:270` | Chưa có luật | Đánh dấu `incomplete` nếu `total != 40` (không ghi Lỗi, không sửa). |
+| `backend/services/mock_correction_service.py:480` | **Đúng dự kiến** | Đòi đúng 40 explanation objects (theo thư `0960` / `1010`). |
+| `backend/services/mock_correction_service.py:973` | **Đúng dự kiến** | Đòi đúng 40 explanation objects (theo thư `0960` / `1010`). |
+| `backend/services/exam_content_service.py:270` | **Đúng dự kiến** | Đánh dấu `incomplete` nếu `total != 40` (theo thư `0960` / `1010`). |
 | `backend/services/exam_content_service.py:114` | Đạt | Phân nhánh đúng `test_type == "mini"` (1–3 passage) vs `full` (3 passage, 40 câu). |
 | `backend/routers/mock_exams.py:534` | Đạt | Chỉ log cảnh báo khi `writing_tasks_set` rỗng ở kỳ có Writing; kỳ K10 không bị ảnh hưởng. |
 
 ## Phát hiện tổng hợp (Đợt 1 + Đợt 2) cần Xưởng xử lý / quyết định
 
-1. **Lỗi (`mock_review_workflow.py:175–186`):** `_unconvertible_skills()` bỏ qua kỹ năng có `attempt_id=None`, nên:
-   - Ở `sequential`: `absent_first` vào sau lúc thu phần đầu (`K1, K2, K3, K8, K9, K10, K13`) bị **HTTP 400 `final_bands missing skill(s): listening` / `reading`**.
-   - Ở `retake`: `absent_first` hết hạn cửa sổ được reaper thu (`K1, K2, K3, K8, K9, K10, K13`) bị **HTTP 400 `final_bands missing skill(s): listening, reading` / `reading`**.
-   - Trong khi Writing-only (`K4–K7, K11, K12`) chốt được bình thường vì `_writing_band_derivable()` cho để trống. Cần luật phân biệt "vắng phần thi đã thu/hết hạn" với "mất liên kết dữ liệu".
+1. **Phân loại `absent_first` (`mock_review_workflow.py:175–186`):**
+   - **Đúng luật (thầy phải nhập band):** em vắng ở phần đủ 40 câu (`K1, K10, K13`, và phần Nghe L40 của `K3`).
+   - **Lỗi (mục `1241` đã sửa):** chỉ `K2, K8, K9` và ô Đọc ngắn `R13` của `K3` ở `retake` (vốn là đề ngắn không có band).
+   - Ở Writing-only (`K4–K7, K11, K12`), chốt được bình thường vì `_writing_band_derivable()` cho để trống.
 2. **Chờ mục đã có:** `GET /admin/mock-exams/{id}/roster` trên `3d5e2e235` chưa trả `writing_labels` (chờ **1241**) và chưa trả `writing_pending` (chờ **1248**).
 3. **Chưa có luật (`mock_exam_service.py:2097–2099`):** xác nhận trạng thái hiển thị cho đề ngắn nộp giấy trắng (`answered=0`): `no_band` hay `no_answers`.
 4. **Chưa có luật (`mock_exam_assignment_service.py:68–84`):** xác nhận có cần chặn gán `"writing"` trên kỳ `retake` không có prompt Writing (`K10`) hay giữ hành vi hiện tại (`"(Không có đề Task N)"`).
