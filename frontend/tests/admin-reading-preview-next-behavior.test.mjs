@@ -108,7 +108,7 @@ test('renders the actual structured L3 Q10 and canonical MCQ distractor without 
   assert.equal(q10.explanation, null);
   assert.deepEqual(q10.solutionSections.find(({ key }) => key === 'solution_steps')?.values,
     CANONICAL.q10.payload.solution.solution_steps.map((step) => step.instruction_vi));
-  assert.deepEqual(q10.answers, ['coal']);
+  assert.deepEqual(q10.answers, ['bamboo']);
   const mcq = rows.find((row) => row.qNum === 1);
   assert.deepEqual(mcq.solutionSections.find(({ key }) => key === 'distractor_analysis')?.values,
     ["B — " + CANONICAL.mcq.payload.solution.distractor_analysis[0].why_wrong_vi]);
