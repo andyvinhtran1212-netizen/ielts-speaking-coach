@@ -43,6 +43,10 @@ test('button: offline changes the label; then submitting, read-only, saving, not
   assert.deepEqual(submitButtonState({ online: false, unsaved: 2, strings: EN }), { label: 'Waiting for connection', disabled: true, reason: 'Waiting for connection', why: 'offline' });
   assert.equal(submitButtonState({ online: true, submitting: true, strings: EN }).why, 'submitting');
   assert.equal(submitButtonState({ online: true, readOnly: true, strings: EN }).why, 'read_only');
+  assert.deepEqual(submitButtonState({ online: true, readOnly: true, opening: 'quiet', strings: EN }), { label: 'Submit test', disabled: true, reason: null, why: 'opening' });
+  assert.equal(submitButtonState({ online: true, readOnly: true, opening: 'long', strings: VI }).reason, 'Đang mở bài…');
+  assert.equal(submitButtonState({ online: false, opening: 'quiet', strings: EN }).why, 'offline');
+  assert.equal(submitButtonState({ online: true, submitting: true, opening: 'quiet', strings: EN }).why, 'submitting');
   assert.equal(submitButtonState({ online: true, unsaved: 1, strings: EN }).reason, 'Saving your answers…');
   assert.deepEqual(submitButtonState({ online: true, unsaved: 1, notSaved: 'retrying', strings: EN }), { label: 'Submit test', disabled: true, reason: 'Answers not saved yet', why: 'not_saved' });
   assert.equal(submitButtonState({ online: true, unsaved: 1, notSaved: 'failed', strings: EN }).reason, 'Answers not saved. Press Retry.');

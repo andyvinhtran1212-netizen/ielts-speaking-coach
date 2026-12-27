@@ -75,6 +75,7 @@ export const EXAM_ROOM_STRINGS_VI = Object.freeze({
   submitNotSaved: 'Bài chưa lưu xong',
   submitSaveFailed: 'Bài chưa lưu được. Hãy bấm Thử lưu lại.',
   submitBusySubmitting: 'Đang nộp…',
+  submitOpening: 'Đang mở bài…',
   submitReadOnly: 'Bài này đang mở ở tab khác',
 
   /** @param {string | null} t */
