@@ -352,6 +352,40 @@ def test_case3_close_job_raises_never_requeues_or_fails_essay():
     assert ai_calls == ["ai"]
 
 
+def test_instructor_review_row_fails_once_then_reaper_creates_it_and_closes():
+    from services import instructor_workflow
+
+    db = _MemDB(_seed(review_mode="teacher_review", grading_tier="instructor"))
+    eid = db.tables["writing_essays"][0]["id"]
+    jid = db.tables["writing_jobs"][0]["id"]
+    ai_calls: list[str] = []
+    review_calls: list[str] = []
+
+    def create_review(essay_id):
+        review_calls.append(str(essay_id))
+        if len(review_calls) == 1:
+            raise RuntimeError("transient review insert error")
+
+    ps = _patches(
+        db, _fake_grader(ai_calls, tier="instructor"),
+        commit_fn=lambda *_: "committed",
+        deliver_fn=lambda _eid: pytest.fail("a teacher-reviewed essay must not be delivered here"),
+    ) + (patch.object(instructor_workflow, "create_review", side_effect=create_review),)
+    with patch.object(essay_service, "_handle_grade_failure", new=AsyncMock()) as fail_handler:
+        _run_with_patches(ps, essay_service._bg_grade_essay(eid, jid, cas_queued=True))
+        fail_handler.assert_not_called()
+
+    assert review_calls == [eid]
+    assert db.tables["writing_essays"][0]["status"] == "graded"
+    assert db.tables["writing_jobs"][0]["status"] == "running"
+
+    now = _expire_job(db)
+    _run_with_patches(ps, essay_service.reap_stuck_grading_jobs(now=now))
+    assert review_calls == [eid, eid]
+    assert db.tables["writing_jobs"][0]["status"] == "completed"
+    assert ai_calls == ["ai"]
+
+
 def test_case4_and_step1_network_error():
     # Case 4: lost ownership before settle -> no commit, no deliver, no assign sync.
     db = _MemDB(_seed())
