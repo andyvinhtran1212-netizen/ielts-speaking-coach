@@ -240,7 +240,7 @@ def test_make_reading_live_measure_fn_runs_full_loop_end_to_end(tmp_path: Path) 
 
     fake_baseline = tmp_path / "fake-baseline.md"
     fake_baseline.write_text(
-        "| 3 | `POST /api/listening/tests/{test_id}/attempts` | 1 | Từ chối sạch |\n",
+        "| `POST /api/listening/tests/{test_id}/attempts` | 1 | `reading_tests` | Từ chối sạch |\n",
         encoding="utf-8",
     )
     out_file = tmp_path / "reading-e2e.md"
@@ -541,3 +541,43 @@ def test_fake_baseline_matching_is_line_scoped(tmp_path: Path) -> None:
     assert rc == 1
     assert milestones.fake_clean_reject_matches_real is None
     assert "khong_tim_thay" in milestones.notes["fake_clean_reject_matches_real"]
+
+
+LISTENING_START = "POST /api/listening/tests/{test_id}/attempts"
+
+
+def test_fake_milestone_compares_the_same_table_and_keeps_a_disagreement() -> None:
+    fake = [[LISTENING_START, "page", "2", "users", "Từ chối sạch"],
+            [LISTENING_START, "page", "3", "listening_tests", "Từ chối sạch"]]
+    clean = r1216.LABEL_CLEAN_REJECT
+    # The sign-in read is refused on every route: it is not evidence.
+    assert r1216.match_fake_clean_reject(fake, {(LISTENING_START, "users"): [clean]}) is None
+    assert r1216.match_fake_clean_reject(fake, {(LISTENING_START, "listening_tests"): [clean]}) == (
+        LISTENING_START, "listening_tests", clean)
+    worse = {(LISTENING_START, "listening_tests"): [clean, r1216.LABEL_WRONG_WRITE_OK]}
+    assert r1216.match_fake_clean_reject(fake, worse)[2] == r1216.LABEL_WRONG_WRITE_OK
+
+
+def test_reading_milestone_is_filled_from_the_table_measured_without_the_fix(tmp_path: Path) -> None:
+    def _skip(_spec, _cfg, _idx):
+        return {"status": "unmeasured", "reason": "skip", "read_sequence": []}
+
+    def _milestone(label: str):
+        table = tmp_path / "without-1191.md"
+        table.write_text(
+            f"| 2 | `{r1216.READING_SUBMIT_ROUTE}` | 1 | Từ chối sạch |\n"
+            f"| 2 | `{r1216.READING_SUBMIT_ROUTE}` | 7 | {label} |\n"
+            f"| 5 | `POST /api/other` | 7 | Kẹt |\n", encoding="utf-8")
+        cfg = r1216.RealDbConfig.from_env(_base_env(
+            REAL_DB_OUTPUT_PATH=str(tmp_path / "out.md"), REAL_DB_BASELINE_NO_1191_TABLE=str(table)))
+        return r1216.run_real_db_suite(cfg, measure_fn=_skip)[1]
+
+    assert _milestone("Ghi sai mà báo xong").without_1191_reading_red is True
+    assert _milestone("Đạt").without_1191_reading_red is False
+
+
+def test_measurement_run_overrides_real_provider_keys() -> None:
+    env = {"ANTHROPIC_API_KEY": "real", "GEMINI_API_KEY": "real", "HTTPS_PROXY": "http://proxy:3128"}
+    r1216.m1194.block_outbound_calls(env)
+    assert "real" not in env.values()
+    assert env["HTTPS_PROXY"] == env["grpc_proxy"] == "http://127.0.0.1:9"

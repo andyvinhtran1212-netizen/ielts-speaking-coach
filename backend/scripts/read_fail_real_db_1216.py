@@ -167,7 +167,7 @@ class RealDbConfig:
     plog_path: Path
     output_path: Path = DEFAULT_OUTPUT_PATH
     private_cases_path: Path = DEFAULT_PRIVATE_CASES_PATH
-    baseline_no_1191_workdir: Path | None = None
+    baseline_no_1191_table: Path | None = None
     fake_db_baseline_table: Path | None = None
 
     @classmethod
@@ -200,7 +200,7 @@ class RealDbConfig:
         plog_path = Path(e.get("REAL_DB_PLOG_PATH", "/tmp/pgrst_1216.log"))
         output_path = Path(e.get("REAL_DB_OUTPUT_PATH", str(DEFAULT_OUTPUT_PATH)))
         private_cases_path = Path(e.get("REAL_DB_PRIVATE_CASES_PATH", str(DEFAULT_PRIVATE_CASES_PATH)))
-        no_1191 = Path(e["REAL_DB_BASELINE_NO_1191_WORKDIR"]) if e.get("REAL_DB_BASELINE_NO_1191_WORKDIR") else None
+        no_1191 = Path(e["REAL_DB_BASELINE_NO_1191_TABLE"]) if e.get("REAL_DB_BASELINE_NO_1191_TABLE") else None
         fake_tbl = Path(e["REAL_DB_FAKE_BASELINE_TABLE"]) if e.get("REAL_DB_FAKE_BASELINE_TABLE") else None
         return cls(
             pg_url=pg_url,
@@ -216,7 +216,7 @@ class RealDbConfig:
             plog_path=plog_path,
             output_path=output_path,
             private_cases_path=private_cases_path,
-            baseline_no_1191_workdir=no_1191,
+            baseline_no_1191_table=no_1191,
             fake_db_baseline_table=fake_tbl,
         )
 
@@ -674,7 +674,7 @@ def verify_milestones(
     if reading_labels_without_1191 is not None:
         no_1191_red = any(lbl in m1194.ERROR_LABELS for lbl in reading_labels_without_1191)
     else:
-        merged_notes.setdefault("without_1191_reading_red", "chua_co_REAL_DB_BASELINE_NO_1191_WORKDIR")
+        merged_notes.setdefault("without_1191_reading_red", "chua_co_REAL_DB_BASELINE_NO_1191_TABLE")
     fake_match: bool | None = None
     if fake_clean_reject_route_label is not None:
         fake_match = fake_clean_reject_route_label == LABEL_CLEAN_REJECT
@@ -722,6 +722,39 @@ class RealDbRow:
     fault_diff: str
     replay_diff: str
     label: str
+
+
+READING_SUBMIT_ROUTE = "POST /api/reading/test/attempts/{attempt_id}/submit"
+# Read by the sign-in guard on every route, so a match there proves nothing about the route.
+GUARD_TABLES = frozenset({"users", "runtime_flags", "account_deletion_requests"})
+
+
+def _table_cells(path: Path) -> list[list[str]]:
+    """Cells of every data row of a measurement table; a missing file is an error."""
+    return [
+        [cell.strip().strip("`*") for cell in line.strip().strip("|").split(" | ")]
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.startswith("| ")
+    ]
+
+
+def match_fake_clean_reject(
+    fake_rows: Sequence[Sequence[str]],
+    real_labels: Mapping[tuple[str, str], Sequence[str]],
+) -> tuple[str, str, str] | None:
+    """First read that the fake store calls a clean reject and Postgres measured too.
+
+    The same route and the same table are compared. Read numbers cannot be: the two
+    drivers sign in differently, so they count different reads. Any other label on
+    Postgres for that table wins, so a disagreement is never hidden.
+    """
+    for cells in fake_rows:
+        if cells[-1] != LABEL_CLEAN_REJECT:
+            continue
+        for (route_name, table), labels in real_labels.items():
+            if route_name in cells and table in cells and table not in GUARD_TABLES:
+                return route_name, table, next((x for x in labels if x != LABEL_CLEAN_REJECT), LABEL_CLEAN_REJECT)
+    return None
 
 
 def render_real_db_table(
@@ -813,6 +846,9 @@ SEED_LISTENING_CONTENT_ID = "92222222-2222-4222-8222-222222222222"
 SEED_LISTENING_EXERCISE_ID = "93333333-3333-4333-8333-333333333333"
 SEED_LISTENING_ATTEMPT_ID = "94444444-4444-4444-8444-444444444444"
 
+# As for Reading, "other4" is accepted for question 4 only through
+# ``web_explanation_objects``: a swallowed failure of that read lowers the score.
+# The start route answers 422 without a full-audio path on the test row.
 # Constraints verified from migrations:
 # - listening_tests: test_id (NOT NULL UNIQUE active), title (NOT NULL),
 #   test_type (NOT NULL mig 157, CHECK in full/mini/drill/practice), status, is_public (mig 258).
@@ -821,8 +857,10 @@ SEED_LISTENING_ATTEMPT_ID = "94444444-4444-4444-8444-444444444444"
 #   test_id/section_num(1..4) (mig 066).
 # - listening_exercises: content_id (NOT NULL FK), exercise_type (CHECK allows 'mini_test'), payload (JSONB), status.
 LISTENING_SEED_SQL = f"""
-INSERT INTO listening_tests (id, test_id, title, test_type, status, is_public)
-VALUES ('{SEED_LISTENING_TEST_UUID}', '{SEED_LISTENING_TEST_CODE}', 'Seed Listening 1216', 'full', 'published', true);
+INSERT INTO listening_tests (id, test_id, title, test_type, status, is_public,
+  full_audio_storage_path, full_audio_duration_seconds)
+VALUES ('{SEED_LISTENING_TEST_UUID}', '{SEED_LISTENING_TEST_CODE}', 'Seed Listening 1216', 'full', 'published', true,
+  'seed/listening-1216-full.mp3', 60);
 INSERT INTO listening_content (
   id, test_id, section_num, source_type,
   audio_storage_path, audio_duration_seconds, audio_size_bytes,
@@ -841,10 +879,18 @@ VALUES (
        {{"q_num": 1, "answer": "word1", "alternatives": []}},
        {{"q_num": 2, "answer": "word2", "alternatives": []}},
        {{"q_num": 3, "answer": "word3", "alternatives": []}},
-       {{"q_num": 4, "answer": "word4", "alternatives": ["other4"]}}
+       {{"q_num": 4, "answer": "word4", "alternatives": []}}
      ]}}'::jsonb,
   1, 'published'
 );
+INSERT INTO web_explanation_objects (id, object_id, content_version, source_test_key, skill, book_number, test_number,
+  question_number, listening_test_id, payload, source_hash, audit_verdict, rights_status, editorial_status,
+  serving_status, is_current)
+VALUES ('95555555-5555-4555-8555-555555555555', 'cambridge-13-test-1-listening-q04', 'seed-v1', 'seed', 'listening', 13, 1, 4,
+  '{SEED_LISTENING_TEST_UUID}',
+  '{{"audit": {{"release_adjudication": {{"override_version": "cambridge-release-overrides/1.0"}}}},
+     "item": {{"answer": {{"canonical": "word4", "accepted_forms": ["word4", "other4"]}}}}}}'::jsonb,
+  'seed', 'PASS', 'seed', 'seed', 'seed', true);
 """
 
 # Constraints verified from migrations:
@@ -856,7 +902,7 @@ INSERT INTO listening_test_attempts (
 )
 VALUES (
   '{SEED_LISTENING_ATTEMPT_ID}', '{SEED_LISTENING_TEST_UUID}', '{SEED_USER_ID}', 'in_progress',
-  '[{{"q_num": 1, "user_answer": "word1"}}, {{"q_num": 2, "user_answer": "word2"}}]'::jsonb,
+  '[{{"q_num": 1, "user_answer": "word1"}}, {{"q_num": 2, "user_answer": "word2"}}, {{"q_num": 4, "user_answer": "other4"}}]'::jsonb,
   now(), now() + interval '1 hour', 'practice'
 );
 """
@@ -1109,6 +1155,7 @@ def run_real_db_suite(
     run2_labels: dict[tuple[str, int], str] = {}
     reading_no_1191_labels: list[str] = []
     fake_clean_reject_label: str | None = None
+    real_table_labels: dict[tuple[str, str], list[str]] = {}
 
     def _default_pg_available() -> bool:
         try:
@@ -1249,6 +1296,8 @@ def run_real_db_suite(
                 followup_snap=obs2.get("followup_snap"),
             )
             run1_labels[(route_key, ridx)] = lbl1
+            table = str(clean1["read_sequence"][ridx - 1]).split(" ", 1)[-1].strip("/")
+            real_table_labels.setdefault((route_key, table), []).append(lbl1)
             run2_labels[(route_key, ridx)] = lbl2
             if spec.path == "/api/reading/test/attempts/{attempt_id}/submit" and obs1.get("without_1191"):
                 reading_no_1191_labels.append(lbl1)
@@ -1269,28 +1318,25 @@ def run_real_db_suite(
                 label=lbl1,
             ))
 
-    # Auto-populate milestone 2 from fake-DB baseline table when provided (0500 §5).
+    # Milestones 1 and 2 compare this run with two tables measured beforehand.
     milestone_notes: dict[str, str] = {}
-    if fake_clean_reject_label is None and cfg.fake_db_baseline_table and cfg.fake_db_baseline_table.exists():
-        baseline_lines = cfg.fake_db_baseline_table.read_text(encoding="utf-8").splitlines()
-        for r in rows:
-            if r.label == LABEL_UNMEASURED:
-                continue
-            if any(r.path in line and LABEL_CLEAN_REJECT in line for line in baseline_lines):
-                fake_clean_reject_label = r.label
-                milestone_notes["fake_clean_reject_matches_real"] = (
-                    f"doi_chieu_bang_kho_gia:{r.method} {r.path}"
-                )
-                break
-        if fake_clean_reject_label is None:
+    if fake_clean_reject_label is None and cfg.fake_db_baseline_table is not None:
+        found = match_fake_clean_reject(_table_cells(cfg.fake_db_baseline_table), real_table_labels)
+        if found is None:
             milestone_notes["fake_clean_reject_matches_real"] = (
-                "khong_tim_thay_duong_da_do_co_nhan_Tu_choi_sach_trong_bang_kho_gia"
+                "khong_tim_thay_luot_doc_Tu_choi_sach_chung_voi_bang_kho_gia"
             )
-    elif fake_clean_reject_label is None:
-        milestone_notes["fake_clean_reject_matches_real"] = "chua_co_REAL_DB_FAKE_BASELINE_TABLE"
-    if not reading_no_1191_labels and cfg.baseline_no_1191_workdir is not None:
+        else:
+            route_name, table, fake_clean_reject_label = found
+            milestone_notes["fake_clean_reject_matches_real"] = f"doi_chieu_bang_kho_gia:{route_name} {table}"
+    if not reading_no_1191_labels and cfg.baseline_no_1191_table is not None:
+        reading_no_1191_labels = [
+            cells[-1] for cells in _table_cells(cfg.baseline_no_1191_table)
+            if READING_SUBMIT_ROUTE in cells and cells[-1] != LABEL_UNMEASURED
+        ]
         milestone_notes["without_1191_reading_red"] = (
-            "co_REAL_DB_BASELINE_NO_1191_WORKDIR_can_chay_luot_nen_khong_1191"
+            f"bang_nen_khong_1191:{len(reading_no_1191_labels)}_luot_doc"
+            if reading_no_1191_labels else "bang_nen_khong_1191_khong_co_dong_nop_Reading"
         )
 
     milestones = verify_milestones(
