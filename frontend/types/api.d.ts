@@ -16214,6 +16214,8 @@ export interface components {
             cancel_note?: string | null;
             /** Cancelled At */
             cancelled_at?: string | null;
+            /** Entitlement Starts At */
+            entitlement_starts_at?: string | null;
             /** Entitlement Expires At */
             entitlement_expires_at?: string | null;
             /** Credits Granted */
@@ -19489,6 +19491,8 @@ export interface components {
             course_code: string;
             /** Product Slug */
             product_slug?: string | null;
+            /** Product Slugs */
+            product_slugs?: string[];
             /** Title */
             title: string;
             /**
@@ -19498,6 +19502,8 @@ export interface components {
             state: "active" | "expired";
             /** Days Left */
             days_left?: number | null;
+            /** Starts At */
+            starts_at?: string | null;
             /** Expires At */
             expires_at?: string | null;
             /**
@@ -19510,6 +19516,10 @@ export interface components {
             progress?: components["schemas"]["CourseProgress"] | null;
             /** Credits Left */
             credits_left?: number | null;
+            /** Next Starts At */
+            next_starts_at?: string | null;
+            /** Next Credits */
+            next_credits?: number | null;
         };
         /** CourseOtherProduct */
         CourseOtherProduct: {
