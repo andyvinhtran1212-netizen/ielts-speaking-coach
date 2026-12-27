@@ -31,6 +31,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi.testclient import TestClient
+from explanation_rows_fake import paper_without_explanations  # noqa: F401
 
 
 def _client() -> TestClient:

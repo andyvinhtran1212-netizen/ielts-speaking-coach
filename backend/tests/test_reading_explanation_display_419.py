@@ -25,6 +25,7 @@ from tests.test_reading_review import (
     _TEST_ROW,
     _db,
 )
+from explanation_rows_fake import paper_without_explanations  # noqa: F401
 
 # /reading/vocab/the-olympic-games question 6 on staging (Thanh tra, 21/12).
 OLYMPIC_Q6 = (

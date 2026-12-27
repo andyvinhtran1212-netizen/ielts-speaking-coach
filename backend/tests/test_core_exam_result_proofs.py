@@ -14,6 +14,7 @@ from services import core_exam_result_proofs as proofs, core_attempt_observation
 from services.core_operation_correlation import operation_hint_scope
 from services.core_attempt_evidence import ReceiptStatus
 from test_migration_243_core_exam_proofs import metadata
+from explanation_rows_fake import paper_without_explanations  # noqa: F401
 
 
 class DB:

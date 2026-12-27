@@ -419,6 +419,13 @@ def load_explanation_rows_with_retry(
     raise last_exc
 
 
+# Used when a submit could not read its policy. Both players take a bare
+# "received" body for a sealed mock and leave the page, and a body with no score
+# is drawn as 0/0; the confidence step is a screen they already have, and it
+# withholds the result the same way.
+STRICTEST_POLICY = {"mode": "unavailable", "capture_required": True}
+
+
 def load_policy_with_retry(
     skill: str,
     attempt: dict,

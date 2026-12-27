@@ -212,6 +212,18 @@ def test_reading_reads_explanations_once_and_zero_reads_after_finalize(monkeypat
     assert all(op != "select" for op, _tbl in db.log[upd_idx + 1 :])
 
 
+def test_sealed_reading_submit_keeps_its_receipt_and_reads_nothing_after_finalize(monkeypatch):
+    db = _FakeDB(_reading_seed(sitting_id="sit-1"))
+    _reading_patch(monkeypatch, db)
+
+    out = rs._submit_reading_test_attempt_sync("a1", rs._SubmitRequest(answers=[]), {"id": "u1"}, None)
+    assert out["received"] is True and out["sealed"] is True and out["sitting_id"] == "sit-1"
+    assert out["post_test_capture_required"] is True
+    assert "score" not in out and "per_question" not in out
+    upd_idx = next(i for i, (op, tbl) in enumerate(db.log) if op == "update" and tbl == "reading_test_attempts")
+    assert all(op != "select" for op, _tbl in db.log[upd_idx + 1 :])
+
+
 @pytest.mark.parametrize("fail_attempts", [(1,), (1, 2)])
 def test_reading_retries_transient_explanation_read_and_matches_clean_run(monkeypatch, fail_attempts):
     sleeps: list[float] = []
@@ -275,14 +287,16 @@ def test_reading_with_snapshot_submits_even_when_explanation_reads_fail_and_neve
 def test_reading_policy_and_seal_failure_still_submit_withheld(monkeypatch):
     monkeypatch.setattr(time, "sleep", lambda _s: None)
     # Policy fails all 3 times
-    db1 = _FakeDB(_reading_seed(), fail_selects={
-        ("reading_tests", 2), ("reading_tests", 3), ("reading_tests", 4),
-    })
+    # Read 1 is the paper row; every policy read fails, before and after the write.
+    db1 = _FakeDB(_reading_seed(), fail_selects={("reading_tests", n) for n in range(2, 10)})
     _reading_patch(monkeypatch, db1)
     out1 = rs._submit_reading_test_attempt_sync("a1", rs._SubmitRequest(answers=[]), {"id": "u1"}, None)
     assert db1.data["reading_test_attempts"][0]["status"] == "submitted"
     assert db1.data["reading_test_attempts"][0]["score"] == 1
-    assert out1["received"] is True and out1["result_withheld"] is True
+    assert out1["result_withheld"] is True
+    # The player draws any body without the confidence step as a 0/0 result.
+    assert out1["attempt_id"] == "a1" and out1["post_test_capture_required"] is True
+    assert out1["question_states"] == [{"question_number": 1, "blank": False}]
     assert "score" not in out1 and "per_question" not in out1 and "band_estimate" not in out1
 
     # Seal lookup fails all 3 times on sitting_id attempt
@@ -392,7 +406,9 @@ def test_listening_reads_once_retries_and_withholds_on_policy_failure(monkeypatc
     monkeypatch.setattr(mcs, "supabase_admin", db_pol)
     out_pol = asyncio.run(lis.submit_listening_test_attempt("la1", authorization="Bearer tok"))
     assert db_pol.data["listening_test_attempts"][0]["status"] == "submitted"
-    assert out_pol["received"] is True and out_pol["result_withheld"] is True
+    assert out_pol["result_withheld"] is True
+    assert out_pol["attempt_id"] == "la1" and out_pol["post_test_capture_required"] is True
+    assert [row["question_number"] for row in out_pol["question_states"]] == [1]
     assert "score" not in out_pol and "per_question" not in out_pol
 
     # All 3 explanation reads fail (no snapshot) -> 503, zero writes

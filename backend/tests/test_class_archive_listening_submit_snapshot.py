@@ -26,6 +26,7 @@ from fastapi import HTTPException
 from routers import listening
 from services import class_archive_service as archive
 from services import mock_correction_service, mock_paper_policy
+from explanation_rows_fake import paper_without_explanations  # noqa: F401
 
 ACTIVE = {"id": "c1", "is_active": True, "archived_at": None}
 GRADED_ROWS = [{"payload": {"template_kind": "gap_fill", "answers": [
@@ -134,7 +135,7 @@ def _wire(monkeypatch, db, policy):
                         lambda *_a, **_k: {"marking_rows": copy.deepcopy(rows)})
     monkeypatch.setattr(mock_paper_policy, "frozen_answer_key", lambda *_a, **_k: None)
     monkeypatch.setattr(mock_correction_service, "apply_scoring_overrides",
-                        lambda _s, _t, key: key)
+                        lambda _s, _t, key, **_k: key)
     monkeypatch.setattr(mock_correction_service, "finalize_item_observations",
                         lambda *_a, **_k: None)
     monkeypatch.setattr(mock_correction_service, "capture_required_envelope",

@@ -19,6 +19,7 @@ from services import core_attempt_observation as obs
 from services import core_operation_correlation as correlation
 from services import listening_test_grader as grader
 from services.core_attempt_evidence import EvidenceEvent, ReceiptStatus
+from explanation_rows_fake import paper_without_explanations  # noqa: F401
 
 
 def setup(monkeypatch, *, enabled=True):

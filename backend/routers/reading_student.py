@@ -1946,20 +1946,12 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
                 receipt.update(capture)
             return receipt
 
-    if policy_unavailable:
-        return {
-            "attempt_id": attempt_id,
-            "received": True,
-            "result_withheld": True,
-            "performance_finalized": performance_finalized,
-        }
-
     capture = mock_correction_service.capture_required_envelope(
         "reading",
         submitted_attempt,
         result["per_question"],
         frozen_rows=explanation_rows,
-        policy=prefetched_policy,
+        policy=mock_correction_service.STRICTEST_POLICY if policy_unavailable else prefetched_policy,
         skip_capture_lookup=True,
     )
     if capture:
