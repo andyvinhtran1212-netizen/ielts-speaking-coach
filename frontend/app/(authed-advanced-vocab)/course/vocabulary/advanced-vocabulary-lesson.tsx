@@ -482,8 +482,10 @@ export function useAdvancedVocabularyLesson() {
     setData(payload);
   }, [adoptDrafts]);
 
+  // A 401 must throw: by default the transport opens the sign-in box and returns null,
+  // which would read as "the server took it" and drop the answers kept on this device.
   const post = async <Response = Json>(path: string, body: Json): Promise<Response> => {
-    try { setError(''); return await window.api.post<Response>(path, body); }
+    try { setError(''); return await window.api.postWith<Response>(path, body, undefined, { rejectUnauthorized: true }); }
     catch (cause) { setError(errorText(cause)); throw cause; }
   };
   const completed = useMemo(() => new Set(data?.progress?.completed_stages || []), [data]);
