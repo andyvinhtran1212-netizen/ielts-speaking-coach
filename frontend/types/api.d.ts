@@ -1276,16 +1276,21 @@ export interface paths {
         };
         /**
          * Get Ai Usage
-         * @description Per-account AI usage summary with cost estimates.
+         * @description AI usage totals with cost estimates, and the same usage per account.
          *
-         *     Query param:
-         *         days=N   — restrict to the last N days (default: all time)
+         *     Query params:
+         *         days=N               — restrict to the last N days (default: all time)
+         *         include_users=false  — totals only; no ledger row is read, per_user is []
          *
          *     Returns:
          *         {
          *             "overall":  { calls, cost_usd, by_service: {service: {calls, cost_usd}} },
          *             "per_user": [ {user_id, email, display_name, calls, cost_usd, by_service} ]
          *         }
+         *
+         *     ``overall`` always covers the whole window. ``per_user`` reads at most
+         *     ``meta.query_limit`` calls, newest first; past that ``meta.per_user_truncated``
+         *     is true and the list starts at ``meta.per_user_from``.
          */
         get: operations["get_ai_usage_admin_ai_usage_get"];
         put?: never;
@@ -4312,6 +4317,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/learners/{ref}/speaking-progress-4w": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Learner Speaking Progress 4W */
+        get: operations["get_learner_speaking_progress_4w_admin_learners__ref__speaking_progress_4w_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/learners/{ref}/care-notes": {
         parameters: {
             query?: never;
@@ -5834,9 +5856,9 @@ export interface paths {
         };
         /**
          * Render Essay
-         * @description Render feedback as self-contained HTML. The teacher-comment
-         *     (instructor_note) is carried in the render context SEPARATELY from the AI
-         *     feedback (writing_render shows it in its own block — never merged into AI).
+         * @description Render feedback as self-contained HTML. The teacher note
+         *     (instructor_note) is fetched with the essay in get_essay_render_context and
+         *     rendered verbatim in its own block before the band score.
          */
         get: operations["render_essay_instructor_essays__essay_id__render_get"];
         put?: never;
@@ -10508,20 +10530,17 @@ export interface paths {
          * Admin Hard Delete Listening Test
          * @description Sprint 13.5.4 — permanently delete a Cambridge test bundle.
          *
-         *     Cascades through FK ON DELETE CASCADE chains:
-         *       * listening_tests (the row itself)
-         *       * listening_content (FK test_id → tests.id ON DELETE CASCADE)
-         *       * listening_exercises (FK content_id → content.id ON DELETE CASCADE)
-         *       * listening_test_attempts (FK test_id → tests.id ON DELETE CASCADE)
-         *
-         *     Also performs best-effort cleanup of storage objects so audio files
-         *     don't orphan in the bucket:
-         *       * tests.full_audio_storage_path
-         *       * tests.assembled_audio_storage_path
-         *       * each section's content.audio_storage_path
-         *
-         *     Storage failures are logged but never block the DB delete — orphans
-         *     are a low-impact issue compared to leaving the row.
+         *     Order (Mục 934 · D-1208):
+         *       1. Read audio storage paths and cascade counts.
+         *       2. Delete the `listening_tests` DB row FIRST (cascades through FK
+         *          ON DELETE CASCADE chains: `listening_content`, `listening_exercises`,
+         *          `listening_test_attempts`). If `trg_mock_paper_policy` blocks the
+         *          delete, return 409 without touching any storage object. If no row
+         *          was deleted, return 404 without touching any storage object.
+         *       3. Only after the DB delete succeeds, remove each unreferenced audio
+         *          object from Storage (best-effort; shared paths and failed lookups
+         *          are kept). Storage failures are logged and listed in
+         *          `storage_files_failed` without failing the response.
          *
          *     Distinct from the soft-delete (PATCH status='archived') endpoint
          *     which preserves attempt history for analytics/compliance. Use the
@@ -25186,6 +25205,11 @@ export interface components {
              */
             min_answers: number;
             summary?: components["schemas"]["ProgressSummary"];
+            /**
+             * No Account
+             * @default false
+             */
+            no_account: boolean;
         };
         /** ProgressBody */
         ProgressBody: {
@@ -28487,6 +28511,8 @@ export interface components {
             audio_url?: unknown;
             /** Article Url */
             article_url?: unknown;
+            /** Option Order */
+            option_order?: number[] | null;
             /** Grammar Article Slug */
             grammar_article_slug?: unknown;
             /** Answer */
@@ -28927,6 +28953,11 @@ export interface components {
             key: string;
             /** Href */
             href: string;
+            /**
+             * Seen
+             * @default false
+             */
+            seen: boolean;
         };
         /** TodayRepeatError */
         TodayRepeatError: {
@@ -32453,6 +32484,7 @@ export interface operations {
         parameters: {
             query?: {
                 days?: number | null;
+                include_users?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -37909,6 +37941,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LearnerAttempts"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_learner_speaking_progress_4w_admin_learners__ref__speaking_progress_4w_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Progress4wResponse"];
                 };
             };
             /** @description Validation Error */

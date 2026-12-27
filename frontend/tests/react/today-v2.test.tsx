@@ -175,7 +175,7 @@ it('assigned: overdue first with a text label, later count, exact item opened (F
   expect(items[0].textContent).toMatch(/Bài late/);
   expect(within(items[0]).getByText('Quá hạn')).toBeTruthy();
   expect(within(items[1]).queryByText('Quá hạn')).toBeNull();
-  expect(within(block).getByText(/Còn 3 bài hạn sau ngày mai, không tính vào việc hôm nay\./)).toBeTruthy();
+  expect(within(block).getByText(/Còn 3 bài hạn sau ngày mai hoặc không có hạn, không tính vào việc hôm nay\./)).toBeTruthy();
 
   post.mockImplementation(async (url: string) => {
     expect(url).toBe('/api/class/assignments/soon/start');
@@ -280,7 +280,14 @@ const TWO_RESULTS = payload({
   ],
   new_results_cursor: { seen_until: '2026-11-23T01:00:00Z', seen_key: 'writing:e2' },
 });
-const resultRows = async () => within(await screen.findByRole('region', { name: 'Vừa có kết quả' })).getAllByRole('listitem');
+const resultRows = async () => {
+  const rows = within(await screen.findByRole('region', { name: 'Vừa có kết quả' })).getAllByRole('listitem');
+  // The rows are drawn before the effect that watches them runs.
+  if (window.IntersectionObserver as unknown === FakeObserver) {
+    await waitFor(() => expect(FakeObserver.live.some((o) => !o.off && o.watched.some((el) => rows.includes(el as HTMLElement)))).toBe(true));
+  }
+  return rows;
+};
 
 it('sends the seen cursor once, only when the last result has been on screen (FR-078, Scenario 5)', async () => {
   watchViewport();

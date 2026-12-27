@@ -53,10 +53,10 @@ You will hear the recording once.
 > Complete the form below.
 > Write NO MORE THAN TWO WORDS AND/OR A NUMBER for each answer.
 
-#### RIVERSIDE COOKERY SCHOOL — ENROLMENT FORM
+#### SAMPLEFORD KITE CLUB — ENROLMENT FORM
 
-- Name: _Daniel Brennan (Example)_
-- Street address: _27 Hartfield Road (Example)_
+- Name: _Peter Sample (Example)_
+- Street address: _27 Example Road (Example)_
 - City: **1** ___________
 - Postcode: **2** ___________
 - Mobile number: **3** ___________
@@ -70,11 +70,11 @@ You will hear the recording once.
 > Complete the table below.
 > Write ONE WORD ONLY for each answer.
 
-#### 8-WEEK BEGINNER COURSE CONTENT
+#### 8-WEEK KITE COURSE CONTENT
 
 | Week | Topic |
 |---|---|
-| Week 1 | Knife skills |
+| Week 1 | Folding paper |
 | Week 3 | 7 …………………………………… |
 | Week 5 | 8 …………………………………… |
 
@@ -84,9 +84,9 @@ You will hear the recording once.
 > Answer the questions below.
 > Write ONE WORD OR A NUMBER for each answer.
 
-**9.** What is provided by the school free of charge? ___________
+**9.** Which item does the club lend to visitors? ___________
 
-**10.** How many students are in each class at maximum? ___________
+**10.** How many kites fit on one rack? ___________
 
 
 ---
@@ -128,7 +128,7 @@ You will hear the recording once.
 > Label the plan below.
 > Write the correct letter, A-H, next to questions 16-20.
 
-> **Map description:** Floor plan with entrance at south. Reception (F) in centre front. Café (C) to the left of reception; lockers (A) behind the café; changing rooms (D) east of reception; pool (G) to the north; crèche (B) at the north-east corner; gym (E) at the north-west; staff room (H) behind reception.
+> **Map description:** Sketch with the door at south. Reception (F) in the middle. Café (C) left of it; lockers (A) next to the café; changing rooms (D) on the right; pool (G) at the back; crèche (B) and gym (E) in the far corners; staff room (H) behind reception.
 
 **Label the locations on the map:**
 **16.** Café ___________
@@ -182,9 +182,9 @@ You will hear the recording once.
 > Complete the sentences below.
 > Write NO MORE THAN TWO WORDS for each answer.
 
-**27.** Before doing any research, the group must submit an ___ application.
-**28.** Each interview should last _______ minutes.
-**29.** Participants will receive ___ as compensation.
+**27.** Before the first flight, the group must fill in an ___ sheet.
+**28.** Each test flight should last _______ minutes.
+**29.** Helpers will receive ___ as a thank-you.
 **30.** The pilot survey starts on _______.
 
 
@@ -197,12 +197,12 @@ You will hear the recording once.
 > Complete the notes below.
 > Write ONE WORD ONLY for each answer.
 
-#### LECTURE — HISTORY OF PUBLIC LIGHTING
+#### LECTURE — HISTORY OF KITE MAKING
 
-- First gas lights installed in **31** ___________.
-- Whale oil was used in the early **32** ___________.
-- Electric arc lamps appeared in **33** ___________.
-- LED street lights became common after **34** ___________.
+- First silk kites sold in **31** ___________.
+- Bamboo was used in the early **32** ___________.
+- Plastic frames appeared in **33** ___________.
+- Two-line kites became common after **34** ___________.
 
 
 ### Questions 35-37
@@ -210,9 +210,9 @@ You will hear the recording once.
 > Complete the sentences below.
 > Write NO MORE THAN TWO WORDS for each answer.
 
-**35.** The first electric street lighting technology was the ___ lamp.
-**36.** Modern street lights reduce energy use by up to ___ per cent.
-**37.** Light pollution most affects ___ in coastal areas.
+**35.** The oldest kite in the museum has a ___ frame.
+**36.** Modern kites cut weight by up to ___ per cent.
+**37.** Strong wind most affects ___ in coastal areas.
 
 
 ### Questions 38-40
@@ -220,8 +220,8 @@ You will hear the recording once.
 > Complete the summary below.
 > Write ONE WORD ONLY for each answer.
 
-Public lighting evolved from oil to gas to electricity. Today, smart
-**38** ___________ allow dimming on demand, while sensors detect
+Kites changed from silk to paper to plastic. Today, smart
+**38** ___________ allow steering on demand, while sensors detect
 **39** ___________ in real time. Cities increasingly favour systems
 that minimise environmental **40** ___________.
 """
@@ -239,10 +239,10 @@ SCRIPT_ANSWERKEY_MD = """\
 
 | Section | Topic |
 |---|---|
-| S1 | Cookery class enrolment |
+| S1 | Kite class enrolment |
 | S2 | Community sports centre orientation |
 | S3 | Group project task allocation discussion |
-| S4 | Lecture on the history of public lighting systems |
+| S4 | Lecture on the history of kite making |
 
 ---
 
@@ -250,25 +250,25 @@ SCRIPT_ANSWERKEY_MD = """\
 
 ### SECTION 1 (S1)
 
-**Context:** Phone enquiry about cookery class enrolment
+**Context:** Phone enquiry about kite class enrolment
 **Register:** polite-transactional
 **Word count:** 708
 
 **Speakers:**
 - `S1_F1` — Helen (Course coordinator); voice: `[F-BrE-30s-professional]`
-- `S1_M1` — Daniel (Customer); voice: `[M-AusE-30s]`
+- `S1_M1` — Peter (Customer); voice: `[M-AusE-30s]`
 
 **Audio intro (narrator):**
 
-> You will hear a phone conversation between a man enquiring about cookery classes and the centre coordinator. First, you have some time to look at questions 1 to 6. [pause:30s] Now listen carefully and answer questions 1 to 6.
+> You will hear a phone conversation between a man enquiring about kite lessons and the club secretary. First, you have some time to look at questions 1 to 6. [pause:30s] Now listen carefully and answer questions 1 to 6.
 
 **Transcript:**
 
 **[F-BrE-30s-professional]**
-[emotion:polite] Good afternoon, Riverside Cookery School. Helen speaking.
+[emotion:polite] Good afternoon, Sampleford Kite Club. Helen speaking.
 
 **[M-AusE-30s]**
-[emotion:casual] Oh hi, um, my name's Daniel and I'd like to ask about enrolling. (Q1) I live in Brighton.
+[emotion:casual] Oh hi, um, my name's Peter and I'd like to ask about enrolling. (Q1) I live in Brighton.
 
 
 ### SECTION 2 (S2)
@@ -312,7 +312,7 @@ So the deadline is (Q21) Friday — let's allocate tasks.
 
 ### SECTION 4 (S4)
 
-**Context:** University lecture on public lighting history
+**Context:** University lecture on kite making history
 **Register:** academic
 **Word count:** 625
 
@@ -321,12 +321,12 @@ So the deadline is (Q21) Friday — let's allocate tasks.
 
 **Audio intro (narrator):**
 
-> You will hear part of a lecture on the history of public lighting systems.
+> You will hear part of a lecture on the history of kite making.
 
 **Transcript:**
 
 **[M-BrE-50s-academic]**
-Public lighting began in (Q31) London in the early gas era.
+Kite making began in (Q31) London in the early silk era.
 
 ---
 
@@ -448,7 +448,7 @@ def test_parse_test_metadata_from_h1_and_bold_prefix():
 
 def test_parse_topic_distribution_table():
     themes = lc.parse_topic_distribution(SCRIPT_ANSWERKEY_MD)
-    assert themes["s1"].startswith("Cookery")
+    assert themes["s1"].startswith("Kite")
     assert themes["s2"].startswith("Community")
     assert themes["s4"].startswith("Lecture")
 
@@ -459,7 +459,7 @@ def test_parse_topic_distribution_table():
 def test_split_qp_sections_returns_4_blocks():
     sections = lc.split_qp_sections(QUESTION_PAPER_MD)
     assert set(sections.keys()) == {1, 2, 3, 4}
-    assert "RIVERSIDE COOKERY" in sections[1]
+    assert "SAMPLEFORD KITE" in sections[1]
     assert "Label the plan" in sections[2]
 
 
@@ -479,7 +479,7 @@ def test_parse_section_speakers_with_backtick_ids():
     speakers = lc.parse_section_speakers(sections[1])
     assert len(speakers) == 2
     helen = next(s for s in speakers if s["name"] == "Helen")
-    daniel = next(s for s in speakers if s["name"] == "Daniel")
+    daniel = next(s for s in speakers if s["name"] == "Peter")
     assert helen["id"] == "S1_F1"
     assert helen["role"] == "Course coordinator"
     assert helen["voice_tag"] == "[F-BrE-30s-professional]"
@@ -491,7 +491,7 @@ def test_parse_section_speakers_with_backtick_ids():
 def test_parse_section_metadata_extracts_context_register_word_count():
     sections = lc.split_script_sections(SCRIPT_ANSWERKEY_MD)
     meta = lc.parse_section_metadata(sections[1])
-    assert meta["context"] == "Phone enquiry about cookery class enrolment"
+    assert meta["context"] == "Phone enquiry about kite class enrolment"
     assert meta["register"] == "polite-transactional"
     assert meta["word_count"] == 708
 
@@ -537,9 +537,9 @@ def test_form_bullet_skips_example_and_captures_six_questions():
     form = blocks[0]["questions"]
     q_nums = [q["q_num"] for q in form]
     assert q_nums == [1, 2, 3, 4, 5, 6]
-    # The example rows (Daniel Brennan, 27 Hartfield Road) must NOT appear.
+    # The example rows (Peter Sample, 27 Example Road) must NOT appear.
     prompts = [q["prompt"] for q in form]
-    assert all("Daniel Brennan" not in p for p in prompts)
+    assert all("Peter Sample" not in p for p in prompts)
     assert "City" in prompts[0]
     assert "Mobile number" in prompts[2]
 
@@ -715,7 +715,7 @@ def test_short_answer_q9_q10_captured():
     blocks = lc.parse_question_blocks(sections[1])
     short = blocks[2]["questions"]
     assert [q["q_num"] for q in short] == [9, 10]
-    assert "free of charge" in short[0]["prompt"]
+    assert "lend to visitors" in short[0]["prompt"]
 
 
 def test_mcq_section_2_captures_5_questions_with_3_options_each():
@@ -735,7 +735,7 @@ def test_plan_label_section_2_carries_map_description_and_letter_options():
     plan = next(b for b in blocks if b["q_range"] == (16, 20))
     assert plan["q_type"] == "mcq_letter_label"
     assert plan["metadata"]["letter_options"] == list("ABCDEFGH")
-    assert "Floor plan" in plan["metadata"]["map_description"]
+    assert "Sketch" in plan["metadata"]["map_description"]
     q_nums = [q["q_num"] for q in plan["questions"]]
     assert q_nums == [16, 17, 18, 19, 20]
 
@@ -1113,7 +1113,7 @@ def test_parse_from_text_pilot_01_end_to_end():
     assert "[F-BrE" not in s1["transcript_clean"]
     assert "[F-BrE" in s1["transcript_raw"]
     # Themes flow through to titles.
-    assert "Cookery" in s1["title"]
+    assert "Kite" in s1["title"]
 
 
 def test_parse_from_text_carries_warnings_for_missing_section():
@@ -1214,7 +1214,7 @@ def test_form_template_preserves_labels_examples_and_numbered_gaps():
     block = _qp_blocks_for_range(sections[1], 1, 6)
     assert block["template_kind"] == "form_completion"
     tmpl = block["template"]
-    assert tmpl["heading"] == "RIVERSIDE COOKERY SCHOOL — ENROLMENT FORM"
+    assert tmpl["heading"] == "SAMPLEFORD KITE CLUB — ENROLMENT FORM"
     rows = tmpl["rows"]
     # Two example rows + six numbered rows = 8 total.
     labels = [r["label"] for r in rows]
@@ -1222,7 +1222,7 @@ def test_form_template_preserves_labels_examples_and_numbered_gaps():
     assert "City" in labels
     assert "Cost (with early-bird discount)" in labels
     examples = [r for r in rows if "example" in r]
-    assert any("Daniel Brennan" in r["example"] for r in examples)
+    assert any("Peter Sample" in r["example"] for r in examples)
     gaps = {r["q_num"] for r in rows if "q_num" in r}
     assert gaps == {1, 2, 3, 4, 5, 6}
     # The £-prefix row preserves the prefix so the renderer can echo it.
@@ -1235,11 +1235,11 @@ def test_table_template_extracts_headers_and_gap_cells():
     block = _qp_blocks_for_range(sections[1], 7, 8)
     assert block["template_kind"] == "table_completion"
     tmpl = block["template"]
-    assert tmpl["heading"] == "8-WEEK BEGINNER COURSE CONTENT"
+    assert tmpl["heading"] == "8-WEEK KITE COURSE CONTENT"
     assert tmpl["headers"] == ["Week", "Topic"]
     rows = tmpl["rows"]
-    # Knife skills row, then two rows with gap cells.
-    assert ["Week 1", "Knife skills"] in rows
+    # Folding paper row, then two rows with gap cells.
+    assert ["Week 1", "Folding paper"] in rows
     gap_q_nums = []
     for r in rows:
         for c in r:
@@ -1316,8 +1316,8 @@ def test_short_answer_template_is_empty_questions_carry_prompts():
     assert block["template_kind"] == "short_answer"
     assert block["template"] == {}
     prompts = {q["q_num"]: q["prompt"] for q in block["questions"]}
-    assert "free of charge" in prompts[9]
-    assert "maximum" in prompts[10]
+    assert "lend to visitors" in prompts[9]
+    assert "one rack" in prompts[10]
 
 
 def test_mcq_template_is_empty_options_live_on_questions():
@@ -1335,7 +1335,7 @@ def test_plan_label_template_is_empty_metadata_carries_context():
     assert block["template_kind"] == "plan_label"
     assert block["template"] == {}
     assert block["metadata"]["letter_options"] == list("ABCDEFGH")
-    assert "Floor plan" in block["metadata"]["map_description"]
+    assert "Sketch" in block["metadata"]["map_description"]
 
 
 def test_sentence_template_captures_prefix_inline_gap_and_suffix():
@@ -1347,8 +1347,8 @@ def test_sentence_template_captures_prefix_inline_gap_and_suffix():
     assert set(by_q) == {27, 28, 29, 30}
     # Andy's canonical Cambridge format puts the gap inline within the
     # sentence body; the prefix is everything before the first `___`.
-    assert "Before doing any research" in by_q[27]["prefix"]
-    assert "application" in by_q[27]["suffix"]
+    assert "Before the first flight" in by_q[27]["prefix"]
+    assert "sheet" in by_q[27]["suffix"]
     # Q28 suffix should mention "minutes".
     assert "minutes" in by_q[28]["suffix"]
 
@@ -1358,12 +1358,12 @@ def test_notes_template_collects_bullet_items_with_gap_metadata():
     block = _qp_blocks_for_range(sections[4], 31, 34)
     assert block["template_kind"] == "notes_completion"
     tmpl = block["template"]
-    assert tmpl["heading"] == "LECTURE — HISTORY OF PUBLIC LIGHTING"
+    assert tmpl["heading"] == "LECTURE — HISTORY OF KITE MAKING"
     items = tmpl["groups"][0]["items"]
     by_q = {it["q_num"]: it for it in items if isinstance(it, dict) and "q_num" in it}
     assert set(by_q) == {31, 32, 33, 34}
-    assert "First gas lights installed" in by_q[31]["prefix"]
-    assert "Whale oil was used" in by_q[32]["prefix"]
+    assert "First silk kites sold" in by_q[31]["prefix"]
+    assert "Bamboo was used" in by_q[32]["prefix"]
 
 
 def test_summary_template_tokenises_inline_gaps_into_qn_placeholders():
@@ -1391,7 +1391,7 @@ def test_build_exercises_payload_carries_template_kind_and_template():
     kinds = [e["payload"]["template_kind"] for e in exercises]
     assert kinds == ["form_completion", "table_completion", "short_answer"]
     form = exercises[0]["payload"]
-    assert form["template"]["heading"].startswith("RIVERSIDE COOKERY SCHOOL")
+    assert form["template"]["heading"].startswith("SAMPLEFORD KITE CLUB")
     table = exercises[1]["payload"]
     assert table["template"]["headers"] == ["Week", "Topic"]
     # Short-answer has an empty template — payload should NOT carry a
@@ -1429,7 +1429,7 @@ def test_template_kind_unknown_when_instruction_unrecognised():
 def test_form_template_skips_example_rows_from_gap_set():
     """Example rows must NEVER appear in the gap set even if their
     bullets sit between two numbered rows. Sprint 13.5.2 regression
-    guard against the "_Daniel Brennan (Example)_" leaking as Q-number.
+    guard against the "_Peter Sample (Example)_" leaking as Q-number.
     """
     sections = lc.split_qp_sections(QUESTION_PAPER_MD)
     block = _qp_blocks_for_range(sections[1], 1, 6)
@@ -1623,7 +1623,7 @@ def test_sentence_completion_blocks_do_not_collide_with_short_answer():
         "## SECTION 1\n\n"
         "### Questions 9-10\n\n"
         "> Answer the questions below.\n\n"
-        "**9.** What is provided free of charge? ___________\n"
+        "**9.** What is provided lend to visitors? ___________\n"
         "**10.** How many students per class? ___________\n\n"
         "### Questions 27-28\n\n"
         "> Complete the sentences below.\n\n"
