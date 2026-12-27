@@ -3102,7 +3102,7 @@ def require_writing_content_prepared(
     if not ids:
         return
 
-    # Log any ID that was not yet marked before publishing (Bản 1.1 #2).
+    # Log any ID that was not yet marked before publishing.
     if prior_status != "published":
         try:
             pre_flags = _read_writing_prep_flags(ids)

@@ -327,3 +327,38 @@ def test_logs_warning_when_prompt_unprepared_before_publish(monkeypatch: pytest.
         svc.admin_update_exam(EXAM_ID, {"status": "published"}, ACTOR_ID)
 
     assert any(EXAM_ID in rec.message and PROMPT_1 in rec.message for rec in caplog.records)
+
+
+def test_schedule_route_503_then_retry_200(monkeypatch: pytest.MonkeyPatch) -> None:
+    import main
+    from routers import admin_mock_exams as route_mod
+
+    async def _fake_admin(_auth=None):
+        return {"id": ACTOR_ID, "role": "admin"}
+
+    async def _fake_write(_exam_id, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    db = _FakeDB(update_effects=[RuntimeError("boom-1"), RuntimeError("boom-2")])
+    _patch_service(monkeypatch, db)
+    monkeypatch.setattr(route_mod, "require_admin", _fake_admin)
+    monkeypatch.setattr(route_mod, "_assignment_write", _fake_write)
+    monkeypatch.setattr(audience_svc, "_require_enabled", lambda: None)
+    monkeypatch.setattr(audience_svc, "_load_exam", lambda _id: _exam_row(exam_mode="self_paced"))
+    monkeypatch.setattr(audience_svc, "_rows", lambda _id: [{"selected": True, "user_id": "u1", "student_id": "s1"}])
+    monkeypatch.setattr(audience_svc, "schedule_missing", lambda _e, _r: [])
+    monkeypatch.setattr(audience_svc, "_precheck_mirror", lambda _e, _r: None)
+    monkeypatch.setattr(audience_svc, "_mirror_assignments", lambda *_a, **_kw: {"created": 1})
+
+    client = TestClient(main.app)
+    r_first = client.post(f"/admin/mock-exams/{EXAM_ID}/schedule", headers={"Authorization": "Bearer test"})
+    assert r_first.status_code == 503
+    assert "bản nháp" in r_first.json()["detail"]["message"]
+    assert db.exam_updates == []
+
+    r_retry = client.post(f"/admin/mock-exams/{EXAM_ID}/schedule", headers={"Authorization": "Bearer test"})
+    assert r_retry.status_code == 200
+    assert r_retry.json()["status"] == "published"
+    assert r_retry.json()["selected"] == 1
+    assert len(db.exam_updates) == 1
+    assert db.exam_updates[0]["status"] == "published"
