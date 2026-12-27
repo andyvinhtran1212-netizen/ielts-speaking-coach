@@ -1695,10 +1695,12 @@ def _bank_shapes(bank_ids: list[str], db=None) -> dict[str, tuple[set[str], int]
     return out
 
 
-def _multisection_bank_ids(bank_ids: set[str], db=None) -> set[str]:
-    """Đọc theo lô các bank có từ hai phần bắt buộc trở lên; lỗi thì ném."""
+def _live_course_sections_by_bank(bank_ids: set[str], db=None) -> dict[str, list[str]]:
+    """Đọc theo lô danh sách phần bắt buộc của từng bank; lỗi thì ném."""
     source = db or supabase_admin
     ids = {bank_id for bank_id in bank_ids if bank_id}
+    if not ids:
+        return {}
     shapes = _bank_shapes(list(ids), source)
     meta_of = {bank_id: {} for bank_id in ids}
     for chunk in _chunks(list(ids)):
@@ -1716,25 +1718,37 @@ def _multisection_bank_ids(bank_ids: set[str], db=None) -> set[str]:
             if row.get("bank_id") in ids:
                 pronunciation.add(row["bank_id"])
 
-    out = set()
+    out: dict[str, list[str]] = {}
     for bank_id in ids:
         mcq, writing = shapes.get(bank_id, (set(), 0))
         meta = meta_of.get(bank_id) or {}
         reading = meta.get("short_reading")
         listening = meta.get("short_listening")
         solution = listening.get("solution") if isinstance(listening, dict) else None
-        present = [
-            bool(mcq),
-            writing > 0,
-            (isinstance(reading, dict) and isinstance(reading.get("answers"), list)
-             and bool(reading.get("answers"))),
-            (isinstance(solution, dict) and isinstance(solution.get("answers"), list)
-             and bool(solution.get("answers"))),
-            bank_id in pronunciation,
-        ]
-        if sum(present) > 1:
-            out.add(bank_id)
+        sections: list[str] = []
+        if mcq:
+            sections.append("quiz")
+        if writing > 0:
+            sections.append("writing")
+        if (isinstance(reading, dict) and isinstance(reading.get("answers"), list)
+                and bool(reading.get("answers"))):
+            sections.append("reading")
+        if (isinstance(solution, dict) and isinstance(solution.get("answers"), list)
+                and bool(solution.get("answers"))):
+            sections.append("listening")
+        if bank_id in pronunciation:
+            sections.append("pronunciation")
+        out[bank_id] = sections
     return out
+
+
+def _multisection_bank_ids(bank_ids: set[str], db=None) -> set[str]:
+    """Đọc theo lô các bank có từ hai phần bắt buộc trở lên; lỗi thì ném."""
+    return {
+        bank_id
+        for bank_id, sections in _live_course_sections_by_bank(bank_ids, db).items()
+        if len(sections) > 1
+    }
 
 
 def course_bank_is_multisection(bank_id: str | None, db=None) -> bool:
@@ -2132,28 +2146,33 @@ def _reconcile_multisection_chunk(
             results=results, artifacts=artifacts,
             attempt_no=attempt_no, now_iso=completed_at.isoformat(),
         )
-        if not decision.complete or not decision.should_submit or not decision.artifact_id:
+        if not decision.complete:
             continue
 
         if read_only:
-            stamp(item_id, decision.artifact_kind, decision.artifact_id, completed_at, decision.pct)
+            if decision.should_submit and decision.artifact_id:
+                stamp(item_id, decision.artifact_kind, decision.artifact_id, completed_at, decision.pct)
             continue
 
-        # Write mode: CAS on updated_at so concurrent readers write at most once.
-        # Keep attempt.at / passed_at historical, but advance updated_at to now (M2).
-        write_patch = {**decision.patch, "updated_at": _now()}
-        try:
-            q = db.table("class_assignment_items").update(write_patch).eq("id", item_id)
-            if item.get("updated_at") is not None:
-                q = q.eq("updated_at", item["updated_at"])
-            changed = q.execute().data or []
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("[quiz] reconcile: ghi mastery hỏng item=%s: %s", item_id, exc)
-            hurt.append(f"ghi mastery item={item_id}")
-            continue
-        if not changed:
-            continue
-        stamp(item_id, decision.artifact_kind, decision.artifact_id, completed_at, decision.pct)
+        # Write mode: persist verdict (decision.patch) even when not passing so
+        # teachers see "làm lại toàn bài" instead of "chưa bắt đầu" (1170 /
+        # D-1528), with CAS on updated_at so a concurrent retry_full wins.
+        # Only call stamp() (submit) when decision.should_submit and artifact_id.
+        if decision.patch:
+            write_patch = {**decision.patch, "updated_at": _now()}
+            try:
+                q = db.table("class_assignment_items").update(write_patch).eq("id", item_id)
+                if item.get("updated_at") is not None:
+                    q = q.eq("updated_at", item["updated_at"])
+                changed = q.execute().data or []
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[quiz] reconcile: ghi mastery hỏng item=%s: %s", item_id, exc)
+                hurt.append(f"ghi mastery item={item_id}")
+                continue
+            if not changed:
+                continue
+        if decision.should_submit and decision.artifact_id:
+            stamp(item_id, decision.artifact_kind, decision.artifact_id, completed_at, decision.pct)
 
 
 def _visit_course_item_handins(db, assignment_ids: list[str], stamp, hurt: list[str], *,
@@ -2220,9 +2239,16 @@ def _visit_course_item_handins(db, assignment_ids: list[str], stamp, hurt: list[
             legacy_bank_ids.add(_bank_of(item_id))
 
     gated_live: set[str] = set()
+    writing_only_live: set[str] = set()
     if legacy_bank_ids:
         try:
-            gated_live = _multisection_bank_ids(legacy_bank_ids, db)
+            live_sections_by_bank = _live_course_sections_by_bank(legacy_bank_ids, db)
+            gated_live = {
+                bid for bid, secs in live_sections_by_bank.items() if len(secs) > 1
+            }
+            writing_only_live = {
+                bid for bid, secs in live_sections_by_bank.items() if secs == ["writing"]
+            }
         except Exception as exc:  # noqa: BLE001
             logger.warning("[quiz] reconcile: đọc hình dạng nhiều phần hỏng: %s", exc)
             gated_live = legacy_bank_ids
@@ -2237,13 +2263,19 @@ def _visit_course_item_handins(db, assignment_ids: list[str], stamp, hurt: list[
             continue
         snap = snap_by_assignment.get(aid)
         if snap is not None:
-            if len(snap) > 1:
+            if len(snap) > 1 or snap == ["writing"]:
                 multi_items.append(row)
                 required_by_item[item_id] = snap
             elif len(snap) == 1:
                 legacy_pending[item_id] = row
         else:
-            if _bank_of(item_id) not in gated_live:
+            bank_id = _bank_of(item_id)
+            if bank_id in gated_live:
+                continue
+            if bank_id in writing_only_live:
+                multi_items.append(row)
+                required_by_item[item_id] = ["writing"]
+            else:
                 legacy_pending[item_id] = row
 
     if multi_items:
