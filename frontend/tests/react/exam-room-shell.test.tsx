@@ -370,6 +370,17 @@ describe('submit (FR-010, FR-014, FR-034)', () => {
     }
   });
 
+  it.each([['full', {}], ['bare', { bare: true }]])('the connection strip follows the work and comes right before the bottom bar (%s)', (_frame, over) => {
+    const { container } = render(<ExamRoomShell {...base(over)} />);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    const strips = container.querySelectorAll('[data-connection-banner]');
+    expect(strips).toHaveLength(1);
+    expect(container.querySelector('[data-exam-room]:not([data-exam-room-bare])')?.contains(strips[0])).toBe(false);
+    expect(strips[0].compareDocumentPosition(screen.getByRole('button', { name: 'Waiting for connection' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Said once: one live region holds the sentence.
+    expect(screen.getAllByText(/Connection lost/)).toHaveLength(1);
+  });
+
   it('unsaved answers lock the manual submit with a reason', () => {
     render(<ExamRoomShell {...base({ saveStatus: { state: 'retrying', unsaved: 2 } })} />);
     expect((screen.getByRole('button', { name: 'Submit test' })) as HTMLButtonElement).toHaveProperty('disabled', true);
@@ -884,8 +895,34 @@ describe('other tab (FR-017)', () => {
     expect(screen.getByLabelText('Answer 1').matches(':disabled')).toBe(true);
     expect((screen.getByRole('button', { name: 'Submit test' })) as HTMLButtonElement).toHaveProperty('disabled', true);
     expect(screen.getByRole('button', { name: 'Use this tab' })).toBeTruthy();
+    // Next to the submit button too, not only in the notice above the work.
+    expect(screen.getByText('This test is open in another tab').id).toBe(screen.getByRole('button', { name: 'Submit test' }).getAttribute('aria-describedby'));
     expect(track).toHaveBeenCalledWith('exam_room_other_tab', { surface: 'reading' });
     expect(onWriteRightChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it('one tab, a slow start: locked with no other-tab claim, says it is opening after three seconds, then opens (item 844)', async () => {
+    vi.useFakeTimers();
+    try {
+      const request = vi.fn((_name: string, _opts: unknown, cb: (lock: unknown) => unknown) => { cb({ name: 'x' }); return new Promise(() => {}); });
+      vi.stubGlobal('navigator', { ...navigator, onLine: true, locks: { request } });
+      let loaded = () => {};
+      const reloadFromServer = () => new Promise<void>((resolve) => { loaded = resolve; });
+      render(<ExamRoomShell {...base({ tabGuard: { reloadFromServer } })} />);
+      const submit = screen.getByRole('button', { name: 'Submit test' }) as HTMLButtonElement;
+      await act(async () => { await vi.advanceTimersByTimeAsync(2900); });
+      expect(submit.disabled).toBe(true);
+      expect(submit.getAttribute('aria-describedby')).toBeNull();
+      expect(screen.queryByText(/open in another tab/)).toBeNull();
+      expect(screen.queryByText('Opening your test…')).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(screen.getByText('Opening your test…').id).toBe(submit.getAttribute('aria-describedby'));
+      expect(submit.disabled).toBe(true);
+      expect(screen.queryByText(/open in another tab/)).toBeNull();
+      await act(async () => { loaded(); await vi.advanceTimersByTimeAsync(0); });
+      expect(submit.disabled).toBe(false);
+      expect(screen.queryByText('Opening your test…')).toBeNull();
+    } finally { vi.useRealTimers(); }
   });
 
   it('writer when the lock is free', async () => {
@@ -957,6 +994,26 @@ describe('other tab (FR-017)', () => {
 });
 
 describe('embedded (FR-023)', () => {
+  it('tells the page around it when it comes on screen, when asked, and when it goes (FR-014)', () => {
+    const post = vi.fn();
+    const host = { postMessage: post } as unknown as Window;
+    vi.stubGlobal('parent', host);
+    const { origin } = window.location;
+    const { unmount, rerender } = render(<ExamRoomShell {...base({ embedded: true })} />);
+    expect(post.mock.calls).toEqual([[{ type: 'exam-room-shown', shown: true }, origin]]);
+    const ask = (source: Window) => window.dispatchEvent(Object.assign(new Event('message'), { data: { type: 'exam-room-shown-request' }, origin, source }));
+    ask(window);
+    expect(post).toHaveBeenCalledTimes(1);
+    ask(host);
+    expect(post).toHaveBeenCalledTimes(2);
+    // Without the room itself there is no strip in the frame.
+    rerender(<ExamRoomShell {...base({ embedded: true, session: 'not_current' })} />);
+    expect(post).toHaveBeenLastCalledWith({ type: 'exam-room-shown', shown: false }, origin);
+    rerender(<ExamRoomShell {...base({ embedded: true })} />);
+    unmount();
+    expect(post.mock.calls.slice(-2).map(([m]) => m.shown)).toEqual([true, false]);
+  });
+
   it('no bars, timer, submit or leave box', () => {
     render(<ExamRoomShell {...base({ embedded: true })} />);
     expect(screen.queryByRole('timer')).toBeNull();

@@ -130,7 +130,7 @@ export function WritingBankV2({ accountId }: { accountId: string }) {
   } else if (state.status === 'error') {
     body = <ListError title="Chưa tải được kho đề." onRetry={retry} />;
   } else if (!state.data.enabled) {
-    body = <PageState kind="empty" title="Kho đề chưa mở" body="Kho đề Writing hiện chưa được bật." />;
+    body = <PageState kind="empty" title="Kho đề chưa mở" body="Bạn vẫn làm bài được giao và xem bài đã nộp như bình thường." action={<Button href="/writing/dashboard">Về trang Writing</Button>} />;
   } else if (!state.data.prompts.length) {
     body = <PageState kind="empty" title="Chưa có đề nào" body="Đề mới sẽ hiện ở đây khi được phát hành." />;
   } else {
