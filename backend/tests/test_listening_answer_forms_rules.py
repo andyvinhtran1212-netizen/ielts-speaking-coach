@@ -263,6 +263,8 @@ class _CollectQ:
     def eq(self, *a, **k): return self
     def in_(self, *a, **k): return self
     def limit(self, *a, **k): return self
+    def order(self, *a, **k): return self
+    def neq(self, *a, **k): return self
 
     def update(self, payload):
         self.payload = payload
@@ -302,7 +304,7 @@ def test_force_collect_keeps_answer_forms_off_for_mocks(monkeypatch, sitting_id,
     monkeypatch.setattr(mock_exam_service, "supabase_admin", db)
     monkeypatch.setattr(mock_exam_service.settings, "LISTENING_ANSWER_NUMBER_FORMS_ENABLED", True)
     monkeypatch.setattr(mock_correction_service, "apply_scoring_overrides",
-                        lambda _skill, _tid, key: key)
+                        lambda _skill, _tid, key, frozen_rows=None: key)
     mock_exam_service._grade_and_finalize_listening("att")
     (name, payload), = db.updates
     assert name == "listening_test_attempts"
