@@ -45,7 +45,7 @@ import {
 } from '@/lib/listening-test-controller.mjs';
 import { clockOffsetMs } from '@/lib/server-clock.mjs';
 import {
-  addDivergence, classifyLeaseError, conflictIsHarmless, guardedSaveBody, leaseBody, planInitialLeaseRetry, planLeaseReplay,
+  addDivergence, classifyLeaseError, conflictIsHarmless, guardedSaveBody, leaseBody, planInitialLeaseRetry, planLeaseReplay, sameValue,
   removeDivergence, renewIntervalMs, resolveDivergence,
 } from '@/lib/listening-write-lease.mjs';
 import { applyListeningSpeed, readListeningSpeed, rememberListeningSpeed } from '@/lib/listening-speed-preference.mjs';
@@ -140,6 +140,19 @@ const ROOM_RESUME_WINDOW_MS = 24 * 60 * 60 * 1000;
 class LeaseStale extends Error { constructor() { super('lease-request-stale'); } }
 
 const LEASE_UNSETTLED_MESSAGE = 'Still confirming your saved answers. Keep this page open; try again in a moment.';
+/** A request for the lease, or the read-back after it, that never answers counts as a lost connection. */
+const LEASE_ANSWER_TIMEOUT_MS = 15_000;
+async function answerInTime<T>(send: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const abort = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => {
+    const error = new TypeError('write-lease-timeout'); reject(error); abort.abort(error);
+  }, LEASE_ANSWER_TIMEOUT_MS); });
+  try { return await Promise.race([send(abort.signal), late]); } finally { clearTimeout(timer); }
+}
+const LEASE_CLOSED_MESSAGE = 'This test is no longer open for answers. Go back and open it again from your list.';
+const LEASE_OTHER_TAB_MESSAGE = 'Another tab is editing this test. Close it, then select Retry.';
+const LEASE_ACCOUNT_MESSAGE = 'We cannot reach this test with your account. Sign in again, then select Retry.';
 
 const ROOM_ABANDON_MESSAGES: Record<string, string> = {
   not_self_selected: 'This attempt belongs to an assignment or a test session and cannot be abandoned.',
@@ -774,6 +787,9 @@ export function ListeningTestSession() {
   const replayRef = useRef<Array<{ q: string; value: string; server: string | null }>>([]);
   const ackedForRef = useRef<string | null>(null);
   const canWriteRef = useRef(true);
+  // The browser's one-writing-tab lock alone; `canWriteRef` also needs the server's write lease.
+  const tabRightRef = useRef(true);
+  const [tabRight, setTabRight] = useState(true);
   const nonRoomCanEditRef = useRef(true);
   const nonRoomCanPersistRef = useRef<() => boolean>(() => true);
   const nonRoomCanSubmitRef = useRef<() => boolean>(() => true);
@@ -806,6 +822,12 @@ export function ListeningTestSession() {
   const [leaseGuarded, setLeaseGuarded] = useState(false);
   const [leaseTaking, setLeaseTaking] = useState(false);
   const [leaseStopped, setLeaseStopped] = useState(false);
+  // The learner took this tab back: the lease is asked for without a second press (item 1230).
+  const [leaseResuming, setLeaseResuming] = useState(false);
+  const leaseAgainRef = useRef(false); // the tab came back while a request was running: ask once more after it
+  // The server no longer takes answers for this attempt: nothing here can be saved or asked for again.
+  const leaseClosedRef = useRef(false);
+  const [leaseClosed, setLeaseClosed] = useState(false);
   const [volume, setVolume] = useState(1);
   const volumeRef = useRef(volume);
   volumeRef.current = volume;
@@ -1046,7 +1068,7 @@ export function ListeningTestSession() {
     clearForeignLocalCopies(storage, user.id);
     let token: string | null = null; let ttl = 60; let notFound = false;
     try {
-      const taken: any = await leaseRequest(target.attempt_id);
+      const taken: any = await answerInTime((signal) => leaseRequest(target.attempt_id, '', undefined, { noRedirect: true, signal }));
       if (stale()) throw new LeaseStale();
       token = typeof taken?.lease_token === 'string' ? taken.lease_token : null;
       ttl = Number(taken?.expires_in_seconds) || 60;
@@ -1059,7 +1081,7 @@ export function ListeningTestSession() {
     // FR-004: only a fresh read of exactly this attempt is the canonical answer set.
     // An empty or foreign reply is never replayed against and never deletes the copy.
     const sentAt = Date.now();
-    const payload = await window.api.getWith<any>(resumePath(params), {}, { noRedirect: true });
+    const payload = await answerInTime((signal) => window.api.getWith<any>(resumePath(params), {}, { noRedirect: true, signal }));
     const receivedAt = Date.now();
     if (stale()) throw new LeaseStale();
     const canonical = normalizeListeningResume(payload);
@@ -1087,7 +1109,8 @@ export function ListeningTestSession() {
       return;
     }
     leaseRef.current = { guarded: true, token, ttl, lost: false };
-    canWriteRef.current = true; setLeaseLost(false); setLeaseGuarded(true);
+    // An answer that arrives after the tab lost its lock never opens the fields.
+    canWriteRef.current = tabRightRef.current; setLeaseLost(false); setLeaseGuarded(true);
     const pending: Record<string, { value: string; baseValue?: string | null }> = {};
     for (const [q, entry] of Object.entries<any>(copy?.answers || {})) {
       if (typeof entry?.value === 'string') pending[q] = 'baseValue' in entry ? { value: entry.value, baseValue: entry.baseValue } : { value: entry.value };
@@ -1101,11 +1124,18 @@ export function ListeningTestSession() {
         if (value !== (base ?? '')) pending[String(q)] = { value, baseValue: base };
       }
     }
+    // An open choice carries the learner's text; after a reload from the server, memory no longer does.
+    for (const item of divergencesRef.current) {
+      const base = divergenceBaseRef.current.get(item.q);
+      pending[String(item.q)] = base === undefined ? { value: item.pending } : { value: item.pending, baseValue: base };
+    }
     const plan = planLeaseReplay(pending, canonicalStored);
     if (plan.drop.length) removeAckedFromCopy(storage, { ...scope, entries: plan.drop });
     const shown = new Map(stored);
     for (const item of plan.send) { if (item.value) shown.set(item.q, item.value); else shown.delete(item.q); }
-    let list = divergencesRef.current;
+    // Every open choice was compared again just now, so the list starts over.
+    let list: Divergence[] = [];
+    divergenceBaseRef.current.clear();
     for (const item of plan.diverged) {
       if (item.pending) shown.set(item.q, item.pending); else shown.delete(item.q);
       const entry = pending[String(item.q)];
@@ -1468,6 +1498,7 @@ export function ListeningTestSession() {
     if (leaseRetryRef.current) { clearTimeout(leaseRetryRef.current); leaseRetryRef.current = null; }
     if (leaseOnlineRef.current) { window.removeEventListener('online', leaseOnlineRef.current); leaseOnlineRef.current = null; }
     leaseFailuresRef.current = 0; leaseGenRef.current += 1; setLeaseStopped(false);
+    leaseAgainRef.current = false; setLeaseResuming(false); leaseClosedRef.current = false; setLeaseClosed(false);
     leaseRef.current = { guarded: false, token: null, ttl: 60, lost: false };
     ackedSeedRef.current = null; setLeaseLost(false); setLeaseGuarded(false); setDivergenceList([]);
     if ((examRoom || nextAttempt.write_guarded) && !params?.adminPreview) {
@@ -2191,22 +2222,39 @@ export function ListeningTestSession() {
 
   const retryRoomSubmit = useCallback(() => { void runRoomSubmit(0); }, [runRoomSubmit]);
 
+  // Answers kept on this device that the server has not acked. Only looked at while the lease is
+  // lost or unsettled: the copy may hold older rows, and a writing tab has the coordinator.
+  const unsentInCopy = useCallback((): number[] => {
+    if (!roomScope || leaseClosedRef.current || !(leaseRef.current.lost || leaseUnsettled())) return [];
+    const copy: any = readLocalCopy(roomStorage(), roomScope);
+    return Object.entries<any>(copy?.answers || {})
+      .filter(([q, entry]) => typeof entry?.value === 'string' && !sameValue(entry.value, ackedRef.current.get(Number(q))))
+      .map(([q]) => Number(q));
+  }, [leaseUnsettled, roomScope]);
+  const askingForLease = useCallback(() => leaseBusyRef.current || leaseAgainRef.current, []);
+
+  // Also the door of the hand-over to another tab, which opens only at 0. Counts each question once;
+  // a lost lease with every answer saved is 0, a request still running is at least 1.
   const roomFlush = useCallback(async () => {
     const coordinator = coordinatorRef.current;
-    if (!coordinator || closedElsewhereRef.current) return { unsaved: 0 };
+    const over = () => !!closedElsewhereRef.current || leaseClosedRef.current;
+    if (!coordinator || over()) return { unsaved: 0 };
     const clean = await coordinator.flush?.();
-    const blocked = leaseBlockers();
-    return { unsaved: (clean ? 0 : Math.max(1, coordinator.snapshot?.().size ?? 1)) + blocked };
-  }, [leaseBlockers]);
+    if (over()) return { unsaved: 0 };
+    const open = new Set<number>([...divergencesRef.current.map((item) => item.q), ...unsentInCopy()]);
+    if (!clean) for (const q of coordinator.snapshot?.().keys() ?? []) open.add(Number(q));
+    return { unsaved: Math.max(open.size, !clean || leaseUnsettled() || askingForLease() ? 1 : 0) };
+  }, [askingForLease, leaseUnsettled, unsentInCopy]);
 
   // FR-014: write every answer the server has not acked yet, read it back.
-  const saveRoomLocalCopy = useCallback(() => {
+  const writeRoomCopy = useCallback(() => {
     if (!roomScope || !attempt || closedElsewhereRef.current) return false;
-    void coordinatorRef.current?.flush?.({ keepalive: true });
     const entries: Record<string, { value: string; baseValue?: string | null }> = {};
     const keys = new Set<number>([...answersRef.current.keys(), ...ackedRef.current.keys(), ...divergenceBaseRef.current.keys()]);
+    const choices = new Map(divergencesRef.current.map((item) => [item.q, item.pending]));
     for (const q of keys) {
-      const value = answersRef.current.get(q) || '';
+      // The text of an open choice, not what a reload from the server left in memory.
+      const value = choices.get(q) ?? (answersRef.current.get(q) || '');
       if (divergenceBaseRef.current.has(q)) {
         // An open choice keeps the base the text was typed against, so a reload
         // finds the same divergence again instead of a "safe" send (FR-005).
@@ -2224,6 +2272,11 @@ export function ListeningTestSession() {
     });
     return writeLocalCopy(roomStorage(), { ...roomScope, answers: entries as any, expiresAt });
   }, [attempt, roomScope]);
+  const saveRoomLocalCopy = useCallback(() => {
+    if (!roomScope || !attempt || closedElsewhereRef.current) return false;
+    void coordinatorRef.current?.flush?.({ keepalive: true });
+    return writeRoomCopy();
+  }, [attempt, roomScope, writeRoomCopy]);
 
   const selfSelected = !!attempt && !params?.classItem && !params?.sittingId && !params?.adminPreview && !params?.mockEmbed
     && attempt.attempt_purpose !== 'mock_delivery';
@@ -2277,7 +2330,11 @@ export function ListeningTestSession() {
       answersRef.current = restored; setAnswers(new Map(restored));
       ackedRef.current = new Map(ackedSeedRef.current || restored);
       coordinatorRef.current?.seed?.(restored);
-      for (const { q, value } of replayRef.current) coordinatorRef.current?.update(Number(q), value);
+      if (leaseRef.current.guarded && (!tabRightRef.current || leaseAgainRef.current)) {
+        // The tab lost its lock while this request was running, so another tab may hold a newer
+        // lease. Send nothing with this one; keep the answers here and ask again when the tab is back.
+        markLeaseLost(); writeRoomCopy();
+      } else for (const { q, value } of replayRef.current) coordinatorRef.current?.update(Number(q), value);
       replayRef.current = [];
       moveLease('ready'); leaseReadyRef.current.resolve(); leaseFailuresRef.current = 0; setLeaseStopped(false);
       setRoomNotice('');
@@ -2301,16 +2358,26 @@ export function ListeningTestSession() {
           const onOnline = () => { leaseOnlineRef.current = null; restart(); };
           leaseOnlineRef.current = onOnline; window.addEventListener('online', onOnline, { once: true });
         } else if (plan.action === 'exhausted') { setLeaseStopped(true); setRoomNotice('We could not confirm your saved answers. Check your connection, then select Retry.'); }
-        else { setLeaseStopped(plan.kind !== 'closed'); setRoomNotice(plan.kind === 'closed' ? 'This test is no longer open for answers. Go back and open it again from your list.'
-          : plan.kind === 'tab' ? 'Another tab is editing this test. Close it, then select Retry.'
-            : 'We cannot reach this test with your account. Sign in again, then select Retry.'); }
-      } else setRoomNotice('Unable to switch to this tab. Check your connection and try again.');
+        else { setLeaseStopped(plan.kind !== 'closed'); setRoomNotice(plan.kind === 'closed' ? LEASE_CLOSED_MESSAGE
+          : plan.kind === 'tab' ? LEASE_OTHER_TAB_MESSAGE
+            : LEASE_ACCOUNT_MESSAGE); }
+      } else if (!leaseAgainRef.current) {
+        const kind = classifyLeaseError(caught).kind;
+        if (kind === 'closed') {
+          leaseClosedRef.current = true; setLeaseClosed(true); setLeaseStopped(false); setRoomNotice(LEASE_CLOSED_MESSAGE);
+        } else if (kind === 'transient' || caught?.status === 401) setRoomNotice('Unable to switch to this tab. Check your connection and try again.');
+        else { setLeaseStopped(true); setRoomNotice(caught?.status === 409 ? LEASE_OTHER_TAB_MESSAGE : LEASE_ACCOUNT_MESSAGE); }
+      }
     } finally {
       leaseBusyRef.current = false; setLeaseTaking(false);
       // A newer attempt was entered while this request was in flight and had to skip its own: take its lease now.
       if (stale() && !leaseUnmountedRef.current && leaseStateRef.current === 'pending' && canWriteRef.current) void applyLeaseRef.current(true);
+      const again = leaseAgainRef.current && !stale() && tabRightRef.current && leaseStateRef.current === 'ready' && leaseRef.current.guarded && !leaseClosedRef.current;
+      leaseAgainRef.current = false;
+      if (again) void applyLeaseRef.current(false);
+      else setLeaseResuming(false);
     }
-  }, [acquireLease, attempt, clearLeaseOnline, moveLease]);
+  }, [acquireLease, attempt, clearLeaseOnline, markLeaseLost, moveLease, writeRoomCopy]);
   applyLeaseRef.current = applyLease;
   const takeOverLease = useCallback(() => applyLease(false), [applyLease]);
 
@@ -2374,10 +2441,27 @@ export function ListeningTestSession() {
   }, [examRoom, phase, saveRoomLocalCopy]);
   const onRoomWriteRight = useCallback((canWrite: boolean) => {
     if (closedElsewhereRef.current) return;
-    canWriteRef.current = canWrite;
-    if (!canWrite) { audioRef.current?.pause(); setPlaying(false); setLeaseTaking(false); return; }
-    if (leaseStateRef.current === 'pending') void applyLease(true);
-  }, [applyLease]);
+    const back = canWrite && !tabRightRef.current;
+    tabRightRef.current = canWrite; setTabRight(canWrite);
+    const settledLease = leaseStateRef.current === 'ready' && leaseRef.current.guarded;
+    canWriteRef.current = canWrite && !leaseRef.current.lost;
+    if (!canWrite) {
+      // The reload that comes with taking the tab back replaces the answers in memory.
+      if (settledLease) writeRoomCopy();
+      leaseAgainRef.current = false;
+      audioRef.current?.pause(); setPlaying(false); setLeaseTaking(false); return;
+    }
+    if (leaseStateRef.current === 'pending') {
+      if (back && leaseBusyRef.current) leaseAgainRef.current = true;
+      void applyLease(true); return;
+    }
+    // The learner pressed "Use this tab" (or "Reload"): the tab that wrote meanwhile holds the server's
+    // lease, whether or not this one was told, so ask for it now. A lease lost while the
+    // tab kept its lock went to another device: that one is only taken back by a press (FR-005).
+    if (!back || !settledLease || leaseClosedRef.current) return;
+    markLeaseLost(); setLeaseResuming(true); setRoomNotice('');
+    if (leaseBusyRef.current) leaseAgainRef.current = true; else void applyLease(false);
+  }, [applyLease, markLeaseLost, writeRoomCopy]);
 
   const changeTextSize = useCallback((nextValue: string) => {
     const normalized = normalizeTextSize(nextValue);
@@ -2700,7 +2784,11 @@ export function ListeningTestSession() {
       }}
       textSize={textSize}
       onTextSize={changeTextSize}
-      lease={{ lost: leaseLost, taking: leaseTaking, loading: leaseState === 'pending' && leaseTaking, stopped: leaseStopped, divergences, onTakeOver: () => { void takeOverLease(); }, onResolve: resolveLeaseChoice }}
+      lease={{ lost: leaseLost, taking: leaseTaking, loading: (leaseState === 'pending' && leaseTaking) || leaseResuming, stopped: leaseStopped,
+        // One line at a time: the shell's own line has the button while another tab of this browser writes.
+        canTakeOver: tabRight && !leaseResuming && !leaseClosed,
+        waitReason: leaseResuming ? LEASE_UNSETTLED_MESSAGE : undefined, closedReason: leaseClosed ? LEASE_CLOSED_MESSAGE : undefined,
+        holdsWork: () => unsentInCopy().length > 0 || (leaseStateRef.current === 'ready' && askingForLease()), divergences, onTakeOver: () => { void takeOverLease(); }, onResolve: resolveLeaseChoice }}
       submit={{ outcome: roomSubmit.outcome, message: roomSubmit.message, onSubmit: submitRoom, onRetry: retryRoomSubmit }}
       renderSection={(sectionNum: number) => <div onFocusCapture={(event) => {
         const target = (event.target as HTMLElement).closest<HTMLElement>('[data-q-num]');
@@ -2724,7 +2812,7 @@ export function ListeningTestSession() {
           let resolve: () => void = () => {};
           leaseReadyRef.current = { promise: new Promise<void>((done) => { resolve = done; }), resolve };
           void applyLease(true);
-        }
+        } else if (leaseStopped && leaseRef.current.lost) { setLeaseStopped(false); void applyLease(false); }
         coordinatorRef.current?.retryFailed?.();
       }}
       flush={roomFlush}
