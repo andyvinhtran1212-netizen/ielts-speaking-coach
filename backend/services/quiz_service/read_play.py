@@ -52,6 +52,7 @@ from ._common import (
     archive_lane_refuses,
     _assignment_item_for,
     _assignment_item_for_review,
+    course_returned_attempt_no,
     course_section_attempt_no,
     _course_rows_for_attempt,
     _ensure_timed_course_session,
@@ -131,7 +132,12 @@ def course_assignment_action(
     latest_action = _recorded_next_action(
         latest, mastery_config(assignment)["pass_pct"],
     ) if latest else None
-    if single_attempt and latest_action in {"completed", "passed", "timed_out"}:
+    returned_reopen = (
+        course_returned_attempt_no(item) > 0
+        and mastery.get("section_attempt_pending") is True
+        and not item.get("submitted_at")
+    )
+    if single_attempt and latest_action in {"completed", "passed", "timed_out"} and not returned_reopen:
         return "review"
     # A timed Course assignment has a second canonical boundary independent of
     # the class due date.  Once it passes, a previously recorded retake/retry
@@ -167,7 +173,7 @@ def course_assignment_action(
         return "continue" if pending_legacy_writing else "start"
     if not latest.get("completed", latest.get("pct") is not None):
         return "continue"
-    if mastery.get("section_attempt_pending") is True and not single_attempt:
+    if mastery.get("section_attempt_pending") is True and (not single_attempt or returned_reopen):
         return "continue"
 
     action = latest_action
@@ -311,6 +317,13 @@ def course_admin_summary(
     latest = attempts[-1] if attempts else {}
     latest_completed = completed[-1] if completed else {}
     action = _recorded_next_action(latest_completed, cfg["pass_pct"])
+    # Giáo viên vừa trả bài: lượt đã chốt là lịch sử, lượt mới chưa có phần nào
+    # xong (Mục 1226 · D-1595). Không thì bài làm một lượt vẫn hiện "Hoàn thành".
+    if (course_returned_attempt_no(item) > 0
+            and (item.get("mastery") or {}).get("section_attempt_pending") is True):
+        action = None
+        if latest is latest_completed:
+            latest = {}
 
     if required_sections is None:
         required_sections = course_required_sections(assignment)
