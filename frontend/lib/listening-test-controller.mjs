@@ -256,7 +256,14 @@ export function listeningQuestions(test) {
   return rows.sort((a, b) => a.question.q_num - b.question.q_num);
 }
 
-export function isPracticeListeningTest(test) {
+/**
+ * A short paper is practice audio (pause, seek, replay) only outside an exam:
+ * inside a mock sitting every paper plays once, like the full test.
+ * @param {any} test
+ * @param {{ sittingId?: string | null }} [context]
+ */
+export function isPracticeListeningTest(test, context = {}) {
+  if (context?.sittingId) return false;
   return ['mini', 'drill', 'practice'].includes(String(test?.test_type || 'full'));
 }
 
@@ -538,8 +545,7 @@ export function listeningKeepChangeAnswer(raw) {
  * @returns {'test' | 'practice'}
  */
 export function listeningAudioPolicy(test, context = {}) {
-  if (context?.sittingId) return 'test';
-  return isPracticeListeningTest(test) ? 'practice' : 'test';
+  return isPracticeListeningTest(test, context) ? 'practice' : 'test';
 }
 
 export const LISTENING_SUBMIT_AUTO_RETRIES = 3;

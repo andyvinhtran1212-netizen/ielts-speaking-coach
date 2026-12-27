@@ -19,6 +19,11 @@ export const MOCK_WRITING_GUIDANCE = Object.freeze({
 export const MOCK_WRITING_TIME_SHARE_TOTAL = Object.values(MOCK_WRITING_GUIDANCE)
   .reduce((total, guidance) => total + guidance.timeShare, 0);
 
+const IELTS_WRITING_TASKS = Object.freeze([
+  Object.freeze({ slot: 'task1', kind: 'task1' }),
+  Object.freeze({ slot: 'task2', kind: 'task2' }),
+]);
+
 const ALL_STATUSES = new Set([...MOCK_LIVE_STATUSES, ...MOCK_TERMINAL_STATUSES]);
 const ACTIVE_SECTIONS = new Set(['not_started', 'done', ...MOCK_SECTION_ORDER]);
 const EXAM_MODES = new Set(['sequential', 'retake']);
@@ -104,6 +109,10 @@ function normalizeExam(raw) {
     readingTitle: text(exam.reading_title),
     writingTask1: normalizePrompt(exam.writing_task1),
     writingTask2: normalizePrompt(exam.writing_task2),
+    // Slots the exam set, from its prompt ids. null = a server without the field.
+    writingTasksSet: Array.isArray(exam.writing_tasks_set)
+      ? Object.freeze(['task1', 'task2'].filter((slot) => exam.writing_tasks_set.includes(slot)))
+      : null,
     speakingTopicSet: Object.freeze({ ...topicSet }),
     totalMinutes: finiteNonNegative(exam.total_minutes, 150),
     readingMinutes: finiteNonNegative(exam.reading_minutes, 60),
@@ -312,8 +321,36 @@ export function configuredMockSections(state) {
   const sections = [];
   if (state.exam.listeningTestId) sections.push('listening');
   if (state.exam.readingTestCode) sections.push('reading');
-  sections.push('writing');
+  // Same rule as _configured_sections() on the server: an exam with no Writing
+  // task has no Writing step, unless the room already opened one.
+  if (!state.exam.writingTasksSet || state.exam.writingTasksSet.length || !sections.length
+    || state.activeSection === 'writing' || state.sitting?.writingSubmittedAt) sections.push('writing');
   return sections;
+}
+
+/**
+ * The Writing tasks this exam set, in order. `slot` is where the text is stored
+ * (task1/task2); `kind` is the real task type from the prompt, because a custom
+ * exam may set two Task 1s or put one Task 2 in the first slot.
+ * @returns {ReadonlyArray<{ slot: 'task1' | 'task2', kind: 'task1' | 'task2', label: string }>}
+ */
+export function mockWritingTasks(state) {
+  const exam = state?.exam;
+  const set = exam?.writingTasksSet?.length ? exam.writingTasksSet : ['task1', 'task2'];
+  // A slot that already holds text stays visible even if the exam no longer sets it.
+  const slots = /** @type {('task1' | 'task2')[]} */ (['task1', 'task2']).filter((slot) => (
+    set.includes(slot) || Boolean(state?.sitting?.writingSubmission?.[slot]?.text?.trim())
+  ));
+  const kinds = slots.map((slot) => {
+    const type = (slot === 'task1' ? exam?.writingTask1 : exam?.writingTask2)?.taskType || slot;
+    return type.startsWith('task1') ? 'task1' : 'task2';
+  });
+  const sameKind = kinds.length === 2 && kinds[0] === kinds[1];
+  return Object.freeze(slots.map((slot, index) => Object.freeze({
+    slot,
+    kind: /** @type {'task1' | 'task2'} */ (kinds[index]),
+    label: `Task ${kinds[index] === 'task1' ? 1 : 2}${sameKind ? 'AB'[index] : ''}`,
+  })));
 }
 
 export function submittedAtFor(state, section) {
@@ -378,21 +415,31 @@ export function formatMockTime(seconds) {
   return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
-export function mockWritingTimeAllocation(durationSeconds, fallbackMinutes = 60) {
+/**
+ * Suggested minutes per slot. `tasks` is mockWritingTasks(); without it, the
+ * IELTS pair (Task 1 then Task 2).
+ * @param {number | null | undefined} durationSeconds
+ * @param {number} [fallbackMinutes]
+ * @param {ReadonlyArray<{ slot: string, kind: string }>} [tasks]
+ */
+export function mockWritingTimeAllocation(durationSeconds, fallbackMinutes = 60, tasks = IELTS_WRITING_TASKS) {
   const seconds = finiteNonNegative(durationSeconds);
   const fallback = finiteNonNegative(fallbackMinutes, 60);
   const totalMinutes = Math.max(1, Math.round(seconds === null ? fallback : seconds / 60));
-  if (totalMinutes < MOCK_WRITING_TIME_SHARE_TOTAL) {
+  const shares = tasks.map((task) => MOCK_WRITING_GUIDANCE[task.kind].timeShare);
+  const shareTotal = shares.reduce((total, share) => total + share, 0);
+  if (totalMinutes < shareTotal) {
     return Object.freeze({ totalMinutes, task1Minutes: null, task2Minutes: null });
   }
-  const task1Minutes = Math.max(1, Math.round(
-    totalMinutes * MOCK_WRITING_GUIDANCE.task1.timeShare / MOCK_WRITING_TIME_SHARE_TOTAL,
-  ));
-  return Object.freeze({
-    totalMinutes,
-    task1Minutes,
-    task2Minutes: Math.max(1, totalMinutes - task1Minutes),
-  });
+  const first = tasks.length > 1
+    ? Math.max(1, Math.round(totalMinutes * shares[0] / shareTotal))
+    : totalMinutes;
+  const minutes = [first, Math.max(1, totalMinutes - first)];
+  const forSlot = (slot) => {
+    const index = tasks.findIndex((task) => task.slot === slot);
+    return index < 0 ? null : minutes[index];
+  };
+  return Object.freeze({ totalMinutes, task1Minutes: forSlot('task1'), task2Minutes: forSlot('task2') });
 }
 
 export function mockWordCount(value) {

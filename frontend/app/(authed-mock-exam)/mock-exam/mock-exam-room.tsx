@@ -15,7 +15,7 @@ import { PageState } from '@/components/ui/page-state';
 import { removeAckedFromCopy } from '@/lib/exam-room/local-copy.mjs';
 import { clockTime } from '@/lib/exam-room/submit-guard.mjs';
 import {
-  MOCK_OPEN_BLOCK_COPY, configuredMockSections, formatMockTime, mockWordCount, selfPacedEntry, selfPacedPrevious, selfPacedView, submittedAtFor,
+  MOCK_OPEN_BLOCK_COPY, configuredMockSections, formatMockTime, mockWordCount, mockWritingTasks, selfPacedEntry, selfPacedPrevious, selfPacedView, submittedAtFor,
 } from '@/lib/mock-exam-model.mjs';
 
 import styles from './mock-exam-room.module.css';
@@ -211,7 +211,7 @@ export const MOCK_ROOM_COPY = {
     missed: { en: 'The window for this test has closed. Contact your teacher if you need a make-up test.', vi: 'Kỳ thi đã đóng. Bạn liên hệ giáo viên nếu cần thi bù.' },
     submitted: { en: 'Test submitted', vi: 'Đã nộp bài thi' },
   },
-  writingCounts: (t1: number, t2: number) => `Task 1: ${t1} words · Task 2: ${t2} words`,
+  writingCounts: (rows: { label: string; words: number }[]) => rows.map((row) => `${row.label}: ${row.words} words`).join(' · '),
 } as const;
 
 function Vi({ children }: { children: string }) {
@@ -304,7 +304,7 @@ function WritingConfirmed({ state, outcome }: { state: MockState; outcome: MockR
   const w = state.sitting.writingSubmission;
   return (
     <Notice kind="success" lang="en">
-      {MOCK_ROOM_COPY.writingDone} {MOCK_ROOM_COPY.writingCounts(mockWordCount(w.task1.text || ''), mockWordCount(w.task2.text || ''))}
+      {MOCK_ROOM_COPY.writingDone} {MOCK_ROOM_COPY.writingCounts(mockWritingTasks(state).map(({ slot, label }) => ({ label, words: mockWordCount(w[slot].text || '') })))}
     </Notice>
   );
 }
