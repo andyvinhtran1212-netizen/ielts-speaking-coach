@@ -1,154 +1,135 @@
 // Mục 1212 · D-1578 (STAFF-JOURNEYS-REAL-1) — Hành trình #4:
-//   Trả bài lớp về cho học viên làm tiếp → học viên mở lại được và nộp lại được.
-//   Tên nút/nhãn/đường dẫn lấy từ mã màn hình `frontend/app/(authed-admin)/(classes)/admin/classes/[cohortId]/admin-class-submissions.tsx`:
-//     - Nút trên dòng học viên đã nộp (có tự luận): `Trả bài`
-//     - Hộp xác nhận: tiêu đề `Trả bài cho học viên làm lại?`, nút xác nhận `Trả bài`
-//     - Endpoint: `POST /admin/cohorts/{cohort_id}/assignments/{assignment_id}/return/{student_id}`
-//   Cột `class_assignment_items` đã đối chiếu `backend/migrations/177_class_assignments.sql` (`state`, `submitted_at`, `artifact_id`).
-//   Lỗi gài trúng đúng thao tác chính: LOI=mat-tra-ve-lam-tiep (máy chủ trả 200 giả cho lệnh return mà không đổi DB → đỏ ở dòng so sánh DB và màn học viên, KHÔNG đứt giữa chừng).
+//   Trả bài lớp về cho học viên làm tiếp → em mở lại được, thấy lại chữ cũ và nộp lại được.
+//   Bài giao là bộ bài tập theo buổi có hai câu tự luận (`khoa_viet` trong gieo.py): máy chủ chỉ cho trả dạng này.
+//   Em làm, nộp và nộp lại trên màn /course/exercises; người chấm giả trong khung/main_gia.py không gọi AI.
+//   Tên nút lấy từ `admin-class-homework.tsx` ("Nhận bài") và `admin-class-submissions.tsx`
+//   ("Trả bài", hộp "Trả bài cho học viên làm lại?").
+//   Kiểm đủ 4 thứ: (1) màn nhân viên ngay sau bấm, (2) tải lại trang, (3) dòng Postgres thật, (4) màn học viên.
+//   Lỗi gài áp dụng: LOI=mat-tra-ve-lam-tiep (màn báo đã trả mà máy chủ không đổi gì).
 
 import { appendFileSync } from 'node:fs';
-import { B, RA, api, checkCuaUnknown, cho, chu, den, duong, gieo, mo, sql } from './chung.mjs';
+import { B, RA, api, checkCuaUnknown, cho, chu, den, duong, gieo, mo, row, sql } from './chung.mjs';
 
 const KHO = Number(process.env.VIEWPORT || '1280');
-const ESSAY_INITIAL = (
-  'Renewable energy plays a critical role in reducing carbon emissions worldwide. ' +
-  'Solar and wind installations have become more affordable and reliable in recent years. ' +
-  'Governments should support clean grids while keeping electricity accessible for households. '
-).repeat(3).trim();
-const ESSAY_RESUBMIT = (
-  'After revising my argument, I believe combining renewable energy with grid storage ' +
-  'and energy-efficiency standards offers the most practical transition path. ' +
-  'Public investment can accelerate innovation while protecting vulnerable communities. '
-).repeat(3).trim();
+const TITLE = 'Bài Tự Luận Trả Lại 1212';
+const FIRST = { w1: 'The first answer to task one is short.', w2: 'The first answer to task two is short.' };
+const SECOND = { w1: 'The second answer to task one is longer and clearer.', w2: 'The second answer to task two is longer and clearer.' };
 
-async function waitMainReady(p) {
+async function waitPageReady(p) {
   await den(async () => {
     const t = await chu(p, 'main').catch(() => '');
-    return t.length > 30 && !/Đang tải|Đang kiểm tra/i.test(t);
+    return t.length > 40 && !/Đang tải|Đang kiểm tra/i.test(t);
   }, 20000);
-  await cho(300);
+  await cho(400);
 }
 
-function dbItemState(assignmentId, studentId) {
-  const raw = sql(
-    `SELECT state || '|' || COALESCE(submitted_at::text,'') FROM class_assignment_items ` +
-    `WHERE assignment_id='${assignmentId}' AND student_id='${studentId}'`,
-  ).trim();
-  const [state = '', submittedAt = ''] = raw.split('|');
-  return { state, submittedAt };
+/** Mở bài từ Bài được giao như em vẫn làm; trả về chữ đang có trong hai ô, null khi bài đã khoá. */
+async function learnerOpens(p, itemId) {
+  await p.goto(`${B}/course/exercises?bank=${gieo.khoa_viet.id}&class_item=${itemId}`);
+  await waitPageReady(p);
+  const open = await den(async () => (await p.locator('textarea[data-qid="w1"]').count()) > 0
+    || /câu đúng ngữ pháp/.test(await chu(p, 'main')), 15000);
+  if (!open || !(await p.locator('textarea[data-qid="w1"]').count())) return null;
+  return { w1: await p.locator('textarea[data-qid="w1"]').inputValue(), w2: await p.locator('textarea[data-qid="w2"]').inputValue() };
 }
 
-async function learnerAssignedText(lp) {
-  await lp.goto(`${B}/course/assigned`);
-  await waitMainReady(lp);
-  return chu(lp, 'main');
+async function learnerSubmits(p, answers) {
+  for (const [qid, text] of Object.entries(answers)) await p.locator(`textarea[data-qid="${qid}"]`).fill(text);
+  await p.getByRole('button', { name: 'Nộp phần tự luận' }).click();
+  await p.locator('#cw-confirm').click();
+  await den(async () => /câu đúng ngữ pháp/.test(await chu(p, 'main')), 20000);
+  return chu(p, 'main');
 }
+
+const same = (a, b) => Boolean(a) && a.w1 === b.w1 && a.w2 === b.w2;
+const dbItem = (itemId) => row(`select state, submitted_at is not null as submitted, score from class_assignment_items where id='${itemId}'`);
+const show = (x) => `state=${x.state}, đã nộp=${x.submitted}`;
+
+/** Mở danh sách nộp bài của bài giao rồi đọc dòng của em. */
+async function staffRow(sp) {
+  await sp.locator('tr', { hasText: TITLE }).first().getByRole('button', { name: 'Nhận bài', exact: true }).click();
+  const line = sp.locator('.acs-tally-list > *').filter({ has: sp.getByText('Học viên 1', { exact: true }) }).first();
+  await line.waitFor({ state: 'visible' });
+  await cho(500);
+  return line;
+}
+const canReturn = async (line) => (await line.getByRole('button', { name: 'Trả bài', exact: true }).count()) > 0;
 
 async function main() {
-  const seed = await gieo();
-  const admin = seed.admin;
-  const hv = seed.hv1;
-  const cohortId = seed.lop_id;
-  const staff = await mo('staff', KHO);
-  const student = await mo('student', KHO);
-  const sp = staff.p;
-  const lp = student.p;
-  const ket = [];
-  const ghi = (buoc, ten, ok, chiTiet = '') => {
-    ket.push({ buoc, ten, ok, chiTiet });
-    appendFileSync(RA, `${ok ? 'PASS' : 'FAIL'}\t${buoc}\t${ten}\t${chiTiet}\n`);
-  };
-
+  const b = await mo();
+  const staff = await duong(b, 'staff-j4', { hv: 900, kho: KHO });
+  const learner = await duong(b, 'learner1-j4', {
+    hv: 1, kho: KHO, cho: [[/\/api\/quiz\/course\/pronunciation$|\/api\/quiz\/course\/pronunciation\?/, 404, 'bộ bài không có phần phát âm']],
+  });
+  let sp;
+  let lp;
   try {
-    // Bước 0: Giao bài khoá học (nếu seed cung cấp) qua API nhân viên thật — KHÔNG dựng bằng SQL.
-    const courseSeed = seed.course_writing || seed.khoa_viet;
-    if (!courseSeed || !courseSeed.content_id) {
-      ghi('0-seed', 'Cần seed.course_writing (content_id) trong gieo.py', false, 'thiếu seed');
-      process.exitCode = 1;
-      return;
-    }
-    const title = 'Bài Khoá Học Trả Làm Lại 1212';
-    const created = await api('POST', `/admin/cohorts/${cohortId}/assignments`, {
-      skill: 'course',
-      content_id: courseSeed.content_id,
-      title,
-      due_at: '2027-03-15T12:00:00Z',
-    }, admin);
-    const assignmentId = created.id || created.assignment_id;
-    const itemId = sql(
-      `SELECT id FROM class_assignment_items WHERE assignment_id='${assignmentId}' AND student_id='${hv.student_id}'`,
-    ).trim();
+    sp = await staff.tab();
+    lp = await learner.tab();
+    const created = await api('POST', `/admin/cohorts/${gieo.lop}/assignments`, {
+      skill: 'course', content_id: gieo.khoa_viet.id, title: TITLE, due_date: '2027-03-15', due_time: '19:00',
+    });
+    const itemId = sql(`select id from class_assignment_items where assignment_id='${created.id}' and student_id='${gieo.sv[1]}'`);
+    if (!itemId) throw new Error('Học viên 1 không có mục bài giao');
 
-    // Học viên mở bài và nộp bài thật qua máy chủ.
-    await api('POST', '/api/quiz/course/writing', {
-      assignment_item_id: itemId,
-      content_id: courseSeed.content_id,
-      essay_text: ESSAY_INITIAL,
-    }, hv);
-    await den(async () => {
-      const st = dbItemState(assignmentId, hv.student_id);
-      return ['submitted', 'graded'].includes(st.state) && Boolean(st.submittedAt);
-    }, 20000);
+    // ── Bước 1: em nộp lần một ─────────────────────────────────────────────
+    const blank = await learnerOpens(lp, itemId);
+    await learner.dong(lp, '1a học viên mở bài lần đầu', JSON.stringify(blank), 'hai ô trống', same(blank, { w1: '', w2: '' }));
+    const result1 = await learnerSubmits(lp, FIRST);
+    await learner.dong(lp, '1b học viên nộp lần một', result1.slice(0, 200), 'kết quả có câu vừa viết', result1.includes(FIRST.w1) && result1.includes(FIRST.w2));
+    const locked = await learnerOpens(lp, itemId);
+    const db1 = dbItem(itemId);
+    await learner.dong(lp, '1c nộp xong thì bài khoá', `${locked ? 'còn ô viết' : 'đã khoá'}, ${show(db1)}`, 'đã khoá, đã nộp=true', !locked && db1.submitted);
 
-    // Bước 1: Kiểm màn học viên TRƯỚC khi nhân viên trả về làm tiếp.
-    const learnerBefore = await learnerAssignedText(lp);
-    ghi('1-hv-truoc-tra', 'HV thấy bài ở trạng thái đã nộp trước khi trả', learnerBefore.includes(title) && /Đã nộp|Hoàn thành|Chờ chấm/i.test(learnerBefore));
+    // ── Bước 2: nhân viên trả bài ──────────────────────────────────────────
+    const openHomework = async () => { await sp.goto(`${B}/admin/classes/${gieo.lop}?tab=homework`); await waitPageReady(sp); return staffRow(sp); };
+    let line = await openHomework();
+    if (!await canReturn(line)) throw new Error('Thiếu nút Trả bài ở dòng của em đã nộp');
+    await line.getByRole('button', { name: 'Trả bài', exact: true }).click();
+    const dlg = sp.getByRole('dialog').filter({ hasText: 'Trả bài cho học viên làm lại?' });
+    await dlg.waitFor({ state: 'visible' });
+    await dlg.getByRole('button', { name: 'Trả bài', exact: true }).click();
+    await dlg.waitFor({ state: 'hidden' });
+    const notice = await den(async () => (await chu(sp, 'main')).match(/Đã trả bài\.[^.]*\.|Đã trả bài nhưng[^.]*\.|Chưa trả được bài[^.]*\./)?.[0], 15000);
+    const now = await canReturn(line);
+    await staff.dong(sp, '2a màn nhân viên ngay sau bấm', `${notice || 'không báo gì'} · ${now ? 'còn' : 'hết'} nút Trả bài`, 'Đã trả bài. 2 câu…, hết nút Trả bài', /^Đã trả bài\. 2 câu/.test(notice || '') && !now);
+    line = await openHomework();
+    const after = await canReturn(line);
+    await staff.dong(sp, '2b màn nhân viên sau tải lại', after ? 'còn nút Trả bài' : 'hết nút Trả bài', 'hết nút Trả bài', !after);
+    const db2 = dbItem(itemId);
+    await staff.dong(null, '2c DB sau trả bài', show(db2), 'đã nộp=false', !db2.submitted && !['submitted', 'graded'].includes(db2.state));
 
-    // Bước 2: Nhân viên mở danh sách bài nộp lớp, bấm "Trả bài" rồi xác nhận (lỗi gài LOI=mat-tra-ve-lam-tiep trúng đúng lệnh này).
-    await sp.goto(`${B}/admin/classes/${encodeURIComponent(cohortId)}?tab=homework&assignment=${encodeURIComponent(assignmentId)}`);
-    await waitMainReady(sp);
-    const returnBtn = sp.getByRole('button', { name: 'Trả bài', exact: true }).first();
-    if ((await returnBtn.count()) > 0) {
-      await returnBtn.click();
-      const dlg = sp.getByRole('dialog');
-      await dlg.waitFor({ state: 'visible', timeout: 10000 });
-      await dlg.getByRole('button', { name: 'Trả bài', exact: true }).click();
-      await dlg.waitFor({ state: 'hidden', timeout: 10000 }).catch(() => {});
-      await cho(400);
-    }
-    await sp.reload();
-    await waitMainReady(sp);
+    // ── Bước 3: em mở lại, thấy chữ cũ, sửa và nộp lại ─────────────────────
+    const reopened = await learnerOpens(lp, itemId);
+    await learner.dong(lp, '3a học viên mở lại thấy chữ cũ', reopened ? JSON.stringify(reopened) : 'bài vẫn khoá', JSON.stringify(FIRST), same(reopened, FIRST));
+    if (!reopened) throw { xong: true }; // đã đỏ ở dòng so sánh
+    const result2 = await learnerSubmits(lp, SECOND);
+    await learner.dong(lp, '3b học viên nộp lại', result2.slice(0, 200), 'kết quả có câu mới, không còn câu cũ', result2.includes(SECOND.w1) && result2.includes(SECOND.w2) && !result2.includes(FIRST.w1));
+    const db3 = dbItem(itemId);
+    await learner.dong(null, '3c DB sau nộp lại', show(db3), 'đã nộp=true', db3.submitted);
 
-    const dbAfterReturn = dbItemState(assignmentId, hv.student_id);
-    ghi('2-tra-ve-db', 'DB bỏ trạng thái đã nộp (state không còn submitted/graded)', !['submitted', 'graded'].includes(dbAfterReturn.state) && !dbAfterReturn.submittedAt, `${dbAfterReturn.state}|${dbAfterReturn.submittedAt}`);
-
-    // Bước 3: Kiểm màn học viên SAU khi trả về làm tiếp → mở lại được và nộp lại được qua máy chủ.
-    const learnerAfter = await learnerAssignedText(lp);
-    const canSeeOpen = learnerAfter.includes(title) && !/Đã nộp/i.test(learnerAfter);
-    ghi('3-hv-sau-tra', 'HV thấy bài mở lại được trên /course/assigned', canSeeOpen);
-
-    let resubmitOk = false;
-    let resubmitDetail = '';
-    try {
-      await api('POST', '/api/quiz/course/writing', {
-        assignment_item_id: itemId,
-        content_id: courseSeed.content_id,
-        essay_text: ESSAY_RESUBMIT,
-      }, hv);
-      const dbResubmit = dbItemState(assignmentId, hv.student_id);
-      resubmitOk = ['submitted', 'graded'].includes(dbResubmit.state) && Boolean(dbResubmit.submittedAt);
-      resubmitDetail = `${dbResubmit.state}|${dbResubmit.submittedAt}`;
-    } catch (e) {
-      resubmitOk = false;
-      resubmitDetail = String(e.message || e).slice(0, 160);
-    }
-    ghi('4-hv-nop-lai', 'HV nộp lại được qua máy chủ sau khi được trả bài', resubmitOk, resubmitDetail);
-
-    await checkCuaUnknown(ghi);
-    if (process.env.LOI && !staff.daCai.length && !student.daCai.length) {
-      appendFileSync(RA, `FAIL\tloi-gai\tLOI=${process.env.LOI} không trúng lời gọi nào\t\n`);
-      process.exitCode = 2;
-    } else if (ket.some((x) => !x.ok)) {
-      process.exitCode = 1;
-    }
+    // ── Bước 4: nhân viên thấy đúng bài mới ────────────────────────────────
+    line = await openHomework();
+    await line.getByRole('button', { name: 'Inspect', exact: true }).click();
+    const shown = await den(async () => { const t = await chu(sp, 'body'); return t.includes(SECOND.w1) ? t : ''; }, 10000);
+    await staff.dong(sp, '4 nhân viên xem bài nộp lại', shown ? `bài mới=true, bài cũ=${shown.includes(FIRST.w1)}` : 'không thấy bài mới', 'bài mới=true, bài cũ=false', Boolean(shown) && !shown.includes(FIRST.w1));
   } catch (err) {
-    appendFileSync(RA, `FAIL\tdut-giua-chung\tĐỨT GIỮA CHỪNG\t${String(err && err.stack || err).replace(/\s+/g, ' ').slice(0, 400)}\n`);
-    process.exitCode = 1;
+    if (sp) await staff.loi(sp, err);
+    else throw err;
   } finally {
-    await staff.close();
-    await student.close();
+    const cuaUnknown = checkCuaUnknown();
+    if (cuaUnknown.length) {
+      appendFileSync(`${RA}/bang.tsv`, `j4\t-\t-\tcua.py LA\t${cuaUnknown.join(' ; ')}\t0 dòng LA\tLỖI\n`);
+    }
+    const ok1 = await staff.ket();
+    const ok2 = await learner.ket();
+    await b.close();
+    if (process.env.LOI && ![staff, learner].some((d) => d.daCai.length)) {
+      console.log(`!! LOI=${process.env.LOI} không trúng lời gọi nào trong hành trình này: lượt chạy không chứng minh được gì`);
+      process.exit(2);
+    }
+    process.exit(ok1 && ok2 && !cuaUnknown.length ? 0 : 1);
   }
 }
 
-await main();
+main();

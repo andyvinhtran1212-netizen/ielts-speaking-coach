@@ -2,7 +2,7 @@
 
 Khung chạy trình duyệt thật (Chromium) nối với **Next.js + FastAPI + PostgREST + Postgres 16 thật** (đăng nhập đa người dùng giả, kho tệp giả, AI giả, chặn mạng ra ngoài). Chép từ `AVER-TIEN-DO/muc-cho-antigravity/kem-lo31/1024-khung/` (bỏ `.bundle`, mọi đường dẫn lấy từ biến môi trường).
 
-> **Trạng thái:** Khung + **Hành trình #1** (`journey-1-reading-assign.mjs`, đã vá qua `1212-va.diff`) + **Hành trình #2** (`journey-2-delete-assignment.mjs`). Xưởng chạy cả hai trên Postgres 16 / PostgREST 14.1 / Chromium thật; bảng kết quả do xưởng ghi, đội không tự ghi `"Đạt"`.
+> **Trạng thái:** Khung + **Hành trình #1** (`journey-1-reading-assign.mjs`, đã vá qua `1212-va.diff`) + **Hành trình #2** (`journey-2-delete-assignment.mjs`) + **Hành trình #3** (`journey-3-writing-review-cycle.mjs`) + **Hành trình #4** (`journey-4-return-class-work.mjs`, đỏ cho tới khi sửa nút Trả bài của lớp). Xưởng chạy cả bốn trên Postgres 16 / PostgREST 14.1 / Chromium thật; bảng kết quả do xưởng ghi, đội không tự ghi `"Đạt"`.
 > - `khung/khuon_924.py` chép từ `AVER-TIEN-DO/muc-cho-antigravity/kem-lo31/1024-khung/c24/khung/khuon_924.py.txt` (chỉ dựng lược đồ migration, dùng qua `khung/khuon.py`).
 > - `khung/dung-ban.sh` lưu/khôi phục `frontend/public/js/runtime-config.js` sau khi build (`runtime-config.js.built` được `khoi.sh` gắn lại và `tat.sh` trả về bản git gốc).
 > - Đã bỏ `gia_app.py` và `nha_cung_cap.py` (tệp dư từ mục `1004`; khung `staff-real` dùng `main_gia.py` + `cua.py`).

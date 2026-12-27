@@ -1,188 +1,157 @@
 // Mục 1212 · D-1578 (STAFF-JOURNEYS-REAL-1) — Hành trình #3:
-//   Mở bài Writing, sửa nhận xét, trả bài, thu hồi, trả lại → học viên chỉ thấy nhận xét khi đã trả, đúng bản cuối.
-//   Chạy được ở cả VIEWPORT=1280 và VIEWPORT=390 (1212.md: hành trình 1 và 3 thêm 390).
-//   Tên nút/nhãn/đường dẫn lấy từ mã màn hình `frontend/app/(authed-admin-writing-grade)/admin/writing/grade/writing-grade-behavior.tsx`:
-//     - Đường dẫn chấm: `/admin/writing/grade?id=<essay_id>`
-//     - Khu nhận xét giảng viên: `#section-instructor-note` → nút `✏ Sửa` → textarea `aria-label="Sửa: Note giảng viên"` → nút `Lưu note`
-//       (`PATCH /admin/writing/essays/{essay_id}/instructor-note`)
-//     - Trả bài: nút `#btn-deliver` (`✓ Trả bài cho học viên`) → hộp xác nhận → `POST /admin/writing/essays/{essay_id}/mark-delivered`
-//     - Thu hồi: nút `#btn-revoke` (`↩ Thu hồi bài`) → hộp xác nhận → `POST /admin/writing/essays/{essay_id}/revoke-delivery`
-//   Màn học viên: `/writing/result?id=<essay_id>` — kiểm CẢ TRƯỚC khi trả và SAU từng bước (trả lần 1, thu hồi, trả lần 2).
-//   Cột `writing_essays` đã đối chiếu `backend/migrations/033_writing_coach_tables.sql` (`status`: pending/grading/graded/reviewed/delivered/failed; `delivered_at`).
-//   Lỗi gài trúng đúng thao tác chính: LOI=mat-tra-bai (máy chủ trả 200 giả khi gọi mark-delivered mà không ghi DB → đỏ ở dòng so sánh DB/màn học viên, KHÔNG đứt giữa chừng).
+//   Mở bài Writing, sửa nhận xét, trả bài, thu hồi, sửa rồi trả lại → học viên chỉ thấy nhận xét khi đã trả, đúng bản cuối.
+//   Tên nút lấy từ `writing-grade-behavior.tsx`: tab "Bài mẫu" → khu `#section-instructor-note` ("✏ Sửa", "Lưu note"),
+//   "💾 Lưu & duyệt" (chưa duyệt thì nút trả bài bị khoá), `#btn-deliver`, `#btn-revoke`, mỗi nút trả hoặc thu hồi qua một hộp xác nhận.
+//   Học viên làm bài đã giao sẵn trong gieo.py; tự luyện Writing không dùng được vì khung không bật cờ đó.
+//   Mỗi thao tác kiểm đủ 4 thứ: (1) màn nhân viên ngay sau bấm, (2) tải lại trang, (3) dòng Postgres thật, (4) màn học viên (/writing/result).
+//   Lỗi gài áp dụng: LOI=mat-tra-bai (báo đã trả mà không ghi) | lo-diem (học viên nhận điểm và nhận xét trước khi trả).
+//   Chạy ở VIEWPORT=1280 và VIEWPORT=390.
 
 import { appendFileSync } from 'node:fs';
-import { B, RA, api, checkCuaUnknown, cho, chu, den, duong, gieo, mo, row, sql, token } from './chung.mjs';
+import { B, RA, api, checkCuaUnknown, cho, chu, den, duong, gieo, mo, row, sql } from './chung.mjs';
 
 const KHO = Number(process.env.VIEWPORT || '1280');
-const NOTE_V1 = 'Nhận xét lần đầu 1212 — cần tách đoạn rõ hơn.';
-const NOTE_V2 = 'Nhận xét cuối cùng 1212 — đã hoàn thiện cấu trúc.';
-const ESSAY_TEXT = (
-  'Technology has transformed education in many ways during the past decade. ' +
-  'Students can now attend lectures remotely, review recorded lessons at their own pace, ' +
-  'and access digital libraries from almost any location. ' +
-  'However, face-to-face classrooms still offer irreplaceable collaboration and immediate feedback. ' +
-  'In my view, a balanced approach combining online resources with guided in-person discussion ' +
-  'produces the strongest learning outcomes for most learners. '
-).repeat(3).trim();
+const NOTE_V1 = 'Nhận xét lần đầu 1212: cần tách đoạn rõ hơn.';
+const NOTE_V2 = 'Nhận xét cuối cùng 1212: đã hoàn thiện cấu trúc.';
+const ESSAY_TEXT = 'Technology has transformed education in many ways during the past decade. Students can review recorded lessons at their own pace. '.repeat(14).trim();
 
 async function waitMainReady(p) {
   await den(async () => {
     const t = await chu(p, 'main').catch(() => '');
-    return t.length > 30 && !/Đang tải|Đang kiểm tra/i.test(t);
+    return t.length > 40 && !/Đang tải|Đang kiểm tra/i.test(t);
   }, 20000);
-  await cho(300);
-}
-
-/** Học viên nộp bài Writing thật qua máy chủ (không dựng bằng SQL). */
-async function learnerSubmitWriting(hv, admin) {
-  const promptText = 'Some people believe online education will replace traditional classrooms. Discuss both views and give your opinion.';
-  const session = await api('POST', '/api/writing/self-practice/sessions', {
-    task_type: 'task2',
-    prompt_text: promptText,
-    time_limit_minutes: 40,
-  }, hv);
-  const sessionId = session.id || session.session_id;
-  if (!sessionId) throw new Error('Không tạo được phiên tự luyện Writing qua máy chủ.');
-  const receipt = await api('POST', `/api/writing/self-practice/sessions/${sessionId}/submit`, {
-    essay_text: ESSAY_TEXT,
-    client_submitted_at: new Date().toISOString(),
-  }, hv);
-  const essayId = receipt.essay_id || receipt.id;
-  if (!essayId) throw new Error('Nộp bài Writing không trả essay_id.');
-  // Đợi bài đã có dòng trong writing_essays và được máy chủ chấm xong bằng AI giả.
-  await den(async () => {
-    const st = sql(`SELECT status FROM writing_essays WHERE id='${essayId}'`).trim();
-    return ['graded', 'reviewed', 'delivered'].includes(st);
-  }, 30000);
-  // Đảm bảo nhân viên đã claim/review-start đúng luồng máy chủ.
-  await api('POST', `/admin/writing/essays/${essayId}/review-start`, {}, admin);
-  return essayId;
-}
-
-async function editInstructorNote(sp, noteText) {
-  const sec = sp.locator('#section-instructor-note');
-  await sec.waitFor({ state: 'visible', timeout: 15000 });
-  await sec.getByRole('button', { name: /Sửa/ }).click();
-  const box = sp.getByLabel('Sửa: Note giảng viên');
-  await box.waitFor({ state: 'visible' });
-  await box.fill(noteText);
-  await sec.getByRole('button', { name: 'Lưu note', exact: true }).click();
-  await den(async () => (await sec.innerText()).includes(noteText), 15000);
-  await cho(300);
-}
-
-async function confirmDialogButton(sp, buttonRe) {
-  const dlg = sp.getByRole('dialog');
-  await dlg.waitFor({ state: 'visible', timeout: 10000 });
-  await dlg.getByRole('button', { name: buttonRe }).click();
-  await dlg.waitFor({ state: 'hidden', timeout: 10000 }).catch(() => {});
   await cho(400);
 }
 
-async function learnerNoteState(lp, essayId) {
-  await lp.goto(`${B}/writing/result?id=${encodeURIComponent(essayId)}`);
-  await waitMainReady(lp);
-  const text = await chu(lp, 'main');
-  return { seesV1: text.includes(NOTE_V1), seesV2: text.includes(NOTE_V2), text };
+/** Em nộp bài được giao qua đúng ba lệnh mà màn học viên gọi, rồi chờ người chấm giả chấm xong. */
+async function learnerSubmits(hv) {
+  const { assignments } = await api('GET', '/api/writing/my-assignments', undefined, hv);
+  const target = assignments.find((x) => x.status === 'pending' && !x.is_timed) || assignments[0];
+  const path = `/api/writing/my-assignments/${target.id}`;
+  await api('POST', `${path}/renderer-affinity`, { renderer_affinity: 'next' }, hv);
+  await api('POST', `${path}/start`, undefined, hv);
+  await api('POST', `${path}/submit`, { essay_text: ESSAY_TEXT }, hv);
+  const find = () => sql(`select e.id from writing_essays e join writing_assignments a on a.essay_id = e.id where a.id='${target.id}' and e.status='graded'`);
+  const essayId = await den(find, 30000);
+  if (!essayId) throw new Error('Bài Writing chưa được chấm sau 30 giây');
+  return essayId;
 }
 
-function dbEssayState(essayId) {
-  const raw = sql(
-    `SELECT status || '|' || COALESCE(delivered_at::text,'') FROM writing_essays WHERE id='${essayId}'`,
-  ).trim();
-  const [status = '', deliveredAt = ''] = raw.split('|');
-  return { status, deliveredAt };
+const dbState = (essayId) => row(`select status, delivered_at is not null as delivered from writing_essays where id='${essayId}'`);
+const dbNote = (essayId) => sql(`select coalesce(instructor_note,'') from writing_essays where id='${essayId}'`);
+
+/** Trang kết quả của em sau khi tải lại: thấy bản nhận xét nào, ở bất kỳ thẻ nào. */
+async function learnerSees(p, essayId) {
+  await p.goto(`${B}/writing/result?id=${essayId}`);
+  await waitMainReady(p);
+  const tab = p.getByRole('tab', { name: /Giáo viên/ });
+  if (await tab.count()) { await tab.first().click(); await cho(400); }
+  const html = await p.locator('main').evaluate((x) => x.textContent || '');
+  return { v1: html.includes(NOTE_V1), v2: html.includes(NOTE_V2), waiting: /Giáo viên đang duyệt/.test(html) };
 }
+const sees = (x) => `bản 1=${x.v1}, bản cuối=${x.v2}, đang duyệt=${x.waiting}`;
+
+async function openNote(sp) {
+  await sp.locator('#tab-baimau').click(); // màn 390 giấu chữ của thẻ nên không tìm theo tên được
+  const section = sp.locator('#section-instructor-note');
+  await section.waitFor({ state: 'visible' });
+  return section;
+}
+
+async function writeNote(sp, text) {
+  const section = await openNote(sp);
+  await section.getByRole('button', { name: /Sửa/ }).click();
+  await sp.getByLabel('Sửa: Note giảng viên').fill(text);
+  await section.getByRole('button', { name: 'Lưu note', exact: true }).click();
+  await den(async () => !(await section.locator('textarea').count()) && (await section.innerText()).includes(text), 15000);
+  return section.innerText();
+}
+
+async function press(sp, id) {
+  await sp.locator(id).click();
+  const dlg = sp.getByRole('alertdialog');
+  await dlg.waitFor({ state: 'visible' });
+  await dlg.getByRole('button', { name: id === '#btn-deliver' ? /Trả bài/ : /Thu hồi/ }).last().click();
+  await dlg.waitFor({ state: 'hidden' });
+}
+/** Nút nào đang có trên màn chấm: quyết định em đang thấy hay chưa thấy bài. */
+async function buttons(sp) {
+  const revoke = await sp.locator('#btn-revoke').count();
+  const deliver = await sp.locator('#btn-deliver').isEnabled().catch(() => false);
+  return `Trả bài=${deliver}, Thu hồi=${revoke}`;
+}
+const DELIVERED = 'Trả bài=false, Thu hồi=1';
+const OPEN = 'Trả bài=true, Thu hồi=0';
 
 async function main() {
-  const seed = await gieo();
-  const admin = seed.admin;
-  const hv = seed.hv1;
-  const staff = await mo('staff', KHO);
-  const student = await mo('student', KHO);
-  const sp = staff.p;
-  const lp = student.p;
-  const ket = [];
-  const ghi = (buoc, ten, ok, chiTiet = '') => {
-    ket.push({ buoc, ten, ok, chiTiet });
-    appendFileSync(RA, `${ok ? 'PASS' : 'FAIL'}\t${buoc}\t${ten}\t${chiTiet}\n`);
-  };
-
+  const b = await mo();
+  const staff = await duong(b, 'staff-j3', { hv: 900, kho: KHO });
+  const learner = await duong(b, 'learner1-j3', { hv: 1, kho: KHO });
+  let sp;
+  let lp;
   try {
-    const essayId = await learnerSubmitWriting(hv, admin);
-    const gradeUrl = `${B}/admin/writing/grade?id=${encodeURIComponent(essayId)}`;
+    sp = await staff.tab();
+    lp = await learner.tab();
+    const essayId = await learnerSubmits(1);
+    const reload = async () => { await sp.reload(); await waitMainReady(sp); };
 
-    // Bước 0: Màn học viên TRƯỚC khi nhân viên trả bài → KHÔNG thấy nhận xét.
-    const before = await learnerNoteState(lp, essayId);
-    ghi('0-truoc-tra', 'HV chưa thấy nhận xét trước khi trả', !before.seesV1 && !before.seesV2, `v1=${before.seesV1} v2=${before.seesV2}`);
+    const before = await learnerSees(lp, essayId);
+    await learner.dong(lp, '0 học viên trước khi trả', sees(before), 'chưa thấy, đang duyệt', !before.v1 && !before.v2 && before.waiting);
 
-    // Bước 1: Nhân viên mở bài, sửa nhận xét bản 1, kiểm DB & tải lại.
-    await sp.goto(gradeUrl);
-    await waitMainReady(sp);
-    await editInstructorNote(sp, NOTE_V1);
-    await sp.reload();
-    await waitMainReady(sp);
-    const noteAfterReload1 = (await chu(sp, '#section-instructor-note')).includes(NOTE_V1);
-    ghi('1-sua-nhan-xet-1', 'NV thấy lại nhận xét bản 1 sau tải lại', noteAfterReload1);
-    const afterEditNotDelivered = await learnerNoteState(lp, essayId);
-    ghi('1-hv-chua-thay', 'HV chưa thấy nhận xét bản 1 khi chưa trả', !afterEditNotDelivered.seesV1);
+    /** Bốn dòng kiểm sau một lần bấm Trả bài hoặc Thu hồi. */
+    const check = async (step, id, wantButtons, wantDb, learnerOk, learnerWant) => {
+      await press(sp, id);
+      await den(async () => (await buttons(sp)) === wantButtons, 15000);
+      const now = await buttons(sp);
+      await staff.dong(sp, `${step}a màn nhân viên ngay sau bấm`, now, wantButtons, now === wantButtons);
+      await reload();
+      const after = await buttons(sp);
+      await staff.dong(sp, `${step}b màn nhân viên sau tải lại`, after, wantButtons, after === wantButtons);
+      const db = dbState(essayId);
+      await staff.dong(null, `${step}c DB`, `status=${db.status}, có giờ trả=${db.delivered}`, `đã trả=${wantDb}`, db.delivered === wantDb && (db.status === 'delivered') === wantDb);
+      const l = await learnerSees(lp, essayId);
+      await learner.dong(lp, `${step}d màn học viên`, sees(l), learnerWant, learnerOk(l));
+      if (db.delivered !== wantDb) throw { xong: true }; // đã đỏ ở dòng so sánh; các bước sau không còn nghĩa
+    };
 
-    // Bước 2: Nhân viên trả bài lần 1 (lỗi gài LOI=mat-tra-bai nhắm đúng bước này).
-    await sp.goto(gradeUrl);
+    await sp.goto(`${B}/admin/writing/grade?id=${essayId}`);
     await waitMainReady(sp);
-    await sp.locator('#btn-deliver').click();
-    await confirmDialogButton(sp, /Trả bài|Xác nhận/i);
-    await sp.reload();
-    await waitMainReady(sp);
-    const db1 = dbEssayState(essayId);
-    const hasRevoke1 = (await sp.locator('#btn-revoke').count()) > 0;
-    ghi('2-tra-lan-1-db', 'DB ghi status=delivered và có delivered_at', db1.status === 'delivered' && Boolean(db1.deliveredAt), `${db1.status}|${db1.deliveredAt}`);
-    ghi('2-tra-lan-1-nv', 'NV thấy nút Thu hồi sau tải lại', hasRevoke1);
-    const afterDeliver1 = await learnerNoteState(lp, essayId);
-    ghi('2-tra-lan-1-hv', 'HV thấy nhận xét bản 1 sau khi trả', afterDeliver1.seesV1 && !afterDeliver1.seesV2, `v1=${afterDeliver1.seesV1}`);
+    const saved = await writeNote(sp, NOTE_V1);
+    await staff.dong(sp, '1a nhận xét ngay sau lưu', saved.slice(0, 120), NOTE_V1, saved.includes(NOTE_V1));
+    await reload();
+    const reread = await (await openNote(sp)).innerText();
+    await staff.dong(sp, '1b nhận xét sau tải lại', reread.slice(0, 120), NOTE_V1, reread.includes(NOTE_V1));
+    await staff.dong(null, '1c DB nhận xét', dbNote(essayId), NOTE_V1, dbNote(essayId) === NOTE_V1);
+    const undelivered = await learnerSees(lp, essayId);
+    await learner.dong(lp, '1d học viên khi chưa trả', sees(undelivered), 'chưa thấy', !undelivered.v1 && undelivered.waiting);
 
-    // Bước 3: Nhân viên thu hồi bài → HV không còn thấy nhận xét.
-    await sp.goto(gradeUrl);
-    await waitMainReady(sp);
-    if ((await sp.locator('#btn-revoke').count()) > 0) {
-      await sp.locator('#btn-revoke').click();
-      await confirmDialogButton(sp, /Thu hồi|Xác nhận/i);
-      await sp.reload();
-      await waitMainReady(sp);
-    }
-    const dbRevoke = dbEssayState(essayId);
-    ghi('3-thu-hoi-db', 'DB bỏ delivered_at khi thu hồi', dbRevoke.status !== 'delivered' && !dbRevoke.deliveredAt, `${dbRevoke.status}|${dbRevoke.deliveredAt}`);
-    const afterRevoke = await learnerNoteState(lp, essayId);
-    ghi('3-thu-hoi-hv', 'HV không còn thấy nhận xét sau thu hồi', !afterRevoke.seesV1 && !afterRevoke.seesV2, `v1=${afterRevoke.seesV1} v2=${afterRevoke.seesV2}`);
+    await sp.getByRole('button', { name: /Lưu & duyệt/ }).click();
+    await den(async () => (await buttons(sp)) === OPEN, 15000);
+    const reviewed = `${await buttons(sp)}, status=${dbState(essayId).status}`;
+    await staff.dong(sp, '1e Lưu & duyệt mở nút Trả bài', reviewed, `${OPEN}, status=reviewed`, reviewed === `${OPEN}, status=reviewed`);
 
-    // Bước 4: Nhân viên sửa nhận xét bản cuối (V2) và trả lại → HV chỉ thấy đúng bản cuối.
-    await sp.goto(gradeUrl);
-    await waitMainReady(sp);
-    await editInstructorNote(sp, NOTE_V2);
-    await sp.locator('#btn-deliver').click();
-    await confirmDialogButton(sp, /Trả bài|Xác nhận/i);
-    await sp.reload();
-    await waitMainReady(sp);
-    const db2 = dbEssayState(essayId);
-    ghi('4-tra-lai-db', 'DB ghi lại status=delivered ở lần trả 2', db2.status === 'delivered' && Boolean(db2.deliveredAt), `${db2.status}|${db2.deliveredAt}`);
-    const afterDeliver2 = await learnerNoteState(lp, essayId);
-    ghi('4-tra-lai-hv', 'HV chỉ thấy đúng nhận xét bản cuối (V2)', afterDeliver2.seesV2 && !afterDeliver2.seesV1, `v1=${afterDeliver2.seesV1} v2=${afterDeliver2.seesV2}`);
-
-    await checkCuaUnknown(ghi);
-    if (process.env.LOI && !staff.daCai.length && !student.daCai.length) {
-      appendFileSync(RA, `FAIL\tloi-gai\tLOI=${process.env.LOI} không trúng lời gọi nào\t\n`);
-      process.exitCode = 2;
-    } else if (ket.some((x) => !x.ok)) {
-      process.exitCode = 1;
-    }
+    await check('2', '#btn-deliver', DELIVERED, true, (l) => l.v1 && !l.v2 && !l.waiting, 'thấy bản 1');
+    await check('3', '#btn-revoke', OPEN, false, (l) => !l.v1 && !l.v2 && l.waiting, 'không còn thấy, đang duyệt');
+    await writeNote(sp, NOTE_V2);
+    await check('4', '#btn-deliver', DELIVERED, true, (l) => l.v2 && !l.v1 && !l.waiting, 'chỉ thấy bản cuối');
+    await staff.dong(null, '5 DB nhận xét bản cuối', dbNote(essayId), NOTE_V2, dbNote(essayId) === NOTE_V2);
   } catch (err) {
-    appendFileSync(RA, `FAIL\tdut-giua-chung\tĐỨT GIỮA CHỪNG\t${String(err && err.stack || err).replace(/\s+/g, ' ').slice(0, 400)}\n`);
-    process.exitCode = 1;
+    if (sp) await staff.loi(sp, err);
+    else throw err;
   } finally {
-    await staff.close();
-    await student.close();
+    const cuaUnknown = checkCuaUnknown();
+    if (cuaUnknown.length) {
+      appendFileSync(`${RA}/bang.tsv`, `j3\t-\t-\tcua.py LA\t${cuaUnknown.join(' ; ')}\t0 dòng LA\tLỖI\n`);
+    }
+    const ok1 = await staff.ket();
+    const ok2 = await learner.ket();
+    await b.close();
+    if (process.env.LOI && ![staff, learner].some((d) => d.daCai.length)) {
+      console.log(`!! LOI=${process.env.LOI} không trúng lời gọi nào trong hành trình này: lượt chạy không chứng minh được gì`);
+      process.exit(2);
+    }
+    process.exit(ok1 && ok2 && !cuaUnknown.length ? 0 : 1);
   }
 }
 
-await main();
+main();

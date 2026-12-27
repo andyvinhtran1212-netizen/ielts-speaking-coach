@@ -9,4 +9,9 @@ class Gia:
     async def grade_essay(self, config):
         return GradingResult(feedback=WritingFeedback.model_validate(FB), model_used='gia', tokens_input=0, tokens_output=0, cost_usd=0.0, grading_duration_ms=1, prompt_version='gia')
 es.get_grader = lambda: Gia()
+# Phần tự luận của bài tập theo buổi cũng do người chấm giả chấm: câu nào cũng không có lỗi.
+from services import course_writing_grader as cw  # noqa: E402
+async def cham_gia(items, **_):
+    return cw._build_results(items, {x['qid']: {'issues': [], 'corrected': x.get('answer', '')} for x in items})[0], 'gia'
+cw.grade = cham_gia
 from main import app  # noqa: E402

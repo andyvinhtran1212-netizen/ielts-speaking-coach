@@ -112,6 +112,20 @@ export async function caiLoi(c, daCai) {
           .replaceAll('"overall_band":null', '"overall_band":7.5')
           .replaceAll('"overall_band_score":null', '"overall_band_score":7.5'))),
     );
+    // Trang kết quả Writing (hành trình #3): bài chưa trả mà máy chủ gửi như đã trả.
+    await c.route(
+      (u) => may(u) && /\/writing\/my-essays\/[^/]+$/.test(u.pathname),
+      (q) => (q.request().method() === 'OPTIONS'
+        ? q.fallback()
+        : sua(q, (t) => {
+          const body = JSON.parse(t);
+          if (!body.essay || body.essay.status === 'delivered') return t;
+          body.essay.status = 'delivered';
+          body.essay.delivered_at = new Date().toISOString();
+          body.feedback = { overallBandScore: 6.5 };
+          return JSON.stringify(body);
+        })),
+    );
   } else if (LOI === 'sai-duong') {
     await c.route(
       (u) => may(u) || u.port === GATEWAY_PORT,

@@ -125,6 +125,13 @@ if __name__ == '__main__':
     import uuid
     for ten, pr, them in (('Bài giả có giờ', g['w'][1], dict(is_timed=True, time_limit_minutes=40)), ('Bài giả không giờ', g['w'][0], {})):
         go('POST', '/admin/writing/assignments', json=dict(request_id=str(uuid.uuid4()), prompt_ids=[pr], student_ids=list(sv.values()), name=ten, **them))
+    # Bài tập theo buổi có hai câu tự luận, thuộc khoá của lớp: hành trình 4 giao, trả lại và nộp lại.
+    khoa = sql("INSERT INTO courses(code,name) VALUES('GIA-KHOA','Khoá giả 1212') RETURNING id")
+    sql(f"UPDATE cohorts SET course_id='{khoa}' WHERE id='{co}'")
+    bank = sql(f"INSERT INTO quiz_banks(code,title,skill_area,is_published,course_id,lesson_no) VALUES('GIA-B1','Bài tập giả buổi 1','course',true,'{khoa}',1) RETURNING id")
+    for i in (1, 2):
+        sql(f"""INSERT INTO quiz_questions(bank_id,qid,item_key,type,input,skill,prompt,explain,"order") VALUES('{bank}','w{i}','w{i}','writing','text','writing','Invented sentence task {i}','Lời giải giả {i}',{i})""")
+    g['khoa_viet'] = dict(id=bank, cau=['w1', 'w2'])
     # Kỳ thi thử khung cũ (chưa bật phòng 'mock'): một kỳ có giám thị, một kỳ tự làm liền mạch.
     g['mock'] = {}
     for ma, mode in (('GIA-MOCK-GT', 'live'), ('GIA-MOCK-TL', 'sequential')):
