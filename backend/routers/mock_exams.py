@@ -554,7 +554,9 @@ def _result_sync(sitting_id: str, user_id) -> dict:
         # RESULTSHEET-0065 T22: inputs of the shared Overall rule (read-only).
         **_assignment_fields(sitting, sitting_skills, user_id, exam=exam, exam_loaded=True),
         "examiner_comment_vi":  review.get("examiner_comment_vi"),
-        "per_skill_notes":      review.get("per_skill_notes") or {},
+        # Only the notes meant for the learner; staff telemetry is stored beside them.
+        "per_skill_notes":      {k: v for k, v in (review.get("per_skill_notes") or {}).items()
+                                 if k in ("listening", "reading", "writing", "speaking")},
         "released_at":          review.get("released_at"),
         # so the TRF page can link to the detailed chữa bài / Writing feedback
         # for each skill — only reachable once release_results() has flipped
