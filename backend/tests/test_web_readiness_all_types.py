@@ -2,31 +2,86 @@
 
 Locks the web-readiness contract end-to-end: the listening classifier covers
 EVERY supported question type (incl. the P2-P4 additions matching / mcq_multi /
-flow_chart_completion), real committed content classifies with 0 unknown, and a
+flow_chart_completion), an invented section per new type classifies with 0 unknown, and a
 mixed grade smoke (incl. the mcq_multi any-order set) scores sanely.
 
-Real-content lock (D-3): runs parse_question_blocks on the committed
-docs/content-samples/listening-full-test/ILR-LIS-055/056/057 Question Papers —
-the actual content the web must render — and asserts 0 unknown blocks.
+Signature types (D-3): parses an invented section for each type the first
+all-types papers introduced (flow-chart, matching, mixed multi-select) and
+asserts 0 unknown blocks.
 """
 from __future__ import annotations
-
-import os
 
 import pytest
 
 from services import listening_convert as lc
 from services import listening_test_grader as grader
 
-_SAMPLE_DIR = os.path.join(
-    os.path.dirname(__file__), "..", "..",
-    "docs", "content-samples", "listening-full-test",
-)
+_FLOW_CHART = """## SECTION 3
 
+### Questions 26-28
 
-def _qp(test_id: str) -> str | None:
-    p = os.path.join(_SAMPLE_DIR, f"{test_id}_Question_Paper.md")
-    return p if os.path.exists(p) else None
+> Complete the flow-chart below.
+> Write NO MORE THAN TWO WORDS for each answer.
+
+#### MAKING A KITE
+
+```
+┌──────────────────────────┐
+│ Step 1: cut the 26 ______ │
+└──────────────────────────┘
+             ▼
+┌──────────────────────────┐
+│ Step 2: tie the 27 ______ │
+└──────────────────────────┘
+             ▼
+┌──────────────────────────┐
+│ Step 3: paint the 28 ____ │
+└──────────────────────────┘
+```
+"""
+
+_MATCHING = """## SECTION 3
+
+### Questions 26-28
+
+> Who will do each job?
+> Match each job (Questions 26-28) with the correct person (A-C).
+> Write the correct letter, A, B or C, next to questions 26-28.
+
+   - **A** Nora
+   - **B** Owen
+   - **C** Lena
+
+**26.** Buying the paper ___________
+**27.** Cutting the frame ___________
+**28.** Painting the tail ___________
+"""
+
+_MIXED = """## SECTION 3
+
+### Questions 26-30
+
+**List of steps:**
+   - **A** buy the paper
+   - **B** measure the frame
+   - **C** ask for permission
+   - **D** test the string
+   - **E** take a photograph
+
+> **Questions 26 and 27**
+> Choose **TWO** letters, A-E.
+> Which **TWO** steps do the students take **before** they go outside?
+
+**26.** ___________
+**27.** ___________
+
+> **Questions 28, 29 and 30**
+> Choose the correct step (A-E) for each stage. Write the correct letter, A-E.
+
+**28.** Stage one ___________
+**29.** Stage two ___________
+**30.** Stage three ___________
+"""
 
 
 # ── 1. Classifier covers every type (synthetic, format-faithful) ──────
@@ -62,44 +117,28 @@ def test_qtype_marker_covers_every_render_kind():
         assert lc._read_qtype_marker(f"<!-- qtype: {kind} -->") is not None
 
 
-# ── 2. Real-content lock (D-3) — 0 unknown on committed samples ───────
+# ── 2. Signature types (D-3): 0 unknown on an invented section ────────
 
-@pytest.mark.parametrize("test_id", ["ILR-LIS-055", "ILR-LIS-056", "ILR-LIS-057"])
-def test_real_sample_zero_unknown(test_id):
-    qp = _qp(test_id)
-    if not qp:
-        pytest.skip(f"{test_id} sample not present")
-    with open(qp, encoding="utf-8") as f:
-        text = f.read()
+def _blocks(text: str) -> list[dict]:
     sections = lc.split_qp_sections(text)
-    unknown = []
-    kinds = set()
-    for sn in sorted(sections):
-        for b in lc.parse_question_blocks(sections[sn]):
-            kinds.add(b["template_kind"])
-            if b["q_type"] == "unknown":
-                unknown.append(b["q_range"])
-    assert unknown == [], f"{test_id} has unknown blocks: {unknown}"
-    # Sanity: the per-test signature type is present.
-    sig = {"ILR-LIS-055": "flow_chart_completion",
-           "ILR-LIS-056": "matching",
-           "ILR-LIS-057": "mcq_multi"}[test_id]
-    assert sig in kinds, f"{test_id} missing its signature type {sig}"
+    return [block for n in sorted(sections) for block in lc.parse_question_blocks(sections[n])]
 
 
-def test_057_heterogeneous_split_on_real_content():
-    """The real 057 26-30 heading → mcq_multi (26-27) + matching (28-30)."""
-    qp = _qp("ILR-LIS-057")
-    if not qp:
-        pytest.skip("057 not present")
-    with open(qp, encoding="utf-8") as f:
-        sections = lc.split_qp_sections(f.read())
-    ranges = {}
-    for sn in sorted(sections):
-        for b in lc.parse_question_blocks(sections[sn]):
-            ranges[b["q_range"]] = b["template_kind"]
-    assert ranges.get((26, 27)) == "mcq_multi"
-    assert ranges.get((28, 30)) == "matching"
+@pytest.mark.parametrize("text,signature", [
+    (_FLOW_CHART, "flow_chart_completion"),
+    (_MATCHING, "matching"),
+    (_MIXED, "mcq_multi"),
+])
+def test_signature_section_zero_unknown(text, signature):
+    blocks = _blocks(text)
+    assert [b["q_range"] for b in blocks if b["q_type"] == "unknown"] == []
+    assert signature in {b["template_kind"] for b in blocks}
+
+
+def test_mixed_heading_splits_into_multi_select_and_matching():
+    """One 26-30 heading → mcq_multi (26-27) + matching (28-30)."""
+    ranges = {b["q_range"]: b["template_kind"] for b in _blocks(_MIXED)}
+    assert ranges == {(26, 27): "mcq_multi", (28, 30): "matching"}
 
 
 # ── 3. Mixed grade smoke (incl. mcq_multi any-order set) ──────────────
@@ -107,7 +146,7 @@ def test_057_heterogeneous_split_on_real_content():
 def test_mixed_grade_smoke():
     answer_key = grader.collect_answer_key([
         {"payload": {"template_kind": "form_completion",
-                     "answers": [{"q_num": 1, "answer": "Brighton"}]}},
+                     "answers": [{"q_num": 1, "answer": "Norwick"}]}},
         {"payload": {"template_kind": "matching",
                      "answers": [{"q_num": 2, "answer": "C"}]}},
         {"payload": {"template_kind": "flow_chart_completion",
@@ -116,7 +155,7 @@ def test_mixed_grade_smoke():
                      "answers": [{"q_num": 4, "answer": "B"}, {"q_num": 5, "answer": "D"}]}},
     ])
     user = [
-        {"q_num": 1, "user_answer": "brighton"},   # text, case-insensitive → ok
+        {"q_num": 1, "user_answer": "norwick"},   # text, case-insensitive → ok
         {"q_num": 2, "user_answer": "c"},            # matching letter → ok
         {"q_num": 3, "user_answer": "wrong"},        # flow-chart text → wrong
         {"q_num": 4, "user_answer": "D"},            # mcq_multi swapped…

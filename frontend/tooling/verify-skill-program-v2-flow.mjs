@@ -3,10 +3,14 @@
 // mobile (375px) and desktop (1280px) across light/dark themes, primary button
 // contrast tokens, .av2-root shell containment, single-flight /auth/me, and
 // stage filter URL round-trip without JSDOM CSS hacks. Also: the way there from
-// Luyện tập for a learner with no work yet (390px and 1280px).
+// Luyện tập for a learner with no work yet (390px and 1280px); Today and the
+// Speaking hub, when a task does not open; and the finger area of small controls
+// on the new pages.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { chromium } from 'playwright';
+
+import { tapArea } from '../tests/visual/tap-area.mjs';
 
 const BASE = process.argv[2] || 'http://localhost:3011';
 const LOCAL_BACKEND = 'http://localhost:8000';
@@ -98,6 +102,30 @@ const NEW_LEARNER_API = {
     tests: { practice: 4, drill: 9, mini: 3, full: 8 }, programmes: [{ id: 'ielts-80-days-listening' }],
   },
   '/api/listening/source-collections/80-days': make80DaysPayload(),
+};
+
+const OPEN_FAIL_API = {
+  '/api/student/today': {
+    student: { name: 'Minh Anh' }, next_lesson: null,
+    assigned: [{
+      item_id: 'item-1', state: 'assigned', submitted_at: null, score: null, passed_at: null,
+      is_late: false, is_missing: false, writing_expected: null,
+      assignment: { id: 'assignment-1', cohort_id: 'class-1', title: 'Reading', skill: 'reading', due_at: null, content_config: {} },
+    }],
+    assigned_total_open: 1, assigned_due_soon: 1, assigned_due_later: 0, resume: [], state: 'learning',
+    banner: null, access: [], credits: null, orders_open: [], goal: null, new_results: [],
+    new_results_cursor: null, repeat_error: null, trial_today_left: null, open_surveys: [],
+    mock_exams: [], degraded: [],
+  },
+  '/api/student/skill-hub': {
+    skill: 'speaking', credits: null, resume: [], suggestions: [],
+    starter: {
+      title: 'Hometown', meta: 'Speaking Part 1', uses_credit: false, href: '/speaking',
+      session_params: { mode: 'practice', part: 1, topic: 'Hometown' },
+    },
+    catalog: [], catalog_href: '/speaking', history: [], history_href: '/speaking',
+    access: { blocked: false }, degraded: [],
+  },
 };
 
 async function launch() {
@@ -371,6 +399,134 @@ try {
     await page.waitForURL(`${BASE}/listening/ielts/80-days`, { timeout: 12000 });
     await page.locator('a[data-status="today"]', { hasText: 'Day 54' }).waitFor({ timeout: 12000 });
     console.log(`PASS new learner reaches the Listening areas ${width}px`);
+    await context.close();
+  }
+
+  // LEARNER-V2-TAP-REST-2: 44 px for a finger, and the control beside it keeps its own area.
+  const TIPS = ['t1', 't2', 't3'].map((id) => ({ id, title: `Mẹo ${id}`, body_markdown: 'Viết câu chủ đề.', task_type: 'task_2' }));
+  const TAP_API = {
+    ...NEW_LEARNER_API,
+    '/api/writing/my-essays/e1': {
+      essay: { id: 'e1', status: 'delivered', task_type: 'task2', prompt_text: 'Discuss.', essay_text: 'One. Two.', created_at: '2026-11-15T14:38:00Z', review_mode: 'teacher_review' },
+      feedback: { overall_band_score: 6, band_source: 'ai', feedback_json: { overallBandScoreSummary: 'Bố cục rõ.', mistakeAnalysis: [] } },
+      instructor_note: null,
+    },
+    '/api/writing/tips': { tips: TIPS },
+  };
+  const notice = (page) => page.locator('.av-redirect-notice').getByRole('button', { name: 'Đóng' });
+  const TAP_CASES = [
+    ['classic link beside the breadcrumb', '/listening/ielts/80-days', (page) => page.getByRole('link', { name: 'Giao diện cũ' }), (page) => page.locator('a[aria-label^="Quay lại"]:visible, nav[aria-label="Vị trí trang"] a:visible').last()],
+    ['redirect notice, new page', '/listening?notice=lien-ket-thieu', notice, null, 0],
+    ['redirect notice, public page', '/grammar?notice=lien-ket-thieu', notice, null],
+    ['redirect notice, old page', '/listening?view=all&notice=lien-ket-thieu', notice, null, 1],
+    ['first tip above the second', '/writing/result?essay_id=e1', (page) => page.getByRole('button', { name: 'Đọc mẹo: Mẹo t1' }), (page) => page.getByRole('button', { name: 'Đọc mẹo: Mẹo t2' })],
+  ];
+  for (const width of [390, 1280]) {
+    const context = await browser.newContext({ viewport: { width, height: 900 } });
+    await context.addInitScript({ content: supabaseStub });
+    await context.route('**/*', (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin === BASE) return route.continue();
+      if (!ALLOWED_API_ORIGINS.has(url.origin)) return route.abort();
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: {
+          'access-control-allow-origin': '*',
+          'access-control-allow-methods': 'GET,POST,OPTIONS',
+          'access-control-allow-headers': 'authorization,content-type,x-request-id',
+        },
+        body: JSON.stringify(TAP_API[url.pathname] ?? {}),
+      });
+    });
+    for (const [label, path, target, neighbour, oldChrome = 0] of TAP_CASES) {
+      const page = await context.newPage();
+      await page.goto(`${BASE}${path}`, { waitUntil: 'domcontentloaded' });
+      await target(page).waitFor({ timeout: 12000 });
+      await page.waitForLoadState('networkidle');
+      assert.equal(await page.locator('aver-chrome').count(), oldChrome, `${label} ${width}: old or new page`);
+      const box = await target(page).evaluate(tapArea);
+      assert.ok(box.width >= 43.5 && box.height >= 43.5, `${label} ${width}: ${box.width}x${box.height}`);
+      if (neighbour) {
+        const beside = await neighbour(page).evaluate(tapArea);
+        assert.ok(beside.whole, `${label} ${width}: the neighbour lost part of its area (${beside.width}x${beside.height})`);
+      }
+      console.log(`PASS tap area, ${label} ${width}px: ${box.width}x${box.height}`);
+      await page.close();
+    }
+    await context.close();
+  }
+
+  // V2-OPEN-FAIL-SILENT-1: opened by its own address, Today and the Speaking hub say why a
+  // task did not open, above the bottom bar, and the button can be pressed again. The page
+  // must load `showToast` itself: nothing here defines it.
+  for (const width of [390, 1280]) {
+    const context = await browser.newContext({ viewport: { width, height: 844 }, reducedMotion: 'reduce' });
+    await context.addInitScript({ content: supabaseStub });
+    let failure = null;
+    const starts = [];
+    await context.route('**/*', (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin === BASE) return route.continue();
+      if (!ALLOWED_API_ORIGINS.has(url.origin)) return route.abort();
+      const answer = (body, status = 200) => route.fulfill({
+        status,
+        contentType: 'application/json',
+        headers: {
+          'access-control-allow-origin': '*',
+          'access-control-allow-methods': 'GET,POST,PATCH,PUT,OPTIONS',
+          'access-control-allow-headers': '*, authorization, content-type, x-request-id',
+        },
+        body: JSON.stringify(body),
+      });
+      if (request.method() === 'POST' && (url.pathname === '/sessions' || url.pathname.endsWith('/start'))) {
+        const body = request.postDataJSON();
+        starts.push(body);
+        if (failure === 'offline') return route.abort('internetdisconnected');
+        if (failure) return answer({ detail: failure }, 409);
+        return answer({ id: body.client_session_id, session_id: body.client_session_id });
+      }
+      return answer(OPEN_FAIL_API[url.pathname] ?? NEW_LEARNER_API[url.pathname] ?? {});
+    });
+    const page = await context.newPage();
+    for (const [path, label] of [['/home', 'Làm bài'], ['/speaking', 'Bắt đầu']]) {
+      await page.goto(`${BASE}${path}`, { waitUntil: 'load' });
+      const button = page.getByRole('button', { name: label, exact: true });
+      const pressAndRead = async (reason, copy) => {
+        failure = reason;
+        await button.click({ timeout: 12000 });
+        const toast = page.getByRole('alert').filter({ hasText: `Không mở được bài: ${copy}` });
+        await toast.waitFor({ timeout: 5000 });
+        const shown = await toast.evaluate((el) => {
+          el.style.pointerEvents = 'auto';
+          const r = el.getBoundingClientRect();
+          return [[0.5, 0.5], [0.05, 0.5], [0.95, 0.5], [0.5, 0.1], [0.5, 0.9]].every(([x, y]) => {
+            const hit = document.elementFromPoint(r.left + r.width * x, r.top + r.height * y);
+            return hit !== null && el.contains(hit);
+          });
+        });
+        assert.equal(shown, true, `${path}/${width} nothing covers the message`);
+        await toast.waitFor({ state: 'detached', timeout: 12000 });
+        assert.equal(await button.isEnabled(), true, `${path}/${width} the button can be pressed again`);
+      };
+      await pressAndRead('Đã quá hạn nộp.', 'Đã quá hạn nộp.');
+      await pressAndRead('offline', 'Không kết nối được máy chủ.');
+    }
+    // Speaking: the retry asks for the same session; Back finds the button free for a new one.
+    const lost = starts.at(-1).client_session_id;
+    assert.notEqual(starts.at(-2).client_session_id, lost, `${width} a refused session ID is not used again`);
+    failure = null;
+    const button = page.getByRole('button', { name: 'Bắt đầu', exact: true });
+    await button.click();
+    await page.waitForURL(`${BASE}/practice/session?session_id=${lost}`, { timeout: 12000 });
+    assert.equal(starts.at(-1).client_session_id, lost, `${width} the retry sends the same session ID`);
+    await page.goBack();
+    await page.waitForURL(`${BASE}/speaking`, { timeout: 12000 });
+    await button.click({ timeout: 12000 });
+    await page.waitForURL((url) => url.pathname === '/practice/session', { timeout: 12000 });
+    assert.notEqual(starts.at(-1).client_session_id, lost, `${width} the next start is a new session`);
+    console.log(`PASS a task that does not open says why ${width}px`);
     await context.close();
   }
 } finally {

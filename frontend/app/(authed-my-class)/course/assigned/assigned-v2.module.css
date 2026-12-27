@@ -201,6 +201,41 @@
   text-align: left;
 }
 
+/* Same card as "Tài nguyên và luyện tập bổ trợ" on /course. */
+.resourceCard {
+  display: grid;
+  gap: var(--av2-space-1);
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 508px;
+  min-height: var(--av2-row);
+  padding: var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  text-decoration: none;
+}
+
+.resourceCard:hover {
+  border-color: var(--av2-ink);
+}
+
+.resourceCard:focus-visible {
+  outline: var(--av2-focus);
+  outline-offset: var(--av2-focus-offset);
+}
+
+.resourceTitle {
+  font-size: var(--av2-fs-15);
+  font-weight: var(--av2-fw-strong);
+}
+
+.resourceLead {
+  font-size: var(--av2-fs-14);
+  line-height: var(--av2-lh-body);
+  color: var(--av2-muted);
+}
+
 @media (max-width: 767px) {
   .main {
     padding: var(--av2-space-4) var(--av2-space-4) calc(var(--av2-space-10) + var(--av2-bottombar-h));

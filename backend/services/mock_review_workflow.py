@@ -326,7 +326,10 @@ def _writing_band_derivable(sitting_id: UUID | str) -> bool:
         if not _both_tasks_reviewed_from_map(t1, t2, _reviewed_essay_statuses([t1, t2])):
             return False
     bands = _essay_bands([t1, t2])
-    return bands.get(str(t1)) is not None and bands.get(str(t2)) is not None
+    if bands.get(str(t1)) is None or bands.get(str(t2)) is None:
+        return False
+    first, second = _essays_are_task1(str(t1), str(t2))
+    return first != second
 
 
 def _required_skills(sitting_id: UUID | str) -> tuple:
@@ -354,7 +357,8 @@ def _required_skills(sitting_id: UUID | str) -> tuple:
 
 _REQUIRED_SKILLS_EXAM_COLS = (
     "exam_mode, speaking_topic_set, listening_test_id, reading_test_id, "
-    "is_open, writing_started_at"
+    "is_open, active_section, writing_started_at, "
+    "writing_task1_prompt_id, writing_task2_prompt_id"
 )
 
 
@@ -1169,6 +1173,29 @@ def _merge_review_ai_draft(sitting_id: UUID | str, patch: dict) -> None:
     ).execute()
 
 
+def _weighted_writing_band(id1: str, band1: float, id2: str, band2: float) -> Optional[float]:
+    """IELTS Writing band: Task 2 counts double, whichever slot holds it.
+
+    None when the exam set two tasks of the same type: IELTS has no weighting
+    for that, so the examiner sets the Writing band."""
+    is_task1 = _essays_are_task1(id1, id2)
+    if is_task1[0] == is_task1[1]:
+        return None
+    w1, w2 = (1.0, 2.0) if is_task1[0] else (2.0, 1.0)
+    return ielts_round((w1 * band1 + w2 * band2) / 3.0)
+
+
+def _essays_are_task1(id1: str, id2: str) -> tuple[bool, bool]:
+    """Whether each of a sitting's two essays answers a Task 1 prompt. An essay
+    with no stored type keeps the type of its slot (first = Task 1)."""
+    rows = supabase_admin.table("writing_essays").select("id, task_type").in_(
+        "id", [id1, id2],
+    ).execute().data or []
+    by_id = {str(r["id"]): str(r["task_type"]).startswith("task1")
+             for r in rows if r.get("task_type")}
+    return by_id.get(id1, True), by_id.get(id2, False)
+
+
 def sync_writing_band_for_essay(essay_id: str) -> None:
     """When a mock Writing essay is reviewed, roll the sitting's overall Writing
     band — IELTS Task 1 + Task 2×2, weighted then rounded — into its review's
@@ -1202,7 +1229,9 @@ def sync_writing_band_for_essay(essay_id: str) -> None:
         b1, b2 = bands.get(str(t1_id)), bands.get(str(t2_id))
         if b1 is None or b2 is None:
             return  # a task not graded yet (or skipped) → examiner sets it manually
-        writing_band = ielts_round((float(b1) + 2.0 * float(b2)) / 3.0)
+        writing_band = _weighted_writing_band(str(t1_id), float(b1), str(t2_id), float(b2))
+        if writing_band is None:
+            return  # two tasks of one type → examiner sets the band
         _merge_review_ai_draft(sitting_id, {
             "writing": {"band": writing_band, "task1_band": float(b1), "task2_band": float(b2)},
         })

@@ -33,6 +33,7 @@ export function normalizeExam(raw) {
     examMode,
     isOpen: raw.is_open === true,
     activeSection,
+    writingStartedAt: TEXT(raw.writing_started_at) || null,
     cohortId: TEXT(raw.cohort_id) || null,
     listeningTestId: TEXT(raw.listening_test_id) || null,
     readingTestId: TEXT(raw.reading_test_id) || null,
@@ -70,12 +71,23 @@ export function normalizePickerList(raw, keys = []) {
   return source.filter((row) => row && typeof row === 'object' && TEXT(row.id));
 }
 
+/**
+ * Same rule as exam_has_writing() in mock_exam_service.py: a custom exam without
+ * a Writing prompt has no Writing step, unless the room already opened one.
+ */
+function examHasWriting(exam) {
+  return Boolean(exam?.writingTask1PromptId || exam?.writingTask2PromptId
+    || exam?.writingStartedAt || exam?.activeSection === 'writing'
+    || (!exam?.listeningTestId && !exam?.readingTestId));
+}
+
 export function configuredSections(exam) {
   if (!exam) return ['not_started', 'done'];
   const out = ['not_started'];
   if (exam.listeningTestId) out.push('listening');
   if (exam.readingTestId) out.push('reading');
-  out.push('writing', 'done');
+  if (examHasWriting(exam)) out.push('writing');
+  out.push('done');
   return out;
 }
 
@@ -89,8 +101,47 @@ export function retakeServableSkills(exam) {
   const out = [];
   if (exam?.listeningTestId) out.push('listening');
   if (exam?.readingTestId) out.push('reading');
+  // Always: a make-up test is mostly Writing, and the room shows "No question
+  // available" when the prompt is missing.
   out.push('writing');
   return out;
+}
+
+const TASK_TYPE_LABEL = Object.freeze({
+  task1_academic: 'Task 1 Academic', task1_general: 'Task 1 General Training', task2: 'Task 2',
+});
+
+/** What a create-form option adds after the paper's title: size of a short paper, type of a Writing prompt. */
+export function pickerRowDetail(row) {
+  if (row?.task_type) return TASK_TYPE_LABEL[row.task_type] || row.task_type;
+  if (row?.test_type !== 'mini') return '';
+  const size = [
+    Number.isInteger(row.passage_count) && `${row.passage_count} passage`,
+    Number.isInteger(row.total_questions) && `${row.total_questions} câu`,
+  ].filter(Boolean).join(', ');
+  return size ? `đề ngắn (${size})` : 'đề ngắn';
+}
+
+/**
+ * What the teacher should know when the picked papers are not the full IELTS
+ * format. Information only: every combination can be saved and published.
+ * Each argument is the picked row (null = slot not used).
+ * @typedef {{ test_type?: string | null, task_type?: string | null }} PickedPaper
+ * @param {{ listening?: PickedPaper | null, reading?: PickedPaper | null, writing1?: PickedPaper | null, writing2?: PickedPaper | null }} picked
+ */
+export function customExamNotes({ listening = null, reading = null, writing1 = null, writing2 = null }) {
+  if (!listening && !reading && !writing1 && !writing2) return [];
+  const notes = [];
+  const short = [listening?.test_type === 'mini' && 'Listening', reading?.test_type === 'mini' && 'Reading'].filter(Boolean);
+  if (short.length) notes.push(`${short.join(' và ')} là đề ngắn: học viên nhận số câu đúng, không quy đổi band.`);
+  const tasks = [writing1, writing2].filter(Boolean);
+  const kinds = new Set(tasks.map((row) => String(row.task_type || '').startsWith('task1') ? 'task1' : 'task2'));
+  if (tasks.length && kinds.size < 2) {
+    notes.push(`Writing chỉ có ${kinds.has('task1') ? 'Task 1' : 'Task 2'}: hệ thống không tự tính band Writing, giám khảo nhập band khi duyệt.`);
+  }
+  const absent = [!listening && 'Listening', !reading && 'Reading', !tasks.length && 'Writing'].filter(Boolean);
+  if (absent.length) notes.push(`Không có phần ${absent.join(', ')}; phòng thi bỏ qua phần này.`);
+  return notes;
 }
 
 function positiveInteger(value, fallback) {

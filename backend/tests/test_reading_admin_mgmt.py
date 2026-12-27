@@ -64,11 +64,18 @@ def _mk_passages_select_chain(passages):
 
 
 def _mk_questions_select_chain(questions):
-    """For `.table("reading_questions").select(...).in_(...).order(...).execute()`."""
+    """For `.table("reading_questions").select(...).in_(...).order(...).execute()`.
+    Like PostgREST, a row carries only the selected columns."""
+    def select(columns):
+        names = [name.strip() for name in columns.split(",")]
+        query = MagicMock()
+        query.in_.return_value.order.return_value.execute.return_value = MagicMock(
+            data=[{name: row.get(name) for name in names} for row in questions]
+        )
+        return query
+
     chain = MagicMock()
-    chain.select.return_value.in_.return_value.order.return_value.execute.return_value = (
-        MagicMock(data=questions)
-    )
+    chain.select.side_effect = select
     return chain
 
 

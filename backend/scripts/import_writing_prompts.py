@@ -1,6 +1,7 @@
 """Idempotent STAGING import of a reviewed Writing prompt batch.
 
-Source of truth: ``backend/content/writing_prompts/<batch>.json`` plus the
+Source of truth: ``backend/content/writing_prompts/<batch>.json`` in the private
+content repo (docs/PRIVATE_CONTENT.md, ``AVER_CONTENT_DIR``) plus the
 Task 1 Academic images next to it. The manifest is built from the approved
 drafts (team content plan 2026-10-27, B3); this script only reconciles the
 staging ``writing_prompts`` table with it.
@@ -55,8 +56,12 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urlparse
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.private_content_dir import CONTENT_ROOT  # noqa: E402
+
 STAGING_PROJECT_REF = "zjphffoujxkpltixsbzj"
-CONTENT_DIR = Path(__file__).resolve().parent.parent / "content" / "writing_prompts"
+CONTENT_DIR = CONTENT_ROOT / "backend" / "content" / "writing_prompts"
 DEFAULT_MANIFEST = CONTENT_DIR / "2026-10-batch.json"
 
 TASK_TYPES = ("task1_academic", "task1_general", "task2")
