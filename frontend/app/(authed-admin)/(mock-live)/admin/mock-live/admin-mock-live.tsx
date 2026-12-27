@@ -28,7 +28,7 @@ type Rollup = { submitted: number; working: number; absent: number; missed: numb
 type Snapshot = {
   exam: { id: string; code: string; title: string; examMode: string; status: string; isOpen: boolean; activeSection: string; collectedSection: string | null; collectionSweepCompletedSection: string | null; collectingForSeconds: number | null; sectionTimeLeftSeconds: number | null; configuredSections: string[] };
   roster: { expected: number | null; started: number; notStarted: string[]; offRoster: string[] };
-  sections: Record<string, Rollup>; students: Student[]; serverTime: string | null;
+  sections: Record<string, Rollup>; students: Student[]; droppedStudents: number; serverTime: string | null;
 };
 type Notice = { kind: 'success' | 'warning' | 'error'; message: string };
 type VoidTarget = { sittingId: string; studentName: string };
@@ -291,6 +291,7 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
 
       {notice && <div className={`mlv-alert is-${notice.kind}`} role={notice.kind === 'success' ? 'status' : 'alert'}>{notice.message}</div>}
       {refreshError && <div className="mlv-alert is-error" role="alert">{refreshError}</div>}
+      {snapshot && snapshot.droppedStudents > 0 && <div className="mlv-alert is-warning" role="alert">{snapshot.droppedStudents} học viên chưa đọc được dữ liệu nên không có trong bảng. Tải lại trang; vẫn còn thì nhắn kỹ thuật.</div>}
       {loading && !snapshot && <div className="mlv-state" role="status">Đang tải dữ liệu phòng thi…</div>}
       {!loading && !snapshot && !notice && <div className="mlv-state">Chưa có kỳ thi để hiển thị.</div>}
 
