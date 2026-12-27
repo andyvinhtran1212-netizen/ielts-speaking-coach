@@ -671,13 +671,52 @@ async def remove_student_from_cohort(
     authorization: str | None = Header(default=None),
 ):
     """Remove only this membership; other classes and entitlement stay intact."""
-    await require_admin(authorization)
+    actor = await require_admin(authorization)
+    actor_id = str(actor["id"]) if isinstance(actor, dict) and actor.get("id") else None
+
+    # Mục 1211 / D-1577 (Điều kiện 5 & 7): membership row stays (is_active=false);
+    # snapshot membership id only (never student_id/name/email), bounded 2.0s.
+    def _lookup_membership_id() -> str | None:
+        rows = (
+            supabase_admin.table("student_cohort_memberships")
+            .select("id")
+            .eq("student_id", student_id)
+            .eq("cohort_id", cohort_id)
+            .limit(1)
+            .execute()
+            .data
+        ) or []
+        return str(rows[0]["id"]) if rows and rows[0].get("id") else None
+
+    membership_id: str | None = None
+    snapshot_partial = False
+    try:
+        membership_id = await asyncio.wait_for(
+            asyncio.to_thread(_lookup_membership_id),
+            timeout=2.0,
+        )
+    except Exception:
+        logger.warning("[cohorts] pre-remove membership snapshot failed cohort=%s", cohort_id)
+        snapshot_partial = True
 
     try:
-        remove_student(supabase_admin, student_id=student_id, cohort_id=cohort_id)
+        removed = remove_student(supabase_admin, student_id=student_id, cohort_id=cohort_id)
     except Exception as exc:
         logger.error("[cohorts] student removal failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi gỡ học viên khỏi lớp. Vui lòng thử lại.") from None
+
+    if removed:
+        from services import staff_action_trace
+
+        detail: dict = {"cohort_id": str(cohort_id), "membership_id": membership_id}
+        if snapshot_partial:
+            detail["partial"] = True
+        await staff_action_trace.record_bounded(
+            "class_member_remove",
+            actor_id,
+            detail,
+            db=supabase_admin,
+        )
 
 
 @router.get("/{cohort_id}/progress")

@@ -491,11 +491,25 @@ async def set_open(
     """Live toggle — open the exam so students can start, or close it."""
     admin = await require_admin(authorization)
     try:
-        return await asyncio.to_thread(svc.set_open, exam_id, body.is_open, admin["id"])
+        out, prev_open = await asyncio.to_thread(
+            svc.set_open_with_previous, exam_id, body.is_open, admin["id"],
+        )
     except svc.NotFoundError as e:
         raise HTTPException(404, str(e))
     except svc.SittingConflictError as e:
         raise HTTPException(409, str(e))
+
+    if prev_open is None or bool(prev_open) != bool(body.is_open):
+        from services import staff_action_trace
+
+        logged = await staff_action_trace.record_bounded(
+            "mock_exam_open",
+            str(admin["id"]),
+            {"exam_id": str(exam_id), "before": prev_open, "after": bool(body.is_open)},
+        )
+        if not logged:
+            return {**out, "audit_logged": False}
+    return out
 
 
 @router.post("/{exam_id}/advance")
@@ -521,6 +535,15 @@ async def advance_section(
         raise HTTPException(409, str(e))
     except svc.MockExamError as e:
         raise HTTPException(503, str(e))
+    from services import staff_action_trace
+
+    logged = await staff_action_trace.record_bounded(
+        "mock_exam_advance",
+        str(admin["id"]),
+        {"exam_id": str(exam_id), "before": body.from_section, "after": out.get("active_section")},
+    )
+    if not logged:
+        return {**out, "audit_logged": False}
     return out
 
 
@@ -597,7 +620,17 @@ async def collect_section(
         return info, [(svc.collect_section_after_flush_grace, exam_id, admin["id"], info["section"])]
 
     info = await _claim_then_dispatch(_collect, background_tasks)
-    return {**info, "queued": True}
+    from services import staff_action_trace
+
+    logged = await staff_action_trace.record_bounded(
+        "mock_exam_collect",
+        str(admin["id"]),
+        {"exam_id": str(exam_id), "section": info.get("section")},
+    )
+    resp = {**info, "queued": True}
+    if not logged:
+        resp["audit_logged"] = False
+    return resp
 
 
 @router.get("/{exam_id}/section-progress")
@@ -808,7 +841,7 @@ async def bulk_grade_writing(
     entirely — no point grading a retaker's Writing (server-side guard; the
     roster UI already excludes it). Reuses the same claim + background task as
     the single endpoint, so the downstream pipeline is unchanged."""
-    await require_admin(authorization)
+    admin = await require_admin(authorization)
 
     def _claim_writing():
         jobs: list[tuple] = []
@@ -848,7 +881,19 @@ async def bulk_grade_writing(
             "grading_tier":   body.grading_tier,
         }, jobs
 
-    return await _claim_then_dispatch(_claim_writing, background_tasks)
+    out = await _claim_then_dispatch(_claim_writing, background_tasks)
+    queued_count = len(out.get("queued") or [])
+    if queued_count > 0:
+        from services import staff_action_trace
+
+        logged = await staff_action_trace.record_bounded(
+            "mock_writing_bulk_grade",
+            str(admin["id"]),
+            {"exam_id": str(exam_id), "queued_count": queued_count},
+        )
+        if not logged:
+            return {**out, "audit_logged": False}
+    return out
 
 
 @router.post("/writing/essays/{essay_id}/skip-grading")

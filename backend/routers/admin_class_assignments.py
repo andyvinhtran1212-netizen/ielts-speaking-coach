@@ -3156,7 +3156,8 @@ async def backfill_assignment(
     bao giờ thấy bài nộp. Chỉ THÊM, không bao giờ xoá — bài đã nộp là chuyện đã
     xảy ra. Gọi lại bao nhiêu lần cũng vô hại.
     """
-    await require_admin(authorization)
+    actor = await require_admin(authorization)
+    actor_id = str(actor["id"]) if isinstance(actor, dict) and actor.get("id") else None
     _require_active_cohort(_require_cohort(cohort_id))
     # Bài giao phải THUỘC lớp trên đường dẫn: thiếu chốt này thì một admin của
     # lớp A bù được người nhận cho bài của lớp B chỉ bằng cách đoán id.
@@ -3167,7 +3168,7 @@ async def backfill_assignment(
     if not owner or owner[0].get("cohort_id") != cohort_id:
         raise HTTPException(404, "Không tìm thấy bài giao này trong lớp.")
     try:
-        return backfill_assignment_items(
+        out = backfill_assignment_items(
             supabase_admin,
             assignment_id=assignment_id,
             student_ids=body.student_ids,
@@ -3180,6 +3181,20 @@ async def backfill_assignment(
         class_archive_service.raise_if_cohort_archived(exc)
         logger.error("[class] backfill assignment failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi bù người nhận. Vui lòng thử lại.") from None
+
+    added = int((out or {}).get("added") or 0)
+    if added > 0:
+        from services import staff_action_trace
+
+        logged = await staff_action_trace.record_bounded(
+            "class_assignment_backfill",
+            actor_id,
+            {"assignment_id": str(assignment_id), "added": added},
+            db=supabase_admin,
+        )
+        if not logged:
+            return {**out, "audit_logged": False}
+    return out
 
 
 class AssignmentPatch(BaseModel):
@@ -3381,7 +3396,50 @@ async def delete_assignment(
     Both ids are in the WHERE clause so a stale tab cannot delete an assignment
     that now belongs to another class.
     """
-    await require_admin(authorization)
+    actor = await require_admin(authorization)
+    actor_id = str(actor["id"]) if isinstance(actor, dict) and actor.get("id") else None
+
+    # Mục 1211 / D-1577 (Điều kiện 4 & 5): bounded pre-delete snapshot.
+    def _snapshot_assignment() -> dict:
+        asg_rows = (
+            supabase_admin.table("class_assignments")
+            .select("id, cohort_id, skill, content_id, due_at")
+            .eq("id", assignment_id)
+            .eq("cohort_id", cohort_id)
+            .limit(1)
+            .execute()
+            .data
+        ) or []
+        item_rows = (
+            supabase_admin.table("class_assignment_items")
+            .select("id")
+            .eq("assignment_id", assignment_id)
+            .execute()
+            .data
+        ) or []
+        asg = asg_rows[0] if asg_rows else {}
+        return {
+            "assignment_id": str(assignment_id),
+            "cohort_id": str(cohort_id),
+            "skill": asg.get("skill"),
+            "content_id": asg.get("content_id"),
+            "due_at": asg.get("due_at"),
+            "recipient_count": len(item_rows),
+        }
+
+    trace_detail: dict
+    try:
+        trace_detail = await asyncio.wait_for(
+            asyncio.to_thread(_snapshot_assignment),
+            timeout=2.0,
+        )
+    except Exception:
+        logger.warning("[class] pre-delete snapshot failed assignment=%s", assignment_id)
+        trace_detail = {
+            "assignment_id": str(assignment_id),
+            "cohort_id": str(cohort_id),
+            "partial": True,
+        }
 
     # Check-then-delete happens inside one locking transaction (mig 179). As two
     # PostgREST calls, a student completing their session in between was recorded
@@ -3412,6 +3470,15 @@ async def delete_assignment(
             409,
             "Đã có học viên nộp bài này — không xoá được. Hãy lưu trữ bài giao thay vì xoá.",
         )
+
+    from services import staff_action_trace
+
+    await staff_action_trace.record_bounded(
+        "class_assignment_delete",
+        actor_id,
+        trace_detail,
+        db=supabase_admin,
+    )
 
 
 @router.get("/{cohort_id}/listening-source-catalog")

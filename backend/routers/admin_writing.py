@@ -438,7 +438,8 @@ async def start_grading(
     Everything after this point (AI grades → 'graded' → admin reviews/edits
     in grade.html → 'reviewed' → 'delivered') reuses the existing pipeline
     unchanged — this endpoint only does the one missing step."""
-    await require_admin(authorization)
+    admin = await require_admin(authorization)
+    actor_id = str(admin["id"]) if isinstance(admin, dict) and admin.get("id") else None
 
     from services.writing_self_practice import (
         filter_committed_essays,
@@ -503,7 +504,18 @@ async def start_grading(
         job_info["job_id"],
     )
     await observe_writing_batch([essay_id])
-    return {"essay_id": essay_id, **job_info, "status": "queued"}
+    from services import staff_action_trace
+
+    logged = await staff_action_trace.record_bounded(
+        "writing_grade_start",
+        actor_id,
+        {"essay_id": str(essay_id)},
+        db=supabase_admin,
+    )
+    resp = {"essay_id": essay_id, **job_info, "status": "queued"}
+    if not logged:
+        resp["audit_logged"] = False
+    return resp
 
 
 @router.get("/essays", response_model=list[AdminWritingQueueRowOut], response_model_exclude_unset=True)

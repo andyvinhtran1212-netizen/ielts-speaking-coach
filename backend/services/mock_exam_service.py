@@ -3476,23 +3476,17 @@ def set_sitting_retest(
 # ── Admin: open/close + section advance + exclusivity ──────────────────
 
 
-def set_open(exam_id: str, is_open: bool, admin_id: str) -> dict:
-    """Admin live toggle — open the exam so students can start, or close it.
+def set_open_with_previous(exam_id: str, is_open: bool, admin_id: str) -> tuple[dict, Optional[bool]]:
+    """Like :func:`set_open`, also returning the previous ``is_open`` flag for audit trace.
 
-    OPENING a finished exam is refused. The final advance now closes the room
-    and three separate gates reject a student entering a `done` exam — but this
-    toggle wrote `is_open` unconditionally, so an admin could press "Mở kỳ", be
-    told it worked, and have `is_open=true` persisted while every student was
-    still turned away. An admin console that reports a state the system does not
-    honour is worse than one that refuses (Codex review, PR #858).
-
-    CLOSING stays allowed from any state: it is the safe direction and must
-    never be blocked.
+    Reads the prior flag only on this admin path (never adds a read on learner routes).
     """
+    previous_is_open: Optional[bool] = None
     if is_open:
         exam = get_published_exam_by_id(exam_id)
         if not exam:
             raise NotFoundError(f"Mock exam {exam_id} không tồn tại.")
+        previous_is_open = bool(exam.get("is_open"))
         if exam.get("status") != "published":
             raise SittingConflictError(
                 "Đề chưa được publish — chưa thể mở kỳ thi cho học viên."
@@ -3509,6 +3503,16 @@ def set_open(exam_id: str, is_open: bool, admin_id: str) -> dict:
             _require_exam_content_ready(exam, sections=readiness_sections)
         except ValueError as exc:
             raise SittingConflictError(str(exc)) from exc
+    else:
+        prior_res = (
+            supabase_admin.table("mock_exams")
+            .select("is_open")
+            .eq("id", str(exam_id))
+            .limit(1)
+            .execute()
+        )
+        if prior_res.data:
+            previous_is_open = bool(prior_res.data[0].get("is_open"))
     query = supabase_admin.table("mock_exams").update({
         "is_open": bool(is_open),
     }).eq("id", str(exam_id))
@@ -3524,7 +3528,24 @@ def set_open(exam_id: str, is_open: bool, admin_id: str) -> dict:
             )
         raise NotFoundError(f"Mock exam {exam_id} không tồn tại.")
     logger.info("[mock-exam] exam=%s is_open=%s by admin=%s", exam_id, is_open, admin_id)
-    return resp.data[0]
+    return resp.data[0], previous_is_open
+
+
+def set_open(exam_id: str, is_open: bool, admin_id: str) -> dict:
+    """Admin live toggle — open the exam so students can start, or close it.
+
+    OPENING a finished exam is refused. The final advance now closes the room
+    and three separate gates reject a student entering a `done` exam — but this
+    toggle wrote `is_open` unconditionally, so an admin could press "Mở kỳ", be
+    told it worked, and have `is_open=true` persisted while every student was
+    still turned away. An admin console that reports a state the system does not
+    honour is worse than one that refuses (Codex review, PR #858).
+
+    CLOSING stays allowed from any state: it is the safe direction and must
+    never be blocked.
+    """
+    row, _prev = set_open_with_previous(exam_id, is_open, admin_id)
+    return row
 
 
 def _grade_and_finalize_listening(attempt_id: str) -> None:

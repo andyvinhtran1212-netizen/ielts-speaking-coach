@@ -7,6 +7,7 @@ committed operation.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any
@@ -16,6 +17,8 @@ import httpx
 import database
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_TRACE_TIMEOUT_SECONDS = 2.0
 
 
 def is_timeout_error(exc: BaseException) -> bool:
@@ -62,3 +65,35 @@ def record(
     """Insert one ``governance_audit`` row; returns ``False`` on failure."""
     logged, _timed_out = record_outcome(action, actor_id, detail, db=db)
     return logged
+
+
+async def record_bounded(
+    action: str,
+    actor_id: str | None,
+    detail: dict[str, Any],
+    *,
+    timeout_seconds: float = DEFAULT_TRACE_TIMEOUT_SECONDS,
+    db=None,
+) -> bool:
+    """Best-effort async trace write on a worker thread, capped at ``timeout_seconds``.
+
+    Mục 1211 / D-1577 (Điều kiện 1 & 2): after timeout, the outcome is unknown
+    (the worker thread cannot be killed and may still commit), so this returns
+    ``False`` and **never retries** to avoid duplicate trace rows. Never raises.
+    """
+    fut = asyncio.ensure_future(
+        asyncio.to_thread(record_outcome, action, actor_id, detail, db=db)
+    )
+    try:
+        logged, _timed_out = await asyncio.wait_for(asyncio.shield(fut), timeout=timeout_seconds)
+        return bool(logged)
+    except asyncio.TimeoutError:
+        logger.warning(
+            "[staff-trace] governance_audit insert timed out action=%s timeout=%.1fs",
+            action,
+            timeout_seconds,
+        )
+        return False
+    except Exception:  # noqa: BLE001 — primary write already committed
+        logger.exception("[staff-trace] bounded insert failed action=%s", action)
+        return False
