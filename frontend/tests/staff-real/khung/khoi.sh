@@ -59,6 +59,9 @@ nohup env -u HTTPS_PROXY -u HTTP_PROXY -u https_proxy -u http_proxy \
   WRITING_SELF_PRACTICE_ENABLED="true" \
   ${THEM_BIEN:-} \
   "$PY" -m uvicorn main_gia:app --port "$API_PORT" </dev/null >"$W/api.log" 2>&1 & echo $! >"$W/api.pid"
+if [ -f "$W/runtime-config.js.built" ]; then
+  cp "$W/runtime-config.js.built" "$T/frontend/public/js/runtime-config.js"
+fi
 grep -q "127.0.0.1:${CUA_PORT}" "$T/frontend/public/js/runtime-config.js" || { echo "Bản dựng mất cấu hình (runtime-config.js trống): chạy lại dung-ban.sh"; exit 1; }
 cd "$T/frontend"
 nohup "$NODE" node_modules/next/dist/bin/next start -p "$NEXT_PORT" </dev/null >"$W/next.log" 2>&1 & echo $! >"$W/next.pid"

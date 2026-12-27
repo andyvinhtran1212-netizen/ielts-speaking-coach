@@ -40,7 +40,7 @@ export async function caiLoi(c, daCai) {
       (u) => may(u) && /\/(cohorts\/[^/]+\/assignments|answers|draft)(\/[^/]+)?$/.test(u.pathname),
       (q) => {
         const r = q.request();
-        if (!['POST', 'PATCH'].includes(r.method())) return q.fallback();
+        if (!['POST', 'PATCH', 'DELETE'].includes(r.method())) return q.fallback();
         daCai.push(new URL(r.url()).pathname);
         return q.fulfill({
           status: 200,
@@ -55,7 +55,7 @@ export async function caiLoi(c, daCai) {
     await c.addInitScript(() => {
       const hide = () => {
         for (const btn of document.querySelectorAll('button')) {
-          if (/Giao bài lớp|Đổi hạn|Thêm học viên/.test(btn.textContent || '')) btn.remove();
+          if (/^(Giao bài lớp|Đổi hạn|Thêm học viên|Xóa)$/.test((btn.textContent || '').trim())) btn.remove();
         }
       };
       new MutationObserver(hide).observe(document, { childList: true, subtree: true });

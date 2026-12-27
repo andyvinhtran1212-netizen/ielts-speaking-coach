@@ -1,6 +1,9 @@
-"""Dựng khuôn Postgres từ mọi migration của cây đang thử. Chạy: python khuon.py <cây> <tên khuôn>"""
-import os, sys, pathlib, subprocess
-os.environ['TEST_PG_URL'] = 'postgres://postgres@127.0.0.1:5989/postgres'
+"""Dựng khuôn Postgres từ mọi migration của cây đang thử. Chạy: python khuon.py <cây> <tên khuôn>
+Dùng ``khuon_924.py`` (chép từ ``AVER-TIEN-DO/muc-cho-antigravity/kem-lo31/1024-khung/c24/khung/khuon_924.py.txt``)."""
+import os, sys, pathlib
+PG_PORT = os.environ.get('PG_PORT', '5989')
+PG_USER = os.environ.get('PG_USER', 'postgres')
+os.environ.setdefault('TEST_PG_URL', f'postgres://{PG_USER}@127.0.0.1:{PG_PORT}/postgres')
 import khuon_924 as k
 k.TEST_PG_URL = os.environ['TEST_PG_URL']
 k.MIGRATIONS = pathlib.Path(sys.argv[1]) / 'backend' / 'migrations'

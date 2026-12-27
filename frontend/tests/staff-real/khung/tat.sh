@@ -16,4 +16,7 @@ if [ -n "$CAY_PREFIX" ]; then
     esac
   done
 fi
+if [ -n "$CAY_PREFIX" ] && [ -f "$W/runtime-config.js.orig" ]; then
+  cp "$W/runtime-config.js.orig" "$CAY_PREFIX/frontend/public/js/runtime-config.js"
+fi
 sleep 2 || true
