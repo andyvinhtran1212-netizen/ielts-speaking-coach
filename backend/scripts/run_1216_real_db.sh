@@ -69,4 +69,4 @@ env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TZ=UTC PYTHONPATH="$REAL_DB_WORKDI
   SUPABASE_SERVICE_KEY="$VE" \
   TEST_JWT_SECRET="$KHOA" \
   ENVIRONMENT=development OPENAI_API_KEY=x GEMINI_API_KEY=x ANTHROPIC_API_KEY=x \
-  "$REAL_DB_PY" scripts/measure_read_fail_wrong_write_1194.py --db real
+  "$REAL_DB_PY" tests/measure_read_fail_wrong_write_1194.py --db real

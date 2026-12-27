@@ -14,8 +14,9 @@ import httpx
 import pytest
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
+TESTS_DIR = Path(__file__).resolve().parent
 SCRIPTS_DIR = BACKEND_DIR / "scripts"
-for _p in (str(BACKEND_DIR), str(SCRIPTS_DIR)):
+for _p in (str(BACKEND_DIR), str(TESTS_DIR), str(SCRIPTS_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 

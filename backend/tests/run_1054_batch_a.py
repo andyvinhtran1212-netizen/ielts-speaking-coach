@@ -48,7 +48,7 @@ class _FakeResponse:
     count: int | None = None
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
-SCRIPTS_DIR = Path(__file__).resolve().parent
+SCRIPTS_DIR = BACKEND_DIR / "scripts"
 for _p in (str(BACKEND_DIR), str(SCRIPTS_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)

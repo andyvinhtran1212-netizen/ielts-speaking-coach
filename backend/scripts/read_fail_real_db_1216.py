@@ -40,8 +40,9 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
+TESTS_DIR = BACKEND_DIR / "tests"
 SCRIPTS_DIR = Path(__file__).resolve().parent
-for _p in (str(BACKEND_DIR), str(SCRIPTS_DIR)):
+for _p in (str(BACKEND_DIR), str(TESTS_DIR), str(SCRIPTS_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
