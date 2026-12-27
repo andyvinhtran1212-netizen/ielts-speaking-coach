@@ -356,7 +356,7 @@ def test_background_renderer_records_refusal_without_success(monkeypatch, case):
         db.table.return_value.update.assert_not_called()
 
 
-@pytest.mark.parametrize("route,maximum", [("fulltest", 60 * 1024 * 1024), ("drill", 30 * 1024 * 1024), ("sync", 30 * 1024 * 1024)])
+@pytest.mark.parametrize("route,maximum", [("fulltest", limits.BUCKET_LIMITS["listening-audio"][0]), ("drill", 30 * 1024 * 1024), ("sync", 30 * 1024 * 1024)])
 @pytest.mark.parametrize("case", ["oversize", "wrong_type"])
 def test_listening_import_upload_guards(monkeypatch, route, maximum, case):
     from routers import listening
@@ -384,7 +384,7 @@ def test_listening_import_upload_guards(monkeypatch, route, maximum, case):
 # PC-J484 (review #2107 P3-1..P3-4) ------------------------------------------------------------
 
 MP3_ROUTES = ("fulltest", "drill", "sync", "full", "section")
-ROUTE_CAPS = {"fulltest": 60 * 1024 * 1024, "drill": 30 * 1024 * 1024, "sync": 30 * 1024 * 1024,
+ROUTE_CAPS = {"fulltest": limits.BUCKET_LIMITS["listening-audio"][0], "drill": 30 * 1024 * 1024, "sync": 30 * 1024 * 1024,
               "full": 100 * 1024 * 1024, "section": 30 * 1024 * 1024}
 
 
