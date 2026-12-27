@@ -41,7 +41,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from scripts import measure_write_fails_1054 as m1054  # noqa: E402
-from scripts import run_1054_batch_a as r1054  # noqa: E402
+from tests import run_1054_batch_a as r1054  # noqa: E402
 
 SOURCE_1054_COMMIT = "5030b4ba0"
 

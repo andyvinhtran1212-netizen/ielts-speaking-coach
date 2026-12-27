@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from scripts import measure_write_fails_1054 as m1054  # noqa: E402
-from scripts import staff_cases_people as scp  # noqa: E402
+from tests import staff_cases_people as scp  # noqa: E402
 
 
 def test_1210_scope_has_exact_84_routes_from_phan_bien_rules():

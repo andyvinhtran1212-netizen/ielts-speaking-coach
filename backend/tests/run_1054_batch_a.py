@@ -48,7 +48,7 @@ class _FakeResponse:
     count: int | None = None
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
-SCRIPTS_DIR = Path(__file__).resolve().parent
+SCRIPTS_DIR = BACKEND_DIR / "scripts"
 for _p in (str(BACKEND_DIR), str(SCRIPTS_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
@@ -60,7 +60,7 @@ os.environ.setdefault("SUPABASE_SERVICE_KEY", "test-service-key")
 os.environ["ENABLE_API_DOCS"] = "0"
 os.environ["SENTRY_DSN"] = ""
 
-import measure_write_fails_1054 as m1054  # noqa: E402
+from scripts import measure_write_fails_1054 as m1054  # noqa: E402
 
 # Deterministic IDs so two independent runs produce byte-identical TSV output.
 FIXED_NOW = "2026-12-26T02:00:00+00:00"
