@@ -1,4 +1,4 @@
-// Các lỗi cài sẵn cho mục 1212, bật bằng LOI=doi-ten|mat-ghi|mat-xoa|mat-tra-bai|mat-tra-ve-lam-tiep|mat-duyet-don|mat-nut|lo-diem|sai-duong|sai-so.
+// Các lỗi cài sẵn cho mục 1212, bật bằng LOI=doi-ten|mat-ghi|mat-xoa|mat-tra-bai|mat-tra-ve-lam-tiep|mat-duyet-don|mat-luu-tru|mat-nut|lo-diem|sai-duong|sai-so.
 // Chỉ sửa lời giữa trình duyệt và máy chủ, không sửa mã hay bảng.
 // Mỗi lỗi phải làm hành trình đỏ ở một dòng so sánh (bảng, chữ trên màn, nút), không phải ở dòng "ĐỨT GIỮA CHỪNG".
 const LOI = process.env.LOI || '';
@@ -87,6 +87,16 @@ export async function caiLoi(c, daCai) {
           contentType: 'application/json',
           body: JSON.stringify({ status: 'confirmed', confirmed_at: new Date().toISOString() }),
         });
+      },
+    );
+  } else if (LOI === 'mat-luu-tru') {
+    // Màn báo đã lưu trữ hồ sơ nhưng máy chủ trả 204 giả (trúng thao tác chính của Hành trình #6).
+    await c.route(
+      (u) => may(u) && /\/admin\/students\/[^/]+$/.test(u.pathname),
+      (q) => {
+        if (q.request().method() !== 'DELETE') return q.fallback();
+        daCai.push(new URL(q.request().url()).pathname);
+        return q.fulfill({ status: 204, headers: cors });
       },
     );
   } else if (LOI === 'mat-ghi') {
