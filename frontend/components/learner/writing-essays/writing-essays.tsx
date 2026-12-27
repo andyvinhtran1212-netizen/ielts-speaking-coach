@@ -24,6 +24,7 @@ import {
   type EssayFilter,
   type WritingEssay,
 } from '@/lib/writing-essay-list.mjs';
+import { refusedNotice } from '@/lib/writing-submit-conflict.mjs';
 import { av2FontClass } from '@/styles/av2/fonts';
 
 import { downloadEssay } from './download-essay';
@@ -114,7 +115,7 @@ function WritingEssaysPage({ accountId }: { accountId: string }) {
 }
 
 function ReconciledNotice({ reconciled, assignments }: { reconciled: Reconciled; assignments: WritingAssignment[] | null }) {
-  const { outcome, notGraded, unanswered } = reconciled;
+  const { outcome, textKept, notGraded, unanswered } = reconciled;
   return (
     <>
       {notGraded.length ? (
@@ -127,7 +128,7 @@ function ReconciledNotice({ reconciled, assignments }: { reconciled: Reconciled;
       ) : null}
       {outcome === 'superseded' ? (
         <Notice kind="warning" live="status" className={styles.notice}>
-          Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.
+          {refusedNotice('Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.', textKept ? 'kept' : null)}
         </Notice>
       ) : null}
       {unanswered.map((assignmentId) => {
@@ -182,7 +183,8 @@ function EssayList({ essays, filter, onFilter }: {
       <PageState
         kind="empty"
         title="Chưa có bài viết nào để xem."
-        action={<Button href={PROMPT_BANK_HREF}>Mở Kho đề</Button>}
+        body="Bài bạn nộp sẽ hiện ở đây."
+        action={<Button href={WRITING_HREF}>Về trang Writing</Button>}
       />
     );
   }

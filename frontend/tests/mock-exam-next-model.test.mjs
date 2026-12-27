@@ -14,6 +14,7 @@ import {
   mockExamParams,
   mockExamView,
   mockPlayerHref,
+  mockWritingTasks,
   mockWritingTimeAllocation,
   normalizeMockExamState,
   parseLocalWritingDraft,
@@ -185,4 +186,34 @@ test('the runner respects live subsets and can open the speaking-only pending ca
   }));
   assert.deepEqual(configuredMockSections(speaking), []);
   assert.equal(mockExamView(speaking), 'submitted');
+});
+
+// ── MOCK-CUSTOM-COMBO-1 (item 1235): exams that are not the full IELTS set ──
+const customState = ({ listening = null, reading = null, tasks = [], types = [], ...rest } = {}) => {
+  const base = payload();
+  const writing = (slot) => tasks.includes(`task${slot}`)
+    ? { id: `w${slot}`, task_type: types[slot - 1], title: 'Fake', prompt_text: 'Fake.', prompt_image_url: null } : null;
+  return normalizeMockExamState(payload({
+    sitting: { ...base.sitting, writing_submission: { task1: { text: '' }, task2: { text: '' } } },
+    exam: {
+      ...base.exam, listening_test_id: listening, reading_test_code: reading,
+      writing_task1: writing(1), writing_task2: writing(2), writing_tasks_set: tasks,
+    },
+    active_section: 'not_started', ...rest,
+  }));
+};
+
+test('a custom exam has only the steps it set', () => {
+  assert.deepEqual(configuredMockSections(customState({ reading: 'R' })), ['reading']);
+  assert.deepEqual(configuredMockSections(customState({ listening: 'L', reading: 'R' })), ['listening', 'reading']);
+  assert.deepEqual(configuredMockSections(customState({ tasks: ['task1'], types: ['task2'] })), ['writing']);
+  // The room already opened Writing: the step stays.
+  assert.deepEqual(configuredMockSections(customState({ reading: 'R', active_section: 'writing' })), ['reading', 'writing']);
+});
+
+test('Writing time is shared by the type of the tasks, and one task takes all of it', () => {
+  const split = (tasks, types) => mockWritingTimeAllocation(3600, 60, mockWritingTasks(customState({ tasks, types })));
+  assert.deepEqual(split(['task1', 'task2'], ['task1_academic', 'task2']), mockWritingTimeAllocation(3600));
+  assert.deepEqual(split(['task1', 'task2'], ['task1_academic', 'task1_general']), { totalMinutes: 60, task1Minutes: 30, task2Minutes: 30 });
+  assert.deepEqual(split(['task1'], ['task2']), { totalMinutes: 60, task1Minutes: 60, task2Minutes: null });
 });
