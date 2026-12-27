@@ -16335,6 +16335,12 @@ export interface components {
             test_id?: string | null;
             /** Task Type */
             task_type?: string | null;
+            /** Test Type */
+            test_type?: string | null;
+            /** Passage Count */
+            passage_count?: number | null;
+            /** Total Questions */
+            total_questions?: number | null;
             /** Is Public */
             is_public?: boolean | null;
         };
@@ -55721,7 +55727,7 @@ export interface operations {
     exam_picker_page_admin_mock_exams_picker_get: {
         parameters: {
             query: {
-                kind: "reading" | "listening" | "writing-task1" | "writing-task2";
+                kind: "reading" | "listening" | "writing" | "writing-task1" | "writing-task2";
                 q?: string;
                 limit?: number;
                 offset?: number;

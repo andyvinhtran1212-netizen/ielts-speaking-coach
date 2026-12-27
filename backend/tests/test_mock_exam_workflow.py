@@ -394,6 +394,23 @@ def _now_iso_for_test():
     return datetime.now(timezone.utc).isoformat()
 
 
+def _seed_answers(fake, skill, test_id, count=2):
+    """Give a paper invented questions, each with an answer."""
+    parent = str(uuid4())
+    if skill == "reading":
+        fake.seed("reading_passages", {
+            "id": parent, "test_id": str(test_id), "library": "l3_test", "passage_order": 1})
+        for q_num in range(1, count + 1):
+            fake.seed("reading_questions", {
+                "id": str(uuid4()), "passage_id": parent, "q_num": q_num, "question_type": "short_answer",
+                "prompt": f"Fake question {q_num}", "payload": {}, "answer": {"answer": f"fake{q_num}"}})
+    else:
+        fake.seed("listening_content", {"id": parent, "test_id": str(test_id), "section_num": 1})
+        fake.seed("listening_exercises", {"id": str(uuid4()), "content_id": parent, "payload": {
+            "questions": [{"q_num": n, "prompt": f"Fake {n}"} for n in range(1, count + 1)],
+            "answers": [{"q_num": n, "answer": f"fake{n}"} for n in range(1, count + 1)]}})
+
+
 def _seed_exam(fake, *, cohort_id=None, open_from=None, open_until=None,
                speaking=False, is_open=True, listening=True, reading=True):
     exam = {
@@ -416,6 +433,7 @@ def _seed_exam(fake, *, cohort_id=None, open_from=None, open_until=None,
             "full_audio_storage_path": f"mock/{exam['listening_test_id']}.mp3",
             "full_audio_duration_seconds": 1800,
         })
+        _seed_answers(fake, "listening", exam["listening_test_id"])
     if reading:
         exam["reading_test_id"] = str(uuid4())
         fake.seed("reading_tests", {
@@ -424,6 +442,7 @@ def _seed_exam(fake, *, cohort_id=None, open_from=None, open_until=None,
             "test_type": "full",
             "total_questions": 40,
         })
+        _seed_answers(fake, "reading", exam["reading_test_id"])
     fake.seed("mock_exams", exam)
     return exam
 
@@ -533,6 +552,7 @@ def test_publish_refuses_listening_without_playable_audio(fake_db, svc):
         "full_audio_storage_path": None,
         "full_audio_duration_seconds": None,
     })
+    _seed_answers(fake_db, "listening", listening_id)
 
     with pytest.raises(ValueError, match="audio phát được"):
         svc.admin_update_exam(exam_id, {"status": "published"})
@@ -566,7 +586,8 @@ def test_publish_refuses_an_unpublished_reading_paper(fake_db, svc):
     ("listening_tests", "listening_test_id"),
     ("reading_tests", "reading_test_id"),
 ])
-def test_publish_refuses_a_non_full_lrw_paper(fake_db, svc, table, column):
+def test_publish_accepts_a_short_lrw_paper(fake_db, svc, table, column):
+    """MOCK-CUSTOM-COMBO-1: an exam is any combination the teacher picks."""
     exam_id = str(uuid4())
     paper_id = str(uuid4())
     fake_db.seed("mock_exams", {
@@ -583,8 +604,27 @@ def test_publish_refuses_a_non_full_lrw_paper(fake_db, svc, table, column):
             "full_audio_duration_seconds": 600,
         })
     fake_db.seed(table, paper)
+    _seed_answers(fake_db, table.split("_")[0], paper_id)
 
-    with pytest.raises(ValueError, match="phải là đề full test"):
+    svc.admin_update_exam(exam_id, {"status": "published"})
+    assert fake_db.rows("mock_exams")[0]["status"] == "published"
+
+
+@pytest.mark.parametrize("test_type", ["practice", "drill"])
+def test_publish_still_refuses_a_self_study_listening_set(fake_db, svc, test_type):
+    exam_id = str(uuid4())
+    paper_id = str(uuid4())
+    fake_db.seed("mock_exams", {
+        "id": exam_id, "code": "DRAFT-DRILL", "title": "Draft",
+        "status": "draft", "active_section": "not_started",
+        "listening_test_id": paper_id, "reading_minutes": 60, "writing_minutes": 60,
+    })
+    fake_db.seed("listening_tests", {
+        "id": paper_id, "status": "published", "test_type": test_type,
+        "full_audio_storage_path": "mock/drill.mp3", "full_audio_duration_seconds": 60,
+    })
+
+    with pytest.raises(ValueError, match="Listening là bài luyện tập"):
         svc.admin_update_exam(exam_id, {"status": "published"})
     assert fake_db.rows("mock_exams")[0]["status"] == "draft"
 
@@ -687,7 +727,29 @@ def test_mixed_mode_and_content_patch_validates_before_mode_rpc(fake_db, svc):
     assert (fresh.get("exam_mode") or "sequential") == "sequential"
 
 
-def test_publish_rejects_a_writing_prompt_in_the_wrong_slot(fake_db, svc):
+@pytest.mark.parametrize("slots", [
+    {"writing_task1_prompt_id": "task2"},                                             # one Task 2 only
+    {"writing_task1_prompt_id": "task1_academic", "writing_task2_prompt_id": "task1_general"},  # two Task 1s
+    {"writing_task1_prompt_id": "task2", "writing_task2_prompt_id": "task1_academic"},
+])
+def test_publish_accepts_any_task_type_in_either_writing_slot(fake_db, svc, slots):
+    exam_id = str(uuid4())
+    prompts = {column: str(uuid4()) for column in slots}
+    fake_db.seed("mock_exams", {
+        "id": exam_id, "code": "DRAFT-COMBO", "title": "Draft",
+        "status": "draft", "active_section": "not_started",
+        "reading_minutes": 60, "writing_minutes": 60, **prompts,
+    })
+    for column, task_type in slots.items():
+        fake_db.seed("writing_prompts", {
+            "id": prompts[column], "task_type": task_type, "prompt_text": "Invented prompt.",
+        })
+
+    svc.admin_update_exam(exam_id, {"status": "published"})
+    assert fake_db.rows("mock_exams")[0]["status"] == "published"
+
+
+def test_publish_rejects_a_writing_prompt_of_an_unknown_type(fake_db, svc):
     exam_id = str(uuid4())
     prompt_id = str(uuid4())
     fake_db.seed("mock_exams", {
@@ -697,10 +759,10 @@ def test_publish_rejects_a_writing_prompt_in_the_wrong_slot(fake_db, svc):
         "reading_minutes": 60, "writing_minutes": 60,
     })
     fake_db.seed("writing_prompts", {
-        "id": prompt_id, "task_type": "task2", "prompt_text": "Discuss.",
+        "id": prompt_id, "task_type": "diagram", "prompt_text": "Discuss.",
     })
 
-    with pytest.raises(ValueError, match="Task 1 đang trỏ nhầm loại đề"):
+    with pytest.raises(ValueError, match="không phải đề Task 1 hoặc Task 2"):
         svc.admin_update_exam(exam_id, {"status": "published"})
     assert fake_db.rows("mock_exams")[0]["status"] == "draft"
 
@@ -1233,7 +1295,7 @@ def test_available_reading_tests_includes_already_reserved(fake_db, svc):
     exam["reading_test_id"] = "R-1"  # already used by MOCK-TEST-A
 
     ids = {t["id"] for t in svc.admin_available_reading_tests()}
-    assert ids == {"R-1"}  # reused-but-published in, mini + draft out
+    assert ids == {"R-1", "R-2"}  # published papers of either size in, draft out
 
 
 # ── terminal reconciliation (order-independent) ───────────────────────
@@ -1452,6 +1514,7 @@ def test_attach_attempt_rejects_wrong_test(fake_db, svc):
     fake_db.seed("reading_tests", {
         "id": "the-real-test", "status": "published", "test_type": "full",
     })
+    _seed_answers(fake_db, "reading", "the-real-test")
     u = uuid4()
     s = svc.create_sitting(u, "MOCK-TEST-A")
     svc.advance_section(exam["id"], str(uuid4()))
@@ -6066,7 +6129,7 @@ def test_the_servable_skills_of_the_batch_still_go_through(fake_db, svc):
 
 
 def test_writing_needs_no_prompt_to_be_assignable(fake_db, svc):
-    """Same rule as _configured_sections: Writing is always part of an exam even
+    """Unlike the whole-class sequence, a make-up test always offers Writing, even
     with no prompts — the panel is native textareas and the runner renders
     '(Không có đề Task N)'. Treating a promptless Writing as unassignable would
     break the ordinary retake, which is mostly Writing."""
@@ -6151,6 +6214,7 @@ def test_the_live_board_survives_a_listening_test_with_no_question_count(fake_db
     """The regression guard. `listening_tests` has no total_questions in prod,
     and asking for one is an EXCEPTION, not an empty result."""
     exam = _seed_exam(fake_db)
+    fake_db.rows("listening_exercises").clear()
     svc.create_sitting(uuid4(), "MOCK-TEST-A")
     strict = _StrictSchema(fake_db, {"listening_tests": {"total_questions"}})
 
@@ -6172,6 +6236,7 @@ def test_the_listening_total_comes_from_the_graders_own_answer_key(fake_db, svc,
     can never disagree with the graded total — and a 20-question mini-test is
     not reported as 40."""
     exam = _seed_exam(fake_db)
+    fake_db.rows("listening_exercises").clear()
     tid = exam["listening_test_id"]
     svc.create_sitting(uuid4(), "MOCK-TEST-A")  # pre-existing sitting, before paper revision
     fake_db.seed("listening_content", {"id": "sec-1", "test_id": tid})
@@ -6233,6 +6298,7 @@ def test_the_pacing_page_reads_the_same_source(fake_db, svc):
     silently fell through to the graded length (0 while the student is still
     working) instead of failing loudly. Same bug, quieter symptom."""
     exam = _seed_exam(fake_db)
+    fake_db.rows("listening_exercises").clear()
     tid = exam["listening_test_id"]
     fake_db.seed("listening_content", {"id": "sec-1", "test_id": tid})
     fake_db.seed("listening_exercises", {"id": "ex-1", "content_id": "sec-1", "payload": {

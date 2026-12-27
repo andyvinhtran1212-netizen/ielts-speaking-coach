@@ -847,16 +847,30 @@ def _configured_sections(exam: dict) -> list[str]:
     """The seated sequence this exam actually has content for, in order.
 
     Listening/Reading are skipped if the exam has no test configured for them
-    (an LRW-only exam might be reading+writing only, etc.). Writing is always
-    part of the sequence — even with no prompts configured, the admin still
-    opens a Writing step (the runner will just show "không có đề")."""
+    (an LRW-only exam might be reading+writing only, etc.). Writing is part of
+    the sequence when at least one prompt is set, whichever slot it sits in."""
     seq = []
     if exam.get("listening_test_id"):
         seq.append("listening")
     if exam.get("reading_test_id"):
         seq.append("reading")
-    seq.append("writing")
+    if exam_has_writing(exam) or not seq:
+        seq.append("writing")
     return seq
+
+
+def exam_has_writing(exam: dict) -> bool:
+    """True when this exam runs a Writing section.
+
+    A custom combination may leave Writing out (Listening only, Reading only…),
+    so an exam with no prompt has no Writing step. Two rows keep the step:
+      · Writing was already opened for the room (exams run before this rule);
+      · the row was read without the prompt columns, so nothing is known."""
+    if exam.get("writing_task1_prompt_id") or exam.get("writing_task2_prompt_id"):
+        return True
+    if exam.get("writing_started_at") or exam.get("active_section") == "writing":
+        return True
+    return "writing_task1_prompt_id" not in exam and "writing_task2_prompt_id" not in exam
 
 
 def _listening_audio_duration_seconds(test_id) -> Optional[int]:
@@ -1593,7 +1607,10 @@ def submit_writing(
     # Only accept writing while the LRW block is live and Writing is the
     # currently-open section. Once finalised the text is final — a retry must
     # NOT overwrite the graded submission.
-    if sitting["status"] != "lrw_in_progress" or sitting.get("writing_submitted_at"):
+    #
+    # `registered` counts as live here: when Writing is the first section the
+    # student opens, no Listening/Reading attempt has moved the sitting on yet.
+    if sitting["status"] not in _LIVE_STATUSES or sitting.get("writing_submitted_at"):
         raise SittingConflictError(
             "Không thể nộp/sửa Writing khi kỳ thi chưa mở hoặc đã nộp bài."
         )
@@ -1643,6 +1660,8 @@ def submit_writing(
     # copied the older text, leaving the admin's word count disagreeing with the
     # essay actually graded (Codex review, PR #835).
     update: dict = {"writing_submission": submission}
+    if sitting["status"] == "registered":
+        update["status"] = "lrw_in_progress"
     if finalize:
         # ONE STATEMENT, not two. Stamping writing_submitted_at separately left
         # a window in which an autosave from another tab — or an older request
@@ -1653,7 +1672,7 @@ def submit_writing(
         update[_SUBMITTED_COL["writing"]] = now
     resp = supabase_admin.table("mock_exam_sittings").update(update).eq(
         "id", str(sitting_id),
-    ).eq("status", "lrw_in_progress").is_("writing_submitted_at", "null").is_(
+    ).in_("status", list(_LIVE_STATUSES)).is_("writing_submitted_at", "null").is_(
         "writing_not_applicable_at", "null",
     ).execute()
     if not resp.data:
@@ -2054,6 +2073,9 @@ def lr_skill_states(sitting: dict) -> list:
             state = "mixed_no_band"
         elif skill == "listening" and gd and scored_question_count(gd) != 40:
             state = "no_band"
+        elif (skill == "reading" and gd and len(gd) != 40 and answered
+              and r.get("band_estimate") is None):
+            state = "no_band"
         elif r.get("band_estimate") is not None:
             state = "scored"
         elif answered == 0:
@@ -2074,12 +2096,49 @@ def lr_skill_states(sitting: dict) -> list:
     return out
 
 
+def exam_writing_task_types(exam: Optional[dict]) -> dict:
+    """{"task1"/"task2": prompt task type} for the slots this exam filled.
+
+    A custom exam may put any type in either slot (two Task 1s, one Task 2 in
+    the first slot…). A slot that cannot be read is left out: its readers fall
+    back to the type the slot is named after."""
+    ids = {slot: str(exam[col]) for slot, col in (
+        ("task1", "writing_task1_prompt_id"), ("task2", "writing_task2_prompt_id"),
+    ) if (exam or {}).get(col)}
+    if not ids:
+        return {}
+    try:
+        rows = supabase_admin.table("writing_prompts").select(
+            "id, task_type",
+        ).in_("id", list(ids.values())).execute().data or []
+    except Exception:  # noqa: BLE001
+        logger.warning("[mock-exam] writing task types lookup failed exam=%s",
+                       exam.get("id"), exc_info=True)
+        return {}
+    by_id = {str(r["id"]): r["task_type"] for r in rows if r.get("task_type")}
+    return {slot: by_id[pid] for slot, pid in ids.items() if pid in by_id}
+
+
+def _writing_labels(kinds: dict) -> dict:
+    """Student-facing name per slot: "Task 1"/"Task 2" by prompt type, with a
+    letter when two tasks share a type ("Task 1A", "Task 1B")."""
+    names = {"task1": "Task 1", "task2": "Task 2"}
+    if len(kinds) == 2 and len(set(kinds.values())) == 1:
+        return {slot: names[kinds[slot]] + letter
+                for slot, letter in zip(sorted(kinds), "AB")}
+    return {slot: names[kind] for slot, kind in kinds.items()}
+
+
 def writing_task_states(
     sitting: dict,
     delivered: set,
     tasks_set: Optional[list[str] | tuple[str, ...] | set[str]] = None,
+    task_types: Optional[dict] = None,
 ) -> list:
     """Per-task Writing outcome for the student's TRF — one entry per task.
+
+    `task_types` (exam_writing_task_types) gives each slot's real task type, so
+    the word minimum and the label follow the prompt, not the slot.
 
     Pure: `delivered` is the set the caller already computed (essay_service.
     delivered_essay_ids) and the word counts come off the sitting's own
@@ -2120,6 +2179,11 @@ def writing_task_states(
     ws = sitting.get("writing_submission") or {}
     ids = {"task1": sitting.get("essay_task1_id"), "task2": sitting.get("essay_task2_id")}
     allowed = set(tasks_set) if tasks_set else None
+    # 'task1' / 'task2' by prompt type; a slot of unknown type keeps its own.
+    kinds = {
+        slot: "task1" if str((task_types or {}).get(slot) or slot).startswith("task1") else "task2"
+        for slot in ("task1", "task2")
+    }
 
     out = []
     for task in ("task1", "task2"):
@@ -2133,7 +2197,7 @@ def writing_task_states(
             if (not is_delivered and has_text)
             else blob.get("word_count")
         )
-        minimum = _WRITING_MIN_WORDS[task]
+        minimum = _WRITING_MIN_WORDS[kinds[task]]
         # Did the student actually write anything? The essay id is NOT the test:
         # _promote_writing_essays is best-effort and returns without stamping one
         # (e.g. no students row), so text can sit on the sitting with no essay.
@@ -2165,6 +2229,9 @@ def writing_task_states(
             # dead-end link (writing-result.html gates on 'delivered').
             "essay_id":   str(eid) if is_delivered else None,
         })
+    labels = _writing_labels({row["task"]: kinds[row["task"]] for row in out})
+    for row in out:
+        row["label"] = labels[row["task"]]
     return out
 
 
@@ -2922,6 +2989,71 @@ def _exam_content_row(table: str, content_id, columns: str) -> Optional[dict]:
     return response.data[0] if response.data else None
 
 
+# What a mock exam may use. Short papers are allowed on purpose: an exam is any
+# combination the teacher picks, not only the full IELTS format. Listening
+# "practice" and "drill" rows stay out: they belong to self-study, whose flows
+# check answers or restart attempts while the student works.
+MOCK_LISTENING_TYPES = ("full", "mini")
+MOCK_READING_TYPES = ("full", "mini")
+MOCK_WRITING_TYPES = ("task1_academic", "task1_general", "task2")
+
+
+def _paper_answer_key(skill: str, test_id) -> tuple[set[int], set[int]]:
+    """(question numbers of the paper, those the grader has an answer for).
+
+    Uses the grader's own collector, so "has an answer" means the same here and
+    at marking time. A failed read raises: it is not proof of an empty paper.
+    """
+    from services import mock_correction_service
+
+    try:
+        if skill == "reading":
+            from services import reading_test_grader as grader
+            parents = (supabase_admin.table("reading_passages").select("id")
+                       .eq("test_id", str(test_id)).eq("library", "l3_test")
+                       .execute().data) or []
+            table, column = "reading_questions", "passage_id"
+            columns = "q_num,question_type,prompt,payload,answer,passage_id"
+        else:
+            from services import listening_test_grader as grader
+            parents = (supabase_admin.table("listening_content").select("id")
+                       .eq("test_id", str(test_id)).execute().data) or []
+            table, column, columns = "listening_exercises", "content_id", "payload"
+        rows = (supabase_admin.table(table).select(columns)
+                .in_(column, [row["id"] for row in parents])
+                .execute().data or []) if parents else []
+        key = grader.collect_answer_key(rows)
+
+        def answered(items: list[dict]) -> set[int]:
+            return {
+                item["q_num"] for item in items
+                if item.get("q_num") is not None and (
+                    item.get("answer") not in (None, "", [])
+                    or item.get("alternatives") or item.get("keep_change_action")
+                    or item.get("scoring") == "self_check")
+            }
+
+        questions = {item["q_num"] for item in key if item.get("q_num") is not None}
+        if skill == "listening":
+            questions |= {
+                question["q_num"] for row in rows
+                for question in ((row.get("payload") or {}).get("questions") or [])
+                if isinstance(question, dict) and isinstance(question.get("q_num"), int)
+            }
+        with_answer = answered(key)
+        if questions - with_answer:
+            # A question may get its answer only from a reviewed override.
+            with_answer = answered(mock_correction_service.apply_scoring_overrides(
+                skill, str(test_id), key))
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("[mock-exam] answer key check failed skill=%s test=%s", skill, test_id)
+        raise ValueError(
+            "Không kiểm tra được đáp án của đề thi lúc này — chưa thể publish hoặc "
+            "mở kỳ thi. Thử lại sau giây lát."
+        ) from exc
+    return questions, with_answer
+
+
 def _exam_content_readiness_issues(
     exam: dict,
     sections: Optional[tuple[str, ...]] = None,
@@ -2935,6 +3067,14 @@ def _exam_content_readiness_issues(
     """
     wanted = set(sections or tuple(_configured_sections(exam)))
     issues: list[str] = []
+    short_papers: set[str] = set()  # papers whose size is their own, not 40
+
+    # No format is required, but an exam with nothing in it is a setup mistake.
+    if sections is None and not any(exam.get(column) for column in (
+        "listening_test_id", "reading_test_id",
+        "writing_task1_prompt_id", "writing_task2_prompt_id", "speaking_topic_set",
+    )):
+        issues.append("Kỳ thi chưa có đề nào")
 
     if "listening" in wanted and exam.get("listening_test_id"):
         row = _exam_content_row(
@@ -2948,8 +3088,10 @@ def _exam_content_readiness_issues(
         else:
             if row.get("status") != "published":
                 issues.append("Listening chưa được publish")
-            if row.get("test_type") != "full":
-                issues.append("Listening phải là đề full test")
+            if row.get("test_type") == "mini":
+                short_papers.add("listening")
+            if row.get("test_type") not in MOCK_LISTENING_TYPES:
+                issues.append("Listening là bài luyện tập, không dùng cho kỳ thi được")
             if not (
                 str(row.get("assembled_audio_storage_path") or "").strip()
                 or str(row.get("full_audio_storage_path") or "").strip()
@@ -2971,8 +3113,10 @@ def _exam_content_readiness_issues(
         else:
             if row.get("status") != "published":
                 issues.append("Reading chưa được publish")
-            if row.get("test_type") != "full":
-                issues.append("Reading phải là đề full test")
+            if row.get("test_type") == "mini":
+                short_papers.add("reading")
+            if row.get("test_type") not in MOCK_READING_TYPES:
+                issues.append("Reading không phải loại đề dùng cho kỳ thi được")
 
     # Cambridge item-level serving gates are additive: legacy papers have no
     # rows and keep the old readiness contract; imported papers with a known
@@ -2984,16 +3128,26 @@ def _exam_content_readiness_issues(
     ):
         test_id = exam.get(column)
         if skill in wanted and test_id:
+            questions, with_answer = _paper_answer_key(skill, test_id)
+            if not questions:
+                issues.append(f"{label} chưa có câu hỏi nào")
+            elif missing := sorted(questions - with_answer):
+                shown = ", ".join(str(number) for number in missing[:5])
+                more = f" và {len(missing) - 5} câu khác" if len(missing) > 5 else ""
+                issues.append(f"{label} còn câu chưa có đáp án: câu {shown}{more}")
             blockers = mock_correction_service.scored_paper_blockers(
-                skill, test_id, db=supabase_admin
+                skill, test_id, db=supabase_admin,
+                expected=len(questions) if skill in short_papers else 40,
             )
             if blockers:
                 issues.append(f"{label} còn câu bị khóa khỏi chấm điểm ({blockers[0]})")
 
     if "writing" in wanted:
-        for label, column, expected in (
-            ("Writing Task 1", "writing_task1_prompt_id", "task1"),
-            ("Writing Task 2", "writing_task2_prompt_id", "task2"),
+        # Either slot takes either task type: two Task 1s or one Task 2 alone is
+        # a valid custom exam.
+        for label, column in (
+            ("Bài Writing thứ nhất", "writing_task1_prompt_id"),
+            ("Bài Writing thứ hai", "writing_task2_prompt_id"),
         ):
             prompt_id = exam.get(column)
             if not prompt_id:
@@ -3006,10 +3160,8 @@ def _exam_content_readiness_issues(
                 continue
             if row.get("is_active") is False:
                 issues.append(f"{label} đã bị vô hiệu hóa")
-            task_type = str(row.get("task_type") or "")
-            type_matches = task_type.startswith("task1") if expected == "task1" else task_type == "task2"
-            if not type_matches:
-                issues.append(f"{label} đang trỏ nhầm loại đề")
+            if row.get("task_type") not in MOCK_WRITING_TYPES:
+                issues.append(f"{label} không phải đề Task 1 hoặc Task 2")
             if not str(row.get("prompt_text") or "").strip():
                 issues.append(f"{label} chưa có nội dung đề")
 
@@ -6668,7 +6820,7 @@ def user_may_open_exam_content(user_id, kind: str, test_id) -> bool:
 
 
 def admin_available_reading_tests() -> list[dict]:
-    """Published, non-mini reading tests for the create-exam picker.
+    """Published reading tests, short papers included, for the create-exam picker.
 
     Unlike the student browse endpoint (reading_student.list_reading_tests),
     this intentionally does NOT exclude reading_test_ids already reserved by
@@ -6679,12 +6831,10 @@ def admin_available_reading_tests() -> list[dict]:
         .select(
             "id,test_id,title,module,time_limit_minutes,passage_count,"
             "total_questions,band_target,metadata,is_public,exam_only,"
-            "public_practice_enabled",
+            "public_practice_enabled,test_type",
         )
         .eq("status", "published")
-        # Mig 158 — test_type là cột thật (NOT NULL, full|mini); mini mới
-        # không còn stamp metadata nên phải lọc trên cột.
-        .eq("test_type", "full")
+        .in_("test_type", list(MOCK_READING_TYPES))
         .order("created_at", desc=True)
         .execute()
     )
@@ -6696,10 +6846,10 @@ def admin_exam_picker_page(kind: str, search: str, limit: int, offset: int) -> d
     from services.pg_search import ilike_or_filter
 
     if kind == "reading":
-        table, columns = "reading_tests", "id,test_id,title,is_public"
+        table, columns = "reading_tests", "id,test_id,title,is_public,test_type,passage_count,total_questions"
         search_columns = ["test_id", "title"]
     elif kind == "listening":
-        table, columns = "listening_tests", "id,test_id,title,is_public,full_audio_duration_seconds"
+        table, columns = "listening_tests", "id,test_id,title,is_public,test_type,full_audio_duration_seconds"
         search_columns = ["test_id", "title"]
     else:
         table, columns = "writing_prompts", "id,title,task_type"
@@ -6707,15 +6857,17 @@ def admin_exam_picker_page(kind: str, search: str, limit: int, offset: int) -> d
 
     query = supabase_admin.table(table).select(columns, count="exact")
     if kind == "reading":
-        query = query.eq("status", "published").eq("test_type", "full")
+        query = query.eq("status", "published").in_("test_type", list(MOCK_READING_TYPES))
     elif kind == "listening":
-        query = query.eq("status", "published").eq("test_type", "full").is_("content_package_id", "null")
+        query = query.eq("status", "published").in_("test_type", list(MOCK_LISTENING_TYPES)).is_("content_package_id", "null")
     else:
         query = query.eq("is_active", True)
         if kind == "writing-task1":
             query = query.in_("task_type", ["task1_academic", "task1_general"])
-        else:
+        elif kind == "writing-task2":
             query = query.eq("task_type", "task2")
+        else:
+            query = query.in_("task_type", list(MOCK_WRITING_TYPES))
     if search:
         query = query.or_(ilike_or_filter(search_columns, search))
     if kind == "listening":
