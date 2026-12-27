@@ -370,6 +370,25 @@ def get_published_exam_by_id(exam_id: str) -> Optional[dict]:
     return resp.data[0] if resp.data else None
 
 
+def writing_tasks_set(exam: Optional[dict]) -> list[str]:
+    """Which Writing tasks carry a prompt ID on the exam row.
+
+    Computed strictly from the prompt IDs on `mock_exams` — never from whether
+    the prompt row itself can currently be read (a dangling ID still counts as
+    set). Returns ``[]`` when `exam` is missing or both prompt IDs are empty;
+    callers decide fallback policy (room state keeps ``[]``, TRF falls back to
+    both tasks with a warning log).
+    """
+    if not exam:
+        return []
+    tasks: list[str] = []
+    for task, col in (("task1", "writing_task1_prompt_id"), ("task2", "writing_task2_prompt_id")):
+        val = exam.get(col)
+        if val and (not isinstance(val, str) or val.strip()):
+            tasks.append(task)
+    return tasks
+
+
 def get_exam_content_for_sitting(sitting: dict) -> dict:
     """Resolve the content refs the frontend runner needs to launch each section.
 
@@ -386,6 +405,7 @@ def get_exam_content_for_sitting(sitting: dict) -> dict:
         "reading_test_code": None,
         "writing_task1": None,
         "writing_task2": None,
+        "writing_tasks_set": writing_tasks_set(exam) if "writing" in available else [],
         "speaking_topic_set": (exam.get("speaking_topic_set") or {}) if "speaking" in available else {},
         "total_minutes": exam.get("total_minutes") or 150,
         "active_section": exam.get("active_section") or "not_started",
@@ -1912,7 +1932,13 @@ def _sitting_lr_skills(sitting: dict) -> set:
     return {s for s in ("listening", "reading") if s in configured}
 
 
-def sitting_skills(sitting: dict, final_bands: Optional[dict] = None) -> Optional[list]:
+def sitting_skills(
+    sitting: dict,
+    final_bands: Optional[dict] = None,
+    *,
+    exam: Optional[dict] = None,
+    exam_loaded: bool = False,
+) -> Optional[list]:
     """The skills this sitting actually set the student, in TRF order.
 
     Not the examiner's band form (_required_skills_for): that always carries
@@ -1929,17 +1955,17 @@ def sitting_skills(sitting: dict, final_bands: Optional[dict] = None) -> Optiona
     if assigned:
         ran = set(assigned)
     else:
-        exam = get_published_exam_by_id(sitting.get("mock_exam_id"))
-        if not exam:
+        exam_row = exam if exam_loaded else get_published_exam_by_id(sitting.get("mock_exam_id"))
+        if not exam_row:
             return None
         ran = set()
-        if exam.get("listening_test_id"):
+        if exam_row.get("listening_test_id"):
             ran.add("listening")
-        if exam.get("reading_test_id"):
+        if exam_row.get("reading_test_id"):
             ran.add("reading")
-        if exam.get("writing_task1_prompt_id") or exam.get("writing_task2_prompt_id"):
+        if writing_tasks_set(exam_row):
             ran.add("writing")
-        if exam.get("speaking_topic_set"):
+        if exam_row.get("speaking_topic_set"):
             ran.add("speaking")
     if sitting.get("writing_not_applicable_at"):
         ran.discard("writing")   # MOCKLRONLY-0104: never set for this sitting
@@ -2047,7 +2073,11 @@ def lr_skill_states(sitting: dict) -> list:
     return out
 
 
-def writing_task_states(sitting: dict, delivered: set) -> list:
+def writing_task_states(
+    sitting: dict,
+    delivered: set,
+    tasks_set: Optional[list[str] | tuple[str, ...] | set[str]] = None,
+) -> list:
     """Per-task Writing outcome for the student's TRF — one entry per task.
 
     Pure: `delivered` is the set the caller already computed (essay_service.
@@ -2088,6 +2118,7 @@ def writing_task_states(sitting: dict, delivered: set) -> list:
 
     ws = sitting.get("writing_submission") or {}
     ids = {"task1": sitting.get("essay_task1_id"), "task2": sitting.get("essay_task2_id")}
+    allowed = set(tasks_set) if tasks_set else None
 
     out = []
     for task in ("task1", "task2"):
@@ -2108,6 +2139,12 @@ def writing_task_states(sitting: dict, delivered: set) -> list:
         # Calling that "missing" would tell the student they never submitted work
         # the row itself has captured (Codex review, PR #777).
         wrote = has_text or bool(wc)
+
+        # Mục 1214 (D-1580): skip a task that the exam never set — UNLESS an
+        # essay is attached or the student actually wrote something (including
+        # purged text where only word_count remains).
+        if allowed is not None and task not in allowed and not eid and not wrote:
+            continue
 
         if is_delivered:
             state = "delivered"
