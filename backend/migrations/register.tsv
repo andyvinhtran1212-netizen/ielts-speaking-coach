@@ -175,7 +175,7 @@ number	filename	state	owner	spec	note
 157	157_listening_tests_test_type_column.sql	present	-	-	-
 158	158_reading_tests_test_type_column.sql	present	-	-	-
 159	159_quiz_questions_hint.sql	present	-	-	-
-160	-	abandoned	-	-	Released 2026-11-18 (Andy): no file, PR, spec or ledger reference ever found.
+160	-	abandoned	-	-	D-1548 (2026-12-27): production ledger records 160_security_advisor_followup.sql applied 2026-07-26; file is not present in the repo. Kept abandoned so number 160 is never reused (file not recreated, contents not guessed).
 161	161_fn_upsert_listening_answer.sql	present	-	-	-
 161b	161b_backfill_retake_open_until.sql	present	-	-	Deliberate variant of 161, not a duplicate.
 162	162_mock_sitting_one_live_per_user.sql	present	-	-	-
