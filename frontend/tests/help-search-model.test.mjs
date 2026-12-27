@@ -298,6 +298,11 @@ describe('HELP-SEARCH-PLAIN-WORDS-1 (D-1160): plain typed words find the answer'
     ['quên mật khẩu', 'quen-mat-khau'],
     ['không có mã', 'nhap-ma-kich-hoat'],
     ['điểm không đúng', 'yeu-cau-cham-lai'],
+    ['lấy lại tiền', 'hoan-tien'],
+    ['lay lai tien', 'hoan-tien'],
+    ['trả lại tiền', 'hoan-tien'],
+    ['tra lai tien', 'hoan-tien'],
+    ['lấy lại mật khẩu', 'quen-mat-khau'],
   ]) {
     test(`"${query}" finds ${id}`, () => {
       const ids = found(query);
