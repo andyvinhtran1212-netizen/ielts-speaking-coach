@@ -168,12 +168,26 @@ def _o_essay_review_start(tables: dict[str, list[dict[str, Any]]]) -> None:
 
 
 def _o_cohort_member_remove(tables: dict[str, list[dict[str, Any]]]) -> None:
-    tables["cohort_members"].append({
-        "id": "00000000-0000-4000-8000-000000020099",
+    cohort_code_id = "00000000-0000-4000-8000-00000000f003"
+    tables["access_codes"].append({
+        "id": cohort_code_id,
+        "code": "BIA-1210-COH",
+        "code_type": "direct",
+        "permissions": ["all"],
+        "is_used": True,
+        "is_revoked": False,
         "cohort_id": COHORT_ID,
-        "user_id": LEARNER_ID,
-        "assigned_by": ADMIN_ID,
+        "used_by": LEARNER_ID,
+        "created_by": ADMIN_ID,
         "created_at": FIXED_NOW,
+        "expires_at": FIXED_FUTURE,
+    })
+    tables["user_code_assignments"].append({
+        "id": "00000000-0000-4000-8000-000000021099",
+        "user_id": LEARNER_ID,
+        "code_id": cohort_code_id,
+        "is_active": True,
+        "assigned_at": FIXED_NOW,
     })
 
 
@@ -195,9 +209,11 @@ def _o_code_user_active(tables: dict[str, list[dict[str, Any]]]) -> None:
 def _o_mock_assignment_delete(tables: dict[str, list[dict[str, Any]]]) -> None:
     tables["mock_exam_assignments"] = [{
         "id": "00000000-0000-4000-8000-000000022001",
+        "exam_id": MOCK_EXAM_ID,
         "mock_exam_id": MOCK_EXAM_ID,
         "student_id": STUDENT_ID,
         "user_id": LEARNER_ID,
+        "purpose": "retake",
         "assigned_skills": ["listening", "reading", "writing"],
         "created_by": ADMIN_ID,
         "created_at": FIXED_NOW,
@@ -208,19 +224,82 @@ def _o_care_note_fresh(tables: dict[str, list[dict[str, Any]]]) -> None:
     import datetime as _dt
     tables["learner_care_notes"][0]["created_at"] = _dt.datetime.now(_dt.timezone.utc).isoformat()
     tables["learner_care_notes"][0]["created_by"] = ADMIN_ID
+    tables["learner_care_notes"][0]["author_id"] = ADMIN_ID
+    tables["learner_care_notes"][0]["is_initial"] = False
 
 
 def _o_mock_skip_grading(tables: dict[str, list[dict[str, Any]]]) -> None:
-    tables["writing_essays"][0]["status"] = "submitted"
-    tables["writing_essays"][0]["source"] = "mock_exam"
-    tables["writing_essays"][0]["mock_exam_sitting_id"] = MOCK_SITTING_ID
-    tables["writing_essays"][0]["mock_sitting_id"] = MOCK_SITTING_ID
+    tables["writing_essays"][0]["status"] = "pending"
+    tables["writing_essays"][0]["sitting_id"] = MOCK_SITTING_ID
+    tables["writing_essays"][0]["essay_text"] = "Too short draft."
+    tables["writing_essays"][0]["word_count"] = 3
+
+
+def _o_mock_record_speaking(tables: dict[str, list[dict[str, Any]]]) -> None:
+    sess_id = "00000000-0000-4000-8000-000000015099"
+    tables["sessions"].append({
+        "id": sess_id,
+        "user_id": LEARNER_ID,
+        "sitting_id": MOCK_SITTING_ID,
+        "part": 1,
+        "mode": "test_full",
+        "status": "completed",
+        "overall_band": 6.5,
+        "completed_at": FIXED_NOW,
+        "created_at": FIXED_NOW,
+    })
+    tables["responses"].append({
+        "id": "00000000-0000-4000-8000-000000015199",
+        "session_id": sess_id,
+        "question_id": "00000000-0000-4000-8000-000000015201",
+        "user_id": LEARNER_ID,
+        "question_text": "Describe a book you like.",
+        "transcript": "I enjoyed reading a science book.",
+        "audio_storage_path": "speaking/mock.webm",
+        "created_at": FIXED_NOW,
+    })
+
+
+def _o_mock_schedule(tables: dict[str, list[dict[str, Any]]]) -> None:
+    tables["mock_exams"][0]["starts_at"] = FIXED_FUTURE
+    tables["listening_tests"][0]["test_type"] = "full"
+    tables["listening_tests"][0]["full_audio_storage_path"] = "listening/fake.mp3"
+    tables["listening_tests"][0]["full_audio_duration_seconds"] = 1800
+    tables["reading_tests"][0]["test_type"] = "full"
+    tables["mock_exam_audiences"] = [{
+        "id": "00000000-0000-4000-8000-000000022101",
+        "exam_id": MOCK_EXAM_ID,
+        "mock_exam_id": MOCK_EXAM_ID,
+        "student_id": STUDENT_ID,
+        "user_id": LEARNER_ID,
+        "purpose": "main",
+        "source_kind": "cohort",
+        "source_id": COHORT_ID,
+        "assigned_skills": ["listening", "reading"],
+        "skills": ["listening", "reading"],
+        "selected": True,
+        "open_from": FIXED_NOW,
+        "open_until": FIXED_FUTURE,
+        "created_at": FIXED_NOW,
+    }]
+
+
+def _o_rebuild_summary(tables: dict[str, list[dict[str, Any]]]) -> None:
+    tables["responses"][0]["grading_status"] = "graded"
+    tables["responses"][0]["band_fc"] = 6.5
+    tables["responses"][0]["band_lr"] = 6.0
+    tables["responses"][0]["band_gra"] = 6.0
+    tables["responses"][0]["band_p"] = 6.5
+    tables["responses"][0]["overall_band"] = 6.0
 
 
 def _o_mock_promote(tables: dict[str, list[dict[str, Any]]]) -> None:
+    tables["mock_exams"][0]["writing_task1_prompt_id"] = PROMPT_ID
     tables["mock_exam_sittings"][0]["status"] = "all_submitted"
     tables["mock_exam_sittings"][0]["essay_task1_id"] = None
-    tables["mock_exam_sittings"][0]["writing_submission"] = {"task1": "Some essay text for mock exam promotion. " * 15}
+    tables["mock_exam_sittings"][0]["writing_submission"] = {
+        "task1": {"prompt_id": PROMPT_ID, "text": "Some essay text for mock exam promotion. " * 15}
+    }
 
 
 def _o_regrade_request(tables: dict[str, list[dict[str, Any]]]) -> None:
@@ -238,6 +317,24 @@ def _o_regrade_request(tables: dict[str, list[dict[str, Any]]]) -> None:
 def _o_essay_graded(tables: dict[str, list[dict[str, Any]]]) -> None:
     tables["writing_essays"][0]["status"] = "graded"
     tables["writing_essays"][0]["overall_band"] = 6.5
+    tables["writing_feedback"] = [{
+        "id": "00000000-0000-4000-8000-000000011901",
+        "essay_id": ESSAY_ID,
+        "version": 1,
+        "model_used": "fake-model",
+        "overall_band": 6.5,
+        "feedback_json": {"overall_band": 6.5},
+        "created_at": FIXED_NOW,
+    }]
+    tables["writing_feedback_current"] = [{
+        "id": "00000000-0000-4000-8000-000000011901",
+        "essay_id": ESSAY_ID,
+        "version": 1,
+        "model_used": "fake-model",
+        "overall_band": 6.5,
+        "feedback_json": {"overall_band": 6.5},
+        "created_at": FIXED_NOW,
+    }]
 
 
 def _o_prompt_owned(tables: dict[str, list[dict[str, Any]]]) -> None:
@@ -269,7 +366,7 @@ def _build_cases() -> tuple[StaffCaseSpec, ...]:
           path_params={"review_id": REVIEW_ID}, seed_override=_o_writing_deliver),
         C(52, "POST", "/admin/sessions/{session_id}/rebuild-summary", "admin", "measure_no_fix_other_item",
           note="đo không sửa — mục 688/753/1013",
-          path_params={"session_id": SESSION_ID}),
+          path_params={"session_id": SESSION_ID}, seed_override=_o_rebuild_summary),
         C(53, "POST", "/admin/sessions/{session_id}/regrade", "admin", "measure_no_fix_other_item",
           note="đo không sửa — mục 688/753/1013",
           path_params={"session_id": SESSION_ID}),
@@ -291,12 +388,12 @@ def _build_cases() -> tuple[StaffCaseSpec, ...]:
           path_params={"user_id": LEARNER_ID}, json_body={"enabled": True}),
         C(60, "POST", "/instructor/assignments", "instructor", "measure_no_fix_other_item",
           note="đo không sửa — mục 901/912/923",
-          json_body={"request_id": "req-1210-60", "prompt_id": PROMPT_ID, "student_id": STUDENT_ID}, seed_override=_o_prompt_owned),
+          json_body={"request_id": "00000000-0000-4000-8000-0000000a0060", "prompt_id": PROMPT_ID, "student_id": STUDENT_ID}, seed_override=_o_prompt_owned),
         C(61, "POST", "/instructor/assignments/duplicates-preview", "instructor", "not_needed",
           note="chỉ đọc / xem trước (Phản biện #4)"),
         C(62, "POST", "/instructor/assignments/fan-out", "instructor", "measure_no_fix_other_item",
           note="đo không sửa — mục 901/912/923",
-          json_body={"request_id": "req-1210-62", "prompt_ids": [PROMPT_ID], "cohort_id": COHORT_ID}, seed_override=_o_prompt_owned),
+          json_body={"request_id": "00000000-0000-4000-8000-0000000a0062", "prompt_ids": [PROMPT_ID], "cohort_id": COHORT_ID}, seed_override=_o_prompt_owned),
         C(63, "DELETE", "/instructor/assignments/{assignment_id}", "instructor", "measure",
           path_params={"assignment_id": ASSIGNMENT_ID}, seed_override=_o_assignment_owned),
         C(64, "PATCH", "/instructor/assignments/{assignment_id}", "instructor", "measure",
@@ -361,13 +458,32 @@ def _build_cases() -> tuple[StaffCaseSpec, ...]:
         C(204, "POST", "/admin/error-logs/{log_id}/undismiss", "admin", "measure",
           path_params={"log_id": ERROR_LOG_ID}, seed_override=_o_error_log_dismissed),
         C(205, "POST", "/admin/exams/import", "admin", "measure",
-          json_body={"exam_id": "EX-FAKE-1", "title": "Đề bịa", "items": []}),
+          query_params={"dry_run": "false"},
+          files={"file": ("exam.md", (
+              "---\n"
+              "exam_source: toeic_rc\n"
+              "code: AVR-TOEIC-1210\n"
+              "title: De bia 1210\n"
+              "status: draft\n"
+              "questions:\n"
+              "  - q_num: 1\n"
+              "    question_type: mcq_single\n"
+              "    prompt: Choose the best word.\n"
+              "    options:\n"
+              "      - label: A\n"
+              "        text: go\n"
+              "      - label: B\n"
+              "        text: goes\n"
+              "    answer: B\n"
+              "---\n"
+          ).encode("utf-8"), "text/markdown")}),
         C(206, "POST", "/admin/incidents/groups/bulk", "admin", "measure",
-          json_body={"ids": [INCIDENT_GROUP_ID], "action": "acknowledge"}),
+          json_body={"groups": [{"source": "errors", "fingerprint": "1e2b3e9d0f7a48699d8b7efbc180a1a8cecec4ea", "expected_count": 1}], "action": "claim", "note": "Thử bịa"}),
         C(207, "POST", "/admin/learners/{ref}/care-notes", "admin", "measure",
           path_params={"ref": f"s-{STUDENT_ID}"}, json_body={"body": "Ghi chú chăm sóc bịa"}),
         C(208, "POST", "/admin/learners/{ref}/goal/resolve", "admin", "measure",
-          path_params={"ref": f"s-{STUDENT_ID}"}, json_body={"action": "accept"}),
+          path_params={"ref": f"s-{STUDENT_ID}"},
+          json_body={"use": "admin", "seen": {"admin": {"target_band": 7.0, "target_date": None}, "learner": {"target_band": 6.5, "exam_date": None}}}),
         C(209, "PATCH", "/admin/mock-corrections/class-assignments/{assignment_id}", "admin", "measure",
           path_params={"assignment_id": CLASS_ASSIGNMENT_ID}, json_body={"enabled": True}),
         C(210, "PATCH", "/admin/mock-corrections/mock-exams/{exam_id}", "admin", "measure",
@@ -377,7 +493,7 @@ def _build_cases() -> tuple[StaffCaseSpec, ...]:
         C(212, "POST", "/admin/mock-exams", "admin", "measure",
           json_body={"code": "KT-1210", "title": "Kỳ thi bịa 1210", "skills": ["listening", "reading"]}),
         C(213, "POST", "/admin/mock-exams/sittings/{sitting_id}/record-speaking", "admin", "measure",
-          path_params={"sitting_id": MOCK_SITTING_ID}, json_body={"band": 6.5}),
+          path_params={"sitting_id": MOCK_SITTING_ID}, json_body={"band": 6.5}, seed_override=_o_mock_record_speaking),
         C(214, "POST", "/admin/mock-exams/sittings/{sitting_id}/retest-flags", "admin", "measure",
           path_params={"sitting_id": MOCK_SITTING_ID}, json_body={"flags": {"listening": True}}),
         C(215, "POST", "/admin/mock-exams/sittings/{sitting_id}/writing-not-applicable", "admin", "measure",
@@ -388,13 +504,14 @@ def _build_cases() -> tuple[StaffCaseSpec, ...]:
         C(217, "PATCH", "/admin/mock-exams/{exam_id}", "admin", "measure",
           path_params={"exam_id": MOCK_EXAM_ID}, json_body={"title": "Kỳ thi mới"}),
         C(218, "POST", "/admin/mock-exams/{exam_id}/assignments", "admin", "measure",
-          path_params={"exam_id": MOCK_EXAM_ID}, json_body={"student_ids": [STUDENT_ID, STUDENT_2_ID, STUDENT_3_ID]}),
+          path_params={"exam_id": MOCK_EXAM_ID},
+          json_body={"assignments": [{"user_id": LEARNER_ID, "skills": ["listening"], "open_until": FIXED_FUTURE}]}),
         C(219, "DELETE", "/admin/mock-exams/{exam_id}/assignments/{student_id}", "admin", "measure",
-          path_params={"exam_id": MOCK_EXAM_ID, "student_id": STUDENT_ID}, seed_override=_o_mock_assignment_delete),
+          path_params={"exam_id": MOCK_EXAM_ID, "student_id": LEARNER_ID}, seed_override=_o_mock_assignment_delete),
         C(220, "PATCH", "/admin/mock-exams/{exam_id}/audience", "admin", "measure",
-          path_params={"exam_id": MOCK_EXAM_ID}, json_body={"add_cohorts": [COHORT_ID]}),
+          path_params={"exam_id": MOCK_EXAM_ID}, json_body={"add_cohort_ids": [COHORT_ID]}),
         C(221, "POST", "/admin/mock-exams/{exam_id}/schedule", "admin", "measure",
-          path_params={"exam_id": MOCK_EXAM_ID}, json_body={}),
+          path_params={"exam_id": MOCK_EXAM_ID}, json_body={}, seed_override=_o_mock_schedule),
         C(222, "POST", "/admin/mock-exams/{exam_id}/writing/promote", "admin", "measure_no_fix_other_item",
           note="đo không sửa — mục 856",
           path_params={"exam_id": MOCK_EXAM_ID}, json_body={}, seed_override=_o_mock_promote),
@@ -402,7 +519,7 @@ def _build_cases() -> tuple[StaffCaseSpec, ...]:
           path_params={"review_id": MOCK_REVIEW_ID}, seed_override=_o_mock_release_claim),
         C(224, "POST", "/admin/mock-reviews/{review_id}/speaking-assessment", "admin", "measure",
           path_params={"review_id": MOCK_REVIEW_ID},
-          json_body={"bands": {"fluency": 6.5, "lexical": 6.5, "grammar": 6.5, "pronunciation": 6.5}}),
+          json_body={"bands": {"fc": 6.5, "lr": 6.5, "gra": 6.5, "p": 6.5}}),
         C(225, "POST", "/admin/responses/{response_id}/regrade", "admin", "measure_no_fix_other_item",
           note="đo không sửa — mục 688/753/1013",
           path_params={"response_id": RESPONSE_ID}),
@@ -412,9 +529,9 @@ def _build_cases() -> tuple[StaffCaseSpec, ...]:
         C(227, "POST", "/admin/search", "admin", "not_needed",
           note="chỉ đọc / tìm kiếm (Phản biện #4)"),
         C(228, "PATCH", "/admin/settings/learner-starters", "admin", "measure",
-          json_body={"items": []}),
+          json_body={"changes": [{"skill": "reading", "value": {"test_uuid": READING_TEST_ID}}], "reason": "Thử bịa"}),
         C(229, "PATCH", "/admin/settings/thresholds", "admin", "measure",
-          json_body={"thresholds": {}}),
+          json_body={"changes": [{"key": "order_confirm_hours", "value": 24}], "reason": "Thử bịa"}),
         C(230, "POST", "/admin/students/import", "admin", "measure",
           form_data={"cohort_id": COHORT_ID},
           files={"file": ("students.csv", b"student_code,full_name,email\nHV-IMP-1,HV Nhap 1,imp1@test.local\nHV-IMP-2,HV Nhap 2,imp2@test.local\nHV-IMP-3,HV Nhap 3,imp3@test.local\n", "text/csv")}),
@@ -426,7 +543,7 @@ def _build_cases() -> tuple[StaffCaseSpec, ...]:
           path_params={"student_id": STUDENT_ID}, seed_override=_o_restore_student),
         C(234, "POST", "/admin/writing/assignments", "admin", "measure_no_fix_other_item",
           note="đo không sửa — mục 901/912/923",
-          json_body={"request_id": "req-1210-234", "prompt_id": PROMPT_ID, "student_ids": [STUDENT_ID, STUDENT_2_ID, STUDENT_3_ID]}),
+          json_body={"request_id": "00000000-0000-4000-8000-0000000a0234", "prompt_id": PROMPT_ID, "student_ids": [STUDENT_ID, STUDENT_2_ID, STUDENT_3_ID]}),
         C(235, "POST", "/admin/writing/assignments/duplicates-preview", "admin", "not_needed",
           note="chỉ đọc / xem trước (Phản biện #4)"),
         C(236, "DELETE", "/admin/writing/assignments/{assignment_id}", "admin", "measure",
@@ -452,7 +569,7 @@ def _build_cases() -> tuple[StaffCaseSpec, ...]:
           files={"file": ("essay.png", b"\x89PNG\r\n\x1a\nfake", "image/png")}),
         C(243, "PATCH", "/admin/writing/regrade-requests/{request_id}", "admin", "measure",
           path_params={"request_id": REGRADE_REQ_ID},
-          json_body={"action": "reject", "response": "Lý do bịa từ chối"},
+          json_body={"action": "reject", "response": "Lý do bịa từ chối yêu cầu chấm lại, đủ dài hơn bốn mươi ký tự theo đúng quy định."},
           seed_override=_o_regrade_request),
         C(244, "PATCH", "/api/admin/feedback/{feedback_id}", "admin", "measure",
           path_params={"feedback_id": FEEDBACK_ID}, json_body={"status": "resolved", "admin_note": "Đã xem bịa"}),
@@ -524,6 +641,7 @@ def build_people_seed() -> dict[str, list[dict[str, Any]]]:
             "id": STUDENT_ID,
             "user_id": LEARNER_ID,
             "cohort_id": COHORT_ID,
+            "instructor_id": INSTRUCTOR_ID,
             "student_code": "HV-001",
             "full_name": "HV Bịa 1",
             "email": "learner@test.local",
@@ -535,6 +653,7 @@ def build_people_seed() -> dict[str, list[dict[str, Any]]]:
             "id": STUDENT_2_ID,
             "user_id": LEARNER_2_ID,
             "cohort_id": COHORT_ID,
+            "instructor_id": INSTRUCTOR_ID,
             "student_code": "HV-002",
             "full_name": "HV Bịa 2",
             "email": "learner2@test.local",
@@ -546,6 +665,7 @@ def build_people_seed() -> dict[str, list[dict[str, Any]]]:
             "id": STUDENT_3_ID,
             "user_id": LEARNER_3_ID,
             "cohort_id": COHORT_ID,
+            "instructor_id": INSTRUCTOR_ID,
             "student_code": "HV-003",
             "full_name": "HV Bịa 3",
             "email": "learner3@test.local",
@@ -792,7 +912,19 @@ def build_people_seed() -> dict[str, list[dict[str, Any]]]:
         "test_id": "RD-1210",
         "title": "Reading Test Bịa",
         "status": "published",
+        "exam_only": False,
         "is_public": True,
+        "public_practice_enabled": True,
+        "created_at": FIXED_NOW,
+    }]
+    tables["reading_public_practice_catalog"] = [{
+        "id": READING_TEST_ID,
+        "test_id": "RD-1210",
+        "title": "Reading Test Bịa",
+        "status": "published",
+        "exam_only": False,
+        "is_public": True,
+        "public_practice_enabled": True,
         "created_at": FIXED_NOW,
     }]
     tables["sessions"] = [{
@@ -807,12 +939,30 @@ def build_people_seed() -> dict[str, list[dict[str, Any]]]:
     tables["responses"] = [{
         "id": RESPONSE_ID,
         "session_id": SESSION_ID,
+        "question_id": "00000000-0000-4000-8000-000000015201",
         "user_id": LEARNER_ID,
         "question_text": "Tell me about your hometown.",
         "transcript": "I live in a small town.",
         "audio_storage_path": "speaking/fake.webm",
         "created_at": FIXED_NOW,
     }]
+    tables["student_cohort_memberships"] = [{
+        "id": "00000000-0000-4000-8000-000000020101",
+        "cohort_id": COHORT_ID,
+        "student_id": STUDENT_ID,
+        "is_active": True,
+        "created_at": FIXED_NOW,
+    }]
+    tables["questions"] = [{
+        "id": "00000000-0000-4000-8000-000000015201",
+        "session_id": SESSION_ID,
+        "question_text": "Tell me about your hometown.",
+        "part": 1,
+        "order_num": 1,
+        "created_at": FIXED_NOW,
+    }]
+    tables["writing_feedback"] = []
+    tables["writing_feedback_current"] = []
     tables["learner_starters"] = []
     tables["ops_thresholds"] = []
     return tables
