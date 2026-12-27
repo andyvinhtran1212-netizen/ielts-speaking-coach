@@ -23,7 +23,6 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from supabase import create_client
 
@@ -649,8 +648,16 @@ async def list_vocab_topics(authorization: str | None = Header(default=None)):
     silently and the modal had no entry point for topicless rows.
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _list_vocab_topics_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+    )
+
+
+def _list_vocab_topics_sync(user_id: str, token: str):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     topics: list[str] = []
     try:
@@ -704,8 +711,17 @@ async def preview_stack(
     Frontend debounces and re-calls on every filter tweak.
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _preview_stack_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        body,
+    )
+
+
+def _preview_stack_sync(user_id: str, token: str, body: PreviewRequest):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     try:
         cfg = _normalize_filter_config(body.filter_config)
@@ -739,9 +755,17 @@ async def create_stack(
     straight to the study page without a follow-up GET.
     """
     auth_user = await get_supabase_user(authorization)
-    user_id = auth_user["id"]
+    return await asyncio.to_thread(
+        _create_stack_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        body,
+    )
+
+
+def _create_stack_sync(user_id: str, token: str, body: CreateStackRequest):
     _require_flashcards_enabled(user_id)
-    sb = _user_sb(_bearer_token(authorization))
+    sb = _user_sb(token)
 
     try:
         name = _validate_stack_name(body.name)
@@ -815,14 +839,23 @@ async def get_stack(
     Detail endpoint — handles both 'auto:*' virtual ids and persisted UUIDs.
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _get_stack_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        stack_id,
+    )
+
+
+def _get_stack_sync(user_id: str, token: str, stack_id: str):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     if stack_id.startswith("auto:"):
         if not _is_auto_stack_id(stack_id):
             raise HTTPException(404, "Stack not found.")
         if stack_id == "auto:due":
-            count = await run_in_threadpool(_count_due_vocab, sb, auth_user["id"])
+            count = _count_due_vocab(sb, user_id)
         elif stack_id == "auto:all_vocab":
             count = _count_user_vocab(sb)
         elif stack_id == "auto:recent":
@@ -889,8 +922,17 @@ async def delete_stack(
     membership rows automatically.
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _delete_stack_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        stack_id,
+    )
+
+
+def _delete_stack_sync(user_id: str, token: str, stack_id: str):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     if stack_id.startswith("auto:"):
         raise HTTPException(400, "Auto-stacks cannot be deleted.")
@@ -960,8 +1002,17 @@ async def list_cards_in_stack(
     review record (acceptance criterion §12).
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _list_cards_in_stack_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        stack_id,
+    )
+
+
+def _list_cards_in_stack_sync(user_id: str, token: str, stack_id: str):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     vocab_rows: list[dict] = []
     try:
@@ -970,7 +1021,7 @@ async def list_cards_in_stack(
                 raise HTTPException(404, "Stack not found.")
 
             if stack_id == "auto:due":
-                vocab_rows = await run_in_threadpool(_fetch_due_vocab_cards, sb, auth_user["id"])
+                vocab_rows = _fetch_due_vocab_cards(sb, user_id)
             elif stack_id == "auto:needs_review":
                 # PR-B redefine: this stack now represents SRS struggle —
                 # vocab the user has lapsed on at least once during flashcard
@@ -1073,8 +1124,18 @@ async def add_card_to_stack(
     Users must promote / fix the entry first (e.g. accept upgrade or edit).
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _add_card_to_stack_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        stack_id,
+        body,
+    )
+
+
+def _add_card_to_stack_sync(user_id: str, token: str, stack_id: str, body: AddCardRequest):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     if stack_id.startswith("auto:"):
         raise HTTPException(400, "Auto-stacks are managed automatically.")
@@ -1140,8 +1201,18 @@ async def remove_card_from_stack(
 ):
     """Remove a card from a manual stack — auto-stacks reject."""
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _remove_card_from_stack_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        stack_id,
+        vocab_id,
+    )
+
+
+def _remove_card_from_stack_sync(user_id: str, token: str, stack_id: str, vocab_id: str):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     if stack_id.startswith("auto:"):
         raise HTTPException(400, "Auto-stacks are managed automatically.")
@@ -1180,8 +1251,17 @@ async def get_due_cards(
     rows that have no matching review record AND limiting the slug.
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _get_due_cards_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        limit,
+    )
+
+
+def _get_due_cards_sync(user_id: str, token: str, limit: int):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     limit = max(1, min(int(limit or 20), 100))
     now = datetime.now(timezone.utc)
@@ -1239,9 +1319,17 @@ async def get_due_count(authorization: str | None = Header(default=None)):
     endpoint so the badge doesn't pull full card payloads on every refresh.
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
-    return {"count": await run_in_threadpool(_count_due_vocab, sb, auth_user["id"])}
+    return await asyncio.to_thread(
+        _get_due_count_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+    )
+
+
+def _get_due_count_sync(user_id: str, token: str):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
+    return {"count": _count_due_vocab(sb, user_id)}
 
 
 def _load_review_receipt(sb, user_id: str, client_review_id: str) -> dict | None:
