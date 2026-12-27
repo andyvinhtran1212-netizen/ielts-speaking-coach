@@ -1249,6 +1249,80 @@ def _fence_running_job_for_persist(
     return bool(fence_res.data or [])
 
 
+def _persist_grade(
+    essay_id: str, job_id: str, attempt_no: int, feedback_row: dict, result,
+    fenced_at: Optional[str],
+) -> bool:
+    """Write the graded version, move the pointer, close the job. Sync: run it in
+    one worker thread. True when this attempt still owned the job at the end."""
+    # GV-1b — versioned write. First grade → version 1; regrade → next
+    # version (kept, NOT overwriting prior versions, so they stay
+    # compare-able). Idempotent on job_id: a re-invoked BG task for the same
+    # job reuses its row instead of burning a new version slot.
+    # version-management: base table (the view filters to current only).
+    existing = (
+        supabase_admin.table("writing_feedback")
+        .select("version")
+        .eq("essay_id", essay_id)
+        .eq("provenance->>job_id", job_id)
+        .limit(1).execute()
+    ).data
+    if existing:
+        version = existing[0]["version"]
+        supabase_admin.table("writing_feedback").update(feedback_row).eq(
+            "essay_id", essay_id).eq("version", version).execute()
+    else:
+        live = _ancestor_versions(essay_id)
+        if live:
+            _gc_orphan_versions(essay_id, live)   # reclaim slots so version ≤ 3
+            cur = max(live)
+            version, parent = cur + 1, cur
+        else:
+            version, parent = 1, None
+        feedback_row.setdefault("id", str(uuid.uuid4()))
+        feedback_row.setdefault("created_at", _now())
+        feedback_row["version"]        = version
+        feedback_row["source"]         = _source_for_tier(result.grading_tier)
+        feedback_row["parent_version"] = parent
+        supabase_admin.table("writing_feedback").insert(feedback_row).execute()
+
+    # Sprint 2.7b — persist Deep tier per-pass metadata to the
+    # writing_essays.grading_tier_metadata JSONB column so the
+    # cost/latency/degradation breakdown is queryable without
+    # re-running the grader. Standard tier writes {} (the existing
+    # writing_feedback flat columns already carry single-pass
+    # tokens / cost / duration). Empty dicts skipped to avoid
+    # unnecessary writes.
+    # GV-1b — the status and the current-version pointer move in ONE update,
+    # after the feedback row exists. Between two updates a teacher could open
+    # the essay as graded with the previous version still current, and approve
+    # that one. If the write fails, current_version stays on the last-good
+    # version and the row just inserted becomes an orphan that the next
+    # regrade GCs — the 3-version budget is never silently consumed.
+    essay_update: dict = {
+        "status": "graded", "error_message": None, "current_version": version,
+    }
+    if result.tier_metadata:
+        essay_update["grading_tier_metadata"] = result.tier_metadata
+    supabase_admin.table("writing_essays").update(
+        essay_update,
+    ).eq("id", essay_id).execute()
+
+    comp_q = (
+        supabase_admin.table("writing_jobs")
+        .update({
+            "status":       "completed",
+            "completed_at": _now(),
+        })
+        .eq("id", job_id)
+        .eq("status", "running")
+        .eq("attempt_count", attempt_no)
+    )
+    if fenced_at is not None:
+        comp_q = comp_q.eq("started_at", fenced_at)
+    return bool(comp_q.execute().data or [])
+
+
 # ── Async BG grader task ─────────────────────────────────────────────
 
 async def _bg_grade_essay(
@@ -1553,73 +1627,13 @@ async def _bg_grade_essay(
                 return
             claim_started_at = persist_ts
 
-        # GV-1b — versioned write. First grade → version 1; regrade → next
-        # version (kept, NOT overwriting prior versions, so they stay
-        # compare-able). Idempotent on job_id: a re-invoked BG task for the same
-        # job reuses its row instead of burning a new version slot.
-        # version-management: base table (the view filters to current only).
-        existing = (
-            (await asyncio.to_thread(lambda: supabase_admin.table("writing_feedback")
-            .select("version")
-            .eq("essay_id", essay_id)
-            .eq("provenance->>job_id", job_id)
-            .limit(1).execute()))
-        ).data
-        if existing:
-            version = existing[0]["version"]
-            await asyncio.to_thread(lambda: supabase_admin.table("writing_feedback").update(feedback_row).eq(
-                "essay_id", essay_id).eq("version", version).execute())
-        else:
-            live = await asyncio.to_thread(lambda: _ancestor_versions(essay_id))
-            if live:
-                await asyncio.to_thread(lambda: _gc_orphan_versions(essay_id, live))   # reclaim slots so version ≤ 3
-                cur = max(live)
-                version, parent = cur + 1, cur
-            else:
-                version, parent = 1, None
-            feedback_row.setdefault("id", str(uuid.uuid4()))
-            feedback_row.setdefault("created_at", _now())
-            feedback_row["version"]        = version
-            feedback_row["source"]         = _source_for_tier(result.grading_tier)
-            feedback_row["parent_version"] = parent
-            await asyncio.to_thread(lambda: supabase_admin.table("writing_feedback").insert(feedback_row).execute())
-
-        # Sprint 2.7b — persist Deep tier per-pass metadata to the
-        # writing_essays.grading_tier_metadata JSONB column so the
-        # cost/latency/degradation breakdown is queryable without
-        # re-running the grader. Standard tier writes {} (the existing
-        # writing_feedback flat columns already carry single-pass
-        # tokens / cost / duration). Empty dicts skipped to avoid
-        # unnecessary writes.
-        essay_update: dict = {"status": "graded", "error_message": None}
-        if result.tier_metadata:
-            essay_update["grading_tier_metadata"] = result.tier_metadata
-        await asyncio.to_thread(lambda: supabase_admin.table("writing_essays").update(
-            essay_update,
-        ).eq("id", essay_id).execute())
-
-        # GV-1b — advance the current-version pointer LAST (ordered best-effort,
-        # Supabase has no real transaction). If THIS write fails, current_version
-        # stays on the last-good version (delivery stays correct, never a
-        # half-written one) and the row just inserted becomes an orphan that the
-        # next regrade GCs — the 3-version budget is never silently consumed.
-        await asyncio.to_thread(lambda: supabase_admin.table("writing_essays").update(
-            {"current_version": version},
-        ).eq("id", essay_id).execute())
-        comp_q = (
-            supabase_admin.table("writing_jobs")
-            .update({
-                "status":       "completed",
-                "completed_at": _now(),
-            })
-            .eq("id", job_id)
-            .eq("status", "running")
-            .eq("attempt_count", attempt_no)
+        # One thread for the whole write sequence: a cancelled task (shutdown
+        # between requests) still finishes it, never 'graded' over an open job.
+        completed = await asyncio.to_thread(
+            _persist_grade, essay_id, job_id, attempt_no, feedback_row, result,
+            persist_ts if has_claimed_row else None,
         )
-        if has_claimed_row:
-            comp_q = comp_q.eq("started_at", persist_ts)
-        comp_res = await asyncio.to_thread(lambda: comp_q.execute())
-        if has_claimed_row and not (comp_res.data or []):
+        if has_claimed_row and not completed:
             logger.warning(
                 "[grade %s] job=%s lost completion fence before assignment/credit/review side effects",
                 essay_id,

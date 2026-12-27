@@ -1,4 +1,4 @@
-"""Chấm Writing ở nền: không lệnh DB nào chạy trên vòng sự kiện, con trỏ bản hiện hành vẫn ghi sau cùng."""
+"""Chấm Writing ở nền: không lệnh DB nào chạy trên vòng sự kiện, trạng thái và con trỏ bản hiện hành ghi trong một lệnh."""
 
 from __future__ import annotations
 
@@ -45,6 +45,43 @@ def test_background_grade_never_waits_on_the_loop(monkeypatch, graded):
     if graded:
         status = [i for i, (t, p) in enumerate(writes) if t == "writing_essays" and p.get("status") == "graded"]
         done = [i for i, (t, p) in enumerate(writes) if t == "writing_jobs" and p.get("status") == "completed"]
-        assert status[0] < pointer[0] < done[0]
+        # One write: no moment where the essay reads as graded with the old version current.
+        assert status == pointer and len(pointer) == 1 and pointer[0] < done[0]
     else:
         assert pointer == [] and ("writing_jobs", "queued") in [(t, p.get("status")) for t, p in writes]
+
+
+def test_cancelled_while_saving_still_closes_the_job(monkeypatch):
+    """Tắt máy chủ đúng lúc đang ghi: bài không được dừng ở 'graded' mà việc còn 'running'."""
+    fake = base._FakeSupabase(responses=base._bg_essay_responses())
+    table, box = fake.table, {}
+
+    def cancelling(name):
+        query = table(name)
+        if name == "writing_essays":
+            update = query.update
+
+            def on_update(payload, *a, **k):
+                if payload.get("status") == "graded":
+                    box["loop"].call_soon_threadsafe(box["task"].cancel)
+                return update(payload, *a, **k)
+            query.update = on_update
+        return query
+    fake.table = cancelling
+    result = MagicMock(feedback=base._valid_feedback_obj(), model_used="gemini-2.5-pro", tokens_input=1,
+                       tokens_output=1, cost_usd=0.001, grading_duration_ms=10, prompt_version="v1.0")
+    monkeypatch.setattr(essay_service, "supabase_admin", fake)
+    monkeypatch.setattr(essay_service, "get_grader", lambda: MagicMock(grade_essay=AsyncMock(return_value=result)))
+    for name in ("get_recurring_patterns", "get_band_trajectory", "get_sentence_structure_history"):
+        monkeypatch.setattr(essay_service, name, lambda *_a, **_k: None)
+
+    async def run():
+        box["loop"] = asyncio.get_running_loop()
+        box["task"] = asyncio.create_task(essay_service._bg_grade_essay(base._ESSAY_ID, base._JOB_ID))
+        with pytest.raises(asyncio.CancelledError):
+            await box["task"]
+    asyncio.run(run())
+
+    writes = [(c["table"], c["payload"]) for c in fake.calls if c["op"] == "update"]
+    assert ("writing_jobs", "completed") in [(t, p.get("status")) for t, p in writes]
+    assert any("current_version" in p for _t, p in writes)
