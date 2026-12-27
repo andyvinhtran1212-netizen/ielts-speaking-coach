@@ -7,6 +7,7 @@ import { formatVnDate } from '@/lib/account-model.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { positiveReadingInt, summarizeReadingMeta } from '@/lib/reading-test-meta.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { ReadingTestShell } from './page-shell';
@@ -241,11 +242,11 @@ export function useReadingTests(accountKey: string | null) {
       query.set('test_type', 'full');
 
       try {
-        const payload = await window.api.getWith<unknown>(
+        const payload = await withDeadline(window.api.getWith<unknown>(
           `/api/reading/test?${query.toString()}`,
           undefined,
           { signal: controller.signal },
-        );
+        ));
         if (disposed) return;
         const tests = normalizeTests(payload);
         setState({ status: 'ready', tests, total: normalizeTotal(payload, tests.length) });
@@ -280,11 +281,11 @@ export function useReadingTests(accountKey: string | null) {
       if (!ready || disposed) return;
 
       try {
-        const payload = await window.api.getWith<unknown>(
+        const payload = await withDeadline(window.api.getWith<unknown>(
           '/api/student/skill-hub?skill=reading',
           undefined,
           { signal: controller.signal },
-        );
+        ));
         if (!disposed) {
           setResumeItems(normalizeResumeItems(payload));
           setRecentAttempts(normalizeRecentAttempts(payload));

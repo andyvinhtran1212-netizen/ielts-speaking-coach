@@ -2337,10 +2337,15 @@ def _listening_item_score_fields(items):
     out = {}
     ids = list(linked)
     for start in range(0, len(ids), _ID_CHUNK):
-        for attempt in _paged(supabase_admin, "listening_test_attempts", "id,grading_details",
+        for attempt in _paged(supabase_admin, "listening_test_attempts", "id,score,grading_details",
                               lambda q, chunk=ids[start:start + _ID_CHUNK]: q.in_("id", chunk)):
-            fields = score_fields(None, attempt.get("grading_details") or [])
-            out[linked[str(attempt["id"])]] = {k: v for k, v in fields.items() if k != "score"}
+            fields = score_fields(attempt.get("score"), attempt.get("grading_details") or [])
+            out[linked[str(attempt["id"])]] = {
+                "raw_score": fields["score"],
+                "max_score": fields["max_score"],
+                "score_mode": fields["score_mode"],
+                "self_check_count": fields["self_check_count"],
+            }
     return out
 
 
@@ -2685,7 +2690,7 @@ def _speaking_performance_sync(cohort_id: str) -> dict:
         lambda q: q.eq("cohort_id", cohort_id).eq("skill", "speaking"),
     )
     if not assignments:
-        return {"items": [], "assignment_count": 0}
+        return {"items": [], "assignment_count": 0, "stale": False}
 
     # Cũ → mới. Nhịp học là một chuỗi thời gian, nên mọi thứ dưới đây phụ thuộc
     # vào thứ tự này đúng.
@@ -2704,6 +2709,15 @@ def _speaking_performance_sync(cohort_id: str) -> dict:
     archived = {a["id"] for a in assignments if (a.get("status") or "") == "archived"}
 
     aids = [a["id"] for a in assignments]
+    # Mục 919 · D-1191: đối chiếu phiên Speaking đã xong trước khi đọc mục,
+    # hàm này đã chạy trên luồng phụ nên gọi thẳng.
+    stale = False
+    try:
+        reconcile_ledger_from_sessions(supabase_admin, aids)
+    except Exception as exc:  # noqa: BLE001
+        stale = True
+        logger.warning("[class] performance board reconcile failed cohort=%s: %s", cohort_id, exc)
+
     items: list[dict] = []
     for chunk in (aids[i:i + _ID_CHUNK] for i in range(0, len(aids), _ID_CHUNK)):
         items.extend(_paged(
@@ -2712,7 +2726,7 @@ def _speaking_performance_sync(cohort_id: str) -> dict:
             lambda q, c=chunk: q.in_("assignment_id", c),
         ))
     if not items:
-        return {"items": [], "assignment_count": len(assignments)}
+        return {"items": [], "assignment_count": len(assignments), "stale": stale}
 
     sids = list({i["student_id"] for i in items if i.get("student_id")})
     students: dict = {}
@@ -2792,6 +2806,7 @@ def _speaking_performance_sync(cohort_id: str) -> dict:
         "items": out,
         "assignment_count": len(assignments),
         "kinds": sorted({(a.get("kind") or "daily") for a in assignments}),
+        "stale": stale,
     }
 
 
@@ -2839,7 +2854,7 @@ def _existing_grammar_give(cohort_id: str, request_id: str, fingerprint: str,
         return None
     assignment = rows[0]
     cfg = assignment.get("content_config") or {}
-    same_kind = (assignment.get("skill") == "course" if skill == "course" else (
+    same_kind = (assignment.get("skill") == skill if skill != "grammar" else (
         assignment.get("skill") == "grammar"
         and cfg.get("assignment_type") == "grammar_lesson"))
     if not same_kind or cfg.get("give_fingerprint") != fingerprint:
@@ -2913,19 +2928,19 @@ async def create_assignment(
     cohort = _require_cohort(cohort_id)
 
     course_give = body.skill == "course" and body.kind == "daily"
-    give_id = (str(body.give_request_id)
-               if body.grammar_lesson_id or (course_give and body.give_request_id)
-               else None)
+    # Bài khoá, ngữ pháp lẻ (có chỉ mục duy nhất) và mọi bài Speaking, Reading,
+    # Listening: bấm lại cùng thao tác mang cùng mã thì nhận lại biên nhận cũ.
+    give_id = str(body.give_request_id) if body.give_request_id else None
     fingerprint = None
     if give_id:
-        if course_give:
+        if not body.grammar_lesson_id:
             fingerprint = _course_give_fingerprint(body)
         else:
             _require_course_five(cohort_id)
             fingerprint = _grammar_give_fingerprint(body)
-        if course_give:
+        if not body.grammar_lesson_id:
             replay = await asyncio.to_thread(
-                _existing_grammar_give, cohort_id, give_id, fingerprint, "course")
+                _existing_grammar_give, cohort_id, give_id, fingerprint, body.skill)
         else:
             replay = _existing_grammar_give(cohort_id, give_id, fingerprint)
         if replay:
@@ -2949,9 +2964,6 @@ async def create_assignment(
         due_date = _due_date_from_days(body.due_days)
     elif body.skill == "course":
         content_id, content_config = _resolve_course_bank(cohort_id, body)
-        if give_id:
-            content_config.update({"give_request_id": give_id,
-                                   "give_fingerprint": fingerprint})
     elif body.skill == "speaking":
         content_id, content_config = _resolve_speaking_topic(cohort_id, body)
     elif body.skill == "grammar":
@@ -3063,6 +3075,9 @@ async def create_assignment(
                 "content_version": body.web_explanation_content_version,
             },
         }
+
+    if give_id and not body.grammar_lesson_id:
+        content_config.update({"give_request_id": give_id, "give_fingerprint": fingerprint})
 
     if body.listening_skill_drill:
         content_config["skill_drill"] = await run_in_threadpool(
