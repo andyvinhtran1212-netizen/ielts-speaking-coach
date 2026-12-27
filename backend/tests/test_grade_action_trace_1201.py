@@ -290,6 +290,30 @@ def test_writing_deliver_bulk_and_revoke_trace_and_fail_soft(monkeypatch, caplog
     assert bulk_fail["skipped_count"] == 0
 
 
+def test_revoke_keeps_the_old_delivery_time_when_the_review_sync_fails(monkeypatch):
+    essay_id = "10000000-0000-4000-8000-000000000003"
+    db = _DB({
+        "writing_essays": [{
+            "id": essay_id, "status": "delivered", "sitting_id": None, "deleted_at": None,
+            "delivered_at": "2026-12-20T10:00:00Z", "delivery_method": "web_view",
+        }],
+        "governance_audit": [],
+    })
+    monkeypatch.setattr(aw, "supabase_admin", db)
+    monkeypatch.setattr(aw, "note_writing_mutation", lambda _eid: None)
+
+    def _sync_fails(_eid):
+        raise RuntimeError("review sync failed")
+
+    monkeypatch.setattr(aw.instructor_workflow, "sync_revoke_review", _sync_fails)
+    with pytest.raises(RuntimeError, match="review sync"):
+        aw._revoke_essay(essay_id, actor_id=ADMIN_ID)
+
+    assert db.tables["writing_essays"][0]["delivered_at"] is None
+    (row,) = db.tables["governance_audit"]
+    assert json.loads(row["detail"])["delivered_at"] == "2026-12-20T10:00:00Z"
+
+
 def test_return_work_snapshots_previous_score_and_submitted_at(monkeypatch):
     cohort_id = "cohort-1"
     assignment_id = "asg-1"

@@ -325,21 +325,25 @@ def _revoke_essay(essay_id: str, *, actor_id: str | None = None) -> dict:
     # Fix-1 (D2) — bring the review row back into the active queue so an
     # instructor-tier essay can be re-delivered (delivered→claimed). No-op
     # for standard/admin essays with no review row.
-    note_writing_mutation(essay_id)
-    instructor_workflow.sync_revoke_review(essay_id)
-
     from services import staff_action_trace
 
-    audit_logged, _timed_out = staff_action_trace.record_outcome(
-        "writing_revoke_delivery",
-        actor_id,
-        {
-            "essay_id": str(essay_id),
-            "delivered_at": rows[0].get("delivered_at"),
-            "method": rows[0].get("delivery_method"),
-        },
-        db=supabase_admin,
-    )
+    try:
+        note_writing_mutation(essay_id)
+        instructor_workflow.sync_revoke_review(essay_id)
+    finally:
+        # The essay row is already reverted and its delivered_at erased, and a
+        # retry answers 409. This is the only chance to keep the old time, so
+        # trace even when the review sync fails.
+        audit_logged, _timed_out = staff_action_trace.record_outcome(
+            "writing_revoke_delivery",
+            actor_id,
+            {
+                "essay_id": str(essay_id),
+                "delivered_at": rows[0].get("delivered_at"),
+                "method": rows[0].get("delivery_method"),
+            },
+            db=supabase_admin,
+        )
     out = {"essay_id": essay_id, "ok": True, "status": "reviewed", "reason": None}
     if not audit_logged:
         out["audit_logged"] = False
