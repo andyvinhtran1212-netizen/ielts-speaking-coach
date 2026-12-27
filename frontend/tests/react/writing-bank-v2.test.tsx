@@ -151,6 +151,24 @@ it('a choice with no prompt is dimmed, and an empty mix offers to drop topic and
   expect(option('Chủ đề', 'Giáo dục').disabled).toBe(true);
 });
 
+it('a prompt opened the moment the list appears is still closed with Back', async () => {
+  // Clicks right after React puts the row on the page, before its effects have run.
+  const clicked = new MutationObserver(() => {
+    const link = screen.queryByRole('link', { name: 'Coal Use' });
+    if (!link) return;
+    clicked.disconnect();
+    link.click();
+  });
+  clicked.observe(document.body, { childList: true, subtree: true });
+  open('?tab=prompt-bank&task=task1_academic');
+  const dialog = await screen.findByRole('dialog', { name: 'Coal Use' });
+  const back = vi.spyOn(window.history, 'back');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Đóng' }));
+  expect(back).toHaveBeenCalledTimes(1);
+  back.mockRestore();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
 it('the title opens the prompt, keeps the list, and closing goes back', async () => {
   open('?tab=prompt-bank&task=task1_academic');
   await table();
