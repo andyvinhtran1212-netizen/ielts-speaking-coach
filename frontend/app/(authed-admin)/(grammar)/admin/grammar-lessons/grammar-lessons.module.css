@@ -1,0 +1,111 @@
+/* Styles for /admin/grammar-lessons (mục 662 · D-799). --av2-* tokens only. */
+
+.root.root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-7);
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-4);
+  margin-top: var(--av2-space-2);
+}
+
+.intro {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+}
+
+.questions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-6);
+}
+
+.question {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-6);
+  background: var(--av2-paper);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+}
+
+.questionTitle.questionTitle {
+  margin: 0;
+  color: var(--av2-ink);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-20);
+  font-weight: var(--av2-fw-strong);
+  line-height: 1.3;
+}
+
+/* Scoped styling for shared GrammarLessonFeedback & GrammarText child blocks */
+.root :global(.agl-text) {
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-15);
+  line-height: var(--av2-lh-body);
+}
+
+.root :global(.agl-text p) {
+  margin: 0 0 var(--av2-space-3);
+}
+
+.root :global(.agl-text p:last-child) {
+  margin-bottom: 0;
+}
+
+.root :global(.agl-prewrap) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.root :global(.agl-feedback) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-3);
+  padding: var(--av2-space-5) var(--av2-space-6);
+  background: var(--av2-tint);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-left: 3px solid var(--av2-accent);
+  border-radius: var(--av2-radius);
+  font-size: var(--av2-fs-14);
+}
+
+.root :global(.agl-feedback.is-correct) {
+  background: var(--av2-ok-bg);
+  border-left-color: var(--av2-ok);
+}
+
+.root :global(.agl-feedback.is-incorrect) {
+  background: var(--av2-warn-bg);
+  border-left-color: var(--av2-mark);
+}
+
+.root :global(.agl-feedback h4) {
+  margin: var(--av2-space-2) 0 0;
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.root :global(.agl-feedback details) {
+  margin-top: var(--av2-space-2);
+}
+
+.root :global(.agl-feedback summary) {
+  cursor: pointer;
+  color: var(--av2-link);
+  font-weight: var(--av2-fw-strong);
+}
+
+.root :global(.agl-feedback p) {
+  margin: 0;
+}

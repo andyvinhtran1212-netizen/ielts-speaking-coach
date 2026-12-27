@@ -75,3 +75,11 @@ Review độc lập lần 1, ngày 23/11/2026 (R134). Đối tượng: chuỗi #
   - `node --test` (`exam-room-*.test.mjs` + `writing-draft*.test.mjs`): `89/89` passed (`0` failed, `0` skipped).
 - Staging SHA and checks: PENDING (chờ bật cờ `exam_room=on` cho `mock` / `mock_exam_audiences_learner` và nghiệm thu `NT` trên staging).
 - Production verification: PENDING (N/A cho tới khi anh Andy cho bật).
+
+## ROOM-MOCK (mục 505 · D-585, 22/12/2026)
+
+- Trước đó phòng nằm trên trang không nạp `--av2-*`, `base.css` và phông mới, nên cờ bật thì khung gần như không có kiểu. Nay `mock-exam-runner.tsx` nạp phòng qua `lazyLegacyRoom`; cờ tắt không tải thêm gì.
+- Phần thi lấp hết phần còn lại của màn (`layout.fill`), thay cho `70vh`. `tests/reading-native/mock-exam-room.spec.js` đo với trang Reading thật ở 1280x720, 390x844, 390x664, 844x390.
+- Kịch bản 1–4 chạy trên Chromium với API giả, cờ `mock` bật; kịch bản 6 là `verify-mock-exam-flow.mjs`.
+- Kịch bản 2: màn chờ và màn thu bài không còn nói "submitted" hay "received" khi phần thi ở `closed_unconfirmed`. Dải phần vẫn theo mốc của máy chủ.
+- Chưa thử: staging, Safari, Firefox, điện thoại thật.

@@ -2,6 +2,8 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Suspense } from 'react';
 
+import { VocabUnitSwitch } from '@/components/learner/vocabulary/vocab-unit-switch';
+
 import { VocabUnitLesson } from './vocab-unit-lesson';
 
 export const metadata: Metadata = {
@@ -12,7 +14,7 @@ export const metadata: Metadata = {
 export default async function VocabUnitPage({ params }: { params: Promise<{ unitSlug: string }> }) {
   const { unitSlug } = await params;
   return (
-    <>
+    <VocabUnitSwitch unitSlug={unitSlug}>
       {/* @ts-ignore custom element được đăng ký bởi AuthedShell. */}
       <aver-chrome active="vocabulary" />
       <main className="vc-shell">
@@ -21,6 +23,6 @@ export default async function VocabUnitPage({ params }: { params: Promise<{ unit
           <VocabUnitLesson unitSlug={unitSlug} />
         </Suspense>
       </main>
-    </>
+    </VocabUnitSwitch>
   );
 }

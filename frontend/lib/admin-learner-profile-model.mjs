@@ -3,7 +3,9 @@
 // block of the Tổng quan tab from GET /admin/learners/{ref}/overview (G09-T04).
 // A block the API could not read is null; a field with no source yet is null
 // too and reads "chưa có", never 0 or "Đang ổn".
+import { balanceCards, userIdFromRef } from './admin-credits-model.mjs';
 import { NOT_YET, formatDay, profileHref } from './admin-learners-model.mjs';
+import { internalHref } from './internal-href.mjs';
 
 /** FR-023: five tabs, each with its own URL. */
 export const PROFILE_TABS = [
@@ -17,15 +19,10 @@ const TAB_IDS = PROFILE_TABS.map((t) => t.id);
 
 /**
  * What a tab not built in this task waits on, in plain words.
+ * All five tabs are now built (AI cost shipped in mục 426 · D-463).
  * @type {Record<string, string>}
  */
-export const TAB_PENDING = {
-  'hoc-tap': 'Bảng bài làm mọi kỹ năng, lỗi lặp lại ở Writing và nhóm ngữ pháp yếu sẽ hiện ở đây khi có API bài làm của học viên.',
-  'ghi-chu': 'Ghi chú chăm sóc và việc đã hẹn sẽ hiện ở đây khi có bảng ghi chú chăm sóc.',
-  // Khoá và quyền is built (quyền, hạn, gia hạn, cấp khoá); only the AI cost is still missing.
-  'khoa-va-quyen': 'Chi phí AI của học viên sẽ hiện ở đây khi có API chi phí.',
-  'nhat-ky': 'Nhật ký các thao tác trên tài khoản này sẽ hiện ở đây khi có API nhật ký.',
-};
+export const TAB_PENDING = {};
 
 /** @returns {string} a tab id; an unknown or missing `?tab=` is Tổng quan. */
 export function parseTab(search = '') {
@@ -245,6 +242,58 @@ export function sideView(side) {
   };
 }
 
+/**
+ * Right column courses and credits from G04 (`GET /admin/users/{id}/access`
+ * and `GET /admin/users/{id}/credits`; mục 136 · D-474).
+ * Reuses `balanceCards` so a legacy class code without a credit pool keeps
+ * `balance: null` and is never displayed as 0.
+ * @param {any} access
+ * @param {any} credits
+ * @param {string} [learnerRef]
+ * @param {string | null} [userId]
+ */
+export function learnerCreditsSide(access, credits, learnerRef = '', userId = null) {
+  const cards = balanceCards(access);
+  const courses = cards.map((card) => ({
+    key: card.key,
+    title: card.title,
+    text: [card.title, card.stateText, card.expires].filter(Boolean).join(' · '),
+    balance: card.balance,
+    balanceText: card.balance === null ? 'Không có kho lượt' : `${card.balance.toLocaleString('vi-VN')} lượt`,
+    carryText: card.carryText,
+  }));
+  const carried = cards
+    .filter((card) => card.carryText)
+    .map((card) => (cards.length > 1 ? `${card.title}: ${card.carryText}` : card.carryText));
+  const rawBalance = credits && typeof credits.balance === 'number' && Number.isFinite(credits.balance)
+    ? credits.balance
+    : null;
+  const legacyOnly = cards.length > 0 && cards.every((card) => card.balance === null);
+  let creditsText;
+  if (legacyOnly && (rawBalance === null || rawBalance === 0)) {
+    creditsText = 'Không có kho lượt';
+  } else if (rawBalance === null) {
+    creditsText = 'Chưa có';
+  } else {
+    creditsText = `${rawBalance.toLocaleString('vi-VN')} lượt`;
+  }
+  const cleanUserId = typeof userId === 'string' && userId.trim() ? userId.trim() : null;
+  let creditsHref = null;
+  if (cleanUserId) {
+    const cleanRef = typeof learnerRef === 'string' ? learnerRef.trim() : '';
+    const hrefRef = userIdFromRef(cleanRef) === cleanUserId.toLowerCase() ? cleanRef : `u-${cleanUserId}`;
+    creditsHref = `/admin/credits?ref=${encodeURIComponent(hrefRef)}`;
+  }
+  return {
+    courses,
+    emptyCoursesText: courses.length ? '' : 'Không có khoá',
+    creditsBalance: legacyOnly && (rawBalance === null || rawBalance === 0) ? null : rawBalance,
+    creditsText,
+    carried,
+    creditsHref,
+  };
+}
+
 /** The read-failure line above a block, from `sources_failed`. */
 export function failedText(sourcesFailed) {
   const names = (sourcesFailed || []).map((s) => BLOCK_LABEL[s] || s);
@@ -322,4 +371,390 @@ export function roleErrorText(caught) {
 /** "Gỡ khỏi lớp" confirm: what goes and what stays (CHUAN-ADMIN vùng nguy hiểm). */
 export function removeConfirmText(name, cohortName) {
   return `Gỡ ${name} khỏi lớp ${cohortName}? Người này không nhận bài giao mới và không có trong bảng điểm của lớp. Quyền khoá học và lịch sử bài làm giữ nguyên. Thêm lại được từ trang Lớp; bài giao trong thời gian bị gỡ không tự giao lại.`;
+}
+
+// ── Nhật ký hệ thống (ADMINIA-0074 FR-027; mục 119 PR 1) ─────────────────────
+
+/** All eight log sources declared by GET /admin/learners/{ref}/log. */
+export const LOG_SOURCES = [
+  'access_code',
+  'security',
+  'class',
+  'role',
+  'entitlement',
+  'credit',
+  'order',
+  'goal',
+];
+
+/** @type {Record<string, string>} */
+export const LOG_SOURCE_LABEL = {
+  access_code: 'Mã kích hoạt',
+  security: 'Bảo mật',
+  class: 'Lớp học',
+  role: 'Vai trò',
+  entitlement: 'Quyền học',
+  credit: 'Lượt chấm AI',
+  order: 'Đơn đăng ký',
+  goal: 'Mục tiêu',
+};
+
+/** @param {string | null | undefined} source */
+export function logSourceLabel(source) {
+  if (!source) return 'Không rõ';
+  return LOG_SOURCE_LABEL[source] || String(source);
+}
+
+const VN_LOG_TIME = new Intl.DateTimeFormat('vi-VN', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+/** Format a UTC ISO timestamp in Asia/Ho_Chi_Minh (HH:mm DD/MM/YYYY in vi-VN). */
+export function formatLogTime(iso) {
+  if (!iso) return 'Không rõ';
+  const parsed = Date.parse(String(iso));
+  if (Number.isNaN(parsed)) return 'Không rõ';
+  return VN_LOG_TIME.format(new Date(parsed));
+}
+
+/**
+ * Normalize GET /admin/learners/{ref}/log payload.
+ * Never turns unavailable or failed sources into an "empty history" claim.
+ * @param {any} raw
+ */
+export function normalizeLearnerLog(raw) {
+  const data = raw && typeof raw === 'object' ? raw : {};
+  const rawItems = Array.isArray(data.items) ? data.items : [];
+  const items = rawItems
+    .filter((entry) => entry && typeof entry === 'object')
+    .map((entry, idx) => {
+      const source = typeof entry.source === 'string' ? entry.source : '';
+      const id = entry.id !== undefined && entry.id !== null ? String(entry.id) : `${idx}`;
+      const at = typeof entry.at === 'string' ? entry.at : '';
+      const rawActor = typeof entry.actor_name === 'string' ? entry.actor_name.trim() : '';
+      return {
+        key: `${source}:${id}`,
+        id,
+        at,
+        atLabel: formatLogTime(at),
+        actorName: rawActor || 'Không rõ',
+        source,
+        sourceLabel: logSourceLabel(source),
+        text: typeof entry.text === 'string' ? entry.text : '',
+      };
+    });
+  return {
+    items,
+    nextCursor: typeof data.next_cursor === 'string' && data.next_cursor ? data.next_cursor : null,
+    sourcesFailed: Array.isArray(data.sources_failed)
+      ? data.sources_failed.filter((s) => typeof s === 'string' && s)
+      : [],
+    sourcesUnavailable: Array.isArray(data.sources_unavailable)
+      ? data.sources_unavailable.filter((s) => typeof s === 'string' && s)
+      : [],
+  };
+}
+
+/** Warning line for `sources_failed` in the log tab. */
+export function logFailedText(sourcesFailed) {
+  const names = (sourcesFailed || []).map((s) => (s === 'actors' ? 'Người thực hiện' : logSourceLabel(s)));
+  return names.length ? `Chưa đọc được: ${names.join(', ')}.` : '';
+}
+
+/** Note line for `sources_unavailable` in the log tab (never says "no changes"). */
+export function logUnavailableText(sourcesUnavailable) {
+  const names = (sourcesUnavailable || []).map((s) => logSourceLabel(s));
+  return names.length ? `Chưa có dữ liệu cho: ${names.join(', ')}.` : '';
+}
+
+// ── Học tập tab (ADMINIA-0074 FR-025; mục 119 PR 2) ─────────────────────────
+
+export const ATTEMPT_SKILLS = ['speaking', 'writing', 'reading', 'listening', 'mock'];
+
+/** @type {Record<string, string>} */
+export const ATTEMPT_SKILL_LABEL = {
+  speaking: 'Speaking',
+  writing: 'Writing',
+  reading: 'Reading',
+  listening: 'Listening',
+  mock: 'Thi thử',
+};
+
+export const ATTEMPT_STATES = ['in_progress', 'submitted', 'done', 'failed', 'abandoned', 'other'];
+
+/** @type {Record<string, string>} */
+export const ATTEMPT_STATE_LABEL = {
+  in_progress: 'Đang làm',
+  submitted: 'Đã nộp, chờ kết quả',
+  done: 'Đã có kết quả',
+  failed: 'Lỗi chấm',
+  abandoned: 'Đã bỏ',
+  other: 'Khác',
+};
+
+/** @param {string | null | undefined} skill */
+export function attemptSkillLabel(skill) {
+  if (!skill) return 'Không rõ';
+  return ATTEMPT_SKILL_LABEL[skill] || String(skill);
+}
+
+/** @param {string | null | undefined} state */
+export function attemptStateLabel(state) {
+  if (!state) return 'Khác';
+  return ATTEMPT_STATE_LABEL[state] || String(state);
+}
+
+/** @param {string | null | undefined} skill */
+export function attemptActionLabel(skill) {
+  return skill === 'mock' ? 'Mở danh sách chấm' : 'Mở';
+}
+
+/** @type {Record<string, string>} */
+const ATTEMPT_SOURCE_LABEL = {
+  ...ATTEMPT_SKILL_LABEL,
+  writing_repeated_errors: 'Lỗi lặp lại ở Writing',
+  weak_grammar_groups: 'Nhóm ngữ pháp yếu 30 ngày',
+};
+
+/** Warning line for `sources_failed` in the Học tập tab. */
+export function attemptsFailedText(sourcesFailed) {
+  const names = (sourcesFailed || []).map((s) => ATTEMPT_SOURCE_LABEL[s] || String(s));
+  return names.length ? `Chưa đọc được: ${names.join(', ')}.` : '';
+}
+
+/**
+ * Normalize GET /admin/learners/{ref}/attempts payload.
+ * Validates `open_href` via `internalHref` so unsafe targets never render a link.
+ * @param {any} raw
+ */
+export function normalizeLearnerAttempts(raw) {
+  const data = raw && typeof raw === 'object' ? raw : {};
+  const rawItems = Array.isArray(data.items) ? data.items : [];
+  const items = rawItems
+    .filter((entry) => entry && typeof entry === 'object')
+    .map((entry, idx) => {
+      const skill = typeof entry.skill === 'string' ? entry.skill : '';
+      const id = entry.id !== undefined && entry.id !== null ? String(entry.id) : `${idx}`;
+      const state = typeof entry.state === 'string' ? entry.state : 'other';
+      const submittedAt = typeof entry.submitted_at === 'string' ? entry.submitted_at : '';
+      const resultText = typeof entry.result_text === 'string' && entry.result_text.trim()
+        ? entry.result_text.trim()
+        : '—';
+      const openHref = typeof entry.open_href === 'string' ? internalHref(entry.open_href) : null;
+      return {
+        key: `${skill}:${id}`,
+        id,
+        skill,
+        skillLabel: attemptSkillLabel(skill),
+        kind: typeof entry.kind === 'string' ? entry.kind : '',
+        title: typeof entry.title === 'string' && entry.title.trim() ? entry.title.trim() : attemptSkillLabel(skill),
+        state,
+        stateLabel: attemptStateLabel(state),
+        resultText,
+        submittedAt,
+        submittedLabel: submittedAt ? formatLogTime(submittedAt) : '—',
+        openHref,
+        actionLabel: attemptActionLabel(skill),
+      };
+    });
+  const writingRepeatedErrors = Array.isArray(data.writing_repeated_errors)
+    ? data.writing_repeated_errors
+      .filter((entry) => entry && typeof entry === 'object')
+      .map((entry) => ({
+        mistakeType: typeof entry.mistake_type === 'string' ? entry.mistake_type : '',
+        count: typeof entry.count === 'number' ? entry.count : 0,
+        criterion: typeof entry.criterion === 'string' && entry.criterion ? entry.criterion : null,
+      }))
+    : null;
+  const weakGrammarGroups = Array.isArray(data.weak_grammar_groups)
+    ? data.weak_grammar_groups
+      .filter((entry) => entry && typeof entry === 'object')
+      .map((entry) => ({
+        tag: typeof entry.tag === 'string' ? entry.tag : '',
+        labelVi: typeof entry.label_vi === 'string' ? entry.label_vi : '',
+        category: typeof entry.category === 'string' ? entry.category : '',
+        occurrenceCount: typeof entry.occurrence_count === 'number' ? entry.occurrence_count : 0,
+        lastSeenAt: typeof entry.last_seen_at === 'string' ? entry.last_seen_at : null,
+      }))
+    : null;
+  return {
+    items,
+    nextCursor: typeof data.next_cursor === 'string' && data.next_cursor ? data.next_cursor : null,
+    writingRepeatedErrors,
+    weakGrammarGroups,
+    sourcesFailed: Array.isArray(data.sources_failed)
+      ? data.sources_failed.filter((s) => typeof s === 'string' && s)
+      : [],
+  };
+}
+
+// ── Ghi chú chăm sóc tab (ADMINIA-0074 FR-032; mục 425; mig 442) ────────────
+
+export const CARE_NOTE_BODY_MAX = 4000;
+export const CARE_NOTE_ACTION_MAX = 500;
+export const CARE_NOTES_UNAVAILABLE_TEXT = 'Chưa mở được ghi chú chăm sóc trên môi trường này.';
+export const CARE_NOTE_SAVED_UNREADABLE_TEXT = 'Đã lưu thay đổi nhưng chưa đọc lại được. Tải lại trang, đừng gửi lại.';
+export const CARE_NOTE_UNCERTAIN_TEXT = 'Chưa chắc đã lưu, xem danh sách trước khi gửi lại.';
+
+/** Current Vietnam calendar day (`YYYY-MM-DD`, UTC+7). */
+export function vnTodayIso(now = new Date()) {
+  return new Date(now.getTime() + 7 * 3_600_000).toISOString().slice(0, 10);
+}
+
+/** Format `YYYY-MM-DD` as `DD/MM` (or `''` if empty/invalid). */
+export function formatDayMonth(iso) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}/${m[2]}` : '';
+}
+
+/** True when an open non-initial care note is due on or before today in Vietnam time. */
+export function isCareNoteDue(note, now = new Date()) {
+  if (!note || note.isInitial || note.doneAt || !note.dueOn) return false;
+  return String(note.dueOn).slice(0, 10) <= vnTodayIso(now);
+}
+
+/**
+ * Normalize GET /admin/learners/{ref}/care-notes payload.
+ * Never logs or mutates note contents.
+ * @param {any} raw
+ * @param {Date} [now]
+ */
+export function normalizeCareNotes(raw, now = new Date()) {
+  const data = raw && typeof raw === 'object' ? raw : {};
+  const rawItems = Array.isArray(data.items) ? data.items : [];
+  const items = rawItems
+    .filter((entry) => entry && typeof entry === 'object')
+    .map((entry, idx) => {
+      const id = typeof entry.id === 'string' && entry.id ? entry.id : null;
+      const isInitial = Boolean(entry.is_initial);
+      const dueOn = typeof entry.due_on === 'string' && entry.due_on ? entry.due_on.slice(0, 10) : null;
+      const doneAt = typeof entry.done_at === 'string' && entry.done_at ? entry.done_at : null;
+      const rawAuthor = typeof entry.author_name === 'string' ? entry.author_name.trim() : '';
+      const rawAction = typeof entry.next_action === 'string' ? entry.next_action.trim() : '';
+      const note = {
+        key: id ?? (isInitial ? `initial:${idx}` : `row:${idx}`),
+        id,
+        authorName: rawAuthor || 'Không rõ',
+        createdAt: typeof entry.created_at === 'string' ? entry.created_at : null,
+        createdLabel: entry.created_at ? formatLogTime(entry.created_at) : '—',
+        body: typeof entry.body === 'string' ? entry.body : '',
+        nextAction: rawAction || null,
+        dueOn,
+        dueLabel: dueOn ? formatDayMonth(dueOn) : '',
+        doneAt,
+        doneLabel: doneAt ? formatLogTime(doneAt) : '',
+        isInitial,
+        editable: !isInitial && Boolean(id) && Boolean(entry.editable),
+        isDue: false,
+      };
+      note.isDue = isCareNoteDue(note, now);
+      return note;
+    });
+  return { items };
+}
+
+/**
+ * Classify errors from care-notes routes without echoing note body content.
+ * @param {unknown} caught
+ * @param {'read' | 'create' | 'patch' | 'delete'} action
+ */
+export function classifyCareNoteError(caught, action) {
+  const err = /** @type {any} */ (caught && typeof caught === 'object' ? caught : {});
+  const rawStatus = err.status;
+  const status = rawStatus === null || rawStatus === undefined || rawStatus === '' ? NaN : Number(rawStatus);
+  const hasHttpStatus = Number.isInteger(status) && status >= 100 && status <= 599;
+  const detail = err.detail;
+  const detailObj = detail && typeof detail === 'object' && !Array.isArray(detail) ? detail : null;
+  const code = typeof err.code === 'string'
+    ? err.code
+    : (typeof err.error_code === 'string'
+      ? err.error_code
+      : (typeof detailObj?.code === 'string'
+        ? detailObj.code
+        : (typeof detailObj?.error_code === 'string' ? detailObj.error_code : null)));
+  const serverMessage = typeof detailObj?.message === 'string' && detailObj.message.trim()
+    ? detailObj.message.trim()
+    : (typeof err.message === 'string' && err.message.trim() ? err.message.trim() : '');
+
+  if (status === 503) {
+    if (action === 'read') {
+      return {
+        kind: 'unavailable',
+        text: CARE_NOTES_UNAVAILABLE_TEXT,
+        fieldErrors: /** @type {Record<string, string>} */ ({}),
+      };
+    }
+    if (code === 'care_notes_unavailable') {
+      return {
+        kind: 'unavailable',
+        text: serverMessage || CARE_NOTES_UNAVAILABLE_TEXT,
+        fieldErrors: /** @type {Record<string, string>} */ ({}),
+      };
+    }
+    if (code === 'care_note_saved_unreadable') {
+      return {
+        kind: 'saved_unreadable',
+        text: serverMessage || CARE_NOTE_SAVED_UNREADABLE_TEXT,
+        fieldErrors: /** @type {Record<string, string>} */ ({}),
+      };
+    }
+    // Any other write 503 (e.g. internal_error or missing code) is uncertain:
+    // keep the admin's typed text open, do not lock resend, reload the list,
+    // and never claim the note was saved.
+    return {
+      kind: 'uncertain',
+      text: CARE_NOTE_UNCERTAIN_TEXT,
+      fieldErrors: /** @type {Record<string, string>} */ ({}),
+    };
+  }
+
+  if ((status === 409 && code === 'note_locked') || (status === 404 && code === 'note_not_found')) {
+    return {
+      kind: 'reload',
+      text: serverMessage || (status === 404 ? 'Không tìm thấy ghi chú này.' : 'Ghi chú hiện không thể sửa hoặc xoá.'),
+      fieldErrors: /** @type {Record<string, string>} */ ({}),
+    };
+  }
+
+  if (status === 422) {
+    /** @type {Record<string, string>} */
+    const fieldErrors = {};
+    if (Array.isArray(detail)) {
+      for (const item of detail) {
+        const loc = Array.isArray(item?.loc) ? String(item.loc[item.loc.length - 1] || '') : '';
+        if (loc === 'body') fieldErrors.body = 'Nội dung ghi chú không hợp lệ (1–4.000 ký tự).';
+        else if (loc === 'next_action') fieldErrors.next_action = 'Việc tiếp theo tối đa 500 ký tự.';
+        else if (loc === 'due_on') fieldErrors.due_on = 'Ngày hẹn không hợp lệ (YYYY-MM-DD).';
+      }
+    }
+    return {
+      kind: 'validation',
+      text: Object.keys(fieldErrors).length ? '' : (serverMessage || 'Dữ liệu ghi chú chưa hợp lệ.'),
+      fieldErrors,
+    };
+  }
+
+  if (action === 'create' && !hasHttpStatus) {
+    // A network/timeout failure has no HTTP status, so the first POST may have
+    // committed on the server: reload the list without locking or clearing the draft.
+    return {
+      kind: 'reload',
+      text: serverMessage
+        ? `${serverMessage} Kiểm tra danh sách ghi chú trước khi gửi lại.`
+        : 'Không thực hiện được thao tác. Kiểm tra danh sách ghi chú trước khi gửi lại.',
+      fieldErrors: /** @type {Record<string, string>} */ ({}),
+    };
+  }
+
+  return {
+    kind: 'error',
+    text: serverMessage || 'Không thực hiện được thao tác. Thử lại sau.',
+    fieldErrors: /** @type {Record<string, string>} */ ({}),
+  };
 }

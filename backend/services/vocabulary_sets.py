@@ -7,6 +7,7 @@ from models.vocabulary_sets import SharedCard, SetOut, SessionOut, SessionBrief
 from services.listening_test_grader import _SPELLING_PAIRS
 from services.srs import due_cutoff, update_srs
 from services.vocab_answer_forms import _normalize, accepted_forms, forms_pattern, is_accepted
+from services.vocab_speech_text import vocabulary_speech_text
 
 # 1015 + 1016 (D-1309, D-1310, Phản biện A1-A3) for typed vocabulary_sets answers.
 # A1: full-width DIGITS ONLY (U+FF10..U+FF19), never full-width letters/punctuation.
@@ -176,7 +177,8 @@ def study_items(cards, mode):
         if mode == "flashcards":
             prompt = expected
         elif mode == "cloze":
-            example = card.get("example") or ""
+            # Unwrap **bold** first: a mark left around the gap would show as raw text.
+            example = vocabulary_speech_text(card.get("example") or "")
             if not example or not pattern.search(example):
                 continue
             prompt = pattern.sub("____", example)
