@@ -75,6 +75,8 @@ function formatTime(value: string | null) {
   return new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'short' }).format(new Date(value));
 }
 
+const CONFLICT_COPY = 'Nội dung này vừa được sửa ở nơi khác. Chép phần bạn đang viết rồi mở lại để xem bản mới.';
+
 function httpStatusOf(caught: unknown) {
   return typeof caught === 'object' && caught !== null && 'status' in caught && typeof caught.status === 'number'
     ? caught.status
@@ -107,6 +109,7 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
   const [imageDragActive, setImageDragActive] = useState(false);
   const [removeImage, setRemoveImage] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [conflict409, setConflict409] = useState(false);
   const [analysisEditor, setAnalysisEditor] = useState<WritingPrompt | null>(null);
   const [analysisDraft, setAnalysisDraft] = useState<AnalysisDraft>(EMPTY_ANALYSIS);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
@@ -199,7 +202,26 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
 
   const openEditor = (prompt: WritingPrompt | null) => {
     pendingCreate.current = null;
-    setEditor(prompt || 'new'); setDraft(prompt ? draftOf(prompt) : { ...EMPTY_DRAFT, courses: WRITING_COURSES.includes(filters.course) ? [filters.course] : [] }); setImageFile(null); setImageDragActive(false); setRemoveImage(false); setFormError(null);
+    setEditor(prompt || 'new'); setDraft(prompt ? draftOf(prompt) : { ...EMPTY_DRAFT, courses: WRITING_COURSES.includes(filters.course) ? [filters.course] : [] }); setImageFile(null); setImageDragActive(false); setRemoveImage(false); setFormError(null); setConflict409(false);
+  };
+
+  const closeEditor = () => {
+    if (busy) return;
+    setEditor(null); setConflict409(false);
+  };
+
+  const reloadLatestPrompt = async () => {
+    if (editor === null || editor === 'new' || mutationLock.current) return;
+    const account = profile.id; const promptId = editor.id;
+    mutationLock.current = true; setBusy(true); setFormError(null);
+    try {
+      const fresh = await readPrompt(promptId);
+      const canonical = await readAll();
+      if (profileRef.current !== account) return;
+      setCanonical(canonical); setEditor(fresh); setDraft(draftOf(fresh)); setImageFile(null); setRemoveImage(false); setConflict409(false); setFormError(null);
+    } catch (caught) {
+      if (profileRef.current === account) setFormError(messageOf(caught));
+    } finally { mutationLock.current = false; setBusy(false); }
   };
 
   const selectImage = (file: File | null) => {
@@ -228,7 +250,7 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
     const tags = tagsWithCourses(draft.tags.split(','), draft.courses);
     if (tags.length > 20) { setFormError('Tối đa 20 thẻ, gồm thẻ nội dung và khóa học.'); return; }
     const account = profile.id; const editing = editor !== 'new' && editor;
-    mutationLock.current = true; setBusy(true); setFormError(null);
+    mutationLock.current = true; setBusy(true); setFormError(null); setConflict409(false);
     let uploaded: { url: string; publicId: string } | null = null; let writeStarted = false; let acknowledged = false;
     try {
       if (!editing && pendingCreate.current) {
@@ -270,9 +292,10 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
           patch.prompt_image_public_id = null;
         }
         if (!Object.keys(patch).length) {
-          setEditor(null); setImageFile(null); setFormError(null);
+          setEditor(null); setImageFile(null); setFormError(null); setConflict409(false);
           return;
         }
+        if ('prompt_text' in patch) patch.expected_prompt_text = editing.promptText;
         body = patch;
       }
       writeStarted = true;
@@ -308,7 +331,15 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
       if (uploaded && !acknowledged && (!writeStarted || (status !== null && status >= 400 && status < 500))) {
         try { await window.api.post('/admin/writing/prompts/discard-image', { public_id: uploaded.publicId }); } catch { /* server logs cleanup failure */ }
       }
-      if (profileRef.current === account) setFormError(messageOf(caught));
+      if (profileRef.current === account) {
+        const msg = messageOf(caught);
+        if (status === 409 && editing) {
+          setConflict409(true);
+          setFormError(msg.includes('vừa được sửa') ? msg : CONFLICT_COPY);
+        } else {
+          setFormError(msg);
+        }
+      }
     } finally { mutationLock.current = false; setBusy(false); }
   };
 
@@ -439,10 +470,10 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
       })}</div>
     </section>
 
-    <Dialog open={editor !== null} title={editor === 'new' ? 'Tạo đề mới' : 'Sửa đề'} description="Nội dung đề và hình nguồn. Đáp án được duyệt ở không gian riêng." onClose={() => !busy && setEditor(null)} busy={busy} panelClassName="awp-dialog-wide" actions={<><button className="adm-btn-secondary" type="button" onClick={() => setEditor(null)} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="button" onClick={() => void savePrompt()} disabled={busy}>{busy ? 'Đang lưu…' : pendingCreate.current ? 'Thử đối chiếu lại' : 'Lưu đề'}</button></>}>
+    <Dialog open={editor !== null} title={editor === 'new' ? 'Tạo đề mới' : 'Sửa đề'} description="Nội dung đề và hình nguồn. Đáp án được duyệt ở không gian riêng." onClose={closeEditor} busy={busy} panelClassName="awp-dialog-wide" actions={<><button className="adm-btn-secondary" type="button" onClick={closeEditor} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="button" onClick={() => void savePrompt()} disabled={busy}>{busy ? 'Đang lưu…' : pendingCreate.current ? 'Thử đối chiếu lại' : 'Lưu đề'}</button></>}>
       <div className="awp-form"><fieldset className="awp-course-editor" disabled={busy}><legend>Phân bổ khóa học</legend><p>Chọn một hoặc nhiều khóa để tái sử dụng đề cho các lớp sau. Bỏ chọn tất cả để đưa về Chưa phân bổ.</p><div>{WRITING_COURSES.map((course) => <label key={course}><input type="checkbox" checked={draft.courses.includes(course)} onChange={(event) => setDraft((current) => ({ ...current, courses: event.target.checked ? [...current.courses, course] : current.courses.filter((value) => value !== course) }))}/><span>Course {course}</span></label>)}</div></fieldset><Field label="Tiêu đề"><input value={draft.title} maxLength={200} onChange={(event) => setDraft({ ...draft, title: event.target.value })}/></Field><div className="awp-form-grid"><Field label="Loại bài"><select value={draft.taskType} onChange={(event) => { const taskType = event.target.value as TaskType; setDraft({ ...draft, taskType }); if (taskType !== 'task1_academic') { setImageFile(null); setRemoveImage(true); } }}><option value="task2">Task 2</option><option value="task1_academic">Task 1 Academic</option><option value="task1_general">Task 1 General</option></select></Field><Field label="Độ khó"><select value={draft.difficulty} onChange={(event) => setDraft({ ...draft, difficulty: event.target.value as PromptDraft['difficulty'] })}><option value="">Chưa phân loại</option><option value="beginner">Cơ bản</option><option value="intermediate">Trung cấp</option><option value="advanced">Nâng cao</option></select></Field></div><Field label="Đề bài" hint={`${draft.promptText.length}/5000`}><textarea rows={8} maxLength={5000} value={draft.promptText} onChange={(event) => setDraft({ ...draft, promptText: event.target.value })}/></Field><Field label="Thẻ nội dung" hint="Phân cách bằng dấu phẩy; tối đa 20 thẻ."><input value={draft.tags} onChange={(event) => setDraft({ ...draft, tags: event.target.value })}/></Field>
         {draft.taskType === 'task1_academic' ? <section className="awp-image-field"><div><strong>Hình Task 1 Academic</strong><span id="awp-image-help">PNG, JPG hoặc WebP · tối đa 5 MB. Tệp chỉ tải lên khi bạn bấm Lưu.</span></div>{!removeImage && (localImagePreview || draft.imageUrl) ? <div className="awp-image-preview">{localImagePreview ? <img src={localImagePreview} alt="Xem trước hình mới"/> : <img src={draft.imageUrl} alt="Hình hiện tại"/>}<div><strong>{imageFile?.name || 'Hình đang sử dụng'}</strong>{imageFile && <span>{(imageFile.size / 1024 / 1024).toFixed(2)} MB</span>}<button className="adm-btn-secondary" type="button" onClick={() => { setImageFile(null); setRemoveImage(true); if (imageInputRef.current) imageInputRef.current.value = ''; }}>Bỏ hình</button></div></div> : !removeImage && draft.imagePublicId ? <p className="awp-card__image-failed" role="status">⚠ Không tải được hình hiện tại. Ảnh vẫn được giữ khi lưu; chọn ảnh khác để thay.</p> : null}<label className={`awp-upload${imageDragActive ? ' is-dragging' : ''}`} onDragEnter={(event) => { event.preventDefault(); if (!busy) setImageDragActive(true); }} onDragOver={(event) => { event.preventDefault(); if (!busy) { event.dataTransfer.dropEffect = 'copy'; setImageDragActive(true); } }} onDragLeave={(event) => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setImageDragActive(false); }} onDrop={(event) => { if (busy) { event.preventDefault(); return; } dropImage(event); }}><span className="awp-upload__icon" aria-hidden="true">↑</span><strong>{localImagePreview || (!removeImage && draft.imageUrl) ? 'Kéo thả ảnh khác để thay' : 'Kéo thả ảnh vào đây'}</strong><span>hoặc bấm để chọn từ máy</span><input ref={imageInputRef} className="awp-upload__input" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="awp-image-help" disabled={busy} onChange={(event) => selectImage(event.target.files?.[0] || null)}/></label></section> : null}
-        {formError && <div className="acd-form-error" role="alert">{formError}</div>}
+        {formError && <div className="acd-form-error" role="alert"><span>{formError}</span>{conflict409 && editor !== 'new' && editor ? <button className="adm-btn-secondary" type="button" onClick={() => void reloadLatestPrompt()} disabled={busy}>Xem bản mới</button> : null}</div>}
       </div>
     </Dialog>
 
