@@ -863,12 +863,122 @@ VALUES (
 
 LISTENING_PATCH_BODY: dict[str, Any] = {"q_num": 3, "user_answer": "word3"}
 
+# Vocabulary / flashcard seed IDs — verified against backend/migrations/{019,027,110,317}.
+SEED_FLASHCARD_VOCAB_ID = "95111111-1111-4111-8111-111111111111"
+SEED_FLASHCARD_REVIEW_ID = "95222222-2222-4222-8222-222222222222"
+SEED_FLASHCARD_CLIENT_REVIEW_ID = "95333333-3333-4333-8333-333333333333"
+SEED_VOCAB_CARD_ID = "96111111-1111-4111-8111-111111111111"
+SEED_VOCAB_SET_ID = "96222222-2222-4222-8222-222222222222"
+SEED_VOCAB_SESSION_LEARN_ID = "96333333-3333-4333-8333-333333333333"
+SEED_VOCAB_SESSION_TEST_ID = "96444444-4444-4444-8444-444444444444"
+SEED_VOCAB_CLIENT_START_ID = "96555555-5555-4555-8555-555555555555"
+SEED_VOCAB_CLIENT_ANSWER_ID = "96666666-6666-4666-8666-666666666666"
+SEED_VOCAB_CLIENT_SUBMIT_ID = "96777777-7777-4777-8777-777777777777"
+
+# Mock exam seed IDs — verified against backend/migrations/{145,154,445}.
+SEED_MOCK_EXAM_ID = "97111111-1111-4111-8111-111111111111"
+SEED_MOCK_EXAM_CODE = "MOCK-1216-A"
+
+# Constraints verified from migrations 019 & 027:
+# - users.feature_flags: {"flashcard_enabled": true} (services/feature_flags.py:88).
+# - user_vocabulary: source_type IN ('used_well','needs_review','upgrade_suggested','manual'), mastery_status IN ('learning','mastered').
+# - flashcard_reviews: UNIQUE(user_id, vocabulary_id), ease_factor in [1.3,3.0], interval_days/review_count/lapse_count >= 0.
+FLASHCARD_SEED_SQL = f"""
+UPDATE users SET feature_flags = COALESCE(feature_flags, '{{}}'::jsonb) || '{{"flashcard_enabled": true}}'::jsonb
+WHERE id = '{SEED_USER_ID}';
+INSERT INTO user_vocabulary (id, user_id, headword, definition_vi, category, source_type, mastery_status, is_archived)
+VALUES ('{SEED_FLASHCARD_VOCAB_ID}', '{SEED_USER_ID}', 'resilient', 'kiên cường', 'topic', 'manual', 'learning', false);
+INSERT INTO flashcard_reviews (id, user_id, vocabulary_id, next_review_at, ease_factor, interval_days, review_count, lapse_count)
+VALUES ('{SEED_FLASHCARD_REVIEW_ID}', '{SEED_USER_ID}', '{SEED_FLASHCARD_VOCAB_ID}', now() - interval '1 hour', 2.5, 1, 1, 0);
+"""
+
+# Constraints verified from migrations 110 & 317:
+# - vocab_cards: slug UNIQUE NOT NULL, headword NOT NULL, category NOT NULL.
+# - vocabulary_sets: status IN ('draft','published','archived'), created_by FK auth.users(id).
+# - vocabulary_set_revisions: PK(set_id, revision), cards jsonb NOT NULL.
+VOCAB_SET_SEED_SQL = f"""
+INSERT INTO vocab_cards (id, slug, headword, category, gloss_vi, definition_en, example)
+VALUES ('{SEED_VOCAB_CARD_ID}', 'seed-resilient-1216', 'resilient', 'seed-1216', 'kiên cường', 'able to recover quickly', 'She is resilient under pressure.');
+INSERT INTO vocabulary_sets (id, title, description, status, version, published_revision, card_ids, library, course_ids, cohort_ids, created_by)
+VALUES ('{SEED_VOCAB_SET_ID}', 'Seed Vocab Set 1216', 'Synthetic set', 'published', 1, 1, ARRAY['{SEED_VOCAB_CARD_ID}']::uuid[], true, '{{}}'::uuid[], '{{}}'::uuid[], '{SEED_USER_ID}');
+INSERT INTO vocabulary_set_revisions (set_id, revision, title, description, cards, library, course_ids, cohort_ids)
+VALUES (
+  '{SEED_VOCAB_SET_ID}', 1, 'Seed Vocab Set 1216', 'Synthetic set',
+  '[{{"id": "{SEED_VOCAB_CARD_ID}", "slug": "seed-resilient-1216", "category": "seed-1216", "headword": "resilient", "gloss_vi": "kiên cường", "definition_en": "able to recover quickly", "example": "She is resilient under pressure."}}]'::jsonb,
+  true, '{{}}'::uuid[], '{{}}'::uuid[]
+);
+"""
+
+_VOCAB_SET_ITEMS_JSON = (
+    f'[{{"card_id": "{SEED_VOCAB_CARD_ID}", "prompt": "kiên cường", "expected": "resilient", '
+    f'"card": {{"id": "{SEED_VOCAB_CARD_ID}", "slug": "seed-resilient-1216", "category": "seed-1216", '
+    f'"headword": "resilient", "gloss_vi": "kiên cường", "definition_en": "able to recover quickly", '
+    f'"example": "She is resilient under pressure."}}}}]'
+)
+
+VOCAB_SESSION_LEARN_SQL = f"""
+INSERT INTO vocabulary_set_sessions (id, user_id, set_id, revision, title, mode, start_payload, items, answers, completed)
+VALUES (
+  '{SEED_VOCAB_SESSION_LEARN_ID}', '{SEED_USER_ID}', '{SEED_VOCAB_SET_ID}', 1,
+  'Seed Vocab Set 1216', 'learn',
+  '{{"client_id": "{SEED_VOCAB_SESSION_LEARN_ID}", "mode": "learn", "review_only": false}}'::jsonb,
+  '{_VOCAB_SET_ITEMS_JSON}'::jsonb, '[]'::jsonb, false
+);
+"""
+
+VOCAB_SESSION_TEST_SQL = f"""
+INSERT INTO vocabulary_set_sessions (id, user_id, set_id, revision, title, mode, start_payload, items, answers, completed)
+VALUES (
+  '{SEED_VOCAB_SESSION_TEST_ID}', '{SEED_USER_ID}', '{SEED_VOCAB_SET_ID}', 1,
+  'Seed Vocab Set 1216', 'test',
+  '{{"client_id": "{SEED_VOCAB_SESSION_TEST_ID}", "mode": "test", "review_only": false}}'::jsonb,
+  '{_VOCAB_SET_ITEMS_JSON}'::jsonb, '[]'::jsonb, false
+);
+"""
+
+# Constraints verified from migrations 145, 154, 445:
+# - mock_exams: code UNIQUE NOT NULL, title NOT NULL, status IN ('draft','published','archived'),
+#   exam_mode IN ('sequential','retake','live','self_paced').
+# - cohort_id NULL => open to any eligible activated user.
+MOCK_EXAM_SEED_SQL = f"""
+INSERT INTO mock_exams (id, code, title, listening_test_id, reading_test_id, exam_mode, status)
+VALUES (
+  '{SEED_MOCK_EXAM_ID}', '{SEED_MOCK_EXAM_CODE}', 'Seed Mock Exam 1216',
+  '{SEED_LISTENING_TEST_UUID}', '22222222-2222-4222-8222-222222222222',
+  'sequential', 'published'
+);
+"""
+
+FLASHCARD_REVIEW_BODY: dict[str, Any] = {
+    "rating": "good",
+    "client_review_id": SEED_FLASHCARD_CLIENT_REVIEW_ID,
+}
+VOCAB_START_BODY: dict[str, Any] = {
+    "client_id": SEED_VOCAB_CLIENT_START_ID,
+    "mode": "test",
+    "review_only": False,
+}
+VOCAB_ANSWER_BODY: dict[str, Any] = {
+    "client_id": SEED_VOCAB_CLIENT_ANSWER_ID,
+    "index": 0,
+    "answer": "resilient",
+}
+VOCAB_SUBMIT_BODY: dict[str, Any] = {
+    "client_id": SEED_VOCAB_CLIENT_SUBMIT_ID,
+    "answers": ["resilient"],
+}
+
 SUPPORTED_LIVE_PATHS: frozenset[str] = frozenset({
     "/api/reading/test/{test_id}/attempts",
     "/api/reading/test/attempts/{attempt_id}/submit",
     "/api/listening/tests/{test_id}/attempts",
     "/api/listening/tests/attempts/{attempt_id}/answers",
     "/api/listening/tests/attempts/{attempt_id}/submit",
+    "/api/flashcards/{vocab_id}/review",
+    "/api/vocabulary-sets/sessions/{session_id}/submit",
+    "/api/vocabulary-sets/{set_id}/sessions",
+    "/api/vocabulary-sets/sessions/{session_id}/answers",
+    "/api/mock-exams/{code}/sittings",
 })
 
 
@@ -998,6 +1108,19 @@ def make_reading_live_measure_fn(
             do_sql(db_url, LISTENING_SEED_SQL)
             if spec.path != "/api/listening/tests/{test_id}/attempts":
                 do_sql(db_url, LISTENING_ATTEMPT_SQL)
+        elif spec.path == "/api/flashcards/{vocab_id}/review":
+            do_sql(db_url, FLASHCARD_SEED_SQL)
+        elif spec.path == "/api/vocabulary-sets/{set_id}/sessions":
+            do_sql(db_url, VOCAB_SET_SEED_SQL)
+        elif spec.path == "/api/vocabulary-sets/sessions/{session_id}/answers":
+            do_sql(db_url, VOCAB_SET_SEED_SQL)
+            do_sql(db_url, VOCAB_SESSION_LEARN_SQL)
+        elif spec.path == "/api/vocabulary-sets/sessions/{session_id}/submit":
+            do_sql(db_url, VOCAB_SET_SEED_SQL)
+            do_sql(db_url, VOCAB_SESSION_TEST_SQL)
+        elif spec.group == "mock_exam":
+            do_sql(db_url, LISTENING_SEED_SQL)
+            do_sql(db_url, MOCK_EXAM_SEED_SQL)
         elif "submit" in spec.path:
             do_sql(db_url, READING_SUBMIT_ATTEMPT_SQL)
         if app is None:
@@ -1056,12 +1179,44 @@ def make_reading_live_measure_fn(
                                 headers=headers,
                                 json=LISTENING_PATCH_BODY,
                             )
-                        else:
+                        elif spec.path == "/api/listening/tests/attempts/{attempt_id}/submit":
                             resp = await api_client.post(
                                 f"/api/listening/tests/attempts/{SEED_LISTENING_ATTEMPT_ID}/submit",
                                 headers=headers,
                                 json={},
                             )
+                        elif spec.path == "/api/flashcards/{vocab_id}/review":
+                            resp = await api_client.post(
+                                f"/api/flashcards/{SEED_FLASHCARD_VOCAB_ID}/review",
+                                headers=headers,
+                                json=FLASHCARD_REVIEW_BODY,
+                            )
+                        elif spec.path == "/api/vocabulary-sets/{set_id}/sessions":
+                            resp = await api_client.post(
+                                f"/api/vocabulary-sets/{SEED_VOCAB_SET_ID}/sessions",
+                                headers=headers,
+                                json=VOCAB_START_BODY,
+                            )
+                        elif spec.path == "/api/vocabulary-sets/sessions/{session_id}/answers":
+                            resp = await api_client.post(
+                                f"/api/vocabulary-sets/sessions/{SEED_VOCAB_SESSION_LEARN_ID}/answers",
+                                headers=headers,
+                                json=VOCAB_ANSWER_BODY,
+                            )
+                        elif spec.path == "/api/vocabulary-sets/sessions/{session_id}/submit":
+                            resp = await api_client.post(
+                                f"/api/vocabulary-sets/sessions/{SEED_VOCAB_SESSION_TEST_ID}/submit",
+                                headers=headers,
+                                json=VOCAB_SUBMIT_BODY,
+                            )
+                        elif spec.path == "/api/mock-exams/{code}/sittings":
+                            resp = await api_client.post(
+                                f"/api/mock-exams/{SEED_MOCK_EXAM_CODE}/sittings",
+                                headers=headers,
+                                json={},
+                            )
+                        else:
+                            raise ValueError(f"Unsupported live path: {spec.path}")
                     await wait_background_tasks()
                     p_status = (await proxy_client.post("/_fault_ctrl", json={"action": "status"})).json()
                 try:
@@ -1148,7 +1303,7 @@ def run_real_db_suite(
             )
             return rows, milestones, 2
         # Postgres is reachable locally — wire the real end-to-end driver for
-        # the 5 Reading/Listening routes; remaining 10 routes report
+        # the 10 supported routes; remaining 5 routes report
         # `Chưa đo (pending_fixture)` honestly until their fixtures land.
         measure_fn = make_reading_live_measure_fn()
 

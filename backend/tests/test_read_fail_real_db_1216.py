@@ -236,6 +236,11 @@ def test_make_reading_live_measure_fn_runs_full_loop_end_to_end(tmp_path: Path) 
         Route("/api/listening/tests/{test_id}/attempts", _fake_reading_handler, methods=["POST"]),
         Route("/api/listening/tests/attempts/{attempt_id}/answers", _fake_reading_handler, methods=["PATCH"]),
         Route("/api/listening/tests/attempts/{attempt_id}/submit", _fake_reading_handler, methods=["POST"]),
+        Route("/api/flashcards/{vocab_id}/review", _fake_reading_handler, methods=["POST"]),
+        Route("/api/vocabulary-sets/sessions/{session_id}/submit", _fake_reading_handler, methods=["POST"]),
+        Route("/api/vocabulary-sets/{set_id}/sessions", _fake_reading_handler, methods=["POST"]),
+        Route("/api/vocabulary-sets/sessions/{session_id}/answers", _fake_reading_handler, methods=["POST"]),
+        Route("/api/mock-exams/{code}/sittings", _fake_reading_handler, methods=["POST"]),
     ])
 
     fake_baseline = tmp_path / "fake-baseline.md"
@@ -256,12 +261,16 @@ def test_make_reading_live_measure_fn_runs_full_loop_end_to_end(tmp_path: Path) 
         clone_db=_clone,
     )
     rows, milestones, rc = r1216.run_real_db_suite(cfg, measure_fn=measure_fn)
-    # 2 Reading + 3 Listening routes measured as Từ chối sạch; 10 remaining honestly Chưa đo -> rc == 1
+    # 10 routes measured as Từ chối sạch; 5 remaining honestly Chưa đo -> rc == 1
     assert rc == 1
-    assert cloned_count == 20  # (2 clean + 1 fault + 1 replay) * 5 Reading/Listening routes
-    live_rows = [r for r in rows if r.order in (1, 2, 3, 4, 5)]
-    assert len(live_rows) == 5
+    assert cloned_count == 40  # (2 clean + 1 fault + 1 replay) * 10 supported routes
+    measured_orders = (1, 2, 3, 4, 5, 8, 9, 10, 11, 15)
+    live_rows = [r for r in rows if r.order in measured_orders]
+    assert len(live_rows) == 10
     assert all(r.label == r1216.LABEL_CLEAN_REJECT for r in live_rows)
+    unmeasured_rows = [r for r in rows if r.order not in measured_orders]
+    assert len(unmeasured_rows) == 5
+    assert all(r.label == r1216.LABEL_UNMEASURED for r in unmeasured_rows)
     assert milestones.fake_clean_reject_matches_real is True
     assert milestones.without_1191_reading_red is None
     assert "without_1191_reading_red" in milestones.notes
@@ -516,6 +525,26 @@ def test_listening_seed_sql_includes_required_migration_columns() -> None:
     assert "transcript" in r1216.LISTENING_SEED_SQL
     assert "resume_expires_at" in r1216.LISTENING_ATTEMPT_SQL
     assert "interval '1 hour'" in r1216.LISTENING_ATTEMPT_SQL
+
+
+def test_next_batch_seed_sql_includes_required_migration_columns() -> None:
+    assert "flashcard_enabled" in r1216.FLASHCARD_SEED_SQL
+    assert "user_vocabulary" in r1216.FLASHCARD_SEED_SQL
+    assert "flashcard_reviews" in r1216.FLASHCARD_SEED_SQL
+    assert "vocabulary_id" in r1216.FLASHCARD_SEED_SQL
+    assert "ease_factor" in r1216.FLASHCARD_SEED_SQL
+    assert "vocab_cards" in r1216.VOCAB_SET_SEED_SQL
+    assert "vocabulary_sets" in r1216.VOCAB_SET_SEED_SQL
+    assert "vocabulary_set_revisions" in r1216.VOCAB_SET_SEED_SQL
+    assert "published_revision" in r1216.VOCAB_SET_SEED_SQL
+    assert "created_by" in r1216.VOCAB_SET_SEED_SQL
+    assert "vocabulary_set_sessions" in r1216.VOCAB_SESSION_LEARN_SQL
+    assert "start_payload" in r1216.VOCAB_SESSION_LEARN_SQL
+    assert "'test'" in r1216.VOCAB_SESSION_TEST_SQL
+    assert "mock_exams" in r1216.MOCK_EXAM_SEED_SQL
+    assert "exam_mode" in r1216.MOCK_EXAM_SEED_SQL
+    assert "'sequential'" in r1216.MOCK_EXAM_SEED_SQL
+    assert len(r1216.SUPPORTED_LIVE_PATHS) == 10
 
 
 def test_fake_baseline_matching_is_line_scoped(tmp_path: Path) -> None:
