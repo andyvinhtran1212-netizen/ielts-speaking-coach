@@ -2,7 +2,7 @@
 
 Khung chạy trình duyệt thật (Chromium) nối với **Next.js + FastAPI + PostgREST + Postgres 16 thật** (đăng nhập đa người dùng giả, kho tệp giả, AI giả, chặn mạng ra ngoài). Chép từ `AVER-TIEN-DO/muc-cho-antigravity/kem-lo31/1024-khung/` (bỏ `.bundle`, mọi đường dẫn lấy từ biến môi trường).
 
-> **Trạng thái:** Khung + **Hành trình #1** (`journey-1-reading-assign.mjs`, đã vá qua `1212-va.diff`) + **Hành trình #2** (`journey-2-delete-assignment.mjs`). **Hành trình #2 chưa chạy trên Postgres 16 / PostgREST 14.1 / Chromium thật tại máy đội** (xưởng chạy kiểm toán, không tự ghi `"Đạt"`).
+> **Trạng thái:** Khung + **Hành trình #1** (`journey-1-reading-assign.mjs`, đã vá qua `1212-va.diff`) + **Hành trình #2** (`journey-2-delete-assignment.mjs`). Xưởng chạy cả hai trên Postgres 16 / PostgREST 14.1 / Chromium thật; bảng kết quả do xưởng ghi, đội không tự ghi `"Đạt"`.
 > - `khung/khuon_924.py` chép từ `AVER-TIEN-DO/muc-cho-antigravity/kem-lo31/1024-khung/c24/khung/khuon_924.py.txt` (chỉ dựng lược đồ migration, dùng qua `khung/khuon.py`).
 > - `khung/dung-ban.sh` lưu/khôi phục `frontend/public/js/runtime-config.js` sau khi build (`runtime-config.js.built` được `khoi.sh` gắn lại và `tat.sh` trả về bản git gốc).
 > - Đã bỏ `gia_app.py` và `nha_cung_cap.py` (tệp dư từ mục `1004`; khung `staff-real` dùng `main_gia.py` + `cua.py`).
@@ -20,7 +20,7 @@ Khung chạy trình duyệt thật (Chromium) nối với **Next.js + FastAPI + 
 | `API_PORT` / `NEXT_PORT` / `GATEWAY_PORT` / `CUA_PORT` / `PGRST_PORT` | Không | `8100` / `3001` / `3000` / `3300` / `3301` | Cổng nội bộ |
 | `VENV_BIN` / `PYTHON_BIN` / `NODE_BIN` / `PSQL_BIN` / `PW_CHROMIUM` | Không | từ `PATH` | Đường dẫn công cụ |
 | `VIEWPORT` | Không | `1280` | `1280` hoặc `390` |
-| `LOI` | Không | rỗng | Lỗi gài: `doi-ten`, `mat-ghi`, `mat-nut`, `lo-diem`, `sai-duong`, `sai-so` |
+| `LOI` | Không | rỗng | Lỗi gài: `doi-ten`, `mat-ghi`, `mat-xoa`, `mat-nut`, `lo-diem`, `sai-duong`, `sai-so` |
 | `RA` | Không | `$KHUNG_DIR/ra` | Thư mục lưu `bang.tsv` và ảnh chụp |
 
 ## Cách chạy (trên máy xưởng có Postgres 16 + PostgREST 14.1 + Chromium)
