@@ -1732,3 +1732,9 @@ Fixtures captured from live papers now hold invented words in the same structure
 |---|---|
 | `backend/tests/test_listening_source_editorial.py` over the real revision file | Same checks, with an invented revision bound to the fixture by the same digest |
 | `backend/tests/test_mock_remaining_content_repairs.py` wording of the authored solution steps | Same file: the solution keeps its paragraph, excerpt, steps and trap analysis |
+
+The admin Reading preview reads its rows off the event loop (items 819 and 820), so the source regex over that route no longer matches.
+
+| Retired check | Replacement |
+|---|---|
+| `frontend/tests/sprint-20-15-admin-reading-mgmt.test.mjs` "admin GET /tests/{test_id} returns answer keys (NOT stripped)" (source regex over the selected columns) | `backend/tests/test_reading_admin_mgmt.py::test_admin_preview_returns_test_with_answer_keys`: calls the route with a fake that returns only the selected columns, and checks both the answer and the explanation |
