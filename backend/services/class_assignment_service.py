@@ -109,14 +109,14 @@ class InvalidDueYearError(ValueError):
     """Raised when a user-supplied due date or deadline year is out of range."""
 
 
-def check_due_year(year: int, *, today: date | None = None) -> None:
-    """Validate a user-supplied year: 2020 <= year <= current Vietnam year + 5.
+def check_due_year(year: int, *, today: date | None = None, max_offset: int = 5) -> None:
+    """Validate a user-supplied year: 2020 <= year <= current Vietnam year + max_offset.
 
     Checks the raw parsed calendar year without converting timezones so years
     such as 0001 or 9999 raise InvalidDueYearError instead of OverflowError.
     """
     ref = today if today is not None else datetime.now(CLASS_TZ).date()
-    if year < DUE_YEAR_MIN or year > ref.year + 5:
+    if year < DUE_YEAR_MIN or year > ref.year + max_offset:
         raise InvalidDueYearError(SHORT_YEAR_ERROR)
 
 

@@ -62,6 +62,10 @@ async def patch_access_code(
         except ValueError as e:
             raise HTTPException(400, str(e))
 
+    if "expires_at" in body.model_fields_set:
+        from routers.admin.access_codes import validate_code_expires_at
+        validate_code_expires_at(body.expires_at)
+
     # Use model_fields_set to distinguish "field omitted" vs "field set to null"
     set_fields = body.model_fields_set
     update: dict = {}
@@ -785,6 +789,8 @@ async def refill_code(code_id: str, body: RefillRequest,
         })
     # CLASSARCHIVE-0030 W6: a refill mints a new code into the source's class.
     await _refuse_archived_cohort(src.get("cohort_id"), context="refill code")
+    from routers.admin.access_codes import validate_code_expires_at
+    validate_code_expires_at(src.get("expires_at"), refill=True)
 
     new_code = _issue_code_and_assign(
         user_id=target, admin_id=admin_id, reason=body.reason,
@@ -842,6 +848,8 @@ async def generate_and_assign_code(
     except ValueError as e:
         raise HTTPException(400, str(e))
     _validate_code_type_combo(body.code_type, body.cohort_id)
+    from routers.admin.access_codes import validate_code_expires_at
+    validate_code_expires_at(body.expires_at)
     product_grant = await asyncio.to_thread(
         resolve_product_code_grant,
         body.product_id, body.grant_days, body.grant_credits, body.cohort_id)

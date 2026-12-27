@@ -45,6 +45,45 @@ from .users_stats import (  # noqa: E402
 )
 
 
+CODE_EXPIRY_MAX_YEAR_OFFSET = 10
+REFILL_SHORT_YEAR_ERROR = "Mã cũ có hạn sai năm. Hãy cấp mã mới cho người này ở trang Người dùng."
+
+
+def validate_code_expires_at(
+    raw: str | None,
+    *,
+    today=None,
+    refill: bool = False,
+) -> None:
+    """Validate an access-code expires_at string without converting timezones first.
+
+    Allows None/empty (no expiry). Rejects malformed dates and years outside
+    [2020, current Vietnam year + 10] with HTTP 422 before any DB write.
+    """
+    if raw is None:
+        return
+    if not isinstance(raw, str):
+        raise HTTPException(422, "Ngày hết hạn không hợp lệ.")
+    text = raw.strip()
+    if not text:
+        return
+    from datetime import date as _date, datetime as _datetime
+    from services.class_assignment_service import InvalidDueYearError, check_due_year
+
+    parsed_year: int
+    try:
+        parsed_year = _date.fromisoformat(text).year
+    except ValueError:
+        try:
+            parsed_year = _datetime.fromisoformat(text.replace("Z", "+00:00")).year
+        except ValueError:
+            raise HTTPException(422, "Ngày hết hạn phải là ngày/giờ ISO.") from None
+    try:
+        check_due_year(parsed_year, today=today, max_offset=CODE_EXPIRY_MAX_YEAR_OFFSET)
+    except InvalidDueYearError as exc:
+        raise HTTPException(422, REFILL_SHORT_YEAR_ERROR if refill else str(exc)) from exc
+
+
 # ── POST /admin/access-codes/generate ─────────────────────────────────────────
 
 @router.post("/access-codes/generate", responses=staff_guard.STEP_UP_RESPONSES)
@@ -72,6 +111,7 @@ async def generate_access_codes(
 
     # Sprint 12.2 — validate code_type ↔ cohort_id combo before insert.
     _validate_code_type_combo(body.code_type, body.cohort_id)
+    validate_code_expires_at(body.expires_at)
     await _refuse_archived_cohort(body.cohort_id, context="generate access codes")
 
     # W-2 (Option B) — instructor-promote codes MUST be email-bound (fail-closed

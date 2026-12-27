@@ -44,4 +44,11 @@ describe('checkDueDateYear (1155, D-1512)', () => {
     expect(checkDueDateYear('30/12/2026', now)).toBeNull();
     expect(checkDueDateYear('not-a-date', now)).toBeNull();
   });
+
+  it('supports a custom +10 year bound for access code expiry (1158, D-1516)', () => {
+    expect(checkDueDateYear('2036-12-31', now, 10)).toBeNull();
+    expect(checkDueDateYear('2037-01-01', now, 10)).toBe(SHORT_YEAR_ERROR);
+    expect(checkDueDateYear('0026-12-30', now, 10)).toBe(SHORT_YEAR_ERROR);
+    expect(checkDueDateYear('0001-01-01', now, 10)).toBe(SHORT_YEAR_ERROR);
+  });
 });
