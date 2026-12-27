@@ -123,7 +123,7 @@ describe('/progress', () => {
     expect(screen.getByText('Gần nhất: Đúng 7 trên 10 câu')).toBeTruthy();
     expect(screen.getByText('4 bài đã làm')).toBeTruthy();
     expect(screen.getByText('Gần nhất: Band 7.5')).toBeTruthy();
-    expect(screen.getByText('9 lượt luyện')).toBeTruthy();
+    expect(screen.getByText('9 phiên Quick Check')).toBeTruthy();
     expect(screen.getByText('Gần nhất: Đúng 18 trên 20 câu')).toBeTruthy();
     expect(screen.getByText('4 lượt luyện')).toBeTruthy();
     expect(screen.getByText('Gần nhất: Đúng 8 trên 10 câu')).toBeTruthy();
@@ -155,7 +155,7 @@ describe('/progress', () => {
     try {
       await mount();
       expect(screen.getByText('Chưa luyện lượt nào')).toBeTruthy();
-      expect(screen.getByText('9 lượt luyện')).toBeTruthy();
+      expect(screen.getByText('9 phiên Quick Check')).toBeTruthy();
     } finally {
       DATA['/api/quiz/progress?skill_area=grammar'] = saved;
     }
@@ -164,8 +164,20 @@ describe('/progress', () => {
     state.expired = new Set(['/api/quiz/progress?skill_area=grammar']);
     await mount();
     expect(screen.getByText('Bài này đã hết thời hạn xem.')).toBeTruthy();
-    expect(screen.getByText('9 lượt luyện')).toBeTruthy();
+    expect(screen.getByText('9 phiên Quick Check')).toBeTruthy();
     expect(document.body.textContent).not.toContain('content_expired');
+  });
+
+  it('Vocabulary without a Quick Check session says so, and Grammar keeps its own words', async () => {
+    const saved = DATA['/api/quiz/progress?skill_area=vocab'];
+    DATA['/api/quiz/progress?skill_area=vocab'] = { banks: [], recent_sessions: [], totals: { sessions: 0 } };
+    try {
+      await mount();
+      expect(screen.getByText('Chưa có phiên Quick Check nào')).toBeTruthy();
+      expect(screen.getByText('4 lượt luyện')).toBeTruthy();
+    } finally {
+      DATA['/api/quiz/progress?skill_area=vocab'] = saved;
+    }
   });
 
   it('one failing source marks only its own row', async () => {
@@ -173,7 +185,7 @@ describe('/progress', () => {
     await mount();
     expect(screen.getByText('Chưa tải được số liệu Writing.')).toBeTruthy();
     expect(screen.getByText('Chưa tải được số liệu Grammar.')).toBeTruthy();
-    expect(screen.getByText('9 lượt luyện')).toBeTruthy();
+    expect(screen.getByText('9 phiên Quick Check')).toBeTruthy();
     expect(screen.getByText('12 buổi đã chấm')).toBeTruthy();
     expect(screen.getByText('5 bài đã làm')).toBeTruthy();
   });
@@ -522,7 +534,7 @@ describe('/progress', () => {
       await settle();
       expect(urls).toEqual([LISTENING]);
       expect(screen.getByText('5 bài đã làm')).toBeTruthy();
-      for (const text of ['12 buổi đã chấm', '2 bài đã nộp', '4 bài đã làm', '9 lượt luyện', '4 lượt luyện']) {
+      for (const text of ['12 buổi đã chấm', '2 bài đã nộp', '4 bài đã làm', '9 phiên Quick Check', '4 lượt luyện']) {
         expect(screen.getByText(text)).toBeTruthy();
       }
       expect(screen.queryByText('Chưa tải được số liệu Listening.')).toBeNull();
