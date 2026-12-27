@@ -2250,12 +2250,14 @@ async def return_student_work(
                  "bài được — trả bây giờ thì em ấy viết xong vẫn không nộp được.")
 
     items = (supabase_admin.table("class_assignment_items")
-             .select("id, artifact_kind, artifact_id, submitted_at")
+             .select("id, artifact_kind, artifact_id, submitted_at, score")
              .eq("assignment_id", assignment_id).eq("student_id", student_id)
              .limit(1).execute().data) or []
     if not items:
         raise HTTPException(404, "Học viên này không có mục trong bài giao")
     item = items[0]
+    previous_score = item.get("score")
+    previous_submitted_at = item.get("submitted_at")
 
     # Độ sạch bài viết của CHÍNH lượt nộp đang trả — để hỏi đúng một câu: lượt
     # ấy có ghi vào cột điểm không. Đọc hỏng thì để `clear_score=False`: để lại
@@ -2299,8 +2301,12 @@ async def return_student_work(
         supabase_admin, action="return_work", cohort_id=cohort_id, actor=actor,
         assignment_id=assignment_id, assignment_title=asg.get("title"),
         student_id=student_id, student_name=student_name,
-        details={k: out.get(k) for k in
-                 ("artifact_kind", "artifact_id", "score_cleared", "draft_restored")},
+        details={
+            **{k: out.get(k) for k in
+               ("artifact_kind", "artifact_id", "score_cleared", "draft_restored")},
+            "previous_score": previous_score,
+            "previous_submitted_at": previous_submitted_at,
+        },
         at=out.get("changed_at"),
     )
     return {"returned": True, **out, "audit_logged": logged}

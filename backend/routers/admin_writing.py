@@ -169,6 +169,7 @@ def _deliver_essay(
     hide_subbands: bool = False,
     *,
     actor_id: str | None = None,
+    _skip_trace: bool = False,
 ) -> dict:
     """Core reviewed→delivered transition for ONE essay — the single source of the
     deliver guard, shared by the per-essay endpoint and the bulk endpoint.
@@ -237,7 +238,28 @@ def _deliver_essay(
             )
         except Exception as exc:  # noqa: BLE001 — FR-004: never break delivery
             _logger.warning("[score-pair] failed essay=%s: %s", essay_id, exc)
-        return {"essay_id": essay_id, "ok": True, "status": "delivered", "reason": None}
+        # Mục 1201 / D-1563 — best-effort governance_audit trace; never fails deliver.
+        if _skip_trace:
+            audit_logged, audit_timed_out = False, True
+        else:
+            from services import staff_action_trace
+
+            audit_logged, audit_timed_out = staff_action_trace.record_outcome(
+                "writing_deliver",
+                actor_id,
+                {
+                    "essay_id": str(essay_id),
+                    "method": method,
+                    "hide_subbands": bool(hide_subbands),
+                },
+                db=supabase_admin,
+            )
+        out = {"essay_id": essay_id, "ok": True, "status": "delivered", "reason": None}
+        if not audit_logged:
+            out["audit_logged"] = False
+            if audit_timed_out:
+                out["_audit_timed_out"] = True
+        return out
     reason = result.get("reason")
     return {
         "essay_id": essay_id,
@@ -247,7 +269,7 @@ def _deliver_essay(
     }
 
 
-def _revoke_essay(essay_id: str) -> dict:
+def _revoke_essay(essay_id: str, *, actor_id: str | None = None) -> dict:
     """Core delivered→reviewed REVERSE transition (U1 — admin pulls a delivered
     essay back to fix a mistake). Mirrors _deliver_essay's guard shape.
 
@@ -268,7 +290,7 @@ def _revoke_essay(essay_id: str) -> dict:
     row = run_committed_essay_query(
         lambda extra: (
             supabase_admin.table("writing_essays")
-            .select(f"status{extra}")
+            .select(f"status, delivered_at, delivery_method{extra}")
             .eq("id", essay_id)
             .is_("deleted_at", "null")
             .limit(1)
@@ -306,7 +328,22 @@ def _revoke_essay(essay_id: str) -> dict:
     note_writing_mutation(essay_id)
     instructor_workflow.sync_revoke_review(essay_id)
 
-    return {"essay_id": essay_id, "ok": True, "status": "reviewed", "reason": None}
+    from services import staff_action_trace
+
+    audit_logged, _timed_out = staff_action_trace.record_outcome(
+        "writing_revoke_delivery",
+        actor_id,
+        {
+            "essay_id": str(essay_id),
+            "delivered_at": rows[0].get("delivered_at"),
+            "method": rows[0].get("delivery_method"),
+        },
+        db=supabase_admin,
+    )
+    out = {"essay_id": essay_id, "ok": True, "status": "reviewed", "reason": None}
+    if not audit_logged:
+        out["audit_logged"] = False
+    return out
 
 
 # ── Endpoints (W2) ────────────────────────────────────────────────────
@@ -932,12 +969,15 @@ async def mark_delivered(
         )
     # TODO(19.4 email deferred): notify the student their essay is graded.
     await observe_writing_batch([str(essay_id)])
-    return {
+    resp = {
         "essay_id":      str(essay_id),
         "status":        "delivered",
         "method":        body.method,
         "hide_subbands": body.hide_subbands,
     }
+    if outcome.get("audit_logged") is False:
+        resp["audit_logged"] = False
+    return resp
 
 
 @router.post("/essays/{essay_id}/revoke-delivery")
@@ -951,9 +991,10 @@ async def revoke_delivery(
 
     Guard: only `delivered` → `reviewed` (409 otherwise, 404 if missing).
     Re-deliver afterwards via the normal mark-delivered (reviewed→delivered)."""
-    await require_admin(authorization)
+    admin = await require_admin(authorization)
+    actor_id = str(admin["id"]) if isinstance(admin, dict) and admin.get("id") else None
 
-    outcome = await asyncio.to_thread(lambda: _revoke_essay(str(essay_id)))
+    outcome = await asyncio.to_thread(lambda: _revoke_essay(str(essay_id), actor_id=actor_id))
     if outcome["reason"] == "not_found":
         raise HTTPException(404, "Essay not found")
     if outcome["reason"] == "not_delivered":
@@ -965,11 +1006,14 @@ async def revoke_delivery(
             ),
         )
     await observe_writing_batch([str(essay_id)])
-    return {
+    resp = {
         "essay_id": str(essay_id),
         "status":   "reviewed",
         "message":  "Đã thu hồi bài. Feedback được giữ nguyên; học viên không còn thấy bài.",
     }
+    if outcome.get("audit_logged") is False:
+        resp["audit_logged"] = False
+    return resp
 
 
 @router.post("/essays/bulk-mark-delivered")
@@ -998,15 +1042,23 @@ async def bulk_mark_delivered(
     delivered: list[str] = []
     skipped: list[dict]  = []
     seen: set[str]       = set()
+    audit_failed_count   = 0
+    audit_timed_out      = False
     try:
         for eid in body.essay_ids:
             sid = str(eid)
             if sid in seen:          # de-dupe a repeated id defensively
                 continue
             seen.add(sid)
-            outcome = await asyncio.to_thread(lambda: _deliver_essay(sid, body.method, actor_id=actor_id))
+            outcome = await asyncio.to_thread(
+                lambda: _deliver_essay(sid, body.method, actor_id=actor_id, _skip_trace=audit_timed_out)
+            )
             if outcome["ok"]:
                 delivered.append(sid)
+                if outcome.get("audit_logged") is False:
+                    audit_failed_count += 1
+                    if outcome.get("_audit_timed_out"):
+                        audit_timed_out = True
             else:
                 skipped.append({"id": sid, "status": outcome["status"], "reason": outcome["reason"]})
     finally:
@@ -1015,13 +1067,16 @@ async def bulk_mark_delivered(
         if delivered:
             await observe_writing_batch(delivered)
 
-    return {
+    resp = {
         "delivered":       delivered,
         "skipped":         skipped,
         "delivered_count": len(delivered),
         "skipped_count":   len(skipped),
         "method":          body.method,
     }
+    if audit_failed_count > 0:
+        resp["audit_failed_count"] = audit_failed_count
+    return resp
 
 
 @router.delete("/essays/{essay_id}", status_code=status.HTTP_204_NO_CONTENT)

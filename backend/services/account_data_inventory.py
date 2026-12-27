@@ -229,6 +229,10 @@ JSON_PATHS: tuple[JsonPath, ...] = (
     JsonPath("ai_usage_logs", "metadata", "prompt_id", "keep", "content id"),
     JsonPath("ai_usage_logs", "metadata", "error_detail", "keep",
              "ai_router.rejection_detail: field paths and error types, never model output"),
+    JsonPath("class_action_log", "details", "previous_score", "keep",
+             "grade score snapshot on return_work; row keeps anonymised student_id with name replaced (D-1563)"),
+    JsonPath("class_action_log", "details", "previous_submitted_at", "keep",
+             "submission timestamp snapshot on return_work; row keeps anonymised student_id with name replaced (D-1563)"),
 )
 
 # Free-text columns of kept tables that can hold a learner's words or name
