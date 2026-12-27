@@ -30,6 +30,7 @@ from config import settings
 from database import supabase_admin
 from routers.auth import get_supabase_user
 from services.feature_flags import is_flashcard_enabled
+from services.learner_write_lock import learner_write_lock
 from services.errors import clip_user_value
 from services.pg_search import (
     ilike_eq_any_filter,
@@ -1405,10 +1406,53 @@ def _submit_review_sync(
     _require_flashcards_enabled(user_id)
     sb = _user_sb(token)
 
-    # A persisted key is a replay, so it must bypass the daily cap (otherwise a
-    # lost ACK on review #500 could never be recovered). A reused key with
-    # different input is rejected before any SRS work.
+    # Serialize per-user review writes on the same user_id key used by D1 attempts
+    # (Mục 1144 · D-1480); kp_evidence stays outside the lock.
     client_review_id = str(body.client_review_id) if body.client_review_id else str(uuid.uuid4())
+    with learner_write_lock(str(user_id)):
+        rpc_res, headword = _submit_review_locked(
+            sb, user_id, vocab_id, body, client_review_id,
+        )
+
+    # ── Phase 1: a self-rating is a direct recall signal on the word's vocab KP
+    # (source=srs_review, +1 good/easy, -1 again/hard). Best-effort — the helper
+    # swallows all errors (no-op until migrations 128/129 land, and skips words
+    # with no matching vocab_card KP), so it never affects the review response.
+    persisted = (rpc_res.data or [None])[0] if isinstance(rpc_res.data, list) else rpc_res.data
+    if not isinstance(persisted, dict):
+        logger.error("[flashcards] review RPC returned no receipt vocab=%s", vocab_id)
+        raise HTTPException(500, "Could not confirm saved review.")
+
+    replayed = persisted.get("replayed")
+    if not isinstance(replayed, bool):
+        logger.error("[flashcards] review RPC returned invalid replay flag vocab=%s", vocab_id)
+        raise HTTPException(500, "Could not confirm saved review.")
+
+    if not replayed:
+        kp_evidence.record_srs_review(
+            user_id, headword, body.rating,
+            context={"vocabulary_id": vocab_id})
+
+    # Prefer the authoritative persisted row (server-incremented review_count)
+    # for the response; fall back to the Python state if the RPC returned nothing.
+    return {
+        "vocab_id":       vocab_id,
+        "status":         "success",
+        "replayed":       replayed,
+        "next_review_at": persisted.get("next_review_at"),
+        "interval_days":  persisted.get("interval_days"),
+        "ease_factor":    persisted.get("ease_factor"),
+        "review_count":   persisted.get("review_count"),
+    }
+
+
+def _submit_review_locked(
+    sb,
+    user_id: str,
+    vocab_id: str,
+    body: ReviewRequest,
+    client_review_id: str,
+):
     existing_receipt = _load_review_receipt(sb, user_id, client_review_id) if body.client_review_id else None
     if existing_receipt:
         if _review_receipt_conflicts(existing_receipt, vocab_id, body.rating):
@@ -1512,36 +1556,7 @@ def _submit_review_sync(
         logger.error("[flashcards] review RPC failed: %s", e)
         raise HTTPException(500, "Could not save review.")
 
-    # ── Phase 1: a self-rating is a direct recall signal on the word's vocab KP
-    # (source=srs_review, +1 good/easy, -1 again/hard). Best-effort — the helper
-    # swallows all errors (no-op until migrations 128/129 land, and skips words
-    # with no matching vocab_card KP), so it never affects the review response.
-    persisted = (rpc_res.data or [None])[0] if isinstance(rpc_res.data, list) else rpc_res.data
-    if not isinstance(persisted, dict):
-        logger.error("[flashcards] review RPC returned no receipt vocab=%s", vocab_id)
-        raise HTTPException(500, "Could not confirm saved review.")
-
-    replayed = persisted.get("replayed")
-    if not isinstance(replayed, bool):
-        logger.error("[flashcards] review RPC returned invalid replay flag vocab=%s", vocab_id)
-        raise HTTPException(500, "Could not confirm saved review.")
-
-    if not replayed:
-        kp_evidence.record_srs_review(
-            user_id, (v_check.data[0] or {}).get("headword"), body.rating,
-            context={"vocabulary_id": vocab_id})
-
-    # Prefer the authoritative persisted row (server-incremented review_count)
-    # for the response; fall back to the Python state if the RPC returned nothing.
-    return {
-        "vocab_id":       vocab_id,
-        "status":         "success",
-        "replayed":       replayed,
-        "next_review_at": persisted.get("next_review_at"),
-        "interval_days":  persisted.get("interval_days"),
-        "ease_factor":    persisted.get("ease_factor"),
-        "review_count":   persisted.get("review_count"),
-    }
+    return rpc_res, (v_check.data[0] or {}).get("headword")
 
 
 @user_router.get("/stats")
