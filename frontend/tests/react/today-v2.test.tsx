@@ -208,7 +208,7 @@ it('a broken part fails only its own block (FR-026)', async () => {
     resume: [{ kind: 'listening', title: 'Test 2', href: '/core-player/launch?surface=listening_test&id=lt1', progress: null }],
   }));
   const assigned = await screen.findByRole('region', { name: 'Bài được giao, hạn hôm nay và ngày mai' });
-  expect(within(assigned).getByText('Phần này chưa tải được. Các phần khác vẫn dùng được; tải lại trang để thử lại.')).toBeTruthy();
+  expect(within(assigned).getByText('Phần này chưa tải được. Các phần khác vẫn dùng được.')).toBeTruthy();
   const resume = screen.getByRole('region', { name: 'Làm tiếp khi rảnh' });
   expect(within(resume).getByRole('link', { name: 'Làm tiếp' }).getAttribute('href')).toBe('/core-player/launch?surface=listening_test&id=lt1');
 });
@@ -959,6 +959,22 @@ it.each(OPEN_FAILURES)('assigned: a %s failure on open gives learner copy and fr
 });
 
 // WRITING-PERSONAL-GIVE-HIDDEN-V2-1: work given to one learner belongs to no class.
+// What the server answers a paying learner when `entitlements` cannot be read.
+it.each([[['access', 'course_state']], [['access']], [['assigned']], [['course_state']]])(
+  'no_course with %j unread never says the learner has no course', async (degraded) => {
+    mount(payload({ state: 'no_course', degraded }));
+    expect(await screen.findByRole('heading', { name: 'Khoá học của bạn' })).toBeTruthy();
+    expect(screen.queryByText('Bạn chưa có khoá học')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Xem các khoá' })).toBeNull();
+  },
+);
+
+it('order_pending with no order in the list and access unread never says the learner has no course', async () => {
+  mount(payload({ state: 'order_pending', orders_open: [], degraded: ['access'] }));
+  expect(await screen.findByRole('heading', { name: 'Khoá học của bạn' })).toBeTruthy();
+  expect(screen.queryByText('Bạn chưa có khoá học')).toBeNull();
+});
+
 it.each(['no_course', 'order_pending'])('%s: work given personally shows above the state block', async (state) => {
   mount(payload({ state, assigned_due_soon: 1, assigned: [row('rieng', { due: '2026-11-23T10:00:00Z' })],
     ...(state === 'order_pending' ? { orders_open: [{ order_code: 'AV1', product_name: 'IELTS 6.5', status: 'pending' }] } : {}) }));
@@ -1000,4 +1016,138 @@ describe.each([
     expect(await screen.findByRole('region', { name: 'Vừa có kết quả' })).toBeTruthy();
     expect(screen.getAllByText(stateBlock).length).toBeGreaterThan(0);
   });
+});
+
+// TODAY-COURSE-BLOCK-RETRY-1 (item 696): "Thử lại" in a failed block.
+const ASSIGNED_BLOCK = 'Bài được giao, hạn hôm nay và ngày mai';
+const RESUME_ITEM = { kind: 'reading', title: 'Đề đọc số 2', href: '/reading/exam?test_id=r2', progress: null };
+const WORK = { assigned_due_soon: 1, assigned: [row('soon', { due: '2026-11-24T10:00:00Z' })] };
+const RESULT = { kind: 'writing', key: 'k1', title: 'Phiếu Writing 1', href: '/writing/result?essay_id=e1', returned_at: '2026-11-22T03:00:00Z' };
+const retryButton = (name = 'Bài được giao') => screen.getByRole('button', { name: `Thử lại ${name}` });
+/** The next read waits for `answer()`. */
+function hold(body: unknown) {
+  let answer: () => void = () => {};
+  const gate = new Promise<void>((resolve) => { answer = resolve; });
+  get.mockImplementationOnce(async () => {
+    await gate;
+    if (body instanceof Error) throw body;
+    return body;
+  });
+  return () => act(async () => { answer(); await gate; await new Promise((r) => setTimeout(r, 0)); });
+}
+
+it('696: a retry brings the failed block in, keeps the page up meanwhile, and two clicks send one request', async () => {
+  mount(payload({ degraded: ['assigned'], resume: [RESUME_ITEM] }));
+  await screen.findByText('Đề đọc số 2');
+  const answer = hold(payload({ ...WORK, resume: [RESUME_ITEM] }));
+  const button = retryButton();
+  button.focus();
+  act(() => { button.click(); button.click(); });
+  expect(screen.getByRole('button', { name: 'Đang tải Bài được giao' })).toBe(button);
+  expect(screen.getByText('Đề đọc số 2')).toBeTruthy();
+  fireEvent.click(button);
+  await answer();
+  expect(get).toHaveBeenCalledTimes(2);
+  const block = screen.getByRole('region', { name: ASSIGNED_BLOCK });
+  expect(within(block).getByText('Bài soon')).toBeTruthy();
+  expect(within(block).queryByRole('button', { name: /Thử lại/ })).toBeNull();
+  expect(document.activeElement).toBe(within(block).getByRole('heading', { name: ASSIGNED_BLOCK }));
+});
+
+it('696: a block that was fine stays when the new read fails on it', async () => {
+  mount(payload({ degraded: ['assigned'], resume: [RESUME_ITEM] }));
+  await screen.findByText('Đề đọc số 2');
+  const answer = hold(payload({ ...WORK, degraded: ['resume'] }));
+  fireEvent.click(retryButton());
+  await answer();
+  expect(screen.getByText('Bài soon')).toBeTruthy();
+  expect(screen.getByText('Đề đọc số 2')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /^Thử lại/ })).toBeNull();
+});
+
+it('696: results just seen stay after a retry and are not marked seen again', async () => {
+  mount(payload({ degraded: ['assigned'], new_results: [RESULT],
+    new_results_cursor: { seen_until: '2026-11-22T03:00:00Z', seen_key: 'k1' } }));
+  await screen.findByText('Phiếu Writing 1');
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  // Item 749: the server keeps sending the latest seen results.
+  const answer = hold(payload({ ...WORK, new_results: [{ ...RESULT, seen: true }] }));
+  fireEvent.click(retryButton());
+  await answer();
+  expect(screen.getByText('Bài soon')).toBeTruthy();
+  expect(screen.getByText('Phiếu Writing 1')).toBeTruthy();
+  expect(post).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['the request fails', () => Object.assign(new Error('HTTP 500'), { status: 500 })],
+  ['the block fails again', () => payload({ degraded: ['assigned', 'resume'] })],
+])('696: when %s nothing is lost and the block says so', async (_label, body) => {
+  mount(payload({ degraded: ['assigned'], resume: [RESUME_ITEM] }));
+  await screen.findByText('Đề đọc số 2');
+  const answer = hold(body());
+  retryButton().focus();
+  fireEvent.click(retryButton());
+  await answer();
+  expect(screen.getByRole('status').textContent).toBe('Vẫn chưa tải được. Bạn thử lại sau ít phút.');
+  expect(screen.getByText('Đề đọc số 2')).toBeTruthy();
+  expect(document.activeElement).toBe(retryButton());
+  fireEvent.click(retryButton());
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
+});
+
+it('696: several failed blocks turn busy together on one request', async () => {
+  mount(payload({ degraded: ['assigned', 'resume'] }));
+  await screen.findByRole('region', { name: 'Làm tiếp khi rảnh' });
+  const answer = hold(payload({ degraded: ['resume'], ...WORK }));
+  fireEvent.click(retryButton('Làm tiếp khi rảnh'));
+  expect(screen.getAllByRole('button', { name: /^Đang tải/ })).toHaveLength(2);
+  fireEvent.click(screen.getByRole('button', { name: 'Đang tải Bài được giao' }));
+  await answer();
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('Bài soon')).toBeTruthy();
+  expect(screen.getAllByRole('button', { name: /^Thử lại/ })).toHaveLength(1);
+});
+
+it('696: the block is gone after the retry: focus goes to the page heading, unless the learner moved on', async () => {
+  mount(payload({ degraded: ['resume'], ...WORK }));
+  await screen.findByText('Bài soon');
+  let answer = hold(payload(WORK));
+  retryButton('Làm tiếp khi rảnh').focus();
+  fireEvent.click(retryButton('Làm tiếp khi rảnh'));
+  await answer();
+  expect(screen.queryByRole('region', { name: 'Làm tiếp khi rảnh' })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+  cleanup();
+
+  mount(payload({ degraded: ['resume'], ...WORK }));
+  await screen.findByText('Bài soon');
+  answer = hold(payload(WORK));
+  fireEvent.click(retryButton('Làm tiếp khi rảnh'));
+  const other = screen.getByRole('button', { name: 'Làm bài' });
+  other.focus();
+  await answer();
+  expect(document.activeElement).toBe(other);
+});
+
+it('696: a session taken over by another device still shows its own screen', async () => {
+  mount(payload({ degraded: ['assigned'] }));
+  await screen.findByRole('region', { name: ASSIGNED_BLOCK });
+  const answer = hold(Object.assign(new Error('HTTP 409'), { status: 409, code: 'session_not_current' }));
+  fireEvent.click(retryButton());
+  await answer();
+  expect(screen.getByText('Tài khoản đang mở ở một thiết bị khác.')).toBeTruthy();
+});
+
+it('696: an account change drops the late answer and leaves the next account free to retry', async () => {
+  const view = mount(payload({ degraded: ['assigned'] }));
+  await screen.findByRole('region', { name: ASSIGNED_BLOCK });
+  const answer = hold(payload(WORK));
+  fireEvent.click(retryButton());
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  view.rerender(<TodayV2 accountId="learner-2" />);
+  await screen.findByRole('region', { name: ASSIGNED_BLOCK });
+  await answer();
+  expect(screen.queryByText('Bài soon')).toBeNull();
+  expect(retryButton().getAttribute('aria-disabled')).toBeNull();
 });

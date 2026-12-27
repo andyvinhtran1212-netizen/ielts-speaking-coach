@@ -152,7 +152,7 @@ export function statusCopy(entry: AssignedItem): string {
       if (entry.row.courseAction === 'retry_full') return 'Chưa đạt · làm lại toàn bộ';
       return entry.row.state === 'opened' || entry.row.courseAction === 'continue' ? 'Đang làm' : 'Chưa làm';
     case 'awaiting_review':
-      return 'Chờ giáo viên duyệt';
+      return entry.row.isFlagged ? 'Bị đánh dấu' : 'Chờ giáo viên duyệt';
     default:
       return 'Đã trả kết quả';
   }

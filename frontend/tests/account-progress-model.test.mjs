@@ -10,6 +10,7 @@ import {
   courseTimeLine,
   creditSkillLine,
   formatDelta,
+  formatRenewalStart,
   formatVnDayMonth,
   normalizeCreditPage,
   normalizeMyCourses,
@@ -50,6 +51,26 @@ describe('account model', () => {
     assert.deepEqual(c.online.map((x) => x.code), ['soon', 'unl', 'new', 'old']);
     assert.deepEqual(c.classes.map((x) => x.code), ['cls', 'rep', 'mem', 'leg']);
     assert.equal(c.total, 3);
+  });
+
+  test('noCreditSource: only when the total is 0 and every row says kind null and credits null (item 1177)', () => {
+    const member = item({ kind: null, credits: null });
+    const of = (items, total = 0) => {
+      const c = normalizeMyCourses({ items, credits: { total } });
+      assert.equal(c.total, total); // The Progress and Library pages read the same total.
+      return c.noCreditSource;
+    };
+    assert.equal(of([member, member]), true);
+    assert.equal(of([member], 3), false);
+    assert.equal(of([]), false);
+    assert.equal(of([member, item({ credits: { balance: 0 } })]), false);
+    assert.equal(of([member, item({ state: 'revoked', credits: { balance: 0 } })]), false);
+    assert.equal(of([item({ kind: null })]), false);
+    const { kind: _kind, ...noKind } = member;
+    const { credits: _credits, ...noCredits } = member;
+    assert.equal(of([noKind]), false);
+    assert.equal(of([noCredits]), false);
+    assert.equal(normalizeMyCourses({ items: [member], credits: {} }).noCreditSource, false);
   });
 
   test('normalizeCourse trims titles and falls back cleanly for blank legacy_access_code and generic courses', () => {
@@ -131,6 +152,38 @@ describe('account model', () => {
     assert.equal(courseCreditsLine(noCredits, nowMs), null);
   });
 
+  test('formatRenewalStart adds 1s before VN time (mig 518) and normalizeMyCourses hides covered expired terms (611)', () => {
+    const nowMs = Date.parse('2027-02-01T03:00:00Z');
+    const midnight = formatRenewalStart('2027-02-05T23:59:59.999999+07:00');
+    assert.deepEqual(midnight, {
+      dayMonth: '06/02',
+      fullDate: '06/02/2027',
+      short: '06/02',
+      full: '06/02/2027',
+      isMidnight: true,
+    });
+    const midday = formatRenewalStart('2027-02-04T15:30:00+07:00');
+    assert.deepEqual(midday, {
+      dayMonth: '04/02',
+      fullDate: '04/02/2027',
+      short: '15:30, ngày 04/02',
+      full: '15:30, ngày 04/02/2027',
+      isMidnight: false,
+    });
+
+    const courses = normalizeMyCourses({
+      items: [
+        item({ course_code: 'W', state: 'expired', expires_at: '2026-12-01T00:00:00Z', can_renew: false }),
+        item({ course_code: 'W', title: 'Kỳ mới', state: 'active', starts_at: '2027-02-05T23:59:59.999999+07:00', expires_at: '2027-05-06T00:00:00Z', days_left: 95, credits: { balance: 40, usable_from: '2027-02-05T23:59:59.999999+07:00' } }),
+        item({ course_code: 'W', title: 'Kỳ đang chạy', state: 'active', starts_at: '2026-11-01T00:00:00Z', expires_at: '2027-02-05T23:59:59.999999+07:00', days_left: 5, credits: { balance: 2 } }),
+        item({ course_code: 'OLD', state: 'expired', expires_at: '2027-01-01T00:00:00Z', can_renew: true }),
+      ],
+    }, nowMs);
+    assert.deepEqual(courses.online.map((c) => c.title), ['Kỳ đang chạy', 'Kỳ mới', 'X']);
+    assert.equal(courseTimeLine(courses.online[1], nowMs), 'Bắt đầu 06/02/2027');
+    assert.equal(courseCreditsLine(courses.online[1], nowMs), '40 lượt chấm AI · dùng được từ 06/02');
+  });
+
   test('creditSkillLine shows Writing/Speaking breakdown only when they differ (D-311)', () => {
     const split = normalizeMyCourses({
       items: [],
@@ -186,6 +239,43 @@ describe('progress model (FR-077)', () => {
     assert.deepEqual(writingRow({ essays: [{ status: 'delivered', overall_band_score: 6 }] }), { done: '1 bài đã nộp', result: 'Band 6.0' });
     assert.deepEqual(writingRow({ essays: [] }), { done: 'Chưa nộp bài nào', result: null });
     assert.equal(writingRow(null), null);
+  });
+
+  test('Writing (PROGRESS-WRITING-PENDING-STATUS-1): which essays are "Đang chấm"', () => {
+    const result = (...essays) => writingRow({ essays }).result;
+    const banded = { status: 'delivered', overall_band_score: 6.5 };
+    // Mock exam, waiting for the teacher; the last one comes from a server without the new field.
+    assert.equal(result({ status: 'pending', grading_skipped: false }), 'Đang chấm');
+    assert.equal(result({ status: 'pending' }), 'Đang chấm');
+    assert.equal(result(banded, { status: 'pending', grading_skipped: false }), 'Band 6.5 · 1 bài đang chấm');
+    // Not to be graded, told only after the release; before it the server says false.
+    assert.equal(result({ status: 'pending', grading_skipped: true }), 'Chưa có band');
+    assert.equal(result(banded, { status: 'pending', grading_skipped: true }), 'Band 6.5');
+    assert.equal(result({ status: 'pending', grading_skipped: false, result_sealed: true }), 'Đang chấm');
+    // Graded and sent back, but the exam's results are not public yet.
+    assert.equal(result({ status: 'delivered', overall_band_score: null, result_sealed: true }), 'Đang chấm');
+    assert.equal(result({ status: 'delivered', overall_band_score: null, result_sealed: false }), 'Chưa có band');
+    assert.equal(result({ status: 'delivered', overall_band_score: null }), 'Chưa có band');
+    // A flagged essay is never waiting, whatever its status.
+    for (const status of ['pending', 'submitted', 'grading', 'graded', 'reviewed', 'delivered']) {
+      assert.equal(result({ status, is_flagged: true, result_sealed: true }), 'Chưa có band', status);
+    }
+    assert.equal(result({ status: 'failed' }), 'Chưa có band');
+  });
+
+  test('Writing (MOCK-WRITING-NO-MORE-GRADING-1): a released mock exam left the essay without feedback', () => {
+    const result = (...essays) => writingRow({ essays }).result;
+    const banded = { status: 'delivered', overall_band_score: 6.5 };
+    for (const status of ['pending', 'grading', 'graded', 'reviewed']) {
+      const mock = { status, mock_sitting_id: 'm1', delivered_at: null, grading_skipped: false };
+      assert.equal(result(mock), 'Chưa có band', status);
+      assert.equal(result(banded, mock), 'Band 6.5', status);
+      // Sent back before and being marked again; not released yet; an older server.
+      assert.equal(result({ ...mock, delivered_at: '2026-12-20T01:00:00Z' }), 'Đang chấm', status);
+      assert.equal(result({ ...mock, mock_sitting_id: null }), 'Đang chấm', status);
+      assert.equal(result({ status }), 'Đang chấm', status);
+    }
+    assert.equal(result({ status: 'pending', mock_sitting_id: null, grading_skipped: true }), 'Chưa có band');
   });
 
   test('Writing (PROGRESS-WRITING-TASK-LABEL-1): aggregates latest band per Task 1 / Task 2 group', () => {
@@ -330,7 +420,8 @@ describe('progress model (FR-077)', () => {
       degraded: [],
     }), { done: 'Chưa làm đề nào trong Kho bài luyện · đã có lượt làm bài khác', result: null });
     assert.equal(listeningRow(null), null);
-    assert.deepEqual(vocabRow({ totals: { sessions: 0 }, recent_sessions: [] }), { done: 'Chưa luyện lượt nào', result: null });
+    assert.deepEqual(vocabRow({ totals: { sessions: 0 }, recent_sessions: [] }), { done: 'Chưa có phiên Quick Check nào', result: null });
+    assert.deepEqual(vocabRow({ totals: { sessions: 9 }, recent_sessions: [] }), { done: '9 phiên Quick Check', result: null });
     assert.equal(vocabRow({}), null);
     assert.deepEqual(grammarRow({ totals: { sessions: 3 }, recent_sessions: [{ total_questions: 10, total_correct: 8 }] }), {
       done: '3 lượt luyện',

@@ -5,6 +5,7 @@ import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, use
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
 import { anonymousReadingScope, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
+import { startErrorMessage } from '@/lib/class-start-error.mjs';
 import {
   answersFromRows,
   claimReadingAttemptRenderer,
@@ -53,7 +54,7 @@ import { fetchNextReadingTest, type NextReadingTestLink } from '@/lib/next-libra
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { useMockEmbedAnswers } from '@/lib/use-mock-embed-answers';
 import { collectFlush } from '@/lib/exam-room/collect-flush.mjs';
-import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { useExamRoomFlag } from '@/lib/exam-room/use-exam-room-flag';
 import { useUnsavedAnswersLeaveGuard } from '@/lib/use-unsaved-answers-leave-guard';
 import { clockTime } from '@/lib/exam-room/submit-guard.mjs';
 import { clearLocalCopy, localCopyExpiry, planLocalCopyReplay, readLocalCopy, removeAckedFromCopy, writeLocalCopy } from '@/lib/exam-room/local-copy.mjs';
@@ -416,6 +417,8 @@ function QuestionControl({ question, value, onChange, includePrompt = true }: {
   );
 }
 
+// While a save runs, a question's own status line is for screen readers only: shown, it pushed the next field away from
+// the learner's tap. The bar at the bottom shows the save to everyone, in room of its own.
 function QuestionCard({ question, answer, saveState, flagged, flagReady, current, onAnswer, onFlag, onCurrent }: {
   question: Question;
   answer: string;
@@ -447,7 +450,7 @@ function QuestionCard({ question, answer, saveState, flagged, flagReady, current
             {hasVietnameseLetters(answer) ? TELEX_WARNING_TEXT : ''}
           </p>
         ) : null}
-        {saveState ? <small role="status" aria-live="polite">
+        {saveState ? <small className={saveState === 'failed' ? undefined : 'vh'} role="status" aria-live="polite">
           {saveState === 'pending' ? 'Saving…' : saveState === 'retrying' ? 'Retrying save…' : 'Not saved to the server.'}
         </small> : null}
       </div>
@@ -486,7 +489,7 @@ type QuestionRunProps = {
 
 function SaveHint({ state }: { state?: 'pending' | 'retrying' | 'failed' }) {
   if (!state) return null;
-  return <small className="reading-next-gap-save" role="status" aria-live="polite">
+  return <small className={state === 'failed' ? 'reading-next-gap-save' : 'vh'} role="status" aria-live="polite">
     {state === 'pending' ? 'Saving…' : state === 'retrying' ? 'Retrying save…' : 'Not saved to the server.'}
   </small>;
 }
@@ -1072,11 +1075,12 @@ export function ReadingExamSession() {
   const writeAllowed = (!guarded || canWrite) && !isAttemptClosed;
   const uncalibratedSlowBoot = (guarded && slowBootUnsampledRef.current) || clockRefreshState !== 'idle';
 
+  // The link and the saved choices are read at once; the page starts (`params`) only when the room is known.
+  const roomFlag = useExamRoomFlag('reading');
+  const linkRef = useRef<ReturnType<typeof readingExamParams> | null>(null);
   useEffect(() => {
     try {
-      const parsed = readingExamParams(window.location.search);
-      setParams(parsed);
-      setRoomOn(examRoomEnabled('reading'));
+      linkRef.current = readingExamParams(window.location.search);
       setDisplaySize(localStorage.getItem('ielts-text-size') || 'medium');
       setDisplayTheme(localStorage.getItem('ielts-exam-theme') || 'default');
     } catch {
@@ -1084,6 +1088,11 @@ export function ReadingExamSession() {
       leaveForParent('/reading/test');
     }
   }, []);
+  useEffect(() => {
+    if (roomFlag === null || !linkRef.current) return;
+    setRoomOn(roomFlag);
+    setParams(linkRef.current);
+  }, [roomFlag]);
 
   useEffect(() => {
     document.body.dataset.textSize = displaySize;
@@ -1560,7 +1569,7 @@ export function ReadingExamSession() {
       setExpiredError(false);
       setError(params.share && caught?.status === 429 && detail?.error === 'rate_limit_exceeded'
         ? (typeof detail.message === 'string' && detail.message.trim() ? detail.message : shareStartRateLimitMessage)
-        : 'Không thể bắt đầu bài thi. Kiểm tra kết nối và thử lại.');
+        : startErrorMessage(created ? null : caught, params.classItem, 'Không thể bắt đầu bài thi. Kiểm tra kết nối và thử lại.'));
       setPhase('error');
       return false;
     }
@@ -2967,15 +2976,20 @@ export function ReadingExamSession() {
               </button>
             </div>
           ) : null}
-          {saveStates.size ? <p className="reading-next-save-banner" role="status">
-            {unsavedPending ? `Saving ${unsavedPending} answers. ` : ''}
-            {unsavedRetrying ? `Retrying ${unsavedRetrying} answers. ` : ''}
-            {unsavedFailed ? `${unsavedFailed} answers have not been saved to the server.` : 'Keep this tab open until saving finishes.'}
-            {unsavedFailed ? <button type="button" onClick={() => coordinatorRef.current?.retryFailed?.()}>Retry</button> : null}
-          </p> : null}
           {!params?.adminPreview ? <AttemptReviewFlagStatus ready={flagApi.ready} states={flagApi.states} error={flagApi.error} onRetry={flagApi.retry} /> : null}
           <div className="exam-palette__actions">
             <label className="reading-next-review-toggle"><input type="checkbox" checked={flagged.has(currentQuestion)} disabled={phase !== 'inprogress' || (!params?.adminPreview && !flagApi.ready)} onChange={() => toggleFlag(currentQuestion)} /> Review</label>
+            {/* The slot keeps its height with or without the message, so a save never resizes the question pane. */}
+            <div className="reading-next-save-slot">
+              {saveStates.size ? <p className="reading-next-save-banner" role="status">
+                <span>
+                  {unsavedPending ? `Saving ${unsavedPending} answers. ` : ''}
+                  {unsavedRetrying ? `Retrying ${unsavedRetrying} answers. ` : ''}
+                  {unsavedFailed ? `${unsavedFailed} answers have not been saved to the server.` : 'Keep this tab open until saving finishes.'}
+                </span>
+                {unsavedFailed ? <button type="button" onClick={() => coordinatorRef.current?.retryFailed?.()}>Retry</button> : null}
+              </p> : null}
+            </div>
             <div className="exam-palette__nav" role="group" aria-label="Previous or next question">
               <button className="exam-palette__nav-btn" type="button" disabled={currentQuestion === test.questions[0]?.q_num} onClick={(event) => moveQuestion(-1, questionFocusMode(event))}>← Previous</button>
               <button className="exam-palette__nav-btn" type="button" disabled={currentQuestion === test.questions.at(-1)?.q_num} onClick={(event) => moveQuestion(1, questionFocusMode(event))}>Next →</button>
