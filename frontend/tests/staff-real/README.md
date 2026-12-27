@@ -1,0 +1,34 @@
+# `frontend/tests/staff-real` — Mục `1212` (`D-1578`, `STAFF-JOURNEYS-REAL-1`)
+
+Khung chạy trình duyệt thật (Chromium) nối với **Next.js + FastAPI + PostgREST + Postgres 16 thật** (đăng nhập đa người dùng giả, kho tệp giả, AI giả, chặn mạng ra ngoài). Chép từ `AVER-TIEN-DO/muc-cho-antigravity/kem-lo31/1024-khung/` (bỏ `.bundle`, mọi đường dẫn lấy từ biến môi trường).
+
+> **Trạng thái Commit 1:** Đã hoàn tất khung + **Hành trình #1** (`journey-1-reading-assign.mjs`). **Chưa chạy trên Postgres 16 / PostgREST 14.1 / Chromium thật tại máy đội** (đội không có Postgres 16 / Chromium Linux trong sandbox; xưởng chạy khi soát từng commit, không tự ghi `"Đạt"`).
+
+## Biến môi trường
+
+| Biến | Bắt buộc | Mặc định | Ý nghĩa |
+|---|---|---|---|
+| `CAY` | Có | — | Đường dẫn tới root repo `ielts-speaking-coach` |
+| `KHUNG_DIR` | Có | — | Thư mục làm việc tạm (logs, pids, `gieo.json`, `tep/`) |
+| `PG_DIR` | Khi gọi `pg.sh` | — | Thư mục dữ liệu Postgres 16 tạm |
+| `PGRST_BIN` | Khi gọi `khoi.sh` | — | Đường dẫn nhị phân `postgrest` 14.1 |
+| `PG_TPL` | Không | `tpl_3112` | Tên DB template đã chạy đủ migration |
+| `PG_PORT` / `PG_DB` / `PG_USER` | Không | `5989` / `g1` / `postgres` | Kết nối Postgres tạm |
+| `API_PORT` / `NEXT_PORT` / `GATEWAY_PORT` / `CUA_PORT` / `PGRST_PORT` | Không | `8100` / `3001` / `3000` / `3300` / `3301` | Cổng nội bộ |
+| `VENV_BIN` / `PYTHON_BIN` / `NODE_BIN` / `PSQL_BIN` / `PW_CHROMIUM` | Không | từ `PATH` | Đường dẫn công cụ |
+| `VIEWPORT` | Không | `1280` | `1280` hoặc `390` |
+| `LOI` | Không | rỗng | Lỗi gài: `doi-ten`, `mat-ghi`, `mat-nut`, `lo-diem`, `sai-duong`, `sai-so` |
+| `RA` | Không | `$KHUNG_DIR/ra` | Thư mục lưu `bang.tsv` và ảnh chụp |
+
+## Cách chạy (trên máy xưởng có Postgres 16 + PostgREST 14.1 + Chromium)
+
+```bash
+export CAY=/path/to/repo KHUNG_DIR=/path/to/work PG_DIR=/path/to/pg PGRST_BIN=/path/to/postgrest
+bash frontend/tests/staff-real/khung/pg.sh
+bash frontend/tests/staff-real/khung/dung-ban.sh "$CAY"
+bash frontend/tests/staff-real/lam-moi.sh "$CAY" tpl_3112
+VIEWPORT=1280 node frontend/tests/staff-real/journey-1-reading-assign.mjs
+VIEWPORT=390  node frontend/tests/staff-real/journey-1-reading-assign.mjs
+```
+
+Lưu ý: không đưa vào CI (`1212.md`: Andy 22/12, không tăng máy CI).
