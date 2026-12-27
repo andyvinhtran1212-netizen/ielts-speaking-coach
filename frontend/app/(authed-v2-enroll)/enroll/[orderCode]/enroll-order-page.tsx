@@ -455,6 +455,27 @@ function ManualTransfer({ order }: { order: EnrollOrder }) {
   );
 }
 
+/** After a late report: what the learner compares with the receipt, never a request to pay again (item 1197). */
+function TransferComparison({ order }: { order: EnrollOrder }) {
+  const base = useId();
+  const t = order.transfer;
+  if (!t) return null;
+  return (
+    <section className={styles.block} aria-labelledby={`${base}-compare`}>
+      <h2 id={`${base}-compare`} className={styles.blockTitle}>Đối chiếu với khoản bạn đã chuyển</h2>
+      <p>Đây là thông tin để bạn so với biên lai, không phải yêu cầu chuyển thêm.</p>
+      <dl className={styles.copyList}>
+        {t.bankName ? <CopyRow label="Ngân hàng" shown={t.bankName} statusId={`${base}-bank`} /> : null}
+        <CopyRow label="Số tài khoản" shown={t.accountNo} statusId={`${base}-acct`} />
+        {t.accountName ? <CopyRow label="Chủ tài khoản" shown={t.accountName} statusId={`${base}-name`} /> : null}
+        <CopyRow label="Số tiền" shown={vnd(t.amount) ?? String(t.amount)} statusId={`${base}-amount`} />
+        <CopyRow label="Nội dung" shown={t.memo} statusId={`${base}-memo`} />
+      </dl>
+      <p>Có dòng nào khác thì liên hệ kèm mã đơn {order.code}.</p>
+    </section>
+  );
+}
+
 function TransferNoteDisclosure({
   note,
   onChange,
@@ -739,18 +760,22 @@ function ClosedScreen({ order, busy, onReport }: { order: EnrollOrder; busy: str
         </Header>
         <section className={styles.block} aria-labelledby="paid-title">
           <h2 id="paid-title" className={styles.blockTitle}>Đã chuyển tiền rồi?</h2>
-          <p>
-            Đừng chuyển lại. Khi admin thấy khoản chuyển khớp mã {order.code}, đơn tự mở lại và khoá mở, kể cả khi bạn
-            chưa bấm nút. Bấm &ldquo;Tôi đã chuyển cho đơn này&rdquo; để được đối chiếu sớm hơn.
-          </p>
+          {late ? (
+            <p>Đừng chuyển lại. Khi admin thấy khoản chuyển khớp mã {order.code}, đơn tự mở lại và khoá mở.</p>
+          ) : (
+            <p>
+              Đừng chuyển lại. Khi admin thấy khoản chuyển khớp mã {order.code}, đơn tự mở lại và khoá mở, kể cả khi bạn
+              chưa bấm nút. Bấm &ldquo;Tôi đã chuyển cho đơn này&rdquo; để được đối chiếu sớm hơn.
+            </p>
+          )}
           {late ? <Notice kind="success" live="status">Đã ghi nhận bạn báo đã chuyển lúc {late}. Admin sẽ đối chiếu theo mã đơn.</Notice> : null}
         </section>
-        {late && order.transfer ? <ManualTransfer order={order} /> : null}
+        {late ? <TransferComparison order={order} /> : null}
         {late ? null : (
           <TransferNoteDisclosure note={note} onChange={setNote} disabled={busy !== null} />
         )}
         <div className={styles.actions}>
-          {renew ? <Button variant="primary" href={renew}>Tạo đơn mới</Button> : null}
+          {renew ? <Button variant={late ? 'secondary' : 'primary'} href={renew}>Tạo đơn mới</Button> : null}
           {late ? null : (
             <Button variant="secondary" onClick={() => onReport(note)} loading={busy === 'report-transfer'} loadingLabel="Đang gửi…">
               Tôi đã chuyển cho đơn này

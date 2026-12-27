@@ -469,6 +469,53 @@ describe('/enroll/[orderCode] screen 5 (expired, cancelled)', () => {
     expect(screen.queryByRole('button', { name: 'Tôi đã chuyển cho đơn này' })).toBeNull();
   });
 
+  // Item 1197: after a late report the details are there to compare, not to pay again.
+  const lateOrder = (over: object = {}) => order({ status: 'expired', late_transfer_reported_at: '2026-11-25T06:00:00Z', ...over });
+
+  it.each(['just reported', 'page opened again'])('late report (%s): a comparison block, no copy button, nothing asks for a transfer', async (way) => {
+    vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+    if (way === 'just reported') {
+      current = order({ status: 'expired' });
+      replies[`${ORDER_PATH}/report-transfer`] = { order: lateOrder(), late: true };
+      await mount();
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Tôi đã chuyển cho đơn này' })); });
+      await settle();
+    } else {
+      current = lateOrder();
+      await mount();
+    }
+    const block = screen.getByRole('region', { name: 'Đối chiếu với khoản bạn đã chuyển' });
+    expect(within(block).getByText('Đây là thông tin để bạn so với biên lai, không phải yêu cầu chuyển thêm.')).toBeTruthy();
+    expect([...block.querySelectorAll('dl > div')].map((row) => [row.querySelector('dt')?.textContent, row.querySelector('dd')?.textContent])).toEqual([
+      ['Ngân hàng', 'Ngân hàng thử'], ['Số tài khoản', '0123 4567 89'], ['Chủ tài khoản', 'AVER THU'],
+      ['Số tiền', '10.000 đ'], ['Nội dung', CODE],
+    ]);
+    expect(within(block).getByText(`Có dòng nào khác thì liên hệ kèm mã đơn ${CODE}.`)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Sao chép/ })).toBeNull();
+    expect(screen.getByText(`Đừng chuyển lại. Khi admin thấy khoản chuyển khớp mã ${CODE}, đơn tự mở lại và khoá mở.`)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/Chuyển khoản theo thông tin này|Chuyển đúng học phí|Lỡ ghi sai|chưa bấm nút|Tôi đã chuyển cho đơn này/);
+    const again = screen.getByRole('link', { name: 'Tạo đơn mới' });
+    expect(again.getAttribute('href')).toBe('/courses/writing-6/enroll');
+    expect(again.className).toBe(screen.getByRole('link', { name: 'Hỏi về đơn này' }).className);
+  });
+
+  it('late report without transfer details: no comparison block, the rest of the page stays', async () => {
+    current = lateOrder({ transfer: null });
+    await mount();
+    expect(screen.queryByText('Đối chiếu với khoản bạn đã chuyển')).toBeNull();
+    expect(screen.queryByText('Chưa có thông tin chuyển khoản')).toBeNull();
+    expect(screen.getByText(/^Đã ghi nhận bạn báo đã chuyển lúc/)).toBeTruthy();
+  });
+
+  it('expired and not reported: the same words as before, "Tạo đơn mới" is the main button', async () => {
+    vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+    current = order({ status: 'expired' });
+    await mount();
+    expect(screen.getByText(`Đừng chuyển lại. Khi admin thấy khoản chuyển khớp mã ${CODE}, đơn tự mở lại và khoá mở, kể cả khi bạn chưa bấm nút. Bấm “Tôi đã chuyển cho đơn này” để được đối chiếu sớm hơn.`)).toBeTruthy();
+    expect(screen.queryByText('Đối chiếu với khoản bạn đã chuyển')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Tạo đơn mới' }).className).toMatch(/primary/);
+  });
+
   it('D-150: expired order links "Tạo đơn mới" to /courses/<slug>/enroll when AVER_PUBLIC_COMMERCE is enabled', async () => {
     vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
     current = order({ status: 'expired' });
