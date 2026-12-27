@@ -79,6 +79,13 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## Mục 653 + 656 — Speaking create_session behavioral guard tests — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `backend/tests/test_staff_guard_inventory.py` | Updated `test_admin_checks_outside_staff_paths_are_the_known_soft_checks` to follow module-local `to_thread`/`run_in_threadpool` helpers; replaced `inspect.getsource(create_session)` check in `test_soft_checks_go_through_the_staff_guard` per `TESTPOLICY-0057`. | Real `await sessions_router.create_session(...)` calls proving `holds_admin_privilege=True` bypasses quota and `holds_admin_privilege=False` raises HTTP `429`. |
+| `backend/tests/test_class_assignment_service.py` | Replaced `inspect.getsource(mod.create_session)` in `test_a_valid_assignment_entitles_its_own_mode` per `TESTPOLICY-0057`. | Real `await mod.create_session(...)` calls proving a valid `class_assignment_item_id` enters its mode while a missing assignment is blocked by `_require_permission` with HTTP `403`. |
+
 ## Mục 662 (D-799 / PR #3600) — Round 2 test retirements — 2026-12-23
 
 | Test file | Retired check | Covered by |
@@ -98,6 +105,12 @@ read-only inventory; it grants no deletion approval.
 | Test file | Retired check | Covered by |
 |---|---|---|
 | `frontend/tests/library-shelves.test.mjs` | Retired source-reading assertions `assert.match(frame, /<SessionShell /)` and `assert.match(frame, /from '@\/components\/ui\/shell\/session-shell'/)` per `TESTPOLICY-0057`. | `frontend/tests/react/ui/session-shell-remount-661.test.tsx` (behavioral verification of `LibraryFrame` single `SessionShell` mount preservation across hydration/same-user refresh and remount on session boundaries). |
+
+## Mục 709 (D-835) — TESTPOLICY-0057 replacement — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/writing-assignment-affinity.test.mjs` | Retired line 69 source regex `assert.match(ROUTER, /"p_student_id": student\["id"\]/)` (`TESTPOLICY-0057`). | `backend/tests/test_writing_room_offloop_709.py::test_claim_affinity_passes_authenticated_student_id_to_rpc` (calls route with spoofed `student_id` in body and verifies RPC receives `p_student_id == STUDENT["id"]`). |
 
 ## Review notes logging behavioral replacement — 2026-12-23 (Chuyến K / PR #3590)
 
@@ -1444,6 +1457,14 @@ The list effect now depends on `[accountKey, retryToken]` so **Thử lại** can
 |---|---|
 | `frontend/tests/listening-skills-next-behavior.test.mjs` `assert.match(BEHAVIOR, /\[accountKey\]/)` | `frontend/tests/react/listening-skills-retry.test.tsx` "refetches the list for a different account": switching the signed-in user from `learner-a` to `learner-b` issues a second drill-list request |
 
+## 788 · CLASS-GIVE-LOST-REPLY-1
+
+The give handler in `admin-class-homework.tsx` now keeps the request id when the reply is lost, so two source checks no longer describe it. Per `TESTPOLICY-0057` they are replaced by executed checks:
+
+| Retired source check | Replacement (renders `AdminClassHomework` in Vitest) |
+|---|---|
+| `frontend/tests/admin-lesson-homework.test.mjs` "nút Giao được bật lại kể cả khi gửi hỏng" (`catch … finally { setBusy(false); }`) | `frontend/tests/react/admin-class-homework-lost-reply-788.test.tsx` "keeps separate request ids per content": after a 500 the button is enabled again |
+| `frontend/tests/admin-class-homework-next-behavior.test.mjs` regex on `editor.skill === 'grammar_lesson' \|\| editor.skill === 'course'` | same file, all three cases: the retry of the same give sends the same `give_request_id`, a changed or completed give sends a new one |
 ## Grammar check-up boot guards — 2026-12-22 (mục 481 / D-561)
 
 The check-up and review routes moved their loading into hooks shared by the old and v2 pages, so regexes over the component text no longer matched. Per `TESTPOLICY-0057` they were retired; the behaviour they stood for is executed:
@@ -1452,6 +1473,15 @@ The check-up and review routes moved their loading into hooks shared by the old 
 |---|---|
 | "grammar review route reads its report only once signed in" (two regexes) and the review loading-state regex | `frontend/tests/react/learner-route-auth-boot.test.tsx` "reads its report exactly once, only after sign-in" and "signed-out shows no error box and redirects" |
 | Four `/course/grammar-checkup` regexes (account key, boot once per account, effect deps, neutral loading state) | `frontend/tests/react/learner-route-auth-boot.test.tsx` "/grammar-checkup direct load boots exactly once after sign-in" and "signed-out shows no content or error"; `frontend/tests/react/grammar-checkup-account-switch.test.tsx` for a different account |
+
+## Writing resubmission sends the edited text — 2026-12-23 (WR-RESUBMIT-OLD-TEXT-1 / D-902 / item 748)
+
+A submission refused with 409 now goes through one helper that keeps the words before the receipt is dropped. Per `TESTPOLICY-0057`, the source regexes that pinned the old lines were retired and replaced by executed checks:
+
+| Retired source check | Replacement (`frontend/tests/react/writing-resubmit-new-text.test.tsx`, renders the Writing page with both editors) |
+|---|---|
+| `writing-dashboard-redesign.test.mjs` "a superseded receipt is cleared…": `statusCode(err) === 409`, `helper.remove(accountId, receipt.assignmentId)`, "Bài đã được nộp ở một tab khác" in `writing-behavior.tsx` | "when both replies were lost, reloading the page still shows the new text", "opening the assignment again keeps the unanswered text too" |
+| `writing-archived-draft-readonly.test.mjs` "a 409 cohort_archived from a race…": order of the two catch branches and no `WritingSubmitReceipt?.remove` in the first | "an archive found when opening keeps the receipt and shows its text", "an archived class: the server sentence, the receipt stays…" |
 
 ## Listening audio reload position — 2026-12-22 (LIS-AUDIO-RETRY-KEEP-POSITION-1 / D-515)
 
@@ -1531,6 +1561,14 @@ Previous and Next now also say how they were pressed, so the cursor can go to th
 |---|---|
 | `moveQuestion\(-1\)` and `moveQuestion\(1\)` | "puts the cursor in a gap, from the mouse and from the keyboard": Next goes from 23 to 24 in the next Part and Previous goes back; "moves through a two-answer group without sticking…": 21, 22, 23 |
 
+## `<audio-player>` button colours — 2026-12-24 (LEGACY-PLAYER-DARK-CONTRAST-1 / D-1015 / item 803)
+
+The player's buttons now use `--av-primary` and `--av-primary-hover`, which change with the theme, instead of the fixed teal. Per `TESTPOLICY-0057`, the source regex that pinned the old token was retired and replaced by an executed check:
+
+| Retired source check (`frontend/tests/audio-player.test.mjs`, "reuses canonical design tokens") | Replacement (`frontend/tests/e2e/audio_player_theme_contrast.spec.js`, real Chromium) |
+|---|---|
+| `var\(--av-brand-teal-700\)` | Dark theme: play, hovered play and the chosen speed reach 4.5:1. Light theme: the same colours as before. New drill room: the hovered play button keeps the room's accent. The no-raw-hex checks stay. |
+
 ## Listening Part opened by the learner — 2026-12-22 (LISTENING-PART-SNAPBACK-1 / D-607)
 
 The recording opens a Part only when it reaches that Part's cue, so the effect no longer compares every cue with the open Part. Per `TESTPOLICY-0057`, the source regexes that pinned the old lines were retired and replaced by an executed check:
@@ -1539,6 +1577,13 @@ The recording opens a Part only when it reaches that Part's cue, so the effect n
 |---|---|
 | `frontend/tests/listening-test-native-controller.test.mjs` "keeps the current question synchronized when an audio cue advances the Part" | "opens Part 2 at its cue; going back to Part 1 holds until the cue of Part 3": after the cue the paper shows Part 2 and question 2 is the current one, in the old player and in the exam room |
 
+## Admin writing / mock review save off event loop — 2026-12-24 (mục 816 / D-1035 / `ADMIN-WRITING-OFFLOOP-1`)
+
+`admin_mock_reviews.py` now runs the mock speaking assessment save off the event loop (`asyncio.to_thread`), so the old thread assertion that pinned the save onto the event loop thread was inverted to verify it runs on a worker thread. The release-wins-with-409 race check and ping responsiveness remain enforced.
+
+| Retired assertion | Replacement (`backend/tests/test_mock_speaking_assessment_release_race.py`) |
+|---|---|
+| `assert save_threads == [threading.get_ident()]` | `assert len(save_threads) == 1 and save_threads[0] != threading.get_ident()` ("The save no longer runs on the event loop (ADMIN-WRITING-OFFLOOP-1)") |
 ## Writing timed-start question — 2026-12-24 (mục 766 / D-951)
 
 `openSubmitModal` now asks before a timed assignment starts, then calls `openAssignmentEditor`, which holds the unchanged opening code. No check was dropped:
@@ -1548,6 +1593,16 @@ The recording opens a Part only when it reaches that Part's cue, so the effect n
 | `frontend/tests/writing-archived-draft-readonly.test.mjs` (reads the opening function) | Same assertions, pointed at `openAssignmentEditor`; "archived class never asks and writes nothing" is also executed in `frontend/tests/react/writing-timed-start.test.tsx` |
 | `frontend/tests/writing-admission-integration.test.mjs` (runs the opening function in a VM) | Same assertions; the fixture lists its assignment as untimed so the editor opens at once. The question itself is executed in `frontend/tests/react/writing-timed-start.test.tsx` |
 | `frontend/tooling/verify-writing-admission-flow.mjs` (timed fixture) | Presses "Bắt đầu làm bài" where the clock has not started; a bare link now asks instead of showing "Bấm Bắt đầu" |
+
+## Practice run whose attempt is over — 2026-12-26 (PRACTICE-RUN-CLOSED-ATTEMPT-1 / D-1329 / item 1027)
+
+The player now tells a closed attempt (410, or 409/422 with the attempt submitted or abandoned) from a lost connection. Replacement: `frontend/tests/react/listening-practice-run-closed-attempt.test.tsx`, which renders the old page and the v2 page.
+
+| Existing check | Disposition |
+|---|---|
+| `frontend/tests/listening-practice-run-next-behavior.test.mjs` "never blindly retries submit and uses the owner-only GET reconciliation" (reads the source) | Retired. "a submit whose reply was lost…", "a submit with no reply and no way to read the attempt is never sent again by itself" and "a submit that failed on an open attempt still offers to submit again" press the real buttons |
+| `frontend/tests/listening-practice-operation-integration.test.mjs` "actual UI check-error path keeps the exact pending request…" (cuts `sendCheck` out of the source) | Retired. "a lost connection keeps the exact first answer, gives no verdict and checks the same answer again" |
+| Same file, submit cases (cut `submitWithReconciliation` out of the source) | Same assertions; the harness also passes the player's `readAttempt` |
 
 ## READING-REVIEW-RETRY-FIRST-1 (D-751, item 630) — Reading review gate checked by behaviour
 

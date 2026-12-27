@@ -31,9 +31,11 @@ import { Select } from '@/components/ui/select';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getBrowserJson } from '@/lib/browser-api';
 import { openClassAssignment } from '@/lib/class-assignment-open';
-import { assignedCardLabel, LESSONS_HASH } from '@/lib/course-hub-model.mjs';
+import { assignedCardLabel, COURSES_TAB_HREF, LESSONS_HASH } from '@/lib/course-hub-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
+import { readSnapshot, saveSnapshot } from '@/lib/learner-snapshot';
 import { noteRead, useTabRefresh } from '@/lib/use-tab-refresh';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { av2FontClass } from '@/styles/av2/fonts';
 
@@ -70,6 +72,8 @@ import styles from './assigned-v2.module.css';
 import { TeacherNote } from './teacher-note';
 
 const CLASS_HREF = liveHref({ href: '/course/class', today: null });
+/** The learner's own vocabulary page (sets of the class, words due). /practice may not list it (FR-079). */
+const MY_VOCABULARY_HREF = liveHref({ href: '/vocabulary/hub', today: null });
 const ACTIVATE_HREF = liveHref({ href: '/activate', today: null });
 const PRACTICE_HREF = liveHref({ href: '/practice', today: '/speaking' }) ?? '/speaking';
 const LIBRARY_HREF = liveHref({ href: '/library', today: null });
@@ -277,8 +281,10 @@ function Grading() {
 
 export function AssignedV2({ accountId }: { accountId: string }) {
   const router = useRouter();
-  const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
-  const [filters, setFilters] = useState<Filters>({ skill: ALL, state: ALL });
+  // Coming back with the Back button (item 615 B) starts from what was shown.
+  const [phase, setPhase] = useState<Phase>(() => readSnapshot<Phase>(accountId, 'assigned') ?? { kind: 'loading' });
+  const [filters, setFilters] = useState<Filters>(() => (phase.kind === 'ready'
+    ? readFilters(window.location.search, phase.assigned.items) : { skill: ALL, state: ALL }));
   const [opening, setOpening] = useState<string | null>(null);
   // Kept here, by account, so a data reload does not fold the rows again.
   const [foldOpenFor, setFoldOpenFor] = useState<string | null>(null);
@@ -311,8 +317,9 @@ export function AssignedV2({ accountId }: { accountId: string }) {
 
   const readKey = `assigned:${accountId}`;
   // `loadRef` holds the read under way, so there is never a second one. `quiet`
-  // (item 615, the tab is shown again): what is on screen stays until an answer
-  // replaces it, and stays when the read, or its list, fails.
+  // (item 615, the tab is shown again or the learner came back): what is on
+  // screen stays until an answer replaces it, and stays when the read, or its
+  // list, fails.
   const load = useCallback(async (quiet = false) => {
     if (quiet && (loadRef.current || openingRef.current)) return;
     noteRead(readKey);
@@ -327,7 +334,7 @@ export function AssignedV2({ accountId }: { accountId: string }) {
       const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (assigned)');
       if (stale()) return;
       if (!ok) { fail(); return; }
-      const raw: unknown = await getBrowserJson('/api/student/assigned', undefined, controller.signal);
+      const raw: unknown = await withDeadline(getBrowserJson('/api/student/assigned', undefined, controller.signal));
       if (stale()) return;
       const assigned = normalizeAssigned(raw);
       if (!assigned || (quiet && assigned.degraded.has('items'))) { fail(); return; }
@@ -341,10 +348,18 @@ export function AssignedV2({ accountId }: { accountId: string }) {
     }
   }, [accountId, readKey]);
 
-  useEffect(() => { void load(); }, [load]);
+  // Runs on every entry: also when Next shows the kept page again.
+  useEffect(() => {
+    const kept = readSnapshot<Phase>(accountId, 'assigned');
+    if (kept) setPhase((was) => (was.kind === 'ready' ? was : kept));
+    void load(kept !== null);
+  }, [accountId, load]);
   useTabRefresh(readKey, useCallback(() => void load(true), [load]));
 
   const owned = phase.kind === 'ready' && phase.owner === accountId ? phase.assigned : null;
+  useEffect(() => {
+    if (owned && !owned.degraded.has('items')) saveSnapshot(accountId, 'assigned', phase);
+  }, [accountId, owned, phase]);
 
   const changeFilters = useCallback((next: Filters) => {
     setFilters(next);
@@ -437,11 +452,17 @@ export function AssignedV2({ accountId }: { accountId: string }) {
             </p>
           </header>
           <nav className={styles.cards} aria-label="Lộ trình">
-            <a className={styles.card} href="/course">Các khoá và bài học</a>
+            <a className={styles.card} href={COURSES_TAB_HREF}>Các khoá và bài học</a>
             <a className={styles.card} href="/course/assigned" aria-current="page">{assignedCardLabel(count)}</a>
             {owned?.hasClass && CLASS_HREF ? <a className={styles.card} href={CLASS_HREF}>Buổi học và tài liệu lớp</a> : null}
           </nav>
           {body}
+          {MY_VOCABULARY_HREF && (owned || phase.kind === 'error') ? (
+            <a className={styles.resourceCard} href={MY_VOCABULARY_HREF}>
+              <span className={styles.resourceTitle}>Từ vựng của bạn</span>
+              <span className={styles.resourceLead}>Ôn từ đã lưu và luyện từ theo chủ đề.</span>
+            </a>
+          ) : null}
         </div>
       </LearnerFrame>
     </div>

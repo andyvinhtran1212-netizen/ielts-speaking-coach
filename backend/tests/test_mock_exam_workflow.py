@@ -101,6 +101,10 @@ class _Query:
         self._negate_next = False
         return self
 
+    def or_(self, _expr):
+        # The service re-checks these columns in Python; a superset is enough here.
+        return self
+
     def limit(self, n):
         self.limit_n = n
         return self
