@@ -129,14 +129,15 @@ async function loadSpeakingTopics(part: 1 | 2 | 3): Promise<SpeakingTopicRow[]> 
 function SpeakingPaperPicker({
   form,
   saved,
-  locked,
+  lockReason,
   onChange,
 }: {
   form: Form;
   saved: OrgExam['speakingPaper'];
-  locked: boolean;
+  lockReason: 'has-sittings' | 'not-draft' | null;
   onChange: (patch: Partial<Pick<Form, 'speakingPart1Ids' | 'speakingPart2Id' | 'speakingPart3Id'>>) => void;
 }) {
+  const locked = Boolean(lockReason);
   const [p1Rows, setP1Rows] = useState<SpeakingTopicRow[]>([]);
   const [p2Rows, setP2Rows] = useState<SpeakingTopicRow[]>([]);
   const [p3Rows, setP3Rows] = useState<SpeakingTopicRow[]>([]);
@@ -229,7 +230,11 @@ function SpeakingPaperPicker({
     <div className={styles.section} data-speaking-paper-picker="">
       <p className={styles.help}>
         <strong>Speaking</strong> · Chủ đề lấy từ kho luyện chung, học viên có thể đã luyện câu này.
-        {locked ? ' Kỳ thi không còn là bản nháp nên không đổi được đề Speaking ở đây.' : ''}
+        {lockReason === 'has-sittings'
+          ? ' Kỳ thi đã có người thi nên không đổi được đề Speaking ở đây.'
+          : lockReason === 'not-draft'
+            ? ' Kỳ thi không còn là bản nháp nên không đổi được đề Speaking ở đây.'
+            : ''}
       </p>
       {error && <span className={styles.help} role="alert">Không tải được kho chủ đề Speaking: {error}</span>}
       {[0, 1, 2].map((idx) => {
@@ -560,7 +565,7 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
             <SpeakingPaperPicker
               form={form}
               saved={exam?.speakingPaper}
-              locked={Boolean(exam?.hasSittings || (exam && exam.status !== 'draft'))}
+              lockReason={exam?.hasSittings ? 'has-sittings' : exam && exam.status !== 'draft' ? 'not-draft' : null}
               onChange={(patch) => setForm({ ...form, ...patch })}
             />
           )}

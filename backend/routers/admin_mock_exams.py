@@ -43,6 +43,7 @@ from typing_extensions import NotRequired, TypedDict
 
 from routers.admin import require_admin
 from services.cohort_assignment_service import normalize_deadline
+from services.errors import safe_error
 from services import essay_service
 from services import mock_exam_assignment_service as assign_svc
 from services import mock_exam_audience_service as audience_svc
@@ -469,7 +470,13 @@ async def create_exam(body: ExamCreate, authorization: str | None = Header(defau
     except svc.DuplicateExamCodeError as e:
         raise HTTPException(409, str(e))
     except svc.SpeakingLibraryUnavailableError as e:
-        raise HTTPException(503, str(e))
+        raise safe_error(
+            e,
+            status_code=503,
+            error_code="speaking_library_unavailable",
+            message=str(e),
+            context="mock_exam_create_speaking_library",
+        ) from e
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -490,7 +497,13 @@ async def update_exam(
     except svc.NotFoundError as e:
         raise HTTPException(404, str(e))
     except svc.SpeakingLibraryUnavailableError as e:
-        raise HTTPException(503, str(e))
+        raise safe_error(
+            e,
+            status_code=503,
+            error_code="speaking_library_unavailable",
+            message=str(e),
+            context="mock_exam_update_speaking_library",
+        ) from e
     except ValueError as e:
         raise HTTPException(400, str(e))
 

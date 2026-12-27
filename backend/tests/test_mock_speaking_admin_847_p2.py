@@ -335,6 +335,9 @@ def test_update_exam_maps_library_and_sitting_check_db_errors_to_503():
         with pytest.raises(HTTPException) as exc:
             asyncio.run(admin_router.update_exam("exam-1", body, authorization="Bearer t"))
     assert exc.value.status_code == 503
+    assert exc.value.detail["error_code"] == "speaking_library_unavailable"
+    assert "Không đọc được kho chủ đề Speaking" in exc.value.detail["message"]
+    assert exc.value.detail.get("ref")
 
     # Audit #3: _exam_has_sittings DB error -> 503 (not 500)
     db_sit = _FakeDB(
@@ -349,3 +352,49 @@ def test_update_exam_maps_library_and_sitting_check_db_errors_to_503():
         with pytest.raises(HTTPException) as exc2:
             asyncio.run(admin_router.update_exam("exam-1", body, authorization="Bearer t"))
     assert exc2.value.status_code == 503
+    assert exc2.value.detail["error_code"] == "speaking_library_unavailable"
+    assert "Không kiểm tra được trạng thái lượt thi" in exc2.value.detail["message"]
+    assert exc2.value.detail.get("ref")
+
+
+def test_speaking_library_503_preserves_vietnamese_message_through_main_app():
+    from fastapi.testclient import TestClient
+    import main as app_main
+
+    db_create = _FakeDB({}, errors={"topics": RuntimeError("db down")})
+    db_update = _FakeDB(
+        {
+            "mock_exams": [{"id": "exam-1", "status": "draft", "speaking_topic_set": {}}],
+            "mock_exam_sittings": [],
+        },
+        errors={"topics": RuntimeError("db down")},
+    )
+    topic_set = {
+        "part1": [{"topic_id": P1_A}, {"topic_id": P1_B}, {"topic_id": P1_C}],
+        "part2": {"topic_id": P2_A},
+        "part3": {"topic_id": P3_A},
+    }
+    client = TestClient(app_main.app)
+    with (
+        patch.object(admin_router, "require_admin", AsyncMock(return_value={"id": "adm-1"})),
+        patch.object(admin_router, "_require_445_flag"),
+    ):
+        with patch.object(svc, "supabase_admin", db_create):
+            r_create = client.post(
+                "/admin/mock-exams",
+                json={"code": "KT-503", "title": "Mock 503", "speaking_topic_set": topic_set},
+                headers={"Authorization": "Bearer t"},
+            )
+        with patch.object(svc, "supabase_admin", db_update):
+            r_update = client.patch(
+                "/admin/mock-exams/exam-1",
+                json={"speaking_topic_set": topic_set},
+                headers={"Authorization": "Bearer t"},
+            )
+    for resp in (r_create, r_update):
+        assert resp.status_code == 503, resp.text
+        detail = resp.json()["detail"]
+        assert detail["error_code"] == "speaking_library_unavailable"
+        assert "Không đọc được kho chủ đề Speaking" in detail["message"]
+        assert "Đã xảy ra lỗi nội bộ" not in detail["message"]
+        assert detail.get("ref")
