@@ -27,7 +27,7 @@ export function AttemptReviewFlagStatus({ ready, states, error, onRetry, lang = 
     return <p role="status" className="exam-review-flag-status is-unseen">{message}</p>;
   }
   return <p role="status" className="exam-review-flag-status">
-    {slot ? <span className="exam-review-flag-status__text">{message.split(/(?<=\.) /).map((sentence) => <span key={sentence}>{sentence} </span>)}</span> : message}
+    {slot ? <span className="exam-review-flag-status__text">{message.replace(/\. /g, '.\n').split('\n').map((sentence) => <span key={sentence}>{sentence} </span>)}</span> : message}
     {error || failed ? <button type="button" onClick={onRetry}>{copy.retry}</button> : null}
   </p>;
 }
