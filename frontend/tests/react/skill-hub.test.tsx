@@ -1049,6 +1049,18 @@ it.each<[string, () => Error, boolean]>([
   expect(await pressStart() === first).toBe(same);
 });
 
+it('1047: a browser without crypto.randomUUID (Safari 15.0 to 15.3) still starts a session', async () => {
+  const bytes = globalThis.crypto;
+  vi.stubGlobal('crypto', { getRandomValues: (array: Uint8Array<ArrayBuffer>) => bytes.getRandomValues(array) });
+  try {
+    mount('speaking', speakingStart());
+    await screen.findByRole('button', { name: 'Bắt đầu' });
+    await pressStart();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('1047: a session made but not yet opened is asked for again; another part gets its own ID', async () => {
   const view = mount('speaking', speakingStart());
   await screen.findByRole('button', { name: 'Bắt đầu' });

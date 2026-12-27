@@ -35,6 +35,7 @@ import { CreditsEmptyNotice } from '@/components/ui/result/credits-empty-notice'
 import { av2FontClass } from '@/styles/av2/fonts';
 import { postBrowserJsonAt } from '@/lib/browser-api';
 import { resolveCorePlayerAdmissionForNavigation } from '@/lib/core-player-affinity.mjs';
+import { secureRandomUuid } from '@/lib/secure-uuid.mjs';
 import {
   SKILLS,
   SKILL_HUB_HREFS,
@@ -138,7 +139,7 @@ function StarterButton({ starter }: { starter: SkillHubStarter }) {
     setBusy(true);
     const mine = ++run.current;
     const key = JSON.stringify(params);
-    if (pending.current?.key !== key) pending.current = { key, id: crypto.randomUUID() };
+    if (pending.current?.key !== key) pending.current = { key, id: secureRandomUuid() };
     const request = pending.current;
     try {
       const created = await postBrowserJsonAt('/sessions', '/sessions', { ...params, client_session_id: request.id });
