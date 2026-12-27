@@ -680,3 +680,79 @@ def test_measurement_run_overrides_real_provider_keys() -> None:
     r1216.m1194.block_outbound_calls(env)
     assert "real" not in env.values()
     assert env["HTTPS_PROXY"] == env["grpc_proxy"] == "http://127.0.0.1:9"
+
+
+def test_fake_speaking_grade_fills_both_response_shapes() -> None:
+    from routers import grading as grading_router
+
+    with r1216._fake_ai_providers_for_route("/sessions/{session_id}/responses"):
+        grade = asyncio.run(grading_router.claude_grader.grade_response())
+    for is_practice in (True, False):
+        payload = grading_router._build_response_payload(
+            is_practice, response_id="r", partial=False, transcript="t", duration_sec=25.0,
+            confidence=0.9, assessment_confidence="high", score_confidence="high",
+            grading=grade, signals={},
+        )
+        assert payload["overall_band"] == 6.0
+
+
+def test_flashcard_switch_is_on_only_while_the_route_is_measured() -> None:
+    from routers import flashcards as flashcards_router
+
+    before = flashcards_router.settings.FLASHCARD_ENABLED
+    with r1216._fake_ai_providers_for_route("/api/flashcards/{vocab_id}/review"):
+        assert flashcards_router.settings.FLASHCARD_ENABLED is True
+    assert flashcards_router.settings.FLASHCARD_ENABLED is before
+
+
+def test_refused_seed_marks_only_its_own_route_unmeasured(tmp_path: Path) -> None:
+    base = {
+        "status": 200, "body": {}, "snap": {}, "seed_snap": {},
+        "read_sequence": ["GET /things"], "rpc_calls": 0, "rpc_names": [],
+    }
+
+    def _measure(spec, _cfg, _fault):
+        if spec.path == "/api/flashcards/{vocab_id}/review":
+            raise RuntimeError('psql failed: ERROR:  column "gone" does not exist\nLINE 1: ...')
+        return dict(base)
+
+    cfg = r1216.RealDbConfig.from_env(_base_env(
+        REAL_DB_OUTPUT_PATH=str(tmp_path / "bang.md"),
+        REAL_DB_PRIVATE_CASES_PATH=str(tmp_path / "rieng.md"),
+    ))
+    rows, _milestones, rc = r1216.run_real_db_suite(cfg, measure_fn=_measure)
+    unmeasured = [r for r in rows if r.label == r1216.LABEL_UNMEASURED]
+    assert rc == 1
+    assert [r.path for r in unmeasured] == ["/api/flashcards/{vocab_id}/review"]
+    assert 'column "gone" does not exist' in unmeasured[0].fault_diff
+    assert len({(r.method, r.path) for r in rows}) == 15
+
+
+def test_full_test_finalizer_keeps_its_polls_without_the_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
+    from routers import sessions as sessions_router
+
+    polls: list[int] = []
+    done: list[str] = []
+
+    async def _no_observe(_ids: list[str]) -> None:
+        return None
+
+    def _ready(_ids: list[str]) -> bool:
+        polls.append(1)
+        return len(polls) == 3
+
+    monkeypatch.setattr(sessions_router, "_check_all_responses_graded", _ready)
+    monkeypatch.setattr(sessions_router, "_complete_session_internal", done.append)
+    monkeypatch.setattr(sessions_router, "observe_speaking_background", _no_observe)
+    with r1216._fake_ai_providers_for_route("/sessions/finalize-full-test"):
+        asyncio.run(asyncio.wait_for(sessions_router._bg_finalize_full_test(["a", "b", "c"]), timeout=2))
+    assert (len(polls), done) == (3, ["a", "b", "c"])
+    assert sessions_router.asyncio is asyncio
+
+
+def test_flush_drops_the_knowledge_point_index(monkeypatch: pytest.MonkeyPatch) -> None:
+    from services import kp_evidence
+
+    monkeypatch.setattr(kp_evidence, "_kp_index", {("grammar", "x", ""): "id"})
+    r1216.flush_server_caches()
+    assert kp_evidence._kp_index is None

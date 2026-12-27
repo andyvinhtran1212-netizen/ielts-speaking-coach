@@ -431,7 +431,7 @@ def flush_server_caches() -> list[str]:
     Covers `runtime_flags` (15s), `feature_flags._buyer_cache` (60s),
     `ops_thresholds`, `learner_starters`, `quiz_service._common`
     (`_bank_content_cache` & `_word_cards_cache` — `quiz_bank_cache` has no
-    module-level cache), and `course_outline`.
+    module-level cache), `course_outline`, and the knowledge-point index of `kp_evidence`.
     """
     cleared: list[str] = []
     targets: tuple[tuple[str, str], ...] = (
@@ -447,6 +447,7 @@ def flush_server_caches() -> list[str]:
         ("services.quiz_service._common", "_bank_content_cache"),
         ("services.quiz_service._common", "_word_cards_cache"),
         ("services.course_outline", "clear_course_lesson_binding_cache"),
+        ("services.kp_evidence", "reset_kp_index_cache"),
     )
     for mod_name, attr_name in targets:
         mod = sys.modules.get(mod_name)
@@ -932,13 +933,13 @@ SEED_MOCK_EXAM_CODE = "MOCK-1216-A"
 
 # Constraints verified from migrations 019 & 027:
 # - users.feature_flags: {"flashcard_enabled": true} (services/feature_flags.py:88).
-# - user_vocabulary: source_type IN ('used_well','needs_review','upgrade_suggested','manual'), mastery_status IN ('learning','mastered').
+# - user_vocabulary: source_type IN ('used_well','needs_review','upgrade_suggested','manual'); ``mastery_status`` was dropped by migration 055.
 # - flashcard_reviews: UNIQUE(user_id, vocabulary_id), ease_factor in [1.3,3.0], interval_days/review_count/lapse_count >= 0.
 FLASHCARD_SEED_SQL = f"""
 UPDATE users SET feature_flags = COALESCE(feature_flags, '{{}}'::jsonb) || '{{"flashcard_enabled": true}}'::jsonb
 WHERE id = '{SEED_USER_ID}';
-INSERT INTO user_vocabulary (id, user_id, headword, definition_vi, category, source_type, mastery_status, is_archived)
-VALUES ('{SEED_FLASHCARD_VOCAB_ID}', '{SEED_USER_ID}', 'resilient', 'kiên cường', 'topic', 'manual', 'learning', false);
+INSERT INTO user_vocabulary (id, user_id, headword, definition_vi, category, source_type, is_archived)
+VALUES ('{SEED_FLASHCARD_VOCAB_ID}', '{SEED_USER_ID}', 'resilient', 'kiên cường', 'topic', 'manual', false);
 INSERT INTO flashcard_reviews (id, user_id, vocabulary_id, next_review_at, ease_factor, interval_days, review_count, lapse_count)
 VALUES ('{SEED_FLASHCARD_REVIEW_ID}', '{SEED_USER_ID}', '{SEED_FLASHCARD_VOCAB_ID}', now() - interval '1 hour', 2.5, 1, 1, 0);
 """
@@ -991,12 +992,15 @@ VALUES (
 # - mock_exams: code UNIQUE NOT NULL, title NOT NULL, status IN ('draft','published','archived'),
 #   exam_mode IN ('sequential','retake','live','self_paced').
 # - cohort_id NULL => open to any eligible activated user.
+# - trg_mock_paper_reference (migration 306) refuses a mock exam linked to a public paper.
 MOCK_EXAM_SEED_SQL = f"""
-INSERT INTO mock_exams (id, code, title, listening_test_id, reading_test_id, exam_mode, status)
+UPDATE reading_tests SET is_public = false WHERE id = '22222222-2222-4222-8222-222222222222';
+UPDATE listening_tests SET is_public = false WHERE id = '{SEED_LISTENING_TEST_UUID}';
+INSERT INTO mock_exams (id, code, title, listening_test_id, reading_test_id, exam_mode, status, is_open)
 VALUES (
   '{SEED_MOCK_EXAM_ID}', '{SEED_MOCK_EXAM_CODE}', 'Seed Mock Exam 1216',
   '{SEED_LISTENING_TEST_UUID}', '22222222-2222-4222-8222-222222222222',
-  'sequential', 'published'
+  'sequential', 'published', true
 );
 """
 
@@ -1181,6 +1185,17 @@ def _make_synthetic_wav_bytes(*, duration_s: float = 0.8, sample_rate: int = 16_
     return buf.getvalue()
 
 
+class _AsyncioWithoutWaiting:
+    """The asyncio module with ``sleep`` cut to one loop turn."""
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(asyncio, name)
+
+    @staticmethod
+    async def sleep(_seconds: float) -> None:
+        await asyncio.sleep(0)
+
+
 @contextmanager
 def _fake_ai_providers_for_route(path: str):
     """Install deterministic in-process fake AI/STT stubs for real-DB runs (0 paid/network calls)."""
@@ -1211,7 +1226,13 @@ def _fake_ai_providers_for_route(path: str):
                     "overall_band": 6.0,
                     "strengths": ["Clear structure."],
                     "improvements": ["Use more varied vocabulary."],
+                    "fc_feedback": "Clear.",
+                    "lr_feedback": "Clear.",
+                    "gra_feedback": "Clear.",
+                    "p_feedback": "Clear.",
                     "grammar_issues": [],
+                    "vocabulary_issues": [],
+                    "corrections": [],
                     "grammar_recommendations": [],
                     "model_used": "fake-claude-1216",
                 }
@@ -1254,6 +1275,17 @@ def _fake_ai_providers_for_route(path: str):
                 }
 
             _patch(cp_service.azure_pronunciation, "assess_pronunciation", _fake_azure)
+        elif path == "/api/flashcards/{vocab_id}/review":
+            # Off by default in config.py; the per-learner flag comes from FLASHCARD_SEED_SQL.
+            from routers import flashcards as flashcards_router
+
+            _patch(flashcards_router.settings, "FLASHCARD_ENABLED", True)
+        elif path == "/sessions/finalize-full-test":
+            # The finalizer waits 8 s before each poll of grades that are already seeded.
+            # The polls stay; only the waiting goes, about 8 of the 14 minutes of a full run.
+            from routers import sessions as sessions_router
+
+            _patch(sessions_router, "asyncio", _AsyncioWithoutWaiting())
         yield
 
 
@@ -1658,8 +1690,19 @@ def run_real_db_suite(
     # fault every GET/HEAD read index 1..N, replay on non-2xx, record RPC counts.
     for spec in TARGET_15_REAL_DB_ROUTES:
         route_key = f"{spec.method} {spec.path}"
-        clean1 = measure_fn(spec, cfg, None)
-        clean2 = measure_fn(spec, cfg, None)
+        try:
+            clean1 = measure_fn(spec, cfg, None)
+            clean2 = measure_fn(spec, cfg, None)
+        except RuntimeError as exc:
+            # One route whose seed the schema refuses must not lose the other fourteen.
+            first_line = str(exc).splitlines()[0][:160].replace("|", "/")
+            rows.append(RealDbRow(
+                order=spec.order, method=spec.method, path=spec.path, read_idx=0,
+                rpc_calls=0, rpc_names=(), fault_kind="seed", fault_status="unmeasured",
+                replay_status=None, fault_diff=f"gieo lỗi: {first_line}",
+                replay_diff="-", label=LABEL_UNMEASURED,
+            ))
+            continue
         stable, stab_note = check_clean_read_sequence_determinism(
             clean1.get("read_sequence", ()),
             clean2.get("read_sequence", ()),
