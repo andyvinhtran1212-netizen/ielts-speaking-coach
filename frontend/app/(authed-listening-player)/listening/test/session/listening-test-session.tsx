@@ -1561,11 +1561,11 @@ export function ListeningTestSession() {
 
   const startFresh = useCallback(async (opts?: { forceFresh?: boolean }) => {
     if (!params) return;
-    // One chain at a time for one account; a chain of the previous account stops by itself.
+    // One chain at a time for one account; a chain of the previous account, or of a page that is gone, stops by itself.
     if (startingRef.current && startingRef.current.owner === user?.id) return;
     const run = { owner: user?.id };
     startingRef.current = run;
-    const stale = () => startingRef.current !== run || ownerIdRef.current !== run.owner;
+    const stale = () => leaseUnmountedRef.current || startingRef.current !== run || ownerIdRef.current !== run.owner;
     stopSampleCheck();
     setStartNotice(''); setErrorLinks(null);
     setPhase('loading');

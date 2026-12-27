@@ -246,6 +246,21 @@ it.each([
   expect(Boolean(screen.queryByRole('button', { name: 'Start a new attempt' }))).toBe(shown);
 });
 
+it('leaving the page while the lease is being asked for stops the chain: nothing is closed or created', async () => {
+  let settle: (value: unknown) => void = () => {};
+  queued.lease = [new Promise((resolve) => { settle = resolve; })];
+  keepCopy();
+  const view = await openPage();
+  await confirmNew();
+  await waitFor(() => expect(count('lease')).toBe(1));
+  view.unmount();
+  await act(async () => { settle({ lease_token: 'tok-1', expires_in_seconds: 60 }); });
+  await later();
+  expect(writes()).toEqual(['lease']);
+  expect(open?.id).toBe('old');
+  expect(copy()).not.toBeNull();
+});
+
 it('an attempt the server says is not self-selected can only be resumed', async () => {
   queued.abandon = [refused(409, { reason: 'not_self_selected' })];
   await openPage(); await confirmNew();
