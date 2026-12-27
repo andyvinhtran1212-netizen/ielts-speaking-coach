@@ -32,7 +32,7 @@ import re
 import subprocess
 import sys
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -681,6 +681,74 @@ def _pair_score(p: PairRow) -> int:
     return s
 
 
+_R, _L, _D = "/api/reading/test/attempts/{attempt_id}", "/api/listening/tests/attempts/{attempt_id}", "/api/listening/tests"
+_W, _WS = "/api/writing/my-assignments/{assignment_id}", "/api/writing/self-practice/sessions"
+_S, _MX = "/sessions/{session_id}", "/api/mock-exams/sittings/{sitting_id}"
+_Q, _V, _F, _G = "/api/quiz/sessions/{session_id}", "/api/advanced-vocab", "/api/flashcards", "/api/grammar/diagnostics/sessions/{session_id}"
+_DICT = f"POST {_D}/dictation/attempts/{{attempt_id}}/sentences/{{sentence_idx}}"
+
+# Pairs the task sheet names as priorities (save/submit, complete/record, …). They take
+# their slot before any automatic pick; a pair no table explains is reported, not hidden.
+PRIORITY_ROUTE_PAIRS: tuple[tuple[str, str], ...] = (
+    (f"PATCH {_R}/answers", f"POST {_R}/submit"),
+    (f"PATCH {_R}/answers", f"POST {_R}/abandon"),
+    (f"POST {_R}/submit", f"POST {_R}/abandon"),
+    (f"PATCH {_R}/answers", f"PATCH {_R}/answers"),
+    (f"PATCH {_L}/answers", f"POST {_L}/submit"),
+    (f"PATCH {_L}/answers", f"POST {_L}/abandon"),
+    (f"POST {_L}/submit", f"POST {_L}/abandon"),
+    (f"POST {_L}/playback-started", f"POST {_L}/abandon"),
+    (_DICT, f"POST {_D}/dictation/session"),
+    (_DICT, _DICT),
+    (f"POST {_D}/{{test_id}}/dictation/attempts", f"POST {_D}/dictation/session"),
+    (f"PATCH {_W}/draft", f"POST {_W}/submit"),
+    (f"POST {_W}/paste-log", f"POST {_W}/submit"),
+    (f"PATCH {_W}/draft", f"PATCH {_W}/draft"),
+    (f"PATCH {_WS}/{{session_id}}/draft", f"POST {_WS}/{{session_id}}/submit"),
+    (f"POST {_WS}", f"PATCH {_WS}/{{session_id}}/draft"),
+    (f"PATCH {_S}/complete", f"POST {_S}/responses"),
+    (f"PATCH {_S}/complete", "POST /sessions/finalize-full-test"),
+    (f"PATCH {_S}/complete", f"POST {_S}/pronunciation/full"),
+    (f"POST {_MX}/sections/{{section}}/start", f"POST {_MX}/sections/{{section}}/submit"),
+    (f"POST {_MX}/sections/{{section}}/flush-ack", f"POST {_MX}/sections/{{section}}/submit"),
+    (f"POST {_MX}/attach", f"POST {_MX}/sections/{{section}}/start"),
+    (f"POST {_Q}/progress", f"PATCH {_Q}"),
+    (f"POST {_Q}/progress", "POST /api/quiz/banks/{bank_id}/reset"),
+    (f"PATCH {_Q}", "POST /api/quiz/banks/{bank_id}/reset"),
+    ("POST /api/quiz/course/writing", "POST /api/quiz/course/writing/revise"),
+    ("POST /api/quiz/course/verdict", "POST /api/quiz/course/verdict"),
+    ("POST /api/quiz/course/reading-solution", "POST /api/quiz/course/listening-solution"),
+    ("PATCH /api/vocabulary/bank/{vocab_id}", f"POST {_F}/{{vocab_id}}/review"),
+    ("POST /api/vocabulary/bank/{vocab_id}/accept", f"POST {_F}/stacks/{{stack_id}}/cards"),
+    (f"DELETE {_F}/stacks/{{stack_id}}", f"POST {_F}/stacks/{{stack_id}}/cards"),
+    (f"POST {_F}/{{vocab_id}}/review", f"POST {_F}/{{vocab_id}}/review"),
+    (f"POST {_V}/practice/answer", f"POST {_V}/vocabulary/complete"),
+    (f"POST {_V}/practice/answer", f"POST {_V}/practice/answer"),
+    ("POST /api/vocabulary-sets/sessions/{session_id}/answers", "POST /api/vocabulary-sets/sessions/{session_id}/submit"),
+    (f"POST {_G}/next", f"POST {_G}/responses"),
+    (f"POST {_G}/responses", f"POST {_G}/complete"),
+)
+# Page-lease calls: real writes, but they never carry learner work.
+_LEASE_SUFFIXES = ("/renderer-affinity", "/write-lease", "/write-lease/renew")
+
+
+def _merge_by_route_pair(pairs: list[PairRow]) -> list[PairRow]:
+    """One row per pair of routes: a run compares every written table at once."""
+    merged: dict[tuple[str, ...], PairRow] = {}
+    for p in pairs:
+        key = tuple(sorted((p.route_a.label, p.route_b.label)))
+        first = merged.get(key)
+        if first is None:
+            merged[key] = replace(p)
+            continue
+        first.table = ", ".join(sorted(set(first.table.split(", ")) | {p.table}))
+        first.shared_keys = sorted(set(first.shared_keys) | set(p.shared_keys))
+        if p.needs_postgres and not first.needs_postgres:
+            first.needs_postgres = True
+            first.note += "; cần Postgres"
+    return list(merged.values())
+
+
 def _build_pairs(routes: list[RouteInfo]) -> tuple[list[PairRow], list[DroppedPair], int]:
     all_pairs: list[PairRow] = []
     dropped: list[DroppedPair] = []
@@ -804,6 +872,19 @@ def _build_pairs(routes: list[RouteInfo]) -> tuple[list[PairRow], list[DroppedPa
     table_counts: dict[str, int] = defaultdict(int)
     prio_counts: dict[int, int] = defaultdict(int)
 
+    all_pairs = _merge_by_route_pair(all_pairs)
+    by_routes = {tuple(sorted((p.route_a.label, p.route_b.label))): p for p in all_pairs}
+    for named in PRIORITY_ROUTE_PAIRS:
+        p = by_routes.get(tuple(sorted(named)))
+        if p is None:
+            continue
+        selected.append(p)
+        selected_sigs.add((p.kind, p.table, p.route_a.label, p.route_b.label))
+        table_counts[p.table] += 1
+        prio_counts[p.priority] += 1
+    all_pairs = [p for p in all_pairs if not p.route_a.path.endswith(_LEASE_SUFFIXES)
+                 and not p.route_b.path.endswith(_LEASE_SUFFIXES)]
+
     for p in all_pairs:
         if len(selected) >= MAX_PAIRS:
             break
@@ -812,6 +893,8 @@ def _build_pairs(routes: list[RouteInfo]) -> tuple[list[PairRow], list[DroppedPa
         if table_counts[p.table] >= per_table_cap:
             continue
         sig = (p.kind, p.table, p.route_a.label, p.route_b.label)
+        if sig in selected_sigs:
+            continue
         selected.append(p)
         selected_sigs.add(sig)
         table_counts[p.table] += 1
@@ -943,6 +1026,12 @@ def render_markdown(
         lines.append(
             f"| {idx} | P{p.priority} {p.domain_label} | `{p.kind}` | `{p.table}` | `{p.route_a.label}` | {route_b} | {keys} | {p.note} | {status} |"
         )
+
+    shown = {frozenset((p.route_a.label, p.route_b.label)) for p in selected}
+    unexplained = [pair for pair in PRIORITY_ROUTE_PAIRS if frozenset(pair) not in shown]
+    if unexplained:
+        lines.extend(["", "## Cặp ưu tiên mà bộ dò không thấy bảng chung (có thể nối nhau bằng khoá ngoại hoặc trigger; cần Postgres)", ""])
+        lines.extend(f"- `{a}` với `{b}`" for a, b in unexplained)
 
     lines.extend([
         "",

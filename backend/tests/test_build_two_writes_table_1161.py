@@ -119,3 +119,29 @@ def test_priority_sessions_speaking_p7_not_zero_and_disjoint_writing_dropped():
     )
     sel7, _, _ = bt._build_pairs([p7a, p7b])
     assert len(sel7) == 1 and sel7[0].priority == 7
+
+
+def _route(bt, label, tables, priority=1):
+    method, path = label.split(" ", 1)
+    return bt.RouteInfo(method=method, path=path, module="routers.x", endpoint_name=path, source_file="routers/x.py",
+                        writes=set(tables), priority=priority, domain_label="x")
+
+
+def test_save_and_submit_pairs_are_chosen_before_automatic_picks():
+    bt = _load_builder()
+    named = [_route(bt, label, {"quiz_sessions"}, 5) for label in (
+        "POST /api/quiz/sessions/{session_id}/progress", "PATCH /api/quiz/sessions/{session_id}")]
+    crowd = [_route(bt, f"POST /api/a/{i:02d}", {"quiz_sessions"}, 1) for i in range(20)]
+    selected, _, _ = bt._build_pairs(crowd + named)
+    chosen = {frozenset((p.route_a.label, p.route_b.label)) for p in selected}
+    assert frozenset(r.label for r in named) in chosen
+    assert len(selected) == bt.MAX_PAIRS == len(chosen)
+
+
+def test_one_row_per_route_pair_and_no_slot_for_page_lease_calls():
+    bt = _load_builder()
+    a = _route(bt, "POST /api/a", {"t1", "t2"})
+    b = _route(bt, "POST /api/b", {"t1", "t2"})
+    lease = _route(bt, "POST /api/a/renderer-affinity", {"t1"})
+    selected, _, _ = bt._build_pairs([a, b, lease])
+    assert [(p.table, p.route_a.label, p.route_b.label) for p in selected] == [("t1, t2", "POST /api/a", "POST /api/b")]
