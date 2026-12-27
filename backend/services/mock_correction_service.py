@@ -419,6 +419,13 @@ def load_explanation_rows_with_retry(
     raise last_exc
 
 
+# Structured on purpose: main.py replaces a plain string detail on any 5xx with
+# the generic message, so the learner would never see that the answers are safe.
+SUBMIT_READ_UNAVAILABLE_DETAIL = {
+    "error_code": "submit_read_unavailable",
+    "message": "Chưa nộp được bài. Câu trả lời vẫn còn, bạn bấm nộp lại.",
+}
+
 # Used when a submit could not read its policy. Both players take a bare
 # "received" body for a sealed mock and leave the page, and a body with no score
 # is drawn as 0/0; the confidence step is a screen they already have, and it

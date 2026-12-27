@@ -1821,7 +1821,7 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
             )
             raise HTTPException(
                 status_code=503,
-                detail="Chưa nộp được bài. Câu trả lời vẫn còn, bạn bấm nộp lại.",
+                detail=mock_correction_service.SUBMIT_READ_UNAVAILABLE_DETAIL,
             )
         logger.warning(
             "submit: explanation lookup failed after retries test=%s (has snapshot) — continuing without explanation rows",

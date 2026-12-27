@@ -194,6 +194,14 @@ def _reading_patch(monkeypatch, db: _FakeDB, *, snapshot=None):
     )
 
 
+def _assert_learner_reads_the_submit_message(exc: HTTPException) -> None:
+    """What the app's 5xx handler lets through, not what the route raised."""
+    from services.errors import safe_detail
+
+    assert safe_detail(exc.status_code, exc.detail)["message"] == (
+        "Chưa nộp được bài. Câu trả lời vẫn còn, bạn bấm nộp lại.")
+
+
 def test_reading_reads_explanations_once_and_zero_reads_after_finalize(monkeypatch):
     monkeypatch.setattr(time, "sleep", lambda _s: None)
     db = _FakeDB(_reading_seed())
@@ -248,6 +256,7 @@ def test_reading_all_three_explanation_failures_503_no_write_then_replay_succeed
         rs._submit_reading_test_attempt_sync("a1", rs._SubmitRequest(answers=[]), {"id": "u1"}, None)
     assert exc_info.value.status_code == 503
     assert "reading_reimport_in_progress" not in str(exc_info.value.detail)
+    _assert_learner_reads_the_submit_message(exc_info.value)
     assert db.data["reading_test_attempts"][0]["status"] == "in_progress"
     assert not any(op in ("update", "upsert", "insert") for op, _ in db.log)
     assert db.select_counts["web_explanation_objects"] == 3
@@ -419,6 +428,7 @@ def test_listening_reads_once_retries_and_withholds_on_policy_failure(monkeypatc
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(lis.submit_listening_test_attempt("la1", authorization="Bearer tok"))
     assert exc_info.value.status_code == 503
+    _assert_learner_reads_the_submit_message(exc_info.value)
     assert db_503.data["listening_test_attempts"][0]["status"] == "in_progress"
     assert not any(op in ("update", "upsert", "insert") for op, _ in db_503.log)
 
