@@ -1,4 +1,4 @@
-// Các lỗi cài sẵn cho mục 1212, bật bằng LOI=doi-ten|mat-ghi|mat-xoa|mat-tra-bai|mat-tra-ve-lam-tiep|mat-nut|lo-diem|sai-duong|sai-so.
+// Các lỗi cài sẵn cho mục 1212, bật bằng LOI=doi-ten|mat-ghi|mat-xoa|mat-tra-bai|mat-tra-ve-lam-tiep|mat-duyet-don|mat-nut|lo-diem|sai-duong|sai-so.
 // Chỉ sửa lời giữa trình duyệt và máy chủ, không sửa mã hay bảng.
 // Mỗi lỗi phải làm hành trình đỏ ở một dòng so sánh (bảng, chữ trên màn, nút), không phải ở dòng "ĐỨT GIỮA CHỪNG".
 const LOI = process.env.LOI || '';
@@ -71,6 +71,21 @@ export async function caiLoi(c, daCai) {
           headers: cors,
           contentType: 'application/json',
           body: JSON.stringify({ draft_restored: 1, audit_logged: true }),
+        });
+      },
+    );
+  } else if (LOI === 'mat-duyet-don') {
+    // Màn báo đã duyệt đơn nhưng máy chủ bỏ lệnh ghi (trúng thao tác chính của Hành trình #5).
+    await c.route(
+      (u) => may(u) && /\/admin\/enrollment-orders\/[^/]+\/confirm$/.test(u.pathname),
+      (q) => {
+        if (q.request().method() !== 'POST') return q.fallback();
+        daCai.push(new URL(q.request().url()).pathname);
+        return q.fulfill({
+          status: 200,
+          headers: cors,
+          contentType: 'application/json',
+          body: JSON.stringify({ status: 'confirmed', confirmed_at: new Date().toISOString() }),
         });
       },
     );
