@@ -838,7 +838,7 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
                 if unfinished["unpromoted"]:
                     parts.append(
                         f"Bài {', '.join(unfinished['unpromoted'])} đã nộp nhưng chưa vào danh sách chấm. "
-                        "Hệ thống đang tự tạo lại, chờ vài phút rồi tải lại bảng."
+                        "Hệ thống đang tự tạo lại, chờ vài phút rồi tải lại bảng, hoặc mở bài này để chốt không có band Writing."
                     )
                 skipped.append({"sitting_id": sid, "reason": " ".join(parts)})
                 continue

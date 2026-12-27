@@ -214,7 +214,7 @@ def test_unpromoted_writing_text_and_blank_task(fake_db, wf):
     assert set(out["saved"]) == {s_blank["id"], s_unconfigured_slot["id"]}
     assert _skip_map(out)[s_text["id"]] == (
         "Bài Task 2 đã nộp nhưng chưa vào danh sách chấm. "
-        "Hệ thống đang tự tạo lại, chờ vài phút rồi tải lại bảng."
+        "Hệ thống đang tự tạo lại, chờ vài phút rồi tải lại bảng, hoặc mở bài này để chốt không có band Writing."
     )
 
     roster_by_id = {r["sitting_id"]: r for r in wf.roster_response(exam["id"])["roster"]}
