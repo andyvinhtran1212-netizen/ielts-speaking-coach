@@ -78,10 +78,11 @@ def authorize(db, skill: str, paper_id: str, user_id=None, *,
         if result.get("reason") in {"admission_required", "ambiguous_orphan", "ambiguous_entitlement"}:
             raise HTTPException(409, {
                 "operation": purpose, "reason": result["reason"],
+                "message": "Chưa mở được bài này. Hãy mở lại từ trang bài giao hoặc trang Thi thử; vẫn lỗi thì nhắn giáo viên.",
                 "next_actions": ["admit_attempt"] if result["reason"] == "admission_required"
                 else ["contact_operator"],
             })
-        raise HTTPException(404, "Paper not found or unavailable")
+        raise HTTPException(404, "Bài này hiện không mở.")
     if result.get("attempt_purpose") not in {"practice", "assigned_practice", "mock_delivery"}:
         raise unavailable(purpose, skill, paper_id)
     return result
@@ -193,12 +194,12 @@ def owned_delivery_snapshot(db, skill: str, paper_id: str, user_id: str,
     except Exception as exc:
         raise unavailable("delivery", skill, paper_id) from exc
     if len(rows) != 1:
-        raise HTTPException(404, "Attempt not found")
+        raise HTTPException(404, "Không tìm thấy lượt làm này. Tải lại trang để thử lại.")
     attempt = rows[0]
     if (decision.get("attempt_purpose") == "mock_delivery"
             and str(attempt.get("sitting_id")) != str(decision.get("mock_sitting_id"))):
-        raise HTTPException(409, "Attempt does not match the admitted sitting")
+        raise HTTPException(409, "Lượt làm này không mở được ở đây. Hãy mở lại từ trang Thi thử.")
     if decision.get("attempt_purpose") != "mock_delivery" and attempt.get("sitting_id"):
-        raise HTTPException(404, "Attempt unavailable for this delivery purpose")
+        raise HTTPException(404, "Lượt làm này không mở được ở đây. Hãy mở lại từ trang Thi thử.")
     guard_owned_attempt(db, skill, attempt, purpose="resume")
     return attempt, load_marking_snapshot(db, skill, attempt)

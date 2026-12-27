@@ -106,10 +106,12 @@ class WritingPromptLoader:
     # Includes the runtime source-grounding instruction/guard used by the
     # grader for every version and tier. v2.3: mistakeAnalysis must hold at
     # least one real entry below band 8.5 (Rule 1) and is enforced by the
-    # grader. Historical v1.0/v2.1/v2.2 rows stay intact.
+    # grader. v1.2/v2.4: quotation marks only for verbatim essay excerpts, and
+    # the grounding repair asks to unquote suggestions, terms and corrections.
+    # Historical v1.0/v1.1 and v2.1-v2.3 rows stay intact.
     _VERSION_STAMPS: dict[str, str] = {
-        "v1": "v1.1",
-        "v2": "v2.3",
+        "v1": "v1.2",
+        "v2": "v2.4",
     }
 
     @property

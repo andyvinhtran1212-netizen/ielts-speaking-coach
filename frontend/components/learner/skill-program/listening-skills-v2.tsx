@@ -13,6 +13,7 @@ import listStyles from '@/components/learner/practice-list/practice-list.module.
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
+import { listeningReviewHref } from '@/lib/listening-test-controller.mjs';
 import { attemptStatus } from '@/lib/practice-list-model.mjs';
 
 import styles from './listening-programme-v2.module.css';
@@ -43,11 +44,11 @@ function drillRow(drill: SkillsPage['drills'][number], historyUnavailable: boole
       : null,
     action: {
       label: status ? ACTION_LABELS[status] : LISTENING_HISTORY_UNAVAILABLE_CTA,
-      href: admitCorePlayer('listening_test', { id: drill.id }),
+      href: admitCorePlayer('listening_test', { id: drill.id, from: 'drill' }),
     },
     links: [
       ...(status && submitted && drill.latestAttemptId
-        ? [{ label: 'Xem chữa bài', href: `/listening/review?attempt_id=${encodeURIComponent(drill.latestAttemptId)}` }]
+        ? [{ label: 'Xem chữa bài', href: listeningReviewHref(drill.latestAttemptId, 'drill') }]
         : []),
       { label: 'Chép chính tả', href: admitCorePlayer('listening_dictation', { test_id: drill.id }) },
     ],

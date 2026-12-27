@@ -36,13 +36,18 @@ export function MockPostTestCapture({
   onComplete,
   completionLabel = 'Save and view results',
   context = 'practice',
+  embedded = false,
 }: {
   skill: 'reading' | 'listening';
   envelope: CaptureEnvelope;
   onComplete: (payload: any) => void;
   completionLabel?: string;
   context?: 'practice' | 'mock';
+  /** Inside a page that already has its own <main> and <h1>. */
+  embedded?: boolean;
 }) {
+  const Shell = embedded ? 'div' : 'main';
+  const Title = embedded ? 'h2' : 'h1';
   const questions = useMemo(
     () => [...(envelope.question_states || [])].sort((a, b) => a.question_number - b.question_number),
     [envelope.question_states],
@@ -83,10 +88,10 @@ export function MockPostTestCapture({
     } finally { setBusy(false); }
   };
 
-  return <main className="exam-result-shell post-capture-shell">
+  return <Shell className={`exam-result-shell post-capture-shell${embedded ? ' post-capture-shell--embedded' : ''}`}>
     <section className="exam-result-card post-capture-card">
       <p className="exam-result-eyebrow">{context === 'mock' ? 'BEFORE SUBMITTING THIS SECTION' : 'BEFORE VIEWING RESULTS'}</p>
-      <h1>Rate your confidence</h1>
+      <Title>Rate your confidence</Title>
       <p>Choose a confidence level for each answer. These ratings do not affect your score.</p>
       <div className="post-capture-legend" aria-label="Confidence levels"><span><b>1</b> Guessed</span><span><b>3</b> Unsure</span><span><b>5</b> Confident with evidence</span></div>
       <div className="post-capture-grid">
@@ -112,5 +117,5 @@ export function MockPostTestCapture({
         {busy ? 'Saving…' : missing ? `${missing} questions still need a rating` : completionLabel}
       </button>
     </section>
-  </main>;
+  </Shell>;
 }

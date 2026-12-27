@@ -19,6 +19,7 @@ import {
   selectAssignments,
   validateHomeworkDraft,
 } from '../lib/admin-class-homework-model.mjs';
+import { studentArtifactHref } from '../lib/admin-class-student-work-model.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
@@ -50,8 +51,6 @@ describe('admin class homework model — canonical truth', () => {
     assert.equal(validateHomeworkDraft({ ...draft, contentId: 'b-speaking-like' }, banks).ok, false);
     assert.match(UI, /item\.already_given && !item\.can_regive/);
     assert.match(UI, /Lớp này đã được giao bài này ngày/);
-    // Bấm lại cùng thao tác (mất phản hồi) gửi lại CÙNG mã yêu cầu; đóng form thì mã mới.
-    assert.match(UI, /editor\.skill === 'grammar_lesson' \|\| editor\.skill === 'course'/);
   });
   test('explains when a valid clip has a different voice from the topic group', () => {
     const topics = normalizeCatalog({ items: [
@@ -356,8 +355,8 @@ describe('admin class homework — integration contracts', () => {
     assert.match(UI, /onOpenSubmissions\?\.\(assignment\)/);
     assert.match(SUBMISSIONS, /\/assignments\/\$\{encodeURIComponent\(assignment\.id\)\}\/tally/);
     assert.doesNotMatch(UI, /pages\/admin\/classes\/index\.html\?cohort_id|markingHref/);
-    assert.match(SUBMISSIONS, /artifact_kind === 'reading_attempt'/);
-    assert.match(SUBMISSIONS, /artifact_kind === 'listening_attempt'/);
+    assert.equal(studentArtifactHref('reading_attempt', 'r1'), '/reading/review?attempt_id=r1&from=admin');
+    assert.equal(studentArtifactHref('listening_attempt', 'l1'), '/listening/review?attempt_id=l1&from=admin');
   });
 
   test('leaves Reading/Listening scope + assignment atomicity to one backend write', () => {

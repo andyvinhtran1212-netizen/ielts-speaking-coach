@@ -38,7 +38,8 @@ import {
   type SkillFacts,
 } from '@/lib/progress-model.mjs';
 import { SKILL_HUB_HREFS } from '@/lib/skill-hub-model.mjs';
-import { START_BANDS } from '@/lib/start-flow-model.mjs';
+import { START_BANDS, bandOptions } from '@/lib/start-flow-model.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import styles from './progress.module.css';
@@ -69,7 +70,6 @@ const SKILLS: readonly Skill[] = [
 ];
 
 const TARGET_BAND_HINT = 'Band mục tiêu giúp cá nhân hoá nhận xét bài Speaking và gợi ý luyện tập hằng ngày; thang chấm điểm IELTS không thay đổi theo mục này.';
-const BAND_OPTIONS = [{ value: '', label: 'Chưa đặt' }, ...START_BANDS.map((b) => ({ value: b, label: b }))];
 const INITIAL_ROWS: Record<SkillId, RowState> = {
   speaking: { kind: 'loading' }, writing: { kind: 'loading' }, listening: { kind: 'loading' }, reading: { kind: 'loading' }, vocab: { kind: 'loading' }, grammar: { kind: 'loading' },
 };
@@ -168,7 +168,7 @@ function GoalBlock({ me, onGoalSaved }: { me: unknown; onGoalSaved?: (profile: u
   return (
     <>
       <div className={styles.fields}>
-        <Select label="Band muốn đạt" hint={TARGET_BAND_HINT} options={BAND_OPTIONS} value={band} onChange={(value) => { setBand(value); setNote(null); }} />
+        <Select label="Band muốn đạt" hint={TARGET_BAND_HINT} options={bandOptions(saved.band, 'Chưa đặt')} value={band} onChange={(value) => { setBand(value); setNote(null); }} />
         <div className={styles.dateField}>
           <label htmlFor={dateId} className={styles.label}>Ngày thi dự kiến</label>
           <input
@@ -256,7 +256,7 @@ function ProgressContent({ accountId }: { accountId: string }) {
           let next: RowState;
           try {
             const query = skill.query ? new URLSearchParams(skill.query) : undefined;
-            const facts = skill.build(await getBrowserJson(skill.path, query, abort.signal));
+            const facts = skill.build(await withDeadline(getBrowserJson(skill.path, query, abort.signal)));
             next = facts ? { kind: 'ready', facts } : { kind: 'error', expired: false };
           } catch (error) {
             next = { kind: 'error', expired: isContentExpired(error) };

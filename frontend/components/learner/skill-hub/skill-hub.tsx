@@ -52,6 +52,7 @@ import {
   type SkillHubStarter,
 } from '@/lib/skill-hub-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import styles from './skill-hub.module.css';
@@ -218,6 +219,13 @@ function SpeakingTracking() {
   );
 }
 
+// The outlines and sample essays have no page in the library yet, so the second
+// link opens the old list on purpose (item 550).
+const WRITING_READING = [
+  { label: 'Kiến thức Writing', href: '/library/writing-guides' },
+  { label: 'Dàn bài và bài mẫu', href: '/writing/dashboard?tab=tips' },
+];
+
 function Catalog({ hub, retry }: { hub: Hub; retry: Retry }) {
   const label = SKILL_LABELS[hub.skill];
   if (hub.degraded.has('catalog')) return <Section block="catalog" id="catalog" title="Kho bài luyện"><BlockError block="catalog" retry={retry} /></Section>;
@@ -235,7 +243,10 @@ function Catalog({ hub, retry }: { hub: Hub; retry: Retry }) {
           ))}
         </ul>
       ) : null}
-      {hub.catalogHref ? <a href={hub.catalogHref} className={styles.link}>Tất cả đề {label} ›</a> : null}
+      {hub.catalogHref && (hub.skill !== 'writing' || hub.catalog.length) ? <a href={hub.catalogHref} className={styles.link}>Tất cả đề {label} ›</a> : null}
+      {hub.skill === 'writing' ? WRITING_READING.map((link) => (
+        <a key={link.href} href={link.href} className={styles.link}>{link.label} ›</a>
+      )) : null}
     </Section>
   );
 }
@@ -285,6 +296,8 @@ function CreditsLine({ hub }: { hub: Hub }) {
     <CreditsEmptyNotice accountHref={ACCOUNT} live="status" draftNote={CREDITS_EMPTY_NOTE[hub.skill]} />
   );
   if (line.kind === 'not_metered') {
+    // Prompt bank off: there is no self-chosen Writing work to speak of.
+    if (hub.skill === 'writing' && !hub.catalog.length) return null;
     return <p className={styles.meta}>Bài luyện {SKILL_LABELS[hub.skill]} tự chọn hiện không trừ lượt chấm AI.</p>;
   }
   return <p className={styles.meta}>Lượt chấm AI còn lại: <strong className={styles.number}>{line.total}</strong></p>;
@@ -314,7 +327,7 @@ function SkillHubPage({ skill }: { skill: Skill }) {
     try {
       const ok = await whenGlobalReady(() => typeof window.api?.get === 'function', 'window.api (skill hub)');
       if (run !== latest.current) return;
-      if (ok) hub = normalizeSkillHub(await window.api.get<unknown>(`/api/student/skill-hub?skill=${encodeURIComponent(skill)}`), skill);
+      if (ok) hub = normalizeSkillHub(await withDeadline(window.api.get<unknown>(`/api/student/skill-hub?skill=${encodeURIComponent(skill)}`)), skill);
     } catch { /* Drawn below: the error page, or the page as it was. */ }
     if (run !== latest.current) return;
     setReloading(false);

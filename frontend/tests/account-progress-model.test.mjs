@@ -52,6 +52,26 @@ describe('account model', () => {
     assert.equal(c.total, 3);
   });
 
+  test('noCreditSource: only when the total is 0 and every row says kind null and credits null (item 1177)', () => {
+    const member = item({ kind: null, credits: null });
+    const of = (items, total = 0) => {
+      const c = normalizeMyCourses({ items, credits: { total } });
+      assert.equal(c.total, total); // The Progress and Library pages read the same total.
+      return c.noCreditSource;
+    };
+    assert.equal(of([member, member]), true);
+    assert.equal(of([member], 3), false);
+    assert.equal(of([]), false);
+    assert.equal(of([member, item({ credits: { balance: 0 } })]), false);
+    assert.equal(of([member, item({ state: 'revoked', credits: { balance: 0 } })]), false);
+    assert.equal(of([item({ kind: null })]), false);
+    const { kind: _kind, ...noKind } = member;
+    const { credits: _credits, ...noCredits } = member;
+    assert.equal(of([noKind]), false);
+    assert.equal(of([noCredits]), false);
+    assert.equal(normalizeMyCourses({ items: [member], credits: {} }).noCreditSource, false);
+  });
+
   test('normalizeCourse trims titles and falls back cleanly for blank legacy_access_code and generic courses', () => {
     const c = normalizeMyCourses({
       items: [
@@ -188,6 +208,28 @@ describe('progress model (FR-077)', () => {
     assert.equal(writingRow(null), null);
   });
 
+  test('Writing (PROGRESS-WRITING-PENDING-STATUS-1): which essays are "Đang chấm"', () => {
+    const result = (...essays) => writingRow({ essays }).result;
+    const banded = { status: 'delivered', overall_band_score: 6.5 };
+    // Mock exam, waiting for the teacher; the last one comes from a server without the new field.
+    assert.equal(result({ status: 'pending', grading_skipped: false }), 'Đang chấm');
+    assert.equal(result({ status: 'pending' }), 'Đang chấm');
+    assert.equal(result(banded, { status: 'pending', grading_skipped: false }), 'Band 6.5 · 1 bài đang chấm');
+    // Not to be graded, told only after the release; before it the server says false.
+    assert.equal(result({ status: 'pending', grading_skipped: true }), 'Chưa có band');
+    assert.equal(result(banded, { status: 'pending', grading_skipped: true }), 'Band 6.5');
+    assert.equal(result({ status: 'pending', grading_skipped: false, result_sealed: true }), 'Đang chấm');
+    // Graded and sent back, but the exam's results are not public yet.
+    assert.equal(result({ status: 'delivered', overall_band_score: null, result_sealed: true }), 'Đang chấm');
+    assert.equal(result({ status: 'delivered', overall_band_score: null, result_sealed: false }), 'Chưa có band');
+    assert.equal(result({ status: 'delivered', overall_band_score: null }), 'Chưa có band');
+    // A flagged essay is never waiting, whatever its status.
+    for (const status of ['pending', 'submitted', 'grading', 'graded', 'reviewed', 'delivered']) {
+      assert.equal(result({ status, is_flagged: true, result_sealed: true }), 'Chưa có band', status);
+    }
+    assert.equal(result({ status: 'failed' }), 'Chưa có band');
+  });
+
   test('Writing (PROGRESS-WRITING-TASK-LABEL-1): aggregates latest band per Task 1 / Task 2 group', () => {
     // Both groups present with Task 1 submitted AFTER Task 2: Task 1 no longer hides Task 2.
     assert.deepEqual(
@@ -264,6 +306,34 @@ describe('progress model (FR-077)', () => {
       }),
       { done: '1 bài đã nộp', result: 'Chưa có band' },
     );
+  });
+
+  test('Writing (PROGRESS-HIDDEN-BAND-FALLBACK-1): the newest essay without a band never falls back to an older band', () => {
+    const essay = (id, task_type, overall_band_score, day) => ({
+      id, status: 'delivered', task_type, overall_band_score, created_at: `2026-12-${day}T10:00:00Z`,
+    });
+    const t2Hidden = essay('t2-new', 'task2', null, '12');
+    const t2Old = essay('t2-old', 'task2', 6.5, '05');
+    const t1Hidden = essay('t1-new', 'task1_general', null, '11');
+    const t1Banded = essay('t1-band', 'task1_academic', 6.0, '10');
+    const t2Banded = essay('t2-band', 'task2', 6.5, '13');
+    const waiting = [{ status: 'submitted', task_type: 'task2' }, { status: 'grading', task_type: 'task2' }];
+    const cases = [
+      ['both have a band', [t2Banded, t1Banded], 'Task 2 Band 6.5 · Task 1 Band 6.0'],
+      ['only Task 2 lacks one', [t2Hidden, t1Banded, t2Old], 'Task 2 chưa có band · Task 1 Band 6.0'],
+      ['only Task 1 lacks one', [t2Banded, t1Hidden, t1Banded], 'Task 2 Band 6.5 · Task 1 chưa có band'],
+      ['both lack one', [t2Hidden, t1Hidden, t2Old, t1Banded], 'Chưa có band'],
+      ['one group, newest lacks one', [t2Hidden, t2Old], 'Chưa có band'],
+      ['one group with a band', [t2Banded, t2Old], 'Band 6.5 (Task 2)'],
+      ['untyped newest lacks one', [essay('u', undefined, null, '14'), t2Old], 'Chưa có band'],
+      ['Task 2 lacks one, two waiting', [...waiting, t2Hidden, t1Banded, t2Old], 'Task 2 chưa có band · Task 1 Band 6.0 · 2 bài đang chấm'],
+      ['nothing to show, two waiting', [...waiting, t2Hidden, t2Old], 'Đang chấm'],
+    ];
+    for (const [name, essays, result] of cases) {
+      const row = { done: `${essays.length} bài đã nộp`, result };
+      assert.deepEqual(writingRow({ essays }), row, name);
+      assert.deepEqual(writingRow({ essays: [...essays].reverse() }), row, `${name}, reversed`);
+    }
   });
 
   test('Listening (skill-hub full+mini) and vocabulary: band only when history carries one, else "Đúng a trên b câu"', () => {
