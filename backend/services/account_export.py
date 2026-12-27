@@ -838,6 +838,145 @@ def _strip_writing_timing(value: Any) -> Any:
     return value
 
 
+_EXPORT_USER_FIELDS = frozenset({
+    "id",
+    "email",
+    "role",
+    "display_name",
+    "avatar_url",
+    "is_active",
+    "target_band",
+    "exam_date",
+    "self_level",
+    "preferred_topics",
+    "weekly_goal",
+    "timezone",
+    "notification_email",
+    "onboarding_completed",
+    "joined_at",
+    "created_at",
+    "first_activated_at",
+})
+
+_EXPORT_MOCK_SITTING_FIELDS = frozenset({
+    "id",
+    "mock_exam_id",
+    "user_id",
+    "status",
+    "listening_started_at",
+    "listening_submitted_at",
+    "reading_started_at",
+    "reading_submitted_at",
+    "writing_started_at",
+    "writing_submitted_at",
+    "speaking_started_at",
+    "speaking_submitted_at",
+    "speaking_completed_at",
+    "listening_attempt_id",
+    "reading_attempt_id",
+    "essay_task1_id",
+    "essay_task2_id",
+    "speaking_session_ids",
+    "assigned_skills",
+    "retake_open_from",
+    "retake_open_until",
+    "writing_not_applicable_at",
+    "writing_submission",
+    "created_at",
+    "updated_at",
+})
+
+_EXPORT_WRITING_SUBMISSION_TASKS = ("task1", "task2")
+_EXPORT_WRITING_SUBMISSION_FIELDS = frozenset({"text", "word_count", "submitted_at"})
+
+_EXPORT_WRITING_SELF_PRACTICE_FIELDS = frozenset({
+    "id",
+    "student_id",
+    "user_id",
+    "prompt_id",
+    "status",
+    "draft_text",
+    "word_count",
+    "elapsed_seconds",
+    "started_at",
+    "submitted_at",
+    "essay_id",
+    "created_at",
+    "updated_at",
+})
+
+
+def _filter_writing_submission(value: Any) -> tuple[Optional[dict], bool]:
+    if value is None:
+        return None, False
+    if not isinstance(value, dict):
+        return None, True
+    out: dict[str, Any] = {}
+    changed = any(k not in _EXPORT_WRITING_SUBMISSION_TASKS for k in value.keys())
+    for task in _EXPORT_WRITING_SUBMISSION_TASKS:
+        if task not in value:
+            continue
+        part = value.get(task)
+        if part is None:
+            out[task] = None
+        elif isinstance(part, dict):
+            filtered = {k: v for k, v in part.items() if k in _EXPORT_WRITING_SUBMISSION_FIELDS}
+            if len(filtered) < len(part):
+                changed = True
+            out[task] = filtered
+        else:
+            changed = True
+    return out, changed
+
+
+def filter_allowed_columns_for_export(data: dict[str, list[dict]]) -> list[dict]:
+    """gói tải dữ liệu: danh sách cột theo spec 0100 (pure, in-place)."""
+    left_out: list[dict] = []
+    removed_profile = False
+    removed_mock = False
+    removed_writing = False
+
+    for key in list(data.keys()):
+        table = _table_name(key)
+        if table == "users":
+            out_rows: list[dict] = []
+            for row in data[key]:
+                projected = {k: v for k, v in row.items() if k in _EXPORT_USER_FIELDS}
+                if len(projected) < len(row):
+                    removed_profile = True
+                out_rows.append(projected)
+            data[key] = out_rows
+        elif table == "mock_exam_sittings":
+            out_rows = []
+            for row in data[key]:
+                projected = {k: v for k, v in row.items() if k in _EXPORT_MOCK_SITTING_FIELDS}
+                if len(projected) < len(row):
+                    removed_mock = True
+                if "writing_submission" in projected:
+                    filtered_sub, sub_changed = _filter_writing_submission(projected["writing_submission"])
+                    if sub_changed:
+                        removed_mock = True
+                    projected["writing_submission"] = filtered_sub
+                out_rows.append(projected)
+            data[key] = out_rows
+        elif table == "writing_self_practice_sessions":
+            out_rows = []
+            for row in data[key]:
+                projected = {k: v for k, v in row.items() if k in _EXPORT_WRITING_SELF_PRACTICE_FIELDS}
+                if len(projected) < len(row):
+                    removed_writing = True
+                out_rows.append(projected)
+            data[key] = out_rows
+
+    if removed_profile:
+        left_out.append({"part": "profile", "reason": "internal_notes"})
+    if removed_mock:
+        left_out.append({"part": "mock_exam", "reason": "internal_notes"})
+    if removed_writing:
+        left_out.append({"part": "writing", "reason": "internal_notes"})
+    return left_out
+
+
 def filter_writing_for_export(data: dict[str, list[dict]]) -> list[dict]:
     """gói tải dữ liệu: phần Writing theo trang kết quả (pure, in-place)."""
     from services.writing_band_consistency import sanitize_feedback_for_student
@@ -1196,6 +1335,15 @@ async def run_one(engine: Any, *, owner: str, storage: StorageAdapter, lease_sec
         data, skipped = await collect_rows(engine, claim.user_id)
         mock_left_out, withheld_session_ids, withheld_recording_paths = _partition_sealed_mock(data, skipped)
         writing_left_out = filter_writing_for_export(data)
+        column_left_out = filter_allowed_columns_for_export(data)
+        combined_left_out = skipped + mock_left_out + writing_left_out
+        seen_internal_parts = {
+            e.get("part") for e in writing_left_out if e.get("reason") == "internal_notes"
+        }
+        for entry in column_left_out:
+            if entry.get("reason") == "internal_notes" and entry.get("part") in seen_internal_parts:
+                continue
+            combined_left_out.append(entry)
         pdfs, pdf_skipped = await speaking_pdfs(data, render_pdf)
         audio, audio_skipped = await collect_recordings(
             engine,
@@ -1210,7 +1358,7 @@ async def run_one(engine: Any, *, owner: str, storage: StorageAdapter, lease_sec
             data,
             pdfs,
             audio,
-            skipped + mock_left_out + writing_left_out + pdf_skipped + audio_skipped,
+            combined_left_out + pdf_skipped + audio_skipped,
             now=now,
             max_bytes=max_bytes,
         )
