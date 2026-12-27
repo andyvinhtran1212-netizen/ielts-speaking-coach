@@ -41,6 +41,7 @@ def _article_kp_maps() -> tuple[dict[str, str], dict[str, str]]:
         rows = (supabase_admin.table("knowledge_points")
                 .select("id,ref_slug,anchor")
                 .eq("kp_type", "grammar").eq("anchor", "")
+                .order("id")
                 .range(start, start + 999).execute().data or [])
         for r in rows:
             slug_to_id[r["ref_slug"]] = r["id"]
@@ -58,6 +59,7 @@ def _prereq_edges_by_slug(id_to_slug: dict[str, str]) -> dict[str, set[str]]:
     while True:
         rows = (supabase_admin.table("kp_prerequisites")
                 .select("kp_id,prereq_kp_id")
+                .order("kp_id").order("prereq_kp_id")
                 .range(start, start + 999).execute().data or [])
         for r in rows:
             dep = id_to_slug.get(r["kp_id"])

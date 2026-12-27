@@ -1048,6 +1048,7 @@ def approve_content_version(
         page = (supabase_admin.table("web_explanation_objects")
                 .select("id,rights_status,editorial_status,binding_status")
                 .eq("content_version", content_version)
+                .order("id")
                 .range(start, start + 999).execute().data) or []
         before_rows.extend(page)
         if len(page) < 1000:
@@ -1090,7 +1091,7 @@ def content_health(content_version: str | None = None) -> dict:
         )
         if content_version:
             query = query.eq("content_version", content_version)
-        page = query.range(start, start + 999).execute().data or []
+        page = query.order("id").range(start, start + 999).execute().data or []
         rows.extend(page)
         if len(page) < 1000:
             break

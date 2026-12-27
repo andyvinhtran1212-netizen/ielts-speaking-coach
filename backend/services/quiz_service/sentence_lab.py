@@ -882,6 +882,7 @@ def course_verdict(
             page = (supabase_admin.table("quiz_attempts")
                     .select("session_id, qid, answer_given, created_at")
                     .in_("session_id", session_ids)
+                    .order("id")
                     .range(off, off + 999).execute()).data or []
             att.extend(page)
             if len(page) < 1000:
