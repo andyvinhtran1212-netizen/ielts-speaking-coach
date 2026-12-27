@@ -980,6 +980,14 @@ async def startup_event():
     from database import init_supabase_http_client
     init_supabase_http_client()
 
+    from services.vocab_content import vocab_service
+    logger.info(
+        "[startup] VocabContentService init took %.1fms (source=%s, articles=%d)",
+        vocab_service.startup_load_ms,
+        vocab_service._source,
+        len(vocab_service._all_articles),
+    )
+
     logger.info("Server started")
 
     # P0-1 (C-1.1) async-DB scaffold. The event-loop-lag monitor always runs —

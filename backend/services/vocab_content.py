@@ -20,6 +20,7 @@ public cache invalidates on new uploads (G2).
 import logging
 import re
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -43,10 +44,14 @@ class VocabContentService:
     _reload_lock = threading.Lock()
 
     def __init__(self):
+        t0 = time.perf_counter()
         self._reset_state()
         self._load_categories()
         self._load_lists()
         self._load_all()
+        # Recorded inside __init__ so main.py startup_event can log the exact
+        # import-time cost regardless of logging setup order or env flags.
+        self.startup_load_ms: float = round((time.perf_counter() - t0) * 1000.0, 1)
 
     def _reset_state(self) -> None:
         """Empty every index field (the starting point of a build)."""
