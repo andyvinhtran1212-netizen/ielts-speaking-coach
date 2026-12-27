@@ -2028,9 +2028,22 @@ async def submit_listening_test_attempt(
             )
             explanation_rows = []
         key = _listening_answer_key_for_attempt(attempt, ex_rows, explanation_rows=explanation_rows)
-        return key, explanation_rows
+        is_sealed_val: bool | None = False
+        if attempt.get("sitting_id"):
+            is_sealed_val = mock_correction_service.load_sealed_with_retry(
+                lambda: _mock_sealed(attempt),
+                attempt_id=attempt_id,
+            )
+        prefetched_policy: dict | None = None
+        policy_unavailable = False
+        if attempt.get("user_id") and explanation_rows:
+            prefetched_policy = mock_correction_service.load_policy_with_retry("listening", attempt)
+            policy_unavailable = prefetched_policy is None
+        return key, explanation_rows, is_sealed_val, prefetched_policy, policy_unavailable
 
-    answer_key, explanation_rows = await asyncio.to_thread(_load_key_with_one_explanation_read)
+    answer_key, explanation_rows, is_sealed_val, prefetched_policy, policy_unavailable = await asyncio.to_thread(
+        _load_key_with_one_explanation_read,
+    )
 
     new_forms = bool(settings.LISTENING_ANSWER_NUMBER_FORMS_ENABLED)
     result = grader.grade_attempt(
@@ -2088,17 +2101,48 @@ async def submit_listening_test_attempt(
         )
         # Sealed 4-skill mock: grade + persist above (the admin's draft), but never
         # expose the score to the student until the sitting is released.
-        if _mock_sealed(attempt):
-            receipt = {"received": True, "sitting_id": attempt["sitting_id"], "sealed": True}
-            capture = mock_correction_service.capture_required_envelope(
-                "listening", submitted_attempt, result["per_question"], frozen_rows=explanation_rows,
-            )
-            if capture:
-                receipt.update(capture)
-            return receipt
+        if attempt.get("sitting_id"):
+            if is_sealed_val is None:
+                return {
+                    "attempt_id": attempt_id,
+                    "sitting_id": attempt["sitting_id"],
+                    "received": True,
+                    "sealed": True,
+                    "result_withheld": True,
+                    "performance_finalized": performance_finalized,
+                }
+            if is_sealed_val:
+                receipt = {"received": True, "sitting_id": attempt["sitting_id"], "sealed": True}
+                if policy_unavailable:
+                    receipt["result_withheld"] = True
+                    return receipt
+                capture = mock_correction_service.capture_required_envelope(
+                    "listening",
+                    submitted_attempt,
+                    result["per_question"],
+                    frozen_rows=explanation_rows,
+                    policy=prefetched_policy,
+                    skip_capture_lookup=True,
+                )
+                if capture:
+                    receipt.update(capture)
+                return receipt
+
+        if policy_unavailable:
+            return {
+                "attempt_id": attempt_id,
+                "received": True,
+                "result_withheld": True,
+                "performance_finalized": performance_finalized,
+            }
 
         capture = mock_correction_service.capture_required_envelope(
-            "listening", submitted_attempt, result["per_question"], frozen_rows=explanation_rows,
+            "listening",
+            submitted_attempt,
+            result["per_question"],
+            frozen_rows=explanation_rows,
+            policy=prefetched_policy,
+            skip_capture_lookup=True,
         )
         if capture:
             capture["performance_finalized"] = performance_finalized

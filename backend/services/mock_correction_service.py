@@ -392,13 +392,14 @@ def load_explanation_rows_with_retry(
     *,
     db=None,
     delays: tuple[float, ...] = (0.3, 1.0),
-    sleep=time.sleep,
+    sleep=None,
 ) -> list[dict]:
     """Read current explanation rows with fail-closed retry (Mục 1191 · D-1552).
 
     Runs synchronously inside a worker thread so retry sleeps never block the
     event loop. Raises ``CorrectionError`` if every attempt fails.
     """
+    sleeper = sleep or time.sleep
     last_exc: Exception | None = None
     total = 1 + len(delays)
     for idx in range(total):
@@ -413,9 +414,62 @@ def load_explanation_rows_with_retry(
                     "[mock-correction] explanation lookup failed (attempt %d/%d) skill=%s test=%s; retrying",
                     idx + 1, total, skill, test_id,
                 )
-                sleep(delays[idx])
+                sleeper(delays[idx])
     assert last_exc is not None
     raise last_exc
+
+
+def load_policy_with_retry(
+    skill: str,
+    attempt: dict,
+    *,
+    delays: tuple[float, ...] = (0.3, 1.0),
+    sleep=None,
+) -> dict | None:
+    """Read ``_effective_policy`` with retry before finalizing (Mục 1191 · D-1552).
+
+    Returns ``None`` if every attempt fails so the caller can still persist the
+    submission and return a withheld acknowledgement without leaking answers.
+    """
+    sleeper = sleep or time.sleep
+    total = 1 + len(delays)
+    for idx in range(total):
+        try:
+            return _effective_policy(skill, attempt)
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "[mock-correction] policy lookup failed (attempt %d/%d) skill=%s attempt=%s",
+                idx + 1, total, skill, attempt.get("id"),
+            )
+            if idx < len(delays):
+                sleeper(delays[idx])
+    return None
+
+
+def load_sealed_with_retry(
+    check_fn,
+    *,
+    attempt_id: Any = None,
+    delays: tuple[float, ...] = (0.3, 1.0),
+    sleep=None,
+) -> bool | None:
+    """Read sitting seal state with retry before finalizing (Mục 1191 · D-1552).
+
+    Returns ``None`` if every attempt fails so callers fail closed (withheld).
+    """
+    sleeper = sleep or time.sleep
+    total = 1 + len(delays)
+    for idx in range(total):
+        try:
+            return bool(check_fn())
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "[mock-correction] seal lookup failed (attempt %d/%d) attempt=%s",
+                idx + 1, total, attempt_id,
+            )
+            if idx < len(delays):
+                sleeper(delays[idx])
+    return None
 
 
 def _capture_row(skill: str, attempt_id: str) -> dict | None:
@@ -588,16 +642,18 @@ def capture_required_envelope(
     grading: Iterable[dict],
     *,
     frozen_rows: list[dict] | None = None,
+    policy: dict | None = None,
+    skip_capture_lookup: bool = False,
 ) -> dict | None:
     if not attempt.get("user_id"):
         return None
     rows = _current_explanation_rows(skill, attempt.get("test_id")) if frozen_rows is None else frozen_rows
     if not rows:
         return None
-    policy = _effective_policy(skill, attempt)
-    if (not policy.get("capture_required")
-            or (policy.get("mode") or "disabled") == "disabled"
-            or _capture_row(skill, attempt["id"])):
+    resolved_policy = _effective_policy(skill, attempt) if policy is None else policy
+    if (not resolved_policy.get("capture_required")
+            or (resolved_policy.get("mode") or "disabled") == "disabled"
+            or (not skip_capture_lookup and _capture_row(skill, attempt["id"]))):
         return None
     states = []
     for row in grading:

@@ -1858,6 +1858,23 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
     ]
     result = grader.grade_attempt(user_answers, answer_key, module=test_row.get("module") or "academic")
 
+    # Mục 1191 / D-1552: read seal state & explanation policy BEFORE the CAS
+    # finalize write (with retry) so a transient post-write read failure can
+    # never turn a committed submission into a 500 or leak unreleased answers.
+    sitting_id = attempt.get("sitting_id")
+    is_sealed_val: bool | None = False
+    if sitting_id:
+        from services import mock_exam_service
+        is_sealed_val = mock_correction_service.load_sealed_with_retry(
+            lambda: mock_exam_service.is_sealed(sitting_id),
+            attempt_id=attempt_id,
+        )
+    prefetched_policy: dict | None = None
+    policy_unavailable = False
+    if attempt.get("user_id") and explanation_rows:
+        prefetched_policy = mock_correction_service.load_policy_with_retry("reading", attempt)
+        policy_unavailable = prefetched_policy is None
+
     # Re-check the hard player deadline atomically with the final write. The
     # answer-key reads and grading above can straddle resume_expires_at even
     # though the admission check passed at request start.
@@ -1902,20 +1919,48 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
     # withheld until an admin releases results. We STILL grade + persist above
     # (that's the draft the admin reviews) — we just never expose the score to
     # the student here. The gate is server-side, not a hidden button.
-    sitting_id = attempt.get("sitting_id")
     if sitting_id:
-        from services import mock_exam_service
-        if mock_exam_service.is_sealed(sitting_id):
+        if is_sealed_val is None:
+            return {
+                "attempt_id": attempt_id,
+                "sitting_id": sitting_id,
+                "received": True,
+                "sealed": True,
+                "result_withheld": True,
+                "performance_finalized": performance_finalized,
+            }
+        if is_sealed_val:
             receipt = {"received": True, "sitting_id": sitting_id, "sealed": True}
+            if policy_unavailable:
+                receipt["result_withheld"] = True
+                return receipt
             capture = mock_correction_service.capture_required_envelope(
-                "reading", submitted_attempt, result["per_question"], frozen_rows=explanation_rows,
+                "reading",
+                submitted_attempt,
+                result["per_question"],
+                frozen_rows=explanation_rows,
+                policy=prefetched_policy,
+                skip_capture_lookup=True,
             )
             if capture:
                 receipt.update(capture)
             return receipt
 
+    if policy_unavailable:
+        return {
+            "attempt_id": attempt_id,
+            "received": True,
+            "result_withheld": True,
+            "performance_finalized": performance_finalized,
+        }
+
     capture = mock_correction_service.capture_required_envelope(
-        "reading", submitted_attempt, result["per_question"], frozen_rows=explanation_rows,
+        "reading",
+        submitted_attempt,
+        result["per_question"],
+        frozen_rows=explanation_rows,
+        policy=prefetched_policy,
+        skip_capture_lookup=True,
     )
     if capture:
         capture["performance_finalized"] = performance_finalized
