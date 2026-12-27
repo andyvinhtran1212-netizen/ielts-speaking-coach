@@ -79,6 +79,27 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## `/login` narrow G03 layout terminology update — 2026-12-23 (277 PR 2a + 511 · D-458, D-593, D-598)
+
+`277 PR 2a` intentionally replaced the two-column `.lx-pitch` aside (which displayed the six skill summary rows) with the narrow single-column G03 login card plus `PublicFooter` (with `SiteOperatorFooterSlot`, mocked as `() => null` in jsdom just like `login-activation-contact.test.tsx`, so `/login` now renders two `"Liên hệ"` links pointing to `/contact`: one in `main`'s `nav[aria-label="Hỗ trợ và khoá học"]` and one in `footer`'s `nav[aria-label="Chân trang"]`).
+
+| Updated test (`frontend/tests/react/vi-terminology-s077.test.tsx`) | What changed | Invariants preserved |
+|---|---|---|
+| `/login shows Vietnamese copy and "Mã kích hoạt" / "mã kích hoạt" without "Access Code"` | Retired the 5 assertions for the removed `.lx-pitch` skill tags (`Phản hồi bài viết`, `Đọc hiểu học thuật`, `Luyện nghe theo đoạn`, `Wiki & bài tập`, `Thẻ từ theo chủ đề`); scoped `"Liên hệ"` assertions to both `main` (`Hỗ trợ và khoá học`) and `contentinfo` (`Chân trang`) navs. | Activation dialog (`Kích hoạt tài khoản`), `"Mã kích hoạt"` / `"mã kích hoạt"`, empty/server alerts, no `"Đăng ký miễn phí"`, no `"Access Code"` variants or English skill tags (`Essay feedback`, `Comprehension`, `Audio drills`, `Wiki & exercises`, `Topic flashcards`), no `"Xem các khoá học"` when `AVER_PUBLIC_COMMERCE` is off, both `/contact` links verified. |
+| `K-D52-S059 shows "Xem các khoá học" on /login only when AVER_PUBLIC_COMMERCE is enabled` | Scoped `"Xem các khoá học"` and `"Liên hệ"` assertions to `main` (`Hỗ trợ và khoá học`) and verified `contentinfo` (`Chân trang`) `"Liên hệ"` as well. | `"Xem các khoá học"` -> `/courses` only when `AVER_PUBLIC_COMMERCE='1'`; both `/contact` links verified. |
+
+The source check "owns a public noindex route with the established login design language" of `frontend/tests/login-next-behavior.test.mjs` read the page and its stylesheet as text. It is retired (`TESTPOLICY-0057`): `frontend/tooling/verify-login-flow.mjs` now reads the live page at 1280 and 390 px (noindex, the "Đăng nhập" heading, one centred card 440 px wide or the screen less its margins, the footer below it) and the Google button under reduced motion.
+
+## `/login` activation-dialog `Đăng xuất` touch target & text-link replacement — 2026-12-26 (277 PR 2a · PC-J25 / UIA-OBS-LOGOUT-44)
+
+In `506eacdd6`, `frontend/tests/login-signout-touch-target.test.mjs` was deleted because it read the unused legacy stylesheet `frontend/public/css/login-next.css` (`.lx-dialog-signout`). The active Next.js `/login` route uses `styles.signoutButton` in `frontend/app/(public-auth)/login/login-v2.module.css:369-381`. All three invariants from the retired test are measured in a real browser, as `TESTPOLICY-0057` asks (behavior — revoke, session purge, and disabled while activation is in flight — stays covered in `frontend/tests/react/login-activation-sign-out.test.tsx`):
+
+| Retired invariant (`frontend/tests/login-signout-touch-target.test.mjs`, `.lx-dialog-signout`) | Replacement keeping the invariant on `login-v2.module.css` (`.signoutButton`) |
+|---|---|
+| `Đăng xuất in the activation dialog has a ≥44×44px touch target` (`min-height >= 44px`, `min-width >= 44px`, no fixed/max `height` cap) | `frontend/tooling/verify-login-flow.mjs`, check `Đăng xuất có vùng chạm ≥ 44×44px ở 1280 và 390`: the live bounding box is at least 44×44 at `1280×900` and `390×844`. |
+| `Đăng xuất stays a text-style secondary action` (`background: none`, `border: 0`, `text-decoration: underline`) | Same script, check `Đăng xuất là nút chữ gạch chân, không nền, không viền`: `getComputedStyle` of the live button. |
+| `no other rule overrides the sign-out target size` (no other selector containing `lx-dialog-signout` sets size properties) | Both checks above read the rendered button after every rule applied, so an override that shrinks or restyles it fails them. |
+
 ## Mục 1226 (D-1595) — Trả bài tự luận lớp mở lượt mới N+1 — 2026-12-27
 
 | Test file | Changed invariant | Covered by |
