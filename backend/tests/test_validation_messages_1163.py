@@ -213,3 +213,13 @@ def test_a_decimal_in_a_whole_number_field_and_a_missing_body():
     assert format_validation_message([
         {"type": "missing", "loc": ("body",), "msg": "Field required"},
     ]) == GENERIC_VALIDATION_MESSAGE
+
+
+def test_renamed_staff_field_labels_2345():
+    from services.validation_messages import format_validation_message
+
+    assert format_validation_message([{"type": "missing", "loc": ("body", "session_limit"), "msg": "Field required"}]) == "Còn thiếu: giới hạn lượt."
+    assert format_validation_message([{"type": "missing", "loc": ("body", "retake_size"), "msg": "Field required"}]) == "Còn thiếu: số câu kiểm tra lại."
+    assert format_validation_message([{"type": "missing", "loc": ("body", "pass_pct"), "msg": "Field required"}]) == "Còn thiếu: ngưỡng đạt (%)."
+    assert format_validation_message([{"type": "missing", "loc": ("body", "instructions"), "msg": "Field required"}]) == "Còn thiếu: dặn dò."
+    assert format_validation_message([{"type": "missing", "loc": ("body", "title"), "msg": "Field required"}]) == "Còn thiếu: tiêu đề."
