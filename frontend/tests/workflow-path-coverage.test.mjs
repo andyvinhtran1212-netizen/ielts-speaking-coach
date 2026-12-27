@@ -494,7 +494,7 @@ describe('backend-tests.yml — job nặng chỉ skip khi MỌI tệp là spec k
   });
 
   test('ca âm: PR chỉ sửa fixture/docs ngoài specs/ vẫn CHẠY test', () => {
-    for (const f of ['docs/grammar-quiz-banks/x.md', 'data/rubric/x.json',
+    for (const f of ['docs/khac/x.md', 'data/rubric/x.json',
       'data/rubric/cambridge_speaking_descriptors.json', 'data/course_pronunciation/x.json',
       'AGENTS.md', 'commission/x.md', 'source_material/x.txt', '.github/workflows/x.yml']) {
       assert.ok(prRuns([f]), `${f} phải chạy test`);
@@ -503,8 +503,7 @@ describe('backend-tests.yml — job nặng chỉ skip khi MỌI tệp là spec k
 
   test('ca âm: tệp spec mà test đọc vẫn CHẠY test', () => {
     for (const f of ['specs/_meta/x', 'specs/_meta/constitution.md', 'specs/_templates/plan.md',
-      'specs/README.md', 'specs/0019-grammar-audit-remediation/source-scope.json',
-      'specs/0032-admin-aal2-staff-guard/rollout.md']) {
+      'specs/README.md', 'specs/0032-admin-aal2-staff-guard/rollout.md']) {
       assert.ok(prRuns([f]), `${f} phải chạy test`);
     }
   });
@@ -514,14 +513,14 @@ describe('backend-tests.yml — job nặng chỉ skip khi MỌI tệp là spec k
     // Đường dẫn bịa (không có thật) để bộ dò phụ thuộc không tính chúng.
     assert.equal(prRuns(['specs/0040-foo/spec.md', 'specs/0040-foo/verification.md',
       'specs/0041-bar/README.md', 'specs/0041-bar/data.json']), false);
-    assert.equal(prRuns(['specs/0040-foo/spec.md', 'docs/grammar-quiz-banks/x.md']), true,
+    assert.equal(prRuns(['specs/0040-foo/spec.md', 'docs/khac/x.md']), true,
       'một tệp ngoài specs/ là đủ để chạy');
     assert.equal(prRuns(['specs/0040-foo/spec.md', 'specs/_meta/constitution.md']), true);
   });
 
   test('mọi tệp specs/ mà test đọc đều nằm ngoài vùng skip', () => {
     const named = specPathsNamedByTests();
-    assert.ok(named.has('specs/0019-grammar-audit-remediation/source-scope.json'),
+    assert.ok(named.has('specs/0032-admin-aal2-staff-guard/rollout.md'),
       'bộ dò không thấy cả ca đã biết — bộ dò hỏng?');
     // Đường dựng từ hằng: validate_specs.py đọc `specs / relative` cho từng mục
     // REQUIRED_FOUNDATION_FILES, và test_validate_specs.py chép chúng từ repo thật.
