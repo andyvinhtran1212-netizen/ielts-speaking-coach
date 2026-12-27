@@ -173,5 +173,25 @@
     "label": "Không thấy ai gọi",
     "refs": [],
     "note": "đã đọc tay: `admin-writing-navigation-model.mjs:102` là URL trang Next, không phải API DELETE"
+  },
+  "GET /api/library/media/{shelf}/{key}/{asset}": {
+    "label": "Đang dùng",
+    "refs": ["frontend/app/(public-library)/library/writing-samples/[slug]/page.tsx:294", "frontend/app/(public-library)/library/speaking/[slug]/page.tsx:63"],
+    "note": "đã đọc tay: máy chủ ghép đường dẫn ở `library_media.media_path`, trang Thư viện tải ảnh và tiếng bằng đường đó"
+  },
+  "POST /admin/courses": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: `admin-courses-api.ts` chỉ gọi GET; các dòng khác là địa chỉ trang"
+  },
+  "PATCH /admin/courses/{course_id}": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: trang sửa khoá gọi `/admin/course-products/{id}`; các dòng khác là địa chỉ trang"
+  },
+  "POST /api/flashcards/stacks/{stack_id}/cards": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: hai trang học thẻ chỉ gọi GET"
   }
 }

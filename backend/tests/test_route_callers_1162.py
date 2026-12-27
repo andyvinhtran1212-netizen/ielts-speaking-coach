@@ -164,3 +164,21 @@ def test_route_callers_40_active_seeded_unused_seeded_dynamic_and_determinism(tm
         if by_key.get((m, p), {}).get("label") != want
     ]
     assert bad_29 == [], f"1162-tra-lai.md regression mismatches: {bad_29}"
+
+    # Second review: a Set's `.delete(key);` above the path was read as the HTTP
+    # method, media served through a backend-built path was filed under scripts,
+    # and page addresses or a GET were taken as proof of a write.
+    second_review = [
+        ("PATCH", "/api/library/me/marks/{shelf}/{kind}", rc.LABEL_ACTIVE),
+        ("DELETE", "/api/library/me/marks/{shelf}/{kind}", rc.LABEL_ACTIVE),
+        ("GET", "/api/library/media/{shelf}/{key}/{asset}", rc.LABEL_ACTIVE),
+        ("POST", "/admin/courses", rc.LABEL_UNUSED),
+        ("PATCH", "/admin/courses/{course_id}", rc.LABEL_UNUSED),
+        ("POST", "/api/flashcards/stacks/{stack_id}/cards", rc.LABEL_UNUSED),
+    ]
+    bad_second = [
+        (m, p, want, by_key.get((m, p), {}).get("label"))
+        for m, p, want in second_review
+        if by_key.get((m, p), {}).get("label") != want
+    ]
+    assert bad_second == [], f"second review mismatches: {bad_second}"

@@ -847,7 +847,11 @@ def _scan_files_for_routes(
             )
             # Check previous 1 line too when method call wraps across lines (e.g. `window.api.get(\n  '/path'\n)`).
             prev_line = lines[ln - 2] if ln >= 2 else ""
-            method_hint = _detect_method_hint(scan_line) or _detect_method_hint(prev_line)
+            # Only a call left open on the previous line counts: `next.delete(key);` on a Set
+            # is a finished statement and says nothing about the path below it.
+            method_hint = _detect_method_hint(scan_line)
+            if not method_hint and prev_line.rstrip().endswith(("(", ",", "?", ":", "=>")):
+                method_hint = _detect_method_hint(prev_line)
 
             # Expand calls to suffix-wrapper helpers (e.g. `leaseRequest(id, '/renew', ...)`)
             for sh_name, (sh_base, sh_method) in suffix_helpers.items():
