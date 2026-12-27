@@ -1,4 +1,4 @@
-"""Mục 1258 · D-1644 — COMBO-EXAM-SERVER-MATRIX-1 (Đợt 1: K1–K8 + K10 sequential, Choose TWO).
+"""Mục 1258 · D-1644 — COMBO-EXAM-SERVER-MATRIX-1 (Đợt 1 + Đợt 2: K1–K13 sequential & retake, Choose TWO).
 
 Runs real FastAPI routes (TestClient) over an in-memory FakeSupabase with strict
 RPC enforcement: ONLY the 3 Postgres functions permitted by 1258.md
@@ -6,8 +6,9 @@ RPC enforcement: ONLY the 3 Postgres functions permitted by 1258.md
 are stubbed at row-return level; any other RPC raises AssertionError.
 All papers, prompts, students, and essays are invented; 0 real AI / DB / network.
 
-Default (CI) runs K1, K4, K6, K8, K10 × (full, absent_first) + Choose TWO (<60s).
-Full Đợt 1 manual run: `AVER_1258_FULL=1 pytest -q tests/test_combo_exam_server_matrix_1258.py`.
+Default (CI) runs K1, K4, K6, K8, K10 sequential × (full, absent_first) + Choose TWO (<60s).
+Full manual run (Đợt 1 + Đợt 2):
+  `AVER_1258_FULL=1 pytest -q tests/test_combo_exam_server_matrix_1258.py`
 
 ══ BẢNG LUẬT (ĐIỀU 2 & ĐIỀU 3) ════════════════════════════════════════════════
 | Quy tắc | Nguồn / hàm giữ luật |
@@ -21,6 +22,8 @@ Full Đợt 1 manual run: `AVER_1258_FULL=1 pytest -q tests/test_combo_exam_serv
 | Thiếu band ở bất kỳ kỹ năng nào thì `overall` phải là `None` | `mock_review_workflow.save_final_bands` (`test_mock_custom_combo_1235.py:122`) |
 | Kỳ chỉ 1 phần đã thu xong từ chối thí sinh vào muộn bằng HTTP 403 | `mock_exam_service.create_sitting` (`:1354`) |
 | Học viên vắng phần đầu (chưa có `attempt_id`) để trống band kỹ năng vắng khi chốt band | Lỗi trên `3d5e2e235` — `mock_review_workflow._unconvertible_skills` (`:175–186`) trả 400 (xem `docs/goi-combo-may-chu-bang.md`) |
+| Speaking chỉ áp dụng ở `sequential` khi có `speaking_topic_set`; `retake` bỏ qua Speaking | `mock_exam_service.py:954`, `_clean_skills` (`mock_exam_assignment_service.py`) |
+| Gán kỹ năng L/R không có đề ở `retake` bị từ chối HTTP 400; `writing` luôn được `servable_skills` chấp nhận | `mock_exam_assignment_service.py:68–84, :114` |
 | Ba chỗ đòi đúng 40 câu ở phần lời giải (`mock_correction_service.py:480, :973`, `exam_content_service.py:270`) | Chưa có luật |
 | Xuất dữ liệu tài khoản giấu kết quả khi lượt thi đang `sealed`, trả đủ sau khi công bố | `account_export._partition_sealed_mock` (`:554`) |
 | `roster` trả `writing_labels` và `writing_pending` | Chưa có trên `3d5e2e235` — chờ mục 1241, 1248 |
@@ -31,7 +34,7 @@ from __future__ import annotations
 
 import os
 from contextlib import ExitStack
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -86,12 +89,20 @@ def _words(n: int) -> str:
     return " ".join(f"w{i}" for i in range(n))
 
 
-def _seed_papers(fake: _StrictMatrixFakeSupabase, *, listening=None, reading=None, writing=(None, None)) -> dict:
+def _seed_papers(
+    fake: _StrictMatrixFakeSupabase,
+    *,
+    listening=None,
+    reading=None,
+    writing=(None, None),
+    speaking: bool = False,
+) -> dict:
     payload: dict = {
         "listening_test_id": None,
         "reading_test_id": None,
         "writing_task1_prompt_id": None,
         "writing_task2_prompt_id": None,
+        "speaking_topic_set": {"part1": ["Invented topic"]} if speaking else {},
         "total_minutes": 120,
         "reading_minutes": 60,
         "writing_minutes": 60,
@@ -197,7 +208,7 @@ def _build_app() -> FastAPI:
     return app
 
 
-ALL_DOT1_COMBOS = {
+ALL_COMBOS = {
     "K1":  dict(listening=("full", 40), reading=("full", 40), writing=("task1_academic", "task2")),
     "K2":  dict(listening=("mini", 10), reading=("full", 40), writing=("task1_academic", "task2")),
     "K3":  dict(listening=("full", 40), reading=("mini", 13), writing=("task1_academic", "task2")),
@@ -206,34 +217,54 @@ ALL_DOT1_COMBOS = {
     "K6":  dict(writing=("task1_academic", "task1_general")),
     "K7":  dict(writing=("task2", "task1_academic")),
     "K8":  dict(listening=("mini", 10), reading=("mini", 13), writing=(None, "task2")),
+    "K9":  dict(reading=("mini", 13), writing=("task1_academic", None)),
     "K10": dict(listening=("full", 40), reading=("full", 40), writing=(None, None)),
+    "K11": dict(writing=("task1_academic", "task2")),
+    "K12": dict(writing=("task1_general", None)),
+    "K13": dict(listening=("full", 40), reading=("full", 40), writing=("task1_academic", "task2"), speaking=True),
 }
 CI_COMBOS = ("K1", "K4", "K6", "K8", "K10")
 CI_STUDENTS = ("full", "absent_first")
-FULL_STUDENTS = ("full", "absent_first", "blank_last_writing", "retest_flagged")
+BASE_STUDENTS = ("full", "absent_first", "blank_last_writing", "retest_flagged")
 
 _IS_FULL = os.environ.get("AVER_1258_FULL") == "1"
-_SELECTED_COMBOS = list(ALL_DOT1_COMBOS.keys()) if _IS_FULL else list(CI_COMBOS)
-_SELECTED_STUDENTS = FULL_STUDENTS if _IS_FULL else CI_STUDENTS
-_MATRIX_PARAMS = [
-    pytest.param(cid, skey, id=f"{cid}-sequential-{skey}")
-    for cid in _SELECTED_COMBOS
-    for skey in _SELECTED_STUDENTS
-]
 
 
-@pytest.mark.parametrize("combo_id,student_kind", _MATRIX_PARAMS)
-def test_sequential_combo_matrix_1258(combo_id: str, student_kind: str):
-    """End-to-end 10-stage API matrix for Đợt 1 sequential combos.
+def _build_params():
+    if not _IS_FULL:
+        return [
+            pytest.param(cid, "sequential", skey, id=f"{cid}-sequential-{skey}")
+            for cid in CI_COMBOS
+            for skey in CI_STUDENTS
+        ]
+    params = []
+    for cid in ALL_COMBOS:
+        for skey in BASE_STUDENTS:
+            params.append(pytest.param(cid, "sequential", skey, id=f"{cid}-sequential-{skey}"))
+    for cid in ALL_COMBOS:
+        sks = list(BASE_STUDENTS)
+        if cid in ("K1", "K8"):
+            sks.append("retake_missing_one")
+        for skey in sks:
+            params.append(pytest.param(cid, "retake", skey, id=f"{cid}-retake-{skey}"))
+    return params
+
+
+_MATRIX_PARAMS = _build_params()
+
+
+@pytest.mark.parametrize("combo_id,exam_mode,student_kind", _MATRIX_PARAMS)
+def test_combo_matrix_1258(combo_id: str, exam_mode: str, student_kind: str):
+    """End-to-end 10-stage API matrix for sequential & retake combos.
 
     Known gaps on base SHA 3d5e2e235 are recorded in docs/goi-combo-may-chu-bang.md
     (no xfail / no red assertions committed):
-    - `absent_first` on multi-section exams (K1/K2/K3/K8/K10): missing first skill
-      triggers HTTP 400 in `save_final_bands` (`mock_review_workflow.py:175–186`).
-      Stages 1–6 and sealed export (Stage 10) are asserted here without locking in
-      the bug.
+    - `absent_first` on exams with Listening/Reading (`sequential` or `retake`):
+      missing attempt triggers HTTP 400 in `save_final_bands`
+      (`mock_review_workflow.py:175–186`). Stages 1–6 and sealed export
+      (Stage 10) are asserted here without locking in the bug.
     """
-    parts = ALL_DOT1_COMBOS[combo_id]
+    parts = ALL_COMBOS[combo_id]
     fake = _StrictMatrixFakeSupabase()
     admin_id = str(uuid4())
     uid = str(uuid4())
@@ -261,10 +292,15 @@ def test_sequential_combo_matrix_1258(combo_id: str, student_kind: str):
             queued.append((str(eid), f"job-{str(eid)[:6]}"))
         return {"queued": queued, "short": [], "skipped": [], "failed": []}
 
-    expected_sections = [
+    lrw_sections = [
         s for s in ("listening", "reading", "writing")
         if parts.get(s) and parts.get(s) != (None, None)
     ]
+    has_speaking = bool(parts.get("speaking")) and exam_mode == "sequential"
+    assigned_skills = list(lrw_sections)
+    if exam_mode == "retake" and student_kind == "retake_missing_one":
+        assigned_skills = [s for s in lrw_sections if s != lrw_sections[0]]
+    expected_skills = [*assigned_skills, *(["speaking"] if has_speaking else [])]
     writing_cfg = parts.get("writing") or (None, None)
     expected_writing_slots = [f"task{i}" for i, tt in enumerate(writing_cfg, 1) if tt]
     expected_labels = svc._writing_labels({
@@ -274,12 +310,15 @@ def test_sequential_combo_matrix_1258(combo_id: str, student_kind: str):
     expected_w_labels = [expected_labels[slot] for slot in expected_writing_slots]
 
     with ExitStack() as stack:
-        stack.enter_context(patch("services.mock_exam_service.supabase_admin", fake))
-        stack.enter_context(patch("services.mock_review_workflow.supabase_admin", fake))
-        stack.enter_context(patch("services.essay_service.supabase_admin", fake))
-        stack.enter_context(patch("services.mock_exam_assignment_service.supabase_admin", fake))
-        stack.enter_context(patch("services.runtime_flags.supabase_admin", fake))
-        stack.enter_context(patch("services.writing_assignment_status_sync.supabase_admin", fake))
+        for mod in (
+            "mock_exam_service",
+            "mock_review_workflow",
+            "essay_service",
+            "mock_exam_assignment_service",
+            "runtime_flags",
+            "writing_assignment_status_sync",
+        ):
+            stack.enter_context(patch(f"services.{mod}.supabase_admin", fake))
         stack.enter_context(patch("routers.admin_mock_exams.require_admin", _fake_admin))
         stack.enter_context(patch("routers.admin_mock_reviews.require_admin", _fake_admin))
         stack.enter_context(patch("routers.mock_exams.get_supabase_user", _fake_user))
@@ -287,16 +326,13 @@ def test_sequential_combo_matrix_1258(combo_id: str, student_kind: str):
         stack.enter_context(patch("services.essay_service._bg_grade_essay", _fake_bg_grade))
         stack.enter_context(patch("services.mock_exam_service.wait_for_collection_flush", lambda *_a, **_kw: []))
         stack.enter_context(patch("routers.mock_exams.review_wf.supabase_admin", fake))
-        client = TestClient(
-            _build_app(),
-            raise_server_exceptions=True,
-        )
+        client = TestClient(_build_app(), raise_server_exceptions=True)
 
-        # Stage 1: Create (draft), publish, open
+        # Stage 1: Create (draft) & publish
         paper_payload = _seed_papers(fake, **parts)
-        code = f"MOCK-{combo_id}-{student_kind[:3].upper()}"
+        code = f"MOCK-{combo_id}-{exam_mode[:3].upper()}-{student_kind[:3].upper()}"
         r_create = client.post("/admin/mock-exams", json={
-            "code": code, "title": f"Test {combo_id}", "exam_mode": "sequential",
+            "code": code, "title": f"Test {combo_id} {exam_mode}", "exam_mode": exam_mode,
             **paper_payload,
         })
         assert r_create.status_code == 200, r_create.text
@@ -304,83 +340,139 @@ def test_sequential_combo_matrix_1258(combo_id: str, student_kind: str):
         exam_id = exam["id"]
         assert exam["status"] == "draft"
         assert client.patch(f"/admin/mock-exams/{exam_id}", json={"status": "published"}).status_code == 200
-        assert client.post(f"/admin/mock-exams/{exam_id}/open", json={"is_open": True}).status_code == 200
 
-        # Stage 2: Pre-enter (unless absent_first)
-        fake.seed("users", {"id": uid, "display_name": f"{combo_id}-{student_kind}", "email": f"{student_kind}@fake.test"})
+        fake.seed("users", {"id": uid, "display_name": f"{combo_id}-{exam_mode}-{student_kind}", "email": f"{student_kind}@fake.test"})
         fake.seed("students", {"id": str(uuid4()), "user_id": uid})
         sitting_id: str | None = None
-        if student_kind != "absent_first":
+
+        if exam_mode == "sequential":
+            assert client.post(f"/admin/mock-exams/{exam_id}/open", json={"is_open": True}).status_code == 200
+            if student_kind != "absent_first":
+                current_user = {"id": uid, "role": "student", "email": f"{student_kind}@fake.test"}
+                r_sit = client.post(f"/api/mock-exams/{code}/sittings")
+                assert r_sit.status_code == 200, r_sit.text
+                sitting_id = r_sit.json()["id"]
+
+            opened_sections: list[str] = []
+            prev_section = "not_started"
+            for _ in range(4):
+                current_user = {"id": admin_id, "role": "admin", "email": "admin@fake.test"}
+                r_adv = client.post(f"/admin/mock-exams/{exam_id}/advance", json={"from_section": prev_section})
+                assert r_adv.status_code == 200, r_adv.text
+                cur_sec = r_adv.json()["active_section"]
+                if cur_sec == "done":
+                    break
+                opened_sections.append(cur_sec)
+                _expire_section(fake, exam_id, cur_sec)
+
+                if sitting_id is not None:
+                    current_user = {"id": uid, "role": "student", "email": f"{student_kind}@fake.test"}
+                    if cur_sec in ("listening", "reading"):
+                        total = parts[cur_sec][1]
+                        correct = min(32 if cur_sec == "listening" else 30, total) if total == 40 else max(1, total - 2)
+                        aid, _ = _grade_domain_attempt(fake, cur_sec, paper_payload[f"{cur_sec}_test_id"], uid, sitting_id, correct)
+                        assert client.post(
+                            f"/api/mock-exams/sittings/{sitting_id}/attach",
+                            json={"section": cur_sec, "attempt_id": aid},
+                        ).status_code == 200
+                        assert client.post(f"/api/mock-exams/sittings/{sitting_id}/sections/{cur_sec}/submit", json={}).status_code == 200
+                    elif cur_sec == "writing":
+                        t1_text = _words(260 if writing_cfg[0] == "task2" else 160) if writing_cfg[0] else ""
+                        t2_text = _words(160 if (writing_cfg[1] and writing_cfg[1].startswith("task1")) else 260) if writing_cfg[1] else ""
+                        if student_kind == "blank_last_writing" and expected_writing_slots:
+                            if expected_writing_slots[-1] == "task2":
+                                t2_text = ""
+                            else:
+                                t1_text = ""
+                        assert client.post(
+                            f"/api/mock-exams/sittings/{sitting_id}/writing",
+                            json={"task1_text": t1_text, "task2_text": t2_text},
+                        ).status_code == 200
+                        assert client.post(
+                            f"/api/mock-exams/sittings/{sitting_id}/sections/writing/submit",
+                            json={"task1_text": t1_text, "task2_text": t2_text},
+                        ).status_code == 200
+
+                current_user = {"id": admin_id, "role": "admin", "email": "admin@fake.test"}
+                assert client.post(f"/admin/mock-exams/{exam_id}/collect", params={"from_section": cur_sec}).status_code == 202
+
+                if student_kind == "absent_first" and len(opened_sections) == 1:
+                    current_user = {"id": uid, "role": "student", "email": f"{student_kind}@fake.test"}
+                    r_late = client.post(f"/api/mock-exams/{code}/sittings")
+                    if len(lrw_sections) == 1:
+                        # Single-section exam already finished → expected 403 per mock_exam_service.py:1354.
+                        assert r_late.status_code == 403
+                        assert opened_sections == lrw_sections
+                        return
+                    assert r_late.status_code == 200, r_late.text
+                    sitting_id = r_late.json()["id"]
+                prev_section = cur_sec
+
+            assert opened_sections == lrw_sections
+            if has_speaking and sitting_id is not None:
+                current_user = {"id": uid, "role": "student", "email": f"{student_kind}@fake.test"}
+                sp_id = str(uuid4())
+                fake.seed("sessions", {"id": sp_id, "user_id": uid, "sitting_id": sitting_id, "status": "completed"})
+                fake.seed("responses", {"id": str(uuid4()), "session_id": sp_id})
+                r_sp = client.post(f"/api/mock-exams/sittings/{sitting_id}/speaking", json={"session_ids": [sp_id]})
+                assert r_sp.status_code == 200, r_sp.text
+        else:
+            # Retake: assign window, self-start/submit or expire via reaper.
+            now = datetime.now(timezone.utc)
+            r_as = client.post(f"/admin/mock-exams/{exam_id}/assignments", json={
+                "assignments": [{
+                    "user_id": uid,
+                    "skills": assigned_skills,
+                    "open_from": (now - timedelta(hours=1)).isoformat(),
+                    "open_until": (now + timedelta(hours=2)).isoformat(),
+                }],
+            })
+            assert r_as.status_code == 200, r_as.text
             current_user = {"id": uid, "role": "student", "email": f"{student_kind}@fake.test"}
             r_sit = client.post(f"/api/mock-exams/{code}/sittings")
             assert r_sit.status_code == 200, r_sit.text
             sitting_id = r_sit.json()["id"]
 
-        # Stages 3 & 4: Advance, submit, collect
-        opened_sections: list[str] = []
-        prev_section = "not_started"
-        for _ in range(4):
-            current_user = {"id": admin_id, "role": "admin", "email": "admin@fake.test"}
-            r_adv = client.post(f"/admin/mock-exams/{exam_id}/advance", json={"from_section": prev_section})
-            assert r_adv.status_code == 200, r_adv.text
-            cur_sec = r_adv.json()["active_section"]
-            if cur_sec == "done":
-                break
-            opened_sections.append(cur_sec)
-            _expire_section(fake, exam_id, cur_sec)
+            if student_kind == "absent_first":
+                past = (now - timedelta(hours=2)).isoformat()
+                fake.table("mock_exam_sittings").update({"retake_open_until": past}).eq("id", sitting_id).execute()
+                fake.table("mock_exam_assignments").update({"open_until": past}).eq("exam_id", exam_id).execute()
+                svc.reap_expired_retake_sittings(grace_seconds=0)
+            else:
+                for sec in assigned_skills:
+                    assert client.post(f"/api/mock-exams/sittings/{sitting_id}/sections/{sec}/start").status_code == 200
+                    if sec in ("listening", "reading"):
+                        total = parts[sec][1]
+                        correct = min(32 if sec == "listening" else 30, total) if total == 40 else max(1, total - 2)
+                        aid, _ = _grade_domain_attempt(fake, sec, paper_payload[f"{sec}_test_id"], uid, sitting_id, correct)
+                        assert client.post(
+                            f"/api/mock-exams/sittings/{sitting_id}/attach",
+                            json={"section": sec, "attempt_id": aid},
+                        ).status_code == 200
+                        assert client.post(f"/api/mock-exams/sittings/{sitting_id}/sections/{sec}/submit", json={}).status_code == 200
+                    elif sec == "writing":
+                        t1_text = _words(260 if writing_cfg[0] == "task2" else 160) if writing_cfg[0] else ""
+                        t2_text = _words(160 if (writing_cfg[1] and writing_cfg[1].startswith("task1")) else 260) if writing_cfg[1] else ""
+                        if student_kind == "blank_last_writing" and expected_writing_slots:
+                            if expected_writing_slots[-1] == "task2":
+                                t2_text = ""
+                            else:
+                                t1_text = ""
+                        assert client.post(
+                            f"/api/mock-exams/sittings/{sitting_id}/writing",
+                            json={"task1_text": t1_text, "task2_text": t2_text},
+                        ).status_code == 200
+                        assert client.post(
+                            f"/api/mock-exams/sittings/{sitting_id}/sections/writing/submit",
+                            json={"task1_text": t1_text, "task2_text": t2_text},
+                        ).status_code == 200
 
-            if sitting_id is not None:
-                current_user = {"id": uid, "role": "student", "email": f"{student_kind}@fake.test"}
-                if cur_sec in ("listening", "reading"):
-                    total = parts[cur_sec][1]
-                    correct = min(32 if cur_sec == "listening" else 30, total) if total == 40 else max(1, total - 2)
-                    aid, _ = _grade_domain_attempt(fake, cur_sec, paper_payload[f"{cur_sec}_test_id"], uid, sitting_id, correct)
-                    assert client.post(
-                        f"/api/mock-exams/sittings/{sitting_id}/attach",
-                        json={"section": cur_sec, "attempt_id": aid},
-                    ).status_code == 200
-                    assert client.post(f"/api/mock-exams/sittings/{sitting_id}/sections/{cur_sec}/submit", json={}).status_code == 200
-                elif cur_sec == "writing":
-                    t1_text = _words(260 if writing_cfg[0] == "task2" else 160) if writing_cfg[0] else ""
-                    t2_text = _words(160 if (writing_cfg[1] and writing_cfg[1].startswith("task1")) else 260) if writing_cfg[1] else ""
-                    if student_kind == "blank_last_writing" and expected_writing_slots:
-                        if expected_writing_slots[-1] == "task2":
-                            t2_text = ""
-                        else:
-                            t1_text = ""
-                    assert client.post(
-                        f"/api/mock-exams/sittings/{sitting_id}/writing",
-                        json={"task1_text": t1_text, "task2_text": t2_text},
-                    ).status_code == 200
-                    assert client.post(
-                        f"/api/mock-exams/sittings/{sitting_id}/sections/writing/submit",
-                        json={"task1_text": t1_text, "task2_text": t2_text},
-                    ).status_code == 200
-
-            current_user = {"id": admin_id, "role": "admin", "email": "admin@fake.test"}
-            r_col = client.post(f"/admin/mock-exams/{exam_id}/collect", params={"from_section": cur_sec})
-            assert r_col.status_code == 202, r_col.text
-
-            if student_kind == "absent_first" and len(opened_sections) == 1:
-                current_user = {"id": uid, "role": "student", "email": f"{student_kind}@fake.test"}
-                r_late = client.post(f"/api/mock-exams/{code}/sittings")
-                if len(expected_sections) == 1:
-                    # Single-section exam already finished → expected 403 per mock_exam_service.py:1354.
-                    assert r_late.status_code == 403
-                    assert opened_sections == expected_sections
-                    return
-                assert r_late.status_code == 200, r_late.text
-                sitting_id = r_late.json()["id"]
-            prev_section = cur_sec
-
-        assert opened_sections == expected_sections
         assert sitting_id is not None
-
         current_user = {"id": admin_id, "role": "admin", "email": "admin@fake.test"}
         assert client.get(f"/admin/mock-exams/{exam_id}/section-progress").status_code == 200
 
         # Stage 5: bulk-grade (fake AI) + admin review of promoted essays
-        if "writing" in expected_sections:
+        if "writing" in assigned_skills:
             r_bg = client.post(f"/admin/mock-exams/{exam_id}/writing/bulk-grade", json={"sitting_ids": [sitting_id]})
             assert r_bg.status_code in (200, 202), r_bg.text
             for essay in fake.rows("writing_essays"):
@@ -393,17 +485,17 @@ def test_sequential_combo_matrix_1258(combo_id: str, student_kind: str):
         r_ros = client.get(f"/admin/mock-exams/{exam_id}/roster")
         assert r_ros.status_code == 200, r_ros.text
         [roster_row] = r_ros.json()["roster"]
-        assert [s for s in ("listening", "reading", "writing") if s in roster_row["retest_skills"]] == expected_sections
+        assert sorted(roster_row["retest_skills"]) == sorted(expected_skills)
         review_id = roster_row["review_id"]
         assert review_id is not None
         r_det = client.get(f"/admin/mock-reviews/{review_id}")
         assert r_det.status_code == 200, r_det.text
-        assert r_det.json()["required_skills"] == expected_sections
+        assert sorted(r_det.json()["required_skills"]) == sorted(expected_skills)
 
         if student_kind == "retest_flagged":
             r_rf = client.post(
                 f"/admin/mock-exams/sittings/{sitting_id}/retest-flags",
-                json={"retest_flags": {expected_sections[0]: True}},
+                json={"retest_flags": {expected_skills[0]: True}},
             )
             assert r_rf.status_code == 200, r_rf.text
 
@@ -421,23 +513,31 @@ def test_sequential_combo_matrix_1258(combo_id: str, student_kind: str):
         assert sealed_export["listening_test_attempts.user_id"] == []
         assert sealed_export["writing_essays.user_id"] == []
 
-        # Stop here for absent_first on multi-section exams (documented as Lỗi in docs/goi-combo-may-chu-bang.md).
-        if student_kind == "absent_first":
+        # Stop here for absent_first when L/R is required (documented as Lỗi in docs/goi-combo-may-chu-bang.md).
+        if student_kind == "absent_first" and any(s in ("listening", "reading") for s in expected_skills):
             return
 
-        # Stages 7 & 8: claim, save final bands, release
+        # Stages 7 & 8: claim, speaking assessment (K13 seq), save final bands, release
         assert client.post(f"/admin/mock-reviews/{review_id}/claim").status_code == 200
+        if has_speaking:
+            assert client.post(
+                f"/admin/mock-reviews/{review_id}/speaking-assessment",
+                json={"bands": {"fc": 6.5, "lr": 6.5, "gra": 6.5, "p": 6.5}, "intro": "ok", "sections": []},
+            ).status_code == 200
+
         bands: dict[str, float | None] = {}
         sit_row = svc.get_sitting(sitting_id)
         for sk in ("listening", "reading"):
-            if sk in expected_sections:
-                bands[sk] = 6.5 if parts[sk][1] == 40 else None
-        if "writing" in expected_sections:
+            if sk in expected_skills:
+                bands[sk] = 6.5 if (parts[sk][1] == 40 and sit_row.get(f"{sk}_attempt_id")) else None
+        if "writing" in expected_skills:
             all_full = all(
-                parts[sk][1] == 40 for sk in ("listening", "reading") if sk in expected_sections
+                parts[sk][1] == 40 for sk in ("listening", "reading") if sk in expected_skills
             )
             has_essay = bool(sit_row.get("essay_task1_id") or sit_row.get("essay_task2_id"))
             bands["writing"] = 6.0 if (has_essay and all_full) else None
+        if "speaking" in expected_skills:
+            bands["speaking"] = 6.5 if sit_row.get("speaking_session_ids") else None
 
         r_fb = client.post(f"/admin/mock-reviews/{review_id}/final-bands", json={"final_bands": bands})
         assert r_fb.status_code == 200, r_fb.text
@@ -452,10 +552,13 @@ def test_sequential_combo_matrix_1258(combo_id: str, student_kind: str):
         r_res = client.get(f"/api/mock-exams/sittings/{sitting_id}/result")
         assert r_res.status_code == 200, r_res.text
         res = r_res.json()
-        assert res["sitting_skills"] == expected_sections
-        assert [t["label"] for t in res["writing_tasks"]] == expected_w_labels
-        if student_kind == "blank_last_writing" and expected_writing_slots:
-            assert res["writing_tasks"][-1]["state"] == "missing"
+        assert sorted(res["sitting_skills"]) == sorted(expected_skills)
+        if "writing" in expected_skills:
+            assert [t["label"] for t in res["writing_tasks"]] == expected_w_labels
+            if student_kind == "blank_last_writing" and expected_writing_slots:
+                assert res["writing_tasks"][-1]["state"] == "missing"
+        else:
+            assert res["writing_tasks"] == []
         for lr in res["lr_skills"]:
             sk = lr["skill"]
             if sk in ("listening", "reading") and parts[sk][1] != 40:
@@ -477,6 +580,55 @@ def test_sequential_combo_matrix_1258(combo_id: str, student_kind: str):
         }
         account_export._partition_sealed_mock(unsealed_export, [])
         assert len(unsealed_export["mock_exam_reviews.sitting_id"]) == 1
+
+
+@pytest.mark.skipif(not _IS_FULL, reason="Retake assignment matrix runs under AVER_1258_FULL=1")
+def test_retake_assignment_skill_rules_1258():
+    """Verify retake skill-assignment rules (mock_exam_assignment_service.py:68–84, :114)."""
+    fake = _StrictMatrixFakeSupabase()
+    admin_id, uid = str(uuid4()), str(uuid4())
+    cur = {"id": admin_id, "role": "admin", "email": "a@fake.test"}
+
+    async def _fa(_auth=None):
+        return cur
+
+    now = datetime.now(timezone.utc)
+    win = {"open_from": (now - timedelta(hours=1)).isoformat(), "open_until": (now + timedelta(hours=1)).isoformat()}
+
+    with ExitStack() as st:
+        for mod in ("mock_exam_service", "mock_review_workflow", "essay_service", "mock_exam_assignment_service", "runtime_flags"):
+            st.enter_context(patch(f"services.{mod}.supabase_admin", fake))
+        st.enter_context(patch("routers.admin_mock_exams.require_admin", _fa))
+        client = TestClient(_build_app(), raise_server_exceptions=True)
+
+        # K4 (Writing-only): assigning Listening is refused with 400.
+        k4_id = client.post("/admin/mock-exams", json={
+            "code": "RULE-K4", "title": "K4", "exam_mode": "retake",
+            **_seed_papers(fake, **ALL_COMBOS["K4"]),
+        }).json()["id"]
+        assert client.post(f"/admin/mock-exams/{k4_id}/assignments", json={
+            "assignments": [{"user_id": uid, "skills": ["listening"], **win}],
+        }).status_code == 400
+
+        # K13 (Full + Speaking): retake strips 'speaking' cleanly from stored skills.
+        k13_id = client.post("/admin/mock-exams", json={
+            "code": "RULE-K13", "title": "K13", "exam_mode": "retake",
+            **_seed_papers(fake, **ALL_COMBOS["K13"]),
+        }).json()["id"]
+        assert client.post(f"/admin/mock-exams/{k13_id}/assignments", json={
+            "assignments": [{"user_id": uid, "skills": ["listening", "reading", "writing", "speaking"], **win}],
+        }).status_code == 200
+        [assigned] = [r for r in fake.rows("mock_exam_assignments") if r["exam_id"] == k13_id]
+        assert assigned["skills"] == ["listening", "reading", "writing"]
+
+        # K10 (L+R, no Writing): servable_skills always permits 'writing' (mock_exam_assignment_service.py:83).
+        k10_id = client.post("/admin/mock-exams", json={
+            "code": "RULE-K10", "title": "K10", "exam_mode": "retake",
+            **_seed_papers(fake, **ALL_COMBOS["K10"]),
+        }).json()["id"]
+        assert client.post(f"/admin/mock-exams/{k10_id}/assignments", json={
+            "assignments": [{"user_id": uid, "skills": ["listening", "reading", "writing"], **win}],
+        }).status_code == 200
 
 
 @pytest.mark.parametrize(
