@@ -24,6 +24,17 @@ def test_seven_seeded_self_tests_all_caught():
     assert all(ok for _name, _label, ok in results), results
 
 
+def test_created_and_updated_at_presence_changes_diff():
+    # Mục 1216 Commit 1 Điều kiện 2: created_at / updated_at MUST NOT be dropped.
+    assert "created_at" not in m1194.IGNORED_DIFF_KEYS
+    assert "updated_at" not in m1194.IGNORED_DIFF_KEYS
+    a = {"rows": [{"created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"}]}
+    b = {"rows": [{"created_at": "2026-01-02T00:00:00Z", "updated_at": None}]}
+    diff = m1194.diff_snapshots(a, b)
+    assert "rows" in diff
+    assert "updated_at" in diff["rows"]
+
+
 def test_read_fail_3x_fails_three_consecutive_times_then_recovers():
     db = r1054.DeterministicFakeDB({"items": [{"id": "i1", "label": "ok"}]})
     client = r1054.FakeSupabaseClient(db)

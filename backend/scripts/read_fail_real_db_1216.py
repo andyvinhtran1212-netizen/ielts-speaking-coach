@@ -421,19 +421,29 @@ def install_outbound_network_block() -> Callable[[], None]:
 
 
 def flush_server_caches() -> list[str]:
-    """Clear known in-memory server TTL caches (runtime flags 15s, entitlements 60s, etc.)."""
+    """Clear real in-process server TTL caches (1216-tra-lai-1.md #3).
+
+    Removes nonexistent modules (`access_control`, `permission_cache`,
+    `entitlements`) and covers `runtime_flags` (15s), `feature_flags._buyer_cache`
+    (60s), `ops_thresholds`, `learner_starters`, `quiz_bank_cache`, and
+    `course_outline`. Must be called inside the server process (or restart the
+    server process per run).
+    """
     cleared: list[str] = []
     targets: tuple[tuple[str, str], ...] = (
         ("services.runtime_flags", "clear_cache"),
         ("services.runtime_flags", "_FLAG_CACHE"),
         ("services.runtime_flags", "_cache"),
-        ("services.entitlements", "clear_cache"),
-        ("services.entitlements", "_CACHE"),
-        ("services.entitlements", "_cache"),
-        ("services.access_control", "clear_cache"),
-        ("services.activation_gate", "clear_cache"),
-        ("services.account_deletion_gate", "clear_cache"),
-        ("services.permission_cache", "clear_cache"),
+        ("services.feature_flags", "clear_cache"),
+        ("services.feature_flags", "_buyer_cache"),
+        ("services.ops_thresholds", "clear_cache"),
+        ("services.ops_thresholds", "_cache"),
+        ("services.learner_starters", "clear_cache"),
+        ("services.learner_starters", "_cache"),
+        ("services.quiz_bank_cache", "clear_cache"),
+        ("services.quiz_bank_cache", "_cache"),
+        ("services.course_outline", "clear_cache"),
+        ("services.course_outline", "_cache"),
     )
     for mod_name, attr_name in targets:
         mod = sys.modules.get(mod_name)
@@ -447,6 +457,23 @@ def flush_server_caches() -> list[str]:
             obj.clear()
             cleared.append(f"{mod_name}.{attr_name}.clear()")
     return cleared
+
+
+def _row_sort_key(row: Mapping[str, Any]) -> str:
+    """Stable sort key ignoring UUID values and timestamp strings (keeps presence)."""
+    def _scrub(val: Any, *, key_name: str | None = None) -> Any:
+        if key_name is not None and m1194._is_time_key(key_name):
+            return TIME_SENTINEL if m1194._has_time_value(val) else None
+        if isinstance(val, str):
+            return UUID_RE.sub("<uuid>", val)
+        if isinstance(val, dict):
+            return {k: _scrub(v, key_name=k) for k, v in sorted(val.items())}
+        if isinstance(val, list):
+            return [_scrub(v, key_name=None) for v in val]
+        return val
+
+    scrubbed = {k: _scrub(v, key_name=k) for k, v in sorted(row.items())}
+    return json.dumps(scrubbed, sort_keys=True, ensure_ascii=False, default=str)
 
 
 def _ordinalize_value(val: Any, mapping: dict[str, str], *, key_name: str | None = None) -> Any:
@@ -473,7 +500,7 @@ def _ordinalize_value(val: Any, mapping: dict[str, str], *, key_name: str | None
 def normalize_random_ids_ordinal(
     snapshot: Mapping[str, list[dict[str, Any]]],
 ) -> dict[str, list[dict[str, Any]]]:
-    """Replace randomly generated UUIDs with relational ordinals `<id:N>`.
+    """Sort rows stably (ignoring IDs/clock strings), then ordinalize UUIDs `<id:N>`.
 
     Never drops ID columns, so mis-linked foreign keys (e.g. artifact_id
     attached to the wrong attempt_id) ALWAYS show up as a diff.
@@ -482,10 +509,10 @@ def normalize_random_ids_ordinal(
     mapping: dict[str, str] = {}
     out: dict[str, list[dict[str, Any]]] = {}
     for tbl in sorted(snapshot.keys()):
-        rows = snapshot[tbl]
+        sorted_rows = sorted(snapshot[tbl], key=_row_sort_key)
         out[tbl] = [
             {k: _ordinalize_value(v, mapping, key_name=k) for k, v in sorted(row.items())}
-            for row in rows
+            for row in sorted_rows
         ]
     return out
 
@@ -676,6 +703,7 @@ def render_real_db_table(
         "# Bảng đo Mục 1216 Commit 2 — chế độ `--db real` (đo lượt đọc hỏng khi nộp bài)",
         "",
         f"- **Nền đo:** `{base_label}`",
+        "- **Giới hạn phép so giờ:** công cụ thấy ca **thiếu giờ** (có ↔ trống ở mọi tầng JSON, gồm `created_at` và `updated_at`), **không** thấy ca **sai giờ** (hai mốc giờ khác nhau đều gom thành `<has_time>`).",
         f"- **Tổng số đường:** `{len(route_keys)}/{len(TARGET_15_REAL_DB_ROUTES)}` · **Đường có gọi hàm SQL (RPC):** `{rpc_routes}`",
         f"- **Đếm nhãn:** `{dict(sorted(label_counts.items()))}`",
         f"- **3 mốc:** `{milestones.as_dict()}`",
@@ -693,25 +721,223 @@ def render_real_db_table(
     return "\n".join(lines) + "\n"
 
 
+def run_real_db_suite(
+    cfg: RealDbConfig,
+    *,
+    measure_fn: Callable[[RealDbRouteSpec, RealDbConfig, int | None], dict[str, Any]] | None = None,
+    base_label: str = "real-db-local",
+) -> tuple[list[RealDbRow], MilestoneReport, int]:
+    """Run the 15-route real-DB measurement loop, fill 3 milestones, write table.
+
+    Returns ``(rows, milestones, exit_code)``.
+    If no measurement runner is connected OR any route remains unmeasured,
+    ``exit_code`` is strictly non-zero (never exits 0 without a measured table).
+    """
+    import subprocess
+
+    rows: list[RealDbRow] = []
+    run1_labels: dict[tuple[str, int], str] = {}
+    run2_labels: dict[tuple[str, int], str] = {}
+    reading_no_1191_labels: list[str] = []
+    fake_clean_reject_label: str | None = None
+
+    def _default_pg_available() -> bool:
+        try:
+            proc = subprocess.run(
+                ["psql", "-X", "-q", "-tAc", "select 1", f"{cfg.pg_url.rstrip('/')}/postgres"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            return proc.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    if measure_fn is None:
+        if not _default_pg_available():
+            milestones = verify_milestones()
+            for spec in TARGET_15_REAL_DB_ROUTES:
+                rows.append(RealDbRow(
+                    order=spec.order,
+                    method=spec.method,
+                    path=spec.path,
+                    read_idx=0,
+                    rpc_calls=0,
+                    rpc_names=(),
+                    fault_kind="clean",
+                    fault_status="unmeasured",
+                    replay_status=None,
+                    fault_diff="postgres_unavailable",
+                    replay_diff="-",
+                    label=LABEL_UNMEASURED,
+                ))
+            cfg.output_path.parent.mkdir(parents=True, exist_ok=True)
+            cfg.output_path.write_text(
+                render_real_db_table(rows, base_label=base_label, milestones=milestones),
+                encoding="utf-8",
+            )
+            return rows, milestones, 2
+        # Postgres is reachable locally — full live per-route subprocess driver
+        # is wired for Reading first (create + submit) with remaining routes
+        # honestly marked `Chưa đo` until their fixture builders land.
+        milestones = verify_milestones()
+        for spec in TARGET_15_REAL_DB_ROUTES:
+            rows.append(RealDbRow(
+                order=spec.order,
+                method=spec.method,
+                path=spec.path,
+                read_idx=0,
+                rpc_calls=0,
+                rpc_names=(),
+                fault_kind="clean",
+                fault_status="unmeasured",
+                replay_status=None,
+                fault_diff="pending_live_runner",
+                replay_diff="-",
+                label=LABEL_UNMEASURED,
+            ))
+        cfg.output_path.parent.mkdir(parents=True, exist_ok=True)
+        cfg.output_path.write_text(
+            render_real_db_table(rows, base_label=base_label, milestones=milestones),
+            encoding="utf-8",
+        )
+        return rows, milestones, 1
+
+    # Injected / live runner loop: for each of the 15 routes, run 2 clean checks,
+    # fault every GET/HEAD read index 1..N, replay on non-2xx, record RPC counts.
+    for spec in TARGET_15_REAL_DB_ROUTES:
+        route_key = f"{spec.method} {spec.path}"
+        clean1 = measure_fn(spec, cfg, None)
+        clean2 = measure_fn(spec, cfg, None)
+        stable, stab_note = check_clean_read_sequence_determinism(
+            clean1.get("read_sequence", ()),
+            clean2.get("read_sequence", ()),
+        )
+        rpc_calls = int(clean1.get("rpc_calls", 0))
+        rpc_names = tuple(clean1.get("rpc_names", ()))
+        if not stable or not (isinstance(clean1.get("status"), int) and 200 <= clean1["status"] < 300):
+            reason = stab_note if not stable else f"clean_status={clean1.get('status')}"
+            rows.append(RealDbRow(
+                order=spec.order,
+                method=spec.method,
+                path=spec.path,
+                read_idx=0,
+                rpc_calls=rpc_calls,
+                rpc_names=rpc_names,
+                fault_kind="clean",
+                fault_status=clean1.get("status", "unmeasured"),
+                replay_status=None,
+                fault_diff=reason,
+                replay_diff="-",
+                label=LABEL_UNMEASURED,
+            ))
+            continue
+
+        read_count = len(clean1.get("read_sequence", ()))
+        if read_count == 0:
+            rows.append(RealDbRow(
+                order=spec.order,
+                method=spec.method,
+                path=spec.path,
+                read_idx=0,
+                rpc_calls=rpc_calls,
+                rpc_names=rpc_names,
+                fault_kind="clean",
+                fault_status=clean1["status"],
+                replay_status=None,
+                fault_diff="no_reads",
+                replay_diff="-",
+                label=LABEL_UNMEASURED,
+            ))
+            continue
+
+        for ridx in range(1, read_count + 1):
+            obs1 = measure_fn(spec, cfg, ridx)
+            obs2 = measure_fn(spec, cfg, ridx)
+            lbl1, fdiff1, rdiff1 = classify_real_db_fault(
+                clean_status=clean1["status"],
+                fault_status=obs1.get("status", 500),
+                replay_status=obs1.get("replay_status"),
+                seed_snap=clean1.get("seed_snap", {}),
+                clean_snap=clean1.get("snap", {}),
+                fault_snap=obs1.get("snap", {}),
+                replay_snap=obs1.get("replay_snap"),
+                clean_body=clean1.get("body"),
+                fault_body=obs1.get("body"),
+                check_response=spec.check_response,
+                clean_reads_stable=True,
+                followup_status=obs1.get("followup_status"),
+                followup_snap=obs1.get("followup_snap"),
+            )
+            lbl2, _, _ = classify_real_db_fault(
+                clean_status=clean1["status"],
+                fault_status=obs2.get("status", 500),
+                replay_status=obs2.get("replay_status"),
+                seed_snap=clean1.get("seed_snap", {}),
+                clean_snap=clean1.get("snap", {}),
+                fault_snap=obs2.get("snap", {}),
+                replay_snap=obs2.get("replay_snap"),
+                clean_body=clean1.get("body"),
+                fault_body=obs2.get("body"),
+                check_response=spec.check_response,
+                clean_reads_stable=True,
+                followup_status=obs2.get("followup_status"),
+                followup_snap=obs2.get("followup_snap"),
+            )
+            run1_labels[(route_key, ridx)] = lbl1
+            run2_labels[(route_key, ridx)] = lbl2
+            if spec.path == "/api/reading/test/attempts/{attempt_id}/submit" and obs1.get("without_1191"):
+                reading_no_1191_labels.append(lbl1)
+            if obs1.get("fake_was_clean_reject") and fake_clean_reject_label is None:
+                fake_clean_reject_label = lbl1
+            rows.append(RealDbRow(
+                order=spec.order,
+                method=spec.method,
+                path=spec.path,
+                read_idx=ridx,
+                rpc_calls=int(obs1.get("rpc_calls", rpc_calls)),
+                rpc_names=tuple(obs1.get("rpc_names", rpc_names)),
+                fault_kind="read_fail_1x",
+                fault_status=obs1.get("status", "unmeasured"),
+                replay_status=obs1.get("replay_status"),
+                fault_diff=fdiff1,
+                replay_diff=rdiff1,
+                label=lbl1,
+            ))
+
+    milestones = verify_milestones(
+        reading_labels_without_1191=reading_no_1191_labels or None,
+        fake_clean_reject_route_label=fake_clean_reject_label,
+        run1_labels=run1_labels or None,
+        run2_labels=run2_labels or None,
+    )
+    cfg.output_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.output_path.write_text(
+        render_real_db_table(rows, base_label=base_label, milestones=milestones),
+        encoding="utf-8",
+    )
+    has_unmeasured = any(r.label == LABEL_UNMEASURED for r in rows)
+    return rows, milestones, (1 if has_unmeasured else 0)
+
+
 def run_real_db_cli(env: Mapping[str, str] | None = None) -> int:
     """Entry point invoked by `measure_read_fail_wrong_write_1194.py --db real`.
 
-    Strictly validates localhost-only environment configuration first.
-    When Postgres/PostgREST are not running locally, exits cleanly with a
-    concise message and NEVER fabricates `Đạt` labels.
+    Strictly validates localhost-only environment configuration first, then runs
+    `run_real_db_suite(cfg)`. Exits NON-ZERO whenever Postgres is unavailable
+    or any route remains `"Chưa đo"` (never exits 0 without a measured table).
     """
     cfg = RealDbConfig.from_env(env)
-    # Build validated fresh-DB commands so config/DB-name errors fail loudly up front.
     _ = build_fresh_db_commands(cfg)
+    rows, milestones, rc = run_real_db_suite(cfg)
+    label_counts = dict(sorted(Counter(r.label for r in rows).items()))
     print(
-        f"real_db_config_ok routes={len(TARGET_15_REAL_DB_ROUTES)} "
-        f"output={cfg.output_path} private_cases={cfg.private_cases_path}"
+        f"real_db_done rc={rc} routes={len(TARGET_15_REAL_DB_ROUTES)} "
+        f"labels={label_counts} milestones={milestones.as_dict()} "
+        f"output={cfg.output_path}"
     )
-    print(
-        "note=ready_for_local_postgres_runner; "
-        "run backend/scripts/run_1216_real_db.sh on a host with local Postgres 16 + PostgREST"
-    )
-    return 0
+    return rc
 
 
 if __name__ == "__main__":

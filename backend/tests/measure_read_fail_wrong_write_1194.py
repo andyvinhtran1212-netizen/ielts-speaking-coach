@@ -97,13 +97,6 @@ LABEL_SELF_HEALED = "Tự lành"
 
 HAS_TIME_SENTINEL = "<has_time>"
 
-# Non-timestamp IDs ignored during snapshot comparison. Timestamp keys ("at" / "*_at")
-# are normalized recursively by _is_time_key() ONLY when non-empty on each side,
-# so missing vs present timestamps are ALWAYS detected as a diff (Mục 1216 Commit 1).
-IGNORED_ID_KEYS = m1054.IGNORED_SNAPSHOT_KEYS
-IGNORED_DIFF_KEYS = IGNORED_ID_KEYS
-
-
 def _is_time_key(key: str) -> bool:
     """True for any key named ``at`` or ending with ``_at`` at any JSON depth."""
     kl = key.lower()
@@ -113,6 +106,14 @@ def _is_time_key(key: str) -> bool:
 def _has_time_value(val: Any) -> bool:
     """True when a timestamp field holds a non-empty value."""
     return val is not None and val != ""
+
+
+# Non-timestamp IDs ignored during snapshot comparison. Timestamp keys ("at" / "*_at",
+# including created_at / updated_at) are NEVER dropped here — they are normalized
+# recursively by _is_time_key() ONLY when non-empty on each side, so missing vs
+# present timestamps are ALWAYS detected as a diff (Mục 1216 Commit 1 Điều kiện 2).
+IGNORED_ID_KEYS = frozenset(k for k in m1054.IGNORED_SNAPSHOT_KEYS if not _is_time_key(k))
+IGNORED_DIFF_KEYS = IGNORED_ID_KEYS
 
 # Exact 16 submission routes required by Lượt 2 (D-1571).
 TARGET_16_ROUTES: tuple[tuple[str, str], ...] = (
@@ -1421,6 +1422,8 @@ async def run_batch_1194(
                         fault_unmodeled = tuple(sorted(fake_db.unmodeled_rpcs))
                         replay_status: int | str | None = None
                         replay_snap: dict[str, list[dict[str, Any]]] | None = None
+                        followup_status: int | str | None = None
+                        followup_snap: dict[str, list[dict[str, Any]]] | None = None
                         if not (isinstance(fs, int) and 200 <= fs < 300):
                             replay_inj = ReadFaultInjector(FAULT_CLEAN)
                             with install_read_injector(replay_inj):
@@ -1430,6 +1433,17 @@ async def run_batch_1194(
                                     replay_status = 500
                             await asyncio.sleep(0)
                             replay_snap = fake_db.snapshot()
+                        else:
+                            prelim_diff = diff_snapshots(clean_snap, fault_snap)
+                            if prelim_diff and not set(prelim_diff.keys()).issubset(AUXILIARY_TABLES):
+                                followup_inj = ReadFaultInjector(FAULT_CLEAN)
+                                with install_read_injector(followup_inj):
+                                    try:
+                                        followup_status, _ = await _send_route_request(client, entry)
+                                    except Exception:
+                                        followup_status = 500
+                                await asyncio.sleep(0)
+                                followup_snap = fake_db.snapshot()
                         label, diff_s, rdiff_s = classify_read_fault(
                             clean_status=cs,
                             fault_status=fs,
@@ -1438,6 +1452,8 @@ async def run_batch_1194(
                             clean_snap=clean_snap,
                             fault_snap=fault_snap,
                             replay_snap=replay_snap,
+                            followup_status=followup_status,
+                            followup_snap=followup_snap,
                             unmodeled_rpcs=fault_unmodeled,
                         )
                         if caller_page == LABEL_NO_CALLER and label in ERROR_LABELS:
@@ -1549,14 +1565,15 @@ def render_table_markdown(
     needs_pg = summary.get("needs_pg_routes", 0)
     pct = (measured / total * 100.0) if total else 0.0
     lines = [
-        "# Bảng đo Mục 1194 lượt 2 — READ-FAIL-WRONG-WRITE-MAP-1 (D-1555 / D-1571)",
+        "# Bảng đo Mục 1216 — đo lượt đọc hỏng khi nộp bài (1216 / 1194)",
         "",
         f"- **Nền đo:** `{base_label}`",
+        "- **Giới hạn phép so giờ:** công cụ thấy ca **thiếu giờ** (có ↔ trống ở mọi tầng JSON, gồm `created_at` và `updated_at`), **không** thấy ca **sai giờ** (hai mốc giờ khác nhau đều gom thành `<has_time>`).",
         f"- **Tổng số đường:** `{total}` · **Đo được (2xx):** `{measured}` (`{pct:.1f}%`) · **Cần Postgres (unmodeled RPC):** `{needs_pg}` · **Chưa đo theo lý do:** `{summary.get('unmeasured_reasons', {})}`",
         f"- **Đếm nhãn (toàn bộ):** `{summary.get('label_counts', {})}`",
-        f"- **Số đường chuyển nhãn so với lượt 1:** `{changed_vs_prev}`",
+        f"- **Số đường chuyển nhãn so với lượt trước:** `{changed_vs_prev}`",
         "",
-        "## 1. Tự kiểm bắt buộc (5 ca gieo — gồm `unmodeled_rpcs -> Cần Postgres`)",
+        "## 1. Tự kiểm bắt buộc (7 ca gieo — gồm `unmodeled_rpcs -> Cần Postgres`, thiếu `submitted_at`, giờ lồng JSON)",
         "",
         "| Ca gieo | Nhãn | Đạt |",
         "|---|---|---|",
@@ -1651,6 +1668,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     results, summary = asyncio.run(run_batch_1194(limit_routes=args.limit_routes))
+    # Mục 1216 (#12087 / thư 0400): tự chạy lượt 2 để kiểm tất định; khác nhau thì thoát khác 0.
+    _results_check, summary_check = asyncio.run(run_batch_1194(limit_routes=args.limit_routes))
+    if (
+        summary["route_labels"] != summary_check["route_labels"]
+        or summary["label_counts"] != summary_check["label_counts"]
+    ):
+        print(
+            "ERROR: two clean runs produced different summaries "
+            f"(run1={summary['label_counts']} run2={summary_check['label_counts']})"
+        )
+        return 3
     prev_labels = parse_prev_route_labels(args.prev_table)
     changed_vs_prev = count_label_changes(prev_labels, summary["route_labels"])
 

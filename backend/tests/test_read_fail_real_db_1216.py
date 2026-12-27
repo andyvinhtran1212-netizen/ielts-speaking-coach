@@ -92,13 +92,90 @@ def test_cli_db_real_rejects_non_local_env(monkeypatch: pytest.MonkeyPatch) -> N
         m1194.main(["--db", "real"])
 
 
-def test_cli_db_real_accepts_valid_local_env(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    for k, v in _base_env().items():
+def test_cli_db_real_exits_nonzero_without_postgres(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    out_file = tmp_path / "1216-bang.md"
+    for k, v in _base_env(
+        REAL_DB_PG_URL="postgresql://postgres@127.0.0.1:59999",
+        REAL_DB_OUTPUT_PATH=str(out_file),
+    ).items():
         monkeypatch.setenv(k, v)
     rc = m1194.main(["--db", "real"])
-    assert rc == 0
+    assert rc != 0
     out = capsys.readouterr().out
-    assert "real_db_config_ok routes=15" in out
+    assert "real_db_done rc=2" in out
+    assert out_file.exists()
+    assert "Chưa đo" in out_file.read_text(encoding="utf-8")
+
+
+def test_real_db_suite_row_sort_and_flush_caches_and_milestones(tmp_path: Path) -> None:
+    # #4: reversed Postgres row order MUST diff empty after canonical sort.
+    snap_a = {
+        "rows": [
+            {"id": "11111111-1111-4111-8111-111111111111", "label": "alpha", "updated_at": "2026-01-01T00:00:00Z"},
+            {"id": "22222222-2222-4222-8222-222222222222", "label": "beta", "updated_at": "2026-01-01T00:00:00Z"},
+        ]
+    }
+    snap_b_reversed = {
+        "rows": [
+            {"id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "label": "beta", "updated_at": "2026-02-01T00:00:00Z"},
+            {"id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "label": "alpha", "updated_at": "2026-02-01T00:00:00Z"},
+        ]
+    }
+    assert r1216.diff_real_db_snapshots(snap_a, snap_b_reversed) == {}
+
+    # #3: flush_server_caches covers real cache modules including feature_flags._buyer_cache.
+    import types
+    fake_mods = {
+        "services.feature_flags": types.SimpleNamespace(_buyer_cache={"u1": True}),
+        "services.quiz_bank_cache": types.SimpleNamespace(_cache={"b1": 1}),
+    }
+    saved = {k: sys.modules.get(k) for k in fake_mods}
+    try:
+        sys.modules.update(fake_mods)
+        cleared = r1216.flush_server_caches()
+        assert "services.feature_flags._buyer_cache.clear()" in cleared
+        assert "services.quiz_bank_cache._cache.clear()" in cleared
+        assert fake_mods["services.feature_flags"]._buyer_cache == {}
+        assert fake_mods["services.quiz_bank_cache"]._cache == {}
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
+
+    # #5: run_real_db_suite wires verify_milestones() and writes the table.
+    out_file = tmp_path / "suite-1216.md"
+    cfg = r1216.RealDbConfig.from_env(_base_env(REAL_DB_OUTPUT_PATH=str(out_file)))
+
+    def _fake_measure(spec: r1216.RealDbRouteSpec, _cfg: r1216.RealDbConfig, fault_idx: int | None) -> dict:
+        if fault_idx is None:
+            return {
+                "status": 200,
+                "read_sequence": ["GET /users"],
+                "rpc_calls": 1,
+                "rpc_names": ["fn_demo"],
+                "seed_snap": {},
+                "snap": {"t": [{"v": 1}]},
+                "body": {"score": 7.0},
+            }
+        return {
+            "status": 503,
+            "replay_status": 200,
+            "rpc_calls": 1,
+            "rpc_names": ["fn_demo"],
+            "snap": {},
+            "replay_snap": {"t": [{"v": 1}]},
+            "body": None,
+            "fake_was_clean_reject": spec.order == 1,
+        }
+
+    rows, milestones, rc = r1216.run_real_db_suite(cfg, measure_fn=_fake_measure)
+    assert rc == 0
+    assert len(rows) == 15
+    assert milestones.fake_clean_reject_matches_real is True
+    assert milestones.two_runs_identical is True
+    assert out_file.exists()
 
 
 def test_proxy_fault_injection_get_head_and_rpc_counting() -> None:
