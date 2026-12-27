@@ -631,7 +631,27 @@ def _issue_code_and_assign(*, user_id: str, admin_id: str | None, reason: str | 
         row.update(product_grant)
     res, code = insert_one_with_unique_code(lambda: supabase_admin.table("access_codes"), row)
     new_code = (res.data or [{**row, "code": code}])[0]
-    _assign_user_to_code(new_code["id"], user_id, admin_id, reason)
+    try:
+        _assign_user_to_code(new_code["id"], user_id, admin_id, reason)
+    except Exception:
+        # Mục 1210 (D-1576): compensate ONLY this issuance so a failed/timed-out
+        # assignment never leaves an active orphaned access code behind (mirrors
+        # _activate_with_issued_code). Revoke the code first so even a later
+        # assignment-cleanup failure cannot keep granting access, and never mask
+        # the original exception.
+        try:
+            supabase_admin.table("access_codes").update({
+                "is_revoked": True, "is_active": False,
+            }).eq("id", new_code["id"]).eq("used_by", user_id).execute()
+        except Exception as cleanup_exc:
+            logger.error("[admin] orphan code revoke failed code=%s: %s", new_code.get("id"), cleanup_exc)
+        try:
+            supabase_admin.table("user_code_assignments").update({
+                "is_active": False, "revoked_at": _now_iso(),
+            }).eq("code_id", new_code["id"]).eq("user_id", user_id).execute()
+        except Exception as cleanup_exc:
+            logger.error("[admin] orphan assignment cleanup failed code=%s: %s", new_code.get("id"), cleanup_exc)
+        raise
     return new_code
 
 
