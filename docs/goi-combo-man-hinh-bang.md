@@ -44,4 +44,44 @@ Cỡ màn: `/tests`, `/tests/mock/result`, `/home`, `/progress` đo `390` & `128
 
 - **Đã kiểm live trên Chromium:** `/tests` (cũ & mới), `/mock-exam?code=` (`390` phone block), `/mock-exam?sitting=` (chờ / Writing / xong / biên `writing_tasks_set: []` / `assigned_skills: ['reading']` / `speaking_pending`), `/tests/mock/result` (cũ & mới, đề ngắn, `Task 1A`/`1B`, band trống, `too_short`, `missing`), `/home` (cũ & mới), `/progress` (mới).
 - **Chưa kiểm đầy đủ ở Đợt 1:** Iframe Nghe/Đọc `mock_embed=1` với fixture nhiều section audio/bài đọc đầy đủ (đã rà mã `listening-test-session.tsx` & `reading-exam-session.tsx`: không ghi cứng `/40`). Các API phụ của `/home` & `/progress` (`/api/class/me`, `/sessions/*`, `/api/quiz/progress`) trả rỗng trong probe biên; kết quả sweep đầy đủ lần 1 (`1259-results.json`, `534` ô) và lần 2 (`1259-results-2.json`, `286` ô) lưu tại `/Volumes/Kingston SSD/Code/_xuong-tmp/`.
-- **Đợt 2 (chưa làm):** màn thầy (`/admin/mock-tests`, `/admin/mock-live`, `/admin/mock-reviews`, phiếu in, bảng giờ làm bài) + hành trình CI K6 phía thầy.
+- **Đợt 2 (màn thầy — `1280px`):** Đã đo xong toàn bộ `K1–K13` × (`sequential`, `retake`) ở bên dưới.
+
+---
+
+# Gói Combo — Bảng đo màn thầy (Mục 1259 · D-1645 · Đợt 2)
+
+- **SHA nền:** `3d5e2e235` (`origin/staging`, chồng tiếp từ Đợt 1 `91981ab96`)
+- **Môi trường đo:** Next.js `16.4.6` (Turbopack, `http://127.0.0.1:3127`) + Chromium headless (`chromium_headless_shell-1223`), máy chủ giả theo đúng khuôn `types/api.d.ts` + các script `verify-admin-mock-*.mjs`. `0` AI, `0` migration, `0` cờ, `0` Postgres, `0` sửa mã sản phẩm.
+- **Ảnh lỗi (ngoài git):** `/Volumes/Kingston SSD/Code/_xuong-tmp/1259-screenshots-admin/` (dữ liệu giả `Học viên Giả 1259`).
+- **Hành trình CI duy nhất (Đợt 2):** `frontend/tooling/verify-combo-exam-k6-admin.mjs` gắn vào `.github/workflows/next-native-browser.yml` — **PASS trong `1.72s`** (`0` pageerror; tổng CI tăng thêm Đợt 1 + Đợt 2 = `5.57s + 1.72s = ~7.3s`).
+- **Tổng số ô sweep Đợt 2:** `130` ô (`1259-admin-results.json`: `109 Đạt`, `20` ô `chờ mục 1241`, `1` nhiễu nav `K1 pacing`) + `5` probe riêng (`probe-1259-admin.mjs`: `PACING-K4`, `PACING-K6`, `PACING-K2`, `/admin/mock-exams`, `/admin/mock-tests`).
+- **An ninh:** `0` ca học viên lợi dụng được phát hiện trong Đợt 2.
+
+## Tóm tắt lỗi & phát hiện Đợt 2 (màn thầy)
+
+| # | Trạng thái / Mức | Màn / Kỳ | Hiện tượng thực tế | `file:dòng` | Ảnh / bằng chứng |
+|---|---|---|---|---|---|
+| A1 | **chờ mục `1241`** (`20` ô) | `/admin/mock-reviews` roster & detail (`K4, K5, K6, K7, K8, K9, K12`) | Roster hiện cứng nhãn ô **`"T1"` / `"T2"`** theo slot (`K4/K5/K8` chỉ Task 2 vẫn hiện `T1`; `K6/K7` hai Task 1 / đảo chỗ vẫn hiện `T2`). Detail kỳ 1 bài Writing (`K4, K5, K8, K9, K12`) hiện **`"Chưa chấm đủ 2 bài nên không tính được band"`**. | `frontend/lib/admin-mock-reviews-model.mjs:323`; `frontend/app/(authed-admin)/(mock-reviews)/admin/mock-reviews/admin-mock-reviews.tsx` (`writingText`) | `K4-sequential-reviews-roster.png`, `K6-sequential-reviews-roster.png`, `K4-sequential-reviews-detail.png` |
+| A2 | **Lỗi** (mới, chưa có mục sửa) | `/admin/mock-pacing?sitting=...` (`K4, K6, K7`) | Nhãn Writing dựng cứng theo tên slot (`task.task === 'task1' ? 'Task 1 · số từ' : 'Task 2 · số từ'`), nên `K4` (Task 2 ở ô 1) hiện `Task 1`, `K6` (hai Task 1) hiện `Task 1`/`Task 2`, `K7` bị đảo. | `frontend/app/(authed-admin)/(mock-live)/admin/mock-pacing/admin-mock-pacing.tsx:39` | `K4-pacing-slot-bug.png`, `K6-pacing-slot-bug.png` |
+| A3 | **Lỗi** (mới, cùng gốc A2) | `/admin/mock-reviews` thông báo đưa bài vào hàng chấm (`K4, K6, K7`) | Toast ghi cứng `` `Đã đưa ${task === 'task1' ? 'Task 1' : 'Task 2'} vào hàng chấm.` `` theo tên slot thay vì loại đề thật. | `frontend/app/(authed-admin)/(mock-reviews)/admin/mock-reviews/admin-mock-reviews.tsx:377` | Rà mã xác nhận |
+| A4 | **chờ mục `1248`** | `/admin/mock-reviews` chốt band cả lớp & hộp Trả kết quả | Trên `3d5e2e235` chưa có trường `writing_pending` để cảnh báo bài Writing chưa duyệt trước khi chốt/trả cả lớp. | `backend/services/mock_review_workflow.py` | Xem `1248.md` |
+| A5 | **chờ mục `1057`** | `/admin/mock-reviews` cảnh báo band lệch | Trên `3d5e2e235` chưa có trường `band_mismatches` để nhắc khi bài chấm lệch band đã chốt. | `backend/services/mock_review_workflow.py` | Xem `1057.md` |
+| A6 | Lưu ý hợp đồng | `GET /admin/mock-exams/{id}/roster` | `normalizeReviewRoster` bắt buộc đủ 4 object snapshot (`listening`, `reading`, `writing`, `speaking`); nếu máy chủ trả `null` cho kỹ năng không có thì cả dòng học viên bị loại (`"1 dòng sai contract/duplicate đã bị loại"`). Backend thực tế hiện luôn trả object rỗng `{ score: null, max: null, band: null }`. | `frontend/lib/admin-mock-reviews-model.mjs:48-99` | Gặp khi chạy `K6` CI lần đầu |
+
+## Bảng kết quả từng kỳ (K1–K13 · Đợt 2 — màn thầy `1280px`)
+
+| Kỳ | Tổ hợp | Kiểu | `/admin/mock-exams` & `/admin/mock-tests` | `/admin/mock-live` | `/admin/mock-pacing` | `/admin/mock-reviews` (bảng lớp + chi tiết) | `/admin/mock-reviews/report` (in) |
+|---|---|---|---|---|---|---|---|
+| K1 | L40 + R40 + W(T1+T2) | `sequential` / `retake` | Đạt (probe `errs=0`) | Đạt | Đạt (lưu ý `seq` 1 nhiễu nav) | Đạt (chờ `1248`, `1057`) | Đạt |
+| K2 | Nghe ngắn (10 câu) | `sequential` / `retake` | Đạt | Đạt (đếm đúng `/10`, không `/40`) | Đạt (`8/10`, không `/40`) | Đạt (chờ `1248`, `1057`) | Đạt |
+| K3 | Đọc ngắn (13 câu) | `sequential` / `retake` | Đạt | Đạt (đếm đúng `/13`, không `/40`) | Đạt | Đạt (chờ `1248`, `1057`) | Đạt |
+| K4 | Chỉ Task 2 ở ô 1 | `sequential` / `retake` | Đạt | Đạt | **Lỗi A2** (`task1` → nhãn `Task 1`) | **chờ mục `1241`** (`T1` + `"Chưa chấm đủ 2 bài"`, lỗi A3) | Đạt |
+| K5 | Chỉ Task 2 ở ô 2 | `sequential` / `retake` | Đạt | Đạt | Đạt | **chờ mục `1241`** (`T1` + `"Chưa chấm đủ 2 bài"`) | Đạt |
+| K6 | Hai Task 1 (**CI**) | `sequential` / `retake` | Đạt | Đạt | **Lỗi A2** (`Task 1` / `Task 2`) | **chờ mục `1241`** (`T2`, lỗi A3); hành trình CI `K6` **PASS `1.72s`** | Đạt |
+| K7 | Task 2 ô 1 + Task 1 ô 2 | `sequential` / `retake` | Đạt | Đạt | **Lỗi A2** (đảo `Task 1` / `Task 2`) | **chờ mục `1241`** (`T2`, lỗi A3) | Đạt |
+| K8 | L10 + R13 + Task 2 | `sequential` / `retake` | Đạt | Đạt (không `/40`) | Đạt | **chờ mục `1241`** (`T1` + `"Chưa chấm đủ 2 bài"`) | Đạt |
+| K9 | R13 + Task 1 | `sequential` / `retake` | Đạt | Đạt (không `/40`) | Đạt | **chờ mục `1241`** (`"Chưa chấm đủ 2 bài"`) | Đạt |
+| K10 | L40 + R40, không Writing | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt (chờ `1248`, `1057`) | Đạt |
+| K11 | Chỉ Writing (T1+T2) | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt (chờ `1248`, `1057`) | Đạt |
+| K12 | Chỉ Task 1 General | `sequential` / `retake` | Đạt | Đạt | Đạt | **chờ mục `1241`** (`"Chưa chấm đủ 2 bài"`) | Đạt |
+| K13 | Đủ LRW + Speaking | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt (chờ `1248`, `1057`) | Đạt |
