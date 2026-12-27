@@ -1294,7 +1294,7 @@ async def admin_list_d1_questions(
             q = q.eq("is_active", False)
         if user_id:
             q = q.eq("user_id", user_id)
-        q = q.order("created_at", desc=True).range(offset, offset + limit - 1)
+        q = q.order("created_at", desc=True).order("id", desc=True).range(offset, offset + limit - 1)
         res = q.execute()
     except Exception as exc:
         logger.error("[admin] d1 list failed: %s", exc)
@@ -1432,7 +1432,7 @@ async def admin_list_lemma_overrides(
         )
         if search:
             q = q.ilike("original_word", f"{search.strip().lower()}%")
-        q = q.order("created_at", desc=True).range(offset, offset + limit - 1)
+        q = q.order("created_at", desc=True).order("id", desc=True).range(offset, offset + limit - 1)
         res = q.execute()
     except Exception as exc:
         logger.error("[admin] lemma overrides list failed: %s", exc)

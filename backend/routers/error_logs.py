@@ -413,7 +413,7 @@ async def list_error_logs(
         q = q.eq("user_id", user_id)
 
     try:
-        r = q.order("occurred_at", desc=True).range(offset, offset + limit - 1).execute()
+        r = q.order("occurred_at", desc=True).order("id", desc=True).range(offset, offset + limit - 1).execute()
     except Exception as exc:
         logger.error("[error_logs] list failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi tải báo lỗi. Vui lòng thử lại.") from None
@@ -1290,6 +1290,7 @@ def _compute_backend_5xx_24h(now: datetime) -> dict:
                 .eq("level", "error")
                 .gte("occurred_at", iso_24h)
                 .order("occurred_at", desc=True)
+                .order("id", desc=True)
                 .range(start, end)
                 .execute()
             )
@@ -1310,6 +1311,7 @@ def _compute_backend_5xx_24h(now: datetime) -> dict:
                 .eq("level", "error")
                 .gte("occurred_at", iso_24h)
                 .order("occurred_at", desc=True)
+                .order("id", desc=True)
                 .range(_BACKEND_5XX_MAX_ROWS, _BACKEND_5XX_MAX_ROWS)
                 .execute()
             )

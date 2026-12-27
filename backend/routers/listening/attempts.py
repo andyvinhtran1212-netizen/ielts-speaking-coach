@@ -218,7 +218,7 @@ async def admin_list_listening_attempts(
     if test_ids is not None:
         q = q.in_("test_id", test_ids)
     q = await run_in_threadpool(blackeye.exclude_tests, supabase_admin, q, key="test_id")
-    res = q.order("created_at", desc=True).range(offset, offset + limit - 1).execute()
+    res = q.order("created_at", desc=True).order("id", desc=True).range(offset, offset + limit - 1).execute()
     rows = res.data or []
 
     lookup_failures: set[str] = set()

@@ -1957,6 +1957,7 @@ def _reap_failed_self_practice_quota_sync(page_size: int = 100, max_releases: in
                 .eq("status", "failed")
                 .is_("deleted_at", "null")
                 .order("created_at", desc=True)
+                .order("id", desc=True)
             )
             q = q.limit(page_size) if offset == 0 else q.range(offset, offset + page_size - 1)
             failed_rows = q.execute().data or []
@@ -2289,6 +2290,7 @@ def list_essays(
         .is_("deleted_at", "null")          # hide soft-deleted essays
         .eq("self_practice_committed", True)  # hide uncommitted provisional self-practice rows
         .order("created_at", desc=True)
+        .order("id", desc=True)
     )
     # Mock filter: the mock-writing review lives in its own queue tab, so the
     # regular tabs pass mock=False (exclude), the Mock tab passes mock=True.
@@ -2338,6 +2340,7 @@ def list_essays(
             .select(_QUEUE_SELECT)
             .is_("deleted_at", "null")
             .order("created_at", desc=True)
+            .order("id", desc=True)
         )
         if mock is True:
             q_fb = q_fb.not_.is_("sitting_id", "null")
