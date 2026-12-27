@@ -434,7 +434,7 @@ def flush_server_caches() -> list[str]:
         ("services.runtime_flags", "clear_cache"),
         ("services.runtime_flags", "_FLAG_CACHE"),
         ("services.runtime_flags", "_cache"),
-        ("services.feature_flags", "clear_cache"),
+        ("services.feature_flags", "clear_buyer_cache"),
         ("services.feature_flags", "_buyer_cache"),
         ("services.ops_thresholds", "clear_cache"),
         ("services.ops_thresholds", "_cache"),
@@ -442,8 +442,7 @@ def flush_server_caches() -> list[str]:
         ("services.learner_starters", "_cache"),
         ("services.quiz_bank_cache", "clear_cache"),
         ("services.quiz_bank_cache", "_cache"),
-        ("services.course_outline", "clear_cache"),
-        ("services.course_outline", "_cache"),
+        ("services.course_outline", "clear_course_lesson_binding_cache"),
     )
     for mod_name, attr_name in targets:
         mod = sys.modules.get(mod_name)
@@ -459,10 +458,27 @@ def flush_server_caches() -> list[str]:
     return cleared
 
 
+# Values read from the clock without an ``_at`` name: compared as "present or not".
+CLOCK_VALUE_KEYS = frozenset({"server_now", "time_spent_seconds"})
+
+
+def _is_clock_key(key: str) -> bool:
+    return m1194._is_time_key(key) or key.lower() in CLOCK_VALUE_KEYS
+
+
+def _uuids_in(value: Any) -> set[str]:
+    return {u.lower() for u in UUID_RE.findall(json.dumps(value, default=str))}
+
+
+def _without_auxiliary(diff: Mapping[str, list[str]]) -> dict[str, list[str]]:
+    """Logs and counters are not learner work: a refusal that only logged wrote nothing."""
+    return {tbl: cols for tbl, cols in diff.items() if tbl not in m1194.AUXILIARY_TABLES}
+
+
 def _row_sort_key(row: Mapping[str, Any]) -> str:
     """Stable sort key ignoring UUID values and timestamp strings (keeps presence)."""
     def _scrub(val: Any, *, key_name: str | None = None) -> Any:
-        if key_name is not None and m1194._is_time_key(key_name):
+        if key_name is not None and _is_clock_key(key_name):
             return TIME_SENTINEL if m1194._has_time_value(val) else None
         if isinstance(val, str):
             return UUID_RE.sub("<uuid>", val)
@@ -477,13 +493,13 @@ def _row_sort_key(row: Mapping[str, Any]) -> str:
 
 
 def _ordinalize_value(val: Any, mapping: dict[str, str], *, key_name: str | None = None) -> Any:
-    if key_name is not None and m1194._is_time_key(key_name):
+    if key_name is not None and _is_clock_key(key_name):
         return TIME_SENTINEL if m1194._has_time_value(val) else None
     if isinstance(val, str):
         def _repl(match: re.Match[str]) -> str:
             u = match.group(0).lower()
             if u not in mapping:
-                mapping[u] = f"<id:{len(mapping) + 1}>"
+                mapping[u] = f"<id:{sum(v.startswith('<id:') for v in mapping.values()) + 1}>"
             return mapping[u]
 
         return UUID_RE.sub(_repl, val)
@@ -499,6 +515,8 @@ def _ordinalize_value(val: Any, mapping: dict[str, str], *, key_name: str | None
 
 def normalize_random_ids_ordinal(
     snapshot: Mapping[str, list[dict[str, Any]]],
+    *,
+    keep: frozenset[str] | set[str] = frozenset(),
 ) -> dict[str, list[dict[str, Any]]]:
     """Sort rows stably (ignoring IDs/clock strings), then ordinalize UUIDs `<id:N>`.
 
@@ -506,9 +524,11 @@ def normalize_random_ids_ordinal(
     attached to the wrong attempt_id) ALWAYS show up as a diff.
     Preserves Commit 1 recursive timestamp presence rules.
     """
-    mapping: dict[str, str] = {}
+    # ``keep``: IDs that both sides share are fixed fixtures, compared literally. Auxiliary
+    # tables are numbered last, so an extra log row does not renumber the exam tables.
+    mapping: dict[str, str] = {u: u for u in keep}
     out: dict[str, list[dict[str, Any]]] = {}
-    for tbl in sorted(snapshot.keys()):
+    for tbl in sorted(snapshot.keys(), key=lambda name: (name in m1194.AUXILIARY_TABLES, name)):
         sorted_rows = sorted(snapshot[tbl], key=_row_sort_key)
         out[tbl] = [
             {k: _ordinalize_value(v, mapping, key_name=k) for k, v in sorted(row.items())}
@@ -522,8 +542,9 @@ def diff_real_db_snapshots(
     b: Mapping[str, list[dict[str, Any]]],
 ) -> dict[str, list[str]]:
     """Diff two real-DB snapshots using ordinalized IDs + recursive timestamp presence."""
-    na = normalize_random_ids_ordinal(a)
-    nb = normalize_random_ids_ordinal(b)
+    shared = _uuids_in(a) & _uuids_in(b)
+    na = normalize_random_ids_ordinal(a, keep=shared)
+    nb = normalize_random_ids_ordinal(b, keep=shared)
     return m1194.diff_snapshots(na, nb, ignore_keys=frozenset(), preserve_time_presence=True)
 
 
@@ -581,13 +602,13 @@ def classify_real_db_fault(
         return LABEL_UNMEASURED, f"clean_status={clean_status}", "-"
 
     diff_vs_clean = diff_real_db_snapshots(clean_snap, fault_snap)
-    diff_vs_seed = diff_real_db_snapshots(seed_snap, fault_snap)
+    diff_vs_seed = _without_auxiliary(diff_real_db_snapshots(seed_snap, fault_snap))
     summary = m1194._format_diff(diff_vs_clean)
 
     replay_diff_s = "-"
     replay_ok = False
     if replay_snap is not None:
-        r_diff = diff_real_db_snapshots(clean_snap, replay_snap)
+        r_diff = _without_auxiliary(diff_real_db_snapshots(clean_snap, replay_snap))
         replay_diff_s = m1194._format_diff(r_diff, empty="giống lượt sạch")
         replay_ok = isinstance(replay_status, int) and 200 <= replay_status < 300 and not r_diff
 
@@ -721,38 +742,108 @@ def render_real_db_table(
     return "\n".join(lines) + "\n"
 
 
-READING_SEED_SQL = """
-INSERT INTO users (id, email, full_name, is_active, role)
-VALUES ('11111111-1111-4111-8111-111111111111', 'seed1216@example.local', 'Seed 1216', true, 'student')
-ON CONFLICT (id) DO NOTHING;
+SEED_USER_ID = "11111111-1111-4111-8111-111111111111"
+SEED_USER_EMAIL = "seed1216@example.test"
+SEED_TEST_CODE = "SEED-R-1216"
+SEED_ATTEMPT_ID = "33333333-3333-4333-8333-333333333333"
 
-INSERT INTO reading_tests (test_id, title, is_published, content_json)
-VALUES (
-  '22222222-2222-4222-8222-222222222222',
-  'Seed Reading 1216',
-  true,
-  '{"passages":[{"id":"p1","title":"P1","body":"Seed"}],"questions":[{"q_num":1,"type":"mcq","answer":"A"}]}'::jsonb
+# One activated learner and one invented four-question paper. The submitted answers
+# below: 1 and 2 right, 3 wrong, 4 right only through the second accepted spelling kept in
+# ``web_explanation_objects``. A failed read that is swallowed there lowers the score.
+READING_SEED_SQL = f"""
+INSERT INTO auth.users (id, email) VALUES ('{SEED_USER_ID}', '{SEED_USER_EMAIL}') ON CONFLICT DO NOTHING;
+INSERT INTO users (id, email, display_name, role, is_active, onboarding_completed)
+VALUES ('{SEED_USER_ID}', '{SEED_USER_EMAIL}', 'Seed 1216', 'user', true, true)
+ON CONFLICT (id) DO UPDATE SET is_active = true, role = 'user';
+WITH code AS (
+  INSERT INTO access_codes (id, code, is_used, used_by, used_at, permissions)
+  VALUES ('66666666-6666-4666-8666-666666666666', 'SEED-1216', true, '{SEED_USER_ID}', now(), '["reading", "listening", "writing"]'::jsonb)
+  RETURNING id
 )
-ON CONFLICT (test_id) DO NOTHING;
+INSERT INTO user_code_assignments (id, user_id, code_id, is_active)
+SELECT '77777777-7777-4777-8777-777777777777', '{SEED_USER_ID}', id, true FROM code;
+INSERT INTO reading_tests (id, test_id, title, passage_count, total_questions, status, is_public)
+VALUES ('22222222-2222-4222-8222-222222222222', '{SEED_TEST_CODE}', 'Seed Reading 1216', 1, 4, 'published', true);
+INSERT INTO reading_passages (id, library, slug, title, body_markdown, test_id, passage_order, status)
+VALUES ('44444444-4444-4444-8444-444444444444', 'l3_test', 'seed-r-1216-p1', 'Seed passage', 'An invented paragraph.',
+        '22222222-2222-4222-8222-222222222222', 1, 'published');
+INSERT INTO reading_questions (id, passage_id, q_num, question_type, prompt, answer, skill_tag, order_num)
+SELECT ('55555555-5555-4555-8555-55555555555' || n)::uuid, '44444444-4444-4444-8444-444444444444', n, 'short_answer', 'Invented question ' || n,
+       jsonb_build_object('answer', 'word' || n), 'detail', n
+FROM generate_series(1, 4) n;
+INSERT INTO web_explanation_objects (id, object_id, content_version, source_test_key, skill, book_number, test_number,
+  question_number, reading_test_id, payload, source_hash, audit_verdict, rights_status, editorial_status,
+  serving_status, is_current)
+VALUES ('88888888-8888-4888-8888-888888888888', 'cambridge-13-test-1-reading-q04', 'seed-v1', 'seed', 'reading', 13, 1, 4,
+  '22222222-2222-4222-8222-222222222222',
+  '{{"audit": {{"release_adjudication": {{"override_version": "cambridge-release-overrides/1.0"}}}},
+     "item": {{"answer": {{"canonical": "word4", "accepted_forms": ["word4", "other4"]}}}}}}'::jsonb,
+  'seed', 'PASS', 'seed', 'seed', 'seed', true);
 """
 
-READING_SUBMIT_ATTEMPT_SQL = """
-INSERT INTO reading_test_attempts (id, user_id, test_id, status, answers)
-VALUES (
-  '33333333-3333-4333-8333-333333333333',
-  '11111111-1111-4111-8111-111111111111',
-  '22222222-2222-4222-8222-222222222222',
-  'in_progress',
-  '{"1":"A"}'::jsonb
-)
-ON CONFLICT (id) DO NOTHING;
+READING_SUBMIT_ATTEMPT_SQL = f"""
+INSERT INTO reading_test_attempts (id, user_id, test_id, status, attempt_purpose)
+VALUES ('{SEED_ATTEMPT_ID}', '{SEED_USER_ID}', '22222222-2222-4222-8222-222222222222', 'in_progress', 'practice');
 """
 
-READING_SNAPSHOT_TABLES: tuple[str, ...] = (
-    "reading_tests",
-    "reading_test_attempts",
-    "web_explanation_objects",
-)
+READING_SUBMIT_BODY: dict[str, Any] = {
+    "answers": [{"q_num": n, "user_answer": text} for n, text in enumerate(("word1", "word2", "wrong", "other4"), 1)]
+}
+
+
+
+def _mint_learner_jwt(secret: str) -> str:
+    """A learner session token carrying the identity the auth stub returns."""
+    def _b64(data: bytes) -> bytes:
+        return base64.urlsafe_b64encode(data).rstrip(b"=")
+
+    claims = {"sub": SEED_USER_ID, "email": SEED_USER_EMAIL, "role": "authenticated",
+              "aud": "authenticated", "aal": "aal1", "exp": 4102444800}
+    signing_input = _b64(b'{"alg":"HS256","typ":"JWT"}') + b"." + _b64(json.dumps(claims).encode())
+    sig = _b64(hmac.new(secret.encode(), signing_input, hashlib.sha256).digest())
+    return (signing_input + b"." + sig).decode()
+
+
+def start_proxy_server(cfg: RealDbConfig) -> str:
+    """Listen on ``REAL_DB_PROXY_PORT``: the app reaches its database through this
+    address, so the proxy must be a real server, not an in-process transport."""
+    import threading
+    import time
+
+    import uvicorn
+
+    app, _state = create_fault_proxy_app(cfg.pgrst_url, plog_path=cfg.plog_path)
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=cfg.proxy_port, log_level="error"))
+    threading.Thread(target=server.run, name="fault-proxy-1216", daemon=True).start()
+    deadline = time.monotonic() + 10
+    while not server.started:
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"fault proxy did not start on port {cfg.proxy_port}")
+        time.sleep(0.05)
+    return f"http://127.0.0.1:{cfg.proxy_port}"
+
+
+def wait_postgrest_ready(cfg: RealDbConfig, *, timeout_seconds: float = 40.0) -> None:
+    """PostgREST loses its connections when the database is recreated: wait until it
+    serves the seeded paper again, three times in a row, before measuring."""
+    import time
+
+    deadline = time.monotonic() + timeout_seconds
+    good = 0
+    with httpx.Client(trust_env=False, timeout=5) as client:
+        while good < 3:
+            try:
+                resp = client.get(
+                    f"{cfg.pgrst_url.rstrip('/')}/reading_tests?select=test_id&test_id=eq.{SEED_TEST_CODE}",
+                    headers={"Authorization": f"Bearer {cfg.service_key}"},
+                )
+                good = good + 1 if resp.status_code == 200 and resp.json() else 0
+            except httpx.HTTPError:
+                good = 0
+            if good < 3:
+                if time.monotonic() > deadline:
+                    raise RuntimeError("PostgREST did not come back after the database was recreated")
+                time.sleep(0.05)
 
 
 def make_reading_live_measure_fn(
@@ -763,7 +854,7 @@ def make_reading_live_measure_fn(
     run_sql: Callable[[str, str], str] | None = None,
     clone_db: Callable[[RealDbConfig], None] | None = None,
     auth_token: str | None = None,
-    snapshot_tables: Sequence[str] = READING_SNAPSHOT_TABLES,
+    snapshot_tables: Sequence[str] | None = None,
 ) -> Callable[[RealDbRouteSpec, RealDbConfig, int | None], dict[str, Any]]:
     """Build an end-to-end measurement callback for the first 2 Reading routes.
 
@@ -785,25 +876,35 @@ def make_reading_live_measure_fn(
 
     def _default_run_sql(db_url: str, sql: str) -> str:
         proc = subprocess.run(
-            ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-tAq", db_url, "-c", sql],
-            check=True,
+            ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-tAq", db_url],
+            input=sql,
             capture_output=True,
             text=True,
+            check=False,
         )
+        if proc.returncode:
+            raise RuntimeError(f"psql failed: {proc.stderr.strip()[:600]}")
         return proc.stdout.strip()
 
+    # One loop for every request: the app keeps async clients bound to their first loop.
+    runner = asyncio.Runner()
+    live_proxy_url: list[str] = []
     do_clone = clone_db or _default_clone_db
     do_sql = run_sql or _default_run_sql
 
     def _snapshot(db_url: str) -> dict[str, list[dict[str, Any]]]:
-        snap: dict[str, list[dict[str, Any]]] = {}
-        for tbl in snapshot_tables:
-            raw = do_sql(
+        """Every public table, so a write outside the exam tables is seen too."""
+        tables = list(snapshot_tables or ())
+        if not tables:
+            tables = do_sql(
                 db_url,
-                f"SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM {tbl}) t",
-            )
-            snap[tbl] = json.loads(raw or "[]")
-        return snap
+                "SELECT relname FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace ORDER BY 1",
+            ).split()
+        body = " UNION ALL ".join(
+            f"SELECT '{tbl}' AS tbl, json_agg(t) AS rows FROM \"{tbl}\" t" for tbl in tables
+        )
+        raw = do_sql(db_url, f"SELECT COALESCE(json_object_agg(tbl, rows) FILTER (WHERE rows IS NOT NULL), '{{}}') FROM ({body}) s")
+        return json.loads(raw or "{}")
 
     def _measure(spec: RealDbRouteSpec, cfg: RealDbConfig, fault_idx: int | None) -> dict[str, Any]:
         if spec.path not in (
@@ -817,6 +918,10 @@ def make_reading_live_measure_fn(
         do_sql(db_url, READING_SEED_SQL)
         if "submit" in spec.path:
             do_sql(db_url, READING_SUBMIT_ATTEMPT_SQL)
+        if app is None:
+            if not live_proxy_url:
+                live_proxy_url.append(start_proxy_server(cfg))
+            wait_postgrest_ready(cfg)
         seed_snap = _snapshot(db_url)
 
         async def _call_once(f_idx: int | None) -> dict[str, Any]:
@@ -828,34 +933,32 @@ def make_reading_live_measure_fn(
                     import main as backend_main
                     local_app = backend_main.app
 
-                local_proxy_app = proxy_app
-                local_proxy_state = proxy_state
-                if local_proxy_app is None or local_proxy_state is None:
-                    local_proxy_app, local_proxy_state = create_fault_proxy_app(cfg.pgrst_url, plog_path=cfg.plog_path)
-
-                async with httpx.AsyncClient(
-                    transport=httpx.ASGITransport(app=local_proxy_app),
-                    base_url="http://127.0.0.1",
-                ) as proxy_client:
+                if live_proxy_url:
+                    ctrl = httpx.AsyncClient(base_url=live_proxy_url[0], trust_env=False)
+                else:
+                    ctrl = httpx.AsyncClient(
+                        transport=httpx.ASGITransport(app=proxy_app), base_url="http://127.0.0.1"
+                    )
+                async with ctrl as proxy_client:
                     await proxy_client.post(
                         "/_fault_ctrl",
                         json={"action": "arm", "fault_at": f_idx, "fault_count": 1},
                     )
-                    tok = auth_token or _mint_service_jwt(cfg.jwt_secret, role="authenticated")
+                    tok = auth_token or _mint_learner_jwt(cfg.jwt_secret)
                     headers = {"Authorization": f"Bearer {tok}"}
                     async with httpx.AsyncClient(
-                        transport=httpx.ASGITransport(app=local_app),
+                        transport=httpx.ASGITransport(app=local_app, raise_app_exceptions=False),
                         base_url="http://127.0.0.1",
                     ) as api_client:
                         if "submit" in spec.path:
                             resp = await api_client.post(
-                                "/api/reading/test/attempts/33333333-3333-4333-8333-333333333333/submit",
+                                f"/api/reading/test/attempts/{SEED_ATTEMPT_ID}/submit",
                                 headers=headers,
-                                json={"answers": {"1": "A"}},
+                                json=READING_SUBMIT_BODY,
                             )
                         else:
                             resp = await api_client.post(
-                                "/api/reading/test/22222222-2222-4222-8222-222222222222/attempts",
+                                f"/api/reading/test/{SEED_TEST_CODE}/attempts",
                                 headers=headers,
                                 json={},
                             )
@@ -877,9 +980,9 @@ def make_reading_live_measure_fn(
             finally:
                 restore_net()
 
-        result = asyncio.run(_call_once(fault_idx))
+        result = runner.run(_call_once(fault_idx))
         if fault_idx is not None and not (isinstance(result["status"], int) and 200 <= result["status"] < 300):
-            replay = asyncio.run(_call_once(None))
+            replay = runner.run(_call_once(None))
             result["replay_status"] = replay["status"]
             result["replay_snap"] = replay["snap"]
         return result
@@ -979,6 +1082,21 @@ def run_real_db_suite(
             ))
             continue
 
+        # Two clean runs that differ mean a column the comparison cannot handle (a random
+        # code, a duration): every label of this route would then be wrong.
+        clean_diff = diff_real_db_snapshots(clean1.get("snap", {}), clean2.get("snap", {}))
+        same_body, body_note = compare_response_bodies(clean1.get("body"), clean2.get("body"))
+        if clean_diff or not same_body:
+            rows.append(RealDbRow(
+                order=spec.order, method=spec.method, path=spec.path, read_idx=0,
+                rpc_calls=rpc_calls, rpc_names=rpc_names, fault_kind="clean",
+                fault_status=clean1["status"], replay_status=None,
+                fault_diff=f"hai lượt sạch khác nhau: {m1194._format_diff(clean_diff)}"
+                           + ("" if same_body else f"; {body_note}"),
+                replay_diff="-", label=LABEL_UNMEASURED,
+            ))
+            continue
+
         read_count = len(clean1.get("read_sequence", ()))
         if read_count == 0:
             rows.append(RealDbRow(
@@ -1004,7 +1122,7 @@ def run_real_db_suite(
                 clean_status=clean1["status"],
                 fault_status=obs1.get("status", 500),
                 replay_status=obs1.get("replay_status"),
-                seed_snap=clean1.get("seed_snap", {}),
+                seed_snap=obs1.get("seed_snap", clean1.get("seed_snap", {})),
                 clean_snap=clean1.get("snap", {}),
                 fault_snap=obs1.get("snap", {}),
                 replay_snap=obs1.get("replay_snap"),
@@ -1019,7 +1137,7 @@ def run_real_db_suite(
                 clean_status=clean1["status"],
                 fault_status=obs2.get("status", 500),
                 replay_status=obs2.get("replay_status"),
-                seed_snap=clean1.get("seed_snap", {}),
+                seed_snap=obs2.get("seed_snap", clean1.get("seed_snap", {})),
                 clean_snap=clean1.get("snap", {}),
                 fault_snap=obs2.get("snap", {}),
                 replay_snap=obs2.get("replay_snap"),

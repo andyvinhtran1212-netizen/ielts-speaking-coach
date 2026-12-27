@@ -192,8 +192,11 @@ def test_make_reading_live_measure_fn_runs_full_loop_end_to_end(tmp_path: Path) 
 
     def _run_sql(_db_url: str, sql: str) -> str:
         sql_calls.append(sql)
-        if sql.startswith("SELECT COALESCE(json_agg"):
-            return '[{"id":"11111111-1111-4111-8111-111111111111","status":"in_progress"}]'
+        if sql.startswith("SELECT relname"):
+            return "reading_test_attempts\nreading_tests"
+        if sql.startswith("SELECT COALESCE(json_object_agg"):
+            assert '"reading_test_attempts"' in sql and '"reading_tests"' in sql
+            return '{"reading_test_attempts": [{"id":"11111111-1111-4111-8111-111111111111","status":"in_progress"}]}'
         return ""
 
     async def _upstream(_req: httpx.Request) -> httpx.Response:
@@ -406,3 +409,63 @@ def test_15_routes_and_milestones_and_markdown_render() -> None:
     assert "Số RPC" in md
     assert "fn_a, fn_b" in md
     assert "1/15" in md
+
+
+_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa"
+_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb"
+
+
+def test_extra_log_row_does_not_renumber_exam_tables() -> None:
+    clean = {"reading_test_attempts": [{"id": _A + "1", "score": 3}]}
+    fault = {
+        "error_logs": [{"id": _B + "9", "message": "timeout"}],
+        "reading_test_attempts": [{"id": _B + "1", "score": 3}],
+    }
+    assert set(r1216.diff_real_db_snapshots(clean, fault)) == {"error_logs"}
+
+
+def test_refusal_that_only_logged_is_a_clean_reject() -> None:
+    seed = {"reading_test_attempts": [{"id": _A + "1", "status": "in_progress"}]}
+    clean = {"reading_test_attempts": [{"id": _A + "1", "status": "submitted"}]}
+    log = {"error_logs": [{"id": _B + "9", "message": "timeout"}]}
+
+    def _label(fault_snap: dict) -> str:
+        return r1216.classify_real_db_fault(
+            clean_status=200, fault_status=500, replay_status=200, seed_snap=seed,
+            clean_snap=clean, fault_snap=fault_snap, replay_snap={**clean, **log},
+        )[0]
+
+    assert _label({**seed, **log}) == r1216.LABEL_CLEAN_REJECT
+    # A learner row written before the refusal is still reported.
+    assert _label({**clean, **log}) == r1216.LABEL_ERR_AFTER_WRITE
+
+
+def test_two_different_clean_runs_leave_the_route_unmeasured(tmp_path: Path) -> None:
+    cfg = r1216.RealDbConfig.from_env(_base_env(REAL_DB_OUTPUT_PATH=str(tmp_path / "bang.md")))
+    calls = 0
+
+    def _measure(_spec, _cfg, _fault):
+        nonlocal calls
+        calls += 1
+        return {"status": 200, "body": {}, "read_sequence": ["GET /a"], "snap": {"codes": [{"code": f"rnd{calls}"}]}}
+
+    rows, _milestones, rc = r1216.run_real_db_suite(cfg, measure_fn=_measure)
+    assert rc == 1
+    assert {r.label for r in rows} == {r1216.LABEL_UNMEASURED}
+    assert "codes(code)" in rows[0].fault_diff
+
+
+def test_clock_values_without_at_suffix_compare_by_presence() -> None:
+    assert r1216.compare_response_bodies({"server_now": "x", "score": 1}, {"server_now": "y", "score": 1})[0]
+    assert not r1216.compare_response_bodies({"server_now": "x"}, {"server_now": None})[0]
+    assert not r1216.compare_response_bodies({"time_spent_seconds": 3, "score": 1}, {"time_spent_seconds": 4, "score": 2})[0]
+
+
+def test_flush_clears_the_buyer_and_course_caches() -> None:
+    from services import course_outline, feature_flags
+
+    feature_flags._buyer_cache["u"] = (9e9, True)
+    course_outline._course_lesson_binding_cache = (None, True, 9e9)
+    r1216.flush_server_caches()
+    assert feature_flags._buyer_cache == {}
+    assert course_outline._course_lesson_binding_cache is None
