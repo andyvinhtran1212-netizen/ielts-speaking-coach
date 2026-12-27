@@ -244,12 +244,19 @@ def _owns_job(job_id: str, attempt_no: int) -> bool:
         return True
 
 
+_REQUEUE_TASKS: set[asyncio.Task[Any]] = set()
+_LOGGED_UNPROVEN_JOBS: set[str] = set()
+
+
 def _schedule_requeue(
     essay_id: str, job_id: str, *, delay: float, restore_status: str | None,
 ) -> None:
     """Fire-and-forget a backed-off re-run of the BG grader (same job row, so the
     attempt counter keeps climbing toward the fallback threshold). Split out as a
-    seam so tests can assert requeue intent without scheduling a real task."""
+    seam so tests can assert requeue intent without scheduling a real task.
+
+    Holds a strong task reference until completion so Python GC cannot collect
+    the pending task mid-flight (Mục 856 · Nhánh 3)."""
     async def _run() -> None:
         try:
             await asyncio.sleep(delay)
@@ -258,7 +265,9 @@ def _schedule_requeue(
             )
         except Exception:  # noqa: BLE001 — a requeue crash must not kill the loop
             logger.exception("[grade %s] requeue run failed", essay_id)
-    asyncio.create_task(_run())
+    task = asyncio.create_task(_run())
+    _REQUEUE_TASKS.add(task)
+    task.add_done_callback(_REQUEUE_TASKS.discard)
 
 
 _UNSET = object()
@@ -528,6 +537,49 @@ def schedule_grading_job(
     return {"job_id": job["id"], "eta_seconds": eta}
 
 
+def active_writing_job_exists(essay_id: str) -> bool:
+    """Có job chấm đang chờ/chạy cho bài này không (đọc lại sau lỗi xếp job)."""
+    rows = (
+        supabase_admin.table("writing_jobs")
+        .select("id")
+        .eq("essay_id", essay_id)
+        .in_("status", list(_REAPER_INFLIGHT_STATUSES))
+        .limit(1)
+        .execute()
+    ).data
+    return bool(rows)
+
+
+def _release_failed_essay_resources(essay_id: str) -> str:
+    """Return assignment/credit/self-practice quota after a terminal 'failed' flip.
+
+    Returns the verified credit-release status string (``'failed'`` when an open
+    credit hold could not be released; callers must keep the job open for retry
+    in that case). Self-practice quota release stays best-effort because it has
+    its own dedicated reconciliation sweep."""
+    writing_assignment_status_sync.revert_assignment_to_submitted(essay_id)
+    credit_status = credits.release_for_resource_verified(
+        WRITING_CREDIT_RESOURCE, essay_id, "grader_failed",
+    )
+    try:
+        sp_rows = (
+            supabase_admin.table("writing_essays")
+            .select("is_self_practice")
+            .eq("id", essay_id)
+            .limit(1)
+            .execute()
+        ).data or []
+        if sp_rows and sp_rows[0].get("is_self_practice"):
+            supabase_admin.rpc("fn_writing_self_practice_release", {
+                "p_request_id": None,
+                "p_lease_generation": None,
+                "p_essay_id": essay_id,
+            }).execute()
+    except Exception as sp_exc:  # noqa: BLE001
+        logger.warning("[grade %s] self-practice quota release failed: %s", essay_id, sp_exc)
+    return str(credit_status)
+
+
 def claim_pending_for_grading(
     essay_id: str,
     *,
@@ -540,13 +592,18 @@ def claim_pending_for_grading(
     endpoint (admin_writing.start_grading) and the mock-exam bulk-grade
     endpoint (2026-07-12).
 
-    The tier metadata + status flip is one guarded UPDATE (WHERE status=
-    'pending' AND grading_skipped_at IS NULL); a zero-row result means the essay
-    was skipped or already claimed/graded by a concurrent request, so this
-    returns None (caller treats as skip/409) and
-    NO job is scheduled. On success returns schedule_grading_job's
-    {"job_id", "eta_seconds"}. Caller must still add the request-scoped
-    _bg_grade_essay BackgroundTask — a service can't own request lifecycle."""
+    Reads prior tier/level/model BEFORE mutating so that if scheduling the job
+    fails (and no active job exists on re-read), the essay is restored cleanly
+    to 'pending' with its prior metadata rather than stranded in 'grading'."""
+    prior_rows = (
+        supabase_admin.table("writing_essays")
+        .select("grading_tier, analysis_level, selected_model")
+        .eq("id", essay_id)
+        .limit(1)
+        .execute()
+    ).data or []
+    prior = prior_rows[0] if prior_rows else {}
+
     claimed = (
         supabase_admin.table("writing_essays")
         .update({
@@ -563,12 +620,37 @@ def claim_pending_for_grading(
     if not claimed.data:
         return None
     note_writing_mutation(essay_id)
-    return schedule_grading_job(
-        essay_id=essay_id,
-        analysis_level=analysis_level,
-        selected_model=selected_model,
-        grading_tier=grading_tier,
-    )
+    try:
+        return schedule_grading_job(
+            essay_id=essay_id,
+            analysis_level=analysis_level,
+            selected_model=selected_model,
+            grading_tier=grading_tier,
+        )
+    except Exception:
+        try:
+            job_exists = active_writing_job_exists(essay_id)
+        except Exception as lookup_exc:  # noqa: BLE001
+            job_exists = True
+            logger.error(
+                "[grade %s] claim job lookup failed; leaving grading for reaper: %s",
+                essay_id, lookup_exc, exc_info=True,
+            )
+        if not job_exists:
+            try:
+                supabase_admin.table("writing_essays").update({
+                    "status":         "pending",
+                    "grading_tier":   prior.get("grading_tier"),
+                    "analysis_level": prior.get("analysis_level"),
+                    "selected_model": prior.get("selected_model"),
+                }).eq("id", essay_id).eq("status", "grading").execute()
+                note_writing_mutation(essay_id)
+            except Exception as restore_exc:  # noqa: BLE001
+                logger.error(
+                    "[grade %s] claim status restore failed: %s",
+                    essay_id, restore_exc, exc_info=True,
+                )
+        raise
 
 
 def deliver_reviewed_essay(essay_id: str) -> bool:
@@ -680,17 +762,19 @@ def _settle_writing_credit_after_grade(
     essay_id: str,
     *,
     is_self_practice_hint: Optional[bool] = None,
-) -> None:
+) -> bool:
     """After every grade write: commit the essay's open hold, then deliver an
     ``ai_instant`` essay at once. Already-submitted self-practice ``ai_instant``
     essays still auto-deliver even when credit metering or the self-practice
     intake flag is off (WRITINGSELF-0106).
-    Never raises: the grade is already saved and a settle error must not fail it."""
+    Never raises: the grade is already saved and a settle error must not fail it.
+    Returns False when it stopped on an error, so the reaper can try again."""
+    credit_settled = True
     try:
         metering_on = credits._metering_on_or_unknown()
         if not metering_on:
             if is_self_practice_hint is False:
-                return
+                return True
             if is_self_practice_hint is None:
                 try:
                     sp_rows = (
@@ -700,12 +784,17 @@ def _settle_writing_credit_after_grade(
                 except Exception as exc:
                     from services.writing_self_practice import is_missing_column_error
                     if is_missing_column_error(exc, "is_self_practice"):
-                        return
+                        return True
                     raise
                 if not sp_rows or not sp_rows[0].get("is_self_practice"):
-                    return
+                    return True
         else:
-            credits.commit_for_resource(WRITING_CREDIT_RESOURCE, essay_id)
+            # The helper turns an RPC error into None; None is also "metering off".
+            # Delivery below still runs: a credit error must not hold back a grade.
+            credit_settled = (
+                credits.commit_for_resource(WRITING_CREDIT_RESOURCE, essay_id) is not None
+                or not credits._metering_on_or_unknown()
+            )
 
         rows = (
             supabase_admin.table("writing_essays").select("review_mode, sitting_id")
@@ -722,11 +811,16 @@ def _settle_writing_credit_after_grade(
                         essay_id,
                         sitting_id,
                     )
-                    return
-            if credits.deliver_writing_essay_instant(essay_id) == "delivered":
+                    return credit_settled
+            delivery = credits.deliver_writing_essay_instant(essay_id)
+            if delivery is None:
+                return False                      # RPC error, already logged there
+            if delivery == "delivered":
                 writing_assignment_status_sync.mark_assignment_delivered(essay_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[credits] writing settle after grade failed essay=%s: %s", essay_id, exc)
+        return False
+    return credit_settled
 
 
 # ── GV-1b: grading-version budget + orphan helpers ───────────────────
@@ -1762,6 +1856,18 @@ def _mark_failed(
             "error_message": msg,
         }).eq("id", essay_id).execute()
 
+        # Mục 874 · Nhánh 3: perform idempotent resource returns BEFORE closing
+        # writing_jobs so a crash or credit-release failure leaves the job open
+        # for the reaper. Self-practice quota has its own sweep and does not gate.
+        if essay_status == "failed":
+            credit_status = _release_failed_essay_resources(essay_id)
+            if credit_status == "failed":
+                logger.warning(
+                    "[grade %s] credit release failed for job=%s; leaving job open for reaper",
+                    essay_id, job_id,
+                )
+                return False
+
         final_q = supabase_admin.table("writing_jobs").update({
             "status":       "failed",
             "completed_at": _now(),
@@ -1778,28 +1884,6 @@ def _mark_failed(
     except Exception as inner:
         logger.error("[grade %s] failure-state write also failed: %s", essay_id, inner)
         return False
-    # COURSEACCESS-0055 plan 5.6: a terminal failure returns the credit. A
-    # restored regrade keeps its earlier grade and holds nothing to return.
-    # The RPC settles an open hold once, so a second terminal write is a no-op.
-    if essay_status == "failed":
-        writing_assignment_status_sync.revert_assignment_to_submitted(essay_id)
-        credits.release_for_resource(WRITING_CREDIT_RESOURCE, essay_id, "grader_failed")
-        try:
-            sp_rows = (
-                supabase_admin.table("writing_essays")
-                .select("is_self_practice")
-                .eq("id", essay_id)
-                .limit(1)
-                .execute()
-            ).data or []
-            if sp_rows and sp_rows[0].get("is_self_practice"):
-                supabase_admin.rpc("fn_writing_self_practice_release", {
-                    "p_request_id": None,
-                    "p_lease_generation": None,
-                    "p_essay_id": essay_id,
-                }).execute()
-        except Exception as sp_exc:  # noqa: BLE001
-            logger.warning("[grade %s] self-practice quota release failed: %s", essay_id, sp_exc)
     return True
 
 
@@ -1813,6 +1897,29 @@ _REAPER_INFLIGHT_STATUSES = ("queued", "running")
 # recovering). Anything else (graded/delivered/failed/…) means it already
 # resolved between the candidate query and this check — skip.
 _REAPER_RECOVERABLE_ESSAY_STATUSES = (None, "pending", "grading")
+
+
+def _has_newer_job_for_essay(
+    essay_id: str, job_id: str, job_created_at: Any,
+) -> bool:
+    """Return True if another writing_jobs row for ``essay_id`` supersedes ``job_id``."""
+    cur_ts = _parse_ts(job_created_at)
+    rows = (
+        supabase_admin.table("writing_jobs")
+        .select("id, created_at, status")
+        .eq("essay_id", essay_id)
+        .execute()
+    ).data or []
+    for row in rows:
+        if row.get("id") == job_id:
+            continue
+        other_ts = _parse_ts(row.get("created_at"))
+        if cur_ts is not None and other_ts is not None:
+            if other_ts > cur_ts:
+                return True
+        elif row.get("status") in _REAPER_INFLIGHT_STATUSES:
+            return True
+    return False
 
 
 def _parse_ts(value) -> datetime | None:
@@ -2045,6 +2152,84 @@ def _reap_failed_self_practice_quota_sync(page_size: int = 100, max_releases: in
         offset += page_size
 
 
+def _reconcile_completed_job_sync(job: dict, essay: dict) -> bool:
+    """Mục 856 · Nhánh 3: reconcile an overdue queued/running job whose essay is
+    already in ('graded', 'reviewed', 'delivered').
+
+    Only acts when the base table ``writing_feedback`` contains a row with the
+    exact ``essay_id`` and ``provenance->>job_id == job_id``. Unproven jobs are
+    logged once per job_id and left untouched. Performs all idempotent post-grade
+    steps BEFORE closing ``writing_jobs`` via CAS so a crash mid-recovery stays
+    eligible on the next sweep."""
+    job_id = str(job["id"])
+    essay_id = str(job["essay_id"])
+    essay_status = essay.get("status")
+
+    # version-management: base table (the view hides a version not yet current).
+    fb_rows = (
+        supabase_admin.table("writing_feedback")
+        .select("version, parent_version")
+        .eq("essay_id", essay_id)
+        .eq("provenance->>job_id", job_id)
+        .limit(1)
+        .execute()
+    ).data or []
+    if not fb_rows:
+        if job_id not in _LOGGED_UNPROVEN_JOBS:
+            _LOGGED_UNPROVEN_JOBS.add(job_id)
+            logger.warning(
+                "[writing-reaper] skipping unproven job=%s on %s essay=%s",
+                job_id, essay_status, essay_id,
+            )
+        return False
+
+    version = fb_rows[0]["version"]
+    parent_version = fb_rows[0].get("parent_version")
+
+    # Advance current_version ONLY when it still equals this feedback's parent_version.
+    ptr_q = (
+        supabase_admin.table("writing_essays")
+        .update({"current_version": version})
+        .eq("id", essay_id)
+    )
+    if parent_version is None:
+        ptr_q = ptr_q.is_("current_version", "null")
+    else:
+        ptr_q = ptr_q.eq("current_version", parent_version)
+    ptr_q.execute()
+
+    # Idempotent post-grade steps BEFORE closing the job.
+    writing_assignment_status_sync.mark_assignment_graded(essay_id)
+    # No hint: the settle reads ``is_self_practice`` itself and copes with an
+    # environment that has not applied migration 515.
+    if not _settle_writing_credit_after_grade(essay_id):
+        return False                              # job stays open for the next sweep
+    # Create instructor review ONLY while the essay is still 'graded'
+    # (never re-queue a 'reviewed' or 'delivered' essay).
+    if essay.get("grading_tier") == GradingTier.INSTRUCTOR.value and essay_status == "graded":
+        # A failure propagates to the sweep's per-job handler: the job stays open
+        # and is retried. Closing it here would lose the review row for good.
+        from services import instructor_workflow
+        from uuid import UUID
+        instructor_workflow.create_review(UUID(essay_id))
+
+    # Close writing_jobs LAST under CAS matching the snapshot read by the reaper.
+    attempt_no = int(job.get("attempt_count") or 0)
+    close_q = (
+        supabase_admin.table("writing_jobs")
+        .update({"status": "completed", "completed_at": _now()})
+        .eq("id", job_id)
+    )
+    if job.get("status"):
+        close_q = close_q.eq("status", job["status"])
+    if job.get("attempt_count") is not None:
+        close_q = close_q.eq("attempt_count", attempt_no)
+    if "started_at" in job:
+        close_q = _apply_started_at_filter(close_q, job.get("started_at"))
+    close_res = close_q.execute()
+    return bool(close_res.data or [])
+
+
 async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
     """Recover grading jobs orphaned by a process death (Railway restart / OOM /
     hard timeout). A BG task killed mid-grade leaves the job 'running'/'queued'
@@ -2115,7 +2300,8 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
                     and bool(essay.get("error_message"))
                 )
             )
-            if not is_recoverable_inflight and not is_interrupted_terminal:
+            is_restorable_done = essay_status in _RESTORABLE_STATUSES and not is_interrupted_terminal
+            if not is_recoverable_inflight and not is_interrupted_terminal and not is_restorable_done:
                 summary["skipped"] += 1          # resolved between query and now
                 continue
             # Precise staleness on the latest claim time (started_at, refreshed on
@@ -2129,7 +2315,43 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
                 continue
 
             attempt_no = int(job.get("attempt_count") or 0)
+            # Mục 874 · Nhánh 3 (stale-job trap): MUST run BEFORE the 856
+            # completed-job reconciliation below. If a newer job already exists
+            # for this essay (e.g. admin triggered regrade while this old job
+            # stayed open), close this superseded job only — never reconcile it,
+            # never commit/settle credit, never requeue it, never mutate the
+            # essay, and never refund resources.
+            if await asyncio.to_thread(_has_newer_job_for_essay, essay_id, job_id, job.get("created_at")):
+                logger.info(
+                    "[writing-reaper] closing superseded job=%s for essay=%s",
+                    job_id, essay_id,
+                )
+                close_q = (
+                    supabase_admin.table("writing_jobs")
+                    .update({"status": "failed", "completed_at": _now()})
+                    .eq("id", job_id)
+                )
+                if job.get("status"):
+                    close_q = close_q.eq("status", job["status"])
+                if job.get("attempt_count") is not None:
+                    close_q = close_q.eq("attempt_count", attempt_no)
+                if "started_at" in job:
+                    close_q = _apply_started_at_filter(close_q, job.get("started_at"))
+                await asyncio.to_thread(close_q.execute)
+                summary["skipped"] += 1
+                continue
+
+            if is_restorable_done:
+                reconciled = await asyncio.to_thread(_reconcile_completed_job_sync, job, essay)
+                if not reconciled:
+                    summary["skipped"] += 1
+                    continue
+                observed_essays.add(essay_id)
+                summary["completed_reconciled"] = summary.get("completed_reconciled", 0) + 1
+                continue
+
             max_attempts = int(job.get("max_attempts") or settings.WRITING_GRADING_MAX_ATTEMPTS)
+
             if is_interrupted_terminal:
                 stuck_exc = RuntimeError(
                     essay.get("error_message")
@@ -2220,6 +2442,12 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
 
     await asyncio.to_thread(_reap_uncommitted_self_practice_orphans_sync, now)
     await asyncio.to_thread(_reap_failed_self_practice_quota_sync)
+    orphan_res = await asyncio.to_thread(_reap_orphan_grading_essays_sync, now)
+    if orphan_res.get("read_failed"):
+        summary["read_failed"] = True
+    if orphan_res.get("restored") or orphan_res.get("failed"):
+        summary["orphan_restored"] = orphan_res.get("restored", 0)
+        summary["orphan_failed"] = orphan_res.get("failed", 0)
 
     # Snapshot after ALL recovery attempts: no delay to this sweep's writes.
     # Reporting still extends total sweep duration by its bounded async work.
@@ -2231,6 +2459,158 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
         except Exception:
             logger.warning("core_writing_reaper_observation_unavailable")
     return summary
+
+
+_ORPHAN_GRADING_STUCK_SECONDS = 10 * 60
+_ORPHAN_GRADING_ID_CHUNK = 100
+_ORPHAN_GRADING_COLS = "id, status, updated_at, delivered_at"
+
+
+def _read_stuck_grading_essays(cutoff: str) -> list[dict]:
+    """Essays in 'grading' untouched since ``cutoff``. ``is_self_practice`` (mig
+    515) and ``review_mode`` (mig 384) may be absent on an environment that has
+    not applied them yet; the sweep then reads what the table has."""
+    from services.writing_self_practice import is_missing_column_error
+
+    optional = ["is_self_practice", "review_mode"]
+    while True:
+        try:
+            return (
+                supabase_admin.table("writing_essays")
+                .select(", ".join([_ORPHAN_GRADING_COLS, *optional]))
+                .eq("status", "grading")
+                .is_("deleted_at", "null")
+                .lt("updated_at", cutoff)
+                .execute()
+            ).data or []
+        except Exception as exc:  # noqa: BLE001
+            missing = next((c for c in optional if is_missing_column_error(exc, c)), None)
+            if missing is None:
+                raise
+            optional.remove(missing)
+
+
+def _reap_orphan_grading_essays_sync(now: datetime) -> dict:
+    """Recover writing_essays stuck in status='grading' with NO active job.
+
+    874 Nhánh 1 + Phản biện Conditions 1 & 2:
+      - Selects deleted_at IS NULL, status='grading', updated_at < now - 10m.
+      - Any read failure on writing_essays / writing_jobs / writing_feedback_current
+        aborts without touching any essay (returns read_failed=True).
+      - Uses writing_feedback_current (never raw writing_feedback) to decide whether
+        a current grade exists.
+      - Restores 'delivered' ONLY when delivered_at is set AND
+        current_feedback.created_at <= delivered_at; otherwise 'graded'.
+      - Without current feedback: 'is_self_practice' or review_mode 'ai_instant'
+        (no admin starts those) flips to 'failed' and calls _release_failed_essay_resources(); others flip to 'pending'.
+      - Every UPDATE carries CAS on BOTH status='grading' AND exact updated_at read.
+    """
+    cutoff = (now - timedelta(seconds=_ORPHAN_GRADING_STUCK_SECONDS)).isoformat()
+    stats = {"checked": 0, "restored": 0, "failed": 0, "skipped": 0}
+    try:
+        rows = _read_stuck_grading_essays(cutoff)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[writing-reaper] orphan grading query failed: %s", exc)
+        return {**stats, "read_failed": True}
+    if not rows:
+        return stats
+    stats["checked"] = len(rows)
+    ids = [str(r["id"]) for r in rows if r.get("id")]
+    if not ids:
+        return stats
+    try:
+        active_job_rows: list[dict] = []
+        for start in range(0, len(ids), _ORPHAN_GRADING_ID_CHUNK):
+            active_job_rows += (
+                supabase_admin.table("writing_jobs")
+                .select("essay_id")
+                .in_("essay_id", ids[start:start + _ORPHAN_GRADING_ID_CHUNK])
+                .in_("status", list(_REAPER_INFLIGHT_STATUSES))
+                .execute()
+            ).data or []
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[writing-reaper] orphan grading jobs lookup failed: %s", exc)
+        return {**stats, "read_failed": True}
+    active_ids = {str(r["essay_id"]) for r in active_job_rows if r.get("essay_id")}
+    orphan_rows = [r for r in rows if r.get("id") and str(r["id"]) not in active_ids]
+    if not orphan_rows:
+        stats["skipped"] = len(rows)
+        return stats
+    orphan_ids = [str(r["id"]) for r in orphan_rows]
+    try:
+        fb_rows: list[dict] = []
+        for start in range(0, len(orphan_ids), _ORPHAN_GRADING_ID_CHUNK):
+            fb_rows += (
+                supabase_admin.table("writing_feedback_current")
+                .select("essay_id, created_at")
+                .in_("essay_id", orphan_ids[start:start + _ORPHAN_GRADING_ID_CHUNK])
+                .execute()
+            ).data or []
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[writing-reaper] orphan grading feedback lookup failed: %s", exc)
+        return {**stats, "read_failed": True}
+    fb_by_essay = {str(r["essay_id"]): r for r in fb_rows if r.get("essay_id")}
+
+    for essay in orphan_rows:
+        eid = str(essay["id"])
+        read_updated_at = essay.get("updated_at")
+        if not read_updated_at:
+            stats["skipped"] += 1
+            continue
+        fb = fb_by_essay.get(eid)
+        if fb is not None:
+            delivered_dt = _parse_ts(essay.get("delivered_at"))
+            fb_dt = _parse_ts(fb.get("created_at"))
+            if delivered_dt is not None and fb_dt is not None and fb_dt <= delivered_dt:
+                target_status = "delivered"
+            else:
+                target_status = "graded"
+        elif essay.get("is_self_practice") or essay.get("review_mode") == "ai_instant":
+            target_status = "failed"
+        else:
+            target_status = "pending"
+        change = {"status": target_status}
+        if target_status == "failed":
+            change["error_message"] = "OrphanGrading: essay was in grading with no grading job"
+        try:
+            upd = (
+                supabase_admin.table("writing_essays")
+                .update(change)
+                .eq("id", eid)
+                .eq("status", "grading")
+                .eq("updated_at", read_updated_at)
+                .execute()
+            )
+            if not (upd.data or []):
+                stats["skipped"] += 1
+                continue
+            note_writing_mutation(eid)
+            if target_status == "failed":
+                if _release_failed_essay_resources(eid) == "failed":
+                    # No job row marks this essay for a retry, so put it back to
+                    # 'grading': the next sweep picks it up and releases again.
+                    logger.warning(
+                        "[writing-reaper] credit release failed for orphan essay=%s; "
+                        "back to grading for the next sweep", eid,
+                    )
+                    (
+                        supabase_admin.table("writing_essays")
+                        .update({"status": "grading", "error_message": None})
+                        .eq("id", eid)
+                        .eq("status", "failed")
+                        .eq("error_message", change["error_message"])
+                        .execute()
+                    )
+                    note_writing_mutation(eid)
+                    stats["skipped"] += 1
+                    continue
+                stats["failed"] += 1
+            else:
+                stats["restored"] += 1
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[writing-reaper] orphan grading restore failed essay=%s: %s", eid, exc)
+            stats["skipped"] += 1
+    return stats
 
 
 # ── Read paths ───────────────────────────────────────────────────────
@@ -3021,6 +3401,14 @@ def get_essay_with_feedback(essay_id: str) -> dict:
         if orig_bands:
             essay["ai_original_bands"] = orig_bands
 
+    # Mục 885 (D-1123): surface pending student regrade request on admin grade
+    # detail without breaking grading when the request read fails.
+    from services.essay_regrade_requests import fetch_pending_regrade_request
+
+    pending_req, pending_err = fetch_pending_regrade_request(essay_id)
+    essay["pending_regrade_request"] = pending_req
+    essay["pending_regrade_request_error"] = pending_err
+
     return essay
 
 
@@ -3181,9 +3569,10 @@ def get_essay_render_context(essay_id: str) -> dict:
           "essay_text":    str,
           "prompt_text":   str,
           "task_type":     str,
-          "student_name":  str,
-          "student_code":  str,
-          "essay_id":      str,
+          "student_name":    str,
+          "student_code":    str,
+          "essay_id":        str,
+          "instructor_note": str | None,
         }
     Raises 404 when essay or feedback row is missing.
     """
@@ -3193,7 +3582,7 @@ def get_essay_render_context(essay_id: str) -> dict:
         lambda extra: (
             supabase_admin.table("writing_essays")
             .select(
-                f"id, student_id, sitting_id, task_type, prompt_text, essay_text, status{extra}"
+                f"id, student_id, sitting_id, task_type, prompt_text, essay_text, status, instructor_note{extra}"
             )
             .eq("id", essay_id)
             .is_("deleted_at", "null")          # soft-deleted → 404 (no render/export)
@@ -3244,14 +3633,18 @@ def get_essay_render_context(essay_id: str) -> dict:
     )
     student = sr.data[0] if sr.data else {"student_code": "", "full_name": ""}
 
+    raw_note = essay.get("instructor_note")
+    stripped_note = raw_note.strip() if isinstance(raw_note, str) else ""
+
     return {
-        "feedback":     feedback,
-        "essay_text":   essay["essay_text"],
-        "prompt_text":  essay["prompt_text"],
-        "task_type":    essay["task_type"],
-        "student_name": student.get("full_name") or "",
-        "student_code": student.get("student_code") or "",
-        "essay_id":     essay["id"],
+        "feedback":        feedback,
+        "essay_text":      essay["essay_text"],
+        "prompt_text":     essay["prompt_text"],
+        "task_type":       essay["task_type"],
+        "student_name":    student.get("full_name") or "",
+        "student_code":    student.get("student_code") or "",
+        "essay_id":        essay["id"],
+        "instructor_note": stripped_note or None,
     }
 
 
