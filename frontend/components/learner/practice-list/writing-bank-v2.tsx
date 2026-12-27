@@ -97,8 +97,11 @@ export function WritingBankV2({ accountId }: { accountId: string }) {
   const pushedPrompt = useRef(false);
 
   const openId = query.params.get('prompt') ?? '';
+  // Only when the prompt changes: run on a new list as well, this could land after
+  // the click that opened a prompt and forget that the page added the entry.
+  useEffect(() => { if (!openId) pushedPrompt.current = false; }, [openId]);
   useEffect(() => {
-    if (!openId) { pushedPrompt.current = false; return; }
+    if (!openId) return;
     const task_type = state.status === 'ready' ? state.data.prompts.find((p) => p.id === openId)?.task_type : undefined;
     if (task_type === undefined) return;
     void window.api.post?.('/api/analytics/events', {
