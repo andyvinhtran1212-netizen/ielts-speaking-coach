@@ -413,3 +413,24 @@ it('an open choice survives losing the tab even when this device cannot keep a c
   fireEvent.click(screen.getByRole('button', { name: 'Keep mine' })); await later(1_500);
   expect(server.answers.get(1)).toBe('cat house');
 });
+
+it.each(['request', 'read-back'])('a %s that never answers gives up after 15 seconds and the button works again', async (hung) => {
+  await open(); await type('cat');
+  await otherTab().take();
+  const read = api.getWith.getMockImplementation()!;
+  let reads = 0;
+  if (hung === 'request') server.onLease = () => new Promise(() => {});
+  // The first read belongs to the shell taking the tab back; the second follows the lease.
+  else api.getWith.mockImplementation(async (path: string) => { if (path.includes('/in-progress') && (reads += 1) === 2) return new Promise(() => {}); return (read as any)(path); });
+  await press();
+  await later(14_000);
+  expect(useThisTab()).toHaveLength(0);
+  await later(1_500);
+  expect(screen.getByText(NO_CONNECTION)).toBeTruthy();
+  expect(useThisTab()).toHaveLength(1);
+  server.onLease = null;
+  await press();
+  expect(field()).toMatchObject({ disabled: false, value: 'cat' });
+  await type('cats');
+  expect(server.answers.get(1)).toBe('cats');
+});

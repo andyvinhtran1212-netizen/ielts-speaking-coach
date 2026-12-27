@@ -139,6 +139,16 @@ const ROOM_RESUME_WINDOW_MS = 24 * 60 * 60 * 1000;
 class LeaseStale extends Error { constructor() { super('lease-request-stale'); } }
 
 const LEASE_UNSETTLED_MESSAGE = 'Still confirming your saved answers. Keep this page open; try again in a moment.';
+/** A request for the lease, or the read-back after it, that never answers counts as a lost connection. */
+const LEASE_ANSWER_TIMEOUT_MS = 15_000;
+async function answerInTime<T>(send: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const abort = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => {
+    const error = new TypeError('write-lease-timeout'); reject(error); abort.abort(error);
+  }, LEASE_ANSWER_TIMEOUT_MS); });
+  try { return await Promise.race([send(abort.signal), late]); } finally { clearTimeout(timer); }
+}
 const LEASE_CLOSED_MESSAGE = 'This test is no longer open for answers. Go back and open it again from your list.';
 const LEASE_OTHER_TAB_MESSAGE = 'Another tab is editing this test. Close it, then select Retry.';
 const LEASE_ACCOUNT_MESSAGE = 'We cannot reach this test with your account. Sign in again, then select Retry.';
@@ -1055,7 +1065,7 @@ export function ListeningTestSession() {
     clearForeignLocalCopies(storage, user.id);
     let token: string | null = null; let ttl = 60; let notFound = false;
     try {
-      const taken: any = await leaseRequest(target.attempt_id);
+      const taken: any = await answerInTime((signal) => leaseRequest(target.attempt_id, '', undefined, { noRedirect: true, signal }));
       if (stale()) throw new LeaseStale();
       token = typeof taken?.lease_token === 'string' ? taken.lease_token : null;
       ttl = Number(taken?.expires_in_seconds) || 60;
@@ -1068,7 +1078,7 @@ export function ListeningTestSession() {
     // FR-004: only a fresh read of exactly this attempt is the canonical answer set.
     // An empty or foreign reply is never replayed against and never deletes the copy.
     const sentAt = Date.now();
-    const payload = await window.api.getWith<any>(resumePath(params), {}, { noRedirect: true });
+    const payload = await answerInTime((signal) => window.api.getWith<any>(resumePath(params), {}, { noRedirect: true, signal }));
     const receivedAt = Date.now();
     if (stale()) throw new LeaseStale();
     const canonical = normalizeListeningResume(payload);
