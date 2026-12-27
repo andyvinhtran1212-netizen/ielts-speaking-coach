@@ -1,12 +1,20 @@
-"""Build the deterministic pair table for Mục 1161 (D-1519) Commit 1.
+"""Build the deterministic pair table for Mục 1161 (D-1519) Commit 1 (v2).
 
-Reads student write routes from ``main.app`` (using the same filter convention
-as Mục 873's ``_is_student_write_route``), walks each endpoint's static AST call
-graph inside ``backend/routers/`` and ``backend/services/`` to determine the
-Supabase tables read and written (plus ``.rpc()`` calls and ``.eq()`` key
-columns), pairs routes that can race on the same row, drops demonstrably
-disjoint-key pairs with reasons, and outputs a deterministic Markdown table
-capped at 60 prioritized pairs.
+Fixes all 6 review findings from ``1161-tra-lai.md``:
+1. Follows real Python imports and ALL function references (including arguments
+   to ``asyncio.to_thread``, ``functools.partial``, ``lambda``) and package
+   ``__init__.py`` submodule re-exports — never matches unrelated functions by
+   shared name.
+2. Parses ``backend/migrations/*.sql`` (latest definition per function name) so
+   ``.rpc(...)`` calls contribute their written tables to pairing and are tagged
+   ``"cần Postgres"``.
+3. Detects raw SQL statements (``INSERT INTO`` / ``UPDATE`` / ``DELETE FROM``)
+   executed directly through SQLAlchemy/DB engines.
+4. Classifies ``/sessions/...`` under P2 (Speaking) and removes the zero cap on P7.
+5. Drops demonstrably disjoint-row pairs (disjoint filter keys AND disjoint
+   ``self-practice`` vs ``assigned`` / ``mock`` writing partitions) with explicit
+   reasons in the output table.
+6. Supports isolated unit testing of the AST resolver against synthetic modules.
 
 Usage:
     cd backend
@@ -20,6 +28,7 @@ import argparse
 import ast
 import inspect
 import os
+import re
 import subprocess
 import sys
 from collections import defaultdict
@@ -30,7 +39,6 @@ from typing import Any
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = BACKEND_DIR.parent
 
-# Ensure deterministic offline import of main.app (zero network, zero paid AI).
 os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
 os.environ.setdefault("SUPABASE_SERVICE_KEY", "test-service-key")
 os.environ.setdefault("SUPABASE_ANON_KEY", "test-anon-key")
@@ -44,16 +52,20 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 MAX_PAIRS = 60
-MAX_CALL_DEPTH = 4
+MAX_CALL_DEPTH = 9
 
 READ_ONLY_TABLES = frozenset({
     "error_logs",
     "ai_usage_logs",
+    "ai_provider_failures",
     "access_code_audit",
     "audit_logs",
     "analytics_events",
     "client_events",
     "request_logs",
+    "core_exam_result_proofs",
+    "core_operation_correlations",
+    "learner_login_events",
 })
 
 RESTRICTED_MARKERS = (
@@ -68,38 +80,30 @@ RESTRICTED_PREFIXES = (
 )
 
 KEY_COLUMNS = frozenset({
-    "id",
-    "user_id",
-    "student_id",
-    "attempt_id",
-    "session_id",
-    "essay_id",
-    "assignment_id",
-    "lesson_id",
-    "course_id",
-    "word_id",
-    "card_id",
-    "lexeme_id",
-    "vocab_id",
-    "deck_id",
-    "quiz_id",
-    "question_id",
-    "test_id",
-    "mock_test_id",
-    "mock_session_id",
-    "part_id",
-    "section_id",
-    "cohort_id",
-    "goal_id",
-    "order_id",
-    "notification_id",
-    "item_id",
-    "entry_id",
-    "record_id",
+    "id", "user_id", "student_id", "attempt_id", "session_id", "essay_id",
+    "assignment_id", "lesson_id", "course_id", "word_id", "card_id",
+    "lexeme_id", "vocab_id", "deck_id", "quiz_id", "question_id", "test_id",
+    "mock_test_id", "mock_session_id", "part_id", "section_id", "cohort_id",
+    "goal_id", "order_id", "notification_id", "item_id", "entry_id",
+    "record_id", "sitting_id", "stack_id", "bank_id",
 })
 
 WRITE_METHODS = frozenset({"insert", "update", "upsert", "delete"})
 FILTER_METHODS = frozenset({"eq", "match"})
+
+_SQL_WRITE_RE = re.compile(
+    r"\b(?:insert\s+into|update(?:\s+only)?|delete\s+from)\s+(?:public\.)?\"?([a-z][a-z0-9_]*)\"?",
+    re.IGNORECASE,
+)
+_SQL_READ_RE = re.compile(
+    r"\bfrom\s+(?:public\.)?\"?([a-z][a-z0-9_]*)\"?",
+    re.IGNORECASE,
+)
+_SQL_FUNC_DEF_RE = re.compile(
+    r"create\s+(?:or\s+replace\s+)?function\s+(?:public\.)?\"?([a-z_][a-z0-9_]*)\"?\s*\(",
+    re.IGNORECASE,
+)
+_SQL_CALL_RE = re.compile(r"\b(?:public\.)?([a-z_][a-z0-9_]*)\s*\(", re.IGNORECASE)
 
 
 @dataclass
@@ -112,6 +116,8 @@ class RouteInfo:
     deps: list[str] = field(default_factory=list)
     reads: set[str] = field(default_factory=set)
     writes: set[str] = field(default_factory=set)
+    rpc_writes: set[str] = field(default_factory=set)
+    sql_writes: set[str] = field(default_factory=set)
     rpcs: set[str] = field(default_factory=set)
     write_keys: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
     read_keys: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
@@ -125,8 +131,8 @@ class RouteInfo:
         return f"{self.method} {self.path}"
 
     @property
-    def key(self) -> tuple[str, str]:
-        return (self.method, self.path)
+    def all_writes(self) -> set[str]:
+        return self.writes | self.rpc_writes | self.sql_writes
 
 
 @dataclass
@@ -138,7 +144,9 @@ class PairRow:
     route_a: RouteInfo
     route_b: RouteInfo
     shared_keys: list[str]
+    needs_postgres: bool
     note: str
+    score: int = 0
 
 
 @dataclass
@@ -147,6 +155,376 @@ class DroppedPair:
     route_a: str
     route_b: str
     reason: str
+
+
+@dataclass
+class _ModuleInfo:
+    name: str
+    rel_file: str
+    is_pkg: bool
+    funcs: dict[str, ast.AST] = field(default_factory=dict)
+    consts: dict[str, ast.AST] = field(default_factory=dict)
+    imports: dict[str, tuple[str, str | None]] = field(default_factory=dict)
+
+
+class ImportGraphAnalyzer:
+    """Real import-following AST analyzer for Python packages under a backend dir."""
+
+    def __init__(self, root_dir: Path, rpc_table_map: dict[str, set[str]] | None = None):
+        self.root_dir = root_dir
+        self.modules: dict[str, _ModuleInfo] = {}
+        self.rpc_table_map: dict[str, set[str]] = rpc_table_map or {}
+        self._known_tables: set[str] = set()
+        for ts in self.rpc_table_map.values():
+            self._known_tables.update(ts)
+        self._memo: dict[tuple[str, str], tuple[dict[str, set[str]], set[str], set[str], set[str], set[tuple[str, str]]]] = {}
+        self._load_modules()
+
+    def _load_modules(self) -> None:
+        targets: list[Path] = []
+        for sub in ("routers", "services"):
+            d = self.root_dir / sub
+            if d.exists():
+                targets.extend(sorted(d.rglob("*.py")))
+        targets.extend(sorted(self.root_dir.glob("*.py")))
+        seen: set[Path] = set()
+        for p in targets:
+            if p in seen or "__pycache__" in p.parts:
+                continue
+            seen.add(p)
+            rel = p.relative_to(self.root_dir)
+            is_pkg = p.name == "__init__.py"
+            parts = list(rel.with_suffix("").parts)
+            if is_pkg:
+                parts = parts[:-1]
+            if not parts:
+                continue
+            mod_name = ".".join(parts)
+            try:
+                tree = ast.parse(p.read_text(encoding="utf-8", errors="replace"), filename=rel.as_posix())
+            except SyntaxError:
+                continue
+            info = _ModuleInfo(name=mod_name, rel_file=rel.as_posix(), is_pkg=is_pkg)
+            pkg = mod_name if is_pkg else mod_name.rpartition(".")[0]
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom):
+                    base = node.module or ""
+                    if node.level:
+                        pkg_parts = pkg.split(".") if pkg else []
+                        keep = max(0, len(pkg_parts) - node.level + 1)
+                        base = ".".join(pkg_parts[:keep] + ([base] if base else []))
+                    for alias in node.names:
+                        info.imports[alias.asname or alias.name] = (base, alias.name)
+                elif isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.asname:
+                            info.imports[alias.asname] = (alias.name, None)
+                        else:
+                            top = alias.name.split(".")[0]
+                            info.imports[top] = (top, None)
+            for node in tree.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    info.funcs[node.name] = node
+                elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+                    targets_n = node.targets if isinstance(node, ast.Assign) else [node.target]
+                    for t in targets_n:
+                        if isinstance(t, ast.Name):
+                            info.consts[t.id] = node.value
+            self.modules[mod_name] = info
+
+    def resolve_symbol(self, mod_name: str, sym: str, depth: int = 0) -> tuple[str, str, str] | None:
+        """Return ``('f'|'c'|'m', target_module, target_name)`` following real imports."""
+        info = self.modules.get(mod_name)
+        if info is None or depth > 6:
+            return None
+        if sym in info.funcs:
+            return ("f", mod_name, sym)
+        if sym in info.consts:
+            return ("c", mod_name, sym)
+        if sym in info.imports:
+            base, attr = info.imports[sym]
+            if attr is None:
+                return ("m", base, "")
+            sub_mod = f"{base}.{attr}" if base else attr
+            if sub_mod in self.modules:
+                return ("m", sub_mod, "")
+            found = self.resolve_symbol(base, attr, depth + 1)
+            if found is not None:
+                return found
+        if info.is_pkg:
+            prefix = f"{mod_name}."
+            for candidate in sorted(self.modules):
+                if candidate.startswith(prefix):
+                    sub = self.modules[candidate]
+                    if sym in sub.funcs:
+                        return ("f", candidate, sym)
+                    if sym in sub.consts:
+                        return ("c", candidate, sym)
+        return None
+
+    def _eval_strings(self, mod_name: str, node: ast.AST | None, depth: int = 0) -> set[str]:
+        if depth > 5 or node is None:
+            return set()
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return {node.value}
+        if isinstance(node, ast.Name):
+            r = self.resolve_symbol(mod_name, node.id)
+            if r and r[0] == "c":
+                return self._eval_strings(r[1], self.modules[r[1]].consts[r[2]], depth + 1)
+            return set()
+        if isinstance(node, ast.Subscript):
+            vals = node.value.values if isinstance(node.value, ast.Dict) else [node.value]
+            out: set[str] = set()
+            for v in vals:
+                out.update(self._eval_strings(mod_name, v, depth + 1))
+            return out
+        if isinstance(node, ast.Dict):
+            out = set()
+            for v in node.values:
+                out.update(self._eval_strings(mod_name, v, depth + 1))
+            return out
+        if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+            out = set()
+            for elt in node.elts:
+                out.update(self._eval_strings(mod_name, elt, depth + 1))
+            return out
+        if isinstance(node, ast.IfExp):
+            return self._eval_strings(mod_name, node.body, depth + 1) | self._eval_strings(mod_name, node.orelse, depth + 1)
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            r = self.resolve_symbol(mod_name, node.value.id)
+            if r and r[0] == "m":
+                return self._eval_strings(r[1], ast.Name(id=node.attr), depth + 1)
+        return set()
+
+    def _analyze_fn(self, mod_name: str, fn_name: str):
+        key = (mod_name, fn_name)
+        if key in self._memo:
+            return self._memo[key]
+        info = self.modules[mod_name]
+        node = info.funcs[fn_name]
+
+        write_keys: dict[str, set[str]] = defaultdict(set)
+        read_keys: dict[str, set[str]] = defaultdict(set)
+        reads: set[str] = set()
+        sql_writes: set[str] = set()
+        rpcs: set[str] = set()
+        refs: set[tuple[str, str]] = set()
+
+        local_strs: dict[str, set[str]] = defaultdict(set)
+        for q in ast.walk(node):
+            if isinstance(q, ast.Assign):
+                s = self._eval_strings(mod_name, q.value)
+                if s:
+                    for tgt in q.targets:
+                        if isinstance(tgt, ast.Name):
+                            local_strs[tgt.id].update(s)
+            elif isinstance(q, ast.For) and isinstance(q.target, (ast.Name, ast.Tuple)):
+                s = self._eval_strings(mod_name, q.iter)
+                if s:
+                    tgts = [q.target] if isinstance(q.target, ast.Name) else q.target.elts
+                    for tgt in tgts:
+                        if isinstance(tgt, ast.Name):
+                            local_strs[tgt.id].update(s)
+
+        def _strs(expr: ast.AST | None) -> set[str]:
+            res = self._eval_strings(mod_name, expr)
+            if res:
+                return res
+            if isinstance(expr, ast.Name):
+                return set(local_strs.get(expr.id, ()))
+            return set()
+
+        for q in ast.walk(node):
+            # Capture direct RPC string constants anywhere (handles wrapper helpers passing fn name)
+            if isinstance(q, ast.Constant) and isinstance(q.value, str):
+                if q.value in self.rpc_table_map:
+                    rpcs.add(q.value)
+                # Raw SQL detection (INSERT/UPDATE/DELETE against known tables or unambiguous SQL statements)
+                sql_txt = q.value
+                if any(k in sql_txt.upper() for k in ("INSERT INTO ", "UPDATE ", "DELETE FROM ")):
+                    for m_sql in _SQL_WRITE_RE.finditer(sql_txt):
+                        tbl = m_sql.group(1).lower()
+                        if tbl not in ("set", "where", "values", "only", "public", "select"):
+                            if not self._known_tables or tbl in self._known_tables or "_" in tbl:
+                                sql_writes.add(tbl)
+                    for m_sql in _SQL_READ_RE.finditer(sql_txt):
+                        tbl = m_sql.group(1).lower()
+                        if tbl not in ("set", "where", "values", "only", "public", "select"):
+                            if tbl in self._known_tables:
+                                reads.add(tbl)
+
+            if isinstance(q, ast.Call) and isinstance(q.func, ast.Attribute):
+                attr = q.func.attr
+                if attr == "rpc" and q.args:
+                    for fn_s in _strs(q.args[0]):
+                        rpcs.add(fn_s)
+                if attr in WRITE_METHODS or attr == "select":
+                    chain_keys: set[str] = set()
+                    cur: ast.AST = q.func.value
+                    # Also walk up only inside the immediate chained call when calling .eq()
+                    while isinstance(cur, ast.Call) and isinstance(cur.func, ast.Attribute) and cur.func.attr not in ("table", "from_"):
+                        if cur.func.attr in FILTER_METHODS and cur.args:
+                            if cur.func.attr == "eq":
+                                for c_str in _strs(cur.args[0]):
+                                    if c_str in KEY_COLUMNS:
+                                        chain_keys.add(c_str)
+                        cur = cur.func.value
+                    if isinstance(cur, ast.Call) and isinstance(cur.func, ast.Attribute) and cur.func.attr in ("table", "from_") and cur.args:
+                        for t in _strs(cur.args[0]):
+                            if attr == "select":
+                                reads.add(t)
+                                read_keys[t].update(chain_keys)
+                            else:
+                                write_keys.setdefault(t, set()).update(chain_keys)
+
+            # Collect filter keys attached AFTER .insert/.update/.upsert/.delete/.select
+            if isinstance(q, ast.Call) and isinstance(q.func, ast.Attribute) and q.func.attr in FILTER_METHODS and q.args:
+                if q.func.attr == "eq":
+                    col_vals = _strs(q.args[0]) & KEY_COLUMNS
+                    if col_vals:
+                        cur = q.func.value
+                        found_tbls: set[str] = set()
+                        found_w = False
+                        found_r = False
+                        while isinstance(cur, ast.Call) and isinstance(cur.func, ast.Attribute):
+                            ca = cur.func.attr
+                            if ca in WRITE_METHODS:
+                                found_w = True
+                            elif ca == "select":
+                                found_r = True
+                            elif ca in ("table", "from_") and cur.args:
+                                found_tbls.update(_strs(cur.args[0]))
+                                break
+                            cur = cur.func.value
+                        for t in found_tbls:
+                            if found_w:
+                                write_keys.setdefault(t, set()).update(col_vals)
+                            elif found_r:
+                                read_keys[t].update(col_vals)
+
+            # Follow ALL function references — including asyncio.to_thread(fn), partial(fn), lambda: fn()
+            if isinstance(q, ast.Name) and isinstance(q.ctx, ast.Load):
+                z = self.resolve_symbol(mod_name, q.id)
+                if z and z[0] == "f":
+                    refs.add((z[1], z[2]))
+            elif isinstance(q, ast.Attribute) and isinstance(q.value, ast.Name):
+                z = self.resolve_symbol(mod_name, q.value.id)
+                if z and z[0] == "m":
+                    y = self.resolve_symbol(z[1], q.attr)
+                    if y and y[0] == "f":
+                        refs.add((y[1], y[2]))
+
+        # Check local variable strings matching known RPC names
+        for vals in local_strs.values():
+            for v in vals:
+                if v in self.rpc_table_map:
+                    rpcs.add(v)
+
+        res = (dict(write_keys), reads, sql_writes, rpcs, refs)
+        self._memo[key] = res
+        return res
+
+    def resolve_route(self, route: RouteInfo) -> None:
+        visited: set[tuple[str, str]] = set()
+        frontier: list[tuple[str, str]] = [(route.module, route.endpoint_name)]
+        depth = 0
+        while frontier and depth <= MAX_CALL_DEPTH:
+            nxt: list[tuple[str, str]] = []
+            for mod_name, fn_name in frontier:
+                k = (mod_name, fn_name)
+                if k in visited:
+                    continue
+                mod = self.modules.get(mod_name)
+                if mod is None or fn_name not in mod.funcs:
+                    continue
+                visited.add(k)
+                route.touched_files.add(mod.rel_file)
+                wkeys, reads, sql_writes, rpcs, refs = self._analyze_fn(mod_name, fn_name)
+                route.reads.update(reads)
+                route.sql_writes.update(sql_writes)
+                route.rpcs.update(rpcs)
+                for t, ks in wkeys.items():
+                    route.writes.add(t)
+                    route.write_keys[t].update(ks)
+                for ref in refs:
+                    if ref not in visited:
+                        nxt.append(ref)
+            frontier = nxt
+            depth += 1
+
+        # Expand RPC written tables
+        for fn in route.rpcs:
+            for tbl in self.rpc_table_map.get(fn, set()):
+                if tbl not in READ_ONLY_TABLES:
+                    route.rpc_writes.add(tbl)
+
+        route.reads -= READ_ONLY_TABLES
+        route.writes -= READ_ONLY_TABLES
+        route.sql_writes -= READ_ONLY_TABLES
+        route.rpc_writes -= READ_ONLY_TABLES
+        route.restricted_reason = _find_restricted_reason(route.path, route.touched_files)
+
+
+def build_rpc_table_map_from_migrations(migrations_dir: Path, extra_json: Path | None = None) -> dict[str, set[str]]:
+    """Parse latest SQL function bodies in ``migrations/*.sql`` (ascending order)
+    and optionally overlay exact Postgres-verified maps from ``duong-ghi-149.json``."""
+    fn_bodies: dict[str, str] = {}
+    known_tables: set[str] = set()
+    create_table_re = re.compile(r"create\s+table\s+(?:if\s+not\s+exists\s+)?(?:public\.)?\"?([a-z][a-z0-9_]*)\"?", re.IGNORECASE)
+
+    if migrations_dir.exists():
+        for sql_file in sorted(migrations_dir.glob("*.sql")):
+            text = sql_file.read_text(encoding="utf-8", errors="replace")
+            for tm in create_table_re.finditer(text):
+                known_tables.add(tm.group(1).lower())
+            # Strip single-line SQL comments
+            no_comment = re.sub(r"--[^\n]*", "", text)
+            for m in _SQL_FUNC_DEF_RE.finditer(no_comment):
+                fn_name = m.group(1).lower()
+                # Extract body delimited by $$ or $tag$
+                tail = no_comment[m.end():]
+                dm = re.search(r"\$([A-Za-z0-9_]*)\$", tail)
+                if not dm:
+                    continue
+                delim = dm.group(0)
+                start = dm.end()
+                end = tail.find(delim, start)
+                if end != -1:
+                    fn_bodies[fn_name] = tail[start:end]
+
+    direct: dict[str, set[str]] = {}
+    callees: dict[str, set[str]] = {}
+    for fn, body in fn_bodies.items():
+        tbls = {
+            t.lower()
+            for t in _SQL_WRITE_RE.findall(body)
+            if t.lower() in known_tables and t.lower() not in READ_ONLY_TABLES
+        }
+        direct[fn] = tbls
+        callees[fn] = {g.lower() for g in _SQL_CALL_RE.findall(body) if g.lower() in fn_bodies and g.lower() != fn}
+
+    # Transitive closure over helper SQL functions
+    resolved: dict[str, set[str]] = {}
+    for fn in fn_bodies:
+        seen: set[str] = set()
+        stack = [fn]
+        acc: set[str] = set()
+        while stack:
+            cur = stack.pop()
+            if cur in seen:
+                continue
+            seen.add(cur)
+            acc.update(direct.get(cur, ()))
+            stack.extend(callees.get(cur, ()))
+        resolved[fn] = acc
+
+    # Overlay Postgres-verified RPC mappings from duong-ghi-149.json when present.
+    if extra_json and extra_json.exists():
+        import json
+        for entry in json.loads(extra_json.read_text(encoding="utf-8")):
+            for fn, tbls in (entry.get("rpc") or {}).items():
+                resolved[fn.lower()] = set(tbls) - READ_ONLY_TABLES
+    return resolved
 
 
 def _is_student_write_route(meth: str, path: str, mod: str, deps: list[str]) -> bool:
@@ -185,133 +563,39 @@ def _collect_dep_names(dependant: Any) -> list[str]:
 def _classify_priority(path: str, module: str) -> tuple[int, str]:
     p = path.lower()
     m = module.lower()
+    # P2: Speaking (including /sessions/... per 1161-tra-lai.md!)
+    if (
+        p.startswith("/sessions/")
+        or "speaking" in p
+        or "speaking" in m
+        or "cuecard" in p
+        or "pronunciation" in p
+    ):
+        return (2, "Speaking hoàn thành/gửi bản ghi")
     # P1: Room save / submit (Reading, Listening, Writing, Mock rooms)
     if any(tok in p or tok in m for tok in (
-        "reading", "listening", "writing", "essay", "mock", "exam", "room",
+        "reading", "listening", "writing", "essay", "mock", "exam", "room", "dictation",
     )) and any(act in p for act in (
         "save", "draft", "submit", "answer", "flush", "collect", "complete",
         "finish", "progress", "start", "resume", "regrade", "section", "attempt",
+        "abandon", "playback", "paste-log", "writing", "score", "check", "sentence",
     )):
         return (1, "Lưu/nộp các phòng")
-    # P2: Speaking complete / submit recording
-    if "speaking" in p or "speaking" in m or "cuecard" in p or "pronunciation" in p:
-        return (2, "Speaking hoàn thành/gửi bản ghi")
     # P3: Course lesson progress
     if "course" in p or "lesson" in p or "course" in m:
         return (3, "Tiến độ bài học khoá")
-    # P4: Flashcards, vocab keep / archive / review
+    # P4: Flashcards, vocab keep / archive / review / sets
     if any(tok in p or tok in m for tok in ("flashcard", "vocab", "srs", "lexeme", "deck", "word")):
         return (4, "Ôn thẻ/giữ từ/lưu trữ từ")
-    # P5: Quiz / sentence lab
-    if any(tok in p or tok in m for tok in ("quiz", "sentence_lab", "sentence-lab", "placement")):
-        return (5, "Quiz")
+    # P5: Quiz / sentence lab / grammar diagnostics
+    if any(tok in p or tok in m for tok in ("quiz", "sentence_lab", "sentence-lab", "placement", "grammar")):
+        return (5, "Quiz & ngữ pháp")
     # P6: Profile & goals
     if any(tok in p or tok in m for tok in (
         "profile", "goal", "setting", "preference", "onboarding", "account", "student", "me",
     )):
         return (6, "Hồ sơ & mục tiêu")
     return (7, "Khác")
-
-
-def _extract_chain_calls(node: ast.AST) -> list[tuple[str, list[ast.AST]]]:
-    """Flatten a chained attribute call like ``db.table("x").update(...).eq("id", v)``."""
-    chain: list[tuple[str, list[ast.AST]]] = []
-    cur: ast.AST = node
-    while isinstance(cur, ast.Call):
-        func = cur.func
-        if isinstance(func, ast.Attribute):
-            chain.append((func.attr, list(cur.args)))
-            cur = func.value
-        else:
-            break
-    chain.reverse()
-    return chain
-
-
-def _str_const(node: ast.AST | None) -> str | None:
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    return None
-
-
-@dataclass
-class _FuncSummary:
-    name: str
-    file: str
-    reads: set[str] = field(default_factory=set)
-    writes: set[str] = field(default_factory=set)
-    rpcs: set[str] = field(default_factory=set)
-    read_keys: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
-    write_keys: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
-    calls: set[str] = field(default_factory=set)
-
-
-def _analyze_function_node(func_node: ast.FunctionDef | ast.AsyncFunctionDef, rel_file: str) -> _FuncSummary:
-    summary = _FuncSummary(name=func_node.name, file=rel_file)
-    for node in ast.walk(func_node):
-        if not isinstance(node, ast.Call):
-            continue
-        chain = _extract_chain_calls(node)
-        if chain:
-            table_name: str | None = None
-            has_write = False
-            has_read = False
-            keys: set[str] = set()
-            for attr, args in chain:
-                if attr == "table" and args:
-                    t = _str_const(args[0])
-                    if t:
-                        table_name = t
-                elif attr == "rpc" and args:
-                    fn = _str_const(args[0])
-                    if fn:
-                        summary.rpcs.add(fn)
-                elif attr in WRITE_METHODS:
-                    has_write = True
-                elif attr == "select":
-                    has_read = True
-                elif attr in FILTER_METHODS and args:
-                    if attr == "eq":
-                        col = _str_const(args[0])
-                        if col and col in KEY_COLUMNS:
-                            keys.add(col)
-                    elif attr == "match" and isinstance(args[0], ast.Dict):
-                        for k in args[0].keys:
-                            col = _str_const(k)
-                            if col and col in KEY_COLUMNS:
-                                keys.add(col)
-            if table_name:
-                if has_write:
-                    summary.writes.add(table_name)
-                    summary.write_keys[table_name].update(keys)
-                if has_read and not has_write:
-                    summary.reads.add(table_name)
-                    summary.read_keys[table_name].update(keys)
-        # Collect direct callee names for call-graph traversal
-        if isinstance(node.func, ast.Name):
-            summary.calls.add(node.func.id)
-        elif isinstance(node.func, ast.Attribute):
-            summary.calls.add(node.func.attr)
-    return summary
-
-
-def _build_symbol_index() -> dict[str, list[_FuncSummary]]:
-    index: dict[str, list[_FuncSummary]] = defaultdict(list)
-    for sub in ("routers", "services"):
-        root = BACKEND_DIR / sub
-        if not root.exists():
-            continue
-        for py in sorted(root.rglob("*.py")):
-            rel = py.relative_to(BACKEND_DIR).as_posix()
-            try:
-                tree = ast.parse(py.read_text(encoding="utf-8"), filename=rel)
-            except SyntaxError:
-                continue
-            for node in ast.walk(tree):
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    summary = _analyze_function_node(node, rel)
-                    index[summary.name].append(summary)
-    return index
 
 
 def _find_restricted_reason(path: str, touched_files: set[str]) -> str:
@@ -324,70 +608,6 @@ def _find_restricted_reason(path: str, touched_files: set[str]) -> str:
     return ", ".join(sorted(set(reasons)))
 
 
-def _resolve_route_tables(route: RouteInfo, index: dict[str, list[_FuncSummary]]) -> None:
-    visited: set[tuple[str, str]] = set()
-    frontier: list[tuple[str, str | None, int]] = [(route.endpoint_name, route.source_file, 0)]
-    while frontier:
-        name, preferred_file, depth = frontier.pop(0)
-        candidates = index.get(name, [])
-        if preferred_file:
-            exact = [c for c in candidates if c.file == preferred_file]
-            chosen = exact if exact else candidates[:1]
-        else:
-            # Avoid ambiguous common names like "get", "update", "save", "execute"
-            if len(candidates) > 3:
-                continue
-            chosen = candidates
-        for summ in chosen:
-            key = (summ.file, summ.name)
-            if key in visited:
-                continue
-            visited.add(key)
-            route.touched_files.add(summ.file)
-            route.reads.update(summ.reads)
-            route.writes.update(summ.writes)
-            route.rpcs.update(summ.rpcs)
-            for t, ks in summ.read_keys.items():
-                route.read_keys[t].update(ks)
-            for t, ks in summ.write_keys.items():
-                route.write_keys[t].update(ks)
-            if depth < MAX_CALL_DEPTH:
-                for callee in sorted(summ.calls):
-                    if callee in index and not callee.startswith("__"):
-                        frontier.append((callee, None, depth + 1))
-
-    # Drop noise/log tables from business race pairing
-    route.reads -= READ_ONLY_TABLES
-    route.writes -= READ_ONLY_TABLES
-    route.restricted_reason = _find_restricted_reason(route.path, route.touched_files)
-
-
-def _git_base_sha() -> str:
-    try:
-        return subprocess.check_output(
-            ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
-            text=True,
-        ).strip()
-    except Exception:
-        return "unknown"
-
-
-def _can_disprove_same_row(table: str, a: RouteInfo, b: RouteInfo) -> tuple[bool, str]:
-    ka = a.write_keys.get(table) or a.read_keys.get(table) or set()
-    kb = b.write_keys.get(table) or b.read_keys.get(table) or set()
-    if ka and kb and ka.isdisjoint(kb):
-        # If one route filters by `id` and the other by another key column,
-        # they can still hit the same row (same PK looked up via FK/owner), so
-        # only drop when neither uses `id` nor `user_id`/`student_id`.
-        universal = {"id", "user_id", "student_id"}
-        if not (ka & universal) and not (kb & universal):
-            return (
-                True,
-                f"khác khoá lọc trên `{table}` ({', '.join(sorted(ka))} vs {', '.join(sorted(kb))})",
-            )
-    return (False, "")
-
-
 def _merge_restricted(*reasons: str) -> str:
     parts: set[str] = set()
     for r in reasons:
@@ -398,6 +618,69 @@ def _merge_restricted(*reasons: str) -> str:
     return ", ".join(sorted(parts))
 
 
+def _disjoint_partition_reason(table: str, a: RouteInfo, b: RouteInfo) -> str | None:
+    """Catch pairs that share a table name but provably target disjoint row partitions."""
+    if table in ("writing_essays", "writing_drafts", "writing_assignments"):
+        pa, pb = a.path.lower(), b.path.lower()
+        a_self = "/self-practice" in pa
+        b_self = "/self-practice" in pb
+        a_assign = "/my-assignments" in pa or "/assignments" in pa
+        b_assign = "/my-assignments" in pb or "/assignments" in pb
+        a_mock = "/mock-exam" in pa
+        b_mock = "/mock-exam" in pb
+        if (a_self and (b_assign or b_mock)) or (b_self and (a_assign or a_mock)):
+            return f"tách miền dòng trên `{table}`: tự luyện vs bài giao/thi thử (`is_self_practice` / `sitting_id`)"
+        if (a_assign and b_mock) or (b_assign and a_mock):
+            return f"tách miền dòng trên `{table}`: bài giao vs bài thi thử (`sitting_id`)"
+    return None
+
+
+def _can_disprove_same_row(table: str, a: RouteInfo, b: RouteInfo) -> tuple[bool, str]:
+    part_reason = _disjoint_partition_reason(table, a, b)
+    if part_reason:
+        return True, part_reason
+    ka = a.write_keys.get(table) or a.read_keys.get(table) or set()
+    kb = b.write_keys.get(table) or b.read_keys.get(table) or set()
+    if ka and kb and ka.isdisjoint(kb):
+        universal = {"id", "user_id", "student_id"}
+        if not (ka & universal) and not (kb & universal):
+            return (
+                True,
+                f"khác khoá lọc trên `{table}` ({', '.join(sorted(ka))} vs {', '.join(sorted(kb))})",
+            )
+    return (False, "")
+
+
+_HIGH_VALUE_TOKENS = (
+    "/answers", "/submit", "/abandon", "/draft", "/paste-log", "/complete",
+    "/full-test", "/pronunciation", "/playback", "/flush-ack", "/writing",
+    "/progress", "/reset", "/retry", "/review", "/stacks", "/cards",
+    "/diagnostics", "/controlled-rewrite", "/rewrite", "/sentences",
+    "/start", "/sessions", "/attempts",
+)
+
+
+def _pair_score(p: PairRow) -> int:
+    s = 0
+    if p.route_a.module == p.route_b.module:
+        s += 25
+    elif p.route_a.domain_label == p.route_b.domain_label:
+        s += 12
+    # Downrank cross-cutting auth/session-revoke plumbing so domain races lead
+    if p.table == "learner_active_sessions":
+        s -= 30
+    for lbl in (p.route_a.path, p.route_b.path):
+        if any(tok in lbl for tok in _HIGH_VALUE_TOKENS):
+            s += 10
+    if p.kind == "W-W":
+        s += 6
+    elif p.kind == "SELF":
+        s += 4
+    if not p.route_a.restricted_reason and not p.route_b.restricted_reason:
+        s += 5
+    return s
+
+
 def _build_pairs(routes: list[RouteInfo]) -> tuple[list[PairRow], list[DroppedPair], int]:
     all_pairs: list[PairRow] = []
     dropped: list[DroppedPair] = []
@@ -405,13 +688,20 @@ def _build_pairs(routes: list[RouteInfo]) -> tuple[list[PairRow], list[DroppedPa
 
     # 1. Self pairs (same route, different payload, read-modify-write on same table)
     for r in routes:
-        rmw_tables = sorted(r.reads & r.writes)
+        rmw_tables = sorted(r.reads & r.all_writes)
         for t in rmw_tables:
             sig = ("SELF", t, r.label, r.label)
             if sig in seen:
                 continue
             seen.add(sig)
-            note = f"ghi bảng (cấm sửa: {r.restricted_reason})" if r.restricted_reason else "đọc rồi ghi (khác payload)"
+            needs_pg = t in r.rpc_writes and t not in r.writes and t not in r.sql_writes
+            parts = []
+            if r.restricted_reason:
+                parts.append(f"chỉ ghi bảng (cấm sửa: {r.restricted_reason})")
+            else:
+                parts.append("đọc rồi ghi (khác payload)")
+            if needs_pg:
+                parts.append("cần Postgres")
             all_pairs.append(PairRow(
                 priority=r.priority,
                 domain_label=r.domain_label,
@@ -419,15 +709,19 @@ def _build_pairs(routes: list[RouteInfo]) -> tuple[list[PairRow], list[DroppedPa
                 table=t,
                 route_a=r,
                 route_b=r,
-                shared_keys=sorted((r.write_keys.get(t) or r.read_keys.get(t) or set())),
-                note=note,
+                shared_keys=sorted(r.write_keys.get(t) or r.read_keys.get(t) or set()),
+                needs_postgres=needs_pg,
+                note="; ".join(parts),
             ))
 
-    # 2. Cross-route pairs (W-W and W-R)
+    # 2. Cross-route W-W and W-R pairs
     for i, a in enumerate(routes):
+        aw = a.all_writes
+        if not aw and not a.reads:
+            continue
         for b in routes[i + 1:]:
-            # Same-table writes
-            common_ww = sorted(a.writes & b.writes)
+            bw = b.all_writes
+            common_ww = sorted(aw & bw)
             for t in common_ww:
                 drop, reason = _can_disprove_same_row(t, a, b)
                 if drop:
@@ -440,7 +734,10 @@ def _build_pairs(routes: list[RouteInfo]) -> tuple[list[PairRow], list[DroppedPa
                 seen.add(sig)
                 shared = sorted((ra.write_keys.get(t, set()) & rb.write_keys.get(t, set())) or (ra.write_keys.get(t, set()) | rb.write_keys.get(t, set())))
                 restr = _merge_restricted(ra.restricted_reason, rb.restricted_reason)
-                note = f"ghi bảng (cấm sửa: {restr})" if restr else "hai route cùng ghi bảng"
+                needs_pg = (t in ra.rpc_writes) or (t in rb.rpc_writes)
+                parts = [f"chỉ ghi bảng (cấm sửa: {restr})"] if restr else ["hai route cùng ghi bảng"]
+                if needs_pg:
+                    parts.append("cần Postgres")
                 all_pairs.append(PairRow(
                     priority=min(ra.priority, rb.priority),
                     domain_label=ra.domain_label if ra.priority <= rb.priority else rb.domain_label,
@@ -449,65 +746,49 @@ def _build_pairs(routes: list[RouteInfo]) -> tuple[list[PairRow], list[DroppedPa
                     route_a=ra,
                     route_b=rb,
                     shared_keys=shared,
-                    note=note,
+                    needs_postgres=needs_pg,
+                    note="; ".join(parts),
                 ))
 
-            # One writes a table that the other reads-then-writes
-            a_writes_b_reads = sorted((a.writes & b.reads) - a.writes.intersection(b.writes))
-            for t in a_writes_b_reads:
-                if not b.writes:
+            for writer, reader in ((a, b), (b, a)):
+                ww_set = aw & bw
+                wr_tables = sorted((writer.all_writes & reader.reads) - ww_set)
+                if not reader.all_writes:
                     continue
-                drop, reason = _can_disprove_same_row(t, a, b)
-                if drop:
-                    dropped.append(DroppedPair(t, a.label, b.label, reason))
-                    continue
-                sig = ("W-R", t, a.label, b.label)
-                if sig in seen:
-                    continue
-                seen.add(sig)
-                shared = sorted((a.write_keys.get(t, set()) & b.read_keys.get(t, set())) or (a.write_keys.get(t, set()) | b.read_keys.get(t, set())))
-                restr = _merge_restricted(a.restricted_reason, b.restricted_reason)
-                note = f"ghi bảng (cấm sửa: {restr})" if restr else f"{a.label} ghi bảng `{t}` mà {b.label} đọc rồi ghi"
-                all_pairs.append(PairRow(
-                    priority=min(a.priority, b.priority),
-                    domain_label=a.domain_label if a.priority <= b.priority else b.domain_label,
-                    kind="W-R",
-                    table=t,
-                    route_a=a,
-                    route_b=b,
-                    shared_keys=shared,
-                    note=note,
-                ))
+                for t in wr_tables:
+                    drop, reason = _can_disprove_same_row(t, writer, reader)
+                    if drop:
+                        dropped.append(DroppedPair(t, writer.label, reader.label, reason))
+                        continue
+                    sig = ("W-R", t, writer.label, reader.label)
+                    if sig in seen:
+                        continue
+                    seen.add(sig)
+                    shared = sorted((writer.write_keys.get(t, set()) & reader.read_keys.get(t, set())) or (writer.write_keys.get(t, set()) | reader.read_keys.get(t, set())))
+                    restr = _merge_restricted(writer.restricted_reason, reader.restricted_reason)
+                    needs_pg = t in writer.rpc_writes
+                    parts = [f"chỉ ghi bảng (cấm sửa: {restr})"] if restr else ["ghi bảng mà route kia đọc rồi ghi"]
+                    if needs_pg:
+                        parts.append("cần Postgres")
+                    all_pairs.append(PairRow(
+                        priority=min(writer.priority, reader.priority),
+                        domain_label=writer.domain_label if writer.priority <= reader.priority else reader.domain_label,
+                        kind="W-R",
+                        table=t,
+                        route_a=writer,
+                        route_b=reader,
+                        shared_keys=shared,
+                        needs_postgres=needs_pg,
+                        note="; ".join(parts),
+                    ))
 
-            b_writes_a_reads = sorted((b.writes & a.reads) - a.writes.intersection(b.writes))
-            for t in b_writes_a_reads:
-                if not a.writes:
-                    continue
-                drop, reason = _can_disprove_same_row(t, b, a)
-                if drop:
-                    dropped.append(DroppedPair(t, b.label, a.label, reason))
-                    continue
-                sig = ("W-R", t, b.label, a.label)
-                if sig in seen:
-                    continue
-                seen.add(sig)
-                shared = sorted((b.write_keys.get(t, set()) & a.read_keys.get(t, set())) or (b.write_keys.get(t, set()) | a.read_keys.get(t, set())))
-                restr = _merge_restricted(a.restricted_reason, b.restricted_reason)
-                note = f"ghi bảng (cấm sửa: {restr})" if restr else f"{b.label} ghi bảng `{t}` mà {a.label} đọc rồi ghi"
-                all_pairs.append(PairRow(
-                    priority=min(a.priority, b.priority),
-                    domain_label=b.domain_label if b.priority <= a.priority else a.domain_label,
-                    kind="W-R",
-                    table=t,
-                    route_a=b,
-                    route_b=a,
-                    shared_keys=shared,
-                    note=note,
-                ))
+    for p in all_pairs:
+        p.score = _pair_score(p)
 
     kind_rank = {"W-W": 0, "SELF": 1, "W-R": 2}
     all_pairs.sort(key=lambda p: (
         p.priority,
+        -p.score,
         kind_rank.get(p.kind, 9),
         p.table,
         p.route_a.label,
@@ -515,11 +796,9 @@ def _build_pairs(routes: list[RouteInfo]) -> tuple[list[PairRow], list[DroppedPa
     ))
     dropped.sort(key=lambda d: (d.table, d.route_a, d.route_b))
 
-    # Select deterministically across all priority domains (P1..P6) so one
-    # high-fanout table does not crowd out Speaking, courses, vocab, quiz, or
-    # profile/goals inside the 60-pair cap.
-    per_priority_cap = {1: 22, 2: 10, 3: 8, 4: 8, 5: 6, 6: 6, 7: 0}
-    per_table_cap = 6
+    # P7 no longer capped at 0 (1161-tra-lai.md point 4).
+    per_priority_cap = {1: 18, 2: 12, 3: 6, 4: 10, 5: 6, 6: 5, 7: 3}
+    per_table_cap = 5
     selected: list[PairRow] = []
     selected_sigs: set[tuple[str, str, str, str]] = set()
     table_counts: dict[str, int] = defaultdict(int)
@@ -528,7 +807,7 @@ def _build_pairs(routes: list[RouteInfo]) -> tuple[list[PairRow], list[DroppedPa
     for p in all_pairs:
         if len(selected) >= MAX_PAIRS:
             break
-        if prio_counts[p.priority] >= per_priority_cap.get(p.priority, 0):
+        if prio_counts[p.priority] >= per_priority_cap.get(p.priority, 3):
             continue
         if table_counts[p.table] >= per_table_cap:
             continue
@@ -538,7 +817,6 @@ def _build_pairs(routes: list[RouteInfo]) -> tuple[list[PairRow], list[DroppedPa
         table_counts[p.table] += 1
         prio_counts[p.priority] += 1
 
-    # Backfill remaining slots up to MAX_PAIRS in strict priority order.
     if len(selected) < MAX_PAIRS:
         for p in all_pairs:
             if len(selected) >= MAX_PAIRS:
@@ -556,15 +834,16 @@ def _build_pairs(routes: list[RouteInfo]) -> tuple[list[PairRow], list[DroppedPa
         p.route_a.label,
         p.route_b.label,
     ))
-    overflow = max(0, len(all_pairs) - len(selected))
-    return selected, dropped, overflow
+    return selected, dropped, max(0, len(all_pairs) - len(selected))
 
 
-def collect_routes() -> list[RouteInfo]:
+def collect_routes(rpc_overlay_json: Path | None = None) -> list[RouteInfo]:
     from fastapi.routing import iter_route_contexts  # noqa: PLC0415
     import main  # noqa: PLC0415
 
-    index = _build_symbol_index()
+    rpc_map = build_rpc_table_map_from_migrations(BACKEND_DIR / "migrations", rpc_overlay_json)
+    analyzer = ImportGraphAnalyzer(BACKEND_DIR, rpc_map)
+
     routes: list[RouteInfo] = []
     seen_keys: set[tuple[str, str]] = set()
 
@@ -602,11 +881,21 @@ def collect_routes() -> list[RouteInfo]:
                 priority=prio,
                 domain_label=domain,
             )
-            _resolve_route_tables(info, index)
+            analyzer.resolve_route(info)
             routes.append(info)
 
     routes.sort(key=lambda x: (x.priority, x.method, x.path))
     return routes
+
+
+def _git_base_sha() -> str:
+    try:
+        return subprocess.check_output(
+            ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
+            text=True,
+        ).strip()
+    except Exception:
+        return "unknown"
 
 
 def render_markdown(
@@ -617,22 +906,30 @@ def render_markdown(
     dropped: list[DroppedPair],
     overflow: int,
 ) -> str:
-    routes_with_writes = [r for r in routes if r.writes]
+    direct_w = sum(1 for r in routes if r.writes)
+    rpc_only_w = sum(1 for r in routes if not r.writes and r.rpc_writes)
+    sql_only_w = sum(1 for r in routes if not r.writes and not r.rpc_writes and r.sql_writes)
+    any_w = sum(1 for r in routes if r.all_writes)
+    prio_counts: dict[int, int] = defaultdict(int)
+    for p in selected:
+        prio_counts[p.priority] += 1
+
     lines: list[str] = [
-        "# Mục 1161 (D-1519) — Bảng cặp hai lệnh ghi khác nhau (Commit 1)",
+        "# Mục 1161 (D-1519) — Bảng cặp hai lệnh ghi khác nhau (Commit 1 · v2)",
         "",
         f"- **SHA nền:** `{base_sha}`",
-        "- **Nguồn:** `main.app` (bộ lọc `_is_student_write_route` theo Mục 873) + duyệt AST tĩnh `backend/routers/` & `backend/services/` (`MAX_CALL_DEPTH = 4`).",
-        "- **Trạng thái đo:** Commit 1 chỉ lập bảng cặp (chưa đo hai luồng; Commit 2 chờ `768` & `1144` vào staging).",
+        "- **Nguồn:** `main.app` (bộ lọc `_is_student_write_route` theo Mục 873) + bộ dò đi theo **import thật**, theo cả đối số của `asyncio.to_thread` / `partial` / `lambda`, tái xuất `__init__.py`, **RPC** (phân tích định nghĩa hàm SQL mới nhất trong `migrations/*.sql`, tuỳ chọn phủ từ `duong-ghi-149.json`) và **SQL thẳng qua engine**.",
+        "- **Trạng thái đo:** Commit 1 v2 chỉ lập bảng cặp (chưa đo hai luồng; Commit 2 chờ Xưởng soát bảng này và `768`/`1144` vào staging).",
         "- **Cấm sửa (chỉ ghi bảng):** `mock_exam_service.py`, `grading.py`, `/auth/*`, `access_code_permissions.py`.",
         "",
         "## Tổng hợp",
         "",
         f"- Tổng route ghi học viên từ `main.app`: **{len(routes)}**",
-        f"- Route ghi học viên có bảng `.insert/.update/.upsert/.delete` trực tiếp qua AST: **{len(routes_with_writes)}**",
-        f"- Cặp chọn vào bảng (trần `{MAX_PAIRS}`): **{len(selected)}**",
-        f"- Cặp vượt trần bị để ngoài (ưu tiên thấp hơn): **{overflow}**",
-        f"- Cặp bỏ do khác khoá không thể cùng dòng: **{len(dropped)}**",
+        f"- Route có ghi bảng: **{any_w}** (`.insert/.update/.upsert/.delete` trực tiếp: **{direct_w}**, chỉ qua RPC: **{rpc_only_w}**, chỉ qua SQL thẳng: **{sql_only_w}**)",
+        f"- Cặp chọn vào bảng (trần `{MAX_PAIRS}`): **{len(selected)}** (P1: {prio_counts[1]}, P2: {prio_counts[2]}, P3: {prio_counts[3]}, P4: {prio_counts[4]}, P5: {prio_counts[5]}, P6: {prio_counts[6]}, P7: {prio_counts[7]})",
+        f"- Cặp dựa vào RPC (`cần Postgres`): **{sum(1 for p in selected if p.needs_postgres)}**",
+        f"- Cặp vượt trần để ngoài: **{overflow}**",
+        f"- Cặp bỏ (khác khoá hoặc tách miền dòng): **{len(dropped)}**",
         "",
         "## Bảng cặp ưu tiên (tối đa 60 cặp)",
         "",
@@ -642,17 +939,18 @@ def render_markdown(
     for idx, p in enumerate(selected, start=1):
         keys = ", ".join(f"`{k}`" for k in p.shared_keys) if p.shared_keys else "*(chưa rõ khoá tĩnh)*"
         route_b = "*(tự cặp, khác payload)*" if p.kind == "SELF" else f"`{p.route_b.label}`"
+        status = "cần Postgres" if p.needs_postgres else "chưa đo"
         lines.append(
-            f"| {idx} | P{p.priority} {p.domain_label} | `{p.kind}` | `{p.table}` | `{p.route_a.label}` | {route_b} | {keys} | {p.note} | chưa đo |"
+            f"| {idx} | P{p.priority} {p.domain_label} | `{p.kind}` | `{p.table}` | `{p.route_a.label}` | {route_b} | {keys} | {p.note} | {status} |"
         )
 
     lines.extend([
         "",
-        "## Các cặp bỏ (khác khoá, không thể cùng dòng)",
+        "## Các cặp bỏ (khác khoá hoặc tách miền dòng)",
         "",
     ])
     if not dropped:
-        lines.append("- *(Không có cặp nào được chứng minh tách khoá tuyệt đối ở mức AST tĩnh; các cặp chỉ tách ở runtime sẽ được phân loại tiếp ở Commit 2.)*")
+        lines.append("- *(Không có cặp nào bị bỏ ở mức phân tích tĩnh.)*")
     else:
         lines.append("| # | Bảng | Route A | Route B | Lý do |")
         lines.append("|---:|---|---|---|---|")
@@ -675,12 +973,16 @@ def render_markdown(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build deterministic pair table for Mục 1161 Commit 1.")
+    parser = argparse.ArgumentParser(description="Build deterministic pair table for Mục 1161 Commit 1 (v2).")
     parser.add_argument("--out", type=Path, required=True, help="Output Markdown path.")
+    parser.add_argument("--rpc-json", type=Path, default=None, help="Optional Postgres-verified RPC overlay JSON.")
     args = parser.parse_args()
 
+    default_rpc_json = Path("/Volumes/Kingston SSD/Code/_xuong-tmp/1161/duong-ghi-149.json")
+    rpc_json = args.rpc_json if args.rpc_json is not None else (default_rpc_json if default_rpc_json.exists() else None)
+
     base_sha = _git_base_sha()
-    routes = collect_routes()
+    routes = collect_routes(rpc_overlay_json=rpc_json)
     selected, dropped, overflow = _build_pairs(routes)
     md = render_markdown(
         base_sha=base_sha,
@@ -692,7 +994,9 @@ def main() -> int:
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(md, encoding="utf-8")
     print(
-        f"base={base_sha[:9]} routes={len(routes)} routes_with_writes={sum(1 for r in routes if r.writes)} "
+        f"base={base_sha[:9]} routes={len(routes)} any_writes={sum(1 for r in routes if r.all_writes)} "
+        f"direct={sum(1 for r in routes if r.writes)} rpc_only={sum(1 for r in routes if not r.writes and r.rpc_writes)} "
+        f"sql_only={sum(1 for r in routes if not r.writes and not r.rpc_writes and r.sql_writes)} "
         f"selected={len(selected)} overflow={overflow} dropped={len(dropped)}"
     )
     return 0
