@@ -267,8 +267,65 @@ def test_two_tasks_of_one_type_leave_the_writing_band_to_the_examiner(fake_db, w
     _graded_pair(fake_db, ("task1_academic", 6.0), ("task1_general", 7.0))
     wf.sync_writing_band_for_essay("e2")
     assert "writing" not in fake_db.rows("mock_exam_reviews")[0]["ai_draft"]
-    # …and the empty band does not hold the result back.
     assert wf._writing_band_derivable("sit-1") is False
+
+
+def _claimed_writing_exam(fake_db, writing, bands):
+    """One learner of a Writing-only exam: essays graded, review claimed."""
+    exam = _exam(fake_db, writing=writing)
+    sitting = {"id": "sit-1", "mock_exam_id": exam["id"], "user_id": "u1", "status": "all_submitted"}
+    for slot, (task_type, band) in enumerate(zip(writing, bands), 1):
+        if not task_type or band == "absent":
+            continue
+        essay_id = f"e{slot}"
+        sitting[f"essay_task{slot}_id"] = essay_id
+        fake_db.seed("writing_essays", {"id": essay_id, "sitting_id": "sit-1", "task_type": task_type})
+        if band is not None:
+            fake_db.seed("writing_feedback_current", {"essay_id": essay_id, "overall_band_score": band})
+    fake_db.seed("mock_exam_sittings", sitting)
+    fake_db.seed("mock_exam_reviews", {"id": "rv-1", "sitting_id": "sit-1", "status": "claimed",
+                                       "claimed_by": "admin-1", "ai_draft": {}, "final_bands": {}})
+
+
+@pytest.mark.parametrize("writing,bands", [
+    ((None, "task2"), (None, 6.0)),
+    (("task1_academic", None), (6.0, None)),
+    (("task2", None), (6.0, None)),
+    (("task1_academic", "task1_general"), (6.0, 7.0)),
+])
+def test_bulk_sign_off_does_not_drop_a_graded_writing_band_in_silence(fake_db, wf, writing, bands):
+    _claimed_writing_exam(fake_db, writing, bands)
+
+    out = wf.bulk_save_final_bands(["sit-1"], "admin-1")
+
+    assert out["saved"] == []
+    assert out["skipped"][0]["sitting_id"] == "sit-1"
+    assert "Writing" in out["skipped"][0]["reason"]
+    assert fake_db.rows("mock_exam_reviews")[0]["status"] == "claimed"
+
+
+@pytest.mark.parametrize("entered,stored", [
+    ({"writing": 6.5}, {"writing": 6.5, "overall": 6.5}),
+    ({}, {"overall": None}),   # left blank on purpose
+])
+def test_the_examiners_own_choice_for_writing_stands(fake_db, wf, entered, stored):
+    _claimed_writing_exam(fake_db, (None, "task2"), (None, 6.0))
+
+    assert wf.save_final_bands("rv-1", "admin-1", entered)["final_bands"] == stored
+
+    assert wf.bulk_save_final_bands(["sit-1"], "admin-1") == {"saved": ["sit-1"], "skipped": []}
+    assert fake_db.rows("mock_exam_reviews")[0]["final_bands"] == stored
+
+
+@pytest.mark.parametrize("writing,bands", [
+    ((None, "task2"), (None, None)),                 # held back: under the word minimum
+    (("task1_academic", "task2"), (6.0, "absent")),  # two tasks set, one handed in
+    (("task1_academic", "task1_general"), (6.0, None)),
+])
+def test_writing_that_is_not_fully_graded_may_still_be_left_blank(fake_db, wf, writing, bands):
+    _claimed_writing_exam(fake_db, writing, bands)
+    assert wf.bulk_save_final_bands(["sit-1"], "admin-1")["saved"] == ["sit-1"]
+    assert fake_db.rows("mock_exam_reviews")[0]["final_bands"] == {"overall": None}
 
 
 def test_task_2_counts_double_whichever_slot_holds_it(fake_db, wf):

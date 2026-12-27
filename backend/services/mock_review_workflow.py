@@ -349,6 +349,44 @@ def _writing_band_derivable(sitting_id: UUID | str) -> bool:
     return first != second
 
 
+def _writing_band_is_examiners(sitting_id: UUID | str) -> bool:
+    """True when every Writing task the exam set carries a band, yet no formula
+    joins them: the exam set one task, or two of the same type.
+
+    The examiner enters that band, or leaves it blank on purpose, on the
+    learner's own page. The bulk action cannot make that choice for them."""
+    from services import mock_exam_service  # local import avoids import-order coupling
+
+    row = supabase_admin.table("mock_exam_sittings").select(
+        "mock_exam_id, essay_task1_id, essay_task2_id",
+    ).eq("id", str(sitting_id)).limit(1).execute()
+    if not row.data:
+        return False
+    s = row.data[0]
+    essays = [str(e) for e in (s.get("essay_task1_id"), s.get("essay_task2_id")) if e]
+    if not essays:
+        return False
+    if len(essays) == 1:
+        exam = supabase_admin.table("mock_exams").select(
+            "writing_task1_prompt_id, writing_task2_prompt_id",
+        ).eq("id", str(s.get("mock_exam_id"))).limit(1).execute().data
+        # Two tasks set, one handed in: the band stays blank, as before.
+        if not exam or len(mock_exam_service.writing_tasks_set(exam[0])) != 1:
+            return False
+    if _blind_trial_active():
+        status_by_id = _reviewed_essay_statuses(essays)
+        if status_by_id is None or any(
+                status_by_id.get(e) not in ("reviewed", "delivered") for e in essays):
+            return False
+    bands = _essay_bands(essays)
+    if any(bands.get(e) is None for e in essays):
+        return False
+    if len(essays) == 1:
+        return True
+    first, second = _essays_are_task1(*essays)
+    return first == second
+
+
 def _required_skills(sitting_id: UUID | str) -> tuple:
     """The skills the admin must band for this sitting.
 
@@ -826,6 +864,12 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
             skills = _required_skills(review["sitting_id"])
             blankable = _unconvertible_skills(review["sitting_id"])
             forgotten = [s for s in skills if bands.get(s) is None and s not in blankable]
+            # Graded Writing with no formula: saving here would drop the band and
+            # still report success. An examiner who already signed the learner off
+            # with a blank ('reviewed') made that choice, so it stands.
+            if (st != "reviewed" and "writing" in skills and bands.get("writing") is None
+                    and "writing" not in forgotten and _writing_band_is_examiners(sid)):
+                forgotten.append("writing")
             if forgotten:
                 skipped.append({
                     "sitting_id": sid,
