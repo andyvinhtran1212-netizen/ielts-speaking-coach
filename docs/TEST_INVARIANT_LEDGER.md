@@ -1457,6 +1457,14 @@ The list effect now depends on `[accountKey, retryToken]` so **Thử lại** can
 |---|---|
 | `frontend/tests/listening-skills-next-behavior.test.mjs` `assert.match(BEHAVIOR, /\[accountKey\]/)` | `frontend/tests/react/listening-skills-retry.test.tsx` "refetches the list for a different account": switching the signed-in user from `learner-a` to `learner-b` issues a second drill-list request |
 
+## 788 · CLASS-GIVE-LOST-REPLY-1
+
+The give handler in `admin-class-homework.tsx` now keeps the request id when the reply is lost, so two source checks no longer describe it. Per `TESTPOLICY-0057` they are replaced by executed checks:
+
+| Retired source check | Replacement (renders `AdminClassHomework` in Vitest) |
+|---|---|
+| `frontend/tests/admin-lesson-homework.test.mjs` "nút Giao được bật lại kể cả khi gửi hỏng" (`catch … finally { setBusy(false); }`) | `frontend/tests/react/admin-class-homework-lost-reply-788.test.tsx` "keeps separate request ids per content": after a 500 the button is enabled again |
+| `frontend/tests/admin-class-homework-next-behavior.test.mjs` regex on `editor.skill === 'grammar_lesson' \|\| editor.skill === 'course'` | same file, all three cases: the retry of the same give sends the same `give_request_id`, a changed or completed give sends a new one |
 ## Grammar check-up boot guards — 2026-12-22 (mục 481 / D-561)
 
 The check-up and review routes moved their loading into hooks shared by the old and v2 pages, so regexes over the component text no longer matched. Per `TESTPOLICY-0057` they were retired; the behaviour they stood for is executed:
