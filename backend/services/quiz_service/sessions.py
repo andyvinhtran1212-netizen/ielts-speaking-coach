@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 import traceback
 
@@ -45,6 +46,7 @@ from ._common import (
     course_completion_mode,
     course_hand_in_score,
     course_section_attempt_no,
+    course_writing_row_after_return,
     logger,
     mastery_config,
     refresh_course_completion,
@@ -446,7 +448,7 @@ async def regrade_failed_course_writing(
     try:
         rows = _report_pages("course_writing_submissions",
                              "id, user_id, bank_id, class_assignment_item_id, "
-                             "items, total, clean, graded_at",
+                             "attempt_no, items, total, clean, graded_at",
                              (lambda q: q.eq("id", submission_id))
                              if submission_id else (lambda q: q), db=db)
     except Exception as exc:  # noqa: BLE001
@@ -503,7 +505,25 @@ async def regrade_failed_course_writing(
             pct = course_hand_in_score(
                 has_mcq=bank_has_mcq(r.get("bank_id")),
                 clean=clean, total=len(graded))
-            if item_id and pct is not None:
+            is_current_attempt = True
+            if item_id:
+                try:
+                    def _read_item_mastery() -> list[dict]:
+                        return (db.table("class_assignment_items")
+                                .select("id, mastery")
+                                .eq("id", item_id).execute().data) or []
+
+                    item_rows = await asyncio.to_thread(_read_item_mastery)
+                    if item_rows:
+                        is_current_attempt = (
+                            int(r.get("attempt_no") or 1)
+                            == course_section_attempt_no(item_rows[0])
+                        )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("[course-writing] regrade: không đọc được lượt mục "
+                                   "item=%s: %s", item_id, exc)
+                    is_current_attempt = False
+            if item_id and pct is not None and is_current_attempt:
                 try:
                     (db.table("class_assignment_items")
                      .update({"score": pct})
@@ -514,7 +534,7 @@ async def regrade_failed_course_writing(
             # Bank nhiều phần không lấy điểm Writing ghi đè điểm tổng; nó đọc
             # checklist canonical. Thanh Nhàn đang có writing=3/15 trong
             # `mastery`, nên sửa mỗi submission vẫn để hai màn hình cãi nhau.
-            if item_id and db is supabase_admin:
+            if item_id and is_current_attempt and db is supabase_admin:
                 try:
                     refresh_course_completion(
                         user_id=r.get("user_id"), bank_id=r.get("bank_id"),
@@ -2303,13 +2323,22 @@ def _visit_course_item_handins(db, assignment_ids: list[str], stamp, hurt: list[
     # hình dạng bộ đề HÔM NAY để phán một việc đã xảy ra HÔM QUA sẽ bỏ rơi đúng
     # những lượt nộp cần cứu.
     wrote: dict[str, dict] = {}
+    def _collect_writing(chunk_ids: list[str]) -> None:
+        for w in _report_pages(
+            "course_writing_submissions",
+            "id, class_assignment_item_id, graded_at, total, clean, attempt_no",
+            lambda q, c=chunk_ids: q.in_("class_assignment_item_id", c),
+            db=db,
+        ):
+            iid = w.get("class_assignment_item_id")
+            if not iid or not course_writing_row_after_return(w, pending.get(iid)):
+                continue
+            prev = wrote.get(iid)
+            if prev is None or int(w.get("attempt_no") or 1) >= int(prev.get("attempt_no") or 1):
+                wrote[iid] = w
+
     for c in _chunks([i for i in pending if i not in quiz_only_snapshot]):
-        _try(f"đọc bài tự luận ({len(c)} mục)", lambda c=c: wrote.update(
-            {w["class_assignment_item_id"]: w for w in _report_pages(
-                "course_writing_submissions",
-                "id, class_assignment_item_id, graded_at, total, clean",
-                lambda q, c=c: q.in_("class_assignment_item_id", c), db=db)
-             if w.get("class_assignment_item_id")}))
+        _try(f"đọc bài tự luận ({len(c)} mục)", lambda c=c: _collect_writing(c))
     # Hình dạng bộ đề đọc THEO LÔ: vòng lặp dưới có thể chạy qua nhiều mục của
     # cùng một bank, và hỏi lại từng mục là N lượt đọc cho một câu trả lời.
     #

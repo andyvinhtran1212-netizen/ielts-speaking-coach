@@ -134,14 +134,10 @@ describe('Sprint 20.15 D2 — per-row delete action', () => {
 describe('Sprint 20.15 — backend admin endpoints', () => {
   const router = read('backend/routers/admin_reading.py');
 
-  test('admin GET /tests/{test_id} returns answer keys (NOT stripped)', () => {
-    // The projection includes `answer` + `explanation` — that's the
-    // distinguishing feature vs the student endpoint.
-    assert.match(
-      router,
-      /admin_get_reading_test[\s\S]{0,2000}select\(\s*"id,q_num,question_type,prompt,payload,answer,[\s\S]{0,100}explanation/,
-    );
-  });
+  // TESTPOLICY-0057: removed brittle 2000-char source-reading regex broken by
+  // asyncio.to_thread offloading in admin_get_reading_test (Mục 819+820).
+  // Answer-key & explanation projection is covered behaviorally in
+  // backend/tests/test_reading_admin_mgmt.py::test_admin_preview_returns_test_with_answer_keys.
 
   test('admin DELETE /tests/{test_id} only archives, never hard-deletes (Lesson 9, HOLD #2702)', () => {
     // Always soft `archived`, even at 0 attempts: an attempt start that has

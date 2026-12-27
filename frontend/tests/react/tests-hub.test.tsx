@@ -256,10 +256,11 @@ it('result words never show a score the server withheld', () => {
   const read = (over: Body) => resultText(normalizeTests(body({ results: [result({ band: null, ...over })] }))!.results[0]);
   expect(read({ kind: 'mock', state: 'reviewing', overall: 7 })).toBe('Đang chờ công bố');
   expect(read({ kind: 'mock', state: 'released', overall: 6 })).toBe('Overall 6.0');
-  expect(read({ kind: 'mock', state: 'released', pending_skills: ['writing'] })).toBe('Còn chờ chấm Writing');
+  expect(read({ kind: 'mock', state: 'released', pending_skills: ['writing'] })).toBe('Đã có kết quả, Writing không có band');
   expect(read({ kind: 'listening_mini', correct: 8, total: 10 })).toBe('Đúng 8 trên 10 câu');
   expect(read({ kind: 'listening_mini', correct: 0, total: 0 })).toBe('Đã nộp, không quy ra band');
   expect(read({ kind: 'speaking_full' })).toBe('Đang chấm');
+  expect(read({ kind: 'speaking_full', state: 'failed' })).toBe('Có phần chấm lỗi');
 });
 
 it('exam facts use Vietnam time and leave out what the server did not say', () => {

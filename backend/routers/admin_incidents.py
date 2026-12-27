@@ -15,6 +15,10 @@
   HTTP 409. Closing stores the checked snapshot's newest record as the
   group's watermark, so a record written after the check reopens it.
 
+Closing an ``errors`` group (resolve) or a ``feedback`` group (resolve or
+ignore) also closes its open source rows, and reopening a feedback group opens
+the ones it closed. Row writes that failed are listed in ``dismiss_failed``.
+
 Grouping rules and states: ``services.error_log_grouping`` and
 ``services.incident_inbox``. The ``incident_group_action`` log line records
 the action and counts, never note text.
@@ -140,6 +144,8 @@ async def list_groups(
 def _description(group: Group) -> str:
     learners = len(group.learner_ids)
     impact = f"{group.count} lần ghi nhận, {learners} học viên bị ảnh hưởng."
+    if group.source == "grading" and group.recovered_count > 0:
+        impact += f" Trong đó {group.recovered_count} lần học viên đã làm lại được và có điểm."
     tech = group.technical
     if group.source == "errors":
         where = f" ở {tech['path']}" if tech.get("path") else ""
@@ -248,6 +254,8 @@ async def bulk_action(body: IncidentBulkIn, authorization: Optional[str] = Heade
             continue
         try:
             closed_before = row is None and group is not None and group.all_closed
+            if body.action == "reopen" and ref.source == "feedback":
+                await asyncio.to_thread(inbox.reopen_feedback_rows, group, row)
             result = await asyncio.to_thread(inbox.transition, ref.source, ref.fingerprint, body.action,
                                              admin["id"], last_seen, note, closed_before)
         except Exception:
@@ -256,6 +264,15 @@ async def bulk_action(body: IncidentBulkIn, authorization: Optional[str] = Heade
             conflicts.append({"source": ref.source, "fingerprint": ref.fingerprint, "status": 503,
                               "code": "write_failed"})
             continue
+        if body.action in ("resolve", "ignore") and ref.source == "feedback" and group:
+            # Also when nothing changed: the group is then already closed this
+            # way, and its rows may be open from a failed or older closing.
+            try:
+                await asyncio.to_thread(inbox.close_feedback_rows, ref.fingerprint,
+                                        group.open_record_ids, admin["id"])
+            except Exception:
+                logger.exception("incident inbox: closing user_feedback rows failed")
+                dismiss_failed.append(ref.fingerprint)
         if not result.get("changed"):
             continue
         changed += 1

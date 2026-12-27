@@ -172,7 +172,9 @@ describe.each(Object.keys(WAYS) as Array<keyof typeof WAYS>)('back by %s', (way)
   it('results already marked seen are all still there', async () => {
     answers[TODAY] = today([], results('b', 'a'));
     const view = await open('Hôm nay');
-    answers[TODAY] = today([]);
+    // Item 749: the server itself sends seen results again, marked `seen`.
+    answers[TODAY] = today([], { new_results_cursor: null,
+      new_results: results('b', 'a').new_results.map((row) => ({ ...row, seen: true })) });
     for (let times = 0; times < 2; times += 1) await WAYS[way]('Hôm nay', view);
     expect(screen.getAllByText(/^Kết quả/).map((row) => row.textContent)).toEqual(['Kết quả b', 'Kết quả a']);
     expect(window.api.post).toHaveBeenCalledTimes(1);
