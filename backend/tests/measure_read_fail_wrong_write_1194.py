@@ -35,7 +35,7 @@ import traceback
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping, MutableMapping, Sequence
 
 import httpx
 from fastapi import HTTPException
@@ -53,6 +53,28 @@ os.environ.setdefault("SUPABASE_ANON_KEY", "test-anon-key")
 os.environ.setdefault("SUPABASE_SERVICE_KEY", "test-service-key")
 os.environ["ENABLE_API_DOCS"] = "0"
 os.environ["SENTRY_DSN"] = ""
+
+
+def block_outbound_calls(env: MutableMapping[str, str]) -> None:
+    """Make a measurement run unable to reach a paid provider.
+
+    ``config.py`` reads ``backend/.env``, so on a machine with real keys the full
+    ``--db fake`` run would send invented text to Anthropic and Google. Environment
+    variables win over that file, and the closed proxy port also stops gRPC, which
+    does not go through Python sockets.
+    """
+    for key in (
+        "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
+        "ELEVENLABS_API_KEY", "AZURE_SPEECH_KEY",
+    ):
+        env[key] = "blocked-by-measurement-tool"
+    for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "GRPC_PROXY"):
+        env[key] = env[key.lower()] = "http://127.0.0.1:9"
+    env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost,::1"
+
+
+if __name__ == "__main__":  # before any import that reads the settings
+    block_outbound_calls(os.environ)
 
 import measure_write_fails_1054 as m1054  # noqa: E402
 import run_1054_batch_a as r1054  # noqa: E402
