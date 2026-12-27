@@ -191,3 +191,23 @@ def test_grading_waits_for_cpu_slot_before_starting_pron_timeout(monkeypatch):
         assert grading.azure_pronunciation._skip_inline_wav.get() is False
 
     asyncio.run(_run())
+
+
+def test_uploaded_wav_is_still_converted_before_azure(monkeypatch):
+    from routers import grading
+
+    sent: list[tuple[str, bytes]] = []
+
+    async def _fake_assess(**kwargs):
+        sent.append((kwargs["content_type"], kwargs["audio_bytes"]))
+        return {"pronunciation_score": 88}
+
+    monkeypatch.setattr(grading.azure_pronunciation, "_convert_to_wav", lambda audio: b"16k-mono:" + audio)
+    monkeypatch.setattr(grading.azure_pronunciation, "assess_pronunciation", _fake_assess)
+
+    result = asyncio.run(grading._azure_assess_bounded(
+        b"44k-stereo", "audio/wav", 10.0,
+        user_id="u-1", session_id="s-1", resource_type="session", resource_id="r-1",
+    ))
+    assert result == {"pronunciation_score": 88}
+    assert sent == [("audio/wav", b"16k-mono:44k-stereo")]

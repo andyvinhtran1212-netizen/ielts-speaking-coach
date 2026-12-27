@@ -348,10 +348,11 @@ async def _azure_assess_bounded(
         # 1142 / D-1477: acquire the CPU-heavy slot and convert to WAV BEFORE
         # starting the 45 s Azure timeout, so queueing for ffmpeg never drops
         # pronunciation scores and the CPU slot is not held during network I/O.
-        if send_ct != "audio/wav":
-            wav_bytes = await run_cpu_heavy(azure_pronunciation._convert_to_wav, send_bytes)
-            if wav_bytes:
-                send_bytes, send_ct = wav_bytes, "audio/wav"
+        # A WAV is converted too: a learner's own WAV can be 44.1 kHz stereo, and
+        # Azure must get 16 kHz mono.
+        wav_bytes = await run_cpu_heavy(azure_pronunciation._convert_to_wav, send_bytes)
+        if wav_bytes:
+            send_bytes, send_ct = wav_bytes, "audio/wav"
         skip_token = azure_pronunciation._skip_inline_wav.set(True)
         try:
             return await asyncio.wait_for(
