@@ -362,6 +362,25 @@ def _deadline_is_open(deadline, now: datetime, *, row_ref=None) -> bool:
     return due >= parse_deadline(now)
 
 
+def _class_deadline_row(rows: list) -> dict:
+    """The row of one give whose deadline stands for the class.
+
+    An admin may move the deadline of a single learner's row, so the rows of a
+    give can disagree. The deadline most rows share is the class's; on a tie the
+    earliest wins, since a personal change is normally an extension. No
+    deadline, then an unreadable one, sort last.
+    """
+    groups: dict = {}
+    for row in rows:
+        try:
+            due = parse_deadline(row.get("deadline"))
+            key = (1, "") if due is None else (0, due.isoformat(timespec="microseconds"))
+        except (TypeError, ValueError):
+            key = (2, "")
+        groups.setdefault(key, []).append(row)
+    return groups[min(groups, key=lambda key: (-len(groups[key]), key))][0]
+
+
 def _archived_skip() -> dict:
     return {"created_count": 0, "assignment_ids": [], "skipped": "cohort_archived"}
 
@@ -411,15 +430,21 @@ def backfill_cohort_writing_assignments(
     have = {(r.get("assignment_group_id"), r.get("prompt_id")) for r in mine}
 
     # Collapse the per-student cohort rows into one template per (group, prompt).
-    templates: dict = {}
+    gives: dict = {}
     for row in cohort_rows:
         key = (row.get("assignment_group_id"), row.get("prompt_id"))
-        if key in templates or key in have:
-            continue
-        if not _deadline_is_open(row.get("deadline"), now_dt,
-                                 row_ref=row.get("assignment_group_id")):
-            continue
-        templates[key] = row
+        if key not in have:
+            gives.setdefault(key, []).append(row)
+    templates: dict = {}
+    for key, rows in gives.items():
+        group_id = key[0]
+        # Rows from before migration 103 carry no group, so several gives of one
+        # prompt can share this key: any of them still open is enough, as before.
+        candidates = [_class_deadline_row(rows)] if group_id else rows
+        for row in candidates:
+            if _deadline_is_open(row.get("deadline"), now_dt, row_ref=group_id):
+                templates[key] = row
+                break
 
     if not templates:
         return {"created_count": 0, "assignment_ids": []}

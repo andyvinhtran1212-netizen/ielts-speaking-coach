@@ -4,8 +4,9 @@
 1.3 as 1.29999995, so the old floor of 1.3 made every later save of that word fail.
 Each case walks the real `update_srs` through the real table (migration 027) and the
 real function of each write path: flashcards (212) and fill-in-the-blank (320), feeding
-back what the database stored. The migration SQL is only moved from `public`/`auth` into
-one random schema. TEST_PG_URL is a local disposable cluster; REQUIRE_PG=1 forbids skips.
+back what the database returned. Rows are read with extra_float_digits = 0, as on staging:
+REAL then comes back rounded to 6 significant digits. The migration SQL is only moved
+from `public`/`auth` into one random schema. TEST_PG_URL is a local disposable cluster; REQUIRE_PG=1 forbids skips.
 """
 
 import json
@@ -27,6 +28,7 @@ WALKS = {
     "again": ["again"] * 8,
     "hard": ["hard"] * 10,
     "again then good": ["again", "good"] * 8,
+    "every button at the floor": ["again"] * 8 + ["good"] * 4 + ["hard", "again", "easy", "again", "hard", "good"],
 }
 
 
@@ -77,8 +79,13 @@ def db():
         psql(f"DROP SCHEMA {schema} CASCADE")
 
 
-def _walk(db, path: str, ratings: list[str]) -> list[dict]:
-    """Rate one word again and again, each time on time. Returns the stored row after every save."""
+def _read(schema: str, vocab: str) -> dict:
+    return json.loads(psql("SET extra_float_digits = 0; "
+                           f"SELECT row_to_json(r) FROM {schema}.flashcard_reviews r WHERE vocabulary_id = '{vocab}'"))
+
+
+def _walk(db, path: str, ratings: list[str], same_day: bool = False) -> list[dict]:
+    """Rate one word again and again, on time or all on one day. Returns the row as read after every save."""
     schema, user = db
     vocab = str(uuid4())
     psql(f"INSERT INTO {schema}.user_vocabulary (id, user_id) VALUES ('{vocab}', '{user}')")
@@ -97,19 +104,45 @@ def _walk(db, path: str, ratings: list[str]) -> list[dict]:
             attempt = uuid4()
             psql(f"INSERT INTO {schema}.vocabulary_exercise_attempts (id, user_id) VALUES ('{attempt}', '{user}')")
             psql(f"SELECT {schema}.fn_finalize_d1_attempt_for_user('{user}', '{attempt}', '{vocab}', {state}, '{{}}')")
-        row = json.loads(psql(f"SELECT row_to_json(r) FROM {schema}.flashcard_reviews r WHERE vocabulary_id = '{vocab}'"))
+        row = _read(schema, vocab)
         stored.append(row)
-        now += timedelta(days=max(1, new["interval_days"]))
+        now += timedelta(minutes=1) if same_day else timedelta(days=max(1, new["interval_days"]))
     return stored
 
 
 @pytest.mark.parametrize("path", ["cards", "fill"])
+@pytest.mark.parametrize("same_day", [False, True], ids=["on time", "same day"])
 @pytest.mark.parametrize("ratings", WALKS.values(), ids=WALKS.keys())
-def test_every_rating_is_saved_at_the_floor(db, path, ratings):
-    stored = _walk(db, path, ratings)
+def test_every_rating_is_saved_at_the_floor(db, path, ratings, same_day):
+    stored = _walk(db, path, ratings, same_day)
     assert [row["review_count"] for row in stored] == list(range(1, len(ratings) + 1))
     assert stored[-1]["lapse_count"] == ratings.count("again")
     assert 1.3 <= stored[-1]["ease_factor"] < 1.301
+
+
+@pytest.mark.parametrize("rating", srs.VALID_RATINGS)
+@pytest.mark.parametrize("same_day", [False, True], ids=["on time", "same day"])
+def test_a_word_left_at_the_first_floor_can_be_saved(db, rating, same_day, monkeypatch):
+    """1.3000001 was the floor for a few hours on staging, and it is read back as 1.3."""
+    with monkeypatch.context() as earlier:
+        earlier.setattr(srs, "_EASE_FLOOR", 1.3000001)
+        _walk(db, "cards", ["again"] * 8)
+    schema, _ = db
+    vocab = psql(f"SELECT vocabulary_id FROM {schema}.flashcard_reviews")
+    assert _read(schema, vocab)["ease_factor"] == 1.3
+    psql(f"UPDATE {schema}.flashcard_reviews SET interval_days = 1")
+    row = _read(schema, vocab)
+    now = datetime.fromisoformat(row["last_reviewed_at"]) + timedelta(days=0 if same_day else 1)
+    new = srs.update_srs(SimpleNamespace(**row), rating, now=now,
+                         last_reviewed_at=row["last_reviewed_at"], next_review_at=row["next_review_at"])
+    psql(f"UPDATE {schema}.flashcard_reviews SET ease_factor = ({new['ease_factor']!r})::real")
+
+
+def test_the_floor_can_be_read_and_written_back_unchanged(db):
+    """Un-marking a mastered word (vocabulary_bank.py) saves the ease it has just read."""
+    schema, _ = db
+    row = _walk(db, "cards", ["again"] * 8)[-1]
+    psql(f"UPDATE {schema}.flashcard_reviews SET ease_factor = ({row['ease_factor']!r})::real")
 
 
 @pytest.mark.parametrize("path", ["cards", "fill"])
