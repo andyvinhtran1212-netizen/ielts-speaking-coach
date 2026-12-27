@@ -1,41 +1,88 @@
 // Mục 1212 · D-1578 (STAFF-JOURNEYS-REAL-1) — Hành trình #7:
-//   Phòng thi live: nhân viên mở kỳ → bắt đầu Listening → thu bài Listening → mở Reading.
+//   Nhân viên tạo kỳ thi live và gán lớp trên màn /admin/mock-exams → publish →
+//   phòng thi live (/admin/mock-live): mở kỳ → bắt đầu Listening → thu bài Listening → mở Reading.
+//   Lưu ý phạm vi cờ: trang tổ chức từng học viên (/admin/mock-tests/new) nằm sau cờ
+//   `mock_exam_audiences` (migration 445, đang TẮT trong `khung/san.sql`), nên hành trình này
+//   dùng màn `/admin/mock-exams` đang bật mặc định (exam_mode='sequential' ≡ live, gán lớp `gieo.lop`).
 //   Đã đối chiếu mã thật:
-//     - `gieo.py`: `g['mock']['GIA-MOCK-GT']` là id kỳ thi live đã publish (không đọc `gieo.mock_exam` hay `gieo.reading.id`).
+//     - `gieo.py`: dùng `gieo.lop`, `gieo.listening[0]` (`GIA-L1`), `gieo.reading[0]` (`GIA-R1`),
+//       `gieo.w[0]` (`Invented chart A`), `gieo.w[2]` (`Invented essay C`) — không dùng sẵn `gieo.mock['GIA-MOCK-GT']`.
 //     - `backend/routers/admin_mock_exams.py`:
-//         `POST /admin/mock-exams/{exam_id}/open` (`{ is_open }`)
-//         `POST /admin/mock-exams/{exam_id}/collect?from_section=...` (202, `from_section` trên query string, không trong thân)
-//         `POST /admin/mock-exams/{exam_id}/advance` (`{ from_section }`)
+//         `GET /admin/mock-exams/picker`, `POST /admin/mock-exams`, `PATCH /admin/mock-exams/{exam_id}`,
+//         `GET /admin/mock-exams/{exam_id}/section-progress`,
+//         `POST /admin/mock-exams/{exam_id}/open` (`{ is_open }`),
+//         `POST /admin/mock-exams/{exam_id}/collect?from_section=...` (202, `from_section` trên query string, không trong thân),
+//         `POST /admin/mock-exams/{exam_id}/advance` (`{ from_section }`).
+//     - `backend/routers/cohorts.py`: `GET /admin/cohorts`
 //     - `backend/routers/mock_exams.py`: `POST /api/mock-exams/{code}/sittings`, `GET /api/mock-exams/sittings/{sitting_id}`
-//     - `backend/migrations/145_mock_exam_definition.sql`, `146_mock_exam_sittings.sql`,
-//       `150_mock_exam_all_at_once.sql`, `151_mock_exam_sequential_sections.sql`,
-//       `166_mock_exam_collected_section.sql`, `214_mock_collection_sweep_completion.sql`.
+//     - `backend/migrations/033_writing_coach_tables.sql`, `145_mock_exam_definition.sql`,
+//       `146_mock_exam_sittings.sql`, `150_mock_exam_all_at_once.sql`,
+//       `151_mock_exam_sequential_sections.sql`, `154_mock_exam_retake_mode.sql`,
+//       `166_mock_exam_collected_section.sql`, `214_mock_collection_sweep_completion.sql`,
+//       `227_student_cohort_memberships.sql`, `316_mock_draft_shared_resume_and_package_guard.sql`.
+//     - `frontend/app/(authed-admin)/(mock-exams)/admin/mock-exams/{admin-mock-exams.tsx,exam-create-form.tsx}`:
+//         nút `Tạo đề mới`, `Lưu đề nháp`, `Publish & sẵn sàng giao` (có `window.confirm`).
 //     - `frontend/app/(authed-admin)/(mock-live)/admin/mock-live/admin-mock-live.tsx`:
 //         nút `Mở kỳ`, `Bắt đầu · mở Listening`, `Thu bài (N đang làm)`, `Mở Reading →` (tất cả có `window.confirm`).
 //     - `frontend/app/(authed-mock-exam)/mock-exam/mock-exam-room.tsx`:
 //         `[data-mock-section-strip]`, `li[data-section="..."]`, `[data-mock-section="..."]`.
-//   Mọi thao tác của nhân viên đều BẤM trên màn `/admin/mock-live` (không gọi `api()` thay nhân viên).
+//   Mọi thao tác của nhân viên đều BẤM trên màn `/admin/mock-exams` và `/admin/mock-live` (không gọi `api()` thay nhân viên).
 //   Không `.catch(() => null)` / `.catch(() => {})` quanh lời gọi máy chủ.
 //   Lỗi gài trúng thao tác chính: LOI=mat-thu-phan (chặn POST /admin/mock-exams/{id}/collect trên trình duyệt nhân viên → đỏ ở dòng so sánh 3a/3b).
 
 import { B, cho, chu, den, duong, gieo, mo, row, uid } from './chung.mjs';
 
 const KHO = Number(process.env.VIEWPORT || '1280');
-const EXAM_CODE = 'GIA-MOCK-GT';
+const EXAM_CODE = 'GIA-MOCK-J7';
+const EXAM_TITLE = 'Kỳ thi live giả J7';
+const COHORT_NAME = 'Lớp giả 1024';
+const W1_TITLE = 'Invented chart A';
+const W2_TITLE = 'Invented essay C';
 
 export function resolveJourney7Seed(seedData = gieo) {
-  const examId = seedData?.mock?.[EXAM_CODE];
   const cohortId = seedData?.lop;
-  if (!examId || !cohortId) {
-    throw new Error(`Thiếu dữ liệu gieo.mock['${EXAM_CODE}'] hoặc gieo.lop từ gieo.py`);
+  const listening = seedData?.listening?.[0];
+  const reading = seedData?.reading?.[0];
+  const w1Id = seedData?.w?.[0];
+  const w2Id = seedData?.w?.[2];
+  if (!cohortId || !listening?.id || !listening?.code || !reading?.id || !reading?.code || !w1Id || !w2Id) {
+    throw new Error('Thiếu dữ liệu gieo.lop, gieo.listening[0], gieo.reading[0] hoặc gieo.w[0]/w[2] từ gieo.py');
   }
-  return { examId, cohortId, examCode: EXAM_CODE, userId: uid(1) };
+  return {
+    cohortId,
+    cohortName: COHORT_NAME,
+    listeningId: listening.id,
+    listeningCode: listening.code,
+    readingId: reading.id,
+    readingCode: reading.code,
+    w1Id,
+    w1Title: W1_TITLE,
+    w2Id,
+    w2Title: W2_TITLE,
+    examCode: EXAM_CODE,
+    examTitle: EXAM_TITLE,
+    userId: uid(1),
+  };
 }
 
+const EXAM_COLS =
+  'id, code, title, status, exam_mode, cohort_id, listening_test_id, reading_test_id, ' +
+  'writing_task1_prompt_id, writing_task2_prompt_id, is_open, active_section, ' +
+  'collected_section, collection_sweep_completed_section';
+
 function dbExam(examId) {
+  return row(`select ${EXAM_COLS} from mock_exams where id='${examId}'`);
+}
+
+function dbExamByCode(examCode) {
+  return row(`select ${EXAM_COLS} from mock_exams where code='${examCode}'`);
+}
+
+function dbStudentInCohort(userId, cohortId) {
   return row(
-    `select code, exam_mode, is_open, active_section, collected_section, collection_sweep_completed_section ` +
-    `from mock_exams where id='${examId}'`,
+    `select s.id as student_id, m.cohort_id, m.is_active ` +
+    `from students s join student_cohort_memberships m on m.student_id = s.id ` +
+    `where s.user_id='${userId}' and m.cohort_id='${cohortId}' and m.is_active = true`,
   );
 }
 
@@ -44,6 +91,23 @@ function dbSitting(examId, userId) {
     `select id, status, listening_started_at, listening_submitted_at, reading_started_at ` +
     `from mock_exam_sittings where mock_exam_id='${examId}' and user_id='${userId}' order by created_at desc`,
   );
+}
+
+async function pickPaper(sp, label, searchQuery, paperId) {
+  const select = sp.getByLabel(label, { exact: true });
+  const field = sp.locator('.mex-picker-field').filter({ has: select }).first();
+  await field.waitFor({ state: 'visible', timeout: 15000 });
+  const search = field.locator('input[type="search"]').first();
+  await search.fill(searchQuery);
+  const loaded = await den(async () => (await select.locator(`option[value="${paperId}"]`).count()) > 0, 20000);
+  if (!loaded) {
+    throw new Error(`Không thấy lựa chọn ${searchQuery} (${paperId}) trong ô ${label}`);
+  }
+  await select.selectOption(paperId);
+  const chosen = await select.inputValue();
+  if (chosen !== paperId) {
+    throw new Error(`Ô ${label} không giữ giá trị ${paperId} (thực tế: ${chosen})`);
+  }
 }
 
 async function waitLiveLoaded(sp, examCode) {
@@ -92,6 +156,7 @@ async function main() {
     hv: 900,
     kho: KHO,
     choHop: [
+      /^Publish đề /,
       /^MỞ kỳ thi /,
       /^Bắt đầu kỳ /,
       /^THU BÀI Listening /,
@@ -114,8 +179,100 @@ async function main() {
     sp = await staff.tab();
     lp = await learner.tab();
 
+    // Bước chuẩn bị trên màn /admin/mock-exams: tạo kỳ thi live theo lớp và publish (không tạo sẵn qua API).
+    await sp.goto(`${B}/admin/mock-exams`);
+    const createOpenBtn = sp.getByRole('button', { name: 'Tạo đề mới', exact: true });
+    await createOpenBtn.waitFor({ state: 'visible', timeout: 20000 });
+    await createOpenBtn.click();
+
+    await sp.getByLabel('Mã đề *', { exact: true }).waitFor({ state: 'visible', timeout: 15000 });
+    await sp.getByLabel('Mã đề *', { exact: true }).fill(s.examCode);
+    await sp.getByLabel('Tiêu đề *', { exact: true }).fill(s.examTitle);
+    await sp.getByLabel('Hình thức giao', { exact: true }).selectOption('sequential');
+
+    const cohortSelect = sp.getByLabel('Lớp *', { exact: true });
+    const cohortLoaded = await den(async () => (await cohortSelect.locator(`option[value="${s.cohortId}"]`).count()) > 0, 15000);
+    if (!cohortLoaded) throw new Error(`Không thấy lớp ${s.cohortName} (${s.cohortId}) trong ô Lớp *`);
+    await cohortSelect.selectOption(s.cohortId);
+
+    await pickPaper(sp, 'Listening', s.listeningCode, s.listeningId);
+    await pickPaper(sp, 'Reading', s.readingCode, s.readingId);
+    await pickPaper(sp, 'Writing Task 1', s.w1Title, s.w1Id);
+    await pickPaper(sp, 'Writing Task 2', s.w2Title, s.w2Id);
+
+    const saveDraftBtn = sp.getByRole('button', { name: 'Lưu đề nháp', exact: true });
+    const saveReady = await den(async () => (await saveDraftBtn.count()) > 0 && await saveDraftBtn.isEnabled(), 15000);
+    if (!saveReady) throw new Error('Nút Lưu đề nháp chưa sẵn sàng sau khi chọn đủ đề và lớp');
+    await saveDraftBtn.click();
+
+    const examCard = sp.locator('article.mex-exam', { hasText: s.examCode }).first();
+    await den(async () => (await examCard.count()) > 0 && await examCard.isVisible(), 20000);
+    const cardDraftText = ((await examCard.innerText()) || '').replace(/\s+/g, ' ');
+    const createNotice = (await sp.locator('.mex-alert.is-success').count())
+      ? ((await sp.locator('.mex-alert.is-success').first().innerText()) || '').replace(/\s+/g, ' ')
+      : '';
+    await staff.dong(
+      sp,
+      's0a màn tạo kỳ thi nháp',
+      `${createNotice.slice(0, 80)} | ${cardDraftText.slice(0, 140)}`,
+      `có ${s.examCode}, Bản nháp, ${s.cohortName}`,
+      coChu(cardDraftText, s.examCode) && coChu(cardDraftText, 'Bản nháp') && coChu(cardDraftText, s.cohortName),
+    );
+
+    const created = await den(() => dbExamByCode(s.examCode), 15000);
+    await staff.dong(
+      null,
+      's0b DB kỳ thi nháp và lớp được gán',
+      `id=${Boolean(created?.id)}, status=${created?.status}, mode=${created?.exam_mode}, cohortOk=${created?.cohort_id === s.cohortId}, privL=${Boolean(created?.listening_test_id) && created?.listening_test_id !== s.listeningId}, privR=${Boolean(created?.reading_test_id) && created?.reading_test_id !== s.readingId}, wOk=${created?.writing_task1_prompt_id === s.w1Id && created?.writing_task2_prompt_id === s.w2Id}`,
+      'status=draft, mode=sequential, cohort khớp, bản riêng L/R, đúng W1/W2',
+      Boolean(created?.id) &&
+        created.status === 'draft' &&
+        created.exam_mode === 'sequential' &&
+        created.cohort_id === s.cohortId &&
+        Boolean(created.listening_test_id) && created.listening_test_id !== s.listeningId &&
+        Boolean(created.reading_test_id) && created.reading_test_id !== s.readingId &&
+        created.writing_task1_prompt_id === s.w1Id &&
+        created.writing_task2_prompt_id === s.w2Id &&
+        created.is_open === false &&
+        created.active_section === 'not_started',
+    );
+    if (!created?.id) throw { xong: true };
+    const examId = created.id;
+
+    // Publish trên đúng thẻ đề vừa tạo (có window.confirm khớp choHop).
+    await examCard.getByRole('button', { name: 'Publish & sẵn sàng giao', exact: true }).click();
+    const expectedLiveHref = `/admin/mock-tests?tab=live&exam_id=${encodeURIComponent(examId)}`;
+    const liveLink = examCard.getByRole('link', { name: 'Phòng thi trực tiếp', exact: true });
+    await den(async () => (await liveLink.count()) > 0 && coChu(await examCard.innerText(), 'Đã publish'), 15000);
+    const cardPubText = ((await examCard.innerText()) || '').replace(/\s+/g, ' ');
+    const actualLiveHref = (await liveLink.count()) ? await liveLink.first().getAttribute('href') : '';
+    await staff.dong(
+      sp,
+      's0c màn thẻ đề sau publish',
+      `href=${actualLiveHref} | ${cardPubText.slice(0, 140)}`,
+      `Đã publish và link ${expectedLiveHref}`,
+      coChu(cardPubText, 'Đã publish') && actualLiveHref === expectedLiveHref,
+    );
+
+    const published = dbExam(examId);
+    const membership = dbStudentInCohort(s.userId, s.cohortId);
+    await staff.dong(
+      null,
+      's0d DB publish và học viên 1 thuộc lớp',
+      `status=${published?.status}, mode=${published?.exam_mode}, cohortOk=${published?.cohort_id === s.cohortId}, hv1InCohort=${Boolean(membership?.is_active)}`,
+      'status=published, mode=sequential, cohort khớp, học viên 1 trong lớp',
+      published?.status === 'published' &&
+        published?.exam_mode === 'sequential' &&
+        published?.cohort_id === s.cohortId &&
+        published?.is_open === false &&
+        published?.active_section === 'not_started' &&
+        published?.collected_section === null &&
+        membership?.is_active === true,
+    );
+    if (published?.status !== 'published') throw { xong: true };
+
     // Bước 0: Kiểm trạng thái ban đầu trong DB và mở màn /admin/mock-live.
-    const e0 = dbExam(s.examId);
+    const e0 = dbExam(examId);
     await staff.dong(
       null,
       '0a DB kỳ thi ban đầu',
@@ -124,7 +281,7 @@ async function main() {
       Boolean(e0) && e0.is_open === false && e0.active_section === 'not_started' && e0.collected_section === null,
     );
 
-    await sp.goto(`${B}/admin/mock-live?exam_id=${encodeURIComponent(s.examId)}`);
+    await sp.goto(`${B}/admin/mock-live?exam_id=${encodeURIComponent(examId)}`);
     await waitLiveLoaded(sp, s.examCode);
     const id0 = await identityText(sp);
     await staff.dong(
@@ -147,7 +304,7 @@ async function main() {
       coChu(id1, 'Phòng đang mở'),
     );
 
-    const e1 = dbExam(s.examId);
+    const e1 = dbExam(examId);
     await staff.dong(
       null,
       '1b DB mock_exams.is_open sau mở kỳ',
@@ -163,7 +320,7 @@ async function main() {
       const t = await chu(lp, '[data-mock-exam-room]').catch(() => '');
       return /Waiting for the invigilator to start|Đang chờ giám thị bắt đầu/i.test(t);
     }, 20000);
-    const sit1 = await den(() => dbSitting(s.examId, s.userId), 15000);
+    const sit1 = await den(() => dbSitting(examId, s.userId), 15000);
     const waitStartText = await chu(lp, '[data-mock-exam-room]');
     await learner.dong(
       lp,
@@ -185,7 +342,7 @@ async function main() {
       coChu(id2, 'Listening'),
     );
 
-    const e2 = dbExam(s.examId);
+    const e2 = dbExam(examId);
     await staff.dong(
       null,
       '2b DB mock_exams.active_section sau bắt đầu',
@@ -211,7 +368,7 @@ async function main() {
     const alert3 = (await sp.locator('.mlv-alert').count())
       ? (await sp.locator('.mlv-alert').first().innerText()).replace(/\s+/g, ' ')
       : '';
-    const e3Now = dbExam(s.examId);
+    const e3Now = dbExam(examId);
     await staff.dong(
       sp,
       '3a màn nhân viên ngay sau bấm Thu bài',
@@ -230,15 +387,15 @@ async function main() {
 
     // Chờ sweep nền hoàn tất (flush grace tối đa 15s + thời gian sweep).
     const e3Done = await den(() => {
-      const rowExam = dbExam(s.examId);
-      const rowSit = dbSitting(s.examId, s.userId);
+      const rowExam = dbExam(examId);
+      const rowSit = dbSitting(examId, s.userId);
       if (rowExam?.collection_sweep_completed_section === 'listening' && rowSit?.listening_submitted_at) {
         return { exam: rowExam, sit: rowSit };
       }
       return null;
     }, 40000);
-    const sit3 = e3Done?.sit || dbSitting(s.examId, s.userId);
-    const exam3 = e3Done?.exam || dbExam(s.examId);
+    const sit3 = e3Done?.sit || dbSitting(examId, s.userId);
+    const exam3 = e3Done?.exam || dbExam(examId);
     await staff.dong(
       null,
       '3c DB listening_submitted_at và sweep sau thu bài',
@@ -285,13 +442,13 @@ async function main() {
       coChu(id4, 'Reading'),
     );
 
-    const e4 = dbExam(s.examId);
+    const e4 = dbExam(examId);
     await staff.dong(
       null,
       '4b DB mock_exams.active_section sang Reading',
-      `active=${e4?.active_section}, listening_submitted_at=${Boolean(dbSitting(s.examId, s.userId)?.listening_submitted_at)}`,
+      `active=${e4?.active_section}, listening_submitted_at=${Boolean(dbSitting(examId, s.userId)?.listening_submitted_at)}`,
       'active=reading và listening_submitted_at còn nguyên',
-      e4?.active_section === 'reading' && Boolean(dbSitting(s.examId, s.userId)?.listening_submitted_at),
+      e4?.active_section === 'reading' && Boolean(dbSitting(examId, s.userId)?.listening_submitted_at),
     );
     if (e4?.active_section !== 'reading') throw { xong: true };
 
