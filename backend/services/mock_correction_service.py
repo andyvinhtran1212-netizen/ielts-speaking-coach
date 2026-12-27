@@ -224,14 +224,18 @@ def content_version_unavailable_message(message: str) -> str:
     return "Không tìm thấy một content version hiện hành duy nhất cho đề."
 
 
-def scored_paper_blockers(skill: str, test_id: str, *, db=None) -> list[str]:
-    """Return item ids that must not enter an auto-scored delivery."""
+def scored_paper_blockers(skill: str, test_id: str, *, db=None, expected: int = 40) -> list[str]:
+    """Return item ids that must not enter an auto-scored delivery.
+
+    ``expected`` is the paper's own number of questions (a short exam paper has
+    fewer than 40); one reviewed row per question is required either way.
+    """
     rows = _current_explanation_rows(
         skill, test_id, db=db, tolerate_unavailable=False
     )
     if not rows:  # non-Cambridge/legacy content keeps the existing contract
         return []
-    if len(rows) != 40:
+    if len(rows) != expected:
         return ["paper_missing_web_objects"]
     return [
         str(row.get("object_id")) for row in rows

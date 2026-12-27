@@ -141,7 +141,9 @@ export function resultText(r: ExamResult): string {
     return r.pendingSkills?.length
       // The row does not say whether the exam set four skills, so it never
       // promises an Overall that a shorter exam will not have.
-      ? `Còn chờ chấm ${r.pendingSkills.map(skillName).join(', ')}`
+      // A published result has nothing left to mark: a skill without a band here
+      // is a short paper or a Writing part the examiner left blank.
+      ? `Đã có kết quả, ${r.pendingSkills.map(skillName).join(', ')} không có band`
       : 'Đã có kết quả từng kỹ năng';
   }
   if (r.band !== null) return `Band ${r.band.toFixed(1)}`;

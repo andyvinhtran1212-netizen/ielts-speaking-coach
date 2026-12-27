@@ -235,6 +235,9 @@ class AdminExamPickerRow(BaseModel):
     title: str
     test_id: str | None = None
     task_type: str | None = None
+    test_type: str | None = None
+    passage_count: int | None = None
+    total_questions: int | None = None
     is_public: bool | None = None
 
 
@@ -424,7 +427,7 @@ async def available_reading_tests(authorization: str | None = Header(default=Non
 
 @router.get("/picker", response_model=AdminExamPickerPage)
 async def exam_picker_page(
-    kind: Literal["reading", "listening", "writing-task1", "writing-task2"],
+    kind: Literal["reading", "listening", "writing", "writing-task1", "writing-task2"],
     q: str = Query(default="", max_length=100),
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),

@@ -535,7 +535,10 @@ def _result_sync(sitting_id: str, user_id) -> dict:
             sitting.get("id"),
             sitting.get("mock_exam_id"),
         )
-    writing_tasks = svc.writing_task_states(sitting, delivered, tasks_set=writing_tasks_arg)
+    writing_tasks = svc.writing_task_states(
+        sitting, delivered, tasks_set=writing_tasks_arg,
+        task_types=svc.exam_writing_task_types(exam),
+    )
     if sitting_skills is not None and "writing" not in sitting_skills:
         # An exam without Writing prompts has nothing to report per task; two
         # "Bạn chưa nộp bài" cards would blame the student for an empty step.
