@@ -267,7 +267,6 @@ def _iter_files(repo_root: Path, rel_paths: Iterable[str], exts: set[str], *, sk
             if skip_tests and (
                 rel_p.startswith("backend/tests/")
                 or rel_p.startswith("frontend/tests/")
-                or "/tests/" in f"/{rel_p}"
             ):
                 continue
             try:
@@ -419,16 +418,93 @@ def _fold_concat_expressions(raw_line: str) -> list[str]:
 
 def _collect_file_consts(lines: list[str], *, is_python: bool = False) -> dict[str, str]:
     consts: dict[str, str] = {}
-    pat = (
-        re.compile(r"""^\s*([A-Z_][A-Z0-9_]*)\s*=\s*['"](/[^'"\n]+)['"]""")
-        if is_python
-        else re.compile(r"""^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*['"`](/[^'"`\n$]+)['"`]""")
+    if is_python:
+        pat = re.compile(r"""^\s*([A-Z_][A-Z0-9_]*)\s*=\s*['"](/[^'"\n]+)['"]""")
+        for line in lines:
+            m = pat.match(line)
+            if m:
+                consts[m.group(1)] = _normalize_path(m.group(2))
+        return consts
+
+    # JS/TS: capture const/let/var path assignments (including template literals with ${...})
+    # AND simple arrow helpers `const fn = (...) => '/path/...'`
+    lit_pat = re.compile(
+        r"""(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:\([^)]*\)\s*=>\s*)?(['"`])(/[^'"`\n]*)\2"""
+    )
+    # Derived concatenation: `const admissions = base + '/admissions';`
+    derived_pat = re.compile(
+        r"""(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([A-Za-z_][A-Za-z0-9_]*)\s*\+\s*(['"`])(/[^'"`\n]*)\3"""
+    )
+    # Pass 1: simple JS concatenation const (`const base = '/a/' + encodeURIComponent(id)`)
+    # MUST run before lit_pat so we don't store a truncated prefix before `+ ...`.
+    concat_const_pat = re.compile(
+        r"""(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(['"])(/[^'"\n]*)\2\s*\+"""
     )
     for line in lines:
-        m = pat.match(line)
+        m = concat_const_pat.search(line)
         if m:
-            consts[m.group(1)] = _normalize_path(m.group(2))
+            folded = _fold_concat_expressions(line[m.start(2):])
+            if folded:
+                consts[m.group(1)] = _normalize_path(folded[0])
+    # Pass 2: direct literals & templates (normalizing inner ${...} to {param})
+    for line in lines:
+        for m in lit_pat.finditer(line):
+            name, _, raw = m.group(1), m.group(2), m.group(3)
+            if name in consts:
+                continue
+            norm = _strip_js_query_templates(raw)
+            norm = re.sub(r"\$\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", "{param}", norm)
+            norm = norm.split("?", 1)[0].split("#", 1)[0]
+            if norm.startswith("/"):
+                consts[name] = _normalize_path(norm)
+    # Pass 3: derived variables (`const admissions = base + '/admissions'`)
+    for _ in range(2):
+        for line in lines:
+            for m in derived_pat.finditer(line):
+                name, base_name, _, suffix = m.group(1), m.group(2), m.group(3), m.group(4)
+                if base_name in consts:
+                    consts[name] = _normalize_path(consts[base_name].rstrip("/") + suffix)
     return consts
+
+
+def _collect_string_unions(lines: list[str]) -> dict[str, list[str]]:
+    """Collect simple TS literal union parameters like ``action: 'a' | 'b' | 'c'``."""
+    unions: dict[str, list[str]] = {}
+    pat = re.compile(r"""\b([A-Za-z_][A-Za-z0-9_]*)\s*:\s*((?:['"][a-z0-9_-]+['"]\s*\|\s*)+['"][a-z0-9_-]+['"])""")
+    for line in lines:
+        for m in pat.finditer(line):
+            vals = re.findall(r"""['"]([a-z0-9_-]+)['"]""", m.group(2))
+            if vals:
+                unions[m.group(1)] = vals
+    return unions
+
+
+def _collect_exported_path_helpers(files: list[Path]) -> dict[str, str]:
+    """Index ``export function fooPath(...) { return `/...`; }`` across frontend lib/app."""
+    helpers: dict[str, str] = {}
+    fn_pat = re.compile(r"""export\s+(?:function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*\)|const\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*\([^)]*\)\s*=>)""")
+    for p in files:
+        if p.suffix.lower() not in (".ts", ".tsx", ".js", ".mjs"):
+            continue
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            m = fn_pat.search(line)
+            if not m:
+                continue
+            name = m.group(1) or m.group(2)
+            if not re.search(r"(?:Path|Url|Endpoint|Route)$", name):
+                continue
+            snippet = " ".join(lines[i:i + 4])
+            tm = re.search(r"""(['"`])(/(?:api|admin|instructor)/[^'"`\n]*)\1""", snippet)
+            if tm:
+                raw = _strip_js_query_templates(tm.group(2))
+                raw = re.sub(r"\$\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", "{param}", raw)
+                helpers[name] = _normalize_path(raw.split("?", 1)[0])
+    return helpers
 
 
 def _extract_url_candidates_from_line(
@@ -436,6 +512,7 @@ def _extract_url_candidates_from_line(
     *,
     is_python: bool = False,
     file_consts: dict[str, str] | None = None,
+    string_unions: dict[str, list[str]] | None = None,
 ) -> list[tuple[str, bool, bool]]:
     """Return list of ``(candidate_path, is_dynamic, is_prefix_only)`` from one line."""
     out: list[tuple[str, bool, bool]] = []
@@ -443,8 +520,14 @@ def _extract_url_candidates_from_line(
     stripped = line.lstrip()
     if stripped.startswith("#") or stripped.startswith("//") or stripped.startswith("* "):
         return out
+    # Skip JSX/HTML page link lines so `<Link href="/admin/courses">` is never mistaken for an API call.
+    if not is_python and re.search(r"""\b(?:href|to)\s*=\s*['"`{]|\brouter\.(?:push|replace)\s*\(|\bredirect\s*\(""", line):
+        # Still allow lines that explicitly contain an API client call.
+        if not re.search(r"""\b(?:fetch|api\.|getBrowserJson|postBrowserJson|patchBrowserJson|deleteBrowserJson|putBrowserJson)""", line):
+            return out
 
     consts = file_consts or {}
+    unions = string_unions or {}
 
     def _clean_url(raw: str) -> str:
         s = raw.strip()
@@ -453,20 +536,34 @@ def _extract_url_candidates_from_line(
             return m_origin.group(1)
         m_var_origin = re.match(r"^(?:\$\{[^}]+\}|\{[^{}]+\})(/.*)$", s)
         if m_var_origin:
+            # Only strip origin if the var name looks like an origin/host base (NOT a path const!).
+            m_vname = re.match(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}", s)
+            if m_vname and m_vname.group(1) in consts:
+                return s
             return m_var_origin.group(1)
         return s
 
     def _expand_ternary_or_consts(raw: str) -> list[str]:
-        # Expand `${NAME}` at the start when NAME is a known file-level path constant.
-        m_const = re.match(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}(/.*)?$", raw)
+        # Expand `${NAME}` or `${fn(...)}` at the start when known in file_consts.
+        m_const = re.match(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)(?:\([^)]*\))?\}(/.*)?$", raw)
         if m_const and m_const.group(1) in consts:
-            return [consts[m_const.group(1)] + (m_const.group(2) or "")]
+            expanded = consts[m_const.group(1)].rstrip("/") + (m_const.group(2) or "")
+            # Also expand trailing `${unionVar}` (e.g. `${path}/${action}`)
+            m_tail_u = re.search(r"/\$\{([A-Za-z_][A-Za-z0-9_]*)\}$", expanded)
+            if m_tail_u and m_tail_u.group(1) in unions:
+                prefix = expanded[: m_tail_u.start()]
+                return [f"{prefix}/{v}" for v in unions[m_tail_u.group(1)]]
+            return [expanded]
+        # Expand trailing `${unionVar}` on literal/template path (e.g. `/api/enrollment-orders/{order_code}/${action}`)
+        m_tail_u2 = re.search(r"/\$\{([A-Za-z_][A-Za-z0-9_]*)\}$", raw)
+        if m_tail_u2 and m_tail_u2.group(1) in unions:
+            prefix = raw[: m_tail_u2.start()]
+            return [f"{prefix}/{v}" for v in unions[m_tail_u2.group(1)]]
         # Expand `${cond ? '/a' : '/b'}/rest`
         m_tern = re.match(r"""^\$\{[^?}]+\?\s*['"](/[^'"]+)['"]\s*:\s*['"](/[^'"]+)['"]\s*\}(/.*)?$""", raw)
         if m_tern:
             tail = m_tern.group(3) or ""
             return [m_tern.group(1) + tail, m_tern.group(2) + tail]
-        # Strip inline URL origin `${API_BASE}/foo` -> `/foo`
         return [raw]
 
     def _push(raw: str, *, force_dynamic: bool = False, force_prefix: bool = False) -> None:
@@ -506,17 +603,42 @@ def _extract_url_candidates_from_line(
             if len(norm) >= 2:
                 out.append((norm, is_dynamic, is_prefix_only))
 
-    # 1. Fold JS/TS string concatenations first for exact middle-param matches.
+    # 1. Fold JS/TS string concatenations first (including `baseVar + '/tail'`).
     if not is_python and "+" in line:
         for folded in _fold_concat_expressions(line):
             _push(folded, force_dynamic=True)
+        # Also catch `varName + '/suffix'` or `varName + '/sub/' + expr + '/tail'`
+        vcat_re = re.compile(
+            r"""\b([A-Za-z_][A-Za-z0-9_]*)\s*\+\s*((?:['"][^'"\n]*['"]|[A-Za-z0-9_$.]+\([^()\n]*\)|[A-Za-z0-9_$.]+)(?:\s*\+\s*(?:['"][^'"\n]*['"]|[A-Za-z0-9_$.]+\([^()\n]*\)|[A-Za-z0-9_$.]+))*)"""
+        )
+        for vm in vcat_re.finditer(line):
+            vname = vm.group(1)
+            if vname not in consts:
+                continue
+            buf = consts[vname].rstrip("/")
+            parts = re.split(r"\s*\+\s*", vm.group(2).strip())
+            for part in parts:
+                if not part:
+                    continue
+                if part[0] in ("'", '"') and part[-1] == part[0] and len(part) >= 2:
+                    lit = part[1:-1]
+                    if lit.startswith("?") or lit.startswith("&"):
+                        break
+                    buf += lit.split("?", 1)[0]
+                else:
+                    if re.search(r"(?:qs|query|params|search|tail)$", part, re.IGNORECASE):
+                        break
+                    if buf.endswith("/"):
+                        buf += "{param}"
+                    elif not buf.endswith("{param}"):
+                        buf += "{param}"
+            _push(buf, force_dynamic=False)
 
     # 2. Extract standalone quoted / template literals (brace-aware for JS backticks).
     for raw, end_pos in _iter_literals(line, is_python=is_python):
         if "/" not in raw:
             continue
         tail = line[end_pos:end_pos + 12].lstrip()
-        # If this literal is immediately followed by `+ ...`, it was already folded above unless it ended in `/` with a trailing variable.
         is_concat_tail = tail.startswith("+")
         if is_concat_tail and not is_python and raw.startswith("/"):
             if any(c.startswith(_normalize_path(raw)) and len(c) > len(_normalize_path(raw)) for c, _, _ in out):
@@ -554,8 +676,7 @@ def _match_candidate_to_routes(
         hits = exact_by_path[candidate]
         if line_method_hint:
             narrowed = [r for r in hits if r.method == line_method_hint]
-            if narrowed:
-                return narrowed, False
+            return narrowed, False
         return hits, False
 
     # 2. Full regex match against parameterized routes (prefer highest static segment count).
@@ -570,7 +691,6 @@ def _match_candidate_to_routes(
                 if _ROUTE_PARAM_RE.fullmatch(rseg):
                     continue
                 if cseg == "{param}":
-                    # Dynamic segment cannot prove which static sub-route it targets.
                     ok = False
                     break
                 if rseg != cseg:
@@ -584,12 +704,11 @@ def _match_candidate_to_routes(
         best = [r for r in full_hits if r.static_segments == best_static]
         if line_method_hint:
             narrowed = [r for r in best if r.method == line_method_hint]
-            if narrowed:
-                return narrowed, False
+            return narrowed, False
         return best, False
 
     # 3. Dynamic candidate where a segment is `{param}` or string ends with `+`:
-    #    match routes sharing the longest literal prefix (>= 2 segments, or 1 if exact api/admin prefix with trailing param).
+    #    match routes sharing the longest literal prefix (>= 2 segments).
     if is_dynamic or is_prefix_only:
         lit_prefix: list[str] = []
         for s in segs:
@@ -607,8 +726,8 @@ def _match_candidate_to_routes(
                     narrowed = [r for r in dyn_hits if r.method == line_method_hint]
                     if narrowed:
                         dyn_hits = narrowed
-                # Dynamic variable matching a single route (e.g. `/admin/vocab/${id}` -> `/admin/vocab/{vocab_id}`
-                # when static segments match at same length) is handled in step 2; here multiple routes share prefix.
+                    else:
+                        return [], False
                 return dyn_hits, True
 
     return [], False
@@ -616,10 +735,21 @@ def _match_candidate_to_routes(
 
 def _detect_method_hint(line: str) -> str | None:
     u = line.upper()
-    for m in ("DELETE", "PATCH", "PUT", "POST", "GET"):
-        if re.search(rf"""method\s*[:=]\s*['"]{m}['"]""", u):
-            return m
-        if re.search(rf"""\.(?:{m.lower()})\s*\(""", line):
+    # Explicit `method: 'POST'` / `send(id, 'GET', ...)` / `call("STUDENT", "PATCH", ...)`
+    m_arg = re.search(r"""method\s*[:=]\s*['"](DELETE|PATCH|PUT|POST|GET)['"]""", u)
+    if m_arg:
+        return m_arg.group(1)
+    m_send = re.search(r"""\b(?:send|call|request)\s*\([^,\n]+,\s*['"](DELETE|PATCH|PUT|POST|GET)['"]""", u)
+    if m_send:
+        return m_send.group(1)
+    for m, pat in (
+        ("DELETE", r"""\.(?:delete|deleteWith|del)\s*(?:<[^>]*>)?\s*\(|\bdeleteBrowserJson\w*\s*\("""),
+        ("PATCH", r"""\.(?:patch|patchWith)\s*(?:<[^>]*>)?\s*\(|\bpatchBrowserJson\w*\s*\("""),
+        ("PUT", r"""\.(?:put|putWith)\s*(?:<[^>]*>)?\s*\(|\bputBrowserJson\w*\s*\("""),
+        ("POST", r"""\.(?:post|postWith)\s*(?:<[^>]*>)?\s*\(|\bpostBrowserJson\w*\s*\("""),
+        ("GET", r"""\.(?:get|getWith)\s*(?:<[^>]*>)?\s*\(|\bgetBrowserJson\w*\s*\("""),
+    ):
+        if re.search(pat, line):
             return m
     return None
 
@@ -641,6 +771,12 @@ def _build_route_indexes(routes: list[RouteInfo]):
     return exact_by_path, by_first_seg
 
 
+_NON_CALLER_BACKEND_FILES = frozenset({
+    "backend/services/activation_gate.py",
+    "backend/services/trial_evidence.py",
+})
+
+
 def _scan_files_for_routes(
     repo_root: Path,
     files: list[Path],
@@ -649,41 +785,79 @@ def _scan_files_for_routes(
     by_first_seg: dict[str, list[RouteInfo]],
     *,
     skip_own_route_def: bool = False,
+    exported_helpers: dict[str, str] | None = None,
 ) -> tuple[dict[tuple[str, str], list[str]], dict[tuple[str, str], list[str]]]:
     static_hits: dict[tuple[str, str], list[str]] = defaultdict(list)
     dynamic_hits: dict[tuple[str, str], list[str]] = defaultdict(list)
+    helpers = exported_helpers or {}
 
     for path in files:
         try:
             rel = path.relative_to(repo_root).as_posix()
         except ValueError:
             rel = path.as_posix()
+        if skip_own_route_def and rel in _NON_CALLER_BACKEND_FILES:
+            continue
         is_py = path.suffix.lower() == ".py"
         try:
             lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             continue
-        file_consts = _collect_file_consts(lines, is_python=is_py)
+        file_consts = dict(helpers)
+        file_consts.update(_collect_file_consts(lines, is_python=is_py))
+        string_unions = {} if is_py else _collect_string_unions(lines)
+
+        # Also recognize simple suffix-wrapper helpers in JS/TS like:
+        # `const leaseRequest = useCallback((attemptId, suffix = '') => window.api.postWith(`/api/.../write-lease${suffix}`, ...))`
+        suffix_helpers: dict[str, tuple[str, str]] = {}
+        if not is_py:
+            full_text = "\n".join(lines)
+            for hm in re.finditer(
+                r"""(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:useCallback\(\s*)?\([^)]*suffix[^)]*\)\s*=>[\s\S]{0,160}?`(/(?:api|admin|instructor)/[^`]*?)\$\{suffix\}`""",
+                full_text,
+            ):
+                base_p = re.sub(r"\$\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", "{param}", hm.group(2))
+                hm_method = _detect_method_hint(hm.group(0)) or ""
+                suffix_helpers[hm.group(1)] = (_normalize_path(base_p), hm_method)
+
         for ln, line in enumerate(lines, 1):
-            if skip_own_route_def and is_py and re.match(r"^\s*@\w*router\.(?:get|post|put|patch|delete|api_route)\(", line):
-                continue
-            if skip_own_route_def and is_py and re.match(r"^\s*@app\.(?:get|post|put|patch|delete|api_route)\(", line):
-                continue
+            if skip_own_route_def and is_py:
+                if re.match(r"^\s*@\w*router\.(?:get|post|put|patch|delete|api_route)\(", line):
+                    continue
+                if re.match(r"^\s*@app\.(?:get|post|put|patch|delete|api_route)\(", line):
+                    continue
+                if "APIRouter(" in line:
+                    continue
             scan_line = line
-            if not is_py and line.rstrip().endswith("+"):
-                parts = [line.rstrip()]
-                k = ln
-                while k < len(lines) and k < ln + 3:
-                    nxt = lines[k].strip()
-                    parts.append(nxt)
-                    k += 1
-                    if not nxt.endswith("+"):
-                        break
-                scan_line = " ".join(parts)
-            candidates = _extract_url_candidates_from_line(scan_line, is_python=is_py, file_consts=file_consts)
+            if not is_py:
+                nxt_starts_plus = ln < len(lines) and lines[ln].lstrip().startswith("+")
+                if line.rstrip().endswith("+") or nxt_starts_plus:
+                    parts = [line.rstrip()]
+                    k = ln
+                    while k < len(lines) and k < ln + 3:
+                        nxt = lines[k].strip()
+                        if not parts[-1].endswith("+") and not nxt.startswith("+"):
+                            break
+                        parts.append(nxt)
+                        k += 1
+                    scan_line = " ".join(parts)
+
+            candidates = _extract_url_candidates_from_line(
+                scan_line, is_python=is_py, file_consts=file_consts, string_unions=string_unions,
+            )
+            # Check previous 1 line too when method call wraps across lines (e.g. `window.api.get(\n  '/path'\n)`).
+            prev_line = lines[ln - 2] if ln >= 2 else ""
+            method_hint = _detect_method_hint(scan_line) or _detect_method_hint(prev_line)
+
+            # Expand calls to suffix-wrapper helpers (e.g. `leaseRequest(id, '/renew', ...)`)
+            for sh_name, (sh_base, sh_method) in suffix_helpers.items():
+                for cm in re.finditer(rf"""\b{re.escape(sh_name)}\s*\([^,\n]+,\s*['"](/[a-z0-9_/-]+)['"]""", scan_line):
+                    candidates.append((_normalize_path(sh_base + cm.group(1)), False, False))
+                    if not method_hint and sh_method:
+                        method_hint = sh_method
+
             if not candidates:
                 continue
-            method_hint = _detect_method_hint(line)
             for cand, is_dyn, is_prefix in candidates:
                 matched, is_ambig = _match_candidate_to_routes(
                     cand, is_dyn, is_prefix, routes, exact_by_path, by_first_seg, method_hint,
@@ -691,7 +865,6 @@ def _scan_files_for_routes(
                 ref = f"{rel}:{ln}"
                 for r in matched:
                     key = (r.method, r.path)
-                    # Skip self-definition lines inside the endpoint's own file if exact decorator.
                     if skip_own_route_def and rel == r.endpoint_file and abs(ln - r.endpoint_line) <= 8:
                         continue
                     bucket = dynamic_hits if is_ambig else static_hits
@@ -851,7 +1024,10 @@ def _classify_all(
         skip_tests=False,
     )
 
-    fe_static, fe_dynamic = _scan_files_for_routes(repo_root, fe_files, routes, exact_by_path, by_first_seg)
+    exported_helpers = _collect_exported_path_helpers(fe_files)
+    fe_static, fe_dynamic = _scan_files_for_routes(
+        repo_root, fe_files, routes, exact_by_path, by_first_seg, exported_helpers=exported_helpers,
+    )
     sc_static, sc_dynamic = _scan_files_for_routes(repo_root, script_ci_files, routes, exact_by_path, by_first_seg)
     self_static, self_dynamic = _scan_files_for_routes(
         repo_root, backend_self_files, routes, exact_by_path, by_first_seg, skip_own_route_def=True,

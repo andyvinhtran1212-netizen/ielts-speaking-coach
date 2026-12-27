@@ -84,11 +84,6 @@
     "refs": [],
     "note": "đã đọc tay: `grammar-checkup.tsx` chỉ gọi `sessions`, `next`, `responses`, `report`"
   },
-  "POST /api/listening/tests/attempts/{attempt_id}/write-lease/renew": {
-    "label": "Không thấy ai gọi",
-    "refs": [],
-    "note": "đã đọc tay: chỉ có chú thích tài liệu ở `frontend/lib/listening-write-lease.mjs:5`"
-  },
   "GET /api/reading/skill/{slug}": {
     "label": "Đang dùng",
     "refs": ["frontend/lib/reading-detail-model.mjs:124"],
@@ -138,5 +133,45 @@
     "label": "Đang dùng",
     "refs": ["frontend/app/(authed-session-result)/result/session-result-behavior.tsx:452"],
     "note": "đã đọc tay: `action = 'confirm' | 'drop'`"
+  },
+  "GET /admin/cohorts/{cohort_id}/assignments/{assignment_id}/items/{item_id}/listening-review": {
+    "label": "Đang dùng",
+    "refs": ["frontend/lib/exercise-book/http-api.ts"],
+    "note": "đã viết sẵn, chưa nối (`client.ts` chưa nối vào)"
+  },
+  "POST /admin/cohorts/{cohort_id}/listening-source-assignments": {
+    "label": "Đang dùng",
+    "refs": ["frontend/lib/exercise-book/http-api.ts"],
+    "note": "đã viết sẵn, chưa nối (`client.ts` chưa nối vào)"
+  },
+  "GET /admin/cohorts/{cohort_id}/listening-source-assignments/{assignment_id}": {
+    "label": "Đang dùng",
+    "refs": ["frontend/lib/exercise-book/http-api.ts"],
+    "note": "đã viết sẵn, chưa nối (`client.ts` chưa nối vào)"
+  },
+  "GET /admin/cohorts/{cohort_id}/listening-source-catalog": {
+    "label": "Đang dùng",
+    "refs": ["frontend/lib/exercise-book/http-api.ts"],
+    "note": "đã viết sẵn, chưa nối (`client.ts` chưa nối vào)"
+  },
+  "DELETE /admin/e2e/sessions/{session_id}": {
+    "label": "Chỉ script hoặc CI",
+    "refs": ["frontend/tests/staging-e2e/"],
+    "note": "bộ thử staging gọi (`frontend/tests/staging-e2e/`)"
+  },
+  "PATCH /admin/runtime-flags/{key}": {
+    "label": "Chỉ script hoặc CI",
+    "refs": ["frontend/tests/staging-e2e/"],
+    "note": "bộ thử staging gọi (`frontend/tests/staging-e2e/`)"
+  },
+  "DELETE /admin/cohorts/{cohort_id}/members/{user_id}": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: `http-api.ts:98` là `exercise-book-grants`, không phải `members/{user_id}`"
+  },
+  "DELETE /admin/writing/essays/{essay_id}": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: `admin-writing-navigation-model.mjs:102` là URL trang Next, không phải API DELETE"
   }
 }

@@ -121,3 +121,46 @@ def test_route_callers_40_active_seeded_unused_seeded_dynamic_and_determinism(tm
     assert len(sample_40) == 40
     not_active = [(m, p, by_key.get((m, p), {}).get("label")) for m, p in sample_40 if by_key.get((m, p), {}).get("label") != rc.LABEL_ACTIVE]
     assert not_active == [], f"Expected 40/40 active, mismatches: {not_active}"
+
+    # All 29 regression cases from 1162-tra-lai.md (sections 1, 2, 3)
+    expected_29 = [
+        # Section 1: pages under folders named `tests` (9)
+        ("POST", "/admin/listening/tests/{test_id}/audio/assemble", rc.LABEL_ACTIVE),
+        ("POST", "/admin/listening/tests/{test_id}/audio/full", rc.LABEL_ACTIVE),
+        ("PATCH", "/admin/listening/tests/{test_id}/audio/mode", rc.LABEL_ACTIVE),
+        ("POST", "/admin/listening/tests/{test_id}/audio/section/{section_num}", rc.LABEL_ACTIVE),
+        ("DELETE", "/admin/listening/tests/{test_id}/hard", rc.LABEL_ACTIVE),
+        ("POST", "/admin/listening/tests/{test_id}/audit/run", rc.LABEL_ACTIVE),
+        ("DELETE", "/admin/listening/exercises/{exercise_id}/map-image", rc.LABEL_ACTIVE),
+        ("GET", "/admin/listening/exercises/{exercise_id}/map-image/signed-url", rc.LABEL_ACTIVE),
+        ("POST", "/admin/listening/exercises/{exercise_id}/upload-map-image", rc.LABEL_ACTIVE),
+        ("GET", "/api/student/tests", rc.LABEL_ACTIVE),
+        # Section 2: derived base / helper paths (13)
+        ("GET", "/admin/access-codes/{code_id}/audit", rc.LABEL_ACTIVE),
+        ("PATCH", "/admin/cohorts/{cohort_id}/lessons/{lesson_id}", rc.LABEL_ACTIVE),
+        ("POST", "/admin/quiz/grammar-revisions/{canonical_code}/preview", rc.LABEL_ACTIVE),
+        ("POST", "/admin/quiz/grammar-revisions/{canonical_code}/commit", rc.LABEL_ACTIVE),
+        ("GET", "/api/quiz/banks/{bank_id}/course-timer", rc.LABEL_ACTIVE),
+        ("POST", "/api/listening/tests/attempts/{attempt_id}/write-lease/renew", rc.LABEL_ACTIVE),
+        ("GET", "/api/writing/my-assignments/{assignment_id}/admission-intents/{launch_nonce}", rc.LABEL_ACTIVE),
+        ("POST", "/api/writing/my-assignments/{assignment_id}/admissions", rc.LABEL_ACTIVE),
+        ("GET", "/api/writing/my-assignments/{assignment_id}/admissions/{command_id}", rc.LABEL_ACTIVE),
+        ("POST", "/api/writing/my-assignments/{assignment_id}/admissions/{command_id}/execute", rc.LABEL_ACTIVE),
+        ("POST", "/api/writing/my-assignments/{assignment_id}/admissions/{command_id}/reconcile", rc.LABEL_ACTIVE),
+        ("POST", "/api/writing/my-assignments/{assignment_id}/baseline-entry", rc.LABEL_ACTIVE),
+        ("GET", "/api/writing/my-assignments/{assignment_id}/entry", rc.LABEL_ACTIVE),
+        # Section 3: enrollment actions active; APIRouter prefixes unused (6)
+        ("POST", "/api/enrollment-orders/{order_code}/report-transfer", rc.LABEL_ACTIVE),
+        ("POST", "/api/enrollment-orders/{order_code}/supplement", rc.LABEL_ACTIVE),
+        ("POST", "/api/enrollment-orders/{order_code}/cancel", rc.LABEL_ACTIVE),
+        ("GET", "/admin/exams", rc.LABEL_UNUSED),
+        ("GET", "/api/exams", rc.LABEL_UNUSED),
+        ("GET", "/admin/core-attempt-evidence", rc.LABEL_UNUSED),
+    ]
+    assert len(expected_29) == 29
+    bad_29 = [
+        (m, p, want, by_key.get((m, p), {}).get("label"))
+        for m, p, want in expected_29
+        if by_key.get((m, p), {}).get("label") != want
+    ]
+    assert bad_29 == [], f"1162-tra-lai.md regression mismatches: {bad_29}"
