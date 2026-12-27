@@ -236,10 +236,15 @@ def test_make_reading_live_measure_fn_runs_full_loop_end_to_end(tmp_path: Path) 
         Route("/api/listening/tests/{test_id}/attempts", _fake_reading_handler, methods=["POST"]),
         Route("/api/listening/tests/attempts/{attempt_id}/answers", _fake_reading_handler, methods=["PATCH"]),
         Route("/api/listening/tests/attempts/{attempt_id}/submit", _fake_reading_handler, methods=["POST"]),
+        Route("/sessions", _fake_reading_handler, methods=["POST"]),
+        Route("/sessions/{session_id}/responses", _fake_reading_handler, methods=["POST"]),
         Route("/api/flashcards/{vocab_id}/review", _fake_reading_handler, methods=["POST"]),
         Route("/api/vocabulary-sets/sessions/{session_id}/submit", _fake_reading_handler, methods=["POST"]),
         Route("/api/vocabulary-sets/{set_id}/sessions", _fake_reading_handler, methods=["POST"]),
         Route("/api/vocabulary-sets/sessions/{session_id}/answers", _fake_reading_handler, methods=["POST"]),
+        Route("/api/quiz/course/full-retry", _fake_reading_handler, methods=["POST"]),
+        Route("/api/quiz/course/pronunciation/submit", _fake_reading_handler, methods=["POST"]),
+        Route("/sessions/finalize-full-test", _fake_reading_handler, methods=["POST"]),
         Route("/api/mock-exams/{code}/sittings", _fake_reading_handler, methods=["POST"]),
     ])
 
@@ -261,16 +266,11 @@ def test_make_reading_live_measure_fn_runs_full_loop_end_to_end(tmp_path: Path) 
         clone_db=_clone,
     )
     rows, milestones, rc = r1216.run_real_db_suite(cfg, measure_fn=measure_fn)
-    # 10 routes measured as Từ chối sạch; 5 remaining honestly Chưa đo -> rc == 1
-    assert rc == 1
-    assert cloned_count == 40  # (2 clean + 1 fault + 1 replay) * 10 supported routes
-    measured_orders = (1, 2, 3, 4, 5, 8, 9, 10, 11, 15)
-    live_rows = [r for r in rows if r.order in measured_orders]
-    assert len(live_rows) == 10
-    assert all(r.label == r1216.LABEL_CLEAN_REJECT for r in live_rows)
-    unmeasured_rows = [r for r in rows if r.order not in measured_orders]
-    assert len(unmeasured_rows) == 5
-    assert all(r.label == r1216.LABEL_UNMEASURED for r in unmeasured_rows)
+    # All 15 routes measured as Từ chối sạch -> rc == 0
+    assert rc == 0
+    assert cloned_count == 60  # (2 clean + 1 fault + 1 replay) * 15 supported routes
+    assert len(rows) == 15
+    assert all(r.label == r1216.LABEL_CLEAN_REJECT for r in rows)
     assert milestones.fake_clean_reject_matches_real is True
     assert milestones.without_1191_reading_red is None
     assert "without_1191_reading_red" in milestones.notes
@@ -544,7 +544,77 @@ def test_next_batch_seed_sql_includes_required_migration_columns() -> None:
     assert "mock_exams" in r1216.MOCK_EXAM_SEED_SQL
     assert "exam_mode" in r1216.MOCK_EXAM_SEED_SQL
     assert "'sequential'" in r1216.MOCK_EXAM_SEED_SQL
-    assert len(r1216.SUPPORTED_LIVE_PATHS) == 10
+    assert len(r1216.SUPPORTED_LIVE_PATHS) == 15
+
+
+def test_final_batch_seed_sql_and_wav_and_ai_stub_restore() -> None:
+    import io
+    import wave
+
+    assert len(r1216.SUPPORTED_LIVE_PATHS) == len(r1216.TARGET_15_REAL_DB_ROUTES) == 15
+    assert r1216.SUPPORTED_LIVE_PATHS == {s.path for s in r1216.TARGET_15_REAL_DB_ROUTES}
+
+    # Speaking scopes + session/question + Full Test 9/1/5 chain.
+    assert "practice_single" in r1216.SPEAKING_ACCESS_CODE_SQL
+    assert "practice_full" in r1216.SPEAKING_ACCESS_CODE_SQL
+    assert "resume_expires_at" in r1216.SPEAKING_SESSION_SQL
+    assert "full_test_attempt_id" in r1216.FULL_TEST_SEED_SQL
+    assert "generate_series(1, 9)" in r1216.FULL_TEST_SEED_SQL
+    assert "generate_series(1, 5)" in r1216.FULL_TEST_SEED_SQL
+    assert "grading_status" in r1216.FULL_TEST_SEED_SQL
+    assert "overall_band" in r1216.FULL_TEST_SEED_SQL
+
+    # Course assignment & pronunciation schema constraints.
+    assert "cohorts" in r1216.COURSE_SEED_SQL
+    assert "students" in r1216.COURSE_SEED_SQL
+    assert "quiz_banks" in r1216.COURSE_SEED_SQL
+    assert "class_assignments" in r1216.COURSE_SEED_SQL
+    assert "'course'" in r1216.COURSE_SEED_SQL
+    assert "class_assignment_items" in r1216.COURSE_SEED_SQL
+    assert "retry_full" in r1216.COURSE_SEED_SQL
+    assert "course_pronunciation_sets" in r1216.COURSE_PRON_SET_SQL
+    assert "content_hash" in r1216.COURSE_PRON_SET_SQL
+    assert "playback_rates" in r1216.COURSE_PRON_SET_SQL
+
+    # Synthetic WAV is valid mono 16kHz 16-bit PCM >= 350 ms.
+    wav_bytes = r1216._make_synthetic_wav_bytes()
+    with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+        assert wf.getnchannels() == 1
+        assert wf.getsampwidth() == 2
+        assert wf.getframerate() == 16_000
+        assert wf.getnframes() >= int(16_000 * 0.7)
+
+    # AI/STT stubs install deterministically and always restore original callables.
+    from routers import grading as grading_router
+    from services import course_pronunciation as cp_service
+
+    orig_stt = grading_router.transcribe_from_bytes
+    orig_grade = grading_router.claude_grader.grade_response
+    orig_judge = grading_router.get_judge
+    orig_grammar = grading_router.get_grammar_check_service
+    orig_pron_safe = grading_router._assess_pronunciation_safe
+    orig_pron_sampled = grading_router._assess_pronunciation_sampled
+    with r1216._fake_ai_providers_for_route("/sessions/{session_id}/responses"):
+        assert grading_router.transcribe_from_bytes is not orig_stt
+        assert grading_router.claude_grader.grade_response is not orig_grade
+        stt_out = asyncio.run(grading_router.transcribe_from_bytes(wav_bytes, filename="answer.wav"))
+        assert stt_out["duration_seconds"] >= 15.0
+        assert len(stt_out["transcript"].split()) >= 40
+        grade_out = asyncio.run(grading_router.claude_grader.grade_response())
+        assert grade_out["overall_band"] == 6.0
+    assert grading_router.transcribe_from_bytes is orig_stt
+    assert grading_router.claude_grader.grade_response is orig_grade
+    assert grading_router.get_judge is orig_judge
+    assert grading_router.get_grammar_check_service is orig_grammar
+    assert grading_router._assess_pronunciation_safe is orig_pron_safe
+    assert grading_router._assess_pronunciation_sampled is orig_pron_sampled
+
+    orig_azure = cp_service.azure_pronunciation.assess_pronunciation
+    with r1216._fake_ai_providers_for_route("/api/quiz/course/pronunciation/submit"):
+        assert cp_service.azure_pronunciation.assess_pronunciation is not orig_azure
+        az_out = asyncio.run(cp_service.azure_pronunciation.assess_pronunciation())
+        assert cp_service._provider_detected_speech(az_out) is True
+    assert cp_service.azure_pronunciation.assess_pronunciation is orig_azure
 
 
 def test_fake_baseline_matching_is_line_scoped(tmp_path: Path) -> None:

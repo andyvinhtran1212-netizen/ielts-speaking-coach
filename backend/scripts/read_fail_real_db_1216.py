@@ -21,14 +21,19 @@ import base64
 import dataclasses
 import hashlib
 import hmac
+import io
 import ipaddress
 import json
+import math
 import os
 import re
 import socket
+import struct
 import sys
 import urllib.parse
+import wave
 from collections import Counter
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -968,16 +973,259 @@ VOCAB_SUBMIT_BODY: dict[str, Any] = {
     "answers": ["resilient"],
 }
 
+# Speaking / Full Test / Course seed IDs — verified against backend/migrations/{033,060,118,126,177,187,189,200,222,224,230,309}.
+SEED_SPEAKING_SESSION_ID = "98111111-1111-4111-8111-111111111111"
+SEED_SPEAKING_QUESTION_ID = "98222222-2222-4222-8222-222222222222"
+SEED_FT_ATTEMPT_ID = "98300000-0000-4000-8000-000000000000"
+SEED_FT_P1_ID = "98311111-1111-4111-8111-111111111111"
+SEED_FT_P2_ID = "98322222-2222-4222-8222-222222222222"
+SEED_FT_P3_ID = "98333333-3333-4333-8333-333333333333"
+SEED_COHORT_ID = "99111111-1111-4111-8111-111111111111"
+SEED_STUDENT_ID = "99222222-2222-4222-8222-222222222222"
+SEED_COURSE_BANK_ID = "99333333-3333-4333-8333-333333333333"
+SEED_ASSIGNMENT_ID = "99444444-4444-4444-8444-444444444444"
+SEED_ASSIGNMENT_ITEM_ID = "99555555-5555-4555-8555-555555555555"
+SEED_COURSE_PRON_SET_ID = "99666666-6666-4666-8666-666666666666"
+SEED_COURSE_PRON_CLIENT_ID = "99777777-7777-4777-8777-777777777777"
+
+# Speaking scopes from routers/sessions.py _MODE_SCOPE: practice -> practice_single, test_full -> practice_full.
+SPEAKING_ACCESS_CODE_SQL = """
+UPDATE access_codes
+SET permissions = '["reading", "listening", "writing", "practice_single", "practice_full"]'::jsonb
+WHERE id = '66666666-6666-4666-8666-666666666666';
+"""
+
+# Constraints verified from migrations 126, 200, 224:
+# - sessions.resume_expires_at is NOT NULL (DEFAULT dropped in mig 224).
+# - questions: session_id, part, order_num (UNIQUE), question_text, question_type.
+SPEAKING_SESSION_SQL = f"""
+INSERT INTO sessions (id, user_id, mode, part, topic, status, started_at, resume_expires_at)
+VALUES (
+  '{SEED_SPEAKING_SESSION_ID}', '{SEED_USER_ID}', 'practice', 1,
+  'Seed Speaking 1216', 'in_progress', now(), now() + interval '1 hour'
+);
+INSERT INTO questions (id, session_id, part, order_num, question_text, question_type, cue_card_bullets, cue_card_reflection)
+VALUES (
+  '{SEED_SPEAKING_QUESTION_ID}', '{SEED_SPEAKING_SESSION_ID}', 1, 1,
+  'Where did you grow up, and do you still live there?', 'place', NULL, NULL
+);
+"""
+
+# Full Test chain (migrations 200 & 224):
+# - 3 test_full sessions sharing full_test_attempt_id, parts 1/2/3, resume_expires_at NOT NULL.
+# - Canonical 9/1/5 questions + 15 graded responses so _bg_finalize_full_test completes on first poll.
+FULL_TEST_SEED_SQL = f"""
+INSERT INTO sessions (id, user_id, mode, part, topic, status, full_test_attempt_id, started_at, resume_expires_at)
+VALUES
+  ('{SEED_FT_P1_ID}', '{SEED_USER_ID}', 'test_full', 1, 'Seed Full Test P1', 'in_progress', '{SEED_FT_ATTEMPT_ID}', now(), now() + interval '1 hour'),
+  ('{SEED_FT_P2_ID}', '{SEED_USER_ID}', 'test_full', 2, 'Seed Full Test P2', 'in_progress', '{SEED_FT_ATTEMPT_ID}', now(), now() + interval '1 hour'),
+  ('{SEED_FT_P3_ID}', '{SEED_USER_ID}', 'test_full', 3, 'Seed Full Test P3', 'in_progress', '{SEED_FT_ATTEMPT_ID}', now(), now() + interval '1 hour');
+INSERT INTO questions (id, session_id, part, order_num, question_text, question_type, cue_card_bullets, cue_card_reflection)
+SELECT ('98410000-0000-4000-8000-00000000000' || n)::uuid, '{SEED_FT_P1_ID}', 1, n,
+       'Invented P1 question ' || n, 'personal', NULL, NULL
+FROM generate_series(1, 9) n;
+INSERT INTO questions (id, session_id, part, order_num, question_text, question_type, cue_card_bullets, cue_card_reflection)
+VALUES (
+  '98420000-0000-4000-8000-000000000001', '{SEED_FT_P2_ID}', 2, 1,
+  'Describe a useful book you read.', 'cuecard',
+  '["What it was", "When you read it"]'::jsonb, 'Explain why it was useful.'
+);
+INSERT INTO questions (id, session_id, part, order_num, question_text, question_type, cue_card_bullets, cue_card_reflection)
+SELECT ('98430000-0000-4000-8000-00000000000' || n)::uuid, '{SEED_FT_P3_ID}', 3, n,
+       'Invented P3 question ' || n, 'opinion', NULL, NULL
+FROM generate_series(1, 5) n;
+INSERT INTO responses (id, session_id, question_id, transcript, feedback, overall_band, stt_status, grading_status)
+SELECT ('98510000-0000-4000-8000-00000000000' || n)::uuid, '{SEED_FT_P1_ID}',
+       ('98410000-0000-4000-8000-00000000000' || n)::uuid,
+       'Seed full test part 1 answer.',
+       '{{"band_fc": 7, "band_lr": 7, "band_gra": 7, "band_p": 7, "overall_band": 7.0}}'::jsonb,
+       7.0, 'completed', 'completed'
+FROM generate_series(1, 9) n;
+INSERT INTO responses (id, session_id, question_id, transcript, feedback, overall_band, stt_status, grading_status)
+VALUES (
+  '98520000-0000-4000-8000-000000000001', '{SEED_FT_P2_ID}',
+  '98420000-0000-4000-8000-000000000001',
+  'Seed full test part 2 answer.',
+  '{{"band_fc": 7, "band_lr": 7, "band_gra": 7, "band_p": 7, "overall_band": 7.0}}'::jsonb,
+  7.0, 'completed', 'completed'
+);
+INSERT INTO responses (id, session_id, question_id, transcript, feedback, overall_band, stt_status, grading_status)
+SELECT ('98530000-0000-4000-8000-00000000000' || n)::uuid, '{SEED_FT_P3_ID}',
+       ('98430000-0000-4000-8000-00000000000' || n)::uuid,
+       'Seed full test part 3 answer.',
+       '{{"band_fc": 7, "band_lr": 7, "band_gra": 7, "band_p": 7, "overall_band": 7.0}}'::jsonb,
+       7.0, 'completed', 'completed'
+FROM generate_series(1, 5) n;
+"""
+
+# Course assignment & pronunciation seed (migrations 033, 060, 118, 177, 187, 189, 222, 230, 309):
+# - cohorts.is_active=true; students linked via user_id & cohort_id.
+# - quiz_banks.skill_area='course', grammar_* columns NULL (satisfies mig 309 CHECK).
+# - class_assignments.skill='course' (allowed mig 187), publish_at NULL, due_at in future.
+# - class_assignment_items.mastery carries a completed 'retry_full' attempt with section_attempt_pending=false.
+COURSE_SEED_SQL = f"""
+INSERT INTO cohorts (id, name, is_active)
+VALUES ('{SEED_COHORT_ID}', 'Seed Cohort 1216', true);
+INSERT INTO students (id, student_code, full_name, user_id, cohort_id)
+VALUES ('{SEED_STUDENT_ID}', 'SEED-STU-1216', 'Seed Student 1216', '{SEED_USER_ID}', '{SEED_COHORT_ID}');
+INSERT INTO quiz_banks (id, code, title, skill_area, meta, words_count, is_published)
+VALUES ('{SEED_COURSE_BANK_ID}', 'SEED-C-1216', 'Seed Course 1216', 'course', '{{}}'::jsonb, 1, true);
+INSERT INTO class_assignments (id, cohort_id, skill, content_id, content_config, title, due_at, status)
+VALUES (
+  '{SEED_ASSIGNMENT_ID}', '{SEED_COHORT_ID}', 'course', '{SEED_COURSE_BANK_ID}',
+  '{{"pass_pct": 80}}'::jsonb, 'Seed Course Assignment 1216', now() + interval '7 days', 'published'
+);
+INSERT INTO class_assignment_items (id, assignment_id, student_id, state, opened_at, mastery)
+VALUES (
+  '{SEED_ASSIGNMENT_ITEM_ID}', '{SEED_ASSIGNMENT_ID}', '{SEED_STUDENT_ID}', 'opened',
+  now() - interval '10 minutes',
+  '{{"active_section_attempt_no": 1, "section_attempt_pending": false,
+     "attempts": [{{"phase": "run", "completed": true, "pct": 40.0, "next_action": "retry_full", "sessions": [], "duration_sec": 60}}]}}'::jsonb
+);
+"""
+
+# course_pronunciation_sets (migration 222): content_hash NOT NULL, sentences/playback_rates JSON arrays.
+COURSE_PRON_SET_SQL = f"""
+INSERT INTO course_pronunciation_sets (
+  id, bank_id, title, locale, provider, voice_engine, voice,
+  content_hash, playback_rates, sentences, is_active
+)
+VALUES (
+  '{SEED_COURSE_PRON_SET_ID}', '{SEED_COURSE_BANK_ID}', 'Seed Pron 1216',
+  'en-GB', 'azure', 'kokoro', 'bf_emma', 'seed-1216', '[0.85, 1.0]'::jsonb,
+  '[{{"id": "s1", "order": 1, "text": "Hello world"}}]'::jsonb, true
+);
+"""
+
+SPEAKING_CREATE_BODY: dict[str, Any] = {
+    "mode": "practice",
+    "part": 1,
+    "topic": "Seed Speaking 1216",
+}
+COURSE_FULL_RETRY_BODY: dict[str, Any] = {
+    "bank_id": SEED_COURSE_BANK_ID,
+    "class_item": SEED_ASSIGNMENT_ITEM_ID,
+}
+FULL_TEST_FINALIZE_BODY: dict[str, Any] = {
+    "p1_id": SEED_FT_P1_ID,
+    "p2_id": SEED_FT_P2_ID,
+    "p3_id": SEED_FT_P3_ID,
+}
+
+_FAKE_TRANSCRIPT_1216 = (
+    "I grew up in a quiet coastal town where people value community and outdoor life. "
+    "Every morning I walked along the shoreline before school, which helped me stay relaxed. "
+    "Even though I live in a larger city now, I still visit my hometown whenever I have time."
+)
+
+
+def _make_synthetic_wav_bytes(*, duration_s: float = 0.8, sample_rate: int = 16_000, freq_hz: float = 440.0) -> bytes:
+    """Build a valid audible mono 16-bit PCM WAV (>=350 ms, peak > -60 dBFS) using stdlib."""
+    frame_count = int(sample_rate * duration_s)
+    frames = bytearray()
+    for i in range(frame_count):
+        sample = int(16_000 * math.sin(2.0 * math.pi * freq_hz * i / sample_rate))
+        frames.extend(struct.pack("<h", sample))
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(bytes(frames))
+    return buf.getvalue()
+
+
+@contextmanager
+def _fake_ai_providers_for_route(path: str):
+    """Install deterministic in-process fake AI/STT stubs for real-DB runs (0 paid/network calls)."""
+    with ExitStack() as stack:
+        def _patch(obj: Any, attr: str, value: Any) -> None:
+            orig = getattr(obj, attr)
+            setattr(obj, attr, value)
+            stack.callback(setattr, obj, attr, orig)
+
+        if path == "/sessions/{session_id}/responses":
+            from routers import grading as grading_router
+
+            async def _fake_stt(_audio_bytes: bytes, *, filename: str = "audio.wav") -> dict[str, Any]:
+                return {
+                    "transcript": _FAKE_TRANSCRIPT_1216,
+                    "duration_seconds": 25.0,
+                    "confidence": 0.95,
+                    "transcript_model": "fake-whisper-1216",
+                    "segments": [],
+                }
+
+            async def _fake_grade(**_kwargs: Any) -> dict[str, Any]:
+                return {
+                    "band_fc": 6,
+                    "band_lr": 6,
+                    "band_gra": 6,
+                    "band_p": 6,
+                    "overall_band": 6.0,
+                    "strengths": ["Clear structure."],
+                    "improvements": ["Use more varied vocabulary."],
+                    "grammar_issues": [],
+                    "grammar_recommendations": [],
+                    "model_used": "fake-claude-1216",
+                }
+
+            class _NoopJudge:
+                async def judge(self, **_kwargs: Any) -> None:
+                    return None
+
+            class _NoopGrammar:
+                async def check(self, *_args: Any, **_kwargs: Any) -> None:
+                    return None
+
+            async def _fake_pron_safe(*_args: Any, **_kwargs: Any) -> None:
+                return None
+
+            async def _fake_pron_sampled(*_args: Any, **_kwargs: Any) -> tuple[None, Any]:
+                return None, grading_router.PronSample("unavailable")
+
+            _patch(grading_router, "transcribe_from_bytes", _fake_stt)
+            _patch(grading_router.claude_grader, "grade_response", _fake_grade)
+            _patch(grading_router, "get_judge", lambda: _NoopJudge())
+            _patch(grading_router, "get_grammar_check_service", lambda: _NoopGrammar())
+            _patch(grading_router, "_assess_pronunciation_safe", _fake_pron_safe)
+            _patch(grading_router, "_assess_pronunciation_sampled", _fake_pron_sampled)
+        elif path == "/api/quiz/course/pronunciation/submit":
+            from services import course_pronunciation as cp_service
+
+            async def _fake_azure(**_kwargs: Any) -> dict[str, Any]:
+                return {
+                    "pronunciation_score": 85.0,
+                    "accuracy_score": 86.0,
+                    "fluency_score": 84.0,
+                    "completeness_score": 100.0,
+                    "words": [
+                        {"word": "hello", "accuracy_score": 86.0, "error_type": "None", "phonemes": []},
+                        {"word": "world", "accuracy_score": 86.0, "error_type": "None", "phonemes": []},
+                    ],
+                    "short_summary": [],
+                    "raw_payload": {"DisplayText": "Hello world"},
+                }
+
+            _patch(cp_service.azure_pronunciation, "assess_pronunciation", _fake_azure)
+        yield
+
+
 SUPPORTED_LIVE_PATHS: frozenset[str] = frozenset({
     "/api/reading/test/{test_id}/attempts",
     "/api/reading/test/attempts/{attempt_id}/submit",
     "/api/listening/tests/{test_id}/attempts",
     "/api/listening/tests/attempts/{attempt_id}/answers",
     "/api/listening/tests/attempts/{attempt_id}/submit",
+    "/sessions",
+    "/sessions/{session_id}/responses",
     "/api/flashcards/{vocab_id}/review",
     "/api/vocabulary-sets/sessions/{session_id}/submit",
     "/api/vocabulary-sets/{set_id}/sessions",
     "/api/vocabulary-sets/sessions/{session_id}/answers",
+    "/api/quiz/course/full-retry",
+    "/api/quiz/course/pronunciation/submit",
+    "/sessions/finalize-full-test",
     "/api/mock-exams/{code}/sittings",
 })
 
@@ -1118,6 +1366,19 @@ def make_reading_live_measure_fn(
         elif spec.path == "/api/vocabulary-sets/sessions/{session_id}/submit":
             do_sql(db_url, VOCAB_SET_SEED_SQL)
             do_sql(db_url, VOCAB_SESSION_TEST_SQL)
+        elif spec.path == "/sessions":
+            do_sql(db_url, SPEAKING_ACCESS_CODE_SQL)
+        elif spec.path == "/sessions/{session_id}/responses":
+            do_sql(db_url, SPEAKING_ACCESS_CODE_SQL)
+            do_sql(db_url, SPEAKING_SESSION_SQL)
+        elif spec.path == "/sessions/finalize-full-test":
+            do_sql(db_url, SPEAKING_ACCESS_CODE_SQL)
+            do_sql(db_url, FULL_TEST_SEED_SQL)
+        elif spec.path == "/api/quiz/course/full-retry":
+            do_sql(db_url, COURSE_SEED_SQL)
+        elif spec.path == "/api/quiz/course/pronunciation/submit":
+            do_sql(db_url, COURSE_SEED_SQL)
+            do_sql(db_url, COURSE_PRON_SET_SQL)
         elif spec.group == "mock_exam":
             do_sql(db_url, LISTENING_SEED_SQL)
             do_sql(db_url, MOCK_EXAM_SEED_SQL)
@@ -1138,87 +1399,127 @@ def make_reading_live_measure_fn(
                     import main as backend_main
                     local_app = backend_main.app
 
-                if live_proxy_url:
-                    ctrl = httpx.AsyncClient(base_url=live_proxy_url[0], trust_env=False)
-                else:
-                    ctrl = httpx.AsyncClient(
-                        transport=httpx.ASGITransport(app=proxy_app), base_url="http://127.0.0.1"
-                    )
-                async with ctrl as proxy_client:
-                    await proxy_client.post(
-                        "/_fault_ctrl",
-                        json={"action": "arm", "fault_at": f_idx, "fault_count": 1},
-                    )
-                    tok = auth_token or _mint_learner_jwt(cfg.jwt_secret)
-                    headers = {"Authorization": f"Bearer {tok}"}
-                    async with httpx.AsyncClient(
-                        transport=httpx.ASGITransport(app=local_app, raise_app_exceptions=False),
-                        base_url="http://127.0.0.1",
-                    ) as api_client:
-                        if spec.path == "/api/reading/test/attempts/{attempt_id}/submit":
-                            resp = await api_client.post(
-                                f"/api/reading/test/attempts/{SEED_ATTEMPT_ID}/submit",
-                                headers=headers,
-                                json=READING_SUBMIT_BODY,
-                            )
-                        elif spec.path == "/api/reading/test/{test_id}/attempts":
-                            resp = await api_client.post(
-                                f"/api/reading/test/{SEED_TEST_CODE}/attempts",
-                                headers=headers,
-                                json={},
-                            )
-                        elif spec.path == "/api/listening/tests/{test_id}/attempts":
-                            resp = await api_client.post(
-                                f"/api/listening/tests/{SEED_LISTENING_TEST_UUID}/attempts",
-                                headers=headers,
-                                json={},
-                            )
-                        elif spec.path == "/api/listening/tests/attempts/{attempt_id}/answers":
-                            resp = await api_client.patch(
-                                f"/api/listening/tests/attempts/{SEED_LISTENING_ATTEMPT_ID}/answers",
-                                headers=headers,
-                                json=LISTENING_PATCH_BODY,
-                            )
-                        elif spec.path == "/api/listening/tests/attempts/{attempt_id}/submit":
-                            resp = await api_client.post(
-                                f"/api/listening/tests/attempts/{SEED_LISTENING_ATTEMPT_ID}/submit",
-                                headers=headers,
-                                json={},
-                            )
-                        elif spec.path == "/api/flashcards/{vocab_id}/review":
-                            resp = await api_client.post(
-                                f"/api/flashcards/{SEED_FLASHCARD_VOCAB_ID}/review",
-                                headers=headers,
-                                json=FLASHCARD_REVIEW_BODY,
-                            )
-                        elif spec.path == "/api/vocabulary-sets/{set_id}/sessions":
-                            resp = await api_client.post(
-                                f"/api/vocabulary-sets/{SEED_VOCAB_SET_ID}/sessions",
-                                headers=headers,
-                                json=VOCAB_START_BODY,
-                            )
-                        elif spec.path == "/api/vocabulary-sets/sessions/{session_id}/answers":
-                            resp = await api_client.post(
-                                f"/api/vocabulary-sets/sessions/{SEED_VOCAB_SESSION_LEARN_ID}/answers",
-                                headers=headers,
-                                json=VOCAB_ANSWER_BODY,
-                            )
-                        elif spec.path == "/api/vocabulary-sets/sessions/{session_id}/submit":
-                            resp = await api_client.post(
-                                f"/api/vocabulary-sets/sessions/{SEED_VOCAB_SESSION_TEST_ID}/submit",
-                                headers=headers,
-                                json=VOCAB_SUBMIT_BODY,
-                            )
-                        elif spec.path == "/api/mock-exams/{code}/sittings":
-                            resp = await api_client.post(
-                                f"/api/mock-exams/{SEED_MOCK_EXAM_CODE}/sittings",
-                                headers=headers,
-                                json={},
-                            )
-                        else:
-                            raise ValueError(f"Unsupported live path: {spec.path}")
-                    await wait_background_tasks()
-                    p_status = (await proxy_client.post("/_fault_ctrl", json={"action": "status"})).json()
+                with _fake_ai_providers_for_route(spec.path if app is None else ""):
+                    if live_proxy_url:
+                        ctrl = httpx.AsyncClient(base_url=live_proxy_url[0], trust_env=False)
+                    else:
+                        ctrl = httpx.AsyncClient(
+                            transport=httpx.ASGITransport(app=proxy_app), base_url="http://127.0.0.1"
+                        )
+                    async with ctrl as proxy_client:
+                        await proxy_client.post(
+                            "/_fault_ctrl",
+                            json={"action": "arm", "fault_at": f_idx, "fault_count": 1},
+                        )
+                        tok = auth_token or _mint_learner_jwt(cfg.jwt_secret)
+                        headers = {"Authorization": f"Bearer {tok}"}
+                        async with httpx.AsyncClient(
+                            transport=httpx.ASGITransport(app=local_app, raise_app_exceptions=False),
+                            base_url="http://127.0.0.1",
+                        ) as api_client:
+                            if spec.path == "/api/reading/test/attempts/{attempt_id}/submit":
+                                resp = await api_client.post(
+                                    f"/api/reading/test/attempts/{SEED_ATTEMPT_ID}/submit",
+                                    headers=headers,
+                                    json=READING_SUBMIT_BODY,
+                                )
+                            elif spec.path == "/api/reading/test/{test_id}/attempts":
+                                resp = await api_client.post(
+                                    f"/api/reading/test/{SEED_TEST_CODE}/attempts",
+                                    headers=headers,
+                                    json={},
+                                )
+                            elif spec.path == "/api/listening/tests/{test_id}/attempts":
+                                resp = await api_client.post(
+                                    f"/api/listening/tests/{SEED_LISTENING_TEST_UUID}/attempts",
+                                    headers=headers,
+                                    json={},
+                                )
+                            elif spec.path == "/api/listening/tests/attempts/{attempt_id}/answers":
+                                resp = await api_client.patch(
+                                    f"/api/listening/tests/attempts/{SEED_LISTENING_ATTEMPT_ID}/answers",
+                                    headers=headers,
+                                    json=LISTENING_PATCH_BODY,
+                                )
+                            elif spec.path == "/api/listening/tests/attempts/{attempt_id}/submit":
+                                resp = await api_client.post(
+                                    f"/api/listening/tests/attempts/{SEED_LISTENING_ATTEMPT_ID}/submit",
+                                    headers=headers,
+                                    json={},
+                                )
+                            elif spec.path == "/sessions":
+                                resp = await api_client.post(
+                                    "/sessions",
+                                    headers=headers,
+                                    json=SPEAKING_CREATE_BODY,
+                                )
+                            elif spec.path == "/sessions/{session_id}/responses":
+                                resp = await api_client.post(
+                                    f"/sessions/{SEED_SPEAKING_SESSION_ID}/responses",
+                                    headers=headers,
+                                    data={"question_id": SEED_SPEAKING_QUESTION_ID},
+                                    files={"audio_file": ("answer.wav", _make_synthetic_wav_bytes(), "audio/wav")},
+                                )
+                            elif spec.path == "/api/flashcards/{vocab_id}/review":
+                                resp = await api_client.post(
+                                    f"/api/flashcards/{SEED_FLASHCARD_VOCAB_ID}/review",
+                                    headers=headers,
+                                    json=FLASHCARD_REVIEW_BODY,
+                                )
+                            elif spec.path == "/api/vocabulary-sets/{set_id}/sessions":
+                                resp = await api_client.post(
+                                    f"/api/vocabulary-sets/{SEED_VOCAB_SET_ID}/sessions",
+                                    headers=headers,
+                                    json=VOCAB_START_BODY,
+                                )
+                            elif spec.path == "/api/vocabulary-sets/sessions/{session_id}/answers":
+                                resp = await api_client.post(
+                                    f"/api/vocabulary-sets/sessions/{SEED_VOCAB_SESSION_LEARN_ID}/answers",
+                                    headers=headers,
+                                    json=VOCAB_ANSWER_BODY,
+                                )
+                            elif spec.path == "/api/vocabulary-sets/sessions/{session_id}/submit":
+                                resp = await api_client.post(
+                                    f"/api/vocabulary-sets/sessions/{SEED_VOCAB_SESSION_TEST_ID}/submit",
+                                    headers=headers,
+                                    json=VOCAB_SUBMIT_BODY,
+                                )
+                            elif spec.path == "/api/quiz/course/full-retry":
+                                resp = await api_client.post(
+                                    "/api/quiz/course/full-retry",
+                                    headers=headers,
+                                    json=COURSE_FULL_RETRY_BODY,
+                                )
+                            elif spec.path == "/api/quiz/course/pronunciation/submit":
+                                resp = await api_client.post(
+                                    "/api/quiz/course/pronunciation/submit",
+                                    headers=headers,
+                                    data={
+                                        "bank_id": SEED_COURSE_BANK_ID,
+                                        "class_item": SEED_ASSIGNMENT_ITEM_ID,
+                                        "client_id": SEED_COURSE_PRON_CLIENT_ID,
+                                        "sentence_ids": json.dumps(["s1"]),
+                                        "duration_sec": "1",
+                                    },
+                                    files=[("recordings", ("s1.wav", _make_synthetic_wav_bytes(), "audio/wav"))],
+                                )
+                            elif spec.path == "/sessions/finalize-full-test":
+                                resp = await api_client.post(
+                                    "/sessions/finalize-full-test",
+                                    headers=headers,
+                                    json=FULL_TEST_FINALIZE_BODY,
+                                )
+                            elif spec.path == "/api/mock-exams/{code}/sittings":
+                                resp = await api_client.post(
+                                    f"/api/mock-exams/{SEED_MOCK_EXAM_CODE}/sittings",
+                                    headers=headers,
+                                    json={},
+                                )
+                            else:
+                                raise ValueError(f"Unsupported live path: {spec.path}")
+                        bg_wait = 15.0 if spec.path == "/sessions/finalize-full-test" else 5.0
+                        await wait_background_tasks(timeout_seconds=bg_wait)
+                        p_status = (await proxy_client.post("/_fault_ctrl", json={"action": "status"})).json()
                 try:
                     body = resp.json()
                 except Exception:
@@ -1303,8 +1604,7 @@ def run_real_db_suite(
             )
             return rows, milestones, 2
         # Postgres is reachable locally — wire the real end-to-end driver for
-        # the 10 supported routes; remaining 5 routes report
-        # `Chưa đo (pending_fixture)` honestly until their fixtures land.
+        # all 15 supported routes.
         measure_fn = make_reading_live_measure_fn()
 
     # Injected / live runner loop: for each of the 15 routes, run 2 clean checks,
