@@ -480,6 +480,8 @@ async def update_exam(
         return await _assignment_write(exam_id, svc.admin_update_exam, exam_id, patch, admin["id"])
     except svc.NotFoundError as e:
         raise HTTPException(404, str(e))
+    except svc.ExamContentNotSealedError as e:
+        raise HTTPException(503, detail={"error_code": "exam_content_not_prepared", "message": str(e)})
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -703,6 +705,8 @@ async def schedule_exam(exam_id: str, authorization: str | None = Header(default
         return await _assignment_write(exam_id, audience_svc.schedule, exam_id, admin["id"])
     except audience_svc.AudienceError as e:
         raise _audience_error(e)
+    except svc.ExamContentNotSealedError as e:
+        raise HTTPException(503, detail={"error_code": "exam_content_not_prepared", "message": str(e)})
     except ValueError as e:
         raise HTTPException(422, {"code": "not_ready", "message": str(e), "missing": ["paper_not_ready"]})
 
