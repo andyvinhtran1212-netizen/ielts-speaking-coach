@@ -40,12 +40,13 @@ function pausable(Native: typeof BroadcastChannel) {
   return class PausableChannel {
     private channel: BroadcastChannel | null = null;
     private readonly listeners: Listener[] = [];
-    // The first account this page had. It outlives a sign-out on the page, so
-    // leaving signed out and coming back is not "the same nobody".
-    private account: string | null;
+    // Every account this page had. It outlives a sign-out on the page, so
+    // leaving signed out and coming back is not "the same nobody"; and a page
+    // that went from A to B is not A's again when A signs back in elsewhere.
+    private readonly accounts = new Set<string>();
 
     constructor(private readonly name: string) {
-      this.account = storedAccount(name);
+      this.remember(storedAccount(name));
       this.listeners.push(['message', (event: Event) => this.note((event as MessageEvent).data)]);
       this.open();
       window.addEventListener('pagehide', this.onHide);
@@ -57,8 +58,18 @@ function pausable(Native: typeof BroadcastChannel) {
       for (const listener of this.listeners) this.channel.addEventListener(...listener);
     }
 
+    private remember(account: string | null) {
+      if (account) this.accounts.add(account);
+    }
+
     private note(message: unknown) {
-      this.account ??= idOf((message as { session?: unknown } | null)?.session);
+      this.remember(idOf((message as { session?: unknown } | null)?.session));
+    }
+
+    /** Only one account was ever here and it is the stored one, or nobody was and nobody is. */
+    private sameAccount(): boolean {
+      const now = storedAccount(this.name);
+      return now ? this.accounts.size === 1 && this.accounts.has(now) : this.accounts.size === 0;
     }
 
     private readonly onHide = () => {
@@ -71,7 +82,7 @@ function pausable(Native: typeof BroadcastChannel) {
       if (!event.persisted) return;
       const paused = !this.channel;
       // Sign-outs and account changes were not heard while away: read them.
-      if ((paused || this.account) && storedAccount(this.name) !== this.account) {
+      if ((paused || this.accounts.size) && !this.sameAccount()) {
         // The old page stays drawn until the reload answers, so hide it first.
         document.documentElement.style.visibility = 'hidden';
         window.location.reload();
