@@ -4,6 +4,7 @@ const nullableText = (value) => text(value).trim() || null;
 const finite = (value) => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null;
 
 const SKILLS = new Set(['speaking', 'reading', 'listening', 'course', 'grammar']);
+const isWriting = (row) => row.skill === 'writing' && Boolean(text(row.assignment_id));
 
 export function normalizeStudentWork(value, expectedStudentId) {
   const payload = object(value);
@@ -39,7 +40,8 @@ export function normalizeStudentWork(value, expectedStudentId) {
       activated: student.activated === true,
     },
     items,
-    discarded_item_count: payload.items.length - items.length,
+    // Writing has its own screens and the dialog says so; it is not malformed data.
+    discarded_item_count: payload.items.filter((row) => !isWriting(object(row))).length - items.length,
     homework_stale: payload.homework_stale === true,
   };
 }
