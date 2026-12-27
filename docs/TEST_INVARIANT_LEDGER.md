@@ -132,6 +132,7 @@ Per `TESTPOLICY-0057`, `test_note_bodies_are_never_logged` in `backend/tests/tes
 | Test file | Retired check | Covered by |
 |---|---|---|
 | `frontend/tests/admin-mock-reviews-next-behavior.test.mjs` | Replaced literal token `sittingId.slice(0, 8)` (moved into `resolveRosterDisplayName` helper in `admin-mock-reviews-model.mjs`) with `resolveRosterDisplayName(skip.sittingId, rows)`. | `frontend/tests/react/admin-mock-reviews-bulk-writing-1248.test.tsx` (behavioral RTL test verifying unique names show name only, duplicate names include 8-char code, and missing names show 8-char code). |
+| `frontend/tests/mock-roster-bulk-claim-bands.test.mjs`, `frontend/tests/mock-roster-retest-picker.test.mjs` | Updated literal regexes from `setReleaseTarget({ kind: 'bulk'` to `openReleaseDialog({ kind: 'bulk'` and from `<code>{skip.sittingId.slice(0, 8)}</code>` to `resolveRosterDisplayName(skip.sittingId, rows)`. | `frontend/tests/react/admin-mock-reviews-bulk-writing-1248.test.tsx` (behavioral RTL tests for bulk/single release dialog reload, warnings, and skipped-list naming). |
 
 ## Mục 652 PR 2 — Dictation session submit exam_only gate — 2026-12-23
 
