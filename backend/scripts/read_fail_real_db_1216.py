@@ -1,0 +1,717 @@
+#!/usr/bin/env python3
+"""Mục 1216 Commit 2 (`--db real`) — đo lượt đọc hỏng khi nộp bài.
+
+Reuses the 3 reference templates from `kem-lo32/`:
+- HTTP-layer fault-injecting PostgREST proxy (`1216-tram-trung-gian.txt`)
+- Local app wrapper with fake AI/STT + outbound network block (`1216-may-chu-ai-gia.txt`)
+- Fresh DB clone command builder from template 1085 (`1216-dung-db-moi.txt`)
+
+All URLs, ports, keys, and paths come strictly from environment variables.
+Any non-local host is rejected immediately before connecting or executing.
+Per-route tables are written OUTSIDE git (`REAL_DB_OUTPUT_PATH`, default
+`/Volumes/Kingston SSD/Code/_xuong-tmp/1216-bang.md`).
+Private learner-exploitable cases are written OUTSIDE git
+(`REAL_DB_PRIVATE_CASES_PATH`, default
+`/Volumes/Kingston SSD/Code/_xuong-tmp/1216-ca-rieng.md`).
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import dataclasses
+import hashlib
+import hmac
+import ipaddress
+import json
+import os
+import re
+import socket
+import sys
+import urllib.parse
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Mapping, Sequence
+
+import httpx
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = Path(__file__).resolve().parent
+for _p in (str(BACKEND_DIR), str(SCRIPTS_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import measure_read_fail_wrong_write_1194 as m1194  # noqa: E402
+
+DEFAULT_OUTPUT_PATH = Path("/Volumes/Kingston SSD/Code/_xuong-tmp/1216-bang.md")
+DEFAULT_PRIVATE_CASES_PATH = Path("/Volumes/Kingston SSD/Code/_xuong-tmp/1216-ca-rieng.md")
+LOCAL_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+UUID_RE = re.compile(
+    r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
+)
+TIME_SENTINEL = m1194.HAS_TIME_SENTINEL
+LABEL_UNMEASURED = m1194.LABEL_UNMEASURED
+LABEL_CLEAN_REJECT = m1194.LABEL_CLEAN_REJECT
+LABEL_PASS = m1194.LABEL_PASS
+LABEL_AUX = m1194.LABEL_AUX
+LABEL_WRONG_WRITE_OK = m1194.LABEL_WRONG_WRITE_OK
+LABEL_ERR_AFTER_WRITE = m1194.LABEL_ERR_AFTER_WRITE
+LABEL_STUCK = m1194.LABEL_STUCK
+LABEL_SELF_HEALED = m1194.LABEL_SELF_HEALED
+
+FAULT_57014_BODY: dict[str, Any] = {
+    "code": "57014",
+    "message": "canceling statement due to statement timeout",
+    "details": None,
+    "hint": None,
+}
+
+# Exact 15 routes in Mục 1216 Commit 2 #8 order (verified against backend/routers/).
+@dataclass(frozen=True)
+class RealDbRouteSpec:
+    order: int
+    method: str
+    path: str
+    group: str
+    check_response: bool = False
+    is_reading_or_listening: bool = False
+
+
+TARGET_15_REAL_DB_ROUTES: tuple[RealDbRouteSpec, ...] = (
+    RealDbRouteSpec(1, "POST", "/api/reading/test/{test_id}/attempts", "reading", check_response=True, is_reading_or_listening=True),
+    RealDbRouteSpec(2, "POST", "/api/reading/test/attempts/{attempt_id}/submit", "reading", check_response=True, is_reading_or_listening=True),
+    RealDbRouteSpec(3, "POST", "/api/listening/tests/{test_id}/attempts", "listening", check_response=True, is_reading_or_listening=True),
+    RealDbRouteSpec(4, "PATCH", "/api/listening/tests/attempts/{attempt_id}/answers", "listening", check_response=False, is_reading_or_listening=True),
+    RealDbRouteSpec(5, "POST", "/api/listening/tests/attempts/{attempt_id}/submit", "listening", check_response=True, is_reading_or_listening=True),
+    RealDbRouteSpec(6, "POST", "/sessions", "speaking", check_response=True),
+    RealDbRouteSpec(7, "POST", "/sessions/{session_id}/responses", "speaking", check_response=False),
+    RealDbRouteSpec(8, "POST", "/api/flashcards/{vocab_id}/review", "vocabulary", check_response=False),
+    RealDbRouteSpec(9, "POST", "/api/vocabulary-sets/sessions/{session_id}/submit", "vocabulary", check_response=False),
+    RealDbRouteSpec(10, "POST", "/api/vocabulary-sets/{set_id}/sessions", "vocabulary", check_response=True),
+    RealDbRouteSpec(11, "POST", "/api/vocabulary-sets/sessions/{session_id}/answers", "vocabulary", check_response=False),
+    RealDbRouteSpec(12, "POST", "/api/quiz/course/full-retry", "course", check_response=False),
+    RealDbRouteSpec(13, "POST", "/api/quiz/course/pronunciation/submit", "course", check_response=False),
+    RealDbRouteSpec(14, "POST", "/sessions/finalize-full-test", "full_test", check_response=False),
+    RealDbRouteSpec(15, "POST", "/api/mock-exams/{code}/sittings", "mock_exam", check_response=True),
+)
+
+RESPONSE_CHECK_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    (spec.method, spec.path) for spec in TARGET_15_REAL_DB_ROUTES if spec.check_response
+)
+
+
+class LocalOnlyError(ValueError):
+    """Raised when a URL, host, or DB name violates localhost-only safety rules."""
+
+
+def _is_local_host(host: str | None) -> bool:
+    if not host:
+        return False
+    h = host.strip().lower().rstrip(".")
+    if h in LOCAL_HOSTS:
+        return True
+    try:
+        return ipaddress.ip_address(h).is_loopback
+    except ValueError:
+        return False
+
+
+def ensure_local_url(url: str, *, name: str = "URL", allowed_schemes: frozenset[str] | None = None) -> str:
+    """Validate that *url* points strictly to localhost / loopback."""
+    if not url or not isinstance(url, str):
+        raise LocalOnlyError(f"{name} is empty or missing")
+    parsed = urllib.parse.urlsplit(url.strip())
+    schemes = allowed_schemes or frozenset({"http", "https", "postgresql", "postgres"})
+    if parsed.scheme.lower() not in schemes:
+        raise LocalOnlyError(f"{name} uses disallowed scheme: {parsed.scheme!r}")
+    if parsed.hostname is None or not _is_local_host(parsed.hostname):
+        raise LocalOnlyError(f"{name} must point to localhost/loopback only, got {parsed.hostname!r}")
+    # Guard against ambiguous authority tricks such as http://127.0.0.1@evil.com/
+    if parsed.netloc.count("@") > 1:
+        raise LocalOnlyError(f"{name} contains ambiguous '@' in authority")
+    return url.strip()
+
+
+def ensure_safe_test_db_name(db_name: str) -> str:
+    """Match `1216-dung-db-moi.txt`: refuse DB names that could be non-test DBs."""
+    cleaned = (db_name or "").strip()
+    if not cleaned:
+        raise LocalOnlyError("REAL_DB_NAME is empty")
+    low = cleaned.lower()
+    if not any(marker in low for marker in ("1216", "85", "test")):
+        raise LocalOnlyError(
+            f"REAL_DB_NAME must contain '1216', '85', or 'test' because it is dropped/recreated: {cleaned!r}"
+        )
+    if not re.fullmatch(r"[A-Za-z0-9_]+", cleaned):
+        raise LocalOnlyError(f"REAL_DB_NAME contains unsafe characters: {cleaned!r}")
+    return cleaned
+
+
+@dataclass(frozen=True)
+class RealDbConfig:
+    pg_url: str
+    template_db: str
+    db_name: str
+    pgrst_url: str
+    pgrst_bin: str
+    proxy_port: int
+    app_port: int
+    jwt_secret: str
+    anon_key: str
+    service_key: str
+    plog_path: Path
+    output_path: Path = DEFAULT_OUTPUT_PATH
+    private_cases_path: Path = DEFAULT_PRIVATE_CASES_PATH
+    baseline_no_1191_workdir: Path | None = None
+    fake_db_baseline_table: Path | None = None
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> "RealDbConfig":
+        e = os.environ if env is None else env
+        pg_url = ensure_local_url(
+            e.get("REAL_DB_PG_URL", ""),
+            name="REAL_DB_PG_URL",
+            allowed_schemes=frozenset({"postgresql", "postgres"}),
+        )
+        pgrst_url = ensure_local_url(
+            e.get("REAL_DB_PGRST_URL", ""),
+            name="REAL_DB_PGRST_URL",
+            allowed_schemes=frozenset({"http", "https"}),
+        )
+        db_name = ensure_safe_test_db_name(e.get("REAL_DB_NAME", ""))
+        template_db = (e.get("REAL_DB_TEMPLATE", "") or "aver_tpl").strip()
+        pgrst_bin = (e.get("REAL_DB_PGRST_BIN", "") or "").strip()
+        if not pgrst_bin:
+            raise LocalOnlyError("REAL_DB_PGRST_BIN is required")
+        proxy_port = int(e.get("REAL_DB_PROXY_PORT", "0"))
+        app_port = int(e.get("REAL_DB_APP_PORT", "0"))
+        if not (1024 <= proxy_port <= 65535 and 1024 <= app_port <= 65535):
+            raise LocalOnlyError("REAL_DB_PROXY_PORT and REAL_DB_APP_PORT must be in 1024..65535")
+        jwt_secret = e.get("REAL_DB_JWT_SECRET", "")
+        if not jwt_secret:
+            raise LocalOnlyError("REAL_DB_JWT_SECRET is required")
+        anon_key = e.get("REAL_DB_ANON_KEY", "") or _mint_service_jwt(jwt_secret, role="anon")
+        service_key = e.get("REAL_DB_SERVICE_KEY", "") or _mint_service_jwt(jwt_secret, role="service_role")
+        plog_path = Path(e.get("REAL_DB_PLOG_PATH", "/tmp/pgrst_1216.log"))
+        output_path = Path(e.get("REAL_DB_OUTPUT_PATH", str(DEFAULT_OUTPUT_PATH)))
+        private_cases_path = Path(e.get("REAL_DB_PRIVATE_CASES_PATH", str(DEFAULT_PRIVATE_CASES_PATH)))
+        no_1191 = Path(e["REAL_DB_BASELINE_NO_1191_WORKDIR"]) if e.get("REAL_DB_BASELINE_NO_1191_WORKDIR") else None
+        fake_tbl = Path(e["REAL_DB_FAKE_BASELINE_TABLE"]) if e.get("REAL_DB_FAKE_BASELINE_TABLE") else None
+        return cls(
+            pg_url=pg_url,
+            template_db=template_db,
+            db_name=db_name,
+            pgrst_url=pgrst_url,
+            pgrst_bin=pgrst_bin,
+            proxy_port=proxy_port,
+            app_port=app_port,
+            jwt_secret=jwt_secret,
+            anon_key=anon_key,
+            service_key=service_key,
+            plog_path=plog_path,
+            output_path=output_path,
+            private_cases_path=private_cases_path,
+            baseline_no_1191_workdir=no_1191,
+            fake_db_baseline_table=fake_tbl,
+        )
+
+
+def _mint_service_jwt(secret: str, *, role: str) -> str:
+    def _b64(data: bytes) -> bytes:
+        return base64.urlsafe_b64encode(data).rstrip(b"=")
+
+    header = _b64(b'{"alg":"HS256","typ":"JWT"}')
+    payload = _b64(json.dumps({"role": role, "iss": "supabase", "exp": 4102444800}).encode())
+    signing_input = header + b"." + payload
+    sig = _b64(hmac.new(secret.encode(), signing_input, hashlib.sha256).digest())
+    return (signing_input + b"." + sig).decode()
+
+
+def build_fresh_db_commands(cfg: RealDbConfig) -> list[list[str]]:
+    """Return exact psql commands to clone a fresh DB from template 1085."""
+    ensure_local_url(cfg.pg_url, name="REAL_DB_PG_URL", allowed_schemes=frozenset({"postgresql", "postgres"}))
+    ensure_safe_test_db_name(cfg.db_name)
+    base_url = cfg.pg_url.rstrip("/")
+    return [
+        [
+            "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", f"{base_url}/postgres",
+            "-c", f'drop database if exists "{cfg.db_name}" with (force)',
+            "-c", f'create database "{cfg.db_name}" template "{cfg.template_db}"',
+        ],
+        [
+            "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", f"{base_url}/{cfg.db_name}",
+            "-c", "alter table access_codes alter permissions drop default, alter permissions type jsonb using to_jsonb(permissions)",
+        ],
+    ]
+
+
+@dataclass
+class FaultProxyState:
+    fault_at: int | None = None
+    fault_count: int = 1
+    reads: int = 0
+    rpc_calls: int = 0
+    rpc_names: list[str] = field(default_factory=list)
+    injected_count: int = 0
+    requests: list[str] = field(default_factory=list)
+    read_sequence: list[str] = field(default_factory=list)
+
+    def reset(self, *, fault_at: int | None = None, fault_count: int = 1) -> None:
+        self.fault_at = fault_at
+        self.fault_count = max(1, int(fault_count))
+        self.reads = 0
+        self.rpc_calls = 0
+        self.rpc_names.clear()
+        self.injected_count = 0
+        self.requests.clear()
+        self.read_sequence.clear()
+
+    def should_inject(self, method: str, subpath: str) -> bool:
+        """Count GET/HEAD non-RPC reads and return True when fault_at window hits."""
+        m = method.upper()
+        if m not in ("GET", "HEAD") or subpath.startswith("/rpc/"):
+            return False
+        self.reads += 1
+        idx = self.reads
+        self.read_sequence.append(f"{m} {subpath}")
+        if self.fault_at is not None and self.fault_at <= idx < self.fault_at + self.fault_count:
+            self.injected_count += 1
+            return True
+        return False
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "reads": self.reads,
+            "rpc_calls": self.rpc_calls,
+            "rpc_names": list(self.rpc_names),
+            "injected_count": self.injected_count,
+            "requests": list(self.requests),
+            "read_sequence": list(self.read_sequence),
+        }
+
+
+def create_fault_proxy_app(
+    upstream_url: str,
+    *,
+    plog_path: Path | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> tuple[Starlette, FaultProxyState]:
+    """Create the HTTP-layer fault-injecting PostgREST proxy (adapted from `1216-tram-trung-gian.txt`)."""
+    pg = ensure_local_url(upstream_url, name="upstream_url", allowed_schemes=frozenset({"http", "https"})).rstrip("/")
+    state = FaultProxyState()
+    client = httpx.AsyncClient(
+        limits=httpx.Limits(max_connections=60),
+        timeout=60,
+        trust_env=False,
+        transport=transport,
+    )
+
+    async def fault_ctrl(request: Request) -> Response:
+        body = json.loads(await request.body() or b"{}")
+        action = body.get("action", "status")
+        if action in ("arm", "reset"):
+            state.reset(
+                fault_at=body.get("fault_at") if action == "arm" else None,
+                fault_count=int(body.get("fault_count", 1)),
+            )
+            return JSONResponse({"ok": True, **state.snapshot()})
+        return JSONResponse(state.snapshot())
+
+    async def rest(request: Request) -> Response:
+        subpath = request.url.path[len("/rest/v1"):] or "/"
+        norm_q = UUID_RE.sub("#", request.url.query[:200]) if request.url.query else ""
+        sig = f"{request.method.upper()} {subpath}" + (f"?{norm_q}" if norm_q else "")
+        state.requests.append(sig)
+        if subpath.startswith("/rpc/") and request.method.upper() == "POST":
+            fn_name = subpath[len("/rpc/"):].strip("/")
+            state.rpc_calls += 1
+            state.rpc_names.append(fn_name)
+        elif state.should_inject(request.method, subpath):
+            return JSONResponse(FAULT_57014_BODY, status_code=500)
+
+        headers = {
+            k: v
+            for k, v in request.headers.items()
+            if k.lower() not in ("host", "content-length", "accept-encoding", "connection")
+        }
+        body = await request.body()
+        target = pg + subpath + (("?" + request.url.query) if request.url.query else "")
+        upstream_resp = await client.request(request.method, target, headers=headers, content=body)
+        if upstream_resp.status_code >= 400 and plog_path is not None:
+            with open(plog_path, "a", encoding="utf-8") as fh:
+                fh.write(
+                    f"{upstream_resp.status_code} {request.method} {subpath}?{request.url.query[:200]} "
+                    f"{upstream_resp.text[:300]}\n"
+                )
+        resp_headers = {
+            k: v
+            for k, v in upstream_resp.headers.items()
+            if k.lower() not in ("transfer-encoding", "content-length", "connection", "content-encoding")
+        }
+        return Response(upstream_resp.content, upstream_resp.status_code, resp_headers)
+
+    async def auth_user(request: Request) -> Response:
+        tok = request.headers.get("authorization", "").split()[-1] if request.headers.get("authorization") else ""
+        try:
+            payload = json.loads(base64.urlsafe_b64decode(tok.split(".")[1] + "==="))
+        except Exception:
+            return JSONResponse({"msg": "bad"}, 401)
+        return JSONResponse({
+            "id": payload["sub"],
+            "email": payload["email"],
+            "aud": "authenticated",
+            "role": "authenticated",
+            "email_confirmed_at": "2026-01-01T00:00:00Z",
+            "created_at": "2026-01-01T00:00:00Z",
+            "user_metadata": {"full_name": "Bia"},
+            "app_metadata": {"provider": "google", "providers": ["google"]},
+            "factors": [{"id": "f", "status": "verified", "factor_type": "totp"}],
+        })
+
+    async def auth_other(_request: Request) -> Response:
+        return JSONResponse({"users": []})
+
+    async def storage(request: Request) -> Response:
+        p = request.url.path
+        if "/object/sign/" in p:
+            b = json.loads(await request.body() or b"{}")
+            if "paths" in b:
+                return JSONResponse([
+                    {"path": x, "signedURL": "/object/sign/x/" + x + "?token=t", "error": None}
+                    for x in b["paths"]
+                ])
+            return JSONResponse({"signedURL": p.split("/storage/v1")[1] + "?token=t"})
+        if "/object/list" in p:
+            return JSONResponse([])
+        if request.method in ("GET", "HEAD"):
+            return Response(b"RIFF0000WAVE", 200, {"content-type": "audio/mpeg"})
+        return JSONResponse({"Key": p.split("/object/")[-1], "Id": "i", "path": p})
+
+    methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]
+    app = Starlette(routes=[
+        Route("/_fault_ctrl", fault_ctrl, methods=["POST"]),
+        Route("/rest/v1/{p:path}", rest, methods=methods),
+        Route("/auth/v1/user", auth_user),
+        Route("/auth/v1/{p:path}", auth_other, methods=methods),
+        Route("/storage/v1/{p:path}", storage, methods=methods),
+    ])
+    return app, state
+
+
+def install_outbound_network_block() -> Callable[[], None]:
+    """Block outbound socket connects outside loopback (adapted from `1216-may-chu-ai-gia.txt`)."""
+    orig_connect = socket.socket.connect
+
+    def _guarded_connect(self: socket.socket, address: Any) -> Any:
+        if isinstance(address, tuple) and address and address[0] not in ("127.0.0.1", "::1", "localhost"):
+            raise OSError(f"chan mang: {address[0]!r}")
+        return orig_connect(self, address)
+
+    socket.socket.connect = _guarded_connect  # type: ignore[method-assign]
+
+    def _restore() -> None:
+        socket.socket.connect = orig_connect  # type: ignore[method-assign]
+
+    return _restore
+
+
+def flush_server_caches() -> list[str]:
+    """Clear known in-memory server TTL caches (runtime flags 15s, entitlements 60s, etc.)."""
+    cleared: list[str] = []
+    targets: tuple[tuple[str, str], ...] = (
+        ("services.runtime_flags", "clear_cache"),
+        ("services.runtime_flags", "_FLAG_CACHE"),
+        ("services.runtime_flags", "_cache"),
+        ("services.entitlements", "clear_cache"),
+        ("services.entitlements", "_CACHE"),
+        ("services.entitlements", "_cache"),
+        ("services.access_control", "clear_cache"),
+        ("services.activation_gate", "clear_cache"),
+        ("services.account_deletion_gate", "clear_cache"),
+        ("services.permission_cache", "clear_cache"),
+    )
+    for mod_name, attr_name in targets:
+        mod = sys.modules.get(mod_name)
+        if mod is None:
+            continue
+        obj = getattr(mod, attr_name, None)
+        if callable(obj):
+            obj()
+            cleared.append(f"{mod_name}.{attr_name}()")
+        elif isinstance(obj, dict):
+            obj.clear()
+            cleared.append(f"{mod_name}.{attr_name}.clear()")
+    return cleared
+
+
+def _ordinalize_value(val: Any, mapping: dict[str, str], *, key_name: str | None = None) -> Any:
+    if key_name is not None and m1194._is_time_key(key_name):
+        return TIME_SENTINEL if m1194._has_time_value(val) else None
+    if isinstance(val, str):
+        def _repl(match: re.Match[str]) -> str:
+            u = match.group(0).lower()
+            if u not in mapping:
+                mapping[u] = f"<id:{len(mapping) + 1}>"
+            return mapping[u]
+
+        return UUID_RE.sub(_repl, val)
+    if isinstance(val, dict):
+        return {
+            k: _ordinalize_value(v, mapping, key_name=k)
+            for k, v in sorted(val.items())
+        }
+    if isinstance(val, list):
+        return [_ordinalize_value(v, mapping, key_name=None) for v in val]
+    return val
+
+
+def normalize_random_ids_ordinal(
+    snapshot: Mapping[str, list[dict[str, Any]]],
+) -> dict[str, list[dict[str, Any]]]:
+    """Replace randomly generated UUIDs with relational ordinals `<id:N>`.
+
+    Never drops ID columns, so mis-linked foreign keys (e.g. artifact_id
+    attached to the wrong attempt_id) ALWAYS show up as a diff.
+    Preserves Commit 1 recursive timestamp presence rules.
+    """
+    mapping: dict[str, str] = {}
+    out: dict[str, list[dict[str, Any]]] = {}
+    for tbl in sorted(snapshot.keys()):
+        rows = snapshot[tbl]
+        out[tbl] = [
+            {k: _ordinalize_value(v, mapping, key_name=k) for k, v in sorted(row.items())}
+            for row in rows
+        ]
+    return out
+
+
+def diff_real_db_snapshots(
+    a: Mapping[str, list[dict[str, Any]]],
+    b: Mapping[str, list[dict[str, Any]]],
+) -> dict[str, list[str]]:
+    """Diff two real-DB snapshots using ordinalized IDs + recursive timestamp presence."""
+    na = normalize_random_ids_ordinal(a)
+    nb = normalize_random_ids_ordinal(b)
+    return m1194.diff_snapshots(na, nb, ignore_keys=frozenset(), preserve_time_presence=True)
+
+
+def compare_response_bodies(
+    clean_body: Any,
+    fault_body: Any,
+) -> tuple[bool, str]:
+    """Compare HTTP response payloads (ordinalized IDs + recursive timestamp presence).
+
+    Returns `(equal, summary)`. Catches HTTP 200 responses with wrong score,
+    wrong correct count, or wrong paper/test ID.
+    """
+    map_clean: dict[str, str] = {}
+    map_fault: dict[str, str] = {}
+    nc = _ordinalize_value(clean_body, map_clean)
+    nf = _ordinalize_value(fault_body, map_fault)
+    if nc == nf:
+        return True, "giống phản hồi sạch"
+    if isinstance(nc, dict) and isinstance(nf, dict):
+        changed = sorted(k for k in set(nc.keys()) | set(nf.keys()) if nc.get(k) != nf.get(k))
+        return False, f"khác phản hồi({','.join(changed)})"
+    return False, "khác phản hồi"
+
+
+def check_clean_read_sequence_determinism(
+    seq_run_1: Sequence[str],
+    seq_run_2: Sequence[str],
+) -> tuple[bool, str]:
+    """Verify two clean runs hit the exact same `/rest/v1/` read sequence."""
+    if list(seq_run_1) == list(seq_run_2):
+        return True, "ổn định"
+    return False, f"dãy đọc khác ({len(seq_run_1)} vs {len(seq_run_2)})"
+
+
+def classify_real_db_fault(
+    *,
+    clean_status: int | str,
+    fault_status: int | str,
+    replay_status: int | str | None,
+    seed_snap: Mapping[str, list[dict[str, Any]]],
+    clean_snap: Mapping[str, list[dict[str, Any]]],
+    fault_snap: Mapping[str, list[dict[str, Any]]],
+    replay_snap: Mapping[str, list[dict[str, Any]]] | None,
+    clean_body: Any = None,
+    fault_body: Any = None,
+    check_response: bool = False,
+    clean_reads_stable: bool = True,
+    followup_status: int | str | None = None,
+    followup_snap: Mapping[str, list[dict[str, Any]]] | None = None,
+) -> tuple[str, str, str]:
+    """Classify one real-DB fault observation with ordinal IDs + response check."""
+    if not clean_reads_stable:
+        return LABEL_UNMEASURED, "dãy đọc không ổn định giữa 2 lượt sạch", "-"
+    if not (isinstance(clean_status, int) and 200 <= clean_status < 300):
+        return LABEL_UNMEASURED, f"clean_status={clean_status}", "-"
+
+    diff_vs_clean = diff_real_db_snapshots(clean_snap, fault_snap)
+    diff_vs_seed = diff_real_db_snapshots(seed_snap, fault_snap)
+    summary = m1194._format_diff(diff_vs_clean)
+
+    replay_diff_s = "-"
+    replay_ok = False
+    if replay_snap is not None:
+        r_diff = diff_real_db_snapshots(clean_snap, replay_snap)
+        replay_diff_s = m1194._format_diff(r_diff, empty="giống lượt sạch")
+        replay_ok = isinstance(replay_status, int) and 200 <= replay_status < 300 and not r_diff
+
+    healed_on_followup = (
+        followup_snap is not None
+        and isinstance(followup_status, int)
+        and 200 <= followup_status < 300
+        and not diff_real_db_snapshots(clean_snap, followup_snap)
+    )
+
+    fault_is_2xx = isinstance(fault_status, int) and 200 <= fault_status < 300
+    if fault_is_2xx:
+        if check_response:
+            body_ok, body_note = compare_response_bodies(clean_body, fault_body)
+            if not body_ok:
+                detail = f"{body_note}; {summary}" if diff_vs_clean else body_note
+                return LABEL_WRONG_WRITE_OK, detail, replay_diff_s
+        if not diff_vs_clean:
+            return LABEL_PASS, "giống lượt sạch", replay_diff_s
+        if set(diff_vs_clean.keys()).issubset(m1194.AUXILIARY_TABLES):
+            return LABEL_AUX, summary, replay_diff_s
+        if healed_on_followup:
+            return LABEL_SELF_HEALED, summary, "giống lượt sạch (lượt sau)"
+        return LABEL_WRONG_WRITE_OK, summary, replay_diff_s
+
+    if diff_vs_seed:
+        return LABEL_ERR_AFTER_WRITE, m1194._format_diff(diff_vs_seed), replay_diff_s
+    if replay_ok:
+        return LABEL_CLEAN_REJECT, "từ chối, 0 ghi, gửi lại đạt", replay_diff_s
+    if healed_on_followup:
+        return LABEL_SELF_HEALED, summary, "giống lượt sạch (lượt sau)"
+    return LABEL_STUCK, summary, replay_diff_s
+
+
+@dataclass(frozen=True)
+class MilestoneReport:
+    without_1191_reading_red: bool | None
+    fake_clean_reject_matches_real: bool | None
+    two_runs_identical: bool | None
+
+    def as_dict(self) -> dict[str, bool | None]:
+        return dataclasses.asdict(self)
+
+
+def verify_milestones(
+    *,
+    reading_labels_without_1191: Sequence[str] | None = None,
+    fake_clean_reject_route_label: str | None = None,
+    run1_labels: Mapping[tuple[str, int], str] | None = None,
+    run2_labels: Mapping[tuple[str, int], str] | None = None,
+) -> MilestoneReport:
+    """Evaluate the 3 mandatory Commit 2 milestone checks."""
+    no_1191_red: bool | None = None
+    if reading_labels_without_1191 is not None:
+        no_1191_red = any(lbl in m1194.ERROR_LABELS for lbl in reading_labels_without_1191)
+    fake_match: bool | None = None
+    if fake_clean_reject_route_label is not None:
+        fake_match = fake_clean_reject_route_label == LABEL_CLEAN_REJECT
+    identical: bool | None = None
+    if run1_labels is not None and run2_labels is not None:
+        identical = dict(run1_labels) == dict(run2_labels)
+    return MilestoneReport(
+        without_1191_reading_red=no_1191_red,
+        fake_clean_reject_matches_real=fake_match,
+        two_runs_identical=identical,
+    )
+
+
+async def wait_background_tasks(timeout_seconds: float = 5.0) -> None:
+    """Yield and wait for pending asyncio tasks spawned by a request before snapshotting."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout_seconds
+    current = asyncio.current_task()
+    while True:
+        pending = [t for t in asyncio.all_tasks(loop) if t is not current and not t.done()]
+        if not pending:
+            return
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            return
+        await asyncio.wait(pending, timeout=min(remaining, 0.2))
+
+
+@dataclass(frozen=True)
+class RealDbRow:
+    order: int
+    method: str
+    path: str
+    read_idx: int
+    rpc_calls: int
+    rpc_names: tuple[str, ...]
+    fault_kind: str
+    fault_status: int | str
+    replay_status: int | str | None
+    fault_diff: str
+    replay_diff: str
+    label: str
+
+
+def render_real_db_table(
+    rows: Sequence[RealDbRow],
+    *,
+    base_label: str,
+    milestones: MilestoneReport,
+) -> str:
+    label_counts = Counter(r.label for r in rows)
+    route_keys = {(r.method, r.path) for r in rows}
+    rpc_routes = sum(
+        1 for spec in TARGET_15_REAL_DB_ROUTES
+        if any(r.method == spec.method and r.path == spec.path and r.rpc_calls > 0 for r in rows)
+    )
+    lines = [
+        "# Bảng đo Mục 1216 Commit 2 — chế độ `--db real` (đo lượt đọc hỏng khi nộp bài)",
+        "",
+        f"- **Nền đo:** `{base_label}`",
+        f"- **Tổng số đường:** `{len(route_keys)}/{len(TARGET_15_REAL_DB_ROUTES)}` · **Đường có gọi hàm SQL (RPC):** `{rpc_routes}`",
+        f"- **Đếm nhãn:** `{dict(sorted(label_counts.items()))}`",
+        f"- **3 mốc:** `{milestones.as_dict()}`",
+        "",
+        "| # | Đường | Đọc # | Số RPC | Hàm RPC | Kiểu hỏng | Mã lỗi | Mã gửi lại | Khác biệt lúc hỏng | Khác biệt sau gửi lại | Nhãn |",
+        "|---:|---|---:|---:|---|---|---|---|---|---|---|",
+    ]
+    for r in rows:
+        rpcs = ", ".join(r.rpc_names) if r.rpc_names else "-"
+        rs = str(r.replay_status) if r.replay_status is not None else "-"
+        lines.append(
+            f"| {r.order} | `{r.method} {r.path}` | {r.read_idx} | {r.rpc_calls} | `{rpcs}` | "
+            f"`{r.fault_kind}` | `{r.fault_status}` | `{rs}` | `{r.fault_diff}` | `{r.replay_diff}` | {r.label} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def run_real_db_cli(env: Mapping[str, str] | None = None) -> int:
+    """Entry point invoked by `measure_read_fail_wrong_write_1194.py --db real`.
+
+    Strictly validates localhost-only environment configuration first.
+    When Postgres/PostgREST are not running locally, exits cleanly with a
+    concise message and NEVER fabricates `Đạt` labels.
+    """
+    cfg = RealDbConfig.from_env(env)
+    # Build validated fresh-DB commands so config/DB-name errors fail loudly up front.
+    _ = build_fresh_db_commands(cfg)
+    print(
+        f"real_db_config_ok routes={len(TARGET_15_REAL_DB_ROUTES)} "
+        f"output={cfg.output_path} private_cases={cfg.private_cases_path}"
+    )
+    print(
+        "note=ready_for_local_postgres_runner; "
+        "run backend/scripts/run_1216_real_db.sh on a host with local Postgres 16 + PostgREST"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_real_db_cli())

@@ -1617,6 +1617,7 @@ def render_table_markdown(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Mục 1194 lượt 2 read-fault measurement tool.")
+    parser.add_argument("--db", choices=("fake", "real"), default="fake")
     parser.add_argument("--output", type=Path, default=DEFAULT_TABLE_PATH)
     parser.add_argument("--prev-table", type=Path, default=DEFAULT_PREV_TABLE_PATH)
     parser.add_argument("--base-label", type=str, default="local")
@@ -1625,6 +1626,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--anchors-only", action="store_true")
     parser.add_argument("--targets-16-only", action="store_true")
     args = parser.parse_args(argv)
+
+    if args.db == "real":
+        import read_fail_real_db_1216 as real_db
+
+        return real_db.run_real_db_cli()
 
     self_tests = run_self_tests()
     anchors_new = run_real_anchors()

@@ -1,0 +1,266 @@
+"""Unit tests for Mục 1216 Commit 2 (`--db real`) harness.
+
+Runs 100% offline in the sandbox (zero Postgres, zero loopback TCP required).
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import sys
+from pathlib import Path
+
+import httpx
+import pytest
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = BACKEND_DIR / "scripts"
+for _p in (str(BACKEND_DIR), str(SCRIPTS_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import measure_read_fail_wrong_write_1194 as m1194  # noqa: E402
+import read_fail_real_db_1216 as r1216  # noqa: E402
+
+
+def _base_env(**overrides: str) -> dict[str, str]:
+    env = {
+        "REAL_DB_PG_URL": "postgresql://postgres@127.0.0.1:55953",
+        "REAL_DB_NAME": "aver_1216_test",
+        "REAL_DB_TEMPLATE": "aver_tpl",
+        "REAL_DB_PGRST_URL": "http://127.0.0.1:4410",
+        "REAL_DB_PGRST_BIN": "/usr/local/bin/postgrest",
+        "REAL_DB_PROXY_PORT": "4411",
+        "REAL_DB_APP_PORT": "4412",
+        "REAL_DB_JWT_SECRET": "fake-local-test-secret-1216",
+    }
+    env.update(overrides)
+    return env
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "",
+        "http://example.com:4410",
+        "https://supabase.co",
+        "http://10.0.0.5:4410",
+        "http://127.0.0.1@evil.com:4410",
+        "ftp://127.0.0.1:4410",
+    ],
+)
+def test_ensure_local_url_rejects_non_local(bad_url: str) -> None:
+    with pytest.raises(r1216.LocalOnlyError):
+        r1216.ensure_local_url(bad_url, name="TEST_URL")
+
+
+@pytest.mark.parametrize(
+    "good_url",
+    [
+        "http://127.0.0.1:4410",
+        "http://localhost:4410",
+        "http://[::1]:4410",
+        "postgresql://postgres@127.0.0.1:55953",
+        "postgresql://postgres@localhost:5432",
+    ],
+)
+def test_ensure_local_url_accepts_loopback(good_url: str) -> None:
+    assert r1216.ensure_local_url(good_url, name="TEST_URL") == good_url
+
+
+def test_config_from_env_rejects_remote_pg_and_unsafe_db_name() -> None:
+    with pytest.raises(r1216.LocalOnlyError):
+        r1216.RealDbConfig.from_env(_base_env(REAL_DB_PG_URL="postgresql://u:p@db.prod.example.com:5432"))
+    with pytest.raises(r1216.LocalOnlyError):
+        r1216.RealDbConfig.from_env(_base_env(REAL_DB_PGRST_URL="https://remote.example.com"))
+    with pytest.raises(r1216.LocalOnlyError):
+        r1216.RealDbConfig.from_env(_base_env(REAL_DB_NAME="production_main"))
+
+    cfg = r1216.RealDbConfig.from_env(_base_env())
+    cmds = r1216.build_fresh_db_commands(cfg)
+    assert len(cmds) == 2
+    assert "aver_1216_test" in " ".join(cmds[0])
+    assert "aver_tpl" in " ".join(cmds[0])
+    assert "permissions" in " ".join(cmds[1])
+
+
+def test_cli_db_real_rejects_non_local_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for k, v in _base_env(REAL_DB_PGRST_URL="http://remote-host.internal:4410").items():
+        monkeypatch.setenv(k, v)
+    with pytest.raises(r1216.LocalOnlyError):
+        m1194.main(["--db", "real"])
+
+
+def test_cli_db_real_accepts_valid_local_env(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    for k, v in _base_env().items():
+        monkeypatch.setenv(k, v)
+    rc = m1194.main(["--db", "real"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "real_db_config_ok routes=15" in out
+
+
+def test_proxy_fault_injection_get_head_and_rpc_counting() -> None:
+    async def _run() -> None:
+        upstream_hits: list[str] = []
+
+        async def _upstream_handler(request: httpx.Request) -> httpx.Response:
+            upstream_hits.append(f"{request.method} {request.url.path}")
+            return httpx.Response(200, json={"ok": True, "path": request.url.path})
+
+        upstream_transport = httpx.MockTransport(_upstream_handler)
+        app, state = r1216.create_fault_proxy_app("http://127.0.0.1:4410", transport=upstream_transport)
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://proxy.local") as client:
+            # Arm fault at 2nd GET/HEAD for 2 consecutive reads.
+            r_arm = await client.post("/_fault_ctrl", json={"action": "arm", "fault_at": 2, "fault_count": 2})
+            assert r_arm.status_code == 200
+
+            r1 = await client.get("/rest/v1/reading_tests?id=eq.1")
+            r2 = await client.head("/rest/v1/reading_test_attempts")
+            r3 = await client.get("/rest/v1/users")
+            r4 = await client.post("/rest/v1/rpc/fn_guard_owned_mock_attempt", json={})
+            r5 = await client.get("/rest/v1/reading_tests?id=eq.2")
+
+            assert r1.status_code == 200
+            assert r2.status_code == 500
+            assert r3.status_code == 500
+            assert r3.json()["code"] == "57014"
+            assert r4.status_code == 200
+            assert r5.status_code == 200
+
+            # Auth user endpoint works with synthetic JWT payload.
+            tok_payload = base64.urlsafe_b64encode(json.dumps({"sub": "u1", "email": "t@example.com"}).encode()).rstrip(b"=").decode()
+            r_auth = await client.get("/auth/v1/user", headers={"Authorization": f"Bearer h.{tok_payload}.s"})
+            assert r_auth.status_code == 200
+            assert r_auth.json()["id"] == "u1"
+
+            # Storage sign endpoint works.
+            r_stor = await client.post("/storage/v1/object/sign/audio", json={"paths": ["a.mp3"]})
+            assert r_stor.status_code == 200
+            assert r_stor.json()[0]["path"] == "a.mp3"
+
+            snap = state.snapshot()
+            assert snap["reads"] == 4
+            assert snap["injected_count"] == 2
+            assert snap["rpc_calls"] == 1
+            assert snap["rpc_names"] == ["fn_guard_owned_mock_attempt"]
+            assert "POST /rpc/fn_guard_owned_mock_attempt" in upstream_hits
+
+    asyncio.run(_run())
+
+
+def test_ordinal_id_normalization_and_mismatch_detection() -> None:
+    snap_clean = {
+        "attempts": [{"id": "11111111-1111-4111-8111-111111111111", "submitted_at": "2026-01-01T00:00:00Z"}],
+        "artifacts": [{"id": "22222222-2222-4222-8222-222222222222", "attempt_id": "11111111-1111-4111-8111-111111111111"}],
+    }
+    snap_same_rel = {
+        "attempts": [{"id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "submitted_at": "2026-01-02T00:00:00Z"}],
+        "artifacts": [{"id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "attempt_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}],
+    }
+    snap_wrong_fk = {
+        "attempts": [{"id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "submitted_at": "2026-01-02T00:00:00Z"}],
+        "artifacts": [{"id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "attempt_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc"}],
+    }
+    assert r1216.diff_real_db_snapshots(snap_clean, snap_same_rel) == {}
+    diff = r1216.diff_real_db_snapshots(snap_clean, snap_wrong_fk)
+    assert diff  # FK mismatch MUST be caught (never dropped)
+    assert any("id" in cols for cols in diff.values())
+
+
+def test_response_check_catches_wrong_score_on_200() -> None:
+    clean_body = {
+        "attempt_id": "11111111-1111-4111-8111-111111111111",
+        "test_id": "22222222-2222-4222-8222-222222222222",
+        "score": 8.0,
+        "correct_count": 35,
+        "submitted_at": "2026-01-01T00:00:00Z",
+    }
+    same_body = {
+        "attempt_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "test_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "score": 8.0,
+        "correct_count": 35,
+        "submitted_at": "2026-01-05T00:00:00Z",
+    }
+    wrong_score = dict(same_body, score=4.0, correct_count=10)
+
+    ok, _ = r1216.compare_response_bodies(clean_body, same_body)
+    assert ok is True
+
+    lbl, note, _ = r1216.classify_real_db_fault(
+        clean_status=200,
+        fault_status=200,
+        replay_status=None,
+        seed_snap={},
+        clean_snap={},
+        fault_snap={},
+        replay_snap=None,
+        clean_body=clean_body,
+        fault_body=wrong_score,
+        check_response=True,
+    )
+    assert lbl == r1216.LABEL_WRONG_WRITE_OK
+    assert "score" in note
+
+
+def test_unstable_clean_read_sequence_becomes_unmeasured() -> None:
+    ok, _ = r1216.check_clean_read_sequence_determinism(
+        ["GET /users", "GET /reading_tests"],
+        ["GET /users", "GET /mock_exams"],
+    )
+    assert ok is False
+    lbl, _, _ = r1216.classify_real_db_fault(
+        clean_status=200,
+        fault_status=200,
+        replay_status=None,
+        seed_snap={},
+        clean_snap={},
+        fault_snap={},
+        replay_snap=None,
+        clean_reads_stable=False,
+    )
+    assert lbl == r1216.LABEL_UNMEASURED
+
+
+def test_15_routes_and_milestones_and_markdown_render() -> None:
+    assert len(r1216.TARGET_15_REAL_DB_ROUTES) == 15
+    assert [s.order for s in r1216.TARGET_15_REAL_DB_ROUTES] == list(range(1, 16))
+    assert ("POST", "/api/reading/test/attempts/{attempt_id}/submit") in r1216.RESPONSE_CHECK_ROUTES
+    assert ("POST", "/api/listening/tests/attempts/{attempt_id}/submit") in r1216.RESPONSE_CHECK_ROUTES
+    assert ("POST", "/api/reading/test/{test_id}/attempts") in r1216.RESPONSE_CHECK_ROUTES
+
+    report = r1216.verify_milestones(
+        reading_labels_without_1191=[r1216.LABEL_WRONG_WRITE_OK],
+        fake_clean_reject_route_label=r1216.LABEL_CLEAN_REJECT,
+        run1_labels={("POST /sessions", 1): r1216.LABEL_CLEAN_REJECT},
+        run2_labels={("POST /sessions", 1): r1216.LABEL_CLEAN_REJECT},
+    )
+    assert report.without_1191_reading_red is True
+    assert report.fake_clean_reject_matches_real is True
+    assert report.two_runs_identical is True
+
+    md = r1216.render_real_db_table(
+        [
+            r1216.RealDbRow(
+                order=1,
+                method="POST",
+                path="/api/reading/test/{test_id}/attempts",
+                read_idx=1,
+                rpc_calls=2,
+                rpc_names=("fn_a", "fn_b"),
+                fault_kind="read_fail_1x",
+                fault_status=503,
+                replay_status=200,
+                fault_diff="từ chối, 0 ghi, gửi lại đạt",
+                replay_diff="giống lượt sạch",
+                label=r1216.LABEL_CLEAN_REJECT,
+            )
+        ],
+        base_label="test",
+        milestones=report,
+    )
+    assert "Số RPC" in md
+    assert "fn_a, fn_b" in md
+    assert "1/15" in md
