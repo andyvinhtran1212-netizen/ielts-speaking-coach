@@ -71,7 +71,7 @@ beforeEach(() => {
     configurable: true,
     value: {
       get: vi.fn(get), getWith: vi.fn(get),
-      post: vi.fn(async (path: string, body: any) => {
+      postWith: vi.fn(async (path: string, body: any) => {
         writes.push({ path, body });
         const value = await reply(path, body);
         if (value instanceof Error) throw value;
