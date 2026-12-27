@@ -56,6 +56,11 @@ async function learnerReadingAllowed(lp) {
   return { onReading: url.includes('/reading'), active: Boolean(me?.is_active) };
 }
 
+/** Quyền thi Full Test (Speaking) như trang học viên nhận: chỉ mã đang dùng mới cho. */
+async function quyenFullTest() {
+  return (await api('GET', '/api/student/permissions', undefined, 1)).speaking_practice_full;
+}
+
 async function studentRow(sp, studentCode) {
   const tr = sp.locator('tbody tr', { hasText: studentCode });
   return (await tr.count()) ? tr.first() : null;
@@ -81,10 +86,15 @@ async function main() {
       throw new Error(`Không tìm thấy students.id=${s.studentId}`);
     }
 
-    // Bước 0: Tạo mã kèm gán quyền rõ ràng (`reading`, `listening`) qua bước chuẩn bị, kiểm HV vào được `/reading`.
+    // Bước 0: Thu hồi mã cũ của em rồi tạo mã kèm gán `practice_full`; quyền chỉ có thể đến từ mã mới.
+    const maCu = sql(`select c.id||'|'||c.code from access_codes c join user_code_assignments a on a.code_id=c.id where a.user_id='${s.userId}' and a.is_active and not c.is_revoked`).split('\n').filter(Boolean);
+    for (const [id, ma] of maCu.map((x) => x.split('|'))) await api('POST', `/admin/access-codes/${id}/revoke-used`, { confirm_code: ma, reason: 'Thu mã cũ trước khi cấp mã mới' }, 900);
+    const truoc = await quyenFullTest();
+    await learner.dong(null, '0 quyền Full Test sau khi thu mã cũ', `quyen=${truoc}`, 'quyen=false', truoc === false);
+
     const issued = await api('POST', '/admin/access-codes/generate-and-assign', {
       user_id: s.userId,
-      permissions: ['reading', 'listening'],
+      permissions: ['practice_full'],
     }, 900);
     const codeStr = issued.code;
     const codeRow = row(
@@ -99,12 +109,14 @@ async function main() {
     );
 
     const beforeRemove = await learnerReadingAllowed(lp);
+    const coLop0 = (await api('GET', '/api/class/me', undefined, 1)).has_class;
+    const quyen0 = await quyenFullTest();
     await learner.dong(
       lp,
       '0b học viên vào được /reading trước khi gỡ lớp',
-      `onReading=${beforeRemove.onReading}, active=${beforeRemove.active}`,
-      'vào được /reading và tài khoản còn hoạt động',
-      beforeRemove.onReading && beforeRemove.active,
+      `onReading=${beforeRemove.onReading}, active=${beforeRemove.active}, quyen=${quyen0}, coLop=${coLop0}`,
+      'vào được /reading, tài khoản còn hoạt động, quyen=true, coLop=true',
+      beforeRemove.onReading && beforeRemove.active && quyen0 === true && coLop0 === true,
     );
 
     // Bước 1: Gỡ em khỏi lớp → `student_cohort_memberships.is_active=false` nhưng còn quyền vào `/reading`.
@@ -119,12 +131,14 @@ async function main() {
     );
 
     const afterRemove = await learnerReadingAllowed(lp);
+    const coLop1 = (await api('GET', '/api/class/me', undefined, 1)).has_class;
+    const quyen1 = await quyenFullTest();
     await learner.dong(
       lp,
       '1b học viên vẫn vào được /reading sau khi gỡ lớp',
-      `onReading=${afterRemove.onReading}, active=${afterRemove.active}`,
-      'hết lớp nhưng vẫn còn quyền vào /reading',
-      afterRemove.onReading && afterRemove.active,
+      `onReading=${afterRemove.onReading}, active=${afterRemove.active}, quyen=${quyen1}, coLop=${coLop1}`,
+      'hết lớp nhưng vẫn vào được /reading, quyen=true, coLop=false',
+      afterRemove.onReading && afterRemove.active && quyen1 === true && coLop1 === false,
     );
 
     // Bước 2: Nhân viên BẤM LƯU TRỮ TRÊN MÀN `/admin/students` (LOI=mat-luu-tru chặn DELETE này).
@@ -133,7 +147,7 @@ async function main() {
     const rowBefore = await studentRow(sp, meta.student_code);
     if (!rowBefore) throw new Error(`Không thấy dòng học viên ${meta.student_code} ở /admin/students`);
 
-    await rowBefore.getByRole('button', { name: 'Lưu trữ', exact: true }).click();
+    await rowBefore.getByRole('button', { name: /^Lưu trữ / }).click();
     const archDlg = sp.getByRole('dialog');
     await archDlg.waitFor({ state: 'visible', timeout: 10000 });
     await archDlg.getByRole('button', { name: 'Lưu trữ', exact: true }).click();
@@ -165,7 +179,7 @@ async function main() {
     if (afterArchDb?.archived !== true) throw { xong: true };
 
     // Bước 3: Nhân viên BẤM KHÔI PHỤC TRÊN MÀN `/admin/students` (trong bảng Đã lưu trữ).
-    await archivedRow.getByRole('button', { name: 'Khôi phục', exact: true }).click();
+    await archivedRow.getByRole('button', { name: /^Khôi phục / }).click();
     const resDlg = sp.getByRole('dialog');
     await resDlg.waitFor({ state: 'visible', timeout: 10000 });
     await resDlg.getByRole('button', { name: 'Khôi phục', exact: true }).click();

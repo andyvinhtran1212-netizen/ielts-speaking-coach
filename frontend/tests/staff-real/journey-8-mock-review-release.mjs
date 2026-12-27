@@ -1,5 +1,5 @@
 // Mục 1212 · D-1578 (STAFF-JOURNEYS-REAL-1) — Hành trình #8:
-//   Nhận bài duyệt → chấm & chốt band → công bố kết quả mock → học viên xem đúng overall.
+//   Nhận bài duyệt → chấm & chốt band → công bố kết quả mock → học viên xem đúng từng band.
 //   Đã đối chiếu mã thật:
 //     - `gieo.py`: `g['mock']['GIA-MOCK-TL']` là kỳ thi sequential đã publish (tách khỏi `GIA-MOCK-GT` của J7).
 //     - `backend/routers/admin_mock_reviews.py`:
@@ -12,7 +12,7 @@
 //     - `frontend/app/(authed-admin)/(mock-reviews)/admin/mock-reviews/admin-mock-reviews.tsx`:
 //         query param `mock_exam_id`; nút `Nhận bài để chấm`, `Lưu & chốt band`, `Trả kết quả`, dialog `Xác nhận công bố`.
 //     - `frontend/app/(authed-mock-result)/tests/mock/result/mock-result-page-v2.tsx`:
-//         trước công bố: `Đang chờ giám khảo duyệt`, không có `[data-testid="overall"]`; sau công bố: `[data-testid="overall"]`.
+//         trước công bố: `Đang chờ giám khảo duyệt`, không có `[data-testid="overall"]`; sau công bố: từng band ở `li[data-skill]`.
 //   Mọi thao tác nhân viên đều BẤM trên màn `/admin/mock-reviews` (không gọi `api()` thay nhân viên).
 //   Không `.catch(() => null)` / `.catch(() => {})` quanh lời gọi máy chủ.
 //   Lỗi gài trúng thao tác chính: LOI=mat-cong-bo-mock (chặn POST /admin/mock-reviews/{id}/release → đỏ ở dòng so sánh 3a/3b).
@@ -24,6 +24,9 @@ const API_PORT = process.env.API_PORT || '8100';
 const EXAM_CODE = 'GIA-MOCK-TL';
 const LEARNER_NAME = 'Học viên 1';
 const SAMPLE_ESSAY = 'This invented essay describes the paper town of Venlow in detail. Many residents believe calm streets help people think clearly and work together every single day. Others prefer busy cities with larger schools and faster trains. In my opinion, a balanced town with quiet parks and reliable public transport offers the best quality of life for families and young learners alike.';
+
+// Đủ dài để tự vào hàng chấm; bài quá ngắn không được chấm nên không có nhận xét để duyệt.
+const BAI_VIET = Array(5).fill(SAMPLE_ESSAY).join('\n\n');
 
 export function resolveJourney8Seed(seedData = gieo) {
   const examId = seedData?.mock?.[EXAM_CODE];
@@ -72,27 +75,29 @@ async function prepareSittingWithReview(s) {
   const sittingId = sit0.id;
 
   await api('POST', `/admin/mock-exams/${s.examId}/advance`, { from_section: 'not_started' }, 900);
-  await api('POST', `/api/mock-exams/sittings/${sittingId}/sections/listening/submit`, {}, 1);
   await api('POST', `/admin/mock-exams/${s.examId}/collect?from_section=listening`, {}, 900);
   const sweptL = await den(() => dbExam(s.examId)?.collection_sweep_completed_section === 'listening', 40000);
   if (!sweptL) throw new Error('Chưa hoàn tất sweep Listening của GIA-MOCK-TL');
 
   await api('POST', `/admin/mock-exams/${s.examId}/advance`, { from_section: 'listening' }, 900);
-  await api('POST', `/api/mock-exams/sittings/${sittingId}/sections/reading/submit`, {}, 1);
   await api('POST', `/admin/mock-exams/${s.examId}/collect?from_section=reading`, {}, 900);
   const sweptR = await den(() => dbExam(s.examId)?.collection_sweep_completed_section === 'reading', 40000);
   if (!sweptR) throw new Error('Chưa hoàn tất sweep Reading của GIA-MOCK-TL');
 
   await api('POST', `/admin/mock-exams/${s.examId}/advance`, { from_section: 'reading' }, 900);
+  // Máy chủ không nhận nộp sớm; bài chữ chỉ vào được trong lúc giám thị đang thu, đúng như phòng thi gửi.
+  await api('POST', `/admin/mock-exams/${s.examId}/collect?from_section=writing`, {}, 900);
   await api('POST', `/api/mock-exams/sittings/${sittingId}/sections/writing/submit`, {
-    task1_text: SAMPLE_ESSAY,
-    task2_text: SAMPLE_ESSAY,
+    task1_text: BAI_VIET,
+    task2_text: BAI_VIET,
   }, 1);
 
   const rev = await den(() => dbReview(sittingId), 30000);
   if (!rev?.id) throw new Error('Không tạo được mock_exam_reviews sau khi nộp đủ L/R/W');
 
-  const sitFull = dbSitting(s.examId, s.userId);
+  // Bài đủ dài tự vào hàng chấm sau khi thu (người chấm trong khung là giả).
+  const sitFull = await den(() => { const x = dbSitting(s.examId, s.userId); return x?.essay_task1_id && x?.essay_task2_id ? x : null; }, 20000);
+  if (!sitFull) throw new Error('Chưa có đủ hai bài viết của lượt thi');
   if (sitFull?.essay_task1_id) await duyetBai(sitFull.essay_task1_id);
   if (sitFull?.essay_task2_id) await duyetBai(sitFull.essay_task2_id);
 
@@ -112,8 +117,13 @@ async function openStudentReview(sp, examId) {
 
 async function detailStatusText(sp) {
   const el = sp.locator('.mrr-detail-head .mrr-status');
-  return (await el.count()) ? (await el.first().innerText()).replace(/\s+/g, ' ').trim() : '';
+  return (await el.count()) ? ((await el.first().textContent()) || '').replace(/\s+/g, ' ').trim() : ''; // textContent: CSS vẽ nhãn này bằng chữ hoa
 }
+
+// Kỳ thi mẫu chỉ có Listening, Reading, Writing. Trang học viên chỉ vẽ Overall khi đủ bốn kỹ năng (G02-T05),
+// nên hành trình so từng band em thấy với band vừa chốt, và Overall phải vắng.
+const OVERALL = '[data-testid="overall"]';
+const bandEmThay = async (lp) => Object.fromEntries(await lp.locator('li[data-skill]').evaluateAll((els) => els.map((el) => [el.dataset.skill, Number(el.innerText.match(/Band\s*([\d.]+)/)?.[1])])));
 
 async function main() {
   const s = resolveJourney8Seed(gieo);
@@ -151,14 +161,15 @@ async function main() {
       const t = await chu(lp, 'main').catch(() => '');
       return /Đang chờ giám khảo duyệt/i.test(t);
     }, 20000);
-    const overallCount0 = await lp.locator('[data-testid="overall"]').count();
+    const overallCount0 = await lp.locator(OVERALL).count();
+    const band0 = Object.keys(await bandEmThay(lp)).length;
     const learnerText0 = await chu(lp, 'main');
     await learner.dong(
       lp,
       '0b màn học viên khoá điểm trước công bố',
-      `overallEl=${overallCount0}, text=${learnerText0.slice(0, 120)}`,
-      'chờ giám khảo duyệt và không thấy overall',
-      overallCount0 === 0 && /Đang chờ giám khảo duyệt/i.test(learnerText0),
+      `overallEl=${overallCount0}, soBand=${band0}, text=${learnerText0.slice(0, 120)}`,
+      'chờ giám khảo duyệt và không thấy band nào',
+      overallCount0 === 0 && band0 === 0 && /Đang chờ giám khảo duyệt/i.test(learnerText0),
     );
 
     // Bước 1: Nhân viên mở /admin/mock-reviews và BẤM "Nhận bài để chấm".
@@ -178,7 +189,7 @@ async function main() {
     const targetBands = { Listening: '6.5', Reading: '7', Writing: '6.5', Speaking: '6.5' };
     for (let i = 0; i < bandCount; i += 1) {
       const lbl = bandGrid.nth(i);
-      const name = (await lbl.locator('span').first().innerText()).trim();
+      const name = ((await lbl.locator('span').first().textContent()) || '').trim();
       if (targetBands[name]) {
         await lbl.locator('input[type="number"]').fill(targetBands[name]);
       }
@@ -193,9 +204,9 @@ async function main() {
     await staff.dong(
       null,
       '2b DB mock_exam_reviews sau chốt band',
-      `status=${r2?.status}, overall=${dbOverall2}`,
-      'status=reviewed và có final_bands.overall',
-      r2?.status === 'reviewed' && typeof dbOverall2 === 'number',
+      `status=${r2?.status}, bands=${JSON.stringify(r2?.final_bands)}`,
+      'status=reviewed, L 6.5, R 7, W 6.5, overall 6.5',
+      r2?.status === 'reviewed' && dbOverall2 === 6.5 && r2.final_bands.listening === 6.5 && r2.final_bands.reading === 7 && r2.final_bands.writing === 6.5,
     );
     if (r2?.status !== 'reviewed' || typeof dbOverall2 !== 'number') throw { xong: true };
 
@@ -214,7 +225,8 @@ async function main() {
     const dlg = sp.getByRole('dialog');
     await dlg.waitFor({ state: 'visible', timeout: 10000 });
     await dlg.getByRole('button', { name: 'Xác nhận công bố', exact: true }).click();
-    await den(async () => (await sp.locator('.mrr-alert').count()) > 0, 15000);
+    // Xong thì hộp đóng; không xác nhận được thì hộp còn mở và có câu báo lỗi. Đừng chỉ chờ .mrr-alert: câu của bước 2 còn đó.
+    await den(async () => !(await dlg.isVisible()) || (await sp.locator('.mrr-alert.is-error').count()) > 0, 15000);
     await cho(400);
 
     const st3 = await detailStatusText(sp);
@@ -255,15 +267,16 @@ async function main() {
     );
 
     await lp.goto(`${B}/tests/mock/result?sitting=${encodeURIComponent(sittingId)}`);
-    await den(async () => (await lp.locator('[data-testid="overall"]').count()) > 0, 20000);
-    const uiOverall = (await lp.locator('[data-testid="overall"]').first().innerText()).trim();
-    const expectedUi = Number(dbOverall2).toFixed(1);
+    await den(async () => (await lp.locator('li[data-skill]').count()) === 3, 20000);
+    const thay = await bandEmThay(lp);
+    const chot = r2.final_bands;
+    const soOverall = await lp.locator(OVERALL).count();
     await learner.dong(
       lp,
-      '3e màn học viên thấy đúng overall sau công bố',
-      `ui_overall=${uiOverall}`,
-      `overall=${expectedUi}`,
-      uiOverall === expectedUi,
+      '3e màn học viên thấy đúng từng band vừa chốt',
+      `L=${thay.listening}, R=${thay.reading}, W=${thay.writing}, overallEl=${soOverall}`,
+      `L=${chot.listening}, R=${chot.reading}, W=${chot.writing}, overallEl=0`,
+      ['listening', 'reading', 'writing'].every((k) => thay[k] === chot[k]) && soOverall === 0,
     );
   } catch (e) {
     await staff.loi(sp || lp, e);

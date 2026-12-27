@@ -56,17 +56,33 @@ async function waitLiveLoaded(sp, examCode) {
   await cho(300);
 }
 
+/** So không phân biệt hoa thường: CSS của khung admin vẽ nhãn bằng chữ hoa và innerText trả đúng chữ đã vẽ. */
+const coChu = (t, m) => t.toLocaleLowerCase('vi').includes(m.toLocaleLowerCase('vi'));
+
 async function identityText(sp) {
   const top = sp.locator('.mlv-identity-top');
   return (await top.count()) ? (await top.first().innerText()).replace(/\s+/g, ' ') : '';
 }
 
-async function stripItemState(lp, section) {
-  const item = lp.locator(`[data-mock-section-strip] li[data-section="${section}"]`);
-  if (!(await item.count())) return { exists: false, current: false, text: '' };
-  const current = (await item.first().getAttribute('aria-current')) === 'step';
-  const text = (await item.first().innerText()).replace(/\s+/g, ' ');
-  return { exists: true, current, text };
+/**
+ * Phần thi mà học viên đang thấy, ở cả hai phòng: phòng mới có [data-mock-section] và dải các phần;
+ * phòng cũ (đang bật mặc định, khung chạy phòng này) có .me-section-label và khung đề.
+ */
+async function phanDangThay(lp) {
+  const moi = lp.locator('[data-mock-section]');
+  if (await moi.count()) {
+    const buoc = lp.locator('[data-mock-section-strip] li[aria-current="step"]');
+    return (await buoc.count()) ? await buoc.first().getAttribute('data-section') : '';
+  }
+  const nhan = lp.locator('.me-section-label');
+  if (!(await nhan.count()) || !(await lp.locator('.me-panels iframe').count())) return '';
+  const t = (await nhan.first().innerText()).toLowerCase();
+  return ['listening', 'reading', 'writing'].find((x) => t.includes(x)) || '';
+}
+
+/** Đề đã vẽ xong trong khung: thu bài khi em còn đang tải đề là một ca khác, không phải hành trình này. */
+async function deDaHien(lp) {
+  return Boolean(await den(async () => (await lp.frameLocator('iframe').first().getByText(/Questions? 1\b/i).count()) > 0, 25000));
 }
 
 async function main() {
@@ -85,7 +101,12 @@ async function main() {
   const learner = await duong(b, 'learner1-j7', {
     hv: 1,
     kho: KHO,
-    cho: [[/\/api\/account\/deletion-request$/, 503, 'khung không nối DB trực tiếp']],
+    cho: [
+      [/\/api\/account\/deletion-request$/, 503, 'khung không nối DB trực tiếp'],
+      // Máy làm bài hỏi đề trước khi có lượt; máy chủ đáp admission_required rồi trang mới xin lượt.
+      [/\/api\/listening\/tests\/[0-9a-f-]+\?sitting_id=/, 409, 'admission_required, trang xin lượt ngay sau đó'],
+      [/\/api\/reading\/test\/MOCK-[^/]+\/boot\?sitting_id=/, 409, 'admission_required, trang xin lượt ngay sau đó'],
+    ],
   });
   let sp;
   let lp;
@@ -111,19 +132,19 @@ async function main() {
       '0b màn phòng thi live ban đầu',
       id0.slice(0, 140),
       `chứa ${s.examCode}, Phòng đã đóng, Chưa bắt đầu`,
-      id0.includes(s.examCode) && id0.includes('Phòng đã đóng') && id0.includes('Chưa bắt đầu'),
+      coChu(id0, s.examCode) && coChu(id0, 'Phòng đã đóng') && coChu(id0, 'Chưa bắt đầu'),
     );
 
     // Bước 1: Nhân viên BẤM "Mở kỳ" trên màn /admin/mock-live.
     await sp.locator('.mlv-actions').getByRole('button', { name: 'Mở kỳ', exact: true }).click();
-    await den(async () => (await identityText(sp)).includes('Phòng đang mở'), 15000);
+    await den(async () => coChu(await identityText(sp), 'Phòng đang mở'), 15000);
     const id1 = await identityText(sp);
     await staff.dong(
       sp,
       '1a màn nhân viên sau bấm Mở kỳ',
       id1.slice(0, 140),
       'có Phòng đang mở',
-      id1.includes('Phòng đang mở'),
+      coChu(id1, 'Phòng đang mở'),
     );
 
     const e1 = dbExam(s.examId);
@@ -154,14 +175,14 @@ async function main() {
 
     // Bước 2: Nhân viên BẤM "Bắt đầu · mở Listening" trên màn /admin/mock-live.
     await sp.locator('.mlv-actions').getByRole('button', { name: 'Bắt đầu · mở Listening', exact: true }).click();
-    await den(async () => (await identityText(sp)).includes('Listening'), 15000);
+    await den(async () => coChu(await identityText(sp), 'Listening'), 15000);
     const id2 = await identityText(sp);
     await staff.dong(
       sp,
       '2a màn nhân viên sau bấm Bắt đầu Listening',
       id2.slice(0, 140),
       'có Listening',
-      id2.includes('Listening'),
+      coChu(id2, 'Listening'),
     );
 
     const e2 = dbExam(s.examId);
@@ -174,19 +195,10 @@ async function main() {
     );
     if (e2?.active_section !== 'listening') throw { xong: true };
 
-    const learnerInListening = await den(async () => {
-      const sec = await lp.locator('[data-mock-section="listening"]').count();
-      const item = await stripItemState(lp, 'listening');
-      return sec > 0 && item.current;
-    }, 25000);
-    const lisItem2 = await stripItemState(lp, 'listening');
-    await learner.dong(
-      lp,
-      '2c màn học viên chuyển sang Listening',
-      `inListening=${Boolean(learnerInListening)}, strip=${lisItem2.text}`,
-      'đang ở phần Listening và strip đánh dấu hiện hành',
-      Boolean(learnerInListening) && lisItem2.current,
-    );
+    await den(async () => (await phanDangThay(lp)) === 'listening', 25000);
+    const learnerInListening = await phanDangThay(lp);
+    const deListening = await deDaHien(lp);
+    await learner.dong(lp, '2c màn học viên chuyển sang Listening', `phan=${learnerInListening}, deDaHien=${deListening}`, 'phan=listening, deDaHien=true', learnerInListening === 'listening' && deListening);
 
     // Bước 3 (thao tác chính): Nhân viên BẤM "Thu bài (...)" trên màn /admin/mock-live.
     // LOI=mat-thu-phan chặn POST /admin/mock-exams/{exam_id}/collect và trả 202 giả.
@@ -240,13 +252,13 @@ async function main() {
       const t = await chu(lp, '[data-mock-exam-room]').catch(() => '');
       return /Waiting for the invigilator to open the next|Đang chờ giám thị mở phần tiếp theo/i.test(t);
     }, 25000);
-    const lisItem3 = await stripItemState(lp, 'listening');
+    const cau3 = await chu(lp, '[data-mock-exam-room]');
     await learner.dong(
       lp,
       '3d màn học viên sau khi thu Listening',
-      `waitingNext=${Boolean(learnerWaitingNext)}, strip=${lisItem3.text}`,
+      `waitingNext=${Boolean(learnerWaitingNext)}, text=${cau3.slice(0, 120)}`,
       'chờ giám thị mở phần tiếp theo và Listening đã nộp',
-      Boolean(learnerWaitingNext) && /Submitted/.test(lisItem3.text),
+      Boolean(learnerWaitingNext) && /Section submitted|Đã nộp phần thi/i.test(cau3),
     );
 
     await sp.reload();
@@ -263,14 +275,14 @@ async function main() {
 
     // Bước 4: Nhân viên BẤM "Mở Reading →" trên màn /admin/mock-live.
     await openReadingBtn.click();
-    await den(async () => (await identityText(sp)).includes('Reading'), 15000);
+    await den(async () => coChu(await identityText(sp), 'Reading'), 15000);
     const id4 = await identityText(sp);
     await staff.dong(
       sp,
       '4a màn nhân viên sau bấm Mở Reading',
       id4.slice(0, 140),
       'có Reading',
-      id4.includes('Reading'),
+      coChu(id4, 'Reading'),
     );
 
     const e4 = dbExam(s.examId);
@@ -291,22 +303,13 @@ async function main() {
       '4c màn nhân viên sau tải lại ở Reading',
       id4Reload.slice(0, 140),
       'có Reading',
-      id4Reload.includes('Reading'),
+      coChu(id4Reload, 'Reading'),
     );
 
-    const learnerInReading = await den(async () => {
-      const sec = await lp.locator('[data-mock-section="reading"]').count();
-      const item = await stripItemState(lp, 'reading');
-      return sec > 0 && item.current;
-    }, 25000);
-    const readItem4 = await stripItemState(lp, 'reading');
-    await learner.dong(
-      lp,
-      '4d màn học viên đổi sang Reading',
-      `inReading=${Boolean(learnerInReading)}, strip=${readItem4.text}`,
-      'phòng thi của em đã chuyển sang Reading',
-      Boolean(learnerInReading) && readItem4.current,
-    );
+    await den(async () => (await phanDangThay(lp)) === 'reading', 25000);
+    const learnerInReading = await phanDangThay(lp);
+    const deReading = await deDaHien(lp);
+    await learner.dong(lp, '4d màn học viên đổi sang Reading', `phan=${learnerInReading}, deDaHien=${deReading}`, 'phan=reading, deDaHien=true', learnerInReading === 'reading' && deReading);
   } catch (e) {
     await staff.loi(sp || lp, e);
   } finally {
