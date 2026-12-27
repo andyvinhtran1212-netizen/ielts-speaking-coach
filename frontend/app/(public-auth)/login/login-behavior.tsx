@@ -26,6 +26,7 @@ import { loginNotice, takeDisplaced, type DisplacedMemo } from '@/lib/auth/sessi
 import { formatVnDateTime } from '@/lib/profile-v2-model.mjs';
 import { LOGIN_NEXT_STORAGE_KEY, resolveLoginNext, sanitizeLearnerNext } from '@/lib/safe-next.mjs';
 import { liveHref } from '@/components/ui/shell/learner-sections';
+import { fetchCourseForViewer } from '@/lib/commerce-client';
 import { coursesHref } from '@/lib/public-commerce.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { isInAppBrowser } from '@/lib/in-app-browser.mjs';
@@ -301,17 +302,10 @@ export function LoginBehavior({
     setDisplaced(displacedMemo.current);
     const courseSlug = enrollCourseSlug(initialNext);
     if (courseSlug) {
-      const loadCourseTitle = async () => {
-        const ready = await whenGlobalReady(() => Boolean(window.api?.base), 'window.api (login course)');
-        if (!ready || disposed) return;
-        try {
-          const response = await fetch(`${window.api.base}/api/courses/${encodeURIComponent(courseSlug)}`);
-          const payload = response.ok ? await response.json() : null;
-          const title = typeof payload?.title === 'string' && payload.title.trim() ? payload.title.trim() : null;
-          if (!disposed && title) setEnrollCourseTitle(title);
-        } catch { /* course title is non-critical context */ }
-      };
-      void loadCourseTitle();
+      // The course title is context only: without it the banner keeps its general words.
+      void fetchCourseForViewer(courseSlug).then((course) => {
+        if (!disposed) setEnrollCourseTitle(course.title.trim() || null);
+      }).catch(() => {});
     }
     if (!bootPromise) bootPromise = bootstrap();
     const pendingBoot = bootPromise;

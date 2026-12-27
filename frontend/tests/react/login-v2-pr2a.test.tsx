@@ -4,6 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LoginBehavior } from '@/app/(public-auth)/login/login-behavior';
 import { IN_APP_UAS } from '../fixtures/in-app-user-agents.mjs';
 
+const COURSE = {
+  slug: 'writing-for-ielts', title: 'Khoá Writing for IELTS', status: 'open', short_title: null, summary: null,
+  credits_expire_note: null, level_from: null, level_to: null, expected_open_on: null, tuition_vnd: null,
+  access_days: null, credit_valid_days: null, credit_carry_percent: null, credit_carry_valid_days: null,
+  lesson_count: null, ai_credits: 0, author: null, features: [], course_code: null, faq: null, chapters: null,
+  viewer: { state: 'guest', days_left: null, can_renew: false, open_order_code: null },
+};
 const fetchMock = vi.fn();
 const replace = vi.fn();
 const getSession = vi.fn();
@@ -104,17 +111,27 @@ describe('LOGIN-UI-V2 PR 2a (#277, #511, D-598)', () => {
 
   it('shows course enrollment context when next is /courses/<slug>/enroll', async () => {
     window.history.replaceState(null, '', '/login?next=%2Fcourses%2Fwriting-for-ielts%2Fenroll');
-    fetchMock.mockImplementation(async (url: string) => {
-      if (url.endsWith('/api/courses/writing-for-ielts')) {
-        return new Response(JSON.stringify({ title: 'Khoá Writing for IELTS' }), { status: 200 });
-      }
-      return new Response('{}', { status: 200 });
-    });
+    const getWith = vi.fn(async () => COURSE);
+    Object.assign(window.api, { getWith });
 
     render(<LoginBehavior googleIcon={null} />);
     const banner = await screen.findByTestId('login-enroll-context');
     expect(await within(banner).findByText('Bạn đang đăng ký Khoá Writing for IELTS')).toBeTruthy();
     expect(within(banner).getByText(/Xong sẽ quay về đúng đơn đăng ký\./)).toBeTruthy();
+    // The shared transport: request id and session checks, and a stale session never sends the login page to itself.
+    expect(getWith).toHaveBeenCalledExactlyOnceWith('/api/courses/writing-for-ielts', undefined, { noRedirect: true });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps the general words when the course cannot be read', async () => {
+    window.history.replaceState(null, '', '/login?next=%2Fcourses%2Fwriting-for-ielts%2Fenroll');
+    const getWith = vi.fn(async () => { throw new Error('HTTP 500'); });
+    Object.assign(window.api, { getWith });
+    render(<LoginBehavior googleIcon={null} />);
+    await screen.findByRole('button', { name: 'Đăng nhập bằng Google' });
+    await waitFor(() => expect(getWith).toHaveBeenCalledTimes(1));
+    expect(within(screen.getByTestId('login-enroll-context')).getByText('Bạn đang đăng ký khoá học')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('shows closed guidance, strips URL, and hides primary Google button on ?error=access_denied', async () => {

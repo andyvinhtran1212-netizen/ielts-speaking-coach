@@ -150,7 +150,35 @@ check('mobile giữ form trong viewport và ẩn liên kết Khoá học trên t
     return document.documentElement.scrollWidth <= innerWidth
       && (!coursesLink || getComputedStyle(coursesLink).display === 'none');
   }));
+const layout = [];
+for (const width of [1280, 390]) {
+  await signedOut.page.setViewportSize({ width, height: 844 });
+  layout.push(await signedOut.page.evaluate(() => {
+    const box = (element) => element.getBoundingClientRect();
+    const heading = document.querySelector('main h1');
+    const footer = document.querySelector('footer');
+    return {
+      robots: document.querySelector('meta[name="robots"]')?.content ?? '',
+      heading: heading?.textContent,
+      card: Math.round(box(heading.parentElement).width),
+      centred: Math.abs(box(heading.parentElement).left * 2 + box(heading.parentElement).width - document.documentElement.clientWidth) <= 2,
+      footerBelow: Boolean(footer) && box(footer).height > 0 && box(footer).top >= box(heading.parentElement).bottom,
+    };
+  }));
+}
+check('một thẻ đăng nhập hẹp ở giữa, chân trang nằm dưới, trang noindex',
+  layout.every((at, index) => at.robots.includes('noindex') && at.heading === 'Đăng nhập'
+    && at.card === [440, 358][index] && at.centred && at.footerBelow), JSON.stringify(layout));
 await signedOut.context.close();
+
+const still = await fixture({ session: false, profile: {} });
+await still.page.emulateMedia({ reducedMotion: 'reduce' });
+await still.page.goto(`${BASE}/login`, { waitUntil: 'domcontentloaded' });
+const stillGoogle = still.page.getByRole('button', { name: 'Đăng nhập bằng Google' });
+await stillGoogle.waitFor();
+check('giảm chuyển động thì nút Google không có hiệu ứng chuyển',
+  await stillGoogle.evaluate((button) => getComputedStyle(button).transitionProperty === 'none'));
+await still.context.close();
 
 // F06: the redirect carries only a PKCE `?code=`; it leaves the URL and the
 // history entry before the exchange can settle, stall or reject.
