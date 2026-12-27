@@ -7118,6 +7118,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/credits/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My Credits Summary */
+        get: operations["my_credits_summary_api_me_credits_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/enrollment-orders": {
         parameters: {
             query?: never;
@@ -19726,6 +19743,16 @@ export interface components {
             /** Expires At */
             expires_at: string;
         };
+        /** CreditsSummaryOut */
+        CreditsSummaryOut: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "metered" | "not_metered" | "unknown" | "none";
+            /** Remaining */
+            remaining?: number | null;
+        };
         /** CueCardQuestion */
         CueCardQuestion: {
             /**
@@ -26952,10 +26979,28 @@ export interface components {
             response_lookup_failed: boolean;
             /** Results Sealed */
             results_sealed: boolean;
+            /** Full Test Parts */
+            full_test_parts?: components["schemas"]["SessionFullTestPart"][] | null;
+            /**
+             * Full Test Parts Lookup Failed
+             * @default false
+             */
+            full_test_parts_lookup_failed: boolean;
             class_task?: components["schemas"]["SessionClassTask"] | null;
             previous_same_topic?: components["schemas"]["SessionPreviousSameTopic"] | null;
         } & {
             [key: string]: unknown;
+        };
+        /** SessionFullTestPart */
+        SessionFullTestPart: {
+            /** Id */
+            id: string;
+            /** Part */
+            part?: number | null;
+            /** Status */
+            status?: string | null;
+            /** Resume Expires At */
+            resume_expires_at?: string | null;
         };
         /** SessionListResponse */
         SessionListResponse: {
@@ -43103,6 +43148,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_credits_summary_api_me_credits_summary_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditsSummaryOut"];
                 };
             };
             /** @description Validation Error */

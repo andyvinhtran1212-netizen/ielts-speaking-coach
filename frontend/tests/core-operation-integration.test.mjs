@@ -225,7 +225,8 @@ test('actual Writing submit forwards its existing receipt unchanged across lost 
   } finally { globalThis.window = previous; }
 });
 
-for (const file of ['reading', 'listening']) {
+// The Listening start is checked through the page: tests/react/listening-new-attempt-guarded.test.tsx.
+for (const file of ['reading']) {
   test(`actual ${file} start preserves path/body/access headers and retries the unacknowledged intent`, async () => {
     const h = harness(), calls = [];
     let expiredError = null;
