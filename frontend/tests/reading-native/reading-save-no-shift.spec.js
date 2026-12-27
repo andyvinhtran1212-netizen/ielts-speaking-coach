@@ -95,12 +95,16 @@ for (const [width, height, embedded] of [[1280, 800, false], [1280, 800, true], 
 
   test(`${where}: typing goes on in the next field while the answer before it is being saved`, async ({ page }) => {
     const saves = await open(page, { width, height, embedded });
-    saves.set({ hold: true });
     const first = page.getByRole('textbox', { name: 'Answer 1', exact: true });
     const next = page.getByRole('textbox', { name: 'Answer 2', exact: true });
+    // An answered question is indented by 10px, so a long prompt can take one line more. That comes with the first letter, not with the save.
+    await first.fill('an older answer');
+    await expect(page.locator('#q-1')).toHaveClass(/is-answered/);
+    await expect(page.locator('.exam-q.is-unsaved')).toHaveCount(0);
     await page.locator('#q-1').evaluate((card) => card.scrollIntoView({ block: 'start' }));
-    await first.click();
+    await first.selectText();
     const before = await next.boundingBox();
+    saves.set({ hold: true });
     await page.keyboard.type('rope');
     await expect(page.locator('#q-1').getByRole('status').filter({ hasText: 'Saving…' })).toBeVisible();
     await expect(page.locator('.exam-palette').getByText('Keep this tab open until saving finishes.')).toBeVisible();
