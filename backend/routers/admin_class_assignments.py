@@ -2705,10 +2705,10 @@ def _speaking_performance_sync(cohort_id: str) -> dict:
 
     aids = [a["id"] for a in assignments]
     # Mục 919 · D-1191: đối chiếu phiên Speaking đã xong trước khi đọc mục,
-    # chạy qua asyncio.to_thread để không tăng sync_in_async_allowlist.tsv.
+    # hàm này đã chạy trên luồng phụ nên gọi thẳng.
     stale = False
     try:
-        await asyncio.to_thread(reconcile_ledger_from_sessions, supabase_admin, aids)
+        reconcile_ledger_from_sessions(supabase_admin, aids)
     except Exception as exc:  # noqa: BLE001
         stale = True
         logger.warning("[class] performance board reconcile failed cohort=%s: %s", cohort_id, exc)
