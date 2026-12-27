@@ -163,7 +163,7 @@ _VN_STOP_TOKENS = frozenset({
     # Common unaccented Vietnamese words with no grammar-routing signal (Mục 761):
     "cho", "hai", "theo", "sau", "danh", "hay", "chung", "nhau",
     "qua", "nay", "quan", "trung", "nghe", "khung", "phong", "gian",
-    "ngay", "nhanh", "chia", "mang", "kinh", "hoa", "xem", "dai",
+    "ngay", "nhanh", "mang", "kinh", "hoa", "xem", "dai",
     "tin", "lan", "hon", "xin", "ghi", "tay", "thanh", "ngang",
 })
 
@@ -178,6 +178,11 @@ _ALL_QUOTED_RE = re.compile(
 )
 _TENSE_CONTEXT_RE = re.compile(
     r"ngữ cảnh|bối cảnh|thay vì|thay cho|lẫn|chuyển thì|nhất quán|không đồng nhất|nên là|phải là|→|->"
+)
+# "dùng hiện tại đơn khi kể việc đã qua" names the tense the student used wrongly,
+# not the one to learn. "cần dùng quá khứ đơn" names the right one.
+_WRONG_TENSE_USED_RE = re.compile(
+    r"(?<!cần )(?<!phải )(?<!nên )\b(?:dùng|là)\s+(?:thì\s+)?(?:hiện tại|quá khứ|tương lai)"
 )
 # Ordered longest-first so "hiện tại hoàn thành tiếp diễn" matches before "hiện tại hoàn thành".
 _SPECIFIC_TENSES: tuple[tuple[str, str], ...] = (
@@ -279,7 +284,11 @@ def _match_specific_issue(issue_lower: str) -> str | None:
             return "subject-verb-agreement"
         if head not in _AUXILIARY_HEADS:
             return "gerund-vs-infinitive"
-    if "sai thì" in bare and not _TENSE_CONTEXT_RE.search(bare):
+    if (
+        "sai thì" in bare
+        and not _TENSE_CONTEXT_RE.search(bare)
+        and not _WRONG_TENSE_USED_RE.search(bare)
+    ):
         left = bare
         found: list[str] = []
         for vi, slug in _SPECIFIC_TENSES:

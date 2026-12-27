@@ -244,3 +244,25 @@ def test_conditional_clause_wording_and_relative_clause_priority(
 def test_contractions_do_not_end_a_quoted_example(issue: str, expected_slug: str) -> None:
     match = grammar_service.find_best_match(issue)
     assert match is not None and match["slug"] == expected_slug, (issue, match)
+
+
+@pytest.mark.parametrize(
+    "issue, expected",
+    [
+        # "chia" routes to the curated "chia động từ sai" / "động từ không chia" keywords.
+        ("Động từ không chia theo chủ ngữ: 'she go'", "subject-verb-agreement"),
+        ("Động từ chưa chia theo chủ ngữ", "subject-verb-agreement"),
+        ("Sai chia động từ: 'she have'", "subject-verb-agreement"),
+        ("Chia động từ không đúng với chủ ngữ: 'he have'", "subject-verb-agreement"),
+        # The tense named after "dùng"/"là" is the one the student used wrongly.
+        ("Sai thì: dùng hiện tại đơn khi kể việc đã qua, 'I go there last year'", "tense-consistency"),
+        ("Sai thì: kể việc đã xảy ra nhưng dùng hiện tại đơn", "tense-consistency"),
+        ("Sai thì: dùng hiện tại tiếp diễn cho thói quen: 'I am going to school every day'", "tense-consistency"),
+        # After "cần"/"phải" it is the tense to learn.
+        ("Sai thì: cần dùng quá khứ đơn cho việc đã kết thúc: 'I have gone yesterday'", "past-simple"),
+        ("Sai thì: phải dùng tương lai: 'tomorrow I go'", "future-forms"),
+    ],
+)
+def test_wrong_tense_used_and_unconjugated_verb_keep_their_article(issue, expected):
+    result = grammar_service.find_best_match(issue)
+    assert result is not None and result["slug"] == expected
