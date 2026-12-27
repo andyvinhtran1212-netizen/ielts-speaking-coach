@@ -525,6 +525,12 @@ it('D-150: ?product=<slug> opens the bought course over server selected; ?course
   expect(selectedCourse(hub, null, 'new-slug')).toBe('NEW');
   expect(selectedCourse(hub, null, 'missing-slug')).toBe('OLD');
   expect(selectedCourse(hub, 'OLD', 'new-slug')).toBe('OLD');
+  // Two products of one course are one row: the link of either opens that course.
+  const merged = normalizeCourse({ has_class: false, selected: 'OLD', online: [
+    { course_code: 'OLD', product_slug: 'old-slug', state: 'active', title: 'A' },
+    { course_code: 'NEW', product_slug: 'new-slug', product_slugs: ['new-slug', 'new-long'], state: 'active', title: 'B' },
+  ] })!;
+  expect(selectedCourse(merged, null, 'new-long')).toBe('NEW');
 
   search.value = 'product=new-slug';
   mount(two);

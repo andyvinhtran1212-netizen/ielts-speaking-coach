@@ -1,5 +1,5 @@
 export type CourseOnlineRow = {
-  code: string; slug: string | null; title: string; expired: boolean;
+  code: string; slug: string | null; slugs: string[]; title: string; expired: boolean;
   startsAt?: string | null; daysLeft: number | null;
   canRenew: boolean; renewOrderCode: string | null;
   progress: { done: number; total: number } | null; creditsLeft: number | null;

@@ -15,6 +15,8 @@ class CourseProgress(BaseModel):
 class CourseOnlineRow(BaseModel):
     course_code: str
     product_slug: Optional[str] = None
+    # Every product of this course the learner holds, for /course?product=<slug>.
+    product_slugs: list[str] = Field(default_factory=list)
     title: str
     state: Literal["active", "expired"]
     days_left: Optional[int] = None

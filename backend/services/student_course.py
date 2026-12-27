@@ -292,6 +292,11 @@ def build_online(
             None,
         )
 
+        # Every product of this course the learner holds: the link of a confirmed
+        # order (/course?product=<slug>) must find the merged row by any of them.
+        slugs = list(dict.fromkeys(
+            str(item["product_slug"]) for item in group if item.get("product_slug")))
+
         if running:
             max_exp, latest_row = _latest_expiry_item(running + [r for _s, r in future])
             # Prefer a running row's title/slug; fall back to latest row.
@@ -307,6 +312,7 @@ def build_online(
             row = {
                 "course_code": code,
                 "product_slug": primary.get("product_slug") or latest_row.get("product_slug"),
+                "product_slugs": slugs,
                 "title": primary.get("title") or latest_row.get("title") or code,
                 "state": "active",
                 "starts_at": None,
@@ -328,6 +334,7 @@ def build_online(
             row = {
                 "course_code": code,
                 "product_slug": first_future.get("product_slug"),
+                "product_slugs": slugs,
                 "title": first_future.get("title") or code,
                 "state": "active",
                 "starts_at": first_future.get("starts_at"),
@@ -347,6 +354,7 @@ def build_online(
             row = {
                 "course_code": code,
                 "product_slug": latest_row.get("product_slug"),
+                "product_slugs": slugs,
                 "title": latest_row.get("title") or code,
                 "state": "expired",
                 "starts_at": None,

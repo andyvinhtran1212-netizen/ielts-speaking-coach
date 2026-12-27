@@ -19444,6 +19444,8 @@ export interface components {
             course_code: string;
             /** Product Slug */
             product_slug?: string | null;
+            /** Product Slugs */
+            product_slugs?: string[];
             /** Title */
             title: string;
             /**

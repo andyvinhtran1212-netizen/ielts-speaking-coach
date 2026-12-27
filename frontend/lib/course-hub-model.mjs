@@ -28,6 +28,8 @@ function onlineRow(raw) {
   return {
     code,
     slug: text(raw.product_slug),
+    // Every product of this course the learner holds; an older backend sends one.
+    slugs: [...list(raw.product_slugs), raw.product_slug].map(text).filter(Boolean),
     title: text(raw.title) || code,
     expired: raw.state === 'expired',
     startsAt: text(raw.starts_at),
@@ -148,7 +150,7 @@ export const LESSONS_HASH = '#bai-hoc';
 
 /**
  * The course whose lessons are listed (FR-034): `?course=` when it names a
- * course on the page, else `?product=` matching `course.online[].slug`, else the
+ * course on the page, else `?product=` matching one of `course.online[].slugs`, else the
  * server's choice, else the first online course, else a granted course.
  */
 export function selectedCourse(course, requested, requestedProduct = null) {
@@ -156,7 +158,7 @@ export function selectedCourse(course, requested, requestedProduct = null) {
     ...course.granted.map((row) => row.code)];
   if (requested && codes.includes(requested)) return requested;
   if (requestedProduct) {
-    const match = course.online.find((row) => row.slug === requestedProduct);
+    const match = course.online.find((row) => row.slugs.includes(requestedProduct));
     if (match) return match.code;
   }
   if (course.selected && codes.includes(course.selected)) return course.selected;

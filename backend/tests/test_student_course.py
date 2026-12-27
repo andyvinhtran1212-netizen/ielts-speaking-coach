@@ -720,3 +720,14 @@ def test_course_route_hands_the_open_order_code_from_g04(monkeypatch, course_cli
     assert row["course_code"] == "G1" and row["state"] == "expired"
     assert row["renew_order_code"] == "AVER-ABC234"
     assert row["can_renew"] is False
+
+
+def test_merged_row_keeps_every_product_slug_of_the_course(monkeypatch, course_client):
+    items = [_item("RP1", slug="rp1-ngan", days=10), _item("RP1", slug="rp1-dai", days=40),
+             _item("RP1", slug="rp1-dai", state="expired", expires="2026-01-01T00:00:00+00:00"),
+             _item("RP1", slug="rp1-huy", state="revoked"),
+             _item("OLD", slug="old", state="expired", expires="2026-01-01T00:00:00+00:00")]
+    _run(monkeypatch, courses={"items": items})  # patches the parts of the page
+    body = course_client.get("/api/student/course", headers={"Authorization": "Bearer learner-a"}).json()
+    assert {row["course_code"]: row["product_slugs"] for row in body["online"]} == {
+        "RP1": ["rp1-ngan", "rp1-dai"], "OLD": ["old"]}
