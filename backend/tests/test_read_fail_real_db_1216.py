@@ -123,20 +123,33 @@ def test_real_db_suite_row_sort_and_flush_caches_and_milestones(tmp_path: Path) 
     }
     assert r1216.diff_real_db_snapshots(snap_a, snap_b_reversed) == {}
 
-    # #3: flush_server_caches covers real cache modules including feature_flags._buyer_cache.
+    # #3: flush_server_caches covers real cache modules including
+    # feature_flags._buyer_cache and quiz_service._common VersionedContentCache.
     import types
+    class _ClearableCache:
+        def __init__(self) -> None:
+            self.items = {"b1": 1}
+        def clear(self) -> None:
+            self.items.clear()
+    fake_bank_cache = _ClearableCache()
+    fake_cards_cache = _ClearableCache()
     fake_mods = {
         "services.feature_flags": types.SimpleNamespace(_buyer_cache={"u1": True}),
-        "services.quiz_bank_cache": types.SimpleNamespace(_cache={"b1": 1}),
+        "services.quiz_service._common": types.SimpleNamespace(
+            _bank_content_cache=fake_bank_cache,
+            _word_cards_cache=fake_cards_cache,
+        ),
     }
     saved = {k: sys.modules.get(k) for k in fake_mods}
     try:
         sys.modules.update(fake_mods)
         cleared = r1216.flush_server_caches()
         assert "services.feature_flags._buyer_cache.clear()" in cleared
-        assert "services.quiz_bank_cache._cache.clear()" in cleared
+        assert "services.quiz_service._common._bank_content_cache.clear()" in cleared
+        assert "services.quiz_service._common._word_cards_cache.clear()" in cleared
         assert fake_mods["services.feature_flags"]._buyer_cache == {}
-        assert fake_mods["services.quiz_bank_cache"]._cache == {}
+        assert fake_bank_cache.items == {}
+        assert fake_cards_cache.items == {}
     finally:
         for k, v in saved.items():
             if v is None:
@@ -220,10 +233,21 @@ def test_make_reading_live_measure_fn_runs_full_loop_end_to_end(tmp_path: Path) 
     fake_app = Starlette(routes=[
         Route("/api/reading/test/{test_id}/attempts", _fake_reading_handler, methods=["POST"]),
         Route("/api/reading/test/attempts/{attempt_id}/submit", _fake_reading_handler, methods=["POST"]),
+        Route("/api/listening/tests/{test_id}/attempts", _fake_reading_handler, methods=["POST"]),
+        Route("/api/listening/tests/attempts/{attempt_id}/answers", _fake_reading_handler, methods=["PATCH"]),
+        Route("/api/listening/tests/attempts/{attempt_id}/submit", _fake_reading_handler, methods=["POST"]),
     ])
 
+    fake_baseline = tmp_path / "fake-baseline.md"
+    fake_baseline.write_text(
+        "| 3 | `POST /api/listening/tests/{test_id}/attempts` | 1 | Từ chối sạch |\n",
+        encoding="utf-8",
+    )
     out_file = tmp_path / "reading-e2e.md"
-    cfg = r1216.RealDbConfig.from_env(_base_env(REAL_DB_OUTPUT_PATH=str(out_file)))
+    cfg = r1216.RealDbConfig.from_env(_base_env(
+        REAL_DB_OUTPUT_PATH=str(out_file),
+        REAL_DB_FAKE_BASELINE_TABLE=str(fake_baseline),
+    ))
     measure_fn = r1216.make_reading_live_measure_fn(
         app=fake_app,
         proxy_app=proxy_app,
@@ -232,17 +256,21 @@ def test_make_reading_live_measure_fn_runs_full_loop_end_to_end(tmp_path: Path) 
         clone_db=_clone,
     )
     rows, milestones, rc = r1216.run_real_db_suite(cfg, measure_fn=measure_fn)
-    # 2 Reading routes measured as Từ chối sạch; 13 remaining honestly Chưa đo -> rc == 1
+    # 2 Reading + 3 Listening routes measured as Từ chối sạch; 10 remaining honestly Chưa đo -> rc == 1
     assert rc == 1
-    assert cloned_count == 8  # (2 clean + 1 fault + 1 replay) * 2 Reading routes
-    reading_rows = [r for r in rows if r.order in (1, 2)]
-    assert len(reading_rows) == 2
-    assert all(r.label == r1216.LABEL_CLEAN_REJECT for r in reading_rows)
+    assert cloned_count == 20  # (2 clean + 1 fault + 1 replay) * 5 Reading/Listening routes
+    live_rows = [r for r in rows if r.order in (1, 2, 3, 4, 5)]
+    assert len(live_rows) == 5
+    assert all(r.label == r1216.LABEL_CLEAN_REJECT for r in live_rows)
+    assert milestones.fake_clean_reject_matches_real is True
+    assert milestones.without_1191_reading_red is None
+    assert "without_1191_reading_red" in milestones.notes
     assert milestones.two_runs_identical is True
     assert out_file.exists()
     text = out_file.read_text(encoding="utf-8")
     assert "Từ chối sạch" in text
     assert "Giới hạn phép so giờ" in text
+    assert "notes" in text
 
 
 def test_proxy_fault_injection_get_head_and_rpc_counting() -> None:
@@ -463,9 +491,53 @@ def test_clock_values_without_at_suffix_compare_by_presence() -> None:
 
 def test_flush_clears_the_buyer_and_course_caches() -> None:
     from services import course_outline, feature_flags
+    from services.quiz_service import _common as quiz_common
 
     feature_flags._buyer_cache["u"] = (9e9, True)
     course_outline._course_lesson_binding_cache = (None, True, 9e9)
-    r1216.flush_server_caches()
+    quiz_common._bank_content_cache._entries[("bank-1", (1, "t"))] = (9e9, [{"id": "q1"}])
+    quiz_common._word_cards_cache._entries["topic-1"] = (9e9, [{"word": "a"}])
+    cleared = r1216.flush_server_caches()
     assert feature_flags._buyer_cache == {}
     assert course_outline._course_lesson_binding_cache is None
+    assert quiz_common._bank_content_cache._entries == {}
+    assert quiz_common._word_cards_cache._entries == {}
+    assert "services.quiz_service._common._bank_content_cache.clear()" in cleared
+    assert "services.quiz_service._common._word_cards_cache.clear()" in cleared
+
+
+def test_listening_seed_sql_includes_required_migration_columns() -> None:
+    assert "test_type" in r1216.LISTENING_SEED_SQL
+    assert "'test_section'" in r1216.LISTENING_SEED_SQL
+    assert "audio_storage_path" in r1216.LISTENING_SEED_SQL
+    assert "audio_duration_seconds" in r1216.LISTENING_SEED_SQL
+    assert "audio_size_bytes" in r1216.LISTENING_SEED_SQL
+    assert "accent_tag" in r1216.LISTENING_SEED_SQL
+    assert "transcript" in r1216.LISTENING_SEED_SQL
+    assert "resume_expires_at" in r1216.LISTENING_ATTEMPT_SQL
+    assert "interval '1 hour'" in r1216.LISTENING_ATTEMPT_SQL
+
+
+def test_fake_baseline_matching_is_line_scoped(tmp_path: Path) -> None:
+    fake_baseline = tmp_path / "fake-baseline-mismatch.md"
+    fake_baseline.write_text(
+        "| 1 | `POST /api/reading/test/{test_id}/attempts` | 1 | Từ chối sạch |\n"
+        "| 3 | `POST /api/listening/tests/{test_id}/attempts` | 1 | Ghi sai mà báo xong |\n",
+        encoding="utf-8",
+    )
+    cfg = r1216.RealDbConfig.from_env(_base_env(
+        REAL_DB_OUTPUT_PATH=str(tmp_path / "out.md"),
+        REAL_DB_FAKE_BASELINE_TABLE=str(fake_baseline),
+    ))
+
+    def _measure(spec, _cfg, fault_idx):
+        if spec.order != 3:
+            return {"status": "unmeasured", "reason": "skip", "read_sequence": []}
+        if fault_idx is None:
+            return {"status": 200, "read_sequence": ["GET /a"], "snap": {"t": [{"v": 1}]}}
+        return {"status": 503, "replay_status": 200, "snap": {}, "replay_snap": {"t": [{"v": 1}]}}
+
+    _rows, milestones, rc = r1216.run_real_db_suite(cfg, measure_fn=_measure)
+    assert rc == 1
+    assert milestones.fake_clean_reject_matches_real is None
+    assert "khong_tim_thay" in milestones.notes["fake_clean_reject_matches_real"]

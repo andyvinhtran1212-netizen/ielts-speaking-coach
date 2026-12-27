@@ -421,13 +421,12 @@ def install_outbound_network_block() -> Callable[[], None]:
 
 
 def flush_server_caches() -> list[str]:
-    """Clear real in-process server TTL caches (1216-tra-lai-1.md #3).
+    """Clear real in-process server TTL caches (1216-tra-lai-1.md #3 & 0500 §5).
 
-    Removes nonexistent modules (`access_control`, `permission_cache`,
-    `entitlements`) and covers `runtime_flags` (15s), `feature_flags._buyer_cache`
-    (60s), `ops_thresholds`, `learner_starters`, `quiz_bank_cache`, and
-    `course_outline`. Must be called inside the server process (or restart the
-    server process per run).
+    Covers `runtime_flags` (15s), `feature_flags._buyer_cache` (60s),
+    `ops_thresholds`, `learner_starters`, `quiz_service._common`
+    (`_bank_content_cache` & `_word_cards_cache` — `quiz_bank_cache` has no
+    module-level cache), and `course_outline`.
     """
     cleared: list[str] = []
     targets: tuple[tuple[str, str], ...] = (
@@ -440,8 +439,8 @@ def flush_server_caches() -> list[str]:
         ("services.ops_thresholds", "_cache"),
         ("services.learner_starters", "clear_cache"),
         ("services.learner_starters", "_cache"),
-        ("services.quiz_bank_cache", "clear_cache"),
-        ("services.quiz_bank_cache", "_cache"),
+        ("services.quiz_service._common", "_bank_content_cache"),
+        ("services.quiz_service._common", "_word_cards_cache"),
         ("services.course_outline", "clear_course_lesson_binding_cache"),
     )
     for mod_name, attr_name in targets:
@@ -452,7 +451,7 @@ def flush_server_caches() -> list[str]:
         if callable(obj):
             obj()
             cleared.append(f"{mod_name}.{attr_name}()")
-        elif isinstance(obj, dict):
+        elif obj is not None and callable(getattr(obj, "clear", None)):
             obj.clear()
             cleared.append(f"{mod_name}.{attr_name}.clear()")
     return cleared
@@ -648,9 +647,17 @@ class MilestoneReport:
     without_1191_reading_red: bool | None
     fake_clean_reject_matches_real: bool | None
     two_runs_identical: bool | None
+    notes: dict[str, str] = field(default_factory=dict)
 
-    def as_dict(self) -> dict[str, bool | None]:
-        return dataclasses.asdict(self)
+    def as_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "without_1191_reading_red": self.without_1191_reading_red,
+            "fake_clean_reject_matches_real": self.fake_clean_reject_matches_real,
+            "two_runs_identical": self.two_runs_identical,
+        }
+        if self.notes:
+            out["notes"] = dict(self.notes)
+        return out
 
 
 def verify_milestones(
@@ -659,21 +666,30 @@ def verify_milestones(
     fake_clean_reject_route_label: str | None = None,
     run1_labels: Mapping[tuple[str, int], str] | None = None,
     run2_labels: Mapping[tuple[str, int], str] | None = None,
+    notes: Mapping[str, str] | None = None,
 ) -> MilestoneReport:
     """Evaluate the 3 mandatory Commit 2 milestone checks."""
+    merged_notes = dict(notes or {})
     no_1191_red: bool | None = None
     if reading_labels_without_1191 is not None:
         no_1191_red = any(lbl in m1194.ERROR_LABELS for lbl in reading_labels_without_1191)
+    else:
+        merged_notes.setdefault("without_1191_reading_red", "chua_co_REAL_DB_BASELINE_NO_1191_WORKDIR")
     fake_match: bool | None = None
     if fake_clean_reject_route_label is not None:
         fake_match = fake_clean_reject_route_label == LABEL_CLEAN_REJECT
+    else:
+        merged_notes.setdefault("fake_clean_reject_matches_real", "chua_co_duong_Tu_choi_sach_trong_fake_baseline")
     identical: bool | None = None
     if run1_labels is not None and run2_labels is not None:
         identical = dict(run1_labels) == dict(run2_labels)
+    else:
+        merged_notes.setdefault("two_runs_identical", "chua_chay_du_2_luot")
     return MilestoneReport(
         without_1191_reading_red=no_1191_red,
         fake_clean_reject_matches_real=fake_match,
         two_runs_identical=identical,
+        notes=merged_notes,
     )
 
 
@@ -789,6 +805,71 @@ VALUES ('{SEED_ATTEMPT_ID}', '{SEED_USER_ID}', '22222222-2222-4222-8222-22222222
 READING_SUBMIT_BODY: dict[str, Any] = {
     "answers": [{"q_num": n, "user_answer": text} for n, text in enumerate(("word1", "word2", "wrong", "other4"), 1)]
 }
+
+# Listening seed IDs — verified against backend/migrations/{056,065,066,068,157,224,258,295}.
+SEED_LISTENING_TEST_UUID = "91111111-1111-4111-8111-111111111111"
+SEED_LISTENING_TEST_CODE = "SEED-L-1216"
+SEED_LISTENING_CONTENT_ID = "92222222-2222-4222-8222-222222222222"
+SEED_LISTENING_EXERCISE_ID = "93333333-3333-4333-8333-333333333333"
+SEED_LISTENING_ATTEMPT_ID = "94444444-4444-4444-8444-444444444444"
+
+# Constraints verified from migrations:
+# - listening_tests: test_id (NOT NULL UNIQUE active), title (NOT NULL),
+#   test_type (NOT NULL mig 157, CHECK in full/mini/drill/practice), status, is_public (mig 258).
+# - listening_content: source_type (CHECK allows 'test_section' mig 066),
+#   audio_storage_path/audio_duration_seconds(>0)/audio_size_bytes(>0)/accent_tag/transcript/title (NOT NULL mig 056),
+#   test_id/section_num(1..4) (mig 066).
+# - listening_exercises: content_id (NOT NULL FK), exercise_type (CHECK allows 'mini_test'), payload (JSONB), status.
+LISTENING_SEED_SQL = f"""
+INSERT INTO listening_tests (id, test_id, title, test_type, status, is_public)
+VALUES ('{SEED_LISTENING_TEST_UUID}', '{SEED_LISTENING_TEST_CODE}', 'Seed Listening 1216', 'full', 'published', true);
+INSERT INTO listening_content (
+  id, test_id, section_num, source_type,
+  audio_storage_path, audio_duration_seconds, audio_size_bytes,
+  accent_tag, transcript, status, title
+)
+VALUES (
+  '{SEED_LISTENING_CONTENT_ID}', '{SEED_LISTENING_TEST_UUID}', 1, 'test_section',
+  'seed/listening-1216.mp3', 60, 1024,
+  'uk_rp', 'Invented listening transcript.', 'published', 'Seed Section 1'
+);
+INSERT INTO listening_exercises (id, content_id, exercise_type, payload, order_num, status)
+VALUES (
+  '{SEED_LISTENING_EXERCISE_ID}', '{SEED_LISTENING_CONTENT_ID}', 'mini_test',
+  '{{"questions": [{{"q_num": 1, "prompt": "Q1"}}, {{"q_num": 2, "prompt": "Q2"}}, {{"q_num": 3, "prompt": "Q3"}}, {{"q_num": 4, "prompt": "Q4"}}],
+     "answers": [
+       {{"q_num": 1, "answer": "word1", "alternatives": []}},
+       {{"q_num": 2, "answer": "word2", "alternatives": []}},
+       {{"q_num": 3, "answer": "word3", "alternatives": []}},
+       {{"q_num": 4, "answer": "word4", "alternatives": ["other4"]}}
+     ]}}'::jsonb,
+  1, 'published'
+);
+"""
+
+# Constraints verified from migrations:
+# - listening_test_attempts: test_id/user_id (NOT NULL FK mig 068),
+#   resume_expires_at (NOT NULL, DEFAULT dropped mig 224!), status, answers (JSONB), attempt_purpose (mig 306).
+LISTENING_ATTEMPT_SQL = f"""
+INSERT INTO listening_test_attempts (
+  id, test_id, user_id, status, answers, started_at, resume_expires_at, attempt_purpose
+)
+VALUES (
+  '{SEED_LISTENING_ATTEMPT_ID}', '{SEED_LISTENING_TEST_UUID}', '{SEED_USER_ID}', 'in_progress',
+  '[{{"q_num": 1, "user_answer": "word1"}}, {{"q_num": 2, "user_answer": "word2"}}]'::jsonb,
+  now(), now() + interval '1 hour', 'practice'
+);
+"""
+
+LISTENING_PATCH_BODY: dict[str, Any] = {"q_num": 3, "user_answer": "word3"}
+
+SUPPORTED_LIVE_PATHS: frozenset[str] = frozenset({
+    "/api/reading/test/{test_id}/attempts",
+    "/api/reading/test/attempts/{attempt_id}/submit",
+    "/api/listening/tests/{test_id}/attempts",
+    "/api/listening/tests/attempts/{attempt_id}/answers",
+    "/api/listening/tests/attempts/{attempt_id}/submit",
+})
 
 
 
@@ -907,16 +988,17 @@ def make_reading_live_measure_fn(
         return json.loads(raw or "{}")
 
     def _measure(spec: RealDbRouteSpec, cfg: RealDbConfig, fault_idx: int | None) -> dict[str, Any]:
-        if spec.path not in (
-            "/api/reading/test/{test_id}/attempts",
-            "/api/reading/test/attempts/{attempt_id}/submit",
-        ):
+        if spec.path not in SUPPORTED_LIVE_PATHS:
             return {"status": "unmeasured", "reason": "pending_fixture", "read_sequence": []}
 
         db_url = f"{cfg.pg_url.rstrip('/')}/{cfg.db_name}"
         do_clone(cfg)
         do_sql(db_url, READING_SEED_SQL)
-        if "submit" in spec.path:
+        if spec.group == "listening":
+            do_sql(db_url, LISTENING_SEED_SQL)
+            if spec.path != "/api/listening/tests/{test_id}/attempts":
+                do_sql(db_url, LISTENING_ATTEMPT_SQL)
+        elif "submit" in spec.path:
             do_sql(db_url, READING_SUBMIT_ATTEMPT_SQL)
         if app is None:
             if not live_proxy_url:
@@ -950,15 +1032,33 @@ def make_reading_live_measure_fn(
                         transport=httpx.ASGITransport(app=local_app, raise_app_exceptions=False),
                         base_url="http://127.0.0.1",
                     ) as api_client:
-                        if "submit" in spec.path:
+                        if spec.path == "/api/reading/test/attempts/{attempt_id}/submit":
                             resp = await api_client.post(
                                 f"/api/reading/test/attempts/{SEED_ATTEMPT_ID}/submit",
                                 headers=headers,
                                 json=READING_SUBMIT_BODY,
                             )
-                        else:
+                        elif spec.path == "/api/reading/test/{test_id}/attempts":
                             resp = await api_client.post(
                                 f"/api/reading/test/{SEED_TEST_CODE}/attempts",
+                                headers=headers,
+                                json={},
+                            )
+                        elif spec.path == "/api/listening/tests/{test_id}/attempts":
+                            resp = await api_client.post(
+                                f"/api/listening/tests/{SEED_LISTENING_TEST_UUID}/attempts",
+                                headers=headers,
+                                json={},
+                            )
+                        elif spec.path == "/api/listening/tests/attempts/{attempt_id}/answers":
+                            resp = await api_client.patch(
+                                f"/api/listening/tests/attempts/{SEED_LISTENING_ATTEMPT_ID}/answers",
+                                headers=headers,
+                                json=LISTENING_PATCH_BODY,
+                            )
+                        else:
+                            resp = await api_client.post(
+                                f"/api/listening/tests/attempts/{SEED_LISTENING_ATTEMPT_ID}/submit",
                                 headers=headers,
                                 json={},
                             )
@@ -1048,7 +1148,7 @@ def run_real_db_suite(
             )
             return rows, milestones, 2
         # Postgres is reachable locally — wire the real end-to-end driver for
-        # the 2 Reading routes (create + submit); remaining 13 routes report
+        # the 5 Reading/Listening routes; remaining 10 routes report
         # `Chưa đo (pending_fixture)` honestly until their fixtures land.
         measure_fn = make_reading_live_measure_fn()
 
@@ -1169,11 +1269,36 @@ def run_real_db_suite(
                 label=lbl1,
             ))
 
+    # Auto-populate milestone 2 from fake-DB baseline table when provided (0500 §5).
+    milestone_notes: dict[str, str] = {}
+    if fake_clean_reject_label is None and cfg.fake_db_baseline_table and cfg.fake_db_baseline_table.exists():
+        baseline_lines = cfg.fake_db_baseline_table.read_text(encoding="utf-8").splitlines()
+        for r in rows:
+            if r.label == LABEL_UNMEASURED:
+                continue
+            if any(r.path in line and LABEL_CLEAN_REJECT in line for line in baseline_lines):
+                fake_clean_reject_label = r.label
+                milestone_notes["fake_clean_reject_matches_real"] = (
+                    f"doi_chieu_bang_kho_gia:{r.method} {r.path}"
+                )
+                break
+        if fake_clean_reject_label is None:
+            milestone_notes["fake_clean_reject_matches_real"] = (
+                "khong_tim_thay_duong_da_do_co_nhan_Tu_choi_sach_trong_bang_kho_gia"
+            )
+    elif fake_clean_reject_label is None:
+        milestone_notes["fake_clean_reject_matches_real"] = "chua_co_REAL_DB_FAKE_BASELINE_TABLE"
+    if not reading_no_1191_labels and cfg.baseline_no_1191_workdir is not None:
+        milestone_notes["without_1191_reading_red"] = (
+            "co_REAL_DB_BASELINE_NO_1191_WORKDIR_can_chay_luot_nen_khong_1191"
+        )
+
     milestones = verify_milestones(
         reading_labels_without_1191=reading_no_1191_labels or None,
         fake_clean_reject_route_label=fake_clean_reject_label,
         run1_labels=run1_labels or None,
         run2_labels=run2_labels or None,
+        notes=milestone_notes,
     )
     cfg.output_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.output_path.write_text(
