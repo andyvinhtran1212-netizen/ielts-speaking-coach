@@ -193,8 +193,12 @@ def _capitalize_first(text: str) -> str:
 _HTTP_LOC_PREFIXES = frozenset({"body", "query", "path", "header", "cookie"})
 
 
-def _lookup_field_label(loc: Any) -> str | None:
+def _lookup_field_label(loc: Any) -> tuple[str | None, bool]:
     """Resolve the rightmost known field segment in ``loc`` through FIELD_LABELS.
+
+    Returns ``(label, exact)``. ``exact`` is False when the field at fault is a
+    deeper one without a label: the known label then only names where to look,
+    so the caller must not say the outer field itself is missing or too long.
 
     Skips FastAPI's leading HTTP source prefix (``body``/``query``/``path``/
     ``header``/``cookie``) so an unknown field under ``("body", "foo")`` never
@@ -203,12 +207,13 @@ def _lookup_field_label(loc: Any) -> str | None:
     identifiers cannot leak into the response message.
     """
     if not isinstance(loc, (list, tuple)) or not loc:
-        return None
-    parts = loc[1:] if len(loc) >= 2 and loc[0] in _HTTP_LOC_PREFIXES else loc
-    for part in reversed(parts):
-        if isinstance(part, str) and part in FIELD_LABELS:
-            return FIELD_LABELS[part]
-    return None
+        return None, False
+    parts = loc[1:] if loc[0] in _HTTP_LOC_PREFIXES else loc
+    names = [part for part in parts if isinstance(part, str)]
+    for depth, part in enumerate(reversed(names)):
+        if part in FIELD_LABELS:
+            return FIELD_LABELS[part], depth == 0
+    return None, False
 
 
 def _allowed_value_error(msg: Any) -> str | None:
@@ -225,7 +230,7 @@ def _allowed_value_error(msg: Any) -> str | None:
 def _format_single_error(err: Mapping[str, Any]) -> tuple[str | None, str | None, str]:
     """Return ``(kind, label_or_none, sentence)`` for one Pydantic error dict."""
     err_type = str(err.get("type") or "")
-    label = _lookup_field_label(err.get("loc"))
+    label, exact = _lookup_field_label(err.get("loc"))
     ctx = err.get("ctx")
     ctx_map = ctx if isinstance(ctx, Mapping) else {}
 
@@ -236,6 +241,9 @@ def _format_single_error(err: Mapping[str, Any]) -> tuple[str | None, str | None
 
     if label is None:
         return ("unknown", None, GENERIC_VALIDATION_MESSAGE)
+
+    if not exact:
+        return ("inside", label, f"Có chỗ chưa đúng trong {label}.")
 
     cap = _capitalize_first(label)
 
@@ -273,7 +281,7 @@ def _format_single_error(err: Mapping[str, Any]) -> tuple[str | None, str | None
         if n is not None:
             return (err_type, label, f"{cap} phải nhỏ hơn {_fmt_num(n)}.")
         return (err_type, label, f"{cap} quá lớn.")
-    if err_type == "int_parsing":
+    if err_type in ("int_parsing", "int_from_float"):
         return (err_type, label, f"{cap} phải là số nguyên.")
     if err_type == "float_parsing":
         return (err_type, label, f"{cap} phải là số.")

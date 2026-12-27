@@ -187,3 +187,29 @@ def test_handler_json_safe_non_finite_input_still_works():
     payload = json.loads(resp.body.decode("utf-8"))
     assert payload["message"] == "Điểm mục tiêu phải là số."
     assert payload["detail"][0]["type"] == "float_parsing"
+
+
+def test_a_nested_field_without_a_label_never_blames_the_outer_field():
+    from pydantic import ValidationError
+    from routers.admin_class_lessons import LessonCreate
+
+    def message(attachment: dict) -> str:
+        try:
+            LessonCreate.model_validate({"title": "Buổi 1", "attachments": [attachment]})
+        except ValidationError as exc:
+            return format_validation_message(
+                [{**e, "loc": ("body", *e["loc"])} for e in exc.errors()])
+        raise AssertionError("expected a validation error")
+
+    for bad in ({}, {"label": "", "url": "https://example.test/a"},
+                {"label": "x" * 5000, "url": "https://example.test/a"}):
+        assert message(bad) == "Có chỗ chưa đúng trong tệp đính kèm."
+
+
+def test_a_decimal_in_a_whole_number_field_and_a_missing_body():
+    assert format_validation_message([
+        {"type": "int_from_float", "loc": ("body", "count"), "msg": "no fraction"},
+    ]) == "Số lượng phải là số nguyên."
+    assert format_validation_message([
+        {"type": "missing", "loc": ("body",), "msg": "Field required"},
+    ]) == GENERIC_VALIDATION_MESSAGE
