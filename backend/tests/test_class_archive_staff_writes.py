@@ -647,7 +647,7 @@ def test_w10_archived_class_lessons_stay_readable_and_deletable(db):
 
     db.table = lambda name: _Delete(db, name)
     _run(lessons_mod.delete_lesson(CID, "l1", authorization="Bearer t"))
-    assert db.writes() == ["class_lessons.delete"]
+    assert db.writes() == ["class_lessons.delete", "governance_audit.insert"]
 
 
 # ── W13 learner cohort_id edit ───────────────────────────────────────────

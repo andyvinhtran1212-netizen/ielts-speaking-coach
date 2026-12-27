@@ -16,6 +16,7 @@ _DB_ERROR = 'relation "users" column secret_col contains private-db-value'
 _ID = "00000000-0000-0000-0000-000000000001"
 _CODE = [{"id": _ID, "code": "AVR-TEST", "is_revoked": False}]
 _QUESTION = [{"id": _ID, "part": 1, "question_text": "Do you like travelling?"}]
+_TOPIC = [{"id": _ID, "part": 1}]
 
 
 def _prepare(monkeypatch, rows_before_error=()):
@@ -60,7 +61,7 @@ def _prepare(monkeypatch, rows_before_error=()):
                  {"topic_id": _ID, "body": admin.PatchTopicRequest(title="Travel")},
                  (), "Lỗi khi cập nhật topic. Vui lòng thử lại.", id="patch-topic"),
     pytest.param("delete_topic", {"topic_id": _ID},
-                 (), "Lỗi khi xóa topic. Vui lòng thử lại.", id="delete-topic"),
+                 (_TOPIC,), "Lỗi khi xóa topic. Vui lòng thử lại.", id="delete-topic"),
     pytest.param("bulk_delete_topics", {"body": admin.BulkTopicIdsRequest(topic_ids=[_ID])},
                  (), "Lỗi khi tải topics. Vui lòng thử lại.", id="bulk-delete-load"),
     pytest.param("bulk_add_topics", {"body": admin.BulkAddTopicsRequest(part=1, lines="Travel")},
