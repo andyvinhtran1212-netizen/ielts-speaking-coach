@@ -21,7 +21,7 @@ import { getCatalog } from '@/lib/commerce-api';
 import type { CourseItem } from '@/lib/commerce-types';
 import { homeCourseView, homeFaqs, sampleBands } from '@/lib/home-content.mjs';
 import { getLibrarySummary } from '@/lib/home-data';
-import { LIBRARY_SHELVES, shelvesWithCounts } from '@/lib/library-shelves.mjs';
+import { filledShelves, LIBRARY_SHELVES, shelvesWithCounts, type LibraryShelf } from '@/lib/library-shelves.mjs';
 import { coursesHref, publicCommerceEnabled } from '@/lib/public-commerce.mjs';
 import { routeFor } from '@/lib/route-registry.mjs';
 import { getSiteInfo } from '@/lib/site-info';
@@ -348,27 +348,31 @@ function isLive(href: string): boolean {
 async function LibraryBody() {
   await connection();
   const [summary, sample] = await Promise.all([getLibrarySummary(), getHomeSample()]);
-  return <LibraryShelves summary={summary} sample={sample} />;
+  return <LibraryShelves shelves={filledShelves(LIBRARY_SHELVES, summary)} summary={summary} sample={sample} />;
 }
 
-function LibraryShelves({ summary, sample }: { summary: Awaited<ReturnType<typeof getLibrarySummary>>; sample: Awaited<ReturnType<typeof getHomeSample>> }) {
-  const rows = shelvesWithCounts(LIBRARY_SHELVES, summary);
+function LibraryShelves({ shelves, summary, sample }: { shelves: readonly LibraryShelf[]; summary: Awaited<ReturnType<typeof getLibrarySummary>>; sample: Awaited<ReturnType<typeof getHomeSample>> }) {
+  const rows = shelvesWithCounts(shelves, summary);
   const bands = sampleBands(sample);
   const detailHref = sample ? `/library/writing-samples/${sample.slug}` : null;
   return (
     <>
-      <ul className={styles.shelves}>
-        {rows.map(({ shelf, countText }) => (
-          <li key={shelf.id}>
-            <a href={isLive(shelf.href) ? shelf.href : PUBLIC_HREF.library} className={styles.shelf}>
-              <span className={styles.shelfName}>{shelf.title}</span>
-              <span className={styles.shelfText}>{shelf.description}</span>
-              {countText ? <span className={styles.shelfCount}>{countText}</span> : null}
-              <span className={styles.shelfGo}>Vào kệ</span>
-            </a>
-          </li>
-        ))}
-      </ul>
+      {rows.length > 0 ? (
+        <ul className={styles.shelves}>
+          {rows.map(({ shelf, countText }) => (
+            <li key={shelf.id}>
+              <a href={isLive(shelf.href) ? shelf.href : PUBLIC_HREF.library} className={styles.shelf}>
+                <span className={styles.shelfName}>{shelf.title}</span>
+                <span className={styles.shelfText}>{shelf.description}</span>
+                {countText ? <span className={styles.shelfCount}>{countText}</span> : null}
+                <span className={styles.shelfGo}>Vào kệ</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className={styles.muted}>Thư viện chưa có bài nào.</p>
+      )}
       {bands && sample ? (
         <HomeBandPicker prompt={sample.prompt_text} bands={bands} detailHref={detailHref && isLive(detailHref) ? detailHref : null} />
       ) : null}
@@ -382,8 +386,8 @@ function LibrarySection({ commerce, sections }: { commerce: boolean; sections: R
       <p className={styles.lead}>
         Đọc và xem miễn phí. Muốn nộp bài để AI chấm thì cần {commerce ? 'đăng ký một khoá' : 'có khoá học'}.
       </p>
-      {/* While the Library reads load: every shelf, no numbers. */}
-      <Suspense fallback={<LibraryShelves summary={null} sample={null} />}>
+      {/* While the Library reads load: only the shelves that are never empty, so no row appears and then goes. */}
+      <Suspense fallback={<LibraryShelves shelves={LIBRARY_SHELVES.filter((shelf) => shelf.shipped)} summary={null} sample={null} />}>
         <LibraryBody />
       </Suspense>
     </Section>
@@ -402,6 +406,7 @@ async function FaqBody({ commerce }: { commerce: boolean }) {
       items={homeFaqs({
         commerce,
         writingSamples: summaryTotal(summary?.writing_samples),
+        writingGuides: summaryTotal(summary?.writing_guides),
         speakingTotal: summaryTotal(summary?.speaking),
       })}
     />

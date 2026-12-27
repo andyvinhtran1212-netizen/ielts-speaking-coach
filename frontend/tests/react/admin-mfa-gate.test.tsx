@@ -30,6 +30,10 @@ function renderGate() {
 }
 
 beforeEach(() => {
+  // jsdom 26 has no HTMLDialogElement.showModal/close (AdminStepUpDialog uses AdminV2Dialog).
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
   window.sessionStorage.clear();
   (window as unknown as { api: unknown }).api = { get: vi.fn() };
   Object.defineProperty(window, 'location', {

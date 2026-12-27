@@ -11,7 +11,9 @@ D3 endpoints land in Wave 2 — this file deliberately scopes itself to D1.
 import asyncio
 import logging
 import random
+import threading
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any
@@ -25,9 +27,10 @@ from database import supabase_admin
 from routers.admin import require_admin
 from routers.auth import get_supabase_user
 from services.analytics import fire_event
-from services.maintenance_guard import MAINTENANCE_RESPONSES, ablock_new_work
+from services.maintenance_guard import MAINTENANCE_RESPONSES, block_new_work
 from services.d1_content_gen import GeminiBatchError, generate_d1_exercises
 from services.feature_flags import is_d1_enabled
+from services.flashcard_due import _DUE_REVIEW_PAGE, _VOCAB_ID_CHUNK
 from services import rate_limit
 from services.srs import update_srs
 
@@ -90,10 +93,11 @@ def _grade_d1(user_answer: str, correct_answer: str) -> bool:
     return (user_answer or "").strip().lower() == (correct_answer or "").strip().lower()
 
 
-# Sprint 10.3 — D1 → SRS wire-up floor. Wrong answers on a mastered
-# card should NOT push interval below the 1-week buffer. Andy Q3 lock,
-# 2026-05-15. Lifted to module-level constant so tests can pin the
-# value without re-implementing the rule.
+# Mục 768 (D-953) — D1 → SRS buffer threshold. Words already scheduled at
+# interval >= 7 days keep the 1-week buffer (Andy Q3 lock, 2026-05-15) so a
+# fill-blank miss doesn't drop a mature card below 7 days. New/learning words
+# (interval < 7 days or no prior schedule) use floor=0 so misses resurface
+# the same day and correct answers follow normal SM-2.
 _D1_SRS_FLOOR_DAYS = 7
 
 
@@ -189,7 +193,7 @@ def _prepare_d1_srs_state(
     try:
         existing = (
             sb.table("flashcard_reviews")
-            .select("ease_factor, interval_days, review_count, lapse_count")
+            .select("ease_factor, interval_days, review_count, lapse_count, last_reviewed_at, next_review_at")
             .eq("user_id", user_id)
             .eq("vocabulary_id", vocab_id)
             .limit(1)
@@ -209,8 +213,19 @@ def _prepare_d1_srs_state(
             ease_factor=2.5, interval_days=1, review_count=0, lapse_count=0,
         )
 
+    floor = (
+        _D1_SRS_FLOOR_DAYS
+        if int(previous.interval_days) >= _D1_SRS_FLOOR_DAYS
+        else 0
+    )
     try:
-        new_state = update_srs(previous, rating, floor=_D1_SRS_FLOOR_DAYS)
+        new_state = update_srs(
+            previous,
+            rating,
+            floor=floor,
+            last_reviewed_at=current.get("last_reviewed_at") if isinstance(current, dict) else None,
+            next_review_at=current.get("next_review_at") if isinstance(current, dict) else None,
+        )
     except Exception as exc:
         logger.warning(
             "[exercises] D1 SRS calculation failed vocab=%s rating=%s: %s",
@@ -311,6 +326,83 @@ def _replay_attempt_or_conflict(
 # ── User: D1 list ─────────────────────────────────────────────────────────────
 
 
+def _list_d1_exercises_sync(
+    user_id: str,
+    authorization: str | None,
+    limit: int,
+):
+    _require_d1_enabled(user_id)
+    sb = _user_sb(_bearer_token(authorization))
+
+    limit = max(1, min(int(limit or 5), 20))
+
+    # Step 1: gather every D1 exercise this user has already attempted.
+    # RLS on vocabulary_exercise_attempts (SELECT USING auth.uid()=user_id)
+    # means we never leak another user's attempts here.
+    # Paginate past PostgREST's 1,000-row cap and fail loudly on DB errors
+    # instead of treating the learner as having zero attempts (mục 836 đợt 2).
+    try:
+        attempted_set: set[str] = set()
+        offset = 0
+        while True:
+            page = (
+                sb.table("vocabulary_exercise_attempts")
+                .select("exercise_id")
+                .eq("exercise_type", "D1")
+                .order("id", desc=False)
+                .range(offset, offset + _DUE_REVIEW_PAGE - 1)
+                .execute()
+            ).data or []
+            for row in page:
+                if row.get("exercise_id"):
+                    attempted_set.add(row["exercise_id"])
+            if len(page) < _DUE_REVIEW_PAGE:
+                break
+            offset += len(page)
+    except Exception as e:
+        logger.error("[exercises] list_d1 attempts lookup failed: %s", e)
+        raise HTTPException(500, "Could not load exercises.")
+
+    # Step 2: published D1 exercises NOT in the attempted set.  Pull more than
+    # `limit` and shuffle in memory so the user gets a fresh random ordering
+    # each call — Supabase REST doesn't expose ORDER BY random().
+    try:
+        take = limit * 4
+        use_sql_exclude = bool(attempted_set) and len(attempted_set) <= _VOCAB_ID_CHUNK
+        rows: list[dict] = []
+        offset = 0
+        while len(rows) < take:
+            builder = (
+                sb.table("vocabulary_exercises")
+                .select("id, exercise_type, content_payload, created_at")
+                .eq("exercise_type", "D1")
+                .eq("status", "published")
+            )
+            if use_sql_exclude:
+                builder = builder.not_.in_("id", list(attempted_set))
+            builder = builder.order("created_at", desc=True)
+            if use_sql_exclude or not attempted_set:
+                builder = builder.limit(take)
+            else:
+                # Too many attempted IDs for PostgREST not.in.() URL limit — page and filter in memory.
+                builder = builder.order("id", desc=False).range(offset, offset + _DUE_REVIEW_PAGE - 1)
+            page = builder.execute().data or []
+            for row in page:
+                if use_sql_exclude or not attempted_set or row.get("id") not in attempted_set:
+                    rows.append(row)
+                    if len(rows) >= take:
+                        break
+            if use_sql_exclude or not attempted_set or len(page) < _DUE_REVIEW_PAGE:
+                break
+            offset += len(page)
+    except Exception as e:
+        logger.error("[exercises] list_d1 failed: %s", e)
+        raise HTTPException(500, "Could not load exercises.")
+
+    random.shuffle(rows)
+    return [_public_view(r) for r in rows[:limit]]
+
+
 @user_router.get("/d1")
 async def list_d1_exercises(
     limit: int = 5,
@@ -330,71 +422,20 @@ async def list_d1_exercises(
     state instead of looping.
     """
     auth_user = await get_supabase_user(authorization)
-    user_id = auth_user["id"]
-    _require_d1_enabled(user_id)
-    sb = _user_sb(_bearer_token(authorization))
-
-    limit = max(1, min(int(limit or 5), 20))
-
-    # Step 1: gather every D1 exercise this user has already attempted.
-    # RLS on vocabulary_exercise_attempts (SELECT USING auth.uid()=user_id)
-    # means we never leak another user's attempts here.
-    try:
-        attempted_res = (
-            sb.table("vocabulary_exercise_attempts")
-            .select("exercise_id")
-            .eq("exercise_type", "D1")
-            .execute()
-        )
-        attempted_ids = list({
-            row["exercise_id"] for row in (attempted_res.data or [])
-            if row.get("exercise_id")
-        })
-    except Exception as e:
-        logger.warning(
-            "[exercises] list_d1 attempts lookup failed (falling back to no-exclude): %s", e,
-        )
-        attempted_ids = []
-
-    # Step 2: published D1 exercises NOT in the attempted set.  Pull more than
-    # `limit` and shuffle in memory so the user gets a fresh random ordering
-    # each call — Supabase REST doesn't expose ORDER BY random().
-    try:
-        builder = (
-            sb.table("vocabulary_exercises")
-            .select("id, exercise_type, content_payload, created_at")
-            .eq("exercise_type", "D1")
-            .eq("status", "published")
-        )
-        if attempted_ids:
-            # PostgREST's not.in.() needs a non-empty list — branch when empty
-            # to avoid a 400 from the API.
-            builder = builder.not_.in_("id", attempted_ids)
-        res = (
-            builder
-            .order("created_at", desc=True)
-            .limit(limit * 4)
-            .execute()
-        )
-    except Exception as e:
-        logger.error("[exercises] list_d1 failed: %s", e)
-        raise HTTPException(500, "Could not load exercises.")
-
-    rows = list(res.data or [])
-    random.shuffle(rows)
-    return [_public_view(r) for r in rows[:limit]]
+    return await asyncio.to_thread(
+        _list_d1_exercises_sync, auth_user["id"], authorization, limit,
+    )
 
 
 # ── User: D1 fetch one ────────────────────────────────────────────────────────
 
 
-@user_router.get("/d1/{exercise_id}")
-async def get_d1_exercise(
+def _get_d1_exercise_sync(
+    user_id: str,
+    authorization: str | None,
     exercise_id: str,
-    authorization: str | None = Header(default=None),
 ):
-    auth_user = await get_supabase_user(authorization)
-    _require_d1_enabled(auth_user["id"])
+    _require_d1_enabled(user_id)
     sb = _user_sb(_bearer_token(authorization))
 
     try:
@@ -418,33 +459,65 @@ async def get_d1_exercise(
     return _public_view(res.data[0])
 
 
-# ── User: D1 attempt ──────────────────────────────────────────────────────────
-
-
-@user_router.post("/d1/{exercise_id}/attempt")
-async def submit_d1_attempt(
+@user_router.get("/d1/{exercise_id}")
+async def get_d1_exercise(
     exercise_id: str,
-    body: D1AttemptRequest,
     authorization: str | None = Header(default=None),
 ):
-    """
-    D1 free tier: 50 attempts/day to prevent abuse.
-
-    Idempotency replay is checked before the daily limit. This matters for a
-    lost ACK on the 50th persisted attempt: retrying that same client key must
-    return the existing row, not become an artificial 429.
-
-    Sprint 10.5 Phase 2 — exercise_id may reference either a personalized
-    question (user_d1_questions) or an admin-pool exercise
-    (vocabulary_exercises). The handler tries personalized first; on miss,
-    falls back to admin pool. exercise_source on the attempt row records
-    which table the id came from (migration 054).
-    """
     auth_user = await get_supabase_user(authorization)
-    user_id = auth_user["id"]
+    return await asyncio.to_thread(
+        _get_d1_exercise_sync, auth_user["id"], authorization, exercise_id,
+    )
+
+
+# ── User: D1 attempt ──────────────────────────────────────────────────────────
+
+# Serialize D1 attempt submissions per user inside the worker thread so two
+# concurrent submits with distinct client_attempt_id values cannot both pass
+# the prior-attempt read and both apply SRS updates (matches
+# routers/auth.py::_claim_followup_lock; no migration).
+_d1_attempt_locks: dict[str, list] = {}
+_d1_attempt_locks_guard = threading.Lock()
+
+
+@contextmanager
+def _d1_attempt_lock(user_id: str):
+    with _d1_attempt_locks_guard:
+        entry = _d1_attempt_locks.setdefault(user_id, [threading.Lock(), 0])
+        entry[1] += 1
+    try:
+        with entry[0]:
+            yield
+    finally:
+        with _d1_attempt_locks_guard:
+            entry[1] -= 1
+            if not entry[1]:
+                del _d1_attempt_locks[user_id]
+
+
+def _submit_d1_attempt_sync(
+    user_id: str,
+    authorization: str | None,
+    exercise_id: str,
+    body: D1AttemptRequest,
+):
     _require_d1_enabled(user_id)
     sb = _user_sb(_bearer_token(authorization))
+    with _d1_attempt_lock(str(user_id)):
+        response, event_payload = _submit_d1_attempt_locked(
+            sb, user_id, exercise_id, body,
+        )
+    if event_payload is not None:
+        _safe_event("exercise_completed", event_payload, user_id)
+    return response
 
+
+def _submit_d1_attempt_locked(
+    sb,
+    user_id: str,
+    exercise_id: str,
+    body: D1AttemptRequest,
+) -> tuple[dict, dict | None]:
     client_attempt_id = str(body.client_attempt_id) if body.client_attempt_id else None
     recovered_attempt: dict | None = None
     if client_attempt_id:
@@ -454,7 +527,7 @@ async def submit_d1_attempt(
                 existing_attempt, exercise_id=exercise_id, body=body,
             )
             if existing_attempt.get("post_processed_at"):
-                return replay_result
+                return replay_result, None
             recovered_attempt = existing_attempt
 
     if recovered_attempt is None:
@@ -651,9 +724,18 @@ async def submit_d1_attempt(
             if client_attempt_id:
                 existing_attempt = _load_attempt_by_client_id(sb, user_id, client_attempt_id)
                 if existing_attempt:
-                    _replay_attempt_or_conflict(
+                    replay_result = _replay_attempt_or_conflict(
                         existing_attempt, exercise_id=exercise_id, body=body,
                     )
+                    if existing_attempt.get("post_processed_at"):
+                        return replay_result, None
+                    existing_feedback = (
+                        existing_attempt.get("feedback")
+                        if isinstance(existing_attempt.get("feedback"), dict)
+                        else {}
+                    )
+                    is_first_attempt = bool(existing_feedback.get("srs_first_attempt"))
+                    feedback["srs_first_attempt"] = is_first_attempt
                     persisted_attempt = existing_attempt
                     replayed = True
             if persisted_attempt is None:
@@ -680,18 +762,16 @@ async def submit_d1_attempt(
     #      "spam retry to recover rating" gaming. is_first_attempt was
     #      computed via the COUNT-before-insert pattern above.
     #
-    #   2. Gated demotion floor — wrong answers map to rating='again'
-    #      and the SRS update passes floor=7 so the SM-2 reset (which
-    #      drops interval to 0) is clamped UP to a 1-week buffer.
-    #      Sprint 10.3.1-hotfix correction: the original Sprint 10.3
-    #      Q4 lock chose 'hard' assuming it was a "softer demote", but
-    #      SM-2 'hard' is actually slower-growth (×1.2), not demotion
-    #      — a wrong on a mastered card (interval=25) grew to ~30 and
-    #      the floor was a no-op. With 'again', the floor is the
-    #      single safeguard at the right layer: any wrong → drop to
-    #      interval=7, lapse_count+1, mastery flips to 'learning'.
-    #      lapse_count++ is the desired side-effect of 'again' — it's
-    #      what gates the mastery threshold (Sprint 10.2 derivation).
+    #   2. Gated demotion floor (Mục 768 / D-953, narrowing Sprint 10.3 Q3) —
+    #      wrong answers map to rating='again' (SM-2 resets interval to 0 and
+    #      bumps lapse_count). Only cards whose previous interval_days >= 7
+    #      keep floor=7 so mature cards don't drop below the 1-week buffer.
+    #      New/learning cards (interval_days < 7 or no prior row) pass
+    #      floor=0 so wrong answers resurface the same day and correct
+    #      answers follow normal SM-2 (2 days on a new word at ease=2.5).
+    #      Sprint 10.3.1-hotfix correction: rating='again' (not 'hard',
+    #      which grows interval ×1.2) is what lets lapse_count++ flip
+    #      mastery to 'learning' (Sprint 10.2 derivation).
     #
     # Skip the wire-up entirely when:
     #   - target_vocab_id is null (exercise not bound to a user vocab row)
@@ -753,21 +833,43 @@ async def submit_d1_attempt(
     srs_updated = bool(canonical_feedback.get("srs_updated"))
     srs_rating = canonical_feedback.get("srs_rating") if srs_updated else None
 
+    event_payload = None
     if finalized_here:
-        _safe_event(
-            "exercise_completed",
-            {
-                "type": "D1",
-                "exercise_id": row["id"],
-                "is_correct": is_correct,
-                "score": score,
-                "srs_updated": srs_updated,
-                "srs_rating": srs_rating,
-            },
-            user_id,
-        )
+        event_payload = {
+            "type": "D1",
+            "exercise_id": row["id"],
+            "is_correct": is_correct,
+            "score": score,
+            "srs_updated": srs_updated,
+            "srs_rating": srs_rating,
+        }
 
-    return _attempt_result(persisted_attempt, replayed=replayed)
+    return _attempt_result(persisted_attempt, replayed=replayed), event_payload
+
+
+@user_router.post("/d1/{exercise_id}/attempt")
+async def submit_d1_attempt(
+    exercise_id: str,
+    body: D1AttemptRequest,
+    authorization: str | None = Header(default=None),
+):
+    """
+    D1 free tier: 50 attempts/day to prevent abuse.
+
+    Idempotency replay is checked before the daily limit. This matters for a
+    lost ACK on the 50th persisted attempt: retrying that same client key must
+    return the existing row, not become an artificial 429.
+
+    Sprint 10.5 Phase 2 — exercise_id may reference either a personalized
+    question (user_d1_questions) or an admin-pool exercise
+    (vocabulary_exercises). The handler tries personalized first; on miss,
+    falls back to admin pool. exercise_source on the attempt row records
+    which table the id came from (migration 054).
+    """
+    auth_user = await get_supabase_user(authorization)
+    return await asyncio.to_thread(
+        _submit_d1_attempt_sync, auth_user["id"], authorization, exercise_id, body,
+    )
 
 
 # ── User: D1 session lifecycle ────────────────────────────────────────────────
@@ -854,56 +956,41 @@ def _personalized_session_view(row: dict) -> dict:
     }
 
 
-@user_router.post("/d1/sessions", status_code=201, responses=MAINTENANCE_RESPONSES)
-async def start_d1_session(
+def _start_d1_session_sync(
+    user_id: str,
+    authorization: str | None,
     body: StartSessionRequest,
-    authorization: str | None = Header(default=None),
 ):
-    """
-    Pick `size` D1 exercises (default 10), preferring personalized questions
-    from the user's own vocab bank (Sprint 10.5 Phase 2 — user_d1_questions);
-    fall back to the admin pool (vocabulary_exercises) when personalized
-    stock runs short. Within each source, prefer items the user has not yet
-    attempted so they get fresh practice; repeat older items when the
-    unattempted pool is too thin (intended behaviour for review).
-
-    Response includes the answer for each exercise so the frontend can grade
-    locally; the backend still authoritatively grades on /attempt. Each
-    exercise carries a `source` tag (`personalized` | `admin_fallback`) so
-    the UI can label them distinctly.
-
-    Sprint 10.5 Phase 2 deferred items (10.5.x):
-      - 70/30 due/new split per SRS state (would need a JOIN with
-        flashcard_reviews; Phase 2 just prefers all personalized items
-        regardless of SRS due date)
-      - Server-grade only (target_answer omitted from response) once the
-        admin pool sunset begins (PHASE_D §5 local-grade pattern still in
-        effect for compatibility).
-    """
-    auth_user = await get_supabase_user(authorization)
-    user_id = auth_user["id"]
     _require_d1_enabled(user_id)
-    await ablock_new_work()  # FR-016: a self-practice D1 session is always new work
+    block_new_work()  # FR-016: a self-practice D1 session is always new work
     sb = _user_sb(_bearer_token(authorization))
     size = max(1, min(body.size, 20))
 
     # Step 1: collect attempted IDs once. The same column carries both
     # vocabulary_exercises.id and user_d1_questions.id (migration 054
     # dropped the FK on exercise_id), so the dedup-against-attempted
-    # check is source-agnostic.
+    # check is source-agnostic. Fail loudly on DB errors (mục 836 đợt 2).
     try:
-        attempted_res = (
-            sb.table("vocabulary_exercise_attempts")
-            .select("exercise_id")
-            .eq("exercise_type", "D1")
-            .execute()
-        )
-        attempted_ids = list({
-            r["exercise_id"] for r in (attempted_res.data or []) if r.get("exercise_id")
-        })
+        attempted_set: set[str] = set()
+        offset = 0
+        while True:
+            page = (
+                sb.table("vocabulary_exercise_attempts")
+                .select("exercise_id")
+                .eq("exercise_type", "D1")
+                .order("id", desc=False)
+                .range(offset, offset + _DUE_REVIEW_PAGE - 1)
+                .execute()
+            ).data or []
+            for r in page:
+                if r.get("exercise_id"):
+                    attempted_set.add(r["exercise_id"])
+            if len(page) < _DUE_REVIEW_PAGE:
+                break
+            offset += len(page)
     except Exception as e:
-        logger.warning("[exercises] start_session attempts lookup failed: %s", e)
-        attempted_ids = []
+        logger.error("[exercises] start_session attempts lookup failed: %s", e)
+        raise HTTPException(500, "Could not load exercises.")
 
     # ── Step 2: personalized pool first ─────────────────────────────────────
     #
@@ -938,15 +1025,17 @@ async def start_d1_session(
             blocked: set[str] = set()
             if vocab_ids:
                 try:
-                    vocab_status = (
-                        sb.table("user_vocabulary")
-                        .select("id, is_archived, is_pending")
-                        .in_("id", vocab_ids)
-                        .execute()
-                    )
-                    for v in (vocab_status.data or []):
-                        if v.get("is_archived") or v.get("is_pending"):
-                            blocked.add(v["id"])
+                    for start in range(0, len(vocab_ids), _VOCAB_ID_CHUNK):
+                        chunk = vocab_ids[start : start + _VOCAB_ID_CHUNK]
+                        vocab_status = (
+                            sb.table("user_vocabulary")
+                            .select("id, is_archived, is_pending")
+                            .in_("id", chunk)
+                            .execute()
+                        )
+                        for v in (vocab_status.data or []):
+                            if v.get("is_archived") or v.get("is_pending"):
+                                blocked.add(v["id"])
                 except Exception as e:
                     logger.warning(
                         "[exercises] start_session vocab-status defense check failed (proceeding without it): %s", e,
@@ -955,8 +1044,8 @@ async def start_d1_session(
                 pers_rows = [r for r in pers_rows if r.get("vocabulary_id") not in blocked]
         # Prefer unattempted personalized first, then attempted as
         # review fill.
-        unattempted = [r for r in pers_rows if r["id"] not in attempted_ids]
-        attempted_pool = [r for r in pers_rows if r["id"] in attempted_ids]
+        unattempted = [r for r in pers_rows if r["id"] not in attempted_set]
+        attempted_pool = [r for r in pers_rows if r["id"] in attempted_set]
         random.shuffle(unattempted)
         random.shuffle(attempted_pool)
         personalized = (unattempted + attempted_pool)[:size]
@@ -971,16 +1060,32 @@ async def start_d1_session(
     def _pull_admin(exclude_attempted: bool, take: int) -> list[dict]:
         """Pull up to `take * 4` admin-pool candidate rows then
         in-memory shuffle. Supabase REST has no ORDER BY random()."""
-        builder = (
-            sb.table("vocabulary_exercises")
-            .select("id, exercise_type, content_payload, status, target_vocab_id")
-            .eq("exercise_type", "D1")
-            .eq("status", "published")
-        )
-        if exclude_attempted and attempted_ids:
-            builder = builder.not_.in_("id", attempted_ids)
-        res = builder.limit(take * 4).execute()
-        rows = list(res.data or [])
+        want = take * 4
+        use_sql_exclude = exclude_attempted and bool(attempted_set) and len(attempted_set) <= _VOCAB_ID_CHUNK
+        rows: list[dict] = []
+        offset = 0
+        while len(rows) < want:
+            builder = (
+                sb.table("vocabulary_exercises")
+                .select("id, exercise_type, content_payload, status, target_vocab_id")
+                .eq("exercise_type", "D1")
+                .eq("status", "published")
+            )
+            if use_sql_exclude:
+                builder = builder.not_.in_("id", list(attempted_set))
+            if use_sql_exclude or not exclude_attempted or not attempted_set:
+                builder = builder.limit(want)
+            else:
+                builder = builder.order("id", desc=False).range(offset, offset + _DUE_REVIEW_PAGE - 1)
+            page = builder.execute().data or []
+            for r in page:
+                if use_sql_exclude or not exclude_attempted or not attempted_set or r.get("id") not in attempted_set:
+                    rows.append(r)
+                    if len(rows) >= want:
+                        break
+            if use_sql_exclude or not exclude_attempted or not attempted_set or len(page) < _DUE_REVIEW_PAGE:
+                break
+            offset += len(page)
         random.shuffle(rows)
         return rows[:take]
 
@@ -1048,18 +1153,44 @@ async def start_d1_session(
     }
 
 
-@user_router.get("/d1/sessions/{session_id}")
-async def get_d1_session(
-    session_id: str,
+@user_router.post("/d1/sessions", status_code=201, responses=MAINTENANCE_RESPONSES)
+async def start_d1_session(
+    body: StartSessionRequest,
     authorization: str | None = Header(default=None),
 ):
     """
-    Fetch a session for resume/review.  Returns the session row (RLS already
-    scopes to the caller) plus any attempts already linked to it so the UI
-    can pick up where it left off.
+    Pick `size` D1 exercises (default 10), preferring personalized questions
+    from the user's own vocab bank (Sprint 10.5 Phase 2 — user_d1_questions);
+    fall back to the admin pool (vocabulary_exercises) when personalized
+    stock runs short. Within each source, prefer items the user has not yet
+    attempted so they get fresh practice; repeat older items when the
+    unattempted pool is too thin (intended behaviour for review).
+
+    Response includes the answer for each exercise so the frontend can grade
+    locally; the backend still authoritatively grades on /attempt. Each
+    exercise carries a `source` tag (`personalized` | `admin_fallback`) so
+    the UI can label them distinctly.
+
+    Sprint 10.5 Phase 2 deferred items (10.5.x):
+      - 70/30 due/new split per SRS state (would need a JOIN with
+        flashcard_reviews; Phase 2 just prefers all personalized items
+        regardless of SRS due date)
+      - Server-grade only (target_answer omitted from response) once the
+        admin pool sunset begins (PHASE_D §5 local-grade pattern still in
+        effect for compatibility).
     """
     auth_user = await get_supabase_user(authorization)
-    _require_d1_enabled(auth_user["id"])
+    return await asyncio.to_thread(
+        _start_d1_session_sync, auth_user["id"], authorization, body,
+    )
+
+
+def _get_d1_session_sync(
+    user_id: str,
+    authorization: str | None,
+    session_id: str,
+):
+    _require_d1_enabled(user_id)
     sb = _user_sb(_bearer_token(authorization))
 
     try:
@@ -1096,20 +1227,27 @@ async def get_d1_session(
     }
 
 
-@user_router.post("/d1/sessions/{session_id}/complete")
-async def complete_d1_session(
+@user_router.get("/d1/sessions/{session_id}")
+async def get_d1_session(
     session_id: str,
     authorization: str | None = Header(default=None),
 ):
     """
-    Mark a session completed and return a per-item correct/wrong summary so
-    the UI can render the results screen without making a separate request.
-
-    Idempotent in result: calling this twice re-derives the same summary and
-    persists the same canonical status/count.
+    Fetch a session for resume/review.  Returns the session row (RLS already
+    scopes to the caller) plus any attempts already linked to it so the UI
+    can pick up where it left off.
     """
     auth_user = await get_supabase_user(authorization)
-    user_id = auth_user["id"]
+    return await asyncio.to_thread(
+        _get_d1_session_sync, auth_user["id"], authorization, session_id,
+    )
+
+
+def _complete_d1_session_sync(
+    user_id: str,
+    authorization: str | None,
+    session_id: str,
+):
     _require_d1_enabled(user_id)
     sb = _user_sb(_bearer_token(authorization))
 
@@ -1285,6 +1423,24 @@ async def complete_d1_session(
         "correct":       correct_items,
         "wrong":         wrong_items,
     }
+
+
+@user_router.post("/d1/sessions/{session_id}/complete")
+async def complete_d1_session(
+    session_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """
+    Mark a session completed and return a per-item correct/wrong summary so
+    the UI can render the results screen without making a separate request.
+
+    Idempotent in result: calling this twice re-derives the same summary and
+    persists the same canonical status/count.
+    """
+    auth_user = await get_supabase_user(authorization)
+    return await asyncio.to_thread(
+        _complete_d1_session_sync, auth_user["id"], authorization, session_id,
+    )
 
 
 # ── Admin: list ───────────────────────────────────────────────────────────────

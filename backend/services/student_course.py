@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from services import student_today
+from services.granted_courses import granted_courses
 
 logger = logging.getLogger(__name__)
 
@@ -206,9 +207,9 @@ def _order_code_or_none(value: Any) -> Optional[str]:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
-def build_online(user_id: str, access: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def build_online(user_id: str, access: Optional[Dict[str, Any]], now: datetime) -> Dict[str, Any]:
     """Online rows (active first by days_left, then expired, newest expiry
-    first), the class re-practice grants, and the default selected course."""
+    first), the class and re-practice grants, and the default selected course."""
     items = (access or {}).get("items") if isinstance(access, dict) else None
     if not isinstance(items, list):
         return {"online": [], "repractice": [], "selected": None}
@@ -223,16 +224,11 @@ def build_online(user_id: str, access: Optional[Dict[str, Any]]) -> Dict[str, An
     progress_by_code = _progress_map(user_id, online_codes)
     active: List[Tuple[Tuple, Dict[str, Any], Optional[datetime]]] = []
     expired: List[Tuple[Tuple, Dict[str, Any], Optional[datetime]]] = []
-    repractice: List[Dict[str, Any]] = []
     for item in items:
         if not isinstance(item, dict) or not item.get("course_code"):
             continue
         code = str(item["course_code"])
         state = item.get("state")
-        if item.get("kind") in ("class", "repractice"):
-            if state == "active":
-                repractice.append({"course_code": code, "title": item.get("title") or code})
-            continue
         if item.get("kind") != "online" or state not in ("active", "expired"):
             continue  # revoked or unknown: not shown
         progress, last_at = progress_by_code.get(code, (None, None))
@@ -266,7 +262,7 @@ def build_online(user_id: str, access: Optional[Dict[str, Any]]) -> Dict[str, An
         selected = max(studied, key=lambda pair: pair[0])[1]
     else:
         selected = online[0]["course_code"] if online else None
-    return {"online": online, "repractice": repractice, "selected": selected}
+    return {"online": online, "repractice": granted_courses(items, now), "selected": selected}
 
 
 def build_other_products(catalog: Optional[List[Dict[str, Any]]],
@@ -367,10 +363,12 @@ async def get_course_concurrent(user_id: str, *, account_name: str = "",
     for outcome in outcomes:
         if isinstance(outcome, BaseException) and not isinstance(outcome, Exception):
             raise outcome
-    return await asyncio.to_thread(assemble_course, dict(zip(parts, outcomes)), user_id=user_id)
+    return await asyncio.to_thread(assemble_course, dict(zip(parts, outcomes)), user_id=user_id, now=now)
 
 
-def assemble_course(results: Dict[str, Any], *, user_id: str) -> Dict[str, Any]:
+def assemble_course(results: Dict[str, Any], *, user_id: str,
+                    now: Optional[datetime] = None) -> Dict[str, Any]:
+    now = now or datetime.now(timezone.utc)
     degraded: List[str] = []
 
     def take(key: str, default: Any) -> Any:
@@ -381,7 +379,7 @@ def assemble_course(results: Dict[str, Any], *, user_id: str) -> Dict[str, Any]:
             return default
         return value
 
-    online = build_online(user_id, take("online", None))
+    online = build_online(user_id, take("online", None), now)
     other = build_other_products(take("other_products", None),
                                  [row.get("product_slug") for row in online["online"]])
     klass = take("class", None)
@@ -394,6 +392,8 @@ def assemble_course(results: Dict[str, Any], *, user_id: str) -> Dict[str, Any]:
         "online": online["online"],
         "other_products": other,
         "class": klass,
+        # D-681: also here, because a learner can hold a grant without a class.
+        "repractice": online["repractice"],
         "assigned_open": assigned_open,
         "has_online": bool(online["online"]),
         "has_class": klass is not None,

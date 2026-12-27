@@ -26,6 +26,11 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { AuthMeWire } from '@/lib/auth-api';
 import { readAuthMeShared } from './read-auth-me-shared';
 import { useAuth } from '@/lib/auth/auth-provider';
+import {
+  formatFullTestCreditNotice,
+  FULL_TEST_CREDITS_REFRESH_EVENT,
+  parseInsufficientCredits402,
+} from '@/lib/full-test-credits';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
@@ -274,6 +279,7 @@ function loadMainTabData(tab: string, st: State, api: any) {
 
 function switchMainTab(tab: string, st: State, api: any | null, cleanups: Array<() => void>) {
   if (tab !== 'fulltest') window.dispatchEvent(new CustomEvent('aver:mic-check-cancel'));
+  else window.dispatchEvent(new CustomEvent(FULL_TEST_CREDITS_REFRESH_EVENT));
   if (st.mainTab !== tab) st.restoreMode?.(tab);
   st.mainTab = tab;
   ['dashboard', 'practice', 'partbpart', 'fulltest'].forEach((t) => {
@@ -386,6 +392,45 @@ function getStarter(st: State, api: any) {
 function showStartError(errEl: HTMLElement | null, error: any, st: State, slot: string) {
   if (!errEl || st.dead) return;
   if (typeof errEl.setAttribute === 'function') errEl.setAttribute('role', 'alert');
+  const insufficient = parseInsufficientCredits402(error);
+  if (insufficient) {
+    const notice = formatFullTestCreditNotice({
+      metered: true,
+      required: insufficient.required,
+      balance: insufficient.balance,
+      creditSource: insufficient.creditSource,
+    });
+    if (notice) {
+      errEl.textContent = '';
+      const msgEl = document.createElement('span');
+      msgEl.textContent = notice.text;
+      errEl.appendChild(msgEl);
+      if (notice.sourceNote) {
+        const srcEl = document.createElement('span');
+        srcEl.textContent = ' ' + notice.sourceNote;
+        errEl.appendChild(srcEl);
+      }
+      if (notice.linkHref && notice.linkLabel) {
+        errEl.appendChild(document.createTextNode(' '));
+        const anchor = document.createElement('a');
+        anchor.href = notice.linkHref;
+        anchor.textContent = notice.linkLabel;
+        if (anchor.style) {
+          anchor.style.color = 'var(--av-primary)';
+          anchor.style.textDecoration = 'underline';
+        }
+        errEl.appendChild(anchor);
+        errEl.appendChild(document.createTextNode('.'));
+      }
+      if (notice.partHint) {
+        const hintEl = document.createElement('span');
+        hintEl.textContent = ' ' + notice.partHint;
+        errEl.appendChild(hintEl);
+      }
+      window.dispatchEvent(new CustomEvent(FULL_TEST_CREDITS_REFRESH_EVENT));
+      return;
+    }
+  }
   const rateLimit = speakingRateLimitNotice(error);
   if (rateLimit) {
     errEl.textContent = '';
@@ -1246,7 +1291,10 @@ export function SpeakingBehavior() {
         } catch (err: any) {
           if (st.dead) return;
           showStartError(errEl, err, st, 'full');
-          btn.disabled = false; btn.textContent = '🏆 Bắt đầu Thi thử Speaking 3 Part (AI chấm)';
+          btn.textContent = '🏆 Bắt đầu Thi thử Speaking 3 Part (AI chấm)';
+          if (btn.dataset?.creditBlocked !== 'true') {
+            btn.disabled = false;
+          }
         }
       });
 

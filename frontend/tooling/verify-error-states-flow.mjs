@@ -221,6 +221,8 @@ try {
       await page.getByText('Question owned by account A').waitFor({ timeout: 15_000 });
       await page.evaluate((id) => window.__q85.switchTo(id), USER_B);
       await page.getByRole('heading', { name: 'Chọn độ sâu phù hợp' }).waitFor({ timeout: 15_000 }).catch(() => {});
+      // The setup screen can show before Next commits the router.replace().
+      await page.waitForURL((url) => url.search === '', { timeout: 15_000 }).catch(() => {});
       check(`${tag} /course/grammar-checkup drops account A's question after the switch`, await page.getByText('Question owned by account A').count() === 0);
       check(`${tag} /course/grammar-checkup drops A's session from the URL`, new URL(page.url()).search === '', page.url());
       const afterSwitch = requests.slice(requests.findIndex((row) => row.includes(`token-${USER_B}`)));
@@ -238,7 +240,7 @@ try {
       const response = await page.goto(`${BASE}${route}`, { waitUntil: 'networkidle' });
       await page.waitForTimeout(500);
       const titles = await page.evaluate(() => [...document.querySelectorAll('title')].map((node) => node.textContent));
-      check(`${route} is a 404 with the site 404 title`, response?.status() === 404 && titles.length === 1 && titles[0] === 'Aver Learning',
+      check(`${route} is a 404 with the site 404 title`, response?.status() === 404 && titles.length === 1 && titles[0] === 'Không tìm thấy trang · Aver Learning',
         `HTTP ${response?.status()} titles ${JSON.stringify(titles)}`);
     }
     await page.context().close();

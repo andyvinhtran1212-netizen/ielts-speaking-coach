@@ -4,6 +4,7 @@ const nullableText = (value) => text(value).trim() || null;
 const finite = (value) => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null;
 
 const SKILLS = new Set(['speaking', 'reading', 'listening', 'course', 'grammar']);
+const isWriting = (row) => row.skill === 'writing' && Boolean(text(row.assignment_id));
 
 export function normalizeStudentWork(value, expectedStudentId) {
   const payload = object(value);
@@ -39,23 +40,41 @@ export function normalizeStudentWork(value, expectedStudentId) {
       activated: student.activated === true,
     },
     items,
-    discarded_item_count: payload.items.length - items.length,
+    // Writing has its own screens and the dialog says so; it is not malformed data.
+    discarded_item_count: payload.items.filter((row) => !isWriting(object(row))).length - items.length,
     homework_stale: payload.homework_stale === true,
   };
 }
 
+/**
+ * Admin page that opens one learner's work, or null when the kind has no page of its own.
+ * The class work dialog and the "Ai nộp" table both use it, so a new kind reaches both.
+ */
+export function studentArtifactHref(artifactKind, artifactId, cohortId = '') {
+  if (!artifactId) return null;
+  const id = encodeURIComponent(artifactId);
+  switch (artifactKind) {
+    case 'session':
+      return `/admin/speaking/sessions?session=${id}&view=class${cohortId ? `&cohort=${encodeURIComponent(cohortId)}` : ''}`;
+    case 'reading_attempt': return `/reading/review?attempt_id=${id}&from=admin`;
+    case 'listening_attempt': return `/listening/review?attempt_id=${id}&from=admin`;
+    case 'grammar_diagnostic': return `/admin/grammar-diagnostic?session=${id}`;
+    case 'grammar_lesson_attempt': return `/admin/grammar-lessons?attempt=${id}`;
+    default: return null;
+  }
+}
+
+const ARTIFACT_LABEL = {
+  session: 'Nghe bài',
+  reading_attempt: 'Xem bài làm',
+  listening_attempt: 'Xem bài làm',
+  grammar_diagnostic: 'Xem hồ sơ Grammar',
+  grammar_lesson_attempt: 'Xem từng câu',
+};
+
 export function studentWorkAction(item, cohortId = '') {
-  if (item?.artifact_kind === 'session' && item.artifact_id) {
-    const cohortParam = cohortId ? `&cohort=${encodeURIComponent(cohortId)}` : '';
-    return {
-      kind: 'external',
-      label: 'Nghe bài',
-      href: `/admin/speaking/sessions?session=${encodeURIComponent(item.artifact_id)}&view=class${cohortParam}`,
-    };
-  }
-  if (item?.artifact_kind === 'grammar_diagnostic' && item.artifact_id) {
-    return { kind: 'external', label: 'Xem hồ sơ Grammar', href: `/admin/grammar-diagnostic?session=${encodeURIComponent(item.artifact_id)}` };
-  }
+  const href = studentArtifactHref(item?.artifact_kind, item?.artifact_id, cohortId);
+  if (href) return { kind: 'external', label: ARTIFACT_LABEL[item.artifact_kind], href };
   if (item?.has_writing) return { kind: 'writing', label: 'Xem tự luận' };
   const runtime = object(object(item?.content_config).runtime);
   const hasAdvancedVocabularyEvidence = runtime.kind === 'advanced_vocab' && item?.bank_id;
@@ -63,4 +82,11 @@ export function studentWorkAction(item, cohortId = '') {
     return { kind: 'report', label: 'Xem từng câu' };
   }
   return null;
+}
+
+/** What a row says when studentWorkAction has nothing to open. */
+export function studentWorkNoActionText(status) {
+  if (status === 'no-account') return 'Chưa có bài để mở';
+  if (status === 'submitted' || status === 'late') return 'Đã nộp, chưa tìm thấy bài làm';
+  return 'Chưa nộp bài';
 }

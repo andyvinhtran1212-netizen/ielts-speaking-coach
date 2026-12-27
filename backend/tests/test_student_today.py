@@ -57,6 +57,9 @@ class _Q:
         return self
 
     def gt(self, f, v):
+        if isinstance(v, int):
+            self.filters.append(lambda r: r.get(f) is not None and r[f] > v)
+            return self
         self.filters.append(lambda r: r.get(f) is not None and st._parse_ts(r[f]) > st._parse_ts(v))
         return self
 
@@ -67,6 +70,10 @@ class _Q:
 
     def gte(self, f, v):
         self.filters.append(lambda r: r.get(f) is not None and st._parse_ts(r[f]) >= st._parse_ts(v))
+        return self
+
+    def lte(self, f, v):
+        self.filters.append(lambda r: r.get(f) is not None and st._parse_ts(r[f]) <= st._parse_ts(v))
         return self
 
     def order(self, f, desc=False):
@@ -348,8 +355,8 @@ def test_resume_keeps_live_in_progress_only_newest_first_cap_four():
             for i in range(3)
         ],
         "dictation_attempts": [],
-        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "Cambridge 18 Test 1"}],
-        "listening_tests": [{"id": "lt1", "title": "Test 2"}],
+        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "Cambridge 18 Test 1", "status": "published"}],
+        "listening_tests": [{"id": "lt1", "title": "Test 2", "status": "published"}],
     }
     items = st.build_resume(_DB(tables), "u-1", NOW)
     assert len(items) == 4
@@ -358,6 +365,47 @@ def test_resume_keeps_live_in_progress_only_newest_first_cap_four():
     assert items[0]["title"] == "Cambridge 18 Test 1"
     assert items[1]["href"] == "/core-player/launch?surface=speaking&session_id=s-live"
     assert all("_started" not in i for i in items)
+
+
+def _draft_tables(*, words=80, status="in_progress", updated=timedelta(minutes=30), sessions=()):
+    """u-1 has one assigned essay with a draft; u-2 has a longer, newer one."""
+    return {
+        "students": [{"id": "st-1", "user_id": "u-1"}, {"id": "st-2", "user_id": "u-2"}],
+        "writing_assignments": [{"id": "wa-1", "prompt_id": "p1", "status": status},
+                                {"id": "wa-2", "prompt_id": "p1", "status": "in_progress"}],
+        "writing_prompts": [{"id": "p1", "title": "Cities and cars", "task_type": "task2"}],
+        "writing_drafts": [
+            {"assignment_id": "wa-1", "student_id": "st-1", "word_count": words, "updated_at": _iso(NOW - updated)},
+            {"assignment_id": "wa-2", "student_id": "st-2", "word_count": 300, "updated_at": _iso(NOW)},
+        ],
+        "sessions": [
+            {"id": f"s{minutes}", "user_id": "u-1", "status": "in_progress", "part": 1,
+             "started_at": _iso(NOW - timedelta(minutes=minutes)),
+             "resume_expires_at": _iso(NOW + timedelta(hours=5))}
+            for minutes in sessions
+        ],
+    }
+
+
+def test_resume_lists_the_assigned_writing_draft_in_time_order():
+    """D-153: the draft takes its place by its last edit."""
+    items = st.build_resume(_DB(_draft_tables(sessions=(10, 60))), "u-1", NOW)
+    assert [i["kind"] for i in items] == ["speaking", "writing", "speaking"]
+    assert items[1] == {"kind": "writing", "title": "Cities and cars", "progress": None, "expires_at": None,
+                        "href": "/writing/dashboard?view=all&assignment_id=wa-1"}
+
+
+@pytest.mark.parametrize("minutes,kept", [(25, True), (90, False)])
+def test_resume_with_a_draft_still_stops_at_four(minutes, kept):
+    tables = _draft_tables(updated=timedelta(minutes=minutes), sessions=(10, 20, 30, 40))
+    items = st.build_resume(_DB(tables), "u-1", NOW)
+    assert len(items) == 4 and ("writing" in [i["kind"] for i in items]) is kept
+
+
+@pytest.mark.parametrize("over", [{"words": 0}, {"status": "submitted"}, {"status": "graded"},
+                                  {"status": "delivered"}])
+def test_resume_leaves_out_an_empty_or_submitted_draft(over):
+    assert st.build_resume(_DB(_draft_tables(**over)), "u-1", NOW) == []
 
 
 def test_homework_resume_links_keep_the_class_item():
@@ -384,8 +432,8 @@ def test_homework_resume_links_keep_the_class_item():
              "class_assignment_item_id": "item-5",
              "started_at": _iso(NOW - timedelta(minutes=4)), "resume_expires_at": future},
         ],
-        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "C18 T1"}],
-        "listening_tests": [{"id": "lt1", "title": "Test 2"}],
+        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "C18 T1", "status": "published"}],
+        "listening_tests": [{"id": "lt1", "title": "Test 2", "status": "published"}],
     }
     items = st.build_resume(_DB(tables), "u-1", NOW)
     assert [i["href"] for i in items] == [
@@ -421,8 +469,8 @@ def test_resume_excludes_mock_sitting_attempts_without_filtering_dictation():
             {"id": "d-free", "user_id": "u-1", "status": "in_progress", "test_id": "lt1",
              "section_num": 1, "started_at": _iso(NOW - timedelta(minutes=4)), "resume_expires_at": future},
         ],
-        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "Cambridge 18 Test 1"}],
-        "listening_tests": [{"id": "lt1", "title": "Test 2"}],
+        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "Cambridge 18 Test 1", "status": "published"}],
+        "listening_tests": [{"id": "lt1", "title": "Test 2", "status": "published"}],
     }
     db = _DB(tables)
     items = st.build_resume(db, "u-1", NOW)
@@ -471,14 +519,19 @@ def _session(sid, at, band=6.0, user="u-1", status="completed"):
 def test_three_results_same_instant_show_two_then_one_then_zero():
     at = NOW - timedelta(hours=1)
     db = _DB(_results_tables(essays=[_essay("e1", at), _essay("e2", at), _essay("e3", at)]))
-    seen = []
+    unseen_batches = []
+    cursors = []
     for _ in range(3):
         out = st.build_new_results(db, "u-1", NOW)
-        seen.append([r["key"] for r in out["new_results"]])
+        unseen_batches.append([r["key"] for r in out["new_results"] if not r["seen"]])
+        cursors.append(out["new_results_cursor"])
         if out["new_results_cursor"]:
             c = out["new_results_cursor"]
             st.advance_seen_cursor(db, "u-1", st._parse_ts(c["seen_until"]), c["seen_key"])
-    assert seen == [["writing:e2", "writing:e1"], ["writing:e3"], []]
+    assert unseen_batches == [["writing:e2", "writing:e1"], ["writing:e3"], []]
+    assert cursors[0]["seen_key"] == "writing:e2"
+    assert cursors[1]["seen_key"] == "writing:e3"
+    assert cursors[2] is None
 
 
 def test_oldest_two_first_newest_drawn_first_and_cursor_is_newer_of_two():
@@ -509,7 +562,124 @@ def test_only_delivered_writing_and_graded_own_speaking_after_cursor():
         sessions=[_session("noband", NOW, band=None), _session("other", NOW, user="u-2")],
     ))
     out = st.build_new_results(db, "u-1", NOW)
-    assert [r["key"] for r in out["new_results"]] == ["writing:after"]
+    assert [(r["key"], r["seen"]) for r in out["new_results"]] == [
+        ("writing:after", False),
+        ("writing:before", True),
+    ]
+    assert out["new_results_cursor"]["seen_key"] == "writing:after"
+
+
+def test_two_new_results_after_seen_keep_both_with_seen_true_and_null_cursor():
+    db = _DB(_results_tables(essays=[
+        _essay("e1", NOW - timedelta(hours=3)),
+        _essay("e2", NOW - timedelta(hours=2)),
+    ]))
+    first = st.build_new_results(db, "u-1", NOW)
+    assert [(r["key"], r["seen"]) for r in first["new_results"]] == [
+        ("writing:e2", False),
+        ("writing:e1", False),
+    ]
+    c = first["new_results_cursor"]
+    st.advance_seen_cursor(db, "u-1", st._parse_ts(c["seen_until"]), c["seen_key"])
+
+    second = st.build_new_results(db, "u-1", NOW)
+    assert [(r["key"], r["seen"]) for r in second["new_results"]] == [
+        ("writing:e2", True),
+        ("writing:e1", True),
+    ]
+    assert second["new_results_cursor"] is None
+
+
+def test_three_and_four_results_after_seeing_two_keep_unseen_on_top():
+    essays_3 = [
+        _essay("e1", NOW - timedelta(hours=5)),
+        _essay("e2", NOW - timedelta(hours=4)),
+        _essay("e3", NOW - timedelta(hours=3)),
+    ]
+    db3 = _DB(_results_tables(essays=essays_3))
+    c3 = st.build_new_results(db3, "u-1", NOW)["new_results_cursor"]
+    st.advance_seen_cursor(db3, "u-1", st._parse_ts(c3["seen_until"]), c3["seen_key"])
+    out3 = st.build_new_results(db3, "u-1", NOW)
+    assert [(r["key"], r["seen"]) for r in out3["new_results"]] == [
+        ("writing:e3", False),
+        ("writing:e2", True),
+        ("writing:e1", True),
+    ]
+    assert out3["new_results_cursor"]["seen_key"] == "writing:e3"
+
+    essays_4 = essays_3 + [_essay("e4", NOW - timedelta(hours=2))]
+    db4 = _DB(_results_tables(essays=essays_4))
+    c4 = st.build_new_results(db4, "u-1", NOW)["new_results_cursor"]
+    st.advance_seen_cursor(db4, "u-1", st._parse_ts(c4["seen_until"]), c4["seen_key"])
+    out4 = st.build_new_results(db4, "u-1", NOW)
+    assert [(r["key"], r["seen"]) for r in out4["new_results"]] == [
+        ("writing:e4", False),
+        ("writing:e3", False),
+        ("writing:e2", True),
+        ("writing:e1", True),
+    ]
+    assert out4["new_results_cursor"]["seen_key"] == "writing:e4"
+
+
+def test_more_than_50_seen_results_do_not_hide_unseen_result():
+    seen_at = NOW - timedelta(hours=2)
+    seen_essays = [
+        _essay(f"old-{i:02d}", NOW - timedelta(hours=3 + i // 10) - timedelta(seconds=i))
+        for i in range(55)
+    ]
+    unseen = _essay("fresh", NOW - timedelta(hours=1))
+    db = _DB(_results_tables(
+        seen_at=_iso(seen_at),
+        seen_key="writing:old-00",
+        essays=seen_essays + [unseen],
+    ))
+    out = st.build_new_results(db, "u-1", NOW)
+    assert out["new_results"][0]["key"] == "writing:fresh"
+    assert out["new_results"][0]["seen"] is False
+    seen_rows = [r for r in out["new_results"] if r["seen"]]
+    assert len(seen_rows) == 2
+    assert out["new_results_cursor"]["seen_key"] == "writing:fresh"
+
+
+def test_seen_window_evening_to_morning_and_vn_midnight_boundary():
+    now_vn = datetime(2026, 12, 23, 8, 30, 0, tzinfo=st.VN_TZ)
+    cursor_at = datetime(2026, 12, 22, 23, 0, 0, tzinfo=st.VN_TZ)
+    prev_evening = datetime(2026, 12, 22, 22, 0, 0, tzinfo=st.VN_TZ)
+    exact_floor = datetime(2026, 12, 21, 0, 0, 0, tzinfo=st.VN_TZ)
+    before_floor = datetime(2026, 12, 20, 23, 59, 59, tzinfo=st.VN_TZ)
+
+    db = _DB(_results_tables(
+        seen_at=_iso(cursor_at),
+        seen_key="writing:prev-eve",
+        essays=[
+            _essay("prev-eve", prev_evening),
+            _essay("exact-floor", exact_floor),
+            _essay("too-old", before_floor),
+        ],
+    ))
+    out = st.build_new_results(db, "u-1", now_vn)
+    assert [(r["key"], r["seen"]) for r in out["new_results"]] == [
+        ("writing:prev-eve", True),
+        ("writing:exact-floor", True),
+    ]
+    assert out["new_results_cursor"] is None
+
+
+def test_soft_deleted_and_mock_exam_results_hidden_even_when_seen():
+    seen_at = NOW - timedelta(hours=1)
+    deleted_essay = _essay("deleted-seen", NOW - timedelta(hours=2), deleted_at=_iso(NOW - timedelta(minutes=30)))
+    mock_essay = {**_essay("mock-seen", NOW - timedelta(hours=2)), "sitting_id": "sit-1"}
+    mock_session = {**_session("mock-spk", NOW - timedelta(hours=2)), "sitting_id": "sit-1"}
+    kept_essay = _essay("kept-seen", NOW - timedelta(hours=3))
+    db = _DB(_results_tables(
+        seen_at=_iso(seen_at),
+        seen_key="writing:zzz",
+        essays=[deleted_essay, mock_essay, kept_essay],
+        sessions=[mock_session],
+    ))
+    out = st.build_new_results(db, "u-1", NOW)
+    assert [(r["key"], r["seen"]) for r in out["new_results"]] == [("writing:kept-seen", True)]
+    assert out["new_results_cursor"] is None
 
 
 def test_soft_deleted_writing_is_never_a_new_result():
@@ -527,10 +697,16 @@ def test_empty_cursor_uses_seven_day_window():
 
 
 def test_new_results_failure_is_degraded(monkeypatch):
-    db = _DB({"users": [{"id": "u-1"}]}, fail={"writing_essays", "students"})
+    db = _DB({"users": [{"id": "u-1"}], "students": [{"id": "st-1", "user_id": "u-1"}]}, fail={"writing_essays"})
     out = _run_today(db, monkeypatch)
     assert out["degraded"] == ["new_results"]
     assert out["new_results"] == [] and out["new_results_cursor"] is None
+
+
+def test_a_failed_student_read_degrades_both_parts_that_use_it(monkeypatch):
+    # D-153: the Writing draft of the resume part is found through `students` too.
+    out = _run_today(_DB({"users": [{"id": "u-1"}]}, fail={"students"}), monkeypatch)
+    assert out["degraded"] == ["resume", "new_results"]
 
 
 def test_get_today_writes_nothing(monkeypatch):
@@ -827,6 +1003,26 @@ def test_resume_view_preserves_read_failure_state(monkeypatch, api):
     assert db.updates == []
 
 
+def test_resume_view_answers_with_the_writing_draft(monkeypatch, api):
+    client, student_home = api
+    db = _DB(_draft_tables())
+    monkeypatch.setattr(student_home, "thread_supabase_admin", lambda: db)
+    res = client.get("/api/student/today?view=resume", headers={"Authorization": "Bearer x"})
+    assert res.status_code == 200, res.text
+    assert [(i["kind"], i["href"]) for i in res.json()["resume"]] == [
+        ("writing", "/writing/dashboard?view=all&assignment_id=wa-1")]
+    assert db.updates == []
+
+
+@pytest.mark.parametrize("table", ["students", "writing_drafts", "writing_assignments", "writing_prompts"])
+def test_a_failed_draft_read_degrades_the_resume_part(monkeypatch, api, table):
+    client, student_home = api
+    tables = _draft_tables(sessions=(10,))
+    monkeypatch.setattr(student_home, "thread_supabase_admin", lambda: _DB(tables, fail={table}))
+    res = client.get("/api/student/today?view=resume", headers={"Authorization": "Bearer x"})
+    assert res.json() == {"resume": [], "degraded": ["resume"]}
+
+
 def test_seen_route_rejects_future_and_naive(monkeypatch, api):
     client, student_home = api
     db = _DB({"users": [{"id": "u-1"}]})
@@ -953,7 +1149,7 @@ def test_reading_resume_uses_the_public_code_and_skips_a_paper_without_one():
             {"id": "r2", "user_id": "u-1", "status": "in_progress", "test_id": "rt1",
              "started_at": _iso(NOW - timedelta(minutes=9)), "resume_expires_at": future},
         ],
-        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "C18 T1"}],
+        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "C18 T1", "status": "published"}],
         "listening_tests": [],
     }
     items = st.build_resume(_DB(tables), "u-1", NOW)
@@ -980,6 +1176,7 @@ def test_assigned_wrapper_runs_the_real_imports(monkeypatch):
     row = {"assignment": {"due_at": None}, "item_id": "a"}
     monkeypatch.setattr(class_student, "_visible_assignments",
                         lambda student, now, ids: calls.setdefault("ids", ids) and ([row], False))
+    monkeypatch.setattr(class_student, "_visible_writing_gives", lambda *_a: ([], False))
     assert st._visible_assignments_for("u-1", "A", NOW) == (True, [row], False)
     assert calls == {"student": "s1", "ids": ["c1"]}
 
@@ -990,6 +1187,7 @@ def test_assigned_wrapper_no_active_class(monkeypatch):
 
     monkeypatch.setattr(class_student, "_student_for_user", lambda *_a: {"id": "s1", "cohort_id": None})
     monkeypatch.setattr(class_membership_service, "active_cohort_ids_for_student", lambda *_a: [])
+    monkeypatch.setattr(class_student, "_visible_writing_gives", lambda *_a: ([], False))
     assert st._visible_assignments_for("u-1", "A", NOW) == (False, [], False)
 
 
@@ -1525,20 +1723,22 @@ def test_first_day_progress_rules_and_fallbacks(monkeypatch, caplog):
     ])
     assert out_completed["state"] == "learning"
 
-    # 6) Read error on course_lesson_progress -> logs warning, falls back to learning, no 500 or degraded.
+    # 6) Read error on course_lesson_progress -> first_day falls back to learning without failing the route;
+    #    returning (D-235) also reads course_lesson_progress and reports degraded=["returning"] per spec.
     caplog.set_level(logging.WARNING, logger=st.__name__)
     out_err, _ = _run_case([], fail=("course_lesson_progress",))
-    assert out_err["state"] == "learning" and out_err["degraded"] == []
+    assert out_err["state"] == "learning" and out_err["degraded"] == ["returning"]
     assert any("lesson progress check failed" in r.getMessage() for r in caplog.records)
 
     # 7) next_lesson is None -> downgrades first_day to learning so an empty first-day block never renders.
     out_no_lesson, _ = _run_case([], next_card=None)
     assert out_no_lesson["state"] == "learning" and out_no_lesson["next_lesson"] is None
 
-    # 8) Class-only learner (no online course) -> learning without touching course_lesson_progress.
+    # 8) Class-only learner (no online course) -> learning without access touching course_lesson_progress;
+    #    returning (D-235) still reads course_lesson_progress and reports degraded=["returning"] on failure.
     _wire_g04(monkeypatch, items=[])
     monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (True, [], False))
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
     db_class_only = _DB({"users": [{"id": "u-1"}]}, fail=("course_lesson_progress",))
     out_class_only = asyncio.run(st.get_today_concurrent(lambda: db_class_only, "u-1", name="Minh", now=NOW))
-    assert out_class_only["state"] == "learning" and out_class_only["degraded"] == []
+    assert out_class_only["state"] == "learning" and out_class_only["degraded"] == ["returning"]

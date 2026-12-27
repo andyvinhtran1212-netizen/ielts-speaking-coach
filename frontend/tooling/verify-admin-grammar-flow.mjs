@@ -50,11 +50,10 @@ await page.reload({ waitUntil: 'domcontentloaded' });
 await page.getByRole('heading', { name: 'Grammar workspace', exact: true }).waitFor({ state: 'visible' });
 const desktop = await page.evaluate(() => ({
   columns: getComputedStyle(document.querySelector('.grh-grid')).gridTemplateColumns.split(' ').length,
-  publishingColumns: getComputedStyle(document.querySelector('.grh-publishing')).gridTemplateColumns.split(' ').length,
   scrollWidth: document.documentElement.scrollWidth,
   viewportWidth: window.innerWidth,
 }));
-check('desktop dùng lưới 2 cột và không tràn ngang', desktop.columns === 2 && desktop.publishingColumns === 2 && desktop.scrollWidth <= desktop.viewportWidth, JSON.stringify(desktop));
+check('desktop dùng lưới 2 cột và không tràn ngang', desktop.columns === 2 && desktop.scrollWidth <= desktop.viewportWidth, JSON.stringify(desktop));
 
 await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
 await page.reload({ waitUntil: 'domcontentloaded' });

@@ -16,13 +16,13 @@ sourced from user_vocabulary / flashcard_reviews on every call.  None of those e
 persisted in flashcard_stacks — that table only holds manual stacks.
 """
 
+import asyncio
 import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from supabase import create_client
 
@@ -31,8 +31,21 @@ from database import supabase_admin
 from routers.auth import get_supabase_user
 from services.feature_flags import is_flashcard_enabled
 from services.errors import clip_user_value
-from services.pg_search import ilike_eq_any_filter, ilike_or_filter
+from services.pg_search import (
+    ilike_eq_any_filter,
+    ilike_or_filter,
+    in_filter_values,
+    needs_in_quoting,
+)
 from services.rate_limit import enforce_flashcard_rate_limit
+from services.flashcard_due import (
+    _DUE_REVIEW_PAGE,
+    _VOCAB_ID_CHUNK,
+    count_due_vocab as _service_count_due_vocab,
+    fetch_all_due_reviews as _fetch_all_due_reviews,
+    fetch_eligible_due_vocab as _fetch_eligible_due_vocab,
+    ordered_due_vocab_ids as _ordered_due_vocab_ids,
+)
 from services.srs import due_cutoff, update_srs
 from services import kp_evidence
 
@@ -181,13 +194,32 @@ def _split_topics(topics: list[str]) -> tuple[list[str], bool]:
     return real, include_null
 
 
+def _apply_flashcard_eligible_vocab(builder, *, prefix: str = ""):
+    """Restrict a query builder to vocabulary eligible for flashcard study.
+
+    One shared rule across auto-stacks, preview, create, manual-stack counts,
+    manual-stack card reads, and topic listing: a row is eligible only when
+    not archived, not skipped, not pending, and not AI-flagged
+    ``needs_review``. Pass ``prefix="user_vocabulary."`` when filtering an
+    embedded ``user_vocabulary!inner(...)`` join. Pure query-builder helper
+    (zero DB calls).
+    """
+    return (
+        builder.eq(f"{prefix}is_archived", False)
+        .eq(f"{prefix}is_skipped", False)
+        .eq(f"{prefix}is_pending", False)
+        .neq(f"{prefix}source_type", "needs_review")
+    )
+
+
 def _apply_filter(builder, filter_config: dict):
     """
     Apply a normalized filter_config to a supabase-py query builder against
     user_vocabulary.  Pulled out so POST /preview, POST / (create), and
     GET /stacks/{auto-id}/cards (step 4) share one resolver.
 
-    Always restricts to NOT is_archived so archived rows never bleed into a
+    Always restricts via ``_apply_flashcard_eligible_vocab`` so archived,
+    skipped, pending, and AI-flagged ``needs_review`` rows never bleed into a
     flashcard stack.
 
     Topic filter handles the special _UNCATEGORIZED_TOPIC sentinel:
@@ -195,24 +227,23 @@ def _apply_filter(builder, filter_config: dict):
       - real topics only            → rows where topic IN (...)
       - uncategorized only          → rows where topic IS NULL
       - empty                       → no topic restriction
-    The OR-with-IS-NULL is expressed via PostgREST's or_() syntax which
-    accepts in.() and is.null inside one clause.
+    Values with PostgREST special characters (comma, colon, dot, parens,
+    double-quote, backslash, whitespace) are quoted with ``in_filter_values``
+    and sent via ``.filter("topic", "in", ...)`` when uncombined because
+    postgrest-py's ``in_()`` does not escape ``"`` or ``\\``.
     """
-    builder = builder.eq("is_archived", False)
-    # Sprint 10.4 — pending captures are not flashcard-eligible until
-    # the user confirms via the result.html pending panel. The same
-    # filter applies to preview, create-stack, and the auto:* paths
-    # that call this helper.
-    builder = builder.eq("is_pending", False)
+    builder = _apply_flashcard_eligible_vocab(builder)
     if "topics" in filter_config:
         real_topics, include_null = _split_topics(filter_config["topics"])
         if real_topics and include_null:
             # PostgREST or_() needs comma-joined predicates.  The in.()
             # token expects parens around the value list.
-            joined = ",".join(real_topics)
-            builder = builder.or_(f"topic.in.({joined}),topic.is.null")
+            builder = builder.or_(f"topic.in.{in_filter_values(real_topics)},topic.is.null")
         elif real_topics:
-            builder = builder.in_("topic", real_topics)
+            if any(needs_in_quoting(t) for t in real_topics):
+                builder = builder.filter("topic", "in", in_filter_values(real_topics))
+            else:
+                builder = builder.in_("topic", real_topics)
         elif include_null:
             builder = builder.is_("topic", "null")
         # else: topics list collapsed to empty after _split — no-op.
@@ -233,15 +264,9 @@ def _count_user_vocab(sb, *, source_type: str | None = None,
                       not_archived_only: bool = True) -> int:
     """One-shot count helper used by the auto-stack list endpoint."""
     try:
-        builder = sb.table("user_vocabulary").select("id", count="exact")
-        if not_archived_only:
-            builder = builder.eq("is_archived", False)
-        # PR-A: skipped vocab is hidden everywhere; auto-stack badge counts
-        # must agree with the listing or the user sees a stack labeled "5 thẻ"
-        # that opens to fewer than 5 rows.
-        builder = builder.eq("is_skipped", False)
-        # Sprint 10.4: pending items aren't yet in the bank.
-        builder = builder.eq("is_pending", False)
+        builder = _apply_flashcard_eligible_vocab(
+            sb.table("user_vocabulary").select("id", count="exact")
+        )
         if source_type is not None:
             builder = builder.eq("source_type", source_type)
         res = builder.limit(1).execute()
@@ -266,112 +291,67 @@ def _count_struggling_vocab(sb) -> int:
     pattern as the sibling `_count_user_vocab` helper above.
     """
     try:
-        struggling = (
-            sb.table("flashcard_reviews")
-            .select("vocabulary_id")
-            .gt("lapse_count", 0)
-            .execute()
-        ).data or []
+        struggling: list[dict] = []
+        offset = 0
+        while True:
+            page = (
+                sb.table("flashcard_reviews")
+                .select("vocabulary_id")
+                .gt("lapse_count", 0)
+                .order("id", desc=False)
+                .range(offset, offset + _DUE_REVIEW_PAGE - 1)
+                .execute()
+            ).data or []
+            struggling.extend(page)
+            if len(page) < _DUE_REVIEW_PAGE:
+                break
+            offset += len(page)
     except Exception as e:
         logger.warning("[flashcards] struggling-review count failed: %s", e)
         return 0
 
-    vocab_ids = list({r.get("vocabulary_id") for r in struggling if r.get("vocabulary_id")})
+    vocab_ids = _ordered_due_vocab_ids(struggling)
     if not vocab_ids:
         return 0
 
     try:
-        rows = (
-            sb.table("user_vocabulary")
-            .select("id")
-            .in_("id", vocab_ids)
-            .eq("is_archived", False)
-            .eq("is_skipped", False)
-            .eq("is_pending", False)  # Sprint 10.4
-            .neq("source_type", "needs_review")
-            .execute()
-        ).data or []
+        rows: list[dict] = []
+        for start in range(0, len(vocab_ids), _VOCAB_ID_CHUNK):
+            chunk = vocab_ids[start : start + _VOCAB_ID_CHUNK]
+            page = (
+                sb.table("user_vocabulary")
+                .select("id")
+                .in_("id", chunk)
+                .eq("is_archived", False)
+                .eq("is_skipped", False)
+                .eq("is_pending", False)  # Sprint 10.4
+                .neq("source_type", "needs_review")
+                .execute()
+            ).data or []
+            rows.extend(page)
     except Exception as e:
         logger.warning("[flashcards] struggling-vocab resolve failed: %s", e)
         return 0
     return len(rows)
 
 
-_DUE_REVIEW_PAGE = 1000
-_VOCAB_ID_CHUNK = 200
-
-
-def _fetch_all_due_reviews(sb, cutoff_iso: str) -> list[dict]:
-    """Read every due flashcard_reviews row earliest-first without a 1000-row cap."""
-    rows: list[dict] = []
-    offset = 0
-    while True:
-        page = (
-            sb.table("flashcard_reviews")
-            .select("vocabulary_id, next_review_at")
-            .lte("next_review_at", cutoff_iso)
-            .order("next_review_at", desc=False)
-            .order("id", desc=False)
-            .range(offset, offset + _DUE_REVIEW_PAGE - 1)
-            .execute()
-        ).data or []
-        rows.extend(page)
-        if len(page) < _DUE_REVIEW_PAGE:
-            return rows
-        offset += len(page)
-
-
-def _ordered_due_vocab_ids(review_rows: list[dict]) -> list[str]:
-    return list(dict.fromkeys(r["vocabulary_id"] for r in review_rows if r.get("vocabulary_id")))
-
-
-def _fetch_eligible_due_vocab(sb, vocab_ids: list[str], *, fields: str) -> list[dict]:
-    rows: list[dict] = []
-    for start in range(0, len(vocab_ids), _VOCAB_ID_CHUNK):
-        chunk = vocab_ids[start : start + _VOCAB_ID_CHUNK]
-        page = (
-            sb.table("user_vocabulary")
-            .select(fields)
-            .in_("id", chunk)
-            .eq("is_archived", False)
-            .eq("is_skipped", False)
-            .eq("is_pending", False)
-            .neq("source_type", "needs_review")
-            .execute()
-        ).data or []
-        rows.extend(page)
-    return rows
-
-
-def _count_due_vocab(sb) -> int:
+def _count_due_vocab(sb, user_id: str) -> int:
     """Shared sync count of eligible flashcards due in the current VN study day."""
-    cutoff_iso = due_cutoff().isoformat()
     try:
-        due_reviews = _fetch_all_due_reviews(sb, cutoff_iso)
+        return _service_count_due_vocab(sb, user_id)
     except Exception as e:
-        logger.warning("[flashcards] due-review count failed: %s", e)
+        logger.warning("[flashcards] due-vocab count failed: %s", e)
         return 0
 
-    vocab_ids = _ordered_due_vocab_ids(due_reviews)
-    if not vocab_ids:
-        return 0
 
-    try:
-        rows = _fetch_eligible_due_vocab(sb, vocab_ids, fields="id")
-    except Exception as e:
-        logger.warning("[flashcards] due-vocab count resolve failed: %s", e)
-        return 0
-    return len(rows)
-
-
-def _fetch_due_vocab_cards(sb) -> list[dict]:
+def _fetch_due_vocab_cards(sb, user_id: str) -> list[dict]:
     """Fetch all eligible due vocabulary rows ordered earliest next_review_at first."""
     cutoff_iso = due_cutoff().isoformat()
-    review_rows = _fetch_all_due_reviews(sb, cutoff_iso)
+    review_rows = _fetch_all_due_reviews(sb, user_id, cutoff_iso)
     vocab_ids = _ordered_due_vocab_ids(review_rows)
     if not vocab_ids:
         return []
-    fetched = _fetch_eligible_due_vocab(sb, vocab_ids, fields=_VOCAB_FIELDS)
+    fetched = _fetch_eligible_due_vocab(sb, user_id, vocab_ids, fields=_VOCAB_FIELDS)
     by_id = {v["id"]: v for v in fetched if v.get("id")}
     return [by_id[vid] for vid in vocab_ids if vid in by_id]
 
@@ -577,16 +557,23 @@ async def list_stacks(authorization: str | None = Header(default=None)):
     the modal.
     """
     auth_user = await get_supabase_user(authorization)
-    user_id = auth_user["id"]
+    return await asyncio.to_thread(
+        _list_stacks_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+    )
+
+
+def _list_stacks_sync(user_id: str, token: str):
     _require_flashcards_enabled(user_id)
-    sb = _user_sb(_bearer_token(authorization))
+    sb = _user_sb(token)
 
     # Auto-stack counts.
     # PR-B: `auto:needs_review` no longer counts source_type='needs_review'
     # rows (those are AI grammar verdicts triaged on the My Vocab page).
     # The stack now represents vocab the user has LAPSED on during flashcard
     # study — i.e. SRS struggle, where re-study is the right intervention.
-    due_count = await run_in_threadpool(_count_due_vocab, sb)
+    due_count = _count_due_vocab(sb, user_id)
     all_count = _count_user_vocab(sb)
     recent_count = min(_RECENT_LIMIT, all_count)
     needs_review_count = _count_struggling_vocab(sb)
@@ -638,9 +625,12 @@ async def list_stacks(authorization: str | None = Header(default=None)):
         # can switch to a single grouped RPC.
         try:
             cnt = (
-                sb.table("flashcard_cards")
-                .select("id", count="exact")
-                .eq("stack_id", row["id"])
+                _apply_flashcard_eligible_vocab(
+                    sb.table("flashcard_cards")
+                    .select("id, user_vocabulary!inner(id)", count="exact")
+                    .eq("stack_id", row["id"]),
+                    prefix="user_vocabulary.",
+                )
                 .limit(1)
                 .execute()
             ).count or 0
@@ -673,18 +663,25 @@ async def list_vocab_topics(authorization: str | None = Header(default=None)):
     silently and the modal had no entry point for topicless rows.
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _list_vocab_topics_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+    )
+
+
+def _list_vocab_topics_sync(user_id: str, token: str):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     topics: list[str] = []
     try:
         # PostgREST has no DISTINCT; pull the column and de-dupe in Python.
         # Safe — total cardinality is small (one row per session topic per user).
         rows = (
-            sb.table("user_vocabulary")
-            .select("topic")
-            .eq("is_archived", False)
-            .eq("is_pending", False)  # Sprint 10.4
+            _apply_flashcard_eligible_vocab(
+                sb.table("user_vocabulary").select("topic")
+            )
             .not_.is_("topic", "null")
             .execute()
         ).data or []
@@ -703,10 +700,9 @@ async def list_vocab_topics(authorization: str | None = Header(default=None)):
         # limit=1 + count="exact" = "is there at least one row?" without
         # materialising the whole set.  Same trick used by /due/count.
         nul = (
-            sb.table("user_vocabulary")
-            .select("id", count="exact")
-            .eq("is_archived", False)
-            .eq("is_pending", False)  # Sprint 10.4
+            _apply_flashcard_eligible_vocab(
+                sb.table("user_vocabulary").select("id", count="exact")
+            )
             .is_("topic", "null")
             .limit(1)
             .execute()
@@ -730,8 +726,17 @@ async def preview_stack(
     Frontend debounces and re-calls on every filter tweak.
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _preview_stack_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        body,
+    )
+
+
+def _preview_stack_sync(user_id: str, token: str, body: PreviewRequest):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     try:
         cfg = _normalize_filter_config(body.filter_config)
@@ -765,9 +770,17 @@ async def create_stack(
     straight to the study page without a follow-up GET.
     """
     auth_user = await get_supabase_user(authorization)
-    user_id = auth_user["id"]
+    return await asyncio.to_thread(
+        _create_stack_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        body,
+    )
+
+
+def _create_stack_sync(user_id: str, token: str, body: CreateStackRequest):
     _require_flashcards_enabled(user_id)
-    sb = _user_sb(_bearer_token(authorization))
+    sb = _user_sb(token)
 
     try:
         name = _validate_stack_name(body.name)
@@ -841,14 +854,23 @@ async def get_stack(
     Detail endpoint — handles both 'auto:*' virtual ids and persisted UUIDs.
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _get_stack_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        stack_id,
+    )
+
+
+def _get_stack_sync(user_id: str, token: str, stack_id: str):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     if stack_id.startswith("auto:"):
         if not _is_auto_stack_id(stack_id):
             raise HTTPException(404, "Stack not found.")
         if stack_id == "auto:due":
-            count = await run_in_threadpool(_count_due_vocab, sb)
+            count = _count_due_vocab(sb, user_id)
         elif stack_id == "auto:all_vocab":
             count = _count_user_vocab(sb)
         elif stack_id == "auto:recent":
@@ -882,9 +904,12 @@ async def get_stack(
     row = res.data[0]
     try:
         cnt = (
-            sb.table("flashcard_cards")
-            .select("id", count="exact")
-            .eq("stack_id", stack_id)
+            _apply_flashcard_eligible_vocab(
+                sb.table("flashcard_cards")
+                .select("id, user_vocabulary!inner(id)", count="exact")
+                .eq("stack_id", stack_id),
+                prefix="user_vocabulary.",
+            )
             .limit(1)
             .execute()
         ).count or 0
@@ -912,8 +937,17 @@ async def delete_stack(
     membership rows automatically.
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _delete_stack_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        stack_id,
+    )
+
+
+def _delete_stack_sync(user_id: str, token: str, stack_id: str):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     if stack_id.startswith("auto:"):
         raise HTTPException(400, "Auto-stacks cannot be deleted.")
@@ -950,21 +984,27 @@ def _fetch_reviews_by_vocab(sb, vocab_ids: list[str]) -> dict[str, dict]:
     Bulk-fetch flashcard_reviews for a set of vocabulary ids and return as
     a {vocab_id: review_row} map.  RLS scopes to the caller's rows so this
     can never leak another user's SRS state.
+
+    Chunks by ``_VOCAB_ID_CHUNK`` to stay under PostgREST URL limits and
+    raises on DB errors instead of swallowing them (mục 836 đợt 2).
     """
-    if not vocab_ids:
+    deduped = list(dict.fromkeys(vid for vid in vocab_ids if vid))
+    if not deduped:
         return {}
-    try:
+    out: dict[str, dict] = {}
+    for start in range(0, len(deduped), _VOCAB_ID_CHUNK):
+        chunk = deduped[start : start + _VOCAB_ID_CHUNK]
         res = (
             sb.table("flashcard_reviews")
             .select("vocabulary_id, interval_days, ease_factor, review_count, "
                     "lapse_count, last_reviewed_at, next_review_at")
-            .in_("vocabulary_id", vocab_ids)
+            .in_("vocabulary_id", chunk)
             .execute()
         )
-    except Exception as e:
-        logger.warning("[flashcards] reviews bulk-fetch failed: %s", e)
-        return {}
-    return {row["vocabulary_id"]: row for row in (res.data or []) if row.get("vocabulary_id")}
+        for row in (res.data or []):
+            if row.get("vocabulary_id"):
+                out[row["vocabulary_id"]] = row
+    return out
 
 
 @user_router.get("/stacks/{stack_id}/cards")
@@ -983,8 +1023,17 @@ async def list_cards_in_stack(
     review record (acceptance criterion §12).
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _list_cards_in_stack_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        stack_id,
+    )
+
+
+def _list_cards_in_stack_sync(user_id: str, token: str, stack_id: str):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     vocab_rows: list[dict] = []
     try:
@@ -993,7 +1042,7 @@ async def list_cards_in_stack(
                 raise HTTPException(404, "Stack not found.")
 
             if stack_id == "auto:due":
-                vocab_rows = await run_in_threadpool(_fetch_due_vocab_cards, sb)
+                vocab_rows = _fetch_due_vocab_cards(sb, user_id)
             elif stack_id == "auto:needs_review":
                 # PR-B redefine: this stack now represents SRS struggle —
                 # vocab the user has lapsed on at least once during flashcard
@@ -1005,44 +1054,47 @@ async def list_cards_in_stack(
                 # `_VOCAB_FIELDS` doesn't include the SRS columns, so we
                 # fetch reviews separately and merge below in the same
                 # `_fetch_reviews_by_vocab` step the manual-stack path uses.
-                review_rows = (
-                    sb.table("flashcard_reviews")
-                    .select("vocabulary_id, lapse_count, ease_factor")
-                    .gt("lapse_count", 0)
-                    .order("lapse_count", desc=True)
-                    .order("ease_factor", desc=False)
-                    .execute()
-                ).data or []
-                vocab_ids = [r["vocabulary_id"] for r in review_rows
-                             if r.get("vocabulary_id")]
+                review_rows: list[dict] = []
+                offset = 0
+                while True:
+                    page = (
+                        sb.table("flashcard_reviews")
+                        .select("vocabulary_id, lapse_count, ease_factor")
+                        .gt("lapse_count", 0)
+                        .order("lapse_count", desc=True)
+                        .order("ease_factor", desc=False)
+                        .order("id", desc=False)
+                        .range(offset, offset + _DUE_REVIEW_PAGE - 1)
+                        .execute()
+                    ).data or []
+                    review_rows.extend(page)
+                    if len(page) < _DUE_REVIEW_PAGE:
+                        break
+                    offset += len(page)
+                vocab_ids = _ordered_due_vocab_ids(review_rows)
                 if not vocab_ids:
                     vocab_rows = []
                 else:
-                    fetched = (
-                        sb.table("user_vocabulary").select(_VOCAB_FIELDS)
-                        .in_("id", vocab_ids)
-                        .eq("is_archived", False)
-                        .eq("is_skipped", False)
-                        .eq("is_pending", False)  # Sprint 10.4
-                        # source_type='needs_review' is the AI grammar
-                        # verdict — those rows can't enter the SRS queue
-                        # via the +Stack flow anyway, but we filter
-                        # defensively in case a legacy row has a stale
-                        # review record.
-                        .neq("source_type", "needs_review")
-                        .execute()
-                    ).data or []
+                    fetched: list[dict] = []
+                    for start in range(0, len(vocab_ids), _VOCAB_ID_CHUNK):
+                        chunk = vocab_ids[start : start + _VOCAB_ID_CHUNK]
+                        page = (
+                            _apply_flashcard_eligible_vocab(
+                                sb.table("user_vocabulary").select(_VOCAB_FIELDS)
+                                .in_("id", chunk)
+                            )
+                            .execute()
+                        ).data or []
+                        fetched.extend(page)
                     # Preserve the lapse-priority ordering by re-keying.
                     by_id = {v["id"]: v for v in fetched if v.get("id")}
                     vocab_rows = [by_id[vid] for vid in vocab_ids if vid in by_id]
             else:
                 if stack_id not in ("auto:all_vocab", "auto:recent"):
                     raise HTTPException(404, "Stack not found.")
-                builder = sb.table("user_vocabulary").select(_VOCAB_FIELDS)
-                builder = builder.eq("is_archived", False)
-                # PR-A: triage skips hide everywhere, including auto-stack queues.
-                builder = builder.eq("is_skipped", False)
-                builder = builder.eq("is_pending", False)  # Sprint 10.4
+                builder = _apply_flashcard_eligible_vocab(
+                    sb.table("user_vocabulary").select(_VOCAB_FIELDS)
+                )
                 if stack_id == "auto:recent":
                     builder = builder.order("created_at", desc=True).limit(_RECENT_LIMIT)
                 else:
@@ -1050,9 +1102,8 @@ async def list_cards_in_stack(
                 vocab_rows = (builder.execute().data or [])
         else:
             # Manual stack: confirm it exists & is owned (RLS), then JOIN
-            # flashcard_cards through user_vocabulary.  PostgREST nested
-            # select syntax — `user_vocabulary(...)` — pulls vocab rows in
-            # one round-trip.
+            # flashcard_cards through user_vocabulary with the shared
+            # flashcard-eligibility filters applied directly in PostgREST.
             stack = (
                 sb.table("flashcard_stacks")
                 .select("id")
@@ -1063,27 +1114,27 @@ async def list_cards_in_stack(
             if not stack.data:
                 raise HTTPException(404, "Stack not found.")
             cards = (
-                sb.table("flashcard_cards")
-                .select(f"vocabulary_id, added_at, user_vocabulary!inner({_VOCAB_FIELDS})")
-                .eq("stack_id", stack_id)
+                _apply_flashcard_eligible_vocab(
+                    sb.table("flashcard_cards")
+                    .select(f"vocabulary_id, added_at, user_vocabulary!inner({_VOCAB_FIELDS})")
+                    .eq("stack_id", stack_id),
+                    prefix="user_vocabulary.",
+                )
                 .order("added_at", desc=True)
                 .execute()
             ).data or []
-            for c in cards:
-                v = c.get("user_vocabulary")
-                # PR-A: post-filter skipped rows from manual stacks too.
-                # PostgREST inline JOIN filters on `user_vocabulary` would
-                # require a second round-trip; this in-memory filter is
-                # acceptable because manual stacks are O(100s) of rows.
-                if v and not v.get("is_skipped"):
-                    vocab_rows.append(v)
+            vocab_rows = [c["user_vocabulary"] for c in cards if c.get("user_vocabulary")]
     except HTTPException:
         raise
     except Exception as e:
         logger.error("[flashcards] list_cards_in_stack failed stack=%s: %s", stack_id, e)
         raise HTTPException(500, "Could not load cards.")
 
-    review_map = _fetch_reviews_by_vocab(sb, [r["id"] for r in vocab_rows if r.get("id")])
+    try:
+        review_map = _fetch_reviews_by_vocab(sb, [r["id"] for r in vocab_rows if r.get("id")])
+    except Exception as e:
+        logger.error("[flashcards] list_cards_in_stack reviews fetch failed stack=%s: %s", stack_id, e)
+        raise HTTPException(500, "Could not load cards.")
     return {
         "stack_id": stack_id,
         "cards":    _with_audio(
@@ -1110,8 +1161,18 @@ async def add_card_to_stack(
     Users must promote / fix the entry first (e.g. accept upgrade or edit).
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _add_card_to_stack_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        stack_id,
+        body,
+    )
+
+
+def _add_card_to_stack_sync(user_id: str, token: str, stack_id: str, body: AddCardRequest):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     if stack_id.startswith("auto:"):
         raise HTTPException(400, "Auto-stacks are managed automatically.")
@@ -1123,9 +1184,8 @@ async def add_card_to_stack(
     try:
         vocab_lookup = (
             sb.table("user_vocabulary")
-            .select("source_type")
+            .select("source_type, is_archived, is_skipped, is_pending")
             .eq("id", body.vocabulary_id)
-            .eq("is_pending", False)  # Sprint 10.4: pending vocab isn't stack-eligible
             .limit(1)
             .execute()
         )
@@ -1133,12 +1193,19 @@ async def add_card_to_stack(
         logger.error("[flashcards] add_card_to_stack vocab lookup failed: %s", e)
         raise HTTPException(500, "Could not add card.")
 
-    if vocab_lookup.data and vocab_lookup.data[0].get("source_type") == "needs_review":
-        raise HTTPException(
-            400,
-            "Vocab cần xem lại không thể đưa vào flashcard. "
-            "Hãy chỉnh lại từ trước khi học.",
-        )
+    if vocab_lookup.data:
+        vocab_row = vocab_lookup.data[0]
+        if vocab_row.get("is_archived") or vocab_row.get("is_skipped") or vocab_row.get("is_pending"):
+            raise HTTPException(
+                400,
+                "Từ này không còn trong sổ từ đang học nên chưa thêm được vào nhóm.",
+            )
+        if vocab_row.get("source_type") == "needs_review":
+            raise HTTPException(
+                400,
+                "Vocab cần xem lại không thể đưa vào flashcard. "
+                "Hãy chỉnh lại từ trước khi học.",
+            )
 
     try:
         ins = (
@@ -1171,8 +1238,18 @@ async def remove_card_from_stack(
 ):
     """Remove a card from a manual stack — auto-stacks reject."""
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _remove_card_from_stack_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        stack_id,
+        vocab_id,
+    )
+
+
+def _remove_card_from_stack_sync(user_id: str, token: str, stack_id: str, vocab_id: str):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     if stack_id.startswith("auto:"):
         raise HTTPException(400, "Auto-stacks are managed automatically.")
@@ -1211,8 +1288,17 @@ async def get_due_cards(
     rows that have no matching review record AND limiting the slug.
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _get_due_cards_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        limit,
+    )
+
+
+def _get_due_cards_sync(user_id: str, token: str, limit: int):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     limit = max(1, min(int(limit or 20), 100))
     now = datetime.now(timezone.utc)
@@ -1270,9 +1356,17 @@ async def get_due_count(authorization: str | None = Header(default=None)):
     endpoint so the badge doesn't pull full card payloads on every refresh.
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
-    return {"count": await run_in_threadpool(_count_due_vocab, sb)}
+    return await asyncio.to_thread(
+        _get_due_count_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+    )
+
+
+def _get_due_count_sync(user_id: str, token: str):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
+    return {"count": _count_due_vocab(sb, user_id)}
 
 
 def _load_review_receipt(sb, user_id: str, client_review_id: str) -> dict | None:
@@ -1330,9 +1424,23 @@ async def submit_review(
          operation ID + UPSERT the shared SRS row.
     """
     auth_user = await get_supabase_user(authorization)
-    user_id = auth_user["id"]
+    return await asyncio.to_thread(
+        _submit_review_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        vocab_id,
+        body,
+    )
+
+
+def _submit_review_sync(
+    user_id: str,
+    token: str,
+    vocab_id: str,
+    body: ReviewRequest,
+):
     _require_flashcards_enabled(user_id)
-    sb = _user_sb(_bearer_token(authorization))
+    sb = _user_sb(token)
 
     # A persisted key is a replay, so it must bypass the daily cap (otherwise a
     # lost ACK on review #500 could never be recovered). A reused key with
@@ -1380,14 +1488,16 @@ async def submit_review(
     try:
         existing = (
             sb.table("flashcard_reviews")
-            .select("interval_days, ease_factor, review_count, lapse_count")
+            .select("interval_days, ease_factor, review_count, lapse_count, last_reviewed_at, next_review_at")
             .eq("vocabulary_id", vocab_id)
             .limit(1)
             .execute()
         ).data or []
     except Exception as e:
-        logger.warning("[flashcards] review existing fetch failed (using defaults): %s", e)
-        existing = []
+        # Log ONLY the exception class name (0 PII); never fall back to defaults
+        # because writing 1-day/ease-2.5 would wipe a mature card's schedule.
+        logger.warning("[flashcards] review existing fetch failed: %s", type(e).__name__)
+        raise HTTPException(503, "Máy chủ đang bận. Bạn thử lại nhé.") from None
 
     if existing:
         cur = existing[0]
@@ -1404,7 +1514,12 @@ async def submit_review(
     r.lapse_count   = cur["lapse_count"]
 
     try:
-        new_state = update_srs(r, body.rating)
+        new_state = update_srs(
+            r,
+            body.rating,
+            last_reviewed_at=cur.get("last_reviewed_at"),
+            next_review_at=cur.get("next_review_at"),
+        )
     except ValueError as ve:
         # Pydantic already rejected unknown ratings, but a future caller
         # bypassing the model still gets a 422 here rather than 500.
@@ -1473,8 +1588,16 @@ async def get_stats(authorization: str | None = Header(default=None)):
     heavier analytics (heatmaps, streaks) are out of scope per §1.
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _get_stats_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+    )
+
+
+def _get_stats_sync(user_id: str, token: str):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     def _count(table: str, **filters) -> int:
         try:
@@ -1491,10 +1614,9 @@ async def get_stats(authorization: str | None = Header(default=None)):
             logger.warning("[flashcards] stats %s count failed: %s", table, e)
             return 0
 
-    cutoff_iso = due_cutoff().isoformat()
     return {
         "total_vocab":     _count("user_vocabulary", is_archived=False),
         "total_reviewed":  _count("flashcard_reviews"),
-        "due_now":         _count("flashcard_reviews", next_review_at__lte=cutoff_iso),
+        "due_now":         _count_due_vocab(sb, user_id),
         "manual_stacks":   _count("flashcard_stacks"),
     }
