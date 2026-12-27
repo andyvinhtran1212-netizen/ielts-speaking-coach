@@ -657,19 +657,31 @@ def test_536_cross_ordered_catalog_reads_do_not_deadlock(rollout_probe):
         before = await run("SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()")
         start_deadlocks = before[0]["deadlocks"]
 
+        # Each reader keeps its first paper's transaction open while it asks for
+        # the paper the other reader already holds. With the lock from 306 this
+        # crosses every time; planner-chosen scan order cannot hide it.
+        first_reads = asyncio.Barrier(2)
+
         async def _reader(order):
             conn = await asyncpg.connect(DB)
             try:
-                for _ in range(10):
-                    await conn.fetch(
-                        f"SELECT id FROM {s}.reading_public_practice_catalog "
-                        f"WHERE id = ANY($1::uuid[]) ORDER BY array_position($1::uuid[], id)",
-                        order,
-                    )
+                async with conn.transaction():
+                    seen = []
+                    for index, paper_id in enumerate(order):
+                        seen += await conn.fetch(
+                            f"SELECT id FROM {s}.reading_public_practice_catalog WHERE id = $1",
+                            paper_id,
+                        )
+                        if index == 0:
+                            await first_reads.wait()
+                return {row["id"] for row in seen}
             finally:
                 await conn.close()
 
-        await asyncio.gather(_reader([p1, p2]), _reader([p2, p1]))
+        found = await asyncio.wait_for(
+            asyncio.gather(_reader([p1, p2]), _reader([p2, p1])), timeout=15,
+        )
+        assert found == [{p1, p2}, {p1, p2}]
         after = await run("SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()")
         return start_deadlocks, after[0]["deadlocks"]
 
