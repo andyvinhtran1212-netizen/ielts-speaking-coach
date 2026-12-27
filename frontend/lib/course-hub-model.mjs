@@ -69,10 +69,19 @@ export function normalizeCourse(value) {
 }
 
 /**
- * FR-035: a class learner with no online grant at all goes to the assigned
- * work, unless `?course=` names a course granted to them (D-681).
+ * FR-030: where the "Các khoá và bài học" card goes, on all three pages of the
+ * section. The nav item stays `/course`, so a class learner still lands on the
+ * assigned work from there.
  */
-export function shouldRedirectToAssigned(course, requested = null) {
+export const COURSES_TAB_HREF = '/course?view=all';
+
+/**
+ * FR-035: a class learner with no online grant at all goes to the assigned
+ * work, unless `?course=` names a course granted to them (D-681) or the page
+ * was opened from its own card (`?view=all`).
+ */
+export function shouldRedirectToAssigned(course, requested = null, view = null) {
+  if (view === 'all') return false;
   if (requested && course.granted.some((row) => row.code === requested)) return false;
   return course.hasClass && course.online.length === 0
     && !course.degraded.has('online') && !course.degraded.has('class');

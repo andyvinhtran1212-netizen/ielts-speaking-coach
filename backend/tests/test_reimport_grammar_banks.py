@@ -10,7 +10,9 @@ BANK_DIR points at a tmp directory.
 """
 from __future__ import annotations
 
+import importlib
 import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
@@ -158,3 +160,31 @@ def test_valid_bank_dry_run_keeps_success_output(script, monkeypatch, capsys):
     assert f"· dry-run OK {BANK_CODE} (2 câu)" in out
     assert "DRY-RUN: 1 bank OK, 0 lỗi" in out
     assert calls == [{"topic_id": TOPIC_ID, "dry_run": True}]
+
+
+# No banks at all (AVER_CONTENT_DIR unset) must stop every script, not look like finished work.
+
+def test_reimport_stops_when_there_are_no_banks(script, tmp_path, monkeypatch):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.setattr(script, "BANK_DIR", empty)
+    calls = _stub_import(monkeypatch, script, {})
+    with pytest.raises(SystemExit) as stop:
+        script.main(["reimport_grammar_banks.py", "--commit", BANK_CODE])
+    assert "AVER_CONTENT_DIR" in str(stop.value)
+    assert calls == []
+
+
+@pytest.mark.parametrize("name, constant, argv", [
+    ("qa_grammar_banks", None, ["--dir", "{empty}"]),
+    ("qa2_extract_questions", "BANK_DIR", ["--all"]),
+    ("backfill_quiz_why_wrong", "_BANK_DIR", ["--out", "{empty}/log.txt", "--dry-run"]),
+])
+def test_the_other_bank_scripts_stop_when_there_are_no_banks(tmp_path, monkeypatch, name, constant, argv):
+    module = importlib.import_module(f"scripts.{name}")
+    if constant:
+        monkeypatch.setattr(module, constant, tmp_path)
+    monkeypatch.setattr(sys, "argv", [name, *(arg.format(empty=tmp_path) for arg in argv)])
+    with pytest.raises(SystemExit) as stop:
+        module.main()
+    assert "AVER_CONTENT_DIR" in str(stop.value)

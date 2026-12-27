@@ -1,6 +1,7 @@
 """Validate or seed the curated Vocab Wiki pilot.
 
-Safe default: validation only, no database writes.
+Safe default: validation only, no database writes. The pilot is in the private
+content repo (docs/PRIVATE_CONTENT.md): set AVER_CONTENT_DIR to a checkout of it.
 
 Examples:
     cd backend
@@ -22,9 +23,10 @@ import re
 from pathlib import Path
 from typing import Any
 
+from scripts.private_content_dir import CONTENT_ROOT
 from services import vocab_context_rules, vocab_unit_rules
 
-CONTENT_FILE = Path(__file__).parent.parent / "content_vocab_curated" / "pilot_v1.json"
+CONTENT_FILE = CONTENT_ROOT / "backend" / "content_vocab_curated" / "pilot_v1.json"
 SIGNAL_CODE_RE = re.compile(r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")
 SPEAKING_ISSUE_TYPES = {
     "meaning", "word_choice", "preposition", "verb_frame", "parallelism",
@@ -134,7 +136,7 @@ def validate_pilot(payload: dict[str, Any]) -> list[str]:
                 continue
             category = str(reference.get("category") or "")
             card_slug = str(reference.get("slug") or "")
-            card_path = CONTENT_FILE.parent.parent / "content_vocab" / category / f"{card_slug}.md"
+            card_path = Path(__file__).parent.parent / "content_vocab" / category / f"{card_slug}.md"
             if not card_path.exists():
                 errors.append(f"{slug}: reference card không tồn tại: {category}/{card_slug}")
 

@@ -1276,16 +1276,21 @@ export interface paths {
         };
         /**
          * Get Ai Usage
-         * @description Per-account AI usage summary with cost estimates.
+         * @description AI usage totals with cost estimates, and the same usage per account.
          *
-         *     Query param:
-         *         days=N   — restrict to the last N days (default: all time)
+         *     Query params:
+         *         days=N               — restrict to the last N days (default: all time)
+         *         include_users=false  — totals only; no ledger row is read, per_user is []
          *
          *     Returns:
          *         {
          *             "overall":  { calls, cost_usd, by_service: {service: {calls, cost_usd}} },
          *             "per_user": [ {user_id, email, display_name, calls, cost_usd, by_service} ]
          *         }
+         *
+         *     ``overall`` always covers the whole window. ``per_user`` reads at most
+         *     ``meta.query_limit`` calls, newest first; past that ``meta.per_user_truncated``
+         *     is true and the list starts at ``meta.per_user_from``.
          */
         get: operations["get_ai_usage_admin_ai_usage_get"];
         put?: never;
@@ -5328,6 +5333,27 @@ export interface paths {
         patch: operations["action_regrade_request_admin_writing_regrade_requests__request_id__patch"];
         trace?: never;
     };
+    "/admin/writing/regrade-requests/{request_id}/mark-fulfilled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Regrade Request Fulfilled
+         * @description Mục 885 (D-1123): manually close a pending regrade request when its essay
+         *     is already `delivered` with `delivered_at > request.created_at`.
+         */
+        post: operations["mark_regrade_request_fulfilled_admin_writing_regrade_requests__request_id__mark_fulfilled_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/writing/assignments": {
         parameters: {
             query?: never;
@@ -5851,9 +5877,9 @@ export interface paths {
         };
         /**
          * Render Essay
-         * @description Render feedback as self-contained HTML. The teacher-comment
-         *     (instructor_note) is carried in the render context SEPARATELY from the AI
-         *     feedback (writing_render shows it in its own block — never merged into AI).
+         * @description Render feedback as self-contained HTML. The teacher note
+         *     (instructor_note) is fetched with the essay in get_essay_render_context and
+         *     rendered verbatim in its own block before the band score.
          */
         get: operations["render_essay_instructor_essays__essay_id__render_get"];
         put?: never;
@@ -19830,6 +19856,8 @@ export interface components {
         DeliverRequest: {
             /** Instructor Note */
             instructor_note?: string | null;
+            /** Regrade Request Id */
+            regrade_request_id?: string | null;
         };
         /** DictationAggregateResponse */
         DictationAggregateResponse: {
@@ -20335,6 +20363,8 @@ export interface components {
             client_request_id?: string | null;
             /** Test Id External */
             test_id_external?: string | null;
+            /** Test Title */
+            test_title?: string | null;
             /** Section Num */
             section_num?: number | null;
             /** Section Title */
@@ -22474,6 +22504,11 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /**
+             * Regrade Request Closed
+             * @default false
+             */
+            regrade_request_closed: boolean;
         };
         /**
          * InstructorReviewStatus
@@ -24269,6 +24304,8 @@ export interface components {
              * @default false
              */
             hide_subbands: boolean;
+            /** Regrade Request Id */
+            regrade_request_id?: string | null;
         };
         /** MfaRequiredDetail */
         MfaRequiredDetail: {
@@ -28506,6 +28543,8 @@ export interface components {
             audio_url?: unknown;
             /** Article Url */
             article_url?: unknown;
+            /** Option Order */
+            option_order?: number[] | null;
             /** Grammar Article Slug */
             grammar_article_slug?: unknown;
             /** Answer */
@@ -28946,6 +28985,11 @@ export interface components {
             key: string;
             /** Href */
             href: string;
+            /**
+             * Seen
+             * @default false
+             */
+            seen: boolean;
         };
         /** TodayRepeatError */
         TodayRepeatError: {
@@ -32472,6 +32516,7 @@ export interface operations {
         parameters: {
             query?: {
                 days?: number | null;
+                include_users?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -39721,6 +39766,39 @@ export interface operations {
                 "application/json": components["schemas"]["RegradeAction"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_regrade_request_fulfilled_admin_writing_regrade_requests__request_id__mark_fulfilled_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
