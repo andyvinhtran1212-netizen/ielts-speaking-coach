@@ -12,11 +12,13 @@ import measure_read_fail_wrong_write_1194 as m1194  # noqa: E402
 import run_1054_batch_a as r1054  # noqa: E402
 
 
-def test_five_seeded_self_tests_all_caught():
+def test_seven_seeded_self_tests_all_caught():
     results = m1194.run_self_tests()
-    assert len(results) == 5
+    assert len(results) == 7
     by_name = {name: (label, ok) for name, label, ok in results}
     assert by_name["seed5_unmodeled_rpc_only"] == (m1194.LABEL_NEEDS_PG, True)
+    assert by_name["seed6_missing_submitted_at"] == (m1194.LABEL_WRONG_WRITE_OK, True)
+    assert by_name["seed7_nested_json_time_dropped"] == (m1194.LABEL_WRONG_WRITE_OK, True)
     assert all(ok for _name, _label, ok in results), results
 
 
@@ -87,29 +89,43 @@ def test_classifier_covers_auxiliary_clean_reject_stuck_and_needs_pg():
     assert "fn_unknown_sql" in diff_pg
 
 
-def test_renderer_affinity_expires_at_prevents_false_stuck_label():
-    """Removing ``renderer_affinity_expires_at`` from CLOCK_KEYS makes Kẹt reappear."""
-    seed = {"writing_assignments": [{"id": "a1", "renderer_affinity_expires_at": "2026-01-01T00:00:00Z"}]}
-    clean = {"writing_assignments": [{"id": "a1", "renderer_affinity_expires_at": "2026-01-01T00:05:00Z"}]}
-    replay = {"writing_assignments": [{"id": "a1", "renderer_affinity_expires_at": "2026-01-01T00:05:07Z"}]}
+def test_recursive_timestamp_rule_and_self_heal_label():
+    """1216 Commit 1: at/*_at equal only when BOTH sides have non-empty values."""
+    seed = {"writing_assignments": [{"id": "a1", "renderer_affinity_expires_at": "2026-01-01T00:00:00Z", "meta": {"graded_at": None}}]}
+    clean = {"writing_assignments": [{"id": "a1", "renderer_affinity_expires_at": "2026-01-01T00:05:00Z", "meta": {"graded_at": "2026-01-01T00:05:01Z"}}]}
+    replay_both_present = {"writing_assignments": [{"id": "a1", "renderer_affinity_expires_at": "2026-01-01T00:05:07Z", "meta": {"graded_at": "2026-01-01T00:09:09Z"}}]}
+    replay_missing_nested = {"writing_assignments": [{"id": "a1", "renderer_affinity_expires_at": "2026-01-01T00:05:07Z", "meta": {"graded_at": None}}]}
+    replay_missing_at = {"writing_assignments": [{"id": "a1", "renderer_affinity_expires_at": None, "meta": {"graded_at": "2026-01-01T00:09:09Z"}}]}
 
-    assert "renderer_affinity_expires_at" in m1194.CLOCK_KEYS
-
-    with_clock, _, rdiff_with = m1194.classify_read_fault(
+    lbl_ok, _, rdiff_ok = m1194.classify_read_fault(
         clean_status=200, fault_status=503, replay_status=200,
-        seed_snap=seed, clean_snap=clean, fault_snap=seed, replay_snap=replay,
+        seed_snap=seed, clean_snap=clean, fault_snap=seed, replay_snap=replay_both_present,
     )
-    assert with_clock == m1194.LABEL_CLEAN_REJECT
-    assert rdiff_with == "giống lượt sạch"
+    assert lbl_ok == m1194.LABEL_CLEAN_REJECT
+    assert rdiff_ok == "giống lượt sạch"
 
-    without_key = m1194.IGNORED_DIFF_KEYS - {"renderer_affinity_expires_at"}
-    without_clock, _, rdiff_without = m1194.classify_read_fault(
+    lbl_nested, _, rdiff_nested = m1194.classify_read_fault(
         clean_status=200, fault_status=503, replay_status=200,
-        seed_snap=seed, clean_snap=clean, fault_snap=seed, replay_snap=replay,
-        ignore_keys=without_key,
+        seed_snap=seed, clean_snap=clean, fault_snap=seed, replay_snap=replay_missing_nested,
     )
-    assert without_clock == m1194.LABEL_STUCK
-    assert "renderer_affinity_expires_at" in rdiff_without
+    assert lbl_nested == m1194.LABEL_STUCK
+    assert "meta" in rdiff_nested
+
+    lbl_at, _, rdiff_at = m1194.classify_read_fault(
+        clean_status=200, fault_status=503, replay_status=200,
+        seed_snap=seed, clean_snap=clean, fault_snap=seed, replay_snap=replay_missing_at,
+    )
+    assert lbl_at == m1194.LABEL_STUCK
+    assert "renderer_affinity_expires_at" in rdiff_at
+
+    # Self-heal step ("lượt sau"): fault writes differently, followup restores exact clean state.
+    lbl_healed, _, rdiff_healed = m1194.classify_read_fault(
+        clean_status=200, fault_status=200, replay_status=None,
+        seed_snap=seed, clean_snap=clean, fault_snap=replay_missing_nested, replay_snap=None,
+        followup_status=200, followup_snap=replay_both_present,
+    )
+    assert lbl_healed == m1194.LABEL_SELF_HEALED
+    assert "lượt sau" in rdiff_healed
 
 
 def test_find_caller_pages_finds_real_and_marks_unused():

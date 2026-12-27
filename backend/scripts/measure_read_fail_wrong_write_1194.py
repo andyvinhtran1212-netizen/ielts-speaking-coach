@@ -92,10 +92,26 @@ LABEL_UNMEASURED = "Chưa đo"
 LABEL_NEEDS_PG = "Cần Postgres"
 LABEL_NO_CALLER = "Không ai gọi"
 LABEL_CALLER_UNCLEAR = "Chưa rõ"
+LABEL_SELF_HEALED = "Tự lành"
 
-ERROR_LABELS = frozenset({LABEL_WRONG_WRITE_OK, LABEL_ERR_AFTER_WRITE, LABEL_STUCK})
+HAS_TIME_SENTINEL = "<has_time>"
 
-IGNORED_DIFF_KEYS = m1054.IGNORED_SNAPSHOT_KEYS | CLOCK_KEYS
+# Non-timestamp IDs ignored during snapshot comparison. Timestamp keys ("at" / "*_at")
+# are normalized recursively by _is_time_key() ONLY when non-empty on each side,
+# so missing vs present timestamps are ALWAYS detected as a diff (Mục 1216 Commit 1).
+IGNORED_ID_KEYS = m1054.IGNORED_SNAPSHOT_KEYS
+IGNORED_DIFF_KEYS = IGNORED_ID_KEYS
+
+
+def _is_time_key(key: str) -> bool:
+    """True for any key named ``at`` or ending with ``_at`` at any JSON depth."""
+    kl = key.lower()
+    return kl == "at" or kl.endswith("_at")
+
+
+def _has_time_value(val: Any) -> bool:
+    """True when a timestamp field holds a non-empty value."""
+    return val is not None and val != ""
 
 # Exact 16 submission routes required by Lượt 2 (D-1571).
 TARGET_16_ROUTES: tuple[tuple[str, str], ...] = (
@@ -316,17 +332,42 @@ class ReadFaultInjector:
             raise r1054._make_57014_error(table, "select")
 
 
-def _normalize_value(val: Any, ignore_keys: frozenset[str]) -> Any:
+ERROR_LABELS = frozenset({LABEL_WRONG_WRITE_OK, LABEL_ERR_AFTER_WRITE, LABEL_STUCK})
+
+
+def _normalize_value(
+    val: Any,
+    ignore_keys: frozenset[str],
+    *,
+    key_name: str | None = None,
+    preserve_time_presence: bool = True,
+) -> Any:
+    if preserve_time_presence and key_name is not None and _is_time_key(key_name):
+        if _has_time_value(val):
+            return HAS_TIME_SENTINEL
+        return None
     if isinstance(val, dict):
-        return {k: _normalize_value(v, ignore_keys) for k, v in sorted(val.items()) if k not in ignore_keys}
+        return {
+            k: _normalize_value(v, ignore_keys, key_name=k, preserve_time_presence=preserve_time_presence)
+            for k, v in sorted(val.items())
+            if k not in ignore_keys
+        }
     if isinstance(val, list):
-        return [_normalize_value(v, ignore_keys) for v in val]
+        return [
+            _normalize_value(v, ignore_keys, key_name=None, preserve_time_presence=preserve_time_presence)
+            for v in val
+        ]
     return val
 
 
-def _normalize_row(row: Mapping[str, Any], ignore_keys: frozenset[str] = IGNORED_DIFF_KEYS) -> dict[str, Any]:
+def _normalize_row(
+    row: Mapping[str, Any],
+    ignore_keys: frozenset[str] = IGNORED_DIFF_KEYS,
+    *,
+    preserve_time_presence: bool = True,
+) -> dict[str, Any]:
     return {
-        k: _normalize_value(v, ignore_keys)
+        k: _normalize_value(v, ignore_keys, key_name=k, preserve_time_presence=preserve_time_presence)
         for k, v in sorted(row.items())
         if k not in ignore_keys
     }
@@ -337,13 +378,15 @@ def diff_snapshots(
     b: Mapping[str, list[dict[str, Any]]],
     *,
     ignore_keys: frozenset[str] = IGNORED_DIFF_KEYS,
+    preserve_time_presence: bool = True,
 ) -> dict[str, list[str]]:
-    """Return ``{table: [changed_columns_or_count_diff]}`` ignoring IDs/clocks."""
+    """Return ``{table: [changed_columns_or_count_diff]}`` ignoring IDs and
+    comparing timestamp presence (present vs null/empty always counts as a diff)."""
     diffs: dict[str, list[str]] = {}
     all_tables = sorted(set(a.keys()) | set(b.keys()))
     for tbl in all_tables:
-        ra = [_normalize_row(r, ignore_keys) for r in a.get(tbl, [])]
-        rb = [_normalize_row(r, ignore_keys) for r in b.get(tbl, [])]
+        ra = [_normalize_row(r, ignore_keys, preserve_time_presence=preserve_time_presence) for r in a.get(tbl, [])]
+        rb = [_normalize_row(r, ignore_keys, preserve_time_presence=preserve_time_presence) for r in b.get(tbl, [])]
         if ra == rb:
             continue
         changed_cols: set[str] = set()
@@ -370,10 +413,13 @@ def classify_read_fault(
     clean_snap: Mapping[str, list[dict[str, Any]]],
     fault_snap: Mapping[str, list[dict[str, Any]]],
     replay_snap: Mapping[str, list[dict[str, Any]]] | None,
+    followup_status: int | str | None = None,
+    followup_snap: Mapping[str, list[dict[str, Any]]] | None = None,
     unmodeled_rpcs: Sequence[str] = (),
     ignore_keys: frozenset[str] = IGNORED_DIFF_KEYS,
+    preserve_time_presence: bool = True,
 ) -> tuple[str, str, str]:
-    """Assign exact 1194.md label, fault diff summary, and replay diff summary."""
+    """Assign exact 1194/1216 label, fault diff summary, and replay diff summary."""
     if unmodeled_rpcs:
         rpc_list = ", ".join(sorted(set(unmodeled_rpcs)))
         return LABEL_NEEDS_PG, f"unmodeled_rpcs: {rpc_list}", "-"
@@ -382,28 +428,40 @@ def classify_read_fault(
         return LABEL_UNMEASURED, f"clean_status={clean_status}", "-"
 
     fault_is_2xx = isinstance(fault_status, int) and 200 <= fault_status < 300
-    diff_vs_clean = diff_snapshots(clean_snap, fault_snap, ignore_keys=ignore_keys)
-    diff_vs_seed = diff_snapshots(seed_snap, fault_snap, ignore_keys=ignore_keys)
+    diff_vs_clean = diff_snapshots(clean_snap, fault_snap, ignore_keys=ignore_keys, preserve_time_presence=preserve_time_presence)
+    diff_vs_seed = diff_snapshots(seed_snap, fault_snap, ignore_keys=ignore_keys, preserve_time_presence=preserve_time_presence)
     summary = _format_diff(diff_vs_clean)
 
     replay_diff_s = "-"
     if replay_snap is not None:
-        r_diff = diff_snapshots(clean_snap, replay_snap, ignore_keys=ignore_keys)
+        r_diff = diff_snapshots(clean_snap, replay_snap, ignore_keys=ignore_keys, preserve_time_presence=preserve_time_presence)
         replay_diff_s = _format_diff(r_diff, empty="giống lượt sạch")
+
+    # Mục 1216 Commit 1 #4: optional "lượt sau" heal step (e.g. 1170 self-heal on next run).
+    healed_on_followup = (
+        followup_snap is not None
+        and isinstance(followup_status, int)
+        and 200 <= followup_status < 300
+        and not diff_snapshots(clean_snap, followup_snap, ignore_keys=ignore_keys, preserve_time_presence=preserve_time_presence)
+    )
 
     if fault_is_2xx:
         if not diff_vs_clean:
             return LABEL_PASS, "giống lượt sạch", replay_diff_s
         if set(diff_vs_clean.keys()).issubset(AUXILIARY_TABLES):
             return LABEL_AUX, summary, replay_diff_s
+        if healed_on_followup:
+            return LABEL_SELF_HEALED, summary, "giống lượt sạch (lượt sau)"
         return LABEL_WRONG_WRITE_OK, summary, replay_diff_s
 
     # Non-2xx (rejected / 5xx / timeout)
     if diff_vs_seed:
         return LABEL_ERR_AFTER_WRITE, _format_diff(diff_vs_seed), replay_diff_s
     if replay_snap is not None and isinstance(replay_status, int) and 200 <= replay_status < 300:
-        if not diff_snapshots(clean_snap, replay_snap, ignore_keys=ignore_keys):
+        if not diff_snapshots(clean_snap, replay_snap, ignore_keys=ignore_keys, preserve_time_presence=preserve_time_presence):
             return LABEL_CLEAN_REJECT, "từ chối, 0 ghi, gửi lại đạt", replay_diff_s
+    if healed_on_followup:
+        return LABEL_SELF_HEALED, summary, "giống lượt sạch (lượt sau)"
     return LABEL_STUCK, summary, replay_diff_s
 
 
@@ -474,12 +532,34 @@ def run_self_tests() -> list[tuple[str, str, bool]]:
         db.rpc("fn_unknown_write_1194", {"p_id": "i1"}).execute()
         return 200
 
+    # 6 (1216 Commit 1 #2): missing submitted_at -> MUST be caught (not masked as clock key).
+    def _case6(db: r1054.FakeSupabaseClient) -> int:
+        try:
+            row = db.table("items").select("*").eq("id", "i1").execute().data
+            ts = "2026-01-01T00:00:00Z" if row else None
+        except Exception:
+            ts = None
+        db.table("writes").insert({"val": "ok", "submitted_at": ts}).execute()
+        return 200
+
+    # 7 (1216 Commit 1 #2): nested JSON timestamp flipped present -> null -> MUST be caught.
+    def _case7(db: r1054.FakeSupabaseClient) -> int:
+        try:
+            row = db.table("items").select("*").eq("id", "i1").execute().data
+            ts = "2026-01-01T00:00:00Z" if row else None
+        except Exception:
+            ts = None
+        db.table("writes").insert({"val": "ok", "meta": {"graded_at": ts}}).execute()
+        return 200
+
     cases = [
         ("seed1_swallowed_default", _case1, LABEL_WRONG_WRITE_OK, False),
         ("seed2_read_fail_after_write", _case2, LABEL_ERR_AFTER_WRITE, False),
         ("seed3_background_read_fail", _case3, LABEL_WRONG_WRITE_OK, True),
         ("seed4_missing_required_row", _case4, LABEL_WRONG_WRITE_OK, False),
         ("seed5_unmodeled_rpc_only", _case5, LABEL_NEEDS_PG, False),
+        ("seed6_missing_submitted_at", _case6, LABEL_WRONG_WRITE_OK, False),
+        ("seed7_nested_json_time_dropped", _case7, LABEL_WRONG_WRITE_OK, False),
     ]
     for name, fn, expected, takes_inj in cases:
         db_clean = r1054.DeterministicFakeDB(seed)
