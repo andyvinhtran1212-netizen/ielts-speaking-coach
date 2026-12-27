@@ -63,6 +63,10 @@ MIN_KEYBOARD_MASH_DISTINCT = 3
 # and also require total span >= MIN_REPEATED_SPAN plus at least one letter
 # in group(1).
 _REPEATED_PHRASE_RE = re.compile(r"(.{5,30})\1{2,}", re.IGNORECASE)
+# The greedy chunk above can span several copies of a short word: "hello " x 11
+# is read as three 18-char chunks (54 chars) and the last two copies are lost.
+# The shortest chunk covers the whole run, so callers try both.
+_REPEATED_SHORT_PHRASE_RE = re.compile(r"(.{5,30}?)\1{2,}", re.IGNORECASE)
 
 # Word boundary + 5+ consecutive Latin consonants only. \b matches
 # transition between word and non-word, so this fires on any token
@@ -132,7 +136,8 @@ def detect_flags(text: Optional[str]) -> list[str]:
     if char_count >= MIN_CHARS:
         if any(
             len(m.group(0)) >= MIN_REPEATED_SPAN and any(ch.isalpha() for ch in m.group(1))
-            for m in _REPEATED_PHRASE_RE.finditer(text_stripped)
+            for pattern in (_REPEATED_PHRASE_RE, _REPEATED_SHORT_PHRASE_RE)
+            for m in pattern.finditer(text_stripped)
         ):
             flags.append("repeated_phrase")
         mash_tokens = {

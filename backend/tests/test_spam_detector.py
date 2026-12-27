@@ -209,6 +209,7 @@ def test_format_explanation_unknown_flag_ignored():
         ("single_mash_token", "A single typo like qwrtpz should not block grading."),
         ("two_mash_tokens", "Two typos like qwrtpz and sdfgh should not block grading."),
         ("boundary_19x3_57", "abcdefghijklmnopqrs" * 3),
+        ("hello_9x_54", "hello " * 9),
     ],
 )
 def test_763_clean_samples_return_no_flags(name, snippet):
@@ -218,6 +219,9 @@ def test_763_clean_samples_return_no_flags(name, snippet):
 @pytest.mark.parametrize(
     ("name", "snippet", "expected_flag"),
     [
+        ("hello_10x_60", "hello " * 10, "repeated_phrase"),
+        ("hello_11x_66", "hello " * 11, "repeated_phrase"),
+        ("long_chunk_with_inner_run_4x", ("a" * 15 + "Y") * 4, "repeated_phrase"),
         ("hello_30x", "hello " * 30, "repeated_phrase"),
         ("hello_world_30x", "hello world " * 30, "repeated_phrase"),
         ("char_a_80x", "a" * 80, "repeated_phrase"),
