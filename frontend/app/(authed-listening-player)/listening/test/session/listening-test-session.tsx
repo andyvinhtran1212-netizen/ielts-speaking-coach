@@ -35,6 +35,7 @@ import {
   listeningQuestions,
   listeningRendererHref,
   listeningResumeOffsetSeconds,
+  mockAudioStartSeconds,
   listeningReviewHref,
   listeningTableCellLines,
   listeningTestParams,
@@ -1435,7 +1436,7 @@ export function ListeningTestSession() {
   const resolveAudioOffset = useCallback(async (nextAttempt: Attempt, nextTest: ListeningTest | null) => {
     const hook = (window as any).MockHook;
     if (params?.sittingId && typeof hook?.sectionElapsedSeconds === 'function') {
-      return hook.sectionElapsedSeconds('listening');
+      return mockAudioStartSeconds(await hook.sectionElapsedSeconds('listening'));
     }
     if (nextTest && !isPracticeListeningTest(nextTest, { sittingId: params?.sittingId })) {
       return listeningResumeOffsetSeconds(nextAttempt.started_at, Date.now(), clockOffsetMsRef.current);
