@@ -131,6 +131,14 @@ export function formatWritingText(row, labels = null) {
   return [counts, score].filter(Boolean).join(' · ') || '—';
 }
 
+// 1248 (D-1640): unfinished Writing task labels for release warning. Absent
+// (older backend), null (read failed), or malformed → null (unknown).
+function writingPendingList(raw) {
+  if (!Array.isArray(raw)) return null;
+  const labels = raw.map((item) => (typeof item === 'string' ? item.trim() : '')).filter(Boolean);
+  return labels.length === raw.length ? labels : null;
+}
+
 export function normalizeReviewRoster(raw) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.roster)) return null;
   const rows = [];
@@ -167,6 +175,9 @@ export function normalizeReviewRoster(raw) {
       // keeps its previous behaviour until the new contract is deployed.
       writingNotApplicable: item.writing_not_applicable === true,
       writingNaEligible: item.writing_na_eligible === true,
+      writingPending: Object.prototype.hasOwnProperty.call(item, 'writing_pending')
+        ? writingPendingList(item.writing_pending)
+        : null,
       retestFlags: flags,
       retestSkills,
     });
@@ -473,6 +484,90 @@ export function normalizeSkillReview(raw) {
 export function reportSkills(detail) {
   if (!detail) return [];
   return SKILLS.filter((skill) => detail.requiredSkills.includes(skill) || detail.review.finalBands[skill] != null);
+}
+
+/**
+ * @param {string} sittingId
+ * @param {readonly { sittingId: string; studentName?: string | null }[]} rows
+ * @returns {{ name: string | null; code: string; showCode: boolean }}
+ */
+export function resolveRosterDisplayName(sittingId, rows) {
+  const code = String(sittingId || '').slice(0, 8);
+  const row = Array.isArray(rows) ? rows.find((item) => item.sittingId === sittingId) : null;
+  const rawName = TEXT(row?.studentName);
+  const name = rawName && rawName !== '—' ? rawName : null;
+  if (!name) return { name: null, code, showCode: true };
+  const lower = name.toLowerCase();
+  const countSame = rows.filter((item) => TEXT(item.studentName).toLowerCase() === lower).length;
+  return { name, code, showCode: countSame > 1 };
+}
+
+/**
+ * @param {readonly string[]} labels
+ * @returns {string}
+ */
+export function formatLimitedNames(labels) {
+  if (labels.length <= 5) return labels.join(', ');
+  return `${labels.slice(0, 5).join(', ')} và ${labels.length - 5} em nữa`;
+}
+
+/**
+ * @param {{ sittingId: string; studentName?: string | null }} row
+ * @param {readonly { sittingId: string; studentName?: string | null }[]} allRows
+ * @returns {string}
+ */
+export function formatRosterName(row, allRows) {
+  const info = resolveRosterDisplayName(row.sittingId, allRows);
+  if (!info.name) return info.code;
+  return info.showCode ? `${info.name} (${info.code})` : info.name;
+}
+
+/**
+ * @param {{ writingNotApplicable?: boolean; writing?: { task1Wc?: number | null; task2Wc?: number | null; task1EssayId?: string | null; task2EssayId?: string | null; band?: number | null; bandIsFinal?: boolean } }} row
+ * @returns {boolean}
+ */
+export function hasSubmittedWritingWithBlankFinalBand(row) {
+  if (!row || row.writingNotApplicable) return false;
+  const w = row.writing;
+  if (!w) return false;
+  const submitted = (
+    (w.task1Wc != null && w.task1Wc > 0)
+    || (w.task2Wc != null && w.task2Wc > 0)
+    || Boolean(w.task1EssayId)
+    || Boolean(w.task2EssayId)
+  );
+  return submitted && (!w.bandIsFinal || w.band == null);
+}
+
+/**
+ * @param {readonly { sittingId: string; studentName?: string | null; writingNotApplicable?: boolean; writing?: { band?: number | null; bandIsFinal?: boolean }; writingPending?: string[] | null }[]} rows
+ * @param {readonly string[]} targetIds
+ * @returns {{ unreviewed: string[]; blankWithDraft: string[]; unknown: boolean }}
+ */
+export function buildReleaseWritingWarning(rows, targetIds) {
+  const byId = new Map((Array.isArray(rows) ? rows : []).map((row) => [row.sittingId, row]));
+  /** @type {string[]} */
+  const unreviewed = [];
+  /** @type {string[]} */
+  const blankWithDraft = [];
+  let unknown = false;
+  for (const id of targetIds) {
+    const row = byId.get(id);
+    if (!row) {
+      unknown = true;
+      continue;
+    }
+    const label = formatRosterName(row, rows);
+    if (row.writingPending === null || row.writingPending === undefined) {
+      unknown = true;
+    } else if (row.writingPending.length > 0) {
+      unreviewed.push(`${label} (${row.writingPending.join(', ')})`);
+    }
+    if (!row.writingNotApplicable && row.writing && row.writing.band != null && !row.writing.bandIsFinal) {
+      blankWithDraft.push(label);
+    }
+  }
+  return { unreviewed, blankWithDraft, unknown };
 }
 
 export const MOCK_REVIEW_SKILLS = SKILLS;

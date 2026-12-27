@@ -127,6 +127,12 @@ Per `TESTPOLICY-0057`, `test_note_bodies_are_never_logged` in `backend/tests/tes
 | `inspect.getsource(RN)` asserting exact `logger.warning(...)` lines and `"print(" not in src` | `test_note_bodies_are_never_logged[normal\|missing_table\|other_db_error]`: calls real `GET`/`PATCH` handlers with a distinctive note sentinel across normal read/save, missing `review_notes` table, and a DB `RuntimeError` echoing the sentinel; asserts the sentinel never appears in `caplog` messages/args or stdout/stderr. |
 | `inspect.getsource(svc)` asserting exact `logger.warning(...)` line and `"print(" not in src` | `test_my_flagged_q_nums_read_failure_logs_only_exception_type`: triggers a `RuntimeError` containing a sentinel during `svc.my_flagged_q_nums`; asserts return is `[]`, log message is `"[review_notes] my_flagged_q_nums read failed: RuntimeError"`, and the sentinel never appears in logs or stdout/stderr. |
 
+## Mục 1248 (D-1640) — AdminMockReviews skipped-list naming — 2026-12-28
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/admin-mock-reviews-next-behavior.test.mjs` | Replaced literal token `sittingId.slice(0, 8)` (moved into `resolveRosterDisplayName` helper in `admin-mock-reviews-model.mjs`) with `resolveRosterDisplayName(skip.sittingId, rows)`. | `frontend/tests/react/admin-mock-reviews-bulk-writing-1248.test.tsx` (behavioral RTL test verifying unique names show name only, duplicate names include 8-char code, and missing names show 8-char code). |
+
 ## Mục 652 PR 2 — Dictation session submit exam_only gate — 2026-12-23
 
 | Test file | Retired check | Covered by |
