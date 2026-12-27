@@ -26,6 +26,7 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException
+import httpx
 from pydantic import BaseModel
 
 import math
@@ -424,6 +425,13 @@ def _upsert_pronunciation(response_id: str, result: dict, extra: Optional[dict] 
 
 # ── POST /sessions/{session_id}/pronunciation/full ────────────────────────────
 
+def _write_final_band_p_sync(response_id: str, adj: float) -> None:
+    """Write ``responses.final_band_p`` once (run via ``asyncio.to_thread``)."""
+    supabase_admin.table("responses").update(
+        {"final_band_p": adj}
+    ).eq("id", response_id).execute()
+
+
 @router.post("/sessions/{session_id}/pronunciation/full")
 async def assess_full_test_pronunciation(
     session_id: str,
@@ -707,9 +715,12 @@ async def assess_full_test_pronunciation(
                                 # Persist final_band_p only when newly assessed or missing.
                                 if not r.get("_cached") or row.get("final_band_p") is None:
                                     try:
-                                        supabase_admin.table("responses").update(
-                                            {"final_band_p": adj}
-                                        ).eq("id", rid).execute()
+                                        try:
+                                            await asyncio.to_thread(_write_final_band_p_sync, rid, adj)
+                                        except httpx.TimeoutException:
+                                            raise
+                                        except Exception:
+                                            await asyncio.to_thread(_write_final_band_p_sync, rid, adj)
                                         wrote_band_p = True
                                         for mem_row in all_responses:
                                             if mem_row.get("id") == rid:
