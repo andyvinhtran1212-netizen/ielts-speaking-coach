@@ -10,7 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { CourseHubPage } from '@/app/(authed-v2-course)/course/course-hub';
 import CoursePage from '@/app/(authed-v2-course)/course/page';
-import { classMeta, normalizeCourse, selectedCourse } from '@/lib/course-hub-model.mjs';
+import { classMeta, mergeCourse, normalizeCourse, selectedCourse } from '@/lib/course-hub-model.mjs';
 import { documentNavigation } from '@/lib/tree-replace';
 
 const learnerMe = vi.hoisted(() => ({ current: { status: 'loading', me: null } as { status: string; me: Record<string, unknown> | null } }));
@@ -525,6 +525,12 @@ it('D-150: ?product=<slug> opens the bought course over server selected; ?course
   expect(selectedCourse(hub, null, 'new-slug')).toBe('NEW');
   expect(selectedCourse(hub, null, 'missing-slug')).toBe('OLD');
   expect(selectedCourse(hub, 'OLD', 'new-slug')).toBe('OLD');
+  // Two products of one course are one row: the link of either opens that course.
+  const merged = normalizeCourse({ has_class: false, selected: 'OLD', online: [
+    { course_code: 'OLD', product_slug: 'old-slug', state: 'active', title: 'A' },
+    { course_code: 'NEW', product_slug: 'new-slug', product_slugs: ['new-slug', 'new-long'], state: 'active', title: 'B' },
+  ] })!;
+  expect(selectedCourse(merged, null, 'new-long')).toBe('NEW');
 
   search.value = 'product=new-slug';
   mount(two);
@@ -674,6 +680,39 @@ it.each([['an unknown course', THREE()], ['no course at all', payload()]])('#bai
   expect(scrolls).toEqual([]);
 });
 
+it('future-only online course skips fetching lessons and avoids 403 error copy (611)', async () => {
+  const futureStart = new Date(Date.now() + 7 * 86_400_000).toISOString();
+  mount(
+    payload({
+      has_online: true,
+      selected: 'FUT',
+      online: [online('FUT', { starts_at: futureStart, days_left: null, credits_left: null })],
+    }),
+    () => httpError(403, 'not_started'),
+  );
+  await screen.findByText('Khoá FUT');
+  expect(getWith.mock.calls.some(([path]) => String(path).includes('/lessons'))).toBe(false);
+  expect(screen.queryByText('Chưa tải được bài học')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Thử lại' })).toBeNull();
+});
+
+it('an online term that has not started does not close a course the class already grants', async () => {
+  search.value = 'course=RP2';
+  mount(payload({
+    online: [online('RP2', { starts_at: '2099-01-01T00:00:00Z', days_left: null })], has_online: true,
+    has_class: true, class: KLASS, repractice: [RP2],
+  }));
+  await waitFor(() => expect(getWith).toHaveBeenCalledWith('/api/course/RP2/lessons', undefined, expect.anything()));
+});
+
+it('#bai-hoc on a course that has not opened: no lessons are asked for and the hash goes', async () => {
+  search.value = 'course=G2';
+  window.history.replaceState(null, '', '/course?course=G2#bai-hoc');
+  mount(payload({ online: [online('G2', { starts_at: '2099-01-01T00:00:00Z', days_left: null })], has_online: true, selected: 'G2' }));
+  await waitFor(() => expect(window.location.hash).toBe(''));
+  expect(getWith).not.toHaveBeenCalledWith('/api/course/G2/lessons', undefined, expect.anything());
+});
+
 // TODAY-COURSE-BLOCK-RETRY-1 (item 696): "Thử lại" in a failed block.
 const A1_CLASS = { has_class: true, class: { name: 'A1', teacher_name: 'Cô Lan', course_title: null, repractice: [] } };
 const retryButton = (name: string) => screen.getByRole('button', { name: `Thử lại ${name}` });
@@ -787,4 +826,17 @@ it('696: both blocks failed: one request, and an account change drops its late a
   await answer();
   expect(screen.queryByText('Khoá G1')).toBeNull();
   expect(retryButton('Khoá online của bạn').getAttribute('aria-disabled')).toBeNull();
+});
+
+it('696 + 611: a kept catalogue leaves out every product of an owned course', () => {
+  const read = (body: object) => normalizeCourse({ has_class: false, online: [], ...body })!;
+  const shown = read({ degraded: ['online'], other_products: [
+    { slug: 'g1-old', title: 'G1 cũ', status: 'open' },
+    { slug: 'g1-new', title: 'G1 mới', status: 'open' },
+    { slug: 'g2', title: 'G2', status: 'open' },
+  ] });
+  const fresh = read({ degraded: ['other_products'], online: [
+    { course_code: 'G1', product_slug: 'g1-new', product_slugs: ['g1-new', 'g1-old'], state: 'active', title: 'G1' },
+  ] });
+  expect(mergeCourse(shown, fresh).others.map((row) => row.slug)).toEqual(['g2']);
 });

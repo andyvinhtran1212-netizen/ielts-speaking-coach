@@ -858,7 +858,7 @@ export function ListeningTestSession() {
   const isFullListeningEntry = Boolean(
     !params?.classItem
     && !params?.adminPreview
-    && ((testData && !isPracticeListeningTest(testData) && String(testData.test_type || 'full') === 'full') || admissionRequired),
+    && ((testData && !isPracticeListeningTest(testData, { sittingId: params?.sittingId }) && String(testData.test_type || 'full') === 'full') || admissionRequired),
   );
   const listeningAttemptActive = Boolean(attempt?.attempt_id && ['inprogress', 'submitting'].includes(phase));
   const phoneGate = useFullTestGate({
@@ -957,7 +957,7 @@ export function ListeningTestSession() {
     setCurrentQuestion(firstQuestion || null);
     if (params.adminPreview) {
       answersRef.current = new Map(); setAnswers(new Map()); setAttempt(null); setResumeAvailable(false);
-      setAudioPromptOpen(!isPracticeListeningTest(normalizedTest));
+      setAudioPromptOpen(!isPracticeListeningTest(normalizedTest, { sittingId: params?.sittingId }));
       setPhase('inprogress');
       return null;
     }
@@ -1437,7 +1437,7 @@ export function ListeningTestSession() {
     if (params?.sittingId && typeof hook?.sectionElapsedSeconds === 'function') {
       return hook.sectionElapsedSeconds('listening');
     }
-    if (nextTest && !isPracticeListeningTest(nextTest)) {
+    if (nextTest && !isPracticeListeningTest(nextTest, { sittingId: params?.sittingId })) {
       return listeningResumeOffsetSeconds(nextAttempt.started_at, Date.now(), clockOffsetMsRef.current);
     }
     return null;
@@ -1507,7 +1507,7 @@ export function ListeningTestSession() {
     // browser may start media. Suppressing this prompt leaves full-test audio
     // with no first-play control because the parent runner cannot call play()
     // inside the iframe on the learner's behalf.
-    setAudioPromptOpen(!!nextTest && !isPracticeListeningTest(nextTest));
+    setAudioPromptOpen(!!nextTest && !isPracticeListeningTest(nextTest, { sittingId: params?.sittingId }));
     setPhase('inprogress');
   }, [attachMockAttempt, examRoom, params?.adminPreview, params?.sittingId, resolveAudioOffset, setDivergenceList, testData, moveLease]);
 
@@ -1659,11 +1659,11 @@ export function ListeningTestSession() {
       !params?.classItem
       && !params?.adminPreview
       && loaded?.test
-      && !isPracticeListeningTest(loaded.test)
+      && !isPracticeListeningTest(loaded.test, { sittingId: params?.sittingId })
       && String(loaded.test.test_type || 'full') === 'full',
     );
     if (loaded && !loaded.inProgress && (!loadedFull || allowNarrowSectionEntry)) await startFresh();
-  }, [allowNarrowSectionEntry, bootWithRecovery, params?.adminPreview, params?.classItem, startFresh]);
+  }, [allowNarrowSectionEntry, bootWithRecovery, params?.adminPreview, params?.classItem, params?.sittingId, startFresh]);
 
   useEffect(() => {
     if (phase !== 'prestart' || !params?.mockEmbed || autoEnteredMockRef.current) return;
@@ -1835,7 +1835,7 @@ export function ListeningTestSession() {
     return () => window.removeEventListener('message', handler);
   }, [flushForRoom, leaseBlockers, params?.mockEmbed, saveStates.size]);
 
-  const practice = !!testData && isPracticeListeningTest(testData);
+  const practice = !!testData && isPracticeListeningTest(testData, { sittingId: params?.sittingId });
   // 522: only a loaded practice paper in the exam room may play at another speed; anything else is 1×.
   const speedAllowed = examRoom && !!testData && listeningAudioPolicy(testData, { sittingId: params?.sittingId }) === 'practice';
   useLayoutEffect(() => {
@@ -1959,7 +1959,7 @@ export function ListeningTestSession() {
       audioSessionTokenRef.current += 1;
       setAudioReloadKey((value) => value + 1);
       applyAudioError('');
-      setAudioPromptOpen(!isPracticeListeningTest(refreshed));
+      setAudioPromptOpen(!isPracticeListeningTest(refreshed, { sittingId: params?.sittingId }));
     } catch (caught: any) {
       applyAudioError(examRoomRef.current
         ? roomAudioError('reload', { online: navigator.onLine, started: playbackStarted, timedByMock })
@@ -2444,7 +2444,7 @@ export function ListeningTestSession() {
     setAnswers(new Map(restored));
     coordinatorRef.current?.seed?.(restored);
     setSaveStates(new Map());
-    if (testData && !isPracticeListeningTest(testData)) {
+    if (testData && !isPracticeListeningTest(testData, { sittingId: params?.sittingId })) {
       const nextAttempt: Attempt = { ...attempt, ...canonical };
       const nextOffset = await resolveAudioOffset(nextAttempt, testData);
       if (Number.isFinite(nextOffset)) {

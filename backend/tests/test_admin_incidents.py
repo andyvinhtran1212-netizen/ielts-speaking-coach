@@ -129,7 +129,7 @@ class _Rpc:
             closed = p["p_closed_before"]
             g = {"source": p["p_source"], "fingerprint": p["p_fingerprint"],
                  "status": "resolved" if closed else "new", "claimed_by": None, "claimed_at": None,
-                 "resolved_by": None, "resolved_at": NOW.isoformat() if closed else None,
+                 "resolved_by": None, "resolved_at": self.db.tick() if closed else None,
                  "last_seen_at": p["p_last_seen"]}
             groups.append(g)
         current, reopened = g["status"], False
@@ -151,7 +151,7 @@ class _Rpc:
             g["status"] = target
             if target == "in_review":
                 g["claimed_by"], g["claimed_at"] = p["p_actor"], NOW.isoformat()
-            g["resolved_at"] = NOW.isoformat() if target in ("resolved", "ignored") else None
+            g["resolved_at"] = self.db.tick() if target in ("resolved", "ignored") else None
             if p["p_last_seen"] and (not g["last_seen_at"] or incident_inbox._parse(p["p_last_seen"])
                                      > incident_inbox._parse(g["last_seen_at"])):
                 g["last_seen_at"] = p["p_last_seen"]
@@ -172,6 +172,12 @@ class FakeDB:
         self.fail: set[str] = set()
         self.updates: list = []
         self.queries: list[str] = []
+        self.ticks = 0
+
+    def tick(self) -> str:
+        """The database clock: every closing gets its own time."""
+        self.ticks += 1
+        return (NOW + timedelta(seconds=self.ticks)).isoformat()
 
     def table(self, name):
         return _Query(self, name)
@@ -398,7 +404,7 @@ def test_a_failed_dismissal_is_reported_not_swallowed(client, db, monkeypatch):
     assert body["changed"] == 1 and body["dismiss_failed"] == [fp]
 
 
-def test_grading_and_feedback_groups_are_not_dismissed_row_by_row(client, db):
+def test_grading_groups_are_not_dismissed_row_by_row(client, db):
     db.tables["sessions"] = [{"id": "s1", "user_id": U1, "mode": "practice", "part": 2, "error_code": "stt_failed",
                               "failed_step": "transcribe", "last_error_at": ago(1), "started_at": ago(2),
                               "status": "failed"}]
@@ -411,6 +417,172 @@ def test_grading_and_feedback_groups_are_not_dismissed_row_by_row(client, db):
         "action": "ignore"})
     assert db.updates == []
     assert client.get("/admin/incidents/groups?source=grading&status=ignored").json()["total"] == 1
+
+
+# ── closing a feedback group closes its rows ─────────────────────────────
+
+
+def flag(i, at=None, test_id="R-1", **extra):
+    return {"id": f"f{i:05d}", "type": "flag", "skill": "reading", "test_id": test_id, "status": "new",
+            "created_by": U1, "created_at": at or ago(96 + i / 1000), "resolved_at": None,
+            "resolved_by": None, **extra}
+
+
+def _feedback_waiting(monkeypatch, db) -> dict:
+    """The "Phản hồi" line of Việc cần làm."""
+    from services import staff_attention
+
+    monkeypatch.setattr(staff_attention, "supabase_admin", db)
+    return staff_attention.q_feedback_open(staff_attention._Ctx(
+        now=NOW, thresholds={"feedback_unanswered_hours": 72}, cohort_ids=None, viewer_id=None,
+        hide_test=False))
+
+
+def _act(client, action, test_id="R-1"):
+    groups = client.get("/admin/incidents/groups?source=feedback&status=all").json()["items"]
+    group = next(g for g in groups if g["title"].endswith(test_id))
+    return client.post("/admin/incidents/groups/bulk", json={
+        "groups": [{"source": "feedback", "fingerprint": group["fingerprint"],
+                    "expected_count": group["count"], "expected_last_at": group["last_at"]}],
+        "action": action})
+
+
+def _statuses(db) -> dict:
+    return {r["id"]: r["status"] for r in db.tables["user_feedback"]}
+
+
+@pytest.mark.parametrize("action", ["resolve", "ignore"])
+def test_closing_a_feedback_group_clears_it_from_the_work_list(client, db, monkeypatch, action):
+    by_hand = {"status": "resolved", "resolved_at": ago(50), "resolved_by": U2}
+    db.tables["user_feedback"] = [flag(1), flag(2), flag(3, **by_hand), flag(4, test_id="R-2"),
+                                  flag(5, type="report")]
+    assert _feedback_waiting(monkeypatch, db)["count"] == 4
+
+    out = _act(client, action).json()
+
+    assert (out["changed"], out["dismiss_failed"]) == (1, [])
+    assert _statuses(db) == {"f00001": "resolved", "f00002": "resolved", "f00003": "resolved",
+                             "f00004": "new", "f00005": "new"}
+    closed_at = db.tables["incident_groups"][0]["resolved_at"]
+    rows = {r["id"]: r for r in db.tables["user_feedback"]}
+    assert (rows["f00001"]["resolved_at"], rows["f00001"]["resolved_by"]) == (closed_at, ADMIN["id"])
+    assert {k: rows["f00003"][k] for k in by_hand} == by_hand
+    assert _feedback_waiting(monkeypatch, db)["count"] == 2   # the other test and the answer report
+
+
+@pytest.mark.parametrize("action", ["resolve", "ignore"])
+def test_undo_opens_the_rows_the_group_closed_and_no_other(client, db, monkeypatch, action):
+    by_hand = {"status": "resolved", "resolved_at": ago(50), "resolved_by": U2}
+    db.tables["user_feedback"] = [flag(1), flag(2), flag(3, **by_hand)]
+    _act(client, action)
+
+    assert _act(client, "reopen").json()["changed"] == 1
+
+    rows = {r["id"]: r for r in db.tables["user_feedback"]}
+    for row_id in ("f00001", "f00002"):
+        assert (rows[row_id]["status"], rows[row_id]["resolved_at"], rows[row_id]["resolved_by"]) == ("new", None, None)
+    assert {k: rows["f00003"][k] for k in by_hand} == by_hand
+    waiting = _feedback_waiting(monkeypatch, db)
+    assert (waiting["count"], waiting["overdue"]) == (2, True)
+
+
+def test_claiming_a_feedback_group_touches_no_row(client, db):
+    db.tables["user_feedback"] = [flag(1)]
+    for changed in (1, 0):
+        assert _act(client, "claim").json() == {"changed": changed, "conflicts": [], "dismiss_failed": []}
+    assert db.updates == []
+
+
+def test_new_feedback_reopens_the_group_and_is_counted(client, db, monkeypatch):
+    db.tables["user_feedback"] = [flag(1)]
+    _act(client, "resolve")
+    db.tables["user_feedback"].append(flag(2, at=ago(1)))
+
+    assert _only(client, source="feedback")["status"] == "new"
+    assert _feedback_waiting(monkeypatch, db)["count"] == 1
+    # The group reads as open already, so reopening it changes nothing.
+    assert _act(client, "reopen").json()["changed"] == 0
+    assert _statuses(db) == {"f00001": "resolved", "f00002": "new"}
+    # Closing again and undoing brings back only what this closing closed.
+    _act(client, "resolve")
+    _act(client, "reopen")
+    assert _statuses(db) == {"f00001": "resolved", "f00002": "new"}
+
+
+def test_a_failed_row_closing_is_reported_and_pressing_again_repairs_it(client, db, monkeypatch):
+    db.tables["user_feedback"] = [flag(1)]
+    real = incident_inbox.close_feedback_rows
+    monkeypatch.setattr(incident_inbox, "close_feedback_rows",
+                        lambda *_a: (_ for _ in ()).throw(RuntimeError("db down")))
+    out = _act(client, "resolve").json()
+    assert (out["changed"], len(out["dismiss_failed"])) == (1, 1)
+    assert db.tables["incident_groups"][0]["status"] == "resolved"
+    assert _statuses(db) == {"f00001": "new"}
+
+    monkeypatch.setattr(incident_inbox, "close_feedback_rows", real)
+    out = _act(client, "resolve").json()
+    assert (out["changed"], out["dismiss_failed"]) == (0, [])
+    assert _statuses(db) == {"f00001": "resolved"}
+    # The repaired row carries the group's time too, so undo still finds it.
+    _act(client, "reopen")
+    assert _statuses(db) == {"f00001": "new"}
+
+
+def test_a_failed_row_opening_leaves_the_group_closed(client, db, monkeypatch):
+    db.tables["user_feedback"] = [flag(1)]
+    _act(client, "resolve")
+    real = incident_inbox.reopen_feedback_rows
+    monkeypatch.setattr(incident_inbox, "reopen_feedback_rows",
+                        lambda *_a: (_ for _ in ()).throw(RuntimeError("db down")))
+    response = _act(client, "reopen")
+    assert response.status_code == 503
+    assert response.json()["conflicts"][0]["code"] == "write_failed"
+    assert db.tables["incident_groups"][0]["status"] == "resolved"
+
+    monkeypatch.setattr(incident_inbox, "reopen_feedback_rows", real)
+    assert _act(client, "reopen").json()["changed"] == 1
+    assert _statuses(db) == {"f00001": "new"}
+
+
+def test_a_row_closed_by_hand_meanwhile_keeps_its_own_person_and_time(client, db, monkeypatch):
+    db.tables["user_feedback"] = [flag(1), flag(2)]
+    by_hand = {"status": "resolved", "resolved_at": ago(0), "resolved_by": U2}
+    real = incident_inbox.transition
+
+    def transition(*args):
+        db.tables["user_feedback"][0].update(by_hand)
+        return real(*args)
+
+    monkeypatch.setattr(incident_inbox, "transition", transition)
+    _act(client, "resolve")
+    assert {k: db.tables["user_feedback"][0][k] for k in by_hand} == by_hand
+    assert _statuses(db)["f00002"] == "resolved"
+
+
+def test_rows_stay_closed_after_resolved_was_changed_to_ignored(client, db):
+    db.tables["user_feedback"] = [flag(1)]
+    _act(client, "resolve")
+    _act(client, "ignore")
+    _act(client, "reopen")
+    assert _statuses(db) == {"f00001": "resolved"}
+
+
+def test_feedback_rows_are_written_200_at_a_time(client, db):
+    db.tables["user_feedback"] = [flag(i) for i in range(450)]
+    _act(client, "resolve")
+    assert db.updates == [("user_feedback", 200), ("user_feedback", 200), ("user_feedback", 50)]
+    db.updates.clear()
+    _act(client, "reopen")
+    assert db.updates == [("user_feedback", 200), ("user_feedback", 200), ("user_feedback", 50)]
+
+
+def test_ignoring_an_errors_group_still_dismisses_no_row(client, db):
+    db.tables["error_logs"] = [err(1, "TypeError: x is undefined")]
+    group = _only(client, source="errors")
+    client.post("/admin/incidents/groups/bulk", json={
+        "groups": [{"source": "errors", "fingerprint": group["fingerprint"], "expected_count": 1}],
+        "action": "ignore"})
+    assert db.updates == []
 
 
 # ── detail ───────────────────────────────────────────────────────────────

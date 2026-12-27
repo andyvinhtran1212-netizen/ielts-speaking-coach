@@ -675,7 +675,7 @@ def _fetch_writing_results(
     def _run(extra: str, flt) -> list:
         query = apply_committed_essay_filter(
             sb.table("writing_essays")
-            .select(f"id, task_type, delivered_at{extra}")
+            .select(f"id, task_type, delivered_at, is_flagged{extra}")
             .in_("student_id", student_ids)
             .eq("status", "delivered")
             .is_("deleted_at", "null")  # soft-deleted: its result page is a 404
@@ -690,7 +690,8 @@ def _fetch_writing_results(
     out: List[Tuple[datetime, str, Dict[str, Any]]] = []
     for e in filter_committed_essays(run_committed_essay_filtered(_run)):
         ts = _parse_ts(e.get("delivered_at"))
-        if ts is None:
+        # A flagged hand-in is stored `delivered` but nobody graded it.
+        if ts is None or e.get("is_flagged"):
             continue
         key = f"writing:{e['id']}"
         out.append((ts, key, {
