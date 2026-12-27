@@ -107,10 +107,11 @@ type GenerateDraft = {
   error: string;
 };
 
-export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
+export function AdminUsersPanel({ profileId, cohorts, cohortsError, initialUserId = '' }: {
   profileId: string;
   cohorts: AdminCohort[];
   cohortsError: string | null;
+  initialUserId?: string;
 }) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
@@ -118,6 +119,7 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
   const [banner, setBanner] = useState<Banner>(null);
   const [role, setRole] = useState('');
   const [search, setSearch] = useState('');
+  const [focusedUserId, setFocusedUserId] = useState(initialUserId.trim());
   const [sort, setSort] = useState<SortState>({ field: 'created_at', order: 'desc' });
   const [confirm, setConfirm] = useState<ConfirmState>(null);
   const [convert, setConvert] = useState<ConvertDraft | null>(null);
@@ -161,10 +163,31 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
     return () => { sequence.current += 1; };
   }, [profileId, loadUsers]);
 
-  const rows = useMemo(
-    () => selectUsers(users, { role, search }, sort) as AdminUser[],
-    [users, role, search, sort],
+  useEffect(() => {
+    setFocusedUserId(initialUserId.trim());
+  }, [initialUserId]);
+
+  const focusedUsers = useMemo(
+    () => (focusedUserId ? users.filter((user) => user.id === focusedUserId) : users),
+    [users, focusedUserId],
   );
+  const rows = useMemo(
+    () => selectUsers(focusedUsers, { role, search }, sort) as AdminUser[],
+    [focusedUsers, role, search, sort],
+  );
+  const showNotFound = Boolean(!loading && !loadError && focusedUserId && focusedUsers.length === 0);
+  const clearFocusedUser = () => {
+    setFocusedUserId('');
+    setRole('');
+    setSearch('');
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('user')) {
+        url.searchParams.delete('user');
+        window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+      }
+    }
+  };
   const stats = useMemo(() => ({
     total: users.length,
     active: users.filter((user) => user.is_active).length,
@@ -427,11 +450,20 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
           <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tên hoặc email…" />
         </Field>
         <button className="adm-btn-secondary" type="button" onClick={() => { setRole(''); setSearch(''); }} disabled={!role && !search}>Xóa lọc</button>
+        {focusedUserId && !showNotFound && (
+          <button className="adm-btn-secondary" type="button" onClick={clearFocusedUser}>Xem tất cả</button>
+        )}
         <button className="adm-btn-secondary" type="button" onClick={() => void loadUsers()} disabled={loading || mutationBusy}>{loading ? 'Đang tải…' : 'Tải lại'}</button>
       </div>
 
       {loadError && <div className="au-inline-error" role="alert">Không tải được người dùng: {loadError}</div>}
-      {loading && !users.length ? <LoadingState /> : rows.length === 0 ? (
+      {loading && !users.length ? <LoadingState /> : loadError && !users.length ? null : showNotFound ? (
+        <div className="au-empty" role="status">
+          <strong>Không tìm thấy tài khoản này</strong>
+          <span>Mã tài khoản trong đường dẫn không khớp tài khoản nào.</span>
+          <button className="adm-btn-secondary" type="button" onClick={clearFocusedUser}>Xem tất cả</button>
+        </div>
+      ) : rows.length === 0 ? (
         <EmptyState title="Không có tài khoản phù hợp" detail="Thử xóa bộ lọc hoặc tìm bằng email khác." />
       ) : (
         <div className="au-table-scroll" data-testid="users-table-scroll">
