@@ -249,8 +249,13 @@ async def test_concurrent_tally_backfill_writes_once_and_both_responses_show_sub
 
 
 @pytest.mark.asyncio
-async def test_tally_leaves_a_writing_only_hand_in_to_the_reconciler():
-    """1170: bộ chỉ có phần viết, bài chưa đạt. Mở bảng tổng kết không được thu bài."""
+@pytest.mark.parametrize("sections", [
+    pytest.param({"return_value": ["writing"]}, id="chi-phan-viet"),
+    pytest.param({"return_value": ["quiz", "writing"]}, id="chup-nhieu-phan-de-nay-mot-phan"),
+    pytest.param({"side_effect": RuntimeError("read failed")}, id="khong-doc-duoc-cac-phan"),
+])
+async def test_tally_leaves_a_writing_hand_in_to_the_reconciler(sections):
+    """1170: bài chưa thu thì để lượt đối chiếu quyết. Mở bảng tổng kết không được thu bài."""
     tables, _ = _base_tables(skill="course", with_writing_backfill=True)
     db = _RaceDB(tables)
     with (
@@ -263,7 +268,7 @@ async def test_tally_leaves_a_writing_only_hand_in_to_the_reconciler():
         patch.object(mod, "_course_writing_count", return_value=(1, True)),
         patch.object(mod, "bank_has_mcq", return_value=False),
         patch.object(mod, "course_bank_is_multisection", return_value=False),
-        patch.object(mod, "course_required_sections", return_value=["writing"]),
+        patch.object(mod, "course_required_sections", **sections),
         patch.object(mod, "course_section_attempt_no", return_value=1),
     ):
         res = await mod.assignment_tally("c-1", "a-1", "Bearer x")
