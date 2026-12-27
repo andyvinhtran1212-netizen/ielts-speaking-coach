@@ -499,6 +499,7 @@ def _update_prompt_sync(
     max_attempts = 2 if check_prompt_text else 1
     r = None
     image_changed = False
+    first_image_identity = None
     for attempt in range(max_attempts):
         patch = dict(base_patch)
         old_public_id = None
@@ -519,11 +520,19 @@ def _update_prompt_sync(
                 raise HTTPException(404, "Prompt not found")
             current = existing.data[0]
             if check_prompt_text:
-                if current.get("prompt_text") != expected_prompt_text:
+                # The admin page trims the text it loads, so blank edges are not a change.
+                if (current.get("prompt_text") or "").strip() != expected_prompt_text.strip():
                     raise HTTPException(409, conflict_msg)
                 server_updated_at = current.get("updated_at")
             if image_contract_touched:
                 old_public_id = current.get("prompt_image_public_id")
+                image_identity = (current.get("task_type"), old_public_id)
+                if attempt == 0:
+                    first_image_identity = image_identity
+                elif image_identity != first_image_identity:
+                    # The retry is for unrelated writes (visibility, analysis), never
+                    # for a chart another admin replaced in between.
+                    raise HTTPException(409, "Prompt changed; reload before saving")
                 next_task_type = patch.get("task_type", current.get("task_type"))
                 next_image_url = patch.get("prompt_image_url", current.get("prompt_image_url"))
                 next_public_id = patch.get(

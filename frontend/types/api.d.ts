@@ -25549,6 +25549,11 @@ export interface components {
              * @description Dành riêng cho kỳ thi thử — ẩn khỏi ngân hàng đề của học viên (mig 170)
              */
             exam_only?: boolean | null;
+            /**
+             * Expected Prompt Text
+             * @description Mục 1260: bản prompt_text lúc mở hộp; khác bản hiện tại sẽ trả 409.
+             */
+            expected_prompt_text?: string | null;
         };
         /** PublicOverlapDecision */
         PublicOverlapDecision: {
@@ -29021,6 +29026,11 @@ export interface components {
             published?: boolean | null;
             /** Display Order */
             display_order?: number | null;
+            /**
+             * Expected Body Markdown
+             * @description Mục 1260: bản body_markdown lúc mở hộp; khác bản hiện tại sẽ trả 409.
+             */
+            expected_body_markdown?: string | null;
         };
         /** TodayCompletedCourse */
         TodayCompletedCourse: {

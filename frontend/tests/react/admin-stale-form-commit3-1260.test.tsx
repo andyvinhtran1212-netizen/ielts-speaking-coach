@@ -212,6 +212,38 @@ describe('1260 Commit 3 — Long-text CAS & 409 conflict UI', () => {
     expect(screen.queryByText(CONFLICT_COPY)).toBeNull();
   });
 
+  it('Writing tips title edit finishes and unlocks when another tab changed the display order', async () => {
+    let serverTip = makeTip();
+    (window as unknown as { api: Record<string, unknown> }).api = {
+      get: vi.fn(async (url: string) => {
+        if (url === `/admin/writing/tips/${TIP_ID}`) return serverTip;
+        if (url.startsWith('/admin/writing/tips')) return { tips: [serverTip] };
+        throw new Error(`Unexpected GET ${url}`);
+      }),
+      patch: vi.fn(async (_url: string, body: Record<string, unknown>) => {
+        serverTip = makeTip({ ...serverTip, ...body });
+        return serverTip;
+      }),
+      post: vi.fn(),
+      delete: vi.fn(),
+      upload: vi.fn(),
+    };
+
+    const { AdminWritingTips } = await import('@/app/(authed-admin-writing-tips)/admin/writing/tips/admin-writing-tips');
+    render(React.createElement(AdminWritingTips));
+    await screen.findByText('Mở bài Task 2');
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa' }));
+    serverTip = makeTip({ display_order: 99 }); // another tab, after this dialog opened
+    fireEvent.change(screen.getByDisplayValue('Mở bài Task 2'), { target: { value: 'Mở bài Task 2 v2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu & đối chiếu' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(sessionStorage.getItem('awt-pending:admin-1260')).toBeNull();
+    expect(screen.queryByText(/Chưa đối chiếu được/)).toBeNull();
+    expect((screen.getByRole('button', { name: 'Sửa' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(serverTip).toMatchObject({ title: 'Mở bài Task 2 v2', display_order: 99 });
+  });
+
   it('Writing tips keeps slug-duplicate 409 distinct from long-text conflict', async () => {
     const serverTip = makeTip();
     (window as unknown as { api: Record<string, unknown> }).api = {

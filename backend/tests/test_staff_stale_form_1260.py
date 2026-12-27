@@ -263,6 +263,60 @@ def test_prompt_cas_does_not_overwrite_when_concurrent_race_changes_text():
     assert db.update_calls == 1
 
 
+def test_prompt_cas_ignores_blank_edges_the_admin_page_trims():
+    text = "Original long prompt text about climate policy and economic trade-offs."
+    db = _FakeDB({"writing_prompts": [_prompt_row(prompt_text=f"\n{text}\n\n")]})
+    with (
+        patch("routers.admin_writing_prompts.require_admin", new=AsyncMock(return_value=_ADMIN_USER)),
+        patch("routers.admin_writing_prompts.supabase_admin", db),
+    ):
+        r = _client().patch(
+            f"/admin/writing/prompts/{_PROMPT_ID}",
+            json={"prompt_text": "My new prompt text draft.", "expected_prompt_text": text},
+            headers=_ADMIN_AUTH,
+        )
+    assert r.status_code == 200
+    assert db.rows["writing_prompts"][0]["prompt_text"] == "My new prompt text draft."
+
+
+def test_prompt_retry_never_replaces_a_chart_changed_in_between():
+    text = "Original long prompt text about climate policy and economic trade-offs."
+
+    def concurrent_chart(fake_db: _FakeDB, table: str, _filters):
+        if fake_db.update_calls == 0:
+            fake_db.rows[table][0].update(
+                prompt_image_url="writing-prompts/other.png",
+                prompt_image_public_id="writing-prompts/other.png",
+                updated_at="2026-12-28T00:00:55+00:00",
+            )
+
+    row = _prompt_row(
+        task_type="task1_academic",
+        prompt_text=text,
+        prompt_image_url="writing-prompts/old.png",
+        prompt_image_public_id="writing-prompts/old.png",
+    )
+    db = _FakeDB({"writing_prompts": [row]}, before_update=concurrent_chart)
+    with (
+        patch("routers.admin_writing_prompts.require_admin", new=AsyncMock(return_value=_ADMIN_USER)),
+        patch("routers.admin_writing_prompts.supabase_admin", db),
+        patch("routers.admin_writing_prompts._maybe_trigger_analysis"),
+    ):
+        r = _client().patch(
+            f"/admin/writing/prompts/{_PROMPT_ID}",
+            json={
+                "prompt_text": "My new prompt text draft.",
+                "expected_prompt_text": text,
+                "prompt_image_url": "writing-prompts/mine.png",
+                "prompt_image_public_id": "writing-prompts/mine.png",
+            },
+            headers=_ADMIN_AUTH,
+        )
+    assert r.status_code == 409
+    assert db.rows["writing_prompts"][0]["prompt_image_public_id"] == "writing-prompts/other.png"
+    assert db.rows["writing_prompts"][0]["prompt_text"] == text
+
+
 # ── Writing Tips CAS ─────────────────────────────────────────────────
 
 
@@ -385,3 +439,19 @@ def test_tip_cas_does_not_overwrite_when_concurrent_race_changes_body():
     assert r.json()["detail"] == _CONFLICT_MSG
     assert db.rows["writing_tips"][0]["body_markdown"] == "# Người khác vừa lưu"
     assert db.update_calls == 1
+
+
+def test_tip_cas_ignores_blank_edges_the_admin_page_trims():
+    body = "# Mở bài\n\nNội dung gốc của mẹo viết Task 2."
+    db = _FakeDB({"writing_tips": [_tip_row(body_markdown=f"\n{body}\n")]})
+    with (
+        patch("routers.admin_writing_tips.require_admin", new=AsyncMock(return_value=_ADMIN_USER)),
+        patch("routers.admin_writing_tips.supabase_admin", db),
+    ):
+        r = _client().patch(
+            f"/admin/writing/tips/{_TIP_ID}",
+            json={"body_markdown": "# Bản sửa của tôi", "expected_body_markdown": body},
+            headers=_ADMIN_AUTH,
+        )
+    assert r.status_code == 200
+    assert db.rows["writing_tips"][0]["body_markdown"] == "# Bản sửa của tôi"

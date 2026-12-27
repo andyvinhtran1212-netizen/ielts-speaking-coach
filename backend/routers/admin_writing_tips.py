@@ -223,7 +223,8 @@ async def update_tip(
                 if not cur.data:
                     raise HTTPException(404, "Không tìm thấy mẹo viết.")
                 row = cur.data[0]
-                if row.get("body_markdown") != expected_body:
+                # The admin page trims the body it loads, so blank edges are not a change.
+                if (row.get("body_markdown") or "").strip() != expected_body.strip():
                     raise HTTPException(409, conflict_msg)
                 server_updated_at = row.get("updated_at")
 
