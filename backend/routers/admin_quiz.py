@@ -301,7 +301,7 @@ async def update_bank(
 
 @router.delete("/banks/{bank_id}")
 async def delete_bank(bank_id: UUID, authorization: str | None = Header(None)):
-    await require_admin(authorization)
+    actor = await require_admin(authorization)
     try:
         rows = (supabase_admin.table("quiz_banks").select("id,meta,grammar_canonical_code")
                 .eq("id", str(bank_id)).limit(1).execute().data) or []
@@ -330,4 +330,15 @@ async def delete_bank(bank_id: UUID, authorization: str | None = Header(None)):
             ) from exc
         logger.error("[admin-quiz] delete bank failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi xoá bank. Vui lòng thử lại.") from None
-    return {"id": str(bank_id), "deleted": True}
+    resp: dict = {"id": str(bank_id), "deleted": True}
+    from services import staff_action_trace
+
+    logged = await staff_action_trace.record_bounded(
+        "quiz_bank_delete",
+        staff_action_trace.actor_id_from(actor),
+        {"bank_id": str(bank_id)},
+        db=supabase_admin,
+    )
+    if not logged:
+        resp["audit_logged"] = False
+    return resp

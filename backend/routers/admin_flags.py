@@ -84,12 +84,21 @@ class LearnerV2FlagPayload(BaseModel):
 class LearnerV2FlagResponse(BaseModel):
     user_id: str
     learner_v2: bool
+    audit_logged: bool | None = None
 
 
 _db_engine = (
     create_asyncpg_engine(settings.ASYNC_DATABASE_URL)
     if settings.ASYNC_DATABASE_URL
     else None
+)
+
+_READ_LEARNER_V2_SQL = text(
+    """
+    SELECT feature_flags
+      FROM public.users
+     WHERE id = CAST(:user_id AS uuid)
+    """
 )
 
 # One statement: only the learner_v2 key of feature_flags changes, so a
@@ -107,6 +116,35 @@ _SET_LEARNER_V2_SQL = text(
 )
 
 
+async def _read_learner_v2_before(user_id: str) -> tuple[bool | None, bool]:
+    """Read current learner_v2 value separately for tracing; never blocks the UPDATE."""
+    if _db_engine is None:
+        return None, False
+    from services import staff_action_trace
+
+    try:
+        async def _query() -> bool | None:
+            async with _db_engine.connect() as conn:
+                row = (await conn.execute(_READ_LEARNER_V2_SQL, {"user_id": user_id})).first()
+            if row is None:
+                return None
+            flags = row[0]
+            if isinstance(flags, str):
+                flags = json.loads(flags)
+            if not isinstance(flags, dict):
+                return False
+            return flags.get("learner_v2") is True
+
+        val = await asyncio.wait_for(
+            _query(),
+            timeout=staff_action_trace.DEFAULT_TRACE_TIMEOUT_SECONDS,
+        )
+        return val, True
+    except Exception as exc:  # noqa: BLE001 — pre-read failure marks trace partial
+        logger.warning("[admin] learner_v2 pre-read failed: %s", exc.__class__.__name__)
+        return None, False
+
+
 async def _set_learner_v2(user_id: str, enabled: bool) -> dict | None:
     """Set the key and return the stored feature_flags, or None if no such user."""
     if _db_engine is None:
@@ -122,19 +160,24 @@ async def _set_learner_v2(user_id: str, enabled: bool) -> dict | None:
     return flags if isinstance(flags, dict) else {}
 
 
-@router.post("/admin/users/{user_id}/learner-v2-flag", response_model=LearnerV2FlagResponse)
+@router.post(
+    "/admin/users/{user_id}/learner-v2-flag",
+    response_model=LearnerV2FlagResponse,
+    response_model_exclude_none=True,
+)
 async def admin_set_learner_v2_flag(
     user_id: str,
     payload: LearnerV2FlagPayload,
     authorization: str | None = Header(default=None),
 ):
     """Turn the new learner UI on or off for one learner (LEARNERCORE-0063 FR-074)."""
-    await require_admin(authorization)
+    actor = await require_admin(authorization)
     try:
         uuid.UUID(user_id)
     except ValueError:
         raise HTTPException(404, "User not found")
 
+    before_val, before_ok = await _read_learner_v2_before(user_id)
     try:
         stored = await _set_learner_v2(user_id, payload.enabled)
     except Exception as exc:
@@ -146,4 +189,23 @@ async def admin_set_learner_v2_flag(
     learner_v2 = stored.get("learner_v2") is True
     logger.info("[admin] learner_v2 flag %s for user %s",
                 "enabled" if learner_v2 else "disabled", user_id)
-    return {"user_id": user_id, "learner_v2": learner_v2}
+    resp: dict = {"user_id": user_id, "learner_v2": learner_v2}
+    if not (before_ok and before_val is learner_v2):
+        from services import staff_action_trace
+
+        detail: dict = {
+            "target_user_id": user_id,
+            "before": before_val if before_ok else None,
+            "after": learner_v2,
+        }
+        if not before_ok:
+            detail["partial"] = True
+        logged = await staff_action_trace.record_bounded(
+            "learner_v2_flag_set",
+            staff_action_trace.actor_id_from(actor),
+            detail,
+            db=supabase_admin,
+        )
+        if not logged:
+            resp["audit_logged"] = False
+    return resp

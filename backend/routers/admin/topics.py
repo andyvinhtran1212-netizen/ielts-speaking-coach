@@ -134,7 +134,23 @@ async def delete_topic(
     authorization: str | None = Header(default=None),
 ):
     """Hard-delete a topic and its library questions (cascade via FK)."""
-    await require_admin(authorization)
+    actor = await require_admin(authorization)
+    from services import staff_action_trace
+
+    def _read_topic_before():
+        return (
+            supabase_admin.table("topics")
+            .select("id,part")
+            .eq("id", topic_id)
+            .limit(1)
+            .execute()
+            .data
+        ) or []
+
+    before_rows, before_ok = await staff_action_trace.read_before_bounded(
+        _read_topic_before,
+        label="speaking_topic_delete",
+    )
     try:
         supabase_admin.table("topics").delete().eq("id", topic_id).execute()
         remaining = (
@@ -150,13 +166,29 @@ async def delete_topic(
     if remaining.data:
         raise HTTPException(500, "Topic chưa được xóa hoàn tất")
 
+    if not before_ok or before_rows:
+        detail: dict = {
+            "topic_ids": [str(topic_id)],
+            "total_count": 1,
+        }
+        if before_ok and before_rows and before_rows[0].get("part") is not None:
+            detail["part"] = before_rows[0]["part"]
+        if not before_ok:
+            detail["partial"] = True
+        await staff_action_trace.record_bounded(
+            "speaking_topic_delete",
+            staff_action_trace.actor_id_from(actor),
+            detail,
+            db=supabase_admin,
+        )
+
 
 @router.post("/topics/bulk-delete")
 async def bulk_delete_topics(
     body: BulkTopicIdsRequest,
     authorization: str | None = Header(default=None),
 ):
-    await require_admin(authorization)
+    actor = await require_admin(authorization)
 
     topic_ids = _uniq_topic_ids(body.topic_ids)
     if not topic_ids:
@@ -224,7 +256,7 @@ async def bulk_delete_topics(
                 "ref": ref,
             })
 
-    return {
+    resp: dict = {
         "processed_count": len(topic_ids),
         "deleted_count": len(deleted_ids),
         "deleted_ids": deleted_ids,
@@ -232,6 +264,22 @@ async def bulk_delete_topics(
         "errors": errors,
         "delete_semantics": "Deleting a topic hard-deletes the topic and cascades to all of its library questions.",
     }
+    if deleted_ids:
+        from services import staff_action_trace
+
+        capped, total = staff_action_trace.capped_ids(deleted_ids)
+        logged = await staff_action_trace.record_bounded(
+            "speaking_topic_delete",
+            staff_action_trace.actor_id_from(actor),
+            {
+                "topic_ids": capped,
+                "total_count": total,
+            },
+            db=supabase_admin,
+        )
+        if not logged:
+            resp["audit_logged"] = False
+    return resp
 
 
 # ── POST /admin/topics/bulk ────────────────────────────────────────────────────

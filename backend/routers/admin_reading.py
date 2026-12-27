@@ -1199,9 +1199,11 @@ async def admin_delete_reading_test(
     "attempts_preserved": N}`` (N may be 0). The admin UI already renders
     `archived`.
     """
-    await require_admin(authorization)
+    actor = await require_admin(authorization)
     test = _fetch_admin_test_or_404(test_id)
     test_uuid = test["id"]
+    before_known = "status" in test
+    before_status = test.get("status") if before_known else None
 
     active_gives = active_exam_assignment_references(
         supabase_admin, "reading", test_uuid,
@@ -1247,11 +1249,33 @@ async def admin_delete_reading_test(
         "[admin_reading] soft-delete (archived) test_id=%s attempts=%d count_known=%s",
         test_id, attempt_count, count_known,
     )
-    return {
+    resp: dict = {
         "test_id":             test_id,
         "action":              "archived",
         "attempts_preserved":  attempt_count,
     }
+    if before_status != "archived":
+        from services import staff_action_trace
+
+        detail: dict = {
+            "test_id": str(test_id),
+            "test_uuid": str(test_uuid),
+            "before_status": before_status,
+            "after_status": "archived",
+            "attempts_preserved": attempt_count,
+            "count_known": count_known,
+        }
+        if not before_known:
+            detail["partial"] = True
+        logged = await staff_action_trace.record_bounded(
+            "reading_test_archive",
+            staff_action_trace.actor_id_from(actor),
+            detail,
+            db=supabase_admin,
+        )
+        if not logged:
+            resp["audit_logged"] = False
+    return resp
 
 
 # ── reading-access-tracking F1 — lock / unlock + password ─────────────
@@ -1452,7 +1476,7 @@ async def admin_delete_reading_passage(
     L1/L2 = slug path, never crossed. An L3 slug → 409 pointing at the right
     endpoint.
     """
-    await require_admin(authorization)
+    actor = await require_admin(authorization)
 
     res = (
         supabase_admin.table("reading_passages")
@@ -1483,11 +1507,26 @@ async def admin_delete_reading_passage(
         "[admin_reading] hard-delete passage slug=%s library=%s",
         slug, passage.get("library"),
     )
-    return {
+    resp: dict = {
         "slug":    slug,
         "library": passage.get("library"),
         "action":  "deleted",
     }
+    from services import staff_action_trace
+
+    logged = await staff_action_trace.record_bounded(
+        "reading_passage_delete",
+        staff_action_trace.actor_id_from(actor),
+        {
+            "passage_id": str(passage["id"]),
+            "slug": slug,
+            "library": passage.get("library"),
+        },
+        db=supabase_admin,
+    )
+    if not logged:
+        resp["audit_logged"] = False
+    return resp
 
 
 # ── Sprint 20.14f-α — Diagram / flow-chart image upload ──────────────

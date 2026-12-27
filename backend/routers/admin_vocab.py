@@ -265,17 +265,35 @@ async def bulk_delete_vocab(
     deleted count + any ids that weren't found (idempotent-ish; never 500s on a
     stale id). The FE shows the selected words + a counted confirm before calling,
     so this is a by-ids delete, never a blind delete-by-category."""
-    await require_admin(authorization)
+    actor = await require_admin(authorization)
     ids = [str(i) for i in body.ids]
     if not ids:
         raise HTTPException(400, "Không có từ nào để xóa.")
     res = supabase_admin.table("vocab_cards").delete().in_("id", ids).execute()
     deleted = res.data or []
     deleted_ids = {str(r.get("id")) for r in deleted}
+    deleted_ordered = [i for i in dict.fromkeys(ids) if i in deleted_ids]
     not_found = [i for i in ids if i not in deleted_ids]
+    resp: dict = {"deleted_count": len(deleted_ids), "not_found": not_found}
     if deleted_ids:
         await _reload_and_invalidate(background_tasks)
-    return {"deleted_count": len(deleted_ids), "not_found": not_found}
+        from services import staff_action_trace
+
+        capped, total = staff_action_trace.capped_ids(deleted_ordered)
+        logged = await staff_action_trace.record_bounded(
+            "vocab_card_bulk_delete",
+            staff_action_trace.actor_id_from(actor),
+            {
+                "card_ids": capped,
+                "total_count": total,
+                "not_found_count": len(not_found),
+            },
+            db=supabase_admin,
+            background_tasks=background_tasks,
+        )
+        if not logged:
+            resp["audit_logged"] = False
+    return resp
 
 
 @router.post("/generate-audio")

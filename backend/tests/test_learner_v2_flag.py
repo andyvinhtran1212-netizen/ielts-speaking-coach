@@ -398,6 +398,12 @@ def _admin_route(monkeypatch, engine, *, admin=True):
 
     class _NoPostgrest:
         def table(self, name):
+            # Mục 1256 / D-1651: best-effort trace writes only to governance_audit;
+            # users must still never be read-modify-written via PostgREST.
+            if name == "governance_audit":
+                from types import SimpleNamespace
+
+                return SimpleNamespace(insert=lambda _row: SimpleNamespace(execute=lambda: SimpleNamespace(data=[_row])))
             raise AssertionError(f"the flag route must not read-modify-write via PostgREST ({name})")
 
     monkeypatch.setattr(admin_flags, "supabase_admin", _NoPostgrest())

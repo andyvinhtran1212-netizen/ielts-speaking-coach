@@ -92,7 +92,7 @@ async def admin_set_vocab_flag(
     authorization: str | None = Header(default=None),
 ):
     """Toggle vocab_enabled feature flag for a specific user."""
-    await require_admin(authorization)
+    actor = await require_admin(authorization)
 
     try:
         user_res = (
@@ -111,14 +111,37 @@ async def admin_set_vocab_flag(
     if not user_row:
         raise HTTPException(404, "User not found")
 
-    flags = user_row.get("feature_flags") or {}
-    flags["vocab_enabled"] = payload.enabled
+    before_known = "feature_flags" in user_row
+    raw_flags = user_row.get("feature_flags")
+    flags = dict(raw_flags) if isinstance(raw_flags, dict) else {}
+    before_enabled = flags.get("vocab_enabled") is True if before_known else None
+    after_enabled = bool(payload.enabled)
+    flags["vocab_enabled"] = after_enabled
 
     supabase_admin.table("users").update({"feature_flags": flags}).eq("id", user_id).execute()
 
-    action = "enabled" if payload.enabled else "disabled"
+    action = "enabled" if after_enabled else "disabled"
     logger.info("[admin] vocab flag %s for user %s", action, user_id)
-    return {"ok": True, "message": f"Vocab bank {action} for user {user_id}."}
+    resp: dict = {"ok": True, "message": f"Vocab bank {action} for user {user_id}."}
+    if not (before_known and before_enabled is after_enabled):
+        from services import staff_action_trace
+
+        detail: dict = {
+            "target_user_id": user_id,
+            "before": before_enabled,
+            "after": after_enabled,
+        }
+        if not before_known:
+            detail["partial"] = True
+        logged = await staff_action_trace.record_bounded(
+            "vocab_flag_set",
+            staff_action_trace.actor_id_from(actor),
+            detail,
+            db=supabase_admin,
+        )
+        if not logged:
+            resp["audit_logged"] = False
+    return resp
 
 
 # ── VOCAB FLAG BULK (VOCAB-FLAG-BULK-COHORT-1 / #234 / D-257) ────────────────

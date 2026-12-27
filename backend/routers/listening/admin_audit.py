@@ -469,7 +469,7 @@ async def admin_edit_exercise_question(
     editor. Preserves mcq_multi grouping (group_key is derived from answers[0]
     at grade time, so per-slot edits stay valid). Returns the updated question +
     a fresh structural/audio re-check for it."""
-    await require_admin(authorization)
+    actor = await require_admin(authorization)
     ex, content, test = _fetch_exercise_ctx(exercise_id)
     _require_standard_audit_contract([ex])
     expected_updated_at = (body.expected_updated_at or "").strip() or None
@@ -693,7 +693,7 @@ async def admin_edit_exercise_question(
               if i.get("q_num") == q_num]
 
     q_view = next((q for q in h["all_questions"] if q["q_num"] == q_num), None)
-    return {
+    resp = {
         "exercise_id": exercise_id,
         "q_num":       q_num,
         "changed":     changed,
@@ -702,6 +702,21 @@ async def admin_edit_exercise_question(
         "issues":      issues,
         "ok":          not any(i["severity"] == "error" for i in issues),
     }
+    from services import staff_action_trace
+
+    logged = await staff_action_trace.record_bounded(
+        "listening_question_edit",
+        staff_action_trace.actor_id_from(actor),
+        {
+            "exercise_id": str(exercise_id),
+            "q_num": q_num,
+            "changed_fields": list(changed),
+        },
+        db=supabase_admin,
+    )
+    if not logged:
+        resp["audit_logged"] = False
+    return resp
 
 
 _AUDIO_ASSEMBLY_MODES = {"full_premixed", "parts_auto_assembled", "parts_only"}

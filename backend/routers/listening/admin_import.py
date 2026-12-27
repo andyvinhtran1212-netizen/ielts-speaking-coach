@@ -448,17 +448,20 @@ async def admin_delete_listening_test(
     status='archived'. ON DELETE CASCADE in migration 066 is a safety net
     for ops-level hard deletes; the endpoint itself never hard-deletes.
     """
-    await require_admin(authorization)
+    actor = await require_admin(authorization)
 
     existing = (
         supabase_admin.table("listening_tests")
-        .select("id")
+        .select("id,status")
         .eq("id", test_id)
         .limit(1)
         .execute()
     )
     if not existing.data:
         raise HTTPException(404, "Test bundle not found")
+    before_row = existing.data[0]
+    before_known = "status" in before_row
+    before_status = before_row.get("status") if before_known else None
 
     active_gives = active_exam_assignment_references(
         supabase_admin, "listening", test_id,
@@ -484,7 +487,26 @@ async def admin_delete_listening_test(
         .eq("test_id", test_id)
         .execute()
     )
-    return {"id": test_id, "status": "archived"}
+    resp: dict = {"id": test_id, "status": "archived"}
+    if before_status != "archived":
+        from services import staff_action_trace
+
+        detail: dict = {
+            "test_id": str(test_id),
+            "before_status": before_status,
+            "after_status": "archived",
+        }
+        if not before_known:
+            detail["partial"] = True
+        logged = await staff_action_trace.record_bounded(
+            "listening_test_archive",
+            staff_action_trace.actor_id_from(actor),
+            detail,
+            db=supabase_admin,
+        )
+        if not logged:
+            resp["audit_logged"] = False
+    return resp
 
 
 def _storage_path_still_referenced(path: str) -> bool:
@@ -574,7 +596,7 @@ async def admin_hard_delete_listening_test(
     which preserves attempt history for analytics/compliance. Use the
     hard delete only when historical retention is no longer needed.
     """
-    await require_admin(authorization)
+    actor = await require_admin(authorization)
 
     test_row = (
         supabase_admin.table("listening_tests")
@@ -678,7 +700,7 @@ async def admin_hard_delete_listening_test(
             )
             storage_failed.append(path)
 
-    return {
+    resp: dict = {
         "deleted":          True,
         "id":               test_id,
         "test_id":          test.get("test_id"),
@@ -690,6 +712,23 @@ async def admin_hard_delete_listening_test(
             "storage_files_failed":  storage_failed,
         },
     }
+    from services import staff_action_trace
+
+    logged = await staff_action_trace.record_bounded(
+        "listening_test_hard_delete",
+        staff_action_trace.actor_id_from(actor),
+        {
+            "test_id": str(test_id),
+            "test_code": test.get("test_id"),
+            "content_count": len(content_rows.data or []),
+            "exercise_count": exercise_count,
+            "attempt_count": attempt_count,
+        },
+        db=supabase_admin,
+    )
+    if not logged:
+        resp["audit_logged"] = False
+    return resp
 
 
 # ── Sprint 13.4 — Convert DOCX → test bundle ─────────────────────────────────

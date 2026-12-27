@@ -156,6 +156,7 @@ _KEEP = _many(
     """,
     note="ids only; points at the anonymised id",
 )
+# Mục 1256 / D-1651: governance_audit.detail holds target_user_id (id only) on learner_v2_flag_set and vocab_flag_set; rows stay kept with the anonymised id.
 
 _STAFF_ONLY = _many("staff_only", "staff_mfa_factor_snapshot.user_id staff_mfa_status_throttle.user_id")
 

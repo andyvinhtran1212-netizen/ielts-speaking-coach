@@ -205,7 +205,24 @@ async def delete_lesson(
 ):
     """Hard delete. Homework attached to this lesson survives with lesson_id
     cleared — the composite FK from mig 178 nulls only that column."""
-    await require_admin(authorization)
+    actor = await require_admin(authorization)
+    from services import staff_action_trace
+
+    def _read_lesson_before():
+        return (
+            supabase_admin.table("class_lessons")
+            .select("id,cohort_id,lesson_no,lesson_date")
+            .eq("id", lesson_id)
+            .eq("cohort_id", cohort_id)
+            .limit(1)
+            .execute()
+            .data
+        ) or []
+
+    before_rows, before_ok = await staff_action_trace.read_before_bounded(
+        _read_lesson_before,
+        label="class_lesson_delete",
+    )
 
     try:
         r = (
@@ -217,3 +234,22 @@ async def delete_lesson(
         raise HTTPException(500, "Lỗi khi xoá buổi học. Vui lòng thử lại.") from None
     if not r.data:
         raise HTTPException(404, "Không tìm thấy buổi học trong lớp này")
+
+    detail: dict = {
+        "lesson_id": str(lesson_id),
+        "cohort_id": str(cohort_id),
+    }
+    if before_ok and before_rows:
+        row = before_rows[0]
+        if row.get("lesson_no") is not None:
+            detail["lesson_no"] = row["lesson_no"]
+        if row.get("lesson_date") is not None:
+            detail["lesson_date"] = str(row["lesson_date"])
+    elif not before_ok:
+        detail["partial"] = True
+    await staff_action_trace.record_bounded(
+        "class_lesson_delete",
+        staff_action_trace.actor_id_from(actor),
+        detail,
+        db=supabase_admin,
+    )
