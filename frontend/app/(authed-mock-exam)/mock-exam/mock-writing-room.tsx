@@ -227,7 +227,8 @@ export function MockWritingRoom(props: MockWritingRoomProps) {
         report({ state: 'retrying', lastSavedAt: lastSavedAtRef.current, unsaved: 1 });
         timerRef.current = window.setTimeout(() => { timerRef.current = null; void flush(); }, RETRY_MS);
       } else {
-        report({ state: 'failed', lastSavedAt: lastSavedAtRef.current, unsaved: 1, onRetry: () => { retryRef.current = 0; void flush(); } });
+        // The dirty text is still re-sent every SAVE_DELAY_MS (below), so the bar keeps "Retrying…" next to Retry.
+        report({ state: 'failed', stopped: false, lastSavedAt: lastSavedAtRef.current, unsaved: 1, onRetry: () => { retryRef.current = 0; void flush(); } });
       }
     }).finally(() => {
       if (generation === generationRef.current) {
