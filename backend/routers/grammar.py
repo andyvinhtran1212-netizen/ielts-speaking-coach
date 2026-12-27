@@ -36,6 +36,7 @@ from routers.auth import get_supabase_user
 from services.errors import clip_user_value
 from services import grammar_weak_areas, kp_evidence
 from services.grammar_content import CONTENT_DIR, GROUPS_FILE, MAPPING_FILE, grammar_service
+from services.learner_write_lock import learner_write_lock
 from services.public_cache import cacheable_json, content_last_modified
 from services.supabase_paging import fetch_all
 
@@ -181,6 +182,48 @@ async def get_groups(request: Request) -> Response:
 
 # ── User interaction endpoints (auth required) ────────────────────────────────
 
+def _track_article_view_sync(
+    user_id: str,
+    slug: str,
+    title: str | None,
+    category: str | None,
+    viewed_from: str | None,
+    session_id: str | None,
+) -> None:
+    """Read and increment article_views under a per-user article-view lock."""
+    # Separate key prefix so article views never block flashcard/D1 writes (Mục 1144 · D-1480).
+    with learner_write_lock(f"article_view:{user_id}"):
+        existing = (
+            supabase_admin.table("article_views")
+            .select("id, view_count")
+            .eq("user_id", user_id)
+            .eq("article_slug", slug)
+            .execute()
+        )
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        if existing.data:
+            new_count = (existing.data[0].get("view_count") or 1) + 1
+            supabase_admin.table("article_views").update({
+                "view_count":    new_count,
+                "last_viewed_at": now_iso,
+                "viewed_from":   viewed_from,
+            }).eq("id", existing.data[0]["id"]).execute()
+        else:
+            # Two tabs may both find no row: the second one must not fail on the
+            # (user_id, article_slug) unique key.
+            supabase_admin.table("article_views").upsert({
+                "user_id":         user_id,
+                "article_slug":    slug,
+                "article_title":   title,
+                "article_category": category,
+                "viewed_from":     viewed_from,
+                "session_id":      session_id,
+                "view_count":      1,
+                "last_viewed_at":  now_iso,
+            }, on_conflict="user_id,article_slug", ignore_duplicates=True).execute()
+
+
 @router.post("/articles/{slug}/view")
 async def track_article_view(
     slug: str,
@@ -199,35 +242,15 @@ async def track_article_view(
     category = article.get("category")
 
     try:
-        existing = (
-            await asyncio.to_thread(lambda: supabase_admin.table("article_views")
-            .select("id, view_count")
-            .eq("user_id", user_id)
-            .eq("article_slug", slug)
-            .execute())
+        await asyncio.to_thread(
+            _track_article_view_sync,
+            user_id,
+            slug,
+            title,
+            category,
+            body.viewed_from,
+            body.session_id,
         )
-        now_iso = datetime.now(timezone.utc).isoformat()
-
-        if existing.data:
-            new_count = (existing.data[0].get("view_count") or 1) + 1
-            await asyncio.to_thread(lambda: supabase_admin.table("article_views").update({
-                "view_count":    new_count,
-                "last_viewed_at": now_iso,
-                "viewed_from":   body.viewed_from,
-            }).eq("id", existing.data[0]["id"]).execute())
-        else:
-            # Two tabs may both find no row: the second one must not fail on the
-            # (user_id, article_slug) unique key.
-            await asyncio.to_thread(lambda: supabase_admin.table("article_views").upsert({
-                "user_id":         user_id,
-                "article_slug":    slug,
-                "article_title":   title,
-                "article_category": category,
-                "viewed_from":     body.viewed_from,
-                "session_id":      body.session_id,
-                "view_count":      1,
-                "last_viewed_at":  now_iso,
-            }, on_conflict="user_id,article_slug", ignore_duplicates=True).execute())
     except Exception as e:
         logger.error("[grammar] track view failed: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Lỗi track view. Vui lòng thử lại.") from None
