@@ -993,10 +993,27 @@ def _save_course_section_result(
     }
     if not reviewed_existing:
         try:
-            result["course"] = refresh_course_completion(
-                user_id=user_id, bank_id=bank_id, item_id=item["id"],
-                assignment_id=item.get("assignment_id"),
-            )
+            try:
+                result["course"] = refresh_course_completion(
+                    user_id=user_id, bank_id=bank_id, item_id=item["id"],
+                    assignment_id=item.get("assignment_id"),
+                )
+            except HTTPException as exc:
+                if 400 <= exc.status_code < 500:
+                    raise
+                logger.warning("[quiz] section completion refresh failed once item=%s (%s); retrying",
+                               item.get("id"), exc.status_code)
+                result["course"] = refresh_course_completion(
+                    user_id=user_id, bank_id=bank_id, item_id=item["id"],
+                    assignment_id=item.get("assignment_id"),
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[quiz] section completion refresh failed once item=%s (%s); retrying",
+                               item.get("id"), exc)
+                result["course"] = refresh_course_completion(
+                    user_id=user_id, bank_id=bank_id, item_id=item["id"],
+                    assignment_id=item.get("assignment_id"),
+                )
         except Exception as exc:  # noqa: BLE001
             logger.warning("[quiz] section completion refresh failed item=%s: %s",
                            item.get("id"), exc)

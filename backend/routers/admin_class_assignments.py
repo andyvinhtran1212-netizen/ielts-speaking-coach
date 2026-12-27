@@ -1966,6 +1966,15 @@ def _assignment_tally_sync(cohort_id: str, assignment_id: str) -> dict:
                             logger.warning("[class] điền bù điểm tự luận hỏng "
                                            "item=%s: %s", it["id"], exc)
                 continue
+            # Bộ chỉ có phần viết: `reconcile_course_items` ở đầu hàm vừa ghi kết
+            # luận và thu bài nếu đạt. Còn trống ở đây nghĩa là chưa đạt hoặc lượt
+            # vá hỏng (đã bật `stale`); thu tiếp là thu nhầm bài chưa đạt (1170).
+            # Bài giao chụp nhiều phần cũng vậy, kể cả khi đề nay chỉ còn một phần
+            # nên `course_is_multisection` sai. Không đọc được các phần bắt buộc
+            # thì không đủ căn cứ để thu.
+            if (sections_shape_unknown or len(course_sections) > 1
+                    or "writing" in course_sections):
+                continue
             # Đóng dấu bằng GIỜ CHẤM của chính bản nộp, không phải giờ mở bảng:
             # lượt vá này chạy bất kỳ lúc nào giáo viên mở bảng, nên lấy "bây
             # giờ" sẽ ghi một bài nộp đúng hạn thành nộp TRỄ. Cùng lý do
@@ -2337,10 +2346,15 @@ def _listening_item_score_fields(items):
     out = {}
     ids = list(linked)
     for start in range(0, len(ids), _ID_CHUNK):
-        for attempt in _paged(supabase_admin, "listening_test_attempts", "id,grading_details",
+        for attempt in _paged(supabase_admin, "listening_test_attempts", "id,score,grading_details",
                               lambda q, chunk=ids[start:start + _ID_CHUNK]: q.in_("id", chunk)):
-            fields = score_fields(None, attempt.get("grading_details") or [])
-            out[linked[str(attempt["id"])]] = {k: v for k, v in fields.items() if k != "score"}
+            fields = score_fields(attempt.get("score"), attempt.get("grading_details") or [])
+            out[linked[str(attempt["id"])]] = {
+                "raw_score": fields["score"],
+                "max_score": fields["max_score"],
+                "score_mode": fields["score_mode"],
+                "self_check_count": fields["self_check_count"],
+            }
     return out
 
 
@@ -2685,7 +2699,7 @@ def _speaking_performance_sync(cohort_id: str) -> dict:
         lambda q: q.eq("cohort_id", cohort_id).eq("skill", "speaking"),
     )
     if not assignments:
-        return {"items": [], "assignment_count": 0}
+        return {"items": [], "assignment_count": 0, "stale": False}
 
     # Cũ → mới. Nhịp học là một chuỗi thời gian, nên mọi thứ dưới đây phụ thuộc
     # vào thứ tự này đúng.
@@ -2704,6 +2718,15 @@ def _speaking_performance_sync(cohort_id: str) -> dict:
     archived = {a["id"] for a in assignments if (a.get("status") or "") == "archived"}
 
     aids = [a["id"] for a in assignments]
+    # Mục 919 · D-1191: đối chiếu phiên Speaking đã xong trước khi đọc mục,
+    # hàm này đã chạy trên luồng phụ nên gọi thẳng.
+    stale = False
+    try:
+        reconcile_ledger_from_sessions(supabase_admin, aids)
+    except Exception as exc:  # noqa: BLE001
+        stale = True
+        logger.warning("[class] performance board reconcile failed cohort=%s: %s", cohort_id, exc)
+
     items: list[dict] = []
     for chunk in (aids[i:i + _ID_CHUNK] for i in range(0, len(aids), _ID_CHUNK)):
         items.extend(_paged(
@@ -2712,7 +2735,7 @@ def _speaking_performance_sync(cohort_id: str) -> dict:
             lambda q, c=chunk: q.in_("assignment_id", c),
         ))
     if not items:
-        return {"items": [], "assignment_count": len(assignments)}
+        return {"items": [], "assignment_count": len(assignments), "stale": stale}
 
     sids = list({i["student_id"] for i in items if i.get("student_id")})
     students: dict = {}
@@ -2792,6 +2815,7 @@ def _speaking_performance_sync(cohort_id: str) -> dict:
         "items": out,
         "assignment_count": len(assignments),
         "kinds": sorted({(a.get("kind") or "daily") for a in assignments}),
+        "stale": stale,
     }
 
 
