@@ -122,4 +122,93 @@ describe('AdminClassHomework — đóng bài & xoá 409 (Mục 918)', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Đóng bài giao?' })).toBeNull());
     expect(patchMock).not.toHaveBeenCalled();
   });
+
+  it('reloads assignment list in background on 409 DELETE (0/13 -> 1/13 with Đóng bài and no Xóa)', async () => {
+    const initial = {
+      ...ASSIGNMENT,
+      progress: { assigned: 13, submitted: 0, late: 0, missing: 0, no_account: 0, left: 0 },
+    };
+    const updated = {
+      ...ASSIGNMENT,
+      progress: { assigned: 13, submitted: 1, late: 0, missing: 0, no_account: 0, left: 0 },
+    };
+    let listCalls = 0;
+    const deleteMock = vi.fn().mockRejectedValueOnce({
+      status: 409,
+      detail: 'Đã có học viên mở hoặc nộp bài này, không xoá được. Bạn có thể đóng bài.',
+    });
+    const getMock = vi.fn(async (url: string) => {
+      if (url.includes('/assignments')) {
+        listCalls += 1;
+        return { assignments: [listCalls === 1 ? initial : updated] };
+      }
+      if (url.includes('/members')) return { members: [] };
+      return {};
+    });
+    (window as any).api = { get: getMock, delete: deleteMock, patch: vi.fn(), post: vi.fn() };
+
+    render(<AdminClassHomework cohortId="coh-1" />);
+    expect(await screen.findByText(/0\/13/)).toBeTruthy();
+    const rowBefore = (await screen.findByText('Bài tập Listening 1')).closest('tr')!;
+    expect(within(rowBefore).getByRole('button', { name: 'Xóa' })).toBeTruthy();
+
+    fireEvent.click(within(rowBefore).getByRole('button', { name: 'Xóa' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xóa bài giao' }));
+
+    expect(await screen.findByRole('dialog', { name: 'Đóng bài giao?' })).toBeTruthy();
+    await waitFor(() => expect(screen.getByText(/1\/13/)).toBeTruthy());
+    const rowAfter = screen.getByText('Bài tập Listening 1').closest('tr')!;
+    expect(within(rowAfter).queryByRole('button', { name: 'Xóa' })).toBeNull();
+    expect(within(rowAfter).getByRole('button', { name: 'Đóng bài' })).toBeTruthy();
+  });
+
+  it('keeps close dialog open when background reload fails after 409 DELETE', async () => {
+    let listCalls = 0;
+    const deleteMock = vi.fn().mockRejectedValueOnce({
+      status: 409,
+      detail: 'Đã có học viên mở hoặc nộp bài này, không xoá được. Bạn có thể đóng bài.',
+    });
+    const getMock = vi.fn(async (url: string) => {
+      if (url.includes('/assignments')) {
+        listCalls += 1;
+        if (listCalls > 1) throw new Error('network down');
+        return { assignments: [ASSIGNMENT] };
+      }
+      if (url.includes('/members')) return { members: [] };
+      return {};
+    });
+    (window as any).api = { get: getMock, delete: deleteMock, patch: vi.fn(), post: vi.fn() };
+
+    render(<AdminClassHomework cohortId="coh-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Xóa' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xóa bài giao' }));
+
+    expect(await screen.findByRole('dialog', { name: 'Đóng bài giao?' })).toBeTruthy();
+    await waitFor(() => expect(listCalls).toBe(2));
+    expect(screen.getByRole('dialog', { name: 'Đóng bài giao?' })).toBeTruthy();
+  });
+
+  it('does not trigger background reload on non-409 DELETE error', async () => {
+    let listCalls = 0;
+    const deleteMock = vi.fn().mockRejectedValueOnce(
+      Object.assign(new Error('Lỗi máy chủ'), { status: 500 }),
+    );
+    const getMock = vi.fn(async (url: string) => {
+      if (url.includes('/assignments')) {
+        listCalls += 1;
+        return { assignments: [ASSIGNMENT] };
+      }
+      if (url.includes('/members')) return { members: [] };
+      return {};
+    });
+    (window as any).api = { get: getMock, delete: deleteMock, patch: vi.fn(), post: vi.fn() };
+
+    render(<AdminClassHomework cohortId="coh-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Xóa' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xóa bài giao' }));
+
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(listCalls).toBe(1);
+    expect(screen.queryByRole('dialog', { name: 'Đóng bài giao?' })).toBeNull();
+  });
 });

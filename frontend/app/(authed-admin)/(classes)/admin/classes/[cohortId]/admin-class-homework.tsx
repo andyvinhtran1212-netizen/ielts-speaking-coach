@@ -625,6 +625,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
       if (statusCode === 409 && assignment.status !== 'archived') {
         // Offer to close, never close on a click that said "Xóa".
         setCloseConfirm({ assignment, message: messageOf(caught), openedUnsubmitted: null, countFailed: false, counted: false });
+        void loadAssignments(true);
       } else {
         setBanner({ kind: 'error', text: messageOf(caught) });
       }
