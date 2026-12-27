@@ -51,6 +51,7 @@ def _seed_listening_length(fake_db, test_id, n=40):
     (prod outage 2026-07-26). The length lives in the exercises' answer key,
     which is also what the grader scores against.
     """
+    fake_db.rows("listening_exercises").clear()  # replaces the short key _seed_exam gave the paper
     fake_db.seed("listening_content", {"id": f"sec-{test_id}", "test_id": test_id})
     fake_db.seed("listening_exercises", {
         "id": f"ex-{test_id}", "content_id": f"sec-{test_id}",
@@ -484,6 +485,7 @@ def test_pacing_reconstructs_the_order_answers_landed(fake_db, svc):
             {"q_num": 2, "user_answer": "b", "answered_at": _iso(start + timedelta(seconds=230))},
         ],
     })
+    _seed_listening_length(fake_db, exam["listening_test_id"])
     _seed_sitting(fake_db, exam, uid, listening_attempt_id=aid,
                   listening_submitted_at=_iso(start + timedelta(minutes=8)))
 
