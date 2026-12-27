@@ -105,8 +105,8 @@ describe('Sprint 11.2 — <audio-player> contract', () => {
   it('reuses canonical design tokens — no hardcoded brand hex', () => {
     // Sprint 11.0 §1C: component rides existing token palette. A future
     // PR that inlines #0F766E (or any hex) into the component CSS
-    // trips here.
-    assert.match(SRC, /var\(--av-brand-teal-700\)/);
+    // trips here. The button colours themselves are measured in a browser by
+    // tests/e2e/audio_player_theme_contrast.spec.js.
     assert.match(SRC, /var\(--av-font-mono\)/);
     // Negative pin — no raw teal hex.
     assert.doesNotMatch(SRC, /#0F766E/i);

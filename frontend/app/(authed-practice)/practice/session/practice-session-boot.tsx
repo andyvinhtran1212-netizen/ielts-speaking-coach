@@ -58,7 +58,9 @@ export function PracticeSessionBoot() {
   const bootOnce = useRef<(() => Promise<any>) | null>(null);
   const ownerUserId = useRef<string | null>(null);
   const started = useRef(false);
-  const leftAfterStart = useRef(false);
+  const bootSessionId = useRef<string | null>(null);
+  const bootSettled = useRef(false);
+  const shownAgain = useRef(false);
   const showSiteChrome = useRef<(() => void) | null>(null);
 
   // The room takes the menu's place once it opens. Hide the menu before the
@@ -75,19 +77,17 @@ export function PracticeSessionBoot() {
     return () => { window.clearTimeout(tooLong); showSiteChrome.current = null; restore(); };
   }, []);
 
-  // Next keeps this page alive after an in-app navigation, refs included, but
-  // practice.js was torn down. Coming back needs a fresh load. The empty
-  // dependency list matters: an auth refresh must never reload the page and
-  // drop recordings that are not sent yet.
-  useEffect(() => {
-    if (leftAfterStart.current) window.location.reload();
-    return () => { if (started.current) leftAfterStart.current = true; };
-  }, []);
+  // Next keeps this page, refs included, when the learner leaves inside the app.
+  // Only this cleanup can tell that a later run of the boot effect is a new
+  // visit: the boot effect also runs again when the sign-in state changes, and
+  // reloading then would drop a recording that is not sent yet. Keep the
+  // dependency list empty.
+  useEffect(() => () => { shownAgain.current = true; }, []);
 
   useEffect(() => {
     if (status === 'initial-loading') return;
     if (status === 'signed-out') {
-      if (ownerUserId.current && started.current
+      if (!shownAgain.current && ownerUserId.current && started.current
           && (window as any).PracticeApp?.retainExpiredSession?.() === true) return;
       window.location.replace('/login');
       return;
@@ -104,11 +104,25 @@ export function PracticeSessionBoot() {
       return;
     }
     ownerUserId.current = user.id;
+    if (shownAgain.current && bootOnce.current
+        && (bootSettled.current
+          || bootSessionId.current !== readPracticeSessionId(window.location.search))) {
+      // practice.js still holds the previous visit. The same session still
+      // loading is not reloaded: its questions must not be generated twice.
+      // The mark stays set, so nothing starts here before the page unloads.
+      window.location.reload();
+      return;
+    }
+    shownAgain.current = false;
 
     let active = true;
     if (!bootOnce.current) {
       // Keep one promise across React StrictMode's effect replay. In
       // particular, question generation is a POST and must not run twice.
+      // Read the address now: it can name another page by the time the scripts are ready.
+      const sessionId = readPracticeSessionId(window.location.search);
+      bootSessionId.current = sessionId;
+      const settled = () => { bootSettled.current = true; };
       bootOnce.current = createPracticeBootstrapOnce(async () => {
         const ready = await whenGlobalReady(
           () => {
@@ -135,11 +149,12 @@ export function PracticeSessionBoot() {
 
         return loadPracticeBootstrap({
           api: (window as any).api,
-          sessionId: readPracticeSessionId(window.location.search),
+          sessionId,
           userId: ownerUserId.current,
           onPhase: setLoadingMessage,
         });
       });
+      bootOnce.current().then(settled, settled);
     }
 
     void bootOnce.current()

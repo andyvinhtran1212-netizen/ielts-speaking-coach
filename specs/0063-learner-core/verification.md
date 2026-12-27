@@ -14,8 +14,8 @@ Mọi dòng ở trạng thái `PENDING`: spec đang `draft`, chưa có dòng mã
 | FR-024 | kind=test; ref=planned React credits one total, two rows by_kind, legacy class code hides block, null hides block (T14) | PENDING |
 | FR-025 | kind=test; ref=planned pytest new_results oldest-two-unseen, delivered-only Writing (T13); journey=staging scenario 5 | PENDING |
 | FR-026 | kind=test; ref=planned pytest one part raises -> degraded; React one block broken, others render (T13, T14) | PENDING |
-| FR-027 | kind=test; ref=planned React no_course state with fake data, trial line present/absent (T14) | PENDING |
-| FR-028 | kind=test; ref=planned pytest needs_info carries supplement_by (T13); React order_pending card (T14) | PENDING |
+| FR-027 | kind=test; ref=planned React no_course state with fake data, trial line present/absent (T14); returned results below assigned work, above the invitation (item 1180) | PENDING |
+| FR-028 | kind=test; ref=planned pytest needs_info carries supplement_by (T13); React order_pending card (T14); returned results below assigned work, above the order card (item 1180) | PENDING |
 | FR-029 | kind=test; ref=planned React three banner values, expiring hidden when renewal order open (T14) | PENDING |
 | FR-070 | kind=test; ref=planned pytest weeks_left with and without exam_date (T13); React goal line without exam date (T14) | PENDING |
 | FR-071 | kind=test; ref=planned pytest _repeat_error_for None / fake error / raises -> null and degraded unchanged (T13) | PENDING |
