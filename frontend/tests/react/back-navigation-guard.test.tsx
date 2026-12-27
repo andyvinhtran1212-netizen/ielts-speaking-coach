@@ -85,6 +85,20 @@ describe('Back guard', () => {
     expect(next.mock.calls).toEqual([['/list']]);
   });
 
+  it('a dialog that was never shown, then saved: work typed after the save asks again', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    vi.spyOn(window.history, 'go').mockImplementation(() => travel('/edit', stepOfList + 1));
+    pressBack();
+    release();
+    release = registerNavigationGuard((event) => { event.preventDefault(); });
+    pressBack();
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(next).not.toHaveBeenCalled();
+    // Still two presses to leave.
+    pressBack();
+    expect(next.mock.calls).toEqual([['/list']]);
+  });
+
   it('after leaving is agreed to, a full page load does not ask again', () => {
     const unload = () => {
       const event = new Event('beforeunload', { cancelable: true });

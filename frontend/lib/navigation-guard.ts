@@ -15,6 +15,8 @@ export function registerNavigationGuard(guard: NavigationGuard) {
     window.removeEventListener('beforeunload', guard);
     window.removeEventListener(NAVIGATION_GUARD_EVENT, appRouterGuard);
     leavingUntil = 0;
+    // The notice was about work that is now saved: later work asks again.
+    secondPressUntil = 0;
   };
 }
 
