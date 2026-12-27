@@ -19,6 +19,7 @@ distinct role + guard without touching these endpoints' bodies.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Optional
 from uuid import UUID
 
@@ -94,11 +95,11 @@ async def get_queue(
                 raise HTTPException(
                     400, f"Invalid status value: {clip_user_value(s)!r}")
 
-    return instructor_workflow.get_queue(
+    return await asyncio.to_thread(lambda: instructor_workflow.get_queue(
         status_filter=status_filter,
         instructor_id=instructor_id,
         essay_id=essay_id,
-    )
+    ))
 
 
 # ── Claim / Release / Deliver ─────────────────────────────────────────
@@ -112,7 +113,7 @@ async def claim_review(
     """Atomic claim. 409 on conflict (already claimed), 404 if missing."""
     admin = await require_admin(authorization)
     try:
-        return instructor_workflow.claim(review_id, UUID(admin["id"]))
+        return await asyncio.to_thread(lambda: instructor_workflow.claim(review_id, UUID(admin["id"])))
     except ConflictError as e:
         raise HTTPException(409, str(e))
     except NotFoundError as e:
@@ -127,7 +128,7 @@ async def release_review(
     """Release own claim. 403 if claimed by another instructor."""
     admin = await require_admin(authorization)
     try:
-        return instructor_workflow.release(review_id, UUID(admin["id"]))
+        return await asyncio.to_thread(lambda: instructor_workflow.release(review_id, UUID(admin["id"])))
     except PermissionError as e:
         raise HTTPException(403, str(e))
     except NotFoundError as e:
@@ -148,11 +149,11 @@ async def deliver_review(
     with `-instructor`. 403 if not the current claimant."""
     admin = await require_admin(authorization)
     try:
-        result = instructor_workflow.deliver(
+        result = await asyncio.to_thread(lambda: instructor_workflow.deliver(
             review_id,
             UUID(admin["id"]),
             instructor_note=payload.instructor_note,
-        )
+        ))
     except PermissionError as e:
         raise HTTPException(403, str(e))
     except NotFoundError as e:
