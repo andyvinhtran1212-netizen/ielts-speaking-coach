@@ -1015,12 +1015,13 @@ it('696: a block that was fine stays when the new read fails on it', async () =>
   expect(screen.queryByRole('button', { name: /^Thử lại/ })).toBeNull();
 });
 
-it('696: results just seen stay after a retry, though the server no longer sends them', async () => {
+it('696: results just seen stay after a retry and are not marked seen again', async () => {
   mount(payload({ degraded: ['assigned'], new_results: [RESULT],
     new_results_cursor: { seen_until: '2026-11-22T03:00:00Z', seen_key: 'k1' } }));
   await screen.findByText('Phiếu Writing 1');
   await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-  const answer = hold(payload(WORK));
+  // Item 749: the server keeps sending the latest seen results.
+  const answer = hold(payload({ ...WORK, new_results: [{ ...RESULT, seen: true }] }));
   fireEvent.click(retryButton());
   await answer();
   expect(screen.getByText('Bài soon')).toBeTruthy();
