@@ -165,10 +165,6 @@ routers/admin_grammar_lesson.py::catalog::services.grammar_lesson_service.catalo
 routers/admin_grammar_lesson.py::report::services.grammar_lesson_service.educator_report	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_instructors.py::list_instructor_metrics::db.execute	5	G6	Existing inline sync DB execution; offload in G6.
 routers/admin_instructors.py::list_instructor_metrics::services.instructor_access.instructor_owned_essay_ids	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_overview.py::get_admin_overview::routers.admin_overview._safe_count	13	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_overview.py::get_admin_overview::routers.admin_overview._safe_reading_attempt_window	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_overview.py::get_admin_overview::routers.admin_overview._safe_select	8	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_overview.py::get_admin_overview::services.class_membership_service.active_memberships_for_students	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_quiz.py::bank_analytics::services.quiz_service.analytics.bank_analytics	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_quiz.py::bank_attempt_report::services.quiz_service.analytics.course_attempt_report	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_quiz.py::delete_bank::db.execute	2	G6	Existing inline sync DB execution; offload in G6.
