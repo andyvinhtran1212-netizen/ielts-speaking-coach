@@ -248,7 +248,33 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
       }
       const imageUrl = draft.taskType === 'task1_academic' && !removeImage ? uploaded?.url || draft.imageUrl || draft.imagePublicId || null : null;
       const imagePublicId = draft.taskType === 'task1_academic' && !removeImage ? uploaded?.publicId || draft.imagePublicId || null : null;
-      const body = { title, task_type: draft.taskType, prompt_text: promptText, difficulty: draft.difficulty || null, tags, prompt_image_url: imageUrl, prompt_image_public_id: imagePublicId };
+      const fullBody: Record<string, unknown> = { title, task_type: draft.taskType, prompt_text: promptText, difficulty: draft.difficulty || null, tags, prompt_image_url: imageUrl, prompt_image_public_id: imagePublicId };
+      let body: Record<string, unknown> = fullBody;
+      if (editing) {
+        const beforeDraft = draftOf(editing);
+        const beforeTags = tagsWithCourses(beforeDraft.tags.split(','), beforeDraft.courses);
+        const beforeImgUrl = beforeDraft.taskType === 'task1_academic' ? beforeDraft.imageUrl || beforeDraft.imagePublicId || null : null;
+        const beforeImgId = beforeDraft.taskType === 'task1_academic' ? beforeDraft.imagePublicId || null : null;
+        const patch: Record<string, unknown> = {};
+        if (title !== beforeDraft.title.trim()) patch.title = title;
+        if (draft.taskType !== beforeDraft.taskType) patch.task_type = draft.taskType;
+        if (promptText !== beforeDraft.promptText.trim()) patch.prompt_text = promptText;
+        if ((draft.difficulty || null) !== (beforeDraft.difficulty || null)) patch.difficulty = draft.difficulty || null;
+        if (!promptTagsEqual(tags, beforeTags)) patch.tags = tags;
+        // Image URL and storage path always travel together as one pair.
+        if (imageUrl !== beforeImgUrl || imagePublicId !== beforeImgId) {
+          patch.prompt_image_url = imageUrl;
+          patch.prompt_image_public_id = imagePublicId;
+        } else if (draft.taskType !== beforeDraft.taskType && draft.taskType !== 'task1_academic' && (beforeImgUrl || beforeImgId)) {
+          patch.prompt_image_url = null;
+          patch.prompt_image_public_id = null;
+        }
+        if (!Object.keys(patch).length) {
+          setEditor(null); setImageFile(null); setFormError(null);
+          return;
+        }
+        body = patch;
+      }
       writeStarted = true;
       const raw = editing
         ? await window.api.patch<unknown>(`/admin/writing/prompts/${encodeURIComponent(editing.id)}`, body)
@@ -261,7 +287,14 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
         expected: { title, promptText, taskType: draft.taskType, difficulty: draft.difficulty || null, imagePublicId, tags },
       };
       const saved = await readPrompt(ack.id);
-      if (!saved.isActive || saved.title !== title || saved.promptText !== promptText || saved.taskType !== draft.taskType || saved.difficulty !== (draft.difficulty || null) || saved.imagePublicId !== imagePublicId || !promptTagsEqual(saved.tags, tags)) throw new Error('Đọc lại không khớp prompt vừa lưu.');
+      const mismatch = !saved.isActive
+        || ('title' in body && saved.title !== title)
+        || ('prompt_text' in body && saved.promptText !== promptText)
+        || ('task_type' in body && saved.taskType !== draft.taskType)
+        || ('difficulty' in body && saved.difficulty !== (draft.difficulty || null))
+        || (('prompt_image_public_id' in body || 'prompt_image_url' in body) && saved.imagePublicId !== imagePublicId)
+        || ('tags' in body && !promptTagsEqual(saved.tags, tags));
+      if (mismatch) throw new Error('Đọc lại không khớp prompt vừa lưu.');
       const canonical = await readAll();
       if (profileRef.current !== account) return;
       pendingCreate.current = null; setCanonical(canonical); setEditor(null); setImageFile(null);

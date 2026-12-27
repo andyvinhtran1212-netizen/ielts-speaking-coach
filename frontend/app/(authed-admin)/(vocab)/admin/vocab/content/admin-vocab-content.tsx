@@ -182,19 +182,28 @@ export function AdminVocabContent() {
     if (!wordFamily) { setEditError('Word family phải là một JSON array hợp lệ.'); return; }
     mutationLock.current = true; setBusy(true); setEditError(''); const account = profile.id; let writeAttempted = false; let writeAcked = false;
     try {
-      const body = {
-        headword: draft.headword.trim(), category: draft.category.trim(), level: draft.level.trim(), part_of_speech: draft.partOfSpeech.trim(),
-        pronunciation: draft.pronunciation.trim(), syllables: draft.syllables.trim(), definition_en: draft.definitionEn.trim(), definition_vi: draft.definitionVi.trim(),
-        gloss_vi: draft.glossVi.trim(), example: draft.example.trim(), register: draft.register.trim(), common_error: draft.commonError.trim(), memory_hook: draft.memoryHook.trim(),
-        source: draft.source.trim(), group: draft.group.trim(), body_html: draft.bodyHtml, synonyms: parseStringList(draft.synonyms), antonyms: parseStringList(draft.antonyms),
-        collocations: parseStringList(draft.collocations), related_words: parseStringList(draft.relatedWords), word_family: wordFamily,
-      };
+      const toBody = (d: typeof draft) => ({
+        headword: d.headword.trim(), category: d.category.trim(), level: d.level.trim(), part_of_speech: d.partOfSpeech.trim(),
+        pronunciation: d.pronunciation.trim(), syllables: d.syllables.trim(), definition_en: d.definitionEn.trim(), definition_vi: d.definitionVi.trim(),
+        gloss_vi: d.glossVi.trim(), example: d.example.trim(), register: d.register.trim(), common_error: d.commonError.trim(), memory_hook: d.memoryHook.trim(),
+        source: d.source.trim(), group: d.group.trim(), body_html: d.bodyHtml, synonyms: parseStringList(d.synonyms), antonyms: parseStringList(d.antonyms),
+        collocations: parseStringList(d.collocations), related_words: parseStringList(d.relatedWords), word_family: parseJsonList(d.wordFamilyJson) || [],
+      });
+      const beforeBody = toBody(toDraft(editWord));
+      const nextBody = { ...toBody(draft), word_family: wordFamily };
+      const body: Record<string, unknown> = {};
+      for (const [key, val] of Object.entries(nextBody)) {
+        const prev = (beforeBody as Record<string, unknown>)[key];
+        const same = Array.isArray(val) ? JSON.stringify(val) === JSON.stringify(prev) : val === prev;
+        if (!same) body[key] = val;
+      }
+      if (!Object.keys(body).length) { setEditWord(null); setDraft(null); setEditError(''); return; }
       writeAttempted = true;
       const ack = normalizeVocabDetail(await window.api.patch<unknown>(`/admin/vocabulary/${encodeURIComponent(editWord.id)}`, body), editWord.id);
       if (!ack) throw new Error('Backend không ACK đúng vocab card đã cập nhật.');
       writeAcked = true;
       const canonical = normalizeVocabDetail(await window.api.get<unknown>(`/admin/vocabulary/${encodeURIComponent(editWord.id)}`), editWord.id);
-      if (!canonical || canonical.headword !== body.headword || canonical.category !== body.category) throw new Error('Canonical detail chưa phản ánh thay đổi vừa lưu.');
+      if (!canonical || ('headword' in body && canonical.headword !== body.headword) || ('category' in body && canonical.category !== body.category)) throw new Error('Canonical detail chưa phản ánh thay đổi vừa lưu.');
       if (account !== accountRef.current) return;
       setEditWord(null); setDraft(null);
       const page = await loadPage(offset, category, query, false);

@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { Dialog, Field, messageOf } from '@/components/admin-directory-ui';
 import {
-  normalizeTipDelete, normalizeTipImport, normalizeWritingTip, normalizeWritingTips, pendingTipOperation,
+  diffWritingTipPayload, normalizeTipDelete, normalizeTipImport, normalizeWritingTip, normalizeWritingTips, pendingTipOperation,
   slugifyWritingTip, tipOperationMatches, writingTipMatches, writingTipSlugPath, writingTipsFilters, writingTipsHref, writingTipsPath,
 } from '@/lib/admin-writing-tips-model.mjs';
 import { embedSkillHref } from '@/lib/admin-content-skill-model.mjs';
@@ -14,7 +14,7 @@ type Task = 'task_1' | 'task_2' | 'both';
 type Tip = { id: string; title: string; slug: string; bodyMarkdown: string; taskType: Task; contentType: string; category: string | null; published: boolean; displayOrder: number; typeData: Record<string, unknown>; createdAt: string; updatedAt: string };
 type Draft = { title: string; slug: string; bodyMarkdown: string; taskType: Task; category: string; published: boolean; displayOrder: string };
 type Expected = { slug: string; title: string; published: boolean; bodyMarkdown: string; taskType: Task; contentType: string; category: string | null; displayOrder: number; typeData: Record<string, unknown> };
-type Pending = { account: string; action: 'create' | 'update' | 'publish' | 'delete' | 'import'; id: string | null; expected: Expected; startedAt: string };
+type Pending = { account: string; action: 'create' | 'update' | 'publish' | 'delete' | 'import'; id: string | null; expected: Expected; changedFields?: string[]; startedAt: string };
 type ImportPreview = { contentType: string; title: string; slug: string; taskType: string; category: string | null; published: boolean; displayOrder: number; typeData: Record<string, unknown>; bodyMarkdown: string };
 type Banner = { kind: 'success' | 'warning' | 'error'; title: string; detail: string };
 type Snapshot = { key: string; rows: Tip[]; malformed: number; capped: boolean; readAt: string };
@@ -98,12 +98,24 @@ export function AdminWritingTips({ embedded = false, hideBulkImport = false, sec
   const save = async () => {
     if (lockRef.current || pendingRef.current) return; const title = draft.title.trim(); const bodyMarkdown = draft.bodyMarkdown.trim(); const slug = draft.slug.trim() || slugifyWritingTip(title); const displayOrder = Number(draft.displayOrder);
     if (title.length < 2) return setFormError('Tiêu đề phải có ít nhất 2 ký tự.'); if (!bodyMarkdown) return setFormError('Nội dung Markdown không được để trống.'); if (!Number.isInteger(displayOrder) || displayOrder < 0 || displayOrder > 100000) return setFormError('Thứ tự phải là số nguyên từ 0 đến 100000.');
-    const editing = editor !== 'new' && editor; const operation: Pending = { account: profile.id, action: editing ? 'update' : 'create', id: editing ? editing.id : null, expected: { slug, title, published: draft.published, bodyMarkdown, taskType: draft.taskType, contentType: editing ? editing.contentType : 'tip', category: draft.category.trim() || null, displayOrder, typeData: editing ? editing.typeData : {} }, startedAt: new Date().toISOString() }; begin(operation); setFormError(null);
-    try { const payload = { title, slug, body_markdown: bodyMarkdown, task_type: draft.taskType, category: draft.category.trim() || null, published: draft.published, display_order: displayOrder }; const raw = editing ? await window.api.patch<unknown>(`/admin/writing/tips/${encodeURIComponent(editing.id)}`, payload) : await window.api.post<unknown>('/admin/writing/tips', payload); const ack = normalizeWritingTip(raw) as Tip | null; if (!ack || (editing && ack.id !== editing.id) || ack.slug !== slug) throw new Error('Máy chủ không xác nhận đúng nội dung vừa lưu.'); operation.id = ack.id; writeStored(operation); setPending(operation); await reconcile(operation, false); }
+    const editing = editor !== 'new' && editor;
+    const category = draft.category.trim() || null;
+    const fullPayload = { title, slug, body_markdown: bodyMarkdown, task_type: draft.taskType, category, published: draft.published, display_order: displayOrder };
+    let payload: Record<string, unknown> = fullPayload;
+    let changedFields: string[] | undefined;
+    if (editing) {
+      const beforePayload = { title: editing.title, slug: editing.slug, body_markdown: editing.bodyMarkdown, task_type: editing.taskType, category: editing.category || null, published: editing.published, display_order: editing.displayOrder };
+      const diff = diffWritingTipPayload(beforePayload, fullPayload);
+      if (!Object.keys(diff.patch).length) { setEditor(null); setFormError(null); return; }
+      payload = diff.patch;
+      changedFields = diff.changedFields;
+    }
+    const operation: Pending = { account: profile.id, action: editing ? 'update' : 'create', id: editing ? editing.id : null, expected: { slug, title, published: draft.published, bodyMarkdown, taskType: draft.taskType, contentType: editing ? editing.contentType : 'tip', category, displayOrder, typeData: editing ? editing.typeData : {} }, ...(changedFields ? { changedFields } : {}), startedAt: new Date().toISOString() }; begin(operation); setFormError(null);
+    try { const raw = editing ? await window.api.patch<unknown>(`/admin/writing/tips/${encodeURIComponent(editing.id)}`, payload) : await window.api.post<unknown>('/admin/writing/tips', payload); const ack = normalizeWritingTip(raw) as Tip | null; const expectedSlug = editing ? (typeof payload.slug === 'string' ? payload.slug : editing.slug) : slug; if (!ack || (editing && ack.id !== editing.id) || ack.slug !== expectedSlug) throw new Error('Máy chủ không xác nhận đúng nội dung vừa lưu.'); operation.id = ack.id; writeStored(operation); setPending(operation); await reconcile(operation, false); }
     catch (caught) { if (accountRef.current !== operation.account) return; const status = statusOf(caught); if (definitive(status)) { rejected(); setFormError(messageOf(caught)); } else await reconcile(operation, false); }
   };
   const runAction = async () => {
-    if (!action || lockRef.current || pendingRef.current) return; const tip = action.tip; const operation: Pending = { account: profile.id, action: action.kind, id: tip.id, expected: { slug: tip.slug, title: tip.title, published: action.kind === 'publish' ? !tip.published : tip.published, bodyMarkdown: tip.bodyMarkdown, taskType: tip.taskType, contentType: tip.contentType, category: tip.category, displayOrder: tip.displayOrder, typeData: tip.typeData }, startedAt: new Date().toISOString() }; begin(operation);
+    if (!action || lockRef.current || pendingRef.current) return; const tip = action.tip; const operation: Pending = { account: profile.id, action: action.kind, id: tip.id, expected: { slug: tip.slug, title: tip.title, published: action.kind === 'publish' ? !tip.published : tip.published, bodyMarkdown: tip.bodyMarkdown, taskType: tip.taskType, contentType: tip.contentType, category: tip.category, displayOrder: tip.displayOrder, typeData: tip.typeData }, ...(action.kind === 'publish' ? { changedFields: ['published'] } : {}), startedAt: new Date().toISOString() }; begin(operation);
     try { if (action.kind === 'publish') { const ack = normalizeWritingTip(await window.api.patch<unknown>(`/admin/writing/tips/${encodeURIComponent(tip.id)}`, { published: !tip.published })) as Tip | null; if (!ack || ack.id !== tip.id || ack.published === tip.published) throw new Error('Máy chủ không xác nhận đúng trạng thái phát hành.'); } else { if (!normalizeTipDelete(await window.api.delete<unknown>(`/admin/writing/tips/${encodeURIComponent(tip.id)}`), tip.id)) throw new Error('Máy chủ không xác nhận đúng nội dung đã xóa.'); } await reconcile(operation, false); }
     catch (caught) { if (accountRef.current !== operation.account) return; const status = statusOf(caught); if (definitive(status) && !(action.kind === 'delete' && status === 404)) { rejected(); setBanner({ kind: 'error', title: 'Thao tác bị từ chối', detail: messageOf(caught) }); } else await reconcile(operation, false); }
   };
