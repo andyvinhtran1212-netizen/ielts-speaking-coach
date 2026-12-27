@@ -438,7 +438,9 @@ def create_essay_row_only(*, data: dict, admin_id: str, review_mode: Optional[st
 
     _ensure_student_exists(student_id)
 
+    essay_id = str(uuid.uuid4())
     essay_payload: dict = {
+        "id":                 essay_id,
         "student_id":         student_id,
         "submitted_by_admin": admin_id,
         "task_type":          task_type,
@@ -463,15 +465,40 @@ def create_essay_row_only(*, data: dict, admin_id: str, review_mode: Optional[st
             essay_payload[k] = data[k]
     essay_payload = _with_review_mode(essay_payload, review_mode)
 
+    insert_exc: Exception | None = None
+    essay = None
     try:
         er = supabase_admin.table("writing_essays").insert(essay_payload).execute()
+        if er.data:
+            essay = er.data[0]
     except Exception as exc:
-        logger.error("[essays] insert failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Không lưu được bài viết. Vui lòng thử lại.") from None
+        insert_exc = exc
+        logger.error("[essays] insert failed essay=%s: %s", essay_id, exc, exc_info=True)
 
-    if not er.data:
-        raise HTTPException(500, "writing_essays insert returned no rows")
-    essay = er.data[0]
+    if essay is None:
+        # 1168 / D-1526: insert may have committed despite a lost reply or empty
+        # body. Read back our pre-generated id once; never delete and never retry.
+        try:
+            readback = (
+                supabase_admin.table("writing_essays")
+                .select("id")
+                .eq("id", essay_id)
+                .limit(1)
+                .execute()
+            ).data or []
+        except Exception as read_exc:
+            logger.error(
+                "[essays] insert readback failed essay=%s: %s",
+                essay_id, read_exc, exc_info=True,
+            )
+            raise HTTPException(500, "Không lưu được bài viết. Vui lòng thử lại.") from None
+        if readback:
+            essay = readback[0]
+            logger.warning("[essays] insert reply lost but row exists essay=%s", essay_id)
+        elif insert_exc is not None:
+            raise HTTPException(500, "Không lưu được bài viết. Vui lòng thử lại.") from None
+        else:
+            raise HTTPException(500, "writing_essays insert returned no rows")
 
     eta = estimate_eta_seconds(
         analysis_level=analysis_level,
@@ -510,7 +537,9 @@ def schedule_grading_job(
         BG task's in-memory restore_status_on_fail — can restore the essay to it
         instead of stranding a previously graded/reviewed/delivered essay in
         'failed' when reaper attempts are exhausted."""
+    job_id = str(uuid.uuid4())
     payload: dict = {
+        "id":           job_id,
         "essay_id":     essay_id,
         "job_type":     "analyze",
         "status":       "queued",
@@ -518,15 +547,40 @@ def schedule_grading_job(
     }
     if restore_status is not None:
         payload["job_payload"] = {"restore_status": restore_status}
+    insert_exc: Exception | None = None
+    job = None
     try:
         jr = supabase_admin.table("writing_jobs").insert(payload).execute()
+        if jr.data:
+            job = jr.data[0]
     except Exception as exc:
-        logger.error("[essays] job insert failed essay=%s: %s", essay_id, exc, exc_info=True)
-        raise HTTPException(500, "Không xếp được lượt chấm. Vui lòng thử lại.") from None
+        insert_exc = exc
+        logger.error("[essays] job insert failed essay=%s job=%s: %s", essay_id, job_id, exc, exc_info=True)
 
-    if not jr.data:
-        raise HTTPException(500, "writing_jobs insert returned no rows")
-    job = jr.data[0]
+    if job is None:
+        # 1168 / D-1526: read back pre-generated job id once so the essay starts
+        # grading immediately when the insert committed despite a lost reply.
+        try:
+            readback = (
+                supabase_admin.table("writing_jobs")
+                .select("id")
+                .eq("id", job_id)
+                .limit(1)
+                .execute()
+            ).data or []
+        except Exception as read_exc:
+            logger.error(
+                "[essays] job insert readback failed essay=%s job=%s: %s",
+                essay_id, job_id, read_exc, exc_info=True,
+            )
+            raise HTTPException(500, "Không xếp được lượt chấm. Vui lòng thử lại.") from None
+        if readback:
+            job = readback[0]
+            logger.warning("[essays] job insert reply lost but row exists essay=%s job=%s", essay_id, job_id)
+        elif insert_exc is not None:
+            raise HTTPException(500, "Không xếp được lượt chấm. Vui lòng thử lại.") from None
+        else:
+            raise HTTPException(500, "writing_jobs insert returned no rows")
     note_writing_mutation(essay_id)
 
     eta = estimate_eta_seconds(
