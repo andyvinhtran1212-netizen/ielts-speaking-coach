@@ -217,6 +217,14 @@ describe('SpeakingFullTest', () => {
     expect(screen.getByRole('button', { name: /Bắt đầu thi thử/ })).toBeTruthy();
   });
 
+  it('says the permissions could not be read instead of locked when /auth/me flags it (859)', async () => {
+    profile.value = { status: 'ready', me: { permissions: [], permissions_unavailable: true } };
+    await open();
+    expect(screen.getByText('Chưa đọc được quyền của bạn. Tải lại trang để thử lại.')).toBeTruthy();
+    expect(screen.queryByText(/Gói truy cập của bạn/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Bắt đầu/ })).toBeNull();
+  });
+
   it('blocks a narrow phone and points to single Parts', async () => {
     gate.value = { ...gate.value, decision: 'blocked', width: 390 };
     await open();

@@ -38,6 +38,7 @@ from services.errors import clip_user_value
 from services import speaking_question_audio as sqa
 from routers.admin import require_admin
 from services.course_pronunciation_manifest import pronunciation_content_hash
+from services.quiz_service._common import course_writing_row_after_return
 from services.quiz_service import (
     course_question_as_shown,
     _course_rows_for_attempt,
@@ -1966,6 +1967,15 @@ def _assignment_tally_sync(cohort_id: str, assignment_id: str) -> dict:
                             logger.warning("[class] điền bù điểm tự luận hỏng "
                                            "item=%s: %s", it["id"], exc)
                 continue
+            # Bộ chỉ có phần viết: `reconcile_course_items` ở đầu hàm vừa ghi kết
+            # luận và thu bài nếu đạt. Còn trống ở đây nghĩa là chưa đạt hoặc lượt
+            # vá hỏng (đã bật `stale`); thu tiếp là thu nhầm bài chưa đạt (1170).
+            # Bài giao chụp nhiều phần cũng vậy, kể cả khi đề nay chỉ còn một phần
+            # nên `course_is_multisection` sai. Không đọc được các phần bắt buộc
+            # thì không đủ căn cứ để thu.
+            if (sections_shape_unknown or len(course_sections) > 1
+                    or "writing" in course_sections):
+                continue
             # Đóng dấu bằng GIỜ CHẤM của chính bản nộp, không phải giờ mở bảng:
             # lượt vá này chạy bất kỳ lúc nào giáo viên mở bảng, nên lấy "bây
             # giờ" sẽ ghi một bài nộp đúng hạn thành nộp TRỄ. Cùng lý do
@@ -2236,7 +2246,8 @@ async def return_student_work(
     _require_cohort(cohort_id)
 
     rows = (supabase_admin.table("class_assignments")
-            .select("id, cohort_id, title, skill, content_id, status, due_at, publish_at")
+            .select("id, cohort_id, title, skill, content_id, content_config, "
+                    "status, due_at, publish_at")
             .eq("id", assignment_id).limit(1).execute().data) or []
     # Bài giao phải thuộc CHÍNH lớp trên đường dẫn — thiếu chốt này thì id của
     # một lớp khác vẫn mở được qua đường của lớp mình.
@@ -2257,26 +2268,15 @@ async def return_student_work(
         raise HTTPException(404, "Học viên này không có mục trong bài giao")
     item = items[0]
 
-    # Độ sạch bài viết của CHÍNH lượt nộp đang trả — để hỏi đúng một câu: lượt
-    # ấy có ghi vào cột điểm không. Đọc hỏng thì để `clear_score=False`: để lại
-    # một con số cũ còn hơn xoá mất kết quả trắc nghiệm.
-    clear_score = False
-    if item.get("artifact_kind") == "course_writing" and item.get("artifact_id"):
-        try:
-            subs = (supabase_admin.table("course_writing_submissions")
-                    .select("id, total, clean")
-                    .eq("id", item["artifact_id"]).limit(1).execute().data) or []
-            if subs:
-                clear_score = course_hand_in_score(
-                    has_mcq=bank_has_mcq(asg.get("content_id")),
-                    clean=subs[0].get("clean"), total=subs[0].get("total")) is not None
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("[class] trả bài: không đọc được lượt nộp item=%s: %s",
-                           item["id"], exc)
-
+    # Chỉ bài tự luận thuần mới được trả (kiểm trong `return_item_to_student`
+    # trước mọi lượt ghi), nên `clear_score=True` không bao giờ xoá điểm trắc nghiệm.
     try:
         out = return_item_to_student(
-            supabase_admin, item_id=item["id"], clear_score=clear_score)
+            supabase_admin,
+            item_id=item["id"],
+            clear_score=True,
+            assignment=asg,
+        )
     except ReturnNotPossible as exc:
         raise HTTPException(409, str(exc))
     except Exception as exc:  # noqa: BLE001
@@ -2423,15 +2423,17 @@ async def student_work(
     listening_fields = await run_in_threadpool(_listening_item_score_fields, list(items_by_asg.values()))
 
     # Mục nào có bài TỰ LUẬN đã chấm — một lượt đọc cho cả danh sách.
-    item_ids = [it["id"] for it in items_by_asg.values()]
+    item_by_id = {it["id"]: it for it in items_by_asg.values()}
+    item_ids = list(item_by_id)
     writing_items: set = set()
     for chunk in (item_ids[i:i + _ID_CHUNK] for i in range(0, len(item_ids), _ID_CHUNK)):
         try:
             for r in ((supabase_admin.table("course_writing_submissions")
-                       .select("class_assignment_item_id")
+                       .select("class_assignment_item_id, attempt_no")
                        .in_("class_assignment_item_id", chunk).execute().data) or []):
-                if r.get("class_assignment_item_id"):
-                    writing_items.add(r["class_assignment_item_id"])
+                iid = r.get("class_assignment_item_id")
+                if iid and course_writing_row_after_return(r, item_by_id.get(iid)):
+                    writing_items.add(iid)
         except Exception as exc:  # noqa: BLE001
             # Nói ra. Im lặng ở đây biến "chưa đọc được" thành "em ấy chưa nộp
             # tự luận", và đường vào bài viết biến mất mà không ai biết vì sao.
