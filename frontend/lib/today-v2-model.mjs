@@ -278,6 +278,11 @@ const TODAY_PARTS = {
 const STATE_PARTS = ['access', 'assigned', 'course_state'];
 const STATE_FIELDS = ['state', 'banner', 'hasClass', 'trialTodayLeft'];
 
+/** True when a part behind `state` was not read, so "no_course" may be wrong. */
+export function stateUnread(today) {
+  return STATE_PARTS.some((part) => today.degraded.has(part));
+}
+
 /**
  * Item 615: a quiet re-read laid over the page on screen, part by part. A part
  * that failed this time keeps what is shown; every other part is the new one.

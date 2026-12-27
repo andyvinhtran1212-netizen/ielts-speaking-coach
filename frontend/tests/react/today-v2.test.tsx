@@ -959,6 +959,22 @@ it.each(OPEN_FAILURES)('assigned: a %s failure on open gives learner copy and fr
 });
 
 // WRITING-PERSONAL-GIVE-HIDDEN-V2-1: work given to one learner belongs to no class.
+// What the server answers a paying learner when `entitlements` cannot be read.
+it.each([[['access', 'course_state']], [['access']], [['assigned']], [['course_state']]])(
+  'no_course with %j unread never says the learner has no course', async (degraded) => {
+    mount(payload({ state: 'no_course', degraded }));
+    expect(await screen.findByRole('heading', { name: 'Khoá học của bạn' })).toBeTruthy();
+    expect(screen.queryByText('Bạn chưa có khoá học')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Xem các khoá' })).toBeNull();
+  },
+);
+
+it('order_pending with no order in the list and access unread never says the learner has no course', async () => {
+  mount(payload({ state: 'order_pending', orders_open: [], degraded: ['access'] }));
+  expect(await screen.findByRole('heading', { name: 'Khoá học của bạn' })).toBeTruthy();
+  expect(screen.queryByText('Bạn chưa có khoá học')).toBeNull();
+});
+
 it.each(['no_course', 'order_pending'])('%s: work given personally shows above the state block', async (state) => {
   mount(payload({ state, assigned_due_soon: 1, assigned: [row('rieng', { due: '2026-11-23T10:00:00Z' })],
     ...(state === 'order_pending' ? { orders_open: [{ order_code: 'AV1', product_name: 'IELTS 6.5', status: 'pending' }] } : {}) }));
