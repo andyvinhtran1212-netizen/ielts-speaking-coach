@@ -121,18 +121,30 @@ class _Query:
         self.order_by = (field, desc)
         return self
 
+    @staticmethod
+    def _resolve_field(row, field):
+        if "->" not in field:
+            return row.get(field)
+        parts = field.replace("->>", "->").split("->")
+        cur = row.get(parts[0])
+        for key in parts[1:]:
+            if not isinstance(cur, dict):
+                return None
+            cur = cur.get(key)
+        return cur
+
     def _matches(self, row):
         for field, op, value, negate in self.filters:
+            left = self._resolve_field(row, field)
             if op == "is_":
-                is_null = row.get(field) is None
-                ok = is_null if value == "null" else (row.get(field) == value)
+                is_null = left is None
+                ok = is_null if value == "null" else (left == value)
             elif op == "gte":
-                left = row.get(field)
                 ok = left is not None and datetime.fromisoformat(
                     str(left).replace("Z", "+00:00"),
                 ) >= datetime.fromisoformat(str(value).replace("Z", "+00:00"))
             else:
-                ok = row.get(field) == value
+                ok = left == value
             if negate:
                 ok = not ok
             if not ok:
