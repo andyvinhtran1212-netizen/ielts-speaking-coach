@@ -130,6 +130,12 @@
 .listening-next-palette .ft-unsaved-note, .listening-next-palette .ft-nothing-saved { margin: 5px 0; color: var(--exam-surface-card); }
 .listening-next-submit-row { display: flex; justify-content: flex-end; gap: 12px; align-items: center; flex-wrap: wrap; }
 .listening-next-review { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; }
+/*
+ * A save must not move the page: a learner taps the next field while it runs, and a tap that lands beside the field
+ * drops what they type. The bar keeps two lines of room for the message whether it is there or not.
+ */
+.listening-next-save-slot { display: flex; align-items: center; flex: 1 1 0; min-width: 0; height: 36px; font-size: 13px; line-height: 17px; }
+.listening-next-save-slot .ft-unsaved-note { margin: 0; }
 .listening-next-nav-btn { min-height: 44px; padding: 5px 12px; border: 1px solid var(--exam-border-default); background: transparent; color: var(--exam-surface-card); cursor: pointer; }
 .listening-next-nav-btn:disabled { opacity: .4; cursor: default; }
 .listening-next-palette .btn-submit-final { min-height: 44px; padding: 6px 16px; font-family: var(--exam-font-sans); font-size: 14px; border-radius: 2px; }
@@ -170,6 +176,9 @@
   .listening-next-palette-label,
   .listening-next-nav-btn,
   .listening-next-palette .btn-submit-final { min-height: 44px; }
+  /* Next to Submit, which has a row of its own at phone width. */
+  .listening-next-save-slot { order: 1; flex-basis: 180px; height: 44px; font-size: 12px; line-height: 14px; }
+  .listening-next-palette .btn-submit-final { order: 2; }
 }
 /* D-361 (LISTENING-LANDSCAPE-PHONE-1): a phone held sideways (or any very
    low window) keeps the question area in view. One-row top bar without the
@@ -234,6 +243,9 @@
   .listening-next-palette .progress-square { flex: none; flex-basis: 32px; width: 32px; min-width: 32px; min-height: 34px; height: 34px; }
   .listening-next-submit-row { flex: none; flex-basis: auto; flex-wrap: nowrap; gap: 8px; }
   .listening-next-review { margin-right: 0; }
+  /* One low row has no room to spare: the message shows once a save has failed, and stays for screen readers. */
+  .listening-next-save-slot { flex: none; order: 0; max-width: 170px; height: 44px; font-size: 11px; line-height: 14px; }
+  .listening-next-save-slot .ft-unsaved-note:not(.is-failed) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .listening-next-nav-btn,
   .listening-next-palette .btn-submit-final { min-height: 44px; }
 }
