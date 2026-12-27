@@ -4,6 +4,8 @@
 
 The table records source/local and prepared-content coverage. The bounded live staging acceptance below verifies the deployed Reading behavior; production promotion/live acceptance remain in progress under the user approval recorded below.
 
+Content note (2026-12-23): the packages under `backend/content/reading-practice/` named below carry answer keys and moved to the private content repo (`docs/PRIVATE_CONTENT.md`). The tests now run on invented articles.
+
 | Requirement | Evidence | Result |
 | --- | --- | --- |
 | FR-001 | kind=test; ref=backend/tests/test_reading_practice_support.py; 75 newly authored matching statements across 20 passages; distinct stems, preserved keys/IDs, source quotes embedded in `backend/content/reading-practice/20261014-repairs.json` | PASS |
