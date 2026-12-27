@@ -20,6 +20,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_TRACE_TIMEOUT_SECONDS = 2.0
 
+# Strong refs: asyncio keeps only weak ones to running tasks.
+_kept_jobs: set = set()
+
 
 def is_timeout_error(exc: BaseException) -> bool:
     """True when ``exc`` indicates a lock/statement timeout (e.g. SQLSTATE 57014)."""
@@ -67,6 +70,18 @@ def record(
     return logged
 
 
+def _keep_jobs(action: str, background_tasks: Any) -> None:
+    async def _run() -> None:
+        try:
+            await background_tasks()
+        except Exception:  # noqa: BLE001 — same as a crashed BackgroundTask
+            logger.exception("[staff-trace] cancelled-request jobs failed action=%s", action)
+
+    task = asyncio.create_task(_run())
+    _kept_jobs.add(task)
+    task.add_done_callback(_kept_jobs.discard)
+
+
 async def record_bounded(
     action: str,
     actor_id: str | None,
@@ -74,12 +89,18 @@ async def record_bounded(
     *,
     timeout_seconds: float = DEFAULT_TRACE_TIMEOUT_SECONDS,
     db=None,
+    background_tasks: Any = None,
 ) -> bool:
     """Best-effort async trace write on a worker thread, capped at ``timeout_seconds``.
 
     Mục 1211 / D-1577 (Điều kiện 1 & 2): after timeout, the outcome is unknown
     (the worker thread cannot be killed and may still commit), so this returns
     ``False`` and **never retries** to avoid duplicate trace rows. Never raises.
+
+    A route that already queued jobs passes its ``background_tasks``: a request
+    cancelled while the trace is pending never sends a response, so those jobs
+    would never run although the primary write already committed. They get their
+    own task instead, and the cancellation still propagates.
     """
     fut = asyncio.ensure_future(
         asyncio.to_thread(record_outcome, action, actor_id, detail, db=db)
@@ -87,6 +108,10 @@ async def record_bounded(
     try:
         logged, _timed_out = await asyncio.wait_for(asyncio.shield(fut), timeout=timeout_seconds)
         return bool(logged)
+    except asyncio.CancelledError:
+        if background_tasks is not None and background_tasks.tasks:
+            _keep_jobs(action, background_tasks)
+        raise
     except asyncio.TimeoutError:
         logger.warning(
             "[staff-trace] governance_audit insert timed out action=%s timeout=%.1fs",

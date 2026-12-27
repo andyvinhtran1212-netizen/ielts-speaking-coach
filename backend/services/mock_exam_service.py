@@ -3504,15 +3504,19 @@ def set_open_with_previous(exam_id: str, is_open: bool, admin_id: str) -> tuple[
         except ValueError as exc:
             raise SittingConflictError(str(exc)) from exc
     else:
-        prior_res = (
-            supabase_admin.table("mock_exams")
-            .select("is_open")
-            .eq("id", str(exam_id))
-            .limit(1)
-            .execute()
-        )
-        if prior_res.data:
-            previous_is_open = bool(prior_res.data[0].get("is_open"))
+        # Closing must never be blocked: this read only feeds the audit trace.
+        try:
+            prior_res = (
+                supabase_admin.table("mock_exams")
+                .select("is_open")
+                .eq("id", str(exam_id))
+                .limit(1)
+                .execute()
+            )
+            if prior_res.data:
+                previous_is_open = bool(prior_res.data[0].get("is_open"))
+        except Exception:  # noqa: BLE001
+            logger.warning("[mock-exam] prior is_open read failed exam=%s", exam_id)
     query = supabase_admin.table("mock_exams").update({
         "is_open": bool(is_open),
     }).eq("id", str(exam_id))

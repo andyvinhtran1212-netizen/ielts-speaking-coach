@@ -51,6 +51,7 @@ def test_collect_forwards_the_screen_section_and_queues_the_sweep():
          patch("routers.admin_mock_exams.svc.collect_preflight",
                return_value={"section": "listening", "pending": 3}) as mock_pre, \
          patch("routers.admin_mock_exams.svc.mark_section_collected", return_value=True) as mock_mark, \
+         patch("services.staff_action_trace.record_bounded", new=AsyncMock(return_value=True)), \
          patch("routers.admin_mock_exams.svc.collect_section_after_flush_grace") as mock_sweep:
         r = _client().post(
             f"/admin/mock-exams/{_EXAM}/collect?from_section=listening", headers=_AUTH)

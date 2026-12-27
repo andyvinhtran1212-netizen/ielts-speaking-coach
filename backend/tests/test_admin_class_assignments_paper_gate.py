@@ -327,7 +327,10 @@ async def test_delete_asks_the_locking_rpc_and_nothing_else():
     the DELETE (mig 181). An earlier design needed a best-effort repair pass
     here first, because the ledger could be stale in a way only a scan could
     fix — following a foreign key under a row lock removes that need, and with
-    it the window between the two calls where a hand-in could still be lost."""
+    it the window between the two calls where a hand-in could still be lost.
+
+    Around it, Mục 1211 only reads what the trace row needs (before) and writes
+    that one row (after); neither takes part in the decision."""
     from routers import admin_class_assignments as m
 
     db = _RpcDB({"id": "asg-1", "cohort_id": "c1", "skill": "reading",
@@ -336,7 +339,11 @@ async def test_delete_asks_the_locking_rpc_and_nothing_else():
          patch.object(m, "supabase_admin", db):
         await m.delete_assignment("c1", "asg-1", None)
 
-    assert db.calls == ["rpc:fn_delete_class_assignment_if_unsubmitted"]
+    assert db.calls == [
+        "table:class_assignments", "table:class_assignment_items",
+        "rpc:fn_delete_class_assignment_if_unsubmitted",
+        "table:governance_audit",
+    ]
 
 
 @pytest.mark.asyncio

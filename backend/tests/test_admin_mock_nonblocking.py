@@ -24,6 +24,8 @@ def app(monkeypatch):
         monkeypatch.setattr(module, "require_admin", AsyncMock(return_value={"id": "admin-1"}))
         app.include_router(module.router)
     app.include_router(mock_corrections.admin_router)
+    # No database here; the trace itself is covered by test_staff_action_trace_1211.
+    monkeypatch.setattr("services.staff_action_trace.record_bounded", AsyncMock(return_value=True))
     monkeypatch.setattr(mock_corrections, "get_supabase_user", AsyncMock(return_value={"id": "learner-1"}))
 
     @app.get("/ping")

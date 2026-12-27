@@ -342,3 +342,104 @@ def test_writing_start_grading_traces_actor_skips_409_and_fails_soft(monkeypatch
     db.audit_exc = RuntimeError("timeout")
     out_fail = asyncio.run(aw.start_grading("e1", aw.StartGradingRequest(), BackgroundTasks(), authorization="Bearer a"))
     assert out_fail["status"] == "queued" and out_fail["audit_logged"] is False
+
+
+def test_cancel_while_trace_is_pending_still_runs_the_queued_jobs(monkeypatch):
+    """The section is already marked collected (or the essay claimed) when the
+    trace starts: losing the queued job would leave the room or essay stuck."""
+    import database
+
+    db = _DB({"writing_essays": [{"id": "e1", "status": "pending", "deleted_at": None}]})
+    db.audit_gate = threading.Event()
+    _admin_coro(monkeypatch, ame)
+    _admin_coro(monkeypatch, aw)
+    monkeypatch.setattr(database, "supabase_admin", db)
+    monkeypatch.setattr(aw, "supabase_admin", db)
+    ran: list[str] = []
+    monkeypatch.setattr(ame.svc, "collect_preflight", lambda _eid, _sec, fs: {"section": fs})
+    monkeypatch.setattr(ame.svc, "mark_section_collected", lambda _eid, _sec: True)
+    monkeypatch.setattr(ame.svc, "collect_section_after_flush_grace", lambda *_a: ran.append("collect"))
+    monkeypatch.setattr(ame.svc, "get_sitting", lambda sid: {
+        "id": sid, "mock_exam_id": "ex-1", "needs_retest": False, "essay_task1_id": "e1", "essay_task2_id": "e2"})
+    monkeypatch.setattr(ame.svc, "claim_mock_writing_grading", lambda *_a, **_k: {
+        "queued": [("e1", "j1")], "short": [], "skipped": []})
+    monkeypatch.setattr(ame.essay_service, "_bg_grade_essay", lambda *_a: ran.append("grade"))
+    monkeypatch.setattr(aw.essay_service, "claim_pending_for_grading", lambda *_a, **_k: {"job_id": "j1"})
+
+    async def _noop_obs(_ids):
+        return None
+
+    monkeypatch.setattr(aw, "observe_writing_batch", _noop_obs)
+
+    async def _cancel_during_trace(call):
+        seen = db.audit_attempts
+        task = asyncio.create_task(call(BackgroundTasks()))
+        for _ in range(200):
+            if db.audit_attempts > seen:
+                break
+            await asyncio.sleep(0.01)
+        assert db.audit_attempts == seen + 1
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        for _ in range(100):
+            if ran:
+                break
+            await asyncio.sleep(0.01)
+
+    async def _all():
+        try:
+            await _cancel_during_trace(lambda bg: ame.collect_section(
+                "ex-1", bg, from_section="reading", section=None, authorization="Bearer a"))
+            assert ran == ["collect"]
+            ran.clear()
+            await _cancel_during_trace(lambda bg: ame.bulk_grade_writing(
+                "ex-1", ame.BulkGradeBody(sitting_ids=["s1"]), bg, authorization="Bearer a"))
+            assert ran == ["grade"]
+            ran.clear()
+            await _cancel_during_trace(lambda bg: aw.start_grading(
+                "e1", aw.StartGradingRequest(), bg, authorization="Bearer a"))
+            assert ran == ["grade"]
+        finally:
+            db.audit_gate.set()
+
+    asyncio.run(_all())
+
+
+def test_closing_works_and_is_traced_when_the_prior_read_fails(monkeypatch):
+    import database
+
+    db = _DB({"mock_exams": [{"id": "ex-1", "is_open": True}]})
+    db.fail_selects.add("mock_exams")
+    _admin_coro(monkeypatch, ame)
+    monkeypatch.setattr(ame.svc, "supabase_admin", db)
+    monkeypatch.setattr(database, "supabase_admin", db)
+
+    out = asyncio.run(ame.set_open("ex-1", ame.OpenBody(is_open=False), authorization="Bearer a"))
+    assert out["is_open"] is False
+    assert db.tables["mock_exams"][0]["is_open"] is False
+    assert json.loads(db.tables["governance_audit"][0]["detail"]) == {
+        "after": False, "before": None, "exam_id": "ex-1"}
+
+
+def test_open_and_close_trace_the_stored_previous_value(monkeypatch):
+    """The real service reads the previous value: a repeated click changes
+    nothing and must not add a row."""
+    import database
+
+    db = _DB({"mock_exams": [{
+        "id": "ex-1", "status": "published", "is_open": False, "active_section": "not_started",
+        "exam_mode": "sequential",
+    }]})
+    _admin_coro(monkeypatch, ame)
+    monkeypatch.setattr(ame.svc, "supabase_admin", db)
+    monkeypatch.setattr(database, "supabase_admin", db)
+    monkeypatch.setattr(ame.svc, "_require_exam_content_ready", lambda *_a, **_k: None)
+
+    for wanted in (True, True, False, False):
+        out = asyncio.run(ame.set_open("ex-1", ame.OpenBody(is_open=wanted), authorization="Bearer a"))
+        assert out["is_open"] is wanted
+    assert [json.loads(r["detail"]) for r in db.tables["governance_audit"]] == [
+        {"after": True, "before": False, "exam_id": "ex-1"},
+        {"after": False, "before": True, "exam_id": "ex-1"},
+    ]

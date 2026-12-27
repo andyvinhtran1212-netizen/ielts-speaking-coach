@@ -511,6 +511,7 @@ async def start_grading(
         actor_id,
         {"essay_id": str(essay_id)},
         db=supabase_admin,
+        background_tasks=background_tasks,
     )
     resp = {"essay_id": essay_id, **job_info, "status": "queued"}
     if not logged:

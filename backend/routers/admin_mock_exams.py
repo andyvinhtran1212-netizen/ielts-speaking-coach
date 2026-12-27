@@ -626,6 +626,7 @@ async def collect_section(
         "mock_exam_collect",
         str(admin["id"]),
         {"exam_id": str(exam_id), "section": info.get("section")},
+        background_tasks=background_tasks,
     )
     resp = {**info, "queued": True}
     if not logged:
@@ -890,6 +891,7 @@ async def bulk_grade_writing(
             "mock_writing_bulk_grade",
             str(admin["id"]),
             {"exam_id": str(exam_id), "queued_count": queued_count},
+            background_tasks=background_tasks,
         )
         if not logged:
             return {**out, "audit_logged": False}

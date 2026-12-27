@@ -55,7 +55,7 @@ def _failing_client(rows_before_error=()):
                  {"cohort_id": _ID, "body": cohorts.BulkAssignStudentsRequest(student_ids=[_ID])},
                  (_ROW,), id="cohort-bulk-assign-students"),
     pytest.param(cohorts, "remove_student_from_cohort",
-                 {"cohort_id": _ID, "student_id": _ID}, (), id="cohort-remove-student"),
+                 {"cohort_id": _ID, "student_id": _ID}, (_ROW,), id="cohort-remove-student"),
     pytest.param(cohorts, "cohort_progress_matrix", {"cohort_id": _ID},
                  (_ROW,), id="cohort-progress"),
     pytest.param(error_logs, "list_error_logs", {}, (), id="error-log-list"),
