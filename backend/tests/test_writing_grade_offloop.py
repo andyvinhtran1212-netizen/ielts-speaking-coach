@@ -9,7 +9,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 import test_essay_service as base
-from services import essay_service
+from services import essay_service, instructor_workflow
+from models.writing_feedback import GradingTier
 from services.gemini_writing_grader import APIRetryFailedError
 
 
@@ -51,8 +52,8 @@ def test_background_grade_never_waits_on_the_loop(monkeypatch, graded):
         assert pointer == [] and ("writing_jobs", "queued") in [(t, p.get("status")) for t, p in writes]
 
 
-def test_cancelled_while_saving_still_closes_the_job(monkeypatch):
-    """Tắt máy chủ đúng lúc đang ghi: bài không được dừng ở 'graded' mà việc còn 'running'."""
+def test_cancelled_while_saving_still_finishes_the_grade(monkeypatch):
+    """Tắt máy chủ đúng lúc đang ghi: việc đã đóng thì các bước sau khi chấm cũng phải xong."""
     fake = base._FakeSupabase(responses=base._bg_essay_responses())
     table, box = fake.table, {}
 
@@ -69,7 +70,13 @@ def test_cancelled_while_saving_still_closes_the_job(monkeypatch):
         return query
     fake.table = cancelling
     result = MagicMock(feedback=base._valid_feedback_obj(), model_used="gemini-2.5-pro", tokens_input=1,
-                       tokens_output=1, cost_usd=0.001, grading_duration_ms=10, prompt_version="v1.0")
+                       tokens_output=1, cost_usd=0.001, grading_duration_ms=10, prompt_version="v1.0",
+                       grading_tier=GradingTier.INSTRUCTOR)
+    after = []
+    monkeypatch.setattr(essay_service.writing_assignment_status_sync, "mark_assignment_graded",
+                        lambda _id: after.append("assignment"))
+    monkeypatch.setattr(essay_service, "_settle_writing_credit_after_grade", lambda _id, **_k: after.append("credit"))
+    monkeypatch.setattr(instructor_workflow, "create_review", lambda _id: after.append("review"))
     monkeypatch.setattr(essay_service, "supabase_admin", fake)
     monkeypatch.setattr(essay_service, "get_grader", lambda: MagicMock(grade_essay=AsyncMock(return_value=result)))
     for name in ("get_recurring_patterns", "get_band_trajectory", "get_sentence_structure_history"):
@@ -85,3 +92,4 @@ def test_cancelled_while_saving_still_closes_the_job(monkeypatch):
     writes = [(c["table"], c["payload"]) for c in fake.calls if c["op"] == "update"]
     assert ("writing_jobs", "completed") in [(t, p.get("status")) for t, p in writes]
     assert any("current_version" in p for _t, p in writes)
+    assert after == ["assignment", "credit", "review"]

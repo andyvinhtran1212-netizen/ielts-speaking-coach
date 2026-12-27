@@ -1417,6 +1417,59 @@ def _persist_grade(
     return bool(comp_q.execute().data or [])
 
 
+def _persist_grade_and_follow_up(
+    essay: dict, job_id: str, attempt_no: int, feedback_row: dict, result,
+    fenced_at: Optional[str],
+) -> bool:
+    """``_persist_grade``, then the steps that need a committed grade. Sync: run
+    it in one worker thread. False when another attempt took the job over."""
+    essay_id = feedback_row["essay_id"]
+    completed = _persist_grade(essay_id, job_id, attempt_no, feedback_row, result, fenced_at)
+    if fenced_at is not None and not completed:
+        logger.warning(
+            "[grade %s] job=%s lost completion fence before assignment/credit/review side effects",
+            essay_id,
+            job_id,
+        )
+        return False
+
+    # W-ASSIGN-STATUS — the linked assignment follows the essay to
+    # 'graded' (+ graded_at). Called only after every grade write above
+    # committed, so a failed pointer/job write cannot leave the assignment
+    # 'graded' over an essay that is then marked failed. Best-effort,
+    # idempotent and forward-only (WHERE status='submitted'): a re-run or a
+    # regrade of a delivered essay never moves the assignment backwards.
+    writing_assignment_status_sync.mark_assignment_graded(essay_id)
+
+    # COURSEACCESS-0055 plan 5.6: commit the credit (and deliver an
+    # ai_instant essay) only after the pointer and job writes above, so a
+    # write that fails and requeues never commits a grade that is retried.
+    _settle_writing_credit_after_grade(
+        essay_id, is_self_practice_hint=bool(essay.get("is_self_practice")),
+    )
+
+    # Sprint 2.7d.1 — Instructor tier: post-grading hook creates
+    # an instructor_reviews queue row so the admin queue page
+    # surfaces this essay for human review. Idempotent — a
+    # retried grade run will see the existing row and no-op.
+    # Failure to create the row logs but does not fail the grade
+    # — the essay still has its AI Pass 1 feedback persisted; an
+    # admin can manually create the review row if needed (or
+    # reschedule the grade so the create_review hook re-runs).
+    if result.grading_tier == GradingTier.INSTRUCTOR:
+        try:
+            from services import instructor_workflow
+            from uuid import UUID
+            instructor_workflow.create_review(UUID(essay_id))
+        except Exception:  # noqa: BLE001 — never block delivery on this
+            logger.exception(
+                "[grade %s] failed to create instructor review row "
+                "post-grading; manual create may be needed",
+                essay_id,
+            )
+    return True
+
+
 # ── Async BG grader task ─────────────────────────────────────────────
 
 async def _bg_grade_essay(
@@ -1721,56 +1774,16 @@ async def _bg_grade_essay(
                 return
             claim_started_at = persist_ts
 
-        # One thread for the whole write sequence: a cancelled task (shutdown
-        # between requests) still finishes it, never 'graded' over an open job.
+        # One thread for the grade and everything that follows it: a cancelled
+        # task (shutdown between requests) still finishes both. The sweep only
+        # looks at open jobs, so nothing would repair a step skipped after the
+        # job is closed.
         completed = await asyncio.to_thread(
-            _persist_grade, essay_id, job_id, attempt_no, feedback_row, result,
+            _persist_grade_and_follow_up, essay, job_id, attempt_no, feedback_row, result,
             persist_ts if has_claimed_row else None,
         )
-        if has_claimed_row and not completed:
-            logger.warning(
-                "[grade %s] job=%s lost completion fence before assignment/credit/review side effects",
-                essay_id,
-                job_id,
-            )
+        if not completed:
             return
-
-        # W-ASSIGN-STATUS — the linked assignment follows the essay to
-        # 'graded' (+ graded_at). Called only after every grade write above
-        # committed, so a failed pointer/job write cannot leave the assignment
-        # 'graded' over an essay that is then marked failed. Best-effort,
-        # idempotent and forward-only (WHERE status='submitted'): a re-run or a
-        # regrade of a delivered essay never moves the assignment backwards.
-        await asyncio.to_thread(lambda: writing_assignment_status_sync.mark_assignment_graded(essay_id))
-
-        # COURSEACCESS-0055 plan 5.6: commit the credit (and deliver an
-        # ai_instant essay) only after the pointer and job writes above, so a
-        # write that fails and requeues never commits a grade that is retried.
-        await asyncio.to_thread(
-            _settle_writing_credit_after_grade,
-            essay_id,
-            is_self_practice_hint=bool(essay.get("is_self_practice")),
-        )
-
-        # Sprint 2.7d.1 — Instructor tier: post-grading hook creates
-        # an instructor_reviews queue row so the admin queue page
-        # surfaces this essay for human review. Idempotent — a
-        # retried grade run will see the existing row and no-op.
-        # Failure to create the row logs but does not fail the grade
-        # — the essay still has its AI Pass 1 feedback persisted; an
-        # admin can manually create the review row if needed (or
-        # reschedule the grade so the create_review hook re-runs).
-        if result.grading_tier == GradingTier.INSTRUCTOR:
-            try:
-                from services import instructor_workflow
-                from uuid import UUID
-                await asyncio.to_thread(lambda: instructor_workflow.create_review(UUID(essay_id)))
-            except Exception:  # noqa: BLE001 — never block delivery on this
-                logger.exception(
-                    "[grade %s] failed to create instructor review row "
-                    "post-grading; manual create may be needed",
-                    essay_id,
-                )
 
         logger.info(
             "[grade %s] done band=%s tokens=%s/%s cost=%s",
