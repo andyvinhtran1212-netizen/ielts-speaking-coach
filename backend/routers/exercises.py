@@ -31,6 +31,7 @@ from services.maintenance_guard import MAINTENANCE_RESPONSES, block_new_work
 from services.d1_content_gen import GeminiBatchError, generate_d1_exercises
 from services.feature_flags import is_d1_enabled
 from services.flashcard_due import _DUE_REVIEW_PAGE, _VOCAB_ID_CHUNK
+from services.learner_write_lock import _learner_write_locks, learner_write_lock
 from services import rate_limit
 from services.srs import update_srs
 
@@ -46,7 +47,7 @@ admin_router = APIRouter(prefix="/admin/exercises", tags=["exercises-admin"])
 
 def _require_d1_enabled(user_id: str) -> None:
     if not is_d1_enabled(user_id, settings.D1_ENABLED):
-        raise HTTPException(403, "D1 exercises are not enabled for your account.")
+        raise HTTPException(403, "Tài khoản của bạn chưa mở phần bài điền từ.")
 
 
 def _bearer_token(authorization: str | None) -> str:
@@ -319,7 +320,7 @@ def _replay_attempt_or_conflict(
     same_answer = str(row.get("user_answer") or "").strip() == body.user_answer.strip()
     same_session = (row.get("session_id") or None) == (body.session_id or None)
     if row.get("exercise_id") != exercise_id or not same_answer or not same_session:
-        raise HTTPException(409, "client_attempt_id is already bound to different input.")
+        raise HTTPException(409, "Câu này đã được lưu với đáp án khác. Tải lại trang để làm tiếp.")
     return _attempt_result(row, replayed=True)
 
 
@@ -472,27 +473,10 @@ async def get_d1_exercise(
 
 # ── User: D1 attempt ──────────────────────────────────────────────────────────
 
-# Serialize D1 attempt submissions per user inside the worker thread so two
-# concurrent submits with distinct client_attempt_id values cannot both pass
-# the prior-attempt read and both apply SRS updates (matches
-# routers/auth.py::_claim_followup_lock; no migration).
-_d1_attempt_locks: dict[str, list] = {}
-_d1_attempt_locks_guard = threading.Lock()
-
-
-@contextmanager
-def _d1_attempt_lock(user_id: str):
-    with _d1_attempt_locks_guard:
-        entry = _d1_attempt_locks.setdefault(user_id, [threading.Lock(), 0])
-        entry[1] += 1
-    try:
-        with entry[0]:
-            yield
-    finally:
-        with _d1_attempt_locks_guard:
-            entry[1] -= 1
-            if not entry[1]:
-                del _d1_attempt_locks[user_id]
+# Re-export the shared per-learner lock registry from services/learner_write_lock.py
+# so D1 attempts and flashcard reviews serialize on the same user_id key (Mục 1144 · D-1480).
+_d1_attempt_locks = _learner_write_locks
+_d1_attempt_lock = learner_write_lock
 
 
 def _submit_d1_attempt_sync(
@@ -552,7 +536,7 @@ def _submit_d1_attempt_locked(
                 .execute()
             )
             if not sess.data:
-                raise HTTPException(404, "Session not found.")
+                raise HTTPException(404, "Không tìm thấy lượt làm này. Tải lại trang để bắt đầu lượt mới.")
             session_row = sess.data[0]
             row_ids = session_row.get("exercise_ids") or []
             if (
@@ -562,7 +546,7 @@ def _submit_d1_attempt_locked(
                     and session_row.get("status") == "completed"
                 )
             ):
-                raise HTTPException(409, "Session is no longer active.")
+                raise HTTPException(409, "Lượt làm này đã kết thúc. Tải lại trang để tiếp tục.")
             if exercise_id not in row_ids:
                 raise HTTPException(409, "Exercise does not belong to this session.")
             snapshot = session_row.get("exercise_snapshot")
@@ -650,7 +634,7 @@ def _submit_d1_attempt_locked(
                 raise HTTPException(500, "Could not load exercise.")
 
             if not res.data or res.data[0].get("status") != "published":
-                raise HTTPException(404, "Exercise not found.")
+                raise HTTPException(404, "Câu này không còn trong kho bài.")
 
             row = res.data[0]
             payload = row.get("content_payload") or {}
@@ -1207,7 +1191,7 @@ def _get_d1_session_sync(
 
     if not sess.data:
         # RLS hides other users' sessions; treat as not-found from the caller's view.
-        raise HTTPException(404, "Session not found.")
+        raise HTTPException(404, "Không tìm thấy lượt làm này. Tải lại trang để bắt đầu lượt mới.")
 
     try:
         attempts = (
@@ -1264,7 +1248,7 @@ def _complete_d1_session_sync(
         raise HTTPException(500, "Could not load session.")
 
     if not sess_res.data:
-        raise HTTPException(404, "Session not found.")
+        raise HTTPException(404, "Không tìm thấy lượt làm này. Tải lại trang để bắt đầu lượt mới.")
 
     session_row = sess_res.data[0]
     exercise_ids: list[str] = list(session_row.get("exercise_ids") or [])
@@ -1302,7 +1286,7 @@ def _complete_d1_session_sync(
             status_code=409,
             detail={
                 "error": "session_incomplete",
-                "message": "Every exercise must be persisted before completion.",
+                "message": "Còn câu chưa được lưu. Tải lại trang để làm nốt.",
                 "missing_exercise_ids": missing_attempt_ids,
             },
         )
@@ -1414,7 +1398,7 @@ def _complete_d1_session_sync(
                 logger.error("[exercises] complete_session update returned no row session=%s", session_id)
                 raise HTTPException(500, "Could not persist session completion.")
     elif session_row.get("status") != "completed":
-        raise HTTPException(409, "Session cannot be completed from its current state.")
+        raise HTTPException(409, "Lượt làm này đã kết thúc. Tải lại trang để tiếp tục.")
 
     return {
         "session_id":    session_id,

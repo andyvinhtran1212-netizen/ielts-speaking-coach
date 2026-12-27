@@ -699,7 +699,7 @@ def test_every_dictation_route_goes_through_the_one_gated_loader():
 @pytest.mark.parametrize("with_attempt", [False, True])
 async def test_submit_dictation_session_rejects_exam_only_without_writes(monkeypatch, with_attempt):
     """Submitting a completed dictation session for an exam_only paper must be
-    rejected with 404 (Paper not found or unavailable) and perform zero
+    rejected with 404 (Bài này hiện không mở) and perform zero
     inserts/updates, both with and without an existing in_progress attempt."""
     import types
     import uuid
@@ -825,7 +825,7 @@ async def test_submit_dictation_session_rejects_exam_only_without_writes(monkeyp
         await dictation.submit_listening_dictation_session(body, authorization="Bearer fake")
 
     assert exc_info.value.status_code == 404
-    assert exc_info.value.detail == "Paper not found or unavailable"
+    assert exc_info.value.detail == "Bài này hiện không mở."
     assert len(rpc_calls) == 1
     assert writes == []
 
