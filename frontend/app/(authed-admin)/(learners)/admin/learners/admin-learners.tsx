@@ -37,6 +37,7 @@ import {
   directoryApiQuery,
   directoryCsv,
   directoryQueryString,
+  importErrorText,
   kindText,
   lastActiveText,
   notifyHandoff,
@@ -208,7 +209,7 @@ export function AdminLearners() {
     setBusy(true); setBanner(null); setCsvErrors([]);
     try {
       const out = await importDirectoryLearners(file);
-      const errors = out.errors.map((e) => (typeof e === 'string' ? e : JSON.stringify(e)));
+      const errors = out.errors.map(importErrorText);
       setCsvErrors(errors);
       await reload(`Đã import ${out.imported} học viên${errors.length ? `; ${errors.length} dòng cần kiểm tra.` : '.'}`);
     } catch (caught) { setBanner({ kind: 'error', text: messageOf(caught) }); }

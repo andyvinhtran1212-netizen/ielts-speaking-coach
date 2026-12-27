@@ -35,8 +35,10 @@ VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 ASSIGNED_LIMIT = 5
 RESUME_LIMIT = 4
 NEW_RESULTS_LIMIT = 2
+NEW_RESULTS_SEEN_LIMIT = 2
 NEW_RESULTS_DEFAULT_WINDOW = timedelta(days=7)  # empty cursor (open question 5)
 NEW_RESULTS_SCAN = 50  # per source, oldest first after the cursor
+NEW_RESULTS_SEEN_SCAN = 10  # per source, newest first inside the 3-day VN seen window
 SEEN_FUTURE_SLACK = timedelta(minutes=1)
 SEEN_KEY_RE = re.compile(r"^(writing|speaking):[A-Za-z0-9_-]{1,64}$")
 
@@ -397,83 +399,285 @@ def _cursor(sb, user_id: str) -> Tuple[Optional[datetime], str]:
     return _parse_ts(rows[0].get("today_seen_at")), rows[0].get("today_seen_key") or ""
 
 
-def build_new_results(sb, user_id: str, now: datetime) -> Dict[str, Any]:
-    seen_at, seen_key = _cursor(sb, user_id)
-    floor = seen_at if seen_at is not None else now - NEW_RESULTS_DEFAULT_WINDOW
-    candidates: List[Tuple[datetime, str, Dict[str, Any]]] = []
+_EPOCH_UTC = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
-    student_ids = [str(r["id"]) for r in (
-        sb.table("students").select("id").eq("user_id", user_id).execute().data or [])]
-    if student_ids:
-        from services.writing_self_practice import (
-            apply_committed_essay_filter,
-            filter_committed_essays,
-            run_committed_essay_filtered,
-        )
 
-        essays = filter_committed_essays(
-            run_committed_essay_filtered(
-                lambda extra, flt: (
-                    apply_committed_essay_filter(
-                        sb.table("writing_essays")
-                        .select(f"id, task_type, delivered_at{extra}")
-                        .in_("student_id", student_ids)
-                        .eq("status", "delivered")
-                        .is_("deleted_at", "null")  # soft-deleted: its result page is a 404
-                        .is_("sitting_id", "null")
-                        .gte("delivered_at", _iso(floor)),
-                        flt,
-                    )
-                    .order("delivered_at")
-                    .limit(NEW_RESULTS_SCAN)
-                    .execute()
-                ).data or []
-            )
-        )
-        for e in essays:
-            ts = _parse_ts(e.get("delivered_at"))
+def _speaking_result_item(session_row: Dict[str, Any], ts: datetime, *, title: str, href: str) -> Dict[str, Any]:
+    key = f"speaking:{session_row['id']}"
+    return {
+        "kind": "speaking",
+        "title": title,
+        "returned_at": _iso(ts),
+        "key": key,
+        "href": href,
+    }
+
+
+def _group_speaking_new_results(
+    sb,
+    user_id: str,
+    sessions: List[Dict[str, Any]],
+) -> List[Tuple[datetime, str, Dict[str, Any]]]:
+    """Group Speaking Full Test sessions into one result row (mục 738 · D-885).
+
+    Reusable by future "seen results stay 3 days" logic:
+    - Single / ``test_part`` / legacy sessions without ``full_test_attempt_id`` stay unchanged.
+    - ``mode == 'test_full'`` with ``full_test_attempt_id`` triggers ONE sibling query
+      across ALL statuses for ``user_id`` (errors propagate -> block becomes ``degraded``).
+    - Complete 3-part chain (Parts 1, 2, 3 all ``completed`` with non-null ``overall_band``):
+      even a Part with null ``completed_at`` counts as completed and sorts BEFORE timed
+      Parts when choosing the latest Part by ``(ts is not None, ts, id)``.
+      If the 3-part link is confirmed via ``resolve_complete_full_test_p1_map``, emit ONE
+      row titled ``"Speaking Full Test"`` with the latest Part's timestamp/key and the
+      Part 1 full-test result link. If all 3 Parts lack timestamps, emit nothing.
+      If the link cannot be confirmed (missing questions or lookup failure), fall back to
+      the individual rows from ``sessions``.
+    - Incomplete or failed chain: emit no row for that attempt.
+    """
+    full_test_attempts = sorted({
+        str(s["full_test_attempt_id"])
+        for s in sessions
+        if s.get("mode") == "test_full" and s.get("full_test_attempt_id")
+    })
+    if not full_test_attempts:
+        out: List[Tuple[datetime, str, Dict[str, Any]]] = []
+        for s in sessions:
+            ts = _parse_ts(s.get("completed_at"))
             if ts is None:
                 continue
-            key = f"writing:{e['id']}"
-            candidates.append((ts, key, {
-                "kind": "writing", "title": _TASK_LABELS.get(e.get("task_type"), "Writing"),
-                "returned_at": _iso(ts), "key": key,
-                "href": f"/writing/result?{urlencode({'essay_id': str(e['id'])})}",
-            }))
+            part = s.get("part")
+            key = f"speaking:{s['id']}"
+            title = f"Speaking Part {part}" if part else "Speaking"
+            href = f"/result?{urlencode({'id': str(s['id'])})}"
+            out.append((ts, key, _speaking_result_item(s, ts, title=title, href=href)))
+        return out
 
-    sessions = (
+    from services.speaking_session_links import (
+        resolve_complete_full_test_p1_map,
+        resolve_speaking_completed_target,
+    )
+
+    # Deliberately un-caught: sibling lookup failure must mark new_results degraded.
+    siblings = (
         sb.table("sessions")
-        .select("id, part, completed_at, overall_band")
+        .select("id, part, status, mode, overall_band, completed_at, sitting_id, full_test_attempt_id")
         .eq("user_id", user_id)
-        .eq("status", "completed")
-        .not_.is_("overall_band", "null")
-        .is_("sitting_id", "null")
-        .gte("completed_at", _iso(floor))
-        .order("completed_at")
-        .limit(NEW_RESULTS_SCAN)
+        .in_("full_test_attempt_id", full_test_attempts)
         .execute()
     ).data or []
+    siblings_by_attempt: Dict[str, List[Dict[str, Any]]] = {att: [] for att in full_test_attempts}
+    for sib in siblings:
+        att = sib.get("full_test_attempt_id")
+        if att is not None and str(att) in siblings_by_attempt:
+            siblings_by_attempt[str(att)].append(dict(sib))
+
+    complete_by_attempt: Dict[str, List[Dict[str, Any]]] = {}
+    complete_rows_flat: List[Dict[str, Any]] = []
+    for att in full_test_attempts:
+        sibs = siblings_by_attempt.get(att) or []
+        parts = {s.get("part") for s in sibs}
+        if (
+            len(sibs) == 3
+            and parts == {1, 2, 3}
+            and all(
+                s.get("mode") == "test_full"
+                and s.get("status") == "completed"
+                and s.get("overall_band") is not None
+                for s in sibs
+            )
+        ):
+            complete_by_attempt[att] = sibs
+            complete_rows_flat.extend(sibs)
+
+    p1_map = (
+        resolve_complete_full_test_p1_map(sb, user_id, complete_rows_flat)
+        if complete_rows_flat
+        else {}
+    )
+
+    out = []
+    emitted_attempts: set[str] = set()
     for s in sessions:
+        if s.get("mode") == "test_full" and s.get("full_test_attempt_id"):
+            att = str(s["full_test_attempt_id"])
+            if att not in complete_by_attempt:
+                # Rule 3: incomplete or failed full-test chain emits nothing.
+                continue
+            if att in p1_map:
+                if att in emitted_attempts:
+                    continue
+                emitted_attempts.add(att)
+                sibs = complete_by_attempt[att]
+                # Empty completed_at counts as finished and sorts BEFORE timed Parts.
+                newest_row = max(
+                    sibs,
+                    key=lambda r: (
+                        _parse_ts(r.get("completed_at")) is not None,
+                        _parse_ts(r.get("completed_at")) or _EPOCH_UTC,
+                        str(r.get("id") or ""),
+                    ),
+                )
+                newest_ts = _parse_ts(newest_row.get("completed_at"))
+                if newest_ts is None:
+                    # All three Parts lack timestamps: emit nothing without error.
+                    continue
+                _p1_id, href = resolve_speaking_completed_target(newest_row, p1_map)
+                key = f"speaking:{newest_row['id']}"
+                out.append((
+                    newest_ts,
+                    key,
+                    _speaking_result_item(newest_row, newest_ts, title="Speaking Full Test", href=href),
+                ))
+                continue
+            # Rule 4: link could not be verified -> fall back to individual rows.
+
         ts = _parse_ts(s.get("completed_at"))
         if ts is None:
             continue
         key = f"speaking:{s['id']}"
         part = s.get("part")
-        candidates.append((ts, key, {
-            "kind": "speaking", "title": f"Speaking Part {part}" if part else "Speaking",
-            "returned_at": _iso(ts), "key": key,
-            "href": f"/result?{urlencode({'id': str(s['id'])})}",
-        }))
+        title = f"Speaking Part {part}" if part else "Speaking"
+        href = f"/result?{urlencode({'id': str(s['id'])})}"
+        out.append((ts, key, _speaking_result_item(s, ts, title=title, href=href)))
+    return out
 
+
+def _seen_window_floor(now: datetime) -> datetime:
+    """00:00 Vietnam time two calendar days before ``now`` (today + 2 prior days)."""
+    start_day = now.astimezone(VN_TZ).date() - timedelta(days=2)
+    return datetime(start_day.year, start_day.month, start_day.day, tzinfo=VN_TZ)
+
+
+def _fetch_writing_results(
+    sb,
+    student_ids: List[str],
+    *,
+    floor: datetime,
+    upper: Optional[datetime] = None,
+    desc: bool = False,
+    limit: int = NEW_RESULTS_SCAN,
+) -> List[Tuple[datetime, str, Dict[str, Any]]]:
+    if not student_ids:
+        return []
+    from services.writing_self_practice import (
+        apply_committed_essay_filter,
+        filter_committed_essays,
+        run_committed_essay_filtered,
+    )
+
+    def _run(extra: str, flt) -> list:
+        query = apply_committed_essay_filter(
+            sb.table("writing_essays")
+            .select(f"id, task_type, delivered_at{extra}")
+            .in_("student_id", student_ids)
+            .eq("status", "delivered")
+            .is_("deleted_at", "null")  # soft-deleted: its result page is a 404
+            .is_("sitting_id", "null")
+            .gte("delivered_at", _iso(floor)),
+            flt,
+        )
+        if upper is not None:
+            query = query.lte("delivered_at", _iso(upper))
+        return query.order("delivered_at", desc=desc).limit(limit).execute().data or []
+
+    out: List[Tuple[datetime, str, Dict[str, Any]]] = []
+    for e in filter_committed_essays(run_committed_essay_filtered(_run)):
+        ts = _parse_ts(e.get("delivered_at"))
+        if ts is None:
+            continue
+        key = f"writing:{e['id']}"
+        out.append((ts, key, {
+            "kind": "writing",
+            "title": _TASK_LABELS.get(e.get("task_type"), "Writing"),
+            "returned_at": _iso(ts),
+            "key": key,
+            "href": f"/writing/result?{urlencode({'essay_id': str(e['id'])})}",
+        }))
+    return out
+
+
+def _fetch_speaking_results(
+    sb,
+    user_id: str,
+    *,
+    floor: datetime,
+    upper: Optional[datetime] = None,
+    desc: bool = False,
+    limit: int = NEW_RESULTS_SCAN,
+) -> List[Tuple[datetime, str, Dict[str, Any]]]:
+    query = (
+        sb.table("sessions")
+        .select("id, part, completed_at, overall_band, mode, full_test_attempt_id")
+        .eq("user_id", user_id)
+        .eq("status", "completed")
+        .not_.is_("overall_band", "null")
+        .is_("sitting_id", "null")
+        .gte("completed_at", _iso(floor))
+    )
+    if upper is not None:
+        query = query.lte("completed_at", _iso(upper))
+    rows = query.order("completed_at", desc=desc).limit(limit).execute().data or []
+    return _group_speaking_new_results(sb, user_id, rows)
+
+
+def _dedupe_candidates(
+    rows: List[Tuple[datetime, str, Dict[str, Any]]],
+) -> List[Tuple[datetime, str, Dict[str, Any]]]:
+    by_key: Dict[str, Tuple[datetime, str, Dict[str, Any]]] = {}
+    for item in rows:
+        by_key.setdefault(item[1], item)
+    return list(by_key.values())
+
+
+def build_new_results(sb, user_id: str, now: datetime) -> Dict[str, Any]:
+    seen_at, seen_key = _cursor(sb, user_id)
+    floor = seen_at if seen_at is not None else now - NEW_RESULTS_DEFAULT_WINDOW
+    student_ids = [str(r["id"]) for r in (
+        sb.table("students").select("id").eq("user_id", user_id).execute().data or [])]
+
+    unseen_raw = _dedupe_candidates(
+        _fetch_writing_results(sb, student_ids, floor=floor, desc=False, limit=NEW_RESULTS_SCAN)
+        + _fetch_speaking_results(sb, user_id, floor=floor, desc=False, limit=NEW_RESULTS_SCAN)
+    )
     if seen_at is not None:
-        candidates = [c for c in candidates if (c[0], c[1]) > (seen_at, seen_key)]
-    candidates.sort(key=lambda c: (c[0], c[1]))
-    shown = candidates[:NEW_RESULTS_LIMIT]
+        unseen_candidates = [c for c in unseen_raw if (c[0], c[1]) > (seen_at, seen_key)]
+    else:
+        unseen_candidates = unseen_raw
+    unseen_candidates.sort(key=lambda c: (c[0], c[1]))
+    unseen_shown = unseen_candidates[:NEW_RESULTS_LIMIT]
+    unseen_keys = {c[1] for c in unseen_shown}
+
     cursor = None
-    if shown:
-        newest = shown[-1]
+    if unseen_shown:
+        newest = unseen_shown[-1]
         cursor = {"seen_until": _iso(newest[0]), "seen_key": newest[1]}
-    return {"new_results": [c[2] for c in reversed(shown)], "new_results_cursor": cursor}
+
+    seen_shown: List[Tuple[datetime, str, Dict[str, Any]]] = []
+    if seen_at is not None:
+        seen_floor = _seen_window_floor(now)
+        if seen_floor <= seen_at:
+            seen_raw = _dedupe_candidates(
+                _fetch_writing_results(
+                    sb, student_ids, floor=seen_floor, upper=seen_at, desc=True, limit=NEW_RESULTS_SEEN_SCAN,
+                )
+                + _fetch_speaking_results(
+                    sb, user_id, floor=seen_floor, upper=seen_at, desc=True, limit=NEW_RESULTS_SEEN_SCAN,
+                )
+                + [c for c in unseen_raw if c[0] >= seen_floor]
+            )
+            seen_candidates = [
+                c for c in seen_raw
+                if c[0] >= seen_floor and (c[0], c[1]) <= (seen_at, seen_key) and c[1] not in unseen_keys
+            ]
+            seen_candidates.sort(key=lambda c: (c[0], c[1]), reverse=True)
+            seen_shown = seen_candidates[:NEW_RESULTS_SEEN_LIMIT]
+
+    items = [
+        {**c[2], "seen": False} for c in reversed(unseen_shown)
+    ] + [
+        {**c[2], "seen": True} for c in seen_shown
+    ]
+    return {"new_results": items, "new_results_cursor": cursor}
 
 
 def validate_seen(seen_until: datetime, seen_key: str, now: datetime) -> Optional[str]:
