@@ -223,6 +223,23 @@ ALL_COMBOS = {
     "K12": dict(writing=("task1_general", None)),
     "K13": dict(listening=("full", 40), reading=("full", 40), writing=("task1_academic", "task2"), speaking=True),
 }
+# Written out by hand (item 1235: named by prompt type, a letter only when two share a type).
+# Never computed with `_writing_labels`: that is the function under test.
+EXPECTED_WRITING_LABELS = {
+    "K1": ["Task 1", "Task 2"],
+    "K2": ["Task 1", "Task 2"],
+    "K3": ["Task 1", "Task 2"],
+    "K4": ["Task 2"],
+    "K5": ["Task 2"],
+    "K6": ["Task 1A", "Task 1B"],
+    "K7": ["Task 2", "Task 1"],
+    "K8": ["Task 2"],
+    "K9": ["Task 1"],
+    "K10": [],
+    "K11": ["Task 1", "Task 2"],
+    "K12": ["Task 1"],
+    "K13": ["Task 1", "Task 2"],
+}
 CI_COMBOS = ("K1", "K4", "K6", "K8", "K10")
 CI_STUDENTS = ("full", "absent_first")
 BASE_STUDENTS = ("full", "absent_first", "blank_last_writing", "retest_flagged")
@@ -303,11 +320,7 @@ def test_combo_matrix_1258(combo_id: str, exam_mode: str, student_kind: str):
     expected_skills = [*assigned_skills, *(["speaking"] if has_speaking else [])]
     writing_cfg = parts.get("writing") or (None, None)
     expected_writing_slots = [f"task{i}" for i, tt in enumerate(writing_cfg, 1) if tt]
-    expected_labels = svc._writing_labels({
-        f"task{i}": ("task1" if tt.startswith("task1") else "task2")
-        for i, tt in enumerate(writing_cfg, 1) if tt
-    })
-    expected_w_labels = [expected_labels[slot] for slot in expected_writing_slots]
+    expected_w_labels = EXPECTED_WRITING_LABELS[combo_id]
 
     with ExitStack() as stack:
         for mod in (
@@ -475,6 +488,12 @@ def test_combo_matrix_1258(combo_id: str, exam_mode: str, student_kind: str):
         if "writing" in assigned_skills:
             r_bg = client.post(f"/admin/mock-exams/{exam_id}/writing/bulk-grade", json={"sitting_ids": [sitting_id]})
             assert r_bg.status_code in (200, 202), r_bg.text
+            # Every task the learner wrote reached the (fake) grader, and nothing else did.
+            written = [] if (student_kind == "absent_first" and exam_mode == "retake") else [tt for tt in writing_cfg if tt]
+            if student_kind == "blank_last_writing":
+                written = written[:-1]
+            assert sorted((e["task_type"], e["status"]) for e in fake.rows("writing_essays")) == sorted(
+                (tt, "graded") for tt in written)
             for essay in fake.rows("writing_essays"):
                 if essay.get("status") in ("pending", "graded"):
                     essay["status"] = "reviewed"
