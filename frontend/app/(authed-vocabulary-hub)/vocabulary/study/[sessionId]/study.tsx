@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { getBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
 import { useReviewVocabBank } from '@/lib/use-review-vocab-bank';
+import { InlineBold } from '@/components/learner/inline-bold';
 import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
 import { VocabularyAudioButton } from '@/components/vocabulary-audio-button';
 import { VocabularyAccount, VocabularyNav, useVocabularyResource, useAlive, VocabError, modeLabels, messageOf } from '@/components/vocabulary-workspace';
@@ -12,6 +13,8 @@ import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from 
 import type { components } from '@/types/api';
 type AnswerRequest = components['schemas']['StudyAnswer'];
 type TestRequest = components['schemas']['TestSubmit'];
+/** What the learner sends, before it gets its client ID. */
+type AnswerBody = Omit<AnswerRequest, 'client_id'> | Omit<TestRequest, 'client_id'>;
 type SessionStartRequest = components['schemas']['SessionStart'];
 
 type WrongEntry = {
@@ -22,6 +25,14 @@ type WrongEntry = {
   example: string | null;
   yourAnswer: string;
 };
+
+function sameAnswer(request: AnswerRequest | TestRequest, body: AnswerBody) {
+  if ('answers' in request || 'answers' in body) {
+    return 'answers' in request && 'answers' in body
+      && request.answers.length === body.answers.length && request.answers.every((answer, i) => answer === body.answers[i]);
+  }
+  return request.index === body.index && request.answer === body.answer && (request.rating ?? null) === (body.rating ?? null);
+}
 
 function collectWrongEntries(session: components['schemas']['SessionOut'] | null): WrongEntry[] {
   if (!session?.completed) return [];
@@ -49,7 +60,8 @@ export function VocabularyStudy({ sessionId }: { sessionId: string }) {
   return <VocabularyAccount>{key => <Study key={`${key}:${sessionId}`} sessionId={sessionId} account={key} />}</VocabularyAccount>;
 }
 
-function Study({ sessionId, account }: { sessionId: string; account: string }) {
+/** One study session: saved answers, the tab draft and lost acknowledgements; shared by both trees. */
+export function useVocabularyStudy(sessionId: string, account: string) {
   const router = useRouter();
   const resource = useVocabularyResource('/api/vocabulary-sets/sessions/{session_id}', `/api/vocabulary-sets/sessions/${encodeURIComponent(sessionId)}`);
   const session = resource.data;
@@ -87,11 +99,19 @@ function Study({ sessionId, account }: { sessionId: string; account: string }) {
   function input(index: number, value: string) { const next = { ...inputs, [index]: value }; setInputs(next); remember(next); }
   async function send(rating?: AnswerRequest['rating']) {
     if (!session || busy) return;
+    const body: AnswerBody = session.mode === 'test'
+      ? { answers: session.items.map((_, i) => inputs[i] || '') }
+      : { index: session.answers.length, answer: inputs[session.answers.length] || '', rating: rating || null };
+    // A request kept from before a reload is sent again only for the same answer. An edited one
+    // needs its own client ID: the server refuses a known ID with different content.
+    const kept = pending.current;
+    await post(kept && sameAnswer(kept, body) ? kept : { client_id: crypto.randomUUID(), ...body });
+  }
+  async function post(request: AnswerRequest | TestRequest) {
+    if (!session || busy) return;
     setBusy(true); setError('');
     try {
-      const request = pending.current ||= session.mode === 'test'
-        ? { client_id: crypto.randomUUID(), answers: session.items.map((_, i) => inputs[i] || '') }
-        : { client_id: crypto.randomUUID(), index: session.answers.length, answer: inputs[session.answers.length] || '', rating: rating || null };
+      pending.current = request;
       remember(inputs, request);
       const result = 'answers' in request
         ? await postBrowserJsonAt('/api/vocabulary-sets/sessions/{session_id}/submit', `/api/vocabulary-sets/sessions/${sessionId}/submit`, request)
@@ -135,7 +155,11 @@ function Study({ sessionId, account }: { sessionId: string; account: string }) {
   async function retry() {
     if (busy) return;
     if (pendingWrongReview.current) { void startWrongReview(); return; }
-    if (!refreshAfterConflict.current) { void send(); return; }
+    if (!refreshAfterConflict.current) {
+      // The kept request as it was: rebuilding it here would lose the rating of a card.
+      if (pending.current) void post(pending.current);
+      return;
+    }
     setBusy(true);
     try {
       const canonical = await getBrowserJsonAt('/api/vocabulary-sets/sessions/{session_id}', `/api/vocabulary-sets/sessions/${encodeURIComponent(sessionId)}`);
@@ -157,6 +181,18 @@ function Study({ sessionId, account }: { sessionId: string; account: string }) {
   const index = feedbackIndex ?? session?.answers.length ?? 0;
   const item = session?.items[index];
   const lock = busy || !!error;
+  const next = () => { setFeedbackIndex(null); setFlipped(false); };
+  return {
+    resource, session, flipped, setFlipped, inputs, input, busy, error, lock, send, retry, startWrongReview,
+    isCompletedSummary, wrongEntries, wrongCardIds, vocabBank, feedback, index, item, next,
+  };
+}
+
+function Study({ sessionId, account }: { sessionId: string; account: string }) {
+  const {
+    resource, session, flipped, setFlipped, inputs, input, busy, error, lock, send, retry, startWrongReview,
+    isCompletedSummary, wrongEntries, wrongCardIds, vocabBank, feedback, index, item, next,
+  } = useVocabularyStudy(sessionId, account);
   return <main className="vs-workspace"><VocabularyNav active="sets" /><div className="vs-player">
     {resource.error ? <VocabError message={resource.error} retry={resource.retry} /> : !session ? <p role="status">Đang tải phiên học…</p> : <>
       <Link href={`/vocabulary/sets/${session.set_id}`}>← Trở về bộ từ</Link><header className="vs-section"><p className="vs-eyebrow">{modeLabels[session.mode]} · bản {session.revision}</p><h1>{session.title}</h1><p className="vs-meta">Đã lưu {session.answers.length}/{session.items.length} {session.mode === 'flashcards' ? 'thẻ' : 'câu'}</p></header>
@@ -179,7 +215,7 @@ function Study({ sessionId, account }: { sessionId: string; account: string }) {
                 <strong>{entry.headword}</strong>
                 {entry.definitionVi && <p>{entry.definitionVi}</p>}
                 {session.mode !== 'flashcards' && <p className="vs-meta">Bạn trả lời: {entry.yourAnswer || '(bỏ trống)'}</p>}
-                {entry.example && <p className="vs-meta">{entry.example}</p>}
+                {entry.example && <p className="vs-meta"><InlineBold text={entry.example} /></p>}
               </div>
               <ReviewVocabSaveButton
                 bank={vocabBank}
@@ -192,7 +228,7 @@ function Study({ sessionId, account }: { sessionId: string; account: string }) {
       </> : session.mode === 'test' ? <form onSubmit={e => { e.preventDefault(); void send(); }} className="vs-panel"><h2>Trả lời các câu sau</h2><p className="vs-meta">Nhập từ tiếng Anh tương ứng. Nộp toàn bộ để nhận đáp án và kết quả.</p>{session.items.map((q, i) => <Fragment key={q.card_id}><label>{i + 1}. {q.prompt}<input {...EXAM_TEXT_INPUT_PROPS} value={inputs[i] || ''} onChange={e => input(i, e.target.value)} maxLength={200} disabled={lock} /></label><p className="lr-telex-hint" role="status">{hasVietnameseLetters(inputs[i] || '') ? TELEX_WARNING_TEXT : ''}</p></Fragment>)}<button type="submit" className="av-button-primary" disabled={lock}>{busy ? 'Đang lưu bài…' : 'Nộp bài kiểm tra'}</button></form> : item && <section aria-label={`Câu ${index + 1}`}>
         {session.mode === 'flashcards' ? <>
           <button type="button" className="vs-flip" aria-label={flipped ? 'Xem mặt từ' : 'Lật thẻ xem nghĩa'} onClick={() => setFlipped(v => !v)} disabled={lock}>
-            {flipped ? <><strong>{item.card?.gloss_vi || item.card?.definition_en || 'Chưa có nghĩa'}</strong>{item.card?.example && <span>{item.card.example}</span>}</> : <><strong>{item.card?.headword}</strong><span>{item.card?.pronunciation}</span><span className="vs-meta">Nhấn để lật thẻ</span></>}
+            {flipped ? <><strong>{item.card?.gloss_vi || item.card?.definition_en || 'Chưa có nghĩa'}</strong>{item.card?.example && <span><InlineBold text={item.card.example} /></span>}</> : <><strong>{item.card?.headword}</strong><span>{item.card?.pronunciation}</span><span className="vs-meta">Nhấn để lật thẻ</span></>}
           </button>
           <div className="vs-actions">
             <VocabularyAudioButton url={item.card?.audio_headword} say={item.card?.headword} label="Nghe phát âm từ" className="av-button">Nghe từ</VocabularyAudioButton>
@@ -200,7 +236,7 @@ function Study({ sessionId, account }: { sessionId: string; account: string }) {
           </div>
           <p className="vs-meta">Tự đánh giá để lưu lịch ôn. Đây không phải điểm kiểm tra.</p><div className="vs-actions">{SRS_RATINGS.map((rating) => <button key={rating} disabled={lock || !flipped} onClick={() => void send(rating)}>{srsRatingLabel(rating)}</button>)}</div>
         </> : <form className="vs-panel" onSubmit={e => { e.preventDefault(); void send(); }}><label>{index + 1}. {item.prompt}<input {...EXAM_TEXT_INPUT_PROPS} autoFocus value={inputs[index] || ''} onChange={e => input(index, e.target.value)} disabled={lock || !!feedback} maxLength={200} /></label><p className="lr-telex-hint" role="status">{hasVietnameseLetters(inputs[index] || '') ? TELEX_WARNING_TEXT : ''}</p>{!feedback && <button type="submit" className="av-button-primary" disabled={lock || !inputs[index]?.trim()}>{busy ? 'Đang lưu…' : 'Kiểm tra và lưu'}</button>}</form>}
-        {feedback && <div className="vs-feedback" role="status"><strong>{feedback.correct ? 'Đúng' : 'Chưa đúng'}</strong><p>Đáp án: {feedback.expected}</p><button className="av-button-primary" onClick={() => { setFeedbackIndex(null); setFlipped(false); }}>{session.completed ? 'Xem kết quả' : 'Câu tiếp theo'}</button></div>}
+        {feedback && <div className="vs-feedback" role="status"><strong>{feedback.correct ? 'Đúng' : 'Chưa đúng'}</strong><p>Đáp án: {feedback.expected}</p><button className="av-button-primary" onClick={next}>{session.completed ? 'Xem kết quả' : 'Câu tiếp theo'}</button></div>}
       </section>}
       {session.answers.length > 0 && <details className="vs-section"><summary>Các câu/thẻ đã lưu ({session.answers.length})</summary><ul className="vs-card-list">{session.answers.map(a => <li key={a.index}><div><strong>{a.index + 1}. {a.expected}</strong><p className="vs-meta">{a.rating ? `Tự đánh giá: ${srsRatingLabel(a.rating)}` : `${a.correct ? 'Đúng' : 'Chưa đúng'} · câu trả lời: ${a.answer || '(bỏ trống)'}`}</p></div></li>)}</ul></details>}
     </>}

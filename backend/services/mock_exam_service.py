@@ -35,7 +35,7 @@ import logging
 import math
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from uuid import UUID
 
@@ -159,41 +159,46 @@ def _parse_ts(value) -> Optional[datetime]:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
-def _retake_assigned_exam_ids(user_id: str) -> set:
-    """Exam ids this user is assigned to for retake AND is currently inside the
-    window for (locked out before open_from / after open_until)."""
+def _retake_assignments_by_exam(user_id: str) -> dict[str, dict]:
+    """Assignments (keyed by exam_id str) for this user that are currently
+    inside their window (locked out before open_from / after open_until)."""
     rows = supabase_admin.table("mock_exam_assignments").select(
-        "exam_id, open_from, open_until",
+        "exam_id, open_from, open_until, skills",
     ).eq("user_id", str(user_id)).execute().data or []
     now = _now()
-    out = set()
+    out: dict[str, dict] = {}
     for a in rows:
         of, ou = _parse_ts(a.get("open_from")), _parse_ts(a.get("open_until"))
         if of and now < of:
             continue
         if ou and now > ou:
             continue
-        out.add(a["exam_id"])
+        out[str(a["exam_id"])] = a
     return out
 
 
-def list_open_exams(user_id: str) -> list[dict]:
-    """Exams the student can enter right now — powers the full-test entry page
-    (card metadata only, no content). Sequential: published + live-open +
-    cohort-eligible. Retake: published + the student has an assignment inside
-    its window (no cohort / no shared is_open)."""
+def list_open_exams_context(user_id: str) -> dict:
+    """Open exams plus the single-read assignment/audience context used to
+    decide them, so callers like ``student_tests.build_assigned_exams`` do not
+    re-query ``mock_exam_assignments`` or ``mock_exam_audiences``."""
     resp = supabase_admin.table("mock_exams").select(
         "id, code, title, total_minutes, cohort_id, review_sla_days, "
         "exam_mode, is_open, active_section",
     ).eq("status", "published").execute()
-    assigned = _retake_assigned_exam_ids(user_id)
+    assignments_by_exam = _retake_assignments_by_exam(user_id)
     # FR-014 (flag on): an exam with audience rows is listed only for a
     # selected learner on its list; the others keep the gates below.
+    audience_enabled = audiences_learner_enabled()
     audience_exams: set = set()
     my_audience: dict = {}
-    if audiences_learner_enabled():
+    if audience_enabled:
         audience_exams = _exams_with_audience([e["id"] for e in (resp.data or [])])
         my_audience = _audience_rows_for_user(user_id) if audience_exams else {}
+    audience_by_exam: dict[str, dict] = {
+        exam_id: picked
+        for exam_id, rows in my_audience.items()
+        if (picked := _pick_audience(rows)) is not None
+    }
     # C3 — the student may only be seated at one exam at a time. Report WHICH
     # sitting is holding them rather than letting them press a button that will
     # only 409: the entry page can then send them back to the exam they are
@@ -210,19 +215,20 @@ def list_open_exams(user_id: str) -> list[dict]:
         # promises, to precisely the student who is mid-exam
         # (Codex review, PR #841). Only ever relaxes the gate for the one
         # person who already has a sitting on that exam.
-        is_mine = mine_exam_id is not None and str(e["id"]) == mine_exam_id
-        if str(e["id"]) in audience_exams:
-            row = _pick_audience(my_audience.get(str(e["id"]), []))
+        eid = str(e["id"])
+        is_mine = mine_exam_id is not None and eid == mine_exam_id
+        if eid in audience_exams:
+            aud_row = audience_by_exam.get(eid)
             if not is_mine:
-                if row is None:
+                if aud_row is None:
                     continue
                 if is_retake(e):
-                    if not _audience_window_open(row):
+                    if not _audience_window_open(aud_row):
                         continue
                 elif not e.get("is_open") or (e.get("active_section") or "not_started") == "done":
                     continue
         elif is_retake(e):
-            if e["id"] not in assigned and not is_mine:
+            if eid not in assignments_by_exam and not is_mine:
                 continue
         elif not is_mine:
             if not e.get("is_open"):
@@ -237,15 +243,29 @@ def list_open_exams(user_id: str) -> list[dict]:
                 continue
         row = {k: v for k, v in e.items()
                if k not in ("cohort_id", "is_open", "active_section")}
-        blocked = bool(live and str(live.get("mock_exam_id")) != str(e["id"]))
+        blocked = bool(live and str(live.get("mock_exam_id")) != eid)
         row["blocked_by_sitting_id"] = str(live["id"]) if blocked else None
         # Their own in-progress sitting on THIS exam — the entry page turns the
         # button into "tiếp tục" instead of "bắt đầu".
         row["my_sitting_id"] = (
-            str(live["id"]) if live and str(live.get("mock_exam_id")) == str(e["id"]) else None
+            str(live["id"]) if live and str(live.get("mock_exam_id")) == eid else None
         )
         out.append(row)
-    return out
+    return {
+        "open_rows": out,
+        "assignments_by_exam": assignments_by_exam,
+        "audience_enabled": audience_enabled,
+        "audience_exams": audience_exams,
+        "audience_by_exam": audience_by_exam,
+    }
+
+
+def list_open_exams(user_id: str) -> list[dict]:
+    """Exams the student can enter right now — powers the full-test entry page
+    (card metadata only, no content). Sequential: published + live-open +
+    cohort-eligible. Retake: published + the student has an assignment inside
+    its window (no cohort / no shared is_open)."""
+    return list_open_exams_context(user_id)["open_rows"]
 
 
 _BAND_SKILLS = ("listening", "reading", "writing", "speaking")
@@ -269,13 +289,26 @@ def overall_readiness(final_bands: Optional[dict]) -> dict:
     }
 
 
-def list_my_sittings(user_id: str) -> list[dict]:
-    """The caller's own mock sittings — powers the student home: what to resume
-    and which results are RELEASED. A released sitting carries its overall band +
-    released_at (from the review) so the home can show a result tile without a
-    second fetch. Voided sittings are excluded; newest first."""
+_PUBLIC_SITTING_KEYS = (
+    "sitting_id",
+    "mock_exam_id",
+    "code",
+    "title",
+    "status",
+    "released",
+    "overall",
+    "released_at",
+    "overall_min_skills",
+    "banded_skill_count",
+)
+
+
+def list_my_sittings_context(user_id: str) -> list[dict]:
+    """Caller's own mock sittings including internal fields needed by
+    ``student_tests.build_assigned_exams`` (``assigned_skills`` and
+    ``writing_not_applicable_at``). Voided sittings are excluded; newest first."""
     rows = (supabase_admin.table("mock_exam_sittings")
-            .select("id, mock_exam_id, status, created_at")
+            .select("id, mock_exam_id, status, created_at, assigned_skills, writing_not_applicable_at")
             .eq("user_id", str(user_id)).neq("status", "void")
             .order("created_at", desc=True).execute()).data or []
     if not rows:
@@ -300,17 +333,27 @@ def list_my_sittings(user_id: str) -> list[dict]:
         fb = rvw.get("final_bands") or {}
         released = r.get("status") == "released"
         out.append({
-            "sitting_id":   r["id"],
-            "mock_exam_id": r.get("mock_exam_id"),
-            "code":         ex.get("code"),
-            "title":        ex.get("title"),
-            "status":       r.get("status"),
-            "released":     released,
-            "overall":      fb.get("overall") if released else None,
-            "released_at":  rvw.get("released_at"),
+            "sitting_id":                r["id"],
+            "mock_exam_id":              r.get("mock_exam_id"),
+            "code":                      ex.get("code"),
+            "title":                     ex.get("title"),
+            "status":                    r.get("status"),
+            "assigned_skills":           r.get("assigned_skills"),
+            "writing_not_applicable_at": r.get("writing_not_applicable_at"),
+            "released":                  released,
+            "overall":                   fb.get("overall") if released else None,
+            "released_at":               rvw.get("released_at"),
             **overall_readiness(fb if released else None),
         })
     return out
+
+
+def list_my_sittings(user_id: str) -> list[dict]:
+    """The caller's own mock sittings — powers the student home: what to resume
+    and which results are RELEASED. A released sitting carries its overall band +
+    released_at (from the review) so the home can show a result tile without a
+    second fetch. Voided sittings are excluded; newest first."""
+    return [{k: r[k] for k in _PUBLIC_SITTING_KEYS} for r in list_my_sittings_context(user_id)]
 
 
 def get_published_exam(code: str) -> Optional[dict]:
@@ -430,6 +473,46 @@ def sealed_sitting_ids(sitting_ids, *, db=None) -> set[str]:
     except Exception:
         return set(ids)
     return {sid for sid in ids if sid not in unsealed}
+
+
+def load_sitting_visibility_by_id(
+    sitting_ids,
+    *,
+    db=None,
+) -> dict[str, dict]:
+    """Batch-read ``id, mock_exam_id, sealed, status`` for ``mock_exam_sittings``.
+
+    Raises on read error so callers can fail closed and report lookup failure
+    explicitly instead of returning partial counts.
+    """
+    ids = sorted({str(s).strip() for s in (sitting_ids or []) if s is not None and str(s).strip()})
+    if not ids:
+        return {}
+    client = db if db is not None else supabase_admin
+    out: dict[str, dict] = {}
+    for batch_start in range(0, len(ids), 200):
+        batch = ids[batch_start:batch_start + 200]
+        rows = (
+            client.table("mock_exam_sittings")
+            .select("id,mock_exam_id,sealed,status")
+            .in_("id", batch)
+            .execute().data
+        ) or []
+        for row in rows:
+            if isinstance(row, dict) and row.get("id") is not None:
+                out[str(row["id"])] = row
+    return out
+
+
+def is_sitting_result_visible(sitting: dict | None) -> bool:
+    """True only when a sitting row exists, has ``sealed is False``, and is not void."""
+    if not isinstance(sitting, dict):
+        return False
+    if sitting.get("sealed") is not False:
+        return False
+    if str(sitting.get("status") or "").strip().lower() == "void":
+        return False
+    return True
 
 
 _DEFAULT_IS_SEALED = is_sealed
@@ -1560,7 +1643,58 @@ def submit_writing(
     return resp.data[0] if resp.data else {**sitting, "writing_submission": submission}
 
 
-def _promote_writing_essays(sitting_id: str) -> None:
+_WRITING_PROMOTE_GRACE_SECONDS = 5 * 60
+_WRITING_PROMOTE_LOOKBACK_DAYS = 14
+_WRITING_PROMOTE_MAX_PROMOTED = 50
+
+
+def _adoptable_orphan_essay_id(
+    sitting_id: str,
+    task_type: str,
+    expected_text: str,
+    *,
+    excluded_ids: set[str],
+    older_than: Optional[datetime],
+) -> Optional[str]:
+    """Find an existing unlinked writing_essays row for (sitting_id, task_type)
+    whose text matches the current submission so crash recovery re-links instead
+    of creating a duplicate second row (Mục 856 Điều kiện 5). Any status counts:
+    an unlinked essay is already in the mock queue, so an admin may have graded
+    it, and a second row would lose that grading."""
+    rows = (
+        supabase_admin.table("writing_essays")
+        .select("id, essay_text, created_at")
+        .eq("sitting_id", str(sitting_id))
+        .eq("task_type", task_type)
+        .is_("deleted_at", "null")
+        .execute()
+    ).data or []
+    wanted_text = (expected_text or "").strip()
+    candidates: list[tuple[str, str]] = []
+    for row in rows:
+        eid = row.get("id")
+        if not eid or str(eid) in excluded_ids:
+            continue
+        if (row.get("essay_text") or "").strip() != wanted_text:
+            continue
+        created_ts = _parse_ts(row.get("created_at"))
+        if older_than is not None:
+            if created_ts is None or created_ts > older_than:
+                continue
+        sort_key = created_ts.isoformat() if created_ts is not None else ""
+        candidates.append((sort_key, str(eid)))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0])
+    return candidates[0][1]
+
+
+def _promote_writing_essays(
+    sitting_id: str,
+    *,
+    now: Optional[datetime] = None,
+    adopt_any_age: bool = False,
+) -> None:
     """Turn a submitted Writing section's raw JSON (writing_submission) into
     real writing_essays rows — the SAME rows grade.html/queue.html already
     manage — so the existing tier-pick → AI-grade → admin-review pipeline
@@ -1573,11 +1707,16 @@ def _promote_writing_essays(sitting_id: str) -> None:
     chấm" click; the server-side reaper/closed-tab path leaves them 'pending' for
     that button. The admin can also (re)grade via POST
     /admin/writing/essays/{id}/start-grading. Idempotent (skips a task whose
-    essay id is already stamped) and never raises — a promotion failure must not
+    essay id is already stamped, and adopts an unlinked orphan older than 5m
+    before creating a new row) and never raises — a promotion failure must not
     block the section from being collected."""
     try:
         sitting = get_sitting(sitting_id)
         if not sitting:
+            return
+        if sitting.get("status") in ("void", "released"):
+            return
+        if sitting.get("writing_not_applicable_at"):
             return
         submission = sitting.get("writing_submission") or {}
         if not submission:
@@ -1593,6 +1732,7 @@ def _promote_writing_essays(sitting_id: str) -> None:
             )
             return
         student_id = student_res.data[0]["id"]
+        orphan_cutoff = (now or _now()) - timedelta(seconds=_WRITING_PROMOTE_GRACE_SECONDS)
 
         from services import essay_service
         updates: dict = {}
@@ -1616,45 +1756,69 @@ def _promote_writing_essays(sitting_id: str) -> None:
             if not prompt_res.data:
                 continue
             prompt = prompt_res.data[0]
-            # only a REVIEWED extraction is trustworthy as a grading anchor —
-            # mirrors routers/writing_student.py's submit-time snapshot so mock
-            # Task 1 essays get the same verified answer key as regular ones
-            # (they have no writing_assignments row, so the grading-time
-            # fallback lookup can't find facts for them otherwise).
-            prompt_image_analysis = (
-                prompt.get("prompt_image_analysis")
-                if prompt.get("prompt_image_analysis_reviewed") else None
+            other_col = "essay_task2_id" if link_col == "essay_task1_id" else "essay_task1_id"
+            excluded_ids = {
+                str(v) for v in (sitting.get(other_col), updates.get(other_col)) if v
+            }
+            adopted_id = _adoptable_orphan_essay_id(
+                sitting_id,
+                prompt["task_type"],
+                d["text"],
+                excluded_ids=excluded_ids,
+                older_than=None if adopt_any_age else orphan_cutoff,
             )
-            row_info = essay_service.create_essay_row_only(
-                data={
-                    "student_id":            student_id,
-                    "task_type":             prompt["task_type"],
-                    "prompt_text":           prompt["prompt_text"],
-                    "prompt_image_url":      prompt.get("prompt_image_url"),
-                    "prompt_image_analysis": prompt_image_analysis,
-                    "essay_text":            d["text"],
-                    "analysis_level":        3,
-                    "status":                "pending",
-                    # Stamp the reverse link so the grading queue can filter mock
-                    # essays into their own tab (mig 148 column, mig 156 backfill).
-                    "sitting_id":            str(sitting_id),
-                },
-                # Audit convention matches regular self-submit: the STUDENT's
-                # own user_id, not the reviewing admin.
-                admin_id=str(sitting["user_id"]),
+            if adopted_id is not None:
+                essay_id = adopted_id
+                created_new = False
+            else:
+                # only a REVIEWED extraction is trustworthy as a grading anchor —
+                # mirrors routers/writing_student.py's submit-time snapshot so mock
+                # Task 1 essays get the same verified answer key as regular ones
+                # (they have no writing_assignments row, so the grading-time
+                # fallback lookup can't find facts for them otherwise).
+                prompt_image_analysis = (
+                    prompt.get("prompt_image_analysis")
+                    if prompt.get("prompt_image_analysis_reviewed") else None
+                )
+                row_info = essay_service.create_essay_row_only(
+                    data={
+                        "student_id":            student_id,
+                        "task_type":             prompt["task_type"],
+                        "prompt_text":           prompt["prompt_text"],
+                        "prompt_image_url":      prompt.get("prompt_image_url"),
+                        "prompt_image_analysis": prompt_image_analysis,
+                        "essay_text":            d["text"],
+                        "analysis_level":        3,
+                        "status":                "pending",
+                        # Stamp the reverse link so the grading queue can filter mock
+                        # essays into their own tab (mig 148 column, mig 156 backfill).
+                        "sitting_id":            str(sitting_id),
+                    },
+                    # Audit convention matches regular self-submit: the STUDENT's
+                    # own user_id, not the reviewing admin.
+                    admin_id=str(sitting["user_id"]),
+                )
+                essay_id = row_info["essay_id"]
+                created_new = True
+            linked = (
+                supabase_admin.table("mock_exam_sittings")
+                .update({link_col: essay_id})
+                .eq("id", str(sitting_id))
+                .is_(link_col, "null")
+                .neq("status", "void")
+                .execute()
             )
-            essay_id = row_info["essay_id"]
-            linked = supabase_admin.table("mock_exam_sittings").update({
-                link_col: essay_id,
-            }).eq("id", str(sitting_id)).is_(link_col, "null").execute()
             if not linked.data:
-                # A different process/submit path already linked this task (or
-                # the sitting disappeared). Never overwrite it or leave our
-                # unused pending essay in the mock grading queue. Keep the
-                # existing idempotent result; backfill re-reads the sitting.
-                supabase_admin.table("writing_essays").delete().eq(
-                    "id", str(essay_id),
-                ).execute()
+                # Re-read before deleting (Mục 856 Điều kiện 5): if the sitting
+                # actually points to this very essay (lost ACK), NEVER delete it.
+                fresh = get_sitting(sitting_id) or {}
+                if str(fresh.get(link_col) or "") == str(essay_id):
+                    updates[link_col] = essay_id
+                    continue
+                if created_new:
+                    supabase_admin.table("writing_essays").delete().eq(
+                        "id", str(essay_id),
+                    ).execute()
                 continue
             updates[link_col] = essay_id
 
@@ -1987,11 +2151,13 @@ def claim_mock_writing_grading(
 
     For each still-'pending' essay that MEETS the word minimum, atomically claim
     it (pending→grading + a job row). Returns
-      {"queued": [(essay_id, job_id)], "short": [essay_id], "skipped": [essay_id]}
+      {"queued": [(essay_id, job_id)], "short": [essay_id], "skipped": [essay_id],
+       "failed": [essay_id]}
     — `queued` pairs the CALLER must launch as request-scoped BackgroundTasks (a
     service can't own request lifecycle); `short` = below the word minimum, left
     'pending' for the admin to decide in the Mock queue tab; `skipped` = not
-    'pending' (already grading/graded) or lost the claim race.
+    'pending' (already grading/graded) or lost the claim race; `failed` = the
+    read or the claim errored, so the essay was NOT queued.
 
     `analysis_level` / `selected_model` configure the grading JOB (the word gate
     itself is fixed at the IELTS minimums). The auto-grade path uses the mock
@@ -2002,7 +2168,7 @@ def claim_mock_writing_grading(
     logged, never raised — auto-grading must not fail the student's submit."""
     from services import essay_service  # local import avoids import-order coupling
     ids = [str(e) for e in essay_ids if e]
-    result: dict = {"queued": [], "short": [], "skipped": []}
+    result: dict = {"queued": [], "short": [], "skipped": [], "failed": []}
     if not ids:
         return result
     try:
@@ -2011,6 +2177,7 @@ def claim_mock_writing_grading(
         ).in_("id", ids).execute().data or []
     except Exception:  # noqa: BLE001
         logger.exception("[mock-exam] auto-grade: essay lookup failed ids=%s", ids)
+        result["failed"] = ids
         return result
     by_id = {r["id"]: r for r in rows}
     for eid in ids:
@@ -2032,6 +2199,7 @@ def claim_mock_writing_grading(
             )
         except Exception:  # noqa: BLE001
             logger.exception("[mock-exam] auto-grade claim failed essay=%s", eid)
+            result["failed"].append(eid)
             continue
         if job:
             result["queued"].append((eid, job["job_id"]))
@@ -2262,8 +2430,20 @@ def submit_section(
         # section's own clock hitting 0 — but it's a plain authenticated API
         # call, so enforce that server-side too (a small grace absorbs
         # client/server timing skew, not enough to game "who submits first").
+        #
+        # EXCEPT while the invigilator is collecting the section. Only Writing
+        # gets past the guard above in that state, and the pause refuses its
+        # drafts, so with time left on the clock this check also refused the one
+        # request still carrying the newest text (item 568). Once the sweep has
+        # completed there is nothing left to wait for and the check applies again.
+        being_collected = (
+            exam.get("collected_section") == section
+            and exam.get("collection_sweep_completed_section") != section
+        )
         remaining = section_time_remaining_seconds(exam, section)
-        if remaining is None or remaining > _EARLY_SUBMIT_GRACE_SECONDS:
+        if not being_collected and (
+            remaining is None or remaining > _EARLY_SUBMIT_GRACE_SECONDS
+        ):
             raise SittingConflictError(
                 f"Chưa hết giờ phần {section} — không thể nộp sớm."
             )
@@ -4233,6 +4413,125 @@ def reconcile_stalled_sittings(exam_id: Optional[str] = None) -> dict:
     return {"repaired": repaired}
 
 
+def reap_unpromoted_writing_sittings(
+    *,
+    now: Optional[datetime] = None,
+    limit: int = _WRITING_PROMOTE_MAX_PROMOTED,
+) -> dict:
+    """Backstop for mock Writing submissions whose essay row was never linked
+    (Mục 856 Nhánh 4 + Điều kiện 5–7). Creates 'pending' essays only — NEVER
+    auto-grades (0 AI). Only sweeps submissions between 5m and 14d old; older
+    rows are counted and logged. Failing sittings do not consume ``limit``."""
+    current = now or _now()
+    grace_cutoff = current - timedelta(seconds=_WRITING_PROMOTE_GRACE_SECONDS)
+    lookback_cutoff = current - timedelta(days=_WRITING_PROMOTE_LOOKBACK_DAYS)
+    summary: dict = {"promoted": 0, "failed": 0, "skipped_old": 0}
+
+    try:
+        rows = _paged(
+            lambda: supabase_admin.table("mock_exam_sittings")
+            .select(
+                "id, mock_exam_id, user_id, status, assigned_skills, "
+                "writing_submitted_at, writing_not_applicable_at, "
+                "writing_submission, essay_task1_id, essay_task2_id"
+            )
+            .not_.is_("writing_submitted_at", "null")
+            .not_.in_("status", ["void", "released"])
+            # This runs every minute and the row carries the essay text: leave
+            # the fully linked sittings in the database.
+            .or_("essay_task1_id.is.null,essay_task2_id.is.null")
+            .order("id")
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("[retake-reaper] unpromoted writing lookup failed")
+        return {**summary, "read_failed": True}
+
+    def _has_text(sub: dict, task: str) -> bool:
+        return bool(((sub.get(task) or {}).get("text") or "").strip())
+
+    candidates: list[tuple[dict, list[str]]] = []
+    old_candidates: list[str] = []
+    for row in rows:
+        if row.get("status") in ("void", "released"):
+            continue
+        if row.get("writing_not_applicable_at"):
+            continue
+        assigned = row.get("assigned_skills")
+        if isinstance(assigned, list) and "writing" not in assigned:
+            continue
+        submitted_ts = _parse_ts(row.get("writing_submitted_at"))
+        if submitted_ts is None:
+            continue
+        if submitted_ts > grace_cutoff:
+            continue
+        sub = row.get("writing_submission") or {}
+        needs = [
+            task for task, col in (("task1", "essay_task1_id"), ("task2", "essay_task2_id"))
+            if _has_text(sub, task) and not row.get(col)
+        ]
+        if not needs:
+            continue
+        if submitted_ts < lookback_cutoff:
+            old_candidates.append(str(row["id"]))
+            continue
+        candidates.append((row, needs))
+
+    review_check_ids = [str(r["id"]) for r, _ in candidates] + old_candidates
+    manual_writing: set[str] = set()
+    if review_check_ids:
+        try:
+            for i in range(0, len(review_check_ids), _ID_CHUNK):
+                chunk = review_check_ids[i:i + _ID_CHUNK]
+                for rvw in _paged(
+                    lambda c=chunk: supabase_admin.table("mock_exam_reviews")
+                    .select("sitting_id, final_bands")
+                    .in_("sitting_id", c)
+                    .order("sitting_id")
+                ):
+                    fb = rvw.get("final_bands") or {}
+                    if isinstance(fb, dict) and fb.get("writing") is not None:
+                        manual_writing.add(str(rvw["sitting_id"]))
+        except Exception:  # noqa: BLE001
+            logger.exception("[retake-reaper] unpromoted writing review lookup failed")
+            return {**summary, "read_failed": True}
+
+    summary["skipped_old"] = sum(1 for sid in old_candidates if sid not in manual_writing)
+
+    if candidates:
+        failed_ids: list[str] = []
+        for row, needs in candidates:
+            if summary["promoted"] >= limit:
+                break
+            sid = str(row["id"])
+            if sid in manual_writing:
+                continue
+            _promote_writing_essays(sid, now=current, adopt_any_age=True)
+            after = get_sitting(sid) or {}
+            still_missing = [
+                task for task in needs
+                if not after.get("essay_task1_id" if task == "task1" else "essay_task2_id")
+            ]
+            if still_missing:
+                failed_ids.append(sid)
+                summary["failed"] += 1
+            else:
+                summary["promoted"] += 1
+
+        if failed_ids:
+            # Log once per sweep with sitting IDs only (no names, no essay text).
+            logger.warning(
+                "[retake-reaper] unpromoted writing could not create essays sittings=%s",
+                failed_ids,
+            )
+
+    if summary["skipped_old"]:
+        logger.info(
+            "[retake-reaper] unpromoted writing skipped_older_than_%dd=%d",
+            _WRITING_PROMOTE_LOOKBACK_DAYS, summary["skipped_old"],
+        )
+    return summary
+
+
 def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
     """Server-side backstop for retake self-timing (no invigilator). For each
     pre-review retake sitting: collect any STARTED section whose per-sitting
@@ -4245,13 +4544,23 @@ def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
     including the paths that find no retake work — this is the only timer the
     mock subsystem has, and a stranded SEQUENTIAL sitting has nothing else that
     would ever come back for it (Codex review, PR #853)."""
-    def _done(collected: int, touched: int) -> dict:
+    def _done(collected: int, touched: int, *, read_failed: bool = False) -> dict:
         reconcile_stalled_sittings()
         # ...and free the seats held by rows that will never progress, so the
         # admin console stops listing phantom "registered" students and nobody
         # is locked out of a future exam by one.
         retire_abandoned_sittings()
-        return {"collected": collected, "sittings": touched}
+        try:
+            promote_res = reap_unpromoted_writing_sittings()
+            if promote_res.get("read_failed"):
+                read_failed = True
+        except Exception:  # noqa: BLE001 — must never break existing janitors
+            logger.exception("[retake-reaper] unpromoted writing sweep failed")
+            read_failed = True
+        summary = {"collected": collected, "sittings": touched}
+        if read_failed:
+            summary["read_failed"] = True
+        return summary
 
     # Narrow at the DATABASE, not in Python. The old sweep pulled EVERY
     # registered/lrw_in_progress sitting across every exam, then did one
@@ -4266,7 +4575,7 @@ def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
         }
     except Exception:  # noqa: BLE001
         logger.exception("[retake-reaper] exam lookup failed")
-        return _done(0, 0)
+        return _done(0, 0, read_failed=True)
     if not retake_exams:
         return _done(0, 0)
 
@@ -4288,7 +4597,7 @@ def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
             ))
     except Exception:  # noqa: BLE001
         logger.exception("[retake-reaper] lookup failed")
-        return _done(0, 0)
+        return _done(0, 0, read_failed=True)
 
     # FR-014: which sittings run back to back, from one read of the audience
     # rows for the whole sweep. Unreadable: skip this sweep rather than reap a
@@ -4300,7 +4609,7 @@ def reap_expired_retake_sittings(grace_seconds: int = 30) -> dict:
             added_index = _audience_added_index({str(r["mock_exam_id"]) for r in rows})
     except AudienceUnavailableError:
         logger.exception("[retake-reaper] audience flag or lookup failed")
-        return _done(0, 0)
+        return _done(0, 0, read_failed=True)
 
     now = _now()
     # Retake has a clock per sitting, but all due papers for one exam/section
@@ -4873,19 +5182,38 @@ def admin_live_monitor(exam_id: str) -> dict:
     l_ids = [s["listening_attempt_id"] for s in sittings if s.get("listening_attempt_id")]
     r_ids = [s["reading_attempt_id"] for s in sittings if s.get("reading_attempt_id")]
     l_attempts = {}
-    if l_ids:
-        l_attempts = {r["id"]: r for r in (supabase_admin.table(
-            "listening_test_attempts").select("id, status, answers")
-            .in_("id", l_ids).execute().data or [])}
+    for i in range(0, len(l_ids), _ID_CHUNK):
+        chunk = l_ids[i:i + _ID_CHUNK]
+        for r in (supabase_admin.table("listening_test_attempts")
+                  .select("id, status, answers")
+                  .in_("id", chunk).execute().data or []):
+            l_attempts[r["id"]] = r
     r_attempts, r_answers = {}, {}
     if r_ids:
-        r_attempts = {r["id"]: r for r in (supabase_admin.table(
-            "reading_test_attempts").select("id, status")
-            .in_("id", r_ids).execute().data or [])}
-        for row in (supabase_admin.table("reading_attempt_answers")
-                    .select("attempt_id, user_answer, answered_at")
-                    .in_("attempt_id", r_ids).execute().data or []):
-            r_answers.setdefault(str(row["attempt_id"]), []).append(row)
+        for i in range(0, len(r_ids), _ID_CHUNK):
+            chunk = r_ids[i:i + _ID_CHUNK]
+            for r in (supabase_admin.table("reading_test_attempts")
+                      .select("id, status")
+                      .in_("id", chunk).execute().data or []):
+                r_attempts[r["id"]] = r
+        # 20 attempts × up to 40 answers = 800 rows per chunk (fits in one page;
+        # still drained via _paged and deduplicated by (attempt_id, q_num) since
+        # reading_attempt_answers has no `id` column).
+        seen_r_answers: set[tuple[str, object]] = set()
+        for i in range(0, len(r_ids), 20):
+            chunk = r_ids[i:i + 20]
+            for row in _paged(
+                lambda c=chunk: supabase_admin.table("reading_attempt_answers")
+                .select("attempt_id, q_num, user_answer, answered_at")
+                .in_("attempt_id", c)
+                .order("attempt_id")
+                .order("q_num")
+            ):
+                key = (str(row["attempt_id"]), row.get("q_num"))
+                if key in seen_r_answers:
+                    continue
+                seen_r_answers.add(key)
+                r_answers.setdefault(key[0], []).append(row)
 
     totals = {
         "listening": _listening_total_questions(exam.get("listening_test_id")),

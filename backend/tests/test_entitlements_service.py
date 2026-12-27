@@ -54,12 +54,41 @@ def test_entitlement_state_is_derived_from_expiry():
     assert ent.entitlement_state(_row(ONLINE, expires=None), NOW) == "active"
 
 
-def test_days_left_rounds_up_and_is_zero_at_expiry():
-    assert ent.days_left(NOW + timedelta(seconds=1), NOW) == 1
-    assert ent.days_left(NOW + timedelta(days=2, seconds=1), NOW) == 3
-    assert ent.days_left(NOW + timedelta(days=2), NOW) == 2
-    assert ent.days_left(NOW, NOW) == 0
-    assert ent.days_left(NOW - timedelta(days=3), NOW) == 0
+def _vn(day, hour, minute=0, second=0, month=11):
+    return datetime(2026, month, day, hour, minute, second, tzinfo=timezone(timedelta(hours=7))).astimezone(timezone.utc)
+
+
+@pytest.mark.parametrize("now, left", [
+    (_vn(1, 0), 30), (_vn(1, 10), 30), (_vn(1, 23, 59), 30),  # opened on 1/11, whatever the hour
+    (_vn(2, 0, 1), 29),
+    (_vn(30, 12), 1), (_vn(30, 23, 59), 1),                   # the day before the last one
+    (_vn(1, 0, 1, month=12), 1), (_vn(1, 23, 59, 58, month=12), 1),  # last day: still open, so never 0
+    (_vn(1, 23, 59, 59, month=12), 0), (_vn(2, 9, month=12), 0),
+])
+def test_days_left_of_a_30_day_course_that_ends_at_the_end_of_the_day(now, left):
+    assert ent.days_left(_vn(1, 23, 59, 59, month=12), now) == left
+
+
+def test_days_left_counts_calendar_days_for_an_expiry_in_the_middle_of_a_day():
+    expiry = _vn(20, 15)
+    assert ent.days_left(expiry, _vn(18, 9)) == 2   # 2 days and 6 hours: was 3
+    assert ent.days_left(expiry, _vn(18, 23)) == 2
+    assert ent.days_left(expiry, _vn(19, 23)) == 1
+    assert ent.days_left(expiry, _vn(20, 14, 59)) == 1
+    assert ent.days_left(expiry, expiry) == 0
+
+
+def test_days_left_changes_at_midnight_in_vietnam():
+    expiry = _vn(20, 23, 59, 59)
+    assert ent.days_left(expiry, _vn(10, 23, 59)) - ent.days_left(expiry, _vn(11, 0, 1)) == 1
+
+
+def test_days_left_of_an_expiry_at_the_end_of_time_does_not_overflow():
+    far = datetime(9999, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
+    assert ent.days_left(far, NOW) > 2_900_000
+
+
+def test_days_left_is_none_without_an_expiry():
     assert ent.days_left(None, NOW) is None
 
 

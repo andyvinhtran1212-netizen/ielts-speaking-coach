@@ -18,7 +18,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
-import time
+from time import perf_counter
 from typing import Optional
 
 from fastapi import APIRouter, Header, Request
@@ -26,7 +26,7 @@ from fastapi import APIRouter, Header, Request
 from models.admin_attention import AdminAttentionOut, InstructorAttentionOut, InstructorQueuesOut
 from routers.admin import require_admin
 from routers.instructor import _audit_impersonate
-from services import ops_thresholds, staff_attention, test_data_visibility
+from services import ops_thresholds, server_timing, staff_attention, test_data_visibility
 from services.staff_scope import resolve_staff_scope, scope_as_instructor
 
 logger = logging.getLogger(__name__)
@@ -41,28 +41,54 @@ async def _thresholds() -> Optional[dict[str, Optional[int]]]:
         return None
 
 
-async def _build(**kw) -> dict:
+async def _build(*, req_t0: Optional[float] = None, record_header: bool = False, **kw) -> dict:
     thresholds = await _thresholds()
-    timings: dict[str, int] = {}
-    started = time.perf_counter()
-    out = await asyncio.to_thread(functools.partial(staff_attention.build, thresholds=thresholds,
-                                                    timings=timings, **kw))
-    # Item 440: block names and ms only, no ids or emails.
-    logger.info("staff_attention admin=%s failed=%s total_ms=%d ms=%s", kw.get("cohort_ids") is None,
-                out["sources_failed"], round((time.perf_counter() - started) * 1000), timings)
+    block_ms: dict[str, int] = {}
+    timings = staff_attention.TimingLog(origin_ts=req_t0)
+    started = perf_counter()
+    out = await asyncio.to_thread(
+        functools.partial(
+            staff_attention.build,
+            thresholds=thresholds,
+            timings=timings,
+            block_ms=block_ms,
+            **kw,
+        )
+    )
+    metrics = timings.snapshot()
+    timing_text = " ".join(
+        f"{name}={int(value)}" if name.startswith("n_") else f"{name}={value:.2f}"
+        for name, value in sorted(metrics.items())
+    )
+    # Items 440 & 468: names and numbers only, no ids or emails.
+    logger.info(
+        "staff_attention admin=%s failed=%s total_ms=%d ms=%s %s",
+        kw.get("cohort_ids") is None,
+        out["sources_failed"],
+        round((perf_counter() - started) * 1000),
+        block_ms,
+        timing_text,
+    )
+    if record_header:
+        # Recorded on the route's async loop after to_thread returns so the
+        # request ContextVar receives every metric (worker threads lack it).
+        for name, value in sorted(metrics.items()):
+            server_timing.record_detail(name, value)
     return out
 
 
 @router.get("/admin/attention", response_model=AdminAttentionOut)
 async def admin_attention(authorization: Optional[str] = Header(default=None)):
     admin = await require_admin(authorization)
+    req_t0 = perf_counter()
     hide = await asyncio.to_thread(test_data_visibility.hide_for, email=admin.get("email"), is_admin=True)
-    return await _build(cohort_ids=None, viewer_id=None, hide_test=hide)
+    return await _build(cohort_ids=None, viewer_id=None, hide_test=hide, req_t0=req_t0, record_header=True)
 
 
 @router.get("/instructor/attention", response_model=InstructorAttentionOut)
 async def instructor_attention(request: Request, authorization: Optional[str] = Header(default=None)):
     scope = await resolve_staff_scope(authorization)
+    req_t0 = perf_counter()
     caller = scope
     as_x = request.query_params.get("as_instructor")
     if as_x and scope.is_admin:
@@ -73,7 +99,7 @@ async def instructor_attention(request: Request, authorization: Optional[str] = 
         await asyncio.to_thread(_audit_impersonate, caller.user_id, scope.user_id, request.url.path)
     hide = await asyncio.to_thread(test_data_visibility.hide_for, user_id=caller.user_id, is_admin=caller.is_admin)
     out = await _build(cohort_ids=scope.cohort_ids, viewer_id=None if scope.is_admin else scope.user_id,
-                       hide_test=hide)
+                       hide_test=hide, req_t0=req_t0, record_header=False)
     out.pop("ops_week", None)
     out["queues"] = {k: v for k, v in out["queues"].items() if k in InstructorQueuesOut.model_fields}
     return out

@@ -398,8 +398,12 @@ def _listening_patches(purpose: str, *, open_attempt: bool, blackeye: bool = Fal
     ]
 
 
-def _post_listening(client, query="standalone=true"):
-    return client.post(f"/api/listening/tests/{TEST_ID}/attempts?{query}", headers=AUTH, json={})
+def _post_listening(client, query="standalone=true", json_body=None):
+    return client.post(
+        f"/api/listening/tests/{TEST_ID}/attempts?{query}",
+        headers=AUTH,
+        json={} if json_body is None else json_body,
+    )
 
 
 def test_listening_standalone_programme_new_attempt_is_new_work(client):
@@ -428,10 +432,21 @@ def test_listening_mock_delivery_attempt_is_accepted_during_maintenance(client):
 
 def test_listening_blackeye_start_creates_only_when_no_attempt_is_open(client):
     from routers.listening import attempts
+    valid_binding = {
+        "blackeye_binding": {
+            "programme_id": "blackeye-v5-upper-listening",
+            "collection_id": "blackeye-v5-upper",
+            "source_contract": "blackeye_u1_v1",
+            "unit_id": "U1",
+            "activity_id": "U1-A01",
+            "content_revision": "rev-1",
+            "policy_revision": "pol-1",
+        }
+    }
     with _flag(True):
         _assert_maintenance(_run(_listening_patches("delivery", open_attempt=False, blackeye=True), lambda: _post_listening(client, "")))
         r = _run(_listening_patches("delivery", open_attempt=True, blackeye=True) + [
-            patch.object(attempts.blackeye, "start", _sentinel)], lambda: _post_listening(client, ""))
+            patch.object(attempts.blackeye, "start", _sentinel)], lambda: _post_listening(client, "", json_body=valid_binding))
     assert r.status_code == 418, r.text
 
 

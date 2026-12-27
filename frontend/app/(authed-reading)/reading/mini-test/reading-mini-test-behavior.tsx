@@ -5,6 +5,7 @@ import { Fragment, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { positiveReadingInt, summarizeReadingMeta } from '@/lib/reading-test-meta.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { ReadingMiniTestShell } from './page-shell';
@@ -95,7 +96,8 @@ export function ReadingMiniTestBehavior() {
   return <ReadingMiniTestLibrary accountKey={accountKey} key={accountKey || status} />;
 }
 
-function ReadingMiniTestLibrary({ accountKey }: { accountKey: string | null }) {
+/** The mini tests, lessons first; shared by both trees. */
+export function useReadingMiniTests(accountKey: string | null) {
   const [module, setModule] = useState('');
   const [retryToken, setRetryToken] = useState(0);
   const [state, setState] = useState<LoadState>({ status: 'loading' });
@@ -126,11 +128,11 @@ function ReadingMiniTestLibrary({ accountKey }: { accountKey: string | null }) {
       query.set('test_type', 'mini');
 
       try {
-        const payload = await window.api.getWith<unknown>(
+        const payload = await withDeadline(window.api.getWith<unknown>(
           `/api/reading/test?${query.toString()}`,
           undefined,
           { signal: controller.signal },
-        );
+        ));
         if (disposed) return;
         const tests = normalizeTests(payload).sort((a, b) => (a.lesson ?? 1000) - (b.lesson ?? 1000) || (a.testId.startsWith('ILR-RDG-DRL-') && b.testId.startsWith('ILR-RDG-DRL-') ? a.testId.localeCompare(b.testId) : 0));
         setState({ status: 'ready', tests, total: normalizeTotal(payload, tests.length) });
@@ -146,6 +148,11 @@ function ReadingMiniTestLibrary({ accountKey }: { accountKey: string | null }) {
     };
   }, [accountKey, module, retryToken]);
 
+  return { state, module, setModule, retry: () => setRetryToken((value) => value + 1) };
+}
+
+function ReadingMiniTestLibrary({ accountKey }: { accountKey: string | null }) {
+  const { state, module, setModule, retry } = useReadingMiniTests(accountKey);
   const shown = state.status === 'ready' ? state.tests.length : 0;
   const total = state.status === 'ready' ? state.total : null;
   const { durationLabel } = state.status === 'ready'
@@ -198,7 +205,7 @@ function ReadingMiniTestLibrary({ accountKey }: { accountKey: string | null }) {
         <div className="rv-empty" id="state-empty">Chưa có mini test nào.</div>
       ) : null}
       {state.status === 'error' ? (
-        <div className="rv-error" id="state-error" role="alert">Không tải được danh sách bài thi. Vui lòng thử lại. <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button></div>
+        <div className="rv-error" id="state-error" role="alert">Không tải được danh sách bài thi. Vui lòng thử lại. <button type="button" onClick={retry}>Thử lại</button></div>
       ) : null}
       {state.status === 'ready' && state.tests.length ? (
         <div className="rv-grid rv-grid--tests" id="rv-grid">

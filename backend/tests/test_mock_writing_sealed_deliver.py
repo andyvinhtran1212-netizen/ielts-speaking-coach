@@ -783,6 +783,7 @@ def test_list_my_essays_redacts_sealed_and_missing_sittings_in_one_batch_query(m
                 "delivered_at": "2026-12-15T11:05:00+00:00",
                 "student_first_viewed_at": None,
                 "sitting_id": None,
+                "hide_subbands": False,
                 "deleted_at": None,
             },
             {
@@ -795,6 +796,7 @@ def test_list_my_essays_redacts_sealed_and_missing_sittings_in_one_batch_query(m
                 "delivered_at": "2026-12-15T11:04:00+00:00",
                 "student_first_viewed_at": None,
                 "sitting_id": "sit-open",
+                "hide_subbands": False,
                 "deleted_at": None,
             },
             {
@@ -861,6 +863,10 @@ def test_list_my_essays_redacts_sealed_and_missing_sittings_in_one_batch_query(m
         assert by_id[redacted_id]["has_new_feedback"] is False
         assert by_id[redacted_id]["status"] == "delivered"
 
+    assert {i: e["result_sealed"] for i, e in by_id.items()} == {
+        "e-reg": False, "e-open": False, "e-sealed-1": True, "e-sealed-2": True, "e-missing-sit": True,
+    }
+
     # Exactly ONE mock_exam_sittings query for the entire list.
     sitting_calls = [c for c in db.calls if c["table"] == "mock_exam_sittings"]
     assert len(sitting_calls) == 1
@@ -889,6 +895,7 @@ def test_list_my_essays_fails_closed_on_db_error_while_preserving_regular_essays
                 "delivered_at": "2026-12-15T11:05:00+00:00",
                 "student_first_viewed_at": None,
                 "sitting_id": None,
+                "hide_subbands": False,
                 "deleted_at": None,
             },
             {
@@ -901,6 +908,7 @@ def test_list_my_essays_fails_closed_on_db_error_while_preserving_regular_essays
                 "delivered_at": "2026-12-15T11:04:00+00:00",
                 "student_first_viewed_at": None,
                 "sitting_id": "sit-open",
+                "hide_subbands": False,
                 "deleted_at": None,
             },
         ],
@@ -927,6 +935,53 @@ def test_list_my_essays_fails_closed_on_db_error_while_preserving_regular_essays
     assert by_id["e-reg"]["has_new_feedback"] is True
     assert by_id["e-mock"]["overall_band_score"] is None
     assert by_id["e-mock"]["has_new_feedback"] is False
+    assert (by_id["e-reg"]["result_sealed"], by_id["e-mock"]["result_sealed"]) == (False, True)
+
+
+@pytest.mark.parametrize("legacy_missing_sp_col", [False, True])
+@pytest.mark.parametrize(
+    ("sittings", "outage", "expected"),
+    [
+        ([{"id": "sit-1", "sealed": False}], False, True),
+        ([{"id": "sit-1", "sealed": True}], False, False),
+        ([], False, False),
+        ([{"id": "sit-1", "sealed": False}], True, False),
+    ],
+    ids=["released", "sealed", "missing_sitting", "seal_read_failed"],
+)
+def test_list_my_essays_tells_a_skipped_essay_only_after_release(
+    monkeypatch, sittings, outage, expected, legacy_missing_sp_col,
+):
+    """PROGRESS-WRITING-PENDING-STATUS-1: one boolean, never when, who or why."""
+    essay = {
+        "student_id": _STUDENT_ID, "task_type": "task2", "prompt_text": "Mock", "status": "pending",
+        "created_at": "2026-12-15T10:05:00+00:00", "sitting_id": "sit-1", "deleted_at": None,
+    }
+    db = _FakeDB({
+        "writing_essays": [
+            {**essay, "id": "e-skip", "grading_skipped_at": "2026-12-16T09:30:00+00:00",
+             "grading_skipped_by": _ADMIN_ID, "grading_skipped_reason": "too short"},
+            {**essay, "id": "e-wait", "grading_skipped_at": None},
+        ],
+        "mock_exam_sittings": sittings,
+    })
+    db.missing_self_practice_committed = legacy_missing_sp_col
+    if outage:
+        db.table_errors[("mock_exam_sittings", "select")] = RuntimeError("sittings db outage")
+    _patch_student_env(monkeypatch, db)
+
+    out = asyncio.run(writing_student.list_my_essays(student=_student_fixture()))
+    by_id = {e["id"]: e for e in out["essays"]}
+
+    assert by_id["e-skip"]["grading_skipped"] is expected
+    assert by_id["e-wait"]["grading_skipped"] is False
+    sent = str(out)
+    for secret in ("grading_skipped_", "2026-12-16", _ADMIN_ID, "too short"):
+        assert secret not in sent
+    # The fake returns whole rows: the read that answered must ask for the column.
+    selects = [c["select"] for c in db.calls if c["table"] == "writing_essays" and "prompt_text" in c["select"]]
+    assert "grading_skipped_at" in selects[-1]
+    assert "grading_skipped_by" not in selects[-1]
 
 
 @pytest.mark.parametrize("seal_mode", ["sealed_true", "missing_sitting", "db_error", "helper_boom"])

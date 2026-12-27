@@ -230,7 +230,7 @@ def _normalize(azure_response: dict) -> dict:
         })
 
         if (err and err != "None") or (acc is not None and acc < 60):
-            mispronounced.append(word_str)
+            mispronounced.append((word_str, acc))
 
     summary = _build_summary(pron_score, fluency, accuracy, completeness, mispronounced)
 
@@ -250,12 +250,24 @@ def _normalize(azure_response: dict) -> dict:
     }
 
 
+def _weakest_words(flagged: list[tuple[str, Optional[float]]], limit: int = 4) -> list[str]:
+    """Distinct words to practise, lowest score first; unscored words last."""
+    lowest: dict[str, tuple[float, str]] = {}
+    for word, score in flagged:
+        word = (word or "").strip()
+        rank = float(score) if score is not None else float("inf")
+        key = word.casefold()
+        if word and (key not in lowest or rank < lowest[key][0]):
+            lowest[key] = (rank, word)
+    return [word for _, word in sorted(lowest.values(), key=lambda item: item[0])[:limit]]
+
+
 def _build_summary(
     pron:          Optional[float],
     fluency:       Optional[float],
     accuracy:      Optional[float],
     completeness:  Optional[float],
-    mispronounced: list[str],
+    mispronounced: list[tuple[str, Optional[float]]],
 ) -> list[str]:
     lines: list[str] = []
 
@@ -272,8 +284,8 @@ def _build_summary(
     elif fluency is not None and fluency >= 80 and pron is not None and pron >= 80:
         lines.append("Tốc độ và nhịp nói khá tự nhiên — đây là điểm cộng lớn trong IELTS Speaking.")
 
-    if mispronounced:
-        sample = mispronounced[:4]
+    sample = _weakest_words(mispronounced)
+    if sample:
         joined = ", ".join(f'"{w}"' for w in sample)
         lines.append(f"Bạn nên dành thêm thời gian luyện phát âm các từ: {joined}.")
 

@@ -140,6 +140,8 @@ async def list_groups(
 def _description(group: Group) -> str:
     learners = len(group.learner_ids)
     impact = f"{group.count} lần ghi nhận, {learners} học viên bị ảnh hưởng."
+    if group.source == "grading" and group.recovered_count > 0:
+        impact += f" Trong đó {group.recovered_count} lần học viên đã làm lại được và có điểm."
     tech = group.technical
     if group.source == "errors":
         where = f" ở {tech['path']}" if tech.get("path") else ""

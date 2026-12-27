@@ -753,3 +753,198 @@ def test_dispatch_order_confirmed_without_slug_sends_without_start_link(world, m
     assert "Mở trang đơn đăng ký: https://www.averlearning.com/enroll/AVER-7K2QXM" in text
     if case == "read_fails":
         assert any("product slug read failed: RuntimeError" in rec.getMessage() for rec in caplog.records)
+
+
+# ── ORDER-MAIL-STALE-SKIP-1 (mục 467, D-531) ─────────────────────────────────
+
+
+def _needs_info_order(**overrides):
+    base = {
+        "id": ORDER_ID,
+        "status": "needs_info",
+        "pay_by": (NOW + timedelta(hours=10)).isoformat(),
+        "supplement_by": PAYLOADS["order_needs_info"]["supplement_by"],
+        "info_kind": PAYLOADS["order_needs_info"]["info_kind"],
+        "admin_message": PAYLOADS["order_needs_info"]["admin_message"],
+        "received_vnd": PAYLOADS["order_needs_info"]["received_vnd"],
+    }
+    base.update(overrides)
+    return base
+
+
+@pytest.mark.parametrize(
+    "status",
+    ["cancelled", "confirmed", "expired", "transfer_reported", "needs_info"],
+)
+def test_order_created_skipped_when_order_left_awaiting_transfer(world, status):
+    world["db"].tables["enrollment_orders"][0]["status"] = status
+    world["outbox"].append(_row("r-created-stale", template="order_created"))
+
+    summary = world["dispatch"]()
+
+    row = world["outbox"][0]
+    assert (summary.skipped, summary.sent) == (1, 0)
+    assert (row["status"], row["last_error_code"]) == ("skipped", "no_longer_applies")
+    assert world["sent"] == []
+
+
+@pytest.mark.parametrize("delta", [timedelta(0), timedelta(minutes=-5)])
+def test_order_created_skipped_when_pay_by_passed(world, delta):
+    world["db"].tables["enrollment_orders"][0]["pay_by"] = (NOW + delta).isoformat()
+    world["outbox"].append(_row("r-created-expired", template="order_created"))
+
+    summary = world["dispatch"]()
+
+    row = world["outbox"][0]
+    assert (summary.skipped, summary.sent) == (1, 0)
+    assert (row["status"], row["last_error_code"]) == ("skipped", "no_longer_applies")
+    assert world["sent"] == []
+
+
+def test_order_created_skipped_when_order_missing(world):
+    world["db"].tables["enrollment_orders"].clear()
+    world["outbox"].append(_row("r-created-missing", template="order_created"))
+
+    summary = world["dispatch"]()
+
+    row = world["outbox"][0]
+    assert (summary.skipped, summary.sent) == (1, 0)
+    assert (row["status"], row["last_error_code"]) == ("skipped", "no_longer_applies")
+    assert world["sent"] == []
+
+
+@pytest.mark.parametrize("status", ["confirmed", "transfer_reported", "cancelled", "awaiting_transfer", "expired"])
+def test_order_needs_info_skipped_when_order_not_needs_info(world, status):
+    world["db"].tables["enrollment_orders"] = [_needs_info_order(status=status)]
+    world["outbox"].append(_row("r-info-stale", template="order_needs_info", payload=dict(PAYLOADS["order_needs_info"])))
+
+    summary = world["dispatch"]()
+
+    row = world["outbox"][0]
+    assert (summary.skipped, summary.sent) == (1, 0)
+    assert (row["status"], row["last_error_code"]) == ("skipped", "no_longer_applies")
+    assert world["sent"] == []
+
+
+def test_order_needs_info_skipped_when_order_missing(world):
+    world["db"].tables["enrollment_orders"].clear()
+    world["outbox"].append(_row("r-info-missing", template="order_needs_info", payload=dict(PAYLOADS["order_needs_info"])))
+
+    summary = world["dispatch"]()
+
+    row = world["outbox"][0]
+    assert (summary.skipped, summary.sent) == (1, 0)
+    assert (row["status"], row["last_error_code"]) == ("skipped", "no_longer_applies")
+    assert world["sent"] == []
+
+
+@pytest.mark.parametrize(
+    ("field_name", "new_value"),
+    [
+        ("supplement_by", (NOW + timedelta(hours=96)).isoformat()),
+        ("admin_message", "Lời nhắn mới"),
+        ("admin_message", PAYLOADS["order_needs_info"]["admin_message"] + " "),
+        ("info_kind", "not_found"),
+        ("info_kind", "underpaid "),
+        ("received_vnd", 1600000),
+        ("received_vnd", None),
+    ],
+)
+def test_order_needs_info_superseded_sends_only_the_latest_letter(world, field_name, new_value):
+    old_payload = dict(PAYLOADS["order_needs_info"])
+    new_payload = {**old_payload, field_name: new_value}
+    world["db"].tables["enrollment_orders"] = [_needs_info_order(**{field_name: new_value})]
+    world["outbox"].extend([
+        _row("r-info-old", template="order_needs_info", payload=old_payload),
+        _row("r-info-new", template="order_needs_info", payload=new_payload),
+    ])
+
+    summary = world["dispatch"]()
+
+    by_id = {r["id"]: r for r in world["outbox"]}
+    assert (summary.skipped, summary.sent) == (1, 1)
+    assert (by_id["r-info-old"]["status"], by_id["r-info-old"]["last_error_code"]) == ("skipped", "no_longer_applies")
+    assert by_id["r-info-new"]["status"] == "sent"
+    assert [req["headers"]["idempotency-key"] for req in world["sent"]] == ["r-info-new"]
+
+
+def test_order_needs_info_sends_when_matching_different_tz_or_overdue_or_null_received(world):
+    vn_tz = timezone(timedelta(hours=7))
+    overdue_utc = NOW - timedelta(hours=2)
+    overdue_vn = overdue_utc.astimezone(vn_tz).isoformat()
+    payload = {
+        **PAYLOADS["order_needs_info"],
+        "supplement_by": overdue_utc.isoformat().replace("+00:00", "Z"),
+        "received_vnd": None,
+        "info_kind": "not_found",
+        "admin_message": "  giữ nguyên khoảng trắng  ",
+    }
+    world["db"].tables["enrollment_orders"] = [
+        _needs_info_order(
+            supplement_by=overdue_vn,
+            received_vnd=None,
+            info_kind="not_found",
+            admin_message="  giữ nguyên khoảng trắng  ",
+        ),
+    ]
+    world["outbox"].append(_row("r-info-ok", template="order_needs_info", payload=payload))
+
+    summary = world["dispatch"]()
+
+    assert (summary.sent, summary.skipped, summary.retry) == (1, 0, 0)
+    assert world["outbox"][0]["status"] == "sent"
+    assert len(world["sent"]) == 1
+
+
+def test_order_needs_info_rejects_received_vnd_null_vs_zero_and_bool(world):
+    payload_zero = {**PAYLOADS["order_needs_info"], "received_vnd": 0}
+    world["db"].tables["enrollment_orders"] = [_needs_info_order(received_vnd=None)]
+    world["outbox"].append(_row("r-info-null-zero", template="order_needs_info", payload=payload_zero))
+    assert world["dispatch"]().skipped == 1
+    assert world["outbox"][0]["last_error_code"] == "no_longer_applies"
+    assert world["sent"] == []
+
+    world["outbox"].clear()
+    payload_bool = {**PAYLOADS["order_needs_info"], "received_vnd": True}
+    world["db"].tables["enrollment_orders"] = [_needs_info_order(received_vnd=1)]
+    world["outbox"].append(_row("r-info-bool", template="order_needs_info", payload=payload_bool))
+    assert world["dispatch"]().skipped == 1
+    assert world["outbox"][0]["last_error_code"] == "no_longer_applies"
+    assert world["sent"] == []
+
+
+def test_order_created_resend_500_then_status_change_skips_second_attempt(world):
+    world["outbox"].append(_row("r-retry-skip", template="order_created"))
+    world["state"]["status"] = 500
+
+    first = world["dispatch"]()
+    assert (first.retry, first.skipped, len(world["sent"])) == (1, 0, 1)
+    assert world["outbox"][0]["status"] == "pending"
+
+    world["db"].tables["enrollment_orders"][0]["status"] = "confirmed"
+    world["outbox"][0]["next_attempt_at"] = (NOW - timedelta(seconds=1)).isoformat()
+    world["state"]["status"] = 200
+
+    second = world["dispatch"]()
+    row = world["outbox"][0]
+    assert (second.skipped, second.sent, len(world["sent"])) == (1, 0, 1)
+    assert (row["status"], row["attempts"], row["last_error_code"]) == ("skipped", 2, "no_longer_applies")
+
+
+@pytest.mark.parametrize(
+    ("template", "payload"),
+    [
+        ("order_created", BASE),
+        ("order_needs_info", PAYLOADS["order_needs_info"]),
+    ],
+)
+def test_order_state_read_error_keeps_row_pending_for_retry(world, template, payload):
+    world["db"].broken.add("enrollment_orders")
+    world["outbox"].append(_row(f"r-err-{template}", template=template, payload=dict(payload)))
+
+    summary = world["dispatch"]()
+
+    row = world["outbox"][0]
+    assert (summary.retry, summary.skipped, summary.sent) == (1, 0, 0)
+    assert row["status"] == "pending" and row["attempts"] == 1
+    assert world["sent"] == []
