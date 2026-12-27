@@ -43,6 +43,7 @@ import {
   mockSpeakingTopic,
   mockSubmitOutcome,
   mockWordCount,
+  mockWritingTasks,
   mockWritingTimeAllocation,
   normalizeIntegrity,
   normalizeMockExamState,
@@ -88,6 +89,8 @@ export interface MockState {
     readingTitle: string;
     writingTask1: Prompt | null;
     writingTask2: Prompt | null;
+    /** Slots the exam set; null or absent when the server does not say. */
+    writingTasksSet?: ReadonlyArray<'task1' | 'task2'> | null;
     speakingTopicSet: Record<string, unknown>;
     writingMinutes: number;
     reviewSlaDays: number;
@@ -394,7 +397,8 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
     const task2 = chooseWritingDraft(state.sitting.writingSubmission.task2, readLocalDraft(sittingId, 'task2'));
     return { task1, task2 };
   }, [sittingId]);
-  const [task, setTask] = useState<'task1' | 'task2'>('task1');
+  const tasks = mockWritingTasks(state);
+  const [task, setTask] = useState<'task1' | 'task2'>(tasks[0].slot);
   const [task1, setTask1] = useState(initial.task1.text);
   const [task2, setTask2] = useState(initial.task2.text);
   const [saveCue, setSaveCue] = useState<SaveCue>('idle');
@@ -608,10 +612,12 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
   const prompt = task === 'task1' ? state.exam.writingTask1 : state.exam.writingTask2;
   const value = task === 'task1' ? task1 : task2;
   const counts = { task1: mockWordCount(task1), task2: mockWordCount(task2) };
-  const guidance = MOCK_WRITING_GUIDANCE[task];
+  const current = tasks.find((item) => item.slot === task) || tasks[0];
+  const guidance = MOCK_WRITING_GUIDANCE[current.kind];
   const timeAllocation = mockWritingTimeAllocation(
     state.sectionDurationSeconds,
     state.exam.writingMinutes,
+    tasks,
   );
   const recommendedMinutes = task === 'task1'
     ? timeAllocation.task1Minutes
@@ -621,21 +627,21 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
     : `Suggested time: ${recommendedMinutes} minutes`;
   const currentCount = counts[task];
   const targetReached = currentCount >= guidance.minWords;
-  const taskVariant = task === 'task1' && prompt?.taskType === 'task1_academic' ? 'Academic'
-    : task === 'task1' && prompt?.taskType === 'task1_general' ? 'General Training' : null;
-  const taskInstruction = task === 'task2'
+  const taskVariant = prompt?.taskType === 'task1_academic' ? 'Academic'
+    : prompt?.taskType === 'task1_general' ? 'General Training' : null;
+  const taskInstruction = current.kind === 'task2'
     ? 'Present a clear position, develop your ideas and support them with relevant examples.'
     : prompt?.taskType === 'task1_academic'
       ? 'Summarise and compare the main features. Do not include personal opinions.'
       : prompt?.taskType === 'task1_general'
         ? 'Write a letter using the appropriate role, purpose and tone. Address all bullet points.'
         : 'Follow the instructions and write a complete response.';
-  const shortTasks = (['task1', 'task2'] as const).filter((name) => (
-    counts[name] < MOCK_WRITING_GUIDANCE[name].minWords
+  const shortTasks = tasks.filter(({ slot, kind }) => (
+    counts[slot] < MOCK_WRITING_GUIDANCE[kind].minWords
   ));
-  const taskStatus = (name: 'task1' | 'task2') => {
-    const count = counts[name];
-    const target = MOCK_WRITING_GUIDANCE[name].minWords;
+  const taskStatus = ({ slot, kind }: (typeof tasks)[number]) => {
+    const count = counts[slot];
+    const target = MOCK_WRITING_GUIDANCE[kind].minWords;
     if (count === 0) return 'Not started';
     if (count >= target) return 'Minimum reached';
     return `${count}/${target} words`;
@@ -646,17 +652,17 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
     <div className="me-writing">
       <div className="mw-toolbar">
         <div className="me-wtabs" role="tablist" aria-label="Select task">
-          {(['task1', 'task2'] as const).map((name, index) => (
+          {tasks.map((item) => (
             <button
-              aria-selected={task === name}
-              className={`me-tab${task === name ? ' active' : ''}`}
-              key={name}
+              aria-selected={task === item.slot}
+              className={`me-tab${task === item.slot ? ' active' : ''}`}
+              key={item.slot}
               role="tab"
               type="button"
-              onClick={() => setTask(name)}
+              onClick={() => setTask(item.slot)}
             >
-              <span className="me-tab__label">Task {index + 1}</span>
-              <span className="me-tab__status">{taskStatus(name)}</span>
+              <span className="me-tab__label">{item.label}</span>
+              <span className="me-tab__status">{taskStatus(item)}</span>
             </button>
           ))}
         </div>
@@ -687,7 +693,7 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
         <div className="mw-time-guidance">
           <strong>{formatMockTime(remaining)} remaining</strong>
           <span>
-            {shortTasks.map((name) => `Task ${name === 'task1' ? '1' : '2'} needs ${MOCK_WRITING_GUIDANCE[name].minWords - counts[name]} more words`).join(' · ')}.
+            {shortTasks.map(({ slot, kind, label }) => `${label} needs ${MOCK_WRITING_GUIDANCE[kind].minWords - counts[slot]} more words`).join(' · ')}.
              This is a word count guideline, not an assessment of writing quality.
           </span>
         </div>
@@ -695,13 +701,13 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
       <div className="mw-split" data-layout={layout} ref={splitRef} style={splitStyle}>
         <section className="mw-pane mw-pane--prompt" aria-label="Question">
           <header className="mw-prompt-head">
-            <p>WRITING TASK {task === 'task1' ? '1' : '2'}</p>
-            <h1>{prompt?.title || `Task ${task === 'task1' ? '1' : '2'}`}</h1>
+            <p>WRITING {current.label.toUpperCase()}</p>
+            <h1>{prompt?.title || current.label}</h1>
             <div className="mw-task-meta" aria-label="Task information">
               <span>At least {guidance.minWords} words</span>
               <span>{timeGuidance}</span>
               {taskVariant ? <span>{taskVariant}</span> : null}
-              {guidance.scoreWeight === 2 ? <span>Worth twice as much as Task 1</span> : null}
+              {guidance.scoreWeight === 2 && tasks.some((item) => item.kind === 'task1') ? <span>Worth twice as much as Task 1</span> : null}
             </div>
           </header>
           <aside className="mw-instructions">
@@ -709,10 +715,10 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
             <p>{taskInstruction}</p>
           </aside>
           <div className="me-prompt-text">
-            {prompt?.promptText || `(No question available for ${task === 'task1' ? 'Task 1' : 'Task 2'})`}
+            {prompt?.promptText || `(No question available for ${current.label})`}
           </div>
-          {task === 'task1' && prompt?.promptImageUrl ? <img className="me-prompt-image" src={prompt.promptImageUrl} alt="Task 1 chart or illustration" /> : null}
-          {task === 'task1' && prompt?.promptImageLookupFailed ? <p className="me-prompt-image-failed" role="alert">The Task 1 chart could not be loaded. Retrying automatically — tell your invigilator if it does not appear.</p> : null}
+          {current.kind === 'task1' && prompt?.promptImageUrl ? <img className="me-prompt-image" src={prompt.promptImageUrl} alt="Task 1 chart or illustration" /> : null}
+          {current.kind === 'task1' && prompt?.promptImageLookupFailed ? <p className="me-prompt-image-failed" role="alert">The Task 1 chart could not be loaded. Retrying automatically — tell your invigilator if it does not appear.</p> : null}
         </section>
         <div
           aria-label="Resize question and answer panels"
@@ -731,17 +737,17 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
         />
         <section className="mw-pane mw-pane--editor" aria-label="Your answer">
           <header className="mw-editor-head">
-            <div><span>YOUR ANSWER</span><strong>Task {task === 'task1' ? '1' : '2'}</strong></div>
+            <div><span>YOUR ANSWER</span><strong>{current.label}</strong></div>
             <span className={`mw-target-state${targetReached ? ' is-ready' : ''}`}>
               {targetReached ? 'Minimum word count reached' : `${guidance.minWords - currentCount} more words to reach the minimum`}
             </span>
           </header>
           <textarea
-            aria-label={`Answer for ${task === 'task1' ? 'Task 1' : 'Task 2'}`}
+            aria-label={`Answer for ${current.label}`}
             aria-describedby={`mock-writing-count-${task}`}
             autoCorrect="off"
             className="me-essay"
-            placeholder={`Write your answer for ${task === 'task1' ? 'Task 1' : 'Task 2'}…`}
+            placeholder={`Write your answer for ${current.label}…`}
             readOnly={locked}
             spellCheck={false}
             value={value}
@@ -752,7 +758,7 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
             <span>Minimum: {guidance.minWords} words</span>
           </div>
           <div
-            aria-label={`Word count progress for Task ${task === 'task1' ? '1' : '2'}`}
+            aria-label={`Word count progress for ${current.label}`}
             aria-valuemax={guidance.minWords}
             aria-valuemin={0}
             aria-valuenow={Math.min(currentCount, guidance.minWords)}

@@ -1489,6 +1489,12 @@ A submission refused with 409 now goes through one helper that keeps the words b
 | `writing-dashboard-redesign.test.mjs` "a superseded receipt is cleared…": `statusCode(err) === 409`, `helper.remove(accountId, receipt.assignmentId)`, "Bài đã được nộp ở một tab khác" in `writing-behavior.tsx` | "when both replies were lost, reloading the page still shows the new text", "opening the assignment again keeps the unanswered text too" |
 | `writing-archived-draft-readonly.test.mjs` "a 409 cohort_archived from a race…": order of the two catch branches and no `WritingSubmitReceipt?.remove` in the first | "an archive found when opening keeps the receipt and shows its text", "an archived class: the server sentence, the receipt stays…" |
 
+## SPEAKING-PART-RESULT-RACE-1 (D-1332, item 1030) — the unfinished-session line is checked by behaviour
+
+| Existing check | Disposition |
+|---|---|
+| `frontend/tests/speaking-session-result-native-route.test.mjs`: source contains "trạng thái canonical là completed" | Retired: the copy changed on purpose. `frontend/tests/react/session-result-settle.test.tsx` renders both trees and checks that an open session shows the warning and no band |
+
 ## Listening audio reload position — 2026-12-22 (LIS-AUDIO-RETRY-KEEP-POSITION-1 / D-515)
 
 Reloading failed audio takes the position from the last place reached, not from a tag that failed before its metadata. Per `TESTPOLICY-0057`, the four source regexes that pinned the old position lines were retired and replaced by executed checks:
@@ -1497,6 +1503,14 @@ Reloading failed audio takes the position from the last place reached, not from 
 |---|---|
 | `const mediaOffset = Number(audioRef.current?.currentTime)` and `Math.max(0, mediaOffset)` | "returns to 600 s after one reload that failed before its metadata", "returns to the resumed position when the first load of a resumed attempt fails", "keeps 600 s when a loaded tag falls back to 0 on the error" |
 | `params.sittingId \|\| !Number.isFinite(mediaOffset)` and `await resolveAudioOffset(attempt!, refreshed)` | "keeps following the exam clock in a mock sitting": the reload seeks to the new `MockHook.sectionElapsedSeconds` value |
+
+## Listening analytics average caption — 2026-12-23 (STATS-COPY-TRUTH-1 / D-737)
+
+The caption under "Đúng trung bình" now says what the number counts. The source regex that pinned the old words was retired and replaced by an executed check:
+
+| Retired source check (`listening-analytics-next-behavior.test.mjs`, "weights score by submitted count…") | Replacement (`frontend/tests/react/listening-w5b-behavior.test.tsx`, renders `ListeningAnalyticsBehavior`) |
+|---|---|
+| ``trong ${summary.scoredCount} bài đã nộp`` | "renders 4 canonical modes, weighted score/completion…": scored counts 2 and 1 give "trong 3 đề, tính lượt nộp đầu của mỗi đề trong khoảng đang xem" |
 
 ## Listening read routes off event loop — 2026-12-23 (LISTENING-ROOM-OFFLOOP-1 PR 2 / mục 708 · D-834)
 
@@ -1606,6 +1620,14 @@ The recording opens a Part only when it reaches that Part's cue, so the effect n
 |---|---|
 | `frontend/tests/listening-test-native-controller.test.mjs` "keeps the current question synchronized when an audio cue advances the Part" | "opens Part 2 at its cue; going back to Part 1 holds until the cue of Part 3": after the cue the paper shows Part 2 and question 2 is the current one, in the old player and in the exam room |
 
+## Mục 859 (D-1093), part E: a flashcard count that was not read is not "0 thẻ"
+
+The stack cards print the count through one label, so `null` reads "Chưa đọc được số thẻ". Per `TESTPOLICY-0057`, two source regexes were retired:
+
+| Retired source check | Replacement (`frontend/tests/react/read-fails-859-e.test.tsx`, mounts the module) |
+|---|---|
+| `frontend/tests/vocab-module-loader.test.mjs`: the `<p class="lede">${s.card_count} thẻ</p>` line in `autoCard()` and in `manualCard()` | "legacy flashcards.js does not show empty state when auto:all_vocab card_count is null": the four cards show "Chưa đọc được số thẻ", "5 thẻ", "7 thẻ", "Chưa đọc được số thẻ" |
+
 ## Admin writing / mock review save off event loop — 2026-12-24 (mục 816 / D-1035 / `ADMIN-WRITING-OFFLOOP-1`)
 
 `admin_mock_reviews.py` now runs the mock speaking assessment save off the event loop (`asyncio.to_thread`), so the old thread assertion that pinned the save onto the event loop thread was inverted to verify it runs on a worker thread. The release-wins-with-409 race check and ping responsiveness remain enforced.
@@ -1621,7 +1643,6 @@ Instructor regrade now restores the essay's previous status (and count) when ins
 | Retired assertion | Replacement (`backend/tests/test_core_writing_regrade_observation.py`) |
 |---|---|
 | `elif stage == "job_error" and route == "admin_regrade":` (instructor regrade fell into the stuck-`grading` `else` branch) | `elif stage == "job_error" and route != "start":` (both admin and instructor regrade restore `old_status` with zero `writing_jobs` rows) |
-
 ## Writing timed-start question — 2026-12-24 (mục 766 / D-951)
 
 `openSubmitModal` now asks before a timed assignment starts, then calls `openAssignmentEditor`, which holds the unchanged opening code. No check was dropped:
@@ -1650,6 +1671,17 @@ The gate of `review_reading_test_attempt` moved, unchanged, into `_require_readi
 |---|---|
 | `backend/tests/test_admin_exam_preview.py::test_the_builders_authorise_nothing_themselves`: `"_fetch_attempt_owned" in rd and "is_sealed" in rd` (the Reading half; the Listening half was retired with D-178) | `backend/tests/test_reading_review_recheck.py::test_the_review_keeps_its_own_gate_and_its_admin_bypass` asserts 403 other user, 409 confidence pending, 403 sealed mock, 409 not submitted, and the admin bypass; `test_same_gate_as_the_review_for_admins_too` asserts the same gate without the bypass on recheck |
 
+## V2-OPEN-FAIL-SILENT-1 (D-1351, item 1047) — /home and /speaking load `toast.js`
+
+Two source checks counted the scripts of these layouts. Per `TESTPOLICY-0057` they were retired for these two layouts:
+
+| Retired source check | Replacement |
+|---|---|
+| `frontend/tests/route-script-client-navigation.test.mjs`: the `(authed-home)` and `(authed-speaking)` rows, with the rule for Chart.js | `frontend/tests/react/learner-route-scripts.test.tsx` renders both layouts and checks every script with its strategy, and that no plain `<script>` is used |
+| `frontend/tests/speaking-behavior-hooks.test.mjs` "script riêng của route dùng Next Script để chạy sau client navigation" | the same test |
+
+`frontend/tooling/verify-skill-program-v2-flow.mjs` opens both pages by their own address and reads the message in the browser.
+
 ## LEARNER-ERR-LANG-1 (D-1196, mục 910 đợt 2) — Flashcard review conflict check moved to route call
 
 | Retired source check | Replacement (calls the route) |
@@ -1662,6 +1694,15 @@ The gate of `review_reading_test_attempt` moved, unchanged, into `_require_readi
 | Existing check | Disposition |
 |---|---|
 | `backend/tests/test_listening_overview.py`: `({"exercise_type": "mcq", "segments": [], "payload": {"questions": [1]}}, True)` | Intentionally flipped to `False`, with added cases for exam-shaped MCQ (`False`), valid standalone MCQ (`True`), and `/browse` returning `available_modes: []` with `practice_test_id` for an openable parent test |
+
+## ADMIN-LEARNER-ARCHIVE-UI-1 (D-1424, item 1093) — learner record dialogs checked by behaviour
+
+The edit, archive and restore dialogs of `/admin/students` moved to `frontend/components/admin/student-record-dialogs.tsx`, shared with the learner profile. Per `TESTPOLICY-0057`, the source checks that read the directory's text for them were retired. Locking the login account together with the archive now needs a reason.
+
+| Retired source check | Replacement (renders the pages) |
+|---|---|
+| `frontend/tests/admin-students-next-behavior.test.mjs`: "archive confirms, keeps the row on error and reloads canonical state", and the two wording checks of "archive confirm never claims essays are erased" (the deleted-panel check stays) | `frontend/tests/react/admin-students-archive-1093.test.tsx` |
+| `frontend/tests/admin-confirm-danger.test.mjs`: the two `archiveDraft` checks of "archive student is gated by its own dialog" (the no-`confirm()` check stays) | `frontend/tests/react/admin-students-archive-1093.test.tsx`; the same dialogs on the profile in `frontend/tests/react/admin-learner-record-1093.test.tsx` |
 
 ## Content with answer keys leaves the public repository — 2026-12-23 (item 718)
 
@@ -1714,3 +1755,9 @@ Fixtures captured from live papers now hold invented words in the same structure
 |---|---|
 | `backend/tests/test_listening_source_editorial.py` over the real revision file | Same checks, with an invented revision bound to the fixture by the same digest |
 | `backend/tests/test_mock_remaining_content_repairs.py` wording of the authored solution steps | Same file: the solution keeps its paragraph, excerpt, steps and trap analysis |
+
+The admin Reading preview reads its rows off the event loop (items 819 and 820), so the source regex over that route no longer matches.
+
+| Retired check | Replacement |
+|---|---|
+| `frontend/tests/sprint-20-15-admin-reading-mgmt.test.mjs` "admin GET /tests/{test_id} returns answer keys (NOT stripped)" (source regex over the selected columns) | `backend/tests/test_reading_admin_mgmt.py::test_admin_preview_returns_test_with_answer_keys`: calls the route with a fake that returns only the selected columns, and checks both the answer and the explanation |

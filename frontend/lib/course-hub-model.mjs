@@ -2,6 +2,8 @@
 // Pure functions over `GET /api/student/course` and the COURSELESSON-0064
 // lessons response; the component only draws what these return.
 
+import { formatRenewalStart } from './account-model.mjs';
+
 const DEGRADABLE = new Set(['online', 'other_products', 'class', 'assigned_open']);
 const LESSON_STATES = { done: 'Đã xong', current: 'Đang học', next: 'Tiếp theo', todo: 'Chưa làm' };
 
@@ -26,13 +28,18 @@ function onlineRow(raw) {
   return {
     code,
     slug: text(raw.product_slug),
+    // Every product of this course the learner holds; an older backend sends one.
+    slugs: [...list(raw.product_slugs), raw.product_slug].map(text).filter(Boolean),
     title: text(raw.title) || code,
     expired: raw.state === 'expired',
+    startsAt: text(raw.starts_at),
     daysLeft: raw.state === 'active' ? int(raw.days_left) : null,
     canRenew: raw.can_renew === true,
     renewOrderCode: text(raw.renew_order_code),
     progress: done !== null && total !== null && total > 0 ? { done, total } : null,
     creditsLeft: int(raw.credits_left),
+    nextStartsAt: text(raw.next_starts_at),
+    nextCredits: int(raw.next_credits),
   };
 }
 
@@ -90,7 +97,7 @@ export function mergeCourse(shown, fresh) {
     merged.degraded.delete(part);
   }
   // A catalogue sent while the owned courses could not be read still lists them.
-  merged.others = merged.others.filter(({ slug }) => !merged.online.some((row) => row.slug === slug));
+  merged.others = merged.others.filter(({ slug }) => !merged.online.some((row) => row.slugs.includes(slug)));
   return merged;
 }
 
@@ -118,14 +125,36 @@ export function assignedCardLabel(count) {
   return count > 0 ? `Bài được giao (${count})` : 'Bài được giao';
 }
 
-/** One meta line of an online row (FR-031, FR-037). */
-export function onlineMeta(row) {
+/** True when an online course row only has a term starting in the future. */
+export function isFutureOnlineRow(row, nowMs = Date.now()) {
+  if (!row || row.expired || !row.startsAt) return false;
+  const ms = Date.parse(row.startsAt);
+  return Number.isFinite(ms) && ms > nowMs;
+}
+
+/** One meta line of an online row (FR-031, FR-037, COURSE-RENEWED-TWO-ROWS-1). */
+export function onlineMeta(row, nowMs = Date.now()) {
+  if (isFutureOnlineRow(row, nowMs)) {
+    const start = formatRenewalStart(row.startsAt);
+    return start ? `Mở từ ${start.short}` : 'Chưa mở';
+  }
   const parts = [];
   if (row.expired) parts.push('Đã hết hạn');
   else if (row.daysLeft !== null) parts.push(`còn ${row.daysLeft} ngày`);
   if (row.progress) parts.push(`${row.progress.done}/${row.progress.total} bài`);
   if (row.creditsLeft !== null) parts.push(`Còn ${row.creditsLeft} lượt chấm AI`);
   return parts.join(' · ');
+}
+
+/** Secondary line when a running course already has a registered next term. */
+export function onlineNextTermLine(row, nowMs = Date.now()) {
+  if (!row || row.expired || isFutureOnlineRow(row, nowMs) || !row.nextStartsAt) return null;
+  const start = formatRenewalStart(row.nextStartsAt);
+  if (!start) return null;
+  if (Number.isInteger(row.nextCredits) && row.nextCredits > 0) {
+    return `Đã đăng ký kỳ sau, từ ${start.short}: thêm ${row.nextCredits} lượt chấm AI.`;
+  }
+  return `Đã đăng ký kỳ sau, từ ${start.short}.`;
 }
 
 /** "Lớp A"; a name that already starts with "Lớp" is kept as it is. */
@@ -147,7 +176,7 @@ export const LESSONS_HASH = '#bai-hoc';
 
 /**
  * The course whose lessons are listed (FR-034): `?course=` when it names a
- * course on the page, else `?product=` matching `course.online[].slug`, else the
+ * course on the page, else `?product=` matching one of `course.online[].slugs`, else the
  * server's choice, else the first online course, else a granted course.
  */
 export function selectedCourse(course, requested, requestedProduct = null) {
@@ -155,7 +184,7 @@ export function selectedCourse(course, requested, requestedProduct = null) {
     ...course.granted.map((row) => row.code)];
   if (requested && codes.includes(requested)) return requested;
   if (requestedProduct) {
-    const match = course.online.find((row) => row.slug === requestedProduct);
+    const match = course.online.find((row) => row.slugs.includes(requestedProduct));
     if (match) return match.code;
   }
   if (course.selected && codes.includes(course.selected)) return course.selected;

@@ -175,7 +175,8 @@ describe('bài nghe', () => {
     failures.f1 = [http(status)];
     openForm(false);
     const alert = await screen.findByRole('alert');
-    expect(alert.querySelector('p')!.textContent).toBe(CLIENT_ERROR_COPY);
+    // 1126: a lost session says so; the other refusals share one sentence.
+    expect(alert.querySelector('p')!.textContent).toBe(status === 401 ? 'Phiên đăng nhập đã hết hạn. Đăng nhập lại để mở bài.' : CLIENT_ERROR_COPY);
     expect(within(alert).queryByRole('button')).toBeNull();
     expect(within(alert).getByRole('link', { name: 'Về trang Luyện nghe' })).toBeTruthy();
   });

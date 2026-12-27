@@ -15709,6 +15709,8 @@ export interface components {
             assigned_users?: components["schemas"]["AccessCodeAssignedUser"][];
             /** Cohort Name */
             cohort_name?: string | null;
+            /** Cohort Lookup Failed */
+            cohort_lookup_failed?: boolean | null;
             /** Association Lookup Failed */
             association_lookup_failed?: boolean | null;
         };
@@ -15721,7 +15723,7 @@ export interface components {
         /** AccessCodeQuota */
         AccessCodeQuota: {
             /** Used */
-            used: number;
+            used?: number | null;
             /** Limit */
             limit?: number | null;
             /** Remaining */
@@ -16212,6 +16214,8 @@ export interface components {
             cancel_note?: string | null;
             /** Cancelled At */
             cancelled_at?: string | null;
+            /** Entitlement Starts At */
+            entitlement_starts_at?: string | null;
             /** Entitlement Expires At */
             entitlement_expires_at?: string | null;
             /** Credits Granted */
@@ -16333,6 +16337,12 @@ export interface components {
             test_id?: string | null;
             /** Task Type */
             task_type?: string | null;
+            /** Test Type */
+            test_type?: string | null;
+            /** Passage Count */
+            passage_count?: number | null;
+            /** Total Questions */
+            total_questions?: number | null;
             /** Is Public */
             is_public?: boolean | null;
         };
@@ -18131,6 +18141,11 @@ export interface components {
             suspended: boolean;
             /** Permissions */
             permissions: string[];
+            /**
+             * Permissions Unavailable
+             * @default false
+             */
+            permissions_unavailable: boolean;
             /** Onboarding Completed */
             onboarding_completed: boolean;
             /** Target Band */
@@ -18199,11 +18214,16 @@ export interface components {
         /** AuthProfileStats */
         AuthProfileStats: {
             /** Total Sessions */
-            total_sessions: number;
+            total_sessions: number | null;
             /** Avg Band */
             avg_band: number | null;
             /** Joined At */
             joined_at: string | null;
+            /**
+             * Stats Unavailable
+             * @default false
+             */
+            stats_unavailable: boolean;
         };
         /** AuthProfileUpdateResponse */
         AuthProfileUpdateResponse: {
@@ -19471,6 +19491,8 @@ export interface components {
             course_code: string;
             /** Product Slug */
             product_slug?: string | null;
+            /** Product Slugs */
+            product_slugs?: string[];
             /** Title */
             title: string;
             /**
@@ -19480,6 +19502,8 @@ export interface components {
             state: "active" | "expired";
             /** Days Left */
             days_left?: number | null;
+            /** Starts At */
+            starts_at?: string | null;
             /** Expires At */
             expires_at?: string | null;
             /**
@@ -19492,6 +19516,10 @@ export interface components {
             progress?: components["schemas"]["CourseProgress"] | null;
             /** Credits Left */
             credits_left?: number | null;
+            /** Next Starts At */
+            next_starts_at?: string | null;
+            /** Next Credits */
+            next_credits?: number | null;
         };
         /** CourseOtherProduct */
         CourseOtherProduct: {
@@ -21075,7 +21103,7 @@ export interface components {
             /** Submitted At */
             submitted_at: string;
             /** State */
-            state?: ("submitted" | "grading" | "reviewing" | "released") | null;
+            state?: ("submitted" | "grading" | "reviewing" | "released" | "failed") | null;
             /** Band */
             band?: number | null;
             /** Correct */
@@ -22724,6 +22752,8 @@ export interface components {
             sources_failed: string[];
             /** Student Id */
             student_id?: string | null;
+            /** Student Archived At */
+            student_archived_at?: string | null;
             account?: components["schemas"]["LearnerAccount"] | null;
         };
         /** LearnerDirectory */
@@ -24448,6 +24478,16 @@ export interface components {
             feedback: components["schemas"]["MyEssayFeedbackOut"] | null;
             /** Instructor Note */
             instructor_note: string | null;
+            /**
+             * Feedback Unavailable
+             * @default false
+             */
+            feedback_unavailable: boolean;
+            /**
+             * Instructor Note Unavailable
+             * @default false
+             */
+            instructor_note_unavailable: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -27556,6 +27596,8 @@ export interface components {
              * @default false
              */
             pending: boolean;
+            /** State */
+            state?: ("failed" | "not_graded") | null;
         };
         /** SkillHubResumeItem */
         SkillHubResumeItem: {
@@ -55699,7 +55741,7 @@ export interface operations {
     exam_picker_page_admin_mock_exams_picker_get: {
         parameters: {
             query: {
-                kind: "reading" | "listening" | "writing-task1" | "writing-task2";
+                kind: "reading" | "listening" | "writing" | "writing-task1" | "writing-task2";
                 q?: string;
                 limit?: number;
                 offset?: number;

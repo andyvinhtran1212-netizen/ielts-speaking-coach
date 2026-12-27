@@ -102,9 +102,12 @@ async function loadReport(tab: string, range: number, signal: AbortSignal): Prom
         : out.partial ? 'Thiếu một phần dữ liệu: số có dấu ≥ là tối thiểu, ngày không có dữ liệu để trống, không tính bằng 0.' : null,
       missing: [
         { id: 'referrers', title: 'Hình 4 · Nguồn truy cập', reason: 'bộ đếm chưa lưu trang giới thiệu.' },
-        { id: 'funnel', title: 'Từ trang khoá tới mở khoá', reason: 'cần đơn đăng ký khoá online, chưa có trên hệ thống.' },
+        { id: 'funnel', title: 'Từ trang khoá tới mở khoá', reason: 'chưa nối lượt xem trang khoá với đơn đăng ký. Phễu từ lúc tạo đơn xem ở Đơn đăng ký.' },
       ],
-      links: links([['Lưu lượng theo trang', '/admin/foot-traffic']]),
+      links: links([
+        ['Lưu lượng theo trang', '/admin/foot-traffic'],
+        ['Đơn đăng ký', '/admin/enrollments'],
+      ]),
     };
   }
   if (tab === 'chi-phi-ai') {
