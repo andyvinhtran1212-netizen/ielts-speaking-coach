@@ -219,7 +219,7 @@ def enforce_flashcard_rate_limit(user_id: str, daily_limit: int) -> None:
             status_code=429,
             detail={
                 "error": "rate_limit_exceeded",
-                "message": f"Daily limit of {daily_limit} flashcard reviews reached.",
+                "message": "Bạn đã dùng hết lượt ôn hôm nay. Lượt mới có từ 0 giờ.",
                 "exercise_type": "FLASHCARD",
                 "limit": daily_limit,
                 "used": used,
