@@ -166,16 +166,17 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
         )
         if table in today._RESUME_HAS_SITTING_ID:
             q = q.is_("sitting_id", "null")
-        fetch_limit = RESUME_LIMIT * 3 if kind != "speaking" else RESUME_LIMIT
+        # Fetch extra candidates before dropping expired/unpublished attempts (#433, 710)
+        # or collapsing multi-part Full Test Speaking attempts (mục 843).
+        fetch_limit = RESUME_LIMIT * 3
         rows = (
             q.order("started_at", desc=True)
             .limit(fetch_limit)
             .execute()
         ).data or []
         if kind == "speaking":
-            for r in rows:
-                part = r.get("part")
-                items.append(_resume_row(kind, f"Speaking Part {part}" if part else "Speaking", r,
+            for title, r in today._group_speaking_resume_rows(sb, user_id, rows, now):
+                items.append(_resume_row(kind, title, r,
                                          today._launch("speaking", session_id=str(r["id"]))))
             continue
         test_ids = sorted({str(r["test_id"]) for r in rows if r.get("test_id")})
@@ -562,7 +563,7 @@ def _speaking_history(sb, user_id: str) -> List[Dict[str, Any]]:
                       if ready else _result(pending=not failed))
             out.append({
                 "submitted_at": max((p.get("completed_at") or "" for p in parts), default=None) or None,
-                "title": "Speaking Full test", "kind": "Full test", "source": "ai_instant",
+                "title": "Speaking Full Test", "kind": "Full test", "source": "ai_instant",
                 "result": result,
                 "href": (f"/full-test-result?{urlencode({'session_id': str(part1['id'])})}"
                          if part1 else None),

@@ -393,7 +393,7 @@ def _list_my_essays_sync(student_id: str) -> tuple[list[dict], bool]:
                 "id, task_type, prompt_text, status, "
                 "created_at, delivered_at, student_first_viewed_at, "
                 "is_flagged, flag_reasons, sitting_id, hide_subbands, "
-                "self_practice_committed"
+                "grading_skipped_at, self_practice_committed"
             )
             .eq("student_id", student_id)
             .is_("deleted_at", "null")          # hide soft-deleted essays
@@ -408,7 +408,8 @@ def _list_my_essays_sync(student_id: str) -> tuple[list[dict], bool]:
                     .select(
                         "id, task_type, prompt_text, status, "
                         "created_at, delivered_at, student_first_viewed_at, "
-                        "is_flagged, flag_reasons, sitting_id, hide_subbands"
+                        "is_flagged, flag_reasons, sitting_id, hide_subbands, "
+                        "grading_skipped_at"
                     )
                     .eq("student_id", student_id)
                     .is_("deleted_at", "null")          # hide soft-deleted essays
@@ -523,6 +524,9 @@ def _list_my_essays_sync(student_id: str) -> tuple[list[dict], bool]:
             # The mock sitting, only once its results are public: the learner
             # opens the mock result sheet from it.
             "mock_sitting_id":    None if is_row_sealed else _sitting_ref(e.get("sitting_id")),
+            # The admin decided not to grade this essay. False while sealed: the
+            # learner must not learn of that decision before the release.
+            "grading_skipped":    bool(e.get("grading_skipped_at")) and not is_row_sealed,
             # R2b — "Mới" badge: delivered + the student hasn't opened/exported it yet (suppressed while sealed).
             "has_new_feedback":   (
                 False

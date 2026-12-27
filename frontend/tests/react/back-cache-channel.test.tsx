@@ -47,8 +47,12 @@ beforeEach(() => {
   reload = vi.fn(() => { hiddenAtReload = hidden(); });
   vi.stubGlobal('location', { href: 'http://localhost/home', protocol: 'http:', reload });
   vi.stubGlobal('BroadcastChannel', FakeChannel);
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => (new URL(String(input)).pathname === '/auth/v1/logout'
-    ? new Response(null, { status: 204 }) : Response.json({ id: 'A', aud: 'authenticated' }))));
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (new URL(String(input)).pathname === '/auth/v1/logout') return new Response(null, { status: 204 });
+    // `/user` answers for the token it was sent.
+    const token = new Headers(init?.headers).get('Authorization')?.split('.')[1];
+    return Response.json({ id: token ? JSON.parse(atob(token)).sub : null, aud: 'authenticated' });
+  }));
   delete (window as any).__AVER_SUPABASE_CLIENT__;
   (window as any).__AVER_RUNTIME_CONFIG__ = { supabaseUrl: 'https://proj.supabase.co', supabaseAnonKey: 'anon-key' };
   vi.resetModules();
@@ -156,6 +160,31 @@ it('the first account that signs in later is the one compared', async () => {
   expect(reload).not.toHaveBeenCalled();
   leave();
   store('B');
+  comeBack();
+  expect(reload).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['heard from another tab', async () => { fromOtherTab('SIGNED_IN', session('B')); }],
+  ['signed in on the page', async (client: SupabaseClient) => { expect((await client.auth.setSession(session('B'))).error).toBeNull(); }],
+])('A, then B on the page (%s), then A again elsewhere: reloads, as the page still shows B', async (_, change) => {
+  const { client, heard } = await page('A');
+  store('B');
+  await change(client);
+  await settle();
+  expect(heard).toContain('SIGNED_IN:B');
+  leave();
+  store('A');
+  comeBack();
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(hiddenAtReload).toBe(true);
+});
+
+it('a page that has held two accounts is never kept, even for the last one', async () => {
+  await page('A');
+  store('B');
+  fromOtherTab('SIGNED_IN', session('B'));
+  leave();
   comeBack();
   expect(reload).toHaveBeenCalledTimes(1);
 });

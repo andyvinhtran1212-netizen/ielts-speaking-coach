@@ -12,6 +12,7 @@ import { clearForeignLocalCopies } from '../lib/exam-room/local-copy.mjs';
 import { clearForeignLearnerV2Hints, clearLearnerV2Hints } from '../lib/auth/learner-v2-hint.mjs';
 import { clearUnsentGrammarAnswers } from '../lib/grammar-lesson-unsent.mjs';
 import { clearGrammarDrafts } from '../lib/auth/sign-out-state.mjs';
+import { startErrorMessage } from '../lib/class-start-error.mjs';
 
 const HEADER = 'X-Core-Operation-ID';
 const files = {
@@ -209,7 +210,7 @@ test('actual Writing submit forwards its existing receipt unchanged across lost 
       clearLocalDraft() {}, settleSubmittedLocalDraft() {}, draftStorage: () => null,
       reconcileSubmission: async () => null, statusCode: () => 0, isDefinitiveSubmitRejection: () => false,
       closeModal: () => { closed++; ms.assignmentId = null; }, loadAssignments: async () => {}, loadEssays: async () => {},
-      window: { WritingSubmitReceipt: { begin: () => receipt, normalizeAck: () => ({ isFlagged: false }), remove: () => { removed++; } },
+      window: { WritingSubmitReceipt: { read: () => receipt, begin: () => receipt, normalizeAck: () => ({ isFlagged: false }), remove: () => { removed++; } },
         api: { postWith: async (...args) => {
           calls.push(args); if (calls.length === 1) throw Error('lost reply'); return { accepted: true };
         } } },
@@ -232,6 +233,7 @@ for (const file of ['reading', 'listening']) {
       resumeAvailable: false, setPhase() {}, setError() {}, setExpiredError: value => { expiredError = value; }, stopSampleCheck() {}, coreOperationRequest: h.request,
       queryWithClassItem: (path, item) => `${path}?class_item=${item}`,
       withQuery: (path, entries) => path + '?' + new URLSearchParams(entries),
+      startErrorMessage,
       READING_RENDERER_AFFINITY_PROTOCOL: { renderer_affinity_protocol: 'claim-v1' },
       passwordHeaders: () => ({ 'X-Reading-Password': 'test-only-password' }),
       window: { api: { postWith: async (...args) => { calls.push(args); throw Error('lost reply'); } } },

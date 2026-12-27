@@ -73,6 +73,28 @@ describe('LearnerFrame', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it('two readers mounting together send one /auth/me', async () => {
+    const session = { access_token: 'tok-1', user: { id: 'A', email: 'bao@example.com' } };
+    (window as any).getSupabase = () => ({ auth: {
+      getSession: async () => ({ data: { session } }),
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+    } });
+    render(<AuthProvider><LearnerFrame><Probe /></LearnerFrame><LearnerFrame><Probe /></LearnerFrame></AuthProvider>);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(calls).toEqual(['/auth/me']);
+    expect(screen.getAllByText('ready:Trần Quốc Bảo')).toHaveLength(2);
+  });
+
+  it('after a failed read, a profile another reader gets later is used', async () => {
+    reply = { status: 500, body: null };
+    await mount();
+    expect(screen.getByText('error:-')).toBeTruthy();
+    await act(async () => {
+      await sharedAuthMe('tok-1', async () => new Response(JSON.stringify(me({})), { status: 200 }));
+    });
+    expect(screen.getByText('ready:Trần Quốc Bảo')).toBeTruthy();
+  });
+
   it('reads /auth/me once, names the learner and hands the profile to the page', async () => {
     await mount();
     expect(calls).toEqual(['/auth/me']);
