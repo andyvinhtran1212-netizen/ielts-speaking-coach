@@ -100,6 +100,12 @@ In `506eacdd6`, `frontend/tests/login-signout-touch-target.test.mjs` was deleted
 | `Đăng xuất stays a text-style secondary action` (`background: none`, `border: 0`, `text-decoration: underline`) | Same script, check `Đăng xuất là nút chữ gạch chân, không nền, không viền`: `getComputedStyle` of the live button. |
 | `no other rule overrides the sign-out target size` (no other selector containing `lx-dialog-signout` sets size properties) | Both checks above read the rendered button after every rule applied, so an override that shrinks or restyles it fails them. |
 
+## Mục 1226 (D-1595) — Trả bài tự luận lớp mở lượt mới N+1 — 2026-12-27
+
+| Test file | Changed invariant | Covered by |
+|---|---|---|
+| `backend/tests/test_return_student_work.py` | Replaced old assertions requiring `subs[0]["class_assignment_item_id"] is None` (detach old submission), `on_conflict="class_assignment_item_id"`, and mixed quiz+writing score preservation (`clear_score=False`). | `test_return_student_work.py`: old submission remains attached at `attempt_no = N`, fake table enforces Postgres unique key `class_assignment_item_id,attempt_no` (migration 230), mixed/unreadable/timed/pending assignments are refused with HTTP `409`, `returned_attempt_no = N` filters reconciliation/analytics/student-work reads, `single_attempt` reopens as `continue`, and regrading attempt `N` does not overwrite the reopened item's score. |
+
 ## Mục 653 + 656 — Speaking create_session behavioral guard tests — 2026-12-23
 
 | Test file | Retired check | Covered by |
@@ -1659,6 +1665,11 @@ The gate of `review_reading_test_attempt` moved, unchanged, into `_require_readi
 |---|---|
 | `backend/tests/test_admin_exam_preview.py::test_the_builders_authorise_nothing_themselves`: `"_fetch_attempt_owned" in rd and "is_sealed" in rd` (the Reading half; the Listening half was retired with D-178) | `backend/tests/test_reading_review_recheck.py::test_the_review_keeps_its_own_gate_and_its_admin_bypass` asserts 403 other user, 409 confidence pending, 403 sealed mock, 409 not submitted, and the admin bypass; `test_same_gate_as_the_review_for_admins_too` asserts the same gate without the bypass on recheck |
 
+## LEARNER-ERR-LANG-1 (D-1196, mục 910 đợt 2) — Flashcard review conflict check moved to route call
+
+| Retired source check | Replacement (calls the route) |
+|---|---|
+| `backend/tests/test_flashcard_review_idempotency.py:20` source lookup for `'raise HTTPException(409, "client_review_id is already bound'` | `test_existing_receipt_bypasses_limit_and_input_drift_conflicts` calls `submit_review` with the same `client_review_id` and different rating, asserting HTTP `409`, the Vietnamese detail, and that `enforce_flashcard_rate_limit` is not called |
 ## LIS-BROWSE-MCQ-DEAD-LINK-1 (D-1205, item 931 A4) — MCQ readiness uses `_validate_mcq_payload`
 
 `_exercise_is_ready` (`backend/routers/listening/student_fulltest.py`) previously accepted any non-empty `payload.questions` list for `mcq`, advertising dead "Trắc nghiệm" links for exam-shaped questions (`q_num`/`prompt`) that fail the standalone MCQ player. It now reuses `_validate_mcq_payload`:
