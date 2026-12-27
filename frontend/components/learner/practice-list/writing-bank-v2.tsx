@@ -124,13 +124,14 @@ export function WritingBankV2({ accountId }: { accountId: string }) {
     else query.update({ prompt: null, page });
   };
 
+  const bankOff = state.status === 'ready' && !state.data.enabled;
   let body;
   if (state.status === 'loading') {
     body = <ListLoading title="Đang tải kho đề Writing" />;
   } else if (state.status === 'error') {
     body = <ListError title="Chưa tải được kho đề." onRetry={retry} />;
   } else if (!state.data.enabled) {
-    body = <PageState kind="empty" title="Kho đề chưa mở" body="Kho đề Writing hiện chưa được bật." />;
+    body = <PageState kind="empty" title="Kho đề chưa mở" body="Bạn vẫn làm bài được giao và xem bài đã nộp như bình thường." action={<Button href="/writing/dashboard">Về trang Writing</Button>} />;
   } else if (!state.data.prompts.length) {
     body = <PageState kind="empty" title="Chưa có đề nào" body="Đề mới sẽ hiện ở đây khi được phát hành." />;
   } else {
@@ -257,7 +258,7 @@ export function WritingBankV2({ accountId }: { accountId: string }) {
   return (
     <PracticeListFrame
       title="Đề Writing"
-      lede="Đề Task 1 và Task 2, mỗi đề một tiêu đề ngắn tiếng Anh. Nộp để AI chấm theo bốn tiêu chí."
+      lede={`Đề Task 1 và Task 2, mỗi đề một tiêu đề ngắn tiếng Anh.${bankOff ? '' : ' Nộp để AI chấm theo bốn tiêu chí.'}`}
       parents={PARENTS}
       links={[{ label: 'Bài viết của tôi', href: `${BANK_PATH}?tab=essays` }]}
     >

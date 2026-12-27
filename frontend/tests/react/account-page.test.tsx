@@ -128,6 +128,37 @@ describe('/account', () => {
     expect(screen.getByText('Chưa có lượt nào được cộng hay dùng.')).toBeTruthy();
   });
 
+  const zero = { total: 0, by_kind: { online: 0, class: 0 } };
+  const membership = course({ course_code: null, title: 'Lớp sáng', kind: null, source: 'class_membership', can_renew: false, credits: null });
+  const oldCode = course({ course_code: null, title: null, kind: null, source: 'legacy_access_code', can_renew: false, credits: null });
+  const spent = course({ credits: { balance: 0, usable_from: null, usable_until: null, carry_balance: 0, carry_expires_at: null } });
+  const { kind: _kind, ...noKind } = membership;
+  it.each([
+    ['class membership only', [membership], null],
+    ['old code only', [oldCode], null],
+    ['membership and old code', [membership, oldCode], null],
+    ['a buyer with 10 left', [course({})], '10 lượt', { total: 10, by_kind: { online: 10, class: 0 } }],
+    ['a buyer who used everything', [spent], '0 lượt'],
+    ['a buyer whose course ended, still in a class', [{ ...spent, state: 'expired' }, membership], '0 lượt'],
+    ['a revoked online course, still in a class', [{ ...spent, state: 'revoked' }, membership], '0 lượt'],
+    ['class and online', [course({}), membership], '11 lượt', { total: 11, by_kind: { online: 11, class: 0 } }],
+    ['a class course with a product and 0 left', [{ ...spent, kind: 'class', source: 'access_code' }], '0 lượt'],
+    ['no course and no class', [], '0 lượt'],
+    ['a row without the kind field', [noKind], '0 lượt'],
+  ] as [string, object[], string | null, object?][])('item 1177: %s', async (_name, items, shown, credits = zero) => {
+    state.courses = coursesPayload({ items, credits });
+    state.credits = [{ balance: 0, items: [], next_cursor: null }];
+    await mount();
+    const block = screen.queryByRole('region', { name: 'Lượt chấm AI còn lại' });
+    if (shown === null) {
+      expect(block).toBeNull();
+      expect(document.body.textContent).not.toMatch(/\b0 lượt/);
+    } else {
+      expect(block?.textContent).toContain(`còn lại${shown}`);
+    }
+    expect(screen.getByRole('region', { name: 'Lịch sử lượt' })).toBeTruthy();
+  });
+
   it('a class course says "Mã do admin cấp" and never offers "Đăng ký lại", even with can_renew', async () => {
     state.courses = coursesPayload({ items: [course({ kind: 'class', title: 'Lớp IELTS tối 2-4-6', can_renew: true })] });
     state.credits = [{ balance: 6, items: [], next_cursor: null }];

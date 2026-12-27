@@ -342,6 +342,51 @@ it.each(['', 'course=NOPE'])('a class learner with granted courses and "%s" stil
   expect(screen.queryByRole('region', { name: 'Khoá của lớp' })).toBeNull();
 });
 
+// COURSE-TAB-BOUNCE-1 (mục 1029): the card "Các khoá và bài học" opens the page.
+const NO_COURSE = 'Lớp của bạn chưa có khoá nào để xem ở đây. Bài giáo viên giao nằm ở thẻ Bài được giao.';
+
+it('?view=all: a class learner stays, sees the class, one sentence for no course, and the shortcuts', async () => {
+  search.value = 'view=all';
+  mount(payload({ has_class: true, class: { ...KLASS, repractice: [] }, repractice: [] }));
+  const group = await screen.findByRole('region', { name: 'Khoá của lớp' });
+  expect(within(group).getByText('Lớp 7.0')).toBeTruthy();
+  expect(within(group).getByText(NO_COURSE)).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Khoá online của bạn' }).getAttribute('aria-expanded')).toBe('false');
+  expect(screen.getByRole('link', { name: /Từ vựng của bạn/ }).getAttribute('href')).toBe('/vocabulary/hub');
+  expect(screen.getByRole('link', { name: 'Các khoá và bài học' }).getAttribute('href')).toBe('/course?view=all');
+  expect(docReplace).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+});
+
+it('?view=all with granted courses: they are listed; picking one gives an address that survives a reload', async () => {
+  search.value = 'view=all';
+  const body = payload({ has_class: true, class: KLASS, repractice: [RP, RP2] });
+  mount(body);
+  const group = await screen.findByRole('region', { name: 'Khoá của lớp' });
+  expect(within(group).queryByText(NO_COURSE)).toBeNull();
+  fireEvent.click(within(group).getByRole('button', { name: 'Xem bài học: Luyện lại 7.0' }));
+  expect(replace).toHaveBeenCalledWith('/course?course=RP2', { scroll: false });
+  cleanup();
+  search.value = 'course=RP2';
+  mount(body);
+  await screen.findByRole('region', { name: 'Khoá của lớp' });
+  expect(docReplace).not.toHaveBeenCalled();
+});
+
+it('?view=all: grants that could not be read say so, never "no course"', async () => {
+  search.value = 'view=all';
+  mount(payload({ has_class: true, class: { ...KLASS, repractice: [] }, repractice: [], degraded: ['online'] }));
+  const group = await screen.findByRole('region', { name: 'Khoá của lớp' });
+  expect(within(group).getByText('Chưa tải được danh sách khoá.')).toBeTruthy();
+  expect(within(group).queryByText(NO_COURSE)).toBeNull();
+});
+
+it.each(['view=x', 'view='])('?%s is no reason to stay (FR-035)', async (query) => {
+  search.value = query;
+  mount(payload({ has_class: true, class: KLASS, repractice: [RP, RP2] }));
+  await waitFor(() => expect(docReplace).toHaveBeenCalledWith('/course/assigned'));
+});
+
 it('picking another granted course changes the lessons without loading the page again', async () => {
   search.value = 'course=RP2';
   const body = payload({ has_class: true, class: KLASS, repractice: [RP, RP2] });

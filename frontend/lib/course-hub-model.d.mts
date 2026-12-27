@@ -26,7 +26,8 @@ export type CourseLessons = {
 };
 
 export function normalizeCourse(value: unknown): CourseHub | null;
-export function shouldRedirectToAssigned(course: CourseHub, requested?: string | null): boolean;
+export const COURSES_TAB_HREF: string;
+export function shouldRedirectToAssigned(course: CourseHub, requested?: string | null, view?: string | null): boolean;
 export function assignedCardLabel(count: number): string;
 export function isFutureOnlineRow(row: CourseOnlineRow, nowMs?: number): boolean;
 export function onlineMeta(row: CourseOnlineRow, nowMs?: number): string;

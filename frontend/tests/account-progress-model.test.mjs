@@ -53,6 +53,26 @@ describe('account model', () => {
     assert.equal(c.total, 3);
   });
 
+  test('noCreditSource: only when the total is 0 and every row says kind null and credits null (item 1177)', () => {
+    const member = item({ kind: null, credits: null });
+    const of = (items, total = 0) => {
+      const c = normalizeMyCourses({ items, credits: { total } });
+      assert.equal(c.total, total); // The Progress and Library pages read the same total.
+      return c.noCreditSource;
+    };
+    assert.equal(of([member, member]), true);
+    assert.equal(of([member], 3), false);
+    assert.equal(of([]), false);
+    assert.equal(of([member, item({ credits: { balance: 0 } })]), false);
+    assert.equal(of([member, item({ state: 'revoked', credits: { balance: 0 } })]), false);
+    assert.equal(of([item({ kind: null })]), false);
+    const { kind: _kind, ...noKind } = member;
+    const { credits: _credits, ...noCredits } = member;
+    assert.equal(of([noKind]), false);
+    assert.equal(of([noCredits]), false);
+    assert.equal(normalizeMyCourses({ items: [member], credits: {} }).noCreditSource, false);
+  });
+
   test('normalizeCourse trims titles and falls back cleanly for blank legacy_access_code and generic courses', () => {
     const c = normalizeMyCourses({
       items: [

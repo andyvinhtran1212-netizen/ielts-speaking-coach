@@ -498,7 +498,7 @@ function AccountContent({ email }: { email: string | null }) {
             )}
           </section>
 
-          {phase.courses && phase.courses.total !== null ? (
+          {phase.courses && phase.courses.total !== null && !phase.courses.noCreditSource ? (
             <section className={styles.section} aria-labelledby="luot-cham">
               <h2 id="luot-cham" className={styles.sectionTitle}>Lượt chấm AI còn lại</h2>
               <p className={styles.total}>

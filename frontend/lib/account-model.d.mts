@@ -24,6 +24,8 @@ export type MyCourses = {
   online: MyCourse[];
   classes: MyCourse[];
   total: number | null;
+  /** Total 0 with no course that ever carried credits: print no balance. */
+  noCreditSource: boolean;
   byKind: { online: number | null; class: number | null };
   bySkill?: { writing: number; speaking: number } | null;
   contentVisibleUntil: string | null;

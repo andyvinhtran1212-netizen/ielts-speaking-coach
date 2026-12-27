@@ -230,11 +230,35 @@ it('a failed bank can be retried; a closed or empty bank says so', async () => {
   replies['/api/writing/prompt-bank'] = { enabled: true, prompts: PROMPTS };
   fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
   await table();
-  for (const [reply, title] of [[{ enabled: false, prompts: [] }, 'Kho đề chưa mở'], [{ enabled: true, prompts: [] }, 'Chưa có đề nào']] as const) {
+  for (const [reply, title, wayBack] of [
+    [{ enabled: false, prompts: [] }, 'Kho đề chưa mở', '/writing/dashboard'],
+    [{ enabled: true, prompts: [] }, 'Chưa có đề nào', undefined],
+  ] as const) {
     cleanup();
     replies['/api/writing/prompt-bank'] = reply;
     open('?tab=prompt-bank');
     expect(await screen.findByText(title)).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Về trang Writing' })?.getAttribute('href')).toBe(wayBack);
+  }
+});
+
+it('item 1176: a closed bank does not promise marking; loading, failed and open keep the line', async () => {
+  const promise = () => screen.queryByText(/Nộp để AI chấm theo bốn tiêu chí\./) !== null;
+  const intro = () => screen.queryByText(/Đề Task 1 và Task 2, mỗi đề một tiêu đề ngắn tiếng Anh\./) !== null;
+  open('?tab=prompt-bank');
+  expect(await screen.findByText('Đang tải kho đề Writing')).toBeTruthy();
+  expect(promise()).toBe(true);
+  await table();
+  expect(promise()).toBe(true);
+  for (const [reply, title, promised] of [
+    [new Error('down'), 'Chưa tải được kho đề.', true],
+    [{ enabled: false, prompts: [] }, 'Kho đề chưa mở', false],
+  ] as const) {
+    cleanup();
+    replies['/api/writing/prompt-bank'] = reply;
+    open('?tab=prompt-bank');
+    expect(await screen.findByText(title)).toBeTruthy();
+    expect([intro(), promise()]).toEqual([true, promised]);
   }
 });
 

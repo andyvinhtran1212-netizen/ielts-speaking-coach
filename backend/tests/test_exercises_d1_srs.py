@@ -4,13 +4,14 @@ Three contracts under test:
 
   1. **First attempt wires SRS.** A correct first attempt upserts
      flashcard_reviews with rating='good'; a wrong first attempt
-     upserts with rating='again' AND the gated demotion floor (7).
-     Sprint 10.3.1-hotfix flipped the wrong-path rating from 'hard'
-     to 'again' — SM-2 'hard' is slower-growth (×1.2), not demotion,
-     so layering it on top of floor=7 made the floor a no-op for
-     mastered cards. 'again' resets interval to 0 (then floor clamps
-     up to 7) AND bumps lapse_count, so a single wrong answer flips
-     mastery to 'learning' — the pedagogically intended outcome.
+     upserts with rating='again'. Under Mục 768 (D-953, narrowing
+     Sprint 10.3 Q3), the 7-day floor applies only when the prior
+     `interval_days >= 7` (both correct and wrong). New/learning words
+     (`interval_days < 7` or no prior row) use `floor=0` so wrong
+     answers reset to interval=0 (due immediately) and correct answers
+     follow normal SM-2. Sprint 10.3.1-hotfix flipped the wrong-path
+     rating from 'hard' to 'again' so `lapse_count` increments and
+     flips mastery to 'learning'.
 
   2. **Retry attempts skip SRS.** When a vocabulary_exercise_attempts
      row already exists for (user_id, exercise_id), the handler logs
@@ -36,6 +37,7 @@ calls `.insert(...).execute()` on vocabulary_exercise_attempts.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import pytest
@@ -237,23 +239,18 @@ def test_first_correct_attempt_upserts_srs_with_good_rating(monkeypatch):
     assert on_conflict == "user_id,vocabulary_id"
     assert row["user_id"] == "user-A"
     assert row["vocabulary_id"] == "v-target"
+    # Mục 768 (D-953): new word has no prior schedule → floor=0.
     # update_srs('good', prev defaults ease=2.5/interval=1) → int(1*2.5)=2.
-    # Floor=7 lifts to 7.
-    assert row["interval_days"] >= 7
+    assert row["interval_days"] == 2
 
 
-def test_first_wrong_attempt_upserts_srs_with_again_rating_and_floor(monkeypatch):
-    """Sprint 10.3.1-hotfix — wrong first attempt → rating='again'
-    (SM-2 reset) + floor=7. The 'again' rating sets new_interval=0
-    AND bumps lapse_count; the floor then clamps interval UP to 7.
-    Combined: any wrong-first-attempt lands the card at exactly
-    interval=7 with lapse_count+1, regardless of the prior interval.
+def test_first_wrong_attempt_on_learning_word_resets_to_zero(monkeypatch):
+    """Mục 768 (D-953) — wrong first attempt on a learning word
+    (interval_days=3 < 7) → rating='again' with floor=0, so interval
+    resets to 0 (due immediately) and lapse_count bumps to 1.
 
-    Pre-10.3.1 used 'hard' (slow growth ×1.2) under the misreading
-    that 'hard' was a softer demote than 'again'. SM-2 'hard' is
-    actually growth-attenuation, not demotion — wrong on
-    interval=25 grew to ~30 and the floor was a no-op. This test
-    catches a regression back to that mistake."""
+    Renamed from test_first_wrong_attempt_upserts_srs_with_again_rating_and_floor
+    after narrowing Sprint 10.3 Q3 so only prior interval >= 7 keeps floor=7."""
     canned = {
         "vocabulary_exercises": [_exercise_row()],
         "vocabulary_exercise_attempts": [],
@@ -279,8 +276,8 @@ def test_first_wrong_attempt_upserts_srs_with_again_rating_and_floor(monkeypatch
     fc_upserts = [u for u in client.upserts if u[0] == "flashcard_reviews"]
     assert len(fc_upserts) == 1
     _, row, _ = fc_upserts[0]
-    # SM-2 again on any interval → 0. Floor=7 lifts to 7.
-    assert row["interval_days"] == 7
+    # SM-2 again on interval < 7 → 0 (floor=0).
+    assert row["interval_days"] == 0
     # 'again' increments lapse_count (was 0 → 1).
     assert row["lapse_count"] == 1, (
         f"'again' must increment lapse_count; got {row['lapse_count']}"
@@ -328,6 +325,134 @@ def test_wrong_attempt_on_mastered_card_demotes_to_floor_with_lapse(monkeypatch)
     assert [u for u in client.updates if u[0] == "user_vocabulary"] == [], (
         "Post-Sprint 10.6 the handler must not write user_vocabulary.mastery_status."
     )
+
+
+# ── Mục 768 (D-953) — floor=7 only when prior interval_days >= 7 ─────
+
+
+@pytest.mark.parametrize(
+    "prior_interval,expected_interval",
+    [
+        (None, 0),
+        (0, 0),
+        (1, 0),
+        (3, 0),
+        (6, 0),
+        (7, 7),
+        (10, 7),
+        (30, 7),
+        (60, 7),
+    ],
+)
+def test_wrong_attempt_floor_boundary_via_submit(
+    monkeypatch, prior_interval: int | None, expected_interval: int,
+):
+    now = datetime.now(timezone.utc)
+    if prior_interval is None:
+        reviews = []
+    else:
+        last = now - timedelta(days=max(prior_interval, 1))
+        reviews = [{
+            "user_id": "user-A",
+            "vocabulary_id": "v-target",
+            "ease_factor": 2.5,
+            "interval_days": prior_interval,
+            "review_count": 1,
+            "lapse_count": 0,
+            "last_reviewed_at": last.isoformat(),
+            "next_review_at": now.isoformat(),
+        }]
+    canned = {
+        "vocabulary_exercises": [_exercise_row()],
+        "vocabulary_exercise_attempts": [],
+        "user_vocabulary": [_vocab_row()],
+        "flashcard_reviews": reviews,
+    }
+    client, authz = _patch(monkeypatch, canned)
+    resp = _run(ex.submit_d1_attempt(
+        exercise_id="ex-1", body=_attempt_body("wrong"), authorization=authz,
+    ))
+    assert resp["srs_updated"] is True
+    assert resp["srs_rating"] == "again"
+    _, row, _ = [u for u in client.upserts if u[0] == "flashcard_reviews"][0]
+    assert row["interval_days"] == expected_interval
+    assert row["lapse_count"] == 1
+
+
+@pytest.mark.parametrize(
+    "prior_interval,expected_interval",
+    [
+        (None, 2),
+        (0, 1),
+        (1, 2),
+        (3, 7),
+        (6, 15),
+        (7, 17),
+        (30, 75),
+    ],
+)
+def test_correct_due_attempt_schedule_via_submit(
+    monkeypatch, prior_interval: int | None, expected_interval: int,
+):
+    now = datetime.now(timezone.utc)
+    if prior_interval is None:
+        reviews = []
+    else:
+        last = now - timedelta(days=max(prior_interval, 1))
+        reviews = [{
+            "user_id": "user-A",
+            "vocabulary_id": "v-target",
+            "ease_factor": 2.5,
+            "interval_days": prior_interval,
+            "review_count": 1,
+            "lapse_count": 0,
+            "last_reviewed_at": last.isoformat(),
+            "next_review_at": now.isoformat(),
+        }]
+    canned = {
+        "vocabulary_exercises": [_exercise_row()],
+        "vocabulary_exercise_attempts": [],
+        "user_vocabulary": [_vocab_row()],
+        "flashcard_reviews": reviews,
+    }
+    client, authz = _patch(monkeypatch, canned)
+    resp = _run(ex.submit_d1_attempt(
+        exercise_id="ex-1", body=_attempt_body("ephemeral"), authorization=authz,
+    ))
+    assert resp["srs_updated"] is True
+    assert resp["srs_rating"] == "good"
+    _, row, _ = [u for u in client.upserts if u[0] == "flashcard_reviews"][0]
+    assert row["interval_days"] == expected_interval
+
+
+@pytest.mark.parametrize("prior_interval", [1, 3, 6])
+def test_correct_same_day_review_keeps_interval_via_submit(
+    monkeypatch, prior_interval: int,
+):
+    now = datetime.now(timezone.utc)
+    canned = {
+        "vocabulary_exercises": [_exercise_row()],
+        "vocabulary_exercise_attempts": [],
+        "user_vocabulary": [_vocab_row()],
+        "flashcard_reviews": [{
+            "user_id": "user-A",
+            "vocabulary_id": "v-target",
+            "ease_factor": 2.5,
+            "interval_days": prior_interval,
+            "review_count": 1,
+            "lapse_count": 0,
+            "last_reviewed_at": now.isoformat(),
+            "next_review_at": (now + timedelta(days=prior_interval)).isoformat(),
+        }],
+    }
+    client, authz = _patch(monkeypatch, canned)
+    resp = _run(ex.submit_d1_attempt(
+        exercise_id="ex-1", body=_attempt_body("ephemeral"), authorization=authz,
+    ))
+    assert resp["srs_updated"] is True
+    assert resp["srs_rating"] == "good"
+    _, row, _ = [u for u in client.upserts if u[0] == "flashcard_reviews"][0]
+    assert row["interval_days"] == prior_interval
 
 
 # ── Retry attempts skip SRS ──────────────────────────────────────────
@@ -499,3 +624,241 @@ def test_response_always_carries_srs_fields_even_when_skipped(monkeypatch):
     # so the frontend doesn't render a misleading indicator.
     assert resp["srs_updated"] is False
     assert resp["srs_rating"] is None
+
+
+# ── Per-user concurrency guard (PR #3772 / Mục 768) ──────────────────
+
+
+class _ConcurrentStore:
+    """Thread-safe shared backing store for real multi-thread D1 tests.
+
+    Its internal lock protects only container mutations, never serializing the
+    handler's read-then-write window — so removing _d1_attempt_lock reproduces
+    the double-SRS race deterministically via threading.Barrier.
+    """
+
+    def __init__(self, *, on_prior_lookup=None):
+        import threading as _threading
+
+        self._guard = _threading.Lock()
+        self.on_prior_lookup = on_prior_lookup
+        self.attempts: list[dict] = []
+        self.srs_writes: list[dict] = []
+        self.exercises = [_exercise_row(target_vocab_id="v-target", answer="ephemeral")]
+        self.vocabs = [
+            {"id": "v-target", "is_archived": False, "is_pending": False, "user_id": "user-A"},
+            {"id": "v-target", "is_archived": False, "is_pending": False, "user_id": "user-B"},
+        ]
+
+    def client(self):
+        return _ConcurrentClient(self)
+
+
+class _ConcurrentQuery:
+    def __init__(self, store: _ConcurrentStore, table: str):
+        self.store = store
+        self.table = table
+        self.eqs: dict[str, object] = {}
+        self._limit: int | None = None
+        self._insert_row: dict | None = None
+
+    def select(self, *_a, **_k):
+        return self
+
+    def eq(self, col, val):
+        self.eqs[col] = val
+        return self
+
+    def order(self, *_a, **_k):
+        return self
+
+    def limit(self, n):
+        self._limit = n
+        return self
+
+    def insert(self, row):
+        self._insert_row = dict(row)
+        return self
+
+    def execute(self):
+        class _R:
+            count = None
+
+        r = _R()
+        if self._insert_row is not None:
+            with self.store._guard:
+                row = {**self._insert_row, "id": f"att-{len(self.store.attempts) + 1}"}
+                self.store.attempts.append(row)
+            r.data = [dict(row)]
+            return r
+
+        if self.table == "vocabulary_exercises":
+            r.data = [dict(row) for row in self.store.exercises]
+            return r
+        if self.table == "user_vocabulary":
+            uid = self.eqs.get("user_id")
+            vid = self.eqs.get("id")
+            r.data = [
+                dict(row) for row in self.store.vocabs
+                if (uid is None or row["user_id"] == uid) and (vid is None or row["id"] == vid)
+            ]
+            return r
+        if self.table == "flashcard_reviews":
+            r.data = []
+            return r
+        if self.table == "vocabulary_exercise_attempts":
+            is_prior_lookup = (
+                "exercise_id" in self.eqs and "client_attempt_id" not in self.eqs
+            )
+            with self.store._guard:
+                rows = [
+                    dict(row) for row in self.store.attempts
+                    if all(str(row.get(k)) == str(v) for k, v in self.eqs.items())
+                ]
+            # Wait AFTER reading so both unlocked threads deterministically
+            # observe the same empty snapshot before either inserts.
+            if is_prior_lookup and self.store.on_prior_lookup is not None:
+                self.store.on_prior_lookup(str(self.eqs.get("user_id")))
+            if self._limit is not None:
+                rows = rows[: self._limit]
+            r.data = rows
+            return r
+        r.data = []
+        return r
+
+
+class _ConcurrentClient:
+    def __init__(self, store: _ConcurrentStore):
+        self.store = store
+
+    def table(self, name: str):
+        return _ConcurrentQuery(self.store, name)
+
+    def rpc(self, name: str, params: dict):
+        assert name == "fn_finalize_d1_attempt_for_user"
+        store = self.store
+
+        class _Exec:
+            def execute(self_inner):
+                with store._guard:
+                    attempt = next(
+                        row for row in store.attempts
+                        if row["id"] == params["p_attempt_id"]
+                        and row["user_id"] == params["p_user_id"]
+                    )
+                    finalized = not attempt.get("post_processed_at")
+                    if finalized:
+                        if params.get("p_vocab_id"):
+                            store.srs_writes.append({
+                                "user_id": params["p_user_id"],
+                                "vocabulary_id": params["p_vocab_id"],
+                                "interval_days": params["p_interval"],
+                            })
+                        attempt["feedback"] = dict(params["p_feedback"])
+                        attempt["post_processed_at"] = "2026-12-26T00:00:00+00:00"
+                    snapshot = dict(attempt)
+
+                class _R:
+                    data = {"attempt": snapshot, "finalized": finalized}
+                    count = None
+
+                return _R()
+
+        return _Exec()
+
+
+def test_concurrent_same_user_distinct_client_ids_serializes_srs(monkeypatch):
+    import threading
+
+    barrier = threading.Barrier(2, timeout=0.25)
+
+    def _hit_barrier(_uid: str):
+        try:
+            barrier.wait()
+        except threading.BrokenBarrierError:
+            pass
+
+    store = _ConcurrentStore(on_prior_lookup=_hit_barrier)
+    monkeypatch.setattr(ex, "_require_d1_enabled", lambda _uid: None)
+    monkeypatch.setattr(ex, "_user_sb", lambda _token: store.client())
+    monkeypatch.setattr(ex, "_service_sb", lambda: store.client())
+    monkeypatch.setattr(ex, "_safe_event", lambda *_a, **_k: None)
+
+    results: list[dict] = []
+    errors: list[BaseException] = []
+    res_guard = threading.Lock()
+
+    def _worker(cid: str):
+        try:
+            body = ex.D1AttemptRequest(user_answer="ephemeral", client_attempt_id=cid)
+            out = ex._submit_d1_attempt_sync("user-A", "Bearer fake-jwt", "ex-1", body)
+            with res_guard:
+                results.append(out)
+        except BaseException as exc:
+            with res_guard:
+                errors.append(exc)
+
+    t1 = threading.Thread(target=_worker, args=("11111111-1111-4111-8111-111111111111",))
+    t2 = threading.Thread(target=_worker, args=("22222222-2222-4222-8222-222222222222",))
+    t1.start()
+    t2.start()
+    t1.join(timeout=5)
+    t2.join(timeout=5)
+
+    assert not t1.is_alive() and not t2.is_alive()
+    assert errors == []
+    assert len(results) == 2
+    assert len(store.attempts) == 2
+    assert sum(1 for a in store.attempts if a["feedback"]["srs_first_attempt"]) == 1
+    assert len(store.srs_writes) == 1
+    assert sum(1 for r in results if r["srs_updated"]) == 1
+    assert ex._d1_attempt_locks == {}
+
+
+def test_concurrent_different_users_do_not_block_each_other(monkeypatch):
+    import threading
+
+    barrier = threading.Barrier(2, timeout=5.0)
+    entered: list[str] = []
+    entered_guard = threading.Lock()
+
+    def _hit_barrier(uid: str):
+        with entered_guard:
+            entered.append(uid)
+        # No catch: if per-user lock serialized distinct users, this times out.
+        barrier.wait()
+
+    store = _ConcurrentStore(on_prior_lookup=_hit_barrier)
+    monkeypatch.setattr(ex, "_require_d1_enabled", lambda _uid: None)
+    monkeypatch.setattr(ex, "_user_sb", lambda _token: store.client())
+    monkeypatch.setattr(ex, "_service_sb", lambda: store.client())
+    monkeypatch.setattr(ex, "_safe_event", lambda *_a, **_k: None)
+
+    results: list[dict] = []
+    errors: list[BaseException] = []
+    res_guard = threading.Lock()
+
+    def _worker(uid: str, cid: str):
+        try:
+            body = ex.D1AttemptRequest(user_answer="ephemeral", client_attempt_id=cid)
+            out = ex._submit_d1_attempt_sync(uid, "Bearer fake-jwt", "ex-1", body)
+            with res_guard:
+                results.append(out)
+        except BaseException as exc:
+            with res_guard:
+                errors.append(exc)
+
+    t1 = threading.Thread(target=_worker, args=("user-A", "33333333-3333-4333-8333-333333333333"))
+    t2 = threading.Thread(target=_worker, args=("user-B", "44444444-4444-4444-8444-444444444444"))
+    t1.start()
+    t2.start()
+    t1.join(timeout=5)
+    t2.join(timeout=5)
+
+    assert not t1.is_alive() and not t2.is_alive()
+    assert errors == []
+    assert set(entered) == {"user-A", "user-B"}
+    assert len(results) == 2
+    assert sum(1 for a in store.attempts if a["feedback"]["srs_first_attempt"]) == 2
+    assert len(store.srs_writes) == 2
+    assert ex._d1_attempt_locks == {}
