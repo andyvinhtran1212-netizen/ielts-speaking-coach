@@ -31,6 +31,7 @@ from services.maintenance_guard import MAINTENANCE_RESPONSES, block_new_work
 from services.d1_content_gen import GeminiBatchError, generate_d1_exercises
 from services.feature_flags import is_d1_enabled
 from services.flashcard_due import _DUE_REVIEW_PAGE, _VOCAB_ID_CHUNK
+from services.learner_write_lock import _learner_write_locks, learner_write_lock
 from services import rate_limit
 from services.srs import update_srs
 
@@ -472,27 +473,10 @@ async def get_d1_exercise(
 
 # ── User: D1 attempt ──────────────────────────────────────────────────────────
 
-# Serialize D1 attempt submissions per user inside the worker thread so two
-# concurrent submits with distinct client_attempt_id values cannot both pass
-# the prior-attempt read and both apply SRS updates (matches
-# routers/auth.py::_claim_followup_lock; no migration).
-_d1_attempt_locks: dict[str, list] = {}
-_d1_attempt_locks_guard = threading.Lock()
-
-
-@contextmanager
-def _d1_attempt_lock(user_id: str):
-    with _d1_attempt_locks_guard:
-        entry = _d1_attempt_locks.setdefault(user_id, [threading.Lock(), 0])
-        entry[1] += 1
-    try:
-        with entry[0]:
-            yield
-    finally:
-        with _d1_attempt_locks_guard:
-            entry[1] -= 1
-            if not entry[1]:
-                del _d1_attempt_locks[user_id]
+# Re-export the shared per-learner lock registry from services/learner_write_lock.py
+# so D1 attempts and flashcard reviews serialize on the same user_id key (Mục 1144 · D-1480).
+_d1_attempt_locks = _learner_write_locks
+_d1_attempt_lock = learner_write_lock
 
 
 def _submit_d1_attempt_sync(

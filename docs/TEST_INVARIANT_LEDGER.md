@@ -1492,6 +1492,16 @@ Reloading failed audio takes the position from the last place reached, not from 
 | `const mediaOffset = Number(audioRef.current?.currentTime)` and `Math.max(0, mediaOffset)` | "returns to 600 s after one reload that failed before its metadata", "returns to the resumed position when the first load of a resumed attempt fails", "keeps 600 s when a loaded tag falls back to 0 on the error" |
 | `params.sittingId \|\| !Number.isFinite(mediaOffset)` and `await resolveAudioOffset(attempt!, refreshed)` | "keeps following the exam clock in a mock sitting": the reload seeks to the new `MockHook.sectionElapsedSeconds` value |
 
+## Listening read routes off event loop — 2026-12-23 (LISTENING-ROOM-OFFLOOP-1 PR 2 / mục 708 · D-834)
+
+Offloading the 9 Listening read routes moved their bodies into `_*_sync` helpers executed via `asyncio.to_thread`. Per `TESTPOLICY-0057`, the three source-inspection tests that read `inspect.getsource` / regex over route handlers were replaced with executed route-handler tests:
+
+| Retired source check | Replacement (executes real route handlers) |
+|---|---|
+| `backend/tests/test_review_notes.py::test_both_review_routes_return_my_flagged_q_nums` (`inspect.getsource` asserting inline `await asyncio.to_thread(my_flagged_q_nums, ...)`) | Same test now calls real `L_attempts.get_listening_test_attempt_review` and `R.review_reading_test_attempt` and verifies both return `my_flagged_q_nums == [4, 12]` from `services.review_notes.my_flagged_q_nums` |
+| `backend/tests/test_exam_only_content.py::test_listening_detail_dictation_and_attempt_start_are_gated` (substring check for `_assert_listening_exam_content_allowed(` inside route source) | Same test now calls real `get_published_listening_test`, `get_listening_test_dictation`, and `start_listening_test_attempt` on an `exam_only=True` paper with no entitlement and verifies all three reject with HTTP `404` |
+| `backend/tests/test_admin_exam_preview.py::test_the_student_review_body_was_extracted_not_copied` (`inspect.getsource` regex asserting delegation line shape) | Same test now calls real student review and admin preview routes for both Listening and Reading against the shared `_assemble_*_review` builders and verifies matching review bodies plus `preview=True` |
+
 ## Course writing draft on two devices — 2026-12-23 (COURSE-WRITING-DRAFT-TWO-DEVICES-1 / D-721)
 
 The state endpoint now says when the draft could not be read (`draft_unavailable`), so a device with an older copy does not overwrite a newer one. Per `TESTPOLICY-0057`, the source check that pinned the opposite contract was retired:
@@ -1561,6 +1571,14 @@ Previous and Next now also say how they were pressed, so the cursor can go to th
 |---|---|
 | `moveQuestion\(-1\)` and `moveQuestion\(1\)` | "puts the cursor in a gap, from the mouse and from the keyboard": Next goes from 23 to 24 in the next Part and Previous goes back; "moves through a two-answer group without sticking…": 21, 22, 23 |
 
+## Class table score cell — 2026-12-24 (CLASS-TABLE-NO-CORRECT-COUNT-1 / D-994)
+
+A Listening row without a band now shows its correct count. Per `TESTPOLICY-0057`, the source regex was retired and replaced by an executed check:
+
+| Retired source check | Replacement (renders `AdminClassSubmissions` in Vitest) |
+|---|---|
+| `frontend/tests/admin-tally.test.mjs` `row.score == null ? '—' : … row.score.toFixed(1)` | `frontend/tests/react/class-table-raw-score-793.test.tsx` "renders raw_score counts end-to-end on AdminClassSubmissions": no band and no count shows "—", a real band 0 shows "0.0" |
+
 ## `<audio-player>` button colours — 2026-12-24 (LEGACY-PLAYER-DARK-CONTRAST-1 / D-1015 / item 803)
 
 The player's buttons now use `--av-primary` and `--av-primary-hover`, which change with the theme, instead of the fixed teal. Per `TESTPOLICY-0057`, the source regex that pinned the old token was retired and replaced by an executed check:
@@ -1568,7 +1586,6 @@ The player's buttons now use `--av-primary` and `--av-primary-hover`, which chan
 | Retired source check (`frontend/tests/audio-player.test.mjs`, "reuses canonical design tokens") | Replacement (`frontend/tests/e2e/audio_player_theme_contrast.spec.js`, real Chromium) |
 |---|---|
 | `var\(--av-brand-teal-700\)` | Dark theme: play, hovered play and the chosen speed reach 4.5:1. Light theme: the same colours as before. New drill room: the hovered play button keeps the room's accent. The no-raw-hex checks stay. |
-
 ## Listening Part opened by the learner — 2026-12-22 (LISTENING-PART-SNAPBACK-1 / D-607)
 
 The recording opens a Part only when it reaches that Part's cue, so the effect no longer compares every cue with the open Part. Per `TESTPOLICY-0057`, the source regexes that pinned the old lines were retired and replaced by an executed check:
@@ -1593,6 +1610,13 @@ The stack cards print the count through one label, so `null` reads "Chưa đọc
 |---|---|
 | `assert save_threads == [threading.get_ident()]` | `assert len(save_threads) == 1 and save_threads[0] != threading.get_ident()` ("The save no longer runs on the event loop (ADMIN-WRITING-OFFLOOP-1)") |
 
+## Instructor regrade job-enqueue failure rollback — 2026-12-24 (mục 821 / D-1042 / `WRITING-STATUS-RACES-1`)
+
+Instructor regrade now restores the essay's previous status (and count) when inserting the grading job fails, matching admin regrade instead of leaving the essay stuck in `grading`.
+
+| Retired assertion | Replacement (`backend/tests/test_core_writing_regrade_observation.py`) |
+|---|---|
+| `elif stage == "job_error" and route == "admin_regrade":` (instructor regrade fell into the stuck-`grading` `else` branch) | `elif stage == "job_error" and route != "start":` (both admin and instructor regrade restore `old_status` with zero `writing_jobs` rows) |
 ## Writing timed-start question — 2026-12-24 (mục 766 / D-951)
 
 `openSubmitModal` now asks before a timed assignment starts, then calls `openAssignmentEditor`, which holds the unchanged opening code. No check was dropped:

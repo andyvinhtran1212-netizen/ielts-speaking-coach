@@ -40,7 +40,8 @@ class _FakeSB:
 def _run_mark_failed(restore_status):
     fake = _FakeSB()
     import unittest.mock as m
-    with m.patch.object(essay_service, "supabase_admin", fake):
+    with m.patch.object(essay_service, "supabase_admin", fake), \
+         m.patch.object(essay_service.credits, "release_for_resource_verified", return_value="no_hold"):
         essay_service._mark_failed("e", "j", RuntimeError("boom"),
                                    kind="InvalidJSONError", restore_status=restore_status)
     essay_updates = fake.store.get("writing_essays", [])
