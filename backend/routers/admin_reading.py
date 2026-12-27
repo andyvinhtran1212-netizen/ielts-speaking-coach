@@ -29,6 +29,7 @@ import logging
 import secrets
 import string
 import weakref
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, File, Header, HTTPException, Query, Request, UploadFile
@@ -575,15 +576,7 @@ async def import_reading_content(
             if result["action"] == "updated"
             else []
         )
-        await asyncio.to_thread(lambda: supabase_admin.table("reading_questions").delete().eq("passage_id", passage_id).execute())
-        if q_rows:
-            try:
-                await asyncio.to_thread(lambda: supabase_admin.table("reading_questions").insert(q_rows).execute())
-            except Exception:
-                await asyncio.to_thread(
-                    _restore_passage_questions, None, passage_id, previous_rows
-                )
-                raise
+        await asyncio.to_thread(_replace_passage_questions, None, passage_id, q_rows, previous_rows)
         result["question_count"] = len(parsed.questions)
     except HTTPException:
         raise
@@ -755,6 +748,46 @@ def _restore_passage_questions(
             passage_id,
             restore_exc,
         )
+
+
+def _replace_passage_questions(
+    test_id: str | None,
+    passage_id: str,
+    q_rows: list[dict],
+    previous_rows: list[dict],
+) -> None:
+    """Delete then insert, in one worker call. A cancelled request (server shutdown)
+    cannot stop between the two steps and leave the passage without questions."""
+    supabase_admin.table("reading_questions").delete().eq("passage_id", passage_id).execute()
+    if not q_rows:
+        return
+    try:
+        supabase_admin.table("reading_questions").insert(q_rows).execute()
+    except Exception:
+        _restore_passage_questions(test_id, passage_id, previous_rows)
+        raise
+
+
+def _change_test_metadata(test_id: str, change: Callable[[dict], None]) -> None:
+    res = (
+        supabase_admin.table("reading_tests")
+        .select("id,metadata").eq("test_id", test_id).limit(1).execute()
+    )
+    if not res.data:
+        raise HTTPException(404, f"Reading test {clip_user_value(test_id)!r} not found.")
+    metadata = dict(res.data[0].get("metadata") or {})
+    change(metadata)
+    supabase_admin.table("reading_tests").update(
+        {"metadata": metadata}
+    ).eq("id", res.data[0]["id"]).execute()
+
+
+async def _update_test_metadata(test_id: str, change: Callable[[dict], None]) -> None:
+    """Read, change and save a paper's metadata, one request at a time: the password
+    lock and the share link live in the same column, so two crossing writes would
+    drop one of them."""
+    async with _import_lock(f"test:{test_id}"):
+        await asyncio.to_thread(_change_test_metadata, test_id, change)
 
 
 def _count_active_reading_attempts(test_id: str) -> int:
@@ -1066,21 +1099,13 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
                 continue
             previous_rows = await asyncio.to_thread(_fetch_passage_question_rows, passage_id)
             preserved = _extract_question_images(previous_rows)
-            await asyncio.to_thread(lambda: supabase_admin.table("reading_questions").delete().eq(
-                "passage_id", passage_id
-            ).execute())
-            if q_rows_partial:
-                q_rows = [dict(r, passage_id=passage_id) for r in q_rows_partial]
-                if preserved:
-                    _restore_question_images(q_rows, preserved)
-                try:
-                    await asyncio.to_thread(lambda: supabase_admin.table("reading_questions").insert(q_rows).execute())
-                except Exception:
-                    await asyncio.to_thread(
-                        _restore_passage_questions, parsed.test_id, passage_id, previous_rows
-                    )
-                    raise
-                total_qs += len(q_rows)
+            q_rows = [dict(r, passage_id=passage_id) for r in q_rows_partial]
+            if preserved:
+                _restore_question_images(q_rows, preserved)
+            await asyncio.to_thread(
+                _replace_passage_questions, parsed.test_id, passage_id, q_rows, previous_rows
+            )
+            total_qs += len(q_rows)
         result["question_count"] = total_qs
     except HTTPException:
         raise
@@ -1350,18 +1375,9 @@ async def admin_lock_reading_test(
     admin = await require_admin(authorization)
     locked = bool((body or {}).get("locked"))
 
-    res = (
-        await asyncio.to_thread(lambda: supabase_admin.table("reading_tests")
-        .select("id,metadata").eq("test_id", test_id).limit(1).execute())
-    )
-    if not res.data:
-        raise HTTPException(404, f"Reading test {clip_user_value(test_id)!r} not found.")
-    row = res.data[0]
-    metadata = dict(row.get("metadata") or {})
-
     if locked:
         password = _gen_test_password()
-        metadata["access"] = {
+        access = {
             "locked":     True,
             "password":   password,
             "locked_at":  None,           # stamped by the row's updated_at
@@ -1369,11 +1385,12 @@ async def admin_lock_reading_test(
         }
     else:
         password = None
-        metadata["access"] = {"locked": False}
+        access = {"locked": False}
 
-    await asyncio.to_thread(lambda: supabase_admin.table("reading_tests").update(
-        {"metadata": metadata}
-    ).eq("id", row["id"]).execute())
+    def set_access(metadata: dict) -> None:
+        metadata["access"] = access
+
+    await _update_test_metadata(test_id, set_access)
     logger.info("[admin_reading] %s test_id=%s by=%s",
                 "lock" if locked else "unlock", test_id, admin.get("id"))
     return {"test_id": test_id, "locked": locked, "password": password}
@@ -1406,20 +1423,8 @@ async def admin_share_reading_test(
     admin = await require_admin(authorization)
     body = body or {}
 
-    res = (
-        await asyncio.to_thread(lambda: supabase_admin.table("reading_tests")
-        .select("id,metadata").eq("test_id", test_id).limit(1).execute())
-    )
-    if not res.data:
-        raise HTTPException(404, f"Reading test {clip_user_value(test_id)!r} not found.")
-    row = res.data[0]
-    metadata = dict(row.get("metadata") or {})
-
     if body.get("revoke"):
-        metadata.pop("share", None)
-        await asyncio.to_thread(lambda: supabase_admin.table("reading_tests").update(
-            {"metadata": metadata}
-        ).eq("id", row["id"]).execute())
+        await _update_test_metadata(test_id, lambda metadata: metadata.pop("share", None))
         logger.info("[admin_reading] share-revoke test_id=%s by=%s",
                     test_id, admin.get("id"))
         return {"test_id": test_id, "share": None}
@@ -1433,14 +1438,15 @@ async def admin_share_reading_test(
 
     token = secrets.token_urlsafe(24)            # unguessable; rotation kills the old
     expires_at = (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
-    metadata["share"] = {
-        "token":      token,
-        "expires_at": expires_at,
-        "created_by": admin.get("id"),
-    }
-    await asyncio.to_thread(lambda: supabase_admin.table("reading_tests").update(
-        {"metadata": metadata}
-    ).eq("id", row["id"]).execute())
+
+    def set_share(metadata: dict) -> None:
+        metadata["share"] = {
+            "token":      token,
+            "expires_at": expires_at,
+            "created_by": admin.get("id"),
+        }
+
+    await _update_test_metadata(test_id, set_share)
     logger.info("[admin_reading] share-generate test_id=%s days=%s by=%s",
                 test_id, days, admin.get("id"))
     return {
