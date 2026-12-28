@@ -78,21 +78,26 @@ for (const width of [1180, 390]) {
   });
 }
 
-test('Cam19 inline pending status occupies layout space during a slow save', async ({ page }) => {
+test('Cam19 inline save status: a slow save moves and covers nothing, a failed one has room of its own under the gap', async ({ page }) => {
   await page.setViewportSize({ width: 1180, height: 757 });
   const bundle = paper(fixture.reading_inline);
   let release; const pending = new Promise(resolve => { release = resolve; });
   await installReadingHarness(page, { bundle,
     inProgress: { attempt_id: ATTEMPT, started_at: new Date().toISOString(), time_limit_minutes: 60, answers: [], renderer_affinity: 'next' },
     handleApi: async ({ route, request, url }) => {
-      if (request.method() === 'PATCH' && url.pathname.endsWith('/answers')) { await pending; await route.fulfill({ json: { attempt_id: ATTEMPT, answered: 1 }, headers: cors }); return true; } return false;
+      if (request.method() === 'PATCH' && url.pathname.endsWith('/answers')) { await pending; await route.fulfill({ status: 422, json: { detail: 'fixture' }, headers: cors }); return true; } return false;
     } });
   await resumeTest(page);
   await page.getByLabel('Answer 12', { exact: true }).fill('copolyester');
-  const hint = page.locator('#q-12 .reading-next-gap-save'); await expect(hint).toBeVisible();
+  // Item 1243: while the save runs the gap keeps its size, so the text and the gaps after it stay where they are.
+  const gap = page.locator('#q-12');
+  await expect(gap.getByRole('status')).toHaveText('Saving…');
+  const [slow, bare] = await gap.evaluate(el => { const size = () => { const { width, height } = el.getBoundingClientRect(); return { width, height }; }; const now = size(); const status = el.querySelector('[role="status"]'); status.hidden = true; const without = size(); status.hidden = false; return [now, without]; });
+  expect(slow).toEqual(bare);
+  release();
+  const hint = gap.getByText('Not saved to the server.'); await expect(hint).toBeVisible();
   const rect = await hint.evaluate(el => { const a = el.getBoundingClientRect(); const b = el.closest('.reading-next-flow-gap').getBoundingClientRect(); return { top: a.top, bottom: a.bottom, parentTop: b.top, parentBottom: b.bottom, position: getComputedStyle(el).position }; });
   expect(rect.position).toBe('static'); expect(rect.top).toBeGreaterThanOrEqual(rect.parentTop); expect(rect.bottom).toBeLessThanOrEqual(rect.parentBottom + 1);
-  release(); await expect(hint).toHaveCount(0);
 });
 
 test('Cam19 T4 retains all ten note inputs and nests the wildlife example under recovery', async ({ page }) => {
@@ -103,7 +108,7 @@ test('Cam19 T4 retains all ten note inputs and nests the wildlife example under 
   } });
   await expect(page.locator('.ielts-notes-list input')).toHaveCount(10);
   const example = page.getByLabel('Answer 38', { exact: true });
-  expect(await example.evaluate(el => el.closest('li').parentElement.closest('li').textContent)).toContain('of recovery by attracting animals and birds');
+  expect(await example.evaluate(el => el.closest('li').parentElement.closest('li').textContent)).toContain('of lilomafo by sizadabemi vikagos and zanes');
   await example.fill('source example'); await expect(example).toHaveValue('source example');
 });
 

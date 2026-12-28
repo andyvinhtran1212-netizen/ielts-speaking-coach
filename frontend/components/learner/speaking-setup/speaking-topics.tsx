@@ -12,8 +12,8 @@ import { useListQuery, type ListQuery } from '@/components/learner/practice-list
 import { Button } from '@/components/ui/button';
 import { ChoiceGroup } from '@/components/ui/choice-group';
 import { PageState } from '@/components/ui/page-state';
-import { foldText, oneOf, pageOf, readPage } from '@/lib/practice-list-model.mjs';
-import { effectiveSpeakingPermissions, hasPermission } from '@/lib/speaking-copy.mjs';
+import { foldText, oneOf, pageOf, readPage, searchRows } from '@/lib/practice-list-model.mjs';
+import { effectiveSpeakingPermissions, hasPermission, PERMISSIONS_UNREAD_COPY, permissionsUnread } from '@/lib/speaking-copy.mjs';
 
 import { OwnTopicDialog } from './own-topic-dialog';
 import { MODES, PART_OPTIONS, type PracticeMode } from './practice-choices';
@@ -52,8 +52,8 @@ function TopicList({ accountId, query, mode }: { accountId: string; query: ListQ
   const group = oneOf(query.params.get('group'), groups);
   const search = query.params.get('q') ?? '';
   const needle = foldText(search);
-  const matches = inPart.filter((topic) => (!group || topic.category?.trim() === group)
-    && (!needle || foldText(topic.title).includes(needle)));
+  const matches = searchRows(topics, search, (topic) => topic.title)
+    .filter((topic) => (!part || String(topic.part) === part) && (!group || topic.category?.trim() === group));
   const current = pageOf(matches, readPage(query.params));
   const filtered = Boolean(part || group || needle);
   const clear = { part: null, group: null, q: null };
@@ -138,7 +138,14 @@ function Body({ accountId }: { accountId: string }) {
   const permissions = effectiveSpeakingPermissions(profile.me);
   const allowed = MODES.filter((mode) => !permissions || hasPermission(permissions, mode.scope));
   if (!allowed.length) {
-    return (
+    return permissionsUnread(profile.me) ? (
+      <PageState
+        kind="error"
+        title="Chưa mở được phần luyện Speaking"
+        body={PERMISSIONS_UNREAD_COPY}
+        action={<Button onClick={() => window.location.reload()}>Tải lại trang</Button>}
+      />
+    ) : (
       <PageState
         kind="locked"
         title="Luyện Speaking theo chủ đề chưa mở cho bạn"
@@ -159,7 +166,7 @@ function Body({ accountId }: { accountId: string }) {
           legend="Cách luyện"
           value={mode}
           options={MODES.map((m) => ({ value: m.value, label: m.label, disabled: !allowed.includes(m) }))}
-          hint={allowed.length < MODES.length ? 'Gói truy cập của bạn chỉ mở một cách luyện.' : undefined}
+          hint={allowed.length < MODES.length ? (permissionsUnread(profile.me) ? PERMISSIONS_UNREAD_COPY : 'Gói truy cập của bạn chỉ mở một cách luyện.') : undefined}
           onChange={(value) => query.update({
             tab: MODES.find((m) => m.value === value)?.tab, view: null, page: readPage(query.params),
           })}
