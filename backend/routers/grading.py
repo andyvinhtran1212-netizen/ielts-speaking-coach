@@ -64,6 +64,7 @@ from services.length_warning import (
 )
 from services.off_topic_judge import OffTopicVerdict, get_judge
 from services.rate_limit import enforce_grading_rate_limit, record_grading_attempt
+from services.session_gate import device_label_from
 from services.grammar_check import (
     GrammarCheckResult,
     get_grammar_check_service,
@@ -638,6 +639,7 @@ async def grade_response_endpoint(
     background_tasks: BackgroundTasks = BackgroundTasks(),
     submission_id: str | None = Form(default=None),
     expected_revision: str | None = Form(default=None),
+    user_agent: str | None = Header(default=None, include_in_schema=False),
 ):
     """
     Nhận file ghi âm, chạy pipeline Whisper → Claude, trả kết quả chấm điểm đầy đủ.
@@ -730,7 +732,18 @@ async def grade_response_endpoint(
         logger.info("[grading] file size: %.2f MB", file_size / (1024 * 1024))
 
         if file_size == 0:
-            raise HTTPException(422, "File âm thanh trống")
+            # The mic can report itself open and still deliver nothing. Same code
+            # as an unheard answer: the page then asks for a new take instead of
+            # offering to send this empty one again. The label is for support.
+            logger.warning(
+                "[grading] empty recording session=%s question=%s part=%s type=%r browser=%s",
+                session_id, question_id, part, (audio_file.content_type or "")[:80],
+                device_label_from(user_agent) or "unknown",
+            )
+            raise HTTPException(422, {
+                "code": "no_answer",
+                "message": "File âm thanh trống. Hãy kiểm tra microphone và ghi âm lại.",
+            })
         storage_content_type = normalise_audio_content_type(
             audio_file.content_type, _guess_ext(audio_file.filename, audio_file.content_type),
         )
