@@ -45,7 +45,13 @@ from database import supabase_admin
 from services import mock_exam_modes
 from services.errors import clip_user_value
 from services.writing_word_count import writing_word_count
-from services.listening_test_grader import scored_question_count, score_mode, self_check_count
+from services.listening_test_grader import (
+    has_band_table as listening_has_band_table,
+    scored_question_count,
+    score_mode,
+    self_check_count,
+)
+from services.reading_test_grader import has_band_table as reading_has_band_table
 
 logger = logging.getLogger(__name__)
 
@@ -2094,9 +2100,9 @@ def lr_skill_states(sitting: dict) -> list:
             state = "self_check_only"
         elif mode == "mixed":
             state = "mixed_no_band"
-        elif skill == "listening" and gd and scored_question_count(gd) != 40:
+        elif skill == "listening" and gd and not listening_has_band_table(len(gd), scored_question_count(gd)):
             state = "no_band"
-        elif (skill == "reading" and gd and len(gd) != 40 and answered
+        elif (skill == "reading" and gd and not reading_has_band_table(len(gd)) and answered
               and r.get("band_estimate") is None):
             state = "no_band"
         elif r.get("band_estimate") is not None:
@@ -2150,6 +2156,51 @@ def _writing_labels(kinds: dict) -> dict:
         return {slot: names[kinds[slot]] + letter
                 for slot, letter in zip(sorted(kinds), "AB")}
     return {slot: names[kind] for slot, kind in kinds.items()}
+
+
+def _writing_kinds(exam: Optional[dict]) -> dict[str, str]:
+    raw = exam_writing_task_types(exam)
+    return {
+        slot: ("task1" if str(tt).startswith("task1") else "task2")
+        for slot, tt in raw.items()
+    }
+
+
+def exam_writing_labels(exam: Optional[dict]) -> dict[str, str]:
+    """Per-slot Writing labels for an exam, computed once via `_writing_labels`."""
+    kinds = _writing_kinds(exam)
+    return _writing_labels(kinds) if kinds else {}
+
+
+def exam_writing_no_auto_band(exam: Optional[dict]) -> bool:
+    """True when an exam sets only 1 Writing task or 2 tasks of the same type."""
+    kinds = _writing_kinds(exam)
+    if not kinds:
+        return False
+    return len(kinds) == 1 or (len(kinds) == 2 and len(set(kinds.values())) == 1)
+
+
+def exam_lr_short_paper(exam: Optional[dict], skill: str) -> bool:
+    """True when the exam's Listening/Reading paper has no raw/40 band table
+    for anyone (reuses the grader's single `has_band_table` rule).
+
+    Fail-closed: returns False when the test_id is absent or the question count
+    cannot be read (None), so the examiner is still required to enter a band."""
+    if not exam:
+        return False
+    if skill == "listening":
+        tid = exam.get("listening_test_id")
+        if not tid:
+            return False
+        total = _listening_total_questions(tid)
+        return total is not None and not listening_has_band_table(total)
+    if skill == "reading":
+        tid = exam.get("reading_test_id")
+        if not tid:
+            return False
+        total = _reading_total_questions(tid)
+        return total is not None and not reading_has_band_table(total)
+    return False
 
 
 def writing_task_states(

@@ -190,6 +190,73 @@ describe('/progress', () => {
     expect(screen.getByText('5 bài đã làm')).toBeTruthy();
   });
 
+  describe('an account with no Writing profile (item 1083)', () => {
+    // What `writing_student.py` answers a course buyer, or a learner placed in no class.
+    const NO_PROFILE = 'Bạn chưa được xếp lớp, Writing sẽ mở khi giáo viên giao bài';
+    const WRITING = '/api/writing/my-essays';
+    const refuse = (path: string, error: unknown) => getWith.mockImplementation(async (asked: string) => {
+      if (asked.split('?')[0] === path) throw error;
+      return getWithImpl(asked);
+    });
+    const http = (status: number, message: string, over: object = {}) => Object.assign(new Error(message), { status, ...over });
+    const settle = () => act(async () => { for (let i = 0; i < 4; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    const retry = () => screen.queryByRole('button', { name: 'Thử lại số liệu Writing' });
+
+    it('reads as nothing handed in, not as a failed read', async () => {
+      refuse(WRITING, http(403, NO_PROFILE));
+      await mount();
+      expect(screen.getByText('Chưa nộp bài nào')).toBeTruthy();
+      expect(screen.queryByText(/Chưa tải được/)).toBeNull();
+      expect(retry()).toBeNull();
+      expect(screen.getByRole('link', { name: 'Xem bài Writing' })).toBeTruthy();
+      expect(screen.getByText('12 buổi đã chấm')).toBeTruthy();
+    });
+
+    it.each([
+      ['an archived profile', http(403, 'Hồ sơ học viên của bạn đã được lưu trữ. Vui lòng liên hệ giáo viên.', { code: 'student_archived' })],
+      ['the same sentence under another code', http(403, NO_PROFILE, { code: 'writing_permission_required' })],
+      ['another 403', http(403, 'Không có quyền')],
+      ['a 500', http(500, NO_PROFILE)],
+      ['a lost connection', new TypeError('Failed to fetch')],
+    ])('%s stays an error with a retry', async (_name, error) => {
+      refuse(WRITING, error);
+      await mount();
+      expect(screen.getByText('Chưa tải được số liệu Writing.')).toBeTruthy();
+      expect(retry()).toBeTruthy();
+      expect(screen.queryByText('Chưa nộp bài nào')).toBeNull();
+    });
+
+    it('410 content_expired keeps its own sentence', async () => {
+      state.expired = new Set([WRITING]);
+      await mount();
+      expect(screen.getByText('Bài này đã hết thời hạn xem.')).toBeTruthy();
+      expect(screen.queryByText('Chưa nộp bài nào')).toBeNull();
+    });
+
+    it('a retry that gets this answer loads the row and moves focus to the skill name', async () => {
+      refuse(WRITING, http(500, 'HTTP 500'));
+      await mount();
+      refuse(WRITING, http(403, NO_PROFILE));
+      const button = retry()!;
+      button.focus();
+      fireEvent.click(button);
+      await settle();
+      expect(screen.getByText('Chưa nộp bài nào')).toBeTruthy();
+      expect(retry()).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Writing' }));
+    });
+
+    it.each([
+      ['Speaking', '/sessions/stats'],
+      ['Từ vựng', '/api/quiz/progress'],
+      ['Reading', '/api/student/skill-hub'],
+    ])('the same answer on %s is still a failed read', async (name, path) => {
+      refuse(path, http(403, NO_PROFILE));
+      await mount();
+      expect(screen.getByText(`Chưa tải được số liệu ${name}.`)).toBeTruthy();
+    });
+  });
+
   it('Listening prints Band only when history has a band, and degrades cleanly on partial/empty skill-hub reads', async () => {
     // Updated from /api/listening/overview partial_data mocks to /api/student/skill-hub?skill=listening (PROG-LISTENING-ROW-1).
     const saved = DATA['/api/student/skill-hub?skill=listening'];
