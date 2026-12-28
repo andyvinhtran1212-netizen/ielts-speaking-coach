@@ -11,6 +11,7 @@ const TOOLING = path.dirname(fileURLToPath(import.meta.url));
 // Verifiers that the workflow does not call, and why. A new verify-*.mjs file is
 // expected to run in CI unless it is listed here.
 export const NOT_IN_CI = {
+  'verify-880-room-same-answers.mjs': 'wraps a Vitest suite that the Tests workflow already runs',
   'verify-admin-frame-print-flow.mjs': 'needs a server started with ADMIN_FRAME_V2=1',
   'verify-assigned-grammar-flow.mjs': 'manual evidence for a released Grammar content version',
   'verify-flashcard-drill-screens.mjs': 'manual screenshots of the practice room, needs its room flag on',
