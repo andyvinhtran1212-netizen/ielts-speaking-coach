@@ -151,6 +151,24 @@ it('a choice with no prompt is dimmed, and an empty mix offers to drop topic and
   expect(option('Chủ đề', 'Giáo dục').disabled).toBe(true);
 });
 
+it('a prompt opened the moment the list appears is still closed with Back', async () => {
+  // Clicks right after React puts the row on the page, before its effects have run.
+  const clicked = new MutationObserver(() => {
+    const link = screen.queryByRole('link', { name: 'Coal Use' });
+    if (!link) return;
+    clicked.disconnect();
+    link.click();
+  });
+  clicked.observe(document.body, { childList: true, subtree: true });
+  open('?tab=prompt-bank&task=task1_academic');
+  const dialog = await screen.findByRole('dialog', { name: 'Coal Use' });
+  const back = vi.spyOn(window.history, 'back');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Đóng' }));
+  expect(back).toHaveBeenCalledTimes(1);
+  back.mockRestore();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
 it('the title opens the prompt, keeps the list, and closing goes back', async () => {
   open('?tab=prompt-bank&task=task1_academic');
   await table();
@@ -161,7 +179,8 @@ it('the title opens the prompt, keeps the list, and closing goes back', async ()
   expect(new URLSearchParams(window.location.search).get('prompt')).toBe('p-open');
   expect(new URLSearchParams(window.location.search).get('task')).toBe('task1_academic');
   expect(within(dialog).getByRole('link', { name: 'Viết tiếp' }).getAttribute('href')).toBe('/writing/dashboard?self_practice_prompt_id=p-open');
-  expect(post).toHaveBeenCalledTimes(1);
+  // Sent from an effect, after the dialog is already on the page.
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
   expect(post).toHaveBeenCalledWith('/api/analytics/events', { event_name: 'prompt_bank_view', event_data: { prompt_id: 'p-open', task_type: 'task1_academic' } });
   fireEvent.error(within(dialog).getByRole('img'));
   expect(within(dialog).getByText('Không tải được hình của đề này.')).toBeTruthy();
@@ -229,11 +248,35 @@ it('a failed bank can be retried; a closed or empty bank says so', async () => {
   replies['/api/writing/prompt-bank'] = { enabled: true, prompts: PROMPTS };
   fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
   await table();
-  for (const [reply, title] of [[{ enabled: false, prompts: [] }, 'Kho đề chưa mở'], [{ enabled: true, prompts: [] }, 'Chưa có đề nào']] as const) {
+  for (const [reply, title, wayBack] of [
+    [{ enabled: false, prompts: [] }, 'Kho đề chưa mở', '/writing/dashboard'],
+    [{ enabled: true, prompts: [] }, 'Chưa có đề nào', undefined],
+  ] as const) {
     cleanup();
     replies['/api/writing/prompt-bank'] = reply;
     open('?tab=prompt-bank');
     expect(await screen.findByText(title)).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Về trang Writing' })?.getAttribute('href')).toBe(wayBack);
+  }
+});
+
+it('item 1176: a closed bank does not promise marking; loading, failed and open keep the line', async () => {
+  const promise = () => screen.queryByText(/Nộp để AI chấm theo bốn tiêu chí\./) !== null;
+  const intro = () => screen.queryByText(/Đề Task 1 và Task 2, mỗi đề một tiêu đề ngắn tiếng Anh\./) !== null;
+  open('?tab=prompt-bank');
+  expect(await screen.findByText('Đang tải kho đề Writing')).toBeTruthy();
+  expect(promise()).toBe(true);
+  await table();
+  expect(promise()).toBe(true);
+  for (const [reply, title, promised] of [
+    [new Error('down'), 'Chưa tải được kho đề.', true],
+    [{ enabled: false, prompts: [] }, 'Kho đề chưa mở', false],
+  ] as const) {
+    cleanup();
+    replies['/api/writing/prompt-bank'] = reply;
+    open('?tab=prompt-bank');
+    expect(await screen.findByText(title)).toBeTruthy();
+    expect([intro(), promise()]).toEqual([true, promised]);
   }
 });
 
