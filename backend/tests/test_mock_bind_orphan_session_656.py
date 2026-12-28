@@ -45,6 +45,9 @@ class _Query:
         self.filters.append((col, "is", val))
         return self
 
+    def limit(self, _n):
+        return self
+
     def execute(self):
         if self.op == "delete":
             self.db.delete_calls.append((self.table, list(self.filters)))
@@ -116,6 +119,15 @@ def _setup(monkeypatch, db: _FakeDB, *, user_id="u-1"):
     monkeypatch.setattr(sessions_router, "get_supabase_user", AsyncMock(return_value={"id": user_id, "email": "u@example.test"}))
     monkeypatch.setattr(sessions_router, "_require_active", lambda _uid: None)
     monkeypatch.setattr(sessions_router, "_require_permission", lambda _uid, _m: None)
+    # Item 847 admits a mock Speaking part (sitting, exam, topic) before the create;
+    # these tests start after an admitted sitting.
+    monkeypatch.setattr(
+        sessions_router, "_prepare_mock_speaking_create_sync",
+        lambda _uid, _sitting, part, _topic: {
+            "server_topic": None, "active_part1": None,
+            "mock_session_id": "00000000-0000-4000-8000-000000000847" if part == 1 else None,
+        },
+    )
     monkeypatch.setattr(sessions_router, "_resolve_full_test_attempt_id", lambda _uid, _b: None)
     monkeypatch.setattr(sessions_router, "_find_replayable_full_test_part", lambda _uid, _a, _b: None)
     monkeypatch.setattr(sessions_router, "ablock_new_work_unless_resuming", AsyncMock(return_value=None))
