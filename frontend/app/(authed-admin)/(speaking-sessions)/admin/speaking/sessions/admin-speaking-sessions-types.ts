@@ -2,7 +2,7 @@ export type SpeakingSessionFilters = { email: string; mode: string; status: stri
 export type SpeakingSessionRow = {
   id: string; userId: string | null; userEmail: string | null; userLookupFailed: boolean;
   mode: string | null; part: number | null; topic: string | null; status: string | null;
-  startedAt: string | null; completedAt: string | null; overallBand: number | null;
+  startedAt: string | null; completedAt: string | null; resumeExpiresAt: string | null; resumeActive: boolean | null; overallBand: number | null;
   bandFc: number | null; bandLr: number | null; bandGra: number | null; bandP: number | null;
   errorCode: string | null; errorMessage: string | null; failedStep: string | null; lastErrorAt: string | null;
 };

@@ -238,7 +238,7 @@ def me_setup(app, monkeypatch):
                'feature_flags': {'vocab_curated_enabled': True}})
     monkeypatch.setattr(settings, 'USE_ASYNC_DB', False)
     monkeypatch.setattr(auth, 'supabase_admin', db)
-    monkeypatch.setattr(permissions, 'get_user_access_code_permissions', lambda uid: ['practice_single'])
+    monkeypatch.setattr(permissions, 'get_user_access_code_permissions_with_status', lambda uid: (['practice_single'], False))
     monkeypatch.setattr(auth, 'is_flashcard_enabled', lambda *a: True)
     monkeypatch.setattr(auth.runtime_flags, 'is_enabled', lambda *a, **k: True)
     return db
@@ -251,8 +251,8 @@ def test_me_sync_reads_overlap_without_blocking_heartbeat(app, me_setup, monkeyp
     else:
         def slow(*args, **kwargs):
             gate.park()
-            return ['practice_single'] if slow_layer == 'permissions' else True
-        if slow_layer == 'permissions': monkeypatch.setattr(permissions, 'get_user_access_code_permissions', slow)
+            return (['practice_single'], False) if slow_layer == 'permissions' else True
+        if slow_layer == 'permissions': monkeypatch.setattr(permissions, 'get_user_access_code_permissions_with_status', slow)
         elif slow_layer == 'flashcard': monkeypatch.setattr(auth, 'is_flashcard_enabled', slow)
         else: monkeypatch.setattr(auth.runtime_flags, 'is_enabled', slow)
     responses = asyncio.run(concurrent_requests(app, gate, 'GET', '/auth/me'))
@@ -266,15 +266,15 @@ def test_me_flag_parity_query_order_request_memo_and_private_cache(app, me_setup
     loop_thread, permission_threads, flag_threads = threading.get_ident(), [], []
     def sync_permissions(uid):
         permission_threads.append(threading.get_ident())
-        return ['practice_single']
+        return ['practice_single'], False
     async def async_permissions(uid): return sync_permissions(uid)
     def flashcard(*args, **kwargs):
         flag_threads.append(threading.get_ident())
         return True
     async def async_flashcard(*args, **kwargs): return flashcard()
     async def async_runtime(*args, **kwargs): return True
-    monkeypatch.setattr(permissions, 'get_user_access_code_permissions', sync_permissions)
-    monkeypatch.setattr(permissions, 'aget_user_access_code_permissions', async_permissions)
+    monkeypatch.setattr(permissions, 'get_user_access_code_permissions_with_status', sync_permissions)
+    monkeypatch.setattr(permissions, 'aget_user_access_code_permissions_with_status', async_permissions)
     monkeypatch.setattr(auth, 'is_flashcard_enabled', flashcard)
     monkeypatch.setattr(auth, 'ais_flashcard_enabled', async_flashcard)
     monkeypatch.setattr(auth.runtime_flags, 'ais_enabled', async_runtime)
@@ -302,7 +302,7 @@ def test_me_flag_parity_query_order_request_memo_and_private_cache(app, me_setup
     assert response.json() == {
         'id': USER, 'email': 'j428@example.test', 'display_name': None,
         'avatar_url': None, 'role': 'user', 'is_active': True, 'suspended': False,
-        'permissions': ['practice_single'], 'onboarding_completed': False,
+        'permissions': ['practice_single'], 'permissions_unavailable': False, 'onboarding_completed': False,
         'speaking_course_access': False,
         'target_band': None, 'exam_date': None, 'self_level': None,
         'preferred_topics': [], 'vocab_bank_enabled': False, 'd1_enabled': False,

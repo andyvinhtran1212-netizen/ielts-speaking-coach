@@ -7,9 +7,13 @@ import { formatVnDate } from '@/lib/account-model.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { positiveReadingInt, summarizeReadingMeta } from '@/lib/reading-test-meta.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { ReadingTestShell } from './page-shell';
+
+export const READING_KIND_FULL = 'Full test';
+export const READING_KIND_MINI = 'Mini test';
 
 const MODULE_LABEL: Record<string, string> = {
   academic: 'Academic',
@@ -202,7 +206,8 @@ export function ReadingTestBehavior() {
   return <ReadingTestLibrary accountKey={accountKey} key={accountKey || status} />;
 }
 
-function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
+/** The tests, the open attempts and the last submissions; shared by both trees. */
+export function useReadingTests(accountKey: string | null) {
   const [module, setModule] = useState('');
   const [retryToken, setRetryToken] = useState(0);
   const [state, setState] = useState<LoadState>({ status: 'loading' });
@@ -237,11 +242,11 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
       query.set('test_type', 'full');
 
       try {
-        const payload = await window.api.getWith<unknown>(
+        const payload = await withDeadline(window.api.getWith<unknown>(
           `/api/reading/test?${query.toString()}`,
           undefined,
           { signal: controller.signal },
-        );
+        ));
         if (disposed) return;
         const tests = normalizeTests(payload);
         setState({ status: 'ready', tests, total: normalizeTotal(payload, tests.length) });
@@ -276,11 +281,11 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
       if (!ready || disposed) return;
 
       try {
-        const payload = await window.api.getWith<unknown>(
+        const payload = await withDeadline(window.api.getWith<unknown>(
           '/api/student/skill-hub?skill=reading',
           undefined,
           { signal: controller.signal },
-        );
+        ));
         if (!disposed) {
           setResumeItems(normalizeResumeItems(payload));
           setRecentAttempts(normalizeRecentAttempts(payload));
@@ -300,6 +305,17 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
     };
   }, [accountKey, historyRetryToken]);
 
+  return {
+    state, module, setModule, resumeItems, recentAttempts, historyFailed,
+    retry: () => setRetryToken((value) => value + 1),
+    retryHistory: () => setHistoryRetryToken((value) => value + 1),
+  };
+}
+
+function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
+  const {
+    state, module, setModule, resumeItems, recentAttempts, historyFailed, retry, retryHistory,
+  } = useReadingTests(accountKey);
   const shown = state.status === 'ready' ? state.tests.length : 0;
   const total = state.status === 'ready' ? state.total : null;
   const { structureLabel, durationLabel } = state.status === 'ready'
@@ -322,7 +338,7 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
       {historyFailed ? (
         <p className="rv-error" id="reading-history-error" role="status">
           Chưa tải được bài đang làm và lịch sử.{' '}
-          <button type="button" onClick={() => setHistoryRetryToken((value) => value + 1)}>Thử lại</button>
+          <button type="button" onClick={retryHistory}>Thử lại</button>
         </p>
       ) : null}
       {resumeItems.length ? (
@@ -399,7 +415,7 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
         </div>
       ) : null}
       {state.status === 'error' ? (
-        <div className="rv-error" id="state-error" role="alert">Không tải được danh sách bài thi. Vui lòng thử lại. <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button></div>
+        <div className="rv-error" id="state-error" role="alert">Không tải được danh sách bài thi. Vui lòng thử lại. <button type="button" onClick={retry}>Thử lại</button></div>
       ) : null}
       {state.status === 'ready' && state.tests.length ? (
         <div className="rv-grid rv-grid--tests" id="rv-grid">
@@ -432,37 +448,48 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
       ) : null}
       </section>
 
-      {recentAttempts.length ? (
-        <section className="rv-library" id="recent-attempts" aria-labelledby="rv-recent-title">
-          <header className="rv-library__toolbar">
-            <div>
-              <p className="rv-kicker">LỊCH SỬ BÀI LÀM</p>
-              <h2 id="rv-recent-title">Bài đã làm</h2>
-              <p className="rv-result-count">{recentAttempts.length} lượt đã nộp</p>
+      {recentAttempts.length ? (() => {
+        const hasMiniAttempt = recentAttempts.some((attempt) => attempt.kind === READING_KIND_MINI);
+        const hasOtherAttempt = recentAttempts.some(
+          (attempt) => attempt.kind !== READING_KIND_FULL && attempt.kind !== READING_KIND_MINI,
+        );
+        const recentKindNote = [
+          hasMiniAttempt ? 'Gồm cả Mini test' : null,
+          hasOtherAttempt ? 'Gồm cả bài luyện khác' : null,
+        ].filter(Boolean).join(' · ');
+        return (
+          <section className="rv-library" id="recent-attempts" aria-labelledby="rv-recent-title">
+            <header className="rv-library__toolbar">
+              <div>
+                <p className="rv-kicker">LỊCH SỬ BÀI LÀM</p>
+                <h2 id="rv-recent-title">Bài đã làm gần đây</h2>
+                <p className="rv-result-count">{recentAttempts.length} lượt gần nhất</p>
+                {recentKindNote ? <p className="rv-result-count">{recentKindNote}</p> : null}
+              </div>
+            </header>
+            <div className="rv-grid rv-grid--tests" id="rv-recent-grid">
+              {recentAttempts.map((attempt) => (
+                <a
+                  aria-label={`Xem lại bài ${attempt.title}`}
+                  className="rv-card"
+                  href={attempt.href}
+                  key={attempt.key}
+                >
+                  <div className="rv-card__top">
+                    <span className="rv-card__code">{attempt.submittedAt || 'ĐÃ NỘP'}</span>
+                    <span className="rv-pill is-brand">{attempt.kind}</span>
+                  </div>
+                  <h3>{attempt.title}</h3>
+                  <div className="rv-card__footer">
+                    <span className="rv-card__code">{attempt.scoreText}</span>
+                    <span className="rv-card__cta">Xem bài đã làm <span aria-hidden="true">→</span></span>
+                  </div>
+                </a>
+              ))}
             </div>
-          </header>
-          <div className="rv-grid rv-grid--tests" id="rv-recent-grid">
-            {recentAttempts.map((attempt) => (
-              <a
-                aria-label={`Xem lại bài ${attempt.title}`}
-                className="rv-card"
-                href={attempt.href}
-                key={attempt.key}
-              >
-                <div className="rv-card__top">
-                  <span className="rv-card__code">{attempt.submittedAt || 'ĐÃ NỘP'}</span>
-                  <span className="rv-pill is-brand">{attempt.kind}</span>
-                </div>
-                <h3>{attempt.title}</h3>
-                <div className="rv-card__footer">
-                  <span className="rv-card__code">{attempt.scoreText}</span>
-                  <span className="rv-card__cta">Xem bài đã làm <span aria-hidden="true">→</span></span>
-                </div>
-              </a>
-            ))}
-          </div>
-        </section>
-      ) : null}
+          </section>
+        );
+      })() : null}
     </ReadingTestShell>
   );
 }

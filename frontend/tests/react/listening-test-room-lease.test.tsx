@@ -2,9 +2,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
-import { writeLocalCopy } from '@/lib/exam-room/local-copy.mjs';
+import { readLocalCopy, writeLocalCopy } from '@/lib/exam-room/local-copy.mjs';
 import { ListeningTestSession } from '@/app/(authed-listening-player)/listening/test/session/listening-test-session';
 
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-font-test' }));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => ({ status: 'signed-in', user: { id: 'learner-a', email: 'learner@example.test' } }) }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
 
@@ -428,6 +429,49 @@ it('FR-006: the embedded flush reply hands the lease token to the mock runner', 
   }
 });
 
+it('an embedded flush with `stay` saves the answers and leaves the paper open; a plain one still locks it', async () => {
+  window.history.replaceState(null, '', '/listening/test/session?id=paper-a&mock_embed=1');
+  const posted: any[] = [];
+  const parent = { postMessage: (data: unknown) => posted.push(data) } as unknown as Window;
+  Object.defineProperty(window, 'parent', { configurable: true, value: parent });
+  const flush = (data: object) => act(async () => {
+    window.dispatchEvent(new MessageEvent('message', { data, origin: window.location.origin, source: parent }));
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  document.body.inert = false; // an earlier case may have left it locked
+  const sent = () => api.patchWith.mock.calls.map((call) => JSON.stringify(call));
+  try {
+    render(<ListeningTestSession />);
+    const input = await screen.findByLabelText('Answer 1', undefined, { timeout: 3000 }) as HTMLInputElement;
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    fireEvent.change(input, { target: { value: 'cat' } });
+    await flush({ type: 'mock-flush', stay: true });
+    expect(posted.find((m) => m?.type === 'mock-flushed')).toMatchObject({ unsaved: 0, leaseToken: 'tok-1', stay: true });
+    expect(sent().some((call) => call.includes('"cat"'))).toBe(true);
+    expect(document.body.inert).not.toBe(true);
+    // The learner stays: the next answer is taken and saved.
+    fireEvent.change(input, { target: { value: 'dog' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(input.value).toBe('dog');
+    expect(sent().some((call) => call.includes('"dog"'))).toBe(true);
+    // A submit or a collection: locked before the last save leaves, and no edit after it.
+    const reply = api.patchWith.getMockImplementation()!;
+    const lockedAtSave: boolean[] = [];
+    api.patchWith.mockImplementation((...args: any[]) => { lockedAtSave.push(document.body.inert === true); return reply(...args); });
+    fireEvent.change(input, { target: { value: 'bird' } });
+    await flush({ type: 'mock-flush' });
+    expect(document.body.inert).toBe(true);
+    expect(lockedAtSave).toEqual([true]);
+    expect(sent().at(-1)).toContain('"bird"');
+    fireEvent.change(input, { target: { value: 'too late' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(sent().some((call) => call.includes('too late'))).toBe(false);
+  } finally {
+    Object.defineProperty(window, 'parent', { configurable: true, value: window });
+    document.body.inert = false;
+  }
+});
+
 it('H42 (Codex round 9 P2): with the device copy unwritable, a cleared saved answer survives "Use this tab" and is sent as blank', async () => {
   storedAnswer = 'dog';
   const input = await openRoom() as HTMLInputElement;
@@ -633,4 +677,129 @@ it('Codex #4956155505: resuming an attempt whose server answers include a cleare
   await act(async () => { await vi.advanceTimersByTimeAsync(800); });
   await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
   expect(api.patchWith.mock.calls[0][1]).toMatchObject({ q_num: 1, user_answer: 'fresh', base_value: '', lease_token: 'tok-1' });
+});
+
+// LISTENING-ROOM-FIRST-TYPING-LOST-1 (item 907): no field is open while what is typed in it would be dropped.
+const WAIT = 'Loading your saved answers. You can answer in a moment.';
+const field = () => screen.getByLabelText('Answer 1') as HTMLInputElement;
+const later = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+/** Every lease request waits for `answer()`; an Error makes it fail. */
+function heldLease() {
+  let settle: (error?: Error) => void = () => {};
+  api.postWith.mockImplementation(async (path: string) => {
+    if (path.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+    if (path.endsWith('/write-lease')) await new Promise<void>((done, fail) => { settle = (error) => (error ? fail(error) : done()); });
+    return path.endsWith('/write-lease') ? { lease_token: 'tok-1', expires_in_seconds: 60 } : {};
+  });
+  return (error?: Error) => act(async () => { settle(error); await vi.advanceTimersByTimeAsync(100); });
+}
+
+it('item 907: the field is locked until this tab can write, a line says so after a second, then typing is kept and saved', async () => {
+  storedAnswer = 'dog';
+  const answer = heldLease();
+  await openRoom();
+  expect(field().disabled).toBe(true);
+  expect(screen.queryByText(WAIT)).toBeNull();
+  await later(1_000);
+  expect(screen.getByText(WAIT).closest('[role="status"]')).toBeTruthy();
+  await answer();
+  expect(field()).toMatchObject({ disabled: false, value: 'dog' });
+  expect(screen.queryByText(WAIT)).toBeNull();
+  fireEvent.change(field(), { target: { value: 'library' } });
+  await later(800);
+  expect(api.patchWith.mock.calls.at(-1)![1]).toMatchObject({ user_answer: 'library', lease_token: 'tok-1' });
+});
+
+it('item 907: a request that fails keeps the field locked with one message, not two, until a retry succeeds', async () => {
+  const answer = heldLease();
+  await openRoom();
+  await answer(new TypeError('offline'));
+  expect(screen.getByText(/Unable to confirm your saved answers yet/)).toBeTruthy();
+  expect(field().disabled).toBe(true);
+  // The second request is in flight for longer than a second.
+  await later(5_000);
+  expect(leaseCalls()).toBe(2);
+  expect(screen.queryByText(WAIT)).toBeNull();
+  expect(field().disabled).toBe(true);
+  await answer();
+  expect(field().disabled).toBe(false);
+  expect(screen.queryByText(/Unable to confirm your saved answers yet/)).toBeNull();
+});
+
+it('item 907: after the last retry the field stays locked, and "Retry" opens it', async () => {
+  await openWithLeaseError(() => Object.assign(new Error('x'), { status: 403 }));
+  expect(field().disabled).toBe(true);
+  const answer = heldLease();
+  fireEvent.click(screen.getAllByRole('button', { name: 'Retry' })[0]);
+  await later(100);
+  expect(field().disabled).toBe(true);
+  await answer();
+  expect(field().disabled).toBe(false);
+});
+
+it('item 907: a copy kept on this device from before is still there after the request fails', async () => {
+  storedAnswer = 'dog';
+  const answer = heldLease();
+  await openWithCopy({ '1': { value: 'cat', baseValue: 'dog' } });
+  const copy = () => JSON.stringify(readLocalCopy(window.localStorage, { surface: 'listening', ownerKey: 'learner-a', attemptKey: 'attempt-a' }));
+  const before = copy();
+  expect(before).toContain('cat');
+  await answer(new TypeError('offline'));
+  await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+  expect(copy()).toBe(before);
+  await later(3_500);
+  await answer();
+  expect(field().value).toBe('cat');
+});
+
+it.each([
+  ['a full test', 'full', '', true], ['a mock test', 'full', '&mock_embed=1', false], ['a practice recording', 'mini', '', false],
+])('item 907: %s, answers not writable yet', async (_name, testType, query, locked) => {
+  const read = api.get.getMockImplementation()!;
+  api.get.mockImplementation(async (path: string) => { const reply = await (read as any)(path); return reply === listening ? { ...listening, test_type: testType } : reply; });
+  const answer = heldLease();
+  window.history.replaceState(null, '', `/listening/test/session?id=paper-a${query}`);
+  render(<ListeningTestSession />);
+  if (!query) fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+  await screen.findByLabelText('Answer 1', undefined, { timeout: 3000 });
+  await later(600);
+  const play = () => screen.getByRole('button', { name: /^Play/ }) as HTMLButtonElement;
+  expect(play().matches(':disabled')).toBe(locked);
+  await answer(new TypeError('offline'));
+  expect(play().matches(':disabled')).toBe(locked);
+  await later(3_500);
+  await answer();
+  expect(play().matches(':disabled')).toBe(false);
+});
+
+it('item 1222: a tab that lost the right to write locks its fields, keeps them locked while "Use this tab" is asking, then keeps what is typed', async () => {
+  const input = await openRoom() as HTMLInputElement;
+  api.patchWith.mockRejectedValueOnce(Object.assign(new Error('lost'), { status: 409, detail: { reason: 'lease_lost' } }));
+  fireEvent.change(input, { target: { value: 'cat' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  const use = await screen.findByRole('button', { name: 'Use this tab' });
+  expect(input.disabled).toBe(true);
+  expect(input.value).toBe('cat');
+
+  // The switch fails once: still read-only, the text and the way back stay.
+  api.postWith.mockRejectedValueOnce(new TypeError('offline'));
+  await act(async () => { fireEvent.click(use); await vi.advanceTimersByTimeAsync(50); });
+  expect(input.disabled).toBe(true);
+  expect(input.value).toBe('cat');
+  await waitFor(() => expect((screen.getByRole('button', { name: 'Use this tab' }) as HTMLButtonElement).disabled).toBe(false));
+
+  let release: () => void = () => {};
+  api.postWith.mockImplementation(async (path: string) => {
+    if (path.endsWith('/write-lease')) { await new Promise<void>((done) => { release = done; }); return { lease_token: 'tok-2', expires_in_seconds: 60 }; }
+    return {};
+  });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Use this tab' })); await vi.advanceTimersByTimeAsync(1500); });
+  expect(input.disabled).toBe(true);
+  await act(async () => { release(); await vi.advanceTimersByTimeAsync(50); });
+  expect(input.disabled).toBe(false);
+  expect(input.value).toBe('cat');
+  fireEvent.change(input, { target: { value: 'cats' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(input.value).toBe('cats');
+  expect(api.patchWith.mock.calls.at(-1)![1]).toMatchObject({ user_answer: 'cats', lease_token: 'tok-2' });
 });
