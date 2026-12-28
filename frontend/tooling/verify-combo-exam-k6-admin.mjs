@@ -69,6 +69,7 @@ async function main() {
     }
     if (p === '/admin/mock-exams/exam-k6/roster') {
       return j({
+        writing_labels: { task1: 'Task 1A', task2: 'Task 1B' },
         roster: [{
           sitting_id: 'sit-k6', review_id: 'rev-k6', student_name: STUDENT_NAME, sitting_status: 'all_submitted',
           listening: { score: null, max: null, band: null },
@@ -123,6 +124,11 @@ async function main() {
     throw new Error(`${e.message}\nURL=${page.url()}\nCALLS=${calls.join(', ')}\nERRORS=${errors.join(' | ')}\nBODY=${body}`);
   });
   assert(await page.getByText('K6-COMBO — K6 Hai bài Task 1').count() === 1, 'K6 header missing');
+
+  // Two Task 1 prompts: the class table names the real task, never the storage slot.
+  const rosterText = await page.getByRole('row').filter({ hasText: STUDENT_NAME }).innerText();
+  assert(/T1A 170/.test(rosterText) && /T1B 185/.test(rosterText), `K6 roster must label T1A/T1B: ${rosterText}`);
+  assert(!/\bT2\b/.test(rosterText), `K6 roster must not mention T2: ${rosterText}`);
 
   // 2. Open detail + claim.
   await page.getByRole('button', { name: STUDENT_NAME }).click();
