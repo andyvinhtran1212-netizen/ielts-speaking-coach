@@ -474,12 +474,29 @@ def _now() -> datetime:
 
 
 def fetch_due(limit: int, now: datetime) -> list[dict]:
-    res = (
+    """Fetch due outbox rows, prioritizing non-``course_open_alert`` mail first
+    so order letters are never starved behind a 200-row open-alert batch (1282).
+    Within each group rows stay ordered by ``next_attempt_at``."""
+    if limit <= 0:
+        return []
+    cutoff = now.isoformat()
+    primary = (
         supabase_admin.table("learner_email_outbox").select(_ROW_COLUMNS)
-        .eq("status", "pending").lte("next_attempt_at", now.isoformat())
+        .eq("status", "pending").lte("next_attempt_at", cutoff)
+        .neq("template", "course_open_alert")
         .order("next_attempt_at").limit(limit).execute()
     )
-    return list(res.data or [])
+    rows = list(primary.data or [])
+    if len(rows) >= limit:
+        return rows[:limit]
+    remaining = limit - len(rows)
+    alerts = (
+        supabase_admin.table("learner_email_outbox").select(_ROW_COLUMNS)
+        .eq("status", "pending").lte("next_attempt_at", cutoff)
+        .eq("template", "course_open_alert")
+        .order("next_attempt_at").limit(remaining).execute()
+    )
+    return rows + list(alerts.data or [])
 
 
 def claim(row: dict, now: datetime) -> bool:
