@@ -535,7 +535,6 @@ def _get_published_passage_detail_sync(slug: str, library: str, user_id: str) ->
     # The optional stepper solution reveals the answer (its steps end in the
     # answer); L1/L2 have no post-check reveal path, so it must never ship pre-check.
     _strip_solution_from_payload(passage["questions"])
-    content_read_monitor.note_open(user["id"], "reading_vocab", str(slug))
     return passage
 
 
@@ -552,7 +551,9 @@ async def get_vocab_passage(
     """One published L1 passage + its glossary + light comprehension Qs with
     the answer key STRIPPED (answer + explanation withheld until /check)."""
     user = await _require_auth(authorization)
-    return await asyncio.to_thread(_get_vocab_passage_sync, slug, user["id"])
+    passage = await asyncio.to_thread(_get_vocab_passage_sync, slug, user["id"])
+    content_read_monitor.note_open(user["id"], "reading_vocab", str(slug))
+    return passage
 
 
 # ── Check (instant feedback, server-side) ─────────────────────────────

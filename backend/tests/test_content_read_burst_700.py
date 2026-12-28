@@ -165,6 +165,39 @@ def test_403_and_404_routes_do_not_count_and_200_counts(monkeypatch):
     assert calls[-1] == ("u1", "course_lesson", "IELTS:L1")
 
 
+@pytest.mark.parametrize("route, library, kind", [
+    ("get_vocab_passage", "l1_vocab", "reading_vocab"),
+    ("get_skill_exercise", "l2_skill", "reading_skill"),
+])
+def test_practice_passage_routes_answer_and_count_one_open_of_their_own_kind(
+    monkeypatch, route, library, kind,
+):
+    """Both routes share one loader: each must return the passage and count itself once."""
+    class _Questions:
+        def __getattr__(self, _name):
+            return lambda *_a, **_k: self
+
+        def execute(self):
+            return type("Resp", (), {"data": []})()
+
+    async def _auth(_authorization):
+        return {"id": "u-practice"}
+
+    opens = []
+    monkeypatch.setattr(reading_student, "_require_auth", _auth)
+    monkeypatch.setattr(reading_student, "supabase_admin",
+                        type("DB", (), {"table": lambda _self, _name: _Questions()})())
+    monkeypatch.setattr(reading_student, "_fetch_published_passage",
+                        lambda slug, lib: {"id": "p-1", "slug": slug, "library": lib})
+    monkeypatch.setattr(reading_student.content_read_monitor, "note_open",
+                        lambda *args, **_k: opens.append(args))
+
+    passage = asyncio.run(getattr(reading_student, route)("unit-one", authorization="Bearer t"))
+
+    assert passage["library"] == library
+    assert opens == [("u-practice", kind, "unit-one")]
+
+
 def test_error_logs_write_failure_is_swallowed_and_route_returns_200(monkeypatch):
     def boom(_payload):
         raise RuntimeError("supabase down")
