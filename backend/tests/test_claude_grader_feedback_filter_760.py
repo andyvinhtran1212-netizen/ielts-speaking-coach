@@ -90,6 +90,68 @@ def test_single_word_drop_pairs(orig, corr):
     assert out == [], f"expected drop: {orig!r} -> {corr!r}"
 
 
+STYLE_ONLY = "Có thể dùng từ này cho sinh động hơn."
+
+# Same first letters, another word: a style suggestion, whatever the shared length.
+SAME_START_OTHER_WORD = [
+    ("super", "superb"),
+    ("hard", "harsh"),
+    ("terrible", "terrific"),
+    ("fantastic", "fantasy"),
+    ("clear", "clever"),
+    ("nice", "niche"),
+    ("quick", "quiet"),
+    ("care", "career"),
+    ("win", "wind"),
+    ("star", "start"),
+    ("plan", "plane"),
+    ("form", "format"),
+    ("tall", "talented"),
+    ("happy", "happen"),
+]
+
+# Two forms of one word: the learner used the wrong form, so the correction stays.
+SAME_WORD_OTHER_FORM = [
+    ("stop", "stopped"),
+    ("make", "making"),
+    ("use", "used"),
+    ("late", "later"),
+    ("fun", "funny"),
+    ("easy", "easily"),
+    ("happy", "happiness"),
+    ("improve", "improvement"),
+    ("safe", "safety"),
+    ("important", "importance"),
+    ("different", "difference"),
+    ("decide", "decision"),
+    ("pollute", "pollution"),
+    ("science", "scientist"),
+    ("benefit", "beneficial"),
+    ("describe", "description"),
+    ("responsible", "responsibility"),
+    ("hungry", "hunger"),
+    ("marry", "marriage"),
+    ("true", "truth"),
+    ("lose", "lost"),
+    ("build", "built"),
+    ("begin", "began"),
+    ("understand", "understood"),
+    ("strong", "strength"),
+    ("wife", "wives"),
+]
+
+
+@pytest.mark.parametrize("orig,corr", SAME_START_OTHER_WORD)
+def test_words_that_only_start_alike_are_dropped(orig, corr):
+    assert cg._filter_style_corrections([{"original": orig, "corrected": corr, "explanation": STYLE_ONLY}]) == []
+
+
+@pytest.mark.parametrize("orig,corr", SAME_WORD_OTHER_FORM)
+def test_another_form_of_the_same_word_is_kept(orig, corr):
+    correction = {"original": orig, "corrected": corr, "explanation": STYLE_ONLY}
+    assert cg._filter_style_corrections([correction]) == [correction]
+
+
 def test_the_to_a_with_mao_tu_explanation_is_dropped_without_legacy_indicator():
     out = cg._filter_style_corrections([
         {"original": "the", "corrected": "a", "explanation": "Đổi mạo từ ở đây cho tự nhiên hơn."},

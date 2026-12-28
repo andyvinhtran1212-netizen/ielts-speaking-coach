@@ -68,7 +68,8 @@ def test_threaded_bulk_release_wins_over_stale_speaking_save(app, db, monkeypatc
             assert save.status_code == 409
             assert (await client.get("/ping")).status_code == 200
 
-        assert save_threads == [threading.get_ident()]
+        # The save no longer runs on the event loop (ADMIN-WRITING-OFFLOOP-1).
+        assert len(save_threads) == 1 and save_threads[0] != threading.get_ident()
         assert release_threads and release_threads[0] != threading.get_ident()
         fresh = proctor.wf.get_review("review-1")
         assert fresh["status"] == "released"

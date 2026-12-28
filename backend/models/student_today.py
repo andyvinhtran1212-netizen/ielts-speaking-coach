@@ -12,7 +12,7 @@ class TodayStudent(BaseModel):
 
 
 class TodayResumeItem(BaseModel):
-    kind: Literal["speaking", "reading", "listening", "dictation"]
+    kind: Literal["speaking", "reading", "listening", "dictation", "writing"]
     title: str
     progress: Optional[dict[str, int]] = None
     href: str
@@ -31,6 +31,7 @@ class TodayNewResult(BaseModel):
     returned_at: str
     key: str
     href: str
+    seen: bool = False
 
 
 class TodaySeenCursor(BaseModel):
