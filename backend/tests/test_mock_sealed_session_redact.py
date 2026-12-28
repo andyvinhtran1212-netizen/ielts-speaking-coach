@@ -314,6 +314,16 @@ def test_build_new_results_excludes_mock_sitting_sessions_and_essays():
                 "sitting_id": "sit-1",
                 "delivered_at": recent_iso,
             },
+            {   # Mục 876: a flagged hand-in is stored `delivered`, nobody graded it.
+                "id": "w-flagged",
+                "student_id": "st-1",
+                "task_type": "task2",
+                "status": "delivered",
+                "is_flagged": True,
+                "deleted_at": None,
+                "sitting_id": None,
+                "delivered_at": recent_iso,
+            },
         ],
         "sessions": [
             {
