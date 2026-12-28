@@ -416,3 +416,180 @@ def test_matching_headings_untouched_by_import_fill():
     }]))
     assert "paragraph_labels" not in parsed.passages[0]["questions"][0]
     assert parsed.warnings == []
+
+
+# ── Commit 2: delivery widening for previously imported tests ───────────────
+
+
+class _FakeTableQuery:
+    def __init__(self, rows: list[dict], *, strip_select_cols: bool = False):
+        self._rows = rows
+        self._select_cols: list[str] | None = None
+        self._strip_select_cols = strip_select_cols
+
+    def select(self, cols: str):
+        self._select_cols = [c.strip() for c in cols.split(",") if c.strip()]
+        return self
+
+    def eq(self, *_a, **_k):
+        return self
+
+    def in_(self, *_a, **_k):
+        return self
+
+    def order(self, *_a, **_k):
+        return self
+
+    def execute(self):
+        from types import SimpleNamespace
+        out = []
+        for row in self._rows:
+            if self._strip_select_cols and self._select_cols:
+                out.append({k: row[k] for k in self._select_cols if k in row})
+            else:
+                out.append(dict(row))
+        return SimpleNamespace(data=out)
+
+
+class _FakeDeliveryDB:
+    def __init__(self, passages: list[dict], questions: list[dict]):
+        self._passages = passages
+        self._questions = questions
+        self.tables_read: list[str] = []
+
+    def table(self, name: str):
+        self.tables_read.append(name)
+        if name == "reading_passages":
+            return _FakeTableQuery(self._passages, strip_select_cols=True)
+        if name == "reading_questions":
+            return _FakeTableQuery(self._questions, strip_select_cols=True)
+        raise AssertionError(f"Unexpected extra table read: {name}")
+
+
+def _delivery_fixtures():
+    passages = [
+        {"id": "p6", "slug": "p6", "title": "Six", "body_markdown": _labelled_body("F"), "passage_order": 1, "word_count": 50, "estimated_minutes": 20, "topic_tags": []},
+        {"id": "p9", "slug": "p9", "title": "Nine", "body_markdown": _labelled_body("I"), "passage_order": 2, "word_count": 80, "estimated_minutes": 20, "topic_tags": []},
+        {"id": "p8", "slug": "p8", "title": "Eight", "body_markdown": _labelled_body("H"), "passage_order": 3, "word_count": 70, "estimated_minutes": 20, "topic_tags": []},
+        {"id": "p9_bad", "slug": "p9-bad", "title": "StartsB", "body_markdown": _labelled_body("J", skip={"A"}), "passage_order": 4, "word_count": 80, "estimated_minutes": 20, "topic_tags": []},
+    ]
+    questions = [
+        # Old 6-para MI (must NOT shorten below A–H)
+        {"id": "q1", "q_num": 1, "question_type": "matching_information", "prompt": "S1", "payload": {"solution": {"steps": ["secret"]}, "answer": "F"}, "skill_tag": "scanning", "sub_skill": None, "order_num": 1, "passage_id": "p6", "answer": {"answer": "F"}},
+        # Old 9-para MI (must widen to A–I)
+        {"id": "q2", "q_num": 2, "question_type": "matching_information", "prompt": "S2", "payload": {"solution": {"steps": ["secret"]}, "answer": "I"}, "skill_tag": "scanning", "sub_skill": None, "order_num": 2, "passage_id": "p9", "answer": {"answer": "I"}},
+        # Old 8-para MI (A–H exact, no need to add paragraph_labels)
+        {"id": "q3", "q_num": 3, "question_type": "matching_information", "prompt": "S3", "payload": {}, "skill_tag": "scanning", "sub_skill": None, "order_num": 3, "passage_id": "p8", "answer": {"answer": "H"}},
+        # Authored on 9-para (must keep authored values)
+        {"id": "q4", "q_num": 4, "question_type": "matching_information", "prompt": "S4", "payload": {"paragraph_labels": ["A", "B", "C"]}, "skill_tag": "scanning", "sub_skill": None, "order_num": 4, "passage_id": "p9", "answer": {"answer": "B"}},
+        {"id": "q5", "q_num": 5, "question_type": "matching_information", "prompt": "S5", "payload": {"template": {"paragraph_labels": ["A", "B", "C", "D"]}}, "skill_tag": "scanning", "sub_skill": None, "order_num": 5, "passage_id": "p9", "answer": {"answer": "D"}},
+        {"id": "q6", "q_num": 6, "question_type": "matching_information", "prompt": "S6", "payload": {"options": [{"label": "A", "text": "Para A"}]}, "skill_tag": "scanning", "sub_skill": None, "order_num": 6, "passage_id": "p9", "answer": {"answer": "A"}},
+        # matching_headings on 9-para (must NOT be modified)
+        {"id": "q7", "q_num": 7, "question_type": "matching_headings", "prompt": "Para A", "payload": {"options": [{"label": "i", "text": "H1"}]}, "skill_tag": "main_idea", "sub_skill": None, "order_num": 7, "passage_id": "p9", "answer": {"answer": "i"}},
+        # Non-A start B–J (must NOT widen)
+        {"id": "q8", "q_num": 8, "question_type": "matching_information", "prompt": "S8", "payload": {}, "skill_tag": "scanning", "sub_skill": None, "order_num": 8, "passage_id": "p9_bad", "answer": {"answer": "J"}},
+    ]
+    return passages, questions
+
+
+def _assert_delivery_contract(bundle: dict):
+    by_q = {q["q_num"]: q for q in bundle["questions"]}
+    # 6-para and 8-para: no paragraph_labels injected (exam room stays A–H).
+    assert "paragraph_labels" not in by_q[1]["payload"]
+    assert "paragraph_labels" not in by_q[3]["payload"]
+    # 9-para unauthored: widened to A–I.
+    assert by_q[2]["payload"]["paragraph_labels"] == list("ABCDEFGHI")
+    # Authored labels/template/options untouched on 9-para.
+    assert by_q[4]["payload"]["paragraph_labels"] == ["A", "B", "C"]
+    assert "paragraph_labels" not in by_q[5]["payload"]
+    assert by_q[5]["payload"]["template"]["paragraph_labels"] == ["A", "B", "C", "D"]
+    assert "paragraph_labels" not in by_q[6]["payload"]
+    # matching_headings untouched.
+    assert "paragraph_labels" not in by_q[7]["payload"]
+    # B–J non-A start untouched.
+    assert "paragraph_labels" not in by_q[8]["payload"]
+    # Zero private key / solution leaks.
+    for q in bundle["questions"]:
+        assert "answer" not in q
+        assert "solution" not in q["payload"]
+
+
+def test_delivery_normal_authed_fetch_widens_only_past_h(monkeypatch):
+    from routers import reading_student as rs
+
+    passages, questions = _delivery_fixtures()
+    orig_q2_payload = questions[1]["payload"]
+    db = _FakeDeliveryDB(passages, questions)
+    monkeypatch.setattr(rs, "supabase_admin", db)
+    monkeypatch.setattr(rs, "_fetch_published_test", lambda _tid: {"id": "t-row-1", "test_id": "T-1297", "metadata": {}})
+    monkeypatch.setattr(rs, "_assert_exam_content_allowed", lambda *_a, **_k: {"attempt_id": None})
+    monkeypatch.setattr(rs, "require_active_cohort_for_cambridge", lambda *_a, **_k: None)
+    monkeypatch.setattr("services.mock_paper_policy.owned_delivery_snapshot", lambda *_a, **_k: (None, None))
+
+    bundle = rs._build_reading_test_detail("T-1297", user_id="u-1")
+    _assert_delivery_contract(bundle)
+    # Zero extra tables read beyond reading_passages and reading_questions.
+    assert db.tables_read == ["reading_passages", "reading_questions"]
+    # Original payload dict not mutated in place.
+    assert "paragraph_labels" not in orig_q2_payload
+
+
+def test_delivery_share_link_route_normal_and_snapshot(monkeypatch):
+    import asyncio
+    from copy import deepcopy
+    from routers import reading_student as rs
+
+    passages, questions = _delivery_fixtures()
+    test_row = {"id": "t-row-1", "test_id": "T-1297", "title": "T", "metadata": {}}
+    db = _FakeDeliveryDB(passages, questions)
+    monkeypatch.setattr(rs, "supabase_admin", db)
+    monkeypatch.setattr(rs, "_resolve_share", lambda *_a, **_k: test_row)
+    monkeypatch.setattr(rs, "is_cambridge_paper", lambda _t: False)
+    monkeypatch.setattr(rs, "_assert_exam_content_allowed", lambda *_a, **_k: {})
+    monkeypatch.setattr(rs, "_test_is_public", lambda _t: True)
+
+    # Normal share route (no snapshot).
+    res_normal = asyncio.run(rs.boot_shared_reading_test("tok-1297", x_reading_anon=None))
+    _assert_delivery_contract(res_normal["test"])
+    assert db.tables_read == ["reading_passages", "reading_questions"]
+
+    # Share route with frozen snapshot.
+    snapshot = {
+        "paper_row": deepcopy(test_row),
+        "source_rows": deepcopy(passages),
+        "marking_rows": deepcopy(questions),
+        "paper_revision": 7,
+        "policy_revision": 3,
+    }
+    snap_before = deepcopy(snapshot)
+    monkeypatch.setattr(rs, "_fetch_in_progress_payload", lambda *_a, **_k: {"attempt_id": "att-1", "paper_revision": 7})
+    monkeypatch.setattr("services.mock_paper_policy.load_marking_snapshot", lambda *_a, **_k: snapshot)
+
+    res_snap = asyncio.run(rs.boot_shared_reading_test("tok-1297", x_reading_anon="anon-1"))
+    _assert_delivery_contract(res_snap["test"])
+    assert res_snap["test"]["paper_revision"] == 7
+    assert snapshot == snap_before
+
+
+def test_delivery_mock_snapshot_bundle_preserves_snapshot_and_no_answer_leak():
+    from copy import deepcopy
+    from services.mock_player_context import reading_snapshot_bundle
+
+    passages, questions = _delivery_fixtures()
+    snapshot = {
+        "paper_row": {"id": "t-row-1", "test_id": "T-1297", "title": "Mock 1297", "metadata": {}},
+        "source_rows": deepcopy(passages),
+        "marking_rows": deepcopy(questions),
+        "paper_revision": 42,
+        "policy_revision": 5,
+    }
+    snap_before = deepcopy(snapshot)
+
+    bundle = reading_snapshot_bundle(snapshot, sign_images=lambda _rows: None)
+    _assert_delivery_contract(bundle)
+    assert bundle["paper_revision"] == 42
+    assert bundle["policy_revision"] == 5
+    # Verify private key inside payload was stripped and snapshot stays immutable.
+    for q in bundle["questions"]:
+        assert "answer" not in q["payload"]
+    assert snapshot == snap_before
