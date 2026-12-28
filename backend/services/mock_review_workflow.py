@@ -184,87 +184,122 @@ def _batch_select_by_ids(
         return None
 
 
-def _unconvertible_skills(
+def _unconvertible_skills_detail(
     sitting_id: UUID | str,
     *,
+    exam: Optional[dict] = None,
     sittings_by_id: Optional[dict[str, dict]] = None,
+    exams_by_id: Optional[dict[str, dict]] = None,
     listening_by_id: Optional[dict[str, dict]] = None,
     reading_by_id: Optional[dict[str, dict]] = None,
     essay_bands_by_id: Optional[dict[str, Optional[float]]] = None,
-) -> set:
-    """Skills whose raw score has NO published band — legitimately blank.
+) -> dict[str, str]:
+    """Map each blankable skill for *sitting_id* to the reason it may stay blank.
 
-    The Cambridge tables bottom out at 10/40 (Listening) and 4/40 (Reading
-    Academic). Below that there is no official band, and the graders return None
-    rather than extrapolate. Forcing the examiner to supply one anyway would make
-    them invent a score, and today it does worse: compute_overall raises, so the
-    whole result cannot be saved or released — a student who scored 0 on
-    Listening and 6.5 on Reading is stranded with no results at all.
+    Reasons:
+      - ``"short_paper"``: Listening/Reading paper has no raw/40 band table for
+        anyone (reuses ``mock_exam_service.exam_lr_short_paper``). Applies even
+        when the student was absent (no attempt row); fails closed when reading
+        the question count fails.
+      - ``"below_table"``: Attempted Listening/Reading with a score whose
+        persisted ``band_estimate`` is None on a non-short paper (e.g. score
+        below the published Cambridge table, or GT Reading).
+      - ``"custom_writing"``: Exam has 1 Writing task or 2 tasks of the same
+        type (no automatic Writing band for anyone).
+      - ``"incomplete_writing"``: Full Task 1 + Task 2 exam without both essays
+        graded/reviewed.
 
-    Writing qualifies too, on its own terms: its band is COMPUTED from the two
-    essays ((T1 + 2·T2)/3) and sync_writing_band_for_essay needs BOTH banded. No
-    essays, one task ungraded, or one skipped → there is no Writing band to give,
-    and demanding one made the whole sitting unsaveable (2026-07-15: 5 of 15
-    reviews were stuck exactly here). The student still gets the graded task's
-    feedback; only the band goes blank.
-
-    Speaking never qualifies — nothing derives it, it is purely the examiner's
-    judgement, so a blank there is a forgotten entry and must keep failing.
-
-    Reads the PERSISTED band_estimate rather than recomputing from the raw score.
-    The grader stamps it with the attempt's own module — Reading General Training
-    has no table in Phase 1, so band_estimate is None at ANY score — and a
-    recompute here defaulted to the Academic table, deciding GT 27/40 was worth
-    6.5 and therefore not blankable, while the roster (which reads the persisted
-    value) showed the examiner no band to enter. Two sources of truth, and this
-    one was wrong (Codex review, PR #779).
+    An existing attempt row with ``score is None`` is NEVER blankable (missing
+    data must keep blocking).
     """
+    from services import mock_exam_service
+
     sid_key = str(sitting_id)
     if sittings_by_id is not None:
         s = sittings_by_id.get(sid_key)
         if not s:
-            return set()
+            return {}
     else:
         row = supabase_admin.table("mock_exam_sittings").select(
-            "listening_attempt_id, reading_attempt_id",
+            "mock_exam_id, listening_attempt_id, reading_attempt_id",
         ).eq("id", sid_key).limit(1).execute()
         if not row.data:
-            return set()
+            return {}
         s = row.data[0]
+    if exam is None and s.get("mock_exam_id"):
+        if exams_by_id is not None:
+            exam = exams_by_id.get(str(s["mock_exam_id"]))
+        if exam is None:
+            e_rows = supabase_admin.table("mock_exams").select(
+                _REQUIRED_SKILLS_EXAM_COLS,
+            ).eq("id", str(s["mock_exam_id"])).limit(1).execute().data
+            exam = e_rows[0] if e_rows else None
 
-    out: set = set()
+    out: dict[str, str] = {}
     for skill, col, table, preloaded in (
         ("listening", "listening_attempt_id", "listening_test_attempts", listening_by_id),
         ("reading",   "reading_attempt_id",   "reading_test_attempts",   reading_by_id),
     ):
         aid = s.get(col)
         if not aid:
+            if mock_exam_service.exam_lr_short_paper(exam, skill):
+                out[skill] = "short_paper"
             continue
         if preloaded is not None:
             attempt = preloaded.get(str(aid))
-            if not attempt:
-                continue
         else:
             a = supabase_admin.table(table).select("score, band_estimate").eq(
                 "id", str(aid),
             ).limit(1).execute().data
-            if not a:
-                continue
-            attempt = a[0]
-        # No attempt row / no score is NOT "unconvertible" — that is missing data,
-        # and silently blanking it would hide a broken attach.
+            attempt = a[0] if a else None
+        if not attempt:
+            if mock_exam_service.exam_lr_short_paper(exam, skill):
+                out[skill] = "short_paper"
+            continue
+        # An attempt row with no score is NOT "unconvertible" — that is missing
+        # data, and silently blanking it would hide a broken attach.
         if attempt.get("score") is None:
             continue
         if attempt.get("band_estimate") is None:
-            out.add(skill)
+            out[skill] = (
+                "short_paper"
+                if mock_exam_service.exam_lr_short_paper(exam, skill)
+                else "below_table"
+            )
 
     if not _writing_band_derivable(
         sitting_id,
         sittings_by_id=sittings_by_id,
         essay_bands_by_id=essay_bands_by_id,
     ):
-        out.add("writing")
+        out["writing"] = (
+            "custom_writing"
+            if mock_exam_service.exam_writing_no_auto_band(exam)
+            else "incomplete_writing"
+        )
     return out
+
+
+def _unconvertible_skills(
+    sitting_id: UUID | str,
+    *,
+    sittings_by_id: Optional[dict[str, dict]] = None,
+    exams_by_id: Optional[dict[str, dict]] = None,
+    listening_by_id: Optional[dict[str, dict]] = None,
+    reading_by_id: Optional[dict[str, dict]] = None,
+    essay_bands_by_id: Optional[dict[str, Optional[float]]] = None,
+) -> set:
+    """Skills whose raw score has NO published band — legitimately blank.
+
+    See ``_unconvertible_skills_detail`` for the exact reasons and rules."""
+    return set(_unconvertible_skills_detail(
+        sitting_id,
+        sittings_by_id=sittings_by_id,
+        exams_by_id=exams_by_id,
+        listening_by_id=listening_by_id,
+        reading_by_id=reading_by_id,
+        essay_bands_by_id=essay_bands_by_id,
+    ))
 
 
 def _blind_trial_active() -> bool:
@@ -412,7 +447,48 @@ def _writing_band_derivable(
         if not _both_tasks_reviewed_from_map(t1, t2, _reviewed_essay_statuses([t1, t2])):
             return False
     bands = essay_bands_by_id if essay_bands_by_id is not None else _essay_bands([t1, t2])
-    return bands.get(str(t1)) is not None and bands.get(str(t2)) is not None
+    if bands.get(str(t1)) is None or bands.get(str(t2)) is None:
+        return False
+    first, second = _essays_are_task1(str(t1), str(t2))
+    return first != second
+
+
+def _writing_band_is_examiners(sitting_id: UUID | str) -> bool:
+    """True when every Writing task the exam set carries a band, yet no formula
+    joins them: the exam set one task, or two of the same type.
+
+    The examiner enters that band, or leaves it blank on purpose, on the
+    learner's own page. The bulk action cannot make that choice for them."""
+    from services import mock_exam_service  # local import avoids import-order coupling
+
+    row = supabase_admin.table("mock_exam_sittings").select(
+        "mock_exam_id, essay_task1_id, essay_task2_id",
+    ).eq("id", str(sitting_id)).limit(1).execute()
+    if not row.data:
+        return False
+    s = row.data[0]
+    essays = [str(e) for e in (s.get("essay_task1_id"), s.get("essay_task2_id")) if e]
+    if not essays:
+        return False
+    if len(essays) == 1:
+        exam = supabase_admin.table("mock_exams").select(
+            "writing_task1_prompt_id, writing_task2_prompt_id",
+        ).eq("id", str(s.get("mock_exam_id"))).limit(1).execute().data
+        # Two tasks set, one handed in: the band stays blank, as before.
+        if not exam or len(mock_exam_service.writing_tasks_set(exam[0])) != 1:
+            return False
+    if _blind_trial_active():
+        status_by_id = _reviewed_essay_statuses(essays)
+        if status_by_id is None or any(
+                status_by_id.get(e) not in ("reviewed", "delivered") for e in essays):
+            return False
+    bands = _essay_bands(essays)
+    if any(bands.get(e) is None for e in essays):
+        return False
+    if len(essays) == 1:
+        return True
+    first, second = _essays_are_task1(*essays)
+    return first == second
 
 
 def _required_skills(
@@ -457,7 +533,8 @@ def _required_skills(
 
 _REQUIRED_SKILLS_EXAM_COLS = (
     "exam_mode, speaking_topic_set, listening_test_id, reading_test_id, "
-    "is_open, writing_started_at"
+    "is_open, active_section, writing_started_at, "
+    "writing_task1_prompt_id, writing_task2_prompt_id"
 )
 
 
@@ -996,11 +1073,18 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
             blankable = _unconvertible_skills(
                 review["sitting_id"],
                 sittings_by_id=sittings_by_id,
+                exams_by_id=exams_by_id,
                 listening_by_id=listening_by_id,
                 reading_by_id=reading_by_id,
                 essay_bands_by_id=essay_bands_by_id,
             )
             forgotten = [s for s in skills if bands.get(s) is None and s not in blankable]
+            # Graded Writing with no formula: saving here would drop the band and
+            # still report success. An examiner who already signed the learner off
+            # with a blank ('reviewed') made that choice, so it stands.
+            if (st != "reviewed" and "writing" in skills and bands.get("writing") is None
+                    and "writing" not in forgotten and _writing_band_is_examiners(sid)):
+                forgotten.append("writing")
             if forgotten:
                 skipped.append({
                     "sitting_id": sid,
@@ -1375,6 +1459,29 @@ def _merge_review_ai_draft(sitting_id: UUID | str, patch: dict) -> None:
     ).execute()
 
 
+def _weighted_writing_band(id1: str, band1: float, id2: str, band2: float) -> Optional[float]:
+    """IELTS Writing band: Task 2 counts double, whichever slot holds it.
+
+    None when the exam set two tasks of the same type: IELTS has no weighting
+    for that, so the examiner sets the Writing band."""
+    is_task1 = _essays_are_task1(id1, id2)
+    if is_task1[0] == is_task1[1]:
+        return None
+    w1, w2 = (1.0, 2.0) if is_task1[0] else (2.0, 1.0)
+    return ielts_round((w1 * band1 + w2 * band2) / 3.0)
+
+
+def _essays_are_task1(id1: str, id2: str) -> tuple[bool, bool]:
+    """Whether each of a sitting's two essays answers a Task 1 prompt. An essay
+    with no stored type keeps the type of its slot (first = Task 1)."""
+    rows = supabase_admin.table("writing_essays").select("id, task_type").in_(
+        "id", [id1, id2],
+    ).execute().data or []
+    by_id = {str(r["id"]): str(r["task_type"]).startswith("task1")
+             for r in rows if r.get("task_type")}
+    return by_id.get(id1, True), by_id.get(id2, False)
+
+
 def sync_writing_band_for_essay(essay_id: str) -> None:
     """When a mock Writing essay is reviewed, roll the sitting's overall Writing
     band — IELTS Task 1 + Task 2×2, weighted then rounded — into its review's
@@ -1408,7 +1515,9 @@ def sync_writing_band_for_essay(essay_id: str) -> None:
         b1, b2 = bands.get(str(t1_id)), bands.get(str(t2_id))
         if b1 is None or b2 is None:
             return  # a task not graded yet (or skipped) → examiner sets it manually
-        writing_band = ielts_round((float(b1) + 2.0 * float(b2)) / 3.0)
+        writing_band = _weighted_writing_band(str(t1_id), float(b1), str(t2_id), float(b2))
+        if writing_band is None:
+            return  # two tasks of one type → examiner sets the band
         _merge_review_ai_draft(sitting_id, {
             "writing": {"band": writing_band, "task1_band": float(b1), "task2_band": float(b2)},
         })
@@ -1471,8 +1580,28 @@ def record_writing_review_timing(
 def blankable_skills_for_sitting(sitting_id: UUID | str) -> set:
     """Public: the skills the examiner may leave blank (no published band for
     their raw score). The review console needs this to tell "no band exists"
-    from "you forgot one" — see _unconvertible_skills."""
+    from "you forgot one" — see _unconvertible_skills_detail."""
     return _unconvertible_skills(sitting_id)
+
+
+def blankable_reasons_for_sitting(sitting_id: UUID | str) -> dict[str, str]:
+    """Public: {skill: reason} for blankable skills of *sitting_id*."""
+    return _unconvertible_skills_detail(sitting_id)
+
+
+def sitting_writing_labels(sitting_id: UUID | str) -> dict[str, str]:
+    """Per-slot Writing labels for the exam owning *sitting_id*."""
+    from services import mock_exam_service
+
+    s = supabase_admin.table("mock_exam_sittings").select(
+        "mock_exam_id",
+    ).eq("id", str(sitting_id)).limit(1).execute().data
+    if not s or not s[0].get("mock_exam_id"):
+        return {}
+    e = supabase_admin.table("mock_exams").select(
+        "writing_task1_prompt_id, writing_task2_prompt_id",
+    ).eq("id", str(s[0]["mock_exam_id"])).limit(1).execute().data
+    return mock_exam_service.exam_writing_labels(e[0] if e else None)
 
 
 def required_skills_for_sitting(sitting_id: UUID | str) -> list:
@@ -1676,7 +1805,28 @@ def _draft_band_value(v):
     return v if isinstance(v, (int, float)) else None
 
 
+def roster_response(mock_exam_id: str) -> dict:
+    """Per-exam roster payload: rows + once-per-exam ``writing_labels``."""
+    from services import mock_exam_service
+
+    exam_rows = supabase_admin.table("mock_exams").select(
+        _REQUIRED_SKILLS_EXAM_COLS,
+    ).eq("id", str(mock_exam_id)).limit(1).execute().data or []
+    exam = exam_rows[0] if exam_rows else None
+    writing_labels = mock_exam_service.exam_writing_labels(exam) if exam else {}
+    return {
+        "roster": _build_roster(mock_exam_id, exam=exam),
+        "writing_labels": writing_labels,
+    }
+
+
 def roster(mock_exam_id: str) -> list[dict]:
+    """Per-exam class roster for the review console (2026-07-12) — one row per
+    sitting with a per-skill preliminary snapshot."""
+    return _build_roster(mock_exam_id)
+
+
+def _build_roster(mock_exam_id: str, *, exam: Optional[dict] = None) -> list[dict]:
     """Per-exam class roster for the review console (2026-07-12) — one row per
     sitting with a per-skill preliminary snapshot. The console renders a grid:
     rows = students, columns = the 4 skills + claim status. Listening/Reading
@@ -1699,10 +1849,11 @@ def roster(mock_exam_id: str) -> list[dict]:
         return []
     # One exam read for the whole class: retest_skills applies _required_skills'
     # rule per sitting without its two queries per row.
-    exam_rows = supabase_admin.table("mock_exams").select(
-        _REQUIRED_SKILLS_EXAM_COLS,
-    ).eq("id", str(mock_exam_id)).limit(1).execute().data or []
-    exam = exam_rows[0] if exam_rows else None
+    if exam is None:
+        exam_rows = supabase_admin.table("mock_exams").select(
+            _REQUIRED_SKILLS_EXAM_COLS,
+        ).eq("id", str(mock_exam_id)).limit(1).execute().data or []
+        exam = exam_rows[0] if exam_rows else None
 
     def _load_attempts(table: str, col: str) -> dict:
         ids = [s[col] for s in sittings if s.get(col)]
