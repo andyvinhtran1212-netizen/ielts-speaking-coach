@@ -18,6 +18,7 @@ import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { listeningCardItemText, listeningCardScoreText } from '@/lib/listening-card-facts.mjs';
+import { listeningReviewHref } from '@/lib/listening-test-controller.mjs';
 import {
   PRACTICE_PAGE_SIZE,
   PRACTICE_STATUSES,
@@ -109,7 +110,7 @@ function testRow(
       href: admitCorePlayer('listening_test', { id: test.id, from }),
     },
     links: [
-      ...(reviewId ? [{ label: 'Xem chữa bài', href: `/listening/review?attempt_id=${encodeURIComponent(reviewId)}` }] : []),
+      ...(reviewId ? [{ label: 'Xem chữa bài', href: listeningReviewHref(reviewId, from) }] : []),
       { label: 'Chép chính tả', href: admitCorePlayer('listening_dictation', { test_id: test.id }) },
     ],
   };
@@ -262,7 +263,11 @@ export function ListeningMiniTestsV2({ accountId }: { accountId: string }) {
         const raw = await fetchAllMiniTests(signal);
         const historyUnavailable = attemptsLookupFailedFor(signal);
         const rows = normalizeMiniTests(withoutAttemptHistory(raw, historyUnavailable)).map((test) => testRow(test, {
-          from: 'mini', sub: test.meta, duration: null, historyUnavailable, reviewId: null,
+          from: 'mini',
+          sub: test.meta,
+          duration: null,
+          historyUnavailable,
+          reviewId: test.submittedAttemptCount > 0 ? test.latestAttemptId : null,
         }));
         return { rows, historyUnavailable };
       }}

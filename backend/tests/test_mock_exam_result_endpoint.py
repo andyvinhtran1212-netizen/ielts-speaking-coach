@@ -117,6 +117,28 @@ def test_result_omits_attempt_ids_when_sitting_has_none():
     assert body["essay_task2_id"] is None
 
 
+def test_result_hides_the_teachers_grading_time():
+    """"Lưu & duyệt" stores grading time inside per_skill_notes. The learner page
+    prints every note it gets, so it showed "writing_timing [object Object]"."""
+    sitting = {"id": _SITTING_ID, "user_id": _USER["id"], "status": "released"}
+    review = {"final_bands": {"writing": 6.5}, "per_skill_notes": {
+        "reading": "Đọc kỹ câu hỏi hơn.", "speaking": {"fluency": 6},
+        "writing_timing": {"task2": {"minutes": 4.2, "recorded_by": "admin-1"}},
+        "added_later": "staff only",
+    }}
+    with patch("routers.mock_exams.get_supabase_user", new=AsyncMock(return_value=_USER)), \
+         patch("routers.mock_exams.svc.get_sitting", return_value=sitting), \
+         patch("routers.mock_exams.svc.lr_skill_states", return_value=[]), \
+         patch("routers.mock_exams.review_wf.get_review_for_sitting", return_value=review):
+        r = _client().get(
+            "/api/mock-exams/sittings/" + _SITTING_ID + "/result", headers=_AUTH,
+        )
+    assert r.status_code == 200, r.text
+    assert r.json()["per_skill_notes"] == {
+        "reading": "Đọc kỹ câu hỏi hơn.", "speaking": {"fluency": 6},
+    }
+
+
 # ── Per-task Writing outcome (2026-07-15) ─────────────────────────────
 #
 # The TRF only ever linked a DELIVERED essay and said NOTHING about a task that

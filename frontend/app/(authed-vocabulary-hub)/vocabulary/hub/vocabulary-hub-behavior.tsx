@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { getBrowserJson } from '@/lib/browser-api';
 import { VocabularyAccount, VocabularyNav, VocabError, SetTile, useVocabularyResource } from '@/components/vocabulary-workspace';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { weakestKps } from '@/lib/weakest-kps.mjs';
 import { readCurrentUserShared } from './read-current-user-shared';
@@ -87,7 +88,7 @@ export function useVocabularyHub() {
   const view: 'today' | 'sets' | 'review' | 'lookup' = requested === 'sets' || requested === 'review' || requested === 'lookup' ? requested : 'today';
   const catalog = useVocabularyResource('/api/vocabulary-sets', '/api/vocabulary-sets');
   const [course, setCourse] = useState('');
-  const [stats, setStats] = useState<{ saved: number; recalled: number; quizzes: number } | null>(null);
+  const [stats, setStats] = useState<{ saved: number; recalled: number | null; quizzes: number | null } | null>(null);
   const [statsError, setStatsError] = useState(false);
   const [weakVocab, setWeakVocab] = useState<WeakVocabState>({ status: 'loading' });
   const [flags, setFlags] = useState({ flashcards: false, d1: false, curated: false });
@@ -111,17 +112,17 @@ export function useVocabularyHub() {
       if (dead) return;
       if (!ready) { setDueStatus('error'); return; }
       const profileRead = readCurrentUserShared(controller.signal);
-      const summaryRead = window.api.getWith<{ skills?: { vocabulary?: { wallet_words?: number; quiz_words_mastered?: number; quiz_sessions?: number } } }>(
+      const summaryRead = withDeadline(window.api.getWith<{ skills?: { vocabulary?: { wallet_words?: number; quiz_words_mastered?: number | null; quiz_sessions?: number | null; unavailable?: string[] } } }>(
         '/api/student/home-summary',
         undefined,
         { signal: controller.signal },
-      );
+      ));
 
       // Settle profile, home-summary, and /api/me/kp-mastery independently so a
       // slow endpoint never blocks stats, chrome role, or flag-gated shortcuts.
       void Promise.allSettled([
         profileRead.then((me) => { if (!dead) shareRoleWithChrome(me.role ?? null, isCurrent); }),
-        profileRead.then(
+        withDeadline(profileRead).then(
           (me) => {
             if (dead) return;
             const flashcardsOn = me.flashcard_enabled === true;
@@ -132,7 +133,7 @@ export function useVocabularyHub() {
             });
             if (!flashcardsOn) setDueStatus('off');
             else {
-              void getBrowserJson('/api/flashcards/due/count', undefined, controller.signal).then(
+              void withDeadline(getBrowserJson('/api/flashcards/due/count', undefined, controller.signal)).then(
                 (payload) => {
                   if (dead) return;
                   const count = payload && typeof payload === 'object' ? (payload as { count?: unknown }).count : null;
@@ -150,8 +151,15 @@ export function useVocabularyHub() {
           (value) => {
             if (dead) return;
             const v = value?.skills?.vocabulary;
-            if (v) {
-              setStats({ saved: v.wallet_words || 0, recalled: v.quiz_words_mastered || 0, quizzes: v.quiz_sessions || 0 });
+            // A failed vocabulary read answers without `wallet_words`: that is not zero saved words.
+            if (v && typeof v.wallet_words === 'number') {
+              const unavailable = Array.isArray(v.unavailable) ? v.unavailable : [];
+              const quizUnavailable = v.quiz_sessions === null || unavailable.includes('quiz_sessions');
+              setStats({
+                saved: v.wallet_words,
+                recalled: quizUnavailable || v.quiz_words_mastered === null ? null : (v.quiz_words_mastered || 0),
+                quizzes: quizUnavailable ? null : (v.quiz_sessions || 0),
+              });
             } else {
               setStatsError(true);
             }
@@ -162,11 +170,11 @@ export function useVocabularyHub() {
         ),
       ]);
 
-      void getBrowserJson(
+      void withDeadline(getBrowserJson(
         '/api/me/kp-mastery',
         new URLSearchParams({ status: 'weak', kp_type: 'vocab' }),
         controller.signal,
-      ).then(
+      )).then(
         (value) => {
           if (dead) return;
           const parsed = normalizeWeakVocabItems(value);

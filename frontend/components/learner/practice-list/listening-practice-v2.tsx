@@ -121,7 +121,7 @@ export function ListeningPracticeV2({ accountId }: { accountId: string }) {
     const text = query.params.get('q') ?? '';
     const traps = data && active.key === 'trap' ? trapOptions(data.rows) : [];
     const trap = oneOf(query.params.get('trap'), traps.map((option) => option.value));
-    const matches = data ? selectRows(data.rows.filter((row) => !trap || row.trap === trap), { status, query: text }) : [];
+    const matches = data ? selectRows(data.rows, { status, query: text }).filter((row) => !trap || row.trap === trap) : [];
     const { page, totalPages, items } = pageOf(matches, readPage(query.params));
     const filtered = Boolean(status || trap || text.trim());
     const clearPatch = { status: null, trap: null, q: null };
