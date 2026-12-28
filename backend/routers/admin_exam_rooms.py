@@ -21,7 +21,5 @@ async def dashboard_exam_rooms(
     await require_admin(authorization)
     data = await asyncio.to_thread(svc.compute_exam_rooms_daily, days=days)
     body = ExamRoomsDailyOut.model_validate(data)
-    return JSONResponse(
-        content=body.model_dump(mode="json"),
-        headers={"Cache-Control": "max-age=300"},
-    )
+    # The service keeps the five-minute copy; a browser copy would hide a retry after a failed read.
+    return JSONResponse(content=body.model_dump(mode="json"), headers={"Cache-Control": "no-store"})

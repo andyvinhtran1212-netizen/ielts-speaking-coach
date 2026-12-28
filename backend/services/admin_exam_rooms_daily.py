@@ -39,6 +39,8 @@ _MATURITY_DELTA = timedelta(hours=24)
 _RESTART_DELTA = timedelta(hours=24)
 _LOW_VOLUME_THRESHOLD = 20
 _STAFF_ROLES = frozenset({"admin", "instructor"})
+# The two `_failed` states are work the learner did hand in; only the grading failed.
+_SPEAKING_SUBMITTED = frozenset({"submitted", "completed", "analysis_failed", "grading_failed"})
 _DISCLAIMER = (
     "Bảng so hai khoảng thời gian (7 ngày gần nhất cạnh 7 ngày trước), không so "
     "hai phòng vì dữ liệu không ghi lượt nào làm ở phòng nào; một lớp thử đã dùng "
@@ -113,7 +115,7 @@ def _is_missing_table_error(exc: Exception) -> bool:
         return True
     msg = str(exc).lower()
     return (
-        "does not exist" in msg
+        "relation" in msg and "does not exist" in msg
         or "could not find the table" in msg
         or "schema cache" in msg and "writing_self_practice_sessions" in msg
     )
@@ -350,7 +352,7 @@ def _load_speaking_rooms(
             starts = [t for t in (_parse_ts(r.get("started_at")) for r in items) if t]
             ends = [t for t in (_parse_ts(r.get("completed_at")) for r in items) if t]
             statuses = [str(r.get("status") or "").lower() for r in items]
-            submitted = bool(statuses) and all(s in {"submitted", "completed"} for s in statuses)
+            submitted = bool(statuses) and all(s in _SPEAKING_SUBMITTED for s in statuses)
             sids = [str(r["id"]) for r in items if r.get("id")]
             return _AttemptRecord(
                 started_at=min(starts),
@@ -370,7 +372,7 @@ def _load_speaking_rooms(
             started_at = _parse_ts(row.get("started_at"))
             completed_at = _parse_ts(row.get("completed_at"))
             status = str(row.get("status") or "").lower()
-            submitted = status in {"submitted", "completed"}
+            submitted = status in _SPEAKING_SUBMITTED
             rec = _AttemptRecord(
                 started_at=started_at,
                 submitted=submitted,
@@ -387,7 +389,7 @@ def _load_speaking_rooms(
             started_at = _parse_ts(row.get("started_at"))
             completed_at = _parse_ts(row.get("completed_at"))
             status = str(row.get("status") or "").lower()
-            submitted = status in {"submitted", "completed"}
+            submitted = status in _SPEAKING_SUBMITTED
             mock_records.append(_AttemptRecord(
                 started_at=started_at,
                 submitted=submitted,
@@ -515,16 +517,16 @@ def _summarize(
                 mins = (rec.ended_at - rec.started_at).total_seconds() / 60.0
                 if mins >= 0:
                     durations.append(mins)
+        elif rec.restarted:
+            # Abandoned for a newer attempt: known at once, and no longer open.
+            restarted += 1
         elif is_mature:
-            if rec.restarted:
-                restarted += 1
-            else:
-                unsubmitted_after_24h += 1
-                if has_speaking_split:
-                    if rec.no_answer:
-                        no_answer += 1
-                    elif rec.answered_incomplete:
-                        answered_incomplete += 1
+            unsubmitted_after_24h += 1
+            if has_speaking_split:
+                if rec.no_answer:
+                    no_answer += 1
+                elif rec.answered_incomplete:
+                    answered_incomplete += 1
         else:
             open_count += 1
 
@@ -646,6 +648,10 @@ def compute_exam_rooms_daily(
         records=mock_records,
         note="Tách riêng các lượt Listening, Reading, Speaking thuộc phòng thi thử.",
     )
+    if any(room.status == "unavailable" for room in (l_full, r_full, s_full)):
+        # A partial count here would read as learners not entering the mock test.
+        mock_room.status = "unavailable"
+        mock_room.note = "Chưa đọc được đủ ba kỹ năng."
 
     rooms_raw = [l_full, l_part, r_full, r_part, s_full, s_part, w_self, w_assign, mock_room]
     payload = {
@@ -661,7 +667,8 @@ def compute_exam_rooms_daily(
         "disclaimer": _DISCLAIMER,
         "rooms": [_build_room_out(room, day_keys, current) for room in rooms_raw],
     }
-    if use_cache:
+    complete = not excluded_failed and all(room.status != "unavailable" for room in rooms_raw)
+    if use_cache and complete:  # a failed read is retried on the next request
         with _cache_lock:
             _cache[clamped_days] = (monotonic_time.monotonic(), payload)
     return payload

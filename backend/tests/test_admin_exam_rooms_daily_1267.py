@@ -273,6 +273,65 @@ def test_writing_missing_table_and_one_room_failure_isolate_cleanly(fake_db):
     assert rooms["writing_assignments"]["last_7"]["unsubmitted_after_24h"] == 1
 
 
+NOW = datetime(2026, 12, 28, 2, 0, tzinfo=timezone.utc)
+
+
+def _attempt(n, status, hours_ago, **extra):
+    return {"id": f"a{n}", "test_id": "t", "user_id": "u-1", "status": status, "sitting_id": None,
+            "started_at": (NOW - timedelta(hours=hours_ago)).isoformat(), "submitted_at": None, **extra}
+
+
+def test_mock_row_is_not_a_partial_count_when_one_skill_cannot_be_read(fake_db):
+    fake_db.seed("listening_test_attempts", _attempt(1, "submitted", 30, sitting_id="sit-1"))
+    assert _rooms_by_key(svc.compute_exam_rooms_daily(now=NOW, use_cache=False))["mock"]["last_7"]["started"] == 1
+    fake_db.fail_tables.add("reading_test_attempts")
+    mock = _rooms_by_key(svc.compute_exam_rooms_daily(now=NOW, use_cache=False))["mock"]
+    assert mock["status"] == "unavailable" and mock["last_7"] is None
+
+
+@pytest.mark.parametrize("table", ["reading_test_attempts", "users"])
+def test_a_failed_read_is_not_kept_for_five_minutes(fake_db, table):
+    fake_db.fail_tables.add(table)
+    first = svc.compute_exam_rooms_daily(now=NOW)
+    assert first["excluded_accounts_failed"] is (table == "users")
+    fake_db.fail_tables.clear()
+    second = svc.compute_exam_rooms_daily(now=NOW)
+    assert not second["excluded_accounts_failed"]
+    assert all(room["status"] == "ok" for room in second["rooms"])
+    assert svc.compute_exam_rooms_daily(now=NOW) is second
+
+
+def test_a_restart_today_shows_today_and_is_not_open(fake_db):
+    fake_db.seed("listening_tests", {"id": "t", "test_type": "full"})
+    fake_db.seed("listening_test_attempts", _attempt(1, "abandoned", 3))
+    fake_db.seed("listening_test_attempts", _attempt(2, "in_progress", 1))
+    week = _rooms_by_key(svc.compute_exam_rooms_daily(now=NOW, use_cache=False))["listening_full"]["last_7"]
+    assert (week["started"], week["restarted"], week["open"], week["mature"]) == (2, 1, 1, 0)
+
+
+@pytest.mark.parametrize("status", ["analysis_failed", "grading_failed"])
+def test_a_full_test_whose_grading_failed_was_handed_in(fake_db, status):
+    for part in (1, 2, 3):
+        fake_db.seed("sessions", {
+            "id": f"s{part}", "user_id": "u-1", "mode": "test_full", "part": part, "status": status,
+            "full_test_attempt_id": "ft", "sitting_id": None, "completed_at": None,
+            "started_at": (NOW - timedelta(hours=30)).isoformat()})
+    week = _rooms_by_key(svc.compute_exam_rooms_daily(now=NOW, use_cache=False))["speaking_full"]["last_7"]
+    assert (week["submitted"], week["submit_rate"]) == (1, 1.0)
+
+
+def test_a_missing_column_is_a_failure_not_a_room_that_is_not_open(fake_db, monkeypatch):
+    class Broken(_FakeDB):
+        def table(self, name):
+            if name == "writing_self_practice_sessions":
+                raise RuntimeError("column writing_self_practice_sessions.started_at does not exist")
+            return super().table(name)
+
+    monkeypatch.setattr(svc, "supabase_admin", Broken())
+    rooms = _rooms_by_key(svc.compute_exam_rooms_daily(now=NOW, use_cache=False))
+    assert rooms["writing_self_practice"]["status"] == "unavailable"
+
+
 def test_paging_past_1000_rows_and_prod_size_timing(fake_db):
     now = datetime(2026, 12, 28, 2, 0, tzinfo=timezone.utc)
     fake_db.seed("users", {"id": "u-1", "role": "student", "email": "s@example.com"})

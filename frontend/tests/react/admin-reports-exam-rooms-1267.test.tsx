@@ -103,6 +103,14 @@ describe('1267 · ExamRoomsDailyPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Xem từng ngày' }));
     expect(await screen.findByText('2026-12-27')).toBeTruthy();
+    expect(screen.queryByText(/Chưa đọc được danh sách nhân viên/)).toBeNull();
+  });
+
+  it('says so when staff and test accounts could not be left out', async () => {
+    const getWith = vi.fn().mockResolvedValue({ ...samplePayload(), excluded_accounts_failed: true });
+    Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
+    render(<ExamRoomsDailyPanel />);
+    expect(await screen.findByText(/Chưa đọc được danh sách nhân viên và tài khoản thử/)).toBeTruthy();
   });
 
   it('shows a visible error alert and reload button when the API fails', async () => {

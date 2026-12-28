@@ -97,6 +97,11 @@ export function ExamRoomsDailyPanel({ days = 28 }: { days?: number }) {
       {load.kind === 'ready' ? (
         <>
           <p className="rep-warning" role="note">{load.data.disclaimer}</p>
+          {load.data.excluded_accounts_failed ? (
+            <p className="rep-warning" role="note">
+              Chưa đọc được danh sách nhân viên và tài khoản thử, nên số dưới đây có thể gồm cả lượt của họ.
+            </p>
+          ) : null}
           <div className="rep-table-wrap">
             <table className="rep-table">
               <thead>
