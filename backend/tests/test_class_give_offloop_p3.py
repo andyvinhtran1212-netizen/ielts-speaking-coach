@@ -39,7 +39,10 @@ def _base_tables():
             "id": "sub-old", "class_assignment_item_id": IT_ID,
             "total": 10, "clean": 10, "items": [],
         }],
-        "students": [{"id": SID, "full_name": "Học viên A"}],
+        "students": [{"id": SID, "cohort_id": CID, "full_name": "Học viên A"}],
+        "student_cohort_memberships": [
+            {"id": "m1", "student_id": SID, "cohort_id": CID, "is_active": True},
+        ],
     }
 
 
@@ -76,6 +79,16 @@ class _RaceDB:
 
             def eq(self, col, val):
                 self.filters.append((col, val))
+                return self
+
+            def is_(self, col, val):
+                self.filters.append((col, None if val == "null" else val))
+                return self
+
+            def order(self, *_a, **_k):
+                return self
+
+            def range(self, *_a, **_k):
                 return self
 
             def limit(self, *_a):
@@ -142,6 +155,10 @@ def test_pr3_routes_run_off_event_loop(monkeypatch):
     # 3. return_student_work
     db3 = FakeDB(_base_tables())
     monkeypatch.setattr(mod, "bank_has_mcq", lambda _bid: False)
+    monkeypatch.setattr(
+        "services.quiz_service._common.course_required_sections",
+        lambda *_a, **_k: ["writing"],
+    )
     seen_ret = {}
     monkeypatch.setattr(mod, "return_item_to_student", lambda _db, **kw: (
         seen_ret.update(kw),
@@ -187,6 +204,10 @@ def test_condition_3_return_refuses_when_student_resubmits_during_score_check(mo
     monkeypatch.setattr(mod, "require_admin", AsyncMock(return_value=ADMIN))
     monkeypatch.setattr(mod, "supabase_admin", db)
     monkeypatch.setattr(mod, "bank_has_mcq", lambda _bid: False)
+    monkeypatch.setattr(
+        "services.quiz_service._common.course_required_sections",
+        lambda *_a, **_k: ["writing"],
+    )
 
     with pytest.raises(HTTPException) as exc:
         asyncio.run(mod.return_student_work(CID, AID, SID, authorization="x"))

@@ -81,6 +81,7 @@ from services.class_assignment_service import (
     reconcile_test_attempts,
 )
 from services.class_membership_service import (
+    active_memberships_for_student,
     left_before_due,
     left_memberships_for_cohort,
     student_is_active_in_cohort,
@@ -2259,7 +2260,7 @@ def _return_student_work_sync(
     student_id: str,
     actor: dict[str, Any],
 ) -> dict[str, Any]:
-    _require_cohort(cohort_id)
+    cohort = _require_cohort(cohort_id)
 
     rows = (supabase_admin.table("class_assignments")
             .select("id, cohort_id, title, skill, content_id, content_config, "
@@ -2271,10 +2272,52 @@ def _return_student_work_sync(
         raise HTTPException(404, "Không tìm thấy bài giao của lớp này")
     asg = rows[0]
 
+    # Bước 4: lớp đã lưu trữ → 409 cohort_archived (không đọc thêm lần nào).
+    # Lớp tắt kiểu cũ (archived_at IS NULL) vẫn trả bài được như hôm nay.
+    _require_active_cohort(cohort)
+
     if not is_accepting_submissions(asg):
         raise HTTPException(
             409, "Bài giao đã quá hạn nhận bài. Dời hạn nộp trước, rồi mới trả "
                  "bài được — trả bây giờ thì em ấy viết xong vẫn không nộp được.")
+
+    # Bước 6 (Mục 1285 · D-1685): không mở lại bài cho học viên đã rời lớp.
+    # Dùng active_memberships_for_student (không dùng student_is_active_in_cohort
+    # vì hàm đó nuốt lỗi đọc thành "đã rời lớp"). Lỗi đọc trả 500, không ghi gì.
+    try:
+        memberships = active_memberships_for_student(supabase_admin, student_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[class] return membership read failed: %s", exc, exc_info=True)
+        raise HTTPException(500, "Không kiểm tra được thành viên lớp. Vui lòng thử lại.") from None
+    active_ids = {
+        str(m["cohort_id"])
+        for m in memberships
+        if isinstance(m, dict) and m.get("cohort_id")
+    }
+    if str(cohort_id) in active_ids:
+        still_member = True
+    elif not active_ids:
+        try:
+            st_rows = (
+                supabase_admin.table("students").select("cohort_id")
+                .eq("id", student_id).limit(1).execute().data
+            ) or []
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[class] return student cohort read failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Không kiểm tra được thành viên lớp. Vui lòng thử lại.") from None
+        legacy_cid = (
+            st_rows[0].get("cohort_id")
+            if st_rows and isinstance(st_rows[0], dict)
+            else None
+        )
+        still_member = bool(legacy_cid and str(legacy_cid) == str(cohort_id))
+    else:
+        still_member = False
+    if not still_member:
+        raise HTTPException(
+            409,
+            "Học viên đã rời lớp này nên không mở lại bài được. Thêm em vào lại lớp rồi trả bài.",
+        )
 
     items = (supabase_admin.table("class_assignment_items")
              .select("id, artifact_kind, artifact_id, submitted_at")
