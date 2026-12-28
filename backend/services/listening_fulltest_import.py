@@ -437,6 +437,9 @@ def _spoken_tokens(text: str, strip_speaker: bool = False) -> list[str]:
     return [t for t in text.lower().split() if t]
 
 
+_TRANSCRIPT_FENCE_RE = re.compile(r"^[ \t]*```\w*[ \t]*$|```", re.MULTILINE)
+
+
 def parse_display_transcript(solution_text: str) -> dict[int, list[str]]:
     """`# Transcript (bản đọc)` → {section_num: [paragraph, …]} verbatim (label
     + spoken text kept; the frontend renders the **bold** label). {} if absent."""
@@ -447,7 +450,10 @@ def parse_display_transcript(solution_text: str) -> dict[int, list[str]]:
     out: dict[int, list[str]] = {}
     for i in range(1, len(parts), 2):
         sec = int(parts[i])
-        paras = [p.strip() for p in re.split(r"\n[ \t]*\n", parts[i + 1]) if p.strip()]
+        # De-fence before splitting: a fence standing alone would otherwise count as a
+        # paragraph for the anchors and then vanish from the stored transcript.
+        body = _TRANSCRIPT_FENCE_RE.sub("", parts[i + 1])
+        paras = [p.strip() for p in re.split(r"\n[ \t]*\n", body) if p.strip()]
         if paras:
             out[sec] = paras
     return out
@@ -866,9 +872,6 @@ def build_cue_points(section_offsets: dict) -> list[dict]:
         out.append({"type": "section", "section_num": int(m.group()),
                     "timestamp_seconds": round(float(off), 2)})
     return sorted(out, key=lambda c: c["section_num"])
-
-
-_TRANSCRIPT_FENCE_RE = re.compile(r"^[ \t]*```\w*[ \t]*$|```", re.MULTILINE)
 
 
 def join_section_transcript(

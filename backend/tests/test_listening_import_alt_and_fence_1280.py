@@ -390,3 +390,37 @@ def test_fulltest_and_dup_check_share_defenced_transcript_and_detect_double_impo
     assert len(matches) == 1
     assert matches[0]["ma_trung"] == "SYN-FENCE-V11-A"
     assert any("section 1" in w and "100%" in w for w in warnings)
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [
+        "{a}\n\n{b}\n\n{c}",
+        "```text\n{a}\n\n{b}\n\n{c}\n```",
+        "```text\n\n{a}\n\n{b}\n\n{c}\n\n```",
+        "```\n{a}\n```\n\n```\n\n{b}\n\n```\n\n{c}",
+    ],
+)
+def test_question_anchors_point_at_their_line_whatever_the_fence_layout(layout: str):
+    """Anchors are paragraph indexes into the stored transcript (review highlight)."""
+    a = "W: The harbour walk starts beside the old stone lighthouse on Friday morning."
+    b = "M: Visitors should bring warm clothes because the wind there is very strong."
+    c = "W: Afterwards everybody returns by minibus to the village community centre."
+    block = (
+        "# Transcript (bản đọc)\n\n## Section 1\n\n"
+        + layout.format(a=a, b=b, c=c)
+        + "\n\n# Audio Transcript / Script đầy đủ\n\n### SECTION 1 (S1)\n\n"
+        + f"**[Man]**\n{b[3:]} (Q1)\n\n**[Woman]**\n{c[3:]} (Q2)\n\n# End"
+    )
+    qp, sol, tim = _invented_fulltest_pack(
+        {1: "clothes", 2: "minibus"}, display_transcript_block=block
+    )
+    section = lfi.build_section_persistence(lfi.parse_fulltest(qp, sol, tim), qp)[0]
+    # Same split as the review page (listening-review-model.mjs).
+    paragraphs = [
+        p.strip() for p in section["content_row"]["transcript"].split("\n\n") if p.strip()
+    ]
+    anchors: dict[str, int] = {}
+    for ex in section["exercise_rows"]:
+        anchors.update(ex["payload"]["transcript_anchors"])
+    assert {q: paragraphs[i] for q, i in anchors.items()} == {"1": b, "2": c}
