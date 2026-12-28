@@ -82,12 +82,20 @@ await context.route('**/*', async (route) => {
   return json({ detail: `unhandled fixture ${method} ${parsed.pathname}` }, 404);
 });
 
+// While React streams the page in, its first copy still sits hidden in the DOM
+// next to the live one for a few dozen ms. Count only once exactly one table is
+// left and it is visible; a second table that stays makes this time out (red).
+const onlyTable = (target) => target.waitForFunction(() => {
+  const tables = document.querySelectorAll('table');
+  return tables.length === 1 && tables[0].checkVisibility();
+});
 const page = await context.newPage();
 page.on('pageerror', (error) => errors.push(String(error)));
 await page.goto(`${BASE}/vocabulary`, { waitUntil: 'domcontentloaded' });
 await page.getByRole('heading', { name: 'Từ vựng', exact: true, level: 1 }).waitFor();
 await page.waitForFunction(() => Boolean(window.api?.getWith && window.api?.post));
 const rows = () => page.locator('table tbody tr');
+await onlyTable(page);
 const initialPageCount = await rows().count();
 check('server render danh sách từ có liên kết tới mục từ', initialPageCount >= 2
   && await rows().first().locator('a').getAttribute('href') === '/vocabulary?cat=education&slug=academic-growth', `${initialPageCount} rows`);
@@ -149,6 +157,7 @@ check('đăng nhập xong quay về đúng mục từ và từ được lưu lu�
 
 await page.goto(`${BASE}/vocabulary?q=fixture%20wrod%2001`, { waitUntil: 'domcontentloaded' });
 await page.getByRole('heading', { name: /Chưa có mục từ/ }).waitFor();
+await onlyTable(page);
 const near = await page.locator('table tbody tr').count();
 check('tra không thấy: tối đa 3 từ gần giống và mẹo', near >= 1 && near <= 3 && await page.getByText(/Mẹo: gõ dạng gốc/).count() === 1, `${near} near`);
 
@@ -161,6 +170,7 @@ const staleCategoryPage = await context.newPage();
 staleCategoryPage.on('pageerror', (error) => errors.push(String(error)));
 await staleCategoryPage.goto(`${BASE}/vocabulary?cat=retired-category`, { waitUntil: 'domcontentloaded' });
 await staleCategoryPage.getByRole('heading', { name: 'Từ vựng', exact: true, level: 1 }).waitFor();
+await onlyTable(staleCategoryPage);
 check('category cũ tự rơi về danh mục đầy đủ',
   await staleCategoryPage.locator('table tbody tr').count() === 60
     && await staleCategoryPage.getByRole('link', { name: /^Tất cả/ }).getAttribute('aria-current') === 'page');

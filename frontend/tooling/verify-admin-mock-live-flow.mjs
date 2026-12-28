@@ -151,7 +151,7 @@ await page.getByRole('button', { name: 'Hủy lượt' }).click();
 liveReadFails = true;
 await page.getByRole('button', { name: 'Cập nhật ngay' }).click({ force: true });
 await page.getByRole('dialog').waitFor({ state: 'detached' });
-await page.getByText(/Không làm mới được; đang giữ snapshot cũ/).waitFor();
+await page.getByText(/Không làm mới được; đang giữ dữ liệu đã tải/).waitFor();
 const frozenClock = await page.locator('.mlv-clock').innerText();
 await page.waitForTimeout(1200);
 check('snapshot stale đóng băng đồng hồ, đóng dialog và khóa điều phối rủi ro',
@@ -162,7 +162,7 @@ check('snapshot stale đóng băng đồng hồ, đóng dialog và khóa điều
     && await page.getByRole('button', { name: 'Hủy lượt' }).isDisabled()
     && await page.getByRole('button', { name: 'Đóng kỳ khẩn' }).isEnabled());
 await page.getByRole('button', { name: 'Đóng kỳ khẩn' }).click();
-await page.getByText(/Yêu cầu có thể đã được ghi nhưng chưa xác nhận được trạng thái backend/).waitFor();
+await page.getByText(/Yêu cầu có thể đã được ghi nhưng chưa xác nhận được trạng thái hệ thống/).waitFor();
 check('đóng kỳ khẩn vẫn gửi hành động idempotent theo hướng an toàn khi live read lỗi',
   isOpen === false && requests.some((item) => item.path === '/admin/mock-exams/exam-1/open' && item.body?.is_open === false));
 liveReadFails = false;
