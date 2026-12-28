@@ -216,7 +216,9 @@ def _patch_flashcards(monkeypatch, sb):
 
 def test_flashcards_due_count_returns_none_on_error_and_zero_when_empty(monkeypatch):
     _patch_flashcards(monkeypatch, _DB(fail_tables={"flashcard_reviews"}))
-    assert _run(fc_module.get_due_count(authorization="Bearer t")) == {"count": None}
+    with pytest.raises(HTTPException) as failure:  # mục 849: a failed count is a 503, never a number
+        _run(fc_module.get_due_count(authorization="Bearer t"))
+    assert failure.value.status_code == 503
 
     _patch_flashcards(monkeypatch, _DB())
     assert _run(fc_module.get_due_count(authorization="Bearer t")) == {"count": 0}
@@ -269,6 +271,7 @@ def test_flashcards_stats_returns_none_on_error_and_zero_when_empty(monkeypatch)
         "total_reviewed": None,
         "due_now": None,
         "manual_stacks": None,
+        "failures": ["total_vocab", "total_reviewed", "due_now", "manual_stacks"],
     }
 
     _patch_flashcards(monkeypatch, _DB())
