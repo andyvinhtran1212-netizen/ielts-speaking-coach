@@ -453,6 +453,7 @@ async function setupPage(browser, { v2, viewport, routes }) {
     }
     if (url.pathname === '/api/me/courses') return route.fulfill(jsonResp({ courses: [] }));
     if (url.pathname === '/api/class/me') return route.fulfill(jsonResp({ enrolled: false, classes: [] }));
+    if (url.pathname === '/api/me/credits/summary') return route.fulfill(jsonResp({ status: 'unmetered' }));
     if (url.pathname === '/sessions/full-test-credits') return route.fulfill(jsonResp({ metered: false }));
     if (url.pathname === '/api/analytics/events') return route.fulfill(jsonResp({ ok: true }));
     const custom = routes(url, req);

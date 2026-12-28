@@ -155,9 +155,20 @@ function pacingSnap(ex) {
   };
 }
 
+function writingLabelsFor(ex) {
+  if (ex.wSlots.length === 0) return {};
+  if (ex.id === 'K6') return { task1: 'Task 1A', task2: 'Task 1B' };
+  const out = {};
+  ex.wSlots.forEach((slot, idx) => {
+    out[slot] = ex.wKinds[idx] === 'task2' ? 'Task 2' : 'Task 1';
+  });
+  return out;
+}
+
 function reviewPayload(ex) {
   const sec = cfgSections(ex);
   const req = [...sec, ...(ex.sp ? ['speaking'] : [])];
+  const writing_labels = writingLabelsFor(ex);
   const final_bands = {};
   if (ex.l === 40) final_bands.listening = 7.0;
   if (ex.r === 40) final_bands.reading = 6.5;
@@ -172,6 +183,7 @@ function reviewPayload(ex) {
     band_is_final: final_bands.writing != null,
   };
   return {
+    writing_labels,
     roster: [{
       sitting_id: `sit-${ex.id.toLowerCase()}`, review_id: `rev-${ex.id.toLowerCase()}`,
       student_name: STUDENT_NAME, sitting_status: 'all_submitted',
@@ -198,6 +210,12 @@ function reviewPayload(ex) {
       },
       required_skills: req,
       blankable_skills: req.filter((s) => (s === 'listening' && ex.l < 40) || (s === 'reading' && ex.r < 40) || (s === 'writing' && ex.wSlots.length < 2)),
+      blankable_reasons: {
+        ...(ex.l > 0 && ex.l < 40 ? { listening: 'short_paper' } : {}),
+        ...(ex.r > 0 && ex.r < 40 ? { reading: 'short_paper' } : {}),
+        ...(ex.wSlots.length === 1 ? { writing: 'custom_writing' } : {}),
+      },
+      writing_labels,
     },
     finalBands: final_bands,
     summary: {
@@ -256,7 +274,7 @@ function checkAdminRules({ text, ex, screen }) {
     if ((ex.id === 'K4' || ex.id === 'K5' || ex.id === 'K8') && /\bT1\b/.test(cleaned)) {
       issues.push('chờ mục 1241: shows slot label "T1" on Task-2-only exam');
     }
-    if ((ex.id === 'K6' || ex.id === 'K7') && /\bT2\b/.test(cleaned)) {
+    if (ex.id === 'K6' && /\bT2\b/.test(cleaned)) {
       issues.push('chờ mục 1241: shows slot label "T2" on two-Task-1 exam');
     }
   }
@@ -286,7 +304,7 @@ async function runCell(browser, { ex, mode, screen, urlPath, clickStudent = fals
     if (url.pathname === `/admin/mock-exams/${examId}/section-progress`) return j(sectionProgressSnap(ex, mode));
     if (url.pathname === `/admin/mock-exams/${examId}/live`) return j(liveSnap(ex, mode));
     if (url.pathname === `/admin/mock-exams/sittings/${sittingId}/pacing`) return j(pacingSnap(ex));
-    if (url.pathname === `/admin/mock-exams/${examId}/roster`) return j({ roster: rv.roster });
+    if (url.pathname === `/admin/mock-exams/${examId}/roster`) return j({ roster: rv.roster, writing_labels: rv.writing_labels });
     if (url.pathname === `/admin/mock-exams/${examId}/retest-summary`) return j(rv.summary);
     if (url.pathname === `/admin/mock-reviews/${revId}`) {
       // The print slip only renders once final bands are saved.

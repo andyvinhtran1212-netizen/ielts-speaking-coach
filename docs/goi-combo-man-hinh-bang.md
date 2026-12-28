@@ -1,25 +1,25 @@
-# Gói Combo — Bảng đo màn học viên & màn thầy (Mục 1259 · D-1645 · Bản sửa theo thư 0980)
+# Gói Combo — Bảng đo màn học viên & màn thầy (Mục 1259 · D-1645 · Sau khi gộp 1241)
 
-- **SHA nền:** `3d5e2e235` (`origin/staging`) + Bước 1 `11d769597` (tree `65c715c52b50bb4272340f11763ebf7d3061223b`, bắt buộc thấy đúng màn trước khi ghi `Đạt`)
-- **Nhánh:** `feat/1259-combo-exam-screens-matrix`
+- **SHA nền:** `1563484e3614442b307db9570f26fcf6b14932e5` (`origin/staging`, đã có `#3909` / `1241` và `#3910` / `use-ai-credits`)
+- **Nhánh:** `feat/1259-combo-exam-screens-matrix` (gộp `staging@1563484e3` tại `72d08e4f9`, Bước 2 `1259-2-sau-khi-gop-1241.diff` tại `3b801d914`, tree `473a798629c3b5e4f58eaf0a0fdc733edc0d6471`)
 - **Môi trường đo:** Next.js `16.4.6` (`next dev`, Turbopack, `http://localhost:3129`) với đúng bộ biến môi trường CI của `.github/workflows/next-native-browser.yml` (`TEST_PORT`, `AVER_API_BASE=http://127.0.0.1:3999`, `NEXT_NATIVE_FIXTURE_PORT=3999`, `AVER_SUPABASE_URL=https://example.supabase.co`, `AVER_SUPABASE_ANON_KEY=test-anon-key`, `AVER_ENVIRONMENT=test`, `SUPABASE_URL=https://example.supabase.co`, `AVER_ENABLE_UI_LIBRARY=1`) + Chromium headless (`chromium_headless_shell-1223`). `0` AI, `0` migration, `0` cờ, `0` Postgres, `0` sửa mã sản phẩm.
   - *Ghi chú sandbox:* `npm run build` trong sandbox không tải được Google Fonts (`fonts.googleapis.com`), nên bản đo chạy trên `next dev` với `runtime-config.js` sinh từ đúng biến CI (`environment=test`) và cùng origin `http://localhost:3129` như CI.
-- **Ảnh & JSON bằng chứng (ngoài git):** `/Volumes/Kingston SSD/Code/_xuong-tmp/1259-v2-learner-merged.json`, `1259-v2-admin-merged.json`, `1259-v2-shots-learner/`, `1259-v2-shots-admin/` (dữ liệu giả `Học viên Giả 1259`).
-- **Kiểm tra 2 hành trình CI (3 lượt liên tiếp + negative proof):**
-  - `frontend/tooling/verify-combo-exam-k8-learner.mjs` (đã thêm stub `/sessions/full-test-credits` `{ metered: false }`): **3/3 PASS** (`6.78s`, `4.79s`, `3.93s`). Negative proof (`max=40` giả): **RED `exit=1`** tại dòng 230, đã khôi phục SHA-256 `e5e1a792946c596b...`.
-  - `frontend/tooling/verify-combo-exam-k6-admin.mjs`: **3/3 PASS** (`1.13s`, `0.86s`, `0.75s`). Negative proof (sai tiêu đề kỳ): **RED `exit=1`** (`K6 header missing`), đã khôi phục SHA-256 `040331bffd066c14...`. *(Chờ Bước 2 sau khi `#3909` vào staging để áp `1259-2-sau-khi-gop-1241.diff` kiểm nhãn `T1A`/`T1B`.)*
+- **Ảnh & JSON bằng chứng (ngoài git):** `/Volumes/Kingston SSD/Code/_xuong-tmp/1259-v2-learner-merged.json`, `1259-admin-post1241-final.json`, `1259-post1241-reviews-2.json`, `1259-v2-shots-learner/`, `1259-v2-shots-admin/` (dữ liệu giả `Học viên Giả 1259`).
+- **Kiểm tra 2 hành trình CI trên nền `1563484e3` (3 lượt liên tiếp + negative proof):**
+  - `frontend/tooling/verify-combo-exam-k8-learner.mjs` (đã thêm stub `/sessions/full-test-credits` `{ metered: false }` và `/api/me/credits/summary` `{ status: 'unmetered' }` do `#3910`): **3/3 PASS** (`6.50s`, `4.21s`, `4.88s`). Negative proof (`max=40` giả): **RED `exit=1`** tại dòng 231, đã khôi phục SHA-256 `00e652de33997714...`.
+  - `frontend/tooling/verify-combo-exam-k6-admin.mjs` (sau `1259-2-sau-khi-gop-1241.diff`, kiểm `T1A 170`, `T1B 185`, không `T2`): **3/3 PASS** (`1.62s`, `0.87s`, `0.86s`). Negative proof (`writing_labels` trả `Task 1`/`Task 2` thay vì `Task 1A`/`Task 1B`): **RED `exit=1`** (`T1 170 · T2 185 từ`), đã khôi phục SHA-256 `a2b4fa0011b268eb...`.
 - **Tổng hợp số ô đo lại (có khóa `SCREEN_MARKER` — chỉ ghi `Đạt` khi màn thật sự hiện):**
   - **Phía học viên (`534` ô):** **`532 Đạt` · `1 LỖI` · `1 CHƯA ĐO`**
     - `1 CHƯA ĐO`: `K3 sequential v2 home 390` (1 khung tải chậm chưa kịp render trước timeout vòng lặp `waitSettle`).
     - `1 LỖI`: `K8 retake legacy tests 1280` (1 khung tải chậm hiện header legacy `"4 kỹ năng"` chưa kịp mount thẻ `K8 Short Combo`).
     - Các màn `/progress` (đủ fixture 6 kỹ năng + `/auth/me` `profileBase`), `/home` (v2 `/api/student/today` + `/api/class/me`), `/mock-exam` (`mock-waiting` siết dấu hiệu theo chế độ `sequential`/`retake`, `mock-writing`, `mock-submitted`, `phone-block`), `/tests/mock/result`: đã mở và hiện đúng nội dung.
-  - **Phía thầy (`182` ô):** **`142 Đạt` · `40 LỖI` · `0 CHƯA ĐO`**
+  - **Phía thầy (`182` ô — sau `1241`):** **`162 Đạt` · `20 LỖI` · `0 CHƯA ĐO`**
     - `/admin/mock-exams`: **`26/26 Đạt`**
     - `/admin/mock-tests`: **`26/26 Đạt`**
     - `/admin/mock-live`: **`26/26 Đạt`**
+    - `/admin/mock-reviews` (bảng lớp, có `writing_labels` từ `1241`): **`26/26 Đạt`**
+    - `/admin/mock-reviews` (chi tiết, có `blankable_reasons` từ `1241`): **`26/26 Đạt`**
     - `/admin/mock-pacing?sitting=`: **`20 Đạt` · `6 LỖI` (A2)**
-    - `/admin/mock-reviews` (bảng lớp): **`16 Đạt` · `10 chờ mục 1241` (A1)**
-    - `/admin/mock-reviews` (chi tiết): **`16 Đạt` · `10 chờ mục 1241` (A1)**
     - `/admin/mock-reviews/report` (phiếu in): **`12 Đạt` · `14 LỖI` (A7 — phát hiện mới)**
 - **An ninh:** `0` ca học viên lợi dụng được phát hiện.
 
@@ -47,7 +47,7 @@
 | K5 | Chỉ Task 2 ở ô 2 | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt (`Section 1 of 1`, Task 2) | Đạt | Đạt | Đạt |
 | K6 | Hai Task 1 | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt (`Task 1A`/`Task 1B`) | Đạt | Đạt | Đạt |
 | K7 | Task 2 ô 1 + Task 1 ô 2 | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt (`Task 2` + `Task 1`) | Đạt | Đạt | Đạt |
-| K8 | L10 + R13 + Task 2 (**CI**) | `sequential` / `retake` | `retake legacy 1280`: **Lỗi** tải chậm; CI **3/3 PASS** (`6.78s/4.79s/3.93s`) | Đạt | Đạt (CI 3/3) | Đạt (CI 3/3) | Đạt (CI 3/3) | Đạt (`8/10`, `9/13`, không `/40`, không Task 1, không Overall; CI 3/3) | Đạt |
+| K8 | L10 + R13 + Task 2 (**CI**) | `sequential` / `retake` | `retake legacy 1280`: **Lỗi** tải chậm; CI **3/3 PASS** (`6.50s/4.21s/4.88s`) | Đạt | Đạt (CI 3/3) | Đạt (CI 3/3) | Đạt (CI 3/3) | Đạt (`8/10`, `9/13`, không `/40`, không Task 1, không Overall; CI 3/3) | Đạt |
 | K9 | R13 + Task 1 | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt | Đạt | Đạt | Đạt |
 | K10 | L40 + R40, không Writing | `sequential` / `retake` | Đạt | Đạt | Đạt (lưu ý #2 `?sitting=` `390px`) | — (xem Lưu ý #1) | Đạt | Đạt | Đạt |
 | K11 | Chỉ Writing (T1+T2) | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt | Đạt | Đạt | Đạt |
@@ -60,7 +60,7 @@
 
 | # | Trạng thái / Mức | Số ô | Màn / Kỳ | Hiện tượng thực tế (đã chạy Chromium) | `file:dòng` | Ảnh / bằng chứng |
 |---|---|---|---|---|---|---|
-| A1 | **chờ mục `1241`** | `20` ô (`10` roster + `10` detail) | `/admin/mock-reviews` (`K4, K5, K6, K7, K8, K9, K12`) | Roster hiện cứng `"T1"`/`"T2"` theo slot (`K4, K5, K8` hiện `T1`; `K6, K7` hiện `T2`). Detail kỳ 1 bài Writing (`K4, K5, K8, K9, K12`) hiện `"Chưa chấm đủ 2 bài"`. | `frontend/lib/admin-mock-reviews-model.mjs:323`; `admin-mock-reviews.tsx` | `1259-v2-shots-admin/` |
+| A1 | **ĐÃ SỬA bởi `1241` (`#3909`)** | `0` ô lỗi (`52/52 Đạt`) | `/admin/mock-reviews` (`K4–K9, K12`) | Với `writing_labels` & `blankable_reasons` (`short_paper`/`custom_writing`) từ `1241`, bảng lớp hiển thị đúng nhãn thật (`T1A`/`T1B`, `T2`) và chi tiết hiển thị đúng lý do để trống band. | `1241` (`1563484e3`) | `1259-post1241-reviews-2.json` |
 | A2 | **Lỗi** (đã mở rộng & xác nhận thực trên `?sitting=`) | `6` ô | `/admin/mock-pacing?sitting=` (`K4, K6, K7` × `sequential/retake`) | Nhãn Writing dựng cứng theo tên slot (`task.task === 'task1' ? 'Task 1' : 'Task 2'`), nên `K4` (chỉ Task 2 ở ô 1) hiện `Task 1 · SỐ TỪ: 180`, `K6` hiện `Task 1`/`Task 2`, `K7` bị đảo chỗ. | `frontend/app/(authed-admin)/(mock-live)/admin/mock-pacing/admin-mock-pacing.tsx:39` | `K4-sequential-pacing.png`, `K6-sequential-pacing.png`, `K7-sequential-pacing.png` |
 | A3 | **Lỗi** (cùng gốc A2) | Rà mã | `/admin/mock-reviews` toast đưa bài vào hàng chấm | Toast ghi cứng `` `Đã đưa ${task === 'task1' ? 'Task 1' : 'Task 2'} vào hàng chấm.` `` theo tên slot. | `frontend/app/(authed-admin)/(mock-reviews)/admin/mock-reviews/admin-mock-reviews.tsx:377` | Rà mã xác nhận |
 | A4 | **chờ mục `1248`** | — | `/admin/mock-reviews` | Trên `3d5e2e235` chưa có `writing_pending`. | `backend/services/mock_review_workflow.py` | Xem `1248.md` |
@@ -75,13 +75,13 @@
 | K1 | L40 + R40 + W(T1+T2) | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt | Đạt (chờ `1248`, `1057`) | Đạt |
 | K2 | Nghe ngắn (10 câu) | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt | Đạt | **Lỗi A7** (`LISTENING —`) |
 | K3 | Đọc ngắn (13 câu) | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt | Đạt | **Lỗi A7** (`READING —`) |
-| K4 | Chỉ Task 2 ở ô 1 | `sequential` / `retake` | Đạt | Đạt | Đạt | **Lỗi A2** (`Task 1`) | **chờ mục `1241`** (`T1` + `"Chưa chấm đủ 2 bài"`) | **Lỗi A7** (`WRITING —`) |
-| K5 | Chỉ Task 2 ở ô 2 | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt | **chờ mục `1241`** (`T1` + `"Chưa chấm đủ 2 bài"`) | **Lỗi A7** (`WRITING —`) |
-| K6 | Hai Task 1 (**CI**) | `sequential` / `retake` | Đạt | Đạt | Đạt | **Lỗi A2** (`Task 1`/`Task 2`) | **chờ mục `1241`** (`T2`); CI **3/3 PASS** (`1.13s/0.86s/0.75s`) | Đạt |
-| K7 | Task 2 ô 1 + Task 1 ô 2 | `sequential` / `retake` | Đạt | Đạt | Đạt | **Lỗi A2** (đảo `Task 1`/`Task 2`) | **chờ mục `1241`** (`T2`) | Đạt |
-| K8 | L10 + R13 + Task 2 | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt | **chờ mục `1241`** (`T1` + `"Chưa chấm đủ 2 bài"`) | **Lỗi A7** (`L/R/W —`) |
-| K9 | R13 + Task 1 | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt | **chờ mục `1241`** (`"Chưa chấm đủ 2 bài"`) | **Lỗi A7** (`R/W —`) |
+| K4 | Chỉ Task 2 ở ô 1 | `sequential` / `retake` | Đạt | Đạt | Đạt | **Lỗi A2** (`Task 1`) | Đạt (`1241`) | **Lỗi A7** (`WRITING —`) |
+| K5 | Chỉ Task 2 ở ô 2 | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt | Đạt (`1241`) | **Lỗi A7** (`WRITING —`) |
+| K6 | Hai Task 1 (**CI**) | `sequential` / `retake` | Đạt | Đạt | Đạt | **Lỗi A2** (`Task 1`/`Task 2`) | Đạt (`1241`); CI **3/3 PASS** (`T1A/T1B`, `1.62s/0.87s/0.86s`) | Đạt |
+| K7 | Task 2 ô 1 + Task 1 ô 2 | `sequential` / `retake` | Đạt | Đạt | Đạt | **Lỗi A2** (đảo `Task 1`/`Task 2`) | Đạt (`1241`) | Đạt |
+| K8 | L10 + R13 + Task 2 | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt | Đạt (`1241`) | **Lỗi A7** (`L/R/W —`) |
+| K9 | R13 + Task 1 | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt | Đạt (`1241`) | **Lỗi A7** (`R/W —`) |
 | K10 | L40 + R40, không Writing | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt | Đạt | Đạt |
 | K11 | Chỉ Writing (T1+T2) | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt | Đạt | Đạt |
-| K12 | Chỉ Task 1 General | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt | **chờ mục `1241`** (`"Chưa chấm đủ 2 bài"`) | **Lỗi A7** (`WRITING —`) |
+| K12 | Chỉ Task 1 General | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt | Đạt (`1241`) | **Lỗi A7** (`WRITING —`) |
 | K13 | Đủ LRW + Speaking | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt | Đạt | Đạt |
