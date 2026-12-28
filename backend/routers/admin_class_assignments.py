@@ -2615,8 +2615,8 @@ def _speaking_daily_board_sync(cohort_id: str, days: int) -> dict:
     )
     if has_unsubmitted and sids:
         try:
-            left_by_student = await asyncio.to_thread(
-                left_memberships_for_cohort, supabase_admin, cohort_id, sids,
+            left_by_student = left_memberships_for_cohort(
+                supabase_admin, cohort_id, sids,
             )
         except Exception as exc:  # noqa: BLE001
             stale = True
@@ -2773,8 +2773,8 @@ def _speaking_performance_sync(cohort_id: str) -> dict:
     has_unsubmitted = any(not _at(it.get("submitted_at")) for it in items)
     if has_unsubmitted and sids:
         try:
-            left_by_student = await asyncio.to_thread(
-                left_memberships_for_cohort, supabase_admin, cohort_id, sids,
+            left_by_student = left_memberships_for_cohort(
+                supabase_admin, cohort_id, sids,
             )
         except Exception as exc:  # noqa: BLE001
             stale = True
