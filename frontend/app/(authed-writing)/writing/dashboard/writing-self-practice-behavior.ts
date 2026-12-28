@@ -110,8 +110,16 @@ function syncEligibilityFromQuota(
 
 const SAIGON_QUOTA_UNAVAILABLE_MSG = 'Chưa kiểm tra được lượt tự luyện hôm nay. Vui lòng thử lại sau.';
 
+/**
+ * The most `elapsed_seconds` the server takes on PATCH /draft; one second more is a 422
+ * and the writing is neither saved nor submitted. This clock runs on while the machine
+ * sleeps, so a tab left open overnight gets there.
+ */
+const SELF_PRACTICE_ELAPSED_MAX_SECONDS = 86_400;
+
 export function currentSelfPracticeElapsed(sp: SelfPracticeModalSession): number {
-  return sp.elapsedBase + Math.max(0, Math.floor((Date.now() - sp.startedAtMs) / 1000));
+  const elapsed = sp.elapsedBase + Math.max(0, Math.floor((Date.now() - sp.startedAtMs) / 1000));
+  return Math.min(SELF_PRACTICE_ELAPSED_MAX_SECONDS, elapsed);
 }
 
 export function renderSelfPracticeBanner(
@@ -193,6 +201,16 @@ export async function openSelfPracticeSession(
   const ps = ms.page;
   const elig: SelfPracticeEligibility | null = ps.selfPractice;
 
+  // An open exam room owns the editor; replacing it here would drop its unsaved text.
+  if (ms.room) {
+    showSubmissionNotice('warning', 'Bạn đang viết một bài khác. Hãy đóng bài đang mở trước khi mở bài này.');
+    return;
+  }
+  // No editor to write in: say so before any state is cleared or a session is opened on the server.
+  if (!$('submit-modal') || !$('modal-essay-textarea')) {
+    showSubmissionNotice('warning', 'Chưa mở được khung viết. Tải lại trang rồi bấm lại.');
+    return;
+  }
   if (!elig || !elig.enabled) {
     showSubmissionNotice('warning', 'Tính năng tự luyện Writing hiện chưa được bật.');
     return;

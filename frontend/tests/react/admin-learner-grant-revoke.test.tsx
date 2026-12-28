@@ -47,6 +47,7 @@ beforeEach(() => {
     { entitlement_id: null, product_slug: null, course_code: 'C3', title: 'Lớp mã cũ', short_title: null, kind: 'class', state: 'active', expires_at: null },
   ];
   api.getWith.mockReset().mockImplementation((path: string) => {
+    if (path.includes('/ai-cost')) return Promise.resolve({ window_days: 30, total_usd: 0, unpriced_calls: 0, by_feature: [] });
     if (path.endsWith('/access')) return Promise.resolve({ items: accessItems, credits: { total: 0, by_kind: { online: 0, class: 0 } } });
     if (path === '/admin/course-products') return Promise.resolve({ items: products });
     if (path === '/admin/courses') return Promise.resolve({ courses });
@@ -79,7 +80,10 @@ describe('Hồ sơ: cấp quyền luyện lại và thu hồi quyền (G09-T14b)
   });
 
   it('no login account → the grant button stays off and nothing is read', async () => {
-    api.getWith.mockImplementation((path: string) => Promise.resolve(path.endsWith('/access') ? { items: [] } : detail({ account: null })));
+    api.getWith.mockImplementation((path: string) => {
+      if (path.includes('/ai-cost')) return Promise.resolve({ window_days: 30, total_usd: 0, unpriced_calls: 0, by_feature: [] });
+      return Promise.resolve(path.endsWith('/access') ? { items: [] } : detail({ account: null }));
+    });
     render(<AdminLearnerProfile learnerRef={U} />);
     await screen.findByText('Vùng nguy hiểm');
     expect((screen.getByRole('button', { name: 'Cấp quyền luyện lại' }) as HTMLButtonElement).disabled).toBe(true);
@@ -109,6 +113,7 @@ describe('Hồ sơ: cấp quyền luyện lại và thu hồi quyền (G09-T14b)
   it('a failed access read says so with Tải lại, which reads again', async () => {
     let fail = true;
     api.getWith.mockImplementation((path: string) => {
+      if (path.includes('/ai-cost')) return Promise.resolve({ window_days: 30, total_usd: 0, unpriced_calls: 0, by_feature: [] });
       if (path.endsWith('/access')) return fail ? Promise.reject(new Error('Máy chủ chưa sẵn sàng.')) : Promise.resolve({ items: accessItems });
       return Promise.resolve(detail());
     });
@@ -145,6 +150,7 @@ describe('Hồ sơ: đổi học viên A → B giữa chừng (CR 7102582818)', 
   const routeWith = (extra: (path: string) => Promise<unknown> | null) => (path: string) => {
     const hit = extra(path);
     if (hit) return hit;
+    if (path.includes('/ai-cost')) return Promise.resolve({ window_days: 30, total_usd: 0, unpriced_calls: 0, by_feature: [] });
     if (path.endsWith('/access')) return Promise.resolve({ items: path.includes(UID2) ? [] : accessItems });
     if (path === '/admin/course-products') return Promise.resolve({ items: products });
     if (path === '/admin/courses') return Promise.resolve({ courses });
