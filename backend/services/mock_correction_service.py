@@ -224,14 +224,18 @@ def content_version_unavailable_message(message: str) -> str:
     return "Không tìm thấy một content version hiện hành duy nhất cho đề."
 
 
-def scored_paper_blockers(skill: str, test_id: str, *, db=None) -> list[str]:
-    """Return item ids that must not enter an auto-scored delivery."""
+def scored_paper_blockers(skill: str, test_id: str, *, db=None, expected: int = 40) -> list[str]:
+    """Return item ids that must not enter an auto-scored delivery.
+
+    ``expected`` is the paper's own number of questions (a short exam paper has
+    fewer than 40); one reviewed row per question is required either way.
+    """
     rows = _current_explanation_rows(
         skill, test_id, db=db, tolerate_unavailable=False
     )
     if not rows:  # non-Cambridge/legacy content keeps the existing contract
         return []
-    if len(rows) != 40:
+    if len(rows) != expected:
         return ["paper_missing_web_objects"]
     return [
         str(row.get("object_id")) for row in rows
@@ -574,6 +578,20 @@ def capture_required_envelope(skill: str, attempt: dict, grading: Iterable[dict]
     }
 
 
+def capture_required_detail(envelope: dict) -> dict:
+    """409 body of a review closed only by the pending confidence step.
+
+    ``code`` tells it apart from "not submitted" so the page can show the
+    capture form. Question numbers and blanks only: no score, no answer key.
+    """
+    return {
+        "code": "capture_required",
+        "message": "Hãy hoàn tất confidence trước khi xem đáp án và chữa bài.",
+        "attempt_id": envelope["attempt_id"],
+        "question_states": envelope["question_states"],
+    }
+
+
 def finalize_item_observations(skill: str, attempt: dict, grading: Iterable[dict]) -> bool:
     learner_id = attempt.get("user_id")
     if not learner_id:
@@ -784,9 +802,9 @@ def record_correction_event(
     attempt = fetch_owned_submitted_attempt(skill, attempt_id, learner_id)
     access = explanation_access(skill, attempt)
     if not access or not access.get("allowed"):
-        raise PolicyError("Web explanation chưa được admin cho phép hiển thị cho lượt làm này.")
+        raise PolicyError("Lời giải của bài này đang tạm đóng.")
     if int(question_number) not in (access.get("items") or {}):
-        raise NotFoundError("Không tìm thấy web explanation cho câu hỏi này.")
+        raise NotFoundError("Câu này chưa có lời giải.")
     normalized = _validate_correction_payload(event_name, payload)
     selection = normalized.get("evidence_selection") or {}
     if skill == "reading" and selection.get("kind") == "reading_text":

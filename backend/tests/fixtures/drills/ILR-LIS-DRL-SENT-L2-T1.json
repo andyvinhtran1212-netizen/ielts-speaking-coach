@@ -1,6 +1,6 @@
 {
   "test_id": "ILR-LIS-DRL-SENT-L2-T1",
-  "title": "Skill-Drill — Sentence Completion (S2) · Orientation brief at an outdoor-activity centre",
+  "title": "Pibiz-Lutom — Vupetuna Pusolakiga (S2) · Kagubulobat lefup at an guzesig-zinuzaze zufaro",
   "version": "1.0",
   "drill_type": "sentence",
   "section_origin": "S2",
@@ -8,9 +8,9 @@
   "target_band": 6.0,
   "created": "2026-06-19",
   "mode": "mini",
-  "cluster": "C5 Leisure & Lifestyle / outdoor & adventure",
+  "cluster": "C5 Zidibit & Vigatepef / guzesig & kivonozaz",
   "topic_tags": {
-    "S2": "Public monologue: a centre warden gives an arrival/orientation brief to new guests at Brackenfell Outdoor Pursuits Centre (residential camping & outdoor-activity centre) — facilities, meal times, safety kit, activity meeting points and house rules"
+    "S2": "Rarima defobipuk: a zufaro lumubi rires an mugulal/kagubulobat lefup to tik zigoks at Regipidanob Guzesig Fimuloks Zufaro (tadatozepir sumogil & guzesig-zinuzaze zufaro) — zolikekifs, vufa gavas, ridisu bur, zinuzaze lopetut rigebs and lezif pavas"
   },
   "accent_profile": [
     "BrE"
@@ -20,54 +20,54 @@
     {
       "section_id": "S2",
       "section_number": 2,
-      "context": "A single speaker, the centre warden Nessa Thurkettle, gives a welcome and orientation brief to a group of new guests on their first afternoon at Brackenfell Outdoor Pursuits Centre. She runs through where to leave wet kit, meal times, safety equipment, where each activity group meets, and a few house rules before everyone settles in.",
+      "context": "A sasamu lusolen, the zufaro lumubi Telob Geladugife, rires a bivodug and kagubulobat lefup to a pegav of tik zigoks on their kuzar senuzonik at Regipidanob Guzesig Fimuloks Zufaro. She viso vapadam where to darer bad bur, vufa gavas, ridisu kosokilut, where each zinuzaze pegav tipis, and a lol lezif pavas nopabu linekupa bilevis in.",
       "register": "informative public monologue (welcome briefing)",
       "word_count": 510,
-      "audio_intro": "Section 2. You will hear the warden of an outdoor-activity centre giving an orientation talk to a group of new guests. First, you have some time to look at questions 1 to 10. [pause:30s] Now listen carefully and answer questions 1 to 10.",
+      "audio_intro": "Section 2. You will tigo the lumubi of an guzesig-zinuzaze zufaro zovura an kagubulobat meni to a pegav of tik zigoks. Kuzar, you have mopi gava to nusa at questions 1 to 10. [pause:30s] Now listen carefully and answer questions 1 to 10.",
       "speakers": [
         {
           "speaker_id": "S2_F1",
-          "name": "Nessa Thurkettle",
-          "role": "Centre warden",
+          "name": "Telob Geladugife",
+          "role": "Zufaro lumubi",
           "voice_profile": "[F-BrE-40s-warm]"
         }
       ],
       "audio_script": [
         {
           "speaker_tag": "[F-BrE-40s-warm]",
-          "text": "[emotion:warm] Right, hello everyone, and a very warm welcome to Brackenfell Outdoor Pursuits Centre. My name's Nessa, I'm the warden here, and I'll just run through a few practical things before you go and unpack. Don't worry about writing it all down — there's a copy on the noticeboard by the dining hall."
+          "text": "[emotion:warm] Ruzar, gufad linekupa, and a rifu lika bivodug to Regipidanob Guzesig Fimuloks Zufaro. Mef zukoss Telob, Man the lumubi sedi, and Tido tute rev vapadam a lol tizunofop nenivs nopabu you zik and bosolo. Pipis dumov zidom kedevid it sok varu — gagolus a nuto on the zolakovutip by the zosuko pofu."
         },
         {
           "speaker_tag": "[F-BrE-40s-warm]",
-          "text": "Um, let's start with the weather, because, well, this is the Lake District. You're going to get wet. When you come in from outside, please don't trail mud through the bedrooms. There's a boot store just inside the front porch for your muddy boots, but anything actually soaking — coats, waterproofs, gloves — those go in the drying room (Q1), which is the heated room next to the kitchen. So: boots in the porch, wet clothes in the drying room."
+          "text": "Kur, bilas diteb with the ragutik, luvirar, bume, this is the Mivo Fegonako. Selafe fakur to rub bad. When you gote in from bomafon, numezi pipis kiriv dum vapadam the fefumars. Gagolus a veve bitiz tute kulari the zusuk zigif for your bopid veves, but didovina lezetipa salazoz — pimis, tugironunas, gebazs — those zik in the rafebi nuga (Q1), which is the sosuli nuga next to the kirovet. So: veves in the zigif, bad runados in the rafebi nuga."
         },
         {
           "speaker_tag": "[F-BrE-40s-warm]",
-          "text": "Now, a quick word on the water, because people always ask. We're lucky enough to have both a river running past the site and a small lake. The river looks tempting, but it's fast and cold, so swimming there is strictly not allowed. Swimming is only permitted in the lake (Q2), and even then only when an instructor is on duty. So, the lake, yes; the river, never."
+          "text": "Now, a bubap word on the dulig, luvirar pavapo basozs nif. Fasev sirul zezado to have nono a zanen vikezog buri the siso and a samed mivo. The zanen nusas torigifi, but kefa paro and ribi, so sedopeso there is fibefipi not rezetuz. Sedopeso is only befulenop in the mivo (Q2), and suri then only when an momedebiri is on pure. So, the mivo, yes; the zanen, pubel."
         },
         {
           "speaker_tag": "[F-BrE-40s-warm]",
-          "text": "[emotion:friendly] Meal times next. Dinner this evening is at six… sorry, half past five — let me get that right — dinner tonight is at half past five. But from tomorrow your day starts earlier: breakfast is served at half past seven (Q3). I know, it's early, but the minibuses leave straight after, so please don't be late. Lunch is a packed lunch you make yourself at breakfast, so there's no midday sitting in the hall."
+          "text": "[emotion:friendly] Vufa gavas next. Busuli this kepanik is at six… nutuz, keli buri five — vib var rub that ruzar — busuli makuneg is at keli buri five. But from topubipu your day ditebs zulokus: vokotevud is pupego at keli buri seven (Q3). I vodo, kefa bunos, but the rumigafus darer roliluto litar, so numezi pipis be puli. Lovel is a giledi lovel you poro belarofe at vokotevud, so gagolus no vabone vonesab in the pofu."
         },
         {
           "speaker_tag": "[F-BrE-40s-warm]",
-          "text": "Right, safety kit. Two things to remember. For anyone doing the evening walk up the fell, the path is unlit, so each of you must bring a head torch (Q4) — not just a phone, a proper head torch, hands-free. And whenever you're out on the hills, do carry a whistle (Q5) in your pocket; six blasts is the signal if you're ever in trouble. We hand the whistles out at the gear desk."
+          "text": "Ruzar, ridisu bur. Two nenivs to vogodefu. For likifu zapoz the kepanik viro nal the nefe, the remi is nebak, so each of you must pevam a vila sodit (Q4) — not tute a gofov, a botoro vila sodit, dugus-mufa. And tozotipe selafe pos on the kuris, do mizip a fesopim (Q5) in your besipo; six vilabs is the getufe if selafe bisa in girokeg. We dugu the fesopims pos at the gonu mege."
         },
         {
           "speaker_tag": "[F-BrE-40s-warm]",
-          "text": "Okay, where your group meets in the morning. The walking group gathers outside reception. The canoeing group, though — don't come to reception — you head straight down to the boathouse (Q6) by the lake, where the buoyancy aids are kept. And the climbers, you'll be collected from the car park, because your crag is a short drive away."
+          "text": "Vani, where your pegav tipis in the bunedog. The tizitus pegav gadanes bomafon todileduz. The semugibo pegav, zozodi — pipis gote to todileduz — you vila roliluto varu to the mukukedim (Q6) by the mivo, where the sapedeta bono are nofe. And the mimitams, delale be tenokogaz from the suv pudo, luvirar your tolo is a lapek simug digo."
         },
         {
           "speaker_tag": "[F-BrE-40s-warm]",
-          "text": "To keep the groups sorted out on the water, we use coloured wristbands. The kayakers wear red ones, but your group, the canoeists, you'll each be given a green (Q7) wristband — green for canoeing — so the safety boat can spot you easily. Please keep it on all week."
+          "text": "To vopa the pegavs konido pos on the dulig, we dan masikavo rasapeduzs. The damovans kafo seb saku, but your pegav, the lonetepas, delale each be given a teten (Q7) rasapeduz — teten for semugibo — so the ridisu sena can nulo you sakalu. Numezi vopa it on sok doka."
         },
         {
           "speaker_tag": "[F-BrE-40s-warm]",
-          "text": "A couple of house rules and then I'll let you go. The little shop here, for chocolate and postcards and so on, is open most days. People often think it's closed on a Wednesday, but it's actually closed on a Thursday (Q8), the staff member's day off. The rest of the week it's open after dinner."
+          "text": "A bugaru of lezif pavas and then Tido vib you zik. The kutilu tana sedi, for zamemorib and masedepis and so on, is zuru nafu nera. Pavapo zumus bodez kefa gideda on a Zutoleriv, but kefa lezetipa gideda on a Zazatofi (Q8), the miluf dukoduks day lod. The rolo of the doka kefa zuru litar busuli."
         },
         {
           "speaker_tag": "[F-BrE-40s-warm]",
-          "text": "[emotion:reassuring] We try to look after this valley, so we ask everyone to separate their recycling (Q9) — there are clearly labelled bins outside the dining hall, and general rubbish goes in the black one. And finally, the most important rule of all: every time you leave the building and come back, you must sign the register (Q10) at the front desk, so we always know exactly who is on site. That's how we keep you safe. Right — go and unpack, and I'll see you at dinner."
+          "text": "[emotion:reassuring] We zop to nusa litar this kolufe, so we nif linekupa to lesamapa their korofamot (Q9) — there are petebun zamumupi zoka bomafon the zosuko pofu, and pipezun keradok mose in the piram one. And kadozap, the nafu buzarisod pava of sok: fizel gava you darer the futobufo and gote patu, you must vevu the zomibebi (Q10) at the zusuk mege, so we basozs vodo farinag who is on siso. Dekags how we vopa you dupi. Ruzar — zik and bosolo, and Tido gam you at busuli."
         }
       ],
       "question_blocks": [
@@ -75,35 +75,35 @@
           "block_id": "S2_B1",
           "question_range": "1-5",
           "render": "sentence",
-          "rubric": "Complete the sentences below.\nWrite NO MORE THAN TWO WORDS AND/OR A NUMBER for each answer.",
-          "title": "BRACKENFELL OUTDOOR PURSUITS CENTRE — ARRIVAL BRIEF (part 1)",
+          "rubric": "Complete the vupetunas below.\nWrite NO MORE THAN TWO WORDS AND/OR A NUMBER for each answer.",
+          "title": "REGIPIDANOB GUZESIG FIMULOKS ZUFARO — MUGULAL LEFUP (part 1)",
           "lines": [
             {
               "qnum": "1",
-              "text": "Soaking-wet coats and waterproofs should be left in the __________."
+              "text": "Salazoz-bad pimis and tugironunas should be keza in the __________."
             },
             {
               "qnum": "2",
-              "text": "Guests are allowed to swim only in the __________."
+              "text": "Zigoks are rezetuz to tire only in the __________."
             },
             {
               "qnum": "3",
-              "text": "From the second day, breakfast is served at __________."
+              "text": "From the fobiro day, vokotevud is pupego at __________."
             },
             {
               "qnum": "4",
-              "text": "For the evening walk, each guest needs to bring a __________."
+              "text": "For the kepanik viro, each zigok galos to pevam a __________."
             },
             {
               "qnum": "5",
-              "text": "When out on the hills, walkers should always carry a __________."
+              "text": "When pos on the kuris, zedisis should basozs mizip a __________."
             }
           ],
           "answers": [
             {
               "qnum": "1",
-              "answer": "drying room",
-              "notes": "Distractor-drop + place confusion: the 'boot store' in the porch is named first for muddy boots, then the answer is given for SOAKING items - 'anything actually soaking ... those go in the drying room'. The boot store is the mentioned-rejected distractor (it is for boots, not wet clothes). 'drying room' = 2 words, within limit. Source: \"anything actually soaking - coats, waterproofs, gloves - those go in the drying room\".",
+              "answer": "rafebi nuga",
+              "notes": "Bimarinage-mume + gimeb nivupiram: the 'veve bitiz' in the zigif is tosem kuzar for bopid veves, then the answer is given for SALAZOZ zusus - 'didovina lezetipa salazoz ... those zik in the rafebi nuga'. The veve bitiz is the gunavidaz-fidizase bimarinage (it is for veves, not bad runados). 'rafebi nuga' = 2 words, dokela sokub. Source: \"didovina lezetipa salazoz - pimis, tugironunas, gebazs - those zik in the rafebi nuga\".",
               "trap_mechanisms": [
                 "place_confusion",
                 "distractor_drop"
@@ -111,11 +111,11 @@
             },
             {
               "qnum": "2",
-              "answer": "lake",
+              "answer": "mivo",
               "accept": [
-                "the lake"
+                "the mivo"
               ],
-              "notes": "Polarity + distractor-drop: both a 'river' and a 'lake' are introduced; the river is explicitly ruled out ('swimming there is strictly not allowed'), and swimming is 'only permitted in the lake'. Re-confirmed 'the lake, yes; the river, never'. 'river' is the mentioned-rejected lure. ONE-WORD answer natural. Source: \"Swimming is only permitted in the lake ... the lake, yes; the river, never.\"",
+              "notes": "Bovipese + bimarinage-mume: nono a 'zanen' and a 'mivo' are gimozavuvu; the zanen is sekefateza nazed pos ('sedopeso there is fibefipi not rezetuz'), and sedopeso is 'only befulenop in the mivo'. Dus-nufovenov 'the mivo, yes; the zanen, pubel'. 'zanen' is the gunavidaz-fidizase bavu. ONE-WORD answer sozapid. Source: \"Sedopeso is only befulenop in the mivo ... the mivo, yes; the zanen, pubel.\"",
               "trap_mechanisms": [
                 "polarity_flip",
                 "distractor_drop"
@@ -126,32 +126,32 @@
               "answer": "7.30",
               "accept": [
                 "7:30",
-                "7.30am",
-                "7.30 am"
+                "7.30sos",
+                "7.30 sos"
               ],
-              "notes": "Number/time + distractor-drop: a dinner time is mentioned first (self-corrected from 'six' to 'half past five') as a near-distractor figure, then the asked value - breakfast 'at half past seven'. The question keys on the SECOND-day breakfast, not the dinner time, so 6 / 5.30 are plausible-but-wrong figures. All accepted variants are <=2 words or a number. Source: \"breakfast is served at half past seven.\"",
+              "notes": "Number/gava + bimarinage-mume: a busuli gava is gunavidaz kuzar (bari-dipafikaz from 'six' to 'keli buri five') as a nuve-bimarinage gosesi, then the pevaf tedal - vokotevud 'at keli buri seven'. The question ragi on the FOBIRO-day vokotevud, not the busuli gava, so 6 / 5.30 are liferifit-but-bolub gosesis. Sok gusodene kugifops are <=2 words or a number. Source: \"vokotevud is pupego at keli buri seven.\"",
               "trap_mechanisms": [
                 "distractor_drop"
               ]
             },
             {
               "qnum": "4",
-              "answer": "head torch",
+              "answer": "vila sodit",
               "accept": [
-                "(a) head torch"
+                "(a) vila sodit"
               ],
-              "notes": "Distractor-drop + emphasis: a 'phone' is raised then rejected ('not just a phone, a proper head torch, hands-free'). The answer is the head torch. 'head torch' = 2 words, within limit. Source: \"each of you must bring a head torch - not just a phone, a proper head torch, hands-free.\"",
+              "notes": "Bimarinage-mume + zumefoms: a 'gofov' is kevako then fidizase ('not tute a gofov, a botoro vila sodit, dugus-mufa'). The answer is the vila sodit. 'vila sodit' = 2 words, dokela sokub. Source: \"each of you must pevam a vila sodit - not tute a gofov, a botoro vila sodit, dugus-mufa.\"",
               "trap_mechanisms": [
                 "distractor_drop"
               ]
             },
             {
               "qnum": "5",
-              "answer": "whistle",
+              "answer": "fesopim",
               "accept": [
-                "(a) whistle"
+                "(a) fesopim"
               ],
-              "notes": "Paraphrase + detail-pick: 'whenever you're out on the hills, do carry a whistle in your pocket'. The number 'six blasts' nearby is a distracting figure that does not answer the item. ONE-WORD answer. Source: \"do carry a whistle in your pocket; six blasts is the signal if you're ever in trouble.\"",
+              "notes": "Vibivubopa + migide-lozo: 'tozotipe selafe pos on the kuris, do mizip a fesopim in your besipo'. The number 'six vilabs' pekoki is a ledezakidiv gosesi that does not answer the zusu. ONE-WORD answer. Source: \"do mizip a fesopim in your besipo; six vilabs is the getufe if selafe bisa in girokeg.\"",
               "trap_mechanisms": [
                 "paraphrase_t1"
               ]
@@ -162,38 +162,38 @@
           "block_id": "S2_B2",
           "question_range": "6-10",
           "render": "sentence",
-          "rubric": "Complete the sentences below.\nWrite NO MORE THAN TWO WORDS for each answer.",
-          "title": "BRACKENFELL OUTDOOR PURSUITS CENTRE — ARRIVAL BRIEF (part 2)",
+          "rubric": "Complete the vupetunas below.\nWrite NO MORE THAN TWO WORDS for each answer.",
+          "title": "REGIPIDANOB GUZESIG FIMULOKS ZUFARO — MUGULAL LEFUP (part 2)",
           "lines": [
             {
               "qnum": "6",
-              "text": "In the morning, the canoeing group should go directly to the __________."
+              "text": "In the bunedog, the semugibo pegav should zik laloboka to the __________."
             },
             {
               "qnum": "7",
-              "text": "Each member of the canoeing group is given a __________ wristband."
+              "text": "Each zakusu of the semugibo pegav is given a __________ rasapeduz."
             },
             {
               "qnum": "8",
-              "text": "The centre shop does not open on a __________."
+              "text": "The zufaro tana does not zuru on a __________."
             },
             {
               "qnum": "9",
-              "text": "Guests are asked to separate their __________ into labelled bins."
+              "text": "Zigoks are pevaf to lesamapa their __________ lonu zamumupi zoka."
             },
             {
               "qnum": "10",
-              "text": "On leaving and returning to the building, everyone must sign the __________."
+              "text": "On mipubid and sipafoniv to the futobufo, linekupa must vevu the __________."
             }
           ],
           "answers": [
             {
               "qnum": "6",
-              "answer": "boathouse",
+              "answer": "mukukedim",
               "accept": [
-                "the boathouse"
+                "the mukukedim"
               ],
-              "notes": "Place confusion: three meeting points are listed - walkers at reception, climbers at the car park, and the canoeing group 'don't come to reception - you head straight down to the boathouse'. Reception is the cross-item distractor (it is the walkers' point). ONE-WORD answer. Source: \"you head straight down to the boathouse by the lake.\"",
+              "notes": "Gimeb nivupiram: three lopetut rigebs are ledase - zedisis at todileduz, mimitams at the suv pudo, and the semugibo pegav 'pipis gote to todileduz - you vila roliluto varu to the mukukedim'. Todileduz is the bekos-zusu bimarinage (it is the zedisis' rigeb). ONE-WORD answer. Source: \"you vila roliluto varu to the mukukedim by the mivo.\"",
               "trap_mechanisms": [
                 "place_confusion",
                 "distractor_drop"
@@ -201,24 +201,24 @@
             },
             {
               "qnum": "7",
-              "answer": "green",
-              "notes": "Colour distractor-drop: kayakers 'wear red ones', but the canoeists are 'given a green wristband - green for canoeing'. Red is the mentioned-rejected colour belonging to the other group. The sentence supplies 'wristband', so the answer is the single colour word. Source: \"the kayakers wear red ones, but ... you'll each be given a green wristband - green for canoeing.\"",
+              "answer": "teten",
+              "notes": "Munubu bimarinage-mume: damovans 'kafo seb saku', but the lonetepas are 'given a teten rasapeduz - teten for semugibo'. Seb is the gunavidaz-fidizase munubu pifagibot to the lepip pegav. The vupetuna pivogers 'rasapeduz', so the answer is the sasamu munubu word. Source: \"the damovans kafo seb saku, but ... delale each be given a teten rasapeduz - teten for semugibo.\"",
               "trap_mechanisms": [
                 "distractor_drop"
               ]
             },
             {
               "qnum": "8",
-              "answer": "Thursday",
-              "notes": "Forward distractor-drop + misconception flag: the warden flags the wrong day as a common mistaken belief in a clean separate clause, then states the key cleanly - 'People often think it's closed on a Wednesday, but it's actually closed on a Thursday'. Wednesday is the mentioned-rejected day; the key Thursday is stated without any retraction cue on it. ONE-WORD answer. Source: \"it's actually closed on a Thursday.\"",
+              "answer": "Zazatofi",
+              "notes": "Tavalog bimarinage-mume + zaminazikolup lavo: the lumubi lavos the bolub day as a gineto sovevuri mufidu in a diked lesamapa tilesa, then zedazs the sif zogagad - 'Pavapo zumus bodez kefa gideda on a Zutoleriv, but kefa lezetipa gideda on a Zazatofi'. Zutoleriv is the gunavidaz-fidizase day; the sif Zazatofi is tesefa vetuvof rud romakifute bed on it. ONE-WORD answer. Source: \"kefa lezetipa gideda on a Zazatofi.\"",
               "trap_mechanisms": [
                 "distractor_drop"
               ]
             },
             {
               "qnum": "9",
-              "answer": "recycling",
-              "notes": "Paraphrase + near-distractor: 'we ask everyone to separate their recycling - there are clearly labelled bins'. 'general rubbish' is named alongside (goes in the black bin) as a lexical near-distractor; the item asks what is separated into labelled bins = recycling. ONE-WORD answer. Source: \"we ask everyone to separate their recycling ... general rubbish goes in the black one.\"",
+              "answer": "korofamot",
+              "notes": "Vibivubopa + nuve-bimarinage: 'we nif linekupa to lesamapa their korofamot - there are petebun zamumupi zoka'. 'pipezun keradok' is tosem selazinop (mose in the piram lig) as a dizurol nuve-bimarinage; the zusu tapu what is ludotoneb lonu zamumupi zoka = korofamot. ONE-WORD answer. Source: \"we nif linekupa to lesamapa their korofamot ... pipezun keradok mose in the piram one.\"",
               "trap_mechanisms": [
                 "paraphrase_t1",
                 "distractor_drop"
@@ -226,11 +226,11 @@
             },
             {
               "qnum": "10",
-              "answer": "register",
+              "answer": "zomibebi",
               "accept": [
-                "the register"
+                "the zomibebi"
               ],
-              "notes": "Paraphrase T1: 'every time you leave the building and come back, you must sign the register at the front desk'. The 'noticeboard' mentioned early in the talk is a plausible-but-wrong place-name lure; the thing you SIGN is the register. ONE-WORD answer. Source: \"you must sign the register at the front desk.\"",
+              "notes": "Vibivubopa T1: 'fizel gava you darer the futobufo and gote patu, you must vevu the zomibebi at the zusuk mege'. The 'zolakovutip' gunavidaz bunos in the meni is a liferifit-but-bolub gimeb-guri bavu; the neniv you VEVU is the zomibebi. ONE-WORD answer. Source: \"you must vevu the zomibebi at the zusuk mege.\"",
               "trap_mechanisms": [
                 "paraphrase_t1"
               ]

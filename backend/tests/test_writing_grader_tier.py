@@ -138,7 +138,7 @@ async def test_standard_tier_uses_pro_and_full_schema(
     assert captured["parse_schema"] is GeneratedWritingFeedback
     assert isinstance(result.feedback, GeneratedWritingFeedback)
     assert result.feedback.improvedEssay == "Improved version…"  # full-schema field
-    assert result.prompt_version == "v2.3"
+    assert result.prompt_version == "v2.4"
     assert "-quick" not in result.prompt_version  # removed in 2.7a.1
     assert result.grading_tier == GradingTier.STANDARD
 
@@ -184,7 +184,7 @@ async def test_instructor_tier_runs_standard_pass1_with_pending_stamp(
     assert result.grading_tier == GradingTier.INSTRUCTOR
     # Stamp ends with -instructor-pending so the deliver action can
     # strip the suffix and replace with -instructor cleanly.
-    assert result.prompt_version == "v2.3-instructor-pending", (
+    assert result.prompt_version == "v2.4-instructor-pending", (
         f"Expected -instructor-pending stamp, got {result.prompt_version!r}"
     )
     # Feedback shape identical to Standard — Pass 1 IS Standard.
@@ -323,7 +323,7 @@ async def test_deep_tier_runs_3_passes_on_full_success(
 ):
     """All 3 passes succeed. Pass 1 returns the Standard payload,
     Pass 2 returns an empty refinement, Pass 3 returns 1 rewrite.
-    Result is WritingFeedbackDeep stamped 'v2.3-deep'."""
+    Result is WritingFeedbackDeep stamped 'v2.4-deep'."""
     _patch_v2_loader(monkeypatch)
 
     pass1_json = json.dumps(VALID_FEEDBACK_STANDARD)
@@ -350,7 +350,7 @@ async def test_deep_tier_runs_3_passes_on_full_success(
     assert len(call_log) == 3, "Deep tier must run exactly 3 Gemini calls"
     assert result.grading_tier == GradingTier.DEEP
     assert isinstance(result.feedback, WritingFeedbackDeep)
-    assert result.prompt_version == "v2.3-deep"
+    assert result.prompt_version == "v2.4-deep"
     assert "degraded" not in result.prompt_version
 
 
@@ -388,7 +388,7 @@ async def test_instructor_tier_with_deep_depth_runs_3_passes(
     # Deep depth → 3 passes, but routed as instructor (review queue) tier.
     assert len(call_log) == 3, "Instructor+Deep must run the 3-pass Deep flow"
     assert result.grading_tier == GradingTier.INSTRUCTOR
-    assert result.prompt_version == "v2.3-deep-instructor-pending", (
+    assert result.prompt_version == "v2.4-deep-instructor-pending", (
         f"Expected -deep-instructor-pending stamp, got {result.prompt_version!r}"
     )
 
@@ -412,7 +412,7 @@ async def test_instructor_tier_defaults_to_standard_single_pass(
 
     assert len(call_log) == 1, "Instructor+Standard stays a single pass"
     assert result.grading_tier == GradingTier.INSTRUCTOR
-    assert result.prompt_version == "v2.3-instructor-pending"
+    assert result.prompt_version == "v2.4-instructor-pending"
 
 
 @pytest.mark.asyncio
@@ -468,7 +468,7 @@ async def test_deep_tier_pass2_failure_falls_back_to_pass1(
     # Exactly Pass 1 + Pass 2 attempted; Pass 3 skipped.
     assert len(call_log) == 2
     assert result.grading_tier == GradingTier.DEEP
-    assert result.prompt_version == "v2.3-deep-degraded"
+    assert result.prompt_version == "v2.4-deep-degraded"
     assert isinstance(result.feedback, WritingFeedbackDeep)
     # Pass 1 feedback preserved bit-for-bit.
     assert result.feedback.overallBandScore == VALID_FEEDBACK_STANDARD["overallBandScore"]
@@ -504,7 +504,7 @@ async def test_deep_tier_counts_billed_calls_of_a_failed_pass(
     with patch.object(grader, "_call_with_retry", side_effect=fake_call):
         result = await grader.grade_essay(_deep_config())
 
-    assert result.prompt_version == "v2.3-deep-degraded"
+    assert result.prompt_version == "v2.4-deep-degraded"
     assert result.tier_metadata["pass2"]["cost_usd"] == pytest.approx(0.004)
     assert result.cost_usd == pytest.approx(0.014)
     assert [(a["pass"], a["status"], a["served"]) for a in result.grading_attempts] == [
@@ -571,7 +571,7 @@ async def test_deep_pass_timeout_records_the_call_in_flight(
 
     result = await grader.grade_essay(_deep_config())
 
-    assert result.prompt_version == "v2.3-deep-degraded"
+    assert result.prompt_version == "v2.4-deep-degraded"
     assert result.tier_metadata["degraded_at"] == hang_pass
     in_flight = [a for a in result.grading_attempts if a["pass"] == hang_pass]
     assert [(a["provider"], a["model"], a["status"], a["error_code"], a["cost_usd"],
@@ -621,7 +621,7 @@ async def test_deep_claude_pass_without_usage_flags_pass_and_run(
     with patch.object(grader, "_call_with_retry", side_effect=fake_call):
         result = await grader.grade_essay(_deep_config())
 
-    assert result.prompt_version == "v2.3-deep"
+    assert result.prompt_version == "v2.4-deep"
     assert result.tier_metadata["pass1"]["model"] == "claude-sonnet-5-5"
     assert result.tier_metadata["pass1"].get("cost_incomplete") is True
     assert result.tier_metadata["pass1"]["cost_usd"] is None
@@ -672,7 +672,7 @@ async def test_deep_tier_pass3_failure_falls_back_to_merged_pass1_pass2(
         result = await grader.grade_essay(cfg)
 
     assert len(call_log) == 3, "All 3 passes must be attempted"
-    assert result.prompt_version == "v2.3-deep-degraded"
+    assert result.prompt_version == "v2.4-deep-degraded"
     assert isinstance(result.feedback, WritingFeedbackDeep)
     assert result.feedback.sentenceRewrites == []
     # Pass 2 result still flows through (refinement worked, only

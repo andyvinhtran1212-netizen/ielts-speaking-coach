@@ -198,4 +198,4 @@ aver-admin-chrome[data-collapsed="1"] > .au-shell {
 .au-danger-zone .au-lookup-failed { white-space: normal; }
 .au-form-error { color: var(--av-error) !important; font-weight: var(--av-fw-semibold); }
 a.au-code-link { text-decoration: none; }
-a.au-code-link:hover .au-code-value, a.au-code-link:focus-visible .au-code-value { border-color: var(--av-brand-teal-700); color: var(--av-primary); }
+a.au-code-link:hover .au-code-value, a.au-code-link:focus-visible .au-code-value { border-color: var(--av-primary); color: var(--av-primary); }
