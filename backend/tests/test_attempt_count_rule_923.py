@@ -232,14 +232,15 @@ def test_count_rule_profile_independent_error_blocks():
                       "status": "completed", "overall_band": 6.5, "started_at": BASE_DT.isoformat(),
                       "sitting_id": None, "full_test_attempt_id": None}],
     })
-    # Count fails -> total_sessions=0, avg_band still computed.
+    # Count fails -> total_sessions=None (mục 859: the page shows "—"), avg_band still computed.
     with (
         patch.object(auth, "supabase_admin", db_ok),
         patch.object(auth, "get_supabase_user", AsyncMock(return_value={"id": USER_1})),
         patch("services.speaking_session_links.learner_speaking_summary", side_effect=RuntimeError("count down")),
     ):
         prof = asyncio.run(auth.get_profile(Response(), authorization="Bearer x"))
-    assert prof["stats"]["total_sessions"] == 0
+    assert prof["stats"]["total_sessions"] is None
+    assert prof["stats"]["stats_unavailable"] is True
     assert prof["stats"]["avg_band"] == 6.5
 
     # avg_band query fails -> avg_band=None, total_sessions still computed.
