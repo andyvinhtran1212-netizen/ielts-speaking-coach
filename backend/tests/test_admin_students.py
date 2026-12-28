@@ -306,7 +306,7 @@ def test_import_csv_rejects_bom_only_file():
             headers=_ADMIN_AUTH,
         )
     assert r.status_code == 400
-    assert "Tệp CSV trống" in r.json()["detail"]
+    assert "Tệp trống" in r.json()["detail"]
 
 
 # ── WF-1 — list_students attaches cohort_name (batched, no N+1) ──────────────
