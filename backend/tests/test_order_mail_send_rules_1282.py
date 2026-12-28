@@ -206,7 +206,10 @@ def test_order_needs_info_contact_matrix_2x2(monkeypatch, info_kind, reply_to, c
             assert "bên dưới" in text
         else:
             assert "Cần hỏi hoặc gửi thông tin: mở trang đơn ở trên." in text
-            assert "trang đơn ở trên" in text
+            # The order link sits below the to-do sentence, and the page has a text box, no upload.
+            todo, link = text.index("trang đơn bên dưới"), text.index("Mở trang đơn đăng ký:")
+            assert todo < link < text.index("trang đơn ở trên")
+            assert "ảnh biên lai" not in text
     assert "\n\n\n" not in text
 
 

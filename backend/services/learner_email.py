@@ -23,6 +23,9 @@ Rules (plan 5.11):
   all match the row payload (timestamps compared with ``ent.parse_ts``,
   ``received_vnd`` numerically or both null, text fields verbatim without
   stripping). An overdue ``supplement_by`` still sends while ``needs_info``.
+* ``order_confirmed`` re-reads the order's entitlement on every attempt and
+  is skipped (``no_longer_applies``) once that entitlement is revoked. A
+  future ``starts_at`` (early renewal) or a missing entitlement still sends.
 * ``course_open_alert`` (FR-050, G04-T17) goes to the row's ``to_email``
   with "Chào bạn," and no ``users`` read. Before every attempt, retries
   included, G05's ``fn_course_open_alert_send_check(alert_id, to_email)``
@@ -250,19 +253,18 @@ def _needs_info_fields(payload: dict) -> dict:
         elif has_contact:
             refund_how = "liên hệ qua kênh bên dưới để được hoàn khoản đã chuyển."
         else:
-            refund_how = "mở trang đơn ở trên để xem thông tin và gửi yêu cầu hỗ trợ hoàn khoản đã chuyển."
+            refund_how = "mở trang đơn bên dưới và ghi vào ô bổ sung rằng bạn muốn hoàn khoản đã chuyển."
         todo = (f"Bạn cần làm gì: chuyển thêm phần còn thiếu với cùng nội dung {code}; khoá mở khi đủ. "
                 f"Không muốn chuyển thêm: {refund_how}")
     elif kind == "not_found":
         info = f"Chúng tôi chưa tìm thấy khoản chuyển khớp mã đơn đăng ký {code} cho {title}."
         if has_reply:
-            send_how = "bằng cách trả lời thư này."
+            send = "Gửi mã đơn, số tiền, giờ chuyển và ảnh biên lai bằng cách trả lời thư này."
         elif has_contact:
-            send_how = "qua kênh liên hệ bên dưới."
-        else:
-            send_how = "trên trang đơn ở trên."
-        todo = (f"Có thể nội dung bị thiếu hoặc ghi khác {code}. Bạn không cần chuyển lại. Gửi mã đơn, số tiền, "
-                f"giờ chuyển và ảnh biên lai {send_how}")
+            send = "Gửi mã đơn, số tiền, giờ chuyển và ảnh biên lai qua kênh liên hệ bên dưới."
+        else:  # the order page takes text only, and asks for these three
+            send = "Gửi số tiền, giờ chuyển và tên ngân hàng của bạn ở trang đơn bên dưới."
+        todo = (f"Có thể nội dung bị thiếu hoặc ghi khác {code}. Bạn không cần chuyển lại. {send}")
     else:
         info = f"Chúng tôi cần bạn bổ sung thông tin cho đơn đăng ký {code} trước khi mở {title}."
         if has_reply:
@@ -270,7 +272,7 @@ def _needs_info_fields(payload: dict) -> dict:
         elif has_contact:
             todo = "Bạn cần làm gì: đọc lời nhắn dưới đây và bổ sung qua kênh liên hệ bên dưới."
         else:
-            todo = "Bạn cần làm gì: đọc lời nhắn dưới đây và bổ sung trên trang đơn ở trên."
+            todo = "Bạn cần làm gì: đọc lời nhắn dưới đây và bổ sung ở trang đơn bên dưới."
     lines = []
     if tuition is not None:
         lines.append(f"Đơn cần: {vnd(tuition)}")
