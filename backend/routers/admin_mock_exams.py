@@ -822,6 +822,7 @@ async def bulk_grade_writing(
         queued: list[str] = []
         skipped: list[str] = []
         short: list[str] = []
+        needs_regrade: list[str] = []
         failed: list[str] = []
         retest_skipped: list[str] = []
         for sitting_id in body.sitting_ids:
@@ -847,12 +848,14 @@ async def bulk_grade_writing(
                 queued.append(essay_id)
             short.extend(res["short"])
             skipped.extend(res["skipped"])
+            needs_regrade.extend(res.get("needs_regrade") or [])
             failed.extend(res.get("failed") or [])
 
         return {
             "queued":         queued,
             "skipped":        skipped,
             "short":          short,
+            "needs_regrade":  needs_regrade,
             "failed":         failed,
             "retest_skipped": retest_skipped,
             "grading_tier":   body.grading_tier,

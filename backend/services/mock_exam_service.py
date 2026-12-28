@@ -2347,7 +2347,7 @@ def claim_mock_writing_grading(
     logged, never raised — auto-grading must not fail the student's submit."""
     from services import essay_service  # local import avoids import-order coupling
     ids = [str(e) for e in essay_ids if e]
-    result: dict = {"queued": [], "short": [], "skipped": [], "failed": []}
+    result: dict = {"queued": [], "short": [], "skipped": [], "needs_regrade": [], "failed": []}
     if not ids:
         return result
     try:
@@ -2362,6 +2362,9 @@ def claim_mock_writing_grading(
     for eid in ids:
         essay = by_id.get(eid)
         if not essay:
+            continue
+        if essay.get("status") == "failed":
+            result["needs_regrade"].append(eid)    # must be retried in grading desk
             continue
         if essay.get("status") != "pending":
             result["skipped"].append(eid)          # already grading/graded/etc.

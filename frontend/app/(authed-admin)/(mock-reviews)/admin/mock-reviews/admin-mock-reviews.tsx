@@ -268,10 +268,15 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
       const raw = await window.api.post<Record<string, unknown>>(`/admin/mock-exams/${encodeURIComponent(examId)}/writing/bulk-grade`, { sitting_ids: ids, grading_tier: tier });
       if (!Array.isArray(raw.queued) || !Array.isArray(raw.skipped) || !Array.isArray(raw.retest_skipped) || !Array.isArray(raw.short)) throw new Error('Xác nhận hàng chấm không đúng định dạng.');
       await loadRoster();
-      // `failed` is absent until the backend that reports it is deployed.
+      // `failed` and `needs_regrade` are absent until the backend that reports them is deployed.
       const failed = Array.isArray(raw.failed) ? raw.failed.length : 0;
+      const needsRegrade = Array.isArray(raw.needs_regrade) ? raw.needs_regrade.length : 0;
       const summary = `Đã xếp ${raw.queued.length} bài viết vào hàng chấm · bỏ qua ${raw.skipped.length} đã xử lý · ${raw.short.length} bài quá ngắn · ${raw.retest_skipped.length} lượt test lại.`;
-      setNotice(failed ? { kind: 'error', message: `${summary} ${failed} bài chưa xếp được do lỗi máy chủ; chọn lại và bấm đưa vào hàng chấm.` } : { kind: 'success', message: summary });
+      const errors = [
+        needsRegrade ? `${needsRegrade} bài máy chấm lỗi: mở Hàng chờ chấm, tab Mock Writing, bài ghi "Chấm lỗi", rồi bấm Chấm lại trong bàn chấm.` : '',
+        failed ? `${failed} bài chưa xếp được do lỗi máy chủ; chọn lại và bấm đưa vào hàng chấm.` : '',
+      ].filter(Boolean);
+      setNotice(errors.length ? { kind: 'error', message: `${summary} ${errors.join(' ')}` } : { kind: 'success', message: summary });
     } catch (caught) { await loadRoster(); setNotice({ kind: 'error', message: `${messageOf(caught)} Không tự gửi lại để tránh chấm hai lần.` }); }
     finally { setBusy(''); }
   };

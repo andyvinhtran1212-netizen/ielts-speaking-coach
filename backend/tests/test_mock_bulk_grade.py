@@ -174,3 +174,67 @@ def test_bulk_grade_rejects_bad_tier():
             headers=_AUTH,
         )
     assert r.status_code == 422
+
+
+def test_bulk_grade_separates_all_five_essay_outcomes_across_sittings():
+    """1288 (D-1691): pending, failed (needs_regrade), reviewed (skipped),
+    too-short (short), and read-error (failed, in its own sitting) each land in
+    exactly one bucket."""
+    sittings = {
+        "s-mix-a": {"id": "s-mix-a", "mock_exam_id": _EXAM, "essay_task1_id": "e-pending", "essay_task2_id": "e-machine-failed"},
+        "s-mix-b": {"id": "s-mix-b", "mock_exam_id": _EXAM, "essay_task1_id": "e-reviewed", "essay_task2_id": "e-short"},
+        "s-read-err": {"id": "s-read-err", "mock_exam_id": _EXAM, "essay_task1_id": "e-read-error", "essay_task2_id": None},
+    }
+    essays = {
+        "e-pending": {"id": "e-pending", "task_type": "task1_academic", "essay_text": "word " * 180, "word_count": 180, "status": "pending"},
+        "e-machine-failed": {"id": "e-machine-failed", "task_type": "task2", "essay_text": "word " * 280, "word_count": 280, "status": "failed"},
+        "e-reviewed": {"id": "e-reviewed", "task_type": "task1_academic", "essay_text": "word " * 180, "word_count": 180, "status": "reviewed"},
+        "e-short": {"id": "e-short", "task_type": "task2", "essay_text": "word " * 40, "word_count": 40, "status": "pending"},
+    }
+
+    class _Query:
+        def __init__(self):
+            self._ids: list[str] = []
+
+        def select(self, *_args):
+            return self
+
+        def in_(self, _col, values):
+            self._ids = list(values)
+            return self
+
+        def execute(self):
+            if "e-read-error" in self._ids:
+                raise RuntimeError("db read failed")
+            return MagicMock(data=[essays[i] for i in self._ids if i in essays])
+
+    fake_db = MagicMock()
+    fake_db.table.return_value = _Query()
+    bg = MagicMock(__name__="_bg_grade_essay")
+
+    with patch("routers.admin_mock_exams.require_admin", new=AsyncMock(return_value=_ADMIN)), \
+         patch("routers.admin_mock_exams.svc.get_sitting", side_effect=sittings.get), \
+         patch("services.mock_exam_service.supabase_admin", fake_db), \
+         patch("services.essay_service.claim_pending_for_grading",
+               side_effect=lambda eid, **_kw: {"job_id": f"job-{eid}"}), \
+         patch("services.essay_service.default_grading_model", return_value="gemini-2.5-pro"), \
+         patch("routers.admin_mock_exams.essay_service._bg_grade_essay", new=bg):
+        r = _client().post(
+            f"/admin/mock-exams/{_EXAM}/writing/bulk-grade",
+            json={"sitting_ids": ["s-mix-a", "s-mix-b", "s-read-err"], "grading_tier": "standard"},
+            headers=_AUTH,
+        )
+
+    assert r.status_code == 202, r.text
+    body = r.json()
+    assert body["queued"] == ["e-pending"]
+    assert body["needs_regrade"] == ["e-machine-failed"]
+    assert body["skipped"] == ["e-reviewed"]
+    assert body["short"] == ["e-short"]
+    assert body["failed"] == ["e-read-error"]
+    assert body["retest_skipped"] == []
+    buckets = [body[k] for k in ("queued", "needs_regrade", "skipped", "short", "failed")]
+    flat = [eid for bucket in buckets for eid in bucket]
+    assert len(flat) == len(set(flat)) == 5
+    assert bg.call_count == 1
+    assert bg.call_args_list[0].args == ("e-pending", "job-e-pending")
