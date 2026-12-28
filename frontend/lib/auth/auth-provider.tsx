@@ -47,6 +47,7 @@ import {
   rememberActive,
   requiresActivation,
 } from '@/lib/auth/activation-gate.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 
 // LEARNERCORE-0063 FR-092: loaded only when shown, so its styles never reach
 // an active learner's page.
@@ -79,6 +80,9 @@ const SUPABASE_POLL_INTERVAL_MS = 50;
 // A chrome logout whose '/' navigation has not unloaded the page by now (e.g.
 // a beforeunload guard was cancelled) falls back to the fail-closed state.
 const CHROME_SIGN_OUT_NAVIGATION_GRACE_MS = 10_000;
+// Item 1208: a check-active reply that never comes must not hold every learner
+// page in initial-loading; past this wait the page opens as on a network error.
+const ACTIVATION_PROBE_TIMEOUT_MS = 8_000;
 
 // `signal` aborts the wait when the provider unmounts: the pending poll is
 // cleared and no further tick runs, so nothing reads `window` after teardown
@@ -112,13 +116,25 @@ function sessionStore(): Storage | null {
 
 // W-03 — ask the backend whether this account is activated, through the shared
 // authenticated transport (typed /auth/check-active consumer). Any failure —
-// transport missing, network, non-2xx, malformed reply — is 'unknown'.
-async function probeActivation() {
+// transport missing, network, non-2xx, malformed reply — is 'unknown', and so
+// is no reply in time. The request is not cancelled then: `onLate` gets the
+// decision of that same call if it still arrives.
+async function readActivation() {
   try {
     return activationDecision(true, await getCurrentActiveStatus());
   } catch {
     return activationDecision(false, null);
   }
+}
+
+type ActivationDecision = Awaited<ReturnType<typeof readActivation>>;
+
+function probeActivation(onLate: (decision: ActivationDecision) => void): Promise<ActivationDecision> {
+  const answer = readActivation(); // never rejects, so only the deadline can
+  return withDeadline<ActivationDecision>(answer, { timeoutMs: ACTIVATION_PROBE_TIMEOUT_MS }).catch(() => {
+    void answer.then(onLate);
+    return activationDecision(false, null);
+  });
 }
 
 function InactiveLearnerPage({ children }: { children: ReactNode }) {
@@ -213,7 +229,13 @@ export function AuthProvider({
         const store = sessionStore();
         setUser(null);
         setStatus('initial-loading');
-        void probeActivation().then((decision) => {
+        void probeActivation((late) => {
+          // The page is already open: a late "active" only spares this tab the
+          // next probe. Compared by account, not by session read, because token
+          // refreshes since then are normal. Any other late answer is ignored:
+          // the backend still refuses an inactive account.
+          if (late === 'active' && confirmedAccountRef.current === accountId) rememberActive(store, accountId);
+        }).then((decision) => {
           if (read !== sessionReadRef.current) return;
           if (decision === 'inactive') {
             // Stay in initial-loading: nothing private renders before /login.
@@ -226,6 +248,7 @@ export function AuthProvider({
             inactiveOpenRef.current = accountId;
             setInactiveOpenAccount(accountId);
           }
+          // Also after a timeout, or the next token refresh would unmount the page.
           activationSettledRef.current = accountId;
           setUser(signedIn);
           setStatus('signed-in');

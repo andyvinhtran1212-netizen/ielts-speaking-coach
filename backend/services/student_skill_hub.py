@@ -166,16 +166,17 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
         )
         if table in today._RESUME_HAS_SITTING_ID:
             q = q.is_("sitting_id", "null")
-        fetch_limit = RESUME_LIMIT * 3 if kind != "speaking" else RESUME_LIMIT
+        # Fetch extra candidates before dropping expired/unpublished attempts (#433, 710)
+        # or collapsing multi-part Full Test Speaking attempts (mục 843).
+        fetch_limit = RESUME_LIMIT * 3
         rows = (
             q.order("started_at", desc=True)
             .limit(fetch_limit)
             .execute()
         ).data or []
         if kind == "speaking":
-            for r in rows:
-                part = r.get("part")
-                items.append(_resume_row(kind, f"Speaking Part {part}" if part else "Speaking", r,
+            for title, r in today._group_speaking_resume_rows(sb, user_id, rows, now):
+                items.append(_resume_row(kind, title, r,
                                          today._launch("speaking", session_id=str(r["id"]))))
             continue
         test_ids = sorted({str(r["test_id"]) for r in rows if r.get("test_id")})
@@ -476,7 +477,7 @@ def _assigned_suggestions(rows: List[Dict[str, Any]], skill: str, now: datetime)
         if overdue is not None:
             why = "Bài lớp giao, đã quá hạn"
         elif due is not None:
-            why = f"Bài lớp giao, hạn {due.astimezone(today.VN_TZ).strftime('%d/%m')}"
+            why = f"Bài lớp giao, hạn {due.astimezone(today.VN_TZ).strftime('%H:%M, %d/%m')}"
         else:
             why = "Bài lớp giao, chưa nộp"
         # Only a Writing give (`_writing_give_row`: assignment.id == item_id)
@@ -519,8 +520,8 @@ def build_suggestions(*, course_lesson, assigned: List[Dict[str, Any]], error_re
 # ── history (FR-115) — TEMPORARY until T16 `results` ──────────────────────────
 
 
-def _result(band=None, correct=None, total=None, pending=False) -> Dict[str, Any]:
-    return {"band": band, "correct": correct, "total": total, "pending": pending}
+def _result(band=None, correct=None, total=None, pending=False, state=None) -> Dict[str, Any]:
+    return {"band": band, "correct": correct, "total": total, "pending": pending, "state": state}
 
 
 def _speaking_history(sb, user_id: str) -> List[Dict[str, Any]]:
@@ -554,6 +555,17 @@ def _speaking_history(sb, user_id: str) -> List[Dict[str, Any]]:
                 continue
             seen.add(attempt)
             parts = parts_by_attempt.get(attempt) or [r]
+            if len(parts) == 1:
+                # Migration 200 gave every older Part its own attempt id: the
+                # chain can never be completed, so the Part is its own result.
+                out.append({
+                    "submitted_at": r.get("completed_at"),
+                    "title": f"Speaking Full Test Part {r.get('part')}",
+                    "kind": "Full test", "source": "ai_instant",
+                    "result": _result(band=float(band) if band is not None else None),
+                    "href": f"/result?{urlencode({'id': str(r['id'])})}",
+                })
+                continue
             part1 = next((p for p in parts if p.get("part") == 1), None)
             ready = (len(parts) == 3 and all(p.get("status") == "completed"
                                               and p.get("overall_band") is not None for p in parts))
@@ -562,7 +574,7 @@ def _speaking_history(sb, user_id: str) -> List[Dict[str, Any]]:
                       if ready else _result(pending=not failed))
             out.append({
                 "submitted_at": max((p.get("completed_at") or "" for p in parts), default=None) or None,
-                "title": "Speaking Full test", "kind": "Full test", "source": "ai_instant",
+                "title": "Speaking Full Test", "kind": "Full test", "source": "ai_instant",
                 "result": result,
                 "href": (f"/full-test-result?{urlencode({'session_id': str(part1['id'])})}"
                          if part1 else None),
@@ -626,10 +638,14 @@ def _history_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
             essay_id = str(r["id"])
             label = today._TASK_LABELS.get(r.get("task_type"), "Writing")
             is_delivered = r.get("status") == "delivered"
-            if is_delivered:
+            if r.get("is_flagged"):
+                result = _result(state="not_graded")
+            elif is_delivered:
                 result = _result(band=bands.get(essay_id))
+            elif r.get("status") == "failed":
+                result = _result(state="failed")
             else:
-                result = _result(pending=r.get("status") != "failed")
+                result = _result(pending=True)
             out.append({
                 "submitted_at": r.get("created_at"), "title": label,
                 "kind": label.replace("Writing ", ""),

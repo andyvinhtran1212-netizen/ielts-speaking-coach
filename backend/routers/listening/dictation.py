@@ -189,10 +189,10 @@ async def get_listening_test_dictation(
         .execute
     )
     if not res.data:
-        raise HTTPException(404, "Test bundle not found or not published")
+        raise HTTPException(404, "Bài này hiện không mở.")
     test = res.data[0]
     if blackeye.is_blackeye(test):
-        raise HTTPException(422, "Black Eye dictation requires separate release.")
+        raise HTTPException(422, "Bài nghe này chưa có phần chép chính tả.", headers={"Cache-Control": "private, no-store"})
     await run_in_threadpool(
         lambda: _assert_listening_exam_content_allowed(test, _user.get("id"), class_item, allow_public=False),
     )
@@ -350,9 +350,9 @@ def _published_test_for_dictation(test_id: str, user_id=None, class_item: str | 
         .eq("id", test_id).eq("status", "published").limit(1).execute()
     )
     if not res.data:
-        raise HTTPException(404, "Test bundle not found or not published")
+        raise HTTPException(404, "Bài này hiện không mở.")
     if blackeye.is_blackeye(res.data[0]):
-        raise HTTPException(422, "Black Eye dictation requires separate release.")
+        raise HTTPException(422, "Bài nghe này chưa có phần chép chính tả.", headers={"Cache-Control": "private, no-store"})
     _assert_listening_exam_content_allowed(res.data[0], user_id, class_item, allow_public=False)
     cambridge_access_gate.require_active_cohort_for_cambridge(supabase_admin, res.data[0], user_id)
     if class_item:
@@ -1298,6 +1298,21 @@ async def get_listening_dictation_session_by_request(
     return _dictation_session_response(row)
 
 
+def _stored_dictation_test_title(row: dict) -> str | None:
+    """Tên đề cho báo cáo mở lại; thiếu hoặc đọc lỗi thì None, báo cáo vẫn trả đủ."""
+    test_id = row.get("test_id")
+    if not test_id:
+        return None
+    try:
+        res = (supabase_admin.table("listening_tests").select("title")
+               .eq("id", test_id).limit(1).execute())
+        title = str((res.data[0].get("title") if res.data else None) or "").strip()
+    except Exception as exc:
+        logger.warning("[dictation] report title lookup failed: %s", type(exc).__name__)
+        return None
+    return None if not title or title == row.get("test_id_external") else title
+
+
 @user_router.get("/tests/dictation/session/{session_id}", response_model=DictationStoredSessionResponse,
                  response_model_exclude_unset=True, responses=_DICTATION_POLICY_ERRORS)
 async def get_listening_dictation_session(
@@ -1314,7 +1329,8 @@ async def get_listening_dictation_session(
         raise HTTPException(404, "Không tìm thấy phiên chép chính tả.")
     row = res.data[0]
     await run_in_threadpool(_assert_class_dictation_report_allowed, row, user["id"])
-    return {**row, **_dictation_policy(session_contract, row)}
+    title = await run_in_threadpool(_stored_dictation_test_title, row)
+    return {**row, **_dictation_policy(session_contract, row), "test_title": title}
 
 
 class DictationFlagRequest(BaseModel):

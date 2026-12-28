@@ -23,7 +23,7 @@ import { PageState } from '@/components/ui/page-state';
 import { Select } from '@/components/ui/select';
 import { getBrowserJson } from '@/lib/browser-api';
 import { openClassAssignment } from '@/lib/class-assignment-open';
-import { assignedCardLabel } from '@/lib/course-hub-model.mjs';
+import { assignedCardLabel, COURSES_TAB_HREF } from '@/lib/course-hub-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import {
   STATUS_LABELS,
@@ -44,6 +44,7 @@ import {
 import { normalizeMyClassResponse } from '@/lib/my-class-model.mjs';
 import { readSnapshot, saveSnapshot } from '@/lib/learner-snapshot';
 import { noteRead, useTabRefresh } from '@/lib/use-tab-refresh';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import {
@@ -323,7 +324,7 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
       const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (class)');
       if (stale()) return;
       if (!ok) { fail(); return; }
-      const raw = await getBrowserJson('/api/class/me', undefined, controller.signal) as Record<string, unknown>;
+      const raw = await withDeadline(getBrowserJson('/api/class/me', undefined, controller.signal)) as Record<string, unknown>;
       if (stale()) return;
       const data = normalizeMyClassResponse(raw);
       // Only a failed class or session list keeps the old answer on screen.
@@ -359,7 +360,7 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
       const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (class work)');
       if (stale()) return;
       if (!ok) { fail(); return; }
-      const raw = await getBrowserJson('/api/student/assigned', undefined, controller.signal) as Record<string, unknown>;
+      const raw = await withDeadline(getBrowserJson('/api/student/assigned', undefined, controller.signal)) as Record<string, unknown>;
       if (stale()) return;
       const assigned = normalizeAssigned(raw);
       if (!assigned || assigned.degraded.has('items')) { fail(); return; }
@@ -564,7 +565,7 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
         </p>
       </header>
       <nav className={styles.cards} aria-label="Lộ trình">
-        <a className={styles.card} href="/course">Các khoá và bài học</a>
+        <a className={styles.card} href={COURSES_TAB_HREF}>Các khoá và bài học</a>
         <a className={styles.card} href="/course/assigned">{assignedCardLabel(count)}</a>
         {hasClass ? <a className={styles.card} href="/course/class" aria-current="page">Buổi học và tài liệu lớp</a> : null}
       </nav>

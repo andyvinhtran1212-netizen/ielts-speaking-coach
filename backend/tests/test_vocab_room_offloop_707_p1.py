@@ -19,6 +19,7 @@ import asyncio
 import sys
 import threading
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +49,7 @@ class _FakeQuery:
         self._in: tuple[str, list] | None = None
         self._not_in: tuple[str, list] | None = None
         self._limit: int | None = None
+        self._range: tuple[int, int] | None = None
         self._update: dict | None = None
         self._insert: list[dict] | None = None
         self._select: str | None = None
@@ -73,6 +75,10 @@ class _FakeQuery:
 
     def limit(self, n):
         self._limit = n
+        return self
+
+    def range(self, start, end):
+        self._range = (start, end)
         return self
 
     def update(self, payload):
@@ -104,6 +110,9 @@ class _FakeQuery:
         if self._not_in:
             col, values = self._not_in
             rows = [r for r in rows if r.get(col) not in values]
+        if self._range is not None:
+            start, end = self._range
+            rows = rows[start : end + 1]
         if self._limit is not None:
             rows = rows[: self._limit]
         if self._update is not None:
@@ -415,6 +424,10 @@ def test_submit_d1_attempt_overlapping_same_key_retry_wins_finalize_keeps_srs(mo
 
     _patch_common(monkeypatch, exr, store, on_execute=_on_execute, rpc_fn=_rpc_fn)
     monkeypatch.setattr(exr, "_safe_event", lambda event_name, *_a: events.append(event_name))
+    # The per-user lock (Mục 768) only covers one process. Two processes, such as
+    # the old and new release during a deploy, can still overlap, so this case
+    # runs without the lock to keep the database-level guard covered.
+    monkeypatch.setattr(exr, "_d1_attempt_lock", lambda _uid: nullcontext())
 
     # Wrap _finalize_d1_attempt so Request 1 pauses until Request 2 seals first.
     orig_finalize = exr._finalize_d1_attempt

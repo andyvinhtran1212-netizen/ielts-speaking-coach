@@ -38,6 +38,7 @@ from services.errors import clip_user_value
 from services import speaking_question_audio as sqa
 from routers.admin import require_admin
 from services.course_pronunciation_manifest import pronunciation_content_hash
+from services.quiz_service._common import course_writing_row_after_return
 from services.quiz_service import (
     course_question_as_shown,
     _course_rows_for_attempt,
@@ -1967,6 +1968,15 @@ def _assignment_tally_sync(cohort_id: str, assignment_id: str) -> dict:
                             logger.warning("[class] điền bù điểm tự luận hỏng "
                                            "item=%s: %s", it["id"], exc)
                 continue
+            # Bộ chỉ có phần viết: `reconcile_course_items` ở đầu hàm vừa ghi kết
+            # luận và thu bài nếu đạt. Còn trống ở đây nghĩa là chưa đạt hoặc lượt
+            # vá hỏng (đã bật `stale`); thu tiếp là thu nhầm bài chưa đạt (1170).
+            # Bài giao chụp nhiều phần cũng vậy, kể cả khi đề nay chỉ còn một phần
+            # nên `course_is_multisection` sai. Không đọc được các phần bắt buộc
+            # thì không đủ căn cứ để thu.
+            if (sections_shape_unknown or len(course_sections) > 1
+                    or "writing" in course_sections):
+                continue
             # Đóng dấu bằng GIỜ CHẤM của chính bản nộp, không phải giờ mở bảng:
             # lượt vá này chạy bất kỳ lúc nào giáo viên mở bảng, nên lấy "bây
             # giờ" sẽ ghi một bài nộp đúng hạn thành nộp TRỄ. Cùng lý do
@@ -2237,7 +2247,8 @@ async def return_student_work(
     _require_cohort(cohort_id)
 
     rows = (supabase_admin.table("class_assignments")
-            .select("id, cohort_id, title, skill, content_id, status, due_at, publish_at")
+            .select("id, cohort_id, title, skill, content_id, content_config, "
+                    "status, due_at, publish_at")
             .eq("id", assignment_id).limit(1).execute().data) or []
     # Bài giao phải thuộc CHÍNH lớp trên đường dẫn — thiếu chốt này thì id của
     # một lớp khác vẫn mở được qua đường của lớp mình.
@@ -2258,26 +2269,15 @@ async def return_student_work(
         raise HTTPException(404, "Học viên này không có mục trong bài giao")
     item = items[0]
 
-    # Độ sạch bài viết của CHÍNH lượt nộp đang trả — để hỏi đúng một câu: lượt
-    # ấy có ghi vào cột điểm không. Đọc hỏng thì để `clear_score=False`: để lại
-    # một con số cũ còn hơn xoá mất kết quả trắc nghiệm.
-    clear_score = False
-    if item.get("artifact_kind") == "course_writing" and item.get("artifact_id"):
-        try:
-            subs = (supabase_admin.table("course_writing_submissions")
-                    .select("id, total, clean")
-                    .eq("id", item["artifact_id"]).limit(1).execute().data) or []
-            if subs:
-                clear_score = course_hand_in_score(
-                    has_mcq=bank_has_mcq(asg.get("content_id")),
-                    clean=subs[0].get("clean"), total=subs[0].get("total")) is not None
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("[class] trả bài: không đọc được lượt nộp item=%s: %s",
-                           item["id"], exc)
-
+    # Chỉ bài tự luận thuần mới được trả (kiểm trong `return_item_to_student`
+    # trước mọi lượt ghi), nên `clear_score=True` không bao giờ xoá điểm trắc nghiệm.
     try:
         out = return_item_to_student(
-            supabase_admin, item_id=item["id"], clear_score=clear_score)
+            supabase_admin,
+            item_id=item["id"],
+            clear_score=True,
+            assignment=asg,
+        )
     except ReturnNotPossible as exc:
         raise HTTPException(409, str(exc))
     except Exception as exc:  # noqa: BLE001
@@ -2338,10 +2338,15 @@ def _listening_item_score_fields(items):
     out = {}
     ids = list(linked)
     for start in range(0, len(ids), _ID_CHUNK):
-        for attempt in _paged(supabase_admin, "listening_test_attempts", "id,grading_details",
+        for attempt in _paged(supabase_admin, "listening_test_attempts", "id,score,grading_details",
                               lambda q, chunk=ids[start:start + _ID_CHUNK]: q.in_("id", chunk)):
-            fields = score_fields(None, attempt.get("grading_details") or [])
-            out[linked[str(attempt["id"])]] = {k: v for k, v in fields.items() if k != "score"}
+            fields = score_fields(attempt.get("score"), attempt.get("grading_details") or [])
+            out[linked[str(attempt["id"])]] = {
+                "raw_score": fields["score"],
+                "max_score": fields["max_score"],
+                "score_mode": fields["score_mode"],
+                "self_check_count": fields["self_check_count"],
+            }
     return out
 
 
@@ -2419,15 +2424,17 @@ async def student_work(
     listening_fields = await run_in_threadpool(_listening_item_score_fields, list(items_by_asg.values()))
 
     # Mục nào có bài TỰ LUẬN đã chấm — một lượt đọc cho cả danh sách.
-    item_ids = [it["id"] for it in items_by_asg.values()]
+    item_by_id = {it["id"]: it for it in items_by_asg.values()}
+    item_ids = list(item_by_id)
     writing_items: set = set()
     for chunk in (item_ids[i:i + _ID_CHUNK] for i in range(0, len(item_ids), _ID_CHUNK)):
         try:
             for r in ((supabase_admin.table("course_writing_submissions")
-                       .select("class_assignment_item_id")
+                       .select("class_assignment_item_id, attempt_no")
                        .in_("class_assignment_item_id", chunk).execute().data) or []):
-                if r.get("class_assignment_item_id"):
-                    writing_items.add(r["class_assignment_item_id"])
+                iid = r.get("class_assignment_item_id")
+                if iid and course_writing_row_after_return(r, item_by_id.get(iid)):
+                    writing_items.add(iid)
         except Exception as exc:  # noqa: BLE001
             # Nói ra. Im lặng ở đây biến "chưa đọc được" thành "em ấy chưa nộp
             # tự luận", và đường vào bài viết biến mất mà không ai biết vì sao.
@@ -2686,7 +2693,7 @@ def _speaking_performance_sync(cohort_id: str) -> dict:
         lambda q: q.eq("cohort_id", cohort_id).eq("skill", "speaking"),
     )
     if not assignments:
-        return {"items": [], "assignment_count": 0}
+        return {"items": [], "assignment_count": 0, "stale": False}
 
     # Cũ → mới. Nhịp học là một chuỗi thời gian, nên mọi thứ dưới đây phụ thuộc
     # vào thứ tự này đúng.
@@ -2705,6 +2712,15 @@ def _speaking_performance_sync(cohort_id: str) -> dict:
     archived = {a["id"] for a in assignments if (a.get("status") or "") == "archived"}
 
     aids = [a["id"] for a in assignments]
+    # Mục 919 · D-1191: đối chiếu phiên Speaking đã xong trước khi đọc mục,
+    # hàm này đã chạy trên luồng phụ nên gọi thẳng.
+    stale = False
+    try:
+        reconcile_ledger_from_sessions(supabase_admin, aids)
+    except Exception as exc:  # noqa: BLE001
+        stale = True
+        logger.warning("[class] performance board reconcile failed cohort=%s: %s", cohort_id, exc)
+
     items: list[dict] = []
     for chunk in (aids[i:i + _ID_CHUNK] for i in range(0, len(aids), _ID_CHUNK)):
         items.extend(_paged(
@@ -2713,7 +2729,7 @@ def _speaking_performance_sync(cohort_id: str) -> dict:
             lambda q, c=chunk: q.in_("assignment_id", c),
         ))
     if not items:
-        return {"items": [], "assignment_count": len(assignments)}
+        return {"items": [], "assignment_count": len(assignments), "stale": stale}
 
     sids = list({i["student_id"] for i in items if i.get("student_id")})
     students: dict = {}
@@ -2793,6 +2809,7 @@ def _speaking_performance_sync(cohort_id: str) -> dict:
         "items": out,
         "assignment_count": len(assignments),
         "kinds": sorted({(a.get("kind") or "daily") for a in assignments}),
+        "stale": stale,
     }
 
 
@@ -2840,7 +2857,7 @@ def _existing_grammar_give(cohort_id: str, request_id: str, fingerprint: str,
         return None
     assignment = rows[0]
     cfg = assignment.get("content_config") or {}
-    same_kind = (assignment.get("skill") == "course" if skill == "course" else (
+    same_kind = (assignment.get("skill") == skill if skill != "grammar" else (
         assignment.get("skill") == "grammar"
         and cfg.get("assignment_type") == "grammar_lesson"))
     if not same_kind or cfg.get("give_fingerprint") != fingerprint:
@@ -2914,19 +2931,19 @@ async def create_assignment(
     cohort = _require_cohort(cohort_id)
 
     course_give = body.skill == "course" and body.kind == "daily"
-    give_id = (str(body.give_request_id)
-               if body.grammar_lesson_id or (course_give and body.give_request_id)
-               else None)
+    # Bài khoá, ngữ pháp lẻ (có chỉ mục duy nhất) và mọi bài Speaking, Reading,
+    # Listening: bấm lại cùng thao tác mang cùng mã thì nhận lại biên nhận cũ.
+    give_id = str(body.give_request_id) if body.give_request_id else None
     fingerprint = None
     if give_id:
-        if course_give:
+        if not body.grammar_lesson_id:
             fingerprint = _course_give_fingerprint(body)
         else:
             _require_course_five(cohort_id)
             fingerprint = _grammar_give_fingerprint(body)
-        if course_give:
+        if not body.grammar_lesson_id:
             replay = await asyncio.to_thread(
-                _existing_grammar_give, cohort_id, give_id, fingerprint, "course")
+                _existing_grammar_give, cohort_id, give_id, fingerprint, body.skill)
         else:
             replay = _existing_grammar_give(cohort_id, give_id, fingerprint)
         if replay:
@@ -2965,9 +2982,6 @@ async def create_assignment(
         due_date = _due_date_from_days(body.due_days)
     elif body.skill == "course":
         content_id, content_config = _resolve_course_bank(cohort_id, body)
-        if give_id:
-            content_config.update({"give_request_id": give_id,
-                                   "give_fingerprint": fingerprint})
     elif body.skill == "speaking":
         content_id, content_config = _resolve_speaking_topic(cohort_id, body)
     elif body.skill == "grammar":
@@ -3079,6 +3093,9 @@ async def create_assignment(
                 "content_version": body.web_explanation_content_version,
             },
         }
+
+    if give_id and not body.grammar_lesson_id:
+        content_config.update({"give_request_id": give_id, "give_fingerprint": fingerprint})
 
     if body.listening_skill_drill:
         content_config["skill_drill"] = await run_in_threadpool(
