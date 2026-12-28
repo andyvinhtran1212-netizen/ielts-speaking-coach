@@ -9,6 +9,7 @@ const auth = vi.hoisted(() => ({ status: 'signed-in', user: { id: 'account-a' } 
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams('from=general') }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-font' }));
 
 function deferred<T = unknown>() { let resolve!: (value: T) => void; let reject!: (error: unknown) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
 const attemptOf = (test: string, user = auth.user?.id) => `attempt-${user}-${test}`;
@@ -105,7 +106,10 @@ describe('standard runner', () => {
     await openAndAnswer(); await clickSubmit();
     await screen.findByText(SUBMIT_FAILED);
     window.api.patchWith = vi.fn(async () => { throw submitError(); });
+    // Only an answer the server has not confirmed goes with the submit (654).
+    fireEvent.click(screen.getByRole('radio', { name: /OLD_OPTION_B/ })); await settle();
     await clickSubmit();
+    expect(window.api.patchWith).toHaveBeenCalledTimes(2);
     await screen.findByText(NOT_SAVED);
     expect(screen.queryByText(SUBMIT_FAILED)).toBeNull(); expect(posts('/submit')).toHaveLength(1);
   });
@@ -130,6 +134,8 @@ describe('standard runner', () => {
     readBack = async () => reply;
     await openAndAnswer(); await clickSubmit();
     expect((await screen.findByRole('alert')).textContent).toContain(UNCERTAIN);
+    // The submit button just lost the focus by being disabled: the next step takes it (654).
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Kiểm tra lại lần nộp' }));
     expect(submitButton().disabled).toBe(true); expect(navigate).not.toHaveBeenCalled();
     expect(localStorage.getItem(DRAFT_KEY)).toContain('keep-me');
   });

@@ -924,7 +924,10 @@ async def grade_response_endpoint(
         if not transcript:
             raise HTTPException(
                 422,
-                "Không nhận dạng được giọng nói. Hãy kiểm tra microphone và thử lại."
+                {
+                    "code": "no_answer",
+                    "message": "Không nhận dạng được giọng nói. Hãy kiểm tra microphone và thử lại.",
+                },
             )
 
         # P2 (audit 2026-07-02) — distinguish UNKNOWN duration (0, from a
