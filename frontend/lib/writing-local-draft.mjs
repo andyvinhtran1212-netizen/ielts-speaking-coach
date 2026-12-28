@@ -101,14 +101,14 @@ export function listLocalDrafts(storage, accountId, now = Date.now()) {
 
 /**
  * After the server acknowledged a submission whose text was `submittedText`:
- * drop the copy only when it is exactly that text. A copy that differs (typed
+ * drop the copy only when it is that text (the server strips both ends). A copy that differs (typed
  * after an ambiguous submit, or an unchosen competitor) is kept for recovery.
  * Returns true when a differing copy was kept.
  */
 export function settleSubmittedLocalDraft(storage, accountId, assignmentId, submittedText) {
   const local = readLocalDraft(storage, accountId, assignmentId);
   if (!local) return false;
-  if (local.text === submittedText) {
+  if (local.text.trim() === String(submittedText ?? '').trim()) {
     clearLocalDraft(storage, accountId, assignmentId);
     return false;
   }
