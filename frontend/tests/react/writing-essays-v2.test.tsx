@@ -143,7 +143,9 @@ it('a long list is shown whole', async () => {
 it('an empty list claims nothing about what was handed in', async () => {
   open([]);
   expect(await screen.findByRole('heading', { name: 'Chưa có bài viết nào để xem.' })).toBeTruthy();
-  expect(screen.getByRole('link', { name: 'Mở Kho đề' }).getAttribute('href')).toBe('/writing/dashboard?tab=prompt-bank');
+  // The prompt bank can be switched off, so the way on is the Writing page.
+  expect(screen.getByRole('link', { name: 'Về trang Writing' }).getAttribute('href')).toBe('/writing/dashboard');
+  expect(screen.queryByRole('link', { name: 'Mở Kho đề' })).toBeNull();
 });
 
 it('a failed read is an error, not an empty list; "Thử lại" reads again and the title takes focus', async () => {
@@ -160,9 +162,11 @@ it('a failed read is an error, not an empty list; "Thử lại" reads again and 
   expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
 });
 
-it('an account with no class yet gets its own words, and an archived one the reason', async () => {
+it('an account with no Writing profile is told it has no essays yet, and an archived one the reason', async () => {
   const view = open(httpError(403, 'Bạn chưa được xếp lớp, Writing sẽ mở khi giáo viên giao bài'));
-  expect(await screen.findByRole('heading', { name: 'Bạn chưa được xếp lớp, Writing sẽ mở khi giáo viên giao bài' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'Bạn chưa có bài Writing nào' })).toBeTruthy();
+  expect(screen.getByText(/^Bài giáo viên giao và bài bạn đã nộp sẽ hiện ở đây\./)).toBeTruthy();
+  expect(screen.queryByText(/chưa được xếp lớp|Chưa mở/)).toBeNull();
   expect(screen.getByRole('link', { name: 'Về Hôm nay' })).toBeTruthy();
   expect(screen.queryByRole('alert')).toBeNull();
   view.unmount();
@@ -242,13 +246,26 @@ it('a submission still unanswered is kept, with a link to that very assignment',
   expect(screen.queryByRole('region', { name: 'Bản viết dở chưa được nộp' })).toBeNull();
 });
 
-it('a submission replaced from another tab is dropped and the lists are read again', async () => {
+it('a submission replaced from another tab is dropped, its text is offered for copying and the lists are read again', async () => {
   unsure('gui');
   answers = { [`${ASSIGNMENTS}/gui/submission`]: httpError(409) };
   open([essay('a')]);
-  expect(await screen.findByText('Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.')).toBeTruthy();
+  expect(await screen.findByText('Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại. '
+    + 'Bản bạn vừa viết chưa được nộp; bạn có thể sao chép lại ở mục Bản viết dở chưa được nộp.')).toBeTruthy();
+  const block = await screen.findByRole('region', { name: 'Bản viết dở chưa được nộp' });
+  expect(block.querySelector('textarea')!.value).toBe('Bài đã gửi');
   expect(receipts().list(ME)).toHaveLength(0);
   expect(calls(ESSAYS)).toBe(2);
+});
+
+it('text of an assignment whose class was archived before it was handed in is shown as not submitted', async () => {
+  unsure('gui');
+  kept('gui', 'Chưa kịp nộp');
+  answers = { [`${ASSIGNMENTS}/gui/submission`]: httpError(404) };
+  open([essay('a')], { assignments: [{ id: 'gui', status: 'in_progress', name: 'Bài tuần 5', class_archived: true, archive_finish_allowed: false }] });
+  const block = await screen.findByRole('region', { name: 'Bản viết dở chưa được nộp' });
+  expect(block.querySelector('textarea')!.value).toBe('Chưa kịp nộp');
+  expect(block.textContent).not.toContain('Bài đã được nộp');
 });
 
 it('another account stops the check halfway and never sees the previous essays', async () => {

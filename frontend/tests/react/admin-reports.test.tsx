@@ -114,7 +114,7 @@ describe('AdminReports', () => {
     nav.search = 'tab=chi-phi-ai&range=7';
     render(<AdminReports />);
     await settle();
-    expect(api.getWith).toHaveBeenCalledWith('/admin/ai-usage?days=7', undefined, { signal: expect.any(AbortSignal) });
+    expect(api.getWith).toHaveBeenCalledWith('/admin/ai-usage?days=7&include_users=false', undefined, { signal: expect.any(AbortSignal) });
     expect(screen.getByText('Chi phí trong kỳ').nextElementSibling?.textContent).toBe('1,50 US$');
     expect(screen.getByText('Lượt gọi chưa có chi phí đơn vị').nextElementSibling?.textContent).toBe('2');
     expect(screen.getByRole('rowheader', { name: 'Claude' })).toBeTruthy();
@@ -223,6 +223,15 @@ describe('AdminReports', () => {
     expect(screen.getByRole('note').textContent).toMatch(/Thiếu một phần dữ liệu/);
     expect(screen.getByText('Lượt xem trang').nextElementSibling?.textContent).toBe('≥ 50');
     expect(screen.getAllByText('không có dữ liệu').length).toBe(7);
+  });
+
+  it('Lưu lượng funnel note points to Đơn đăng ký via liveAdminHref', async () => {
+    nav.search = 'tab=luu-luong&range=30';
+    render(<AdminReports />);
+    await settle();
+    const funnel = screen.getByRole('region', { name: 'Từ trang khoá tới mở khoá' });
+    expect(funnel.textContent).toContain('chưa nối lượt xem trang khoá với đơn đăng ký. Phễu từ lúc tạo đơn xem ở Đơn đăng ký.');
+    expect(screen.getByRole('link', { name: 'Đơn đăng ký' }).getAttribute('href')).toBe('/admin/enrollments');
   });
 
   it('Chất lượng nội dung shows three "chưa có" numbers and loads nothing', async () => {
