@@ -37,6 +37,7 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
   }),
   prep: Object.freeze({
     fallbackWarningVisible: false,
+    expiredWork: null,
     partBadge: '',
     topic: '',
     counter: '',
@@ -122,6 +123,8 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
     ready: false,
     locked: false,
     submitNote: '',
+    deadlineNote: '',
+    expiredWork: null,
     submitLabel: 'Nộp bài',
     submitting: false,
   }),
@@ -169,6 +172,7 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
     nextVisible: false,
     finishVisible: false,
     finishLabel: 'Hoàn thành phiên luyện',
+    deadlineNote: '',
   }),
   testResults: Object.freeze({
     overallBand: '—',
