@@ -150,6 +150,7 @@ export function normalizeLiveSnapshot(raw) {
   if (new Set(sittingIds).size !== sittingIds.length || new Set(userIds).size !== userIds.length) return null;
   const collectedSection = TEXT(exam.collected_section) || null;
   const collectionSweepCompletedSection = TEXT(exam.collection_sweep_completed_section) || null;
+  const collectingForSeconds = nullableNonNegative(exam.collecting_for_seconds);
   if (collectedSection && !TEST_SECTION.has(collectedSection)) return null;
   if (collectionSweepCompletedSection && !TEST_SECTION.has(collectionSweepCompletedSection)) return null;
   return {
@@ -163,6 +164,7 @@ export function normalizeLiveSnapshot(raw) {
       activeSection,
       collectedSection,
       collectionSweepCompletedSection,
+      collectingForSeconds,
       sectionStartedAt: TEXT(exam.section_started_at) || null,
       sectionDurationSeconds,
       sectionTimeLeftSeconds,
