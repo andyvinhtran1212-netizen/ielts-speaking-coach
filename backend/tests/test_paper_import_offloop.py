@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import threading
 import time
 from io import BytesIO
@@ -294,3 +295,82 @@ def test_map_delete_keeps_a_newer_image_uploaded_meanwhile(monkeypatch):
     assert res == {"deleted": False, "had_image": True}
     assert saved == []
     assert exercise["payload"]["map_image_storage_path"] == "t1/e1-new.png"
+
+
+class _SlowDB(paper_db._DB):
+    """Nhả luồng trước mỗi lệnh, và trả bản sao như PostgREST."""
+
+    def table(self, name):
+        query = super().table(name)
+        execute = query.execute
+
+        def run():
+            time.sleep(0.01)
+            return SimpleNamespace(data=copy.deepcopy(execute().data), count=None)
+        query.execute = run
+        return query
+
+
+@pytest.mark.parametrize("share_body, share_kept", [({"revoke": True}, False), ({"expires_in_days": 3}, True)])
+def test_locking_a_paper_while_its_link_changes_keeps_both(monkeypatch, share_body, share_kept):
+    db = _SlowDB(rows={"reading_tests": [
+        {"id": "t1", "test_id": "P1", "metadata": {"share": {"token": "old"}, "note": "keep"}}]})
+    monkeypatch.setattr(admin_reading, "supabase_admin", db)
+    monkeypatch.setattr(admin_reading, "require_admin", AsyncMock(return_value={"id": "a1"}))
+
+    async def both():
+        return await asyncio.gather(
+            admin_reading.admin_lock_reading_test("P1", {"locked": True}, "x"),
+            admin_reading.admin_share_reading_test("P1", share_body, "x"))
+    locked, shared = asyncio.run(both())
+    metadata = db.rows["reading_tests"][0]["metadata"]
+    assert metadata["access"]["password"] == locked["password"]
+    assert metadata.get("share", {}).get("token") == (shared["share"]["token"] if share_kept else None)
+    assert metadata["note"] == "keep"
+
+
+@pytest.mark.parametrize("insert_fails, expected", [(False, "new"), (True, "old")])
+def test_cancelled_import_leaves_a_full_question_set(monkeypatch, insert_fails, expected):
+    """Huỷ đúng lúc lệnh xoá đã ghi: bộ câu hỏi vẫn đủ, là bộ mới hoặc bộ cũ."""
+    db = _SlowUniqueDB(rows={"reading_passages": [{"id": "p1", "slug": "s1", "test_id": None}],
+                             "reading_questions": [{"id": "q0", "passage_id": "p1", "q_num": 1, "prompt": "old"}]})
+    deleted, resume, inserts, table = threading.Event(), threading.Event(), [], db.table
+
+    def held(name):
+        query = table(name)
+        execute = query.execute
+
+        def run():
+            if name == "reading_questions" and query.op == "insert":
+                inserts.append(1)
+                if insert_fails and len(inserts) == 1:
+                    raise RuntimeError("insert refused")
+            out = execute()
+            if name == "reading_questions" and query.op == "delete":
+                deleted.set()
+                resume.wait(5)
+            return out
+        query.execute = run
+        return query
+    db.table = held
+    monkeypatch.setattr(admin_reading, "supabase_admin", db)
+    monkeypatch.setattr(admin_reading, "require_admin", AsyncMock(return_value={"id": "a1"}))
+    monkeypatch.setattr(admin_reading, "_split_frontmatter", lambda _t: ({"content_type": "reading_passage_l1"}, ""))
+    monkeypatch.setattr(admin_reading, "parse_reading_passage", lambda _t: SimpleNamespace(
+        slug="s1", title="T", questions=["new"], image_url=None, as_preview=lambda: {}))
+    monkeypatch.setattr(admin_reading, "validate_reading_passage", lambda _p: [])
+    monkeypatch.setattr(admin_reading, "build_reading_passage_payload", lambda _p, slug: {"slug": slug})
+    monkeypatch.setattr(admin_reading, "build_reading_question_payloads",
+                        lambda qs, pid: [{"passage_id": pid, "q_num": 1, "prompt": qs[0]}])
+
+    async def cancel_after_delete():
+        task = asyncio.create_task(admin_reading.import_reading_content(
+            UploadFile(BytesIO(b"x"), filename="a.md"), False, "x"))
+        assert await asyncio.to_thread(deleted.wait, 5)
+        task.cancel()
+        await asyncio.sleep(0)
+        resume.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    asyncio.run(cancel_after_delete())  # closes only after the worker thread is done
+    assert [q["prompt"] for q in db.rows["reading_questions"]] == [expected]

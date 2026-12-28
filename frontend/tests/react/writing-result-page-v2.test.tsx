@@ -176,11 +176,51 @@ it('waiting essay: ordered steps, no band, no feedback requests, and a way to lo
   const steps = screen.getByRole('list', { name: 'Tiến trình bài viết' });
   expect(within(steps).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Đã nộp · xong', 'AI đã chấm · xong', 'Giáo viên đang duyệt', 'Trả kết quả']);
   expect(steps.querySelector('[aria-current=step]')!.textContent).toBe('Giáo viên đang duyệt');
+  expect(screen.getByText('Kết quả sẽ hiện ở mục "Vừa có kết quả" trên trang Hôm nay.')).toBeTruthy();
   expect(screen.queryByTestId('overall')).toBeNull();
   expect(getWith.mock.calls.map(([path]) => path)).toEqual([ESSAY_PATH]);
   replies[ESSAY_PATH] = delivered();
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Xem lại trạng thái' })); });
   expect(screen.getByTestId('overall')).toBeTruthy();
+});
+
+const waiting = (essay: Record<string, unknown>) => ({
+  essay: { id: 'essay-1', status: 'pending', review_mode: null, delivered_at: null, task_type: 'task2', prompt_text: 'Discuss both views.', ...essay }, feedback: null,
+});
+
+it.each(['pending', 'grading', 'graded', 'reviewed'])('released mock essay left at %s: no steps, a way to the mock result sheet', async (status) => {
+  await mount(waiting({ status, mock_sitting_id: 'sit 1' }));
+  expect(screen.getByRole('region', { name: 'Bài thi thử này chưa có phần chữa' })).toBeTruthy();
+  expect(screen.getByText('Kỳ thi đã công bố kết quả. Bạn xem kết quả từng phần ở phiếu kết quả thi thử.')).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Mở phiếu kết quả thi thử' }).getAttribute('href')).toBe('/tests/mock/result?sitting=sit%201');
+  expect(screen.queryByRole('list', { name: 'Tiến trình bài viết' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Xem lại trạng thái' })).toBeNull();
+  expect(screen.queryByText(/AI đang chấm|Vừa có kết quả/)).toBeNull();
+  expect(screen.getByText('Discuss both views.')).toBeTruthy();
+  expect(screen.getByRole('region', { name: 'Luyện thêm' })).toBeTruthy();
+});
+
+it.each([
+  ['self-practice', { mock_sitting_id: null }],
+  ['a server without the field', {}],
+  ['a returned mock essay being marked again', { status: 'grading', mock_sitting_id: 'sit-1', delivered_at: '2026-12-20T05:00:00Z' }],
+])('still shows the steps for %s', async (_name, essay) => {
+  await mount(waiting(essay));
+  expect(screen.getByRole('list', { name: 'Tiến trình bài viết' })).toBeTruthy();
+  expect(screen.getByText('AI đang chấm bài, thường xong trong vài phút.')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Xem lại trạng thái' })).toBeTruthy();
+});
+
+it('a returned mock essay back with the teacher: steps, without the sentence about Hôm nay', async () => {
+  await mount(waiting({ status: 'graded', mock_sitting_id: 'sit-1', delivered_at: '2026-12-20T05:00:00Z' }));
+  expect(screen.getByRole('list', { name: 'Tiến trình bài viết' })).toBeTruthy();
+  expect(screen.queryByText(/Vừa có kết quả/)).toBeNull();
+});
+
+it('a failed mock essay keeps the old words', async () => {
+  await mount(waiting({ status: 'failed', mock_sitting_id: 'sit-1' }));
+  expect(screen.getByRole('region', { name: 'Chưa mở được phiếu kết quả' })).toBeTruthy();
+  expect(screen.getByText(/phiếu kết quả chưa sẵn sàng/)).toBeTruthy();
 });
 
 it('does not claim a teacher is reviewing when the grading failed', async () => {
@@ -362,4 +402,12 @@ it.each([
   await mount(delivered(), query);
   expect(await screen.findByRole('link', { name: 'Luyện tiếp' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Bài giao tiếp theo' })).toBeNull();
+});
+
+it('a returned essay whose feedback could not be read offers a retry, not "not ready" (859)', async () => {
+  await mount(delivered({}, { feedback: null, feedback_unavailable: true }));
+  expect(screen.getByText(/Chưa tải được nhận xét của bài này/)).toBeTruthy();
+  replies[ESSAY_PATH] = delivered();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: /[Tt]hử lại|Tải lại/ })); });
+  expect(screen.getByTestId('overall')).toBeTruthy();
 });
