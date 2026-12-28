@@ -736,6 +736,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
                 server, so the state can read no_course for a class learner: the block's
                 own warning shows first, never a bare "no course" (FR-026). */}
             <Assigned today={t} opening={opening} onOpen={(row) => void open(row)} />
+            <NewResults today={t} watch={watch} onSeen={markSeen} />
             {t.state === 'order_pending' ? <OrderPending today={t} /> : <NoCourse today={t} />}
           </>
         )}

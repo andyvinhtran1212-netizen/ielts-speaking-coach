@@ -83,6 +83,8 @@ test('another tab took the lock meanwhile: read-only, as before', async () => {
   assert.equal(b.guard.state, 'writer');
   a.page.show(); lateError();
   await flushMicrotasks();
+  assert.equal(a.guard.canWrite(), false);
+  await s.timers.advance(300); // the check asks three times before it says "another tab"
   assert.equal(a.guard.state, 'read-only');
   assert.equal(a.guard.canWrite(), false);
   assert.equal(b.guard.canWrite(), true);
@@ -90,10 +92,10 @@ test('another tab took the lock meanwhile: read-only, as before', async () => {
 
 test('coming back while handing over: the old hand-over no longer changes the state', async () => {
   const s = setup(); let flushed; const a = tab(s, { flush: () => new Promise((done) => { flushed = done; }) }); await start(a);
-  const b = tab(s); await start(b); b.guard.requestTakeover(); await flushMicrotasks();
+  const b = tab(s); await start(b); await s.timers.advance(300); b.guard.requestTakeover(); await flushMicrotasks();
   assert.equal(a.guard.state, 'releasing');
   const lateError = s.browser.locks.cancel(s.name);
-  a.page.show(); lateError(); await flushMicrotasks();
+  a.page.show(); lateError(); await flushMicrotasks(); await s.timers.advance(300);
   assert.equal(a.guard.state, 'read-only');
   assert.equal(b.guard.state, 'writer');
   flushed({ secured: false }); await flushMicrotasks();
@@ -113,9 +115,11 @@ test('a plain page load and a read-only tab ask for nothing when shown', async (
   const s = setup(); const a = tab(s); await start(a);
   a.page.show(false); await flushMicrotasks();
   assert.equal(a.calls.request, 1);
-  const b = tab(s); await start(b); b.page.show(); await flushMicrotasks();
+  const b = tab(s); await start(b); await s.timers.advance(300);
+  assert.equal(b.calls.request, 3);
+  b.page.show(); await flushMicrotasks(); await s.timers.advance(300);
   assert.equal(b.guard.state, 'read-only');
-  assert.equal(b.calls.request, 1);
+  assert.equal(b.calls.request, 3);
 });
 
 test('entering again while this page still gives its lock back: waits, then writes', async () => {
@@ -134,7 +138,7 @@ test('its own lock is not back after five seconds: read-only, never the writer b
   const s = setup(); const a = tab(s); await start(a);
   a.guard.leaving();
   const again = tab(s); await start(again);
-  await s.timers.advance(5_000);
+  await s.timers.advance(5_000); await s.timers.advance(300);
   assert.equal(again.guard.state, 'read-only');
   a.guard.stop(); await flushMicrotasks();
   assert.equal(again.guard.state, 'read-only');
