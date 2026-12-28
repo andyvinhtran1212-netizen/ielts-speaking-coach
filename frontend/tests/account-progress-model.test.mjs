@@ -10,6 +10,7 @@ import {
   courseTimeLine,
   creditSkillLine,
   formatDelta,
+  formatRenewalStart,
   formatVnDayMonth,
   normalizeCreditPage,
   normalizeMyCourses,
@@ -151,6 +152,38 @@ describe('account model', () => {
     assert.equal(courseCreditsLine(noCredits, nowMs), null);
   });
 
+  test('formatRenewalStart adds 1s before VN time (mig 518) and normalizeMyCourses hides covered expired terms (611)', () => {
+    const nowMs = Date.parse('2027-02-01T03:00:00Z');
+    const midnight = formatRenewalStart('2027-02-05T23:59:59.999999+07:00');
+    assert.deepEqual(midnight, {
+      dayMonth: '06/02',
+      fullDate: '06/02/2027',
+      short: '06/02',
+      full: '06/02/2027',
+      isMidnight: true,
+    });
+    const midday = formatRenewalStart('2027-02-04T15:30:00+07:00');
+    assert.deepEqual(midday, {
+      dayMonth: '04/02',
+      fullDate: '04/02/2027',
+      short: '15:30, ngày 04/02',
+      full: '15:30, ngày 04/02/2027',
+      isMidnight: false,
+    });
+
+    const courses = normalizeMyCourses({
+      items: [
+        item({ course_code: 'W', state: 'expired', expires_at: '2026-12-01T00:00:00Z', can_renew: false }),
+        item({ course_code: 'W', title: 'Kỳ mới', state: 'active', starts_at: '2027-02-05T23:59:59.999999+07:00', expires_at: '2027-05-06T00:00:00Z', days_left: 95, credits: { balance: 40, usable_from: '2027-02-05T23:59:59.999999+07:00' } }),
+        item({ course_code: 'W', title: 'Kỳ đang chạy', state: 'active', starts_at: '2026-11-01T00:00:00Z', expires_at: '2027-02-05T23:59:59.999999+07:00', days_left: 5, credits: { balance: 2 } }),
+        item({ course_code: 'OLD', state: 'expired', expires_at: '2027-01-01T00:00:00Z', can_renew: true }),
+      ],
+    }, nowMs);
+    assert.deepEqual(courses.online.map((c) => c.title), ['Kỳ đang chạy', 'Kỳ mới', 'X']);
+    assert.equal(courseTimeLine(courses.online[1], nowMs), 'Bắt đầu 06/02/2027');
+    assert.equal(courseCreditsLine(courses.online[1], nowMs), '40 lượt chấm AI · dùng được từ 06/02');
+  });
+
   test('creditSkillLine shows Writing/Speaking breakdown only when they differ (D-311)', () => {
     const split = normalizeMyCourses({
       items: [],
@@ -228,6 +261,21 @@ describe('progress model (FR-077)', () => {
       assert.equal(result({ status, is_flagged: true, result_sealed: true }), 'Chưa có band', status);
     }
     assert.equal(result({ status: 'failed' }), 'Chưa có band');
+  });
+
+  test('Writing (MOCK-WRITING-NO-MORE-GRADING-1): a released mock exam left the essay without feedback', () => {
+    const result = (...essays) => writingRow({ essays }).result;
+    const banded = { status: 'delivered', overall_band_score: 6.5 };
+    for (const status of ['pending', 'grading', 'graded', 'reviewed']) {
+      const mock = { status, mock_sitting_id: 'm1', delivered_at: null, grading_skipped: false };
+      assert.equal(result(mock), 'Chưa có band', status);
+      assert.equal(result(banded, mock), 'Band 6.5', status);
+      // Sent back before and being marked again; not released yet; an older server.
+      assert.equal(result({ ...mock, delivered_at: '2026-12-20T01:00:00Z' }), 'Đang chấm', status);
+      assert.equal(result({ ...mock, mock_sitting_id: null }), 'Đang chấm', status);
+      assert.equal(result({ status }), 'Đang chấm', status);
+    }
+    assert.equal(result({ status: 'pending', mock_sitting_id: null, grading_skipped: true }), 'Chưa có band');
   });
 
   test('Writing (PROGRESS-WRITING-TASK-LABEL-1): aggregates latest band per Task 1 / Task 2 group', () => {
@@ -372,7 +420,8 @@ describe('progress model (FR-077)', () => {
       degraded: [],
     }), { done: 'Chưa làm đề nào trong Kho bài luyện · đã có lượt làm bài khác', result: null });
     assert.equal(listeningRow(null), null);
-    assert.deepEqual(vocabRow({ totals: { sessions: 0 }, recent_sessions: [] }), { done: 'Chưa luyện lượt nào', result: null });
+    assert.deepEqual(vocabRow({ totals: { sessions: 0 }, recent_sessions: [] }), { done: 'Chưa có phiên Quick Check nào', result: null });
+    assert.deepEqual(vocabRow({ totals: { sessions: 9 }, recent_sessions: [] }), { done: '9 phiên Quick Check', result: null });
     assert.equal(vocabRow({}), null);
     assert.deepEqual(grammarRow({ totals: { sessions: 3 }, recent_sessions: [{ total_questions: 10, total_correct: 8 }] }), {
       done: '3 lượt luyện',

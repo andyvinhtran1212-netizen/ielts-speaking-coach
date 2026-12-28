@@ -1,3 +1,4 @@
+import { formatRenewalStart } from '@/lib/account-model.mjs';
 import { Button } from '../button';
 import { ContactChannels, type ContactChannelsProps } from '../contact-channels';
 import { Notice } from '../notice';
@@ -21,6 +22,9 @@ export type CreditsEmptyNoticeProps = {
   renewOrderHref?: string;
   /** `ai_credits` of the public course product; without it the button drops "· kèm N lượt". */
   renewCredits?: number | null;
+  /** Earliest future term start and credit balance for the same course (COURSE-RENEWED-TWO-ROWS-1). */
+  nextStartsAt?: string | null;
+  nextCredits?: number | null;
   /** `contact` of GET /api/public/site-info, for the "contact Aver" block. */
   contact?: ContactChannelsProps['contact'];
   /**
@@ -52,7 +56,7 @@ function AccountLink({ href }: { href?: string | null }) {
  * to sell or quotes a price.
  */
 export function CreditsEmptyNotice({
-  source, canRenew, renewHref, renewOrderHref, renewCredits, contact, accountHref, live, draftNote = DRAFT_NOTE, className,
+  source, canRenew, renewHref, renewOrderHref, renewCredits, nextStartsAt, nextCredits, contact, accountHref, live, draftNote = DRAFT_NOTE, className,
 }: CreditsEmptyNoticeProps) {
   const title = 'Bạn đã hết lượt chấm AI.';
 
@@ -76,6 +80,17 @@ export function CreditsEmptyNotice({
         Liên hệ giáo viên để được cấp thêm. {draftNote}
       </Notice>
     );
+  }
+
+  if (source === 'online' && nextStartsAt && typeof nextCredits === 'number' && Number.isInteger(nextCredits) && nextCredits > 0) {
+    const start = formatRenewalStart(nextStartsAt);
+    if (start) {
+      return (
+        <Notice kind="warning" title={title} live={live} className={className}>
+          {`Lượt của kỳ sau dùng được từ ${start.short}. ${draftNote}`}<AccountLink href={accountHref} />
+        </Notice>
+      );
+    }
   }
 
   if (source === 'online' && canRenew === true) {

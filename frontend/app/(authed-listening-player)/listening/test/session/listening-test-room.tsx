@@ -82,6 +82,10 @@ export type ListeningRoomSubmit = {
 export type ListeningTestRoomProps = {
   phase: string;
   error: string;
+  /** Ways on from an error that trying again cannot fix; they replace "Thử lại". */
+  errorLinks?: Array<{ href: string; label: string }> | null;
+  /** Why the last "Start a new attempt" stopped. */
+  startNotice?: string;
   title: string;
   practice: boolean;
   isFullTest: boolean;
@@ -105,6 +109,8 @@ export type ListeningTestRoomProps = {
   resumeAvailable: boolean;
   admissionRequired: boolean;
   allowNewAttempt?: boolean;
+  /** The open attempt is write-guarded, so another tab may be writing to it. */
+  mayBeOpenElsewhere?: boolean;
   savedAnswerCount: number;
   submitBlocked: string;
   session: ExamRoomSession;
@@ -197,14 +203,17 @@ export function ListeningRoomScreen({ children }: { children: ReactNode }) {
 
 export function ListeningTestRoom(props: ListeningTestRoomProps) {
   const {
-    phase, error, title, practice, isFullTest, adminPreview, embedded, attemptId, ownerKey, backHref,
+    phase, error, errorLinks = null, startNotice = '', title, practice, isFullTest, adminPreview, embedded, attemptId, ownerKey, backHref,
     sectionNums, activeSection, questionsBySection, answers, saveStates, lastSavedAt, currentQuestion,
-    reviewQuestions, flagsReady, resumeAvailable, admissionRequired, allowNewAttempt = true, savedAnswerCount, submitBlocked,
+    reviewQuestions, flagsReady, resumeAvailable, admissionRequired, allowNewAttempt = true, mayBeOpenElsewhere = false, savedAnswerCount, submitBlocked,
     session, audio, submit, renderSection, onStartFresh, onResume, onReload, onJump, onToggleFlag,
     onRetrySaves, flush, abandon, saveLocalCopy, reloadFromServer, onWriteRightChange, lease,
     nothingSavedAlarm, soundCheck, textSize = 'medium', onTextSize, closedElsewhere = null, tabGuardEnabled = true,
   } = props;
   const [confirmNewOpen, setConfirmNewOpen] = useState(false);
+  // The button that was pressed is gone by the time the notice comes, so the notice takes the focus.
+  const startNoticeRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (phase === 'prestart' && startNotice) startNoticeRef.current?.focus(); }, [phase, startNotice]);
   const { width, height } = useWindowSize();
   const layout = listeningPlayerLayout(practice, width, height);
   // The compact player has no loop buttons, so a loop waits until they are back: the learner could not stop it.
@@ -248,7 +257,9 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
       <PageState
         kind="error"
         title={error}
-        action={<div className={styles.stateActions}><Button onClick={onReload}>Thử lại</Button><Button variant="secondary" href={backHref}>← Về danh sách đề</Button></div>}
+        action={<div className={styles.stateActions}>{errorLinks
+          ? errorLinks.map((link, index) => <Button key={link.href} variant={index ? 'secondary' : 'primary'} href={link.href}>{link.label}</Button>)
+          : <><Button onClick={onReload}>Thử lại</Button><Button variant="secondary" href={backHref}>← Về danh sách đề</Button></>}</div>}
       />
     </div></main>;
   }
@@ -266,6 +277,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
         <div className="ft-rules"><ul><li>Your answers are saved automatically.</li><li>Reloading the page resumes your current attempt.</li><li>{practice ? RULES_PRACTICE : RULES_FULL}</li></ul></div>
         {soundCheck}
         {resumeAvailable ? <p className="ft-resume-note">You have an unfinished attempt with {savedAnswerCount} saved answers. Resume to keep your answers and audio position.</p> : null}
+        {startNotice ? <p ref={startNoticeRef} tabIndex={-1} className={`ft-audio-error ${styles.startNotice}`} role="alert">{startNotice}</p> : null}
         <div className="listening-next-actions"><a className="ft-control-btn ghost" href={backHref}>← Back</a>
           {resumeAvailable ? <button className="ft-control-btn" type="button" onClick={onResume}>Resume test</button> : null}
           {allowNewAttempt ? <button className="ft-control-btn ghost" type="button" onClick={() => { if (resumeAvailable) setConfirmNewOpen(true); else onStartFresh(); }}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</button> : null}
@@ -276,7 +288,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
         lang="en"
         tone="warning"
         title="Start a new attempt?"
-        body="Your current attempt will be discarded."
+        body={`Your current attempt will be discarded.${mayBeOpenElsewhere ? ' It may be open in another tab.' : ''}`}
         confirmLabel="Start new attempt"
         cancelLabel="Keep current attempt"
         onCancel={() => setConfirmNewOpen(false)}

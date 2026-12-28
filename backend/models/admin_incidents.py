@@ -102,6 +102,6 @@ class IncidentConflict(BaseModel):
 class IncidentBulkOut(BaseModel):
     changed: int
     conflicts: list[IncidentConflict]
-    # Resolved error groups whose error_logs rows could not all be dismissed;
-    # the group itself is resolved.
+    # Closed error and feedback groups whose error_logs or user_feedback rows
+    # could not all be closed; the group itself is closed.
     dismiss_failed: list[str]

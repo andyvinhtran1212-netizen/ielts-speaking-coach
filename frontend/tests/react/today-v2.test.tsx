@@ -5,7 +5,7 @@
 // only after the last row of "Vừa có kết quả" was on screen.
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TodayV2 } from '@/app/(authed-home)/home/today-v2';
 
@@ -959,6 +959,22 @@ it.each(OPEN_FAILURES)('assigned: a %s failure on open gives learner copy and fr
 });
 
 // WRITING-PERSONAL-GIVE-HIDDEN-V2-1: work given to one learner belongs to no class.
+// What the server answers a paying learner when `entitlements` cannot be read.
+it.each([[['access', 'course_state']], [['access']], [['assigned']], [['course_state']]])(
+  'no_course with %j unread never says the learner has no course', async (degraded) => {
+    mount(payload({ state: 'no_course', degraded }));
+    expect(await screen.findByRole('heading', { name: 'Khoá học của bạn' })).toBeTruthy();
+    expect(screen.queryByText('Bạn chưa có khoá học')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Xem các khoá' })).toBeNull();
+  },
+);
+
+it('order_pending with no order in the list and access unread never says the learner has no course', async () => {
+  mount(payload({ state: 'order_pending', orders_open: [], degraded: ['access'] }));
+  expect(await screen.findByRole('heading', { name: 'Khoá học của bạn' })).toBeTruthy();
+  expect(screen.queryByText('Bạn chưa có khoá học')).toBeNull();
+});
+
 it.each(['no_course', 'order_pending'])('%s: work given personally shows above the state block', async (state) => {
   mount(payload({ state, assigned_due_soon: 1, assigned: [row('rieng', { due: '2026-11-23T10:00:00Z' })],
     ...(state === 'order_pending' ? { orders_open: [{ order_code: 'AV1', product_name: 'IELTS 6.5', status: 'pending' }] } : {}) }));
@@ -966,6 +982,40 @@ it.each(['no_course', 'order_pending'])('%s: work given personally shows above t
   expect(within(work).getByText('Bài rieng')).toBeTruthy();
   const all = [...document.querySelectorAll('section')];
   expect(all.indexOf(work as HTMLElement)).toBeLessThan(all.length - 1);
+});
+
+// TODAY-RESULTS-NO-COURSE-1 (item 1180): work just returned shows without a course too.
+describe.each([
+  ['no_course', {}, /Bạn chưa có khoá/],
+  ['order_pending', { orders_open: [{ order_code: 'AV-1029', status: 'needs_info', product_title: 'IELTS 6.5 online' }] }, /AV-1029/],
+] as const)('1180: %s', (state, over, stateBlock) => {
+  const body = (more: Record<string, unknown> = {}) => ({ ...TWO_RESULTS, state, ...over, ...more });
+
+  it('results stand under the given work and above the state block; seen is sent once', async () => {
+    watchViewport();
+    mount(body({ assigned_due_soon: 1, assigned: [row('rieng', { due: '2026-11-23T10:00:00Z' })] }));
+    const [, last] = await resultRows();
+    const results = screen.getByRole('region', { name: 'Vừa có kết quả' });
+    const work = screen.getByRole('region', { name: 'Bài được giao, hạn hôm nay và ngày mai' });
+    const after = Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(work.compareDocumentPosition(results) & after).toBeTruthy();
+    expect(results.compareDocumentPosition(screen.getAllByText(stateBlock)[0]) & after).toBeTruthy();
+    expect(within(results).getAllByRole('link', { name: 'Mở phiếu' }).map((a) => a.getAttribute('href')))
+      .toEqual(['/writing/result?essay_id=e2', '/writing/result?essay_id=e1']);
+    scrollTo(last);
+    scrollTo(last);
+    expect(post.mock.calls).toEqual([['/api/student/today/seen', { seen_until: '2026-11-23T01:00:00Z', seen_key: 'writing:e2' }]]);
+  });
+
+  it('no result: no block; a failed read: the block says so and the state block stays', async () => {
+    mount(body({ new_results: [], new_results_cursor: null }));
+    expect((await screen.findAllByText(stateBlock)).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('region', { name: 'Vừa có kết quả' })).toBeNull();
+    cleanup();
+    mount(body({ new_results: [], new_results_cursor: null, degraded: ['new_results'] }));
+    expect(await screen.findByRole('region', { name: 'Vừa có kết quả' })).toBeTruthy();
+    expect(screen.getAllByText(stateBlock).length).toBeGreaterThan(0);
+  });
 });
 
 // TODAY-COURSE-BLOCK-RETRY-1 (item 696): "Thử lại" in a failed block.
