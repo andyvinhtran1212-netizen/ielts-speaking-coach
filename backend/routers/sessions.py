@@ -2645,6 +2645,16 @@ async def finalize_full_test(
     _validate_full_test_chain(all_ids, s_res.data or [])
     bind_owned_attempt((s_res.data or [])[0])
 
+    # An earlier hand-in landed but its reply was lost, and grading may already have
+    # finished some or all parts. Nothing is left to submit, so confirm it again.
+    statuses = {s.get("status") for s in s_res.data or []}
+    if statuses & {"completed", "analysis_failed"} and statuses <= {
+        "submitted",
+        "completed",
+        "analysis_failed",
+    }:
+        return {"accepted": True, "session_ids": all_ids}
+
     # The request can spend time validating the 9/1/5 question set before the
     # terminal write below.  Reject an already-expired open part now for a
     # useful 410; migration 224's parent trigger repeats this check inside the
