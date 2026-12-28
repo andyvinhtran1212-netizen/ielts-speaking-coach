@@ -63,6 +63,13 @@ export const CUE_CARD_HINT_PART2_HTML =
   + '"Describe a person you admire." — web tự tạo phần '
   + '"You should say..." và bullets.';
 
+export const PERMISSIONS_UNREAD_COPY = 'Chưa đọc được quyền của bạn. Tải lại trang để thử lại.';
+
+/** `/auth/me` could not read the access codes: a missing scope is unknown, not locked. */
+export function permissionsUnread(user) {
+  return user?.permissions_unavailable === true;
+}
+
 /** `all` là quyền bao trùm — giữ nguyên ngữ nghĩa của bản legacy. */
 export function hasPermission(perms, scope) {
   const list = Array.isArray(perms) ? perms : [];

@@ -117,6 +117,14 @@ describe('Chọn chủ đề Speaking', () => {
     expect(screen.queryByRole('button', { name: /Bắt đầu/ })).toBeNull();
   });
 
+  it('says the permissions could not be read instead of locked when /auth/me flags it (859)', async () => {
+    profile.value = { status: 'ready', me: { permissions: [], permissions_unavailable: true } };
+    await openTopics('?tab=practice');
+    expect(screen.getByText('Chưa đọc được quyền của bạn. Tải lại trang để thử lại.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Tải lại trang' })).toBeTruthy();
+    expect(screen.queryByText(/Gói truy cập của bạn/)).toBeNull();
+  });
+
   it('starts the row that was pressed, with the chosen way of practising', async () => {
     await openTopics('?tab=partbpart&part=2');
     expect(rows()).toHaveLength(1);
@@ -151,6 +159,17 @@ describe('Chọn chủ đề Speaking', () => {
     fireEvent.submit(box);
     expect(rows().map((row) => within(row).getByRole('button').getAttribute('aria-label'))).toEqual(['Bắt đầu: Địa lý']);
     expect(screen.getByText('1 chủ đề khớp')).toBeTruthy();
+  });
+
+  it('finds a topic by its words in any order; Part and group filter after the search', async () => {
+    const names = () => rows().map((row) => within(row).getByRole('button').getAttribute('aria-label'));
+    topics = [topic(1, 1, 'Home', 'Food at home'), topic(2, 2, 'Home', 'A home with good food')];
+    await openTopics('?q=home+food');
+    expect(names()).toEqual(['Bắt đầu: Food at home', 'Bắt đầu: A home with good food']);
+    cleanup();
+    // The whole phrase is in Part 1 only, so Part 2 has no match instead of a looser one.
+    await openTopics('?q=food+at+home&part=2');
+    expect(screen.getByText('Không có chủ đề nào khớp.')).toBeTruthy();
   });
 
   it('a failed start is told in that row, and pressing again resends the same run', async () => {

@@ -5,8 +5,8 @@ metadata.test_type='mini'. The loader was hard-locked to exactly 4 sections /
 40 questions; this pins the relax (1–4 sections, contiguous 1..M questions)
 WITHOUT regressing the full 4-section path, plus the 2-way list filter.
 
-The 1-section pack is sliced from the real ground-truth pack
-(docs/content-samples/listening-full-test/ILR-LIS-001) so it exercises the real
+The 1-section pack is sliced from the invented template pack
+(frontend/public/templates/listening) so it exercises the real
 markers/cross-checks; section S1's audio windows stay absolute (offset kept), so
 audio-replay still points into full_test.mp3 correctly.
 """
@@ -29,7 +29,7 @@ from services.listening_fulltest_import import parse_fulltest
 # it at module top can block on a Supabase-client warmup in a network-isolated
 # sandbox, which would stall the (router-free) loader tests at collection.
 
-_PACK = Path(__file__).parent.parent.parent / "docs" / "content-samples" / "listening-full-test" / "ILR-LIS-001"
+_PACK = Path(__file__).parent.parent.parent / "frontend" / "public" / "templates" / "listening"
 
 
 def _full_pack():
