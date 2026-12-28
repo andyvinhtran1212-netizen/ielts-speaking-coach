@@ -8,8 +8,10 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { ExamRoomShell } from '@/components/exam-room/exam-room-shell';
+import type { TabGuardState } from '@/components/exam-room/other-tab-notice';
 import { trackExamRoomEvent } from '@/components/exam-room/track';
 import type { ExamRoomSaveStatus } from '@/components/exam-room/types';
+import { useGuardWait } from '@/components/exam-room/use-guard-wait';
 import { Task1LearnLinks } from '@/components/writing/task1-learn-links';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -44,6 +46,7 @@ function NoticeLinks({ links }: { links: { label: string; href: string }[] }) {
 type Step =
   | { kind: 'none' }
   | { kind: 'spell'; issues: Array<{ word: string; suggestions?: string[] }> }
+  | { kind: 'ungraded'; title: string; body: string }
   | { kind: 'short'; words: number }
   | { kind: 'structure'; hints: string[] }
   | { kind: 'confirm' };
@@ -56,6 +59,10 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
   const [busyClose, setBusyClose] = useState(false);
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
+  // The frame's one-tab guard: while it is still deciding, no other tab has been found.
+  const [guardState, setGuardState] = useState<TabGuardState>('pending');
+  // The frame and its guard only start once the assignment is on screen.
+  const guardWait = useGuardWait(s.phase === 'ready' ? guardState : 'unsupported');
   const trackedShort = useRef(false);
   const trackedStructure = useRef(false);
 
@@ -88,12 +95,14 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
     try {
       const next = await controller.beforeSubmit(skipSpell, skipStructure);
       if (next.next === 'spell') setStep({ kind: 'spell', issues: next.issues as any });
-      else if (next.next === 'short') {
+      else if (next.next === 'ungraded' || next.next === 'short') {
         if (!trackedShort.current) {
           trackedShort.current = true;
           trackWriting('exam_room_short_essay_warning', { task_type: s.taskType, words_bucket: controller.shortEssayBucket() });
         }
-        setStep({ kind: 'short', words: next.words });
+        setStep(next.next === 'short'
+          ? { kind: 'short', words: next.words }
+          : { kind: 'ungraded', title: next.title, body: next.body });
       } else if (next.next === 'structure') {
         if (!trackedStructure.current) {
           trackedStructure.current = true;
@@ -127,7 +136,9 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
   };
 
   const submitBlocked = !s.canWrite || s.readOnly || s.locked || s.outcome !== 'idle' || !s.online || s.session !== 'active' || checking;
-  const blockedReason = !s.online ? 'Chờ kết nối' : !s.canWrite ? 'Bài này đang mở ở tab khác' : null;
+  const blockedReason = !s.online ? 'Chờ kết nối'
+    : guardWait !== 'none' ? (guardWait === 'long' ? 'Đang mở bài…' : null)
+      : !s.canWrite ? 'Bài này đang mở ở tab khác' : null;
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape' && !timed && step.kind === 'none' && !unsaved && !s.recovery) { e.preventDefault(); void requestClose(); }
@@ -173,10 +184,10 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
         data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"
         data-word-target={s.target}
         onChange={(e) => controller.setText(e.target.value)}
+        onCopy={(e) => controller.onCopy(e.currentTarget)}
+        onCut={(e) => controller.onCopy(e.currentTarget)}
         onPaste={(e) => {
-          const len = (e.clipboardData?.getData('text') || '').length;
-          void controller.onPaste(len);
-          if (len > 200) e.preventDefault();
+          if (controller.onPaste(e.clipboardData?.getData('text') || '') === 'blocked') e.preventDefault();
         }}
       />
       <div id="modal-word-target" className={`${styles.counter} ${counter.warn ? styles.counterWarn : ''}`} data-exam-room-counter={counter.warn ? 'warn' : 'ok'}>
@@ -229,6 +240,13 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
             <li key={it.word}><strong>{it.word}</strong>{it.suggestions?.length ? ' → ' + it.suggestions.join(', ') : ' (không có gợi ý)'}</li>
           )) : null}
         </ul>
+      </Dialog>
+      <Dialog
+        open={step.kind === 'ungraded'} onClose={closeStep} tone="warning"
+        title={step.kind === 'ungraded' ? step.title : ''}
+        actions={<><Button variant="primary" onClick={closeStep}>Viết tiếp</Button><Button variant="secondary" data-exam-room-ungraded-confirm="" onClick={confirmSubmit}>Vẫn nộp</Button></>}
+      >
+        <p>{step.kind === 'ungraded' ? step.body : ''}</p>
       </Dialog>
       <Dialog
         open={step.kind === 'short'} onClose={closeStep} tone="warning"
@@ -336,6 +354,7 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
         flush: () => controller.flush(),
         reloadFromServer: () => controller.reloadFromServer(),
         onWriteRightChange: (can) => controller.setWriteRight(can),
+        onGuardStateChange: setGuardState,
       }}
     />
   );

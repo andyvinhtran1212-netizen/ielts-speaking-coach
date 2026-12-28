@@ -5,10 +5,10 @@ import {
   AdminV2Header,
   AdminV2Page,
   AdminV2Section,
-  adminV2Styles,
 } from '@/components/admin/v2';
 import { cx } from '@/components/ui/cx';
 
+import adminV2Styles from '@/components/admin/v2/admin-v2.module.css';
 import styles from './admin-grammar-hub.module.css';
 
 export const metadata: Metadata = {

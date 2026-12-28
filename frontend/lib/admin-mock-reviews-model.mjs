@@ -78,6 +78,60 @@ function speakingSnapshot(raw) {
   return { count: sessions, band: estimate, bandIsFinal: raw.band_is_final === true };
 }
 
+function normalizeWritingLabels(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  for (const slot of ['task1', 'task2']) {
+    const label = TEXT(raw[slot]);
+    if (label) out[slot] = label;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+function normalizeBlankableReasons(raw, blankableSkills) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const allowed = new Set(blankableSkills);
+  const out = {};
+  for (const skill of SKILLS) {
+    if (!allowed.has(skill)) continue;
+    const reason = TEXT(raw[skill]);
+    if (reason) out[skill] = reason;
+  }
+  return out;
+}
+
+function shortWritingTag(label, fallback) {
+  const text = TEXT(label);
+  if (!text) return fallback;
+  return text.replace(/^Task\s+/i, 'T');
+}
+
+/**
+ * @param {{ task1Wc?: number | null; task2Wc?: number | null; band?: number | null; bandIsFinal?: boolean }} row
+ * @param {Record<string, string> | null | undefined} [labels]
+ * @returns {string}
+ */
+export function formatWritingText(row, labels = null) {
+  const validLabels = normalizeWritingLabels(labels);
+  const slotDefs = [
+    ['task1', 'T1', row?.task1Wc],
+    ['task2', 'T2', row?.task2Wc],
+  ];
+  const hasAnyWc = slotDefs.some(([, , wc]) => wc != null);
+  const countParts = [];
+  if (hasAnyWc) {
+    for (const [slot, fallback, wc] of slotDefs) {
+      // A one-task exam still saves word_count 0 for the slot it never used.
+      if (validLabels && !validLabels[slot] && !wc) continue;
+      const tag = validLabels?.[slot] ? shortWritingTag(validLabels[slot], fallback) : fallback;
+      countParts.push(`${tag} ${wc ?? '—'}`);
+    }
+  }
+  const counts = countParts.length ? `${countParts.join(' · ')} từ` : '';
+  const score = row?.band == null ? '' : `${row.bandIsFinal ? '' : '~'}B${row.band.toFixed(1)}`;
+  return [counts, score].filter(Boolean).join(' · ') || '—';
+}
+
 export function normalizeReviewRoster(raw) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.roster)) return null;
   const rows = [];
@@ -119,7 +173,7 @@ export function normalizeReviewRoster(raw) {
       retestSkills,
     });
   }
-  return { rows, malformedCount };
+  return { rows, malformedCount, writingLabels: normalizeWritingLabels(raw.writing_labels) };
 }
 
 // PC-J28: roster rows and the retest-flags ACK carry only `true` flags, so an
@@ -275,7 +329,9 @@ export function normalizeReviewDetail(raw) {
   const requiredSkills = raw.required_skills.map(TEXT);
   const blankableSkills = raw.blankable_skills.map(TEXT);
   if (!review || !sitting || speakingMachineBands === undefined || review.sittingId !== sitting.id || !requiredSkills.length || requiredSkills.some((skill) => !SKILLS.includes(skill)) || new Set(requiredSkills).size !== requiredSkills.length || blankableSkills.some((skill) => !requiredSkills.includes(skill)) || new Set(blankableSkills).size !== blankableSkills.length) return null;
-  return { review, sitting, requiredSkills, blankableSkills, speakingMachineBands, releaseIncomplete: raw.release_incomplete === true };
+  const blankableReasons = normalizeBlankableReasons(raw.blankable_reasons, blankableSkills);
+  const writingLabels = normalizeWritingLabels(raw.writing_labels);
+  return { review, sitting, requiredSkills, blankableSkills, blankableReasons, speakingMachineBands, writingLabels, releaseIncomplete: raw.release_incomplete === true };
 }
 
 export function draftBandOf(draft, skill) {
@@ -320,8 +376,14 @@ export function bandCaption(detail, skill) {
   const saved = detail.review.finalBands[skill] != null;
   if (!saved && draftBandOf(detail.review.aiDraft, skill) != null) return BAND_SOURCE[skill] || 'Tự tính';
   if (detail.blankableSkills.includes(skill)) {
-    return skill === 'writing'
-      ? 'Chưa chấm đủ 2 bài nên không tính được band — có thể để trống (overall sẽ để trống theo).'
+    const reason = detail.blankableReasons?.[skill] || null;
+    if (skill === 'writing') {
+      return reason === 'custom_writing'
+        ? 'Kỳ này không tự tính band Writing. Bạn nhập, hoặc để trống (overall sẽ để trống theo).'
+        : 'Chưa chấm đủ 2 bài nên không tính được band — có thể để trống (overall sẽ để trống theo).';
+    }
+    return reason === 'short_paper'
+      ? 'Đề ngắn này không có band. Bạn có thể để trống (overall sẽ để trống theo).'
       : 'Điểm thô không có band trong bảng IELTS — có thể để trống (overall sẽ để trống theo).';
   }
   return saved ? '' : 'Chưa có band tự tính — cần bạn nhập.';
