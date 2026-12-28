@@ -348,8 +348,11 @@ export function CourseCatalog({
         <div className={styles.listHead}>
           <h2 id="danh-sach">Danh sách khoá</h2>
           <p className={styles.count}>
-            {counts.open} {ordersOpen === false ? 'khoá tạm dừng nhận đơn' : 'khoá đang mở đăng ký'} · {counts.upcoming} khoá sắp mở
-            {counts.closed ? ` · ${counts.closed} khoá tạm đóng đăng ký` : null}
+            {[
+              counts.open && `${counts.open} ${ordersOpen === false ? 'khoá tạm dừng nhận đơn' : 'khoá đang mở đăng ký'}`,
+              counts.upcoming && `${counts.upcoming} khoá sắp mở`,
+              counts.closed && `${counts.closed} khoá tạm đóng đăng ký`,
+            ].filter(Boolean).join(' · ')}
           </p>
         </div>
         {activateHref ? (

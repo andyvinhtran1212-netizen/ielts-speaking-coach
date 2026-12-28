@@ -33,6 +33,7 @@ class TodayNewResult(BaseModel):
     returned_at: str
     key: str
     href: str
+    seen: bool = False
 
 
 class TodaySeenCursor(BaseModel):

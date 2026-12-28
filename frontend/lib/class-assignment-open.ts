@@ -81,8 +81,10 @@ export async function openClassAssignment(row: OpenableAssignment, { router, isC
     // already pinned to /writing/result by the strict boundary. An essay held
     // back by a flag carries the same path in `action.href`.
     const action = assignmentAction(row, from === 'my-class' ? { from: 'my-class' } : undefined) as { kind?: string; href?: string } | null;
-    window.location.assign(action?.href
-      || (action?.kind === 'result' && row.resultPath ? row.resultPath : writingDashboardHref(row)));
+    window.location.assign(
+      action?.href
+        || (action?.kind === 'result' && row.resultPath ? row.resultPath : writingDashboardHref(row)),
+    );
     return;
   }
   const raw = await window.api.post<ClassStartWire>(

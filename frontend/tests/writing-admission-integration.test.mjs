@@ -10,6 +10,7 @@ import * as admission from '../lib/writing-admission.mjs';
 import * as localDraft from '../lib/writing-local-draft.mjs';
 import { createDraftQueue, saveDraftRevision } from '../lib/writing-draft-queue.mjs';
 import * as draftSavers from '../lib/auth/draft-savers.mjs';
+import * as ownTextPaste from '../lib/writing-own-text-paste.mjs';
 
 const source = readFileSync(new URL('../app/(authed-writing)/writing/dashboard/writing-behavior.tsx', import.meta.url), 'utf8');
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -77,6 +78,7 @@ function harness(enabled) {
       : path === '@/lib/writing-local-draft.mjs' ? localDraft
       : path === '@/lib/writing-draft-queue.mjs' ? { writingDraftQueue: createDraftQueue(), saveDraftRevision }
       : path === '@/lib/auth/draft-savers.mjs' ? draftSavers
+      : path === '@/lib/writing-own-text-paste.mjs' ? ownTextPaste
       : path === '@/lib/core-operation-intent.mjs' ? { coreOperationRequest: (input, send) => send({}) } : {},
     window: h.window, document: { activeElement: null, getElementById: id => id === 'assignments-list' ? h.list ?? null : h.nodes[id] ?? null }, HTMLElement: class {},
     URL,
