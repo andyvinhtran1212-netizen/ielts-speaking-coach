@@ -6723,6 +6723,9 @@ def _pacing_payload(sitting: dict, exam: dict, names: dict, sections: dict) -> d
         # happens to be first in the list (Codex review, PR #848).
         "exam_id":      str(sitting.get("mock_exam_id")),
         "sections":     sections,
+        # Mục 1263 · D-1657: reuse 1241's exam_writing_labels so pacing names
+        # Writing tasks by prompt type instead of storage slot.
+        "writing_labels": exam_writing_labels(exam) if "writing" in sections else {},
         # Stated in the payload so a UI cannot quietly present these as exact
         # per-question think-time.
         "caveats": {

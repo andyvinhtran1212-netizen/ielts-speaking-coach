@@ -375,8 +375,9 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
       if (!canonical) {
         setNotice({ kind: 'error', message: 'Lệnh chấm có thể đã được nhận nhưng chưa đọc lại được trạng thái bài viết. Không bấm lại để tránh chấm hai lần.' });
       } else if (['grading', 'graded', 'reviewed', 'delivered'].includes(canonical.status)) {
+        const taskLabel = detail.writingLabels?.[task] || (task === 'task1' ? 'Task 1' : 'Task 2');
         setEssayStates((old) => ({ ...old, [task]: canonical! }));
-        setNotice({ kind: 'success', message: operationError ? 'Hệ thống xác nhận bài viết đã rời hàng chờ dù phản hồi ban đầu bị gián đoạn.' : `Đã đưa ${task === 'task1' ? 'Task 1' : 'Task 2'} vào hàng chấm.` });
+        setNotice({ kind: 'success', message: operationError ? 'Hệ thống xác nhận bài viết đã rời hàng chờ dù phản hồi ban đầu bị gián đoạn.' : `Đã đưa ${taskLabel} vào hàng chấm.` });
       } else setNotice({ kind: 'error', message: operationError ? messageOf(operationError) : `Hệ thống báo bài viết ở trạng thái ${canonical.status}; không coi lệnh chấm là thành công và không tự gửi lại.` });
     } finally { setBusy(''); }
   };
