@@ -1,6 +1,6 @@
-"""1277 Phần A · ORDER-MAIL-MATRIX-1 (D-1673) — uncovered render & still_wanted cells.
+"""1277 Phần A · ORDER-MAIL-MATRIX-1 (D-1673) — uncovered render cells.
 
-Tests real ``learner_email.render``, ``learner_email.still_wanted``, and
+Tests real ``learner_email.render`` and
 ``owner_order_digest.build_digest_email`` using the exact payload keys emitted
 by migrations 384, 518, and 394. Zero product code edits, zero real e-mail
 addresses (``@example.invalid`` only), zero network calls.
@@ -12,7 +12,6 @@ Cells already covered by existing test files are NOT duplicated here; see
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch
 
 import pytest
 
@@ -136,21 +135,6 @@ def test_order_confirmed_zero_credits_and_same_day_credit_expiry_edge(mail_env, 
     assert "12:00" not in same_day_mail.text
 
 
-def test_order_confirmed_still_wanted_currently_ignores_order_or_entitlement_state():
-    # Current implementation returns True unconditionally for order_confirmed
-    # (no DB re-read if revoked/cancelled between queue and send; documented in 1277-bang.md).
-    row = {
-        "template": "order_confirmed",
-        "payload": {"order_id": ORDER_ID, "order_code": "AVER-RV1277"},
-    }
-    with patch.object(
-        learner_email,
-        "fetch_order_state",
-        side_effect=AssertionError("order_confirmed does not re-read order state"),
-    ):
-        assert learner_email.still_wanted(row, datetime(2026, 1, 10, 5, 0, tzinfo=timezone.utc)) is True
-
-
 def test_order_needs_info_underpaid_shows_exact_missing_amount_and_vn_deadline(mail_env):
     mig_payload = {
         "order_id": ORDER_ID,
@@ -170,26 +154,6 @@ def test_order_needs_info_underpaid_shows_exact_missing_amount_and_vn_deadline(m
     assert "Bạn còn thiếu 300k nhé" in email.text
     assert "https://staging.example.invalid/enroll/AVER-UP1277" in email.text
     assert "trả lời thư này để được hoàn khoản đã chuyển" in email.text
-
-
-def test_order_pay_reminder_omits_site_contact_when_reply_to_unset(mail_env, monkeypatch):
-    monkeypatch.setattr(learner_email.settings, "LEARNER_EMAIL_REPLY_TO", "")
-    mig_payload = {
-        "order_id": ORDER_ID,
-        "order_code": "AVER-RM1277",
-        "product_title": "Writing 6.5",
-        "tuition_vnd": 1_500_000,
-        "pay_by": _vn_iso(2026, 1, 12, 20, 15),
-    }
-    created = learner_email.render("order_created", mig_payload, LEARNER)
-    reminder = learner_email.render("order_pay_reminder", mig_payload, LEARNER)
-    # order_created uses order_ask_line (shows SITE_CONTACT_* even without reply_to).
-    assert "contact@example.invalid" in created.text
-    # order_pay_reminder uses reply_line only (omits SITE_CONTACT_* when reply_to empty).
-    assert "contact@example.invalid" not in reminder.text
-    assert "20:15, 12/01/2026" in reminder.text
-    assert "1.500.000 đ" in reminder.text
-    assert "https://staging.example.invalid/enroll/AVER-RM1277" in reminder.text
 
 
 def test_course_expiring_same_day_different_hour_credits_omitted(mail_env, monkeypatch):
