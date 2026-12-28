@@ -1108,6 +1108,187 @@ def _effective_reading_totals(p: ParsedReadingTest) -> tuple[int, int]:
     return total_questions, time_limit_minutes
 
 
+READING_WORD_LIMIT_TYPES = frozenset({
+    "sentence_completion", "summary_completion", "notes_completion",
+    "table_completion", "form_completion", "flow_chart_completion",
+    "diagram_label_completion", "short_answer",
+})
+_SINGLE_PARAGRAPH_LETTER_RE = re.compile(r"\W*([A-Za-z])\W*")
+_SUSPECT_MULTI_VARIANT_RE = re.compile(r"[;_]|,\s|\bor\b|hoặc", re.IGNORECASE)
+_NUMERIC_SLASH_RE = re.compile(r"^\d+(?:/\d+)+$")
+_CHOOSE_COUNT_RE = re.compile(r"\b(TWO|THREE)\b", re.IGNORECASE)
+_MULTI_VARIANT_HINT = (
+    "có vẻ chứa nhiều cách viết. Ngăn các cách viết bằng dấu gạch chéo có "
+    "khoảng trắng hai bên (ví dụ '30 / thirty'), hoặc ghi *(hoặc …)* sau đáp án chính."
+)
+
+
+def _extract_reading_answer_forms(q: dict) -> tuple[Any, list[str]]:
+    raw = q.get("answer")
+    if isinstance(raw, dict):
+        primary = raw.get("answer")
+        alts = raw.get("alternatives") or q.get("alternatives") or []
+    else:
+        primary = raw
+        alts = q.get("alternatives") or []
+    forms: list[str] = []
+    if isinstance(primary, list):
+        forms.extend(str(item) for item in primary if item is not None)
+    elif primary is not None:
+        forms.append(str(primary))
+    forms.extend(str(item) for item in alts if item is not None)
+    return primary, forms
+
+
+def _has_non_numeric_tight_slash(text: str) -> bool:
+    for token in text.split():
+        if "/" not in token or len(token) == 1:
+            continue
+        cleaned = token.strip(".,;:!?()[]")
+        if "/" in cleaned and not _NUMERIC_SLASH_RE.fullmatch(cleaned):
+            return True
+    return False
+
+
+def reading_test_key_warnings(passages: list) -> list[str]:
+    """Non-blocking answer-key warnings shared by prose-bundle and YAML imports (Mục 1281).
+
+    Checks:
+      1. Matching Information keys are single letters in A–H and exist in the
+         passage's consecutive labelled paragraphs (reusing
+         ``passage_paragraph_previews``).
+      2. Word-limit completion answers do not appear to pack multiple variants
+         using commas/semicolons/underscores/or/hoặc or non-numeric tight slashes.
+      3. Choose TWO/THREE groups (both ``mcq_multi`` lists and grouped
+         ``mcq_single`` rows using the grader's grouping rule) do not repeat
+         the same answer letter.
+    """
+    from services.mock_review_context import passage_paragraph_previews
+    from services.reading_test_grader import _option_fingerprint
+
+    if not isinstance(passages, list):
+        return []
+    warnings: list[str] = []
+    for pas in passages:
+        if not isinstance(pas, dict):
+            continue
+        qs = pas.get("questions")
+        if not isinstance(qs, list):
+            continue
+        previews = passage_paragraph_previews(pas.get("body_markdown"))
+        passage_letters = {row["label"] for row in previews} if previews else None
+        ordered = sorted(
+            (q for q in qs if isinstance(q, dict) and isinstance(q.get("q_num"), int)),
+            key=lambda item: item["q_num"],
+        )
+        for q in ordered:
+            q_num = q["q_num"]
+            qtype = q.get("question_type")
+            primary, forms = _extract_reading_answer_forms(q)
+            if qtype == "matching_information":
+                for raw_form in forms:
+                    shown = raw_form.strip()
+                    if not shown:
+                        continue
+                    m = _SINGLE_PARAGRAPH_LETTER_RE.fullmatch(shown)
+                    if not m:
+                        warnings.append(
+                            f"Câu {q_num}: đáp án '{shown}' không phải một chữ cái, "
+                            "học viên chỉ chọn được một chữ cái nên sẽ sai hết."
+                        )
+                        continue
+                    letter = m.group(1).upper()
+                    if letter >= "I":
+                        warnings.append(
+                            f"Câu {q_num}: đáp án '{shown}' không hợp lệ — "
+                            "phòng thi chỉ cho chọn A đến H."
+                        )
+                    elif passage_letters is not None and letter not in passage_letters:
+                        allowed = ", ".join(sorted(passage_letters))
+                        warnings.append(
+                            f"Câu {q_num}: đáp án '{shown}' không có đoạn '{letter}' "
+                            f"trong bài (chỉ có {allowed})."
+                        )
+            elif qtype in READING_WORD_LIMIT_TYPES:
+                for raw_form in forms:
+                    shown = raw_form.strip()
+                    if not shown:
+                        continue
+                    if _SUSPECT_MULTI_VARIANT_RE.search(shown):
+                        warnings.append(f"Câu {q_num}: đáp án '{shown}' {_MULTI_VARIANT_HINT}")
+                    elif _has_non_numeric_tight_slash(shown):
+                        warnings.append(
+                            f"Câu {q_num}: đáp án '{shown}' có dấu gạch chéo viết liền "
+                            "(có vẻ gộp nhiều cách viết) — nên viết dấu gạch chéo có "
+                            "khoảng trắng hai bên (ví dụ '30 / thirty')."
+                        )
+            elif qtype == "mcq_multi" and isinstance(primary, list):
+                seen: set[str] = set()
+                dups: list[str] = []
+                for item in primary:
+                    text = str(item).strip() if item is not None else ""
+                    if not text:
+                        continue
+                    key = normalize_answer(text)
+                    if key in seen and text not in dups:
+                        dups.append(text)
+                    seen.add(key)
+                if dups:
+                    warnings.append(
+                        f"Câu {q_num}: nhóm Choose nhiều đáp án bị trùng ({', '.join(dups)}) "
+                        "— học viên chọn đúng vẫn không đủ điểm."
+                    )
+
+        # Grouped mcq_single Choose TWO/THREE (exact grader grouping contract).
+        idx = 0
+        while idx < len(ordered):
+            first = ordered[idx]
+            prompt = str(first.get("prompt") or "").strip()
+            match = _CHOOSE_COUNT_RE.search(prompt)
+            choose = 2 if match and match.group(1).upper() == "TWO" else (
+                3 if match and match.group(1).upper() == "THREE" else 0
+            )
+            if first.get("question_type") != "mcq_single" or not choose:
+                idx += 1
+                continue
+            first_opts = _option_fingerprint({"options": first.get("options") or []})
+            end = idx + 1
+            while end < len(ordered):
+                cur = ordered[end]
+                prev = ordered[end - 1]
+                cur_opts = _option_fingerprint({"options": cur.get("options") or []})
+                if (
+                    cur.get("question_type") != "mcq_single"
+                    or str(cur.get("prompt") or "").strip() != prompt
+                    or cur_opts != first_opts
+                    or cur["q_num"] != prev["q_num"] + 1
+                ):
+                    break
+                end += 1
+            candidate = ordered[idx:end]
+            if len(candidate) == choose:
+                seen_group: set[str] = set()
+                dup_letters: list[str] = []
+                for item in candidate:
+                    primary, _forms = _extract_reading_answer_forms(item)
+                    text = str(primary).strip() if primary is not None else ""
+                    if not text:
+                        continue
+                    key = normalize_answer(text)
+                    if key in seen_group and text not in dup_letters:
+                        dup_letters.append(text)
+                    seen_group.add(key)
+                if dup_letters:
+                    label = ", ".join(str(item["q_num"]) for item in candidate)
+                    word = "TWO" if choose == 2 else "THREE"
+                    warnings.append(
+                        f"Câu {label}: nhóm Choose {word} bị trùng đáp án "
+                        f"({', '.join(dup_letters)}) — học viên chọn đúng vẫn không đủ điểm."
+                    )
+            idx = end
+    return warnings
+
+
 def parse_reading_test(text: str) -> ParsedReadingTest:
     """Parse an L3 full-test markdown file (YAML-only frontmatter). The body of
     the .md is unused for L3 — all test data lives in frontmatter."""
@@ -1137,6 +1318,7 @@ def parse_reading_test(text: str) -> ParsedReadingTest:
         passages           = passages,
         raw_frontmatter    = fm,
         written_frontmatter = written_frontmatter(text),
+        warnings           = reading_test_key_warnings(passages),
         time_limit_minutes_explicit = raw_time_limit is not None,
     )
 
