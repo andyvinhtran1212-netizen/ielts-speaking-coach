@@ -41,7 +41,8 @@ locking and rollback rules. No deploy/migration/startup publishes any bank.
 
 - A new grading platform, question/session policy column, table or global registry.
 - Blanket strict mode for Grammar or new matching behavior for Vocab/course banks.
-- Changing credit/mastery/score formulas, fuzzy thresholds or text normalization.
+- Changing credit/mastery/score formulas, fuzzy thresholds or text normalization,
+  except the folding in the FR-004 exception (D-1309).
 - Historical regrade, credit transfer, old-source overwrite or guessed ownership.
 - Unbounded free-prose/synonym acceptance or a generic content editor/revision API.
 - Declaring the three disputed generic passive/purpose sentences ungrammatical.
@@ -94,6 +95,7 @@ original prompts/keys/results without mutation.
   typo_tolerant and absence use current legacy guards/thresholds/first-character and
   orthography/case-sensitive rules. No stemming, tense/number equivalence, contraction
   expansion, Unicode rewrite or new default helper behavior.
+  Exception (D-1309, 25/12/2026): after exact equality fails and before any fuzzy path, a non punctuation-only accepted form is compared once more after folding, on both sides, typographic apostrophes, the dashes U+2010–U+2014 and U+2212 to '-', the zero-width characters U+200B–U+200D, U+2060 and U+FEFF to nothing, and fullwidth digits to ASCII digits. Unusual spaces keep collapsing as they do today, with the same result in both engines. No other character is rewritten.
 - **FR-005:** For any session-create request against a bank with a valid nonempty
   map, require typed request `text_match_policy: 'qid-exact-v1'` in addition to
   existing revision/admission fields. Requirement is derived from persisted bank

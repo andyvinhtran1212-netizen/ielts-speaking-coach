@@ -68,10 +68,9 @@ _SKILL_LABEL = {"listening": "Listening", "reading": "Reading", "writing": "Writ
 def servable_skills(exam: dict) -> list:
     """Which retake skills this exam can actually put in front of a student.
 
-    Deliberately the SAME rule as mock_exam_service._configured_sections: a
-    Listening/Reading section is nothing without its test id — the runner builds
+    A Listening/Reading section is nothing without its test id — the runner builds
     an iframe src from it and gets `id=undefined` — whereas WRITING is always
-    part of an exam even with no prompts attached, because the panel is native
+    part of a make-up test even with no prompts attached, because the panel is native
     textareas and the runner renders the missing prompt as "(Không có đề Task
     N)". A promptless Writing paper is a content gap for the admin to fix, not a
     section the student cannot open.

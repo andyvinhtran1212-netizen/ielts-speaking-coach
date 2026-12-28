@@ -473,7 +473,7 @@ def test_correction_event_fails_closed_when_explanation_is_hidden(monkeypatch):
             event_name="correction_result_seen", payload={},
         )
     except svc.PolicyError as exc:
-        assert "admin" in str(exc)
+        assert str(exc) == "Lời giải của bài này đang tạm đóng."
     else:
         raise AssertionError("hidden explanation accepted a learner event")
 
