@@ -78,6 +78,8 @@ beforeEach(() => {
   signIn('A');
   const getWith = vi.fn((path: string) => {
     const who = auth.user?.id ?? '';
+    // Item 691: the bar's own read, counted apart from what the page asks for.
+    if (path === '/api/me/credits/summary') return Promise.resolve({ status: 'not_metered', remaining: null });
     calls.push(path);
     if (path === '/auth/me') {
       const answer = answers[who];

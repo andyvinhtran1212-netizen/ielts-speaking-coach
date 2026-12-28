@@ -218,5 +218,6 @@ export function normalizeSpeakingPerformancePayload(raw) {
     items,
     assignment_count: raw.assignment_count,
     kinds: Array.isArray(raw.kinds) ? raw.kinds.filter((k) => typeof k === 'string') : [],
+    stale: typeof raw.stale === 'boolean' ? raw.stale : false,
   };
 }

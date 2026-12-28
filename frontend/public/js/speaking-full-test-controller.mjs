@@ -134,6 +134,143 @@ export function createSpeakingRetryKeptReporter({
   };
 }
 
+export function resolveFullTestServerChain({
+  serverParts = null,
+  lookupFailed = false,
+  currentPart = null,
+  currentSessionId = null,
+  nowMs = Date.now(),
+} = {}) {
+  if (lookupFailed === true) {
+    return {
+      kind: 'lookup_failed',
+      sessionIds: [],
+      expiredPart: null,
+      reason: 'lookup_failed',
+    };
+  }
+  if (serverParts == null) {
+    return {
+      kind: 'none',
+      sessionIds: [],
+      expiredPart: null,
+      reason: null,
+    };
+  }
+  if (!Array.isArray(serverParts)) {
+    return {
+      kind: 'invalid_chain',
+      sessionIds: [],
+      expiredPart: null,
+      reason: 'invalid_payload',
+    };
+  }
+
+  const byPart = new Map();
+  let nonInProgress = false;
+  for (const raw of serverParts) {
+    const id = cleanId(raw?.id);
+    const partNum = Number(raw?.part);
+    const status = cleanId(raw?.status);
+    if (!id || !Number.isInteger(partNum) || partNum < 1 || partNum > 3) {
+      return {
+        kind: 'invalid_chain',
+        sessionIds: [],
+        expiredPart: null,
+        reason: 'invalid_part',
+      };
+    }
+    if (byPart.has(partNum)) {
+      return {
+        kind: 'invalid_chain',
+        sessionIds: [],
+        expiredPart: null,
+        reason: 'duplicate_part',
+      };
+    }
+    if (status && status !== 'in_progress') {
+      nonInProgress = true;
+    }
+    byPart.set(partNum, {
+      id,
+      part: partNum,
+      status,
+      resumeExpiresAt: raw?.resume_expires_at ?? null,
+    });
+  }
+
+  if (nonInProgress) {
+    const orderedIds = [];
+    for (const p of [1, 2, 3]) {
+      const entry = byPart.get(p);
+      if (entry) orderedIds.push(entry.id);
+    }
+    return {
+      kind: 'redirect_result',
+      sessionIds: orderedIds,
+      expiredPart: null,
+      reason: 'not_in_progress',
+    };
+  }
+
+  for (const p of [1, 2, 3]) {
+    const entry = byPart.get(p);
+    if (!entry) continue;
+    const rawExp = entry.resumeExpiresAt;
+    const expMs = (typeof rawExp === 'string' && rawExp.trim())
+      ? Date.parse(rawExp.trim())
+      : NaN;
+    if (!Number.isFinite(expMs) || expMs <= nowMs) {
+      return {
+        kind: 'expired',
+        sessionIds: [],
+        expiredPart: p,
+        reason: 'resume_expired',
+      };
+    }
+  }
+
+  const targetPart = Number(currentPart);
+  const currentId = cleanId(currentSessionId);
+  if (!Number.isInteger(targetPart) || targetPart < 1 || targetPart > 3 || !currentId) {
+    return {
+      kind: 'invalid_chain',
+      sessionIds: [],
+      expiredPart: null,
+      reason: 'invalid_current',
+    };
+  }
+
+  const sessionIds = [];
+  for (let p = 1; p <= targetPart; p += 1) {
+    const entry = byPart.get(p);
+    if (!entry) {
+      return {
+        kind: 'invalid_chain',
+        sessionIds: [],
+        expiredPart: null,
+        reason: 'missing_part',
+      };
+    }
+    sessionIds.push(entry.id);
+  }
+  if (byPart.get(targetPart).id !== currentId) {
+    return {
+      kind: 'invalid_chain',
+      sessionIds: [],
+      expiredPart: null,
+      reason: 'current_mismatch',
+    };
+  }
+
+  return {
+    kind: 'valid',
+    sessionIds,
+    expiredPart: null,
+    reason: null,
+  };
+}
+
 export class SpeakingFullTestController {
   constructor(environment = {}) {
     this.storage = Object.prototype.hasOwnProperty.call(environment, 'storage')
@@ -169,11 +306,19 @@ export class SpeakingFullTestController {
     this.disposed = false;
   }
 
+  resolveServerChain(options = {}) {
+    return resolveFullTestServerChain(options);
+  }
+
   restore({
     ownerId,
     currentSessionId,
+    currentPart = null,
     responses = [],
     responseLookupFailed = false,
+    serverParts = null,
+    serverPartsLookupFailed = false,
+    nowMs = Date.now(),
   } = {}) {
     const owner = cleanId(ownerId);
     const current = cleanId(currentSessionId);
@@ -201,10 +346,24 @@ export class SpeakingFullTestController {
     const legacyIds = owner && (!persisted || ownerMatches)
       ? uniqueIds(safeParse(this.#get(LEGACY_CHAIN_KEY)))
       : [];
-    const candidate = persistedIds.includes(current)
-      ? persistedIds
-      : (legacyIds.includes(current) ? legacyIds : [current]);
-    this.sessionIds = candidate.slice(0, candidate.indexOf(current) + 1);
+
+    const serverResolution = resolveFullTestServerChain({
+      serverParts,
+      lookupFailed: serverPartsLookupFailed,
+      currentPart,
+      currentSessionId: current,
+      nowMs,
+    });
+    if (serverResolution.kind === 'valid') {
+      // Server chain is canonical and overwrites any stale tab chain (including
+      // a chain left behind by a different Full Test attempt in the same tab).
+      this.sessionIds = serverResolution.sessionIds.slice();
+    } else {
+      const candidate = persistedIds.includes(current)
+        ? persistedIds
+        : (legacyIds.includes(current) ? legacyIds : [current]);
+      this.sessionIds = candidate.slice(0, candidate.indexOf(current) + 1);
+    }
 
     this.confirmed.clear();
     if (ownerMatches && persisted.confirmed && typeof persisted.confirmed === 'object') {

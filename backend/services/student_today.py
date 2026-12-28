@@ -179,7 +179,7 @@ def build_assigned(rows: List[Dict[str, Any]], now: datetime) -> Dict[str, Any]:
 
 _RESUME_SOURCES = (
     # (kind, table, extra columns)
-    ("speaking", "sessions", "part, mode"),
+    ("speaking", "sessions", "part, mode, full_test_attempt_id"),
     ("reading", "reading_test_attempts", "test_id, class_assignment_item_id"),
     ("listening", "listening_test_attempts", "test_id, class_assignment_item_id, scoring_policy"),
     ("dictation", "dictation_attempts", "test_id, section_num, class_assignment_item_id"),
@@ -200,29 +200,12 @@ def _titles(sb, table: str, ids: List[str]) -> Dict[str, str]:
     return {str(r["id"]): r.get("title") or "" for r in rows}
 
 
-def _reading_codes(sb, ids: List[str]) -> Dict[str, str]:
-    if not ids:
-        return {}
-    rows = sb.table("reading_tests").select("id, test_id").in_("id", ids).execute().data or []
-    return {str(r["id"]): str(r["test_id"]) for r in rows if r.get("test_id")}
-
-
 # Programmes whose forms run on /listening/programmes/form/<id>: the ones the
 # Listening library lists (`_PROGRAMME_COPY`, routers/listening/student_fulltest.py;
 # a test keeps the two equal).
 _FORM_PROGRAMMES = frozenset({
     "general-listening-practice", "ielts-listening-practice", "ielts-80-days-listening",
 })
-
-
-def _listening_titles_and_forms(sb, ids: List[str]) -> Tuple[Dict[str, str], frozenset]:
-    """Titles, plus which of these tests are programme forms, in one read."""
-    if not ids:
-        return {}, frozenset()
-    rows = (sb.table("listening_tests").select("id, title, programme_id").in_("id", ids)
-            .execute()).data or []
-    return ({str(r["id"]): r.get("title") or "" for r in rows},
-            frozenset(str(r["id"]) for r in rows if r.get("programme_id") in _FORM_PROGRAMMES))
 
 
 def _listening_resume_href(row: Dict[str, Any], test_id: str, scope: Dict[str, str],
@@ -234,6 +217,27 @@ def _listening_resume_href(row: Dict[str, Any], test_id: str, scope: Dict[str, s
     if row.get("scoring_policy") == "report_only" and not scope and test_id in form_ids:
         return f"/listening/programmes/form/{test_id}"
     return _launch("listening_test", id=test_id, **scope)
+
+
+def _load_resume_tests(sb, kind: str, ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    """Fetch title, status and resume metadata in a single table read per kind.
+
+    Errors propagate so callers mark ``resume`` degraded instead of pretending
+    there are no in-progress attempts (Mục 710 · D-839).
+    """
+    if not ids:
+        return {}
+    if kind == "reading":
+        table = "reading_tests"
+        cols = "id, title, test_id, status, time_limit_minutes"
+    elif kind == "listening":
+        table = "listening_tests"
+        cols = "id, title, programme_id, status"
+    else:
+        table = "listening_tests"
+        cols = "id, title, status"
+    rows = sb.table(table).select(cols).in_("id", ids).execute().data or []
+    return {str(r["id"]): r for r in rows if r.get("id")}
 
 
 def _student_ids(sb, user_id: str) -> List[str]:
@@ -275,8 +279,116 @@ def _writing_draft(sb, user_id: str) -> Optional[Tuple[Optional[datetime], Dict[
                      "updated_at": _iso(updated) if updated else None}
 
 
+def full_test_resume_groups(
+    sb,
+    user_id: str,
+    attempt_ids: List[str],
+    now: datetime,
+) -> Dict[str, Optional[Dict[str, Any]]]:
+    """Check every Part (without status/expiry filters) for Full Test resume groups.
+
+    Returns ``{attempt_id: {"latest_row": ..., "latest_part": N, "earliest_expires_at": iso}}``
+    only when every Part row is ``in_progress``, contiguous from Part 1..N with no
+    duplicates, and has a valid ``resume_expires_at`` strictly greater than ``now``.
+    Otherwise maps that ``attempt_id`` to ``None``.
+    """
+    unique_attempts = sorted({str(a) for a in attempt_ids if a})
+    if not unique_attempts:
+        return {}
+    rows = (
+        sb.table("sessions")
+        .select("id, full_test_attempt_id, part, status, resume_expires_at, started_at")
+        .eq("user_id", user_id)
+        .eq("mode", "test_full")
+        .in_("full_test_attempt_id", unique_attempts)
+        .execute()
+    ).data or []
+
+    by_attempt: Dict[str, List[Dict[str, Any]]] = {aid: [] for aid in unique_attempts}
+    for row in rows:
+        aid = str(row.get("full_test_attempt_id") or "")
+        if aid in by_attempt and row.get("id"):
+            by_attempt[aid].append(row)
+
+    out: Dict[str, Optional[Dict[str, Any]]] = {}
+    now_utc = now.astimezone(timezone.utc) if now.tzinfo else now.replace(tzinfo=timezone.utc)
+    for aid, part_rows in by_attempt.items():
+        if not part_rows:
+            out[aid] = None
+            continue
+        valid = True
+        earliest_exp: Optional[datetime] = None
+        seen_parts: Dict[int, Dict[str, Any]] = {}
+        for pr in part_rows:
+            if pr.get("status") != "in_progress":
+                valid = False
+                break
+            part_num = pr.get("part")
+            if not isinstance(part_num, int) or part_num not in (1, 2, 3) or part_num in seen_parts:
+                valid = False
+                break
+            exp_dt = _parse_ts(pr.get("resume_expires_at"))
+            if exp_dt is None or exp_dt <= now_utc:
+                valid = False
+                break
+            if earliest_exp is None or exp_dt < earliest_exp:
+                earliest_exp = exp_dt
+            seen_parts[part_num] = pr
+        if not valid or not seen_parts or earliest_exp is None:
+            out[aid] = None
+            continue
+        max_part = max(seen_parts.keys())
+        if set(seen_parts.keys()) != set(range(1, max_part + 1)):
+            out[aid] = None
+            continue
+        latest_row = seen_parts[max_part]
+        out[aid] = {
+            "latest_row": latest_row,
+            "latest_part": max_part,
+            "earliest_expires_at": _iso(earliest_exp),
+        }
+    return out
+
+
+def _group_speaking_resume_rows(
+    sb,
+    user_id: str,
+    rows: List[Dict[str, Any]],
+    now: datetime,
+) -> List[Tuple[str, Dict[str, Any]]]:
+    """Collapse active Full Test Parts sharing ``full_test_attempt_id`` into 1 row.
+
+    Legacy sessions without ``full_test_attempt_id`` keep their individual rows.
+    """
+    attempt_ids = sorted({
+        str(r["full_test_attempt_id"])
+        for r in rows
+        if r.get("mode") == "test_full" and r.get("full_test_attempt_id")
+    })
+    groups = full_test_resume_groups(sb, user_id, attempt_ids, now) if attempt_ids else {}
+    emitted_attempts = set()
+    entries: List[Tuple[str, Dict[str, Any]]] = []
+    for r in rows:
+        if r.get("mode") == "test_full" and r.get("full_test_attempt_id"):
+            aid = str(r["full_test_attempt_id"])
+            if aid in emitted_attempts:
+                continue
+            emitted_attempts.add(aid)
+            group = groups.get(aid)
+            if not group:
+                continue
+            latest_row = dict(group["latest_row"])
+            latest_row["resume_expires_at"] = group["earliest_expires_at"]
+            entries.append((f"Speaking Full Test, đang ở Part {group['latest_part']}", latest_row))
+            continue
+        part = r.get("part")
+        title = f"Speaking Part {part}" if part else "Speaking"
+        entries.append((title, r))
+    return entries
+
+
 def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
-    from services.reading_deadline import drop_expired_reading
+    from services.reading_deadline import keep_published_attempts, submit_deadline_passed
 
     items: List[Dict[str, Any]] = []
     for kind, table, extra in _RESUME_SOURCES:
@@ -289,31 +401,42 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
         )
         if table in _RESUME_HAS_SITTING_ID:
             q = q.is_("sitting_id", "null")
-        # Fetch extra Reading candidates before dropping past-deadline attempts so
-        # newer expired rows do not crowd out an older still-open attempt (#433).
-        fetch_limit = RESUME_LIMIT * 3 if kind == "reading" else RESUME_LIMIT
+        # Fetch extra candidates before dropping expired or unpublished attempts (#433, 710)
+        # or collapsing multi-part Full Test Speaking attempts (mục 843) so
+        # multiple Parts / unusable rows never crowd out another resumable session.
+        fetch_limit = RESUME_LIMIT * 3
         rows = (
             q.order("started_at", desc=True)
             .limit(fetch_limit)
             .execute()
         ).data or []
-        if kind == "reading":
-            rows = drop_expired_reading(sb, rows, now)
         if kind == "speaking":
-            for r in rows:
-                part = r.get("part")
-                title = f"Speaking Part {part}" if part else "Speaking"
+            for title, r in _group_speaking_resume_rows(sb, user_id, rows, now):
                 items.append(_resume_item(kind, title, r,
                                           _launch("speaking", session_id=str(r["id"]))))
             continue
-        tests_table = "reading_tests" if kind == "reading" else "listening_tests"
         test_ids = sorted({str(r["test_id"]) for r in rows if r.get("test_id")})
-        titles, form_ids = (_listening_titles_and_forms(sb, test_ids) if kind == "listening"
-                            else (_titles(sb, tests_table, test_ids), frozenset()))
+        tests_by_id = _load_resume_tests(sb, kind, test_ids)
+        rows = keep_published_attempts(rows, tests_by_id)
+        if kind == "reading":
+            rows = [
+                r for r in rows
+                if not submit_deadline_passed(
+                    r, tests_by_id.get(str(r.get("test_id") or "")) or {}, now=now,
+                )
+            ]
+        titles = {tid: t.get("title") or "" for tid, t in tests_by_id.items()}
+        form_ids = (
+            frozenset(tid for tid, t in tests_by_id.items() if t.get("programme_id") in _FORM_PROGRAMMES)
+            if kind == "listening" else frozenset()
+        )
         # reading_test_attempts.test_id is the reading_tests row UUID, but the
         # reading player resolves ?test_id= against reading_tests.test_id (the
         # public code, mig 086), as class_student's start route does.
-        codes = _reading_codes(sb, test_ids) if kind == "reading" else {}
+        codes = (
+            {tid: str(t["test_id"]) for tid, t in tests_by_id.items() if t.get("test_id")}
+            if kind == "reading" else {}
+        )
         for r in rows:
             test_id = str(r.get("test_id") or "")
             if not test_id:
@@ -391,6 +514,149 @@ def _cursor(sb, user_id: str) -> Tuple[Optional[datetime], str]:
     return _parse_ts(rows[0].get("today_seen_at")), rows[0].get("today_seen_key") or ""
 
 
+_EPOCH_UTC = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def _speaking_result_item(session_row: Dict[str, Any], ts: datetime, *, title: str, href: str) -> Dict[str, Any]:
+    key = f"speaking:{session_row['id']}"
+    return {
+        "kind": "speaking",
+        "title": title,
+        "returned_at": _iso(ts),
+        "key": key,
+        "href": href,
+    }
+
+
+def _group_speaking_new_results(
+    sb,
+    user_id: str,
+    sessions: List[Dict[str, Any]],
+) -> List[Tuple[datetime, str, Dict[str, Any]]]:
+    """Group Speaking Full Test sessions into one result row (mục 738 · D-885).
+
+    Reusable by future "seen results stay 3 days" logic:
+    - Single / ``test_part`` / legacy sessions without ``full_test_attempt_id`` stay unchanged.
+    - ``mode == 'test_full'`` with ``full_test_attempt_id`` triggers ONE sibling query
+      across ALL statuses for ``user_id`` (errors propagate -> block becomes ``degraded``).
+    - Complete 3-part chain (Parts 1, 2, 3 all ``completed`` with non-null ``overall_band``):
+      even a Part with null ``completed_at`` counts as completed and sorts BEFORE timed
+      Parts when choosing the latest Part by ``(ts is not None, ts, id)``.
+      If the 3-part link is confirmed via ``resolve_complete_full_test_p1_map``, emit ONE
+      row titled ``"Speaking Full Test"`` with the latest Part's timestamp/key and the
+      Part 1 full-test result link. If all 3 Parts lack timestamps, emit nothing.
+      If the link cannot be confirmed (missing questions or lookup failure), fall back to
+      the individual rows from ``sessions``.
+    - Incomplete or failed chain: emit no row for that attempt.
+    """
+    full_test_attempts = sorted({
+        str(s["full_test_attempt_id"])
+        for s in sessions
+        if s.get("mode") == "test_full" and s.get("full_test_attempt_id")
+    })
+    if not full_test_attempts:
+        out: List[Tuple[datetime, str, Dict[str, Any]]] = []
+        for s in sessions:
+            ts = _parse_ts(s.get("completed_at"))
+            if ts is None:
+                continue
+            part = s.get("part")
+            key = f"speaking:{s['id']}"
+            title = f"Speaking Part {part}" if part else "Speaking"
+            href = f"/result?{urlencode({'id': str(s['id'])})}"
+            out.append((ts, key, _speaking_result_item(s, ts, title=title, href=href)))
+        return out
+
+    from services.speaking_session_links import (
+        resolve_complete_full_test_p1_map,
+        resolve_speaking_completed_target,
+    )
+
+    # Deliberately un-caught: sibling lookup failure must mark new_results degraded.
+    siblings = (
+        sb.table("sessions")
+        .select("id, part, status, mode, overall_band, completed_at, sitting_id, full_test_attempt_id")
+        .eq("user_id", user_id)
+        .in_("full_test_attempt_id", full_test_attempts)
+        .execute()
+    ).data or []
+    siblings_by_attempt: Dict[str, List[Dict[str, Any]]] = {att: [] for att in full_test_attempts}
+    for sib in siblings:
+        att = sib.get("full_test_attempt_id")
+        if att is not None and str(att) in siblings_by_attempt:
+            siblings_by_attempt[str(att)].append(dict(sib))
+
+    complete_by_attempt: Dict[str, List[Dict[str, Any]]] = {}
+    complete_rows_flat: List[Dict[str, Any]] = []
+    for att in full_test_attempts:
+        sibs = siblings_by_attempt.get(att) or []
+        parts = {s.get("part") for s in sibs}
+        if (
+            len(sibs) == 3
+            and parts == {1, 2, 3}
+            and all(
+                s.get("mode") == "test_full"
+                and s.get("status") == "completed"
+                and s.get("overall_band") is not None
+                for s in sibs
+            )
+        ):
+            complete_by_attempt[att] = sibs
+            complete_rows_flat.extend(sibs)
+
+    p1_map = (
+        resolve_complete_full_test_p1_map(sb, user_id, complete_rows_flat)
+        if complete_rows_flat
+        else {}
+    )
+
+    out = []
+    emitted_attempts: set[str] = set()
+    for s in sessions:
+        if s.get("mode") == "test_full" and s.get("full_test_attempt_id"):
+            att = str(s["full_test_attempt_id"])
+            if att not in complete_by_attempt:
+                # Rule 3: incomplete or failed full-test chain emits nothing.
+                continue
+            if att in p1_map:
+                if att in emitted_attempts:
+                    continue
+                emitted_attempts.add(att)
+                sibs = complete_by_attempt[att]
+                # Empty completed_at counts as finished and sorts BEFORE timed Parts.
+                newest_row = max(
+                    sibs,
+                    key=lambda r: (
+                        _parse_ts(r.get("completed_at")) is not None,
+                        _parse_ts(r.get("completed_at")) or _EPOCH_UTC,
+                        str(r.get("id") or ""),
+                    ),
+                )
+                newest_ts = _parse_ts(newest_row.get("completed_at"))
+                if newest_ts is None:
+                    # All three Parts lack timestamps: emit nothing without error.
+                    continue
+                _p1_id, href = resolve_speaking_completed_target(newest_row, p1_map)
+                key = f"speaking:{newest_row['id']}"
+                out.append((
+                    newest_ts,
+                    key,
+                    _speaking_result_item(newest_row, newest_ts, title="Speaking Full Test", href=href),
+                ))
+                continue
+            # Rule 4: link could not be verified -> fall back to individual rows.
+
+        ts = _parse_ts(s.get("completed_at"))
+        if ts is None:
+            continue
+        key = f"speaking:{s['id']}"
+        part = s.get("part")
+        title = f"Speaking Part {part}" if part else "Speaking"
+        href = f"/result?{urlencode({'id': str(s['id'])})}"
+        out.append((ts, key, _speaking_result_item(s, ts, title=title, href=href)))
+    return out
+
+
 def _seen_window_floor(now: datetime) -> datetime:
     """00:00 Vietnam time two calendar days before ``now`` (today + 2 prior days)."""
     start_day = now.astimezone(VN_TZ).date() - timedelta(days=2)
@@ -417,7 +683,7 @@ def _fetch_writing_results(
     def _run(extra: str, flt) -> list:
         query = apply_committed_essay_filter(
             sb.table("writing_essays")
-            .select(f"id, task_type, delivered_at{extra}")
+            .select(f"id, task_type, delivered_at, is_flagged{extra}")
             .in_("student_id", student_ids)
             .eq("status", "delivered")
             .is_("deleted_at", "null")  # soft-deleted: its result page is a 404
@@ -432,7 +698,8 @@ def _fetch_writing_results(
     out: List[Tuple[datetime, str, Dict[str, Any]]] = []
     for e in filter_committed_essays(run_committed_essay_filtered(_run)):
         ts = _parse_ts(e.get("delivered_at"))
-        if ts is None:
+        # A flagged hand-in is stored `delivered` but nobody graded it.
+        if ts is None or e.get("is_flagged"):
             continue
         key = f"writing:{e['id']}"
         out.append((ts, key, {
@@ -456,7 +723,7 @@ def _fetch_speaking_results(
 ) -> List[Tuple[datetime, str, Dict[str, Any]]]:
     query = (
         sb.table("sessions")
-        .select("id, part, completed_at, overall_band")
+        .select("id, part, completed_at, overall_band, mode, full_test_attempt_id")
         .eq("user_id", user_id)
         .eq("status", "completed")
         .not_.is_("overall_band", "null")
@@ -466,21 +733,7 @@ def _fetch_speaking_results(
     if upper is not None:
         query = query.lte("completed_at", _iso(upper))
     rows = query.order("completed_at", desc=desc).limit(limit).execute().data or []
-    out: List[Tuple[datetime, str, Dict[str, Any]]] = []
-    for s in rows:
-        ts = _parse_ts(s.get("completed_at"))
-        if ts is None:
-            continue
-        key = f"speaking:{s['id']}"
-        part = s.get("part")
-        out.append((ts, key, {
-            "kind": "speaking",
-            "title": f"Speaking Part {part}" if part else "Speaking",
-            "returned_at": _iso(ts),
-            "key": key,
-            "href": f"/result?{urlencode({'id': str(s['id'])})}",
-        }))
-    return out
+    return _group_speaking_new_results(sb, user_id, rows)
 
 
 def _dedupe_candidates(
@@ -540,7 +793,18 @@ def build_new_results(sb, user_id: str, now: datetime) -> Dict[str, Any]:
     ] + [
         {**c[2], "seen": True} for c in seen_shown
     ]
+    if items and _results_window_closed(user_id, now):
+        return {"new_results": [], "new_results_cursor": None}
     return {"new_results": items, "new_results_cursor": cursor}
+
+
+def _results_window_closed(user_id: str, now: datetime) -> bool:
+    """True once the learner's graded work is closed to them (FR-048): the
+    result page answers 410 then, so no link may lead there. A window that
+    cannot be read keeps the results (``content_window`` degrades to open)."""
+    from services import retention_policy
+
+    return retention_policy.window_closed(retention_policy.content_window(user_id, now), now)
 
 
 def validate_seen(seen_until: datetime, seen_key: str, now: datetime) -> Optional[str]:
