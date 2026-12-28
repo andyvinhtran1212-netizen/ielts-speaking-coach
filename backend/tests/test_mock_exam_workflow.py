@@ -6410,23 +6410,35 @@ _WORK_SAMPLE = {
 }
 
 
-@pytest.mark.parametrize("col", list(_WORK_SAMPLE))
-def test_any_single_trace_of_work_blocks_retirement(fake_db, svc, col):
-    """Table-driven ON PURPOSE. The first version of this guard keyed on
-    `{section}_started_at` alone — and start_section() is RETAKE-ONLY, so a
-    SEQUENTIAL student's sitting stays `registered` with every one of those
-    columns null while they work. A student with a bound attempt and 30 answers
-    matched "no work" and was voided (Codex adversarial review, 2026-07-26).
+_REAL_WORK_SAMPLE = {
+    k: v for k, v in _WORK_SAMPLE.items()
+    if k not in ("listening_submitted_at", "reading_submitted_at", "writing_submitted_at")
+}
 
-    The original test set listening_started_at — a column sequential never
-    writes — so it passed for the wrong reason. One case per column so an
-    omission is a red test, not a lost paper."""
+
+@pytest.mark.parametrize("col", list(_REAL_WORK_SAMPLE))
+def test_any_single_trace_of_work_blocks_retirement(fake_db, svc, col):
+    """Table-driven ON PURPOSE. Every real-work column blocks retirement
+    (Mục 1274 · D-1670 moved bare partial *_submitted_at stamps at done into
+    the narrow late-open-at-done void path)."""
     old, u, sit = _finished_exam_with_empty_sitting(fake_db, svc)
-    fake_db.table("mock_exam_sittings").update({col: _WORK_SAMPLE[col]}).eq(
+    fake_db.table("mock_exam_sittings").update({col: _REAL_WORK_SAMPLE[col]}).eq(
         "id", sit["id"]).execute()
 
     assert svc.retire_abandoned_sittings()["retired"] == 0, f"{col} was ignored"
     assert svc.get_sitting(sit["id"])["status"] == "registered"
+
+
+@pytest.mark.parametrize("col", ["listening_submitted_at", "reading_submitted_at", "writing_submitted_at"])
+def test_partial_submitted_stamps_without_real_work_retire_at_done(fake_db, svc, col):
+    """Mục 1274 (D-1670): a single submitted stamp with zero real work and at
+    least one section still missing at active_section='done' is voided."""
+    old, u, sit = _finished_exam_with_empty_sitting(fake_db, svc)
+    fake_db.table("mock_exam_sittings").update({col: _WORK_SAMPLE[col]}).eq(
+        "id", sit["id"]).execute()
+
+    assert svc.retire_abandoned_sittings()["retired"] == 1
+    assert svc.get_sitting(sit["id"])["status"] == "void"
 
 
 def test_the_check_and_the_write_agree_on_what_work_is(fake_db, svc):
