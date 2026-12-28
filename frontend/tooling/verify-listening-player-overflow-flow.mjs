@@ -454,6 +454,9 @@ for (const examRoom of [false, true]) for (const viewport of VIEWPORTS) {
       await page.waitForFunction((w) => document.documentElement.clientWidth === w, viewport.width).catch(bootFailure);
       if (mode.name === 'student') {
         await page.getByRole('status').filter({ hasText: /768 pixels/i }).waitFor().catch(bootFailure);
+      } else if (examRoom) {
+        // The page is narrow before the room has redrawn for it: measure the phone layout, not the last desktop frame.
+        await page.locator('button[aria-label="Next question"]').first().waitFor().catch(bootFailure);
       }
     }
     const room = examRoom ? ' exam room' : '';
