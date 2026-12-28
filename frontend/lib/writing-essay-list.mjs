@@ -28,7 +28,7 @@ function bandText(value) {
   return Number.isFinite(band) ? `Band ${band.toFixed(1)}` : null;
 }
 
-function dateText(iso) {
+export function dateText(iso) {
   const date = new Date(iso || NaN);
   return Number.isNaN(date.getTime())
     ? null

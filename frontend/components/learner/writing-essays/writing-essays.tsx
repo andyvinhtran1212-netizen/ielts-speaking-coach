@@ -29,6 +29,7 @@ import { av2FontClass } from '@/styles/av2/fonts';
 
 import { downloadEssay } from './download-essay';
 import { RetainedDrafts } from './retained-drafts';
+import { UnfinishedDrafts } from './unfinished-drafts';
 import { useWritingEssays, type Reconciled, type WritingAssignment } from './use-writing-essays';
 import styles from './writing-essays.module.css';
 
@@ -92,6 +93,7 @@ function WritingEssaysPage({ accountId }: { accountId: string }) {
             {reconciled && assignments ? (
               <RetainedDrafts accountId={accountId} assignments={assignments} onEmptied={focusHeading} />
             ) : null}
+            <UnfinishedDrafts onEmptied={focusHeading} />
             {phase.kind === 'loading' ? <PageState kind="loading" title="Đang tải bài viết của bạn" /> : null}
             {phase.kind === 'unassigned' ? <UnassignedProfile /> : null}
             {phase.kind === 'error' ? (

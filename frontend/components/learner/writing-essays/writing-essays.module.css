@@ -103,6 +103,7 @@
 }
 .page .draftsTitle { margin: 0; font-size: var(--av2-fs-20); color: var(--av2-ink); }
 .page .draftsHint { margin: var(--av2-space-2) 0 0; color: var(--av2-ink); }
+.draftsGroup + .draftsGroup { margin-top: var(--av2-space-9); }
 .draft { margin-top: var(--av2-space-7); }
 .draftLabel { display: block; margin: 0 0 var(--av2-space-3); font-size: var(--av2-fs-15); font-weight: var(--av2-fw-strong); color: var(--av2-ink); }
 .draftText {

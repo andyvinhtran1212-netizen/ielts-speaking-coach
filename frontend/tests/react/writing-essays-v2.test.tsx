@@ -20,6 +20,7 @@ import { keepLocalDraft, readLocalDraft } from '@/lib/writing-local-draft.mjs';
 const ME = 'learner-1';
 const ESSAYS = '/api/writing/my-essays';
 const ASSIGNMENTS = '/api/writing/my-assignments';
+const DRAFTS = '/api/writing/self-practice/unfinished-drafts';
 const REQUEST = '11111111-1111-4111-8111-111111111111';
 
 const essay = (id: string, over: Record<string, unknown> = {}) => ({
@@ -45,6 +46,7 @@ function open(essays: unknown, { assignments = [] as unknown, search = '?tab=ess
   answers = {
     [ESSAYS]: Array.isArray(essays) ? { essays } : essays,
     [ASSIGNMENTS]: Array.isArray(assignments) ? { assignments } : assignments,
+    [DRAFTS]: { drafts: [] },
     ...(answers ?? {}),
   };
   return render(<WritingEssays accountId={ME} />);

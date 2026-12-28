@@ -59,7 +59,8 @@ export function RetainedDrafts({ accountId, assignments, onEmptied }: {
   );
 }
 
-function DraftCopy({ title, text, onDiscard }: { title: string; text: string; onDiscard: () => void }) {
+/** One text to copy out. Without `onDiscard` it lives on the server and cannot be dropped here. */
+export function DraftCopy({ title, text, onDiscard }: { title: string; text: string; onDiscard?: () => void }) {
   const id = useId();
   const area = useRef<HTMLTextAreaElement>(null);
   const [status, setStatus] = useState('');
@@ -79,7 +80,7 @@ function DraftCopy({ title, text, onDiscard }: { title: string; text: string; on
       <textarea ref={area} id={id} readOnly rows={6} value={text} className={styles.draftText} />
       <div className={styles.draftActions}>
         <Button variant="secondary" onClick={() => { void copy(); }}>Sao chép</Button>
-        <Button variant="text" onClick={onDiscard}>Đã sao chép, bỏ bản này</Button>
+        {onDiscard ? <Button variant="text" onClick={onDiscard}>Đã sao chép, bỏ bản này</Button> : null}
         <span role="status" className={styles.draftStatus}>{status}</span>
       </div>
     </div>

@@ -34,3 +34,5 @@ export function essayFilter(search: string | null | undefined): EssayFilter;
 export function withEssayFilter(search: string | null | undefined, filter: EssayFilter): string;
 export function filterEssays(essays: readonly WritingEssay[], filter: EssayFilter): WritingEssay[];
 export function essayRow(essay: WritingEssay): EssayRow;
+/** `dd/mm/yyyy` in the device's time zone, null when it is not a date. */
+export function dateText(iso: string | null | undefined): string | null;
