@@ -195,6 +195,26 @@ def test_early_renewal_uses_starts_at_and_ignores_submissions_before_new_term(cl
     assert rc["first_submission_status"] == "none"
 
 
+def test_renewal_after_an_end_of_day_term_counts_from_the_next_day(client, monkeypatch):
+    # Migration 518 ends a term at 23:59:59.999999 VN and the renewal starts at
+    # that instant; the learner's letter says the new term starts on 20/01.
+    ent = {
+        "id": ENT_ID,
+        "status": "active",
+        "starts_at": "2026-01-19T16:59:59.999999+00:00",
+        "expires_at": _ts(2026, 4, 19, 23, 59, 59),
+        "renews_entitlement_id": PREV_ENT_ID,
+        "revoked_at": None,
+        "revoke_reason": None,
+    }
+    for now_iso, past in ((_ts(2026, 1, 27, 12, 0), False), (_ts(2026, 1, 28, 0, 1), True)):
+        _make_world(monkeypatch, confirmed_at=_ts(2026, 1, 10, 10, 0), entitlement=ent, now_iso=now_iso)
+        rc = client.get(f"/admin/enrollment-orders/{OID}", headers=AUTH).json()["refund_check"]
+        assert rc["anchor_vn_date"] == "2026-01-20"
+        assert rc["deadline_vn_date"] == "2026-01-27"
+        assert rc["past_deadline"] is past
+
+
 def test_late_renewal_uses_confirmed_at(client, monkeypatch):
     confirmed = _ts(2026, 1, 20, 10, 0)
     starts = _ts(2026, 1, 20, 10, 0)

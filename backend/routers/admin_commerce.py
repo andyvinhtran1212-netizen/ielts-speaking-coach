@@ -1175,7 +1175,11 @@ def fetch_refund_check(order: dict, *, now: Optional[datetime] = None) -> dict:
             anchor_source = "entitlement_starts_at"
             renewal_starts_later = True
 
-    anchor_vn_day = anchor_dt.astimezone(VN_TZ).date() if anchor_dt is not None else None
+    # A renewal starts where the previous term ends, 23:59:59.999999 VN since
+    # migration 518, so its first day is the next one. Same one-second shift as
+    # the confirmation letter (learner_email._format_renewal_start).
+    day_shift = timedelta(seconds=1) if renewal_starts_later else timedelta(0)
+    anchor_vn_day = (anchor_dt + day_shift).astimezone(VN_TZ).date() if anchor_dt is not None else None
     deadline_vn_day = (anchor_vn_day + timedelta(days=7)) if anchor_vn_day is not None else None
     deadline_dt = (
         datetime.combine(deadline_vn_day, time(23, 59, 59, 999999), VN_TZ).astimezone(timezone.utc)

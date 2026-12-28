@@ -795,3 +795,29 @@ test('1266: buildRefundCheckView formats every Điều 4.1 state without conclud
   assert.deepEqual(brokenView?.sourceWarnings, ['Speaking: chưa đọc được']);
   assert.equal(brokenView?.courseWritingLine, 'Bài viết trong khoá: chưa đọc được');
 });
+
+test('1266: a submission date is not called the first one while an earlier one may exist', () => {
+  const ok = (first_at = null) => ({ status: 'ok', count: first_at ? 1 : 0, first_at, error: null });
+  const error = { status: 'error', count: null, first_at: null, error: 'chưa đọc được' };
+  const view = (sources) => buildRefundCheckView({
+    status: 'confirmed',
+    order_code: 'AVER-7K2QXM',
+    refund_check: {
+      first_submission_status: 'found',
+      first_submission_at: '2026-01-14T08:00:00Z',
+      first_submission_source: 'writing',
+      writing: ok('2026-01-14T08:00:00Z'), speaking: ok(), ai_usage_logs: ok(),
+      ...sources,
+    },
+  });
+  const first = 'Bài đầu tiên nộp để chấm: 14/01/2026 15:00:00 (Writing)';
+  const unsure = 'Bài sớm nhất đọc được: 14/01/2026 15:00:00 (Writing). Có thể có bài sớm hơn, cần xem tay.';
+
+  assert.equal(view({}).firstSubmissionLine, first);
+  assert.equal(view({ ai_usage_logs: ok('2026-01-14T07:58:00Z') }).firstSubmissionLine, first);
+  assert.equal(view({ speaking: error }).firstSubmissionLine, unsure);
+  assert.equal(view({ ai_usage_logs: error }).firstSubmissionLine, unsure);
+  const older = view({ ai_usage_logs: ok('2026-01-12T08:00:00Z') });
+  assert.equal(older.firstSubmissionLine, unsure);
+  assert.match(older.manualReviewDetail ?? '', /12\/01\/2026 15:00:00/);
+});

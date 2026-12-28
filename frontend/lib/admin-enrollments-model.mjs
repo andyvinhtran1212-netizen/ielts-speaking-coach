@@ -871,6 +871,14 @@ export function buildRefundCheckView(detail, now = new Date()) {
       ? `Kỳ mới bắt đầu ngày ${anchorDmy}, 7 ngày tính từ ngày đó. Bài nộp trước ngày này không tính.`
       : null;
 
+  // The date found is only the first one when every source was read and the AI
+  // log has nothing clearly older (re-recording an old answer keeps its date).
+  // A Speaking answer is saved after it is graded, hence the ten minutes.
+  const aiLogIsOlder =
+    Date.parse(rc.ai_usage_logs?.first_at ?? '') < Date.parse(rc.first_submission_at ?? '') - 10 * 60_000;
+  const mayHaveEarlier =
+    aiLogIsOlder || [rc.writing, rc.speaking, rc.ai_usage_logs].some((source) => source?.status === 'error');
+
   let firstSubmissionLine;
   if (rc.first_submission_status === 'found' && rc.first_submission_at) {
     const srcLabel =
@@ -879,7 +887,10 @@ export function buildRefundCheckView(detail, now = new Date()) {
         : rc.first_submission_source === 'speaking'
           ? ' (Speaking)'
           : '';
-    firstSubmissionLine = `Bài đầu tiên nộp để chấm: ${formatVietnamDateTime(rc.first_submission_at)}${srcLabel}`;
+    const shownAt = `${formatVietnamDateTime(rc.first_submission_at)}${srcLabel}`;
+    firstSubmissionLine = mayHaveEarlier
+      ? `Bài sớm nhất đọc được: ${shownAt}. Có thể có bài sớm hơn, cần xem tay.`
+      : `Bài đầu tiên nộp để chấm: ${shownAt}`;
   } else if (rc.first_submission_status === 'needs_manual_review') {
     firstSubmissionLine = 'Bài đầu tiên nộp để chấm: cần xem tay';
   } else if (rc.first_submission_status === 'none') {
@@ -889,7 +900,7 @@ export function buildRefundCheckView(detail, now = new Date()) {
   }
 
   const manualReviewDetail =
-    rc.first_submission_status === 'needs_manual_review' && rc.ai_usage_logs?.first_at
+    (rc.first_submission_status === 'needs_manual_review' || aiLogIsOlder) && rc.ai_usage_logs?.first_at
       ? `Nhật ký chấm AI ghi nhận lượt chấm sau mốc từ ${formatVietnamDateTime(rc.ai_usage_logs.first_at)} (câu cũ có thể đã được thu lại nên cần xem tay).`
       : null;
 
