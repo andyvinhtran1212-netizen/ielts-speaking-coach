@@ -388,7 +388,7 @@ def _two_student_ledger_db():
         ],
         "course_writing_submissions": [
             {"id": f"essay-{student}", "class_assignment_item_id": f"course-{student}",
-             "graded_at": finished, "total": 8, "clean": True}
+             "graded_at": finished, "total": 8, "clean": 8}
             for student in students
         ],
         "quiz_questions": [{"id": "prompt", "bank_id": "bank", "qid": "prompt", "type": "writing"}],
@@ -417,14 +417,17 @@ def test_assigned_reconciles_only_the_callers_reading_and_course_ledgers():
     assert replay == out
     assert db.writes == [
         ("class_assignment_items", "reading-s1"),
+        # Writing-only: the verdict first, then the hand-in receipt (1170).
+        ("class_assignment_items", "course-s1"),
         ("class_assignment_items", "course-s1"),
     ]
 
     # Teacher-style batch calls still repair the other learner's pending items.
     assert class_student.reconcile_test_attempts(db, db.tables["class_assignments"]) == 1
     assert class_student.reconcile_course_items(db, ["course"]) == 1
-    assert db.writes[-2:] == [
+    assert db.writes[-3:] == [
         ("class_assignment_items", "reading-s2"),
+        ("class_assignment_items", "course-s2"),
         ("class_assignment_items", "course-s2"),
     ]
 

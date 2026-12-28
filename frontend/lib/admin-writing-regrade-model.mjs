@@ -55,6 +55,7 @@ export function normalizeRegradeRequest(raw) {
     taskType,
     essayPrompt: optionalString(row.essay_prompt),
     essayStatus: optionalString(row.essay_status),
+    essayDeliveredAt: validDate(row.essay_delivered_at),
     essayBand: band,
     adminResponse: optionalString(row.admin_response),
     createdAt: validDate(row.created_at),
@@ -144,6 +145,14 @@ export function regradeMatches(row, filters) {
   if (rawQuery && stringOf(row.studentCode).toLocaleLowerCase('vi').includes(rawQuery)) return true;
   return foldVietnamese(`${row.studentName} ${row.studentCode || ''} ${row.cohortName || ''} ${row.essayPrompt || ''} ${row.reason}`)
     .includes(query);
+}
+
+export function canManualFulfillRegrade(row) {
+  if (!row || row.status !== 'pending' || row.essayStatus !== 'delivered') return false;
+  const deliveredMs = row.essayDeliveredAt ? Date.parse(row.essayDeliveredAt) : Number.NaN;
+  const createdMs = row.createdAt ? Date.parse(row.createdAt) : Number.NaN;
+  if (Number.isNaN(deliveredMs) || Number.isNaN(createdMs)) return false;
+  return deliveredMs > createdMs;
 }
 
 export function regradeSort(rows, status) {

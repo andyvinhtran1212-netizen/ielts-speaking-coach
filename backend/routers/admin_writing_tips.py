@@ -23,6 +23,7 @@ scope).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Optional
 from uuid import UUID
@@ -129,7 +130,7 @@ async def list_tips(
     if slug:
         q = q.eq("slug", slug.strip())
 
-    r = q.execute()
+    r = await asyncio.to_thread(lambda: q.execute())
     return {"tips": r.data or []}
 
 
@@ -148,7 +149,7 @@ async def create_tip(
     payload["created_by"] = admin["id"]
 
     try:
-        r = supabase_admin.table("writing_tips").insert(payload).execute()
+        r = await asyncio.to_thread(lambda: supabase_admin.table("writing_tips").insert(payload).execute())
     except Exception as exc:
         if _is_unique_violation(exc):
             raise HTTPException(
@@ -169,11 +170,11 @@ async def get_tip(
 ):
     await require_admin(authorization)
     r = (
-        supabase_admin.table("writing_tips")
+        await asyncio.to_thread(lambda: supabase_admin.table("writing_tips")
         .select("*")
         .eq("id", str(tip_id))
         .limit(1)
-        .execute()
+        .execute())
     )
     if not r.data:
         raise HTTPException(404, "Không tìm thấy mẹo viết.")
@@ -199,10 +200,10 @@ async def update_tip(
 
     try:
         r = (
-            supabase_admin.table("writing_tips")
+            await asyncio.to_thread(lambda: supabase_admin.table("writing_tips")
             .update(patch)
             .eq("id", str(tip_id))
-            .execute()
+            .execute())
         )
     except Exception as exc:
         if _is_unique_violation(exc):
@@ -223,10 +224,10 @@ async def delete_tip(
     prompts → assignments), so there's no audit trail to preserve."""
     await require_admin(authorization)
     r = (
-        supabase_admin.table("writing_tips")
+        await asyncio.to_thread(lambda: supabase_admin.table("writing_tips")
         .delete()
         .eq("id", str(tip_id))
-        .execute()
+        .execute())
     )
     if not r.data:
         raise HTTPException(404, "Không tìm thấy mẹo viết.")
@@ -288,19 +289,19 @@ async def import_content(
     payload = build_db_payload(parsed, parsed.slug)
     try:
         existing = (
-            supabase_admin.table("writing_tips")
+            await asyncio.to_thread(lambda: supabase_admin.table("writing_tips")
             .select("id")
             .eq("slug", parsed.slug)
             .limit(1)
-            .execute()
+            .execute())
         )
         if existing.data:
-            supabase_admin.table("writing_tips").update(payload).eq("slug", parsed.slug).execute()
+            await asyncio.to_thread(lambda: supabase_admin.table("writing_tips").update(payload).eq("slug", parsed.slug).execute())
             result["committed_id"] = existing.data[0]["id"]
             result["action"] = "updated"
         else:
             payload["created_by"] = admin["id"]
-            r = supabase_admin.table("writing_tips").insert(payload).execute()
+            r = await asyncio.to_thread(lambda: supabase_admin.table("writing_tips").insert(payload).execute())
             if not r.data:
                 raise HTTPException(500, "Không lưu được nội dung.")
             result["committed_id"] = r.data[0]["id"]
