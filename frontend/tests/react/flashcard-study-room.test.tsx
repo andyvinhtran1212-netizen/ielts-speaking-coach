@@ -480,19 +480,19 @@ describe('flag on: public stack', () => {
 describe('flag off: the page as today', () => {
   it('keeps its own load error: the server text, no "Tải lại"', async () => {
     setFlag(false);
-    failLoad(() => new Response(JSON.stringify({ detail: 'Stack not found.' }), { status: 404 }));
+    failLoad(() => new Response(JSON.stringify({ detail: 'Bộ thẻ này không tồn tại.' }), { status: 404 }));
     render(<FlashcardStudyPlayer />);
-    expect((await screen.findByRole('alert')).textContent).toContain('Stack not found.');
+    expect((await screen.findByRole('alert')).textContent).toContain('Bộ thẻ này không tồn tại.');
     expect(screen.queryByRole('button', { name: 'Tải lại' })).toBeNull();
   });
 
   it('keeps its own words when the server does not take a rating, and no skip', async () => {
     setFlag(false);
-    reviewResponse = () => new Response(JSON.stringify({ detail: 'Vocabulary entry not found.' }), { status: 404 });
+    reviewResponse = () => new Response(JSON.stringify({ detail: 'Từ này không còn trong sổ từ của bạn.' }), { status: 404 });
     render(<FlashcardStudyPlayer />);
     await screen.findAllByText('resilient');
     fireEvent.keyDown(document.body, { key: '3' });
-    await screen.findByText(/Chưa lưu được đánh giá: Vocabulary entry not found\./);
+    await screen.findByText(/Chưa lưu được đánh giá: Từ này không còn trong sổ từ của bạn\./);
     expect(screen.queryByRole('button', { name: 'Bỏ qua thẻ này' })).toBeNull();
   });
 
@@ -579,4 +579,21 @@ it.each([true, false])('manual card shows saved-word context copy in source moda
     within(dialog).getByText('Câu được lưu cùng từ này. Nếu câu đến từ bài nói của bạn, câu có thể còn lỗi ngữ pháp.'),
   ).toBeTruthy();
   expect(dialog.textContent).not.toContain('chép lại từ bài nói');
+});
+
+it.each([true, false])('an example and a saved sentence show bold words, not ** marks (drill=%s)', async (drillOn) => {
+  setFlag(drillOn);
+  const stack = { stack_id: 'auto:due', cards: [{
+    id: CARD_A, headword: 'mitigate', definition_vi: 'giảm nhẹ', example_sentence: 'Trees **mitigate** urban heat.',
+    context_sentence: 'Policies mitigate **carbon emissions**.', source_type: 'manual', review: null,
+  }] };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.includes('/api/flashcards/stacks/')
+    ? new Response(JSON.stringify(stack)) : new Response('{}', { status: 404 }))));
+  render(<FlashcardStudyPlayer />);
+  fireEvent.click(await screen.findByRole('button', { name: drillOn ? 'Lật thẻ' : 'Lật thẻ xem nghĩa' }));
+  expect(screen.getByText('mitigate', { selector: 'p strong' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Xem câu gốc' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Câu bạn đã lưu' });
+  expect(within(dialog).getByText('carbon emissions').tagName).toBe('STRONG');
+  expect(document.body.textContent).not.toContain('**');
 });
