@@ -79,6 +79,8 @@ beforeAll(() => {
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
 });
 beforeEach(() => {
+  // Inside the hold of `order()`; a test with its own clock sets it again.
+  vi.setSystemTime(new Date('2026-11-24T05:00:00Z'));
   auth.value = { status: 'signed-in', user: { id: 'A', email: 'minhanh@x.test' } };
   current = order();
   readError = null;
@@ -690,6 +692,7 @@ describe('ORDER-TRANSFER-SCREEN-STALE-1 (item 940): coming back from the bank ap
   };
   const heading = (name: string) => screen.queryByRole('heading', { level: 1, name });
   const TRANSFER = `Chuyển khoản cho đơn ${CODE}`;
+  const PAST_DUE = `Đơn ${CODE}`;
   const EXPIRED = `Đơn ${CODE} đã hết thời gian giữ`;
   const UNLOCKED = 'Khoá Writing for IELTS đã mở';
 
@@ -816,7 +819,7 @@ describe('ORDER-TRANSFER-SCREEN-STALE-1 (item 940): coming back from the bank ap
     await openAt('2026-11-25T04:59:00Z');
     await tick(60_000);
     expect(orderReads()).toBe(2);
-    expect(heading(TRANSFER)).toBeTruthy();
+    expect(heading(PAST_DUE)).toBeTruthy();
     current = order({ status: 'expired' });
     await tick(AFTER_HOLD_MS - 1);
     expect(orderReads()).toBe(2);
@@ -834,7 +837,7 @@ describe('ORDER-TRANSFER-SCREEN-STALE-1 (item 940): coming back from the bank ap
     readError = apiError(503, 'down');
     await tick(AFTER_HOLD_MS);
     expect(orderReads()).toBe(3);
-    expect(heading(TRANSFER)).toBeTruthy();
+    expect(heading(PAST_DUE)).toBeTruthy();
     expect(screen.queryByText(MOVED)).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
     await tick(60 * 60_000);
@@ -896,6 +899,124 @@ describe('ORDER-TRANSFER-SCREEN-STALE-1 (item 940): coming back from the bank ap
     await tick(0);
     await comeBack();
     expect(orderReads()).toBe(1);
+  });
+});
+
+describe('ORDER-PAST-DUE-SCREEN-1 (item 1284): past the hold time, not closed by the server yet', () => {
+  const HOLD = 'Đơn đã hết thời gian giữ lúc 12:00, ngày 25/11/2026. Đừng chuyển khoản mới cho đơn này. Nếu bạn chưa chuyển thì không cần làm gì, đơn sẽ tự đóng.';
+  const NOTE = 'Nếu bạn đã chuyển khoản, bấm nút này để admin đối chiếu. Khoá chưa mở ngay.';
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const openAt = async (now: string) => {
+    vi.useFakeTimers({ now: new Date(now) });
+    render(<EnrollOrderPage code={CODE} />);
+    await tick(0);
+  };
+  const text = () => document.body.textContent ?? '';
+  const asksForMoney = () => text().includes('0123 4567 89') || text().includes('Chuyển khoản theo thông tin này')
+    || text().includes('· Thanh toán') || text().includes('Đơn đang được giữ tới') || text().includes('Thông tin chuyển khoản này cũng được gửi tới')
+    || screen.queryAllByRole('button', { name: 'Sao chép' }).length > 0;
+  const report = () => screen.getByRole('button', { name: 'Tôi đã chuyển khoản' }) as HTMLButtonElement;
+
+  it.each([
+    ['one minute before', '2026-11-25T04:59:00Z', false],
+    ['exactly at', '2026-11-25T05:00:00Z', true],
+    ['three days after', '2026-11-28T05:00:00Z', true],
+  ])('opened %s pay_by', async (_when, now, pastDue) => {
+    await openAt(now);
+    expect(asksForMoney()).toBe(!pastDue);
+    expect(text().includes(HOLD)).toBe(pastDue);
+    expect(text().includes(NOTE)).toBe(pastDue);
+    expect(screen.getByRole('heading', { level: 1, name: pastDue ? `Đơn ${CODE}` : `Chuyển khoản cho đơn ${CODE}` })).toBeTruthy();
+    expect(report().disabled).toBe(false);
+    expect(screen.queryByText('Tạo đơn mới')).toBeNull();
+  });
+
+  it('left open past pay_by: the screen turns by itself; the note and the focus stay', async () => {
+    await openAt('2026-11-25T04:59:00Z');
+    readError = apiError(503, 'down');
+    fireEvent.click(screen.getByRole('button', { name: 'Lỡ ghi sai hoặc thiếu nội dung?' }));
+    const note = screen.getByLabelText('Ghi chú cho admin') as HTMLTextAreaElement;
+    fireEvent.change(note, { target: { value: 'chuyển lúc 11:50' } });
+    note.focus();
+    await tick(60_000 - 1);
+    expect(asksForMoney()).toBe(true);
+    await tick(1);
+    expect(asksForMoney()).toBe(false);
+    expect(screen.getByRole('status').textContent).toBe(HOLD);
+    expect(screen.getByLabelText('Ghi chú cho admin')).toBe(note);
+    expect(note.value).toBe('chuyển lúc 11:50');
+    expect(document.activeElement).toBe(note);
+  });
+
+  it('left open past pay_by with the cancel question open: the question stays', async () => {
+    await openAt('2026-11-25T04:59:00Z');
+    fireEvent.click(screen.getByRole('button', { name: 'Huỷ đơn này' }));
+    await tick(60_000);
+    expect(asksForMoney()).toBe(false);
+    expect(document.querySelector('dialog[open]')?.textContent).toContain(`Huỷ đơn ${CODE}?`);
+  });
+
+  it('a report on its way when the hold ends stays on its way, then opens the waiting screen', async () => {
+    await openAt('2026-11-25T04:59:59Z');
+    let answer!: (value: unknown) => void;
+    postWith.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    fireEvent.click(report());
+    await tick(1_000);
+    expect(asksForMoney()).toBe(false);
+    expect(screen.getByRole('button', { name: 'Đang gửi…' })).toBeTruthy();
+    await act(async () => { answer({ order: order({ status: 'transfer_reported' }) }); });
+    expect(screen.getByRole('heading', { level: 1, name: 'Đã ghi nhận, đang chờ xác nhận' })).toBeTruthy();
+  });
+
+  it('who has already paid still reports, with the note, even when the account is no longer known', async () => {
+    current = order({ transfer: null });
+    await openAt('2026-11-26T05:00:00Z');
+    expect(text()).not.toContain('Bạn chưa cần chuyển');
+    fireEvent.click(screen.getByRole('button', { name: 'Lỡ ghi sai hoặc thiếu nội dung?' }));
+    fireEvent.change(screen.getByLabelText('Ghi chú cho admin'), { target: { value: 'chuyển hôm qua' } });
+    fireEvent.click(report());
+    await tick(0);
+    expect(posts).toEqual([{ path: `${ORDER_PATH}/report-transfer`, body: { note: 'chuyển hôm qua' } }]);
+  });
+
+  it('a hidden tab whose timer was held back: turns on coming back, even when the read fails', async () => {
+    await openAt('2026-11-25T04:00:00Z');
+    readError = apiError(503, 'down');
+    vi.setSystemTime(new Date('2026-11-25T06:00:00Z'));
+    expect(asksForMoney()).toBe(true);
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(0); });
+    expect(asksForMoney()).toBe(false);
+  });
+
+  it('a clock set back a moment while the page waits: still turns, with no reply from the server', async () => {
+    await openAt('2026-11-25T04:59:00Z');
+    readError = apiError(503, 'down');
+    vi.setSystemTime(new Date('2026-11-25T04:58:59.990Z'));
+    await tick(60_000);
+    expect(asksForMoney()).toBe(true);
+    await tick(10);
+    expect(asksForMoney()).toBe(false);
+  });
+
+  it('no pay_by: never past due', async () => {
+    current = order({ pay_by: null });
+    await openAt('2027-01-01T00:00:00Z');
+    expect(text()).not.toContain('hết thời gian giữ lúc');
+    expect(text()).toContain('0123 4567 89');
+  });
+
+  it('a hold longer than a browser timer can wait does not turn early', async () => {
+    await openAt('2026-10-01T05:00:00Z');
+    await tick(54 * 24 * 3_600_000);
+    expect(asksForMoney()).toBe(true);
+    await tick(24 * 3_600_000);
+    expect(asksForMoney()).toBe(false);
+  });
+
+  it.each(['transfer_reported', 'needs_info', 'confirmed', 'expired', 'cancelled'])('%s is not this screen, whatever pay_by says', async (status) => {
+    current = order({ status });
+    await openAt('2026-11-28T05:00:00Z');
+    expect(text()).not.toContain('Đơn đã hết thời gian giữ lúc');
   });
 });
 

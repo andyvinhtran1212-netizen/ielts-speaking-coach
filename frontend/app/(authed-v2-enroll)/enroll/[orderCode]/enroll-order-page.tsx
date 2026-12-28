@@ -28,6 +28,7 @@ import {
   dateText,
   holdHours,
   isEarlyRenewal,
+  isPastDue,
   normalizeOrder,
   pollsStatus,
   rawAccountNo,
@@ -567,6 +568,29 @@ function TransferNoteDisclosure({
   );
 }
 
+/** `isPastDue`, turning true by itself while the page is open. */
+function usePastDue(order: EnrollOrder): boolean {
+  const [, again] = useState(0);
+  const pastDue = isPastDue(order);
+  const { payBy } = order;
+  useEffect(() => {
+    if (pastDue || !payBy) return undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const wait = () => {
+      const left = Date.parse(payBy) - Date.now();
+      // Asked again when the timer fires: it can come a moment early on this clock.
+      if (left > 0) timer = setTimeout(wait, Math.min(left, TIMER_MAX_MS));
+      else again((n) => n + 1);
+    };
+    wait();
+    // A phone can hold back the timer of a hidden tab.
+    const onVisible = () => again((n) => n + 1);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', onVisible); };
+  }, [pastDue, payBy]);
+  return pastDue;
+}
+
 function TransferScreen({ order, email, busy, onReport, onCancel }: {
   order: EnrollOrder; email: string | null; busy: string | null; onReport: (note?: string) => void; onCancel: () => void;
 }) {
@@ -574,25 +598,42 @@ function TransferScreen({ order, email, busy, onReport, onCancel }: {
   const reportNoteId = useId();
   const payBy = whenText(order.payBy);
   const hours = holdHours(order);
+  // Item 1284: past the hold time nothing here asks for money any more. Who has
+  // already paid can still say so, so the note and the report button stay as they are.
+  const pastDue = usePastDue(order);
+  const canReport = pastDue || Boolean(order.transfer);
   return (
     <>
-      <Header eyebrow={`${order.title} · Thanh toán`} title={`Chuyển khoản cho đơn ${order.code}`}>
-        {email ? <p className={styles.lead}>Thông tin chuyển khoản này cũng được gửi tới {email}, kèm đường dẫn quay lại trang này.</p> : null}
+      <Header eyebrow={pastDue ? order.title : `${order.title} · Thanh toán`} title={pastDue ? `Đơn ${order.code}` : `Chuyển khoản cho đơn ${order.code}`}>
+        {email && !pastDue ? <p className={styles.lead}>Thông tin chuyển khoản này cũng được gửi tới {email}, kèm đường dẫn quay lại trang này.</p> : null}
       </Header>
       {payBy ? (
-        <p className={styles.hold}>
-          <strong>Đơn đang được giữ tới {payBy}</strong>
-          {hours ? ` · ${hours} giờ kể từ lúc tạo.` : '.'} Quá hạn mà chưa báo chuyển khoản thì đơn hết hạn; nếu sau đó khoản chuyển đúng mã đơn tới nơi, đơn tự mở lại.
+        <p className={styles.hold} role="status">
+          {pastDue ? (
+            <>
+              <strong>Đơn đã hết thời gian giữ lúc {payBy}.</strong> Đừng chuyển khoản mới cho đơn này.
+              Nếu bạn chưa chuyển thì không cần làm gì, đơn sẽ tự đóng.
+            </>
+          ) : (
+            <>
+              <strong>Đơn đang được giữ tới {payBy}</strong>
+              {hours ? ` · ${hours} giờ kể từ lúc tạo.` : '.'} Quá hạn mà chưa báo chuyển khoản thì đơn hết hạn; nếu sau đó khoản chuyển đúng mã đơn tới nơi, đơn tự mở lại.
+            </>
+          )}
         </p>
       ) : null}
-      <ManualTransfer order={order} />
-      <TransferNoteDisclosure note={note} onChange={setNote} disabled={!order.transfer || busy !== null} />
+      {pastDue ? null : <ManualTransfer order={order} />}
+      <TransferNoteDisclosure note={note} onChange={setNote} disabled={!canReport || busy !== null} />
       <div className={styles.actions}>
         <div className={styles.report}>
-          <Button variant="primary" onClick={() => onReport(note)} loading={busy === 'report-transfer'} loadingLabel="Đang gửi…" disabled={!order.transfer} aria-describedby={reportNoteId}>
+          <Button variant="primary" onClick={() => onReport(note)} loading={busy === 'report-transfer'} loadingLabel="Đang gửi…" disabled={!canReport} aria-describedby={reportNoteId}>
             Tôi đã chuyển khoản
           </Button>
-          <p id={reportNoteId} className={styles.note}>Bấm sau khi ngân hàng báo thành công. Nút này báo admin đối chiếu, chưa mở khoá ngay.</p>
+          <p id={reportNoteId} className={styles.note}>
+            {pastDue
+              ? 'Nếu bạn đã chuyển khoản, bấm nút này để admin đối chiếu. Khoá chưa mở ngay.'
+              : 'Bấm sau khi ngân hàng báo thành công. Nút này báo admin đối chiếu, chưa mở khoá ngay.'}
+          </p>
         </div>
         <Button variant="secondary" onClick={onCancel} disabled={busy !== null}>Huỷ đơn này</Button>
       </div>
