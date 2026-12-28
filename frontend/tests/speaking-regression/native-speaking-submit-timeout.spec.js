@@ -75,7 +75,7 @@ for (const hangReadback of [false, true]) {
     if (hangReadback) await page.clock.fastForward(15_001);
     await expect(page.locator('#p2a-submit-retry')).toBeVisible();
     await expect(page.locator('#state-processing')).not.toHaveClass(/\bactive\b/);
-    await expect(page.locator('#p2a-submit-retry-msg')).toContainText('Bản ghi vẫn còn');
+    await expect(page.locator('#p2a-submit-retry-msg')).toContainText('Bản ghi chỉ còn ở trang này');
     const replay = page.locator('#p2a-submit-retry-audio');
     await expect(replay).toHaveAttribute('src', /^blob:/);
     await expect.poll(() => replay.evaluate((audio) => audio.duration)).toBe(1);

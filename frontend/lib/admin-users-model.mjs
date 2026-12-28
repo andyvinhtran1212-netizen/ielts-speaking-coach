@@ -1,3 +1,5 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
 const ROLES = new Set(['admin', 'instructor', 'student']);
 const CODE_TYPES = new Set(['mass', 'direct', 'staff']);
 const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -74,11 +76,13 @@ function normalizeQuota(value) {
   const row = object(value);
   if (!Object.keys(row).length) return null;
   const limit = optionalFinite(row.limit);
-  const used = Math.max(0, finite(row.used));
+  const usedRaw = optionalFinite(row.used);
+  const used = usedRaw == null ? null : Math.max(0, usedRaw);
+  const remainingRaw = optionalFinite(row.remaining);
   return {
     used,
     limit,
-    remaining: limit == null ? null : Math.max(0, optionalFinite(row.remaining) ?? limit - used),
+    remaining: limit == null || used == null ? null : Math.max(0, remainingRaw ?? limit - used),
     limit_type: text(row.limit_type) || (limit == null ? 'unlimited' : 'per_user_via_code'),
   };
 }
@@ -169,6 +173,7 @@ export function normalizeAccessCode(value) {
     code_type: CODE_TYPES.has(row.code_type) ? row.code_type : 'mass',
     cohort_id: text(row.cohort_id) || null,
     cohort_name: text(row.cohort_name) || null,
+    cohort_lookup_failed: Boolean(row.cohort_lookup_failed),
     notes: text(row.notes) || null,
     assigned_user_count: Math.max(assignedUsers.length, finite(row.assigned_user_count)),
     assigned_users: assignedUsers,
@@ -211,14 +216,14 @@ function userSortValue(user, field) {
 }
 
 export function selectUsers(users, filters, sort) {
-  const search = text(filters?.search).trim().toLocaleLowerCase('vi');
+  const search = foldVietnamese(text(filters?.search));
   const role = text(filters?.role);
   const direction = sort?.order === 'asc' ? 1 : -1;
   const field = text(sort?.field) || 'created_at';
   return [...users].filter((user) => {
     if (role && user.role !== role) return false;
     if (!search) return true;
-    return `${user.email} ${user.display_name}`.toLocaleLowerCase('vi').includes(search);
+    return foldVietnamese(`${user.email} ${user.display_name}`).includes(search);
   }).sort((left, right) => {
     const a = userSortValue(left, field);
     const b = userSortValue(right, field);
@@ -234,12 +239,13 @@ export function codeStatusRank(code) {
 
 export function quotaLabel(quota) {
   if (!quota) return '';
+  if (quota.used == null) return 'Chưa đọc được';
   if (quota.limit == null || quota.limit_type === 'unlimited') return `${quota.used} / ∞`;
   return `${quota.used}/${quota.limit} · còn ${quota.remaining ?? Math.max(0, quota.limit - quota.used)}`;
 }
 
 export function selectCodes(codes, filters, sort) {
-  const search = text(filters?.search).trim().toLocaleLowerCase('vi');
+  const search = foldVietnamese(text(filters?.search));
   const type = text(filters?.type);
   const status = text(filters?.status);
   const cohort = text(filters?.cohort);
@@ -252,8 +258,8 @@ export function selectCodes(codes, filters, sort) {
     if (status === 'revoked' && !code.is_revoked) return false;
     if (cohort && code.cohort_id !== cohort) return false;
     if (!search) return true;
-    return code.code.toLocaleLowerCase('vi').includes(search)
-      || code.assigned_users.some((user) => user.email.toLocaleLowerCase('vi').includes(search));
+    return foldVietnamese(code.code).includes(search)
+      || code.assigned_users.some((user) => foldVietnamese(user.email).includes(search));
   }).sort((left, right) => {
     if (field === 'status') return (codeStatusRank(left) - codeStatusRank(right)) * direction;
     const a = left[field] ? new Date(left[field]).getTime() : null;
