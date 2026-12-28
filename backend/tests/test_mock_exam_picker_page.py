@@ -9,8 +9,9 @@ from services import mock_exam_service as service
 
 
 @pytest.mark.parametrize("kind,table,field,value", [
-    ("reading", "reading_tests", "test_type", "full"),
-    ("listening", "listening_tests", "test_type", "full"),
+    ("reading", "reading_tests", "status", "published"),
+    ("listening", "listening_tests", "status", "published"),
+    ("writing", "writing_prompts", "is_active", True),
     ("writing-task1", "writing_prompts", "is_active", True),
     ("writing-task2", "writing_prompts", "task_type", "task2"),
 ])
@@ -38,8 +39,10 @@ def test_picker_search_and_page_are_database_scoped(kind, table, field, value):
     query.eq.assert_any_call(field, value)
     if kind in {"reading", "listening"}:
         query.eq.assert_any_call("status", "published")
-        query.eq.assert_any_call("test_type", "full")
-        query.in_.assert_not_called()
+        # Short papers are offered too; self-study Listening sets are not.
+        query.in_.assert_called_once_with("test_type", ["full", "mini"])
+    elif kind == "writing":
+        query.in_.assert_called_once_with("task_type", ["task1_academic", "task1_general", "task2"])
     elif kind == "writing-task1":
         query.in_.assert_called_once_with("task_type", ["task1_academic", "task1_general"])
     query.range.assert_called_once_with(0, 499) if kind == "listening" else query.range.assert_called_once_with(100, 124)
@@ -63,7 +66,7 @@ async def test_picker_route_requires_admin_and_passes_bounded_query():
 
 def test_listening_picker_filters_before_page_and_count():
     query = MagicMock()
-    for name in ("select", "eq", "is_", "order", "range"):
+    for name in ("select", "eq", "in_", "is_", "order", "range"):
         getattr(query, name).return_value = query
     query.execute.return_value = type("R", (), {"count": 3, "data": [
         {"id": "self"}, {"id": "normal"}, {"id": "mixed"}]})()

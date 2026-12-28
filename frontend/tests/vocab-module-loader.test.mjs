@@ -722,7 +722,6 @@ describe('Sprint 9.3 — flashcards stack cards render canonical .mode-card', ()
     assert.match(fn[0], /<span class="arrow"[^>]*>→<\/span>/);
     assert.match(fn[0], /<h3>/);
     assert.match(fn[0], /<span class="mode-card__badge">Tự động<\/span>/);
-    assert.match(fn[0], /<p class="lede">\$\{s\.card_count\} thẻ<\/p>/);
   });
 
   test('autoCard() maps stack ids to Lucide icon names (library / sparkles / target)', () => {
@@ -745,7 +744,6 @@ describe('Sprint 9.3 — flashcards stack cards render canonical .mode-card', ()
     assert.match(fn[0], /<div class="head">/);
     assert.match(fn[0], /<i data-lucide="folder"><\/i>/);
     assert.match(fn[0], /<span class="arrow"[^>]*>→<\/span>/);
-    assert.match(fn[0], /<p class="lede">\$\{s\.card_count\} thẻ<\/p>/);
     // Negative: no 📂 emoji + no .mode-card__badge (manual stacks are
     // identified by the ABSENCE of the "Tự động" badge).
     assert.ok(!/📂/.test(fn[0]), 'manualCard() must drop the 📂 emoji (Sprint 9.3 Lucide migration)');

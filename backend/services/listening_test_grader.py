@@ -407,9 +407,15 @@ def score_mode(per_question: list[dict[str, Any]]) -> str:
     return "scored"
 
 
+def has_band_table(total_questions: int, scored_questions: int | None = None) -> bool:
+    """True when a Listening paper has a published raw/40 band table."""
+    scored = total_questions if scored_questions is None else scored_questions
+    return total_questions == 40 and scored == 40
+
+
 def band_for(per_question: list[dict[str, Any]]) -> float | None:
     """The official raw/40 table applies only to a fully auto-scored paper."""
-    if len(per_question) != 40 or scored_question_count(per_question) != 40:
+    if not has_band_table(len(per_question), scored_question_count(per_question)):
         return None
     return band_estimate(sum(1 for row in per_question if row.get("correct")))
 
