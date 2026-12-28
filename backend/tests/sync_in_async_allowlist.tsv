@@ -13,7 +13,6 @@
 # Reconciled with staging 292df61a6 after the 01/11/2026 merge rounds (owner decision):
 # stale entries removed or shrunk; the rows below the existing order marked
 # 'Existing staging #NNNN' are debt that was already on staging, not new code.
-main.py::get_topics::db.execute	1	G7	Existing inline sync DB execution; offload in G7.
 routers/admin/_common.py::_generate_questions_for_topic::db.execute	5	G5	Existing inline sync DB execution; offload in G5.
 routers/admin/_common.py::_generate_questions_for_topic::routers.admin._touch_topic	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/admin/_common.py::_replace_topic_questions_with_visibility_swap::db.execute	7	G5	Existing inline sync DB execution; offload in G5.
