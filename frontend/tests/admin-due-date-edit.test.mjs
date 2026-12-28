@@ -56,7 +56,7 @@ describe('gửi lệnh đổi hạn', () => {
   test('nêu hạn của SỔ (expected_due_at) và bỏ hạn gửi due_date rỗng', () => {
     assert.match(SAVE, /\/assignments\/\$\{encodeURIComponent\(dueEditor\.assignment\.id\)\}\/due`/);
     assert.match(SAVE, /due_date: date, due_time: time, expected_due_at: dueEditor\.assignment\.due_at/);
-    assert.match(SAVE, /const date = dueEditor\.dueDate \|\| null;\s*const time = date \? dueEditor\.dueTime \|\| '19:00' : null;/);
+    assert.match(SAVE, /const date = dueEditor\.dueDate \|\| null;\s*(?:const yearError = checkDueDateYear\(date\);\s*if \(yearError\) \{ setDueEditor\(\{ \.\.\.dueEditor, error: yearError \}\); return; \}\s*)?const time = date \? dueEditor\.dueTime \|\| '19:00' : null;/);
   });
   test('đổi được thì đóng hộp và ĐỌC LẠI bảng', () => {
     assert.match(SAVE, /setDueEditor\(null\);\s*await canonicalMutation\(result\?\.due_at \? 'Đã đổi hạn theo giờ Việt Nam\.' : 'Đã bỏ hạn nộp\.'\)/);
