@@ -26,6 +26,9 @@ os.environ.setdefault("SUPABASE_SERVICE_KEY", "test-service-key")
 os.environ["ENABLE_API_DOCS"] = "0"
 # PC-J597: a developer's SENTRY_DSN must not send test errors to Sentry.
 os.environ["SENTRY_DSN"] = ""
+# Tests never download lesson content from Storage; a test that covers the sync
+# builds its own store with a fake download.
+os.environ["PRIVATE_CONTENT_SYNC_ENABLED"] = "false"
 
 
 @pytest.fixture(autouse=True)
