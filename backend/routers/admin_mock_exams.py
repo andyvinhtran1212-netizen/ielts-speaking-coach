@@ -747,7 +747,7 @@ async def roster(exam_id: str, authorization: str | None = Header(default=None))
     per-skill preliminary snapshot (L/R correct count, Writing word counts,
     Speaking session count) + claim status. Replaces the flat review queue."""
     await require_admin(authorization)
-    return {"roster": await asyncio.to_thread(wf.roster, exam_id)}
+    return await asyncio.to_thread(wf.roster_response, exam_id)
 
 
 @router.get("/{exam_id}/assignments")

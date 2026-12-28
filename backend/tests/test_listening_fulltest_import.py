@@ -555,6 +555,40 @@ def test_commit_rolls_back_fully_on_insert_failure(monkeypatch):
     assert stub.removed and stub.removed[0].endswith("/full.mp3")   # mp3 removed
 
 
+@pytest.mark.parametrize("table, status", [("listening_tests", 422), ("listening_content", 500)])
+def test_commit_says_so_when_another_import_took_the_test_id(monkeypatch, table, status):
+    """Two imports of one pack at once: the second insert of the test row loses on
+    the unique test_id. A clash further on is still our own failure."""
+    import io
+    from fastapi import UploadFile
+    from postgrest.exceptions import APIError
+    from services import listening_audio
+    async def _ok(_a): return {"id": "admin", "role": "admin"}
+    monkeypatch.setattr(listening_module, "require_admin", _ok)
+
+    class Clash(_RollbackStub):
+        def insert(self, payload):
+            if self._t == table:
+                raise APIError({"code": "23505", "message": "duplicate key value"})
+            return super().insert(payload)
+    stub = Clash(fail_on=None)
+    monkeypatch.setattr(listening_module, "supabase_admin", stub)
+    monkeypatch.setattr(listening_module, "_upload_audio_to_bucket", lambda p, b: None)
+    monkeypatch.setattr(listening_audio, "validate_full_audio",
+                        lambda b: {"duration_seconds": 1657, "size_bytes": len(b), "errors": [], "warnings": []})
+    qp, sol, tim = _load()
+    with pytest.raises(HTTPException) as e:
+        _run(listening_module.admin_import_fulltest_commit(
+            question_paper=UploadFile(filename="qp.md", file=io.BytesIO(qp.encode())),
+            solution=UploadFile(filename="sol.md", file=io.BytesIO(sol.encode())),
+            timings=UploadFile(filename="t.json", file=io.BytesIO(json.dumps(tim).encode())),
+            audio=UploadFile(filename="a.mp3", file=io.BytesIO(b"x" * 5000)),
+            mini=False, authorization="x"))
+    assert e.value.status_code == status
+    assert ("lượt khác" in e.value.detail) is (status == 422)
+    assert "listening_tests" in {d[0] for d in stub.deletes}
+
+
 def test_commit_endpoint_requires_admin(monkeypatch):
     import io
     from fastapi import UploadFile
