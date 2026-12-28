@@ -16235,6 +16235,12 @@ export interface components {
              * @default false
              */
             emails_lookup_failed: boolean;
+            refund_check?: components["schemas"]["AdminOrderRefundCheck"] | null;
+            /**
+             * Refund Check Lookup Failed
+             * @default false
+             */
+            refund_check_lookup_failed: boolean;
         };
         /** AdminEnrollmentOrdersTodaySummary */
         AdminEnrollmentOrdersTodaySummary: {
@@ -16744,6 +16750,96 @@ export interface components {
             title?: string | null;
             /** Short Title */
             short_title?: string | null;
+        };
+        /** AdminOrderRefundCheck */
+        AdminOrderRefundCheck: {
+            /** Anchor At */
+            anchor_at?: string | null;
+            /**
+             * Anchor Source
+             * @default confirmed_at
+             * @enum {string}
+             */
+            anchor_source: "confirmed_at" | "entitlement_starts_at";
+            /** Anchor Vn Date */
+            anchor_vn_date?: string | null;
+            /**
+             * Renewal Starts Later
+             * @default false
+             */
+            renewal_starts_later: boolean;
+            /** Deadline At */
+            deadline_at?: string | null;
+            /** Deadline Vn Date */
+            deadline_vn_date?: string | null;
+            /**
+             * Past Deadline
+             * @default false
+             */
+            past_deadline: boolean;
+            /** Received Vnd */
+            received_vnd?: number | null;
+            /**
+             * Received Vnd Missing
+             * @default false
+             */
+            received_vnd_missing: boolean;
+            entitlement?: components["schemas"]["AdminOrderRefundEntitlement"] | null;
+            /**
+             * Entitlement Lookup Failed
+             * @default false
+             */
+            entitlement_lookup_failed: boolean;
+            /**
+             * First Submission Status
+             * @enum {string}
+             */
+            first_submission_status: "found" | "none" | "needs_manual_review" | "unavailable";
+            /** First Submission At */
+            first_submission_at?: string | null;
+            /** First Submission Source */
+            first_submission_source?: ("writing" | "speaking") | null;
+            writing: components["schemas"]["AdminOrderRefundSourceStatus"];
+            speaking: components["schemas"]["AdminOrderRefundSourceStatus"];
+            ai_usage_logs: components["schemas"]["AdminOrderRefundSourceStatus"];
+            course_writing: components["schemas"]["AdminOrderRefundSourceStatus"];
+            course_pronunciation: components["schemas"]["AdminOrderRefundSourceStatus"];
+            /**
+             * Course Activity Note
+             * @default người bán tự quyết
+             */
+            course_activity_note: string;
+        };
+        /** AdminOrderRefundEntitlement */
+        AdminOrderRefundEntitlement: {
+            /** Id */
+            id: string;
+            /** Status */
+            status?: string | null;
+            /** Starts At */
+            starts_at?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Renews Entitlement Id */
+            renews_entitlement_id?: string | null;
+            /** Revoked At */
+            revoked_at?: string | null;
+            /** Revoke Reason */
+            revoke_reason?: string | null;
+        };
+        /** AdminOrderRefundSourceStatus */
+        AdminOrderRefundSourceStatus: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "error";
+            /** Count */
+            count?: number | null;
+            /** First At */
+            first_at?: string | null;
+            /** Error */
+            error?: string | null;
         };
         /** AdminOrderTransfer */
         AdminOrderTransfer: {
