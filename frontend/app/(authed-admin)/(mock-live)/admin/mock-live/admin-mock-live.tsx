@@ -27,7 +27,7 @@ type Student = {
 };
 type Rollup = { submitted: number; working: number; absent: number; missed: number; expected: number };
 type Snapshot = {
-  exam: { id: string; code: string; title: string; examMode: string; status: string; isOpen: boolean; activeSection: string; collectedSection: string | null; collectionSweepCompletedSection: string | null; sectionTimeLeftSeconds: number | null; configuredSections: string[] };
+  exam: { id: string; code: string; title: string; examMode: string; status: string; isOpen: boolean; activeSection: string; collectedSection: string | null; collectionSweepCompletedSection: string | null; collectingForSeconds: number | null; sectionTimeLeftSeconds: number | null; configuredSections: string[] };
   roster: { expected: number | null; started: number; notStarted: string[]; offRoster: string[] };
   sections: Record<string, Rollup>; students: Student[]; serverTime: string | null;
 };
@@ -376,6 +376,7 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
           </div>
         </section>
 
+        {collecting && snapshot.exam.collectingForSeconds != null && snapshot.exam.collectingForSeconds >= 60 && !(snapshot.sections[snapshot.exam.activeSection]?.missed > 0) && <div className="mlv-missed" role="alert"><span>⚠ Phần <b>{LABEL[snapshot.exam.activeSection]}</b> thu chưa xong sau hơn 1 phút. Hệ thống đang tự thu tiếp. Nếu sau 2 phút nữa vẫn chưa xong, bấm Thu lại.</span><button type="button" className="adm-btn-danger" onClick={() => void recollect(snapshot.exam.activeSection)} disabled={Boolean(busyKey) || snapshotStale}>Thu lại</button></div>}
         {snapshot.exam.configuredSections.filter((section) => snapshot.sections[section]?.missed > 0).map((section) => <div className="mlv-missed" key={section} role="alert"><span>⚠ <b>{LABEL[section]}</b> còn <b>{snapshot.sections[section].missed}</b> bài chưa thu vì lượt thu bài bị gián đoạn.</span><button type="button" className="adm-btn-danger" onClick={() => void recollect(section)} disabled={Boolean(busyKey) || snapshotStale}>Thu lại {LABEL[section]}</button></div>)}
 
         <section className="mlv-stats" aria-label="Tổng quan phòng thi">

@@ -227,6 +227,16 @@ def test_a_failed_class_read_fails_the_detail_without_db_text(monkeypatch):
     assert response.status_code == 500 and "private-db-value" not in response.text
 
 
+def test_a_failed_draft_read_fails_the_detail_never_reports_no_draft(monkeypatch):
+    # "No draft" opens an empty editor whose first save replaces the stored text.
+    give = _give(ACTIVE)
+    db, client = _make(monkeypatch, [give])
+    db.fail["writing_drafts"] = RuntimeError(DB_ERROR)
+    response = client.get(_url(give))
+    assert response.status_code == 503 and "private-db-value" not in response.text
+    assert db.writes() == []
+
+
 # ── T006: draft save ─────────────────────────────────────────────────────
 
 def _draft(client, give):

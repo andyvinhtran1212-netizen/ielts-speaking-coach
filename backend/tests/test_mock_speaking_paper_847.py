@@ -283,17 +283,18 @@ def test_admin_record_speaking_does_not_mix_expired_attempt_with_retried_attempt
 
 
 def test_create_session_returns_active_part1_without_topic_compare():
+    now_utc = datetime.now(timezone.utc)
     active_p1 = {
         "id": "p1-existing",
         "user_id": "u-1",
         "mode": "test_full",
         "part": 1,
         "topic": "Old|||Exam|||Topics",
-        "started_at": _iso(-1),
+        "started_at": (now_utc - timedelta(hours=1)).isoformat(),
         "status": "in_progress",
         "sitting_id": "sit-1",
         "full_test_attempt_id": "att-1",
-        "resume_expires_at": _iso(23),
+        "resume_expires_at": (now_utc + timedelta(hours=23)).isoformat(),
     }
     db = _FakeDB(
         {

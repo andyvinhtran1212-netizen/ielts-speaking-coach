@@ -50,6 +50,10 @@ For each of the 4 IELTS criteria (`mainCriterion`, `coherenceCohesion`,
 - `explanation`: Vietnamese, 1–2 sentences explaining what the criterion
   measures.
 - `feedback`: Vietnamese, specific feedback for THIS essay (not generic).
+  Quotation marks follow Rule 10. For `lexicalResource`, if the essay says
+  "a good effect" and never says "beneficial": write "Từ 'good' còn chung;
+  beneficial hoặc worthwhile sẽ chính xác hơn", not "Từ 'good' còn chung;
+  'beneficial' sẽ chính xác hơn".
 - `bandScore`: integer 0–9 (no half-bands here — half-bands are only on
   `overallBandScore`).
 

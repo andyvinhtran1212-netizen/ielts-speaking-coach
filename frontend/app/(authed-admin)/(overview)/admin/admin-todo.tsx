@@ -29,6 +29,7 @@ import { readAttention as readSharedAttention } from '@/lib/admin-attention-cach
 import { useAuth } from '@/lib/auth/auth-provider';
 import { getBrowserJson } from '@/lib/browser-api';
 
+import { AiGrader1hCardLoader } from './ai-grader-1h-card';
 import { Backend5xxCardLoader } from './backend-5xx-card';
 
 type Load = { kind: 'loading' } | { kind: 'error'; at: Date } | { kind: 'ready'; data: Attention; inactiveDays: number | null; at: Date };
@@ -136,9 +137,12 @@ export function AdminTodo() {
         <button type="button" className="btn-secondary" onClick={() => { setStatsRead((n) => n + 1); void refresh(true); }}>Làm mới</button>
       </header>
 
-      {/* Item 396: its own read, so a failed stats call breaks only this card. */}
-      <section className="todo-block" aria-label="Lỗi máy chủ">
-        <div className="db-attention"><Backend5xxCardLoader key={statsRead} /></div>
+      {/* Item 396 + item 156: each card owns its read, so a failed call breaks only that card. */}
+      <section className="todo-block" aria-label="Lỗi máy chủ và máy chấm">
+        <div className="db-attention">
+          <Backend5xxCardLoader key={`5xx-${statsRead}`} />
+          <AiGrader1hCardLoader key={`ai-${statsRead}`} />
+        </div>
       </section>
 
       {load.kind === 'loading' ? <p className="todo-muted" role="status">Đang tải việc cần làm…</p> : null}
@@ -237,16 +241,22 @@ function QueueRow({ row, data, at, busy, onReload, now }: {
   }
   const none = q.count === 0;
   const waited = waitedText(q.oldestAt, now);
-  let shown: string = none ? 'Không có' : (q.count ?? 0).toLocaleString('vi-VN');
+  const formattedCount = (q.count ?? 0).toLocaleString('vi-VN');
+  let shown: string = none ? 'Không có' : q.atLeast ? `ít nhất ${formattedCount}` : formattedCount;
   if (row.key === 'writing_review' && !none) {
     shown = `Writing ${shown} · AI lỗi cần chấm tay ${q.aiFailed == null ? 'chưa có' : q.aiFailed.toLocaleString('vi-VN')}`;
   }
   const overdue = q.overdue && !data.thresholdsFailed;
+  const waitedShown = none
+    ? 'không có việc chờ'
+    : waited
+      ? `${q.atLeast ? `ít nhất ${waited}` : waited}${overdue ? ' · quá hạn' : ''}`
+      : 'chưa có';
   return (
     <tr className={none ? 'is-muted' : overdue ? 'is-overdue' : undefined}>
       <th scope="row">{row.label}</th>
       <td>{shown}</td>
-      <td>{none ? 'không có việc chờ' : waited ? `${waited}${overdue ? ' · quá hạn' : ''}` : 'chưa có'}</td>
+      <td>{waitedShown}</td>
       <td className="todo-entry">{entry ? <div className="todo-entry-actions">{entry}</div> : null}</td>
     </tr>
   );
