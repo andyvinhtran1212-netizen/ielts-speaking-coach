@@ -76,11 +76,13 @@ function normalizeQuota(value) {
   const row = object(value);
   if (!Object.keys(row).length) return null;
   const limit = optionalFinite(row.limit);
-  const used = Math.max(0, finite(row.used));
+  const usedRaw = optionalFinite(row.used);
+  const used = usedRaw == null ? null : Math.max(0, usedRaw);
+  const remainingRaw = optionalFinite(row.remaining);
   return {
     used,
     limit,
-    remaining: limit == null ? null : Math.max(0, optionalFinite(row.remaining) ?? limit - used),
+    remaining: limit == null || used == null ? null : Math.max(0, remainingRaw ?? limit - used),
     limit_type: text(row.limit_type) || (limit == null ? 'unlimited' : 'per_user_via_code'),
   };
 }
@@ -171,6 +173,7 @@ export function normalizeAccessCode(value) {
     code_type: CODE_TYPES.has(row.code_type) ? row.code_type : 'mass',
     cohort_id: text(row.cohort_id) || null,
     cohort_name: text(row.cohort_name) || null,
+    cohort_lookup_failed: Boolean(row.cohort_lookup_failed),
     notes: text(row.notes) || null,
     assigned_user_count: Math.max(assignedUsers.length, finite(row.assigned_user_count)),
     assigned_users: assignedUsers,
@@ -236,6 +239,7 @@ export function codeStatusRank(code) {
 
 export function quotaLabel(quota) {
   if (!quota) return '';
+  if (quota.used == null) return 'Chưa đọc được';
   if (quota.limit == null || quota.limit_type === 'unlimited') return `${quota.used} / ∞`;
   return `${quota.used}/${quota.limit} · còn ${quota.remaining ?? Math.max(0, quota.limit - quota.used)}`;
 }

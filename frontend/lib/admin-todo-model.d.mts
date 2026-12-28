@@ -9,6 +9,7 @@ export type QueueState = {
   oldestAt: string | null;
   overdue: boolean;
   aiFailed: number | null;
+  atLeast: boolean;
 };
 export type Lesson = { id: string | null; no: number | null; date: string; startsAt: string | null };
 export type ClassWeek = {
