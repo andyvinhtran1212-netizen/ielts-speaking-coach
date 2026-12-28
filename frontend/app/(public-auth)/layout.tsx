@@ -1,33 +1,29 @@
+import type { Viewport } from 'next';
 import type { ReactNode } from 'react';
 
+import '@/styles/av2/tokens.css';
+import '@/styles/av2/base.css';
+import { av2FontClass } from '@/styles/av2/fonts';
+import { BodyClassBridge } from '@/components/body-class-bridge';
 import { NextPageViewBeacon } from '@/components/next-page-view-beacon';
 import { SupabaseRuntimeBoundary } from '@/components/supabase-runtime-boundary';
-
-const ANTI_FLASH = `
-(function () {
-  try {
-    var theme = localStorage.getItem('av-theme');
-    if (theme !== 'light' && theme !== 'dark') {
-      theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-    }
-    document.documentElement.setAttribute('data-theme', theme);
-  } catch (_) {
-    document.documentElement.setAttribute('data-theme', 'light');
-  }
-})();
-`.trim();
+import { AV2_VIEWPORT } from '@/components/ui/theme-color';
+import { ThemeScript } from '@/components/ui/theme-script';
 
 const SUPABASE_URL = 'https://huwsmtubwulikhlmcirx.supabase.co';
 const SUPABASE_ANON = 'sb_publishable_hvevBST9lgIWRd5ITHtUpA_SYjiX6Ao';
 
+const BODY_CLASS = `av2-root av2-body ${av2FontClass}`;
+const BODY_CLASS_SCRIPT = `document.body.className += ${JSON.stringify(` ${BODY_CLASS}`)};`;
+
+export const viewport: Viewport = AV2_VIEWPORT;
+
 export default function PublicAuthLayout({ children }: { children: ReactNode }) {
   return (
     <>
-      <script dangerouslySetInnerHTML={{ __html: ANTI_FLASH }} />
-      <link rel="stylesheet" href="/css/aver-design/tokens.css" />
-      <link rel="stylesheet" href="/css/aver-design/components.css" />
-      <link rel="stylesheet" href="/css/login-next.css" />
-      <link rel="stylesheet" href="/css/tailwind.build.css" />
+      <ThemeScript />
+      <script dangerouslySetInnerHTML={{ __html: BODY_CLASS_SCRIPT }} />
+      <BodyClassBridge className={BODY_CLASS} />
 
       <SupabaseRuntimeBoundary
         supabaseUrl={SUPABASE_URL}
@@ -35,7 +31,7 @@ export default function PublicAuthLayout({ children }: { children: ReactNode }) 
       >
         <NextPageViewBeacon />
       </SupabaseRuntimeBoundary>
-      {children}
+      <div className={`av2-root ${av2FontClass}`}>{children}</div>
     </>
   );
 }
