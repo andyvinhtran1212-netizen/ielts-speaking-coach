@@ -9,6 +9,7 @@ import {
   type KeyboardEvent,
   type SetStateAction,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
@@ -120,7 +121,8 @@ type ConfirmAction =
   | { kind: 'reload-stale' };
 
 const QUEUE_KEY = 'gradeQueue';
-const ANALYSIS_PENDING_WARNING = 'Mục đang sửa (thẻ, khung hoặc JSON) còn thay đổi chưa đưa vào draft. Bấm "Lưu vào draft" hoặc "Hủy" ở mục đó trước.';
+const OPEN_EDIT_PENDING_WARNING = 'Mục đang sửa (ô chữ, thẻ, khung hoặc JSON) còn thay đổi chưa đưa vào draft. Bấm "Lưu vào draft" hoặc "Hủy" ở mục đó trước.';
+const NOTE_PENDING_WARNING = 'Note giảng viên chưa lưu. Bấm "Lưu note" hoặc "Hủy" trước.';
 const STALE_DELIVER_WARNING = 'Bài viết đã có bản nhận xét mới hơn. Vui lòng tải lại bài trước khi trả bài.';
 
 function messageOf(caught: unknown) {
@@ -996,7 +998,7 @@ function RatingPanel({ detail, onSave }: { detail: any; onSave: (rating: number,
         <div id="gr-stars" aria-label="Chất lượng chấm (1–5 sao)">
           {[1, 2, 3, 4, 5].map((value) => <button key={value} className="gr-star" type="button" aria-label={`${value} sao`} aria-pressed={rating === value} onClick={() => setRating(value)}>{value <= rating ? '★' : '☆'}</button>)}
         </div>
-        <textarea id="gr-note" rows={2} maxLength={2000} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Ghi chú ngắn (tuỳ chọn): band lệch, lỗi bỏ sót, nhận xét hay…" />
+        <textarea id="gr-note" aria-label="Ghi chú đánh giá" rows={2} maxLength={2000} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Ghi chú ngắn (tuỳ chọn): band lệch, lỗi bỏ sót, nhận xét hay…" />
         <div className="edit-actions"><button id="gr-save" className="btn btn-primary" type="button" disabled={saving} onClick={() => void save()}>💾 Lưu đánh giá</button><span id="gr-status" className="meta-line" role="status">{status}</span></div>
       </div>
     </section>
@@ -1201,6 +1203,19 @@ function LearnerWritingContextPanel({
   );
 }
 
+/** Confirm text plus, on their own lines, the learner's regrade reason and what delivering tells them. */
+function withRegradeNote(text: string, request: any, delivering: boolean) {
+  if (!request || typeof request !== 'object') return text;
+  return (
+    <>
+      {text}
+      <br />
+      {`Yêu cầu chấm lại (${formatDate(request.created_at)}): ${request.reason || ''}`}
+      {delivering ? <><br />Trả bài sẽ báo học viên là bài đã được chấm lại theo yêu cầu.</> : null}
+    </>
+  );
+}
+
 export function AdminWritingGradeBehavior({
   resolveLiveHref,
   frameV2 = true,
@@ -1254,29 +1269,56 @@ export function AdminWritingGradeBehavior({
   const setMessage = useCallback((tone: 'success' | 'warn' | 'error', message: string) => {
     setNotice({ tone, message }); notify(tone, message);
   }, []);
-  // Coherence / Idea Development card drafts live inside AnalysisCardsEditor,
-  // not in workspace.feedback. While it holds changes not yet in the draft,
-  // anything that would drop them (opening another section) or act on the
-  // feedback without them (Lưu & duyệt, Lưu & bài kế, trả bài, copy, tải file,
-  // chấm lại) is refused with a visible warning; "Lưu vào draft" or "Hủy" are
-  // the explicit ways out. Updated every render below.
-  const analysisGuardRef = useRef<{ editing: string | null; dirty: boolean }>({ editing: null, dirty: false });
-  const blockOnPendingAnalysisCards = useCallback(() => {
-    if (!analysisGuardRef.current.dirty) return false;
-    setMessage('warn', ANALYSIS_PENDING_WARNING);
+  // Text typed into an open section (text box, JSON, cards, form, takeaway
+  // lines, instructor note) is not in workspace.feedback until "Lưu vào draft"
+  // ("Lưu note" for the note). While there is any, everything that would drop
+  // it (opening another section, leaving) or act on the feedback without it
+  // (Lưu & duyệt, Lưu & bài kế, trả bài, copy, tải file, chấm lại) is refused
+  // with a visible warning, and the open section is brought into view.
+  // Updated every render below.
+  const openEditGuardRef = useRef<{ editing: string | null; dirty: boolean }>({ editing: null, dirty: false });
+  const [revealEdit, setRevealEdit] = useState<{ section: string; openCard?: boolean } | null>(null);
+  const blockOnPendingEdit = useCallback(() => {
+    const { editing: section, dirty: pending } = openEditGuardRef.current;
+    if (!pending || !section) return false;
+    setMessage('warn', section === 'instructor-note' ? NOTE_PENDING_WARNING : OPEN_EDIT_PENDING_WARNING);
+    const sectionTab = section === 'instructor-note'
+      ? 'baimau'
+      : ADMIN_GRADE_SECTIONS.find((item: any) => item.key === section)?.tab;
+    if (sectionTab) setTab(sectionTab as TabKey);
+    setRevealEdit({ section });
     return true;
   }, [setMessage]);
-  const analysisSwitchBlocked = useCallback((next: string) => {
-    const guard = analysisGuardRef.current;
+  // Runs after the tab switch is on screen: a hidden panel cannot be focused.
+  useEffect(() => {
+    if (!revealEdit) return;
+    const editor = document.querySelector(`#section-${revealEdit.section} .section-edit`);
+    if (revealEdit.openCard) {
+      // The open card holds the text; a missing field can be one it has no box for.
+      const card = editor?.querySelector('.mistake-edit-fields');
+      const empty = Array.from(card?.querySelectorAll('textarea') ?? []).find((box) => !box.value.trim());
+      (empty ?? card)?.scrollIntoView?.({ block: 'center' });
+      empty?.focus({ preventScroll: true });
+      return;
+    }
+    const field = editor?.querySelector<HTMLElement>('textarea:not(:disabled), input:not(:disabled)')
+      ?? editor?.querySelector<HTMLElement>('button:not(:disabled)');
+    field?.scrollIntoView?.({ block: 'center' });
+    field?.focus({ preventScroll: true });
+  }, [revealEdit]);
+  const editSwitchBlocked = useCallback((next: string) => {
+    const guard = openEditGuardRef.current;
     if (!guard.editing || next === guard.editing) return false;
-    return blockOnPendingAnalysisCards();
-  }, [blockOnPendingAnalysisCards]);
+    return blockOnPendingEdit();
+  }, [blockOnPendingEdit]);
   const setEditing = useCallback((next: SetStateAction<string | null>) => {
-    if (typeof next === 'string' && analysisSwitchBlocked(next)) return;
+    if (typeof next === 'string' && editSwitchBlocked(next)) return;
     setEditingState(next);
-  }, [analysisSwitchBlocked]);
+  }, [editSwitchBlocked]);
 
   useEffect(() => {
+    // The loading and error screens return before the per-render update below.
+    openEditGuardRef.current = { editing: null, dirty: false };
     if (!requestKey || !essayId) {
       setGradeState({ key: requestKey, value: { phase: 'error', message: 'Chọn một bài trong hàng chờ Writing để mở workspace chấm bài.' } });
       return;
@@ -1344,7 +1386,7 @@ export function AdminWritingGradeBehavior({
 
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (!workspace?.dirty && !analysisGuardRef.current.dirty) return;
+      if (!workspace?.dirty && !openEditGuardRef.current.dirty) return;
       event.preventDefault(); event.returnValue = '';
     };
     return registerNavigationGuard(beforeUnload);
@@ -1365,7 +1407,7 @@ export function AdminWritingGradeBehavior({
 
   const saveAll = useCallback(async () => {
     if (!workspace || workspace.saveState || mutationRef.current.has('save') || mutationRef.current.has('reload')) return false;
-    if (blockOnPendingAnalysisCards()) return false;
+    if (blockOnPendingEdit()) return false;
     const loadedFeedback = workspace.detail.feedback?.feedback_json;
     if (trajectoryTextLocked(workspace.feedback, loadedFeedback) && trajectoryTextEdited(workspace.feedback, loadedFeedback)) {
       setMessage('warn', TRAJECTORY_DRAFT_DISCARD_WARNING); return false;
@@ -1455,7 +1497,9 @@ export function AdminWritingGradeBehavior({
       if (typeof detail.review_active_seconds === 'number') {
         setReviewSeconds(detail.review_active_seconds);
       }
-      updateWorkspace((current) => ({ ...current, detail, feedback: { ...detail.feedback.feedback_json }, dirty: false, saveState: undefined, staleConflict: false }));
+      // Rendered at once: Lưu & bài kế leaves right after this, and the leave
+      // guard must already see the draft as saved.
+      flushSync(() => updateWorkspace((current) => ({ ...current, detail, feedback: { ...detail.feedback.feedback_json }, dirty: false, saveState: undefined, staleConflict: false })));
       setLastSaved(`Lưu lúc ${new Date().toLocaleTimeString()}`);
       setMessage('success', 'Đã lưu chỉnh sửa.'); return true;
     } catch (caught) {
@@ -1475,7 +1519,7 @@ export function AdminWritingGradeBehavior({
         : `Save failed: ${messageOf(caught)}`);
       return false;
     }
-  }, [blockOnPendingAnalysisCards, essayId, reviewSeconds, runMutation, saveIdentity, setMessage, updateWorkspace, workspace]);
+  }, [blockOnPendingEdit, essayId, reviewSeconds, runMutation, saveIdentity, setMessage, updateWorkspace, workspace]);
 
   const reloadLatestEssay = useCallback(async () => {
     if (!essayId || mutationRef.current.has('reload') || mutationRef.current.has('save')) return;
@@ -1532,8 +1576,8 @@ export function AdminWritingGradeBehavior({
 
   const openEditor = (section: any) => {
     // Re-opening the same section would rebuild it from the workspace and
-    // drop the open edits too, so any pending analysis edit blocks here.
-    if (blockOnPendingAnalysisCards()) return;
+    // drop the open edits too, so any pending edit blocks here.
+    if (blockOnPendingEdit()) return;
     const value = feedback[sectionKeyMap[section.key]];
     setEditing(section.key); setEditError('');
     setMistakeCardEdit(null);
@@ -1648,6 +1692,8 @@ export function AdminWritingGradeBehavior({
     setMistakesMode('json');
     setMistakeCardEdit(null);
     setEditError('');
+    // Same baseline rule as switchAnalysisToJson below.
+    setEditInitialRaw(JSON.stringify(feedback[sectionKeyMap.mistakes], null, 2));
     setEditRaw(JSON.stringify(activeItems, null, 2));
   };
   const saveAnalysisCardsDraft = (section: any, next: unknown) => {
@@ -1720,7 +1766,7 @@ export function AdminWritingGradeBehavior({
     } catch (caught) { setMessage('error', `Copy failed: ${messageOf(caught)}`); }
   };
   const copyFeedback = async () => {
-    if (saveBlocked || blockOnPendingAnalysisCards()) return;
+    if (saveBlocked || blockOnPendingEdit()) return;
     if (dirty) { setConfirmAction({ kind: 'save-before', operation: 'copy' }); return; }
     await executeCopyFeedback();
   };
@@ -1740,7 +1786,7 @@ export function AdminWritingGradeBehavior({
     } catch (caught) { setMessage('error', `Download failed: ${messageOf(caught)}`); }
   };
   const downloadDocx = async () => {
-    if (saveBlocked || blockOnPendingAnalysisCards()) return;
+    if (saveBlocked || blockOnPendingEdit()) return;
     if (dirty) { setConfirmAction({ kind: 'save-before', operation: 'download' }); return; }
     await executeDownloadDocx();
   };
@@ -1749,9 +1795,23 @@ export function AdminWritingGradeBehavior({
       setMessage('warn', STALE_DELIVER_WARNING);
       return;
     }
+    const pendingReq = workspace?.detail?.pending_regrade_request;
+    const regradeRequestId = pendingReq && typeof pendingReq === 'object' && typeof pendingReq.id === 'string' && pendingReq.id.trim() ? pendingReq.id.trim() : null;
     try {
-      const result = await runMutation('deliver', () => window.api.post<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}/mark-delivered`, { method: 'google_docs_paste', hide_subbands: hideScores }));
-      updateWorkspace((current) => ({ ...current, detail: { ...current.detail, status: result.status, hide_subbands: hideScores } })); setMessage('success', 'Đã trả bài cho học viên.');
+      const payload: Record<string, unknown> = { method: 'google_docs_paste', hide_subbands: hideScores };
+      if (regradeRequestId) payload.regrade_request_id = regradeRequestId;
+      const result = await runMutation('deliver', () => window.api.post<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}/mark-delivered`, payload));
+      updateWorkspace((current) => ({
+        ...current,
+        detail: {
+          ...current.detail,
+          status: result.status,
+          hide_subbands: hideScores,
+          ...(result.regrade_request_closed ? { pending_regrade_request: null } : {}),
+        },
+      }));
+      if (regradeRequestId && !result.regrade_request_closed) setMessage('warn', 'Đã trả bài cho học viên, nhưng yêu cầu chấm lại chưa đóng theo. Bạn kiểm tra ở trang Yêu cầu chấm lại.');
+      else setMessage('success', 'Đã trả bài cho học viên.');
     } catch (caught) { setMessage('error', `Trả bài thất bại: ${messageOf(caught)}`); }
   };
   const deliver = () => {
@@ -1759,7 +1819,7 @@ export function AdminWritingGradeBehavior({
       setMessage('warn', STALE_DELIVER_WARNING);
       return;
     }
-    if (blockOnPendingAnalysisCards()) return;
+    if (blockOnPendingEdit()) return;
     if (dirty) { setMessage('error', 'Có chỉnh sửa chưa lưu. Bấm Lưu & duyệt trước khi trả bài.'); return; }
     if (!actions.canDeliver) return;
     setConfirmAction({ kind: 'deliver' });
@@ -1790,9 +1850,14 @@ export function AdminWritingGradeBehavior({
     }
     const review = (instructor as any).review;
     if (!review || dirty || saveBlocked) return;
+    const pendingReq = workspace?.detail?.pending_regrade_request;
+    const regradeRequestId = pendingReq && typeof pendingReq === 'object' && typeof pendingReq.id === 'string' && pendingReq.id.trim() ? pendingReq.id.trim() : null;
     try {
-      await runMutation('instructor-deliver', () => window.api.post(`/admin/instructor/reviews/${encodeURIComponent(review.id)}/deliver`, { instructor_note: note || null }));
-      setMessage('success', 'Đã deliver. Học viên có thể xem bài.');
+      const payload: Record<string, unknown> = { instructor_note: note || null };
+      if (regradeRequestId) payload.regrade_request_id = regradeRequestId;
+      const delivered = await runMutation('instructor-deliver', () => window.api.post<any>(`/admin/instructor/reviews/${encodeURIComponent(review.id)}/deliver`, payload));
+      if (regradeRequestId && !delivered.regrade_request_closed) setMessage('warn', 'Đã deliver, nhưng yêu cầu chấm lại chưa đóng theo. Bạn kiểm tra ở trang Yêu cầu chấm lại.');
+      else setMessage('success', 'Đã deliver. Học viên có thể xem bài.');
       setReloadToken((value) => value + 1);
     } catch (caught) {
       setMessage('error', `Lỗi deliver: ${messageOf(caught)}`);
@@ -1804,7 +1869,7 @@ export function AdminWritingGradeBehavior({
       return;
     }
     const review = (instructor as any).review;
-    if (!review || dirty || saveBlocked || blockOnPendingAnalysisCards()) return;
+    if (!review || dirty || saveBlocked || blockOnPendingEdit()) return;
     setConfirmAction({ kind: 'instructor-deliver', note });
   };
   const executeInstructorRelease = async () => {
@@ -1819,7 +1884,7 @@ export function AdminWritingGradeBehavior({
   };
   const instructorRelease = async () => {
     const review = (instructor as any).review;
-    if (!review || blockOnPendingAnalysisCards()) return;
+    if (!review || blockOnPendingEdit()) return;
     setConfirmAction({ kind: 'instructor-release' });
   };
   const handleConfirmAction = async () => {
@@ -1880,11 +1945,14 @@ export function AdminWritingGradeBehavior({
   const level = Number(detail.analysis_level) >= 1 && Number(detail.analysis_level) <= 5 ? Number(detail.analysis_level) : 3;
 
   const criteriaJsonDirty = editing === 'criteria' && editRaw !== editInitialRaw;
+  const openMistakeData = mistakeEntries.find((entry) => entry.id === mistakeCardEdit?.id)?.data;
+  const openMistakeCardChanged = mistakeCardEdit !== null && (['original', 'suggestion', 'explanation'] as const)
+    .some((field) => mistakeCardEdit[field] !== String(openMistakeData?.[field] ?? ''));
   const hasOpenMistakeCardChanges =
     editing === 'mistakes'
     && mistakesMode === 'cards'
     && (
-      mistakeCardEdit !== null
+      openMistakeCardChanged
       || mistakeEntries.some((entry) => entry.removed)
       || JSON.stringify(mistakeEntries.map((entry) => entry.data))
         !== JSON.stringify(
@@ -1907,7 +1975,6 @@ export function AdminWritingGradeBehavior({
   const trajectoryLocked = trajectoryTextLocked(feedback, detail.feedback?.feedback_json);
   const trajectoryDraftDiscarded = trajectoryLocked && trajectoryTextEdited(feedback, detail.feedback?.feedback_json);
   const loadedTrajectory = (detail.feedback?.feedback_json as any)?.bandTrajectoryAnalysis;
-  analysisGuardRef.current = { editing, dirty: hasOpenAnalysisCardChanges };
   const takeawayLinesOpen = editing === 'key-takeaways' && takeawaysMode === 'lines';
   const hasOpenTakeawayLineChanges = takeawayLinesOpen
     && applyTakeawayLines(feedback[sectionKeyMap['key-takeaways']], takeawayLines) !== feedback[sectionKeyMap['key-takeaways']];
@@ -1917,7 +1984,26 @@ export function AdminWritingGradeBehavior({
     && !analysisCardsOpen
     && !takeawayLinesOpen
     && editRaw !== (editing === 'instructor-note' ? view.workspace.instructorNote : editInitialRaw);
-  const hasUncommittedEdits = dirty || hasOpenTextEdit || hasOpenMistakeCardChanges || hasOpenAnalysisCardChanges || hasOpenTakeawayLineChanges;
+  const hasPendingOpenEdit = hasOpenTextEdit || hasOpenMistakeCardChanges || hasOpenAnalysisCardChanges || hasOpenTakeawayLineChanges;
+  const hasUncommittedEdits = dirty || hasPendingOpenEdit;
+  // Opening another card first commits the open one (same checks as Xong), so
+  // typed text is never dropped. A card opened only to look at is just closed:
+  // an old card with a missing field must not hold the grader there.
+  const startMistakeEdit = ({ id }: MistakeDraftEntry) => {
+    const entries = openMistakeCardChanged ? applyActiveMistakeInlineEdit() : mistakeEntries;
+    if (!entries) { setRevealEdit({ section: 'mistakes', openCard: true }); return; }
+    const target = entries.find((entry) => entry.id === id);
+    if (!target) return;
+    setEditError('');
+    setMistakeCardEdit({
+      id,
+      original: String(target.data.original ?? ''),
+      suggestion: String(target.data.suggestion ?? ''),
+      explanation: String(target.data.explanation ?? ''),
+      error: '',
+    });
+  };
+  openEditGuardRef.current = { editing, dirty: hasPendingOpenEdit };
   const setCriterionBand = (slot: string, value: string) => {
     if (!blindActive && criteriaJsonDirty) return;
     setEditing((current) => (current === 'criteria' ? null : current));
@@ -1986,7 +2072,7 @@ export function AdminWritingGradeBehavior({
             title={blindActive ? 'Chế độ chấm mù: nhập đủ 4 điểm tiêu chí và lưu trước khi tải .docx.' : undefined}
             onClick={() => void downloadDocx()}
           >⬇ Tải .docx</button>
-          <button id="btn-regrade" className="btn btn-warn" type="button" onClick={() => { if (blockOnPendingAnalysisCards()) return; if (dirty) setConfirmAction({ kind: 'regrade-dirty' }); else setRegradeOpen(true); }}>🔄 Chấm lại</button>
+          <button id="btn-regrade" className="btn btn-warn" type="button" onClick={() => { if (blockOnPendingEdit()) return; if (dirty) setConfirmAction({ kind: 'regrade-dirty' }); else setRegradeOpen(true); }}>🔄 Chấm lại</button>
           <label id="hide-subbands-wrap" className="hide-subbands-toggle"><input type="checkbox" checked={hideScores} onChange={(event) => setHideScores(event.target.checked)} /> Ẩn điểm</label>
           {tier !== 'instructor' ? <button id="btn-deliver" className="btn btn-success" type="button" disabled={!actions.canDeliver} onClick={deliver}>✓ Trả bài cho học viên</button> : null}
           {actions.canRevoke ? <button id="btn-revoke" className="btn btn-warn" type="button" onClick={revoke}>↩ Thu hồi bài</button> : null}
@@ -1995,6 +2081,15 @@ export function AdminWritingGradeBehavior({
       </header>
 
       {instructorWarning ? <div id="instructor-context-warning" className="aw-alert aw-alert--warn" role="status">{instructorWarning}</div> : null}
+      {detail.pending_regrade_request && typeof detail.pending_regrade_request === 'object' ? (
+        <div id="pending-regrade-banner" className="aw-alert aw-alert--warn" role="status">
+          <strong>Học viên yêu cầu chấm lại ({formatDate(detail.pending_regrade_request.created_at)}):</strong> {detail.pending_regrade_request.reason || ''}
+        </div>
+      ) : detail.pending_regrade_request_error === true ? (
+        <div id="pending-regrade-error-banner" className="aw-alert aw-alert--warn" role="status">
+          Chưa đọc được yêu cầu chấm lại. Bạn vẫn có thể chấm và trả bài bình thường.
+        </div>
+      ) : null}
       {blindActive ? (
         <section id="blind-grading-panel" className="blind-grading-panel" aria-label="Chế độ chấm mù bài thi thử">
           <div className="blind-grading-panel__head">
@@ -2033,7 +2128,7 @@ export function AdminWritingGradeBehavior({
           <section id="section-essay" className="grade-section essay-section"><header className="section-header"><h2>📄 Bài viết gốc</h2></header><div id="prompt-box" className="aw-subtitle text-xs mb-2">{detail.prompt_text ? `📝 ${detail.prompt_text}` : ''}</div>{promptImage ? <img id="prompt-image" className="prompt-chart-img" role="button" tabIndex={0} src={promptImage} alt={`Hình đề Task 1: ${(detail.prompt_text || '').slice(0, 60)}`} aria-label="Xem ảnh đề bài Task 1 (phóng to)" onError={() => { const fallback = detail.prompt_image_url_fallback || ''; if (promptImage !== fallback) setPromptImage(fallback); else setPromptImage(''); }} onClick={() => window.AvImageLightbox?.open(promptImage, 'Hình đề Task 1')} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); window.AvImageLightbox?.open(promptImage, 'Hình đề Task 1'); } }} /> : detail.task_type === 'task1_academic' && detail.prompt_image_lookup_failed ? <p className="prompt-chart-failed" role="status">⚠ Không tải được hình đề Task 1 (lỗi ký URL). Tải lại trang để thử lại.</p> : null}<pre id="essay-text" className="essay-original">{detail.essay_text || '—'}</pre></section>
 
           {!blindActive ? ADMIN_GRADE_TABS.map((tabItem: any) => <div key={tabItem.key} id={`panel-${tabItem.key}`} className={`tab-panel${tab === tabItem.key ? ' is-active' : ''}`} role="tabpanel" aria-labelledby={`tab-${tabItem.key}`} hidden={tab !== tabItem.key}>
-            {tabItem.key === 'baimau' ? <section id="section-instructor-note" className="grade-section" data-section="instructor-note"><header className="section-header"><h2>📝 Note giảng viên</h2><button className="btn-edit" type="button" onClick={() => { setEditing('instructor-note'); setEditRaw(view.workspace.instructorNote); setEditError(''); }}>✏ Sửa</button></header>{editing !== 'instructor-note' ? <div className="section-content" dangerouslySetInnerHTML={{ __html: window.WritingRenderers?.renderInstructorNote(view.workspace.instructorNote) || '' }} /> : <div className="section-edit"><textarea ref={instructorNoteEditRef} autoFocus aria-label="Sửa: Note giảng viên" className="text-edit" rows={6} maxLength={5000} value={editRaw} onChange={(event) => setEditRaw(event.target.value)} /><CommentBank accountId={admin.id} scope="writing-note" value={editRaw} maxLength={5000} disabled={saveBlocked} textareaRef={instructorNoteEditRef} onInsert={setEditRaw} /><div className="edit-actions"><button className="btn btn-primary" type="button" onClick={() => void saveNote(editRaw)}>Lưu note</button><button className="btn" type="button" onClick={() => setEditing(null)}>Hủy</button><span className="edit-error" role={editError ? 'alert' : undefined}>{editError}</span></div></div>}</section> : null}
+            {tabItem.key === 'baimau' ? <section id="section-instructor-note" className="grade-section" data-section="instructor-note"><header className="section-header"><h2>📝 Note giảng viên</h2><button className="btn-edit" type="button" onClick={() => { if (blockOnPendingEdit()) return; setEditing('instructor-note'); setEditRaw(view.workspace.instructorNote); setEditError(''); }}>✏ Sửa</button></header>{editing !== 'instructor-note' ? <div className="section-content" dangerouslySetInnerHTML={{ __html: window.WritingRenderers?.renderInstructorNote(view.workspace.instructorNote) || '' }} /> : <div className="section-edit"><textarea ref={instructorNoteEditRef} autoFocus aria-label="Sửa: Note giảng viên" className="text-edit" rows={6} maxLength={5000} value={editRaw} onChange={(event) => setEditRaw(event.target.value)} /><CommentBank accountId={admin.id} scope="writing-note" value={editRaw} maxLength={5000} disabled={saveBlocked} textareaRef={instructorNoteEditRef} onInsert={setEditRaw} /><div className="edit-actions"><button className="btn btn-primary" type="button" onClick={() => void saveNote(editRaw)}>Lưu note</button><button className="btn" type="button" onClick={() => setEditing(null)}>Hủy</button><span className="edit-error" role={editError ? 'alert' : undefined}>{editError}</span></div></div>}</section> : null}
             {ADMIN_GRADE_SECTIONS.filter((section: any) => section.tab === tabItem.key && !(section.key === 'counterargument' && (feedback.counterargumentAnalysis == null || (typeof feedback.counterargumentAnalysis === 'object' && Object.keys(feedback.counterargumentAnalysis as object).length === 0)))).map((section: any) => (
               <FeedbackSection
                 key={section.key}
@@ -2062,16 +2157,7 @@ export function AdminWritingGradeBehavior({
                 onChangeTakeawayLines={(patch) => setTakeawayLines((current) => ({ ...current, ...patch }))}
                 onSaveTakeawayLines={saveTakeawayLinesDraft}
                 onSwitchTakeawaysJson={switchTakeawaysToJson}
-                onStartMistakeEdit={(entry) => {
-                  setEditError('');
-                  setMistakeCardEdit({
-                    id: entry.id,
-                    original: String(entry.data.original ?? ''),
-                    suggestion: String(entry.data.suggestion ?? ''),
-                    explanation: String(entry.data.explanation ?? ''),
-                    error: '',
-                  });
-                }}
+                onStartMistakeEdit={startMistakeEdit}
                 onChangeMistakeEdit={(patch) => setMistakeCardEdit((current) => (current ? { ...current, ...patch, error: '' } : current))}
                 onApplyMistakeEdit={() => { void applyActiveMistakeInlineEdit(); }}
                 onCancelMistakeEdit={() => { setMistakeCardEdit(null); setEditError(''); }}
@@ -2129,11 +2215,11 @@ export function AdminWritingGradeBehavior({
           confirmAction?.kind === 'save-before'
             ? 'Bạn có thay đổi chưa lưu. Hệ thống sẽ lưu & duyệt trước khi tiếp tục.'
             : confirmAction?.kind === 'deliver'
-              ? `Học viên sẽ xem được kết quả bài viết này${hideScores ? ' (đang bật Ẩn điểm thành phần)' : ''}.`
+              ? withRegradeNote(`Học viên sẽ xem được kết quả bài viết này${hideScores ? ' (đang bật Ẩn điểm thành phần)' : ''}.`, detail.pending_regrade_request, true)
               : confirmAction?.kind === 'revoke'
-                ? 'Học viên sẽ không còn thấy bài đã giao; feedback hiện tại được giữ nguyên.'
+                ? withRegradeNote('Học viên sẽ không còn thấy bài đã giao; feedback hiện tại được giữ nguyên.', detail.pending_regrade_request, false)
                 : confirmAction?.kind === 'instructor-deliver'
-                  ? (confirmAction.note ? `Ghi chú gửi học viên: "${confirmAction.note}"` : 'Học viên sẽ xem được bài chấm này ngay sau khi deliver.')
+                  ? withRegradeNote(confirmAction.note ? `Ghi chú gửi học viên: "${confirmAction.note}"` : 'Học viên sẽ xem được bài chấm này ngay sau khi deliver.', detail.pending_regrade_request, true)
                   : confirmAction?.kind === 'instructor-release'
                     ? 'Chỉnh sửa chưa lưu sẽ mất và bài quay lại hàng chờ.'
                     : confirmAction?.kind === 'reload-stale'
