@@ -572,25 +572,6 @@ async def export_docx(request: Request, essay_id: UUID, authorization: str | Non
     )
 
 
-async def _undo_regrade_claim(essay: dict, claimed_at: str) -> None:
-    """No job was queued: put back what the claim overwrote (same rule as admin, B1-21).
-
-    The insert may have failed AFTER committing, so an active job, or a failed
-    lookup, leaves the essay "grading" for the reaper to finish or restore.
-    """
-    try:
-        if await asyncio.to_thread(essay_service.active_writing_job_exists, essay["id"]):
-            return
-        await asyncio.to_thread(lambda: supabase_admin.table("writing_essays").update({
-            **{key: essay.get(key) for key in ("status", "regrade_count", "last_regraded_at",
-                                               "last_regraded_by", "analysis_level")},
-            "is_manually_edited": bool(essay.get("is_manually_edited")),
-        }).eq("id", essay["id"]).eq("status", "grading").eq("last_regraded_at", claimed_at).execute())
-        note_writing_mutation(essay["id"])
-    except Exception as exc:  # noqa: BLE001: the caller re-raises the scheduling error
-        logger.error("[instructor] regrade claim not undone essay=%s: %s", essay["id"], exc, exc_info=True)
-
-
 @router.post("/essays/{essay_id}/regrade", status_code=status.HTTP_202_ACCEPTED)
 @observe_writing_partial_failure
 async def regrade_essay(request: Request, essay_id: UUID, background_tasks: BackgroundTasks,

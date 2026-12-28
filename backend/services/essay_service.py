@@ -481,19 +481,6 @@ def create_essay_row_only(*, data: dict, admin_id: str, review_mode: Optional[st
     return {"essay_id": essay["id"], "eta_seconds": eta}
 
 
-def active_writing_job_exists(essay_id: str) -> bool:
-    """Có job chấm đang chờ/chạy cho bài này không (đọc lại sau lỗi xếp job)."""
-    rows = (
-        supabase_admin.table("writing_jobs")
-        .select("id")
-        .eq("essay_id", essay_id)
-        .in_("status", ["queued", "running"])
-        .limit(1)
-        .execute()
-    ).data
-    return bool(rows)
-
-
 async def rollback_regrade_claim_if_no_job(
     essay_id: str,
     essay: dict,
