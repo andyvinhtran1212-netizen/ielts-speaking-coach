@@ -64,7 +64,7 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
     expect(screen.getByText('70%')).toBeTruthy();
     // Weighted completion across mini (1*2) + drill (0.5*1) = 2.5/3 = 83% (full skipped: null)
     expect(screen.getByText('83%')).toBeTruthy();
-    expect(screen.getByText(/trong 3 bài đã nộp/)).toBeTruthy();
+    expect(screen.getByText('trong 3 đề, tính lượt nộp đầu của mỗi đề trong khoảng đang xem')).toBeTruthy();
     expect(screen.getByText('Loại bài cần luyện thêm')).toBeTruthy();
     expect(screen.getByText(/Đây là loại bài có điểm trung bình thấp nhất/)).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Theo loại bài' })).toBeTruthy();
