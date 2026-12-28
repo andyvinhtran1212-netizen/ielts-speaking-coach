@@ -1,6 +1,7 @@
 /* Native /admin/error-logs. The public HTML file remains the rollback target. */
 .el-shell {
   width: min(1180px, calc(100vw - 328px));
+  max-width: 100%;
   margin: 0 auto;
   padding: var(--av-space-2) var(--av-space-2) var(--av-space-8);
   display: flex;
@@ -41,7 +42,7 @@ aver-admin-chrome[data-collapsed="1"] > .el-shell {
   border-radius: var(--av-radius-lg);
   background: var(--av-surface-card);
 }
-.el-stat-card { padding: var(--av-space-4); display: flex; flex-direction: column; gap: var(--av-space-1); }
+.el-stat-card { padding: var(--av-space-4); display: flex; flex-direction: column; gap: var(--av-space-1); min-width: 0; overflow-wrap: anywhere; }
 .el-stat-card.is-warning { border-color: var(--av-warning); }
 .el-stat-card .label { color: var(--av-text-muted); font-size: var(--av-fs-xs); letter-spacing: var(--av-tracking-wide); text-transform: uppercase; }
 .el-stat-card .value { color: var(--av-text-primary); font-family: var(--av-font-mono); font-size: var(--av-fs-2xl); font-variant-numeric: tabular-nums; }
@@ -107,7 +108,7 @@ aver-admin-chrome[data-collapsed="1"] > .el-shell {
 .el-detail pre { margin: var(--av-space-1) 0 0; max-height: 280px; overflow: auto; padding: var(--av-space-3); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-sm); background: var(--av-surface-card); color: var(--av-text-primary); font-family: var(--av-font-mono); font-size: var(--av-fs-xs); white-space: pre-wrap; word-break: break-word; }
 .el-detail__actions { display: flex; gap: var(--av-space-2); }
 
-.el-rollback-result { display: flex; flex-direction: column; gap: var(--av-space-3); }
+.el-rollback-result { display: flex; flex-direction: column; gap: var(--av-space-3); min-width: 0; }
 .el-note { padding: var(--av-space-3); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-sunken); color: var(--av-text-secondary); font-size: var(--av-fs-xs); line-height: 1.55; overflow-wrap: anywhere; }
 .el-note.is-warning { color: var(--av-warning); border-color: color-mix(in srgb, var(--av-warning) 40%, transparent); background: color-mix(in srgb, var(--av-warning) 9%, var(--av-surface-card)); }
 
@@ -116,7 +117,7 @@ aver-admin-chrome[data-collapsed="1"] > .el-shell {
 .el-pagination button:disabled { opacity: .5; cursor: not-allowed; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
-@media (max-width: 980px) {
+@media (max-width: 1180px) {
   .el-filter-grid, .el-filter-grid--rollback { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 

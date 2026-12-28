@@ -218,6 +218,26 @@ it('the shell draws LearnerShell only for a flagged account, and the old tree ot
   expect(getWith).not.toHaveBeenCalled();
 });
 
+it('?view=all opens the old tree for a flagged account and stays the choice for that page', async () => {
+  function Probe() { return <p>{useReviewV2().enabled ? 'tree:new' : 'tree:old'}</p>; }
+  const flagged = me({ display_name: 'Vũ Thu Trang', learner_v2_enabled: true });
+  window.history.replaceState(null, '', '/reading/review?attempt_id=att-r1&view=all');
+  serve({ me: flagged });
+  const view = render(<ReviewV2Shell><Probe /></ReviewV2Shell>);
+  expect(await screen.findByText('tree:old')).toBeTruthy();
+  expect(screen.queryByTestId('learner-shell')).toBeNull();
+  // A later address change must not swap the tree under an open review.
+  window.history.replaceState(null, '', '/reading/review?attempt_id=att-r1');
+  view.rerender(<ReviewV2Shell><Probe /></ReviewV2Shell>);
+  expect(screen.getByText('tree:old')).toBeTruthy();
+  cleanup();
+
+  window.history.replaceState(null, '', '/reading/review?attempt_id=att-r1&view=list');
+  serve({ me: flagged });
+  render(<ReviewV2Shell><Probe /></ReviewV2Shell>);
+  expect(await screen.findByText('tree:new')).toBeTruthy();
+});
+
 it('the new tree leaves <main> and the banner to LearnerShell', async () => {
   window.history.replaceState(null, '', '/reading/review?attempt_id=att-r1');
   serve({ review: readingReview() });
@@ -347,6 +367,31 @@ it('Listening new tree: toggle, note box under the solution and flagged state', 
   await waitFor(() => expect(attachCardFlag).toHaveBeenCalledTimes(2));
   expect(Object.fromEntries(attachCardFlag.mock.calls.map(([opts]) => [opts.qNum, opts.flagged]))).toEqual({ 11: false, 12: true });
   expect(view.container.querySelector('main')).toBeNull();
+});
+
+it('Listening: a question number brings the top of its card to the top; the old page keeps centring it', async () => {
+  window.history.replaceState(null, '', '/listening/review?attempt_id=att-l1');
+  const raw = structuredClone(fixture.group_review) as any;
+  raw.attempt_id = 'att-l1'; raw.preview = false; raw.score = 0;
+  const jumpTo12 = async (tree: ReactNode) => {
+    serve({ review: raw });
+    const view = render(tree);
+    const number = await waitFor(() => {
+      const found = [...view.container.querySelectorAll<HTMLElement>('.lr-nav-q')].find((node) => node.textContent?.trim().startsWith('12'));
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    const scroll = vi.mocked(Element.prototype.scrollIntoView);
+    scroll.mockClear();
+    fireEvent.click(number);
+    await waitFor(() => expect(scroll).toHaveBeenCalled());
+    const call = scroll.mock.contexts.findIndex((node) => (node as Element).id === 'listening-review-q-12');
+    const block = (scroll.mock.calls[call]?.[0] as ScrollIntoViewOptions)?.block;
+    view.unmount();
+    return block;
+  };
+  expect(await jumpTo12(<V2><ListeningReviewWorkspace /></V2>)).toBe('start');
+  expect(await jumpTo12(<ListeningReviewWorkspace />)).toBe('center');
 });
 
 // ── feedback-widgets.js: one flag per question (FR-108/FR-109) ───────────

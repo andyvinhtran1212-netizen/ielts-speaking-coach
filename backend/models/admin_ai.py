@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 ValueSource = Literal["db_override", "env", "code_default"]
 StoreStatus = Literal["ok", "stale", "unavailable", "not_migrated", "not_loaded"]
-WindowKey = Literal["today", "7d", "30d"]
+WindowKey = Literal["today", "7d", "30d", "1h"]
 
 
 class _StrictOut(BaseModel):
