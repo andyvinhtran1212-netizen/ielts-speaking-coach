@@ -5,6 +5,13 @@ export function listeningSubmissionLabel(row, fallback) {
   return fallback;
 }
 
+export function listeningRawScoreLabel(row) {
+  if (!row || !['submitted', 'late'].includes(row.status)) return null;
+  if (row.score != null) return null;
+  if (row.raw_score == null || row.max_score == null || !(row.max_score > 0)) return null;
+  return `${row.raw_score}/${row.max_score} câu đúng`;
+}
+
 const object = (value) => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 const text = (value) => typeof value === 'string' ? value : '';
 const nullableText = (value) => text(value).trim() || null;
@@ -48,6 +55,7 @@ export function normalizeTally(value) {
       student_id: id, name: text(row.name), student_code: nullableText(row.student_code),
       status: text(row.status) || 'pending', left_at: nullableText(row.left_at), submitted_at: nullableText(row.submitted_at),
       score_mode: nullableText(row.score_mode), max_score: finite(row.max_score), self_check_count: finite(row.self_check_count),
+      raw_score: finite(row.raw_score),
       score: finite(row.score), ...(row.skill_drill ? { skill_drill: row.skill_drill } : {}), flags: Array.isArray(row.flags) ? row.flags.map((flag) => {
         const f = object(flag);
         return { code: text(f.code), severity: text(f.severity), label: text(f.label), why: text(f.why), action: text(f.action) };

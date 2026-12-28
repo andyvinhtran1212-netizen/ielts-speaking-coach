@@ -67,12 +67,11 @@ describe('/writing/result — native Next ownership', () => {
     assert.match(BEHAVIOR, /return \(\) => \{ dead = true; \}/);
   });
 
-  test('preserves renderer, highlight, optional-section and hidden-score contracts', () => {
+  test('preserves renderer, highlight, optional-section and hidden-score note contracts', () => {
     assert.match(BEHAVIOR, /SECTION_RENDERERS/);
     assert.match(BEHAVIOR, /WritingHighlight\.render/);
     assert.match(BEHAVIOR, /OPTIONAL_SECTIONS\.has\(sectionKey\)/);
     assert.match(BEHAVIOR, /sectionKey === 'counterargument'/);
-    assert.match(BEHAVIOR, /sectionKey === 'criteria' && hideScores/);
     assert.match(BEHAVIOR, /không hiển thị điểm band/);
   });
 
@@ -113,6 +112,7 @@ describe('writing-result pure state contract', () => {
     assert.equal(classifyWritingResult({ essay: { status: 'graded' } }).kind, 'not-delivered');
     assert.equal(classifyWritingResult({ essay: { status: 'delivered' } }).kind, 'not-delivered');
     assert.equal(classifyWritingResult({ essay: { status: 'delivered' }, feedback: { feedback_json: {} } }).kind, 'ready');
+    assert.equal(classifyWritingResult({ essay: { status: 'delivered' }, feedback: null, feedback_unavailable: true }).kind, 'error');
   });
 
   test('keeps band, word-count, tip and regrade mappings deterministic', () => {

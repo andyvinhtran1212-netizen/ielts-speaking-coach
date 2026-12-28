@@ -15,6 +15,7 @@
 // @ts-check
 const { test, expect } = require('./fixtures');
 const { primeBypassCookie, signIn, identityEmail, STAGING_SUPABASE } = require('./helpers');
+const { profilePage, usesLearnerV2 } = require('./learner-tree');
 
 const STORAGE_KEY = `sb-${new URL(STAGING_SUPABASE).hostname.split('.')[0]}-auth-token`;
 
@@ -55,6 +56,9 @@ test.describe('pilot 3 — /profile authenticated read', () => {
     const sessionB = await signInSession(request, 'instructor');
     const emailA = identityEmail('student');
     const emailB = identityEmail('instructor');
+    // Per account: the flag can be on for the learner only.
+    const v2A = await usesLearnerV2(request, sessionA.access_token);
+    const v2B = await usesLearnerV2(request, sessionB.access_token);
 
     const context = await browser.newContext();
     await primeBypassCookie(context, baseURL);
@@ -93,7 +97,7 @@ test.describe('pilot 3 — /profile authenticated read', () => {
     const resA = await profileResponseA;
     expect(resA.status()).toBe(200);
     expect(resA.headers()['cache-control']).toBe('private, no-store');
-    await expect(page.locator('#profile-email')).toHaveText(emailA, { timeout: 20_000 });
+    await profilePage(page, v2A).expectEmail(emailA);
     expect(bearers.some((b) => b.token === sessionA.access_token)).toBe(true);
 
     // ── Sign-out through the SHARED client (same path the chrome uses) ──
@@ -121,11 +125,11 @@ test.describe('pilot 3 — /profile authenticated read', () => {
       [STORAGE_KEY, JSON.stringify(sessionB)],
     );
     await page.goto('/profile');
-    await expect(page.locator('#profile-email')).toHaveText(emailB, { timeout: 20_000 });
+    await profilePage(page, v2B).expectEmail(emailB);
 
     // Reload keeps B (no stale A resurrection through any cache).
     await page.reload();
-    await expect(page.locator('#profile-email')).toHaveText(emailB, { timeout: 20_000 });
+    await profilePage(page, v2B).expectEmail(emailB);
 
     // Isolation evidence: nothing in B's phase carried A's token, and A's
     // email appears nowhere in B's DOM.
@@ -143,6 +147,9 @@ test.describe('pilot 3 — /profile authenticated read', () => {
     const sessionB = await signInSession(request, 'instructor');
     const emailA = identityEmail('student');
     const emailB = identityEmail('instructor');
+    // Per account: the flag can be on for the learner only.
+    const v2A = await usesLearnerV2(request, sessionA.access_token);
+    const v2B = await usesLearnerV2(request, sessionB.access_token);
 
     const context = await browser.newContext();
     await primeBypassCookie(context, baseURL);
@@ -157,7 +164,7 @@ test.describe('pilot 3 — /profile authenticated read', () => {
     );
     const page = await context.newPage();
     await page.goto('/profile');
-    await expect(page.locator('#profile-email')).toHaveText(emailA, { timeout: 20_000 });
+    await profilePage(page, v2A).expectEmail(emailA);
 
     // The exact review-#742 hazard: SIGNED_IN for a DIFFERENT user while
     // status is already signed-in (cross-tab overwrite has no SIGNED_OUT).
@@ -169,7 +176,7 @@ test.describe('pilot 3 — /profile authenticated read', () => {
       [sessionB.access_token, sessionB.refresh_token],
     );
 
-    await expect(page.locator('#profile-email')).toHaveText(emailB, { timeout: 20_000 });
+    await profilePage(page, v2B).expectEmail(emailB);
     expect(await page.locator('body').innerText()).not.toContain(emailA);
     await context.close();
   });
