@@ -15,6 +15,9 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+from fastapi import HTTPException
+
 from routers import admin as admin_module
 from routers import flashcards as fc_module
 from services import access_code_permissions as acp
@@ -280,6 +283,7 @@ def test_flashcards_stats_returns_none_on_error_and_zero_when_empty(monkeypatch)
         "total_reviewed": 0,
         "due_now": 0,
         "manual_stacks": 0,
+        "failures": [],
     }
 
 
