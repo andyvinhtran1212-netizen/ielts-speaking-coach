@@ -31,7 +31,7 @@ import { CorePlayerRetiredNotice, reportRetiredCorePlayerAttempt } from '@/compo
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { MockPostTestCapture } from '@/components/mock-post-test-capture';
 import { useAttemptReviewFlags } from '@/lib/use-attempt-review-flags';
-import { AttemptReviewFlagStatus } from '@/components/attempt-review-flag-status';
+import { AttemptReviewFlagStatus, reviewFlagsFailed } from '@/components/attempt-review-flag-status';
 import { formatReadingPassage } from '@/lib/reading-passage-presentation.mjs';
 import {
   addSpan,
@@ -2127,6 +2127,8 @@ export function ReadingExamSession() {
   });
   const questionRuns = readingDisplayQuestionRuns(questions) as Question[][];
   const unsavedFailed = [...saveStates.values()].filter((state) => state === 'failed').length;
+  // One message at a time in the bar: answers that are not saved, then review marks that are not, then a save still running.
+  const marksFailed = reviewFlagsFailed(flagApi);
   const unsavedRetrying = [...saveStates.values()].filter((state) => state === 'retrying').length;
   const unsavedPending = [...saveStates.values()].filter((state) => state === 'pending').length;
   const attemptFinished = readingAttemptFinished({ phase, submitOutcome, mockFlushed, closedAttemptId, attempt });
@@ -2976,12 +2978,11 @@ export function ReadingExamSession() {
               </button>
             </div>
           ) : null}
-          {!params?.adminPreview ? <AttemptReviewFlagStatus ready={flagApi.ready} states={flagApi.states} error={flagApi.error} onRetry={flagApi.retry} /> : null}
           <div className="exam-palette__actions">
             <label className="reading-next-review-toggle"><input type="checkbox" checked={flagged.has(currentQuestion)} disabled={phase !== 'inprogress' || (!params?.adminPreview && !flagApi.ready)} onChange={() => toggleFlag(currentQuestion)} /> Review</label>
             {/* The slot keeps its height with or without the message, so a save never resizes the question pane. */}
             <div className="reading-next-save-slot">
-              {saveStates.size ? <p className="reading-next-save-banner" role="status">
+              {saveStates.size ? <p className={marksFailed && !unsavedFailed && !unsavedRetrying ? 'vh' : 'reading-next-save-banner'} role="status">
                 <span>
                   {unsavedPending ? `Saving ${unsavedPending} answers. ` : ''}
                   {unsavedRetrying ? `Retrying ${unsavedRetrying} answers. ` : ''}
@@ -2989,6 +2990,7 @@ export function ReadingExamSession() {
                 </span>
                 {unsavedFailed ? <button type="button" onClick={() => coordinatorRef.current?.retryFailed?.()}>Retry</button> : null}
               </p> : null}
+              {!params?.adminPreview ? <AttemptReviewFlagStatus ready={flagApi.ready} states={flagApi.states} error={flagApi.error} onRetry={flagApi.retry} slot={unsavedFailed || unsavedRetrying ? 'behind' : 'free'} /> : null}
             </div>
             <div className="exam-palette__nav" role="group" aria-label="Previous or next question">
               <button className="exam-palette__nav-btn" type="button" disabled={currentQuestion === test.questions[0]?.q_num} onClick={(event) => moveQuestion(-1, questionFocusMode(event))}>← Previous</button>
