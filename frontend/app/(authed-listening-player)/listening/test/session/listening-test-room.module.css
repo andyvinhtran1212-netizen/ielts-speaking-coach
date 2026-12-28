@@ -19,7 +19,12 @@
   background: var(--av2-paper);
   color: var(--av2-ink);
 }
-.playerMain { flex: 1 1 auto; min-width: 0; }
+/* An error lies over the player, which keeps its place, so the paper below does not move. */
+.playerMain { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 auto; min-width: 0; }
+.playerMain > * { grid-area: 1 / 1; min-width: 0; }
+.playerBox { margin: 0; padding: 0; border: 0; }
+.playerBox:disabled button { opacity: 0.5; cursor: not-allowed; }
+.playerHidden { visibility: hidden; }
 
 .controls { display: flex; flex: 0 0 auto; align-items: center; gap: var(--av2-space-5); min-width: 0; }
 .control { display: inline-flex; align-items: center; gap: var(--av2-space-3); min-height: var(--av2-control-md); font-size: var(--av2-fs-14); color: var(--av2-ink); }
@@ -47,6 +52,8 @@
   color: var(--av2-ink);
   cursor: pointer;
 }
+.speed { width: auto; min-width: 58px; font: inherit; font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); }
+.skip:disabled { opacity: 0.5; cursor: not-allowed; }
 .skip:hover:not(:disabled) { background: var(--av2-tint); }
 .skip:focus-visible,
 .control select:focus-visible,
@@ -54,7 +61,6 @@
 
 .audioError.audioError {
   display: flex;
-  flex: 1 1 auto;
   align-items: center;
   justify-content: space-between;
   gap: var(--av2-space-5);
@@ -68,6 +74,28 @@
   color: var(--av2-danger);
   font-size: var(--av2-fs-14);
   font-weight: var(--av2-fw-strong);
+}
+
+/* Over the top edge of the paper, out of its flow: the line comes and goes and no question moves. */
+.room { position: relative; }
+.waitLayer { position: absolute; z-index: 2; inset: 0; pointer-events: none; }
+.wait.wait {
+  position: sticky;
+  top: 0;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0;
+  padding: var(--av2-space-3) var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-ink);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-15);
+}
+/* Where the frame pads the paper, the line stands in that margin, clear of the words under it. */
+@media (min-width: 768px) and (min-height: 481px) {
+  .waitLayer { top: calc(-1 * var(--av2-space-7)); }
+  .wait.wait { top: calc(-1 * var(--av2-space-7)); }
 }
 
 /* Top of the paper: what to know before Play. */
@@ -115,5 +143,8 @@
   align-content: start;
 }
 .stateActions { display: flex; flex-wrap: wrap; gap: var(--av2-space-4); margin-top: var(--av2-space-7); }
+/* Focused by script when it appears, so it needs no ring of its own. */
+.startNotice { margin: 0 0 var(--av2-space-5); }
+.startNotice:focus { outline: none; }
 /* The pre-start card stays the colour of the test paper in the dark site theme. */
 .screen :global(.ft-prestart) { color: var(--exam-text-primary); }
