@@ -418,22 +418,79 @@ def test_choose_two_duplicate_answers_warns_and_distinct_does_not():
     )
     assert rpi.build_parsed_reading_test_from_prose(p_ok, s_ok).warnings == []
 
-    # YAML grouped mcq_single AND YAML mcq_multi list.
+    # YAML: 4 consecutive Choose TWO cut into [1,2] and [3,4] — sharing 'B' across
+    # two separate groups MUST NOT warn; duplicate inside [1,2] warns only for [1,2];
+    # mcq_multi holding the full list is skipped per Điều 6.
     opts = [{"label": ch, "text": f"Option {ch}"} for ch in "ABCD"]
+    p_two_groups, s_two_groups = _prose_bundle(
+        body="Plain passage.",
+        groups_md=(
+            "### Questions 1–4\n"
+            "> Choose TWO letters.\n\n"
+            "**1** Choose TWO reasons.\n" + group_opts_md
+            + "**2** Choose TWO reasons.\n" + group_opts_md
+            + "**3** Choose TWO reasons.\n" + group_opts_md
+            + "**4** Choose TWO reasons.\n" + group_opts_md
+        ),
+        qa_rows=[
+            "| 1 | Multiple Choice | B | 6.0 |",
+            "| 2 | Multiple Choice | C | 6.0 |",
+            "| 3 | Multiple Choice | B | 6.0 |",
+            "| 4 | Multiple Choice | D | 6.0 |",
+        ],
+    )
+    assert rpi.build_parsed_reading_test_from_prose(p_two_groups, s_two_groups).warnings == []
+
+    y_two_groups = _yaml_test(
+        body="Plain passage.",
+        questions=[
+            {"q_num": 1, "question_type": "mcq_single", "prompt": "Choose TWO reasons.", "options": opts, "answer": "B", "skill_tag": "detail"},
+            {"q_num": 2, "question_type": "mcq_single", "prompt": "Choose TWO reasons.", "options": opts, "answer": "C", "skill_tag": "detail"},
+            {"q_num": 3, "question_type": "mcq_single", "prompt": "Choose TWO reasons.", "options": opts, "answer": "B", "skill_tag": "detail"},
+            {"q_num": 4, "question_type": "mcq_single", "prompt": "Choose TWO reasons.", "options": opts, "answer": "D", "skill_tag": "detail"},
+            {"q_num": 5, "question_type": "mcq_multi", "prompt": "Pick two.", "options": opts, "answer": ["B", "B"], "skill_tag": "detail"},
+        ],
+    )
+    assert cis.parse_reading_test(y_two_groups).warnings == []
+
     y_dup = _yaml_test(
         body="Plain passage.",
         questions=[
             {"q_num": 1, "question_type": "mcq_single", "prompt": "Choose TWO reasons.", "options": opts, "answer": "B", "skill_tag": "detail"},
             {"q_num": 2, "question_type": "mcq_single", "prompt": "Choose TWO reasons.", "options": opts, "answer": "b", "skill_tag": "detail"},
-            {"q_num": 3, "question_type": "mcq_multi", "prompt": "Pick two.", "options": opts, "answer": ["B", "B"], "skill_tag": "detail"},
-            {"q_num": 4, "question_type": "mcq_multi", "prompt": "Pick two.", "options": opts, "answer": ["B", "C"], "skill_tag": "detail"},
+            {"q_num": 3, "question_type": "mcq_single", "prompt": "Choose TWO reasons.", "options": opts, "answer": "C", "skill_tag": "detail"},
+            {"q_num": 4, "question_type": "mcq_single", "prompt": "Choose TWO reasons.", "options": opts, "answer": "D", "skill_tag": "detail"},
         ],
     )
     yw = cis.parse_reading_test(y_dup).warnings
-    assert len(yw) == 2
-    assert any("Câu 1, 2:" in w and "Choose TWO" in w for w in yw)
-    assert any("Câu 3:" in w and "trùng" in w for w in yw)
-    assert not [w for w in yw if w.startswith("Câu 4:")]
+    assert len(yw) == 1
+    assert "Câu 1, 2:" in yw[0] and "Choose TWO" in yw[0]
+
+
+def test_matching_information_reusing_same_letter_does_not_warn():
+    body_af = _labelled_body("F")
+    p_reuse, s_reuse = _prose_bundle(
+        body=body_af,
+        groups_md=(
+            "### Questions 1–2\n"
+            "> Which paragraph contains the following information?\n\n"
+            "**1** First.\n**2** Second.\n"
+        ),
+        qa_rows=[
+            "| 1 | Matching Information | B | 6.0 |",
+            "| 2 | Matching Information | B | 6.0 |",
+        ],
+    )
+    assert rpi.build_parsed_reading_test_from_prose(p_reuse, s_reuse).warnings == []
+
+    y_reuse = _yaml_test(
+        body=body_af,
+        questions=[
+            {"q_num": 1, "question_type": "matching_information", "prompt": "First.", "answer": "B", "skill_tag": "scanning"},
+            {"q_num": 2, "question_type": "matching_information", "prompt": "Second.", "answer": "B", "skill_tag": "scanning"},
+        ],
+    )
+    assert cis.parse_reading_test(y_reuse).warnings == []
 
 
 # ── Sample 40-question tests produce zero warnings ───────────────────────────

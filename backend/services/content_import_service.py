@@ -1222,24 +1222,12 @@ def reading_test_key_warnings(passages: list) -> list[str]:
                             "(có vẻ gộp nhiều cách viết) — nên viết dấu gạch chéo có "
                             "khoảng trắng hai bên (ví dụ '30 / thirty')."
                         )
-            elif qtype == "mcq_multi" and isinstance(primary, list):
-                seen: set[str] = set()
-                dups: list[str] = []
-                for item in primary:
-                    text = str(item).strip() if item is not None else ""
-                    if not text:
-                        continue
-                    key = normalize_answer(text)
-                    if key in seen and text not in dups:
-                        dups.append(text)
-                    seen.add(key)
-                if dups:
-                    warnings.append(
-                        f"Câu {q_num}: nhóm Choose nhiều đáp án bị trùng ({', '.join(dups)}) "
-                        "— học viên chọn đúng vẫn không đủ điểm."
-                    )
+            elif qtype == "mcq_multi":
+                # Mục 1281 (Điều 6): skip mcq_multi where each row holds the full letter set.
+                continue
 
-        # Grouped mcq_single Choose TWO/THREE (exact grader grouping contract).
+        # Grouped mcq_single Choose TWO/THREE (consecutive rows, same prompt & options,
+        # sliced into groups of size `choose`; check duplicates inside each group only).
         idx = 0
         while idx < len(ordered):
             first = ordered[idx]
@@ -1265,18 +1253,21 @@ def reading_test_key_warnings(passages: list) -> list[str]:
                 ):
                     break
                 end += 1
-            candidate = ordered[idx:end]
-            if len(candidate) == choose:
+            run = ordered[idx:end]
+            full_len = (len(run) // choose) * choose
+            for start in range(0, full_len, choose):
+                candidate = run[start : start + choose]
                 seen_group: set[str] = set()
                 dup_letters: list[str] = []
                 for item in candidate:
                     primary, _forms = _extract_reading_answer_forms(item)
                     text = str(primary).strip() if primary is not None else ""
-                    if not text:
+                    lm = _SINGLE_PARAGRAPH_LETTER_RE.fullmatch(text) if text else None
+                    if not lm:
                         continue
-                    key = normalize_answer(text)
-                    if key in seen_group and text not in dup_letters:
-                        dup_letters.append(text)
+                    key = lm.group(1).upper()
+                    if key in seen_group and key not in dup_letters:
+                        dup_letters.append(key)
                     seen_group.add(key)
                 if dup_letters:
                     label = ", ".join(str(item["q_num"]) for item in candidate)
