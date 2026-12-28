@@ -11,6 +11,7 @@ import { mockSittingStatusLabel } from '@/lib/admin-mock-tests-model.mjs';
 import {
   bandCaption,
   buildFinalBandsPayload,
+  formatWritingText,
   initialBandDraft,
   MOCK_REVIEW_SKILLS,
   normalizeBulkAck,
@@ -42,6 +43,8 @@ type Detail = {
   review: { id: string; sittingId: string; status: string; claimedBy: string | null; aiDraft: Record<string, unknown>; finalBands: Record<string, number>; perSkillNotes: Record<string, unknown>; retestFlags: Record<string, boolean>; examinerComment: string };
   sitting: { id: string; studentName: string; status: string; listeningAttemptId: string | null; readingAttemptId: string | null; essayTask1Id: string | null; essayTask2Id: string | null; speakingSessionIds: string[]; writingSubmission: Record<string, unknown> };
   requiredSkills: string[]; blankableSkills: string[];
+  blankableReasons?: Record<string, string>;
+  writingLabels?: Record<string, string> | null;
   speakingMachineBands: SpeakingMachineBands | null;
 };
 type EssayState = { status: string };
@@ -55,10 +58,8 @@ const CRITERIA = [['fc', 'Fluency & Coherence'], ['lr', 'Lexical Resource'], ['g
 
 function fmtBand(value: number | null | undefined) { return value == null ? '—' : value.toFixed(1); }
 function lrText(value: Lr) { return value.score == null ? '—' : `${value.score}/${value.max ?? '?'}${value.band == null ? '' : ` · B${fmtBand(value.band)}`}`; }
-function writingText(row: RosterRow['writing']) {
-  const counts = row.task1Wc != null || row.task2Wc != null ? `T1 ${row.task1Wc ?? '—'} · T2 ${row.task2Wc ?? '—'} từ` : '';
-  const score = row.band == null ? '' : `${row.bandIsFinal ? '' : '~'}B${fmtBand(row.band)}`;
-  return [counts, score].filter(Boolean).join(' · ') || '—';
+function writingText(row: RosterRow['writing'], labels?: Record<string, string> | null) {
+  return formatWritingText(row, labels);
 }
 
 function SkillResult({ skill, result, error }: { skill: string; result: SkillReview | null; error: string }) {
@@ -83,6 +84,7 @@ const SITTING_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId: string; embedded: boolean; sittingId?: string }) {
   const profile = useAdminProfile();
   const [rows, setRows] = useState<RosterRow[]>([]);
+  const [writingLabels, setWritingLabels] = useState<Record<string, string> | null>(null);
   const [summary, setSummary] = useState<RetestSummary | null>(null);
   const [examTitle, setExamTitle] = useState('');
   const [loading, setLoading] = useState(true);
@@ -142,10 +144,10 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
     const account = profile.id;
     if (!silent) { setLoading(true); setRosterLoaded(false); }
     try {
-      const normalized = normalizeReviewRoster(await window.api.get<unknown>(`/admin/mock-exams/${encodeURIComponent(examId)}/roster`)) as { rows: RosterRow[]; malformedCount: number } | null;
+      const normalized = normalizeReviewRoster(await window.api.get<unknown>(`/admin/mock-exams/${encodeURIComponent(examId)}/roster`)) as { rows: RosterRow[]; malformedCount: number; writingLabels: Record<string, string> | null } | null;
       if (request !== requestRef.current || accountRef.current !== account) return null;
       if (!normalized) throw new Error('Bảng duyệt sai contract.');
-      rowsRef.current = normalized.rows; setRows(normalized.rows); setSelected(new Set()); setRosterError(''); setRosterLoaded(true); setRosterScope(`${account}:${examId}`);
+      rowsRef.current = normalized.rows; setRows(normalized.rows); setWritingLabels(normalized.writingLabels); setSelected(new Set()); setRosterError(''); setRosterLoaded(true); setRosterScope(`${account}:${examId}`);
       if (normalized.malformedCount) setNotice({ kind: 'warning', message: `${normalized.malformedCount} dòng sai contract/duplicate đã bị loại; chưa thể coi bảng này là đầy đủ.` });
       return normalized.rows;
     } catch (caught) {
@@ -157,7 +159,7 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
   useEffect(() => {
     let dead = false;
     const account = profile.id;
-    setExamTitle(''); setDetail(null); setNotice(null); setSkips([]); setSummary(null); setSummaryError(''); setRosterLoaded(false);
+    setExamTitle(''); setWritingLabels(null); setDetail(null); setNotice(null); setSkips([]); setSummary(null); setSummaryError(''); setRosterLoaded(false);
     if (!examId) { setLoading(false); setRosterError('Chọn một kỳ thi để duyệt bài.'); return () => { dead = true; }; }
     void loadRoster(); void loadSummary();
     (async () => {
@@ -401,7 +403,7 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
       {rosterError ? <div className="mrr-state is-error" role="alert">{rosterError}<button className="adm-btn-primary" type="button" onClick={() => void loadRoster()}>Thử lại bảng lớp</button></div> : loading ? <div className="mrr-state" role="status">Đang tải bảng lớp…</div> : <section className="mrr-roster-card">
         <div className="mrr-bulkbar"><div className="mrr-selection"><label><input type="checkbox" checked={Boolean(rows.some((row) => row.reviewId) && rows.filter((row) => row.reviewId).every((row) => selected.has(row.sittingId)))} onChange={(event) => setSelected(event.target.checked ? new Set(rows.filter((row) => row.reviewId).map((row) => row.sittingId)) : new Set())}/> Chọn tất cả</label><span>{selected.size ? `${selected.size} đang chọn` : `${rows.length} học viên · ${rows.filter((row) => row.reviewId).length} có hồ sơ`}</span></div><div className="mrr-grade-tools"><span>Chấm nháp Writing</span><select aria-label="Gói chấm Writing" value={tier} onChange={(event) => setTier(event.target.value)}><option value="standard">Standard</option><option value="instructor">Instructor</option></select><button className="adm-btn-secondary" disabled={!selectedRows.some((row) => !row.needsRetest && (row.writing.task1EssayId || row.writing.task2EssayId)) || Boolean(busy)} onClick={() => void bulkGrade()}>Đưa vào hàng chấm</button></div><div className="mrr-bulk-actions"><button className="adm-btn-secondary" disabled={!actionRows(['queued']).length || Boolean(busy)} onClick={() => void reconcileBulk('claim', actionRows(['queued']).map((row) => row.sittingId))}>Nhận bài ({actionRows(['queued']).length})</button><button className="adm-btn-secondary" disabled={!actionRows(['claimed', 'edited']).length || Boolean(busy)} onClick={() => void reconcileBulk('bands', actionRows(['claimed', 'edited']).map((row) => row.sittingId))}>Chốt band ({actionRows(['claimed', 'edited']).length})</button><button className="adm-btn-primary" disabled={!actionRows(['reviewed']).length || Boolean(busy)} onClick={() => setReleaseTarget({ kind: 'bulk', ids: actionRows(['reviewed']).map((row) => row.sittingId) })}>Trả kết quả ({actionRows(['reviewed']).length})</button></div></div>
         {skips.length > 0 && <div className="mrr-skips" role="alert"><strong>{skips.length} bài chưa xử lý được:</strong><ul>{skips.map((skip) => <li key={`${skip.sittingId}:${skip.reason}`}><code>{skip.sittingId.slice(0, 8)}</code> — {skip.reason}</li>)}</ul></div>}
-        {!rows.length ? <div className="mrr-empty">Chưa có học viên nào trong kỳ thi này.</div> : <div className="adm-table-wrap"><table className="adm-table mrr-roster"><thead><tr><th aria-label="Chọn"/><th>Học viên</th><th>Listening</th><th>Reading</th><th>Writing</th><th>Speaking</th><th>Test lại</th><th>Trạng thái</th></tr></thead><tbody>{rows.map((row) => <tr key={row.sittingId} className={`${row.needsRetest || Object.values(row.retestFlags).some(Boolean) ? 'is-retest' : ''}${row.reviewId ? ' is-openable' : ''}`} onDoubleClick={() => row.reviewId && void openDetail(row.reviewId)}><td><input aria-label={`Chọn ${row.studentName}`} type="checkbox" checked={selected.has(row.sittingId)} disabled={!row.reviewId} onChange={(event) => setSelected((old) => { const next = new Set(old); if (event.target.checked) next.add(row.sittingId); else next.delete(row.sittingId); return next; })}/></td><td><button className="mrr-student" type="button" disabled={!row.reviewId || detailLoading} onClick={() => row.reviewId && void openDetail(row.reviewId)}>{row.studentName}</button><small>{mockSittingStatusLabel(row.sittingStatus)}</small>{row.writingNaEligible && !row.reviewId && <button className="adm-btn-secondary mrr-na-btn" type="button" disabled={Boolean(busy)} onClick={() => { setNaReason(''); setNaError(''); setNaTarget({ sittingId: row.sittingId, name: row.studentName }); }}>Chốt L/R (Writing không áp dụng)</button>}</td><td>{lrText(row.listening)}</td><td>{lrText(row.reading)}</td><td>{row.writingNotApplicable ? 'Không áp dụng' : writingText(row.writing)}</td><td>{row.speaking.band == null ? (row.speaking.count ? `${row.speaking.count} session` : '—') : `${row.speaking.bandIsFinal ? '' : '~'}B${fmtBand(row.speaking.band)}${row.speaking.count ? ` · ${row.speaking.count} session` : ''}`}</td><td><div className="mrr-flags">{MOCK_REVIEW_SKILLS.map((skill: string) => { const tickable = retestSkillTickable(row, skill); const checked = row.retestFlags[skill] === true; return <label key={skill} title={tickable ? LABEL[skill] : 'Không thuộc lượt thi này'}><input type="checkbox" aria-label={tickable ? undefined : `${LABEL[skill]}: Không thuộc lượt thi này`} checked={checked} disabled={!row.reviewId || Boolean(busy) || (!tickable && !checked)} onChange={(event) => void setRetestFlags(row, skill, event.target.checked)}/>{skill[0].toUpperCase()}</label>; })}</div></td><td><span className={`mrr-status is-${row.reviewStatus || 'wip'}`}>{STATUS[row.reviewStatus || ''] || (row.reviewId ? row.reviewStatus : 'Đang làm')}</span></td></tr>)}</tbody></table></div>}
+        {!rows.length ? <div className="mrr-empty">Chưa có học viên nào trong kỳ thi này.</div> : <div className="adm-table-wrap"><table className="adm-table mrr-roster"><thead><tr><th aria-label="Chọn"/><th>Học viên</th><th>Listening</th><th>Reading</th><th>Writing</th><th>Speaking</th><th>Test lại</th><th>Trạng thái</th></tr></thead><tbody>{rows.map((row) => <tr key={row.sittingId} className={`${row.needsRetest || Object.values(row.retestFlags).some(Boolean) ? 'is-retest' : ''}${row.reviewId ? ' is-openable' : ''}`} onDoubleClick={() => row.reviewId && void openDetail(row.reviewId)}><td><input aria-label={`Chọn ${row.studentName}`} type="checkbox" checked={selected.has(row.sittingId)} disabled={!row.reviewId} onChange={(event) => setSelected((old) => { const next = new Set(old); if (event.target.checked) next.add(row.sittingId); else next.delete(row.sittingId); return next; })}/></td><td><button className="mrr-student" type="button" disabled={!row.reviewId || detailLoading} onClick={() => row.reviewId && void openDetail(row.reviewId)}>{row.studentName}</button><small>{mockSittingStatusLabel(row.sittingStatus)}</small>{row.writingNaEligible && !row.reviewId && <button className="adm-btn-secondary mrr-na-btn" type="button" disabled={Boolean(busy)} onClick={() => { setNaReason(''); setNaError(''); setNaTarget({ sittingId: row.sittingId, name: row.studentName }); }}>Chốt L/R (Writing không áp dụng)</button>}</td><td>{lrText(row.listening)}</td><td>{lrText(row.reading)}</td><td>{row.writingNotApplicable ? 'Không áp dụng' : writingText(row.writing, writingLabels)}</td><td>{row.speaking.band == null ? (row.speaking.count ? `${row.speaking.count} session` : '—') : `${row.speaking.bandIsFinal ? '' : '~'}B${fmtBand(row.speaking.band)}${row.speaking.count ? ` · ${row.speaking.count} session` : ''}`}</td><td><div className="mrr-flags">{MOCK_REVIEW_SKILLS.map((skill: string) => { const tickable = retestSkillTickable(row, skill); const checked = row.retestFlags[skill] === true; return <label key={skill} title={tickable ? LABEL[skill] : 'Không thuộc lượt thi này'}><input type="checkbox" aria-label={tickable ? undefined : `${LABEL[skill]}: Không thuộc lượt thi này`} checked={checked} disabled={!row.reviewId || Boolean(busy) || (!tickable && !checked)} onChange={(event) => void setRetestFlags(row, skill, event.target.checked)}/>{skill[0].toUpperCase()}</label>; })}</div></td><td><span className={`mrr-status is-${row.reviewStatus || 'wip'}`}>{STATUS[row.reviewStatus || ''] || (row.reviewId ? row.reviewStatus : 'Đang làm')}</span></td></tr>)}</tbody></table></div>}
       </section>}
     </>}
     {detailLoading && !detail && <div className="mrr-state" role="status">Đang tải hồ sơ chính thức và các kỹ năng…</div>}
@@ -418,7 +420,14 @@ export function AdminMockReviews({ examId, embedded, sittingId = '' }: { examId:
 
 function WritingPanel({ detail, states, errors, tier, setTier, busy, onStart }: { detail: Detail; states: Record<string, EssayState>; errors: Record<string, string>; tier: string; setTier: (value: string) => void; busy: boolean; onStart: (task: string, id: string) => Promise<void> }) {
   const submission = detail.sitting.writingSubmission;
-  return <div className="mrr-writing">{(['task1', 'task2'] as const).map((task, index) => { const id = task === 'task1' ? detail.sitting.essayTask1Id : detail.sitting.essayTask2Id; const raw = submission[task] as { text?: string; word_count?: number } | undefined; return <article key={task}><div><h3>Task {index + 1}</h3>{id && <span className="mrr-status">{errors[task] ? 'Không rõ trạng thái' : ESSAY_STATUS[states[task]?.status] || states[task]?.status || 'Đang tải…'}</span>}</div>{errors[task] && <div className="mrr-state is-error" role="alert">{errors[task]}</div>}{!id ? <><p>{raw?.word_count ?? 0} từ · dữ liệu trước bước promote</p><pre>{raw?.text || '— trống —'}</pre></> : states[task]?.status === 'pending' ? <div className="mrr-essay-actions"><select value={tier} onChange={(event) => setTier(event.target.value)}><option value="standard">Standard</option><option value="instructor">Instructor</option></select><button className="adm-btn-primary" type="button" disabled={busy || Boolean(errors[task])} onClick={() => void onStart(task, id)}>Bắt đầu chấm</button></div> : <a className="adm-btn-secondary" target="_blank" rel="noreferrer" href={`/admin/writing/grade?essay_id=${encodeURIComponent(id)}`}>Mở bàn chấm Task {index + 1} ↗</a>}</article>; })}</div>;
+  const labels = detail.writingLabels && Object.keys(detail.writingLabels).length ? detail.writingLabels : null;
+  const slots = (['task1', 'task2'] as const).filter((task) => {
+    if (!labels || labels[task]) return true;
+    const id = task === 'task1' ? detail.sitting.essayTask1Id : detail.sitting.essayTask2Id;
+    const raw = submission[task] as { text?: string; word_count?: number } | undefined;
+    return Boolean(id || raw?.word_count || raw?.text?.trim());
+  });
+  return <div className="mrr-writing">{slots.map((task) => { const id = task === 'task1' ? detail.sitting.essayTask1Id : detail.sitting.essayTask2Id; const raw = submission[task] as { text?: string; word_count?: number } | undefined; const heading = labels?.[task] || (task === 'task1' ? 'Task 1' : 'Task 2'); return <article key={task}><div><h3>{heading}</h3>{id && <span className="mrr-status">{errors[task] ? 'Không rõ trạng thái' : ESSAY_STATUS[states[task]?.status] || states[task]?.status || 'Đang tải…'}</span>}</div>{errors[task] && <div className="mrr-state is-error" role="alert">{errors[task]}</div>}{!id ? <><p>{raw?.word_count ?? 0} từ · dữ liệu trước bước promote</p><pre>{raw?.text || '— trống —'}</pre></> : states[task]?.status === 'pending' ? <div className="mrr-essay-actions"><select value={tier} onChange={(event) => setTier(event.target.value)}><option value="standard">Standard</option><option value="instructor">Instructor</option></select><button className="adm-btn-primary" type="button" disabled={busy || Boolean(errors[task])} onClick={() => void onStart(task, id)}>Bắt đầu chấm</button></div> : <a className="adm-btn-secondary" target="_blank" rel="noreferrer" href={`/admin/writing/grade?essay_id=${encodeURIComponent(id)}`}>Mở bàn chấm {heading} ↗</a>}</article>; })}</div>;
 }
 
 function SpeakingPanel({ accountId, detail, draft, setDraft, busy, onSave }: { accountId: string; detail: Detail; draft: Record<string, string>; setDraft: (value: Record<string, string>) => void; busy: boolean; onSave: () => Promise<void> }) {

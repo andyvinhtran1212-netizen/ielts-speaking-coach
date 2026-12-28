@@ -22,6 +22,7 @@ import { getCurrentUser, type AuthMeWire } from '@/lib/auth-api';
 import { getAuthMeProfile, subscribeAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { normalizeAuthMe } from '@/lib/auth-wire-model.mjs';
+import { useAiCredits } from '@/lib/use-ai-credits';
 
 export type LearnerMe =
   | { status: 'loading'; me: null }
@@ -44,6 +45,7 @@ export function LearnerFrame({ children }: { children: ReactNode }) {
   const { status, user } = useAuth();
   const accountId = status === 'signed-in' ? user?.id ?? null : null;
   const [read, setRead] = useState<Read | null>(null);
+  const credits = useAiCredits(accountId);
 
   useEffect(() => {
     if (!accountId) return undefined;
@@ -117,6 +119,7 @@ export function LearnerFrame({ children }: { children: ReactNode }) {
         user={learner}
         canSwitchToAdmin={own.me?.role === 'admin'}
         canSwitchToInstructor={own.me?.role === 'instructor' || own.me?.role === 'admin'}
+        credits={credits}
       >
         {children}
       </LearnerShell>
