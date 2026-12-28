@@ -39,7 +39,7 @@ describe('trạng thái từng dòng', () => {
     const t = tally([{ student_id: 's1', name: 'An', score: null }, { student_id: 's2', name: 'Bình', score: 0 }]);
     assert.equal(t.students[0].score, null);
     assert.equal(t.students[1].score, 0);
-    assert.match(SRC, /row\.score == null \? '—' : assignment\.skill === 'course' \? [\s\S]*? : row\.score\.toFixed\(1\)/);
+    // Chữ in ra trên bảng: tests/react/class-table-raw-score-793.test.tsx.
   });
   test('bài course hiện PHẦN TRĂM, không phải band', () => {
     assert.match(SRC, /<strong>\{Math\.round\(row\.score\)\}%<\/strong>/);

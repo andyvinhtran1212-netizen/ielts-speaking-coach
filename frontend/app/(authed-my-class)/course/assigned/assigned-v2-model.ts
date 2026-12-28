@@ -5,6 +5,7 @@
 // derives the hand-in rule from the deadline); this module only validates the
 // payload, sorts inside a group, writes the copy and filters in the browser.
 import { awaitingWriting, normalizeClassAssignment } from '@/lib/my-class-model.mjs';
+import { formatDeadlineDate } from '@/lib/writing-assignment-deadline.mjs';
 
 export type AssignedGroup = 'overdue' | 'todo' | 'awaiting_review' | 'returned';
 export type AssignedAction = 'start' | 'resume' | 'review_submitted' | 'result' | 'self_practice' | 'none';
@@ -110,16 +111,17 @@ export function normalizeAssigned(value: unknown): Assigned | null {
   };
 }
 
-const VN_DATE_TIME = new Intl.DateTimeFormat('vi-VN', {
-  timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
-});
+/** Item 615: a quiet re-read over the page on screen. A failed re-practice read keeps the courses shown. */
+export function mergeAssigned(shown: Assigned, fresh: Assigned): Assigned {
+  if (!fresh.degraded.has('repractice') || shown.degraded.has('repractice')) return fresh;
+  const degraded = new Set(fresh.degraded);
+  degraded.delete('repractice');
+  return { ...fresh, repractice: shown.repractice, degraded };
+}
 
-/** "20:00, 20/11" in Vietnam time (FR-097), as on the sheet. */
-export function vnDateTime(value: string | null | undefined): string | null {
-  const time = Date.parse(value || '');
-  if (!Number.isFinite(time)) return null;
-  const parts = Object.fromEntries(VN_DATE_TIME.formatToParts(new Date(time)).map((p) => [p.type, p.value]));
-  return `${parts.hour}:${parts.minute}, ${parts.day}/${parts.month}`;
+/** "20:00, 20/11" in Vietnam time (FR-097), with the year when it is not this year; `null` when unreadable. */
+export function vnDateTime(value: string | null | undefined, nowMs?: number): string | null {
+  return formatDeadlineDate(value, nowMs) || null;
 }
 
 export function skillLabel(skill: string): string {
@@ -144,7 +146,7 @@ export function statusCopy(entry: AssignedItem): string {
       if (entry.row.courseAction === 'retry_full') return 'Chưa đạt · làm lại toàn bộ';
       return entry.row.state === 'opened' || entry.row.courseAction === 'continue' ? 'Đang làm' : 'Chưa làm';
     case 'awaiting_review':
-      return 'Chờ giáo viên duyệt';
+      return entry.row.isFlagged ? 'Bị đánh dấu' : 'Chờ giáo viên duyệt';
     default:
       return 'Đã trả kết quả';
   }
