@@ -372,7 +372,9 @@ def test_map_signing_runs_only_after_existing_review_guards(monkeypatch, guard, 
     elif guard == "sealed":
         monkeypatch.setattr(L, "_mock_sealed", lambda _: True)
     elif guard == "confidence":
-        monkeypatch.setattr("services.mock_correction_service.capture_required_envelope", lambda *_: True)
+        monkeypatch.setattr("services.mock_correction_service.capture_required_envelope", lambda *_: {
+            "attempt_id": "att-1", "post_test_capture_required": True, "result_withheld": True,
+            "question_states": [{"question_number": 1, "blank": False}]})
     with pytest.raises(HTTPException) as exc:
         _run(L.get_listening_test_attempt_review("att-1", authorization="x"))
     assert exc.value.status_code == status
@@ -563,3 +565,29 @@ def test_graded_review_includes_accepted_alternatives_for_near_miss(monkeypatch)
     assert by_q[1]["alternatives"] == ["occurred"]
     assert by_q[1]["user_answer"] == "ocurred"
     assert by_q[2]["alternatives"] == []
+
+
+# ── LIS-REVIEW-ACCEPTED-FORM-1: why a differently written answer counted ────
+
+_BOTH_RULES = ["number_forms", "answer_forms"]
+
+
+@pytest.mark.parametrize("row,flagged", [
+    ({"correct": True, "user_answer": "fifteen", "expected": "15", "rules": _BOTH_RULES}, True),
+    ({"correct": True, "user_answer": "15", "expected": "15", "rules": _BOTH_RULES}, False),
+    # A listed alternative is part of the key, not an extra form.
+    ({"correct": True, "user_answer": "fifteen", "expected": "15", "alternatives": ["fifteen"],
+      "rules": _BOTH_RULES}, False),
+    # Marked with the old rules (e.g. credited by hand): nothing to explain.
+    ({"correct": True, "user_answer": "fifteen", "expected": "15"}, False),
+    ({"correct": False, "user_answer": "fifty", "expected": "15", "rules": _BOTH_RULES}, False),
+    ({"correct": True, "user_answer": "D", "expected": "A", "group": "mcq_multi",
+      "rules": _BOTH_RULES}, False),
+    ({"correct": None, "self_check": True, "user_answer": "x", "expected": "15",
+      "rules": _BOTH_RULES}, False),
+])
+def test_review_flags_answers_right_only_through_extra_forms(monkeypatch, row, flagged):
+    attempt = {**_ATTEMPT_SUBMITTED, "grading_details": [{"q_num": 1, **row}]}
+    _patch(monkeypatch, attempt)
+    out = _run(L.get_listening_test_attempt_review("att-1", authorization="x"))
+    assert out["review"][0]["accepted_form"] is flagged

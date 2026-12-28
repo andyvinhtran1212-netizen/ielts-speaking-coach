@@ -186,6 +186,8 @@ export function normalizeReadingReview(payload) {
     review,
     // LEARNERCORE-0063 FR-109: questions this caller already flagged (missing → none).
     myFlaggedQNums: flaggedQNums(payload),
+    // READING-REVIEW-RETRY-FIRST-1: the server's word on "Thử lại câu sai trước"; missing → no.
+    retryAllowed: !preview && payload.retry_allowed === true,
   });
 }
 

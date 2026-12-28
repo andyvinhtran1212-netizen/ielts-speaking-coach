@@ -18,6 +18,12 @@
 
 export const CHANNEL_NAME = 'aver-exam-room';
 export const TAKEOVER_TIMEOUT_MS = 5000;
+/**
+ * A room that closes and one that opens in the same tick (next section of a mock
+ * test, a fast reload) cross: the browser has not yet freed the lock. So the
+ * first check asks again after these pauses before it says "another tab".
+ */
+export const FIRST_CHECK_RETRY_MS = Object.freeze([50, 250]);
 export const HEARTBEAT_MS = 2000;
 export const HEARTBEAT_STALE_MS = 6000;
 
@@ -78,6 +84,9 @@ export function createTabGuard(options) {
   let pendingAbort = null;
   /** @type {any} */
   let pendingTimer = null;
+  // Kept apart from `pendingTimer`, which means "waiting for a takeover".
+  /** @type {any} */
+  let retryTimer = null;
   /** @type {any} */
   let heartbeat = null;
   let attempt = 0;
@@ -100,7 +109,9 @@ export function createTabGuard(options) {
 
   function clearPending() {
     if (pendingTimer != null) timers.clearTimeout(pendingTimer);
+    if (retryTimer != null) timers.clearTimeout(retryTimer);
     pendingTimer = null;
+    retryTimer = null;
     pendingAbort = null;
   }
 
@@ -146,9 +157,12 @@ export function createTabGuard(options) {
   }
 
   // ---- Web Locks -------------------------------------------------------
-  /** @param {boolean} wait */
-  function requestLock(wait) {
-    const myAttempt = ++attempt;
+  /**
+   * @param {boolean} wait
+   * @param {number} [refusals] earlier refusals of this same check
+   * @param {number} [myAttempt] one number for the whole check, repeats included
+   */
+  function requestLock(wait, refusals = 0, myAttempt = ++attempt) {
     const abort = wait && typeof AbortController === 'function' ? new AbortController() : null;
     let cancelled = false;
     if (wait) {
@@ -166,7 +180,13 @@ export function createTabGuard(options) {
     try {
       request = /** @type {{ request: Function }} */ (locks).request(name, opts, (/** @type {unknown} */ lock) => {
         if (!lock) {
-          if (myAttempt === attempt) set('read-only');
+          if (myAttempt !== attempt) return undefined;
+          const pause = FIRST_CHECK_RETRY_MS[refusals];
+          if (pause === undefined) { set('read-only'); return undefined; }
+          retryTimer = timers.setTimeout(() => {
+            retryTimer = null;
+            if (myAttempt === attempt) requestLock(false, refusals + 1, myAttempt);
+          }, pause);
           return undefined;
         }
         if (cancelled || myAttempt !== attempt || stopped) return undefined; // late grant: release at once
