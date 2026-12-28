@@ -20,7 +20,7 @@ Break-code verification (1278-ket-luan-bang.md A.3–A.4 — run ONLY on a dispo
   - Step 2: drop ``FOR UPDATE SKIP LOCKED`` + ``NOT EXISTS`` AND ``UNIQUE(dedupe_key)`` +
     ``ON CONFLICT`` from ``fn_enrollment_order_pay_reminders`` → expect 2 outbox rows.
   - Step 3: drop entire ``FOR UPDATE SKIP LOCKED`` from ``fn_credit_expire_reservations``, hold
-    run 1 uncommitted until run 2 reads → run 2 raises duplicate key on ``res:<id>:release``
+    run 1 uncommitted until run 2 reads → run 2 raises ``credit_reservation_immutable``
     and rolls back (exit code / exception is the red signal; DB remains intact).
   - Step 5: drop ``FOR UPDATE OF a SKIP LOCKED`` AND ``UNIQUE(dedupe_key)`` + ``ON CONFLICT``
     from ``fn_course_open_alerts_enqueue`` → expect 2 outbox rows.
@@ -229,13 +229,15 @@ async def test_late_sweep_credits_hold_cost_and_carry_over_gate(pg_full, wire):
 @pytest.mark.asyncio
 async def test_backlog_batch_caps_orders_500_open_alerts_200_mail_50(pg_full, wire):
     product = await pg_full.product(ai_credits=10, access_days=30, status="open", is_public=True)
-    # 505 overdue orders -> first sweep closes 500, second closes 5.
-    user = await pg_full.user(active=True)
+    # 505 overdue orders -> first sweep closes 500, second closes 5. One learner
+    # each: a learner can only have one open order per product.
+    users = [await pg_full.user(active=True) for _ in range(505)]
+    user = users[0]
     alphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
     rows = [
         (
             "AVER-" + "".join(alphabet[(i // (31**p)) % 31] for p in range(6)),
-            user, product, "awaiting_transfer", 100000, 30, 10, "Khoá thử", f"bulk-req-{i:04d}",
+            users[i], product, "awaiting_transfer", 100000, 30, 10, "Khoá thử", f"bulk-req-{i:04d}",
             datetime.now(timezone.utc) - timedelta(hours=2, seconds=i),
         )
         for i in range(505)
@@ -352,8 +354,8 @@ async def test_course_expiring_mid_loop_resume_no_duplicates(pg_full, wire):
     user2 = await pg_full.user(active=True)
     product = await pg_full.product(kind="online", ai_credits=10, access_days=30)
     now = datetime.now(timezone.utc)
-    ent1 = await pg_full.entitlement(user1, product, credits=5, starts=now - timedelta(days=25), days=5)
-    await pg_full.entitlement(user2, product, credits=5, starts=now - timedelta(days=25), days=5)
+    ent1 = await pg_full.entitlement(user1, product, credits=5, starts=now - timedelta(days=25), days=30)
+    await pg_full.entitlement(user2, product, credits=5, starts=now - timedelta(days=25), days=30)
     wire(pg_full, user1)
 
     # Simulate partial commit of ent1 before process died.
@@ -373,7 +375,7 @@ async def test_course_expiring_mid_loop_resume_no_duplicates(pg_full, wire):
 async def test_overlap_two_connections_steps_1_to_5(pg_full):
     user = await pg_full.user(active=True)
     product = await pg_full.product(status="open", is_public=True, ai_credits=10, access_days=30)
-    order = await pg_full.rpc("fn_enrollment_order_create", user, product, "AVER-OV2345", "req-ov-0001", 24)
+    order = await pg_full.rpc("fn_enrollment_order_create", user, product, "AVER-VV2345", "req-ov-0001", 24)
     await pg_full.con.execute(
         "UPDATE enrollment_orders SET pay_by = now() - interval '1 hour' WHERE id = $1::uuid",
         order["order"]["id"],
@@ -381,8 +383,7 @@ async def test_overlap_two_connections_steps_1_to_5(pg_full):
     # Reminder order still valid and inside reminder window.
     rem = await pg_full.rpc("fn_enrollment_order_create", await pg_full.user(active=True), product, "AVER-RM2345", "req-rm-0001", 24)
     await pg_full.con.execute(
-        "UPDATE enrollment_orders SET created_at = now() - interval '10 hours', pay_by = now() + interval '4 hours' "
-        "WHERE id = $1::uuid",
+        "UPDATE enrollment_orders SET pay_by = now() + interval '4 hours' WHERE id = $1::uuid",
         rem["order"]["id"],
     )
     # Expired reservation.
@@ -418,10 +419,10 @@ async def test_overlap_two_connections_steps_1_to_5(pg_full):
         order["order"]["id"],
     ) == 1
 
-    # Two concurrent pay_reminders -> 1 row.
+    # Two concurrent pay_reminders -> 1 row (created_at is immutable, so min age is 0 here).
     q1, q2 = await asyncio.gather(
-        pg_full.rpc("fn_enrollment_order_pay_reminders", 24, 6, 500, con=c1),
-        pg_full.rpc("fn_enrollment_order_pay_reminders", 24, 6, 500, con=c2),
+        pg_full.rpc("fn_enrollment_order_pay_reminders", 24, 0, 500, con=c1),
+        pg_full.rpc("fn_enrollment_order_pay_reminders", 24, 0, 500, con=c2),
     )
     assert q1["queued"] + q2["queued"] == 1
 

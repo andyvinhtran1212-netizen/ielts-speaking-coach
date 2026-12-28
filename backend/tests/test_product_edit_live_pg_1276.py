@@ -181,7 +181,7 @@ async def test_snapshot_terms_vs_live_product_across_order_states(pg_full, wire)
 
     # New order creation is blocked while status == 'closed'.
     user2 = await pg_full.user(active=True)
-    res2 = await pg_full.rpc("fn_enrollment_order_create", user2, product, "AVER-CL2345", "req-1276-0002", 48)
+    res2 = await pg_full.rpc("fn_enrollment_order_create", user2, product, "AVER-CC2345", "req-1276-0002", 48)
     assert res2["status"] == "product_unavailable"
 
 
@@ -236,7 +236,7 @@ async def test_kind_and_course_id_locked_and_feature_removal_409(pg_full, wire):
     user = await pg_full.user(active=True)
     product = await pg_full.product(kind="online", features=("writing", "speaking"), ai_credits=10, access_days=30)
     other_course = await pg_full.con.fetchval("INSERT INTO courses (code, name) VALUES ('COTH', 'Other') RETURNING id")
-    await pg_full.rpc("fn_enrollment_order_create", user, product, "AVER-LK2345", "req-1276-lock", 48)
+    await pg_full.rpc("fn_enrollment_order_create", user, product, "AVER-KK2345", "req-1276-lock", 48)
     wire(pg_full, user)
     client = TestClient(main.app)
 
