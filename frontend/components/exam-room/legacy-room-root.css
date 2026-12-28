@@ -1,0 +1,3 @@
+/* The legacy <body> keeps its own light page colour; below a room shorter than the
+   window it showed as a light band when the app is dark. */
+body:has([data-legacy-room-root]) { background: var(--av2-paper); }

@@ -68,7 +68,7 @@ function StackList({ stacks, onDelete }: { stacks: Stack[]; onDelete?: (stack: S
               <p className={styles.note}>{countLabel}</p>
             </div>
             <p className={styles.stackActions}>
-              {onDelete ? <Button variant="text" aria-label={`Xoá nhóm ${stack.name}`} onClick={() => onDelete(stack)}>Xoá</Button> : null}
+              {onDelete ? <Button className={styles.stackDelete} variant="text" aria-label={`Xoá nhóm ${stack.name}`} onClick={() => onDelete(stack)}>Xoá</Button> : null}
               {canOpen ? <Button variant="secondary" href={studyHref(stack.id)} aria-label={`Ôn thẻ: ${stack.name}`}>Ôn thẻ</Button> : null}
             </p>
           </li>
@@ -98,7 +98,7 @@ function NewStackDialog({ onClose, onCreated }: { onClose: () => void; onCreated
   const [categories, setCategories] = useState<string[]>([]);
   const [search, setSearch] = useState('');
   const [after, setAfter] = useState('');
-  const [known, setKnown] = useState<{ value: string; label: string }[] | null>(null);
+  const [known, setKnown] = useState<{ value: string; label: string }[] | 'unread' | null>(null);
   const [preview, setPreview] = useState<Preview>({ status: 'none' });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -107,15 +107,18 @@ function NewStackDialog({ onClose, onCreated }: { onClose: () => void; onCreated
   useEffect(() => {
     alive.current = true;
     const controller = new AbortController();
-    (getBrowserJson('/api/flashcards/vocab-topics', undefined, controller.signal) as Promise<{ topics?: string[]; has_uncategorized?: boolean }>)
+    (getBrowserJson('/api/flashcards/vocab-topics', undefined, controller.signal) as Promise<{ topics?: string[] | null; has_uncategorized?: boolean | null }>)
       .then((payload) => {
         if (controller.signal.aborted) return;
-        setKnown([
+        const options = [
           ...(payload?.has_uncategorized ? [{ value: UNCATEGORIZED, label: 'Chưa phân loại' }] : []),
           ...(Array.isArray(payload?.topics) ? payload.topics : []).map((topic) => ({ value: topic, label: topic })),
-        ]);
+        ];
+        // `null` = the server could not read it: an empty list is then not "no topics yet".
+        const unread = !Array.isArray(payload?.topics) || payload.has_uncategorized == null;
+        setKnown(!options.length && unread ? 'unread' : options);
       })
-      .catch(() => { if (!controller.signal.aborted) setKnown([]); });
+      .catch(() => { if (!controller.signal.aborted) setKnown('unread'); });
     return () => { alive.current = false; controller.abort(); };
   }, []);
 
@@ -193,11 +196,11 @@ function NewStackDialog({ onClose, onCreated }: { onClose: () => void; onCreated
           placeholder="Từ vựng công việc tháng 1"
           onChange={(value) => setName(value)}
         />
-        {known?.length ? (
+        {Array.isArray(known) && known.length ? (
           <ChoiceGroup mode="multiple" legend="Chủ đề" options={known} value={topics} onChange={setTopics} />
         ) : (
           <p className={styles.note}>
-            {known ? 'Chưa có chủ đề nào. Chủ đề được gắn khi bạn luyện Speaking.' : 'Đang tải chủ đề…'}
+            {known === 'unread' ? 'Chưa đọc được chủ đề. Đóng rồi mở lại để thử lại; bạn vẫn lọc được theo các mục dưới.' : known ? 'Chưa có chủ đề nào. Chủ đề được gắn khi bạn luyện Speaking.' : 'Đang tải chủ đề…'}
           </p>
         )}
         <ChoiceGroup mode="multiple" legend="Phân loại" options={CATEGORIES} value={categories} onChange={setCategories} />

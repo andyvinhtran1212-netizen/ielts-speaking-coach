@@ -31,6 +31,9 @@
 
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--av2-space-4) var(--av2-space-6); }
 
+/* A lesson title is a link on a line of its own. */
+.lessonLink { display: inline-flex; align-items: center; justify-self: start; min-height: var(--av2-control-md); }
+
 .body { display: grid; gap: var(--av2-space-8); min-width: 0; }
 .body[hidden] { display: none; }
 

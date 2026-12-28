@@ -13,7 +13,7 @@ import { getCurrentUser } from '@/lib/auth-api';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { getBrowserJson } from '@/lib/browser-api';
 import { coursesHref } from '@/lib/public-commerce.mjs';
-import { hasPermission } from '@/lib/speaking-copy.mjs';
+import { hasPermission, permissionsUnread } from '@/lib/speaking-copy.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import styles from './sample-page.module.css';
@@ -86,7 +86,7 @@ export function WritingSampleWriteCta({ sampleSlug }: { sampleSlug: string }) {
       const courses = coursesResult.status === 'fulfilled'
         ? normalizeMyCourses(coursesResult.value)
         : null;
-      const readFailed = !ownMe || courses === null;
+      const readFailed = !ownMe || courses === null || (permissionsUnread(ownMe) && !hasWritingPermission);
 
       setResolved({
         accountId,
@@ -109,7 +109,7 @@ export function WritingSampleWriteCta({ sampleSlug }: { sampleSlug: string }) {
     const composeHref = `/writing/dashboard?compose=1&sample=${encodeURIComponent(sampleSlug)}`;
     return (
       <p className={styles.writeLine} data-testid="write-block">
-        Thử viết bài của bạn rồi so với bài 7.0 (CHỜ G08: trình soạn mở trống, chưa tự điền đề này) ·{' '}
+        Thử viết bài của bạn rồi so với bài 7.0. Trình soạn mở trống, bạn chép đề vào nếu cần; bài không được chấm.{' '}
         <a href={composeHref}>Mở trình soạn Writing ›</a>
       </p>
     );

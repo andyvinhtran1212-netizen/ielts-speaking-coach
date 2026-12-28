@@ -148,6 +148,7 @@ export async function mount(container, opts = {}) {
   const _state = {
     topics: [],
     hasUncategorized: false,
+    topicsUnread: false,
     selectedTopics: new Set(),
     selectedCats:   new Set(),
     previewTimer:   null,
@@ -313,6 +314,10 @@ export async function mount(container, opts = {}) {
   // top-right "Tự động" pill moved inline into the h3 title row via
   // .mode-card__badge — phân biệt auto vs manual stack semantics is
   // preserved while the corner slot returns to the canonical arrow.
+  function cardCountLabel(count) {
+    return count == null ? 'Chưa đọc được số thẻ' : `${count} thẻ`;
+  }
+
   function autoCard(s) {
     const iconName = s.id === 'auto:all_vocab' ? 'library'  :
                      s.id === 'auto:recent'    ? 'sparkles' : 'target';
@@ -431,10 +436,12 @@ export async function mount(container, opts = {}) {
         if (disposed) return;
         _state.topics = Array.isArray(body.topics) ? body.topics : [];
         _state.hasUncategorized = body.has_uncategorized === true;
+        _state.topicsUnread = !Array.isArray(body.topics) || typeof body.has_uncategorized !== 'boolean';
       } catch (err) {
         if (disposed || err?.name === 'AbortError') return;
         _state.topics = [];
         _state.hasUncategorized = false;
+        _state.topicsUnread = true;
       }
     }
     renderTopicChips();
@@ -442,6 +449,10 @@ export async function mount(container, opts = {}) {
 
   function renderTopicChips() {
     if (!_state.topics.length && !_state.hasUncategorized) {
+      if (_state.topicsUnread) {
+        setFcTopicsHtml('<span class="text-xs text-slate-500">Chưa đọc được chủ đề. Đóng rồi mở lại để thử lại; bạn vẫn lọc được theo các mục dưới.</span>');
+        return;
+      }
       setFcTopicsHtml('<span class="text-xs text-slate-500">Chưa có chủ đề nào — luyện Speaking để hệ thống gắn topic tự động.</span>');
       return;
     }

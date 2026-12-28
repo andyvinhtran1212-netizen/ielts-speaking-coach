@@ -103,6 +103,7 @@ export interface Order {
   cancel_reason: 'learner' | 'admin' | null;
   cancel_note: string | null;
   cancelled_at: string | null;
+  entitlement_starts_at: string | null;
   entitlement_expires_at: string | null;
   credits_granted: number | null;
   transfer: OrderTransfer | null;
