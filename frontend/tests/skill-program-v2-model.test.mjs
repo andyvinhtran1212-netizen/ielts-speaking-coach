@@ -105,7 +105,7 @@ describe('skill-program-v2-model', () => {
     assert.equal(model.weeks[0].days.some((d) => d.day === 61 && d.visible), true);
   });
 
-  test('builds breadcrumbs and ?view=all classic links for all 10 skill/program routes', () => {
+  test('builds breadcrumbs and ?view=all classic links for all 8 program routes', () => {
     assert.equal(skillProgramRouteMeta('80-days').classicHref, '/listening/ielts/80-days?view=all');
     assert.equal(skillProgramRouteMeta('80-day', { day: 12 }).classicHref, '/listening/ielts/80-days/12?view=all');
     assert.equal(skillProgramRouteMeta('listening-general').classicHref, '/listening/general?view=all');
@@ -114,8 +114,6 @@ describe('skill-program-v2-model', () => {
     assert.equal(skillProgramRouteMeta('listening-lesson', { lessonId: 'l1', origin: 'ielts' }).crumbs[2].href, '/listening/ielts');
     assert.equal(skillProgramRouteMeta('listening-lesson', { lessonId: 'l1', origin: 'lessons' }).classicHref, '/listening/lessons/l1?view=all');
     assert.equal(skillProgramRouteMeta('listening-skills').classicHref, '/listening/skills?view=all');
-    assert.equal(skillProgramRouteMeta('reading-skill').classicHref, '/reading/skill?view=all');
-    assert.equal(skillProgramRouteMeta('reading-skill-detail', { slug: 'sk-1' }).classicHref, '/reading/skill/sk-1?view=all');
   });
 
   test('maps source groups <-> stages cleanly and keeps primaryBtn/dayCard above .av2-root a', () => {

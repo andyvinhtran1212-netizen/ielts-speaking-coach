@@ -12,6 +12,7 @@ MOCKORG-0086 plan 5.5 contract behind the runtime flag mock_exam_audiences_learn
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -133,6 +134,93 @@ def test_live_exam_seats_the_list_instead_of_cohort_id(fake_db, svc, flag_on):
     assert sitting["mock_exam_id"] == exam["id"]
     listed = [e for e in svc.list_open_exams(str(learner)) if e["id"] == exam["id"]]
     assert listed and listed[0]["my_sitting_id"] == sitting["id"]
+
+
+def _assigned_block(fake_db, user_id):
+    """The "Mock test được giao" block of /tests, over the same database."""
+    from services import student_tests
+    return [(row["exam_id"], row["state"], row["href"])
+            for row in student_tests.build_assigned_exams(fake_db, str(user_id))]
+
+
+@pytest.mark.parametrize("cohort_id", [None, str(uuid4())], ids=["no_class", "not_in_the_class"])
+def test_named_learner_sees_the_live_exam_in_the_assigned_block(fake_db, svc, flag_on, cohort_id):
+    exam = _seed_exam(fake_db, cohort_id=cohort_id)
+    named, unselected, outsider = uuid4(), uuid4(), uuid4()
+    _audience(fake_db, exam, named)
+    _audience(fake_db, exam, unselected, selected=False)
+    assert _assigned_block(fake_db, named) == [(exam["id"], "open", "/mock-exam?code=MOCK-TEST-A")]
+    assert _assigned_block(fake_db, unselected) == []
+    assert _assigned_block(fake_db, outsider) == []
+
+
+def test_exam_open_to_everyone_stays_out_of_the_assigned_block(fake_db, svc, flag_on):
+    exam = _seed_exam(fake_db)  # no audience rows, no class, nobody assigned
+    learner = uuid4()
+    assert [e["id"] for e in svc.list_open_exams(str(learner))] == [exam["id"]]
+    assert _assigned_block(fake_db, learner) == []
+
+
+def test_named_learner_loses_the_block_when_the_room_closes(fake_db, svc, flag_on):
+    exam = _seed_exam(fake_db, is_open=False)
+    learner = uuid4()
+    _audience(fake_db, exam, learner)
+    assert _assigned_block(fake_db, learner) == []
+
+
+def test_class_member_not_selected_does_not_see_the_exam(fake_db, svc, flag_on):
+    cohort_id, member = str(uuid4()), uuid4()
+    fake_db.seed("students", {"id": str(uuid4()), "user_id": str(member), "cohort_id": cohort_id})
+    exam = _seed_exam(fake_db, cohort_id=cohort_id)
+    assert _assigned_block(fake_db, member) == [(exam["id"], "open", "/mock-exam?code=MOCK-TEST-A")]
+    _audience(fake_db, exam, member, selected=False)
+    assert _assigned_block(fake_db, member) == []
+
+
+def test_unreadable_list_degrades_the_assigned_block(fake_db, svc, flag_on, monkeypatch):
+    """Whichever read of the list fails, /tests says the block is incomplete."""
+    from services import student_tests
+    exam = _seed_exam(fake_db)
+    learner = uuid4()
+    _audience(fake_db, exam, learner)
+    monkeypatch.setattr(student_tests, "build_results",
+                        lambda sb, user_id, before: {"results": [], "results_next_cursor": None})
+    monkeypatch.setattr(student_tests, "_credits_for", lambda user_id: None)
+    original = type(fake_db).table
+    state = {"reads": 0, "fail_at": None}
+
+    def table(self, name):
+        if name == "mock_exam_audiences":
+            state["reads"] += 1
+            if state["reads"] == state["fail_at"]:
+                raise RuntimeError("connection lost")
+        return original(self, name)
+
+    monkeypatch.setattr(type(fake_db), "table", table)
+
+    def page():
+        state["reads"] = 0
+        return asyncio.run(student_tests.get_tests_concurrent(lambda: fake_db, str(learner)))
+
+    healthy = page()
+    reads = state["reads"]
+    assert [e["exam_id"] for e in healthy["assigned_exams"]] == [exam["id"]]
+    assert healthy["degraded"] == [] and reads >= 1
+    for fail_at in range(1, reads + 1):
+        state["fail_at"] = fail_at
+        broken = page()
+        assert broken["degraded"] == ["assigned_exams"] and broken["assigned_exams"] == []
+
+
+def test_flag_off_ignores_the_list_in_the_assigned_block(fake_db, svc, monkeypatch):
+    _learner_flag(monkeypatch, False)
+    calls = _audience_table_fails(monkeypatch, fake_db)
+    exam = _seed_exam(fake_db)  # listed as open to everyone, so only the list could add it
+    learner = uuid4()
+    _audience(fake_db, exam, learner)
+    assert [e["id"] for e in svc.list_open_exams(str(learner))] == [exam["id"]]
+    assert _assigned_block(fake_db, learner) == []
+    assert calls["audience"] == 0
 
 
 def test_live_exam_with_list_still_needs_the_room_open(fake_db, svc, flag_on):

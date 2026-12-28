@@ -70,6 +70,49 @@ describe('flag on', () => {
     return p;
   }
 
+  it('UIBASE-0056 FR-025: a Full Test is light for a learner on dark, practice follows the site, the choice comes back', async () => {
+    const root = document.documentElement;
+    localStorage.setItem('av-theme', 'dark');
+    root.setAttribute('data-theme', 'dark');
+    try {
+      const practice = shell(roomPlayer());
+      expect(root.getAttribute('data-theme')).toBe('dark');
+      practice.unmount();
+
+      const p = roomPlayer();
+      p.updateView('frame', { examRoomSessionMode: 'test_full' });
+      const full = shell(p);
+      expect(root.getAttribute('data-theme')).toBe('light');
+      // Another part of the site applying the stored theme mid-test.
+      root.setAttribute('data-theme', 'dark');
+      await waitFor(() => expect(root.getAttribute('data-theme')).toBe('light'));
+      expect(localStorage.getItem('av-theme')).toBe('dark');
+      full.unmount();
+      expect(root.getAttribute('data-theme')).toBe('dark');
+    } finally {
+      localStorage.removeItem('av-theme');
+      root.removeAttribute('data-theme');
+    }
+  });
+
+  it('D-716: "Thử lại" stands above the way back, shows only when offered, and is locked in a read-only tab', () => {
+    const p = roomPlayer('error');
+    const retry = vi.fn();
+    (window as any).PracticeApp = { retryNextPart: retry };
+    const { container } = shell(p);
+    const error = within(container.querySelector('#state-error') as HTMLElement);
+    expect(error.queryByRole('button', { name: 'Thử lại' })).toBeNull();
+    act(() => { p.updateView('frame', { retryNextPartVisible: true, writeLocked: true }); });
+    const button = error.getByRole('button', { name: 'Thử lại' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(retry).not.toHaveBeenCalled();
+    act(() => { p.updateView('frame', { writeLocked: false }); });
+    fireEvent.click(button);
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(button.compareDocumentPosition(error.getByRole('link')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('offers a retry only when the resumed completion failed', () => {
     const p = roomPlayer('error');
     const retry = vi.fn();
@@ -354,6 +397,37 @@ describe('flag on: boxes in the page (FR-006–FR-008, FR-010, FR-012)', () => {
     expect(within(box).getByRole('button', { name: VI.leaveGo })).toBeTruthy();
   });
 
+  it('Part 2 under the minimum: the hint and the early-stop box show in the room (D-069)', () => {
+    const confirmP2EarlyStop = vi.fn();
+    const calls = app({ confirmP2EarlyStop });
+    const p = player('p2c');
+    p.updateView('frame', { examRoomMode: true, examRoomSessionMode: 'practice' });
+    p.updateView('part2', { speakMinHint: 'Còn 40 giây nữa là đủ.', earlyStopDialogVisible: true, earlyStopSpokenText: '40 giây', earlyStopMinText: '1 phút 20 giây' });
+    shell(p);
+    expect(screen.getByText('Còn 40 giây nữa là đủ.')).toBeTruthy();
+    const box = screen.getByRole('alertdialog');
+    expect(within(box).getByRole('heading', { name: 'Bạn mới nói 40 giây' })).toBeTruthy();
+    fireEvent.click(within(box).getByRole('button', { name: 'Nói tiếp' }));
+    fireEvent.click(within(box).getByRole('button', { name: 'Dừng và làm lại' }));
+    expect(confirmP2EarlyStop.mock.calls).toEqual([[false], [true]]);
+    expect(calls).toEqual([]);
+  });
+
+  it('"‹ Thoát" while the early-stop box is open: that box closes, only the leave box stays', () => {
+    app();
+    const p = player('p2c');
+    p.updateView('frame', { examRoomMode: true, examRoomSessionMode: 'practice' });
+    (window as any).PracticeApp.confirmP2EarlyStop = (stop: boolean) => {
+      if (!stop) p.updateView('part2', { earlyStopDialogVisible: false });
+    };
+    p.updateView('part2', { earlyStopDialogVisible: true, earlyStopSpokenText: '40 giây', earlyStopMinText: '1 phút 20 giây' });
+    shell(p);
+    fireEvent.click(screen.getByText(/Thoát/, { selector: 'button' }));
+    const boxes = screen.getAllByRole('alertdialog');
+    expect(boxes).toHaveLength(1);
+    expect(within(boxes[0]).getByText(VI.leaveTitle)).toBeTruthy();
+  });
+
   it('submit with failed re-records: the count, "Gửi lại bản ghi" first, "Vẫn nộp" second', async () => {
     const calls = app();
     roomWith({ kind: 'submit', unsent: 1 });
@@ -394,6 +468,42 @@ describe('flag on: boxes in the page (FR-006–FR-008, FR-010, FR-012)', () => {
     const box = screen.getByRole('alertdialog');
     expect(within(box).getAllByRole('button').filter((b) => b.textContent === VI.expiredSignIn)).toHaveLength(1);
     expect(within(box).queryByText(VI.expiredUnsent)).toBeNull();
+  });
+
+  describe('"Leave test" once the Full Test is handed in (item 600)', () => {
+    function completed(unsaved: boolean) {
+      const calls = app({ hasUnsavedWork: () => unsaved });
+      const p = player('completion');
+      p.updateView('frame', { examRoomMode: true, examRoomSessionMode: 'test_full' });
+      p.updateView('completion', { submitted: true });
+      shell(p);
+      return { p, left: () => calls.filter(([name]) => name === 'confirmLeave').length };
+    }
+    const exit = () => screen.getByRole('button', { name: /Leave test/ });
+
+    it('leaves straight away, with no box', () => {
+      const { left } = completed(false);
+      expect(exit().getAttribute('aria-haspopup')).toBeNull();
+      fireEvent.click(exit());
+      expect(document.querySelector('dialog[open]')).toBeNull();
+      expect(left()).toBe(1);
+    });
+
+    it('asks again when a later phase takes the confirmation back', () => {
+      const { p, left } = completed(false);
+      act(() => { p.updateView('completion', { submitted: false }); });
+      expect(exit().getAttribute('aria-haspopup')).toBe('dialog');
+      fireEvent.click(exit());
+      expect(document.querySelector('dialog[open]')).not.toBeNull();
+      expect(left()).toBe(0);
+    });
+
+    it('asks while a take is still unsent', () => {
+      const { left } = completed(true);
+      fireEvent.click(exit());
+      expect(document.querySelector('dialog[open]')).not.toBeNull();
+      expect(left()).toBe(0);
+    });
   });
 
   it('a full test asks in English', () => {

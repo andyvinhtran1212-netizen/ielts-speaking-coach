@@ -27,12 +27,15 @@ const detail = (extra: Record<string, unknown> = {}) => ({
   ref: U, canonical_ref: U, summary, sources_failed: [], student_id: SID,
   account: { user_id: UID, role: 'student', is_active: true }, ...extra,
 });
+const emptyAiCost = () => ({ window_days: 30, total_usd: 0, unpriced_calls: 0, by_feature: [] });
 const api = { getWith: vi.fn(), post: vi.fn(), patch: vi.fn(), deleteWith: vi.fn() };
 
 beforeEach(() => {
   nav.search = 'tab=khoa-va-quyen';
   me.id = 'admin-1';
-  api.getWith.mockReset().mockResolvedValue(detail());
+  api.getWith.mockReset().mockImplementation((path: string) => (
+    path.includes('/ai-cost') ? Promise.resolve(emptyAiCost()) : Promise.resolve(detail())
+  ));
   api.patch.mockReset().mockResolvedValue({ ok: true, id: UID, role: 'instructor', changed: true, audit_id: 'a1', sessions_revoked: null, revoke_error: null });
   api.deleteWith.mockReset().mockResolvedValue(null);
   Object.assign(window, { api });
@@ -90,8 +93,15 @@ describe('Khoá và quyền (G09-T11b)', () => {
   });
 
   it('after a reload the role select follows the server, and an unactivated learner can still change role', async () => {
-    api.getWith.mockResolvedValueOnce(detail({ account: { user_id: UID, role: 'student', is_active: false } }))
-      .mockResolvedValue(detail({ account: { user_id: UID, role: 'instructor', is_active: false } }));
+    let firstDetail = true;
+    api.getWith.mockImplementation((path: string) => {
+      if (path.includes('/ai-cost')) return Promise.resolve(emptyAiCost());
+      if (path === `/admin/learners/${U}` && firstDetail) {
+        firstDetail = false;
+        return Promise.resolve(detail({ account: { user_id: UID, role: 'student', is_active: false } }));
+      }
+      return Promise.resolve(detail({ account: { user_id: UID, role: 'instructor', is_active: false } }));
+    });
     render(<AdminLearnerProfile learnerRef={U} />);
     await screen.findByText('Vùng nguy hiểm');
     const select = screen.getByRole('combobox', { name: /Vai trò mới/ }) as HTMLSelectElement;
@@ -104,7 +114,11 @@ describe('Khoá và quyền (G09-T11b)', () => {
   });
 
   it('demoting staff warns that sessions are revoked, and a failed revocation is not called a success', async () => {
-    api.getWith.mockResolvedValue(detail({ account: { user_id: UID, role: 'instructor', is_active: true } }));
+    api.getWith.mockImplementation((path: string) => (
+      path.includes('/ai-cost')
+        ? Promise.resolve(emptyAiCost())
+        : Promise.resolve(detail({ account: { user_id: UID, role: 'instructor', is_active: true } }))
+    ));
     api.patch.mockResolvedValue({ ok: true, id: UID, role: 'student', changed: true, audit_id: 'a2', sessions_revoked: false, revoke_error: 'gotrue' });
     render(<AdminLearnerProfile learnerRef={U} />);
     await screen.findByText('Vùng nguy hiểm');
@@ -135,7 +149,9 @@ describe('Khoá và quyền (G09-T11b)', () => {
     expect(screen.queryByRole('button', { name: 'Đổi vai trò' })).toBeNull();
     unmount();
     me.id = 'admin-1';
-    api.getWith.mockResolvedValue(detail({ account: null }));
+    api.getWith.mockImplementation((path: string) => (
+      path.includes('/ai-cost') ? Promise.resolve(emptyAiCost()) : Promise.resolve(detail({ account: null }))
+    ));
     render(<AdminLearnerProfile learnerRef={U} />);
     await screen.findByText(/chưa có tài khoản, nên chưa có vai trò để đổi/);
   });
@@ -170,7 +186,9 @@ describe('Khoá và quyền (G09-T11b)', () => {
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Huỷ' }));
     expect(api.deleteWith).not.toHaveBeenCalled();
     cleanup();
-    api.getWith.mockResolvedValue(detail({ student_id: null }));
+    api.getWith.mockImplementation((path: string) => (
+      path.includes('/ai-cost') ? Promise.resolve(emptyAiCost()) : Promise.resolve(detail({ student_id: null }))
+    ));
     render(<AdminLearnerProfile learnerRef={U} />);
     await screen.findByText(/chưa có hồ sơ học viên nên không thuộc lớp nào/);
     expect(screen.queryByRole('button', { name: /^Gỡ khỏi / })).toBeNull();
@@ -186,9 +204,9 @@ describe('Khoá và quyền (G09-T11b)', () => {
       summary: { ...summary, name: 'Trần Bảo Ngọc', cohorts: [{ id: C2, name: 'Tue–Thu 19:30' }] },
       account: { user_id: UID2, role: 'student', is_active: true },
     });
-    const byRef = (path: string) => (String(path).includes(UID2) ? detailB() : detail());
-    // Profile reads only: the G04 access read of the tab (#2660) is not a reload of the profile.
-    const readsOf = (uid: string) => api.getWith.mock.calls.filter(([p]) => String(p).includes(uid) && !String(p).endsWith('/access')).length;
+    const byRef = (path: string) => (path.includes('/ai-cost') ? emptyAiCost() : (String(path).includes(UID2) ? detailB() : detail()));
+    // Profile reads only: the G04 access read of the tab (#2660) and AI cost read (#426) are not reloads of the profile.
+    const readsOf = (uid: string) => api.getWith.mock.calls.filter(([p]) => String(p).includes(uid) && !String(p).endsWith('/access') && !String(p).includes('/ai-cost')).length;
 
     beforeEach(() => { api.getWith.mockImplementation((path: string) => Promise.resolve(byRef(path))); });
 
@@ -230,9 +248,12 @@ describe('Khoá và quyền (G09-T11b)', () => {
 
     it('while B is still loading, nothing of A is on screen and no action can start', async () => {
       let answerB: (v: unknown) => void = () => undefined;
-      api.getWith.mockImplementation((path: string) => (String(path).includes(UID2)
-        ? new Promise((resolve) => { answerB = resolve; })
-        : Promise.resolve(detail())));
+      api.getWith.mockImplementation((path: string) => {
+        if (path.includes('/ai-cost')) return Promise.resolve(emptyAiCost());
+        return String(path).includes(UID2)
+          ? new Promise((resolve) => { answerB = resolve; })
+          : Promise.resolve(detail());
+      });
       const { rerender } = render(<AdminLearnerProfile learnerRef={U} />);
       await screen.findByText('Vùng nguy hiểm');
       rerender(<AdminLearnerProfile learnerRef={U2} />);

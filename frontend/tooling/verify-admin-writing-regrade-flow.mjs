@@ -89,6 +89,14 @@ const keep = dialog().getByRole('button', { name: 'Gửi giải thích, giữ ng
 await dialog().getByRole('textbox', { name: /Giải thích gửi học viên/ }).fill('Quá ngắn để gửi.');
 check('"Giữ nguyên điểm" tắt khi giải thích dưới 40 ký tự', await keep.isDisabled());
 await dialog().getByRole('textbox', { name: /Giải thích gửi học viên/ }).fill('Bài nêu đủ hai mặt nhưng phần lợi ích chưa có ví dụ cụ thể.');
+// Selecting text and letting go outside the dialog must not close it and lose the explanation.
+const box = await dialog().getByRole('textbox', { name: /Giải thích gửi học viên/ }).boundingBox();
+await page.mouse.move(box.x + 200, box.y + 12);
+await page.mouse.down();
+await page.mouse.move(box.x - 10, box.y + 12, { steps: 5 });
+await page.mouse.move(20, box.y + 12, { steps: 5 });
+await page.mouse.up();
+check('kéo chuột bôi đen ra ngoài hộp: hộp còn mở, lời giải thích còn nguyên', await dialog().count() === 1 && (await dialog().getByRole('textbox', { name: /Giải thích gửi học viên/ }).inputValue()).startsWith('Bài nêu đủ hai mặt'));
 await keep.click();
 await page.getByText(/điểm giữ nguyên/).waitFor();
 check('giữ nguyên gửi reject kèm giải thích', patches('r4').length === 1 && patches('r4')[0].body?.action === 'reject' && patches('r4')[0].body?.response.length >= 40);

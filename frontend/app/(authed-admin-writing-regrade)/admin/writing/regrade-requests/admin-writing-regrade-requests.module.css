@@ -224,6 +224,11 @@
   font-size: var(--av2-fs-13);
 }
 
+.cardEssay.cardEssay .redelivered {
+  color: var(--av2-ink);
+  font-weight: var(--av2-fw-strong);
+}
+
 .card.card h3 {
   margin: 0;
   color: var(--av2-ink);

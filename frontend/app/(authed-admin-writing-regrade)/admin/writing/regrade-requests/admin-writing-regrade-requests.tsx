@@ -16,14 +16,14 @@ import {
   adminV2Styles,
 } from '@/components/admin/v2';
 import { cx } from '@/components/ui/cx';
-import { KEEP_MIN_CHARS, keepExplanationError, normalizeRegradeDecision, normalizeRegradeList, normalizeRegradeRequest, regradeFilters, regradeHref, regradeLane, regradeMatches, regradeReasonText, regradeSort, regradeWait, waitLabel } from '@/lib/admin-writing-regrade-model.mjs';
+import { canManualFulfillRegrade, KEEP_MIN_CHARS, keepExplanationError, normalizeRegradeDecision, normalizeRegradeList, normalizeRegradeRequest, regradeFilters, regradeHref, regradeLane, regradeMatches, regradeReasonText, regradeSort, regradeWait, waitLabel } from '@/lib/admin-writing-regrade-model.mjs';
 
 import styles from './admin-writing-regrade-requests.module.css';
 
 type Status = 'pending' | 'accepted' | 'rejected' | 'fulfilled';
 type Lane = 'new' | 'regrading' | 'answered';
 type Decision = 'keep' | 'adjust' | 'ai';
-type Row = { id: string; essayId: string; status: Status; reason: string; reasonCode: string | null; note: string | null; studentName: string; studentCode: string | null; cohortName: string | null; taskType: string | null; essayPrompt: string | null; essayStatus: string | null; essayBand: number | null; adminResponse: string | null; createdAt: string | null; updatedAt: string | null; actionedAt: string | null; fulfilledAt: string | null };
+type Row = { id: string; essayId: string; status: Status; reason: string; reasonCode: string | null; note: string | null; studentName: string; studentCode: string | null; cohortName: string | null; taskType: string | null; essayPrompt: string | null; essayStatus: string | null; essayDeliveredAt: string | null; essayBand: number | null; adminResponse: string | null; createdAt: string | null; updatedAt: string | null; actionedAt: string | null; fulfilledAt: string | null };
 type Snapshot = { account: string; rows: Row[]; capped: boolean; malformed: number; readAt: string; regradeHours: number | null; thresholdsFailed: boolean };
 type PendingDecision = { id: string; status: 'accepted' | 'rejected'; decision: Decision; essayId: string };
 type Wait = { hours: number; open: boolean; overdue: boolean | null } | null;
@@ -209,15 +209,41 @@ export function AdminWritingRegradeRequests() {
     } finally { mutationLock.current = false; setBusy(false); }
   };
 
+  const markFulfilled = async (row: Row) => {
+    if (mutationLock.current || detailStale) return;
+    const account = profile.id;
+    mutationLock.current = true; setBusy(true); setDialogError(null); setBanner(null);
+    try {
+      const ack = normalizeRegradeDecision(
+        await window.api.post<unknown>(`/admin/writing/regrade-requests/${encodeURIComponent(row.id)}/mark-fulfilled`, {}),
+        row.id, 'fulfilled',
+      ) as Row | null;
+      if (!ack) throw new Error('Máy chủ không xác nhận đúng yêu cầu vừa đóng.');
+      const canonical = await loadAll(true);
+      if (profileRef.current !== account) return;
+      if (canonical) {
+        const listed = canonical.find((item) => item.id === row.id);
+        setSelected(listed || ack);
+      } else {
+        setSelected(ack);
+      }
+      setDetailStale(false); setDecision(null); setResponse('');
+      setBanner({ kind: 'success', text: 'Đã đánh dấu đã chấm lại. Yêu cầu chuyển sang Đã trả lời.' });
+    } catch (caught) {
+      setDialogError(`Không thể đánh dấu đã chấm lại: ${messageOf(caught)}`);
+    } finally { mutationLock.current = false; setBusy(false); }
+  };
+
   const close = () => { if (!busy) { detailSequence.current += 1; setSelected(null); setDialogError(null); pendingDecision.current = null; } };
   const dialogStatus = selected?.status || 'pending';
   const keepProblem = decision === 'keep' ? keepExplanationError(response) : null;
+  const selectedCanManualFulfill = selected ? canManualFulfillRegrade(selected) : false;
   const sendLabel = decision === 'keep' ? 'Gửi giải thích, giữ nguyên điểm' : decision === 'adjust' ? 'Nhận yêu cầu và mở màn chấm' : decision === 'ai' ? 'Chấm lại bằng AI, chấp nhận chi phí' : 'Chọn một quyết định';
 
   const actions = selected?.status === 'pending'
     ? pendingDecision.current
       ? <><Button variant="secondary" onClick={close} disabled={busy}>Đóng</Button><Button onClick={() => void decide()} disabled={busy}>{busy ? 'Đang đọc lại…' : 'Thử đọc lại'}</Button></>
-      : <><Button variant="secondary" onClick={close} disabled={busy}>Đóng</Button><Button variant={decision === 'ai' ? 'danger' : 'primary'} onClick={() => void decide()} disabled={busy || detailStale || !decision || Boolean(keepProblem)}>{busy ? 'Đang xử lý…' : sendLabel}</Button></>
+      : <><Button variant="secondary" onClick={close} disabled={busy}>Đóng</Button>{selectedCanManualFulfill && <Button variant="secondary" onClick={() => void markFulfilled(selected)} disabled={busy || detailStale}>Đánh dấu đã chấm lại</Button>}<Button variant={decision === 'ai' ? 'danger' : 'primary'} onClick={() => void decide()} disabled={busy || detailStale || !decision || Boolean(keepProblem)}>{busy ? 'Đang xử lý…' : sendLabel}</Button></>
     : <><Button variant="secondary" onClick={close}>Đóng</Button>{selected?.status === 'accepted' && <Button href={gradeHref(selected.essayId)}>Mở màn chấm</Button>}</>;
 
   // The `awr-*` classes carry no styles; tooling/verify-admin-writing-regrade-flow.mjs finds blocks by them.
@@ -247,7 +273,7 @@ export function AdminWritingRegradeRequests() {
           : !visible.length ? <PageState kind="empty" title={filters.status === 'new' && !query ? 'Chưa có yêu cầu chấm lại nào cần xử lý' : 'Không có yêu cầu phù hợp'} body={filters.status === 'new' && !query ? 'Khi học viên gửi yêu cầu từ phiếu kết quả, yêu cầu hiện ở tab Mới.' : 'Đổi trạng thái hoặc xoá từ khoá tìm kiếm.'} />
             : <div className={styles.list}>{visible.map((row) => { const wait = waitOf(row); return <article className={cx('awr-card', styles.card, wait?.overdue && 'is-overdue', wait?.overdue && styles.cardOverdue)} key={row.id}>
               <div className={styles.cardMain}><div className={styles.cardTop}><StatusPill status={row.status} /><time>{formatDate(row.createdAt)}</time><WaitBadge wait={wait} /></div><h3>{row.studentName}</h3><p className={styles.identity}>{[row.studentCode, row.cohortName].filter(Boolean).join(' · ') || 'Chưa có mã/lớp'}</p><blockquote>{regradeReasonText(row)}</blockquote></div>
-              <div className={styles.cardEssay}><span>{row.taskType ? TASK_COPY[row.taskType] : 'Không rõ loại bài'}</span><strong>{row.essayPrompt || 'Không đọc được đề bài'}</strong><small>{row.essayBand != null ? `Band hiện tại ${row.essayBand}` : 'Chưa có band'}</small></div>
+              <div className={styles.cardEssay}><span>{row.taskType ? TASK_COPY[row.taskType] : 'Không rõ loại bài'}</span><strong>{row.essayPrompt || 'Không đọc được đề bài'}</strong><small>{row.essayBand != null ? `Band hiện tại ${row.essayBand}` : 'Chưa có band'}</small>{canManualFulfillRegrade(row) && <small className={styles.redelivered}>Bài đã được trả lại sau khi học viên gửi</small>}</div>
               <div><Button variant="secondary" onClick={() => void openDetail(row)} disabled={busy}>{row.status === 'pending' ? 'Xử lý' : 'Xem'}</Button></div>
             </article>; })}</div>}
     </section>
@@ -259,6 +285,7 @@ export function AdminWritingRegradeRequests() {
         <section><span>Học viên</span><strong>{selected.studentName}</strong><p>{[selected.studentCode, selected.cohortName].filter(Boolean).join(' · ') || 'Chưa có mã/lớp'}</p></section>
         <section><span>Bài và kết quả hiện tại</span><strong>{selected.taskType ? TASK_COPY[selected.taskType] : 'Không rõ loại bài'}{selected.essayBand != null ? ` · Band ${selected.essayBand}` : ''}</strong><p>{selected.essayPrompt || 'Không đọc được đề bài'}</p><a href={gradeHref(selected.essayId)}>Mở bài ở màn chấm ↗</a></section>
         <p className={cx(styles.note, styles.wide)} role="note"><strong>{NO_DEDUCT}</strong> Cả ba cách xử lý đều không dùng lượt chấm AI của học viên; chi phí chấm lại bằng AI tính cho Aver.</p>
+        {selectedCanManualFulfill && <Notice kind="warning" title="Bài đã được trả lại sau khi học viên gửi" className={styles.wide}>Nếu bài đã được chấm lại xong, bấm “Đánh dấu đã chấm lại” để đóng yêu cầu này.</Notice>}
         {selected.adminResponse && <section className={styles.wide}><span>Giải thích đã gửi học viên</span><p>{selected.adminResponse}</p></section>}
         {selected.status === 'pending' && !pendingDecision.current && <fieldset className={cx(styles.decisions, styles.wide)} disabled={busy || detailStale}><legend>Quyết định</legend>{DECISIONS.map((item) => <label key={item.id}><input type="radio" name="awr-decision" value={item.id} checked={decision === item.id} onChange={() => { setDecision(item.id); setDialogError(null); }}/><span><strong>{item.label}</strong><small>{item.sub}</small></span></label>)}</fieldset>}
         {selected.status === 'pending' && decision === 'keep' && !pendingDecision.current && <label className={cx(styles.field, styles.wide)}><span>Giải thích gửi học viên <b>*</b></span><textarea className={cx(styles.control, styles.textarea)} autoFocus rows={5} maxLength={1000} value={response} onChange={(event) => setResponse(event.target.value)} placeholder="Vì sao điểm giữ nguyên, và học viên cần làm gì để lên band…"/><small>{response.trim().length}/{KEEP_MIN_CHARS} ký tự tối thiểu{keepProblem ? ` · ${keepProblem}` : ''}</small></label>}

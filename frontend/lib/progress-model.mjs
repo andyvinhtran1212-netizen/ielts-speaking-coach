@@ -1,7 +1,7 @@
 // Pure helpers for /progress (LEARNERCORE-0063 FR-061, FR-077).
 //
 // One row per skill, built only from APIs that already exist:
-//   Speaking  GET /sessions?status=completed&page=1&page_size=5
+//   Speaking  GET /sessions/stats?limit=1
 //   Writing   GET /api/writing/my-essays
 //   Listening GET /api/student/skill-hub?skill=listening
 //   Reading   GET /api/student/skill-hub?skill=reading
@@ -13,26 +13,45 @@
 // (b > 0). Nothing is guessed: no "0/0", no lone dash, no internal codes.
 import { formatVnDate } from './account-model.mjs';
 import { latestReleasedOverall } from './home-metrics.mjs';
+import { mockWithoutFeedback } from './result-pending-model.mjs';
 import { normalizeSkillHub, resultCopy } from './skill-hub-model.mjs';
 
 const isBand = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
 const formatBand = (v) => `Band ${v.toFixed(1)}`;
 const count = (v) => (Number.isInteger(v) && v >= 0 ? v : 0);
 
-/** `GET /sessions` (paged or legacy list) → row facts. */
+/** `GET /sessions/stats?limit=1` → row facts. */
 export function speakingRow(raw) {
-  const sessions = Array.isArray(raw) ? raw : Array.isArray(raw?.sessions) ? raw.sessions : null;
-  if (!sessions) return null;
-  const graded = sessions.filter((s) => s && s.status === 'completed');
-  const done = Array.isArray(raw) ? graded.length : count(raw.total);
-  const latest = graded.find((s) => isBand(s.overall_band));
+  const summary = raw && typeof raw === 'object' && raw.summary && typeof raw.summary === 'object'
+    ? raw.summary
+    : null;
+  if (!summary) return null;
+  if (!Number.isInteger(summary.attempts_count) || summary.attempts_count < 0) return null;
+  const done = summary.attempts_count;
+  const latestBand = isBand(summary.latest_band) ? summary.latest_band : null;
   return {
     done: done ? `${done} buổi đã chấm` : 'Chưa có buổi nào',
-    result: latest ? formatBand(latest.overall_band) : done ? 'Chưa có band' : null,
+    result: latestBand !== null ? formatBand(latestBand) : done ? 'Chưa có band' : null,
   };
 }
 
-const PENDING_WRITING = new Set(['submitted', 'grading', 'graded', 'reviewed']);
+const PENDING_WRITING = new Set(['pending', 'submitted', 'grading', 'graded', 'reviewed']);
+
+/**
+ * Still waiting for a result, as "Bài viết của tôi" tells it: a flagged essay
+ * never is, a delivered mock-exam essay is until its release, one that a released
+ * mock exam left without feedback never is, and a `pending` one is unless it will
+ * not be graded. An older server sends neither `mock_sitting_id` nor
+ * `grading_skipped`: read as "will be graded".
+ */
+function writingWaits(essay) {
+  if (essay.is_flagged) return false;
+  if (essay.status === 'delivered') return essay.result_sealed === true;
+  if (mockWithoutFeedback(essay)) return false;
+  if (essay.status === 'pending' && essay.grading_skipped === true) return false;
+  return PENDING_WRITING.has(essay.status);
+}
+
 const WRITING_TASK_GROUPS = {
   task1_academic: 'Task 1',
   task1_general: 'Task 1',
@@ -48,18 +67,22 @@ function parseEssayCreatedAt(value) {
 /**
  * `GET /api/writing/my-essays` → row facts.
  *
- * Groups delivered banded essays into Task 1 (`task1_academic`, `task1_general`)
- * and Task 2 (`task2`) and selects the newest essay per group by `created_at`
+ * Groups delivered essays into Task 1 (`task1_academic`, `task1_general`) and
+ * Task 2 (`task2`) and selects the newest essay per group by `created_at`
  * descending (falling back to input order when `created_at` is absent or tied),
- * so out-of-order arrays still resolve the newest band deterministically while
+ * so out-of-order arrays still resolve the newest essay deterministically while
  * minimal fixtures without timestamps keep working.
+ *
+ * The band is read only after the essay is chosen: when the newest one has no
+ * band (hidden score, sealed mock) the row says so instead of showing an older
+ * essay's band as if it were the latest.
  */
 export function writingRow(raw) {
   const essays = Array.isArray(raw?.essays) ? raw.essays : null;
   if (!essays) return null;
   const sent = essays.filter((e) => e && typeof e.status === 'string' && e.status !== 'draft');
-  const deliveredBanded = sent
-    .filter((e) => e.status === 'delivered' && isBand(e.overall_band_score))
+  const delivered = sent
+    .filter((e) => e.status === 'delivered')
     .map((essay, index) => ({
       essay,
       index,
@@ -71,31 +94,35 @@ export function writingRow(raw) {
     }))
     .sort((a, b) => (a.time !== b.time ? (b.time > a.time ? 1 : -1) : a.index - b.index));
 
-  const latestOverall = deliveredBanded[0] ?? null;
-  const latestTask2Index = deliveredBanded.findIndex((item) => item.group === 'Task 2');
-  const latestTask1Index = deliveredBanded.findIndex((item) => item.group === 'Task 1');
-  const latestUntypedIndex = deliveredBanded.findIndex((item) => item.group === null);
+  const latestOverall = delivered[0] ?? null;
+  const latestTask2Index = delivered.findIndex((item) => item.group === 'Task 2');
+  const latestTask1Index = delivered.findIndex((item) => item.group === 'Task 1');
+  const latestUntypedIndex = delivered.findIndex((item) => item.group === null);
 
-  const latestTask2 = latestTask2Index !== -1 ? deliveredBanded[latestTask2Index].essay : null;
-  const latestTask1 = latestTask1Index !== -1 ? deliveredBanded[latestTask1Index].essay : null;
+  const latestTask2 = latestTask2Index !== -1 ? delivered[latestTask2Index].essay : null;
+  const latestTask1 = latestTask1Index !== -1 ? delivered[latestTask1Index].essay : null;
   const untypedShadowsTaskGroups =
     latestUntypedIndex !== -1
     && !(latestTask2 && latestTask1 && latestTask2Index < latestUntypedIndex && latestTask1Index < latestUntypedIndex);
 
+  const bandOf = (essay) => (isBand(essay?.overall_band_score) ? formatBand(essay.overall_band_score) : null);
+  const task2Band = bandOf(latestTask2);
+  const task1Band = bandOf(latestTask1);
+
   let result = null;
-  if (latestOverall) {
-    if (untypedShadowsTaskGroups) {
-      result = formatBand(latestOverall.essay.overall_band_score);
-    } else if (latestTask2 && latestTask1) {
-      result = `Task 2 ${formatBand(latestTask2.overall_band_score)} · Task 1 ${formatBand(latestTask1.overall_band_score)}`;
-    } else if (latestTask2) {
-      result = `${formatBand(latestTask2.overall_band_score)} (Task 2)`;
-    } else if (latestTask1) {
-      result = `${formatBand(latestTask1.overall_band_score)} (Task 1)`;
+  if (untypedShadowsTaskGroups) {
+    result = bandOf(latestOverall?.essay);
+  } else if (latestTask2 && latestTask1) {
+    if (task2Band || task1Band) {
+      result = `Task 2 ${task2Band ?? 'chưa có band'} · Task 1 ${task1Band ?? 'chưa có band'}`;
     }
+  } else if (task2Band) {
+    result = `${task2Band} (Task 2)`;
+  } else if (task1Band) {
+    result = `${task1Band} (Task 1)`;
   }
 
-  const pending = sent.filter((e) => PENDING_WRITING.has(e.status)).length;
+  const pending = sent.filter(writingWaits).length;
   if (pending) result = result ? `${result} · ${pending} bài đang chấm` : 'Đang chấm';
   return {
     done: sent.length ? `${sent.length} bài đã nộp` : 'Chưa nộp bài nào',
@@ -133,22 +160,27 @@ export const listeningRow = (raw) => skillHubRow(raw, 'listening', 'Listening');
 export const readingRow = (raw) => skillHubRow(raw, 'reading', 'Reading');
 
 /** `GET /api/quiz/progress?skill_area=vocab|grammar` → row facts. */
-function quizProgressRow(raw) {
+function quizProgressRow(raw, doneCopy) {
   if (!raw || typeof raw !== 'object' || !raw.totals || typeof raw.totals !== 'object') return null;
   const done = count(raw.totals.sessions);
   const sessions = Array.isArray(raw.recent_sessions) ? raw.recent_sessions : [];
   const latest = sessions.find((s) => s && count(s.total_questions) > 0);
   return {
-    done: done ? `${done} lượt luyện` : 'Chưa luyện lượt nào',
+    done: doneCopy(done),
     result: latest ? `Đúng ${count(latest.total_correct)} trên ${count(latest.total_questions)} câu` : null,
   };
 }
 
-/** `GET /api/quiz/progress?skill_area=vocab` → row facts. */
-export const vocabRow = quizProgressRow;
+/**
+ * `GET /api/quiz/progress?skill_area=vocab` → row facts. Counts Quick Check
+ * sessions only, flashcard reviews are not in it, so the row says so.
+ */
+export const vocabRow = (raw) => quizProgressRow(raw, (done) => (
+  done ? `${done} phiên Quick Check` : 'Chưa có phiên Quick Check nào'));
 
 /** `GET /api/quiz/progress?skill_area=grammar` → row facts. */
-export const grammarRow = quizProgressRow;
+export const grammarRow = (raw) => quizProgressRow(raw, (done) => (
+  done ? `${done} lượt luyện` : 'Chưa luyện lượt nào'));
 
 /** Saved goal from `/auth/me`, as the form's string values. */
 export function goalFromMe(me) {

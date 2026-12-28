@@ -109,11 +109,12 @@ def test_a_failed_source_is_an_error_never_a_short_count(db, table):
     assert ctx.failed == ["incident_groups_open"]
 
 
-def test_a_source_cut_at_the_scan_limit_is_an_error(db, monkeypatch):
+def test_a_source_cut_at_the_scan_limit_returns_at_least_when_open_rows_hit_limit(db, monkeypatch):
     monkeypatch.setattr(incident_inbox, "SCAN_LIMIT", 2)
     db.tables["error_logs"] = [err(i, f"boom {chr(97 + i)}", at=ago(1 + i)) for i in range(3)]
     out, ctx = _row()
-    assert out["count"] is None and out["error"] is True and "incident_groups_open" in ctx.failed
+    assert out["count"] == 2 and out["at_least"] is True and out["error"] is False
+    assert ctx.failed == []
 
 
 def test_unreadable_group_states_are_an_error(db):

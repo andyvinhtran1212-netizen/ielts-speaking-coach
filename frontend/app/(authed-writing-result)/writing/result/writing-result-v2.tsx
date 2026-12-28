@@ -30,6 +30,7 @@ import '@/styles/av2/base.css';
 import { useEffect, useMemo, useState } from 'react';
 
 import { CreditsEmptyNotice } from '@/components/ui/result/credits-empty-notice';
+import { Task1LearnLinks } from '@/components/writing/task1-learn-links';
 import { ResultGradingSource } from '@/components/ui/result/result-grading-source';
 import { ResultNextSteps } from '@/components/ui/result/result-next-steps';
 import { ResultPendingReview } from '@/components/ui/result/result-pending-review';
@@ -63,6 +64,8 @@ type Renewal = {
   renewHref?: string;
   renewOrderHref?: string;
   renewCredits: number | null;
+  nextStartsAt?: string | null;
+  nextCredits?: number | null;
   contact: SiteContact | null;
 };
 
@@ -106,18 +109,21 @@ async function loadRenewal(signal: AbortSignal): Promise<Renewal> {
     canRenew,
     renewHref: href ?? undefined,
     renewCredits: course?.renewCredits ?? null,
+    nextStartsAt: course?.nextStartsAt ?? null,
+    nextCredits: course?.nextCredits ?? null,
     contact: site ? normalizeSiteInfo(site).contact : null,
   };
 }
 
-export function WritingPendingV2({ essay }: { essay: any }) {
+export function WritingPendingV2({ essay, fromMyClass = false }: { essay: any; fromMyClass?: boolean }) {
   return (
-    <div className={`av2-root ${styles.embed}`} id="state-not-delivered">
+    <div className={`av2-root ${styles.embed} ${styles.embedPending}`} id="state-not-delivered">
       <ResultPendingReview
         status={String(essay?.status || '')}
         reviewMode={essay?.review_mode as ReviewMode}
         submittedAt={formatWritingDate(essay?.created_at)}
-        backHref="/writing/dashboard"
+        backHref={fromMyClass ? '/course/assigned' : '/writing/dashboard'}
+        backLabel={fromMyClass ? 'Lớp học của tôi' : undefined}
       />
     </div>
   );
@@ -201,6 +207,8 @@ export function WritingNextStepsV2({ hasAnnotations, essay }: { hasAnnotations: 
           renewHref={renewal?.renewHref}
           renewOrderHref={renewal?.renewOrderHref}
           renewCredits={renewal?.renewCredits}
+          nextStartsAt={renewal?.nextStartsAt}
+          nextCredits={renewal?.nextCredits}
           contact={renewal?.contact}
           className={styles.credit}
         />
@@ -215,6 +223,7 @@ export function WritingNextStepsV2({ hasAnnotations, essay }: { hasAnnotations: 
 
   return (
     <div className={`av2-root ${styles.embed} ${styles.embedNext}`}>
+      {essay?.task_type === 'task1_academic' ? <Task1LearnLinks className={styles.credit} /> : null}
       <ResultNextSteps exits={exits as any} retryExtra={retryExtra} />
     </div>
   );

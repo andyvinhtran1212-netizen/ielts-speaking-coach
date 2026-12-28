@@ -51,6 +51,8 @@ export default function AuthedSpeakingLayout({ children }: { children: ReactNode
           <Script src="/js/format.js" strategy="afterInteractive" />
           <Script src="/js/cue-card-detector.js" strategy="afterInteractive" />
           <Script src="/js/retention-warning.js" strategy="afterInteractive" />
+          {/* `window.showToast`: the Speaking hub says through it why a session did not open. */}
+          <Script src="/js/toast.js" strategy="afterInteractive" />
         </>
       }
     >

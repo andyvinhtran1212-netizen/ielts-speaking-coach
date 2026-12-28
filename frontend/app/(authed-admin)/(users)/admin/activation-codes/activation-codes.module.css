@@ -409,3 +409,9 @@ textarea.control.control {
     justify-content: flex-start;
   }
 }
+
+.relatedLink.relatedLink {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+}
