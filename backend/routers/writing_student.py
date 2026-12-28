@@ -1735,6 +1735,89 @@ def _admin_gave_via_instructor_workflow(assignment: dict, admin_id: str) -> bool
 # failed class read never opens a gate and never reports "not archived".
 
 _CLASS_STATE_UNAVAILABLE = "Không kiểm tra được trạng thái lớp. Vui lòng thử lại."
+_LEFT_CLASS_MESSAGE = "Bạn không còn thuộc lớp đã giao bài này"
+_TERMINAL_OR_SUBMITTED_ASSIGNMENT_STATES = frozenset({"submitted", "graded", "delivered"})
+
+
+def _left_cohort_ids(student_id: str, cohort_ids) -> set[str]:
+    """Cohort IDs where ``student_id`` has an explicit inactive membership row.
+
+    Does NOT call ``student_is_active_in_cohort`` (that helper treats missing
+    rows as left and swallows read errors). Missing row = still in class; DB
+    errors propagate so callers return 500 (mục 912 · D-1184).
+    """
+    ids = list(dict.fromkeys(str(cid) for cid in cohort_ids if cid))
+    if not ids:
+        return set()
+    left: set[str] = set()
+    for offset in range(0, len(ids), 100):
+        rows = (
+            supabase_admin.table("student_cohort_memberships")
+            .select("cohort_id, is_active")
+            .eq("student_id", str(student_id))
+            .in_("cohort_id", ids[offset:offset + 100])
+            .execute()
+        ).data or []
+        for row in rows:
+            if isinstance(row, dict) and row.get("cohort_id") and row.get("is_active") is False:
+                left.add(str(row["cohort_id"]))
+    return left
+
+
+def _assignment_has_any_draft(student_id: str, assignment_id: str) -> bool:
+    """True if ANY draft row exists (even empty ``word_count=0``) (#912)."""
+    try:
+        rows = (
+            supabase_admin.table("writing_drafts")
+            .select("assignment_id")
+            .eq("assignment_id", str(assignment_id))
+            .eq("student_id", str(student_id))
+            .limit(1)
+            .execute()
+        ).data or []
+    except Exception as exc:
+        logger.warning(
+            "[writing-student] draft existence check failed assignment=%s: %s",
+            assignment_id, exc,
+        )
+        raise HTTPException(500, _CLASS_STATE_UNAVAILABLE) from None
+    return bool(rows)
+
+
+def _require_not_left_class(
+    assignment: dict,
+    *,
+    student_id: Optional[str] = None,
+    has_any_draft: Optional[bool] = None,
+) -> None:
+    """404 when the learner left the class and has neither started nor drafted.
+
+    Allows continuation if ``started_at`` is set OR any draft row exists
+    (including empty drafts) so clearing text to rewrite never locks the learner
+    out (#912 condition 1).
+    """
+    cohort_id = assignment.get("cohort_id")
+    if not cohort_id:
+        return
+    if assignment.get("started_at"):
+        return
+    sid = str(student_id or assignment.get("student_id") or "")
+    if not sid:
+        raise HTTPException(500, _CLASS_STATE_UNAVAILABLE)
+    try:
+        is_left = str(cohort_id) in _left_cohort_ids(sid, [cohort_id])
+    except Exception as exc:
+        logger.warning(
+            "[writing-student] left-class check failed assignment=%s: %s",
+            assignment.get("id"), exc,
+        )
+        raise HTTPException(500, _CLASS_STATE_UNAVAILABLE) from None
+    if not is_left:
+        return
+    if has_any_draft is None:
+        has_any_draft = _assignment_has_any_draft(sid, str(assignment["id"]))
+    if not has_any_draft:
+        raise HTTPException(404, _LEFT_CLASS_MESSAGE)
 
 
 def _class_rows_by_id(cohort_ids) -> dict[str, dict]:
@@ -1781,7 +1864,8 @@ def _class_archive_state(assignment: dict) -> dict:
 
 
 def _require_class_accepts_work(assignment: dict) -> None:
-    """409 ``cohort_archived`` for a give of an archived class, except D3."""
+    """Left-class 404 first, then 409 ``cohort_archived`` except D3 (#912)."""
+    _require_not_left_class(assignment)
     state = _class_archive_state(assignment)
     if state["class_archived"] and not state["archive_finish_allowed"]:
         raise class_archive_service.cohort_archived_error(learner=True)
@@ -1795,7 +1879,7 @@ def _require_class_accepts_admission(student_id: str, assignment_id: str) -> Non
     try:
         rows = (
             supabase_admin.table("writing_assignments")
-            .select("id, cohort_id, is_timed, started_at, submitted_at")
+            .select("id, status, cohort_id, is_timed, started_at, submitted_at")
             .eq("id", assignment_id).eq("student_id", student_id)
             .limit(1).execute().data
         ) or []
@@ -1809,7 +1893,7 @@ def _require_class_accepts_admission(student_id: str, assignment_id: str) -> Non
     if not rows:
         return
     try:
-        _require_class_accepts_work(rows[0])
+        _require_class_accepts_work({**rows[0], "student_id": student_id})
     except HTTPException as exc:
         exc.headers = {"Cache-Control": "private, no-store"}
         raise
@@ -1889,16 +1973,17 @@ def _list_my_assignments_sync(
                 if aid:
                     drafts_by_assignment[aid] = row
         except Exception as exc:
-            # Non-fatal: drafts annotation is a UX hint, not load-bearing.
+            # Non-fatal unless the learner has an open give from a left class (#912).
             drafts_unavailable = True
             logger.warning(
                 "[writing-student] drafts batch failed student=%s: %s",
                 student_id, exc,
             )
 
-    # One batched class read for the A-10 fields. A failure fails the list:
-    # reporting "not archived" for a class that may be archived is untrue.
+    # One batched class read for the A-10 fields and one batched membership read
+    # for left-class visibility (#912). A failure fails the list loudly.
     cohort_rows: dict[str, dict] = {}
+    left_cohorts: set[str] = set()
     cohort_ids = [a.get("cohort_id") for a in assignments if a.get("cohort_id")]
     if cohort_ids:
         try:
@@ -1909,18 +1994,42 @@ def _list_my_assignments_sync(
                 student_id, exc,
             )
             raise HTTPException(500, "Lỗi khi tải bài giao") from None
+        try:
+            left_cohorts = _left_cohort_ids(student_id, cohort_ids)
+        except Exception as exc:
+            logger.warning(
+                "[writing-student] left-class batch lookup failed student=%s: %s",
+                student_id, exc,
+            )
+            raise HTTPException(500, _CLASS_STATE_UNAVAILABLE) from None
+
+    if drafts_unavailable and left_cohorts:
+        needs_draft_check = any(
+            str(a.get("cohort_id") or "") in left_cohorts
+            and a.get("status") not in _TERMINAL_OR_SUBMITTED_ASSIGNMENT_STATES
+            and not (a.get("is_timed") and a.get("started_at"))
+            for a in assignments
+        )
+        if needs_draft_check:
+            raise HTTPException(500, "Lỗi khi tải bài giao")
 
     annotated = []
     for a in assignments:
         a = _effective_writing_renderer(a)
         d = drafts_by_assignment.get(a["id"])
+        cohort_key = str(a.get("cohort_id") or "")
+        if cohort_key in left_cohorts and a.get("status") not in _TERMINAL_OR_SUBMITTED_ASSIGNMENT_STATES:
+            timed_started = bool(a.get("is_timed") and a.get("started_at"))
+            has_words = d is not None and int(d.get("word_count") or 0) > 0
+            if not (timed_started or has_words):
+                continue
         annotated.append({
             **a,
             "has_draft":            None if drafts_unavailable else (d is not None),
             "draft_word_count":     None if drafts_unavailable else (d or {}).get("word_count", 0),
             "draft_updated_at":     None if drafts_unavailable else (d or {}).get("updated_at"),
             "drafts_unavailable": drafts_unavailable,
-            **_class_archive_fields(a, cohort_rows.get(str(a.get("cohort_id") or ""))),
+            **_class_archive_fields(a, cohort_rows.get(cohort_key)),
         })
     attach_signed_image_urls([a.get("writing_prompts") for a in annotated])
     return annotated, drafts_unavailable
@@ -1999,6 +2108,12 @@ def _get_my_assignment_sync(student_id: str, assignment_id: str) -> dict:
         # would replace the stored text (saveDraftRevision retries over it).
         raise HTTPException(503, "Chưa đọc được bản nháp của bạn. Vui lòng thử lại.") from None
 
+    if assignment.get("status") not in _TERMINAL_OR_SUBMITTED_ASSIGNMENT_STATES:
+        _require_not_left_class(
+            assignment,
+            student_id=student_id,
+            has_any_draft=bool(d.data),
+        )
     archive_state = _class_archive_state(assignment)
     timer = _compute_timer_state(assignment)
     public_assignment = _public_assignment_detail(assignment, archive_state)
@@ -2032,7 +2147,7 @@ def _claim_writing_assignment_renderer_affinity_sync(
             409,
             f"Không thể mở trình soạn thảo — trạng thái bài là '{assignment['status']}'.",
         )
-    _require_class_accepts_work(assignment)
+    _require_class_accepts_work({**assignment, "student_id": student_id})
 
     try:
         result = supabase_admin.rpc(
@@ -2246,7 +2361,7 @@ async def upsert_my_draft(
         )
     # Before the expiry 410: a D3 give still reaches the auto-submit, any other
     # give of an archived class is refused as closed.
-    await asyncio.to_thread(_require_class_accepts_work, assignment)
+    await asyncio.to_thread(_require_class_accepts_work, {**assignment, "student_id": student_id})
     # Sprint 2.6.1 — IELTS-mode timer expiry check.
     # The auto-stamp branch that used to live here was REMOVED:
     # `started_at` is now stamped explicitly by POST /start when the
@@ -2544,7 +2659,7 @@ async def submit_my_assignment(
 
     # After the replay: a submission that committed before the archive keeps
     # returning its receipt. The auto-submit comes through here too (D3).
-    await asyncio.to_thread(_require_class_accepts_work, assignment)
+    await asyncio.to_thread(_require_class_accepts_work, {**assignment, "student_id": student_id})
     _require_writing_renderer_lease(assignment)
 
     prompt = assignment.get("writing_prompts") or {}
@@ -3201,7 +3316,7 @@ def _execute_assignment_start_sync(
         )
     # A new start in an archived class is refused; re-opening a D3 give that
     # was already running before the archive is not a new start.
-    _require_class_accepts_work({**row, "id": assignment_id})
+    _require_class_accepts_work({**row, "id": assignment_id, "student_id": student_id})
     _require_writing_renderer_lease(row)
     # FR-016 maintenance: a clock that is already running is never paused (re-click
     # on "Làm bài" is a no-op for it); only the FIRST start of an assignment is new work.
@@ -3262,7 +3377,8 @@ def _log_paste_sync(student_id: str, assignment_id: str, char_count: int, blocke
     a_resp = (
         supabase_admin.table("writing_assignments")
         .select(
-            "id, status, renderer_affinity, renderer_affinity_claimed_at, "
+            "id, status, cohort_id, is_timed, started_at, submitted_at, "
+            "renderer_affinity, renderer_affinity_claimed_at, "
             "renderer_affinity_expires_at"
         )
         .eq("id", assignment_id)
@@ -3278,6 +3394,7 @@ def _log_paste_sync(student_id: str, assignment_id: str, char_count: int, blocke
             409,
             f"Không thể log paste — trạng thái bài là '{a_resp.data[0]['status']}'.",
         )
+    _require_class_accepts_work({**a_resp.data[0], "student_id": student_id})
     _require_writing_renderer_lease(a_resp.data[0])
 
     event = {
