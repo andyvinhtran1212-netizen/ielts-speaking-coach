@@ -114,6 +114,8 @@ beforeEach(() => {
         learner_v2_enabled: learnerV2, flags: { learner_v2: learnerV2 },
       };
     }
+    // Item 691: the bar's own read, counted apart from what the page asks for.
+    if (path === '/api/me/credits/summary') return { status: 'not_metered', remaining: null };
     reads.push(path);
     const value = replies[path.split('?')[0]];
     if (value instanceof Error) throw value;
@@ -235,6 +237,18 @@ it('mini tests: the group on the URL filters lessons, and clearing it shows ever
   expect(screen.queryByRole('link', { name: 'Tidal Mills' })).toBeNull();
   press('Xoá bộ lọc');
   expect(await screen.findByRole('link', { name: 'Tidal Mills' })).toBeTruthy();
+});
+
+it('mini tests: words in any order find a test, and the group filters after the search', async () => {
+  open(ReadingMiniTestPage, '/reading/mini-test?q=mills+tidal');
+  expect(await screen.findByRole('link', { name: 'Tidal Mills' })).toBeTruthy();
+  expect(screen.getByText('1 đề khớp')).toBeTruthy();
+  cleanup();
+  replies['/api/reading/test'] = { total: 2, items: [
+    { id: 'a', test_id: 'T1', title: 'Mini Tidal Mills' }, { id: 'b', test_id: 'ILR-RDG-LSN-L03', title: 'Mills, tidal and mini' },
+  ] };
+  open(ReadingMiniTestPage, '/reading/mini-test?group=lesson&q=tidal+mills');
+  expect(await screen.findByText('0 đề khớp')).toBeTruthy();
 });
 
 it('vocabulary readings: filters go to the server, stay on the URL and follow the learner into the reading and back', async () => {

@@ -35,8 +35,10 @@ VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 ASSIGNED_LIMIT = 5
 RESUME_LIMIT = 4
 NEW_RESULTS_LIMIT = 2
+NEW_RESULTS_SEEN_LIMIT = 2
 NEW_RESULTS_DEFAULT_WINDOW = timedelta(days=7)  # empty cursor (open question 5)
 NEW_RESULTS_SCAN = 50  # per source, oldest first after the cursor
+NEW_RESULTS_SEEN_SCAN = 10  # per source, newest first inside the 3-day VN seen window
 SEEN_FUTURE_SLACK = timedelta(minutes=1)
 SEEN_KEY_RE = re.compile(r"^(writing|speaking):[A-Za-z0-9_-]{1,64}$")
 
@@ -105,7 +107,7 @@ def _visible_assignments_for(user_id: str, account_name: str, now: datetime,
 
     Today may reconcile the class ledger under FR-078. With `read_only`,
     existing hand-ins are reflected in the reply without updating the ledger."""
-    from routers.class_student import _student_for_user, _visible_assignments
+    from routers.class_student import _due_sort_key, _student_for_user, _visible_assignments, _visible_writing_gives
     from services.class_membership_service import active_cohort_ids_for_student
     from database import supabase_admin
 
@@ -113,13 +115,15 @@ def _visible_assignments_for(user_id: str, account_name: str, now: datetime,
     if not student:
         return False, [], False
     cohort_ids = active_cohort_ids_for_student(supabase_admin, student)
+    # Writing given to the learner personally belongs to no class.
+    personal, personal_stale = _visible_writing_gives(student["id"], None, now)
     if not cohort_ids:
-        return False, [], False
+        return False, sorted(personal, key=_due_sort_key), personal_stale
     options = {"reconcile_student_only": True} if reconcile_student_only else {}
     if read_only:
         options = {"read_only": True}
     rows, stale = _visible_assignments(student, now, cohort_ids, **options)
-    return True, rows, bool(stale)
+    return True, sorted([*rows, *personal], key=_due_sort_key), bool(stale or personal_stale)
 
 
 def build_assigned(rows: List[Dict[str, Any]], now: datetime) -> Dict[str, Any]:
@@ -188,29 +192,12 @@ def _titles(sb, table: str, ids: List[str]) -> Dict[str, str]:
     return {str(r["id"]): r.get("title") or "" for r in rows}
 
 
-def _reading_codes(sb, ids: List[str]) -> Dict[str, str]:
-    if not ids:
-        return {}
-    rows = sb.table("reading_tests").select("id, test_id").in_("id", ids).execute().data or []
-    return {str(r["id"]): str(r["test_id"]) for r in rows if r.get("test_id")}
-
-
 # Programmes whose forms run on /listening/programmes/form/<id>: the ones the
 # Listening library lists (`_PROGRAMME_COPY`, routers/listening/student_fulltest.py;
 # a test keeps the two equal).
 _FORM_PROGRAMMES = frozenset({
     "general-listening-practice", "ielts-listening-practice", "ielts-80-days-listening",
 })
-
-
-def _listening_titles_and_forms(sb, ids: List[str]) -> Tuple[Dict[str, str], frozenset]:
-    """Titles, plus which of these tests are programme forms, in one read."""
-    if not ids:
-        return {}, frozenset()
-    rows = (sb.table("listening_tests").select("id, title, programme_id").in_("id", ids)
-            .execute()).data or []
-    return ({str(r["id"]): r.get("title") or "" for r in rows},
-            frozenset(str(r["id"]) for r in rows if r.get("programme_id") in _FORM_PROGRAMMES))
 
 
 def _listening_resume_href(row: Dict[str, Any], test_id: str, scope: Dict[str, str],
@@ -222,6 +209,27 @@ def _listening_resume_href(row: Dict[str, Any], test_id: str, scope: Dict[str, s
     if row.get("scoring_policy") == "report_only" and not scope and test_id in form_ids:
         return f"/listening/programmes/form/{test_id}"
     return _launch("listening_test", id=test_id, **scope)
+
+
+def _load_resume_tests(sb, kind: str, ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    """Fetch title, status and resume metadata in a single table read per kind.
+
+    Errors propagate so callers mark ``resume`` degraded instead of pretending
+    there are no in-progress attempts (Mục 710 · D-839).
+    """
+    if not ids:
+        return {}
+    if kind == "reading":
+        table = "reading_tests"
+        cols = "id, title, test_id, status, time_limit_minutes"
+    elif kind == "listening":
+        table = "listening_tests"
+        cols = "id, title, programme_id, status"
+    else:
+        table = "listening_tests"
+        cols = "id, title, status"
+    rows = sb.table(table).select(cols).in_("id", ids).execute().data or []
+    return {str(r["id"]): r for r in rows if r.get("id")}
 
 
 def _student_ids(sb, user_id: str) -> List[str]:
@@ -372,7 +380,7 @@ def _group_speaking_resume_rows(
 
 
 def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
-    from services.reading_deadline import drop_expired_reading
+    from services.reading_deadline import keep_published_attempts, submit_deadline_passed
 
     items: List[Dict[str, Any]] = []
     for kind, table, extra in _RESUME_SOURCES:
@@ -385,30 +393,42 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
         )
         if table in _RESUME_HAS_SITTING_ID:
             q = q.is_("sitting_id", "null")
-        # Fetch extra candidates before dropping past-deadline Reading rows (#433)
+        # Fetch extra candidates before dropping expired or unpublished attempts (#433, 710)
         # or collapsing multi-part Full Test Speaking attempts (mục 843) so
-        # multiple Parts / expired rows never crowd out another resumable session.
-        fetch_limit = RESUME_LIMIT * 3 if kind in ("reading", "speaking") else RESUME_LIMIT
+        # multiple Parts / unusable rows never crowd out another resumable session.
+        fetch_limit = RESUME_LIMIT * 3
         rows = (
             q.order("started_at", desc=True)
             .limit(fetch_limit)
             .execute()
         ).data or []
-        if kind == "reading":
-            rows = drop_expired_reading(sb, rows, now)
         if kind == "speaking":
             for title, r in _group_speaking_resume_rows(sb, user_id, rows, now):
                 items.append(_resume_item(kind, title, r,
                                           _launch("speaking", session_id=str(r["id"]))))
             continue
-        tests_table = "reading_tests" if kind == "reading" else "listening_tests"
         test_ids = sorted({str(r["test_id"]) for r in rows if r.get("test_id")})
-        titles, form_ids = (_listening_titles_and_forms(sb, test_ids) if kind == "listening"
-                            else (_titles(sb, tests_table, test_ids), frozenset()))
+        tests_by_id = _load_resume_tests(sb, kind, test_ids)
+        rows = keep_published_attempts(rows, tests_by_id)
+        if kind == "reading":
+            rows = [
+                r for r in rows
+                if not submit_deadline_passed(
+                    r, tests_by_id.get(str(r.get("test_id") or "")) or {}, now=now,
+                )
+            ]
+        titles = {tid: t.get("title") or "" for tid, t in tests_by_id.items()}
+        form_ids = (
+            frozenset(tid for tid, t in tests_by_id.items() if t.get("programme_id") in _FORM_PROGRAMMES)
+            if kind == "listening" else frozenset()
+        )
         # reading_test_attempts.test_id is the reading_tests row UUID, but the
         # reading player resolves ?test_id= against reading_tests.test_id (the
         # public code, mig 086), as class_student's start route does.
-        codes = _reading_codes(sb, test_ids) if kind == "reading" else {}
+        codes = (
+            {tid: str(t["test_id"]) for tid, t in tests_by_id.items() if t.get("test_id")}
+            if kind == "reading" else {}
+        )
         for r in rows:
             test_id = str(r.get("test_id") or "")
             if not test_id:
@@ -629,51 +649,71 @@ def _group_speaking_new_results(
     return out
 
 
-def build_new_results(sb, user_id: str, now: datetime) -> Dict[str, Any]:
-    seen_at, seen_key = _cursor(sb, user_id)
-    floor = seen_at if seen_at is not None else now - NEW_RESULTS_DEFAULT_WINDOW
-    candidates: List[Tuple[datetime, str, Dict[str, Any]]] = []
+def _seen_window_floor(now: datetime) -> datetime:
+    """00:00 Vietnam time two calendar days before ``now`` (today + 2 prior days)."""
+    start_day = now.astimezone(VN_TZ).date() - timedelta(days=2)
+    return datetime(start_day.year, start_day.month, start_day.day, tzinfo=VN_TZ)
 
-    student_ids = [str(r["id"]) for r in (
-        sb.table("students").select("id").eq("user_id", user_id).execute().data or [])]
-    if student_ids:
-        from services.writing_self_practice import (
-            apply_committed_essay_filter,
-            filter_committed_essays,
-            run_committed_essay_filtered,
+
+def _fetch_writing_results(
+    sb,
+    student_ids: List[str],
+    *,
+    floor: datetime,
+    upper: Optional[datetime] = None,
+    desc: bool = False,
+    limit: int = NEW_RESULTS_SCAN,
+) -> List[Tuple[datetime, str, Dict[str, Any]]]:
+    if not student_ids:
+        return []
+    from services.writing_self_practice import (
+        apply_committed_essay_filter,
+        filter_committed_essays,
+        run_committed_essay_filtered,
+    )
+
+    def _run(extra: str, flt) -> list:
+        query = apply_committed_essay_filter(
+            sb.table("writing_essays")
+            .select(f"id, task_type, delivered_at, is_flagged{extra}")
+            .in_("student_id", student_ids)
+            .eq("status", "delivered")
+            .is_("deleted_at", "null")  # soft-deleted: its result page is a 404
+            .is_("sitting_id", "null")
+            .gte("delivered_at", _iso(floor)),
+            flt,
         )
+        if upper is not None:
+            query = query.lte("delivered_at", _iso(upper))
+        return query.order("delivered_at", desc=desc).limit(limit).execute().data or []
 
-        essays = filter_committed_essays(
-            run_committed_essay_filtered(
-                lambda extra, flt: (
-                    apply_committed_essay_filter(
-                        sb.table("writing_essays")
-                        .select(f"id, task_type, delivered_at{extra}")
-                        .in_("student_id", student_ids)
-                        .eq("status", "delivered")
-                        .is_("deleted_at", "null")  # soft-deleted: its result page is a 404
-                        .is_("sitting_id", "null")
-                        .gte("delivered_at", _iso(floor)),
-                        flt,
-                    )
-                    .order("delivered_at")
-                    .limit(NEW_RESULTS_SCAN)
-                    .execute()
-                ).data or []
-            )
-        )
-        for e in essays:
-            ts = _parse_ts(e.get("delivered_at"))
-            if ts is None:
-                continue
-            key = f"writing:{e['id']}"
-            candidates.append((ts, key, {
-                "kind": "writing", "title": _TASK_LABELS.get(e.get("task_type"), "Writing"),
-                "returned_at": _iso(ts), "key": key,
-                "href": f"/writing/result?{urlencode({'essay_id': str(e['id'])})}",
-            }))
+    out: List[Tuple[datetime, str, Dict[str, Any]]] = []
+    for e in filter_committed_essays(run_committed_essay_filtered(_run)):
+        ts = _parse_ts(e.get("delivered_at"))
+        # A flagged hand-in is stored `delivered` but nobody graded it.
+        if ts is None or e.get("is_flagged"):
+            continue
+        key = f"writing:{e['id']}"
+        out.append((ts, key, {
+            "kind": "writing",
+            "title": _TASK_LABELS.get(e.get("task_type"), "Writing"),
+            "returned_at": _iso(ts),
+            "key": key,
+            "href": f"/writing/result?{urlencode({'essay_id': str(e['id'])})}",
+        }))
+    return out
 
-    sessions = (
+
+def _fetch_speaking_results(
+    sb,
+    user_id: str,
+    *,
+    floor: datetime,
+    upper: Optional[datetime] = None,
+    desc: bool = False,
+    limit: int = NEW_RESULTS_SCAN,
+) -> List[Tuple[datetime, str, Dict[str, Any]]]:
+    query = (
         sb.table("sessions")
         .select("id, part, completed_at, overall_band, mode, full_test_attempt_id")
         .eq("user_id", user_id)
@@ -681,21 +721,82 @@ def build_new_results(sb, user_id: str, now: datetime) -> Dict[str, Any]:
         .not_.is_("overall_band", "null")
         .is_("sitting_id", "null")
         .gte("completed_at", _iso(floor))
-        .order("completed_at")
-        .limit(NEW_RESULTS_SCAN)
-        .execute()
-    ).data or []
-    candidates.extend(_group_speaking_new_results(sb, user_id, sessions))
+    )
+    if upper is not None:
+        query = query.lte("completed_at", _iso(upper))
+    rows = query.order("completed_at", desc=desc).limit(limit).execute().data or []
+    return _group_speaking_new_results(sb, user_id, rows)
 
+
+def _dedupe_candidates(
+    rows: List[Tuple[datetime, str, Dict[str, Any]]],
+) -> List[Tuple[datetime, str, Dict[str, Any]]]:
+    by_key: Dict[str, Tuple[datetime, str, Dict[str, Any]]] = {}
+    for item in rows:
+        by_key.setdefault(item[1], item)
+    return list(by_key.values())
+
+
+def build_new_results(sb, user_id: str, now: datetime) -> Dict[str, Any]:
+    seen_at, seen_key = _cursor(sb, user_id)
+    floor = seen_at if seen_at is not None else now - NEW_RESULTS_DEFAULT_WINDOW
+    student_ids = [str(r["id"]) for r in (
+        sb.table("students").select("id").eq("user_id", user_id).execute().data or [])]
+
+    unseen_raw = _dedupe_candidates(
+        _fetch_writing_results(sb, student_ids, floor=floor, desc=False, limit=NEW_RESULTS_SCAN)
+        + _fetch_speaking_results(sb, user_id, floor=floor, desc=False, limit=NEW_RESULTS_SCAN)
+    )
     if seen_at is not None:
-        candidates = [c for c in candidates if (c[0], c[1]) > (seen_at, seen_key)]
-    candidates.sort(key=lambda c: (c[0], c[1]))
-    shown = candidates[:NEW_RESULTS_LIMIT]
+        unseen_candidates = [c for c in unseen_raw if (c[0], c[1]) > (seen_at, seen_key)]
+    else:
+        unseen_candidates = unseen_raw
+    unseen_candidates.sort(key=lambda c: (c[0], c[1]))
+    unseen_shown = unseen_candidates[:NEW_RESULTS_LIMIT]
+    unseen_keys = {c[1] for c in unseen_shown}
+
     cursor = None
-    if shown:
-        newest = shown[-1]
+    if unseen_shown:
+        newest = unseen_shown[-1]
         cursor = {"seen_until": _iso(newest[0]), "seen_key": newest[1]}
-    return {"new_results": [c[2] for c in reversed(shown)], "new_results_cursor": cursor}
+
+    seen_shown: List[Tuple[datetime, str, Dict[str, Any]]] = []
+    if seen_at is not None:
+        seen_floor = _seen_window_floor(now)
+        if seen_floor <= seen_at:
+            seen_raw = _dedupe_candidates(
+                _fetch_writing_results(
+                    sb, student_ids, floor=seen_floor, upper=seen_at, desc=True, limit=NEW_RESULTS_SEEN_SCAN,
+                )
+                + _fetch_speaking_results(
+                    sb, user_id, floor=seen_floor, upper=seen_at, desc=True, limit=NEW_RESULTS_SEEN_SCAN,
+                )
+                + [c for c in unseen_raw if c[0] >= seen_floor]
+            )
+            seen_candidates = [
+                c for c in seen_raw
+                if c[0] >= seen_floor and (c[0], c[1]) <= (seen_at, seen_key) and c[1] not in unseen_keys
+            ]
+            seen_candidates.sort(key=lambda c: (c[0], c[1]), reverse=True)
+            seen_shown = seen_candidates[:NEW_RESULTS_SEEN_LIMIT]
+
+    items = [
+        {**c[2], "seen": False} for c in reversed(unseen_shown)
+    ] + [
+        {**c[2], "seen": True} for c in seen_shown
+    ]
+    if items and _results_window_closed(user_id, now):
+        return {"new_results": [], "new_results_cursor": None}
+    return {"new_results": items, "new_results_cursor": cursor}
+
+
+def _results_window_closed(user_id: str, now: datetime) -> bool:
+    """True once the learner's graded work is closed to them (FR-048): the
+    result page answers 410 then, so no link may lead there. A window that
+    cannot be read keeps the results (``content_window`` degrades to open)."""
+    from services import retention_policy
+
+    return retention_policy.window_closed(retention_policy.content_window(user_id, now), now)
 
 
 def validate_seen(seen_until: datetime, seen_key: str, now: datetime) -> Optional[str]:

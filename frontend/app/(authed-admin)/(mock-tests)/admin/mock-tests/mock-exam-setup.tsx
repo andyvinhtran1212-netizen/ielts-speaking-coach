@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button, Dialog, Notice, PageState, TextField } from '@/components/ui';
 import { messageOf } from '@/components/admin-directory-ui';
+import { pickerRowDetail } from '@/lib/admin-mock-exams-model.mjs';
 import { getBrowserJsonAt, patchBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
 import {
   MODE_LABELS,
@@ -44,7 +45,7 @@ type Audience = import('@/lib/mock-exam-org-model.mjs').Audience;
 type AudiencePatch = Partial<components['schemas']['AudiencePatch']>;
 type StepId = import('@/lib/mock-exam-org-model.mjs').SetupStepId;
 type ApiError = Error & { status?: number; code?: string | null; detail?: unknown };
-type PickerKind = 'listening' | 'reading' | 'writing-task1' | 'writing-task2';
+type PickerKind = 'listening' | 'reading' | 'writing' | 'writing-task1' | 'writing-task2';
 type SpeakingTopicRow = {
   id: string;
   title: string;
@@ -53,7 +54,7 @@ type SpeakingTopicRow = {
   required_question_count?: number;
   eligible?: boolean;
 };
-type PickerRow = { id: string; title?: string; test_id?: string; task_type?: string; full_audio_duration_seconds?: number | null };
+type PickerRow = { id: string; title?: string; test_id?: string; task_type?: string; test_type?: string | null; passage_count?: number | null; total_questions?: number | null; full_audio_duration_seconds?: number | null };
 type Cohort = { id: string; name: string; is_active?: boolean };
 type Student = { id: string; full_name: string; student_code?: string; user_id?: string | null };
 
@@ -103,7 +104,7 @@ function PaperPicker({ kind, label, value, onChange }: { kind: PickerKind; label
         <select value={value} onChange={(event) => onChange(event.target.value, rows.find((row) => row.id === event.target.value) || null)}>
           <option value="">Chưa chọn</option>
           {value && !known && <option value={value}>Đề đã chọn</option>}
-          {rows.map((row) => <option key={row.id} value={row.id}>{row.title || 'Đề chưa có tên'}{row.task_type ? ` · ${row.task_type}` : ''}</option>)}
+          {rows.map((row) => <option key={row.id} value={row.id}>{row.title || 'Đề chưa có tên'}{pickerRowDetail(row) ? ` · ${pickerRowDetail(row)}` : ''}</option>)}
         </select>
       </label>
       {error && <span className={styles.help} role="alert">Không tải được kho đề: {error}</span>}
@@ -129,14 +130,15 @@ async function loadSpeakingTopics(part: 1 | 2 | 3): Promise<SpeakingTopicRow[]> 
 function SpeakingPaperPicker({
   form,
   saved,
-  locked,
+  lockReason,
   onChange,
 }: {
   form: Form;
   saved: OrgExam['speakingPaper'];
-  locked: boolean;
+  lockReason: 'has-sittings' | 'not-draft' | null;
   onChange: (patch: Partial<Pick<Form, 'speakingPart1Ids' | 'speakingPart2Id' | 'speakingPart3Id'>>) => void;
 }) {
+  const locked = Boolean(lockReason);
   const [p1Rows, setP1Rows] = useState<SpeakingTopicRow[]>([]);
   const [p2Rows, setP2Rows] = useState<SpeakingTopicRow[]>([]);
   const [p3Rows, setP3Rows] = useState<SpeakingTopicRow[]>([]);
@@ -229,7 +231,11 @@ function SpeakingPaperPicker({
     <div className={styles.section} data-speaking-paper-picker="">
       <p className={styles.help}>
         <strong>Speaking</strong> · Chủ đề lấy từ kho luyện chung, học viên có thể đã luyện câu này.
-        {locked ? ' Kỳ thi không còn là bản nháp nên không đổi được đề Speaking ở đây.' : ''}
+        {lockReason === 'has-sittings'
+          ? ' Kỳ thi đã có người thi nên không đổi được đề Speaking ở đây.'
+          : lockReason === 'not-draft'
+            ? ' Kỳ thi không còn là bản nháp nên không đổi được đề Speaking ở đây.'
+            : ''}
       </p>
       {error && <span className={styles.help} role="alert">Không tải được kho chủ đề Speaking: {error}</span>}
       {[0, 1, 2].map((idx) => {
@@ -554,13 +560,13 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
           {!skillsOn.length && <Notice kind="warning">Chưa chọn kỹ năng nào. Chọn ít nhất một kỹ năng để chọn đề.</Notice>}
           {skillsOn.includes('listening') && <PaperPicker kind="listening" label="Listening" value={form.listeningTestId} onChange={(value, row) => { setForm({ ...form, listeningTestId: value }); setPickedAudio(row?.full_audio_duration_seconds ? { id: value, seconds: row.full_audio_duration_seconds } : null); }} />}
           {skillsOn.includes('reading') && <PaperPicker kind="reading" label="Reading" value={form.readingTestId} onChange={(value) => setForm({ ...form, readingTestId: value })} />}
-          {skillsOn.includes('writing') && <PaperPicker kind="writing-task1" label="Writing Task 1" value={form.writingTask1PromptId} onChange={(value) => setForm({ ...form, writingTask1PromptId: value })} />}
-          {skillsOn.includes('writing') && <PaperPicker kind="writing-task2" label="Writing Task 2" value={form.writingTask2PromptId} onChange={(value) => setForm({ ...form, writingTask2PromptId: value })} />}
+          {skillsOn.includes('writing') && <PaperPicker kind="writing" label="Writing 1" value={form.writingTask1PromptId} onChange={(value) => setForm({ ...form, writingTask1PromptId: value })} />}
+          {skillsOn.includes('writing') && <PaperPicker kind="writing" label="Writing 2" value={form.writingTask2PromptId} onChange={(value) => setForm({ ...form, writingTask2PromptId: value })} />}
           {skillsOn.includes('speaking') && (
             <SpeakingPaperPicker
               form={form}
               saved={exam?.speakingPaper}
-              locked={Boolean(exam?.hasSittings || (exam && exam.status !== 'draft'))}
+              lockReason={exam?.hasSittings ? 'has-sittings' : exam && exam.status !== 'draft' ? 'not-draft' : null}
               onChange={(patch) => setForm({ ...form, ...patch })}
             />
           )}

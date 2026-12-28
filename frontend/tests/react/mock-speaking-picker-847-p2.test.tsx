@@ -103,4 +103,35 @@ describe('MockExamSetup SpeakingPaperPicker (Mục 847 PR 2)', () => {
     expect(await screen.findByRole('option', { name: 'Old trip (đang tắt trong kho)' })).toBeTruthy();
     expect((screen.getByLabelText(/Speaking Part 2/) as HTMLSelectElement).value).toBe('p2-off');
   });
+
+  it('distinguishes has_sittings lock copy from non-draft lock copy', async () => {
+    const bank = (window as any).api.get;
+    const draftWithSittings = {
+      id: 'ex-sit', code: 'KT2', title: 'Mock With Sittings', status: 'draft', has_sittings: true,
+      active_section: 'not_started', skills: ['speaking'], speaking_topic_set: {},
+    };
+    (window as any).api.get = vi.fn(async (url: string) => {
+      if (url.includes('/picker?')) return bank(url);
+      if (url.includes('/audience')) return { cohorts: [], students: [] };
+      return url.startsWith('/admin/mock-exams') ? { exams: [draftWithSittings], items: [draftWithSittings] } : { items: [] };
+    });
+    const { unmount } = render(<MockExamSetup examId="ex-sit" />);
+    expect(await screen.findByText(/Kỳ thi đã có người thi nên không đổi được đề Speaking ở đây\./)).toBeTruthy();
+    expect(screen.queryByText(/Kỳ thi không còn là bản nháp/)).toBeNull();
+    expect((screen.getByLabelText(/Speaking Part 2/) as HTMLSelectElement).disabled).toBe(true);
+    unmount();
+
+    const publishedNoSittings = {
+      id: 'ex-pub', code: 'KT3', title: 'Published Mock', status: 'published', has_sittings: false,
+      active_section: 'not_started', skills: ['speaking'], speaking_topic_set: {},
+    };
+    (window as any).api.get = vi.fn(async (url: string) => {
+      if (url.includes('/picker?')) return bank(url);
+      if (url.includes('/audience')) return { cohorts: [], students: [] };
+      return url.startsWith('/admin/mock-exams') ? { exams: [publishedNoSittings], items: [publishedNoSittings] } : { items: [] };
+    });
+    render(<MockExamSetup examId="ex-pub" />);
+    expect(await screen.findByRole('heading', { name: 'Kỳ thi đã lên lịch' })).toBeTruthy();
+    expect(screen.getByText(/Trang này chỉ soạn kỳ thi ở Nháp\./)).toBeTruthy();
+  });
 });

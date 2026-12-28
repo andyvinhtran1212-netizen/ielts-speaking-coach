@@ -477,7 +477,13 @@ def test_overview_counts_only_published_exercises_on_published_content():
     ({"exercise_type": "true_false", "segments": [], "payload": {"statements": [1]}}, True),
     ({"exercise_type": "true_false", "segments": [], "payload": {"statements": []}}, False),
     ({"exercise_type": "true_false", "segments": [], "payload": {}}, False),
-    ({"exercise_type": "mcq", "segments": [], "payload": {"questions": [1]}}, True),
+    ({"exercise_type": "mcq", "segments": [], "payload": {"questions": [1]}}, False),
+    ({"exercise_type": "mcq", "segments": [], "payload": {
+        "questions": [{"q_num": 1, "prompt": "Q1", "options": ["A", "B", "C", "D"], "answer": "A"}],
+    }}, False),
+    ({"exercise_type": "mcq", "segments": [], "payload": {
+        "questions": [{"idx": 0, "stem": "What did the speaker say?", "options": ["One", "Two", "Three", "Four"], "answer_idx": 1}],
+    }}, True),
     ({"exercise_type": "programme_form", "segments": [], "payload": {
         "variant": "programme_form_v1", "questions": [{"q_num": 1}],
     }}, True),
@@ -959,3 +965,21 @@ def test_browse_keeps_public_parent_but_hides_audio_missing_standalone_modes():
     assert result['items'][0]['available_modes'] == []
     assert overview['playable_content'] == 1
     assert overview['exercise_modes']['gist'] == 0
+
+
+def test_browse_hides_exam_shaped_mcq_mode_while_keeping_openable_parent():
+    from routers import listening as mod
+    tables = _dataset()
+    tables['listening_content'] = [{'id': 'section', 'test_id': 't9', 'status': 'published', 'audio_storage_path': 's.mp3'}]
+    tables['listening_exercises'] = [{
+        'id': 'mcq-exam', 'content_id': 'section', 'status': 'published',
+        'exercise_type': 'mcq',
+        'payload': {'questions': [{'q_num': 1, 'prompt': 'Exam prompt', 'options': ['A', 'B', 'C', 'D'], 'answer': 'A'}]},
+    }]
+    with patch.object(mod, 'supabase_admin', _FakeSB(tables)), patch.object(mod, '_require_auth', AsyncMock(return_value={'id': 'u'})):
+        result = _browse(mod)
+        overview = _run(mod.listening_overview(authorization='Bearer x'))
+    assert result['total'] == 1
+    assert result['items'][0]['practice_test_id'] == 't9'
+    assert result['items'][0]['available_modes'] == []
+    assert overview['exercise_modes']['mcq'] == 0

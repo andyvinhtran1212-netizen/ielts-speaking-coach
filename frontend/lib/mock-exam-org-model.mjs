@@ -335,8 +335,8 @@ export function buildPatchBody(form, exam, step) {
   const active = [
     ['listening_test_id', exam.listeningTestId, form.skills.includes('listening'), 'đề Listening'],
     ['reading_test_id', exam.readingTestId, form.skills.includes('reading'), 'đề Reading'],
-    ['writing_task1_prompt_id', exam.writingTask1PromptId, form.skills.includes('writing'), 'đề Writing Task 1'],
-    ['writing_task2_prompt_id', exam.writingTask2PromptId, form.skills.includes('writing'), 'đề Writing Task 2'],
+    ['writing_task1_prompt_id', exam.writingTask1PromptId, form.skills.includes('writing'), 'đề Writing 1'],
+    ['writing_task2_prompt_id', exam.writingTask2PromptId, form.skills.includes('writing'), 'đề Writing 2'],
     ['starts_at', exam.startsAt, form.mode === 'live', 'giờ bắt đầu'],
     ['open_from', exam.openFrom, form.mode === 'self_paced', 'giờ mở'],
     ['open_until', exam.openUntil, form.mode === 'self_paced', 'giờ đóng'],
