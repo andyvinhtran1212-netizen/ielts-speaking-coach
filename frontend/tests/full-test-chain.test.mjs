@@ -170,6 +170,9 @@ test('Legacy and Next claim each chained Part before continuing the Full Test', 
     const environment = {
       _playerGeneration: 1,
       _ftAllSessionIds: [`p${part - 1}`],
+      _findServerFullTestPart: () => null,
+      _redirectFullTestResult: () => {},
+      _pickRandomPart2Topic: async () => 'General',
       _getNativeFullTest: () => null,
       showState: (state) => states.push(state),
       _ftP2Topic: 'Part 2 topic',
@@ -257,6 +260,9 @@ test('an opposite child affinity persists its predecessor chain before redirect'
   const environment = {
     _playerGeneration: 1,
     _ftAllSessionIds: ['p1'],
+    _findServerFullTestPart: () => null,
+    _redirectFullTestResult: () => {},
+    _pickRandomPart2Topic: async () => 'General',
     _getNativeFullTest: () => null,
     showState: () => {},
     _setLoadingMessage: () => {},
@@ -320,6 +326,9 @@ test('a stale affinity response still compare-and-swaps the committed child chai
   const environment = {
     _playerGeneration: 1,
     _ftAllSessionIds: ['p1'],
+    _findServerFullTestPart: () => null,
+    _redirectFullTestResult: () => {},
+    _pickRandomPart2Topic: async () => 'General',
     _getNativeFullTest: () => null,
     showState: () => {},
     _setLoadingMessage: () => {},
@@ -385,6 +394,9 @@ test('a failed child affinity claim preserves the committed chain for retry', as
   const environment = {
     _playerGeneration: 1,
     _ftAllSessionIds: ['p1'],
+    _findServerFullTestPart: () => null,
+    _redirectFullTestResult: () => {},
+    _pickRandomPart2Topic: async () => 'General',
     _getNativeFullTest: () => null,
     showState: () => {},
     _setLoadingMessage: () => {},
@@ -420,7 +432,8 @@ test('a failed child affinity claim preserves the committed chain for retry', as
   await makeTransition(...names.map((name) => environment[name]))(2);
 
   assert.deepEqual(JSON.parse(entries.get('ielts_ft_session_ids')), ['p1', 'p2']);
-  assert.match(errors[0], /claim unavailable/);
+  // D-716: a call that fails without a status is a lost connection, said in words.
+  assert.match(errors[0], /^Chưa mở được Part 2 vì mất kết nối\./);
 });
 
 test('all Full Test parts reject a persisted short question set', () => {

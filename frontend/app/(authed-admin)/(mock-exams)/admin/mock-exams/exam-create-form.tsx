@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 
 import { Button, adminV2Styles } from '@/components/admin/v2';
-import { buildExamCreatePayload } from '@/lib/admin-mock-exams-model.mjs';
+import { buildExamCreatePayload, customExamNotes, pickerRowDetail } from '@/lib/admin-mock-exams-model.mjs';
 
-type Picker = { id: string; title?: string; test_id?: string; task_type?: string; name?: string; is_public?: boolean };
-type PickerKind = 'reading' | 'listening' | 'writing-task1' | 'writing-task2';
+type Picker = { id: string; title?: string; test_id?: string; task_type?: string; name?: string; is_public?: boolean; test_type?: string | null; passage_count?: number | null; total_questions?: number | null };
+type PickerKind = 'reading' | 'listening' | 'writing';
+type PickerSlot = 'reading' | 'listening' | 'writing1' | 'writing2';
 type Props = {
   cohorts: Picker[];
   disabled: boolean;
@@ -24,12 +25,13 @@ const INITIAL = {
   webExplanationMode: 'disabled', postTestCaptureRequired: true,
 };
 
-function SearchablePicker({ label, kind, value, onChange, onStatus, optionLabel }: {
+function SearchablePicker({ label, kind, slot, value, onChange, onStatus, optionLabel }: {
   label: string;
   kind: PickerKind;
+  slot: PickerSlot;
   value: string;
   onChange: (value: string, selected?: Picker) => void;
-  onStatus: (kind: PickerKind, ready: boolean) => void;
+  onStatus: (slot: PickerSlot, ready: boolean) => void;
   optionLabel: (row: Picker) => string;
 }) {
   const [query, setQuery] = useState('');
@@ -56,18 +58,18 @@ function SearchablePicker({ label, kind, value, onChange, onStatus, optionLabel 
         setRows(result.items);
         setTotal(result.total);
         setError('');
-        onStatus(kind, true);
+        onStatus(slot, true);
       } catch {
         if (cancelled) return;
         setRows([]);
         setError('Không tải được kho đề. Thử tìm lại hoặc tải lại trang.');
-        onStatus(kind, false);
+        onStatus(slot, false);
       } finally {
         if (!cancelled) setLoading(false);
       }
     }, query ? 250 : 0);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [kind, query, offset, onStatus]);
+  }, [kind, slot, query, offset, onStatus]);
   const options = selected && value && !rows.some((row) => row.id === value) ? [selected, ...rows] : rows;
   return <div className="mex-picker-field">
     <label><span>{label} · tìm toàn bộ kho</span><input type="search" maxLength={100} value={query} onChange={(event) => { setQuery(event.target.value); setOffset(0); }} placeholder={`Tìm ${label.toLocaleLowerCase('vi')}…`} /></label>
@@ -80,8 +82,11 @@ function SearchablePicker({ label, kind, value, onChange, onStatus, optionLabel 
 
 export function ExamCreateForm({ cohorts, disabled, onCreate, onError }: Props) {
   const [form, setForm] = useState(INITIAL);
-  const [pickerReady, setPickerReady] = useState<Record<PickerKind, boolean | null>>({ reading: null, listening: null, 'writing-task1': null, 'writing-task2': null });
-  const onPickerStatus = useCallback((kind: PickerKind, ready: boolean) => setPickerReady((current) => current[kind] === ready ? current : { ...current, [kind]: ready }), []);
+  const [pickerReady, setPickerReady] = useState<Record<PickerSlot, boolean | null>>({ reading: null, listening: null, writing1: null, writing2: null });
+  const [picked, setPicked] = useState<Partial<Record<PickerSlot, Picker | null>>>({});
+  const pick = (slot: PickerSlot, row?: Picker) => setPicked((current) => ({ ...current, [slot]: row || null }));
+  const notes = customExamNotes(picked);
+  const onPickerStatus = useCallback((slot: PickerSlot, ready: boolean) => setPickerReady((current) => current[slot] === ready ? current : { ...current, [slot]: ready }), []);
   const allPickersReady = Object.values(pickerReady).every((ready) => ready === true);
   const set = <K extends keyof typeof INITIAL>(key: K, value: (typeof INITIAL)[K]) => setForm((current) => ({ ...current, [key]: value }));
   const paperCount = [form.listeningTestId, form.readingTestId, form.writingTask1PromptId, form.writingTask2PromptId].filter(Boolean).length;
@@ -90,10 +95,14 @@ export function ExamCreateForm({ cohorts, disabled, onCreate, onError }: Props) 
     event.preventDefault();
     const result = buildExamCreatePayload(form);
     if (!result.ok || !result.value) return onError(result.error || 'Dữ liệu tạo đề không hợp lệ.');
-    if (await onCreate(result.value as Record<string, unknown>)) setForm((current) => ({ ...INITIAL, examMode: current.examMode }));
+    if (await onCreate(result.value as Record<string, unknown>)) {
+      setForm((current) => ({ ...INITIAL, examMode: current.examMode }));
+      setPicked({});
+    }
   };
 
   const option = (row: Picker) => row.title || row.name || row.test_id || row.id;
+  const paperOption = (row: Picker) => [option(row), row.test_id, pickerRowDetail(row)].filter((part, index, parts) => part && parts.indexOf(part) === index).join(' · ');
   return (
     <form className="mex-card mex-create" onSubmit={submit}>
       <div className="mex-section-head">
@@ -109,11 +118,14 @@ export function ExamCreateForm({ cohorts, disabled, onCreate, onError }: Props) 
             <label><span>Lớp {form.examMode === 'sequential' ? '*' : ''}</span><select value={form.cohortId} onChange={(event) => set('cohortId', event.target.value)} disabled={form.examMode === 'retake'}><option value="">{form.examMode === 'retake' ? 'Gán theo học viên sau khi phát hành' : 'Chọn lớp tham gia'}</option>{cohorts.map((row) => <option key={row.id} value={row.id}>{option(row)}</option>)}</select></label>
           </div></fieldset>
           <fieldset className="mex-form-step"><legend><b>2</b><span><strong>Chọn nội dung thi</strong><small>Listening/Reading được lưu thành bản riêng cho kỳ thi và ẩn đề nguồn khỏi kho công khai. Bài luyện tập đang làm vẫn tiếp tục được.</small></span></legend><div className="mex-form-grid is-two">
-            <SearchablePicker label="Listening" kind="listening" value={form.listeningTestId} onChange={(value) => set('listeningTestId', value)} onStatus={onPickerStatus} optionLabel={option} />
-            <SearchablePicker label="Reading" kind="reading" value={form.readingTestId} onChange={(value) => set('readingTestId', value)} onStatus={onPickerStatus} optionLabel={(row) => `${option(row)}${row.test_id ? ` · ${row.test_id}` : ''}`} />
-            <SearchablePicker label="Writing Task 1" kind="writing-task1" value={form.writingTask1PromptId} onChange={(value) => set('writingTask1PromptId', value)} onStatus={onPickerStatus} optionLabel={(row) => `${option(row)}${row.task_type ? ` · ${row.task_type}` : ''}`} />
-            <SearchablePicker label="Writing Task 2" kind="writing-task2" value={form.writingTask2PromptId} onChange={(value) => set('writingTask2PromptId', value)} onStatus={onPickerStatus} optionLabel={(row) => `${option(row)}${row.task_type ? ` · ${row.task_type}` : ''}`} />
-          </div></fieldset>
+            <SearchablePicker label="Listening" kind="listening" slot="listening" value={form.listeningTestId} onChange={(value, row) => { set('listeningTestId', value); pick('listening', row); }} onStatus={onPickerStatus} optionLabel={paperOption} />
+            <SearchablePicker label="Reading" kind="reading" slot="reading" value={form.readingTestId} onChange={(value, row) => { set('readingTestId', value); pick('reading', row); }} onStatus={onPickerStatus} optionLabel={paperOption} />
+            <SearchablePicker label="Bài Writing 1" kind="writing" slot="writing1" value={form.writingTask1PromptId} onChange={(value, row) => { set('writingTask1PromptId', value); pick('writing1', row); }} onStatus={onPickerStatus} optionLabel={paperOption} />
+            <SearchablePicker label="Bài Writing 2" kind="writing" slot="writing2" value={form.writingTask2PromptId} onChange={(value, row) => { set('writingTask2PromptId', value); pick('writing2', row); }} onStatus={onPickerStatus} optionLabel={paperOption} />
+          </div>
+          <p className="mex-help">Chọn tổ hợp nào cũng được: đề ngắn, bỏ bớt kỹ năng, hai bài Task 1 hoặc chỉ một bài Task 2.</p>
+          {notes.length > 0 && <div className="mex-help" role="status"><strong>Kỳ thi này khác format IELTS đầy đủ, vẫn lưu và phát hành được:</strong><ul>{notes.map((note) => <li key={note}>{note}</li>)}</ul></div>}
+          </fieldset>
           <fieldset className="mex-form-step"><legend><b>3</b><span><strong>Thời lượng & rà soát</strong><small>Listening = audio + 2 phút</small></span></legend><div className="mex-form-grid is-three">
             <label><span>Reading · phút</span><input type="number" min="1" value={form.readingMinutes} onChange={(event) => set('readingMinutes', event.target.value)} /></label>
             <label><span>Writing · phút</span><input type="number" min="1" value={form.writingMinutes} onChange={(event) => set('writingMinutes', event.target.value)} /></label>

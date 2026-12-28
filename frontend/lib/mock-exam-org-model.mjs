@@ -157,14 +157,12 @@ export function nextStepCopy(exam) {
 }
 
 /**
- * Where the exam name goes. A draft opens its setup. The one-exam page
- * (G09-T34) is not live yet, so other exams open the current console scoped
- * to that exam: live tab while it runs, review tab after.
+ * Where the exam name goes: a draft opens its setup, any other exam its own
+ * page (G09-T34), which picks the tab from the exam state.
  */
 export function examHref(exam) {
   if (exam.status === 'draft') return `/admin/mock-tests/${encodeURIComponent(exam.id)}/setup`;
-  const tab = exam.state === 'grading' || exam.state === 'released' || exam.state === 'ended' ? 'review' : 'live';
-  return `/admin/mock-tests?view=console&tab=${tab}&exam_id=${encodeURIComponent(exam.id)}`;
+  return `/admin/mock-tests/${encodeURIComponent(exam.id)}`;
 }
 
 // ── Setup: Đề · Người thi · Cách thi · Xem lại (FR-141) ─────────────────────
@@ -279,8 +277,8 @@ export function buildPatchBody(form, exam, step) {
   const active = [
     ['listening_test_id', exam.listeningTestId, form.skills.includes('listening'), 'đề Listening'],
     ['reading_test_id', exam.readingTestId, form.skills.includes('reading'), 'đề Reading'],
-    ['writing_task1_prompt_id', exam.writingTask1PromptId, form.skills.includes('writing'), 'đề Writing Task 1'],
-    ['writing_task2_prompt_id', exam.writingTask2PromptId, form.skills.includes('writing'), 'đề Writing Task 2'],
+    ['writing_task1_prompt_id', exam.writingTask1PromptId, form.skills.includes('writing'), 'đề Writing 1'],
+    ['writing_task2_prompt_id', exam.writingTask2PromptId, form.skills.includes('writing'), 'đề Writing 2'],
     ['starts_at', exam.startsAt, form.mode === 'live', 'giờ bắt đầu'],
     ['open_from', exam.openFrom, form.mode === 'self_paced', 'giờ mở'],
     ['open_until', exam.openUntil, form.mode === 'self_paced', 'giờ đóng'],

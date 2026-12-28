@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AdminV2Dialog, AdminV2Header, AdminV2Page, Button, Notice, PageState, TextField, adminV2MessageOf as messageOf,
 } from '@/components/admin/v2';
+import { pickerRowDetail } from '@/lib/admin-mock-exams-model.mjs';
 import { getBrowserJsonAt, patchBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
 import {
   MODE_LABELS,
@@ -46,8 +47,8 @@ type Audience = import('@/lib/mock-exam-org-model.mjs').Audience;
 type AudiencePatch = Partial<components['schemas']['AudiencePatch']>;
 type StepId = import('@/lib/mock-exam-org-model.mjs').SetupStepId;
 type ApiError = Error & { status?: number; code?: string | null; detail?: unknown };
-type PickerKind = 'listening' | 'reading' | 'writing-task1' | 'writing-task2';
-type PickerRow = { id: string; title?: string; test_id?: string; task_type?: string; full_audio_duration_seconds?: number | null };
+type PickerKind = 'listening' | 'reading' | 'writing';
+type PickerRow = { id: string; title?: string; test_id?: string; task_type?: string; test_type?: string | null; passage_count?: number | null; total_questions?: number | null; full_audio_duration_seconds?: number | null };
 type Cohort = { id: string; name: string; is_active?: boolean };
 type Student = { id: string; full_name: string; student_code?: string; user_id?: string | null };
 
@@ -97,7 +98,7 @@ function PaperPicker({ kind, label, value, onChange }: { kind: PickerKind; label
         <select value={value} onChange={(event) => onChange(event.target.value, rows.find((row) => row.id === event.target.value) || null)}>
           <option value="">Chưa chọn</option>
           {value && !known && <option value={value}>Đề đã chọn</option>}
-          {rows.map((row) => <option key={row.id} value={row.id}>{row.title || 'Đề chưa có tên'}{row.task_type ? ` · ${row.task_type}` : ''}</option>)}
+          {rows.map((row) => <option key={row.id} value={row.id}>{row.title || 'Đề chưa có tên'}{pickerRowDetail(row) ? ` · ${pickerRowDetail(row)}` : ''}</option>)}
         </select>
       </label>
       {error && <span className={styles.help} role="alert">Không tải được kho đề: {error}</span>}
@@ -321,7 +322,7 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
   if (loadState === 'loading') return <AdminV2Page className={styles.v2}><PageState kind="loading" title="Đang mở kỳ thi…" /></AdminV2Page>;
   if (loadState === 'error') return <AdminV2Page className={styles.v2}><PageState headingLevel={1} kind="error" title="Chưa mở được kỳ thi" body={loadError} action={<Button variant="secondary" onClick={() => examId.current && void reload(examId.current, true)}>Thử lại</Button>} /></AdminV2Page>;
   if (loadState === 'missing') return <AdminV2Page className={styles.v2}><PageState headingLevel={1} kind="error" title="Không tìm thấy kỳ thi" body="Kỳ thi này không còn trong danh sách." action={<Button href="/admin/mock-tests">Về danh sách kỳ thi</Button>} /></AdminV2Page>;
-  if (loadState === 'not-draft') return <AdminV2Page className={styles.v2}><PageState headingLevel={1} kind="locked" label="Không còn ở Nháp" title="Kỳ thi đã lên lịch" body="Trang này chỉ soạn kỳ thi ở Nháp. Kỳ thi đã lên lịch được theo dõi ở trang kỳ thi." action={<Button href={`/admin/mock-tests?view=console&tab=live&exam_id=${encodeURIComponent(exam?.id || '')}`}>Mở kỳ thi</Button>} /></AdminV2Page>;
+  if (loadState === 'not-draft') return <AdminV2Page className={styles.v2}><PageState headingLevel={1} kind="locked" label="Không còn ở Nháp" title="Kỳ thi đã lên lịch" body="Trang này chỉ soạn kỳ thi ở Nháp. Kỳ thi đã lên lịch được theo dõi ở trang kỳ thi." action={<Button href={`/admin/mock-tests/${encodeURIComponent(exam?.id || '')}`}>Mở kỳ thi</Button>} /></AdminV2Page>;
 
   const skillsOn = form.skills;
   // The Listening seat clock: the saved paper's from the server, a newly picked
@@ -381,8 +382,8 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
           {!skillsOn.length && <Notice kind="warning">Chưa chọn kỹ năng nào. Chọn ít nhất một kỹ năng để chọn đề.</Notice>}
           {skillsOn.includes('listening') && <PaperPicker kind="listening" label="Listening" value={form.listeningTestId} onChange={(value, row) => { setForm({ ...form, listeningTestId: value }); setPickedAudio(row?.full_audio_duration_seconds ? { id: value, seconds: row.full_audio_duration_seconds } : null); }} />}
           {skillsOn.includes('reading') && <PaperPicker kind="reading" label="Reading" value={form.readingTestId} onChange={(value) => setForm({ ...form, readingTestId: value })} />}
-          {skillsOn.includes('writing') && <PaperPicker kind="writing-task1" label="Writing Task 1" value={form.writingTask1PromptId} onChange={(value) => setForm({ ...form, writingTask1PromptId: value })} />}
-          {skillsOn.includes('writing') && <PaperPicker kind="writing-task2" label="Writing Task 2" value={form.writingTask2PromptId} onChange={(value) => setForm({ ...form, writingTask2PromptId: value })} />}
+          {skillsOn.includes('writing') && <PaperPicker kind="writing" label="Writing 1" value={form.writingTask1PromptId} onChange={(value) => setForm({ ...form, writingTask1PromptId: value })} />}
+          {skillsOn.includes('writing') && <PaperPicker kind="writing" label="Writing 2" value={form.writingTask2PromptId} onChange={(value) => setForm({ ...form, writingTask2PromptId: value })} />}
           {skillsOn.includes('speaking') && (
             <p className={styles.help}>
               Speaking: {exam?.hasSpeakingPaper ? 'đã có đề Speaking.' : 'chưa chọn được đề Speaking ở trang này. Bỏ Speaking khỏi kỹ năng dự thi để lên lịch, hoặc chờ phần chọn đề Speaking.'}

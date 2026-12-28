@@ -8,6 +8,7 @@ import { navigationGuardBlocks } from '@/lib/navigation-guard';
 // surface asks before leaving while answers are unsaved, and never once the
 // attempt is submitting or finished.
 
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-font-test' }));
 vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: 'signed-in', user: { id: 'learner-1', email: 'learner1@aver.test' } }),
 }));
@@ -194,5 +195,16 @@ describe('LISTENING-UNSAVED-LEAVE-GUARD-1 exam room', () => {
     expect(saves.length + api.putWith.mock.calls.length).toBeGreaterThan(0);
     expect(guardRequests.length).toBeGreaterThan(0);
     expect(guardRequests.every((active) => active === false)).toBe(true);
+  });
+
+  it('the browser asks before leaving only while an answer is unsaved', async () => {
+    const { input } = await openAndResume(true);
+    expect(beforeUnloadBlocked()).toBe(false);
+    await typeAndSave(input, 'library');
+    expect(saves).toHaveLength(1);
+    expect(beforeUnloadBlocked()).toBe(true);
+    await act(async () => { saves[0].resolve({ ok: true }); });
+    await flush();
+    expect(beforeUnloadBlocked()).toBe(false);
   });
 });
