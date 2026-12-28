@@ -1,0 +1,22 @@
+/* "Dặn dò" of an assigned task. Tokens only (`--av2-*`). */
+.note {
+  margin: 0;
+  max-width: 68ch;
+  font-size: var(--av2-fs-14);
+  line-height: var(--av2-lh-body);
+  color: var(--av2-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cut {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+/* The button's own `.md` height is the 44px target. */
+.toggle {
+  justify-self: start;
+}

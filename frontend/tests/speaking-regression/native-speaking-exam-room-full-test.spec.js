@@ -153,3 +153,26 @@ for (const room of [true, false]) test(`Full Test, exam room ${room ? 'on' : 'of
   expect(dialogs).toEqual([]);
   expect(pageErrors).toEqual([]);
 });
+
+// LEARNER-V2-TAP-REST-2
+for (const width of [390, 1280]) test(`the microphone button gives a finger 44 px beside the record button, ${width}px`, async ({ page }) => {
+  const { tapArea } = await import('../visual/tap-area.mjs');
+  await page.setViewportSize({ width, height: 844 });
+  await page.addInitScript(() => {
+    navigator.permissions.query = async () => ({ state: 'prompt', addEventListener() {}, removeEventListener() {} });
+  });
+  await page.route('**/js/runtime-config.js', (route) => route.fulfill({
+    contentType: 'application/javascript',
+    body: `window.__AVER_RUNTIME_CONFIG__=Object.freeze(${JSON.stringify({ environment: 'test', apiBase: API, supabaseUrl: 'https://example.supabase.co', supabaseAnonKey: 'speaking-regression-test-key', examRoomSurfaces: ['speaking'] })});`,
+  }));
+  await installHarness(page, {
+    session: { id: SID, session_id: SID, mode: 'practice', part: 1, topic: 'Home', status: 'in_progress', responses: [] },
+    questions: questions(P1).slice(0, 3),
+    expectBootstrapOnce: false,
+  });
+  const mic = await page.getByRole('button', { name: 'Cho phép micro' }).evaluate(tapArea);
+  expect(mic.height).toBeGreaterThanOrEqual(43.5);
+  expect(mic.width).toBeGreaterThanOrEqual(43.5);
+  const record = await page.getByRole('button', { name: 'Bắt đầu ghi âm' }).evaluate(tapArea);
+  expect(record.whole).toBe(true);
+});
