@@ -15,6 +15,7 @@ from routers import listening_source_collection as router
 from services import listening_source_collection as collection
 from services import listening_source_native as native
 from services import listening_source_text_overrides as overrides
+from services import private_content
 
 FIXTURES = Path(__file__).parent / 'fixtures/listening_source_round1'
 BINDINGS = json.loads((FIXTURES / 'native-presentation-bindings.json').read_text())
@@ -40,7 +41,7 @@ def audited_sources():
 
 
 def test_revision_is_bound_to_the_native_manifest_and_covers_only_the_audited_strings():
-    content = json.loads(overrides.CONTENT.read_text(encoding='utf-8'))
+    content = private_content.store.read_json(overrides.CONTENT)
     assert content['source_manifest_sha256'] == native.revision()['source_manifest_sha256'] == MANIFEST
     keys = {(row['block_id'], row.get('item_id'), row['field']) for row in content['overrides']}
     assert keys == {(block_id, item_id, field) for block_id, item_id, field, _ in audited_sources()}

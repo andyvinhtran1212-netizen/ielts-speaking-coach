@@ -7,6 +7,7 @@ import { listeningLessonHref, listeningLibraryFilter, listeningLibraryHref } fro
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import type { ListeningOverviewWire, ListeningProgrammeLessonsWire } from '@/lib/listening-programmes-api';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { ListeningSourceEntry } from './ielts/80-days/source-collection';
 
@@ -96,10 +97,10 @@ export function useProgrammeLibrary({ programmeId, showIeltsModes, accountKey }:
       }
       // Each surface settles independently. Progress/counts must not hold the
       // lesson list or the permanent IELTS navigation behind a slow request.
-      void window.api.getWith<ListeningProgrammeLessonsWire>(
+      void withDeadline(window.api.getWith<ListeningProgrammeLessonsWire>(
         `/api/listening/programmes/${encodeURIComponent(programmeId)}/lessons?limit=100`,
         undefined, { signal: controller.signal },
-      ).then((lessonPayload) => {
+      )).then((lessonPayload) => {
         if (!active) return;
         const payload = record(lessonPayload);
         const items = Array.isArray(payload.items) ? payload.items : [];
@@ -120,7 +121,7 @@ export function useProgrammeLibrary({ programmeId, showIeltsModes, accountKey }:
         if (!failed(error)) setState({ status: 'error', message: 'Không tải được thư viện. Hãy thử lại.' });
       });
       if (showIeltsModes) {
-        void window.api.getWith<ListeningOverviewWire>('/api/listening/overview', undefined, { signal: controller.signal }).then((overviewPayload) => {
+        void withDeadline(window.api.getWith<ListeningOverviewWire>('/api/listening/overview', undefined, { signal: controller.signal })).then((overviewPayload) => {
           if (!active) return;
           const payload = record(overviewPayload);
           const tests = record(payload.tests);

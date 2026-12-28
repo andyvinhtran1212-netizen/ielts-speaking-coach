@@ -8,11 +8,15 @@
 // * right before the PATCH the product is read again; if it moved since the
 //   form was loaded, nothing is written and the admin is asked to reload;
 // * after the PATCH the product is read again from the server (no optimistic copy);
+// * typed changes are never dropped without asking (mục 620): Tải lại asks
+//   first, leaving the page goes through the navigation guard, and a save the
+//   server did not take keeps them in the form;
 // * an archived product is read-only, and a 409 `product_archived` shows the
 //   server's sentence.
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 
-import { Dialog, Field, StatusBanner } from '@/components/admin-directory-ui';
+import { AdminV2Dialog, AdminV2Field, AdminV2Header, AdminV2Page, AdminV2StatusBanner } from '@/components/admin/v2';
+import { Button, Notice, PageState, Select, TextArea, TextField } from '@/components/ui';
 import {
   fetchCourseProduct,
   patchCourseProduct,
@@ -30,6 +34,7 @@ import {
   confirmNotes,
   errorCode,
   featureRemovalBlocked,
+  formChanged,
   formFromProduct,
   isDefinitiveRefusal,
   isStale,
@@ -40,6 +45,9 @@ import {
   type ProductForm,
 } from '@/lib/admin-course-products-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
+import { registerNavigationGuard } from '@/lib/navigation-guard';
+
+import styles from '../admin-courses.module.css';
 
 type Banner = { kind: 'success' | 'warning' | 'error'; text: string } | null;
 type Confirm = { body: ProductPatchBody; changes: ProductChange[]; notes: ConfirmNote[] };
@@ -63,27 +71,24 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
-  // A write whose outcome is unknown (reply lost and the re-read failed):
-  // no further write until a fresh read shows what the server holds.
-  const [unconfirmed, setUnconfirmed] = useState(false);
+  // After a write, the re-read failed: no further write until a fresh read
+  // shows what the server holds. 'saved' = the server accepted the write;
+  // a body = the reply was lost too, so it may or may not have been written.
+  const [unconfirmed, setUnconfirmed] = useState<'saved' | { body: ProductPatchBody } | null>(null);
+  const [reading, setReading] = useState(false);
+  const [discardAsk, setDiscardAsk] = useState(false);
   const sequence = useRef(0);
+  const dialogId = useId();
   const formRef = useRef<HTMLFormElement>(null);
 
   // → the product as the server holds it now (null when it does not exist),
-  // or undefined when the read failed.
-  const load = useCallback(async (): Promise<AdminCourseProduct | null | undefined> => {
+  // or undefined when the read failed. Leaves the form alone.
+  const read = useCallback(async (): Promise<AdminCourseProduct | null | undefined> => {
     const seq = ++sequence.current;
     setLoadError(null);
     try {
       const fresh = await fetchCourseProduct(productId);
-      if (seq !== sequence.current) return undefined;
-      setMissing(!fresh);
-      setProduct(fresh);
-      setForm(fresh ? formFromProduct(fresh) : null);
-      setErrors({});
-      setStale(false);
-      setUnconfirmed(false);
-      return fresh;
+      return seq === sequence.current ? fresh : undefined;
     } catch (caught) {
       if (seq !== sequence.current) return undefined;
       console.warn('[admin-course-edit] load failed', caught);
@@ -91,6 +96,24 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
       return undefined;
     }
   }, [productId]);
+
+  /** Shows the server's product; `keepForm` leaves what the admin typed in place. */
+  const install = useCallback((fresh: AdminCourseProduct | null, keepForm = false) => {
+    setMissing(!fresh);
+    setProduct(fresh);
+    if (!keepForm) {
+      setForm(fresh ? formFromProduct(fresh) : null);
+      setErrors({});
+    }
+    setStale(false);
+    setUnconfirmed(null);
+  }, []);
+
+  const load = useCallback(async () => {
+    const fresh = await read();
+    if (fresh !== undefined) install(fresh);
+    return fresh;
+  }, [read, install]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -105,6 +128,14 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
   }, [errors]);
 
   const archived = Boolean(product?.archived_at);
+  // A write the server accepted is saved, even while its new row is still unread.
+  const dirty = Boolean(product && form && unconfirmed !== 'saved' && formChanged(product, form));
+
+  useEffect(() => {
+    if (!dirty) return;
+    return registerNavigationGuard((event) => { event.preventDefault(); event.returnValue = ''; });
+  }, [dirty]);
+
   const set = <K extends keyof ProductForm>(key: K, value: ProductForm[K]) => {
     setForm((cur) => (cur ? { ...cur, [key]: value } : cur));
     setErrors((cur) => {
@@ -133,6 +164,26 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
     setConfirm({ body: result.body, changes: result.changes, notes: confirmNotes(product, result.body) });
   };
 
+  const stamp = () => {
+    const at = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
+    setSavedAt(at);
+    return at;
+  };
+
+  /** A write whose reply was lost, once the server has been read again: was it saved? */
+  const settle = (body: ProductPatchBody, live: AdminCourseProduct | null) => {
+    if (live && patchApplied(body, live)) {
+      install(live);
+      setBanner({ kind: 'success', text: `Đã lưu khoá lúc ${stamp()} (máy chủ trả lời lỗi nhưng bản trên máy chủ đã có thay đổi).` });
+    } else if (live && !isStale(product, live)) {
+      install(live, true);
+      setBanner({ kind: 'error', text: 'Chưa lưu được khoá. Nội dung bạn sửa vẫn còn, bấm lưu lại.' });
+    } else {
+      install(live);
+      setBanner({ kind: 'error', text: 'Chưa lưu được khoá. Trang đã tải lại bản đang có trên máy chủ; kiểm tra rồi sửa lại nếu cần.' });
+    }
+  };
+
   const submit = async () => {
     if (!confirm || !product || busy) return;
     setBusy(true);
@@ -159,11 +210,6 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
         setConfirmError(blocked);
         return;
       }
-      const stamp = () => {
-        const at = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
-        setSavedAt(at);
-        return at;
-      };
       try {
         await patchCourseProduct(productId, confirm.body);
       } catch (caught) {
@@ -184,14 +230,12 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
         // what is live instead of offering a blind retry.
         console.warn('[admin-course-edit] patch outcome unknown', caught);
         setConfirm(null);
-        const live = await load();
+        const live = await read();
         if (live === undefined) {
-          setUnconfirmed(true);
+          setUnconfirmed({ body: confirm.body });
           setBanner({ kind: 'error', text: UNCONFIRMED_TEXT });
-        } else if (live && patchApplied(confirm.body, live)) {
-          setBanner({ kind: 'success', text: `Đã lưu khoá lúc ${stamp()} (máy chủ trả lời lỗi nhưng bản trên máy chủ đã có thay đổi).` });
         } else {
-          setBanner({ kind: 'error', text: 'Chưa lưu được khoá. Trang đã tải lại bản đang có trên máy chủ; kiểm tra rồi sửa lại nếu cần.' });
+          settle(confirm.body, live);
         }
         return;
       }
@@ -199,7 +243,7 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
       const fresh = await load();
       const at = stamp();
       if (fresh === undefined) {
-        setUnconfirmed(true);
+        setUnconfirmed('saved');
         setBanner({ kind: 'warning', text: `Đã lưu khoá lúc ${at}, nhưng chưa tải lại được bản mới. Bấm Tải lại trước khi sửa tiếp.` });
       } else {
         setBanner({ kind: 'success', text: `Đã lưu khoá lúc ${at}.` });
@@ -212,15 +256,29 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
   // The Tải lại buttons: a failed read keeps the page as it was and says so;
   // an unconfirmed write stays blocked until a read succeeds.
   const reload = async () => {
+    setDiscardAsk(false);
     setBanner(null);
-    const fresh = await load();
+    setReading(true);
+    const fresh = await read();
+    setReading(false);
     if (fresh === undefined) {
-      setBanner({ kind: 'error', text: unconfirmed ? UNCONFIRMED_TEXT : 'Chưa tải lại được khoá. Thử lại sau ít phút.' });
+      setBanner({
+        kind: unconfirmed === 'saved' ? 'warning' : 'error',
+        text: unconfirmed && unconfirmed !== 'saved' ? UNCONFIRMED_TEXT : 'Chưa tải lại được khoá. Thử lại sau ít phút.',
+      });
+    } else if (unconfirmed && unconfirmed !== 'saved') {
+      settle(unconfirmed.body, fresh);
+    } else {
+      install(fresh);
     }
   };
+  // With an unknown write there is nothing to ask yet: the read decides what stays.
+  const askReload = () => {
+    if (dirty && !unconfirmed) setDiscardAsk(true);
+    else void reload();
+  };
 
-  const err = (key: string) => (errors[key] ? <span className="acd-inline-error" role="alert">{errors[key]}</span> : null);
-  const readOnly = archived || busy || unconfirmed;
+  const readOnly = archived || busy || reading || Boolean(unconfirmed);
   const featureSet = useMemo(() => new Set(form?.features ?? []), [form]);
   // Skills already sold cannot be taken off while someone holds or is buying the course.
   const lockedFeatures = useMemo(() => {
@@ -228,158 +286,147 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
     return new Set(busyCourse ? (product?.features ?? []) : []);
   }, [product]);
 
-  if (loadError && !product) {
-    return (
-      <main className="cr-shell">
-        <p><a href="/admin/courses">← Khoá học</a></p>
-        <div className="cr-warning" role="alert">
-          Chưa tải được khoá: {loadError}{' '}
-          <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void load()}>Tải lại</button>
-        </div>
-      </main>
-    );
-  }
-  if (missing) {
-    return (
-      <main className="cr-shell">
-        <p><a href="/admin/courses">← Khoá học</a></p>
-        <p className="cr-warning" role="alert">Không tìm thấy khoá này.</p>
-      </main>
-    );
-  }
   if (!product || !form) {
-    return <main className="cr-shell"><p className="cr-empty" role="status">Đang tải khoá…</p></main>;
+    return (
+      <AdminV2Page>
+        <AdminV2Header title="Sửa khoá" backHref="/admin/courses" backLabel="← Khoá học" />
+        {loadError && !product ? (
+          <Notice kind="error" action={<Button variant="secondary" onClick={() => void load()}>Tải lại</Button>}>
+            Chưa tải được khoá: {loadError}
+          </Notice>
+        ) : missing ? (
+          <Notice kind="error">Không tìm thấy khoá này.</Notice>
+        ) : (
+          <PageState kind="loading" title="Đang tải khoá…" />
+        )}
+      </AdminV2Page>
+    );
   }
 
   return (
-    <main className="cr-shell">
-      <p><a href="/admin/courses">← Khoá học</a></p>
-      <header className="cr-header">
-        <div>
-          <h1>{product.title}</h1>
-          <p className="subtitle">
-            {[KINDS[product.kind] ?? product.kind, product.slug, archived ? 'Đã lưu trữ' : statusLabel(product.status)].join(' · ')}
-            {' · '}{product.open_orders} đơn đang mở · {product.active_learners} học viên đang học
-          </p>
-        </div>
-        <div className="cr-header__actions">
-          <button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => void reload()}>Tải lại</button>
-        </div>
-      </header>
+    <AdminV2Page>
+      <AdminV2Header
+        title={product.title}
+        backHref="/admin/courses"
+        backLabel="← Khoá học"
+        subtitle={<>
+          {[KINDS[product.kind] ?? product.kind, product.slug, archived ? 'Đã lưu trữ' : statusLabel(product.status)].join(' · ')}
+          {' · '}{product.open_orders} đơn đang mở · {product.active_learners} học viên đang học
+        </>}
+        actions={<Button variant="secondary" disabled={busy || reading} onClick={askReload}>Tải lại</Button>}
+      />
 
-      <StatusBanner banner={banner} action={stale || unconfirmed ? (
-        <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void reload()}>Tải lại</button>
+      <AdminV2StatusBanner banner={banner} action={stale || unconfirmed ? (
+        <Button variant="secondary" disabled={busy || reading} onClick={askReload}>Tải lại</Button>
       ) : undefined} />
       {archived ? (
-        <p className="cr-warning" role="status">Khoá đã lưu trữ: chỉ xem, không sửa được.</p>
+        <Notice kind="warning" live="status">Khoá đã lưu trữ: chỉ xem, không sửa được.</Notice>
       ) : null}
 
-      <form ref={formRef} className="ck-form" aria-label="Sửa khoá" noValidate onSubmit={review}>
-        <fieldset disabled={readOnly} className="ck-card">
+      <form ref={formRef} className={styles.form} aria-label="Sửa khoá" noValidate onSubmit={review}>
+        <fieldset disabled={readOnly} className={styles.card}>
           <legend>Thông tin khoá</legend>
-          <Field label="Tên khoá">
-            <input value={form.title} maxLength={LIMITS.title} name="title" onChange={(e) => set('title', e.target.value)} />
-          </Field>
-          {err('title')}
-          <Field label="Tên ngắn" hint="Để trống thì dùng tên khoá.">
-            <input value={form.short_title} maxLength={LIMITS.short_title} name="short_title" onChange={(e) => set('short_title', e.target.value)} />
-          </Field>
-          {err('short_title')}
-          <Field label="Mô tả ngắn">
-            <textarea rows={3} value={form.summary} maxLength={LIMITS.summary} name="summary" onChange={(e) => set('summary', e.target.value)} />
-          </Field>
-          {err('summary')}
-          <Field label="Trình độ từ">
-            <input value={form.level_from} maxLength={LIMITS.level} name="level_from" onChange={(e) => set('level_from', e.target.value)} />
-          </Field>
-          <Field label="Trình độ đến">
-            <input value={form.level_to} maxLength={LIMITS.level} name="level_to" onChange={(e) => set('level_to', e.target.value)} />
-          </Field>
-          {err('level')}
-          <p className="ck-note ck-wide">Luồng chấm: {REVIEW_MODES[product.review_mode] ?? product.review_mode}. Đường dẫn, loại khoá và luồng chấm không sửa ở trang này.</p>
+          <TextField label="Tên khoá" name="title" maxLength={LIMITS.title} error={errors.title}
+            value={form.title} onChange={(value) => set('title', value)} />
+          <TextField label="Tên ngắn" name="short_title" maxLength={LIMITS.short_title} error={errors.short_title}
+            hint="Để trống thì dùng tên khoá." value={form.short_title} onChange={(value) => set('short_title', value)} />
+          <TextArea label="Mô tả ngắn" name="summary" rows={3} maxLength={LIMITS.summary} error={errors.summary} className={styles.wide}
+            value={form.summary} onChange={(value) => set('summary', value)} />
+          <TextField label="Trình độ từ" name="level_from" maxLength={LIMITS.level} error={errors.level}
+            value={form.level_from} onChange={(value) => set('level_from', value)} />
+          <TextField label="Trình độ đến" name="level_to" maxLength={LIMITS.level}
+            value={form.level_to} onChange={(value) => set('level_to', value)} />
+          <p className={`${styles.note} ${styles.wide}`}>Luồng chấm: {REVIEW_MODES[product.review_mode] ?? product.review_mode}. Đường dẫn, loại khoá và luồng chấm không sửa ở trang này.</p>
         </fieldset>
 
-        <fieldset disabled={readOnly} className="ck-card">
+        <fieldset disabled={readOnly} className={styles.card}>
           <legend>Bán và hiển thị</legend>
-          <Field label="Trạng thái">
-            <select name="status" value={form.status} onChange={(e) => set('status', e.target.value)}>
-              {STATUSES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-            </select>
-          </Field>
-          {err('status')}
-          <label className="ck-check ck-wide">
-            <input type="checkbox" name="is_public" checked={form.is_public} onChange={(e) => set('is_public', e.target.checked)} /> Hiện trên danh mục công khai
+          <Select label="Trạng thái" name="status" options={STATUSES} error={errors.status}
+            value={form.status} onChange={(value) => set('status', value)} />
+          <label className={`${styles.check} ${styles.wide}`}>
+            <input type="checkbox" name="is_public" checked={form.is_public} onChange={(e) => set('is_public', e.target.checked)} />
+            Hiện trên danh mục công khai
           </label>
-          <Field label="Học phí (đồng)" hint="Để trống nếu chưa có học phí.">
-            <input inputMode="numeric" value={form.tuition_vnd} name="tuition_vnd" onChange={(e) => set('tuition_vnd', e.target.value)} />
-          </Field>
-          {err('tuition_vnd')}
-          <Field label="Thời hạn (ngày)">
-            <input inputMode="numeric" value={form.access_days} name="access_days" onChange={(e) => set('access_days', e.target.value)} />
-          </Field>
-          {err('access_days')}
-          <Field label="Lượt chấm AI">
-            <input inputMode="numeric" value={form.ai_credits} name="ai_credits" onChange={(e) => set('ai_credits', e.target.value)} />
-          </Field>
-          {err('ai_credits')}
-          <Field label="Hạn dùng lượt (ngày)" hint="Để trống thì lượt dùng theo thời hạn khoá.">
-            <input inputMode="numeric" value={form.credit_valid_days} name="credit_valid_days" onChange={(e) => set('credit_valid_days', e.target.value)} />
-          </Field>
-          {err('credit_valid_days')}
-          <Field label="Thứ tự hiển thị" hint="Số nhỏ đứng trước trên danh mục.">
-            <input inputMode="numeric" value={form.display_order} name="display_order" onChange={(e) => set('display_order', e.target.value)} />
-          </Field>
-          {err('display_order')}
-          <Field label="Ngày dự kiến mở" hint="Dùng cho khoá Sắp mở.">
-            <input type="date" value={form.expected_open_on} name="expected_open_on" onChange={(e) => set('expected_open_on', e.target.value)} />
-          </Field>
-          {err('expected_open_on')}
+          <TextField label="Học phí (đồng)" name="tuition_vnd" inputMode="numeric" error={errors.tuition_vnd}
+            hint="Để trống nếu chưa có học phí." value={form.tuition_vnd} onChange={(value) => set('tuition_vnd', value)} />
+          <TextField label="Thời hạn (ngày)" name="access_days" inputMode="numeric" error={errors.access_days}
+            value={form.access_days} onChange={(value) => set('access_days', value)} />
+          <TextField label="Lượt chấm AI" name="ai_credits" inputMode="numeric" error={errors.ai_credits}
+            value={form.ai_credits} onChange={(value) => set('ai_credits', value)} />
+          <TextField label="Hạn dùng lượt (ngày)" name="credit_valid_days" inputMode="numeric" error={errors.credit_valid_days}
+            hint="Để trống thì lượt dùng theo thời hạn khoá." value={form.credit_valid_days} onChange={(value) => set('credit_valid_days', value)} />
+          <TextField label="Thứ tự hiển thị" name="display_order" inputMode="numeric" error={errors.display_order}
+            hint="Số nhỏ đứng trước trên danh mục." value={form.display_order} onChange={(value) => set('display_order', value)} />
+          <div>
+            <AdminV2Field className={styles.dateField} label="Ngày dự kiến mở" hint="Dùng cho khoá Sắp mở.">
+              <input className={styles.control} type="date" name="expected_open_on" value={form.expected_open_on}
+                aria-invalid={errors.expected_open_on ? true : undefined}
+                onChange={(e) => set('expected_open_on', e.target.value)} />
+            </AdminV2Field>
+            {errors.expected_open_on ? <span className={styles.error} role="alert">{errors.expected_open_on}</span> : null}
+          </div>
         </fieldset>
 
-        <fieldset disabled={readOnly} className="ck-card">
+        <fieldset disabled={readOnly} className={styles.card}>
           <legend>Kỹ năng trong khoá (tối đa {FEATURES_MAX})</legend>
-          <div className="ck-features ck-wide">
+          <div className={`${styles.features} ${styles.wide}`}>
             {FEATURES.map((f) => (
-              <label key={f.value} className="ck-check">
+              <label key={f.value} className={styles.check}>
                 <input type="checkbox" name="features" checked={featureSet.has(f.value)}
-                  disabled={lockedFeatures.has(f.value)}
-                  onChange={(e) => toggleFeature(f.value, e.target.checked)} /> {f.label}
+                  disabled={lockedFeatures.has(f.value) && featureSet.has(f.value)}
+                  onChange={(e) => toggleFeature(f.value, e.target.checked)} />
+                {f.label}
               </label>
             ))}
           </div>
           {lockedFeatures.size ? (
-            <p className="ck-note ck-wide">Khoá đang có học viên hoặc đơn mở: không bỏ được kỹ năng đã bán (quyền học của họ đọc kỹ năng của khoá). Thêm kỹ năng thì áp cho mọi người ngay.</p>
+            <p className={`${styles.note} ${styles.wide}`}>Khoá đang có học viên hoặc đơn mở: không bỏ được kỹ năng đã bán (quyền học của họ đọc kỹ năng của khoá). Thêm kỹ năng thì áp cho mọi người ngay.</p>
           ) : null}
-          {err('features')}
+          {errors.features ? <span className={`${styles.error} ${styles.wide}`} role="alert">{errors.features}</span> : null}
         </fieldset>
 
         {archived ? null : (
-          <div className="ck-actions">
-            <button className="adm-btn-primary" type="submit" disabled={busy || unconfirmed}>Lưu thay đổi</button>
-            {savedAt ? <span className="ck-note" role="status">Đã lưu lúc {savedAt}</span> : null}
+          <div className={styles.actions}>
+            <Button type="submit" disabled={busy || reading || Boolean(unconfirmed)}>Lưu thay đổi</Button>
+            {savedAt ? <span className={styles.note} role="status">Đã lưu lúc {savedAt}</span> : null}
           </div>
         )}
       </form>
 
-      <Dialog
+      <AdminV2Dialog
         open={Boolean(confirm)}
+        size="md"
         title="Xác nhận sửa khoá"
-        description="Thay đổi ghi thẳng vào khoá đang bán trên môi trường này."
+        describedBy={`${dialogId}-confirm`}
         busy={busy}
         onClose={() => { if (!busy) setConfirm(null); }}
         actions={<>
-          <button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => setConfirm(null)}>Quay lại</button>
-          <button className="adm-btn-primary" type="button" disabled={busy} onClick={() => void submit()}>{busy ? 'Đang lưu…' : 'Lưu'}</button>
+          <Button variant="secondary" disabled={busy} onClick={() => setConfirm(null)}>Quay lại</Button>
+          <Button disabled={busy} onClick={() => void submit()}>{busy ? 'Đang lưu…' : 'Lưu'}</Button>
         </>}
       >
-        <ul className="ck-changes" aria-label="Thay đổi">
+        <p id={`${dialogId}-confirm`}>Thay đổi ghi thẳng vào khoá đang bán trên môi trường này.</p>
+        <ul className={styles.changes} aria-label="Thay đổi">
           {confirm?.changes.map((c) => <li key={c.field}><strong>{c.label}:</strong> {c.before || '(trống)'} → {c.after || '(trống)'}</li>)}
         </ul>
         {confirm?.notes.map((n) => (
-          <p key={n.text} className={n.kind === 'warning' ? 'cr-warning' : 'ck-note'}>{n.text}</p>
+          <Notice key={n.text} kind={n.kind === 'warning' ? 'warning' : 'info'} live="none" className={styles.confirmNote}>{n.text}</Notice>
         ))}
-        {confirmError ? <div className="acd-inline-error" role="alert">{confirmError}</div> : null}
-      </Dialog>
-    </main>
+        {confirmError ? <Notice kind="error" className={styles.confirmNote}>{confirmError}</Notice> : null}
+      </AdminV2Dialog>
+
+      <AdminV2Dialog
+        open={discardAsk}
+        title="Tải lại khoá?"
+        describedBy={`${dialogId}-discard`}
+        onClose={() => setDiscardAsk(false)}
+        actions={<>
+          <Button variant="secondary" onClick={() => void reload()}>Tải lại và bỏ thay đổi</Button>
+          <Button onClick={() => setDiscardAsk(false)}>Ở lại sửa tiếp</Button>
+        </>}
+      >
+        <p id={`${dialogId}-discard`}>Tải lại sẽ bỏ những gì bạn vừa sửa mà chưa lưu.</p>
+      </AdminV2Dialog>
+    </AdminV2Page>
   );
 }

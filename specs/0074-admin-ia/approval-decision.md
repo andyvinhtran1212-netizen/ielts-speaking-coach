@@ -54,3 +54,11 @@ route fails. #2393 already shipped `PATCH /admin/settings/thresholds`. The GOI d
 were changed the same way in #2423 (GOI-09/11) and #2424 (GOI-06/07/12/13).
 
 No learner data is included here.
+
+## Amendment — 2026-12-26 (D-1494, Mục 1146, FR-027)
+
+- **Approval time:** 2026-12-26 21:41 VN (14:41 UTC)
+- **Approved text (verbatim):** `duyệt sửa spec 0074 FR-027: Nhật ký hệ thống của học viên hiện cả việc lưu trữ và khôi phục hồ sơ, kèm người làm và lý do`
+- **File `spec.md` SHA-256 before:** `0c0120e1d8ca21e506a43476945533ef2e3f122a14a2b9c3ad497bc33c5330b4`
+- **File `spec.md` SHA-256 after:** `c162a0d4acb3604e5449aab2b1798b3bb76cea6f28c14c2fa8970d1ed8a1557d`
+- **Scope note:** Dòng này chỉ duyệt chữ của spec; không cho chạy migration, ghi dữ liệu, đổi cờ hay đổi web thật.

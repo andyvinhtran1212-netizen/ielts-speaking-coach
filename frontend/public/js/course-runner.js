@@ -145,7 +145,24 @@ export function seededRng(seed) {
  */
 export function retakeClone(q, rng) {
   if (!Array.isArray(q.options) || q.options.length < 2) return { ...q };
+  // Consume the generator before deciding, so a revision opened on another
+  // build still draws the same later questions.
   const perm = shuffled(q.options.map((_, i) => i), rng);
+  // `null`: the text names choices by letter, so the authored order stays.
+  return q.option_order === null ? { ...q } : withOrder(q, perm);
+}
+
+/** Lượt chính: thứ tự phương án do máy chủ định, giống nhau ở mọi máy. */
+export function runClone(q) {
+  const order = q.option_order;
+  const n = Array.isArray(q.options) ? q.options.length : 0;
+  const valid = Array.isArray(order) && order.length === n
+    && order.every((v) => Number.isInteger(v) && v >= 0 && v < n)
+    && new Set(order).size === n;
+  return valid ? withOrder(q, order) : q;
+}
+
+function withOrder(q, perm) {
   const why = {};
   perm.forEach((orig, disp) => {
     const w = (q.why_wrong || {})[String(orig)];
@@ -154,7 +171,7 @@ export function retakeClone(q, rng) {
   return {
     ...q,
     options: perm.map((i) => q.options[i]),
-    answer: perm.indexOf(q.answer),
+    answer: Number.isInteger(q.answer) ? perm.indexOf(q.answer) : q.answer,
     why_wrong: why,
     _perm: perm,
   };
@@ -966,7 +983,8 @@ export function createRunner({
 
     current() {
       const list = stageQuestions();
-      return at < list.length ? list[at] : null;
+      if (at >= list.length) return null;
+      return mode === 'retake' ? list[at] : runClone(list[at]);
     },
 
     isStageDone() { return at >= stageQuestions().length; },
