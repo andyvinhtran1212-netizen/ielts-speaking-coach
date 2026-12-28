@@ -6,8 +6,13 @@ vi.mock('next/navigation', () => ({ usePathname: () => '/help' }));
 
 let reply: { status: number; body?: unknown };
 const calls: string[] = [];
+let credits: unknown;
+let held: Promise<unknown> | null = null;
 const getWith = vi.fn(async (path: string) => {
+  // Item 691: the bar's own read, counted apart from the profile reads.
+  if (path === '/api/me/credits/summary') return credits;
   calls.push(path);
+  if (held) return held;
   if (reply.status !== 200) throw Object.assign(new Error(`HTTP ${reply.status}`), { status: reply.status });
   return reply.body;
 });
@@ -37,6 +42,8 @@ async function mount() {
 beforeEach(() => {
   calls.length = 0;
   reportError.mockReset();
+  held = null;
+  credits = { status: 'not_metered', remaining: null };
   reply = { status: 200, body: me({}) };
   Object.assign(window, {
     api: { getWith },
@@ -59,7 +66,7 @@ afterEach(() => {
 describe('LearnerFrame', () => {
   it('a profile that never answers becomes an error, and a late answer still replaces it', async () => {
     let answer!: (value: unknown) => void;
-    getWith.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    held = new Promise((resolve) => { answer = resolve; });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       render(<AuthProvider><LearnerFrame><Probe /></LearnerFrame></AuthProvider>);
@@ -102,6 +109,12 @@ describe('LearnerFrame', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: Trần Quốc Bảo' }));
     expect(screen.queryByRole('link', { name: 'Đổi vai trò: sang Quản trị' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Đổi vai trò: sang Giáo viên' })).toBeNull();
+  });
+
+  it('puts the AI grading credits on the bar when the account is metered', async () => {
+    credits = { status: 'metered', remaining: 12 };
+    await mount();
+    expect((await screen.findByText('12')).closest('a')?.getAttribute('href')).toBe('/account');
   });
 
   it('admin switch and instructor switch come from the server role', async () => {

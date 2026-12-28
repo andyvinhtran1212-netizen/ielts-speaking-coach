@@ -27,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from supabase import create_client
 
 from config import settings
-from database import supabase_admin
+from database import supabase_admin, user_client_options
 from routers.auth import get_supabase_user
 from services.feature_flags import is_flashcard_enabled
 from services.learner_write_lock import learner_write_lock
@@ -106,7 +106,7 @@ def _user_sb(token: str):
     routers/exercises._user_sb — service-role MUST NOT be used on
     user-facing flashcard routes.
     """
-    client = create_client(settings.SUPABASE_URL, settings.SUPABASE_ANON_KEY)
+    client = create_client(settings.SUPABASE_URL, settings.SUPABASE_ANON_KEY, options=user_client_options())
     client.postgrest.auth(token)
     return client
 
