@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { availableQuestionLanguages, displayOptionLanguage, displayQuestion, groupProgrammeQuestions } from '../lib/listening-programme-learning.mjs';
+import { availableQuestionLanguages, displayOptionLanguage, displayQuestion, groupProgrammeQuestions, programmeRoomSections } from '../lib/listening-programme-learning.mjs';
 
 test('guided mode stays per-question even when questions share a stimulus', () => {
   const questions = [
@@ -124,4 +124,21 @@ test('map form remains original-language until localized visual and accessible t
   assert.deepEqual(availableQuestionLanguages([localized]), ['vi', 'en']);
   assert.equal(displayQuestion(localized, 'vi').visual_url, '/signed/vietnamese.svg');
   assert.equal(displayQuestion(localized, 'vi').visual_accessibility, 'Sơ đồ có nhãn tiếng Việt');
+});
+
+test('practice room sections: one row for questions without a block, one section per source block', () => {
+  const plain = [1, 2, 3].map((q_num) => ({ q_num }));
+  assert.deepEqual(programmeRoomSections(groupProgrammeQuestions(plain)), [
+    { id: 'question:1', index: 1, firstQ: 1, lastQ: 3, questionNumbers: [1, 2, 3] },
+  ]);
+  const mixed = [
+    { q_num: 1, source_block_id: 'a' }, { q_num: 2, source_block_id: 'a' },
+    { q_num: 3 }, { q_num: 4 },
+    { q_num: 5, source_block_id: 'b', supplement: {} }, { q_num: 6, source_block_id: 'b' },
+    { q_num: 7, source_block_id: 'c', supplement: {} },
+  ];
+  assert.deepEqual(programmeRoomSections(groupProgrammeQuestions(mixed)).map(({ index, questionNumbers }) => [index, questionNumbers]), [
+    [1, [1, 2]], [2, [3, 4]], [3, [6]],
+  ]);
+  assert.deepEqual(programmeRoomSections([]), []);
 });

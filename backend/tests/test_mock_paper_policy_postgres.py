@@ -174,6 +174,24 @@ def test_bound_admission_preserves_closed_entry_and_denies_dictation(policy_prob
         query(f"INSERT INTO {s}.listening_test_attempts(test_id,user_id,attempt_purpose) VALUES($1,$2,'practice')",p,u)
 
 
+@pytest.mark.parametrize("skill",["reading","listening"])
+def test_a_default_class_give_of_a_public_paper_can_be_started(policy_probe,skill):
+    """The config the admin route stores, checked by the real admission trigger."""
+    from tests import test_admin_class_assignments_paper_gate as gate
+    captured={}
+    asyncio.run(gate._create(gate._playable(is_public=True),skill,capture=captured))
+    s=policy_probe; p=paper(s,skill,public=True); owner=uuid4(); student=uuid4()
+    query(f"INSERT INTO {s}.students(id,user_id) VALUES($1,$2)",student,owner)
+    give=query(f"INSERT INTO {s}.class_assignments(skill,content_id,content_config) VALUES($1,$2,$3) RETURNING id",
+               skill,p,json.dumps(captured["content_config"]))[0]["id"]
+    item=query(f"INSERT INTO {s}.class_assignment_items(assignment_id,student_id) VALUES($1,$2) RETURNING id",give,student)[0]["id"]
+    receipt=json.loads(query(f"SELECT {s}.fn_resolve_mock_paper_access($1,$2,$3,'assigned_practice',$4) receipt",skill,p,owner,item)[0]["receipt"])
+    assert receipt["allowed"] is True and receipt["attempt_purpose"]=="assigned_practice"
+    row=query(f"INSERT INTO {s}.{skill}_test_attempts(test_id,user_id,class_assignment_item_id,attempt_purpose) VALUES($1,$2,$3,$4) RETURNING status",
+              p,owner,item,receipt["attempt_purpose"])[0]
+    assert row["status"]=="in_progress"
+
+
 def test_historical_done_depends_on_actual_unfinished_rights(policy_probe):
     s=policy_probe; p=paper(s); m=room(s,p,active=True)
     query(f"UPDATE {s}.mock_exams SET active_section='done' WHERE id=$1",m)

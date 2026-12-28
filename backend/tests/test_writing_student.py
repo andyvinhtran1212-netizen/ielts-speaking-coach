@@ -364,10 +364,10 @@ def test_get_essay_returns_feedback_when_delivered(monkeypatch):
     assert out["feedback"] == fb_payload
 
 
-def test_get_essay_signals_hide_subbands_overall_still_present(monkeypatch):
-    """T3·1: GET surfaces essay.hide_subbands so the FE can conditionally
-    render the 4 sub-bands (T3·2). The flag lives on the essay and never
-    touches feedback — the OVERALL band is returned regardless of the flag."""
+def test_get_essay_signals_hide_subbands_redacts_scores(monkeypatch):
+    """WR-HIDE-SCORES-BACKEND-1 (#525 / D-614): when essay.hide_subbands is
+    true, GET keeps essay.hide_subbands=True for the FE and omits numeric band
+    fields from the student feedback response at read time."""
     fb_payload = {
         "feedback_json":      {"overallBandScore": 7.0},
         "overall_band_score": 7.0,
@@ -390,7 +390,9 @@ def test_get_essay_signals_hide_subbands_overall_still_present(monkeypatch):
     out = _run(ws_module.get_my_essay(_ESSAY_ID, student=student))
 
     assert out["essay"]["hide_subbands"] is True             # signal for the FE
-    assert out["feedback"]["overall_band_score"] == 7.0      # overall ALWAYS present
+    assert "overall_band_score" not in out["feedback"]       # redacted at read time
+    assert "overallBandScore" not in out["feedback"]["feedback_json"]
+    assert fb_payload["overall_band_score"] == 7.0           # source untouched
     # The detail projection actually fetches the column.
     detail_select = next(
         c["select"] for c in client.calls
@@ -491,7 +493,7 @@ def test_my_essays_includes_band_score_for_delivered_essays(monkeypatch):
         essays_data=[
             {"id": "e1", "task_type": "task2", "prompt_text": "Q1",
              "status": "delivered", "created_at": "2026-05-05T10:00:00Z",
-             "delivered_at": "2026-05-05T11:00:00Z"},
+             "delivered_at": "2026-05-05T11:00:00Z", "hide_subbands": False},
             {"id": "e2", "task_type": "task2", "prompt_text": "Q2",
              "status": "grading", "created_at": "2026-05-04T10:00:00Z",
              "delivered_at": None},
@@ -544,7 +546,7 @@ def test_my_essays_band_batch_failure_degrades_gracefully(monkeypatch):
         essays_data=[
             {"id": "e1", "task_type": "task2", "prompt_text": "Q1",
              "status": "delivered", "created_at": "2026-05-05T10:00:00Z",
-             "delivered_at": "2026-05-05T11:00:00Z"},
+             "delivered_at": "2026-05-05T11:00:00Z", "hide_subbands": False},
         ],
     )
     async def _fake_user(_authz): return {"id": _USER_ID}

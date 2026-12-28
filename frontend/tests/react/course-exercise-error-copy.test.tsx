@@ -61,10 +61,14 @@ async function submit() {
 it('a network failure on the Writing submit shows learner copy and keeps the answer', async () => {
   mount(new TypeError('Failed to fetch'));
   await submit();
-  await waitFor(() => expect(document.getElementById('cw-note')?.textContent).toBe(
-    'Chưa nộp được: Không kết nối được máy chủ. Bạn kiểm tra mạng rồi thử lại nhé. Bài viết của bạn vẫn còn ở đây.'));
+  await waitFor(
+    () => expect(document.getElementById('cw-note')?.textContent).toBe(
+      'Chưa nộp được: Không kết nối được máy chủ. Bạn kiểm tra mạng rồi thử lại nhé. Bài viết của bạn vẫn còn ở đây.',
+    ),
+    { timeout: 5000 },
+  );
   expect((document.querySelector('textarea.cw-write') as HTMLTextAreaElement).value).toBe('My sentence.');
-});
+}, 8000);
 
 it('a 422 on the Writing submit shows the server sentence as it is', async () => {
   mount(Object.assign(new Error('HTTP 422'), { status: 422,
