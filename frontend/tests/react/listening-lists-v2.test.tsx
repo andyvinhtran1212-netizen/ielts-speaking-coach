@@ -521,6 +521,8 @@ it('analytics: figures, weakest kind with its link, and review links only for su
   await screen.findByRole('heading', { name: 'Hoạt động gần đây' });
   expect(screen.getByRole('link', { name: 'Chọn mini test' }).getAttribute('href')).toBe('/listening/mini-test');
   expect(screen.getByText('2 lượt làm trong 1 ngày có luyện')).toBeTruthy();
+  // The average counts the first submission of each test, not every submission.
+  expect(screen.getByText('trong 2 đề, tính lượt nộp đầu của mỗi đề trong khoảng đang xem')).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Xem chữa bài: Mini 4' }).getAttribute('href')).toBe('/listening/review?attempt_id=r1');
   expect(screen.queryByRole('link', { name: 'Xem chữa bài: Mini 5' })).toBeNull();
   // The jump runs in an effect, which a busy machine can leave for after the heading is on the page.

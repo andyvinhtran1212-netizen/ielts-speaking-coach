@@ -49,6 +49,7 @@ export type ProductForm = {
 export declare function formFromProduct(product: AdminCourseProduct): ProductForm;
 
 export type ProductChange = { field: string; label: string; before: string; after: string };
+export declare function formChanged(product: AdminCourseProduct, form: ProductForm): boolean;
 export declare function buildPatch(product: AdminCourseProduct, form: ProductForm):
   | { ok: true; body: ProductPatchBody; changes: ProductChange[] }
   | { ok: false; errors: Record<string, string> };

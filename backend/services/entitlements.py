@@ -26,6 +26,7 @@ from uuid import UUID
 
 from database import supabase_admin
 from services import access_code_permissions as acp
+from services.study_day import VN_TZ
 
 _PRODUCT_COLUMNS = (
     "id, course_id, slug, kind, title, short_title, features, review_mode, status, is_public, archived_at"
@@ -399,14 +400,41 @@ def fetch_open_orders(user_id: str) -> dict[str, str]:
     return {str(r["product_id"]): r["order_code"] for r in (res.data or []) if r.get("product_id")}
 
 
+_VN_MIDNIGHT = datetime(2000, 1, 1, tzinfo=VN_TZ)
+
+
 def days_left(expires_at: Optional[datetime], now: datetime) -> Optional[int]:
-    """Whole days left, rounded up; 0 once expired; None without an expiry."""
+    """Days left by the Vietnam calendar; 0 once expired; None without an expiry.
+
+    Access ends at 23:59:59 Vietnam time of its last day, so a 30-day course
+    reads 30 on its first day. The last day itself reads 1, not 0: the course
+    pages take 0 as expired, and the learner can still study that day.
+    """
     if expires_at is None:
         return None
-    seconds = (expires_at - now).total_seconds()
-    if seconds <= 0:
+    if expires_at <= now:
         return 0
-    return int(-(-seconds // 86400))
+    # Counted from a fixed Vietnam midnight: moving an expiry of 9999-12-31 into
+    # Vietnam time itself would overflow and fail the whole list.
+    day = timedelta(days=1)
+    return max(1, (expires_at - _VN_MIDNIGHT) // day - (now - _VN_MIDNIGHT) // day)
+
+
+def has_later_entitlement(items: Iterable[AccessItem], target: AccessItem) -> bool:
+    """True when the same course already has another unrevoked entitlement
+    with no expiry or ending strictly later than ``target``."""
+    if not target.course_id or target.status == "revoked" or target.expires_at is None:
+        return False
+    for other in items:
+        if not other.is_entitlement or other.status == "revoked":
+            continue
+        if other.entitlement_id == target.entitlement_id:
+            continue
+        if other.course_id != target.course_id:
+            continue
+        if other.expires_at is None or other.expires_at > target.expires_at:
+            return True
+    return False
 
 
 def can_renew(*, product: Optional[dict], state: str, expires_at: Optional[datetime], has_open_order: bool,

@@ -112,6 +112,7 @@ describe('writing-result pure state contract', () => {
     assert.equal(classifyWritingResult({ essay: { status: 'graded' } }).kind, 'not-delivered');
     assert.equal(classifyWritingResult({ essay: { status: 'delivered' } }).kind, 'not-delivered');
     assert.equal(classifyWritingResult({ essay: { status: 'delivered' }, feedback: { feedback_json: {} } }).kind, 'ready');
+    assert.equal(classifyWritingResult({ essay: { status: 'delivered' }, feedback: null, feedback_unavailable: true }).kind, 'error');
   });
 
   test('keeps band, word-count, tip and regrade mappings deterministic', () => {

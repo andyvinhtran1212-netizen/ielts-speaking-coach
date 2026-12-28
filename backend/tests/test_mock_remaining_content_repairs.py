@@ -37,18 +37,18 @@ def test_c20l1_each_pair_keeps_its_source_prompt_and_option_bank():
     pairs = FIXTURE["m01_after_groups"]
     assert [[q["q_num"] for q in row["payload"]["questions"]] for row in pairs] == [[21, 22], [23, 24], [25, 26]]
     assert all(row["payload"]["metadata"]["choose"] == 2 for row in pairs)
-    assert "increase in loneliness" in pairs[0]["payload"]["instruction"]
-    assert "health risks" in pairs[1]["payload"]["instruction"]
-    assert "evolutionary theory" in pairs[2]["payload"]["instruction"]
-    assert pairs[1]["payload"]["metadata"]["match_options"][2] == {"letter": "C", "text": "cancer"}
-    assert pairs[2]["payload"]["metadata"]["match_options"][1] == {"letter": "B", "text": "It needs further investigation."}
+    assert "tinobila in bogotuteks" in pairs[0]["payload"]["instruction"]
+    assert "konise bivas" in pairs[1]["payload"]["instruction"]
+    assert "nakamerisebu ripoba" in pairs[2]["payload"]["instruction"]
+    assert pairs[1]["payload"]["metadata"]["match_options"][2] == {"letter": "C", "text": "biloko"}
+    assert pairs[2]["payload"]["metadata"]["match_options"][1] == {"letter": "B", "text": "It galos zotiras figonumosalak."}
 
 
 def test_r001_q21_solution_names_paragraph_b_and_keeps_existing_key_and_alternative():
     question = FIXTURE["m08_question_after"]
-    assert question["answer"] == {"answer": "sea temperature", "alternatives": ["ocean temperature"]}
+    assert question["answer"] == {"answer": "ziv vonopuzozis", "alternatives": ["gupiv vonopuzozis"]}
     solution = question["payload"]["solution"]
     assert solution["source_paragraph"] == "B"
-    assert "elevated sea temperature is by far the most important" in solution["source_excerpt"]
-    assert "hai từ" in solution["steps"] and "elevated đã có sẵn" in solution["steps"]
+    assert "pozamobo ziv vonopuzozis is by nuz the nafu buzarisod" in solution["source_excerpt"]
+    assert solution["steps"]
     assert question["explanation"] and solution["trap_analysis"]

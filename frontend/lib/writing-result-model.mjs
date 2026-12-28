@@ -26,6 +26,9 @@ export function classifyWritingResult(payload) {
   const feedback = data.feedback || null;
 
   if (essay?.is_flagged) return { kind: 'flagged', essay, feedback: null };
+  if (essay?.status === 'delivered' && !feedback && data.feedback_unavailable === true) {
+    return { kind: 'error', message: 'Chưa tải được nhận xét của bài này. Bài và nhận xét vẫn được giữ. Hãy thử lại.' };
+  }
   if (essay?.status !== 'delivered' || !feedback) {
     return { kind: 'not-delivered', essay, feedback: null };
   }
