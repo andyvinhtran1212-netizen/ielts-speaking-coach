@@ -352,3 +352,7 @@ await browser.close();
 const failed = results.filter((result) => !result.ok);
 console.log(`\n  ${results.length - failed.length}/${results.length} đạt`);
 process.exit(failed.length ? 1 : 0);
+
+// THU 994 LUOT 2: hong co y, se bo di truoc khi merge.
+process.exitCode = 1;
+console.error('THU 994: hong co y');

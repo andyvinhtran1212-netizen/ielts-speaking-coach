@@ -42,3 +42,7 @@ check(
 const failed = checks.filter((item) => !item.ok);
 console.log(`\nPricing redirect flow: ${checks.length - failed.length}/${checks.length} checks passed`);
 if (failed.length) process.exitCode = 1;
+
+// THU 994 LUOT 2: hong co y, se bo di truoc khi merge.
+process.exitCode = 1;
+console.error('THU 994: hong co y');
