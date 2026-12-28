@@ -47,6 +47,7 @@ PHONEME_REF: dict[str, dict] = {
     "dh": {"ipa": "ð",  "examples": ["this", "mother", "the"],    "tip_vn": 'Lưỡi chạm răng trên, có rung — không thành "d"/"z".'},
     "f":  {"ipa": "f",  "examples": ["fish", "phone", "laugh"],   "tip_vn": "Răng trên chạm môi dưới, thổi hơi."},
     "g":  {"ipa": "g",  "examples": ["go", "bag", "bigger"],      "tip_vn": "Cuống lưỡi chạm vòm mềm, có rung."},
+    "h":  {"ipa": "h",  "examples": ["hat", "who", "behind"],     "tip_vn": "Thở nhẹ ra, không nghẹn cổ."},
     "hh": {"ipa": "h",  "examples": ["hat", "who", "behind"],     "tip_vn": "Thở nhẹ ra, không nghẹn cổ."},
     "jh": {"ipa": "dʒ", "examples": ["job", "page", "bridge"],    "tip_vn": 'Âm "j" có rung, mạnh hơn "ch".'},
     "k":  {"ipa": "k",  "examples": ["cat", "book", "school"],    "tip_vn": "Cuống lưỡi bật, có hơi."},

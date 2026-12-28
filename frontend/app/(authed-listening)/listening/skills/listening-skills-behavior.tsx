@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { listeningResumeCardCopy } from '@/lib/listening-resume-card.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { AttemptsHistoryNotice, LISTENING_HISTORY_UNAVAILABLE_CTA, attemptsLookupFailedFor, noteAttemptsLookup, withoutAttemptHistory } from '../attempts-history-notice';
@@ -14,7 +15,7 @@ import { ListeningSkillsShell } from './page-shell';
 const PAGE_LIMIT = 100;
 const MAX_PAGES = 20;
 
-const SKILLS = [
+export const SKILLS = [
   { key: 'form', icon: 'clipboard-list', label: 'Điền vào form', lede: 'Nghe và điền thông tin vào biểu mẫu (tên, ngày, số…).' },
   { key: 'note', icon: 'notebook-pen', label: 'Điền ghi chú', lede: 'Hoàn thành ghi chú theo bài nói.' },
   { key: 'table', icon: 'table', label: 'Điền bảng', lede: 'Điền các ô còn trống trong bảng.' },
@@ -100,7 +101,7 @@ function normalizeDrills(items: unknown[]): Drill[] {
   });
 }
 
-function displayDrillTitle(drill: Drill): string {
+export function displayDrillTitle(drill: Drill): string {
   const parts = drill.title.split(/\s+[—·]\s+/).filter(Boolean);
   return parts.length > 1 ? parts[parts.length - 1] : drill.title;
 }
@@ -122,11 +123,11 @@ async function fetchAllDrills(signal: AbortSignal): Promise<unknown[]> {
   const all: unknown[] = [];
   let offset = 0;
   for (let page = 0; page < MAX_PAGES; page += 1) {
-    const payload = await window.api.getWith<unknown>(
+    const payload = await withDeadline(window.api.getWith<unknown>(
       `/api/listening/tests?test_type=drill&limit=${PAGE_LIMIT}&offset=${offset}`,
       undefined,
       { signal },
-    );
+    ));
     const items = payload && typeof payload === 'object'
       ? (payload as { items?: unknown }).items
       : null;
@@ -186,7 +187,7 @@ function SkillIcon({ name }: { name: string }) {
   );
 }
 
-export function ListeningSkillsBehavior({ embedded = false }: { embedded?: boolean } = {}) {
+export function ListeningSkillsBehavior() {
   const { status, user } = useAuth();
 
   useEffect(() => {
@@ -194,10 +195,11 @@ export function ListeningSkillsBehavior({ embedded = false }: { embedded?: boole
   }, [status]);
 
   const accountKey = status === 'signed-in' && user?.id ? user.id : null;
-  return <ListeningSkillsLibrary accountKey={accountKey} key={accountKey || status} embedded={embedded} />;
+  return <ListeningSkillsLibrary accountKey={accountKey} key={accountKey || status} />;
 }
 
-function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string | null; embedded: boolean }) {
+/** The drills, the open question type and the status filter; shared by both trees. */
+export function useListeningSkills(accountKey: string | null) {
   const [activeSkill, setActiveSkill] = useState('');
   // LIS-QTYPE-WEAK-1: a `?skill=` with no drill group is said out loud, never a
   // silent jump; the notice names the group opened instead while it stays open.
@@ -281,6 +283,17 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
     .slice()
     .sort(drillSort);
   const selectedTotal = drills.filter((drill) => drill.drillType === selectedSkill.key).length;
+  return {
+    state, drills, historyUnavailable, doneCount, typeCount, selectedSkill, selectedDrills, selectedTotal,
+    unmatchedOpenedSkill, filter, setFilter, setActiveSkill, retry: () => setRetryToken((value) => value + 1),
+  };
+}
+
+function ListeningSkillsLibrary({ accountKey }: { accountKey: string | null }) {
+  const {
+    state, drills, historyUnavailable, doneCount, typeCount, selectedSkill, selectedDrills, selectedTotal,
+    unmatchedOpenedSkill, filter, setFilter, setActiveSkill, retry,
+  } = useListeningSkills(accountKey);
   const ready = state.status === 'ready';
 
   return (
@@ -288,7 +301,6 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
       doneCount={ready && !historyUnavailable ? doneCount : null}
       totalCount={ready ? drills.length : null}
       typeCount={ready ? typeCount : null}
-      embedded={embedded}
     >
       {state.status === 'loading' ? (
         <div className="empty-state" id="state-loading" role="status">
@@ -298,7 +310,7 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
       {state.status === 'error' ? (
         <div className="error-banner" id="state-error" role="alert">
           Không tải được danh sách bài luyện. Vui lòng thử lại.{' '}
-          <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button>
+          <button type="button" onClick={retry}>Thử lại</button>
         </div>
       ) : null}
       {ready && !drills.length ? (

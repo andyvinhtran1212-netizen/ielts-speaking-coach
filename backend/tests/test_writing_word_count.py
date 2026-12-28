@@ -152,7 +152,7 @@ def test_claim_and_skip_mock_writing_recount_stale_word_count(monkeypatch):
     )
 
     claimed = mock_exam_service.claim_mock_writing_grading(["e-stale"])
-    assert claimed == {"queued": [], "short": ["e-stale"], "skipped": []}
+    assert claimed == {"queued": [], "short": ["e-stale"], "skipped": [], "failed": []}
 
     skipped = mock_exam_service.skip_mock_writing_grading("e-stale", admin_id="admin-1")
     assert skipped == {"ok": True, "essay_id": "e-stale", "grading_skipped": True}
@@ -183,6 +183,7 @@ def test_undelivered_mock_writing_task_states_agrees_with_min_word_gate_on_stale
     }
     assert states["task1"] == {
         "task": "task1",
+        "label": "Task 1",
         "state": "too_short",
         "word_count": 149,
         "min_words": 150,
@@ -191,6 +192,7 @@ def test_undelivered_mock_writing_task_states_agrees_with_min_word_gate_on_stale
     # Already-delivered historical tasks keep their stored word_count untouched.
     assert states["task2"] == {
         "task": "task2",
+        "label": "Task 2",
         "state": "delivered",
         "word_count": 250,
         "min_words": 250,
@@ -345,7 +347,7 @@ def test_admin_writing_queue_recounts_pending_stale_word_count_and_preserves_del
 
     # 1) Auto-grade holds the stale-count pending essay as short (< 150 canonical words).
     claimed = mock_exam_service.claim_mock_writing_grading(["e-pending-stale"])
-    assert claimed == {"queued": [], "short": ["e-pending-stale"], "skipped": []}
+    assert claimed == {"queued": [], "short": ["e-pending-stale"], "skipped": [], "failed": []}
 
     # 2) Paginated queue RPC, legacy list_essays, and single-essay detail all expose
     #    recounted word_count=149 (< 150) for pending while preserving 250 on delivered.

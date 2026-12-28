@@ -14,8 +14,15 @@ Rules (plan 5.11):
 * A row with ``user_id`` goes to the user's CURRENT ``users.email`` and
   display name, read at send time. Order letters are mandatory: the
   ``notification_email`` switch is not read.
-* ``order_pay_reminder`` re-reads the order and is skipped once it is no
-  longer awaiting transfer or its ``pay_by`` has passed (FR-039).
+* ``order_created`` and ``order_pay_reminder`` re-read the order on every
+  attempt and are skipped (``no_longer_applies``) once it is no longer
+  ``awaiting_transfer`` or its ``pay_by`` has passed (FR-039, D-531).
+* ``order_needs_info`` re-reads the order on every attempt and is skipped
+  (``no_longer_applies``) unless it is still ``needs_info`` and
+  ``supplement_by``, ``info_kind``, ``admin_message``, and ``received_vnd``
+  all match the row payload (timestamps compared with ``ent.parse_ts``,
+  ``received_vnd`` numerically or both null, text fields verbatim without
+  stripping). An overdue ``supplement_by`` still sends while ``needs_info``.
 * ``course_open_alert`` (FR-050, G04-T17) goes to the row's ``to_email``
   with "Chào bạn," and no ``users`` read. Before every attempt, retries
   included, G05's ``fn_course_open_alert_send_check(alert_id, to_email)``
@@ -40,6 +47,7 @@ import string
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
@@ -354,19 +362,55 @@ def template_fields(template: str, payload: dict, user: dict) -> dict:
         expires_on = vn_date(payload.get("expires_at")) or ""
         credits_expires_on = vn_date(payload.get("credits_expire_at")) or ""
         credits_expires_at = vn_time(payload.get("credits_expire_at")) or ""
+        product_title = str(payload.get("product_title") or "")
+        order_code = str(payload.get("order_code") or "")
         fields["expires_on"] = expires_on
         fields["start_line"] = _start_line(payload.get("product_slug"))
-        if not credits:
-            fields["credits_line"] = "khoá này không kèm lượt chấm AI"
-        elif credits_expires_on and credits_expires_at and expires_on and credits_expires_on != expires_on:
-            fields["credits_line"] = f"đã cộng {credits} lượt, dùng tới {credits_expires_at}"
+        starts_dt = ent.parse_ts(payload.get("starts_at"))
+        ref_dt = ent.parse_ts(payload.get("confirmed_at")) or datetime.now(timezone.utc)
+        early_start = _format_renewal_start(starts_dt) if (starts_dt is not None and starts_dt > ref_dt) else None
+        if early_start is not None:
+            start_label, is_midnight = early_start
+            when_phrase = f"ngày {start_label}" if is_midnight else f"từ {start_label}"
+            fields["subject"] = f"Đã xác nhận đăng ký kỳ mới · {product_title} · đơn {order_code}"
+            fields["opening_line"] = (
+                f"Đơn đăng ký {order_code} đã được xác nhận. "
+                f"Kỳ mới bắt đầu {when_phrase}, nối tiếp kỳ đang học."
+            )
+            if not credits:
+                fields["credits_line"] = "khoá này không kèm lượt chấm AI"
+            elif credits_expires_on and credits_expires_at and expires_on and credits_expires_on != expires_on:
+                fields["credits_line"] = f"{credits} lượt, dùng được từ {start_label} tới {credits_expires_at}"
+            else:
+                fields["credits_line"] = f"{credits} lượt, dùng được từ {start_label}"
         else:
-            fields["credits_line"] = f"đã cộng {credits} lượt"
+            fields["subject"] = f"{product_title} đã mở · đơn đăng ký {order_code}"
+            fields["opening_line"] = (
+                f"Chúng tôi đã nhận đủ học phí cho đơn đăng ký {order_code}. "
+                f"{product_title} đã mở trên tài khoản của bạn."
+            )
+            if not credits:
+                fields["credits_line"] = "khoá này không kèm lượt chấm AI"
+            elif credits_expires_on and credits_expires_at and expires_on and credits_expires_on != expires_on:
+                fields["credits_line"] = f"đã cộng {credits} lượt, dùng tới {credits_expires_at}"
+            else:
+                fields["credits_line"] = f"đã cộng {credits} lượt"
     elif template == "course_open_alert":
         fields.update(_open_alert_fields(payload))
     elif template == "course_expiring":
         fields.update(_course_expiring_fields(payload))
     return fields
+
+
+def _format_renewal_start(dt: datetime) -> tuple[str, bool]:
+    """Format a renewal term's ``starts_at`` in Vietnam time after adding 1s
+    (matching mig 518's ``23:59:59.999999`` boundary and frontend
+    ``formatRenewalStart``). Returns ``(label, is_midnight)``."""
+    shifted = (dt + timedelta(seconds=1)).astimezone(VIETNAM_TIME)
+    date_part = shifted.strftime("%d/%m/%Y")
+    if shifted.hour == 0 and shifted.minute == 0:
+        return date_part, True
+    return f"{shifted.strftime('%H:%M')}, ngày {date_part}", False
 
 
 def _fill(text: str, fields: dict, *, escape: bool) -> str:
@@ -491,7 +535,8 @@ def fetch_user(user_id: str) -> Optional[dict]:
 
 def fetch_order_state(order_id: str) -> Optional[dict]:
     res = (
-        supabase_admin.table("enrollment_orders").select("status, pay_by")
+        supabase_admin.table("enrollment_orders")
+        .select("status, pay_by, supplement_by, info_kind, admin_message, received_vnd")
         .eq("id", order_id).limit(1).execute()
     )
     rows = list(res.data or [])
@@ -591,13 +636,38 @@ def renew_open(product_slug: str) -> bool:
     return orders.product_buyable(orders.fetch_product_by_slug(slug))
 
 
+def _same_vnd(left: Any, right: Any) -> bool:
+    if left is None or right is None:
+        return left is None and right is None
+    if isinstance(left, bool) or isinstance(right, bool):
+        return False
+    try:
+        return Decimal(str(left)) == Decimal(str(right))
+    except (InvalidOperation, ValueError):
+        return False
+
+
 def still_wanted(row: dict, now: datetime) -> bool:
     payload = row.get("payload") or {}
-    if row.get("template") == "order_pay_reminder":
+    template = row.get("template")
+    if template in ("order_created", "order_pay_reminder"):
         state = fetch_order_state(str(payload.get("order_id") or ""))
         pay_by = ent.parse_ts((state or {}).get("pay_by"))
         return bool(state) and state.get("status") == "awaiting_transfer" and pay_by is not None and pay_by > now
-    if row.get("template") == "course_expiring":
+    if template == "order_needs_info":
+        state = fetch_order_state(str(payload.get("order_id") or ""))
+        if not state or state.get("status") != "needs_info":
+            return False
+        payload_deadline = ent.parse_ts(payload.get("supplement_by"))
+        order_deadline = ent.parse_ts(state.get("supplement_by"))
+        return (
+            payload_deadline is not None
+            and order_deadline == payload_deadline
+            and state.get("info_kind") == payload.get("info_kind")
+            and state.get("admin_message") == payload.get("admin_message")
+            and _same_vnd(state.get("received_vnd"), payload.get("received_vnd"))
+        )
+    if template == "course_expiring":
         return course_expiry_mail.still_wanted(payload, now)
     return True
 
