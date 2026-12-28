@@ -194,6 +194,7 @@ def _account_link() -> str:
 
 
 _OLD_ASK_LINE = "Cần hỏi: trả lời thư này."
+_ORDER_PAGE_ASK_LINE = "Cần hỏi hoặc gửi thông tin: mở trang đơn ở trên."
 
 
 def _site_contact_text(value: object) -> Optional[str]:
@@ -239,18 +240,37 @@ def _needs_info_fields(payload: dict) -> dict:
     title = payload.get("product_title") or ""
     kind = payload.get("info_kind")
     tuition, received = payload.get("tuition_vnd"), payload.get("received_vnd")
+    has_reply = bool(_reply_to())
+    has_contact = bool(_contact_line())
     if kind == "underpaid":
         info = (f"Chúng tôi chưa mở được {title} cho đơn đăng ký {code}: khoản chuyển của bạn còn thiếu tiền. "
                 "Bạn không mất khoản đã chuyển.")
+        if has_reply:
+            refund_how = "trả lời thư này để được hoàn khoản đã chuyển."
+        elif has_contact:
+            refund_how = "liên hệ qua kênh bên dưới để được hoàn khoản đã chuyển."
+        else:
+            refund_how = "mở trang đơn ở trên để xem thông tin và gửi yêu cầu hỗ trợ hoàn khoản đã chuyển."
         todo = (f"Bạn cần làm gì: chuyển thêm phần còn thiếu với cùng nội dung {code}; khoá mở khi đủ. "
-                "Không muốn chuyển thêm: trả lời thư này để được hoàn khoản đã chuyển.")
+                f"Không muốn chuyển thêm: {refund_how}")
     elif kind == "not_found":
         info = f"Chúng tôi chưa tìm thấy khoản chuyển khớp mã đơn đăng ký {code} cho {title}."
+        if has_reply:
+            send_how = "bằng cách trả lời thư này."
+        elif has_contact:
+            send_how = "qua kênh liên hệ bên dưới."
+        else:
+            send_how = "trên trang đơn ở trên."
         todo = (f"Có thể nội dung bị thiếu hoặc ghi khác {code}. Bạn không cần chuyển lại. Gửi mã đơn, số tiền, "
-                "giờ chuyển và ảnh biên lai bằng cách trả lời thư này.")
+                f"giờ chuyển và ảnh biên lai {send_how}")
     else:
         info = f"Chúng tôi cần bạn bổ sung thông tin cho đơn đăng ký {code} trước khi mở {title}."
-        todo = "Bạn cần làm gì: đọc lời nhắn dưới đây và trả lời thư này."
+        if has_reply:
+            todo = "Bạn cần làm gì: đọc lời nhắn dưới đây và trả lời thư này."
+        elif has_contact:
+            todo = "Bạn cần làm gì: đọc lời nhắn dưới đây và bổ sung qua kênh liên hệ bên dưới."
+        else:
+            todo = "Bạn cần làm gì: đọc lời nhắn dưới đây và bổ sung trên trang đơn ở trên."
     lines = []
     if tuition is not None:
         lines.append(f"Đơn cần: {vnd(tuition)}")
@@ -353,6 +373,7 @@ def template_fields(template: str, payload: dict, user: dict) -> dict:
         fields["bank_lines"] = _bank_lines()
     elif template == "order_needs_info":
         fields.update(_needs_info_fields(payload))
+        fields["ask_line"] = contact_line or (_OLD_ASK_LINE if _reply_to() else _ORDER_PAGE_ASK_LINE)
     elif template.startswith("account_"):
         fields["erase_on"] = vn_date(payload.get("erase_after")) or ""
         fields["export_expires_on"] = vn_date(payload.get("expires_at")) or ""

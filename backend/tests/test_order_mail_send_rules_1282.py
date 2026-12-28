@@ -138,3 +138,74 @@ def test_fetch_due_read_failure_raises_instead_of_partial_batch(monkeypatch, fai
 
     with pytest.raises(RuntimeError, match="outbox read failed"):
         le.fetch_due(50, NOW)
+
+
+def _configure_contact(monkeypatch, *, reply_to: str, contact_email: str) -> None:
+    monkeypatch.setattr(le.settings, "PUBLIC_SITE_URL", "https://staging.example.invalid")
+    monkeypatch.setattr(le.settings, "LEARNER_EMAIL_FROM", "no-reply@example.invalid")
+    monkeypatch.setattr(le.settings, "LEARNER_EMAIL_REPLY_TO", reply_to)
+    monkeypatch.setattr(le.settings, "SITE_CONTACT_EMAIL", contact_email)
+    monkeypatch.setattr(le.settings, "SITE_CONTACT_PHONE", "")
+    monkeypatch.setattr(le.settings, "SITE_CONTACT_ZALO", "")
+    monkeypatch.setattr(le.settings, "SITE_CONTACT_REPLY_HOURS", "8:00–21:00")
+
+
+@pytest.mark.parametrize("reply_to,contact_email", [
+    ("reply@example.invalid", "contact@example.invalid"),
+    ("reply@example.invalid", ""),
+    ("", "contact@example.invalid"),
+    ("", ""),
+])
+def test_order_pay_reminder_contact_matrix_2x2(monkeypatch, reply_to, contact_email):
+    _configure_contact(monkeypatch, reply_to=reply_to, contact_email=contact_email)
+    payload = {
+        "order_id": "11111111-2222-3333-4444-555555555555",
+        "order_code": "AVER-RM1282",
+        "product_title": "Writing 6.5",
+        "tuition_vnd": 1_500_000,
+        "pay_by": (NOW + timedelta(hours=12)).isoformat(),
+    }
+    text = le.render("order_pay_reminder", payload, {"email": "hv@example.invalid"}).text
+    if contact_email:
+        assert f"Cần hỏi về đơn này: Email: {contact_email}" in text
+        assert "trả lời thư này" not in text
+    elif reply_to:
+        assert "Cần hỏi: trả lời thư này" in text
+    else:
+        assert "trả lời thư này" not in text
+        assert "Cần hỏi" not in text
+    assert "\n\n\n" not in text
+
+
+@pytest.mark.parametrize("info_kind", ["underpaid", "not_found", "other"])
+@pytest.mark.parametrize("reply_to,contact_email", [
+    ("reply@example.invalid", "contact@example.invalid"),
+    ("reply@example.invalid", ""),
+    ("", "contact@example.invalid"),
+    ("", ""),
+])
+def test_order_needs_info_contact_matrix_2x2(monkeypatch, info_kind, reply_to, contact_email):
+    _configure_contact(monkeypatch, reply_to=reply_to, contact_email=contact_email)
+    payload = {
+        "order_id": "11111111-2222-3333-4444-555555555555",
+        "order_code": "AVER-NI1282",
+        "product_title": "Writing 6.5",
+        "info_kind": info_kind,
+        "admin_message": "Kiểm tra lại giúp nhé",
+        "supplement_by": (NOW + timedelta(hours=24)).isoformat(),
+        "tuition_vnd": 1_500_000,
+        "received_vnd": 1_200_000 if info_kind == "underpaid" else None,
+    }
+    text = le.render("order_needs_info", payload, {"email": "hv@example.invalid"}).text
+    if reply_to:
+        assert "trả lời thư này" in text
+    else:
+        assert "trả lời thư này" not in text
+        if contact_email:
+            assert f"Cần hỏi về đơn này: Email: {contact_email}" in text
+            assert "bên dưới" in text
+        else:
+            assert "Cần hỏi hoặc gửi thông tin: mở trang đơn ở trên." in text
+            assert "trang đơn ở trên" in text
+    assert "\n\n\n" not in text
+
