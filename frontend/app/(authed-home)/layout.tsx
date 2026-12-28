@@ -34,7 +34,11 @@ export default function AuthedHomeLayout({ children }: { children: ReactNode }) 
         // `DOMContentLoaded` và gọi ngay `/api/mock-exams/my-sittings` → 401 →
         // `api.js:130` đẩy sang `/login` và CẢ TRANG biến mất (cổng parity bắt
         // được ở PR #930). Logic đó đã port vào `home-behavior.tsx`.
-        <Script src="/js/speaking-debt.js" strategy="afterInteractive" />
+        <>
+          <Script src="/js/speaking-debt.js" strategy="afterInteractive" />
+          {/* `window.showToast`: Today V2 says through it why a task did not open. */}
+          <Script src="/js/toast.js" strategy="afterInteractive" />
+        </>
       }
     >
       {/* HOME-PREHYDRATE-SR-STATUS-1: after the page stylesheets, so it is never

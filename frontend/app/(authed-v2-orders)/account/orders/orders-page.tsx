@@ -25,6 +25,7 @@ import {
   switchAccountLoginHref,
   type OrderRow,
 } from '@/lib/orders-model.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import styles from './orders.module.css';
@@ -46,7 +47,7 @@ async function readPage(cursor: string | null, signal?: AbortSignal) {
   const query = new URLSearchParams({ limit: String(PAGE) });
   if (cursor) query.set('cursor', cursor);
   try {
-    const data = await getBrowserJson('/api/enrollment-orders/me', query, signal);
+    const data = await withDeadline(getBrowserJson('/api/enrollment-orders/me', query, signal));
     return normalizeOrderPage(data);
   } catch {
     return null;
@@ -120,7 +121,6 @@ export function OrdersPage() {
             action={switchCode ? (
               <Button
                 variant="secondary"
-                size="sm"
                 loading={switching}
                 loadingLabel="Đang đăng xuất…"
                 onClick={() => void onSwitchAccount(switchCode)}
@@ -215,7 +215,6 @@ function OrdersContent({
             action={(
               <Button
                 variant="secondary"
-                size="sm"
                 loading={switching}
                 loadingLabel="Đang đăng xuất…"
                 onClick={() => void onSwitchAccount(missingCode)}

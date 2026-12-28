@@ -419,7 +419,7 @@ async function launchFakeMic() {
   }
 }
 
-async function practicePage(micBrowser, { room, width = 1280, height = 900, theme = 'light' }) {
+async function practicePage(micBrowser, { room, width = 1280, height = 900, theme = 'light', part = 1 }) {
   const context = await micBrowser.newContext({ viewport: { width, height } });
   await context.addInitScript(([k, v, t]) => {
     try { localStorage.setItem(k, v); localStorage.setItem('av-theme', t); } catch (_) {}
@@ -456,7 +456,7 @@ async function practicePage(micBrowser, { room, width = 1280, height = 900, them
     }
     if (/\/sessions\/[^/?]+$/.test(url) && req.method() === 'GET') {
       return json({
-        id: PRACTICE_SESSION, part: 1, mode: 'practice', status: 'in_progress',
+        id: PRACTICE_SESSION, part, mode: 'practice', status: 'in_progress',
         questions: [{ id: PRACTICE_QUESTION, question_text: 'Describe a place you like.', order_num: 1 }], responses: [],
         // The submission controller reads the session before it uploads and
         // fails closed unless the server says a retry is safe.
@@ -469,7 +469,7 @@ async function practicePage(micBrowser, { room, width = 1280, height = 900, them
   p.on('dialog', (d) => { state.dialogs.push(`${d.type()}: ${d.message()}`); void d.dismiss(); });
   p.on('pageerror', (e) => state.errors.push(String(e)));
   await p.goto(`${BASE}/practice/session?session_id=${PRACTICE_SESSION}`, { waitUntil: 'domcontentloaded' });
-  await p.locator('#state-prep.active').waitFor({ timeout: 20000 });
+  await p.locator(part === 2 ? '#state-p2a.active' : '#state-prep.active').waitFor({ timeout: 20000 });
   // The room is a lazy chunk; until it lands the body shows without a header.
   if (room) await p.locator('[data-exam-room-speaking]').waitFor({ timeout: 10000 });
   return { p, context, state };
@@ -579,6 +579,55 @@ for (const room of [false, true]) {
   await context.close();
 }
 
+// Part 2 luyện tập, dừng dưới mức tối thiểu (D-069, SPEAKING-ROOM-P2-MINLEN-LOST-1):
+// phòng có cùng câu nhắc và hộp hỏi như trang cũ; hộp của phòng không chồng lên nó.
+async function speakPart2(p) {
+  await p.locator('#p2a-start-btn').click();
+  await p.getByRole('button', { name: /Bắt đầu nói ngay/ }).click();
+  await p.locator('#state-p2c.active').waitFor({ timeout: 15000 });
+  await p.waitForTimeout(2500);
+}
+const openBoxes = (p) => p.locator('dialog[open]').count();
+for (const room of [false, true]) {
+  const tag = `Part 2, ${room ? 'phòng (cờ bật)' : 'cờ tắt'}`;
+  const { p, context, state } = await practicePage(micBrowser, { room, part: 2 });
+  const earlyBox = p.locator('dialog.practice-p2-dialog[open]');
+  const stop = () => p.locator('#state-p2c .practice-p2c-stop').click();
+  await speakPart2(p);
+  const hint = (await p.locator('[data-p2c-min-hint]').textContent()) || '';
+  check(`${tag}: câu nhắc đếm tới mức tối thiểu`, await visible(p, '[data-p2c-min-hint]') && /Còn \d+ giây nữa là đủ\./.test(hint), hint);
+  await stop();
+  await earlyBox.waitFor({ timeout: 5000 });
+  await earlyBox.getByRole('button', { name: 'Nói tiếp' }).click();
+  check(`${tag}: "Nói tiếp" đóng hộp và vẫn đang nói`, await openBoxes(p) === 0 && await visible(p, '#state-p2c'));
+  if (room) {
+    // Hộp hỏi dừng là modal nên con trỏ không tới được thanh trên; lệnh rời bài
+    // tới từ chỗ khác (phím, mã, nút của trang) thì hộp hỏi phải tự đóng trước.
+    for (const [name, leave] of [
+      ['nút "‹ Thoát"', () => p.evaluate(() => [...document.querySelectorAll('header button')].find((b) => /Thoát/.test(b.textContent || '')).click())],
+      ['một liên kết', () => p.evaluate(() => window.PracticeApp.requestLeave('/speaking'))],
+    ]) {
+      await stop();
+      await earlyBox.waitFor({ timeout: 5000 });
+      await leave();
+      await p.getByText('Bạn có bản ghi chưa gửi').first().waitFor({ timeout: 5000 });
+      check(`${tag}: rời bài bằng ${name} khi hộp hỏi dừng đang mở chỉ còn một hộp`, await openBoxes(p) === 1 && await earlyBox.count() === 0);
+      const inBox = await p.evaluate(() => Boolean(document.activeElement?.closest('dialog[open]')));
+      check(`${tag}: con trỏ bàn phím nằm trong hộp rời bài (${name})`, inBox);
+      await p.locator('dialog[open]').getByRole('button', { name: 'Ở lại' }).click();
+      check(`${tag}: "Ở lại" (${name}) thì vẫn đang nói`, await openBoxes(p) === 0 && await visible(p, '#state-p2c'));
+    }
+  }
+  await stop();
+  await earlyBox.waitFor({ timeout: 5000 });
+  await earlyBox.getByRole('button', { name: 'Dừng và làm lại' }).click();
+  await p.locator('#state-p2a.active').waitFor({ timeout: 5000 });
+  check(`${tag}: "Dừng và làm lại" về thẻ đề, không có dòng báo quá ngắn, không gửi gì`,
+    await p.locator('[data-room-too-short]').count() === 0 && !(await visible(p, '[data-p2a-too-short-msg]')) && state.responseCount === 0);
+  check(`${tag}: không hộp thoại trình duyệt, không lỗi JS`, state.dialogs.length === 0 && state.errors.length === 0, [...state.dialogs, ...state.errors].join(' | '));
+  await context.close();
+}
+
 // Ảnh thân trang cũ trên nền paper của phòng (#2599): 390px và 1280px, sáng và tối.
 if (SHOTS) {
   for (const theme of ['light', 'dark']) {
@@ -589,6 +638,14 @@ if (SHOTS) {
       await recordFor(p, 1500);
       await p.screenshot({ path: `${SHOTS}/speaking-room-recorded-${width}-${theme}.png`, fullPage: true });
       await context.close();
+      const two = await practicePage(micBrowser, { room: true, width, height, theme, part: 2 });
+      await two.p.screenshot({ path: `${SHOTS}/speaking-room-p2-cue-${width}-${theme}.png` });
+      await speakPart2(two.p);
+      await two.p.screenshot({ path: `${SHOTS}/speaking-room-p2-speaking-${width}-${theme}.png` });
+      await two.p.locator('#state-p2c .practice-p2c-stop').click();
+      await two.p.locator('dialog.practice-p2-dialog[open]').waitFor({ timeout: 5000 });
+      await two.p.screenshot({ path: `${SHOTS}/speaking-room-p2-early-stop-${width}-${theme}.png` });
+      await two.context.close();
     }
   }
 }

@@ -110,12 +110,13 @@
 .noteKind { margin: 0 0 var(--av2-space-1); font-size: var(--av2-fs-12); font-weight: var(--av2-fw-strong); letter-spacing: 0.06em; text-transform: uppercase; }
 .noteWhy { color: var(--av2-ink); }
 .numButton {
-  min-width: var(--av2-control-sm);
-  min-height: var(--av2-control-sm);
+  min-width: var(--av2-control-md);
+  min-height: var(--av2-control-md);
   border: var(--av2-rule-w) solid var(--av2-control-border);
   border-radius: var(--av2-radius);
   background: var(--av2-tint);
   color: var(--av2-ink);
+  font: inherit;
   font-weight: var(--av2-fw-strong);
   cursor: pointer;
 }

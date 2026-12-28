@@ -103,6 +103,7 @@ def test_every_reader_of_the_questions_table_is_accounted_for():
         "services/speaking_session_links.py",  # select("session_id") để đếm câu full-test — không lấy chữ
         "services/speaking_followup.py",  # select("id, question_type") để lọc câu hỏi nối tiếp — không lấy chữ
         "routers/speaking_insights.py",  # select("id,session_id,question_text,listen_only") lọc qua redact_questions(..., reveal=should_reveal(session))
+        "services/incident_inbox.py",  # select("id, session_id") để kiểm câu đã hồi phục — không lấy chữ câu hỏi
     }
     assert hits == known, (
         f"nơi đọc mới chưa được xét: {hits - known}; "

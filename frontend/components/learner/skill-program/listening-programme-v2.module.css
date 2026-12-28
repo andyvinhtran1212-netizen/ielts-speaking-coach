@@ -1,0 +1,41 @@
+/* v2 Listening programme, lesson and drill pages (sheet ChuongTrinhKyNang).
+   Only var(--av2-*). Lists and filters come from practice-list.module.css;
+   doubled classes beat `.av2-root h2/a/p` and the old pages' global tags. */
+.block { margin: 0 0 var(--av2-space-10); }
+.blockTitle.blockTitle {
+  margin: 0 0 var(--av2-space-5);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-24);
+  font-weight: var(--av2-fw-strong);
+  line-height: 1.25;
+  letter-spacing: normal;
+  color: var(--av2-ink);
+}
+.note.note { margin: 0 0 var(--av2-space-6); max-width: 66ch; color: var(--av2-ink); }
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+  gap: var(--av2-space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.card.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-2);
+  height: 100%;
+  box-sizing: border-box;
+  padding: var(--av2-space-6) var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  text-decoration: none;
+}
+.card.card:hover { background: var(--av2-tint); }
+.cardTitle { font-family: var(--av2-font-serif); font-size: var(--av2-fs-18); font-weight: var(--av2-fw-strong); line-height: 1.3; }
+.cardMeta { font-size: var(--av2-fs-14); line-height: var(--av2-lh-body); color: var(--av2-muted); }
+
+.goals.goals { margin: 0; padding: 0 0 0 var(--av2-space-8); max-width: 66ch; color: var(--av2-ink); line-height: var(--av2-lh-body); list-style: disc; }

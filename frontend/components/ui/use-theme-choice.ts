@@ -42,6 +42,15 @@ function notify(): void {
   for (const listener of listeners) listener();
 }
 
+/**
+ * For a page the browser kept for Back: it heard no choice made while it was
+ * away, so it puts the stored one on again.
+ */
+export function reapplyThemeChoice(): void {
+  applyCurrent();
+  notify();
+}
+
 // Window listeners shared by every instance in the tab: attached by the first
 // subscriber, removed when the last one leaves, whichever instance that is.
 let detachShared: (() => void) | null = null;

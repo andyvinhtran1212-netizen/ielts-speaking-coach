@@ -61,7 +61,7 @@ export const HELP_GROUPS = Object.freeze([
       {
         id: 'doi-khoa',
         q: 'Muốn đổi sang khoá khác thì làm thế nào?',
-        a: 'Hệ thống không đổi khoá trực tiếp. Trong 7 ngày kể từ khi đơn được xác nhận và khi bạn chưa nộp bài chấm AI nào, bạn có thể xin hoàn tiền theo Điều 4.1 rồi mua khoá khác. Lượt của khoá cũ không chuyển sang khoá mới.',
+        a: 'Hệ thống không đổi khoá trực tiếp. Khi còn đủ điều kiện hoàn tiền ở Điều 4.1, bạn có thể xin hoàn tiền rồi mua khoá khác. Lượt của khoá cũ không chuyển sang khoá mới.',
         link: 'Điều khoản hoàn tiền',
         href: '/terms#hoan-tien',
       },
@@ -69,6 +69,13 @@ export const HELP_GROUPS = Object.freeze([
         id: 'chuyen-nhuong',
         q: 'Cho người khác dùng khoá của tôi được không?',
         a: 'Khoá và tài khoản dành cho một người, không chuyển nhượng cho người khác.',
+      },
+      {
+        id: 'hoan-tien',
+        q: 'Hoàn tiền thế nào?',
+        a: 'Trong 7 ngày kể từ ngày đơn được xác nhận, nếu bạn chưa nộp bài Writing hoặc Speaking nào để AI chấm kể từ ngày đó, bạn được hoàn 100% số tiền chúng tôi đã nhận cho đơn. Nếu bạn đăng ký lại khi khoá cũ còn hạn, 7 ngày và điều kiện chưa nộp bài được tính từ ngày kỳ mới bắt đầu. Khoá của lớp offline và khoá mở bằng mã kích hoạt do admin cấp không thuộc chính sách này. Gửi yêu cầu qua trang Liên hệ, ghi mã đơn (AVER-…); đừng gửi số tài khoản trong yêu cầu đầu tiên. Chi tiết xem Điều khoản, mục Hoàn tiền.',
+        link: 'Đọc mục Hoàn tiền',
+        href: '/terms#hoan-tien',
       },
       {
         id: 'mua-cho-nguoi-khac',

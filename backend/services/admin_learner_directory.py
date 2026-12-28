@@ -54,6 +54,10 @@ class Person:
         return f"u-{self.user['id']}" if self.user else f"s-{self.student['id']}"
 
     @property
+    def user_id(self) -> Optional[str]:
+        return str(self.user["id"]) if self.user else None
+
+    @property
     def student_id(self) -> Optional[str]:
         return str(self.student["id"]) if self.student else None
 
@@ -66,7 +70,7 @@ class Person:
 
     def attention_input(self) -> dict[str, Any]:
         return {"key": self.ref, "student_id": self.student_id,
-                "user_id": str(self.user["id"]) if self.user else None,
+                "user_id": self.user_id,
                 "has_account": self.user is not None,
                 "last_active_at": (self.user or {}).get("last_seen_at"),
                 "account_created_at": (self.user or {}).get("created_at")}

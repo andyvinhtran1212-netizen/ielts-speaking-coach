@@ -1,0 +1,69 @@
+/* `/result` v2 (sheet PhieuKetQua, section 1): what the shared result sheets
+   do not have, i.e. answers that open and close, weak words and the message
+   strip. Tokens only. */
+
+.answers { display: grid; }
+
+.answer { display: grid; gap: var(--av2-space-6); padding: var(--av2-space-7) 0; border-bottom: var(--av2-rule-w) solid var(--av2-rule); min-width: 0; }
+.answer:first-child { padding-top: 0; }
+
+.answers .question { margin: 0; font: inherit; }
+
+.toggle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--av2-space-2) var(--av2-space-7);
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.toggle:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
+.questionText { font-family: var(--av2-font-serif); font-size: var(--av2-fs-18); font-weight: var(--av2-fw-strong); line-height: 1.35; overflow-wrap: anywhere; }
+.toggleWord { font-size: var(--av2-fs-14); color: var(--av2-link); text-decoration: underline; text-underline-offset: 2px; }
+.summary { grid-column: 1 / -1; font-size: var(--av2-fs-14); color: var(--av2-muted); }
+
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--av2-space-4) var(--av2-space-6); }
+
+/* A lesson title is a link on a line of its own. */
+.lessonLink { display: inline-flex; align-items: center; justify-self: start; min-height: var(--av2-control-md); }
+
+.body { display: grid; gap: var(--av2-space-8); min-width: 0; }
+.body[hidden] { display: none; }
+
+.part { display: grid; gap: var(--av2-space-4); min-width: 0; overflow-wrap: anywhere; }
+
+.english { max-width: 70ch; font-family: var(--av2-font-serif); font-size: var(--av2-fs-18); line-height: 1.6; overflow-wrap: anywhere; white-space: pre-line; }
+.current { background: var(--av2-tint); }
+.wrong { color: var(--av2-muted); text-decoration: line-through; }
+
+.pairs { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--av2-space-6); }
+.pair { display: grid; gap: var(--av2-space-2); padding-left: var(--av2-space-6); border-left: 2px solid var(--av2-rule); }
+
+.word { display: grid; gap: var(--av2-space-4); padding: var(--av2-space-5) 0; border-bottom: var(--av2-rule-w) solid var(--av2-rule); }
+.word:last-child { padding-bottom: 0; border-bottom: 0; }
+.word summary { min-height: 44px; display: flex; flex-wrap: wrap; align-items: center; gap: var(--av2-space-2) var(--av2-space-6); cursor: pointer; }
+.word summary::before { content: '+'; width: 1ch; color: var(--av2-muted); }
+.word details[open] > summary::before { content: '−'; }
+.word summary:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
+.phonemes { list-style: none; margin: 0; padding: var(--av2-space-4) 0 0 var(--av2-space-7); display: grid; gap: var(--av2-space-6); }
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--av2-space-11) * 2);
+  transform: translateX(-50%);
+  z-index: var(--av2-z-toast);
+  width: max-content;
+  max-width: min(90vw, 60ch);
+  padding: var(--av2-space-6) var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-ink);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+}

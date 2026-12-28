@@ -245,3 +245,26 @@ describe('AnnotationLayer', () => {
     expect(screen.queryByRole('toolbar')).toBeNull();
   });
 });
+
+describe('EXAM-ROOM-SPLIT-SCROLL-1: tools inside a scrolling column', () => {
+  const box = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 100, width: 100, height: bottom - top, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+
+  it.each([
+    ['first visible line', 110, true],
+    ['a line with room above it', 260, false],
+  ])('%s: the tools go below the selection only when the column would cut them off', (_name, lineTop, below) => {
+    const { container } = render(
+      <div data-testid="column" style={{ overflowY: 'auto' }}>
+        <AnnotationLayer surface="reading" ownerKey="user-1" attemptKey="att-1"><p>{TEXT}</p></AnnotationLayer>
+      </div>,
+    );
+    vi.spyOn(screen.getByTestId('column'), 'getBoundingClientRect').mockReturnValue(box(100, 700));
+    vi.spyOn(container.querySelector('p')!.parentElement!.parentElement!, 'getBoundingClientRect').mockReturnValue(box(-400, 2000));
+    const original = Range.prototype.getBoundingClientRect;
+    Range.prototype.getBoundingClientRect = () => box(lineTop, lineTop + 20);
+    try { selectText(container, 4, 9); } finally { Range.prototype.getBoundingClientRect = original; }
+    const tools = screen.getByRole('toolbar');
+    expect(tools.hasAttribute('data-below')).toBe(below);
+    expect(tools.style.top).toBe(`${(below ? lineTop + 20 : lineTop) + 400}px`);
+  });
+});
