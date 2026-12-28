@@ -69,7 +69,8 @@ function otherTab() {
   const guard = createTabGuard({ surface: 'listening', attemptKey: 'attempt-a', flush: async () => ({ secured: true }), reloadFromServer: async () => {},
     locks: locks as any, channelFactory: (name) => new FakeChannel(name) as any, storage: null, tabId: 'tab-b' });
   guard.start();
-  return { guard, take: async ({ lease = true } = {}) => { await act(async () => { guard.requestTakeover(); await vi.advanceTimersByTimeAsync(100); }); if (lease && guard.state === 'writer') takeLease(); return guard.state; } };
+  // The notice with "Use this tab" shows once the first check has asked three times (300 ms).
+  return { guard, take: async ({ lease = true } = {}) => { if (guard.state === 'pending') await later(300); expect(guard.state).toMatch(/^(read-only|stuck)$/); await act(async () => { guard.requestTakeover(); await vi.advanceTimersByTimeAsync(100); }); if (lease && guard.state === 'writer') takeLease(); return guard.state; } };
 }
 async function open() {
   window.history.replaceState(null, '', '/listening/test/session?id=paper-a');

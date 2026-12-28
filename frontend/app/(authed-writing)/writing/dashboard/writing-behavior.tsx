@@ -1743,7 +1743,8 @@ function buildAssignmentCardHtml(a: any): string {
 
   const deadlineLine = buildAssignmentDeadlineHtml(a.deadline);
 
-  const startLabel = a.has_draft ? 'Tiếp tục làm bài' : 'Làm bài';
+  // `null`: the draft read failed, so do not imply that no draft exists.
+  const startLabel = a.has_draft === null ? 'Mở bài' : a.has_draft ? 'Tiếp tục làm bài' : 'Làm bài';
 
   return (
     '<div class="assignment-card" data-assignment-id="' + escapeHtml(a.id) + '"' +
@@ -2522,12 +2523,12 @@ function openScratchpadComposer(ms: ModalState) {
   const titleEl = $('modal-title');
   if (titleEl) titleEl.textContent = 'Trình soạn bài viết';
   const metaEl = $('modal-prompt-meta');
-  if (metaEl) metaEl.textContent = 'Tự viết tự do · CHỜ G08';
+  if (metaEl) metaEl.textContent = 'Tự viết tự do';
   const promptTitleEl = $('modal-prompt-title');
   if (promptTitleEl) promptTitleEl.textContent = 'Trình soạn mở trống (chưa điền sẵn đề)';
   const promptTextEl = $('modal-prompt-text');
   if (promptTextEl) {
-    promptTextEl.textContent = 'Trình soạn chưa tự điền đề từ Thư viện bài mẫu (CHỜ G08). Bạn có thể tự luyện viết nháp ở đây hoặc đóng hộp này để chọn đề trong Bài giao / Kho đề.';
+    promptTextEl.textContent = 'Đề của bài mẫu chưa được điền sẵn. Bạn viết nháp ở đây, hoặc đóng hộp này rồi chọn đề trong Bài giao hay Kho đề nếu muốn bài được chấm.';
   }
 
   const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
@@ -2555,7 +2556,7 @@ function openScratchpadComposer(ms: ModalState) {
   updateModalWordCount();
   showModalNotice(
     'warning',
-    'Chế độ nháp tự do (CHỜ G08): đề từ Thư viện chưa được chọn sẵn và bản nháp chỉ lưu trên trình duyệt này.',
+    'Đây là bản nháp tự do: không được chấm và chỉ lưu trên trình duyệt này.',
   );
   textarea?.focus();
 }
@@ -3358,7 +3359,7 @@ async function prepareWritingPreview(permissions: Promise<any>, isCurrent: () =>
   try {
     const perms = await permissions;
     if (perms && isCurrent()) {
-      $('writing-preview-banner')?.classList.toggle('hidden', perms.writing === true);
+      $('writing-preview-banner')?.classList.toggle('hidden', perms.writing === true || perms.permissions_unavailable === true);
     }
   } catch {
     // Preserve the existing permission-failure behavior; the post-render gate
@@ -3374,6 +3375,7 @@ async function applyWritingPermissionGating(apiOrPromise: any, isCurrent: () => 
       ? apiOrPromise
       : apiOrPromise.get('/api/student/permissions'));
     if (!perms || !isCurrent()) return false;
+    const permsUnavailable = perms.permissions_unavailable === true;
     const permitted = perms.writing === true;
     const assignmentButtons = document.querySelectorAll<HTMLButtonElement>('.btn-start-assignment');
     const modalSubmit = $('modal-btn-submit') as HTMLButtonElement | null;
@@ -3388,6 +3390,19 @@ async function applyWritingPermissionGating(apiOrPromise: any, isCurrent: () => 
         modalSubmit.disabled = false;
         modalSubmit.classList.remove('opacity-50', 'cursor-not-allowed');
         modalSubmit.title = '';
+      }
+    } else if (permsUnavailable) {
+      const msg = 'Chưa đọc được quyền của bạn. Tải lại trang để thử lại.';
+      assignmentButtons.forEach((btn) => {
+        btn.disabled = true;
+        btn.classList.add('opacity-50', 'cursor-not-allowed');
+        btn.title = msg;
+        btn.textContent = msg;
+      });
+      if (modalSubmit) {
+        modalSubmit.disabled = true;
+        modalSubmit.classList.add('opacity-50', 'cursor-not-allowed');
+        modalSubmit.title = msg;
       }
     } else {
       assignmentButtons.forEach((btn) => {

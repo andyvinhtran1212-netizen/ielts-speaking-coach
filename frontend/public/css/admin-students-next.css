@@ -73,8 +73,6 @@
 .asd-goal { min-width: 120px; display: flex; flex-direction: column; gap: 3px; }
 .asd-goal strong { font-family: var(--av-font-mono); font-size: var(--av-fs-sm); }
 .asd-goal span { color: var(--av-text-secondary); font-size: var(--av-fs-xs); }
-.asd-form__row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--av-space-3); }
-.asd-check-field { display: flex; align-items: center; gap: var(--av-space-2); color: var(--av-text-primary); font-size: var(--av-fs-sm); }
 .asd-loading { min-height: 160px; color: var(--av-text-secondary); display: flex; align-items: center; justify-content: center; gap: var(--av-space-3); }
 .asd-profile { display: flex; flex-direction: column; gap: var(--av-space-6); }
 .asd-profile h3, .asd-note h3 { margin: 0 0 var(--av-space-2); color: var(--av-text-primary); font-size: var(--av-fs-sm); }
@@ -98,7 +96,6 @@
   .asd-toolbar .acd-field, .asd-toolbar .acd-field + .acd-field { width: 100%; }
   .asd-stats { grid-template-columns: 1fr 1fr; }
   .asd-profile__columns { grid-template-columns: 1fr; }
-  .asd-form__row { grid-template-columns: 1fr; }
   .asd-bulk select { width: 100%; }
   .asd-table { min-width: 0; }
   .asd-table thead { position: absolute; inline-size: 1px; block-size: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

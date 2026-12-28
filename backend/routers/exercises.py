@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from supabase import create_client
 
 from config import settings
-from database import supabase_admin
+from database import supabase_admin, user_client_options
 from routers.admin import require_admin
 from routers.auth import get_supabase_user
 from services.analytics import fire_event
@@ -66,7 +66,7 @@ def _user_sb(token: str):
     Same pattern as routers/vocabulary_bank._user_sb — service-role MUST NOT
     be used on user-facing exercise routes.
     """
-    client = create_client(settings.SUPABASE_URL, settings.SUPABASE_ANON_KEY)
+    client = create_client(settings.SUPABASE_URL, settings.SUPABASE_ANON_KEY, options=user_client_options())
     client.postgrest.auth(token)
     return client
 

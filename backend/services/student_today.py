@@ -675,7 +675,7 @@ def _fetch_writing_results(
     def _run(extra: str, flt) -> list:
         query = apply_committed_essay_filter(
             sb.table("writing_essays")
-            .select(f"id, task_type, delivered_at{extra}")
+            .select(f"id, task_type, delivered_at, is_flagged{extra}")
             .in_("student_id", student_ids)
             .eq("status", "delivered")
             .is_("deleted_at", "null")  # soft-deleted: its result page is a 404
@@ -690,7 +690,8 @@ def _fetch_writing_results(
     out: List[Tuple[datetime, str, Dict[str, Any]]] = []
     for e in filter_committed_essays(run_committed_essay_filtered(_run)):
         ts = _parse_ts(e.get("delivered_at"))
-        if ts is None:
+        # A flagged hand-in is stored `delivered` but nobody graded it.
+        if ts is None or e.get("is_flagged"):
             continue
         key = f"writing:{e['id']}"
         out.append((ts, key, {
@@ -784,7 +785,18 @@ def build_new_results(sb, user_id: str, now: datetime) -> Dict[str, Any]:
     ] + [
         {**c[2], "seen": True} for c in seen_shown
     ]
+    if items and _results_window_closed(user_id, now):
+        return {"new_results": [], "new_results_cursor": None}
     return {"new_results": items, "new_results_cursor": cursor}
+
+
+def _results_window_closed(user_id: str, now: datetime) -> bool:
+    """True once the learner's graded work is closed to them (FR-048): the
+    result page answers 410 then, so no link may lead there. A window that
+    cannot be read keeps the results (``content_window`` degrades to open)."""
+    from services import retention_policy
+
+    return retention_policy.window_closed(retention_policy.content_window(user_id, now), now)
 
 
 def validate_seen(seen_until: datetime, seen_key: str, now: datetime) -> Optional[str]:

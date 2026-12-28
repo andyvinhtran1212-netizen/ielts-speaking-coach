@@ -23,6 +23,8 @@ export type StaffNavItem = {
   available?: boolean;
   /** Items waiting (the real queue count). 0, null or absent → no number. */
   count?: number | null;
+  /** True when `count` is a lower bound (e.g. rendered as "3+"). */
+  countAtLeast?: boolean;
   /** Icon of a flat entry in the icon-only rail; grouped entries use the group's. */
   icon?: IconName;
 };
@@ -142,6 +144,11 @@ export function currentStaffHref(nav: readonly StaffNavGroup[], pathname: string
 /** Sum of the items' counts: what a folded group and its rail icon show. */
 export function groupCount(group: StaffNavGroup): number {
   return group.items.reduce((n, item) => n + (isAvailable(item) && item.count && item.count > 0 ? item.count : 0), 0);
+}
+
+/** True when any counted item in the group is a lower bound. */
+export function groupCountAtLeast(group: StaffNavGroup): boolean {
+  return group.items.some((item) => isAvailable(item) && item.count && item.count > 0 && item.countAtLeast === true);
 }
 
 /** Path plus query, without hash or trailing slash: `/admin/reports/?tab=a#x` → `/admin/reports?tab=a`. */

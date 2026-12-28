@@ -183,6 +183,7 @@ def test_undelivered_mock_writing_task_states_agrees_with_min_word_gate_on_stale
     }
     assert states["task1"] == {
         "task": "task1",
+        "label": "Task 1",
         "state": "too_short",
         "word_count": 149,
         "min_words": 150,
@@ -191,6 +192,7 @@ def test_undelivered_mock_writing_task_states_agrees_with_min_word_gate_on_stale
     # Already-delivered historical tasks keep their stored word_count untouched.
     assert states["task2"] == {
         "task": "task2",
+        "label": "Task 2",
         "state": "delivered",
         "word_count": 250,
         "min_words": 250,
