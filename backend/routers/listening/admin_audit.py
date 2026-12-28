@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import asyncio
 import re
+import threading
 import time
+import weakref
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 from fastapi import (
@@ -32,6 +34,20 @@ from ._common import (
 
 
 # ── Content audit (verify + fix in place, no re-import) ──────────────────────
+
+_ASSEMBLY_LOCK = threading.Lock()
+
+# Reading a test's audio columns, storing the file and writing those columns
+# must not interleave with another change to the same test's audio.
+_test_audio_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+
+
+def _test_audio_lock(test_id: str) -> asyncio.Lock:
+    lock = _test_audio_locks.get(test_id)
+    if lock is None:
+        lock = _test_audio_locks[test_id] = asyncio.Lock()
+    return lock
+
 
 def _fetch_test_audit_rows(test_id: str) -> tuple[dict, list[dict], list[dict]]:
     """Fetch a test + its content + exercises (FULL payload incl. answers — admin
@@ -758,27 +774,31 @@ async def admin_upload_test_full_audio(
         audio, listening_audio.FULL_AUDIO_MAX_BYTES,
         lambda _size: upload_error("listening-audio", 413, max_bytes=listening_audio.FULL_AUDIO_MAX_BYTES))
 
-    result = listening_audio.validate_full_audio(data)
+    result = await asyncio.to_thread(listening_audio.validate_full_audio, data)
     if result["errors"]:
         raise HTTPException(422, "; ".join(result["errors"]))
 
-    storage_path = f"tests/{test_id}/full.mp3"
-    await asyncio.to_thread(lambda: _upload_audio_to_bucket(storage_path, data))
+    async with _test_audio_lock(test_id):
+        # The row read before the check may be stale: other requests run meanwhile.
+        test = await asyncio.to_thread(lambda: _fetch_test_or_404(test_id))
 
-    update: dict = {
-        "full_audio_storage_path":     storage_path,
-        "full_audio_duration_seconds": result["duration_seconds"],
-        "full_audio_size_bytes":       result["size_bytes"],
-    }
-    if not test.get("audio_assembly_mode"):
-        update["audio_assembly_mode"] = "full_premixed"
+        storage_path = f"tests/{test_id}/full.mp3"
+        await asyncio.to_thread(lambda: _upload_audio_to_bucket(storage_path, data))
 
-    (
-        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
-        .update(update)
-        .eq("id", test_id)
-        .execute())
-    )
+        update: dict = {
+            "full_audio_storage_path":     storage_path,
+            "full_audio_duration_seconds": result["duration_seconds"],
+            "full_audio_size_bytes":       result["size_bytes"],
+        }
+        if not test.get("audio_assembly_mode"):
+            update["audio_assembly_mode"] = "full_premixed"
+
+        (
+            await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
+            .update(update)
+            .eq("id", test_id)
+            .execute())
+        )
 
     signed = None
     try:
@@ -830,58 +850,62 @@ async def admin_upload_test_section_audio(
         audio, listening_audio.SECTION_AUDIO_MAX_BYTES,
         lambda _size: upload_error("listening-audio", 413, max_bytes=listening_audio.SECTION_AUDIO_MAX_BYTES))
 
-    result = listening_audio.validate_section_audio(data)
+    result = await asyncio.to_thread(listening_audio.validate_section_audio, data)
     if result["errors"]:
         raise HTTPException(422, "; ".join(result["errors"]))
 
-    # Locate the section content row.
-    sec_res = (
-        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
-        .select("id")
-        .eq("test_id", test_id)
-        .eq("section_num", section_num)
-        .limit(1)
-        .execute())
-    )
-    if not sec_res.data:
-        raise HTTPException(
-            404,
-            f"Section {section_num} row missing — test này chưa có content row "
-            f"cho section đó. Import lại đề (import-fulltest) trước khi upload.",
-        )
-    content_id = sec_res.data[0]["id"]
+    async with _test_audio_lock(test_id):
+        # The row read before the check may be stale: other requests run meanwhile.
+        test = await asyncio.to_thread(lambda: _fetch_test_or_404(test_id))
 
-    storage_path = f"tests/{test_id}/section-{section_num}.mp3"
-    await asyncio.to_thread(lambda: _upload_audio_to_bucket(storage_path, data))
-
-    (
-        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
-        .update({
-            "audio_storage_path":     storage_path,
-            "audio_duration_seconds": result["duration_seconds"],
-            "audio_size_bytes":       result["size_bytes"],
-        })
-        .eq("id", content_id)
-        .execute())
-    )
-
-    tests_update: dict = {}
-    if not test.get("audio_assembly_mode"):
-        tests_update["audio_assembly_mode"] = "parts_only"
-    # Any section change invalidates the cached assembled audio. We
-    # don't delete the file (preserve history) but null the path so the
-    # assemble endpoint re-renders on next click.
-    if test.get("assembled_audio_storage_path"):
-        tests_update["assembled_audio_storage_path"] = None
-        tests_update["assembled_audio_generated_at"] = None
-
-    if tests_update:
-        (
-            await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
-            .update(tests_update)
-            .eq("id", test_id)
+        # Locate the section content row.
+        sec_res = (
+            await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
+            .select("id")
+            .eq("test_id", test_id)
+            .eq("section_num", section_num)
+            .limit(1)
             .execute())
         )
+        if not sec_res.data:
+            raise HTTPException(
+                404,
+                f"Section {section_num} row missing — test này chưa có content row "
+                f"cho section đó. Import lại đề (import-fulltest) trước khi upload.",
+            )
+        content_id = sec_res.data[0]["id"]
+
+        storage_path = f"tests/{test_id}/section-{section_num}.mp3"
+        await asyncio.to_thread(lambda: _upload_audio_to_bucket(storage_path, data))
+
+        (
+            await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
+            .update({
+                "audio_storage_path":     storage_path,
+                "audio_duration_seconds": result["duration_seconds"],
+                "audio_size_bytes":       result["size_bytes"],
+            })
+            .eq("id", content_id)
+            .execute())
+        )
+
+        tests_update: dict = {}
+        if not test.get("audio_assembly_mode"):
+            tests_update["audio_assembly_mode"] = "parts_only"
+        # Any section change invalidates the cached assembled audio. We
+        # don't delete the file (preserve history) but null the path so the
+        # assemble endpoint re-renders on next click.
+        if test.get("assembled_audio_storage_path"):
+            tests_update["assembled_audio_storage_path"] = None
+            tests_update["assembled_audio_generated_at"] = None
+
+        if tests_update:
+            (
+                await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
+                .update(tests_update)
+                .eq("id", test_id)
+                .execute())
+            )
 
     return {
         "content_id":             content_id,
@@ -954,6 +978,8 @@ async def admin_assemble_test_audio(
         except Exception:                                                   # pragma: no cover
             pass
 
+    start_updated_at = {r["id"]: r.get("updated_at") for r in rows}
+
     # Download the 4 section audios from storage.
     section_audios: list[bytes] = []
     narrator_intros: list[Any] = []
@@ -976,35 +1002,69 @@ async def admin_assemble_test_audio(
     voice_id = (body.narrator_voice_id or listening_audio.DEFAULT_NARRATOR_VOICE).strip()
     model    = (body.narrator_model or listening_audio.DEFAULT_NARRATOR_MODEL).strip()
 
+    def _run_assembly_locked():
+        if not _ASSEMBLY_LOCK.acquire(blocking=False):
+            return ("busy", None)
+        try:
+            return ("ok", listening_audio.assemble_test_audio(
+                section_audios, narrator_intros,
+                narrator_voice_id=voice_id, narrator_model=model,
+            ))
+        finally:
+            _ASSEMBLY_LOCK.release()
+
     try:
-        assembly = listening_audio.assemble_test_audio(
-            section_audios, narrator_intros,
-            narrator_voice_id=voice_id, narrator_model=model,
-        )
-    except Exception as exc:
+        status, assembly = await asyncio.to_thread(_run_assembly_locked)
+    except Exception:
         logger.exception("Assembly failed for test %s", test_id)
         raise HTTPException(
             500,
             "Assembly thất bại. Kiểm tra ffmpeg + ElevenLabs quota.",
         ) from None
+    if status == "busy":
+        raise HTTPException(
+            409,
+            "Đang ghép một đề, thử lại sau vài phút.",
+        )
 
-    storage_path = f"tests/{test_id}/assembled.mp3"
-    await asyncio.to_thread(lambda: _upload_audio_to_bucket(storage_path, assembly.mp3_bytes))
+    async with _test_audio_lock(test_id):
+        # Re-read under the lock: until the last write no other request can replace a
+        # part or switch the mode.
+        latest_res = await asyncio.to_thread(lambda: (
+            supabase_admin.table("listening_content")
+            .select("id,updated_at")
+            .eq("test_id", test_id)
+            .execute()
+        ))
+        if {r["id"]: r.get("updated_at") for r in (latest_res.data or [])} != start_updated_at:
+            raise HTTPException(
+                409,
+                "Có phần vừa được thay, bấm ghép lại.",
+            )
+        current = await asyncio.to_thread(lambda: _fetch_test_or_404(test_id))
+        if current.get("audio_assembly_mode") != test.get("audio_assembly_mode"):
+            raise HTTPException(
+                409,
+                "Kiểu âm thanh của đề vừa được đổi, bấm ghép lại nếu vẫn cần.",
+            )
 
-    from datetime import datetime, timezone
-    now_iso = datetime.now(timezone.utc).isoformat()
+        storage_path = f"tests/{test_id}/assembled.mp3"
+        await asyncio.to_thread(lambda: _upload_audio_to_bucket(storage_path, assembly.mp3_bytes))
 
-    (
-        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
-        .update({
-            "assembled_audio_storage_path": storage_path,
-            "assembled_audio_generated_at": now_iso,
-            "cue_points":                   assembly.cue_points,
-            "audio_assembly_mode":          "parts_auto_assembled",
-        })
-        .eq("id", test_id)
-        .execute())
-    )
+        from datetime import datetime, timezone
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        (
+            await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
+            .update({
+                "assembled_audio_storage_path": storage_path,
+                "assembled_audio_generated_at": now_iso,
+                "cue_points":                   assembly.cue_points,
+                "audio_assembly_mode":          "parts_auto_assembled",
+            })
+            .eq("id", test_id)
+            .execute())
+        )
 
     return {
         "assembled_audio_storage_path": storage_path,
@@ -1039,14 +1099,16 @@ async def admin_patch_test_audio_mode(
             422, f"mode must be one of {sorted(_AUDIO_ASSEMBLY_MODES)}",
         )
 
-    await asyncio.to_thread(lambda: _fetch_test_or_404(test_id))
+    async with _test_audio_lock(test_id):
+        await asyncio.to_thread(lambda: _fetch_test_or_404(test_id))
 
-    (
-        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
-        .update({"audio_assembly_mode": mode})
-        .eq("id", test_id)
-        .execute())
-    )
+        (
+            await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
+            .update({"audio_assembly_mode": mode})
+            .eq("id", test_id)
+            .execute())
+        )
+
     return {"id": test_id, "audio_assembly_mode": mode}
 
 
