@@ -674,7 +674,7 @@ def _bind_session_to_mock_if_requested(
 def _create_session_preflight_sync(
     user_id: str,
     body: CreateSessionBody,
-) -> tuple[str | None, dict | None]:
+) -> tuple[str | None, dict | None, bool, str | None, str]:
     """Block 1 of create_session: active/class/permission checks and replay lookup."""
     _require_active(user_id)
 
@@ -712,8 +712,7 @@ def _create_session_preflight_sync(
         from services import mock_exam_service
 
         try:
-            mock_prep = await asyncio.to_thread(
-                _prepare_mock_speaking_create_sync,
+            mock_prep = _prepare_mock_speaking_create_sync(
                 user_id,
                 body.sitting_id,
                 body.part,
@@ -736,9 +735,7 @@ def _create_session_preflight_sync(
         if mock_prep["server_topic"]:
             effective_topic = mock_prep["server_topic"]
         if mock_prep["active_part1"]:
-            active_p1 = mock_prep["active_part1"]
-            bind_owned_attempt(active_p1)
-            return _session_create_payload(active_p1)
+            return None, mock_prep["active_part1"], entitled_by_mock, None, effective_topic
         mock_session_id = mock_prep["mock_session_id"]
 
     if not entitled_by_assignment and not entitled_by_mock:
@@ -753,14 +750,15 @@ def _create_session_preflight_sync(
         _bind_session_to_mock_if_requested(
             replay_session["id"], user_id, body.sitting_id,
         )
-        return full_test_attempt_id, replay_session
-    return full_test_attempt_id, None
+        return full_test_attempt_id, replay_session, entitled_by_mock, mock_session_id, effective_topic
+    return full_test_attempt_id, None, entitled_by_mock, mock_session_id, effective_topic
 
 
 def _create_session_quota_sync(
     auth_user: dict,
     authorization: str | None,
     user_id: str,
+    entitled_by_mock: bool = False,
 ) -> bool:
     """Block 2 of create_session: soft admin check and per-code lifetime quota."""
     # Admin bypass — admins không bị giới hạn quota. Soft check through the
@@ -984,7 +982,7 @@ async def create_session(
             detail="client_session_id chỉ dùng cho phiên luyện không gắn bài lớp/kỳ thi",
         )
 
-    full_test_attempt_id, replay_session = await run_in_threadpool(
+    full_test_attempt_id, replay_session, entitled_by_mock, mock_session_id, effective_topic = await run_in_threadpool(
         _create_session_preflight_sync, user_id, body,
     )
     if replay_session:
@@ -1004,7 +1002,7 @@ async def create_session(
         )
 
     is_admin = await run_in_threadpool(
-        _create_session_quota_sync, auth_user, authorization, user_id,
+        _create_session_quota_sync, auth_user, authorization, user_id, entitled_by_mock,
     )
 
     # Vietnam study-day start (00:00 Asia/Ho_Chi_Minh in UTC). Computed here
