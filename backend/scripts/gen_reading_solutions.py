@@ -16,7 +16,7 @@ spot-checks the drafts (esp. any the verify pass flagged) and merges the good
 ones into the test markdown.
 
     export GEMINI_API_KEY=...
-    python -m scripts.gen_reading_solutions content/reading/l3-academic-reading-test-1.md \
+    python -m scripts.gen_reading_solutions <private repo>/backend/content/reading/<test>.md \
         --out drafts/l3-t1-solutions.yaml [--limit 5] [--all]
 
 Requires GEMINI_API_KEY. Costs money (2 LLM calls per question). Run offline

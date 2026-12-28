@@ -89,3 +89,31 @@ it('a session that cannot be read, but is still on the device, keeps the drafts'
   expect(screen.getByText('signed-out:')).toBeTruthy();
   expect(drafts()).toHaveLength(1);
 });
+
+// Mục 612 (D-724): the writing itself is kept in localStorage.
+const keep = (account: string) => localStorage.setItem(`av-grammar-lesson-draft:${account}:item-1:w1`, JSON.stringify({ text: 'Private', at: Date.now() }));
+const kept = () => Object.keys(localStorage).filter((key) => key.startsWith('av-grammar-lesson-draft:')).sort();
+
+it('another account signing in removes the writing of everyone else and keeps its own', async () => {
+  mount();
+  await screen.findByText('signed-in:A');
+  keep('A'); keep('AB'); keep('B');
+  act(() => notify('SIGNED_IN', session('B')));
+  await screen.findByText('signed-in:B');
+  expect(kept()).toEqual(['av-grammar-lesson-draft:B:item-1:w1']);
+});
+
+it('a session that merely ends keeps the writing for its owner; signOut() removes it', async () => {
+  mount();
+  await screen.findByText('signed-in:A');
+  keep('A');
+  localStorage.removeItem(SESSION_KEY);
+  act(() => notify('SIGNED_OUT', null));
+  await screen.findByText('signed-out:');
+  expect(kept()).toHaveLength(1);
+  act(() => notify('SIGNED_IN', session('A')));
+  await screen.findByText('signed-in:A');
+  expect(kept()).toHaveLength(1);
+  await act(async () => { await signOut(); });
+  expect(kept()).toEqual([]);
+});

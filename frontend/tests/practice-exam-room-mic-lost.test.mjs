@@ -42,7 +42,7 @@ function sandbox({ on = true, state = 'prep', sub = 'recording', recorderState =
     var _roomDialogKind = null, _roomLeaveHref = '', _roomLeaving = false, _roomConfirmed = false, _ROOM_LEAVE_RESET_MS = 4000;
     var _playerGeneration = 1, _playerActive = true, _analyser = null, _recorder = null, _stream = null;
     var _currentState = ${JSON.stringify(state)}, _recSubState = ${JSON.stringify(sub)};
-    var _timerId = 'elapsed', _p2SpeakTimerId = 'p2';
+    var _timerId = 'elapsed', _p2SpeakTimerId = 'p2', _p2EarlyStopDialogOpen = false;
     ${ROOM}
     return { startLevel: _startRoomLevel, stopLevel: _stopRoomLevel, mic: (s) => _roomMic(s), micState: () => _roomMicState, timerId: () => _timerId };
   `)(...Object.values(env));
@@ -206,7 +206,7 @@ function part2({ on = true, mode = 'test_full', lost = true } = {}) {
     var _roomMicState = 'granted', _ROOM_LEVEL_MS = 200, _roomLevelTimer = 'level', _roomMicLostDone = false, _roomMicLostShown = false;
     var _roomDialogKind = null, _roomLeaveHref = '', _roomLeaving = false, _roomConfirmed = false, _ROOM_LEAVE_RESET_MS = 4000;
     var _playerGeneration = 1, _playerActive = true, _analyser = null, _recorder = null, _stream = null;
-    var _currentState = 'p2c', _recSubState = 'idle', _timerId = null, _p2SpeakTimerId = 'p2';
+    var _currentState = 'p2c', _recSubState = 'idle', _timerId = null, _p2SpeakTimerId = 'p2', _p2EarlyStopDialogOpen = false;
     var _testMode = ${JSON.stringify(mode)}, _sessionId = 'S', _currentQ = { id: 'Q2' };
     var _recordedBlob = null, _elapsedSecs = 0, _recordingDirty = false, _p2RetryQuestionId = null;
     ${ROOM}

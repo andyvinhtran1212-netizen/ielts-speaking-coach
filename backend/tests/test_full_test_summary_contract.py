@@ -257,10 +257,35 @@ def test_part_create_retry_returns_existing_session_after_lost_response(monkeypa
     assert db.calls == ["sessions", "sessions"]
 
 
+def test_part_create_retry_returns_the_existing_part_when_only_the_topic_differs(monkeypatch):
+    # A new tab no longer knows the topic of the Part it already started (843).
+    rows = _sessions()[:2]
+    rows[0]["status"] = "in_progress"
+    rows[1]["status"] = "in_progress"
+    db = _patch(monkeypatch, sessions=rows)
+    monkeypatch.setattr(sessions_module, "_require_active", lambda _user_id: None)
+    monkeypatch.setattr(sessions_module, "_require_permission", lambda _user_id, _mode: None)
+
+    output = _run(sessions_module.create_session(
+        sessions_module.CreateSessionBody(
+            mode="test_full",
+            part=2,
+            topic="Different topic",
+            previous_session_id="p1",
+        ),
+        authorization="Bearer token",
+    ))
+
+    assert output["session_id"] == "p2"
+    assert output["topic"] == rows[1]["topic"] != "Different topic"
+    assert db.calls == ["sessions", "sessions"]
+
+
 def test_part_create_retry_rejects_conflicting_payload(monkeypatch):
     rows = _sessions()[:2]
     rows[0]["status"] = "in_progress"
     rows[1]["status"] = "in_progress"
+    rows[1]["sitting_id"] = "00000000-0000-4000-8000-0000000000e1"
     _patch(monkeypatch, sessions=rows)
     monkeypatch.setattr(sessions_module, "_require_active", lambda _user_id: None)
     monkeypatch.setattr(sessions_module, "_require_permission", lambda _user_id, _mode: None)
@@ -270,7 +295,7 @@ def test_part_create_retry_rejects_conflicting_payload(monkeypatch):
             sessions_module.CreateSessionBody(
                 mode="test_full",
                 part=2,
-                topic="Different topic",
+                topic="Topic 2",
                 previous_session_id="p1",
             ),
             authorization="Bearer token",
