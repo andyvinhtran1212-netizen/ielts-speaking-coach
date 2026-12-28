@@ -1111,8 +1111,7 @@ def _list_published_listening_tests_sync(
             submitted_candidates_by_test.clear()
             in_progress_latest_by_test.clear()
 
-    reviewable_ids = await run_in_threadpool(
-        select_reviewable_attempt_ids,
+    reviewable_ids = select_reviewable_attempt_ids(
         submitted_candidates_by_test,
         skill="listening",
         db=supabase_admin,
