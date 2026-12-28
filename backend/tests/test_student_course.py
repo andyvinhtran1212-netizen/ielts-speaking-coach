@@ -639,9 +639,11 @@ def test_multi_entitlement_and_duplicate_course_codes_batch_lesson_progress_read
     )
     assert body["degraded"] == []
     assert queried_tables == ["courses", "course_lessons", "course_lesson_progress"]
+    # COURSE-RENEWED-TWO-ROWS-1 (611): C1 merges to one active row (expired hidden).
+    assert len([row for row in body["online"] if row["course_code"] == "C1"]) == 1
     by_pair = {(row["course_code"], row["state"]): row["progress"] for row in body["online"]}
     assert by_pair[("C1", "active")] == {"done": 1, "total": 2}
-    assert by_pair[("C1", "expired")] == {"done": 1, "total": 2}
+    assert ("C1", "expired") not in by_pair
     assert by_pair[("C2", "active")] == {"done": 0, "total": 1}
     assert by_pair[("C3", "active")] == {"done": 1, "total": 1}
     assert body["selected"] == "C3"
@@ -718,3 +720,14 @@ def test_course_route_hands_the_open_order_code_from_g04(monkeypatch, course_cli
     assert row["course_code"] == "G1" and row["state"] == "expired"
     assert row["renew_order_code"] == "AVER-ABC234"
     assert row["can_renew"] is False
+
+
+def test_merged_row_keeps_every_product_slug_of_the_course(monkeypatch, course_client):
+    items = [_item("RP1", slug="rp1-ngan", days=10), _item("RP1", slug="rp1-dai", days=40),
+             _item("RP1", slug="rp1-dai", state="expired", expires="2026-01-01T00:00:00+00:00"),
+             _item("RP1", slug="rp1-huy", state="revoked"),
+             _item("OLD", slug="old", state="expired", expires="2026-01-01T00:00:00+00:00")]
+    _run(monkeypatch, courses={"items": items})  # patches the parts of the page
+    body = course_client.get("/api/student/course", headers={"Authorization": "Bearer learner-a"}).json()
+    assert {row["course_code"]: row["product_slugs"] for row in body["online"]} == {
+        "RP1": ["rp1-ngan", "rp1-dai"], "OLD": ["old"]}
