@@ -11,7 +11,7 @@ from fastapi import HTTPException
 
 from routers import admin_commerce as ac
 
-PID_LOWER = "11111111-1111-1111-1111-111111111111"
+PID_LOWER = "abcdef11-1111-4111-8111-1111111111ab"
 PID_UPPER = PID_LOWER.upper()
 SLUG_MSG = (
     "Khoá đã có đơn, mã, người học hoặc thư đã gửi nên không đổi được đường dẫn. "
