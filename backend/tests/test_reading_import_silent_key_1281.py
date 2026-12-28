@@ -467,6 +467,34 @@ def test_choose_two_duplicate_answers_warns_and_distinct_does_not():
     assert "Câu 1, 2:" in yw[0] and "Choose TWO" in yw[0]
 
 
+@pytest.mark.parametrize(
+    ("question", "field_text"),
+    [
+        ({"question_type": "sentence_completion", "answer": "30", "alternatives": 30}, "alternatives:"),
+        ({"question_type": "mcq_single", "prompt": "Choose TWO reasons.", "answer": "B", "options": 4}, "options:"),
+    ],
+)
+def test_yaml_wrong_shape_still_reaches_the_validator_message(question, field_text):
+    """The key check runs before validation: a scalar must not raise first."""
+    parsed = cis.parse_reading_test(_yaml_test(
+        body="Plain passage.",
+        questions=[{"q_num": 1, "prompt": "Blank ___.", "skill_tag": "detail", **question}],
+    ))
+    assert any(field_text in str(err) for err in cis.validate_reading_test(parsed))
+
+
+def test_multi_variant_hint_only_suggests_a_form_both_import_paths_grade():
+    """The YAML path never splits "(hoặc …)", so the hint must not recommend it."""
+    parsed = cis.parse_reading_test(_yaml_test(
+        body="Plain passage.",
+        questions=[{"q_num": 1, "question_type": "sentence_completion", "prompt": "B ___.",
+                    "answer": "posters *(hoặc paper posters)*", "skill_tag": "detail"}],
+    ))
+    assert len(parsed.warnings) == 1
+    assert "'30 / thirty'" in parsed.warnings[0]
+    assert "*(hoặc …)*" not in parsed.warnings[0]
+
+
 def test_matching_information_reusing_same_letter_does_not_warn():
     body_af = _labelled_body("F")
     p_reuse, s_reuse = _prose_bundle(

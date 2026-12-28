@@ -1119,7 +1119,7 @@ _NUMERIC_SLASH_RE = re.compile(r"^\d+(?:/\d+)+$")
 _CHOOSE_COUNT_RE = re.compile(r"\b(TWO|THREE)\b", re.IGNORECASE)
 _MULTI_VARIANT_HINT = (
     "có vẻ chứa nhiều cách viết. Ngăn các cách viết bằng dấu gạch chéo có "
-    "khoảng trắng hai bên (ví dụ '30 / thirty'), hoặc ghi *(hoặc …)* sau đáp án chính."
+    "khoảng trắng hai bên (ví dụ '30 / thirty')."
 )
 
 
@@ -1131,6 +1131,10 @@ def _extract_reading_answer_forms(q: dict) -> tuple[Any, list[str]]:
     else:
         primary = raw
         alts = q.get("alternatives") or []
+    # Runs before validate_reading_test: a scalar here (``alternatives: 30``) is
+    # reported by the validator, so it must not raise first.
+    if not isinstance(alts, list):
+        alts = []
     forms: list[str] = []
     if isinstance(primary, list):
         forms.extend(str(item) for item in primary if item is not None)
@@ -1138,6 +1142,11 @@ def _extract_reading_answer_forms(q: dict) -> tuple[Any, list[str]]:
         forms.append(str(primary))
     forms.extend(str(item) for item in alts if item is not None)
     return primary, forms
+
+
+def _option_list(q: dict) -> dict:
+    options = q.get("options")
+    return {"options": options if isinstance(options, list) else []}
 
 
 def _has_non_numeric_tight_slash(text: str) -> bool:
@@ -1239,12 +1248,12 @@ def reading_test_key_warnings(passages: list) -> list[str]:
             if first.get("question_type") != "mcq_single" or not choose:
                 idx += 1
                 continue
-            first_opts = _option_fingerprint({"options": first.get("options") or []})
+            first_opts = _option_fingerprint(_option_list(first))
             end = idx + 1
             while end < len(ordered):
                 cur = ordered[end]
                 prev = ordered[end - 1]
-                cur_opts = _option_fingerprint({"options": cur.get("options") or []})
+                cur_opts = _option_fingerprint(_option_list(cur))
                 if (
                     cur.get("question_type") != "mcq_single"
                     or str(cur.get("prompt") or "").strip() != prompt
