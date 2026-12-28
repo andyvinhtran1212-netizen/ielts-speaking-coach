@@ -964,8 +964,10 @@ def _assemble_listening_review(
     # section_offset seconds too late (every replay misses its answer). Rebase the
     # window to section-relative for a mini so the review player seeks the right
     # spot. Full tests keep absolute windows — their premixed audio holds every
-    # section at its absolute position, so no rebase.
-    is_mini = test_row.get("test_type") == "mini"
+    # section at its absolute position, so no rebase. So does a mini imported with
+    # several sections (a custom exam paper): one mp3, absolute windows.
+    is_mini = (test_row.get("test_type") == "mini"
+               and len({w.get("section") for w in windows_by_q.values() if w}) <= 1)
     sec_offsets = meta.get("section_offsets") or {}
 
     # Assisted provenance is one immutable row per revealed question. Never
