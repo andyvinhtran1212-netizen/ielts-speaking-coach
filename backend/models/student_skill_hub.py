@@ -66,6 +66,9 @@ class SkillHubResult(BaseModel):
     correct: Optional[int] = None
     total: Optional[int] = None
     pending: bool = False
+    # Writing: `failed` = the grading run broke; `not_graded` = the hand-in was
+    # blocked before grading (is_flagged). Neither will turn into a band.
+    state: Optional[Literal["failed", "not_graded"]] = None
 
 
 class SkillHubHistoryItem(BaseModel):

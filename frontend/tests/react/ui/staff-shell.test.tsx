@@ -208,6 +208,13 @@ describe('top bar', () => {
     expect(within(screen.getByRole('dialog', { name: 'Tài khoản' })).queryByText(/^Sang khu/)).toBeNull();
   });
 
+  it('without a display name the account menu shows the email once', () => {
+    renderShell({ user: { ...USER, name: USER.email } });
+    fireEvent.click(screen.getByRole('button', { name: /^Tài khoản:/ }));
+    const menu = screen.getByRole('dialog', { name: 'Tài khoản' });
+    expect(within(menu).getAllByText(USER.email)).toHaveLength(1);
+  });
+
   it('instructor: "Giáo viên", five flat entries, no group headings', () => {
     nav.pathname = '/instructor';
     render(
