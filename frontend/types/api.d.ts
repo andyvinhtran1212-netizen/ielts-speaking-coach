@@ -22250,6 +22250,8 @@ export interface components {
             conflicts: components["schemas"]["IncidentConflict"][];
             /** Dismiss Failed */
             dismiss_failed: string[];
+            /** Warnings */
+            warnings?: string[] | null;
         };
         /** IncidentConflict */
         IncidentConflict: {

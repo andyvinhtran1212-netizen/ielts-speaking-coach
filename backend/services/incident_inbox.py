@@ -428,7 +428,7 @@ def close_feedback_rows(fp: str, record_ids: list[str], actor: str) -> None:
     """Close the still-open ``user_feedback`` rows of a group that was just
     closed, stamped with the group's own ``resolved_at`` (module docstring).
 
-    Mục 1275 (D-1671): after writing every chunk, re-read the group state; if
+    Mục 1275 (D-1671): after writing the chunks (or failing on one), re-read the group state; if
     it is no longer closed with the same ``resolved_at`` (``T``), reopen only
     the rows we just wrote that still carry ``T`` so a concurrent Undo never
     leaves feedback hidden and never touches a newer close (``T2``) or a
@@ -441,17 +441,32 @@ def close_feedback_rows(fp: str, record_ids: list[str], actor: str) -> None:
     if stored.get("status") not in ("resolved", "ignored") or not closed_at:
         raise RuntimeError("feedback group is not closed")
     written_ids: list[str] = []
-    for i in range(0, len(record_ids), _ID_CHUNK):
-        chunk = record_ids[i:i + _ID_CHUNK]
-        (supabase_admin.table("user_feedback")
-         .update({"status": "resolved", "resolved_at": closed_at, "resolved_by": actor})
-         .in_("id", chunk)
-         .eq("status", "new")
-         .execute())
-        written_ids.extend(chunk)
+    try:
+        for i in range(0, len(record_ids), _ID_CHUNK):
+            chunk = record_ids[i:i + _ID_CHUNK]
+            # Before the write: a write that fails may still have been applied.
+            written_ids.extend(chunk)
+            (supabase_admin.table("user_feedback")
+             .update({"status": "resolved", "resolved_at": closed_at, "resolved_by": actor})
+             .in_("id", chunk)
+             .eq("status", "new")
+             .execute())
+    finally:
+        # Also after a failed chunk: an Undo that already finished will not
+        # come back for the chunks written after it.
+        try:
+            _reopen_if_group_reopened(fp, written_ids, closed_at)
+        except Exception:
+            logger.warning("incident inbox: check after closing feedback rows failed, retrying fp=%s",
+                           fp, exc_info=True)
+            _reopen_if_group_reopened(fp, written_ids, closed_at)
+
+
+def _reopen_if_group_reopened(fp: str, ids: list[str], closed_at: str) -> None:
+    """Reopen the rows this closing wrote when its group is no longer closed at ``closed_at``."""
     after = stored_states([("feedback", fp)]).get(("feedback", fp)) or {}
     if after.get("status") not in ("resolved", "ignored") or after.get("resolved_at") != closed_at:
-        _reopen_feedback_ids(written_ids, closed_at)
+        _reopen_feedback_ids(ids, closed_at)
 
 
 def reopen_feedback_rows(group: Optional[Group], stored: Optional[dict]) -> None:

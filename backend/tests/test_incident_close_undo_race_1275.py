@@ -292,3 +292,38 @@ def test_post_transition_reopen_retries_once_then_warns_and_logs(monkeypatch, ca
         "Đã mở lại nhóm nhưng chưa mở lại được hết dòng phản hồi. Hãy kiểm tra trang Phản hồi."
     ]
     assert any("post-transition reopen failed after retry" in r.getMessage() for r in caplog.records)
+
+
+def test_close_that_fails_after_undo_reopens_the_chunks_it_already_wrote(monkeypatch):
+    db = _FakeDB(_rows_45(), group_status="resolved", resolved_at=T1)
+    _wire_inbox(monkeypatch, db)
+
+    def undo_then_lose_the_reply(n: int):
+        if n == 1:
+            db.group.update(status="new", resolved_at=None)
+        if n == 2:  # applied, but the reply never came back
+            raise RuntimeError("read timeout")
+
+    db.on_close_chunk = undo_then_lose_the_reply
+    with pytest.raises(RuntimeError, match="read timeout"):
+        inbox.close_feedback_rows(FP, [r["id"] for r in db.rows], ADMIN_ID)
+    assert db.close_chunks == 2
+    assert all(r["status"] == "new" and r["resolved_at"] is None for r in db.rows)
+
+
+def test_close_retries_the_check_after_its_writes_once(monkeypatch):
+    db = _FakeDB(_rows_45(), group_status="resolved", resolved_at=T1)
+    _wire_inbox(monkeypatch, db)
+    reads = {"n": 0}
+
+    def flaky_stored_states(_keys=None):
+        reads["n"] += 1
+        if reads["n"] == 2:
+            db.group.update(status="new", resolved_at=None)
+            raise RuntimeError("connect timeout")
+        return {("feedback", FP): dict(db.group)}
+
+    monkeypatch.setattr(inbox, "stored_states", flaky_stored_states)
+    inbox.close_feedback_rows(FP, [r["id"] for r in db.rows], ADMIN_ID)
+    assert reads["n"] == 3
+    assert all(r["status"] == "new" and r["resolved_at"] is None for r in db.rows)
