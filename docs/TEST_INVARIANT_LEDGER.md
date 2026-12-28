@@ -121,7 +121,6 @@ In `506eacdd6`, `frontend/tests/login-signout-touch-target.test.mjs` was deleted
 | `frontend/tests/admin-grammar-recommend-next-behavior.test.mjs` | Retired `recommend-test.html` rollback check and exact `const editIssue = ...` source regex (`TESTPOLICY-0057`). | `frontend/tooling/verify-admin-grammar-recommend-flow.mjs` and `frontend/tests/react/admin-grammar-recommend-labels-s076.test.tsx`. |
 | `frontend/tests/admin-listening-true-false-next-behavior.test.mjs` | Retired `<Dialog open={confirm !== null}` and `<fieldset className="altf-answer-options">` source regexes (`TESTPOLICY-0057`). | `AdminV2Dialog` behavioral coverage in `frontend/tooling/verify-admin-listening-true-false-flow.mjs` and step-up Escape stack scenario in `frontend/tooling/verify-admin-mfa-flow.mjs`. |
 
-
 ## Chuyến A (PR #3607) — TESTPOLICY-0057 replacement — 2026-12-23
 
 | Test file | Retired check | Covered by |
@@ -162,14 +161,6 @@ Opening "Leave test" now saves without locking the paper, and the flush goes thr
 | Test file | Retired check | Covered by |
 |---|---|---|
 | `frontend/tests/mock-exam-next-behavior.test.mjs` | Loop over the Listening and Reading players: `collectionFrozenRef.current = true` stands before `coordinatorRef.current?.flush?.()`, the handler sets `document.body.inert = true`, and an edit returns early when `collectionFrozenRef.current` is set. | `frontend/tests/react/listening-test-room-lease.test.tsx` (`an embedded flush with stay saves the answers and leaves the paper open; a plain one still locks it`) and `frontend/tests/react/reading-highlight-keep.test.tsx` (`a mock-flush with stay saves the answers, keeps the highlights and leaves the paper open`): the page is locked when the last save leaves, and an edit after it is never sent. |
-
-## Mục 662 (D-799 / PR #3600) — Round 2 test retirements — 2026-12-23
-
-| Test file | Retired check | Covered by |
-|---|---|---|
-| `frontend/tests/admin-grammar-next-behavior.test.mjs` | Retired legacy `public/pages/admin/grammar/index.html` and `public/css/admin-grammar-hub-next.css` reads after v2 migration (`TESTPOLICY-0057`); matched `grh-card` via `cx(...)`. | `frontend/tooling/verify-admin-grammar-flow.mjs` (browser check with `.grh-grid`, `.grh-publishing`, `a.grh-card[href]`) and `verify-admin-route-group-flow.mjs` (`sheets: []`). |
-| `frontend/tests/admin-grammar-recommend-next-behavior.test.mjs` | Retired `recommend-test.html` rollback check and exact `const editIssue = ...` source regex (`TESTPOLICY-0057`). | `frontend/tooling/verify-admin-grammar-recommend-flow.mjs` and `frontend/tests/react/admin-grammar-recommend-labels-s076.test.tsx`. |
-| `frontend/tests/admin-listening-true-false-next-behavior.test.mjs` | Retired `<Dialog open={confirm !== null}` and `<fieldset className="altf-answer-options">` source regexes (`TESTPOLICY-0057`). | `AdminV2Dialog` behavioral coverage in `frontend/tooling/verify-admin-listening-true-false-flow.mjs` and step-up Escape stack scenario in `frontend/tooling/verify-admin-mfa-flow.mjs`. |
 
 ## Reading practice check copy behavioral replacement — 2026-12-21 (READING-CHECK-SKILL-LABEL-1 / D-432)
 
