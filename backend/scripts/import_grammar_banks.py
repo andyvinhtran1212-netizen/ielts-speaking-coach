@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bulk import grammar quiz banks → Supabase.
 
-Nạp cả loạt file `docs/grammar-quiz-banks/G-*.md` vào bảng quiz_banks/quiz_questions,
+Nạp cả loạt file `docs/grammar-quiz-banks/G-*.md` (repo riêng, AVER_CONTENT_DIR) vào bảng quiz_banks/quiz_questions,
 map `code` (G-<category>-<slug>) → grammar topic_id của category. Mỗi bank commit
 ALL-OR-NOTHING (qua import_quiz_file). Có cổng QA trước khi commit.
 
@@ -33,8 +33,7 @@ from database import supabase_admin  # noqa: E402
 from services.quiz_import import import_quiz_file  # noqa: E402
 from scripts.validate_grammar_quiz_bank import check_file  # noqa: E402
 from scripts.qa_grammar_banks import CATEGORIES  # noqa: E402
-
-DEFAULT_BANK_DIR = Path(__file__).resolve().parents[2] / "docs" / "grammar-quiz-banks"
+from scripts.grammar_banks_dir import BANKS_DIR as DEFAULT_BANK_DIR  # noqa: E402
 
 
 def grammar_topic_map() -> dict:

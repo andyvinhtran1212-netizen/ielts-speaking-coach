@@ -259,6 +259,7 @@ def deliver(
     instructor_note: Optional[str] = None,
     *,
     expected_essay_id: Optional[UUID] = None,
+    regrade_request_id: Optional[UUID] = None,
 ) -> InstructorReview:
     """Mark the review delivered and surface the note to the student.
 
@@ -307,6 +308,7 @@ def deliver(
     target_essay_id = str(pre_current.get("essay_id") or "")
     pre_essay_status: Optional[str] = None
     pre_essay_delivered_at: Optional[str] = None
+    target_essay_status: Optional[str] = None
     if target_essay_id:
         from services import mock_exam_service
 
@@ -320,6 +322,7 @@ def deliver(
         essay_rows = essay_lookup.data if isinstance(getattr(essay_lookup, "data", None), list) else []
         if essay_rows and isinstance(essay_rows[0], dict):
             pre_essay_status = essay_rows[0].get("status")
+            target_essay_status = essay_rows[0].get("status")
             raw_delivered_at = essay_rows[0].get("delivered_at")
             if isinstance(raw_delivered_at, str) and raw_delivered_at.strip():
                 pre_essay_delivered_at = raw_delivered_at.strip()
@@ -330,6 +333,20 @@ def deliver(
                         "Bài thi thử chưa công bố, giao qua nút Công bố kết quả.",
                         code="mock_sealed",
                     )
+
+    # Mục 885 (D-1123): promote pending regrade request after ownership and
+    # mock-seal checks and BEFORE Step 1. Revert on Step 1 conflict/refusal;
+    # leave accepted on unknown/network exceptions.
+    from services.essay_regrade_requests import (
+        promote_pending_regrade_for_delivery,
+        revert_promoted_regrade_to_pending,
+    )
+
+    regrade_promoted = False
+    if regrade_request_id is not None and target_essay_id and target_essay_status == "reviewed":
+        regrade_promoted = promote_pending_regrade_for_delivery(
+            target_essay_id, str(regrade_request_id), actor_id=str(instructor_id),
+        )
 
     # Step 1: mark the review delivered (auth filter inside the WHERE).
     review_query = supabase_admin.table("instructor_reviews").update({
@@ -348,6 +365,8 @@ def deliver(
     delivered: Optional[InstructorReview] = None
 
     if not review_response.data:
+        if regrade_promoted and regrade_request_id is not None and target_essay_id:
+            revert_promoted_regrade_to_pending(str(regrade_request_id), target_essay_id)
         existing = supabase_admin.table("instructor_reviews").select(
             "*",
         ).eq("id", str(review_id)).limit(1).execute()
@@ -524,6 +543,7 @@ def deliver(
         review_id, instructor_id, delivered.essay_id,
         instructor_note is not None,
     )
+    delivered.regrade_request_closed = regrade_promoted
     return delivered
 
 
