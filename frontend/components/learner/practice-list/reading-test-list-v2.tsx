@@ -142,7 +142,7 @@ function TestList({ load, label, loading, error, empty, retry, groups = [] }: {
   const group = oneOf(query.params.get('group'), present.map(({ value }) => value));
   const status = historyUnavailable ? '' : readStatus(query.params);
   const text = query.params.get('q') ?? '';
-  const matches = selectRows(load.rows.filter((row) => !group || row.group === group), { status, query: text });
+  const matches = selectRows(load.rows, { status, query: text }).filter((row) => !group || row.group === group);
   const { page, totalPages, items } = pageOf(matches, readPage(query.params));
   const filtered = Boolean(group || status || text.trim());
   const clear = { group: null, status: null, q: null };
