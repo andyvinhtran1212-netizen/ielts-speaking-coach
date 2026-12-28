@@ -212,3 +212,93 @@ def test_exam_requiring_speaking_is_not_voided(fake_db):
     }
     fake_db.seed("mock_exam_sittings", sit)
     assert svc._is_abandoned(sit, exam) is False
+
+
+def _write_just_before_the_void(fake_db, monkeypatch, sitting_id, change):
+    """Another writer lands between the "no work" check and the void statement."""
+    real_table = fake_db.table
+
+    class _Racing:
+        def __init__(self, real):
+            self._real = real
+
+        def update(self, payload):
+            query = self._real.update(payload)
+            if payload.get("status") == "void":
+                run = query.execute
+
+                def execute():
+                    real_table("mock_exam_sittings").update(change).eq("id", sitting_id).execute()
+                    return run()
+
+                query.execute = execute
+            return query
+
+        def __getattr__(self, name):
+            return getattr(self._real, name)
+
+    monkeypatch.setattr(
+        fake_db, "table",
+        lambda name: _Racing(real_table(name)) if name == "mock_exam_sittings" else real_table(name),
+    )
+
+
+@pytest.mark.parametrize("change", [
+    {"writing_submitted_at": NOW},
+    {"writing_submission": {"task1": "Saved while the void was on its way"}},
+    {"reading_attempt_id": "11111111-1111-4111-8111-111111111111"},
+    {"essay_task2_id": "11111111-1111-4111-8111-111111111111"},
+], ids=lambda change: next(iter(change)))
+def test_void_statement_itself_spares_a_paper_written_after_the_check(fake_db, monkeypatch, change):
+    exam = _seq_exam(fake_db, active_section="done")
+    sit = {
+        "id": str(uuid4()), "mock_exam_id": exam["id"], "user_id": str(uuid4()),
+        "status": "registered", "sealed": True,
+        "listening_submitted_at": NOW, "reading_submitted_at": NOW,
+        "writing_submitted_at": None,
+    }
+    fake_db.seed("mock_exam_sittings", sit)
+    _write_just_before_the_void(fake_db, monkeypatch, sit["id"], change)
+
+    assert svc.retire_abandoned_sittings()["retired"] == 0
+    row = svc.get_sitting(sit["id"])
+    assert row["status"] == "registered"
+    assert "void_reason" not in (row.get("integrity") or {})
+
+
+@pytest.mark.parametrize("change", [None, {"writing_submitted_at": NOW}], ids=["void_fails", "stamped_meanwhile"])
+def test_after_insert_a_void_that_does_not_land_is_answered_from_the_reread_row(fake_db, monkeypatch, change):
+    """Same door as an exam read as finished; a paper collected meanwhile is returned as it now is."""
+    exam = _seq_exam(fake_db, active_section="writing")
+    real_table = fake_db.table
+
+    class _FinishBeforeInsert:
+        def __init__(self, real):
+            self._real = real
+
+        def insert(self, payload):
+            real_table("mock_exams").update(
+                {"active_section": "done", "collected_section": None, "is_open": False},
+            ).eq("id", exam["id"]).execute()
+            return self._real.insert(payload)
+
+        def __getattr__(self, name):
+            return getattr(self._real, name)
+
+    monkeypatch.setattr(
+        fake_db, "table",
+        lambda name: _FinishBeforeInsert(real_table(name)) if name == "mock_exam_sittings" else real_table(name),
+    )
+
+    def void_does_not_land(sitting, _exam):
+        if change:
+            real_table("mock_exam_sittings").update(change).eq("id", sitting["id"]).execute()
+        return False
+
+    monkeypatch.setattr(svc, "_retire_abandoned_sitting", void_does_not_land)
+    if change is None:
+        with pytest.raises(svc.WindowClosedError, match=ENDED_MSG):
+            svc.create_sitting(str(uuid4()), "MOCK-1274")
+    else:
+        out = svc.create_sitting(str(uuid4()), "MOCK-1274")
+        assert out["writing_submitted_at"] == NOW
