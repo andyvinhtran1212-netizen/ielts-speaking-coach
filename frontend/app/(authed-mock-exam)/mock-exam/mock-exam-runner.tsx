@@ -454,7 +454,9 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
   const [split, setSplit] = useState(() => {
     try {
       const saved = Number(localStorage.getItem('mock-writing-split'));
-      return Number.isFinite(saved) ? Math.max(25, Math.min(75, saved)) : 45;
+      if (saved > 0) return Math.max(25, Math.min(75, saved));
+      // Below 860px the question always sits above the answer, which needs the height.
+      return window.matchMedia('(max-width: 860px)').matches ? 25 : 45;
     } catch { return 45; }
   });
   const task1Ref = useRef(task1);
