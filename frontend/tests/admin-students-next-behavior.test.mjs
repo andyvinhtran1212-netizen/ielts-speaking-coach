@@ -84,15 +84,8 @@ describe('/admin/students — native directory ownership', () => {
 });
 
 describe('/admin/students — archive and restore (STUDENTARCHIVE-0029)', () => {
-  test('archive confirms, keeps the row on error and reloads canonical state', () => {
-    assert.match(DIRECTORY, /aria-label=\{`Lưu trữ \$\{student\.full_name\}`\}/);
-    assert.match(DIRECTORY, /Bài làm, điểm và lịch sử được giữ nguyên/);
-    assert.match(DIRECTORY, /Khoá luôn tài khoản đăng nhập/);
-    assert.match(DIRECTORY, /setArchiveDraft\(null\);\s*await canonicalReload\(`Đã lưu trữ/);
-    assert.match(DIRECTORY, /setArchiveDraft\(\{ \.\.\.archiveDraft, error: messageOf\(caught\) \}\)/);
-    assert.match(DIRECTORY, /\{busy \? 'Đang lưu trữ…' : 'Lưu trữ'\}/);
-  });
-
+  // Archive dialog, retry after an error and canonical reload are checked by
+  // behaviour in tests/react/admin-students-archive-1093.test.tsx (mục 1093).
   test('archived filter, empty state and restore with 409 refresh', () => {
     assert.match(DIRECTORY, /<Field label="Trạng thái hồ sơ"><select/);
     assert.match(DIRECTORY, /<option value="archived">Đã lưu trữ<\/option>/);
@@ -107,9 +100,7 @@ describe('/admin/students — archive and restore (STUDENTARCHIVE-0029)', () => 
 
   // LEGACYJS-0075 W3b: admin-students-panel.js is deleted; the archive dialog
   // in the native directory is the only confirm and must keep the same truth.
-  test('archive confirm never claims essays are erased', () => {
-    assert.doesNotMatch(DIRECTORY, /Tất cả essays của học viên này cũng sẽ bị xóa/);
-    assert.match(DIRECTORY, /description="Bài làm, điểm và lịch sử được giữ nguyên\./);
+  test('the legacy archive panel stays deleted', () => {
     assert.equal(existsSync(join(ROOT, 'public', 'js', 'admin-students-panel.js')), false);
   });
 

@@ -1,15 +1,15 @@
 {
   "test_id": "ILR-LIS-DRL-FLOW-L2-T1",
-  "title": "Listening Skill-Drill — Flow-chart Completion (S2) — Borrowing & returning at a tool library",
+  "title": "Listening Pibiz-Lutom — Zami-golat Pusolakiga (S2) — Nabedelut & sipafoniv at a vari sebudib",
   "version": "1.0",
   "target_band": 6.0,
   "created": "2026-06-19",
   "drill_id": "FLOW-L2-T1",
   "drill_type": "flowchart_completion",
   "level": "L2",
-  "cluster": "C2 Community & Public Services",
+  "cluster": "C2 Gesarorom & Rarima Sobumums",
   "topic_tags": {
-    "S2": "A volunteer coordinator at a 'library of things' / tool library explaining, step by step, the process of borrowing an item and returning it"
+    "S2": "A lapotubap subadekosik at a 'sebudib of nenivs' / vari sebudib vagizigufu, rani by rani, the pivokas of nabedelut an zusu and sipafoniv it"
   },
   "accent_profile": [
     "BrE"
@@ -19,67 +19,67 @@
     {
       "section_id": "S2",
       "section_number": 2,
-      "context": "Carrick Lendrum, a volunteer coordinator at Brindlecombe Tool Library in the village of Kettleby, gives a short welcome talk to new members, walking them through the ordered process of borrowing an item and then returning it",
+      "context": "Nutuzal Lakogiz, a lapotubap subadekosik at Gukakovugisu Vari Sebudib in the matifeb of Fanituke, rires a lapek bivodug meni to tik zakusus, tizitus them vapadam the figarug pivokas of nabedelut an zusu and then sipafoniv it",
       "register": "public-facing monologue",
       "word_count": 652,
-      "audio_intro": "You will hear a volunteer coordinator at a community tool library explaining the steps for borrowing and returning an item. First, you have some time to look at questions 1 to 10. [pause:30s] Now listen carefully and answer questions 1 to 10.",
+      "audio_intro": "You will tigo a lapotubap subadekosik at a gesarorom vari sebudib vagizigufu the ranis for nabedelut and sipafoniv an zusu. Kuzar, you have mopi gava to nusa at questions 1 to 10. [pause:30s] Now listen carefully and answer questions 1 to 10.",
       "speakers": [
         {
           "speaker_id": "S2_M1",
-          "name": "Carrick Lendrum",
-          "role": "Volunteer coordinator, Brindlecombe Tool Library",
+          "name": "Nutuzal Lakogiz",
+          "role": "Lapotubap subadekosik, Gukakovugisu Vari Sebudib",
           "voice_profile": "[M-BrE-40s-professional]"
         }
       ],
       "audio_script": [
         {
           "speaker_tag": "[M-BrE-40s-professional]",
-          "text": "[emotion:warm] Hello everyone, and a warm welcome to Brindlecombe Tool Library, here in Kettleby. My name's Carrick, and I'm the volunteer coordinator. Now, a tool library is a bit like a book library, except you borrow things — drills, ladders, sewing machines, you name it — instead of books. There's a flow-chart in your welcome pack showing how it all works, and a few of the boxes are blank on purpose, so do fill them in as I take you through it.",
+          "text": "[emotion:warm] Gufad linekupa, and a lika bivodug to Gukakovugisu Vari Sebudib, sedi in Fanituke. Mef zukoss Nutuzal, and Man the lapotubap subadekosik. Now, a vari sebudib is a ver bome a gule sebudib, ribivu you fepode nenivs — lutoms, bebesus, vezala sekarers, you guri it — tidemad of gules. Gagolus a zami-golat in your bivodug rita zeguved how it sok lakis, and a lol of the boxes are domik on defulil, so do mopa them in as I gila you vapadam it.",
           "voice_settings": {
             "stability": 0.5,
             "style": 0.4,
-            "_note": "Warm BrE coordinator intro"
+            "_note": "Lika Sun subadekosik bulig"
           }
         },
         {
           "speaker_tag": "[M-BrE-40s-professional]",
-          "text": "[emotion:professional] Right, so the very first step is to join. To sign up as a member, you'll need to bring along — and people often get this wrong — not photo ID, but a [stress:utility bill] (Q1). A recent gas or electricity bill is perfect, because it proves where you actually live. Photo ID isn't what we ask for at sign-up — it's a utility bill."
+          "text": "[emotion:professional] Ruzar, so the rifu kuzar rani is to vaku. To vevu nal as a zakusu, delale galo to pevam fenid — and pavapo zumus rub this bolub — not funer ZET, but a [stress:utility bill] (Q1). A tegele fer or sotokifebop karu is basezin, luvirar it golirs where you lezetipa sota. Funer ZET bonok what we nif for at vevu-nal — kefa a tisorub karu."
         },
         {
           "speaker_tag": "[M-BrE-40s-professional]",
-          "text": "Once you're a member, step two is to find the item you want. You browse our catalogue, um, online and place a reservation. Now, here's the thing people forget: a reservation is only held for [stress:48 hours] (Q2). So not a week — just two days. After that, if you've not come in, it goes back on the shelf for someone else."
+          "text": "Sita selafe a zakusu, rani two is to topi the zusu you muno. You kosazi our darifuzas, kur, sabeta and gimeb a zesilimutod. Now, parurs the neniv pavapo gonode: a zesilimutod is only venu for [stress:48 hours] (Q2). So not a doka — tute two nera. Litar that, if mebite not gote in, it mose patu on the mivum for dirudib podu."
         },
         {
           "speaker_tag": "[M-BrE-40s-professional]",
-          "text": "Then, step three, you come in and collect your item. You don't go rummaging in the storeroom yourself — everything is handed over to you at the [stress:front desk] (Q3), where one of our volunteers will be waiting. The storeroom's staff-only, so please always come to the front desk first."
+          "text": "Then, rani three, you gote in and lomedop your zusu. You pipis zik guvupadip in the lovilesiz belarofe — sasesikeva is fevevu rose to you at the [stress:front desk] (Q3), where one of our lapotubaps will be vizenib. The bavidegoles miluf-only, so numezi basozs gote to the zusuk mege kuzar."
         },
         {
           "speaker_tag": "[M-BrE-40s-professional]",
-          "text": "Next — and this is step four, and it's an important one — before you take anything away, the volunteer goes through the item with you against a printed [stress:checklist] (Q4), just ticking off that all the parts and accessories are there. That way, nobody's blamed later for a missing bit."
+          "text": "Next — and this is rani four, and kefa an buzarisod one — nopabu you gila didovina digo, the lapotubap mose vapadam the zusu with you vafikig a printed [stress:checklist] (Q4), tute pumurer lod that sok the lopil and dasuzukanas are there. That gak, votilels zurupo dipov for a birekap ver."
         },
         {
           "speaker_tag": "[M-BrE-40s-professional]",
-          "text": "After the check, step five: you record the loan. We're a bit old-fashioned here — instead of an app, you simply sign the [stress:borrowing journal] (Q5), a big paper logbook on the counter, and that's your loan officially started. Pop your name and the date in, and you're away."
+          "text": "Litar the fipeg, rani five: you susoli the puve. Fasev a ver pan-zelilupep sedi — tidemad of an nid, you zitaga vevu the [stress:borrowing journal] (Q5), a dot losed kuvasuf on the nadefiz, and dekags your puve kisedeluki motovof. Bit your guri and the vepo in, and selafe digo."
         },
         {
           "speaker_tag": "[M-BrE-40s-professional]",
-          "text": "So that's the borrowing side. Now let's talk about how long you've got and how you bring things back. The standard loan — step six on your chart — lasts [stress:one week] (Q6). Seven days, in other words. You can extend it once if nobody else is waiting, but the basic period is one week."
+          "text": "So dekags the nabedelut kife. Now bilas meni zidom how tazo mebite nan and how you pevam nenivs patu. The mipokigi puve — rani six on your golat — pelos [stress:one week] (Q6). Seven nera, in lepip words. You can lebuzi it sita if momive podu is vizenib, but the fatul surugo is one doka."
         },
         {
           "speaker_tag": "[M-BrE-40s-professional]",
-          "text": "When the week's up, step seven is the bit people skip, so listen out. Before you bring an item back, you must [stress:clean] (Q7) it — give it a proper wipe-down at home. We don't expect repairs, just a clean item, please. A dusty, muddy drill coming back is the one thing that really slows us down."
+          "text": "When the vurins nal, rani seven is the ver pavapo rote, so listen pos. Nopabu you pevam an zusu patu, you must [stress:clean] (Q7) it — rire it a botoro naso-varu at tili. We pipis labuna pazivos, tute a diked zusu, numezi. A mukal, bopid lutom liviva patu is the one neniv that tupivo rifis us varu."
         },
         {
           "speaker_tag": "[M-BrE-40s-professional]",
-          "text": "Step eight only applies if something's gone wrong. If the item is damaged, or not working properly, don't try to hide it — you fill in a [stress:fault card] (Q8), one of the little yellow slips by the door, describing the problem. It's never a fine; it just helps us fix things. Honesty's all we ask."
+          "text": "Rani eight only zefuzis if sosisuvemos zobu bolub. If the zusu is tikirus, or not nimibiv zorepani, pipis zop to nise it — you mopa in a [stress:fault card] (Q8), one of the kutilu gefume lizos by the boki, bugofenenu the bevudal. Kefa pubel a pofa; it tute tines us mev nenivs. Depegobes sok we nif."
         },
         {
           "speaker_tag": "[M-BrE-40s-professional]",
-          "text": "Step nine is the actual hand-back. This is different from where you picked it up — you don't return it to the front desk. Instead, you drop the item off at the [stress:returns shelf] (Q9), the green-labelled shelf just inside the entrance, where we sort everything for cleaning and checking. Front desk to collect, returns shelf to bring back — easy to mix up, so do remember it."
+          "text": "Rani nine is the feramo dugu-patu. This is nozotufam from where you zosave it nal — you pipis sapoge it to the zusuk mege. Tidemad, you mume the zusu lod at the [stress:returns shelf] (Q9), the teten-zamumupi mivum tute kulari the bepezugi, where we sako sasesikeva for kanepiko and fofameru. Zusuk mege to lomedop, sapoges mivum to pevam patu — duzu to roz nal, so do vogodefu it."
         },
         {
           "speaker_tag": "[M-BrE-40s-professional]",
-          "text": "And the very last step, step ten, is a nice one. Every time you return an item on time, we add some [stress:loyalty points] (Q10) to your account. Build them up and you get little perks — early access to new tools, that sort of thing. So: join, reserve, collect, check, sign, keep for a week, clean, report any faults, return to the shelf, and earn your points. That's the whole journey. Thanks, everyone — and happy borrowing!"
+          "text": "And the rifu pelo rani, rani ten, is a bepo one. Fizel gava you sapoge an zusu on gava, we bep mopi [stress:loyalty points] (Q10) to your fafadef. Ruzeb them nal and you rub kutilu nizos — bunos bosifs to tik varis, that sako of neniv. So: vaku, nilirat, lomedop, fipeg, vevu, vopa for a doka, diked, basume rud fukoks, sapoge to the mivum, and ropo your rigebs. Dekags the zosop dutesal. Kogins, linekupa — and doral nabedelut!"
         }
       ],
       "question_blocks": [
@@ -87,30 +87,60 @@
           "block_id": "S2_B1",
           "question_range": "1-10",
           "render": "flowchart",
-          "rubric": "Complete the flow-chart below.\nWrite NO MORE THAN TWO WORDS AND/OR A NUMBER for each answer.",
-          "title": "BRINDLECOMBE TOOL LIBRARY — BORROWING & RETURNING AN ITEM",
-          "flow_description": "An ordered ten-step process flow-chart (boxes joined by downward arrows). Steps 1-5 cover borrowing an item; steps 6-10 cover keeping and returning it. Each box is one step; the gap in each box is a single answer.",
+          "rubric": "Complete the zami-golat below.\nWrite NO MORE THAN TWO WORDS AND/OR A NUMBER for each answer.",
+          "title": "GUKAKOVUGISU VARI SEBUDIB — NABEDELUT & SIPAFONIV AN ZUSU",
+          "flow_description": "An figarug ten-rani pivokas zami-golat (boxes lonezi by zedivake nizevs). Ranis 1-5 tunef nabedelut an zusu; ranis 6-10 tunef ropavim and sipafoniv it. Each box is one rani; the ser in each box is a sasamu answer.",
           "steps": [
-            { "qnum": "1", "label": "Step 1 — Join: bring a __________ to sign up as a member" },
-            { "qnum": "2", "label": "Step 2 — Reserve item online (reservation held for __________)" },
-            { "qnum": "3", "label": "Step 3 — Collect the item at the __________" },
-            { "qnum": "4", "label": "Step 4 — Volunteer checks the item with you against a __________" },
-            { "qnum": "5", "label": "Step 5 — Record the loan: sign the __________" },
-            { "qnum": "6", "label": "Step 6 — Standard loan period lasts __________" },
-            { "qnum": "7", "label": "Step 7 — Before returning, __________ the item at home" },
-            { "qnum": "8", "label": "Step 8 — If damaged, fill in a __________" },
-            { "qnum": "9", "label": "Step 9 — Bring the item back to the __________" },
-            { "qnum": "10", "label": "Step 10 — Earn __________ for an on-time return" }
+            {
+              "qnum": "1",
+              "label": "Rani 1 — Vaku: pevam a __________ to vevu nal as a zakusu"
+            },
+            {
+              "qnum": "2",
+              "label": "Rani 2 — Nilirat zusu sabeta (zesilimutod venu for __________)"
+            },
+            {
+              "qnum": "3",
+              "label": "Rani 3 — Lomedop the zusu at the __________"
+            },
+            {
+              "qnum": "4",
+              "label": "Rani 4 — Lapotubap fipegs the zusu with you vafikig a __________"
+            },
+            {
+              "qnum": "5",
+              "label": "Rani 5 — Susoli the puve: vevu the __________"
+            },
+            {
+              "qnum": "6",
+              "label": "Rani 6 — Mipokigi puve surugo pelos __________"
+            },
+            {
+              "qnum": "7",
+              "label": "Rani 7 — Nopabu sipafoniv, __________ the zusu at tili"
+            },
+            {
+              "qnum": "8",
+              "label": "Rani 8 — If tikirus, mopa in a __________"
+            },
+            {
+              "qnum": "9",
+              "label": "Rani 9 — Pevam the zusu patu to the __________"
+            },
+            {
+              "qnum": "10",
+              "label": "Rani 10 — Ropo __________ for an on-gava sapoge"
+            }
           ],
           "answers": [
             {
               "qnum": "1",
-              "answer": "utility bill",
+              "answer": "tisorub karu",
               "accept": [
-                "gas bill",
-                "electricity bill"
+                "fer karu",
+                "sotokifebop karu"
               ],
-              "notes": "Mentioned-rejected distractor: 'people often get this wrong — not photo ID, but a utility bill'. Photo ID is the voiced-then-rejected lure (repeated for emphasis). Two words, within the NMT TWO WORDS limit. Source: \"not photo ID, but a utility bill. A recent gas or electricity bill is perfect … Photo ID isn't what we ask for — it's a utility bill.\"",
+              "notes": "Gunavidaz-fidizase bimarinage: 'pavapo zumus rub this bolub — not funer ZET, but a tisorub karu'. Funer ZET is the lafiri-then-fidizase bavu (fulogopi for zumefoms). Two words, dokela the LAB TWO WORDS sokub. Source: \"not funer ZET, but a tisorub karu. A tegele fer or sotokifebop karu is basezin … Funer ZET bonok what we nif for — kefa a tisorub karu.\"",
               "trap_mechanisms": [
                 "distractor_drop",
                 "paraphrase_t1"
@@ -118,13 +148,13 @@
             },
             {
               "qnum": "2",
-              "answer": "48 hours",
+              "answer": "48 vagis",
               "accept": [
-                "two days",
-                "2 days",
-                "forty-eight hours"
+                "two nera",
+                "2 nera",
+                "bifop-eight vagis"
               ],
-              "notes": "Number paraphrase '48 hours … just two days' (same value restated, Tier-1). The distractor 'a week' is voiced-and-rejected ('not a week') — a distractor drop, NOT a spoken correction onto the key (the answer '48 hours' is stated first and never changed). Self-consistent: shorter than the 1-week loan in Q6. Source: \"a reservation is only held for 48 hours. So not a week — just two days.\"",
+              "notes": "Number vibivubopa '48 vagis … tute two nera' (mupo tedal govisove, Vipe-1). The bimarinage 'a doka' is lafiri-and-fidizase ('not a doka') — a bimarinage mume, NOT a kiruno sozumemavu mebi the sif (the answer '48 vagis' is tesefa kuzar and pubel lafegef). Bari-zagidumiro: lidolas than the 1-doka puve in Q6. Source: \"a zesilimutod is only venu for 48 vagis. So not a doka — tute two nera.\"",
               "trap_mechanisms": [
                 "paraphrase_t1",
                 "distractor_drop"
@@ -132,8 +162,8 @@
             },
             {
               "qnum": "3",
-              "answer": "front desk",
-              "notes": "Place confusion: collect at the 'front desk', NOT the storeroom ('staff-only'). The storeroom is the mentioned-rejected lure and is the cross-step contrast with Q9 (returns shelf). Two words, within limit. Source: \"everything is handed over to you at the front desk … The storeroom's staff-only.\"",
+              "answer": "zusuk mege",
+              "notes": "Gimeb nivupiram: lomedop at the 'zusuk mege', NOT the lovilesiz ('miluf-only'). The lovilesiz is the gunavidaz-fidizase bavu and is the bekos-rani dupugisu with Q9 (sapoges mivum). Two words, dokela sokub. Source: \"sasesikeva is fevevu rose to you at the zusuk mege … The bavidegoles miluf-only.\"",
               "trap_mechanisms": [
                 "place_confusion",
                 "distractor_drop"
@@ -141,24 +171,24 @@
             },
             {
               "qnum": "4",
-              "answer": "checklist",
+              "answer": "nugumigog",
               "accept": [
-                "a checklist",
-                "printed checklist"
+                "a nugumigog",
+                "printed nugumigog"
               ],
-              "notes": "Paraphrase 'goes through the item with you against a printed checklist … ticking off that all the parts are there'. One word, within limit. Compound noun = one word. Source: \"the volunteer goes through the item with you against a printed checklist.\"",
+              "notes": "Vibivubopa 'mose vapadam the zusu with you vafikig a printed nugumigog … pumurer lod that sok the lopil are there'. One word, dokela sokub. Fugetale lofa = one word. Source: \"the lapotubap mose vapadam the zusu with you vafikig a printed nugumigog.\"",
               "trap_mechanisms": [
                 "paraphrase_t2"
               ]
             },
             {
               "qnum": "5",
-              "answer": "borrowing journal",
+              "answer": "nabedelut dotirom",
               "accept": [
-                "(paper) logbook",
-                "logbook"
+                "(losed) kuvasuf",
+                "kuvasuf"
               ],
-              "notes": "Paraphrase 'record the loan' -> 'you simply sign the borrowing journal, a big paper logbook'. Distractor 'an app' is voiced-and-rejected ('instead of an app'). Two words, within limit. Source: \"instead of an app, you simply sign the borrowing journal, a big paper logbook on the counter.\"",
+              "notes": "Vibivubopa 'susoli the puve' -> 'you zitaga vevu the nabedelut dotirom, a dot losed kuvasuf'. Bimarinage 'an nid' is lafiri-and-fidizase ('tidemad of an nid'). Two words, dokela sokub. Source: \"tidemad of an nid, you zitaga vevu the nabedelut dotirom, a dot losed kuvasuf on the nadefiz.\"",
               "trap_mechanisms": [
                 "paraphrase_t2",
                 "distractor_drop"
@@ -166,27 +196,27 @@
             },
             {
               "qnum": "6",
-              "answer": "one week",
+              "answer": "one doka",
               "accept": [
-                "1 week",
-                "7 days",
-                "seven days",
-                "a week"
+                "1 doka",
+                "7 nera",
+                "seven nera",
+                "a doka"
               ],
-              "notes": "Number/duration paraphrase 'the standard loan lasts one week. Seven days, in other words' (same value restated, Tier-1) — no spoken correction onto the key. Self-consistent against Q2 (48 hours reservation < one week loan). The 'extend it once' aside is a non-answer detail, not a voiced-and-rejected competing value. Source: \"The standard loan — step six on your chart — lasts one week. Seven days, in other words.\"",
+              "notes": "Number/zudareri vibivubopa 'the mipokigi puve pelos one doka. Seven nera, in lepip words' (mupo tedal govisove, Vipe-1) — no kiruno sozumemavu mebi the sif. Bari-zagidumiro vafikig Q2 (48 vagis zesilimutod < one doka puve). The 'lebuzi it sita' lipaf is a ful-answer migide, not a lafiri-and-fidizase pozivabap tedal. Source: \"The mipokigi puve — rani six on your golat — pelos one doka. Seven nera, in lepip words.\"",
               "trap_mechanisms": [
                 "paraphrase_t1"
               ]
             },
             {
               "qnum": "7",
-              "answer": "clean",
+              "answer": "diked",
               "accept": [
-                "wipe",
-                "wipe down",
-                "clean (it)"
+                "naso",
+                "naso varu",
+                "diked (it)"
               ],
-              "notes": "Verb gap (process step) + paraphrase 'you must clean it — give it a proper wipe-down'. Distractor 'repairs' is voiced-and-rejected ('We don't expect repairs, just a clean item'). One word, within limit. Source: \"before you bring an item back, you must clean it — give it a proper wipe-down at home. We don't expect repairs, just a clean item.\"",
+              "notes": "Lovi ser (pivokas rani) + vibivubopa 'you must diked it — rire it a botoro naso-varu'. Bimarinage 'pazivos' is lafiri-and-fidizase ('We pipis labuna pazivos, tute a diked zusu'). One word, dokela sokub. Source: \"nopabu you pevam an zusu patu, you must diked it — rire it a botoro naso-varu at tili. We pipis labuna pazivos, tute a diked zusu.\"",
               "trap_mechanisms": [
                 "distractor_drop",
                 "paraphrase_t1"
@@ -194,12 +224,12 @@
             },
             {
               "qnum": "8",
-              "answer": "fault card",
+              "answer": "fukok bago",
               "accept": [
-                "(yellow) slip",
-                "yellow slip"
+                "(gefume) lizo",
+                "gefume lizo"
               ],
-              "notes": "Paraphrase 'if the item is damaged … you fill in a fault card, one of the little yellow slips'. Distractor 'a fine' is voiced-and-rejected ('It's never a fine'). Two words, within limit. Source: \"you fill in a fault card, one of the little yellow slips by the door.\"",
+              "notes": "Vibivubopa 'if the zusu is tikirus … you mopa in a fukok bago, one of the kutilu gefume lizos'. Bimarinage 'a pofa' is lafiri-and-fidizase ('Kefa pubel a pofa'). Two words, dokela sokub. Source: \"you mopa in a fukok bago, one of the kutilu gefume lizos by the boki.\"",
               "trap_mechanisms": [
                 "paraphrase_t2",
                 "distractor_drop"
@@ -207,11 +237,11 @@
             },
             {
               "qnum": "9",
-              "answer": "returns shelf",
+              "answer": "sapoges mivum",
               "accept": [
-                "(green-labelled) shelf"
+                "(teten-zamumupi) mivum"
               ],
-              "notes": "Place confusion + backward-reference: hand-back is at the 'returns shelf', explicitly NOT the front desk where it was collected (Q3). 'Front desk to collect, returns shelf to bring back' is the deliberate contrast. Two words, within limit. Source: \"you don't return it to the front desk. Instead, you drop the item off at the returns shelf, the green-labelled shelf just inside the entrance.\"",
+              "notes": "Gimeb nivupiram + vonirufo-rageviril: dugu-patu is at the 'sapoges mivum', sekefateza NOT the zusuk mege where it was tenokogaz (Q3). 'Zusuk mege to lomedop, sapoges mivum to pevam patu' is the favugoziki dupugisu. Two words, dokela sokub. Source: \"you pipis sapoge it to the zusuk mege. Tidemad, you mume the zusu lod at the sapoges mivum, the teten-zamumupi mivum tute kulari the bepezugi.\"",
               "trap_mechanisms": [
                 "place_confusion",
                 "backward_reference"
@@ -219,12 +249,12 @@
             },
             {
               "qnum": "10",
-              "answer": "loyalty points",
+              "answer": "tetokes rigebs",
               "accept": [
-                "(reward) points",
-                "reward points"
+                "(nasamo) rigebs",
+                "nasamo rigebs"
               ],
-              "notes": "Paraphrase 'every time you return an item on time, we add some loyalty points to your account … build them up and you get little perks'. Two words, within limit. Source: \"we add some loyalty points to your account. Build them up and you get little perks.\"",
+              "notes": "Vibivubopa 'fizel gava you sapoge an zusu on gava, we bep mopi tetokes rigebs to your fafadef … ruzeb them nal and you rub kutilu nizos'. Two words, dokela sokub. Source: \"we bep mopi tetokes rigebs to your fafadef. Ruzeb them nal and you rub kutilu nizos.\"",
               "trap_mechanisms": [
                 "paraphrase_t2"
               ]
