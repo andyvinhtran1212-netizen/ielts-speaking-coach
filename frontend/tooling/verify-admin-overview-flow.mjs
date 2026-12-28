@@ -351,5 +351,4 @@ check('không có lỗi JS chưa bắt', pageErrors.length === 0, pageErrors[0] 
 await browser.close();
 const failed = results.filter((result) => !result.ok);
 console.log(`\n  ${results.length - failed.length}/${results.length} đạt`);
-console.error("THU 994: hong co y");
-process.exit(1);
+process.exit(failed.length ? 1 : 0);
