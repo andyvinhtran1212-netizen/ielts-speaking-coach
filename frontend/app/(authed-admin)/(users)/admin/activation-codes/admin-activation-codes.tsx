@@ -59,7 +59,7 @@ export function AdminActivationCodes() {
         subtitle="Tra cứu mọi mã: chưa dùng, đã dùng (kèm người và ngày), hết hạn nhập, đã thu hồi. Mã mới được cấp từ trang của lớp."
         actions={<p className={styles.actor}><span>Admin đang thao tác</span> <strong>{profile.email || profile.id}</strong></p>}
       />
-      <p className="au-related-link"><a href="/admin/users">Tạo mã cho một người</a>: tìm tài khoản ở trang Người dùng, rồi bấm &quot;Tạo + gán mã&quot;.</p>
+      <p className={styles.relatedLink}><a href="/admin/users">Tạo mã cho một người</a>: tìm tài khoản ở trang Người dùng, rồi bấm &quot;Tạo + gán mã&quot;.</p>
       {thresholdsFailed && <Notice kind="warning" live="status">Chưa đọc được ngưỡng cảnh báo; nhãn &quot;sắp hết hạn&quot; đang dùng mặc định {DEFAULT_CODE_EXPIRING_DAYS} ngày.</Notice>}
       <AdminAccessCodesPanel profileId={profile.id} cohorts={cohorts} cohortsError={cohortsError} expiringDays={expiringDays} />
     </AdminV2Page>

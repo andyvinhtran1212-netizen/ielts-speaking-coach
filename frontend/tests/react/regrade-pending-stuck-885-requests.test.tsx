@@ -12,7 +12,7 @@ vi.mock('next/navigation', () => ({
 }));
 vi.mock('@/components/admin-access-gate', () => ({ useAdminProfile: () => ({ id: 'admin-1' }) }));
 beforeEach(() => {
-  // jsdom has no modal dialogs (AdminV2Dialog renders native <dialog>).
+  // jsdom has no modal dialogs.
   const dialog = HTMLDialogElement.prototype;
   dialog.showModal = function showModal() { this.setAttribute('open', ''); };
   dialog.close = function close() { this.removeAttribute('open'); };
