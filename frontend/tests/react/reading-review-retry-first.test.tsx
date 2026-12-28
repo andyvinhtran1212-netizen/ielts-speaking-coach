@@ -132,7 +132,8 @@ describe.each([['old page', false], ['new page', true]])('Reading review "Thử 
     fireEvent.change(within(first).getByLabelText(TYPE_LABEL), { target: { value: ' harbour ' } });
     fireEvent.click(within(first).getByRole('button', { name: 'Kiểm tra' }));
     const outcome = await within(first).findByText('Đọc lại: ✓ Đúng. Điểm bài làm không đổi.');
-    expect(document.activeElement).toBe(outcome);
+    // The page moves the focus in an effect, which can run after the text is on screen.
+    await vi.waitFor(() => expect(document.activeElement).toBe(outcome));
     expect(rechecks()).toEqual([['/api/reading/test/attempts/attempt-retry/questions/1/recheck',
       { user_answer: 'harbour' }, undefined, { noRedirect: true }]]);
     expect(within(first).queryByLabelText(TYPE_LABEL)).toBeNull();

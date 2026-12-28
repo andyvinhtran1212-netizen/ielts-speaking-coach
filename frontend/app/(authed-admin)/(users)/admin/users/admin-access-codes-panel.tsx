@@ -255,7 +255,7 @@ export function AdminAccessCodesPanel({ profileId, cohorts, cohortsError, expiri
               return <tr key={code.id}>
               <td><a className="au-code-link" href={`/admin/activation-codes/${encodeURIComponent(code.id)}`} title="Mở trang mã"><code className="au-code-value">{code.code || '—'}</code></a></td>
               <td><span className={`adm-chip${code.code_type === 'direct' ? ' is-direct' : ''}`}>{codeTypeLabel(code.code_type)}</span></td>
-              <td>{code.cohort_name ? <span className="adm-chip is-direct">{code.cohort_name}</span> : '—'}</td>
+              <td>{code.cohort_lookup_failed ? <span className="au-warning-text">⚠ Chưa đọc được lớp</span> : code.cohort_name ? <span className="adm-chip is-direct">{code.cohort_name}</span> : '—'}</td>
               <td>{code.association_lookup_failed ? <span className="au-lookup-failed" role="alert">⚠ lookup failed</span> : code.assigned_users.length ? <div className="au-assigned-list">{code.assigned_users.map((user) => <div key={user.user_id} className="au-assigned-user">
                 <span>{user.email || user.name || '(không rõ)'}</span>
                 {user.quota && <small>{quotaLabel(user.quota)}</small>}

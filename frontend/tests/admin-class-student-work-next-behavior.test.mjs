@@ -36,6 +36,15 @@ describe('admin class student work model', () => {
     assert.equal(out.discarded_item_count, 1);
   });
 
+  test('a Writing assignment is left out without a malformed-data warning', () => {
+    const out = normalizeStudentWork({ student: { id: 's1' }, items: [
+      { assignment_id: 'w1', skill: 'writing', status: 'submitted', artifact_kind: 'writing_assignment' },
+      { assignment_id: 'x1', skill: 'mystery' },
+      { skill: 'writing' },
+    ] }, 's1');
+    assert.deepEqual([out.items.length, out.discarded_item_count], [0, 2]);
+  });
+
   test('rejects malformed and cross-student payloads', () => {
     assert.equal(normalizeStudentWork({ student: { id: 'other' }, items: [] }, 's1'), null);
     assert.equal(normalizeStudentWork({ student: { id: 's1' }, items: null }, 's1'), null);
