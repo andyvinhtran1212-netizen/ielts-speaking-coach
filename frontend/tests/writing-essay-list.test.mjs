@@ -36,6 +36,22 @@ describe('writing-essay-list: what a row says and offers', () => {
     assert.equal(essayRow(essay({ overall_band_score: '6.5' })).status, 'Band 6.5');
   });
 
+  it('says that a released mock essay without feedback has none, and only that one', () => {
+    const mock = (over) => essay({ mock_sitting_id: 'sit-1', delivered_at: null, ...over });
+    for (const status of ['pending', 'grading', 'graded', 'reviewed']) {
+      assert.deepEqual(pick(essayRow(mock({ status }))), ['Chưa có phần chữa', 'Xem bài', false, false], status);
+      assert.deepEqual(filterEssays([mock({ status })], 'pending'), [], status);
+      // Returned once and being marked again, or still sealed: the old words.
+      for (const over of [{ delivered_at: '2026-12-20T05:00:00Z' }, { mock_sitting_id: null }, { mock_sitting_id: undefined }]) {
+        assert.notEqual(essayRow(mock({ status, ...over })).status, 'Chưa có phần chữa', status);
+        assert.equal(filterEssays([mock({ status, ...over })], 'pending').length, 1, status);
+      }
+    }
+    assert.equal(essayRow(mock({ status: 'failed' })).status, 'Chưa chấm được');
+    assert.equal(essayRow(mock({ status: 'pending', is_flagged: true })).status, 'Bị đánh dấu');
+    assert.equal(essayRow(mock({ status: 'delivered' })).status, 'Band 6.0');
+  });
+
   it('sends only a failed self-practice essay to the prompt bank; an assigned one goes to the teacher', () => {
     const own = essayRow(essay({ status: 'failed', is_self_practice: true }));
     assert.equal(own.toPromptBank, true);

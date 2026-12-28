@@ -89,7 +89,7 @@
   color: var(--av-text-muted);
   font-size: var(--av-fs-xs);
 }
-.ft-control-btn { min-height: 42px; display: inline-flex; align-items: center; justify-content: center; gap: var(--av-space-2); text-decoration: none; }
+.ft-control-btn { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: var(--av-space-2); text-decoration: none; }
 .ielts-tabs { margin-top: var(--av-space-4); }
 .ielts-test-paper { width: 100%; max-width: 940px; box-sizing: border-box; padding: clamp(var(--av-space-4), 4vw, var(--av-space-8)); }
 .ielts-progress-tracker { border-radius: var(--av-radius-lg) var(--av-radius-lg) 0 0; }

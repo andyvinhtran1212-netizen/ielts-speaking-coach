@@ -108,3 +108,59 @@ def test_empty_version_breakdown_and_concrete_openapi_contracts(monkeypatch):
         assert route['responses']['200']['content']['application/json']['schema']['$ref'].endswith('/' + model)
         assert '503' in route['responses']
     assert not db.tables['dictation_sessions']
+
+
+def test_owner_report_looks_up_test_title_after_auth_and_never_exposes_code(monkeypatch, caplog):
+    db, auth, test = completed_world(monkeypatch)
+    row = db.tables['dictation_sessions'][0]
+    row['test_id_external'] = 'INT-CODE-42'
+    client = TestClient(app)
+    headers = {'Authorization': auth}
+
+    # Normal title wins over internal code.
+    db.tables['listening_tests'][0]['title'] = 'Cambridge 18 Test 1'
+    res = client.get('/api/listening/tests/dictation/session/' + row['id'], headers=headers)
+    assert res.status_code == 200, res.text
+    assert res.json()['test_title'] == 'Cambridge 18 Test 1'
+
+    # Blank title, title equal to code, and deleted test all return 200 with test_title=None.
+    for title in ('   ', 'INT-CODE-42'):
+        db.tables['listening_tests'][0]['title'] = title
+        res = client.get('/api/listening/tests/dictation/session/' + row['id'], headers=headers)
+        assert res.status_code == 200, res.text
+        assert res.json()['test_title'] is None
+
+    saved_tests = list(db.tables['listening_tests'])
+    db.tables['listening_tests'] = []
+    res = client.get('/api/listening/tests/dictation/session/' + row['id'], headers=headers)
+    assert res.status_code == 200, res.text
+    assert res.json()['test_title'] is None
+    db.tables['listening_tests'] = saved_tests
+
+    # Lookup exception returns 200 with test_title=None and logs only exception class name.
+    real_table = router.supabase_admin.table
+    def failing_table(name):
+        if name == 'listening_tests':
+            raise RuntimeError('secret-db-detail')
+        return real_table(name)
+    monkeypatch.setattr(router.supabase_admin, 'table', failing_table)
+    with caplog.at_level('WARNING'):
+        res = client.get('/api/listening/tests/dictation/session/' + row['id'], headers=headers)
+    assert res.status_code == 200, res.text
+    assert res.json()['test_title'] is None
+    assert 'RuntimeError' in caplog.text
+    assert 'secret-db-detail' not in caplog.text
+
+    # Non-owner gets 404 and never executes a listening_tests title lookup.
+    lookups = []
+    def counting_table(name):
+        if name == 'listening_tests':
+            lookups.append(name)
+        return real_table(name)
+    monkeypatch.setattr(router.supabase_admin, 'table', counting_table)
+    async def other(_authorization):
+        return {'id': 'another-owner'}
+    monkeypatch.setattr(router, '_require_auth', other)
+    res = client.get('/api/listening/tests/dictation/session/' + row['id'], headers=headers)
+    assert res.status_code == 404
+    assert lookups == []

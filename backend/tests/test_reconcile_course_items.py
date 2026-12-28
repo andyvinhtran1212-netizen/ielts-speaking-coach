@@ -778,6 +778,6 @@ def test_legacy_score_callers_use_the_safe_helper_and_live_submit_uses_the_gate(
     import inspect
     import routers.admin_class_assignments as adm
     for what, fn in (("regrade_failed_course_writing", qs.regrade_failed_course_writing),
-                     ("assignment_tally", adm.assignment_tally)):
+                     ("assignment_tally", adm._assignment_tally_sync)):
         assert "bank_has_mcq(" in inspect.getsource(fn), f"{what} không dùng hàm an toàn"
     assert "refresh_course_completion(" in inspect.getsource(qs.submit_course_writing)
