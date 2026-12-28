@@ -532,8 +532,19 @@ def test_combo_matrix_1258(combo_id: str, exam_mode: str, student_kind: str):
         assert sealed_export["listening_test_attempts.user_id"] == []
         assert sealed_export["writing_essays.user_id"] == []
 
-        # Stop here for absent_first when L/R is required (documented as Lỗi in docs/goi-combo-may-chu-bang.md).
-        if student_kind == "absent_first" and any(s in ("listening", "reading") for s in expected_skills):
+        # Stop here only when an absent L/R section is a full 40-question paper
+        # (Đúng luật: teacher must enter a band). Short absent papers (K2, K8, K9)
+        # proceed all the way to the result sheet with state="no_attempt" (#3909 / 1241).
+        absent_full_lr = (
+            student_kind == "absent_first"
+            and any(
+                s in ("listening", "reading")
+                and parts[s][1] == 40
+                and not svc.get_sitting(sitting_id).get(f"{s}_attempt_id")
+                for s in expected_skills
+            )
+        )
+        if absent_full_lr:
             return
 
         # Stages 7 & 8: claim, speaking assessment (K13 seq), save final bands, release
@@ -581,9 +592,12 @@ def test_combo_matrix_1258(combo_id: str, exam_mode: str, student_kind: str):
         for lr in res["lr_skills"]:
             sk = lr["skill"]
             if sk in ("listening", "reading") and parts[sk][1] != 40:
-                assert lr["state"] == "no_band"
-                assert lr["max"] == parts[sk][1]
-                assert lr["score"] == max(1, parts[sk][1] - 2)
+                if student_kind == "absent_first" and not sit_row.get(f"{sk}_attempt_id"):
+                    assert lr["state"] == "no_attempt"
+                else:
+                    assert lr["state"] == "no_band"
+                    assert lr["max"] == parts[sk][1]
+                    assert lr["score"] == max(1, parts[sk][1] - 2)
 
         r_my = client.get("/api/mock-exams/my-sittings")
         assert r_my.status_code == 200, r_my.text
