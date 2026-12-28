@@ -62,7 +62,7 @@ export function AdminIncidentDetail({ source, fingerprint }: { source: string; f
       const retryGroups = retryDismissGroups(action, targetGroups, out.dismiss_failed) as IncidentGroupDetail[];
       setBanner({
         kind: out.conflicts.length ? 'error' : 'success',
-        text: bulkResultText(action, out),
+        text: bulkResultText(action, out, { fromRetry: skipNote }),
         ...(retryGroups.length ? { retry: { action, groups: retryGroups } } : {}),
       });
       if (!out.conflicts.length && !skipNote) setNote('');
