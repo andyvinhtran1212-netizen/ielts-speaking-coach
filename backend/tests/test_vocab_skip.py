@@ -40,6 +40,7 @@ class _StubBuilder:
         self._table = table
         self._mode = None
         self._payload = None
+        self._eq: list[tuple[str, object]] = []
 
     def select(self, *_a, **_k):
         self._mode = "select"
@@ -50,7 +51,9 @@ class _StubBuilder:
         self._payload = dict(payload)
         return self
 
-    def eq(self, *_a, **_k):     return self
+    def eq(self, col, val):
+        self._eq.append((col, val))
+        return self
     def limit(self, *_a, **_k):  return self
 
     def execute(self):
@@ -58,7 +61,12 @@ class _StubBuilder:
         r = _R()
         if self._mode == "update":
             self._parent.updates.setdefault(self._table, []).append(self._payload)
-            r.data = []
+            matched = []
+            for row in self._parent.rows.get(self._table, []):
+                if all(row.get(c) == v for c, v in self._eq if c in row):
+                    row.update(self._payload)
+                    matched.append(dict(row))
+            r.data = matched
             return r
         r.data = list(self._parent.rows.get(self._table, []))
         return r

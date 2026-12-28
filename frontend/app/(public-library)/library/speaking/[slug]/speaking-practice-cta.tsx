@@ -14,7 +14,7 @@ import { getCurrentUser } from '@/lib/auth-api';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { getBrowserJson } from '@/lib/browser-api';
 import { coursesHref } from '@/lib/public-commerce.mjs';
-import { DEFAULT_PERMISSIONS, hasPermission } from '@/lib/speaking-copy.mjs';
+import { DEFAULT_PERMISSIONS, hasPermission, permissionsUnread } from '@/lib/speaking-copy.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import styles from '../speaking.module.css';
@@ -97,7 +97,8 @@ export function SpeakingPracticeCta({ nextPath }: { nextPath: string }) {
         ? normalizeMyCourses(coursesResult.value)
         : null;
       const speakingCourseAccess = ownMe?.is_active === true && ownMe?.speaking_course_access === true;
-      const readFailed = !ownMe || courses === null;
+      const readFailed = !ownMe || courses === null
+        || (permissionsUnread(ownMe) && !hasLegacySpeakingPermission && !speakingCourseAccess);
 
       setResolved({
         accountId,

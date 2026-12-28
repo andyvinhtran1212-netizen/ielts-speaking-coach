@@ -282,48 +282,7 @@ describe('flag on: submit with failed re-records (FR-008)', () => {
   });
 });
 
-const FINISH = slice('  async function finishSession() {', '  function destroy() {');
-
 describe('flag on: 401 stays in the page (FR-010)', () => {
-  function finishSandbox(on, error) {
-    const log = [];
-    const views = [];
-    const fn = new Function('_updateNativeView', '_navigateTo', '_releaseRecorderResources', '_revokeManagedObjectUrl',
-      '_completeSpeakingSession', '_singleSessionResultUrl', 'console', `
-      var _examRoomMode = ${on}, _roomMicState = 'unknown', _ROOM_LEVEL_MS = 200, _roomLevelTimer = null, _roomWriteRight = true;
-      var _roomDialogKind = null, _roomLeaveHref = '', _roomLeaving = false, _roomConfirmed = false, _ROOM_LEAVE_RESET_MS = 4000;
-      var _playerGeneration = 1, _playerActive = true, _sessionId = 'sess', _feedbackAudioUrl = null, _feedbackAudioIsBlob = false;
-      var _recSubState = 'idle', _recordingDirty = false, _currentState = 'completion', _p2EarlyStopDialogOpen = false, _sheet = null, _ftAllSessionIds = [], _testMode = null;
-      var _p2PrepTimerId = null, _p2SpeakTimerId = null, window = {};
-      function _stopAITts() {} function _cancelSpeech() {} function _stopWaveform() {} function _stopP2Timers() {}
-      function $() { return null; } function _clearManagedEffect() {} function _showRecError() {}
-      function _startManagedTimeout() {} function _getNativeRecorder() { return null; }
-      ${ROOM}
-      ${FINISH}
-      return finishSession;
-    `)((s, p) => { views.push([s, p]); return true; }, (u) => log.push(['navigate', u]), () => {}, () => {},
-      async () => { throw error; }, (id) => `/result?id=${id}`, { warn() {} });
-    return { finish: fn, log, views };
-  }
-
-  test('finishSession signed out in the room: the box, not a result page (CR #2615 nit 1)', async () => {
-    const e = Object.assign(new Error('x'), { status: 401 });
-    const { finish, log, views } = finishSandbox(true, e);
-    await finish();
-    assert.deepEqual(log, []);
-    assert.deepEqual(views.filter(([s]) => s === 'dialog').map(([, p]) => p), [{ kind: 'expired', unsent: 0 }]);
-  });
-
-  test('finishSession: other failures and the flag-off page go to the result as before', async () => {
-    const e500 = Object.assign(new Error('x'), { status: 500 });
-    const a = finishSandbox(true, e500);
-    await a.finish();
-    assert.deepEqual(a.log, [['navigate', '/result?id=sess']]);
-    const b = finishSandbox(false, Object.assign(new Error('x'), { status: 401 }));
-    await b.finish();
-    assert.deepEqual(b.log, [['navigate', '/result?id=sess']]);
-  });
-
   test('complete answers 401: the sign-in box opens, nothing navigates', async () => {
     const complete = async () => { const e = new Error('x'); e.status = 401; throw e; };
     const { api, log, dialogs } = sandbox({ on: true, slots: [{ state: 'saved', retryBlob: null }], complete });

@@ -43,7 +43,7 @@ import {
   CUE_CARD_HINT_DEFAULT_HTML, CUE_CARD_HINT_PART2_HTML,
   CUE_CARD_PLACEHOLDER_DEFAULT, CUE_CARD_PLACEHOLDER_PART2,
   DEFAULT_PERMISSIONS, DEFAULT_TOPICS, TAB_DEFS, effectiveSpeakingPermissions,
-  cueCardLengthWarning, greetingName, hasPermission,
+  cueCardLengthWarning, greetingName, hasPermission, PERMISSIONS_UNREAD_COPY, permissionsUnread,
 } from '@/lib/speaking-copy.mjs';
 
 const LOGIN_URL = '/login';
@@ -54,6 +54,7 @@ const val = (id: string) => ($(id) as HTMLInputElement | HTMLTextAreaElement | n
 /** Trạng thái trang — giữ trong một object thay vì biến module để cleanup dứt điểm. */
 type State = {
   perms: string[];
+  permsUnread: boolean;
   modalPart: number;
   modalMode: string;
   activeTopicTab: 'list' | 'custom' | 'myq';
@@ -151,11 +152,13 @@ function applyPermissions(st: State) {
     const allowed = hasPermission(st.perms, def.scope);
     const panel = $('tab-' + def.tab);
 
-    if (panel && !allowed && !panel.querySelector('.perm-locked-banner')) {
+    panel?.querySelector('.perm-locked-banner')?.remove();
+    if (panel && !allowed) {
       const banner = document.createElement('div');
       banner.className = 'perm-locked-banner';
       banner.style.cssText = 'margin:32px auto;max-width:400px;text-align:center;padding:28px 20px;border-radius:16px;background:rgba(248,113,113,0.08);border:1px solid rgba(248,113,113,0.25);';
-      banner.innerHTML = '<div style="font-size:2rem;margin-bottom:8px;">🔒</div>'
+      banner.innerHTML = st.permsUnread ? '<p style="font-weight:700;margin:0;">' + PERMISSIONS_UNREAD_COPY + '</p>'
+        : '<div style="font-size:2rem;margin-bottom:8px;">🔒</div>'
         + '<p style="font-weight:700;margin-bottom:6px;">' + def.label + ' không khả dụng</p>'
         + '<p style="font-size:13px;color:var(--av-text-muted);margin-bottom:10px;">Gói truy cập của bạn không bao gồm tính năng này. Liên hệ admin để nâng cấp.</p>'
         + '<p style="font-size:13px;margin:0;"><a href="/account" style="color:var(--av-primary);text-decoration:underline;">Khoá học và lượt AI</a> · <a href="/help" style="color:var(--av-primary);text-decoration:underline;">Trợ giúp</a></p>';
@@ -175,20 +178,19 @@ function applyPermissions(st: State) {
     || !hasPermission(st.perms, 'practice_part')
     || !hasPermission(st.perms, 'practice_full');
   const modesSection = document.querySelector('.speaking-modes');
-  const existingDashBanner = modesSection?.querySelector('.perm-locked-dashboard-banner');
+  modesSection?.querySelector('.perm-locked-dashboard-banner')?.remove();
   if (modesSection) {
-    if (anyLocked && !existingDashBanner) {
+    if (anyLocked) {
       const banner = document.createElement('div');
       banner.className = 'perm-locked-dashboard-banner';
       banner.setAttribute('role', 'status');
       banner.style.cssText = 'margin:0 0 16px;padding:14px 16px;border-radius:12px;background:rgba(248,113,113,0.08);border:1px solid rgba(248,113,113,0.25);';
-      banner.innerHTML = '<p style="font-weight:700;margin:0 0 4px;">Một số chế độ Speaking chưa mở trong gói hiện tại</p>'
+      banner.innerHTML = st.permsUnread ? '<p style="font-weight:700;margin:0;">' + PERMISSIONS_UNREAD_COPY + '</p>'
+        : '<p style="font-weight:700;margin:0 0 4px;">Một số chế độ Speaking chưa mở trong gói hiện tại</p>'
         + '<p style="font-size:13px;color:var(--av-text-muted);margin:0;"><a href="/account" style="color:var(--av-primary);text-decoration:underline;">Khoá học và lượt AI</a> · <a href="/help" style="color:var(--av-primary);text-decoration:underline;">Trợ giúp</a></p>';
       const grid = modesSection.querySelector('.modes-grid');
       if (grid) modesSection.insertBefore(banner, grid);
       else modesSection.appendChild(banner);
-    } else if (!anyLocked && existingDashBanner) {
-      existingDashBanner.remove();
     }
   }
   if (!hasPermission(st.perms, 'practice_single')) lock('.mode-card[data-mode="practice"]');
@@ -219,6 +221,7 @@ function renderUser(user: any, st: State) {
 
   const perms = effectiveSpeakingPermissions(user);
   if (perms) st.perms = perms;
+  st.permsUnread = permissionsUnread(user);
   applyPermissions(st);
   applyVocabBankFlag();
 }
@@ -684,6 +687,7 @@ export function SpeakingBehavior() {
   useEffect(() => {
     const st: State = {
       perms: [...DEFAULT_PERMISSIONS],
+      permsUnread: false,
       modalPart: 1, modalMode: 'practice', activeTopicTab: 'list',
       pracPart: 1, pracTopicPart: 1, pbpPart: 1, mainTab: 'dashboard', dead: false, starter: null,
       accountId: null, permissionsReady: false, permissionAccount: null, drafts: new Map(), wantedTopics: {}, topicReads: {}, saveDraft: () => {}, restoreMode: () => {},
