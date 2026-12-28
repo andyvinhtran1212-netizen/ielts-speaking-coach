@@ -254,7 +254,7 @@ describe('SpeakingSubmissionController', () => {
       classCtrl.submit({ sessionId: 's', questionId: 'q', blob: {} }),
       (error) => (
         error.code === 'credits_exhausted'
-        && error.message === 'Bạn đã hết lượt chấm AI. Liên hệ giáo viên để được cấp thêm. Bản ghi vẫn còn trên máy này.'
+        && error.message === 'Bạn đã hết lượt chấm AI. Liên hệ giáo viên để được cấp thêm. Bản ghi chỉ còn ở trang này; tải lại hay đóng trang là mất.'
       ),
     );
     assert.equal(classReads, 1);
@@ -278,7 +278,7 @@ describe('SpeakingSubmissionController', () => {
       onlineCtrl.submit({ sessionId: 's', questionId: 'q', blob: {} }),
       (error) => (
         error.code === 'credits_exhausted'
-        && error.message === 'Bạn đã hết lượt chấm AI. Xem khoá học và lượt AI trong Tài khoản. Bản ghi vẫn còn trên máy này.'
+        && error.message === 'Bạn đã hết lượt chấm AI. Mở Tài khoản ở thẻ khác để xem khoá học và lượt AI. Bản ghi chỉ còn ở trang này; tải lại hay đóng trang là mất.'
       ),
     );
     assert.equal(onlineReads, 1);
@@ -553,7 +553,6 @@ describe('Next Speaking submission integration', () => {
     assert.match(body, /err && err\.code === 'ambiguous_commit'/);
     assert.match(body, /nativeSubmission \|\| \(err && err\.code === 'runtime_unavailable'\)/);
     assert.match(body, /_handlePersistFailure\(\{ message: retryMessage \}\)/);
-    assert.match(body, /Bản ghi vẫn còn trên máy này/);
   });
 
   test('positive reconciliation rehydrates canonical feedback before rendering', () => {

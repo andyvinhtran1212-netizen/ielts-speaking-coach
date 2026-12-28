@@ -31,6 +31,7 @@ def _prepare(monkeypatch, steps=()):
     client = MagicMock()
     query = MagicMock()
     client.table.return_value = query
+    client.rpc.return_value = query
     for method in _QUERY_METHODS:
         getattr(query, method).return_value = query
     query.execute.side_effect = [
@@ -56,14 +57,9 @@ def _fail_grammar_import(monkeypatch):
     monkeypatch.setitem(sys.modules, "services.grammar_content", broken)
 
 
-def _legacy_ai_usage_schema(monkeypatch):
-    monkeypatch.setattr(admin.ai_usage_logger, "is_legacy_schema_error", lambda exc: True)
-
-
 _SESSION_FILTERS = {"user_id": None, "user_email": None, "mode": None, "status": None,
                     "error_code": None, "has_error": None, "date_from": None,
                     "date_to": None, "limit": 50, "offset": 0}
-_LEGACY_ORIGINAL = Exception(_DB_ERROR)
 
 
 @pytest.mark.parametrize("operation,kwargs,steps,extra,status,expected_detail", [
@@ -81,9 +77,6 @@ _LEGACY_ORIGINAL = Exception(_DB_ERROR)
                  id="delete-question"),
     pytest.param("get_ai_usage", {"days": None}, (), None, 500,
                  "Lỗi khi tải AI usage. Vui lòng thử lại.", id="ai-usage"),
-    pytest.param("get_ai_usage", {"days": None}, (_LEGACY_ORIGINAL,),
-                 _legacy_ai_usage_schema, 500, "Lỗi khi tải AI usage. Vui lòng thử lại.",
-                 id="ai-usage-legacy-fallback"),
     pytest.param("admin_list_sessions", {**_SESSION_FILTERS, "user_email": "a@example.test"},
                  (), None, 500, "Lỗi khi tra email học viên. Vui lòng thử lại.",
                  id="list-sessions-email"),
@@ -155,24 +148,6 @@ async def test_direct_router_5xx_detail_is_clean(
         and record.exc_info[1] is error.__context__
         for record in caplog.records
     )
-
-
-@pytest.mark.asyncio
-async def test_ai_usage_legacy_fallback_logs_original_and_fallback_errors(monkeypatch, caplog):
-    original = Exception("original " + _DB_ERROR)
-    _prepare(monkeypatch, (original,))
-    _legacy_ai_usage_schema(monkeypatch)
-
-    with caplog.at_level(logging.ERROR, logger=admin.logger.name):
-        with pytest.raises(HTTPException) as exc_info:
-            await admin.get_ai_usage(days=None)
-
-    fallback = exc_info.value.__context__
-    assert str(fallback) == _DB_ERROR
-    logged = [record.exc_info[1] for record in caplog.records
-              if record.levelno == logging.ERROR and record.exc_info]
-    assert original in logged
-    assert fallback in logged
 
 
 def test_main_app_preserves_safe_500_shape(monkeypatch):

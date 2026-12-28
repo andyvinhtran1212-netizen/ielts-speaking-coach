@@ -1,10 +1,9 @@
 """Sprint 20.6.5 — Validation regression for reading_content_format_v2.md worked examples.
 
-Locks the spec's accuracy by asserting that every worked example file shipped in
-`docs/clusters/20_x/content_examples/` parses + validates clean against the live
-importer pipeline. If the importer's accepted shape drifts in a future sprint,
-this test catches it — and the spec (which authors and the content-production
-agent read) needs to update in lockstep.
+Locks the spec's accuracy by asserting that an invented file of each kind
+(`reading_samples.py`, which spec §7 points to) parses + validates clean against
+the live importer pipeline. If the importer's accepted shape drifts, this test
+catches it and the spec needs to update in lockstep.
 
 We also assert the build step produces the *correct nested DB shape* for at
 least one representative question per file. This is the gap the existing seed
@@ -15,8 +14,9 @@ would both regress here.
 
 from __future__ import annotations
 
-from pathlib import Path
+import pytest
 
+from reading_samples import l1_passage, l2_exercise, l3_all_types_test, l3_basic_test
 from services.content_import_service import (
     build_reading_question_payloads,
     build_reading_test_payloads,
@@ -27,30 +27,11 @@ from services.content_import_service import (
 )
 
 
-_EXAMPLES_DIR = (
-    Path(__file__).parent.parent.parent
-    / "docs"
-    / "clusters"
-    / "20_x"
-    / "content_examples"
-)
-
-
-def _read(name: str) -> str:
-    path = _EXAMPLES_DIR / name
-    assert path.exists(), (
-        f"Worked example {name!r} missing from {_EXAMPLES_DIR}. "
-        f"reading_content_format_v2.md §7 lists this file as authoritative — "
-        f"do not delete it without updating the spec."
-    )
-    return path.read_text(encoding="utf-8")
-
-
 # ── L1 worked example ─────────────────────────────────────────────────
 
 
 def test_l1_example_parses_and_validates_clean():
-    p = parse_reading_passage(_read("l1-the-paper-trail-of-money.md"))
+    p = parse_reading_passage(l1_passage())
     errors = validate_reading_passage(p)
     assert errors == [], f"L1 example has validation errors: {errors}"
     assert p.library == "l1_vocab"
@@ -62,20 +43,19 @@ def test_l1_example_builds_to_correct_db_shape():
     """The author's flat YAML must round-trip into the nested DB shape the
     grader (`reading_test_grader.collect_answer_key`) consumes. Regression for
     spec §11/F1: dropped `payload.options` and double-nested `answer`."""
-    p = parse_reading_passage(_read("l1-the-paper-trail-of-money.md"))
+    p = parse_reading_passage(l1_passage())
     rows = build_reading_question_payloads(p.questions, "fake-passage-id")
 
-    # Q1 is an mcq_single — payload.options must be populated, answer.answer
-    # must be a string (not a nested dict).
-    q1 = next(r for r in rows if r["q_num"] == 1)
-    assert q1["question_type"] == "mcq_single"
-    assert q1["payload"].get("options"), (
-        f"Q1 payload.options dropped (spec §11/F1 regression). "
-        f"Author probably nested options under payload: in YAML. payload={q1['payload']}"
+    # payload.options must be populated, answer.answer must be a string (not a
+    # nested dict).
+    mcq = next(r for r in rows if r["question_type"] == "mcq_single")
+    assert mcq["payload"].get("options"), (
+        f"MCQ payload.options dropped (spec §11/F1 regression). "
+        f"Author probably nested options under payload: in YAML. payload={mcq['payload']}"
     )
-    assert isinstance(q1["answer"]["answer"], str), (
-        f"Q1 answer.answer is not a string (spec §11/F1 regression). "
-        f"Author probably wrote answer: as a nested dict. answer={q1['answer']}"
+    assert isinstance(mcq["answer"]["answer"], str), (
+        f"MCQ answer.answer is not a string (spec §11/F1 regression). "
+        f"Author probably wrote answer: as a nested dict. answer={mcq['answer']}"
     )
 
 
@@ -83,7 +63,7 @@ def test_l1_example_builds_to_correct_db_shape():
 
 
 def test_l2_example_parses_and_validates_clean():
-    p = parse_reading_passage(_read("l2-scanning-public-transport.md"))
+    p = parse_reading_passage(l2_exercise())
     errors = validate_reading_passage(p)
     assert errors == [], f"L2 example has validation errors: {errors}"
     assert p.library == "l2_skill"
@@ -94,7 +74,7 @@ def test_l2_example_parses_and_validates_clean():
 def test_l2_example_matching_headings_round_trips():
     """matching_headings is the L2-typical type; verify its options + answer
     survive the parse → build round-trip (same regression class as L1)."""
-    p = parse_reading_passage(_read("l2-scanning-public-transport.md"))
+    p = parse_reading_passage(l2_exercise())
     rows = build_reading_question_payloads(p.questions, "fake-passage-id")
     mh = next(r for r in rows if r["question_type"] == "matching_headings")
     assert mh["payload"].get("options"), (
@@ -108,8 +88,14 @@ def test_l2_example_matching_headings_round_trips():
 # ── L3 worked example ─────────────────────────────────────────────────
 
 
-def test_l3_example_parses_and_validates_clean():
-    p = parse_reading_test(_read("l3-academic-reading-test-2.md"))
+_L3_EXAMPLES = pytest.mark.parametrize(
+    "text", [l3_basic_test(), l3_all_types_test()], ids=["basic", "all-types"]
+)
+
+
+@_L3_EXAMPLES
+def test_l3_example_parses_and_validates_clean(text):
+    p = parse_reading_test(text)
     errors = validate_reading_test(p)
     assert errors == [], f"L3 example has validation errors: {errors}"
     assert p.library == "l3_test"
@@ -121,10 +107,11 @@ def test_l3_example_parses_and_validates_clean():
     )
 
 
-def test_l3_example_qnums_are_unique_and_contiguous_1_to_40():
+@_L3_EXAMPLES
+def test_l3_example_qnums_are_unique_and_contiguous_1_to_40(text):
     """Spec §6.5: q_num must be unique across the whole test. Cambridge
     convention (and the Sprint 20.6 exam UI) expects 1..40 contiguous."""
-    p = parse_reading_test(_read("l3-academic-reading-test-2.md"))
+    p = parse_reading_test(text)
     all_qnums: list[int] = []
     for pas in p.passages:
         for q in pas.get("questions") or []:
@@ -134,11 +121,12 @@ def test_l3_example_qnums_are_unique_and_contiguous_1_to_40():
     )
 
 
-def test_l3_example_builds_to_correct_db_shape_for_every_passage():
+@_L3_EXAMPLES
+def test_l3_example_builds_to_correct_db_shape_for_every_passage(text):
     """Every question in every passage must round-trip cleanly through the
     builder. This is the gap that exists in the Sprint 20.5 seed regression
     (it only tests parse + validate, missing the build step — see spec §11/F1)."""
-    p = parse_reading_test(_read("l3-academic-reading-test-2.md"))
+    p = parse_reading_test(text)
     plan = build_reading_test_payloads(p)
 
     assert plan["test_row"]["test_id"], "test_row must carry test_id"
@@ -151,9 +139,10 @@ def test_l3_example_builds_to_correct_db_shape_for_every_passage():
     options_types = {"mcq_single", "matching_headings"}
     for slug, q_rows in plan["passage_questions"]:
         for q in q_rows:
-            assert isinstance(q["answer"]["answer"], str), (
+            expected = list if q["question_type"] == "mcq_multi" else str
+            assert isinstance(q["answer"]["answer"], expected), (
                 f"Passage {slug!r} Q{q['q_num']}: answer.answer is "
-                f"{type(q['answer']['answer']).__name__}, expected str "
+                f"{type(q['answer']['answer']).__name__}, expected {expected.__name__} "
                 f"(spec §11/F1: nested answer-dict regression). "
                 f"answer={q['answer']}"
             )
