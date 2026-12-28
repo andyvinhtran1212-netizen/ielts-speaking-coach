@@ -25,7 +25,7 @@ def _slow_db(delay: float = 0.35, rows=None, count: int = 0):
             time.sleep(delay)
             return SimpleNamespace(data=data, count=count)
 
-    return SimpleNamespace(table=lambda _name: _Query())
+    return SimpleNamespace(table=lambda _name: _Query(), rpc=lambda _name, _params=None: _Query())
 
 
 async def _measure_health_under_slow_get(
