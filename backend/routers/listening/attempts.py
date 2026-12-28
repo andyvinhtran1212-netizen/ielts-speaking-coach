@@ -2333,7 +2333,7 @@ def _get_listening_test_attempt_sync(attempt_id: str, user_id: str) -> Any:
             )
 
         try:
-            envelope = await run_in_threadpool(_check_envelope)
+            envelope = _check_envelope()
         except Exception as exc:
             logger.warning(
                 "[listening] attempt reread check failed attempt=%s err=%s",
