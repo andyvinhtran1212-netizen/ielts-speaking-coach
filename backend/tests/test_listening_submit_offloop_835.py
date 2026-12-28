@@ -11,6 +11,7 @@ event loop under a per-(user_id, mode, content) in-process lock:
 from __future__ import annotations
 
 import asyncio
+import gc
 import sys
 import threading
 import time
@@ -168,6 +169,10 @@ def test_slow_listening_submit_does_not_block_health(monkeypatch):
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             warm = await client.get("/health")
             assert warm.status_code == 200
+            # A full collection in a long pytest process takes 300 ms or more
+            # and would be read as a blocked event loop.
+            gc.collect()
+            gc.disable()
             t0 = time.monotonic()
             submit_task = asyncio.create_task(
                 client.post(
@@ -184,5 +189,8 @@ def test_slow_listening_submit_does_not_block_health(monkeypatch):
             assert submit_res.status_code == 200
             return health_ms
 
-    health_ms = asyncio.run(_run())
+    try:
+        health_ms = asyncio.run(_run())
+    finally:
+        gc.enable()
     assert health_ms < 100.0, f"/health blocked by listening submit: {health_ms:.1f} ms"
