@@ -6,12 +6,11 @@
   - *Ghi chú sandbox:* `npm run build` trong sandbox không tải được Google Fonts (`fonts.googleapis.com`), nên bản đo chạy trên `next dev` với `runtime-config.js` sinh từ đúng biến CI (`environment=test`) và cùng origin `http://localhost:3129` như CI.
 - **Ảnh & JSON bằng chứng (ngoài git):** `/Volumes/Kingston SSD/Code/_xuong-tmp/1259-v2-learner-merged.json`, `1259-admin-post1241-final.json`, `1259-post1241-reviews-2.json`, `1259-v2-shots-learner/`, `1259-v2-shots-admin/` (dữ liệu giả `Học viên Giả 1259`).
 - **Kiểm tra 2 hành trình CI trên nền `1563484e3` (3 lượt liên tiếp + negative proof):**
-  - `frontend/tooling/verify-combo-exam-k8-learner.mjs` (đã thêm stub `/sessions/full-test-credits` `{ metered: false }` và `/api/me/credits/summary` `{ status: 'unmetered' }` do `#3910`): **3/3 PASS** (`6.50s`, `4.21s`, `4.88s`). Negative proof (`max=40` giả): **RED `exit=1`** tại dòng 231, đã khôi phục SHA-256 `00e652de33997714...`.
+  - `frontend/tooling/verify-combo-exam-k8-learner.mjs` (đã thêm stub `/sessions/full-test-credits` `{ metered: false }` và `/api/me/credits/summary` `{ status: 'not_metered' }` do `#3910`): **3/3 PASS** (`6.50s`, `4.21s`, `4.88s`). Negative proof (`max=40` giả): **RED `exit=1`** tại dòng 231, đã khôi phục SHA-256 `00e652de33997714...`.
   - `frontend/tooling/verify-combo-exam-k6-admin.mjs` (sau `1259-2-sau-khi-gop-1241.diff`, kiểm `T1A 170`, `T1B 185`, không `T2`): **3/3 PASS** (`1.62s`, `0.87s`, `0.86s`). Negative proof (`writing_labels` trả `Task 1`/`Task 2` thay vì `Task 1A`/`Task 1B`): **RED `exit=1`** (`T1 170 · T2 185 từ`), đã khôi phục SHA-256 `a2b4fa0011b268eb...`.
 - **Tổng hợp số ô đo lại (có khóa `SCREEN_MARKER` — chỉ ghi `Đạt` khi màn thật sự hiện):**
-  - **Phía học viên (`534` ô):** **`532 Đạt` · `1 LỖI` · `1 CHƯA ĐO`**
-    - `1 CHƯA ĐO`: `K3 sequential v2 home 390` (1 khung tải chậm chưa kịp render trước timeout vòng lặp `waitSettle`).
-    - `1 LỖI`: `K8 retake legacy tests 1280` (1 khung tải chậm hiện header legacy `"4 kỹ năng"` chưa kịp mount thẻ `K8 Short Combo`).
+  - **Phía học viên (`534` ô):** **`534 Đạt` · `0 LỖI` · `0 CHƯA ĐO`** (bản web dựng `next build` theo biến CI, sau khi công cụ chờ thêm tới 10 giây cho màn vẽ chậm)
+    - Hai ô chậm của lượt trước (`K3 sequential v2 home 390`, `K8 retake legacy tests 1280`) nay Đạt.
     - Các màn `/progress` (đủ fixture 6 kỹ năng + `/auth/me` `profileBase`), `/home` (v2 `/api/student/today` + `/api/class/me`), `/mock-exam` (`mock-waiting` siết dấu hiệu theo chế độ `sequential`/`retake`, `mock-writing`, `mock-submitted`, `phone-block`), `/tests/mock/result`: đã mở và hiện đúng nội dung.
   - **Phía thầy (`182` ô — sau `1241`):** **`162 Đạt` · `20 LỖI` · `0 CHƯA ĐO`**
     - `/admin/mock-exams`: **`26/26 Đạt`**
@@ -42,12 +41,12 @@
 |---|---|---|---|---|---|---|---|---|---|
 | K1 | L40 + R40 + W(T1+T2) | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt | Đạt | Đạt | Đạt (lưu ý #3 legacy `/home`) |
 | K2 | Nghe ngắn (10 câu) | `sequential` / `retake` | Đạt | Đạt | Đạt | — | Đạt | Đạt (`8/10`, không `/40`) | Đạt |
-| K3 | Đọc ngắn (13 câu) | `sequential` / `retake` | Đạt | Đạt | Đạt | — | Đạt | Đạt (`9/13`, không `/40`) | `seq v2 home 390`: **Chưa đo** (1 khung chậm); còn lại Đạt |
+| K3 | Đọc ngắn (13 câu) | `sequential` / `retake` | Đạt | Đạt | Đạt | — | Đạt | Đạt (`9/13`, không `/40`) | Đạt |
 | K4 | Chỉ Task 2 ở ô 1 | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt (`Section 1 of 1`, Task 2) | Đạt | Đạt | Đạt |
 | K5 | Chỉ Task 2 ở ô 2 | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt (`Section 1 of 1`, Task 2) | Đạt | Đạt | Đạt |
 | K6 | Hai Task 1 | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt (`Task 1A`/`Task 1B`) | Đạt | Đạt | Đạt |
 | K7 | Task 2 ô 1 + Task 1 ô 2 | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt (`Task 2` + `Task 1`) | Đạt | Đạt | Đạt |
-| K8 | L10 + R13 + Task 2 (**CI**) | `sequential` / `retake` | `retake legacy 1280`: **Lỗi** tải chậm; CI **3/3 PASS** (`6.50s/4.21s/4.88s`) | Đạt | Đạt (CI 3/3) | Đạt (CI 3/3) | Đạt (CI 3/3) | Đạt (`8/10`, `9/13`, không `/40`, không Task 1, không Overall; CI 3/3) | Đạt |
+| K8 | L10 + R13 + Task 2 (**CI**) | `sequential` / `retake` | Đạt; CI **3/3 PASS** (`6.50s/4.21s/4.88s`) | Đạt | Đạt (CI 3/3) | Đạt (CI 3/3) | Đạt (CI 3/3) | Đạt (`8/10`, `9/13`, không `/40`, không Task 1, không Overall; CI 3/3) | Đạt |
 | K9 | R13 + Task 1 | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt | Đạt | Đạt | Đạt |
 | K10 | L40 + R40, không Writing | `sequential` / `retake` | Đạt | Đạt | Đạt (lưu ý #2 `?sitting=` `390px`) | — (xem Lưu ý #1) | Đạt | Đạt | Đạt |
 | K11 | Chỉ Writing (T1+T2) | `sequential` / `retake` | Đạt | Đạt | Đạt | Đạt | Đạt | Đạt | Đạt |

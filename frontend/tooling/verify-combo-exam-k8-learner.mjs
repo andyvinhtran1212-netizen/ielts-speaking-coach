@@ -188,7 +188,7 @@ async function main() {
     if (url.pathname === `/api/mock-exams/sittings/${SITTING_ID}/result`) return route.fulfill(jsonResp(K8_RESULT));
     // /tests (v2) reads the credit notice; unmetered is the shape used while metering is off.
     if (url.pathname === '/sessions/full-test-credits') return route.fulfill(jsonResp({ metered: false }));
-    if (url.pathname === '/api/me/credits/summary') return route.fulfill(jsonResp({ status: 'unmetered' }));
+    if (url.pathname === '/api/me/credits/summary') return route.fulfill(jsonResp({ status: 'not_metered' }));
     if (url.pathname === '/api/analytics/events') return route.fulfill(jsonResp({ ok: true }));
     if (url.origin === new URL(BASE).origin) return route.continue();
     if (url.pathname.startsWith('/api/')) return route.fulfill(jsonResp({}));

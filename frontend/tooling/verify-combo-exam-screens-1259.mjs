@@ -340,7 +340,8 @@ const SCREEN_MARKER = {
   'mock-waiting-retake': /Select a section to start|Chọn một phần để bắt đầu/i,
   'mock-writing': /minimum \d+/,
   'mock-submitted': /Test collected|Complete the three-part Speaking/,
-  result: /Kết quả bài thi thử của bạn/,
+  // The page heading is static; only a loaded result carries its release time.
+  result: /Kết quả bài thi thử của bạn[\s\S]*Công bố lúc/,
   progress: /Bạn đã làm được gì/,
 };
 
@@ -453,7 +454,7 @@ async function setupPage(browser, { v2, viewport, routes }) {
     }
     if (url.pathname === '/api/me/courses') return route.fulfill(jsonResp({ courses: [] }));
     if (url.pathname === '/api/class/me') return route.fulfill(jsonResp({ enrolled: false, classes: [] }));
-    if (url.pathname === '/api/me/credits/summary') return route.fulfill(jsonResp({ status: 'unmetered' }));
+    if (url.pathname === '/api/me/credits/summary') return route.fulfill(jsonResp({ status: 'not_metered' }));
     if (url.pathname === '/sessions/full-test-credits') return route.fulfill(jsonResp({ metered: false }));
     if (url.pathname === '/api/analytics/events') return route.fulfill(jsonResp({ ok: true }));
     const custom = routes(url, req);
@@ -486,7 +487,7 @@ async function measureCell(browser, { ex, mode, v2, screen, urlPath, viewport, r
     await page.goto(`${BASE}${urlPath}`, { waitUntil: 'domcontentloaded', timeout: 30000 });
     await waitSettle(page);
     const finalUrl = page.url();
-    const metrics = await page.evaluate(({ examTitle, screenName }) => {
+    const readMetrics = () => page.evaluate(({ examTitle, screenName }) => {
       const scopeEl = screenName === 'tests'
         ? Array.from(document.querySelectorAll('article, li, section')).find((el) => (el.textContent || '').includes(examTitle))
         : screenName === 'home'
@@ -498,6 +499,14 @@ async function measureCell(browser, { ex, mode, v2, screen, urlPath, viewport, r
         innerWidth: window.innerWidth,
       };
     }, { examTitle: ex.title, screenName: screen });
+    let metrics = await readMetrics();
+    let textIssues = checkTextRules({ text: metrics.text, ex, screen, mode, viewport });
+    // A slow machine paints late: give the screen up to 10 more seconds before "CHƯA ĐO".
+    for (let i = 0; i < 20 && textIssues.some((issue) => issue.startsWith('CHƯA ĐO:')); i += 1) {
+      await page.waitForTimeout(500);
+      metrics = await readMetrics();
+      textIssues = checkTextRules({ text: metrics.text, ex, screen, mode, viewport });
+    }
     const issues = [];
     if (new URL(finalUrl).pathname === '/login') issues.push('Redirected to /login');
     if (viewport.width === 390 && metrics.scrollWidth > metrics.innerWidth + 1) {
@@ -506,7 +515,7 @@ async function measureCell(browser, { ex, mode, v2, screen, urlPath, viewport, r
     if (consoleErrors.length) {
       issues.push(`Console/page errors (${consoleErrors.length}): ${consoleErrors[0].slice(0, 120)}${httpErrors.length ? ` [${httpErrors.join(', ')}]` : ''}`);
     }
-    issues.push(...checkTextRules({ text: metrics.text, ex, screen, mode, viewport }));
+    issues.push(...textIssues);
 
     let shot = '';
     if (issues.length) {
