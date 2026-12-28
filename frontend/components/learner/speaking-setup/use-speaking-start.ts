@@ -25,8 +25,9 @@ type Controller = {
 export type StartSlot = 'full' | 'topic' | 'custom';
 export type StartRequest = {
   slot: StartSlot;
-  /** What the learner chose: the same choice resends the pending run, another one starts anew. */
-  intent: unknown;
+  /** What the learner chose: the same choice resends the pending run, another one starts anew.
+   *  A function when part of it is only known once the page has loaded. */
+  intent: unknown | (() => Promise<unknown>);
   prepare: () => Promise<{
     body: { mode: 'practice' | 'test_part' | 'test_full'; part: number; topic: string };
     questions?: unknown[];
@@ -101,7 +102,8 @@ export function useSpeakingStart(accountId: string) {
     setFailure(null);
     try {
       if (!await speakingApiReady()) throw new Error('Trang chưa sẵn sàng. Vui lòng tải lại trang.');
-      const { sessionId, nextPartTopic } = await mine.start(request);
+      const intent = typeof request.intent === 'function' ? await request.intent() : request.intent;
+      const { sessionId, nextPartTopic } = await mine.start({ ...request, intent });
       if (controller.current !== mine) return;
       beforeOpen?.(nextPartTopic);
       window.location.assign(admitCorePlayer('speaking', { session_id: sessionId }));

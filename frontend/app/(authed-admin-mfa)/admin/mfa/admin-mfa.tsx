@@ -1,9 +1,12 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { Dialog } from '@/components/admin-directory-ui';
+import { AdminV2Dialog } from '@/components/admin/v2';
+import { Button } from '@/components/ui';
+import { cx } from '@/components/ui/cx';
 import { getAdminMfaStatus, type AdminMfaStatusWire } from '@/lib/admin-mfa-api';
 import {
   ADMIN_MFA_COPY,
@@ -23,6 +26,8 @@ import {
 import { getAuthorizationIdentity } from '@/lib/auth-api';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+
+import stepUpStyles from './admin-step-up.module.css';
 
 // Supabase Auth MFA surface used here (supabase-js 2.x). The client is the
 // shared one owned by the runtime boundary (window.getSupabase()); this page
@@ -74,13 +79,14 @@ function nextTarget() {
   return sanitizeAdminNext(new URLSearchParams(window.location.search).get('next'));
 }
 
-function TotpForm({ id, label, submitLabel, onVerify, onNeedsAal2, autoFocus = false }: {
+function TotpForm({ id, label, submitLabel, onVerify, onNeedsAal2, autoFocus = false, v2 = false }: {
   id: string;
   label: string;
   submitLabel: string;
   onVerify: (code: string) => Promise<AuthFailure | null>;
   onNeedsAal2?: () => void;
   autoFocus?: boolean;
+  v2?: boolean;
 }) {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -121,8 +127,8 @@ function TotpForm({ id, label, submitLabel, onVerify, onNeedsAal2, autoFocus = f
   };
 
   return (
-    <form className="amfa-code" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-      <label htmlFor={id}>{label}</label>
+    <form className={v2 ? stepUpStyles.codeForm : 'amfa-code'} onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+      <label className={v2 ? stepUpStyles.label : undefined} htmlFor={id}>{label}</label>
       <input
         ref={inputRef}
         id={id}
@@ -132,20 +138,31 @@ function TotpForm({ id, label, submitLabel, onVerify, onNeedsAal2, autoFocus = f
         autoComplete="one-time-code"
         pattern="[0-9]{6}"
         maxLength={6}
+        className={v2 ? stepUpStyles.input : undefined}
         value={code}
         disabled={busy}
         autoFocus={autoFocus}
         onChange={(event) => setCode(normalizeTotpCode(event.target.value))}
       />
-      <div className="amfa-code__actions">
-        <button type="submit" className="adm-btn-primary" disabled={busy || locked || !isCompleteTotpCode(code)}>
-          {busy ? 'Đang xác thực…' : submitLabel}
-        </button>
+      <div className={v2 ? stepUpStyles.actions : 'amfa-code__actions'}>
+        {v2 ? (
+          <Button type="submit" variant="primary" size="md" disabled={busy || locked || !isCompleteTotpCode(code)}>
+            {busy ? 'Đang xác thực…' : submitLabel}
+          </Button>
+        ) : (
+          <button type="submit" className="adm-btn-primary" disabled={busy || locked || !isCompleteTotpCode(code)}>
+            {busy ? 'Đang xác thực…' : submitLabel}
+          </button>
+        )}
         {failure?.kind === 'network' && (
-          <button type="button" className="adm-btn-secondary" onClick={() => void submit()} disabled={busy}>Thử lại</button>
+          v2 ? (
+            <Button type="button" variant="secondary" size="md" onClick={() => void submit()} disabled={busy}>Thử lại</Button>
+          ) : (
+            <button type="button" className="adm-btn-secondary" onClick={() => void submit()} disabled={busy}>Thử lại</button>
+          )
         )}
       </div>
-      <p className="amfa-error" role="alert" aria-live="assertive">{failure?.text ?? ''}</p>
+      <p className={v2 ? stepUpStyles.error : 'amfa-error'} role="alert" aria-live="assertive">{failure?.text ?? ''}</p>
     </form>
   );
 }
@@ -434,24 +451,14 @@ function ManagePanel({ mfa, initialFactors, onNeedsAal2 }: {
 }
 
 /**
- * The code form, notices and the scoped dialog frame (public/css). The step-up
- * prompt can open on any admin page, so it adds the file to <head> itself when
- * the gate mounts it, long before a refusal can open it. Appended rather than
- * rendered as a React `precedence` link: that would hold the gate's whole
- * ready commit until the file loads. /admin/mfa lists it in its layout.
+ * Legacy TOTP dialog stylesheet (`/css/admin-mfa-dialog.css`), still loaded
+ * by `/admin/mfa` layout for ManagePanel's remove-factor dialog until mục 669.
+ * `AdminStepUpDialog` itself now uses `AdminV2Dialog` (native `<dialog>` +
+ * `showModal()` + top layer) and `admin-step-up.module.css` so it sits cleanly
+ * above both legacy and v2 dialogs on any admin page (mục 662 · D-799).
  */
 export const ADMIN_MFA_DIALOG_STYLESHEET = '/css/admin-mfa-dialog.css';
 const MFA_DIALOG_CLASSES = { panelClassName: 'amfa-dialog', backdropClassName: 'amfa-dialog-backdrop' };
-
-function useAdminMfaDialogStylesheet() {
-  useEffect(() => {
-    if (document.querySelector(`link[rel="stylesheet"][href="${ADMIN_MFA_DIALOG_STYLESHEET}"]`)) return;
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = ADMIN_MFA_DIALOG_STYLESHEET;
-    document.head.appendChild(link);
-  }, []);
-}
 
 /** ADMINAAL2-0032 Amendment 1 (FR-020); Content Manager approved 2026-10-29. */
 export const STEP_UP_PROMPT = 'Thao tác này cần nhập lại mã xác thực 2 bước.';
@@ -468,12 +475,12 @@ export function AdminStepUpDialog({ open, onVerified, onClose }: {
   onVerified: () => void;
   onClose: () => void;
 }) {
+  const descId = useId();
   const [factors, setFactors] = useState<Factor[] | null>(null);
   const [failure, setFailure] = useState('');
   const [factorId, setFactorId] = useState('');
   const [attempt, setAttempt] = useState(0);
   const mfa = open ? mfaClient() : null;
-  useAdminMfaDialogStylesheet();
 
   useEffect(() => {
     if (!open) return;
@@ -499,50 +506,54 @@ export function AdminStepUpDialog({ open, onVerified, onClose }: {
   }, [open, attempt]);
 
   return (
-    <Dialog
+    <AdminV2Dialog
       open={open}
       title="Xác thực 2 bước"
-      description={STEP_UP_PROMPT}
+      size="md"
+      describedBy={descId}
       onClose={onClose}
-      {...MFA_DIALOG_CLASSES}
-      actions={<button type="button" className="adm-btn-secondary" onClick={onClose}>Hủy</button>}
+      actions={<Button type="button" variant="secondary" size="md" onClick={onClose}>Hủy</Button>}
     >
-      {failure ? (
-        <div className="amfa-notice is-error" role="alert">
-          <span>{failure}</span>
-          <button type="button" className="adm-btn-secondary" onClick={() => setAttempt((n) => n + 1)}>Thử lại</button>
-        </div>
-      ) : factors === null ? (
-        <p role="status">Đang tải danh sách…</p>
-      ) : !factors.length || !mfa ? (
-        <div className="amfa-notice is-warn" role="alert">
-          <span>Chưa có yếu tố xác thực nào.</span>
-          <a href={adminMfaUrl(window.location.pathname, window.location.search)}>Thiết lập xác thực 2 bước</a>
-        </div>
-      ) : (
-        <>
-          {factors.length > 1 && (
-            <label className="amfa-select">
-              <span>Yếu tố xác thực</span>
-              <select value={factorId} onChange={(event) => setFactorId(event.target.value)}>
-                {factors.map((factor) => <option key={factor.id} value={factor.id}>{factor.friendly_name || 'Ứng dụng xác thực'}</option>)}
-              </select>
-            </label>
-          )}
-          <TotpForm
-            id="admin-step-up-code"
-            label="Mã 6 số"
-            submitLabel="Xác thực"
-            autoFocus
-            onVerify={async (code) => {
-              const failureValue = await verifyCode(mfa, factorId, code);
-              if (!failureValue) onVerified();
-              return failureValue;
-            }}
-          />
-        </>
-      )}
-    </Dialog>
+      <div className={stepUpStyles.body}>
+        <p id={descId} className={stepUpStyles.prompt}>{STEP_UP_PROMPT}</p>
+        {failure ? (
+          <div className={cx(stepUpStyles.notice, stepUpStyles.noticeError)} role="alert">
+            <span>{failure}</span>
+            <Button type="button" variant="secondary" size="sm" onClick={() => setAttempt((n) => n + 1)}>Thử lại</Button>
+          </div>
+        ) : factors === null ? (
+          <p className={stepUpStyles.loading} role="status">Đang tải danh sách…</p>
+        ) : !factors.length || !mfa ? (
+          <div className={cx(stepUpStyles.notice, stepUpStyles.noticeWarn)} role="alert">
+            <span>Chưa có yếu tố xác thực nào.</span>
+            <a className={stepUpStyles.setupLink} href={adminMfaUrl(window.location.pathname, window.location.search)}>Thiết lập xác thực 2 bước</a>
+          </div>
+        ) : (
+          <>
+            {factors.length > 1 && (
+              <label className={stepUpStyles.selectField}>
+                <span className={stepUpStyles.label}>Yếu tố xác thực</span>
+                <select className={stepUpStyles.select} value={factorId} onChange={(event) => setFactorId(event.target.value)}>
+                  {factors.map((factor) => <option key={factor.id} value={factor.id}>{factor.friendly_name || 'Ứng dụng xác thực'}</option>)}
+                </select>
+              </label>
+            )}
+            <TotpForm
+              id="admin-step-up-code"
+              label="Mã 6 số"
+              submitLabel="Xác thực"
+              autoFocus
+              v2
+              onVerify={async (code) => {
+                const failureValue = await verifyCode(mfa, factorId, code);
+                if (!failureValue) onVerified();
+                return failureValue;
+              }}
+            />
+          </>
+        )}
+      </div>
+    </AdminV2Dialog>
   );
 }
 

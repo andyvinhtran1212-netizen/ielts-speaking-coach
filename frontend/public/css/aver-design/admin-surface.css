@@ -173,6 +173,16 @@
   text-wrap: pretty;
 }
 
+/* Keep unstyled links on the theme token instead of browser default blue/purple. */
+:where(.av-admin-surface a[href]),
+:where(.av-admin-surface a[href]:visited) {
+  color: var(--av-primary);
+}
+
+:where(.av-admin-surface a[href]:hover) {
+  color: var(--av-primary-hover);
+}
+
 :where(
   .av-admin-surface .subtitle,
   .av-admin-surface .lede
