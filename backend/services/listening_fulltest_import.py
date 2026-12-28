@@ -868,6 +868,41 @@ def build_cue_points(section_offsets: dict) -> list[dict]:
     return sorted(out, key=lambda c: c["section_num"])
 
 
+_TRANSCRIPT_FENCE_RE = re.compile(r"^[ \t]*```\w*[ \t]*$|```", re.MULTILINE)
+
+
+def join_section_transcript(
+    display_transcript: dict[int, list[str]] | None,
+    questions: list[dict],
+    section_num: int,
+    *,
+    placeholder: str = "",
+) -> str:
+    """Assemble and de-fence one section's transcript (shared by persistence and dup-check).
+
+    Strips markdown triple-backtick fences (whole fence lines and stray inline
+    triple-backtick markers) so both stored transcripts and duplicate detection
+    see identical text (Mục 1280).
+    """
+    disp = (display_transcript or {}).get(section_num)
+    if disp:
+        raw = "\n\n".join(disp)
+    else:
+        by_q = {
+            q["q_num"]: q
+            for q in questions
+            if isinstance(q, dict) and q.get("q_num") is not None
+        }
+        script_bits = [
+            (by_q[q].get("solution") or {}).get("script")
+            for q in sorted(by_q)
+            if by_q[q].get("section_num") == section_num
+        ]
+        raw = "\n\n".join(s for s in script_bits if s)
+    cleaned = _TRANSCRIPT_FENCE_RE.sub("", raw).strip()
+    return cleaned or placeholder
+
+
 def build_section_persistence(res: "FullTestParseResult", qp_text: str) -> list[dict]:
     """Per section → {section_num, content_row, exercise_rows}. Exercises are
     BLOCK-SHAPED (one row per Question-Paper block, via the existing
@@ -921,14 +956,12 @@ def build_section_persistence(res: "FullTestParseResult", qp_text: str) -> list[
         # v1.2: the full DISPLAY transcript (bản đọc) is the source of truth for
         # the pane. v1.1 fallback: synthesise from the per-question script
         # extracts (the review still shows them per question).
-        disp = (res.display_transcript or {}).get(section_num)
-        if disp:
-            transcript = "\n\n".join(disp)
-        else:
-            script_bits = [by_q[q]["solution"].get("script")
-                           for q in sorted(by_q) if by_q[q]["section_num"] == section_num]
-            transcript = "\n\n".join(s for s in script_bits if s) \
-                or TRANSCRIPT_PLACEHOLDER
+        transcript = join_section_transcript(
+            res.display_transcript,
+            res.questions,
+            section_num,
+            placeholder=TRANSCRIPT_PLACEHOLDER,
+        )
         theme = topic.get(sec_id.lower()) or topic.get(f"s{section_num}") or ""
         theme_slug = re.sub(r"[^a-z0-9]+", "-", theme.lower()).strip("-")
 

@@ -46,9 +46,9 @@ def _invented_fulltest_pack(
         script = (scripts or {}).get(n, f"W: Sample spoken line for question {n}.")
         sol_blocks.append(
             f"### Q{n} — Item {n}\n"
-            f"- **Đáp án:** {answers[n]}\n"
-            f"- **Audio:** [▶ nghe](audio://full.mp3?start={start:.1f}&end={end:.1f}&q={n}&section=S1)\n"
-            f"- **Script:** {script}\n"
+            f"**Answer:** {answers[n]}\n"
+            f"[▶ nghe](audio://full.mp3?start={start:.1f}&end={end:.1f}&q={n}&section=S1)\n"
+            f"**Script:** {script}\n"
         )
         tim_questions[str(n)] = {"start": start, "end": end}
     sol = (
@@ -252,3 +252,141 @@ def test_drill_import_keeps_display_text_grades_clean_and_no_false_warning():
     assert any(w.startswith("Q5:") and "không nằm trong ngoặc" in w for w in parsed.warnings)
     assert any(w.startswith("Q6:") and "rỗng" in w for w in parsed.warnings)
     assert any(w.startswith("Q7:") and "dấu phẩy" in w for w in parsed.warnings)
+
+
+# ── Commit 2: strip markdown triple-backtick fences from transcripts ─────────
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("```text\nW: Hello there.\nM: Hi!\n```", "W: Hello there.\nM: Hi!"),
+        ("```\nW: Hello there.\nM: Hi!\n```", "W: Hello there.\nM: Hi!"),
+        ("```W: hi there```", "W: hi there"),
+        ("  ```text\n  W: Indented line.\n  ```", "W: Indented line."),
+        ("  ```\n  W: Indented line.\n  ```", "W: Indented line."),
+    ],
+)
+def test_join_section_transcript_strips_all_three_fence_shapes(raw: str, expected: str):
+    out = lfi.join_section_transcript({1: [raw]}, [], 1)
+    assert out == expected
+    assert "```" not in out
+
+
+def test_fulltest_and_dup_check_share_defenced_transcript_and_detect_double_import():
+    from routers.listening import admin_import
+    from services import content_duplicate_check as dup
+
+    class _MiniQuery:
+        def __init__(self, rows: list[dict]):
+            self._rows = rows
+
+        def select(self, *_a, **_k):
+            return self
+
+        def eq(self, col, val):
+            self._rows = [r for r in self._rows if r.get(col) == val]
+            return self
+
+        def neq(self, col, val):
+            self._rows = [r for r in self._rows if r.get(col) != val]
+            return self
+
+        def order(self, *_a, **_k):
+            return self
+
+        def limit(self, n):
+            self._rows = self._rows[:n]
+            return self
+
+        def range(self, start, end):
+            self._rows = self._rows[start : end + 1]
+            return self
+
+        def execute(self):
+            return type("Resp", (), {"data": list(self._rows)})()
+
+    class _MiniDB:
+        def __init__(self, tables: dict[str, list[dict]]):
+            self._tables = tables
+
+        def table(self, name: str):
+            return _MiniQuery(list(self._tables.get(name, [])))
+
+    # 1) Package WITH '# Transcript (bản đọc)' containing all 3 fence shapes.
+    fenced_display = (
+        "# Transcript (bản đọc)\n\n"
+        "## Section 1\n\n"
+        "```text\n"
+        "W: Multi line opening turn.\n"
+        "M: Multi line reply turn.\n"
+        "```\n\n"
+        "```W: hi there```\n\n"
+        "  ```text\n"
+        "  W: Indented closing line.\n"
+        "  ```\n\n"
+        "# End"
+    )
+    qp, sol, tim = _invented_fulltest_pack(
+        {1: "gloves"},
+        test_id="SYN-FENCE-V12",
+        display_transcript_block=fenced_display,
+    )
+    parsed = lfi.parse_fulltest(qp, sol, tim)
+    assert parsed.errors == []
+    secs = lfi.build_section_persistence(parsed, qp)
+    stored_transcript = secs[0]["content_row"]["transcript"]
+    assert "```" not in stored_transcript
+    assert "Multi line opening turn." in stored_transcript
+    assert "W: hi there" in stored_transcript
+    assert "W: Indented closing line." in stored_transcript
+    assert not stored_transcript.startswith("text")
+
+    dup_sections = admin_import._fulltest_dup_sections(parsed)
+    assert dup_sections == [(1, stored_transcript)]
+
+    # 2) Package WITHOUT '# Transcript (bản đọc)' (v1.1 fallback) imported TWICE:
+    #    both scripts carry triple-backtick fences, and the 2nd run MUST still
+    #    report a 100% duplicate against what the 1st run stored.
+    long_speech = " ".join(f"token{i}" for i in range(60))
+    qp_v11, sol_v11, tim_v11 = _invented_fulltest_pack(
+        {1: "gloves"},
+        test_id="SYN-FENCE-V11-A",
+        scripts={1: f"```text\nW: {long_speech}\n```"},
+    )
+    parsed_first = lfi.parse_fulltest(qp_v11, sol_v11, tim_v11)
+    assert parsed_first.errors == []
+    assert parsed_first.display_transcript == {}
+    first_stored = lfi.build_section_persistence(parsed_first, qp_v11)[0]["content_row"]["transcript"]
+    assert "```" not in first_stored
+    assert long_speech in first_stored
+
+    qp_v11_second, sol_v11_second, tim_v11_second = _invented_fulltest_pack(
+        {1: "gloves"},
+        test_id="SYN-FENCE-V11-B",
+        scripts={1: f"```text\nW: {long_speech}\n```"},
+    )
+    parsed_second = lfi.parse_fulltest(qp_v11_second, sol_v11_second, tim_v11_second)
+    assert parsed_second.errors == []
+    second_sections = admin_import._fulltest_dup_sections(parsed_second)
+    assert second_sections == [(1, first_stored)]
+
+    db = _MiniDB(
+        {
+            "listening_tests": [
+                {"id": "lt-1", "test_id": "SYN-FENCE-V11-A", "title": "First", "status": "draft"}
+            ],
+            "listening_content": [
+                {"id": "lc-1", "test_id": "lt-1", "section_num": 1, "transcript": first_stored}
+            ],
+        }
+    )
+    matches, warnings = dup.check_listening_duplicates(
+        db,
+        test_id="SYN-FENCE-V11-B",
+        raw_title="Second",
+        sections=second_sections,
+    )
+    assert len(matches) == 1
+    assert matches[0]["ma_trung"] == "SYN-FENCE-V11-A"
+    assert any("section 1" in w and "100%" in w for w in warnings)
