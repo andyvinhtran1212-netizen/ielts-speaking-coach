@@ -191,6 +191,14 @@ for (const [name, open, height] of [['Reading', openReading, 664], ['Listening',
   });
 }
 
+/** How much of the question shows, out of what its column has room for: the bar's row count depends on the font, so a long question may not fit whole. */
+const shareOfColumnRoom = (question) => question.evaluate((el) => {
+  let column = el.parentElement;
+  while (getComputedStyle(column).overflowY !== 'auto') column = column.parentElement;
+  const [q, c] = [el.getBoundingClientRect(), column.getBoundingClientRect()];
+  return (Math.min(q.bottom, c.bottom) - Math.max(q.top, c.top)) / Math.min(q.height, c.height);
+});
+
 test('Reading 390x664: every question number can be pressed while the strip is up', async ({ page, context }) => {
   await page.setViewportSize({ width: 390, height: 664 });
   await openReading(page);
@@ -199,7 +207,7 @@ test('Reading 390x664: every question number can be pressed while the strip is u
   for (const q of [1, LAST_Q]) {
     await page.getByRole('button', { name: 'Review', exact: true }).click();
     await page.getByRole('dialog').locator(`button[data-q="${q}"]`).click();
-    await expect(page.locator(`#q-${q}`)).toBeInViewport({ ratio: 0.9 });
+    await expect.poll(() => shareOfColumnRoom(page.locator(`#q-${q}`))).toBeGreaterThanOrEqual(0.9);
   }
 });
 

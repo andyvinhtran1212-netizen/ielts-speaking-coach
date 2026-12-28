@@ -36,6 +36,7 @@ def _wire(monkeypatch, cohorts, **kwargs):
     monkeypatch.setattr(database, "supabase_admin", db, raising=False)
     monkeypatch.setattr(class_student, "_student_for_user", lambda *_a: {"id": "s1"})
     monkeypatch.setattr(membership, "active_cohort_ids_for_student", lambda *_a: cohorts)
+    monkeypatch.setattr(student_assigned, "read_repractice_courses", lambda *_a: [])
 
 
 @pytest.mark.parametrize("cohorts, expected", [

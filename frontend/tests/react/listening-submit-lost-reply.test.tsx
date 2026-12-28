@@ -125,7 +125,7 @@ async function openTest(query = '') {
 
 async function submit() {
   fireEvent.click(screen.getAllByRole('button', { name: /^Submit/ })[0]);
-  const dialog = await screen.findByRole('dialog');
+  const dialog = await screen.findByRole('dialog', { name: 'Submit answers?' });
   pauseSpy.mockClear();
   fireEvent.click(within(dialog).getByRole('button', { name: /^Submit/ }));
   await settle();

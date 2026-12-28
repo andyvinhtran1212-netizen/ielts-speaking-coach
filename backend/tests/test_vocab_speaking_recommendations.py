@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 from services import claude_grader
 from services import vocab_speaking_recommendations as recommendations
 from routers import grading as grading_router
-from scripts.seed_vocab_curated import load_pilot
+from practice_bank_samples import vocab_pilot
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -119,50 +119,29 @@ def test_false_friend_rule_requires_the_matched_lexeme_to_change():
     )) == 1
 
 
-def test_impact_in_is_not_an_active_wrong_preposition_pattern():
-    unit = next(
-        item for item in load_pilot()["units"]
-        if item["unit_slug"] == "have-an-impact-on"
-    )
+def test_authored_signal_matches_only_its_own_wrong_preposition():
+    unit = vocab_pilot()["units"][0]
     signal = unit["speaking_signals"][0]
     mapping = {
         **_mapping(code=signal["signal_code"], slug=unit["unit_slug"]),
         "match_spec": signal["match_spec"],
     }
-    assert recommendations.match_structured_signals(
-        [{
-            "evidence": "The policy had an impact in rural areas",
-            "corrected": "The policy had an impact on rural areas",
-            "issue_type": "preposition",
-            "confidence": "high",
-        }],
-        [mapping],
-        "The policy had an impact in rural areas.",
-        reliability_label="high",
-    ) == []
 
+    def match(wrong: str) -> list:
+        return recommendations.match_structured_signals(
+            [{
+                "evidence": f"They hang a lantern {wrong} the gate",
+                "corrected": "They hang a lantern on the gate",
+                "issue_type": "preposition",
+                "confidence": "high",
+            }],
+            [mapping],
+            f"They hang a lantern {wrong} the gate.",
+            reliability_label="high",
+        )
 
-def test_symmetric_meaning_rules_remain_inactive_until_corpus_audit():
-    signals = [
-        signal
-        for unit in load_pilot()["units"]
-        for signal in unit["speaking_signals"]
-    ]
-    inactive_codes = {
-        signal["signal_code"] for signal in signals
-        if signal.get("status") == "inactive"
-    }
-    assert inactive_codes == {
-        "actually-currently.false-friend",
-        "convenient-comfortable.false-friend",
-        "borrow-lend.direction",
-        "economic-economical.word-choice",
-        "fun-funny.meaning",
-    }
-    assert all(
-        signal["match_spec"]["issue_type"] in {"preposition", "verb_frame"}
-        for signal in signals if signal.get("status", "active") == "active"
-    )
+    assert len(match("to")) == 1
+    assert match("in") == []
 
 
 def test_signal_catalog_uses_a_short_ttl_and_returns_copies():

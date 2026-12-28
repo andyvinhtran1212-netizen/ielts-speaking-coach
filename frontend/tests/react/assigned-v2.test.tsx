@@ -169,6 +169,22 @@ it('late hand-in label, Vietnam time, band only when returned (FR-097)', async (
   expect(screen.getByRole('region', { name: 'Chờ giáo viên duyệt' }).textContent).not.toMatch(/Band/);
 });
 
+it('an essay held back by a flag waits, says so, and opens the handed-in essay (876)', async () => {
+  const essay = { skill: 'writing', submitted: '2026-11-22T10:00:00Z', band: null, writing_expected: false };
+  mount(payload([
+    item('flag', 'awaiting_review', 'review_submitted', { ...essay, review_state: 'submitted', is_flagged: true,
+      result_path: '/writing/result?essay_id=e-flag' }),
+    item('plain', 'awaiting_review', 'review_submitted', { ...essay, review_state: 'submitted',
+      result_path: '/writing/result?essay_id=e-plain' }),
+  ]));
+  const waiting = await screen.findByRole('region', { name: 'Chờ giáo viên duyệt' });
+  const row = (id: string) => within(waiting).getAllByRole('listitem').find((li) => li.textContent?.includes(`Bài ${id}`))!;
+  expect(within(row('flag')).getByText('Bị đánh dấu')).toBeTruthy();
+  expect(within(row('plain')).getByText('Chờ giáo viên duyệt')).toBeTruthy();
+  fireEvent.click(within(row('flag')).getByRole('button', { name: 'Xem bài đã nộp' }));
+  await waitFor(() => expect(assign).toHaveBeenLastCalledWith('/writing/result?essay_id=e-flag&from=my-class'));
+});
+
 it('a row opens its exact item through the class start route (FR-097)', async () => {
   mount(payload([item('soon', 'todo', 'start')]));
   const todo = await screen.findByRole('region', { name: 'Cần làm' });
@@ -252,6 +268,31 @@ it('re-practice block hidden when empty, shown with the sheet sentence; grading 
   const block = await screen.findByRole('region', { name: 'Khoá được cấp quyền luyện lại' });
   expect(within(block).getByText('Course 1')).toBeTruthy();
   expect(within(block).getByText(/không phải bài được giao/)).toBeTruthy();
+});
+
+const GRANTS = [{ code: 'RP 1/a', title: 'Luyện lại 6.5' }];
+const REPRACTICE = 'Khoá được cấp quyền luyện lại';
+
+it.each([
+  ['with assigned work', [item('x', 'todo', 'start')], true],
+  ['without assigned work', [], true],
+  ['without a class', [], false],
+])('D-681 %s: each re-practice course has a link to its lessons', async (_label, items, hasClass) => {
+  mount(payload(items as ReturnType<typeof item>[], { has_class: hasClass, repractice: GRANTS }));
+  const block = await screen.findByRole('region', { name: REPRACTICE });
+  expect(within(block).getByRole('link', { name: /^Xem bài học/ }).getAttribute('href')).toBe('/course?course=RP%201%2Fa#bai-hoc');
+});
+
+it.each([true, false])('D-681: a failed grant read is said with a retry, the rest stays (class: %s)', async (hasClass) => {
+  mount(payload(hasClass ? [item('x', 'todo', 'start')] : [], { has_class: hasClass, degraded: ['repractice'] }));
+  expect(await screen.findByText('Chưa tải được khoá luyện lại.')).toBeTruthy();
+  expect(screen.queryByRole('region', { name: REPRACTICE })).toBeNull();
+  if (hasClass) expect(screen.getByRole('region', { name: 'Cần làm' })).toBeTruthy();
+  else expect(screen.getByText(/Bạn chưa vào lớp nào\./)).toBeTruthy();
+  get.mockResolvedValue(payload([], { has_class: hasClass, repractice: GRANTS }));
+  fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+  expect(await screen.findByRole('region', { name: REPRACTICE })).toBeTruthy();
+  expect(screen.queryByText('Chưa tải được khoá luyện lại.')).toBeNull();
 });
 
 // ── "Tự luyện bài này" (T30b, FR-100) ─────────────────────────────────────────
@@ -536,4 +577,38 @@ it.each([true, false])('an empty list from a failed read is an error, never "no 
   mount(payload([], { has_class: hasClass, homework_stale: true }));
   expect(await screen.findByText('Chưa tải được bài được giao.')).toBeTruthy();
   expect(screen.queryByText(/Bạn chưa vào lớp nào|Giáo viên chưa giao bài nào/)).toBeNull();
+});
+
+// COURSE-TAB-BOUNCE-1 (mục 1029): a class learner never sees the shortcuts of
+// /course, so the vocabulary page is linked here, whatever the read answers.
+it.each([
+  ['with work', () => payload(MIXED)],
+  ['in a class, no work', () => payload([])],
+  ['without a class', () => payload([], { has_class: false })],
+  ['work not readable', () => payload([], { degraded: ['items'] })],
+])('one link to "Từ vựng của bạn": %s', async (_case, body) => {
+  mount(body());
+  const links = await screen.findAllByRole('link', { name: /Từ vựng của bạn/ });
+  expect(links.map((link) => link.getAttribute('href'))).toEqual(['/vocabulary/hub']);
+  expect(get).toHaveBeenCalledTimes(1);
+});
+
+it('the vocabulary link waits for the first answer, and stays when the whole read fails', async () => {
+  let fail: (error: Error) => void = () => undefined;
+  mount(null);
+  cleanup();
+  get = vi.fn(() => new Promise((_resolve, reject) => { fail = reject; }));
+  Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith: get, post } });
+  render(<AssignedV2 accountId="learner-1" />);
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole('link', { name: /Từ vựng của bạn/ })).toBeNull();
+  await act(async () => { fail(new Error('offline')); });
+  await screen.findByText('Chưa tải được bài được giao.');
+  expect(screen.getAllByRole('link', { name: /Từ vựng của bạn/ })).toHaveLength(1);
+});
+
+it('the card "Các khoá và bài học" opens the page instead of bouncing back (mục 1029)', async () => {
+  mount(payload(MIXED));
+  await screen.findByRole('region', { name: 'Cần làm' });
+  expect(screen.getByRole('link', { name: 'Các khoá và bài học' }).getAttribute('href')).toBe('/course?view=all');
 });

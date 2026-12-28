@@ -23,6 +23,14 @@ PAST = (NOW - timedelta(days=5)).isoformat().replace("+00:00", "Z")
 FUTURE = (NOW + timedelta(days=5)).isoformat().replace("+00:00", "Z")
 
 
+class _FixedClock(datetime):
+    """The endpoint reads the clock itself, so without this the fixed dates here expire."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return NOW.astimezone(tz)
+
+
 class _Plan:
     def __init__(self, metered: bool, reason: str = "entitlement"):
         self.metered = metered
@@ -246,6 +254,7 @@ def test_me_access_build_my_courses_includes_by_skill(monkeypatch):
         me_access, "_my_courses_reads",
         lambda _uid: (items, missing_balance, {}, {}, (None, None)),
     )
+    monkeypatch.setattr(me_access, "datetime", _FixedClock)
     res = TestClient(main.app).get("/api/me/courses", headers={"Authorization": "Bearer tok"})
     assert res.status_code == 200
     assert fetched_ids == [["p-class-missing"]]

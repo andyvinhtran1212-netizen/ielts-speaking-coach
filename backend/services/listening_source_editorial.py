@@ -9,10 +9,10 @@ from __future__ import annotations
 import hashlib
 import json
 from functools import lru_cache
-from pathlib import Path
 from typing import Any
+from services import private_content
 
-CONTENT = Path(__file__).resolve().parents[1] / "content/listening/80-days-explanations-v2.json"
+CONTENT = "listening/80-days-explanations-v2.json"
 TEXT_FIELDS = frozenset({"why_vi", "paraphrase_vi", "trap_vi", "format_vi", "next_action_vi", "distractors"})
 
 
@@ -23,7 +23,7 @@ def explanation_digest(explanation: dict) -> str:
 
 @lru_cache(maxsize=1)
 def _revision() -> dict:
-    content = json.loads(CONTENT.read_text(encoding="utf-8"))
+    content = private_content.store.read_json(CONTENT)
     if content.get("schema_version") != "80-days-explanation-editorial/2":
         raise ValueError("Invalid source explanation editorial revision")
     rows = content["items"]
