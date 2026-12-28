@@ -1002,25 +1002,52 @@ class ReturnNotPossible(Exception):
 _RETURNABLE_KINDS = {"course_writing"}
 
 
-def _seed_draft_from_submission(db, *, item_id: str, submission_id: str) -> int:
-    """Chép bài trong lượt nộp trở lại bản nháp của mục. Trả về số câu đã chép.
+def _seed_draft_from_submission(
+    db,
+    *,
+    item_id: str,
+    submission_id: Optional[str],
+    attempt_no: int,
+    next_attempt_no: int,
+) -> int:
+    """Chép bài trong lượt nộp N trở lại bản nháp của lượt N+1. Trả về số câu đã chép.
 
-    Bản chụp trong `course_writing_submissions.items` là bài THẬT em ấy bấm nộp;
-    bản nháp trên máy chủ chỉ là lượt lưu tự động có độ trễ, và có thể cũ hơn
-    hoặc chưa từng tới nơi. Ghi đè là ĐÚNG chiều: sau khi nộp, học viên không
-    còn đường nào ghi nháp nữa (`save_course_writing_draft` từ chối), nên không
-    có bản nào mới hơn để mà giẫm lên.
+    Lấy dòng tự luận gắn với mục có ``attempt_no`` lớn nhất không quá N và đã
+    chấm đủ; không có mới lùi về ``submission_id`` (``artifact_id``), vì đường
+    vá sổ có thể đã trỏ ``artifact_id`` vào bài lượt 1 trong khi lượt đạt sau
+    không ghi đè (Mục 1226 · D-1595).
 
     Không có gì để chép (lượt nộp rỗng) thì KHÔNG ghi một dòng rỗng: một bản
     nháp trống và không có bản nháp nào dẫn tới cùng một màn hình, mà dòng rỗng
     thì còn giẫm lên bản nháp cũ — thứ duy nhất còn sót lại của em ấy.
     """
-    rows = (db.table("course_writing_submissions")
-            .select("id, user_id, bank_id, items")
-            .eq("id", submission_id).limit(1).execute().data) or []
-    if not rows:
+    from services.quiz_service._common import _writing_row_is_broken
+
+    candidates = (db.table("course_writing_submissions")
+                  .select("id, user_id, bank_id, items, attempt_no")
+                  .eq("class_assignment_item_id", item_id)
+                  .execute().data) or []
+    eligible = []
+    for row in candidates:
+        try:
+            row_no = int(row.get("attempt_no") or 1)
+        except (TypeError, ValueError):
+            row_no = 1
+        if row_no <= attempt_no and not _writing_row_is_broken(row):
+            eligible.append((row_no, row))
+
+    sub: Optional[Dict[str, Any]] = None
+    if eligible:
+        eligible.sort(key=lambda pair: (pair[0], str(pair[1].get("id") or "")))
+        sub = eligible[-1][1]
+    elif submission_id:
+        rows = (db.table("course_writing_submissions")
+                .select("id, user_id, bank_id, items, attempt_no")
+                .eq("id", submission_id).limit(1).execute().data) or []
+        sub = rows[0] if rows else None
+
+    if not sub:
         raise ReturnNotPossible("Không đọc được bài đã nộp — chưa trả bài.")
-    sub = rows[0]
 
     answers = {}
     for it in (sub.get("items") or []):
@@ -1037,11 +1064,12 @@ def _seed_draft_from_submission(db, *, item_id: str, submission_id: str) -> int:
 
     db.table("course_writing_drafts").upsert({
         "class_assignment_item_id": item_id,
+        "attempt_no": next_attempt_no,
         "user_id": sub["user_id"],
         "bank_id": sub["bank_id"],
         "answers": answers,
         "updated_at": datetime.now(timezone.utc).isoformat(),
-    }, on_conflict="class_assignment_item_id").execute()
+    }, on_conflict="class_assignment_item_id,attempt_no").execute()
     return len(answers)
 
 
@@ -1050,47 +1078,46 @@ def return_item_to_student(
     *,
     item_id: str,
     clear_score: bool,
+    assignment: Optional[Dict[str, Any]] = None,
     expected_artifact_kind: Optional[str] = None,
     expected_artifact_id: Optional[str] = None,
     expected_submitted_at: Optional[str] = None,
     now: Optional[datetime] = None,
 ) -> dict:
-    """Trả một mục bài giao về cho học viên làm tiếp. Ném `ReturnNotPossible`.
+    """Trả một mục bài giao tự luận về cho học viên làm tiếp ở lượt N+1.
 
-    Đây là đường ngược của `mark_item_submitted`, và nó phải gỡ ĐÚNG những gì
-    lượt nộp đã đặt vào — không hơn:
+    Dùng cơ chế lượt toàn bài đang có (`active_section_attempt_no`,
+    `section_attempt_pending`, `section_attempt_started_at`) và ghi thêm
+    `returned_attempt_no` = N. Không sửa, không xoá dòng nào trong
+    `mastery.attempts` và không gỡ bài cũ khỏi mục (Mục 1226 · D-1595).
 
-      · `submitted_at`, `state`, `artifact_kind`, `artifact_id` → về trạng thái
-        chưa nộp;
-      · `score` chỉ xoá khi CHÍNH lượt nộp ấy ghi nó (`clear_score`, tính bằng
-        `course_hand_in_score` ở nơi gọi). Bộ đề có trắc nghiệm thì điểm của mục
-        là kết quả trắc nghiệm do `course_verdict` ghi — xoá nó ở đây là xoá
-        đúng thứ em ấy đã làm được;
-      · `mastery` KHÔNG đụng: sổ các lượt làm là lịch sử, không phải một lượt
-        nộp.
-
-    Và nó phải TRẢ LẠI CẢ BÀI, không chỉ mở lại ô trống — xem
-    `_seed_draft_from_submission`.
-
-    THỨ TỰ CÓ CHỦ Ý: rót nháp TRƯỚC (vô hình khi mục còn mang lượt nộp, nên hỏng
-    thì dừng khi chưa đụng gì), rồi dọn sổ, rồi gỡ bằng chứng SAU CÙNG. Gỡ trước mà dọn sổ hỏng
-    thì còn lại một mục vẫn mang dấu đã-nộp trỏ vào hư không. Làm ngược lại,
-    lượt vá sổ kế tiếp đóng dấu lại bằng CHÍNH `graded_at` cũ — trạng thái quay
-    về đúng như trước khi bấm, và giáo viên bấm lại được.
+    THỨ TỰ CÓ CHỦ Ý: kiểm phạm vi (chỉ bài tự luận, không giới hạn giờ, chưa
+    có lượt mới đang mở) → rót nháp lượt N+1 (`on_conflict=
+    "class_assignment_item_id,attempt_no"`) → một lệnh cập nhật mục so khớp
+    cả `submitted_at` lẫn `updated_at` vừa đọc. Hỏng ở bước rót nháp hay bước
+    cập nhật thì mục vẫn "đã nộp", giáo viên bấm lại được.
     """
+    from services.quiz_service._common import (
+        course_required_sections,
+        course_section_attempt_no,
+    )
+
     rows = (db.table("class_assignment_items")
-            .select("id, state, submitted_at, artifact_kind, artifact_id, opened_at")
+            .select("id, state, submitted_at, artifact_kind, artifact_id, "
+                    "opened_at, mastery, updated_at, timed_limit_minutes, "
+                    "timed_expires_at")
             .eq("id", item_id).limit(1).execute().data) or []
     if not rows:
         raise ReturnNotPossible("Không tìm thấy mục bài giao này.")
     item = rows[0]
 
     # Chép ra biến TRƯỚC lượt ghi. Lượt ghi bên dưới xoá chính ba ô này khỏi
-    # dòng, và đọc lại chúng từ `item` sau đó là đọc một dòng đã bị dọn — dựa
-    # vào việc client trả về một bản sao là dựa vào chi tiết cài đặt của thư viện.
+    # dòng, và đọc lại chúng từ `item` sau đó là đọc một dòng đã bị dọn.
     was_submitted_at = item.get("submitted_at")
+    was_updated_at = item.get("updated_at")
     kind = item.get("artifact_kind")
     artifact_id = item.get("artifact_id")
+    mastery = dict(item.get("mastery") or {})
 
     if not was_submitted_at:
         raise ReturnNotPossible("Em này chưa nộp — không có gì để trả.")
@@ -1106,21 +1133,45 @@ def return_item_to_student(
             f"Chưa trả được bài dạng “{kind or 'không rõ'}”. Sổ lớp tự dựng lại "
             "lượt nộp ấy từ chính phiên làm bài, nên trả xong nó sẽ tự đóng lại.")
 
-    # ── RÓT BÀI ĐÃ NỘP TRỞ LẠI NHÁP, TRƯỚC MỌI LƯỢT GHI KHÁC ────────────────
-    #
-    # Trả bài mà em ấy mở ra thấy trang trắng thì đây không phải một món quà,
-    # mà là án gõ lại mười câu. Bản nháp trên máy chủ KHÔNG đủ để tin: trang xoá
-    # nháp trong máy ngay khi nộp xong, còn bản trên máy chủ là lượt lưu tự động
-    # có độ trễ — những phím cuối trước lúc bấm Nộp hoàn toàn có thể chưa kịp
-    # bay lên (codex #1000, P2). Bản chụp trong lượt nộp mới là bài THẬT.
-    #
-    # Ghi TRƯỚC khi dọn sổ, vì trong lúc mục còn mang lượt nộp thì nháp không ai
-    # đọc (`course_writing_state` chỉ rót nháp khi mục chưa có lượt nộp) — nên
-    # ghi sớm là vô hình, còn hỏng thì dừng lại khi chưa đụng vào gì cả.
+    if assignment is not None:
+        try:
+            required = course_required_sections(
+                assignment, assignment.get("content_id"))
+        except Exception:  # noqa: BLE001
+            required = []
+        if required != ["writing"]:
+            raise ReturnNotPossible(
+                "Bài này còn phần khác ngoài tự luận nên chưa trả riêng phần "
+                "tự luận được.")
+        if assignment_timer_state(item, assignment, now=now).get("is_timed"):
+            raise ReturnNotPossible(
+                "Bài có giới hạn thời gian nên chưa trả lại được. Bạn giao lại "
+                "bài này cho học viên.")
+
+    if mastery.get("section_attempt_pending") is True:
+        raise ReturnNotPossible(
+            "Em này đang làm lượt mới rồi, không cần trả bài.")
+
+    current_no = course_section_attempt_no(item)
+    next_no = current_no + 1
+
+    # ── BƯỚC 2: RÓT BÀI CỦA LƯỢT N VÀO NHÁP LƯỢT N+1 ───────────────────────
     restored = _seed_draft_from_submission(
-        db, item_id=item_id, submission_id=artifact_id)
+        db,
+        item_id=item_id,
+        submission_id=artifact_id,
+        attempt_no=current_no,
+        next_attempt_no=next_no,
+    )
 
     changed_at = (now or datetime.now(timezone.utc)).isoformat()
+    next_mastery = {
+        **mastery,
+        "active_section_attempt_no": next_no,
+        "section_attempt_pending": True,
+        "section_attempt_started_at": changed_at,
+        "returned_attempt_no": current_no,
+    }
     patch: Dict[str, Any] = {
         # 'opened' chứ không 'assigned': em ấy ĐÃ mở bài. Và ràng buộc
         # `class_assignment_items_submitted_at_required` cấm giữ 'graded' khi
@@ -1129,16 +1180,18 @@ def return_item_to_student(
         "submitted_at": None,
         "artifact_kind": None,
         "artifact_id": None,
+        "passed_at": None,
+        "mastery": next_mastery,
         "updated_at": changed_at,
     }
-    if clear_score:
+    if clear_score or assignment is not None:
         patch["score"] = None
 
-    # SO SÁNH RỒI ĐỔI trên chính dấu nộp vừa đọc: giữa lúc đọc và lúc ghi, một
-    # lượt vá sổ (hay một giáo viên khác) có thể đã đổi dòng này. 0 dòng nghĩa là
-    # tiền đề sai, và đúng lúc ấy phải dừng chứ không ghi tiếp.
+    # ── BƯỚC 3: SO SÁNH RỒI ĐỔI CẢ `submitted_at`, `updated_at` VÀ ARTIFACT ─
     q = (db.table("class_assignment_items").update(patch)
          .eq("id", item_id).eq("submitted_at", was_submitted_at))
+    q = (q.is_("updated_at", "null") if was_updated_at is None
+         else q.eq("updated_at", was_updated_at))
     if expected_artifact_kind is not None:
         q = q.eq("artifact_kind", expected_artifact_kind)
     if expected_artifact_id is not None:
@@ -1148,26 +1201,15 @@ def return_item_to_student(
         raise ReturnNotPossible(
             "Mục này vừa đổi ở nơi khác. Tải lại bảng rồi thử lại.")
 
-    # GỠ bằng chứng khỏi mục — KHÔNG xoá dòng. Bài em ấy viết và bản chấm còn
-    # nguyên để tra lại; ràng buộc "một lượt mỗi mục" chỉ tính dòng CÓ mục nên
-    # lượt nộp mới không va vào nó.
-    detached = (db.table("course_writing_submissions")
-                .update({"class_assignment_item_id": None})
-                .eq("id", artifact_id)
-                .eq("class_assignment_item_id", item_id)
-                .execute())
-    if not (detached.data or []):
-        # Sổ đã dọn nhưng bằng chứng còn gắn: lượt vá sổ kế tiếp sẽ đóng dấu lại
-        # bằng `graded_at` cũ, tức là quay về đúng trạng thái trước khi bấm. Nói
-        # thẳng là chưa trả được, đừng báo xong.
-        raise ReturnNotPossible(
-            "Không gỡ được bài đã nộp khỏi mục — chưa trả bài. Tải lại bảng "
-            "rồi thử lại.")
-
-    logger.info("[class] trả bài item=%s kind=%s artifact=%s clear_score=%s "
-                "nháp=%s câu", item_id, kind, artifact_id, clear_score, restored)
+    logger.info("[class] trả bài item=%s kind=%s artifact=%s attempt=%s->%s "
+                "clear_score=%s nháp=%s câu", item_id, kind, artifact_id,
+                current_no, next_no, bool(clear_score or assignment is not None),
+                restored)
     return {"item_id": item_id, "artifact_kind": kind,
-            "artifact_id": artifact_id, "score_cleared": clear_score,
+            "artifact_id": artifact_id,
+            "score_cleared": bool(clear_score or assignment is not None),
+            "attempt_no": next_no,
+            "returned_attempt_no": current_no,
             "changed_at": changed_at,
             # Số câu đã rót lại vào nháp — giáo viên cần biết em ấy mở ra sẽ
             # thấy bài cũ hay một trang trắng.
@@ -1370,7 +1412,8 @@ def validate_class_item_for_session(
 
 
 def validate_class_item_for_test(db, user_id: str, item_id: str,
-                                 *, skill: str, test_id: str) -> dict:
+                                 *, skill: str, test_id: str,
+                                 past_due_ok: bool = False) -> dict:
     """Check the caller may hand this paper in as that homework. Raises.
 
     Runs BEFORE the attempt row is written, because the link it authorises is
@@ -1413,7 +1456,7 @@ def validate_class_item_for_test(db, user_id: str, item_id: str,
     # Hạn nộp là TUYỆT ĐỐI. Checked here, before the work starts, and again when
     # the hand-in is recorded — because how long an answer takes is not knowable
     # in advance, and a gate only at the start cannot keep the summary final.
-    if not is_accepting_submissions(assignment):
+    if not past_due_ok and not is_accepting_submissions(assignment):
         raise DeadlinePassedError("Đã quá hạn nộp — bài tập này không còn nhận bài.")
 
     if not student_is_active_in_cohort(
@@ -1726,6 +1769,96 @@ def reconcile_test_attempts(db, assignments: List[Dict[str, Any]], *,
 
 
 
+def speaking_session_handins(
+    db,
+    assignments: List[Dict[str, Any]],
+    pending_items: List[Dict[str, Any]],
+) -> Dict[str, Dict[str, Any]]:
+    """Read-only evidence lookup for unrecorded Speaking hand-ins (Mục 919 · D-1191).
+
+    Returns ``{item_id: {"session_id": str, "when": datetime | None, "score": Any}}``.
+    Queries ``sessions`` ONLY when at least one pending item belongs to an eligible
+    Speaking assignment. Preserves all four hand-in rules:
+      1. Earliest completed session wins (ties keep first seen).
+      2. A session completed after ``due_at`` is ignored.
+      3. When ``due_at`` is set and ``completed_at`` is missing/unreadable, ignored.
+      4. When the class was archived at or before completion, ignored.
+    When ``completed_at`` is missing/unreadable on a no-deadline assignment, returns
+    ``when: None`` so the write path can keep its legacy fallback while the learner
+    read path skips it (never inventing ``now()`` on reads).
+    """
+    if not pending_items:
+        return {}
+    non_speaking_ids = {
+        a["id"] for a in assignments if a.get("skill") not in (None, "speaking")
+    }
+    pending = [
+        it for it in pending_items
+        if not it.get("submitted_at") and it.get("assignment_id") not in non_speaking_ids
+    ]
+    if not pending:
+        return {}
+    speaking_rows = [a for a in assignments if a.get("skill") in (None, "speaking")]
+    due_of_assignment = {a["id"]: _at(a.get("due_at")) for a in speaking_rows}
+
+    due_by_item = {it["id"]: due_of_assignment.get(it.get("assignment_id")) for it in pending}
+    archived_by_item = _archived_class_by_item(db, speaking_rows, pending)
+    pending_ids = [it["id"] for it in pending]
+    sessions: List[Dict[str, Any]] = []
+    for chunk in (pending_ids[i:i + _ID_CHUNK] for i in range(0, len(pending_ids), _ID_CHUNK)):
+        sessions.extend(_paged(
+            db, "sessions", "id, class_assignment_item_id, overall_band, status, completed_at",
+            lambda q, c=chunk: q.in_("class_assignment_item_id", c).eq("status", "completed"),
+        ))
+
+    # One item can have several completed sessions (the start endpoint allows a
+    # retry). `_paged` orders by id — a UUID — so keep the earliest completion.
+    def _completed_key(row):
+        return _at(row.get("completed_at"))
+
+    earliest: Dict[str, Dict[str, Any]] = {}
+    for s in sessions:
+        item_id = s.get("class_assignment_item_id")
+        if not item_id:
+            continue
+        prev = earliest.get(item_id)
+        if prev is None:
+            earliest[item_id] = s
+            continue
+        cur_k, prev_k = _completed_key(s), _completed_key(prev)
+        # A row with a real timestamp always beats one without.
+        if cur_k is not None and (prev_k is None or cur_k < prev_k):
+            earliest[item_id] = s
+
+    out: Dict[str, Dict[str, Any]] = {}
+    for item_id, s in earliest.items():
+        completed_at = s.get("completed_at")
+        # `_at` đọc giờ thiếu múi giờ là UTC: so naive với `due` (aware) từng
+        # ném TypeError và làm hỏng cả trang lớp (báo cáo săn lỗi #64).
+        submitted_at = _at(completed_at)
+        due = due_by_item.get(item_id)
+        if due and submitted_at is None:
+            # Không biết giờ nộp thì không xét được hạn; ghi "now" có thể biến
+            # bài nộp đúng hạn thành trễ. Để lượt sau.
+            logger.warning("[class] repair skipped, unreadable completed_at session=%s",
+                           s["id"])
+            continue
+        if due and submitted_at > due:
+            logger.info("[class] repair skipped, past deadline item=%s", item_id)
+            continue
+        # CLASSARCHIVE-0030 FR-004, the rule of `_record_class_submission`: no
+        # credit for a session completed at or after the archive.
+        if cohort_archived_by(archived_by_item.get(item_id), completed_at):
+            logger.info("[class] repair skipped, class archived item=%s", item_id)
+            continue
+        out[item_id] = {
+            "session_id": s["id"],
+            "when": submitted_at,
+            "score": s.get("overall_band"),
+        }
+    return out
+
+
 def reconcile_ledger_from_sessions(db, assignment_ids: List[str]) -> int:
     """Repair hand-ins whose ledger write failed. Returns how many were fixed.
 
@@ -1760,92 +1893,24 @@ def reconcile_ledger_from_sessions(db, assignment_ids: List[str]) -> int:
     if not items:
         return 0
 
-    # HẠN NỘP CŨNG ÁP Ở ĐÂY. `_record_class_submission` đã từ chối ghi một phiên
-    # hoàn thành sau hạn; nếu đường vá sổ này ghi giúp thì lời từ chối kia vô
-    # nghĩa và bảng tổng kết lại đổi sau khi đã chốt.
-    due_of_assignment: Dict[str, Optional[datetime]] = {}
     assignment_rows: List[Dict[str, Any]] = []
     for a_chunk in (assignment_ids[i:i + _ID_CHUNK]
                     for i in range(0, len(assignment_ids), _ID_CHUNK)):
-        for a in _paged(db, "class_assignments", "id, due_at, cohort_id",
-                        lambda q, c=a_chunk: q.in_("id", c)):
-            due_of_assignment[a["id"]] = _at(a.get("due_at"))
-            assignment_rows.append(a)
-    due_by_item = {i["id"]: due_of_assignment.get(i.get("assignment_id"))
-                   for i in items}
-    archived_by_item = _archived_class_by_item(db, assignment_rows, items)
-
-    pending = [i["id"] for i in items]
-    sessions: List[Dict[str, Any]] = []
-    for chunk in (pending[i:i + _ID_CHUNK] for i in range(0, len(pending), _ID_CHUNK)):
-        sessions.extend(_paged(
-            db, "sessions", "id, class_assignment_item_id, overall_band, status, completed_at",
-            lambda q, c=chunk: q.in_("class_assignment_item_id", c).eq("status", "completed"),
+        assignment_rows.extend(_paged(
+            db, "class_assignments", "id, due_at, cohort_id",
+            lambda q, c=a_chunk: q.in_("id", c),
         ))
 
-    # One item can have several completed sessions (the start endpoint allows a
-    # retry). `_paged` orders by id — a UUID — so without this the winner is
-    # whichever uuid sorts first, and a later attempt could overwrite the real
-    # first hand-in with a different score AND a different on-time verdict. Keep
-    # the earliest actual completion.
-    def _completed_key(row):
-        return _at(row.get("completed_at"))
-
-    earliest: Dict[str, Dict[str, Any]] = {}
-    for s in sessions:
-        item_id = s.get("class_assignment_item_id")
-        if not item_id:
-            continue
-        prev = earliest.get(item_id)
-        if prev is None:
-            earliest[item_id] = s
-            continue
-        cur_k, prev_k = _completed_key(s), _completed_key(prev)
-        # A row with a real timestamp always beats one without.
-        if cur_k is not None and (prev_k is None or cur_k < prev_k):
-            earliest[item_id] = s
-
+    handins = speaking_session_handins(db, assignment_rows, items)
     fixed = 0
-    for s in earliest.values():
-        # Stamp the session's OWN completion time, not the repair time. Work
-        # finished at 18:00 and reconciled at 20:00 would otherwise be reported
-        # late — the repair would manufacture the very verdict it exists to
-        # correct. Falls back to now() only when completed_at is somehow absent.
-        completed_at = s.get("completed_at")
-        # `_at` đọc giờ thiếu múi giờ là UTC: so naive với `due` (aware) từng
-        # ném TypeError và làm hỏng cả trang lớp (báo cáo săn lỗi #64).
-        submitted_at = _at(completed_at)
-        due = due_by_item.get(s.get("class_assignment_item_id"))
-        if due and submitted_at is None:
-            # Không biết giờ nộp thì không xét được hạn; ghi "now" có thể biến
-            # bài nộp đúng hạn thành trễ. Để lượt sau.
-            logger.warning("[class] repair skipped, unreadable completed_at session=%s",
-                           s["id"])
-            continue
-        if due and submitted_at > due:
-            logger.info("[class] repair skipped, past deadline item=%s",
-                        s.get("class_assignment_item_id"))
-            continue
-        # CLASSARCHIVE-0030 FR-004, the rule of `_record_class_submission`: no
-        # credit for a session completed at or after the archive. A Full Test
-        # gets the same rule: PATCH /complete also completes test_full rows
-        # without finalize-full-test, and no row records that the finaliser
-        # accepted it before the archive. The finaliser credits its own
-        # Full Test at aggregation (`archive_gated`); only a failed write of
-        # that credit is left without repair here.
-        if cohort_archived_by(
-            archived_by_item.get(s.get("class_assignment_item_id")), completed_at,
-        ):
-            logger.info("[class] repair skipped, class archived item=%s",
-                        s.get("class_assignment_item_id"))
-            continue
+    for item_id, hit in handins.items():
         if mark_item_submitted(
             db,
-            item_id=s["class_assignment_item_id"],
+            item_id=item_id,
             artifact_kind="session",
-            artifact_id=s["id"],
-            score=s.get("overall_band"),
-            now=submitted_at,
+            artifact_id=hit["session_id"],
+            score=hit["score"],
+            now=hit["when"],
         ):
             fixed += 1
     if fixed:

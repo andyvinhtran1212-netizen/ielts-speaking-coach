@@ -256,7 +256,14 @@ export function listeningQuestions(test) {
   return rows.sort((a, b) => a.question.q_num - b.question.q_num);
 }
 
-export function isPracticeListeningTest(test) {
+/**
+ * A short paper is practice audio (pause, seek, replay) only outside an exam:
+ * inside a mock sitting every paper plays once, like the full test.
+ * @param {any} test
+ * @param {{ sittingId?: string | null }} [context]
+ */
+export function isPracticeListeningTest(test, context = {}) {
+  if (context?.sittingId) return false;
   return ['mini', 'drill', 'practice'].includes(String(test?.test_type || 'full'));
 }
 
@@ -265,6 +272,22 @@ export function listeningResumeOffsetSeconds(startedAt, now = Date.now(), offset
   if (!Number.isFinite(started)) throw new Error('invalid-listening-start-time');
   const serverNow = now + (Number.isFinite(offsetMs) ? offsetMs : 0);
   return Math.max(0, Math.floor((serverNow - started) / 1000));
+}
+
+/** A learner this close to the opening of the section was waiting in the room, not late. */
+export const MOCK_AUDIO_ON_TIME_SECONDS = 30;
+
+/**
+ * Where a mock sitting's audio starts, from the seconds on the shared exam clock.
+ * The waiting room asks the server every 8 seconds and then loads the player, so
+ * a learner who was there on time would otherwise miss the first questions. The
+ * section keeps 120 spare seconds after the recording, so this delay still fits.
+ * @param {number | null | undefined} elapsedSeconds null = no exam clock to follow
+ * @returns {number | null | undefined}
+ */
+export function mockAudioStartSeconds(elapsedSeconds) {
+  if (typeof elapsedSeconds !== 'number' || elapsedSeconds > MOCK_AUDIO_ON_TIME_SECONDS) return elapsedSeconds;
+  return 0;
 }
 
 /** @param {string | null | undefined} from @param {string | null | undefined} [sittingId] */
@@ -323,6 +346,8 @@ export function createListeningSaveCoordinator({
   const retryResolvers = new Map();
   const inflight = new Map();
   const inflightGenerations = new Map();
+  const activeWrites = new Map();
+  const needsConfirmAfterOlder = new Set();
   const confirmedGenerations = new Map();
   const statuses = new Map();
   const listeners = new Set();
@@ -349,13 +374,32 @@ export function createListeningSaveCoordinator({
     writeChain = run.then(() => undefined, () => undefined);
     return run;
   };
+  // Writes on the wire, not those still waiting in the chain. Only a keepalive
+  // write can overtake another one.
+  const hasActiveWrite = (qNum, matches) => {
+    for (const entry of activeWrites.get(qNum) || []) if (matches(entry)) return true;
+    return false;
+  };
+  const send = async (qNum, generation, keepalive) => {
+    const entry = { generation };
+    if (!activeWrites.has(qNum)) activeWrites.set(qNum, new Set());
+    activeWrites.get(qNum).add(entry);
+    try {
+      return await boundedExamSave((signal) => save(qNum, values.get(qNum) || '', { keepalive, signal }), requestTimeoutMs);
+    } finally {
+      const writes = activeWrites.get(qNum);
+      writes?.delete(entry);
+      if (writes?.size === 0) activeWrites.delete(qNum);
+    }
+  };
 
   async function persist(qNum, generation, attempt = 0, keepalive = false) {
     if (disposed || generations.get(qNum) !== generation) return null;
     cancelTimer(retryTimers, qNum);
+    needsConfirmAfterOlder.delete(qNum);
     const operation = () => {
       if ((!keepalive && disposed) || generations.get(qNum) !== generation) return null;
-      return boundedExamSave((signal) => save(qNum, values.get(qNum) || '', { keepalive, signal }), requestTimeoutMs);
+      return send(qNum, generation, keepalive);
     };
     // A pagehide keepalive is the fail-safe for a regular request the browser
     // may cancel during unload, so it must leave immediately instead of waiting
@@ -365,7 +409,12 @@ export function createListeningSaveCoordinator({
     inflightGenerations.set(qNum, generation);
     try {
       const result = await promise;
-      if (generations.get(qNum) === generation) {
+      if (generations.get(qNum) === generation && !disposed && hasActiveWrite(qNum, (entry) => entry.generation < generation)) {
+        // An older value is still on its way and could land after this one: keep
+        // the question open, and send the newest value again once it is over.
+        needsConfirmAfterOlder.add(qNum);
+        setStatus(qNum, 'pending');
+      } else if (generations.get(qNum) === generation) {
         confirmedGenerations.set(qNum, generation);
         setStatus(qNum, null);
       }
@@ -388,6 +437,10 @@ export function createListeningSaveCoordinator({
       return null;
     } finally {
       if (inflight.get(qNum) === promise) inflight.delete(qNum);
+      const newest = generations.get(qNum);
+      if (!disposed && needsConfirmAfterOlder.has(qNum) && !hasActiveWrite(qNum, (entry) => entry.generation <= newest)) {
+        void persist(qNum, newest);
+      }
     }
   }
 
@@ -397,6 +450,7 @@ export function createListeningSaveCoordinator({
     values.set(normalizedQ, String(value ?? ''));
     const generation = (generations.get(normalizedQ) || 0) + 1;
     generations.set(normalizedQ, generation);
+    needsConfirmAfterOlder.delete(normalizedQ);
     setStatus(normalizedQ, 'pending');
     cancelTimer(debounceTimers, normalizedQ);
     cancelTimer(retryTimers, normalizedQ);
@@ -470,6 +524,7 @@ export function createListeningSaveCoordinator({
     for (const qNum of retryTimers.keys()) cancelTimer(retryTimers, qNum);
     debounceTimers.clear();
     retryTimers.clear();
+    needsConfirmAfterOlder.clear();
     listeners.clear();
   }
 
@@ -506,8 +561,7 @@ export function listeningKeepChangeAnswer(raw) {
  * @returns {'test' | 'practice'}
  */
 export function listeningAudioPolicy(test, context = {}) {
-  if (context?.sittingId) return 'test';
-  return isPracticeListeningTest(test) ? 'practice' : 'test';
+  return isPracticeListeningTest(test, context) ? 'practice' : 'test';
 }
 
 export const LISTENING_SUBMIT_AUTO_RETRIES = 3;

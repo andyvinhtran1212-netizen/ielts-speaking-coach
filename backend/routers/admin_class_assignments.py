@@ -39,7 +39,9 @@ from services.errors import clip_user_value
 from services import speaking_question_audio as sqa
 from routers.admin import require_admin
 from services.course_pronunciation_manifest import pronunciation_content_hash
+from services.quiz_service._common import course_writing_row_after_return
 from services.quiz_service import (
+    course_question_as_shown,
     _course_rows_for_attempt,
     bank_has_mcq,
     course_admin_summary,
@@ -1235,6 +1237,7 @@ def _preview_course_bank_sync(cohort_id: str, bank_id: str) -> dict[str, Any]:
     assessable_count = 0
     audio_count = 0
     for index, row in enumerate(rows):
+        row = course_question_as_shown(row)
         question_type = str(row.get("type") or "unknown")
         type_counts[question_type] = type_counts.get(question_type, 0) + 1
         counts_toward_mastery = row.get("counts_toward_mastery") is not False
@@ -1998,6 +2001,15 @@ def _assignment_tally_sync(cohort_id: str, assignment_id: str) -> dict:
                             logger.warning("[class] điền bù điểm tự luận hỏng "
                                            "item=%s: %s", it["id"], exc)
                 continue
+            # Bộ chỉ có phần viết: `reconcile_course_items` ở đầu hàm vừa ghi kết
+            # luận và thu bài nếu đạt. Còn trống ở đây nghĩa là chưa đạt hoặc lượt
+            # vá hỏng (đã bật `stale`); thu tiếp là thu nhầm bài chưa đạt (1170).
+            # Bài giao chụp nhiều phần cũng vậy, kể cả khi đề nay chỉ còn một phần
+            # nên `course_is_multisection` sai. Không đọc được các phần bắt buộc
+            # thì không đủ căn cứ để thu.
+            if (sections_shape_unknown or len(course_sections) > 1
+                    or "writing" in course_sections):
+                continue
             # Đóng dấu bằng GIỜ CHẤM của chính bản nộp, không phải giờ mở bảng:
             # lượt vá này chạy bất kỳ lúc nào giáo viên mở bảng, nên lấy "bây
             # giờ" sẽ ghi một bài nộp đúng hạn thành nộp TRỄ. Cùng lý do
@@ -2251,7 +2263,8 @@ def _return_student_work_sync(
     _require_cohort(cohort_id)
 
     rows = (supabase_admin.table("class_assignments")
-            .select("id, cohort_id, title, skill, content_id, status, due_at, publish_at")
+            .select("id, cohort_id, title, skill, content_id, content_config, "
+                    "status, due_at, publish_at")
             .eq("id", assignment_id).limit(1).execute().data) or []
     # Bài giao phải thuộc CHÍNH lớp trên đường dẫn — thiếu chốt này thì id của
     # một lớp khác vẫn mở được qua đường của lớp mình.
@@ -2272,28 +2285,14 @@ def _return_student_work_sync(
         raise HTTPException(404, "Học viên này không có mục trong bài giao")
     item = items[0]
 
-    # Độ sạch bài viết của CHÍNH lượt nộp đang trả — để hỏi đúng một câu: lượt
-    # ấy có ghi vào cột điểm không. Đọc hỏng thì để `clear_score=False`: để lại
-    # một con số cũ còn hơn xoá mất kết quả trắc nghiệm.
-    clear_score = False
-    if item.get("artifact_kind") == "course_writing" and item.get("artifact_id"):
-        try:
-            subs = (supabase_admin.table("course_writing_submissions")
-                    .select("id, total, clean")
-                    .eq("id", item["artifact_id"]).limit(1).execute().data) or []
-            if subs:
-                clear_score = course_hand_in_score(
-                    has_mcq=bank_has_mcq(asg.get("content_id")),
-                    clean=subs[0].get("clean"), total=subs[0].get("total")) is not None
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("[class] trả bài: không đọc được lượt nộp item=%s: %s",
-                           item["id"], exc)
-
+    # Chỉ bài tự luận thuần mới được trả (kiểm trong `return_item_to_student`
+    # trước mọi lượt ghi), nên `clear_score=True` không bao giờ xoá điểm trắc nghiệm.
     try:
         out = return_item_to_student(
             supabase_admin,
             item_id=item["id"],
-            clear_score=clear_score,
+            clear_score=True,
+            assignment=asg,
             expected_artifact_kind=item.get("artifact_kind"),
             expected_artifact_id=item.get("artifact_id"),
             # Lần đọc đầu chưa nộp thì gửi "": None nghĩa là không so, và bài học
@@ -2392,10 +2391,15 @@ def _listening_item_score_fields(items):
     out = {}
     ids = list(linked)
     for start in range(0, len(ids), _ID_CHUNK):
-        for attempt in _paged(supabase_admin, "listening_test_attempts", "id,grading_details",
+        for attempt in _paged(supabase_admin, "listening_test_attempts", "id,score,grading_details",
                               lambda q, chunk=ids[start:start + _ID_CHUNK]: q.in_("id", chunk)):
-            fields = score_fields(None, attempt.get("grading_details") or [])
-            out[linked[str(attempt["id"])]] = {k: v for k, v in fields.items() if k != "score"}
+            fields = score_fields(attempt.get("score"), attempt.get("grading_details") or [])
+            out[linked[str(attempt["id"])]] = {
+                "raw_score": fields["score"],
+                "max_score": fields["max_score"],
+                "score_mode": fields["score_mode"],
+                "self_check_count": fields["self_check_count"],
+            }
     return out
 
 
@@ -2452,15 +2456,17 @@ def _student_work_sync(cohort_id: str, student_id: str) -> dict[str, Any]:
     listening_fields = _listening_item_score_fields(list(items_by_asg.values()))
 
     # Mục nào có bài TỰ LUẬN đã chấm — một lượt đọc cho cả danh sách.
-    item_ids = [it["id"] for it in items_by_asg.values()]
+    item_by_id = {it["id"]: it for it in items_by_asg.values()}
+    item_ids = list(item_by_id)
     writing_items: set = set()
     for chunk in (item_ids[i:i + _ID_CHUNK] for i in range(0, len(item_ids), _ID_CHUNK)):
         try:
             for r in ((supabase_admin.table("course_writing_submissions")
-                       .select("class_assignment_item_id")
+                       .select("class_assignment_item_id, attempt_no")
                        .in_("class_assignment_item_id", chunk).execute().data) or []):
-                if r.get("class_assignment_item_id"):
-                    writing_items.add(r["class_assignment_item_id"])
+                iid = r.get("class_assignment_item_id")
+                if iid and course_writing_row_after_return(r, item_by_id.get(iid)):
+                    writing_items.add(iid)
         except Exception as exc:  # noqa: BLE001
             # Nói ra. Im lặng ở đây biến "chưa đọc được" thành "em ấy chưa nộp
             # tự luận", và đường vào bài viết biến mất mà không ai biết vì sao.
@@ -2744,7 +2750,7 @@ def _speaking_performance_sync(cohort_id: str) -> dict:
         lambda q: q.eq("cohort_id", cohort_id).eq("skill", "speaking"),
     )
     if not assignments:
-        return {"items": [], "assignment_count": 0}
+        return {"items": [], "assignment_count": 0, "stale": False}
 
     # Cũ → mới. Nhịp học là một chuỗi thời gian, nên mọi thứ dưới đây phụ thuộc
     # vào thứ tự này đúng.
@@ -2763,6 +2769,15 @@ def _speaking_performance_sync(cohort_id: str) -> dict:
     archived = {a["id"] for a in assignments if (a.get("status") or "") == "archived"}
 
     aids = [a["id"] for a in assignments]
+    # Mục 919 · D-1191: đối chiếu phiên Speaking đã xong trước khi đọc mục,
+    # hàm này đã chạy trên luồng phụ nên gọi thẳng.
+    stale = False
+    try:
+        reconcile_ledger_from_sessions(supabase_admin, aids)
+    except Exception as exc:  # noqa: BLE001
+        stale = True
+        logger.warning("[class] performance board reconcile failed cohort=%s: %s", cohort_id, exc)
+
     items: list[dict] = []
     for chunk in (aids[i:i + _ID_CHUNK] for i in range(0, len(aids), _ID_CHUNK)):
         items.extend(_paged(
@@ -2771,7 +2786,7 @@ def _speaking_performance_sync(cohort_id: str) -> dict:
             lambda q, c=chunk: q.in_("assignment_id", c),
         ))
     if not items:
-        return {"items": [], "assignment_count": len(assignments)}
+        return {"items": [], "assignment_count": len(assignments), "stale": stale}
 
     sids = list({i["student_id"] for i in items if i.get("student_id")})
     students: dict = {}
@@ -2851,6 +2866,7 @@ def _speaking_performance_sync(cohort_id: str) -> dict:
         "items": out,
         "assignment_count": len(assignments),
         "kinds": sorted({(a.get("kind") or "daily") for a in assignments}),
+        "stale": stale,
     }
 
 
@@ -3123,7 +3139,11 @@ def _create_assignment_sync(cohort_id: str, body: AssignmentCreate, admin: dict[
         content_id = body.content_id
         content_config = {
             "test_title": rows[0].get("title"),
-            "delivery_mode": body.delivery_mode,
+            # A class-linked attempt is admitted only through `assigned_practice`,
+            # even on a public paper (attempt trigger, mig 306/316). `standard`
+            # says which papers may be given, checked above; storing it would
+            # leave every recipient with a Start button that answers 404.
+            "delivery_mode": "assigned_practice",
             "correction_policy": {
                 "web_explanation_mode": body.web_explanation_mode,
                 "post_test_capture_required": body.post_test_capture_required,

@@ -4,7 +4,7 @@
 **Audience:** Andy + Mind, deciding the refactor scope (single vs split sprint, Phase B inclusion).
 **Authority:** Code, after reading the v1.1 standards, the live exam JS/CSS/HTML, the v2 content spec, and the AVR-READ-001 production seed.
 **Standards target:** `docs/clusters/20_x/standards/Interactive_HTML_Standards.md` v1.1 (2026-05-29), specifically the new §2A (14 question types) and §3A (palette / passage switch / time signalling / live feedback).
-**Reference (gold):** `docs/clusters/20_x/standards/IELTS_Reading_Test_01_Interactive.html`.
+**Reference (gold):** `docs/clusters/20_x/standards/IELTS_Reading_Test_01_Interactive.html` (private content repository, see `docs/PRIVATE_CONTENT.md`).
 
 ## Sources read
 
