@@ -2375,6 +2375,8 @@ export function ListeningTestSession() {
     leaseUnmountedRef.current = false;
     return () => {
     leaseUnmountedRef.current = true;
+    // A stopped chain leaves the loading screen behind: a page shown again (Back) reads its attempt afresh.
+    if (startingRef.current) { startingRef.current = null; bootKeyRef.current = ''; }
     submitOwnerRef.current = null;
     leaseGenRef.current += 1;
     if (leaseRetryRef.current) clearTimeout(leaseRetryRef.current);
