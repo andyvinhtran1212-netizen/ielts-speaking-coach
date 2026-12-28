@@ -601,6 +601,28 @@ def fetch_credit_expiry(order_id: str) -> Optional[str]:
     return str(raw) if raw else None
 
 
+def fetch_order_entitlement_state(order_id: str) -> Optional[dict]:
+    """Read ``status, revoked_at`` for the entitlement linked to ``order_id``.
+    Returns ``None`` when the order or entitlement row is absent; read errors
+    propagate so the outbox retries instead of treating an outage as revoked."""
+    if not order_id:
+        return None
+    order_res = (
+        supabase_admin.table("enrollment_orders").select("entitlement_id")
+        .eq("id", order_id).limit(1).execute()
+    )
+    order_rows = list(order_res.data or [])
+    entitlement_id = (order_rows[0] if order_rows else {}).get("entitlement_id")
+    if not entitlement_id:
+        return None
+    ent_res = (
+        supabase_admin.table("entitlements").select("status, revoked_at")
+        .eq("id", str(entitlement_id)).limit(1).execute()
+    )
+    ent_rows = list(ent_res.data or [])
+    return ent_rows[0] if ent_rows else None
+
+
 def fetch_order_product_slug(order_id: str) -> Optional[str]:
     """order_id → product_id → slug, for the "Bắt đầu học" link of
     ``order_confirmed`` (ORDER-CONFIRMED-START-LINK-1)."""
@@ -705,6 +727,18 @@ def still_wanted(row: dict, now: datetime) -> bool:
             and state.get("admin_message") == payload.get("admin_message")
             and _same_vnd(state.get("received_vnd"), payload.get("received_vnd"))
         )
+    if template == "order_confirmed":
+        order_id = str(payload.get("order_id") or "").strip()
+        if not order_id:
+            logger.warning("[mail] order_confirmed missing order_id; sending")
+            return True
+        ent_state = fetch_order_entitlement_state(order_id)
+        if ent_state is None:
+            logger.warning("[mail] order_confirmed order=%s missing entitlement; sending", order_id)
+            return True
+        # Check revocation ONLY (never "active" / starts_at <= now): early
+        # renewals start in the future and must still send (1282).
+        return ent_state.get("status") != "revoked" and ent_state.get("revoked_at") is None
     if template == "course_expiring":
         return course_expiry_mail.still_wanted(payload, now)
     return True

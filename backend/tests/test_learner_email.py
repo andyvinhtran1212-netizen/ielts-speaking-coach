@@ -720,7 +720,8 @@ def test_dispatch_order_confirmed_zero_credits_skips_credit_expiry_read(world, m
     assert ("entitlements", "select") not in world["db"].calls
     # ORDER-CONFIRMED-START-LINK-1 (item 341): the order is now read exactly
     # once, for the product slug of the "Bắt đầu học" link, never for credits.
-    assert world["db"].calls.count(("enrollment_orders", "select")) == 1
+    # 1282: 1 read for order_confirmed revocation check (still_wanted) + 1 for product_slug; 0 for credit expiry.
+    assert world["db"].calls.count(("enrollment_orders", "select")) == 2
     assert "Lượt chấm AI: khoá này không kèm lượt chấm AI" in world["sent"][0]["body"]["text"]
 
 

@@ -209,3 +209,57 @@ def test_order_needs_info_contact_matrix_2x2(monkeypatch, info_kind, reply_to, c
             assert "trang đơn ở trên" in text
     assert "\n\n\n" not in text
 
+
+@pytest.mark.parametrize("ent_state", [
+    {"status": "revoked", "revoked_at": NOW.isoformat()},
+    {"status": "revoked", "revoked_at": None},
+    {"status": "active", "revoked_at": NOW.isoformat()},
+])
+def test_order_confirmed_still_wanted_skips_revoked_entitlement(monkeypatch, ent_state):
+    monkeypatch.setattr(le, "fetch_order_entitlement_state", lambda oid: ent_state)
+    row = {
+        "template": "order_confirmed",
+        "payload": {"order_id": "11111111-2222-3333-4444-555555555555"},
+    }
+    assert le.still_wanted(row, NOW) is False
+
+
+def test_order_confirmed_still_wanted_sends_future_early_renewal(monkeypatch):
+    # Early renewal has starts_at in the future and is NOT revoked -> MUST send.
+    monkeypatch.setattr(
+        le,
+        "fetch_order_entitlement_state",
+        lambda oid: {"status": "active", "revoked_at": None, "starts_at": (NOW + timedelta(days=10)).isoformat()},
+    )
+    row = {
+        "template": "order_confirmed",
+        "payload": {
+            "order_id": "11111111-2222-3333-4444-555555555555",
+            "starts_at": (NOW + timedelta(days=10)).isoformat(),
+        },
+    }
+    assert le.still_wanted(row, NOW) is True
+
+
+def test_order_confirmed_still_wanted_propagates_read_error(monkeypatch):
+    def boom(_oid: str):
+        raise RuntimeError("entitlements 503")
+
+    monkeypatch.setattr(le, "fetch_order_entitlement_state", boom)
+    row = {
+        "template": "order_confirmed",
+        "payload": {"order_id": "11111111-2222-3333-4444-555555555555"},
+    }
+    with pytest.raises(RuntimeError, match="entitlements 503"):
+        le.still_wanted(row, NOW)
+
+
+def test_order_confirmed_still_wanted_missing_entitlement_sends_and_logs(monkeypatch, caplog):
+    monkeypatch.setattr(le, "fetch_order_entitlement_state", lambda oid: None)
+    row = {
+        "template": "order_confirmed",
+        "payload": {"order_id": "11111111-2222-3333-4444-555555555555"},
+    }
+    with caplog.at_level("WARNING", logger="services.learner_email"):
+        assert le.still_wanted(row, NOW) is True
+    assert any("missing entitlement" in rec.getMessage() for rec in caplog.records)
