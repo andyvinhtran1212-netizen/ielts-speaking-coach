@@ -369,8 +369,11 @@ def assigned(person: Person, *, now: datetime) -> dict[str, Any]:
             continue
         if due is not None and now > due:
             if not it["handed_in"]:
-                missing += 1
-                overdue.append({**row, "days_overdue": (now - due).days, "last_reminded_at": None})
+                # Mục 920 · D-1192: học viên chưa có tài khoản không cộng missing
+                # và không liệt kê vào overdue.
+                if person.user is not None:
+                    missing += 1
+                    overdue.append({**row, "days_overdue": (now - due).days, "last_reminded_at": None})
             elif submitted is not None and submitted > due:
                 late += 1
             else:
