@@ -372,7 +372,9 @@ def test_map_signing_runs_only_after_existing_review_guards(monkeypatch, guard, 
     elif guard == "sealed":
         monkeypatch.setattr(L, "_mock_sealed", lambda _: True)
     elif guard == "confidence":
-        monkeypatch.setattr("services.mock_correction_service.capture_required_envelope", lambda *_: True)
+        monkeypatch.setattr("services.mock_correction_service.capture_required_envelope", lambda *_: {
+            "attempt_id": "att-1", "post_test_capture_required": True, "result_withheld": True,
+            "question_states": [{"question_number": 1, "blank": False}]})
     with pytest.raises(HTTPException) as exc:
         _run(L.get_listening_test_attempt_review("att-1", authorization="x"))
     assert exc.value.status_code == status
