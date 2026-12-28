@@ -23,14 +23,14 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from supabase import create_client
 
 from config import settings
-from database import supabase_admin
+from database import supabase_admin, user_client_options
 from routers.auth import get_supabase_user
 from services.feature_flags import is_flashcard_enabled
+from services.learner_write_lock import learner_write_lock
 from services.errors import clip_user_value
 from services.pg_search import (
     ilike_eq_any_filter,
@@ -106,7 +106,7 @@ def _user_sb(token: str):
     routers/exercises._user_sb — service-role MUST NOT be used on
     user-facing flashcard routes.
     """
-    client = create_client(settings.SUPABASE_URL, settings.SUPABASE_ANON_KEY)
+    client = create_client(settings.SUPABASE_URL, settings.SUPABASE_ANON_KEY, options=user_client_options())
     client.postgrest.auth(token)
     return client
 
@@ -344,8 +344,6 @@ def _count_due_vocab(sb, user_id: str) -> int | None:
     except Exception as e:
         logger.warning("[flashcards] due-vocab count failed: %s", e)
         return None
-
-
 class FlashcardStackItem(BaseModel):
     id: str
     name: str
@@ -657,7 +655,7 @@ def _list_stacks_sync(user_id: str, token: str):
         # can switch to a single grouped RPC.
         count_failed = False
         try:
-            cnt = int((
+            cnt: int | None = int((
                 _apply_flashcard_eligible_vocab(
                     sb.table("flashcard_cards")
                     .select("id, user_vocabulary!inner(id)", count="exact")
@@ -698,10 +696,18 @@ async def list_vocab_topics(authorization: str | None = Header(default=None)):
     silently and the modal had no entry point for topicless rows.
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _list_vocab_topics_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+    )
 
-    topics: list[str] = []
+
+def _list_vocab_topics_sync(user_id: str, token: str):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
+
+    topics: list[str] | None = []
     try:
         # PostgREST has no DISTINCT; pull the column and de-dupe in Python.
         # Safe — total cardinality is small (one row per session topic per user).
@@ -721,8 +727,9 @@ async def list_vocab_topics(authorization: str | None = Header(default=None)):
         topics.sort()
     except Exception as e:
         logger.warning("[flashcards] list_vocab_topics topics failed: %s", e)
+        topics = None
 
-    has_uncategorized = False
+    has_uncategorized: bool | None = False
     try:
         # limit=1 + count="exact" = "is there at least one row?" without
         # materialising the whole set.  Same trick used by /due/count.
@@ -737,6 +744,7 @@ async def list_vocab_topics(authorization: str | None = Header(default=None)):
         has_uncategorized = int(nul.count or 0) > 0
     except Exception as e:
         logger.warning("[flashcards] list_vocab_topics null-probe failed: %s", e)
+        has_uncategorized = None
 
     return {"topics": topics, "has_uncategorized": has_uncategorized}
 
@@ -753,8 +761,17 @@ async def preview_stack(
     Frontend debounces and re-calls on every filter tweak.
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _preview_stack_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        body,
+    )
+
+
+def _preview_stack_sync(user_id: str, token: str, body: PreviewRequest):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     try:
         cfg = _normalize_filter_config(body.filter_config)
@@ -788,9 +805,17 @@ async def create_stack(
     straight to the study page without a follow-up GET.
     """
     auth_user = await get_supabase_user(authorization)
-    user_id = auth_user["id"]
+    return await asyncio.to_thread(
+        _create_stack_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        body,
+    )
+
+
+def _create_stack_sync(user_id: str, token: str, body: CreateStackRequest):
     _require_flashcards_enabled(user_id)
-    sb = _user_sb(_bearer_token(authorization))
+    sb = _user_sb(token)
 
     try:
         name = _validate_stack_name(body.name)
@@ -864,14 +889,23 @@ async def get_stack(
     Detail endpoint — handles both 'auto:*' virtual ids and persisted UUIDs.
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _get_stack_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        stack_id,
+    )
+
+
+def _get_stack_sync(user_id: str, token: str, stack_id: str):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     if stack_id.startswith("auto:"):
         if not _is_auto_stack_id(stack_id):
             raise HTTPException(404, "Stack not found.")
         if stack_id == "auto:due":
-            count = await run_in_threadpool(_count_due_vocab, sb, auth_user["id"])
+            count = _count_due_vocab(sb, user_id)
         elif stack_id == "auto:all_vocab":
             count = _count_user_vocab(sb)
         elif stack_id == "auto:recent":
@@ -907,7 +941,7 @@ async def get_stack(
     row = res.data[0]
     count_failed = False
     try:
-        cnt = int((
+        cnt: int | None = int((
             _apply_flashcard_eligible_vocab(
                 sb.table("flashcard_cards")
                 .select("id, user_vocabulary!inner(id)", count="exact")
@@ -944,8 +978,17 @@ async def delete_stack(
     membership rows automatically.
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _delete_stack_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        stack_id,
+    )
+
+
+def _delete_stack_sync(user_id: str, token: str, stack_id: str):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     if stack_id.startswith("auto:"):
         raise HTTPException(400, "Auto-stacks cannot be deleted.")
@@ -1021,17 +1064,26 @@ async def list_cards_in_stack(
     review record (acceptance criterion §12).
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _list_cards_in_stack_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        stack_id,
+    )
+
+
+def _list_cards_in_stack_sync(user_id: str, token: str, stack_id: str):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     vocab_rows: list[dict] = []
     try:
         if stack_id.startswith("auto:"):
             if not _is_auto_stack_id(stack_id):
-                raise HTTPException(404, "Stack not found.")
+                raise HTTPException(404, "Bộ thẻ này không tồn tại.")
 
             if stack_id == "auto:due":
-                vocab_rows = await run_in_threadpool(_fetch_due_vocab_cards, sb, auth_user["id"])
+                vocab_rows = _fetch_due_vocab_cards(sb, user_id)
             elif stack_id == "auto:needs_review":
                 # PR-B redefine: this stack now represents SRS struggle —
                 # vocab the user has lapsed on at least once during flashcard
@@ -1080,7 +1132,7 @@ async def list_cards_in_stack(
                     vocab_rows = [by_id[vid] for vid in vocab_ids if vid in by_id]
             else:
                 if stack_id not in ("auto:all_vocab", "auto:recent"):
-                    raise HTTPException(404, "Stack not found.")
+                    raise HTTPException(404, "Bộ thẻ này không tồn tại.")
                 builder = _apply_flashcard_eligible_vocab(
                     sb.table("user_vocabulary").select(_VOCAB_FIELDS)
                 )
@@ -1101,7 +1153,7 @@ async def list_cards_in_stack(
                 .execute()
             )
             if not stack.data:
-                raise HTTPException(404, "Stack not found.")
+                raise HTTPException(404, "Bộ thẻ này không tồn tại.")
             cards = (
                 _apply_flashcard_eligible_vocab(
                     sb.table("flashcard_cards")
@@ -1150,8 +1202,18 @@ async def add_card_to_stack(
     Users must promote / fix the entry first (e.g. accept upgrade or edit).
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _add_card_to_stack_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        stack_id,
+        body,
+    )
+
+
+def _add_card_to_stack_sync(user_id: str, token: str, stack_id: str, body: AddCardRequest):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     if stack_id.startswith("auto:"):
         raise HTTPException(400, "Auto-stacks are managed automatically.")
@@ -1217,8 +1279,18 @@ async def remove_card_from_stack(
 ):
     """Remove a card from a manual stack — auto-stacks reject."""
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _remove_card_from_stack_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        stack_id,
+        vocab_id,
+    )
+
+
+def _remove_card_from_stack_sync(user_id: str, token: str, stack_id: str, vocab_id: str):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     if stack_id.startswith("auto:"):
         raise HTTPException(400, "Auto-stacks are managed automatically.")
@@ -1257,8 +1329,17 @@ async def get_due_cards(
     rows that have no matching review record AND limiting the slug.
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
+    return await asyncio.to_thread(
+        _get_due_cards_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+        limit,
+    )
+
+
+def _get_due_cards_sync(user_id: str, token: str, limit: int):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
 
     limit = max(1, min(int(limit or 20), 100))
     now = datetime.now(timezone.utc)
@@ -1316,9 +1397,17 @@ async def get_due_count(authorization: str | None = Header(default=None)):
     endpoint so the badge doesn't pull full card payloads on every refresh.
     """
     auth_user = await get_supabase_user(authorization)
-    _require_flashcards_enabled(auth_user["id"])
-    sb = _user_sb(_bearer_token(authorization))
-    count = await run_in_threadpool(_count_due_vocab, sb, auth_user["id"])
+    return await asyncio.to_thread(
+        _get_due_count_sync,
+        auth_user["id"],
+        _bearer_token(authorization),
+    )
+
+
+def _get_due_count_sync(user_id: str, token: str):
+    _require_flashcards_enabled(user_id)
+    sb = _user_sb(token)
+    count = _count_due_vocab(sb, user_id)
     if count is None:
         raise HTTPException(503, _COUNT_ERROR_DETAIL)
     return {"count": count}
@@ -1397,14 +1486,57 @@ def _submit_review_sync(
     _require_flashcards_enabled(user_id)
     sb = _user_sb(token)
 
-    # A persisted key is a replay, so it must bypass the daily cap (otherwise a
-    # lost ACK on review #500 could never be recovered). A reused key with
-    # different input is rejected before any SRS work.
+    # Serialize per-user review writes on the same user_id key used by D1 attempts
+    # (Mục 1144 · D-1480); kp_evidence stays outside the lock.
     client_review_id = str(body.client_review_id) if body.client_review_id else str(uuid.uuid4())
+    with learner_write_lock(str(user_id)):
+        rpc_res, headword = _submit_review_locked(
+            sb, user_id, vocab_id, body, client_review_id,
+        )
+
+    # ── Phase 1: a self-rating is a direct recall signal on the word's vocab KP
+    # (source=srs_review, +1 good/easy, -1 again/hard). Best-effort — the helper
+    # swallows all errors (no-op until migrations 128/129 land, and skips words
+    # with no matching vocab_card KP), so it never affects the review response.
+    persisted = (rpc_res.data or [None])[0] if isinstance(rpc_res.data, list) else rpc_res.data
+    if not isinstance(persisted, dict):
+        logger.error("[flashcards] review RPC returned no receipt vocab=%s", vocab_id)
+        raise HTTPException(500, "Could not confirm saved review.")
+
+    replayed = persisted.get("replayed")
+    if not isinstance(replayed, bool):
+        logger.error("[flashcards] review RPC returned invalid replay flag vocab=%s", vocab_id)
+        raise HTTPException(500, "Could not confirm saved review.")
+
+    if not replayed:
+        kp_evidence.record_srs_review(
+            user_id, headword, body.rating,
+            context={"vocabulary_id": vocab_id})
+
+    # Prefer the authoritative persisted row (server-incremented review_count)
+    # for the response; fall back to the Python state if the RPC returned nothing.
+    return {
+        "vocab_id":       vocab_id,
+        "status":         "success",
+        "replayed":       replayed,
+        "next_review_at": persisted.get("next_review_at"),
+        "interval_days":  persisted.get("interval_days"),
+        "ease_factor":    persisted.get("ease_factor"),
+        "review_count":   persisted.get("review_count"),
+    }
+
+
+def _submit_review_locked(
+    sb,
+    user_id: str,
+    vocab_id: str,
+    body: ReviewRequest,
+    client_review_id: str,
+):
     existing_receipt = _load_review_receipt(sb, user_id, client_review_id) if body.client_review_id else None
     if existing_receipt:
         if _review_receipt_conflicts(existing_receipt, vocab_id, body.rating):
-            raise HTTPException(409, "client_review_id is already bound to different input.")
+            raise HTTPException(409, "Thẻ này đã được lưu với mức đánh giá khác. Tải lại trang để ôn tiếp.")
     else:
         try:
             enforce_flashcard_rate_limit(
@@ -1421,7 +1553,7 @@ def _submit_review_sync(
             if not existing_receipt:
                 raise
             if _review_receipt_conflicts(existing_receipt, vocab_id, body.rating):
-                raise HTTPException(409, "client_review_id is already bound to different input.")
+                raise HTTPException(409, "Thẻ này đã được lưu với mức đánh giá khác. Tải lại trang để ôn tiếp.")
 
     # Confirm the vocab belongs to the caller before writing review state.
     try:
@@ -1437,7 +1569,7 @@ def _submit_review_sync(
         logger.error("[flashcards] review vocab check failed: %s", e)
         raise HTTPException(500, "Could not record review.")
     if not v_check.data:
-        raise HTTPException(404, "Vocabulary entry not found.")
+        raise HTTPException(404, "Từ này không còn trong sổ từ của bạn.")
 
     # Existing review row, or defaults on first review.
     try:
@@ -1500,40 +1632,11 @@ def _submit_review_sync(
         }).execute()
     except Exception as e:
         if _is_review_idempotency_conflict(e):
-            raise HTTPException(409, "client_review_id is already bound to different input.")
+            raise HTTPException(409, "Thẻ này đã được lưu với mức đánh giá khác. Tải lại trang để ôn tiếp.")
         logger.error("[flashcards] review RPC failed: %s", e)
         raise HTTPException(500, "Could not save review.")
 
-    # ── Phase 1: a self-rating is a direct recall signal on the word's vocab KP
-    # (source=srs_review, +1 good/easy, -1 again/hard). Best-effort — the helper
-    # swallows all errors (no-op until migrations 128/129 land, and skips words
-    # with no matching vocab_card KP), so it never affects the review response.
-    persisted = (rpc_res.data or [None])[0] if isinstance(rpc_res.data, list) else rpc_res.data
-    if not isinstance(persisted, dict):
-        logger.error("[flashcards] review RPC returned no receipt vocab=%s", vocab_id)
-        raise HTTPException(500, "Could not confirm saved review.")
-
-    replayed = persisted.get("replayed")
-    if not isinstance(replayed, bool):
-        logger.error("[flashcards] review RPC returned invalid replay flag vocab=%s", vocab_id)
-        raise HTTPException(500, "Could not confirm saved review.")
-
-    if not replayed:
-        kp_evidence.record_srs_review(
-            user_id, (v_check.data[0] or {}).get("headword"), body.rating,
-            context={"vocabulary_id": vocab_id})
-
-    # Prefer the authoritative persisted row (server-incremented review_count)
-    # for the response; fall back to the Python state if the RPC returned nothing.
-    return {
-        "vocab_id":       vocab_id,
-        "status":         "success",
-        "replayed":       replayed,
-        "next_review_at": persisted.get("next_review_at"),
-        "interval_days":  persisted.get("interval_days"),
-        "ease_factor":    persisted.get("ease_factor"),
-        "review_count":   persisted.get("review_count"),
-    }
+    return rpc_res, (v_check.data[0] or {}).get("headword")
 
 
 @user_router.get("/stats", response_model=FlashcardStatsResponse)

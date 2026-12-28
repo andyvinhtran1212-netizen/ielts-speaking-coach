@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { coverageMessage, formatCount, formatUsd, normalizeAiUsagePayload, serviceRows } from '../lib/admin-ai-usage-model.mjs';
+import { accountListNote, coverageMessage, formatCount, formatUsd, normalizeAiUsagePayload, serviceRows } from '../lib/admin-ai-usage-model.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
@@ -44,6 +44,17 @@ describe('AI usage payload truth', () => {
     assert.match(CLIENT, /Đã bổ sung/);
     assert.match(CLIENT, /migration 284/);
     assert.match(CLIENT, /Nguồn Writing lịch sử/);
+  });
+
+  test('the account list names the Vietnam day it starts from', () => {
+    const noteFor = (extra) => accountListNote(normalizeAiUsagePayload({
+      overall: { calls: 1, cost_usd: 1, by_service: {} }, per_user: [],
+      meta: { query_limit: 20000, returned_rows: 22000, truncated: false, ...extra },
+    }).meta);
+    assert.equal(noteFor({ per_user_truncated: true, per_user_from: '2026-01-04T18:30:00+00:00' }), 'Danh sách theo người chỉ tính từ 05/01. Số tổng ở trên vẫn đủ.');
+    assert.equal(noteFor({ per_user_truncated: true, per_user_from: null }), 'Danh sách theo người chỉ tính 20.000 lượt gọi mới nhất. Số tổng ở trên vẫn đủ.');
+    assert.equal(noteFor({ per_user_truncated: false, per_user_from: null }), null);
+    assert.equal(noteFor({}), null);
   });
 
   test('rejects malformed top-level values instead of inventing zero', () => {

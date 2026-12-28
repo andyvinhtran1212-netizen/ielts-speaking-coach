@@ -505,6 +505,14 @@ def schedule(exam_id: str, actor_id: str) -> dict:
                                 outside=len(outside))
     if mock_exam_modes.is_self_paced(exam.get("exam_mode")):
         _precheck_mirror(exam, [r for r in rows if r.get("selected") and r.get("user_id")])
+    # Prepare Writing content before mirroring assignments so a 503 never leaves
+    # assignment rows that block changing exam_mode on the draft.
+    exam_svc.require_writing_content_prepared(
+        exam,
+        exam_id=exam_id,
+        prior_status=str(exam.get("status") or "draft"),
+    )
+    if mock_exam_modes.is_self_paced(exam.get("exam_mode")):
         mirror_result = _mirror_assignments(exam, rows, actor_id, set())
     else:
         mirror_result = None

@@ -47,6 +47,19 @@ const NUMBER_WORD_TO_DIGITS = new Map([
 
 const ALLOWED_DIGITS = new Set(NUMBER_WORD_TO_DIGITS.values());
 
+/** Same edge punctuation as `_TRAILING_PUNCT` in backend/services/listening_grader.py. */
+const EDGE_PUNCTUATION = /^[.,!?;:¿¡…]+|[.,!?;:¿¡…]+$/g;
+
+/** The grader returns words as typed ("centre."); compare them the way its `_normalise_word` does. */
+function comparableWord(value) {
+  return value.normalize('NFKC')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .trim()
+    .replace(EDGE_PUNCTUATION, '')
+    .toLowerCase();
+}
+
 function stripDiacritics(value) {
   return value.normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC');
 }
@@ -63,6 +76,7 @@ function numberValueOf(token) {
  * 2) an approved UK/US spelling pair in spelling-variants.json (centre / center), or
  * 3) a single-token number word vs its digits in 0–20, 30..90, 100 (fifteen / 15).
  *
+ * Punctuation at either end is ignored (centre. / center,), as in grading.
  * Never strips apostrophes (Its/It's, Im/I'm -> false) and rejects multi-token
  * strings (do not / don't -> false) and compound 21–99 (twenty-five / 25 -> false).
  *
@@ -72,12 +86,9 @@ function numberValueOf(token) {
  */
 export function spellingVariantOf(expected, actual) {
   if (typeof expected !== 'string' || typeof actual !== 'string') return false;
-  const rawA = expected.trim();
-  const rawB = actual.trim();
-  if (!rawA || !rawB || /\s/.test(rawA) || /\s/.test(rawB)) return false;
-
-  const lowerA = rawA.toLowerCase();
-  const lowerB = rawB.toLowerCase();
+  const lowerA = comparableWord(expected);
+  const lowerB = comparableWord(actual);
+  if (!lowerA || !lowerB || /\s/.test(lowerA) || /\s/.test(lowerB)) return false;
   if (lowerA === lowerB) return false;
 
   // 1) Diacritics only (apostrophes preserved).
