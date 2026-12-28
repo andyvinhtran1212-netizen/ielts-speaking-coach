@@ -138,7 +138,7 @@ def test_four_cases_and_three_parts_share_one_finalize_group(monkeypatch):
     monkeypatch.setattr(incident_inbox, "supabase_admin", _FakeDB(tables))
     monkeypatch.setattr(incident_inbox, "_recovered_session_ids", lambda _s: set())
 
-    groups, truncated = incident_inbox._read_grading()
+    groups, truncated, _ = incident_inbox._read_grading()
     assert truncated is False
 
     fp_finalize = grouping.fingerprint("speaking", "finalize", "test_full")
@@ -175,7 +175,7 @@ def test_session_with_error_code_keeps_existing_group(monkeypatch):
     monkeypatch.setattr(incident_inbox, "supabase_admin", _FakeDB(tables))
     monkeypatch.setattr(incident_inbox, "_recovered_session_ids", lambda _s: set())
 
-    groups, _ = incident_inbox._read_grading()
+    groups, _, _ = incident_inbox._read_grading()
     fp_old = grouping.fingerprint("speaking", "stt", "test_full:part2")
     assert set(groups.keys()) == {fp_old}
 
@@ -188,13 +188,13 @@ def test_rescued_session_leaves_or_moves_to_grading_failed(monkeypatch):
     }
     monkeypatch.setattr(incident_inbox, "supabase_admin", _FakeDB(tables))
     monkeypatch.setattr(incident_inbox, "_recovered_session_ids", lambda _s: set())
-    groups, _ = incident_inbox._read_grading()
+    groups, _, _ = incident_inbox._read_grading()
     assert groups == {}
 
     # Partial rescue -> status='grading_failed' -> moves to existing grading_failed group.
     tables["sessions"] = [_session("s1", part=1, status="grading_failed")]
     monkeypatch.setattr(incident_inbox, "supabase_admin", _FakeDB(tables))
-    groups, _ = incident_inbox._read_grading()
+    groups, _, _ = incident_inbox._read_grading()
     fp_degraded = grouping.fingerprint("speaking", "grading_failed", "test_full:part1")
     assert set(groups.keys()) == {fp_degraded}
 
