@@ -37,6 +37,7 @@ import main
 from routers import admin_commerce, courses_public, enrollment, me_access
 from services import enrollment_orders as eo
 from services import entitlements as ent
+from services import essay_service
 from services import learner_email as le
 from tests._pg_supabase import PgSupabase
 from tests.test_migration_384_credit_ledger_enrollment_rpcs import ADMIN, pg  # noqa: F401
@@ -316,3 +317,208 @@ async def test_unused_activation_code_on_class_product_live_fields(pg_full, wire
     exp2_vn = ent2["expires_at"].astimezone(VN)
     assert (exp2_vn.hour, exp2_vn.minute, exp2_vn.second) == (23, 59, 59)
     assert (exp2_vn.date() - used_at.astimezone(VN).date()).days == 14
+
+
+@pytest.mark.asyncio
+async def test_order_states_transfer_reported_needs_info_and_expired_reenroll_keep_mail_price(pg_full, wire):
+    """Covers transfer_reported, needs_info, expired->re-order, and mail outbox price snapshots."""
+    import json
+
+    u_rep = await pg_full.user(active=True)
+    u_info = await pg_full.user(active=True)
+    u_exp = await pg_full.user(active=True)
+    product = await pg_full.product(
+        kind="online",
+        title="IELTS Gốc",
+        tuition_vnd=1_000_000,
+        access_days=30,
+        ai_credits=20,
+        credit_valid_days=20,
+        features=("writing",),
+    )
+    o_rep = (await pg_full.rpc("fn_enrollment_order_create", u_rep, product, "AVER-TR2345", "req-1276-tr01", 48))["order"]
+    await pg_full.rpc("fn_enrollment_order_learner_action", u_rep, o_rep["order_code"], "report_transfer", "da chuyen")
+    o_info = (await pg_full.rpc("fn_enrollment_order_create", u_info, product, "AVER-N22345", "req-1276-ni01", 48))["order"]
+    o_exp = (await pg_full.rpc("fn_enrollment_order_create", u_exp, product, "AVER-EX2345", "req-1276-ex01", 48))["order"]
+    await pg_full.con.execute(
+        "UPDATE enrollment_orders SET pay_by = now() - interval '2 hours' WHERE order_code = $1",
+        o_exp["order_code"],
+    )
+    assert (await pg_full.rpc("fn_enrollment_orders_expire", 500))["expired"] == 1
+
+    wire(pg_full, u_exp)
+    client = TestClient(main.app)
+
+    # Change live product tuition from 1.0M to 1.8M + title.
+    patch = await _call(
+        client, "patch", f"/admin/course-products/{product}",
+        json={"tuition_vnd": 1_800_000, "title": "IELTS Mới"},
+        headers=ADMIN_AUTH,
+    )
+    assert patch.status_code == 200, patch.text
+
+    # 1) transfer_reported order & its order_created mail keep 1.0M and old title.
+    rep_row = await pg_full.con.fetchrow(
+        "SELECT status, tuition_vnd, product_title FROM enrollment_orders WHERE id = $1::uuid",
+        o_rep["id"],
+    )
+    assert (rep_row["status"], rep_row["tuition_vnd"], rep_row["product_title"]) == ("transfer_reported", 1_000_000, "IELTS Gốc")
+    rep_mail = json.loads(await pg_full.con.fetchval(
+        "SELECT payload::text FROM learner_email_outbox WHERE dedupe_key = $1",
+        f"order:{o_rep['id']}:created",
+    ))
+    assert rep_mail["tuition_vnd"] == 1_000_000 and rep_mail["product_title"] == "IELTS Gốc"
+
+    # 2) needs_info triggered AFTER price change keeps snapshot 1.0M in order & outbox mail.
+    ni = await _call(
+        client, "post", f"/admin/enrollment-orders/{o_info['id']}/request-info",
+        json={"info_kind": "underpaid", "received_vnd": 600_000, "message": "Thieu 400k"},
+        headers=ADMIN_AUTH,
+    )
+    assert ni.status_code == 200, ni.text
+    assert ni.json()["order"]["status"] == "needs_info"
+    assert ni.json()["order"]["tuition_vnd"] == 1_000_000
+    ni_raw = await pg_full.con.fetchval(
+        "SELECT payload::text FROM learner_email_outbox WHERE template = 'order_needs_info' AND payload->>'order_id' = $1 ORDER BY created_at DESC LIMIT 1",
+        o_info["id"],
+    )
+    assert ni_raw is not None
+    ni_mail = json.loads(ni_raw)
+    assert ni_mail["tuition_vnd"] == 1_000_000 and ni_mail["received_vnd"] == 600_000
+
+    # 3) expired learner re-enrolls after price change -> NEW order & mail capture 1.8M.
+    re_ord = (await pg_full.rpc("fn_enrollment_order_create", u_exp, product, "AVER-RR2345", "req-1276-rr01", 48))["order"]
+    assert re_ord["tuition_vnd"] == 1_800_000 and re_ord["product_title"] == "IELTS Mới"
+    re_mail = json.loads(await pg_full.con.fetchval(
+        "SELECT payload::text FROM learner_email_outbox WHERE dedupe_key = $1",
+        f"order:{re_ord['id']}:created",
+    ))
+    assert re_mail["tuition_vnd"] == 1_800_000
+
+
+@pytest.mark.asyncio
+async def test_catalog_live_fields_summary_visibility_order_expected_open_presentation_and_slug_note(pg_full, wire):
+    """Reads back summary, is_public, display_order, expected_open_on, and presentation via GET /api/courses/{slug}.
+
+    Note on ``slug``: base ``b044e171a`` precedes 1276 PR 1, so changing ``slug`` still
+    returns 200 here and 404 on the old slug (once PR 1 merges, it returns 409 ``product_locked``).
+    """
+    product = await pg_full.product(
+        kind="online",
+        title="Khoá Catalog",
+        summary="Tóm tắt cũ",
+        is_public=True,
+        display_order=1,
+        status="coming_soon",
+        tuition_vnd=1_000_000,
+        access_days=30,
+    )
+    peer = await pg_full.product(
+        kind="online",
+        title="Khoá Thứ Tự",
+        is_public=True,
+        display_order=2,
+        status="coming_soon",
+        tuition_vnd=1_000_000,
+        access_days=30,
+    )
+    slug = await pg_full.con.fetchval("SELECT slug FROM course_products WHERE id = $1", product)
+    peer_slug = await pg_full.con.fetchval("SELECT slug FROM course_products WHERE id = $1", peer)
+    wire(pg_full, await pg_full.user(active=True))
+    client = TestClient(main.app)
+
+    patch = await _call(
+        client, "patch", f"/admin/course-products/{product}",
+        json={
+            "summary": "Tóm tắt mới",
+            "display_order": 7,
+            "expected_open_on": "2027-02-15",
+            "presentation": {
+                "level_from": "5.5",
+                "level_to": "7.0",
+                "faq": [{"q": "Học bao lâu?", "a": "30 ngày"}],
+            },
+        },
+        headers=ADMIN_AUTH,
+    )
+    assert patch.status_code == 200, patch.text
+    detail = await _call(client, "get", f"/api/courses/{slug}")
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert body["summary"] == "Tóm tắt mới"
+    assert body["expected_open_on"] == "2027-02-15"
+    assert body["level_from"] == "5.5" and body["level_to"] == "7.0"
+    assert body["faq"] == [{"q": "Học bao lâu?", "a": "30 ngày"}]
+    # GET /api/courses/{slug} does not expose display_order; verify ordering via GET /api/courses + DB.
+    assert await pg_full.con.fetchval("SELECT display_order FROM course_products WHERE id = $1", product) == 7
+    listing = await _call(client, "get", "/api/courses")
+    assert listing.status_code == 200, listing.text
+    slugs = [item["slug"] for item in listing.json()["items"]]
+    assert slugs.index(peer_slug) < slugs.index(slug)
+
+    hide = await _call(client, "patch", f"/admin/course-products/{product}", json={"is_public": False}, headers=ADMIN_AUTH)
+    assert hide.status_code == 200
+    assert (await _call(client, "get", f"/api/courses/{slug}")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_review_mode_14b_writes_via_create_essay_row_only_without_grading(pg_full, wire, monkeypatch):
+    """1276 ô 14b: persist an essay through essay_service.create_essay_row_only (no manual DB
+    INSERT with review_mode, no AI grading call).
+
+    Note: on base ``b044e171a``, ``writing_self_practice.py:911,1296`` still passes literal
+    ``review_mode='ai_instant'``; no production router calls ``ent.resolve_review_mode`` yet.
+    """
+    await pg_full.con.execute(
+        "ALTER TABLE writing_essays "
+        "ADD COLUMN IF NOT EXISTS submitted_by_admin uuid, "
+        "ADD COLUMN IF NOT EXISTS task_type text, "
+        "ADD COLUMN IF NOT EXISTS prompt_text text, "
+        "ADD COLUMN IF NOT EXISTS prompt_image_url text, "
+        "ADD COLUMN IF NOT EXISTS essay_text text, "
+        "ADD COLUMN IF NOT EXISTS word_count integer, "
+        "ADD COLUMN IF NOT EXISTS analysis_level integer, "
+        "ADD COLUMN IF NOT EXISTS form_of_address text, "
+        "ADD COLUMN IF NOT EXISTS selected_model text, "
+        "ADD COLUMN IF NOT EXISTS grading_tier text, "
+        "ADD COLUMN IF NOT EXISTS instructor_ai_tier text"
+    )
+    user = await pg_full.user(active=True)
+    student_id = await pg_full.con.fetchval("INSERT INTO students (user_id) VALUES ($1) RETURNING id", user)
+    product = await pg_full.product(
+        kind="online", features=("writing",), review_mode="ai_instant", ai_credits=10, access_days=30,
+    )
+    ent_id = await pg_full.entitlement(user, product, credits=10, days=30, source="enrollment_order")
+    db = wire(pg_full, user)
+    monkeypatch.setattr(essay_service, "supabase_admin", db)
+    client = TestClient(main.app)
+
+    resolved_before = await asyncio.to_thread(ent.resolve_review_mode, user, entitlement_id=str(ent_id))
+    assert resolved_before == "ai_instant"
+    row_info = await asyncio.to_thread(
+        lambda: essay_service.create_essay_row_only(
+            data={
+                "student_id": str(student_id),
+                "task_type": "task2",
+                "prompt_text": "Education and technology",
+                "essay_text": "This essay discusses education and technology in modern society.",
+                "analysis_level": 3,
+                "status": "pending",
+            },
+            admin_id=str(ADMIN),
+            review_mode=resolved_before,
+        )
+    )
+    essay_id = row_info["essay_id"]
+    assert await pg_full.con.fetchval("SELECT review_mode FROM writing_essays WHERE id = $1::uuid", essay_id) == "ai_instant"
+
+    # Admin changes product review_mode -> future submissions resolve to teacher_review,
+    # while the already-submitted essay keeps its stored ai_instant.
+    patch = await _call(
+        client, "patch", f"/admin/course-products/{product}",
+        json={"review_mode": "teacher_review"},
+        headers=ADMIN_AUTH,
+    )
+    assert patch.status_code == 200
+    assert await asyncio.to_thread(ent.resolve_review_mode, user, entitlement_id=str(ent_id)) == "teacher_review"
+    assert await pg_full.con.fetchval("SELECT review_mode FROM writing_essays WHERE id = $1::uuid", essay_id) == "ai_instant"

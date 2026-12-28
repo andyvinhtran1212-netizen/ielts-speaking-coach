@@ -481,3 +481,191 @@ async def test_owner_digest_window_and_alert_absent_without_overdue(pg_full, wir
     assert await digest.send_if_due(db, now=now_morning, config=cfg, sender=fake_send) == "already_sent"
     assert calls[0][0] == "enrollment-digest-2026-01-10-sang"
     assert "AVER-" not in calls[0][2] and "@" not in calls[0][2]
+
+
+@pytest.mark.asyncio
+async def test_backlog_over_500_steps_2_3_4_6(pg_full, wire):
+    """Over 500 due rows at steps 2 (pay_reminders), 3 (expire_reservations),
+    4 (expire_entitlements), and 6 (course_expiring): each single pass caps at 500,
+    and the second pass clears the remaining 5."""
+    product = await pg_full.product(kind="online", status="open", is_public=True, ai_credits=10, access_days=30)
+    alphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+    now = datetime.now(timezone.utc)
+
+    # Step 2: 505 open orders in reminder window (1 learner per open order).
+    users = [await pg_full.user(active=True) for _ in range(505)]
+    order_rows = [
+        (
+            "AVER-" + "".join(alphabet[(i // (31**p)) % 31] for p in range(6)),
+            users[i], product, "awaiting_transfer", 100000, 30, 10, "Khoá thử",
+            f"rem-bulk-{i:04d}", now + timedelta(hours=4, seconds=i),
+        )
+        for i in range(505)
+    ]
+    await pg_full.con.executemany(
+        """INSERT INTO enrollment_orders
+               (order_code, user_id, product_id, status, tuition_vnd, access_days, ai_credits,
+                product_title, request_key, pay_by)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)""",
+        order_rows,
+    )
+    assert (await pg_full.rpc("fn_enrollment_order_pay_reminders", 24, 0, sweep.BATCH))["queued"] == 500
+    assert (await pg_full.rpc("fn_enrollment_order_pay_reminders", 24, 0, sweep.BATCH))["queued"] == 5
+
+    # Step 3: 505 open expired credit reservations (column is ``cost``).
+    res_ent = await pg_full.entitlement(users[0], product, credits=600, starts=now - timedelta(days=2), days=30)
+    res_ids = []
+    for i in range(505):
+        rid = await pg_full.con.fetchval(
+            """INSERT INTO credit_reservations
+                   (user_id, entitlement_id, feature, cost, request_key, status, expires_at)
+               VALUES ($1, $2, 'writing_grading', 1, $3, 'open', $4)
+               RETURNING id""",
+            users[0], res_ent, f"bulk-hold-{i:04d}", now - timedelta(hours=1, seconds=i),
+        )
+        res_ids.append(rid)
+    await pg_full.con.executemany(
+        "INSERT INTO credit_ledger (user_id, entitlement_id, reservation_id, delta, reason, idempotency_key) "
+        "VALUES ($1, $2, $3, -1, 'reserve', $4)",
+        [(users[0], res_ent, rid, f"res:{rid}:reserve") for rid in res_ids],
+    )
+    assert (await pg_full.rpc("fn_credit_expire_reservations", sweep.BATCH))["expired"] == 500
+    assert (await pg_full.rpc("fn_credit_expire_reservations", sweep.BATCH))["expired"] == 5
+
+    # Step 4: 505 expired active entitlements (different users to avoid lock contention).
+    for i in range(505):
+        await pg_full.entitlement(users[i], product, credits=1, starts=now - timedelta(days=35), days=30)
+    assert (await pg_full.rpc("fn_credit_expire_entitlements", None, sweep.BATCH, 100, 60))["closed"] == 500
+    assert (await pg_full.rpc("fn_credit_expire_entitlements", None, sweep.BATCH, 100, 60))["closed"] == 5
+
+    # Step 6: 505 active online entitlements expiring in 5 days (started 25 days ago).
+    for i in range(505):
+        await pg_full.entitlement(users[i], product, credits=1, starts=now - timedelta(days=25), days=30)
+    wire(pg_full, users[0])
+    s1 = await asyncio.to_thread(course_expiry_mail.enqueue, sweep.BATCH, now)
+    s2 = await asyncio.to_thread(course_expiry_mail.enqueue, sweep.BATCH, now)
+    assert s1.queued == 500
+    assert s2.queued == 5
+
+
+@pytest.mark.asyncio
+async def test_first_run_mixed_template_outbox_dispatch_cap_50(pg_full, wire):
+    """First-run backlog mixing 6 template types (>50 rows): respects MAIL_BATCH=50,
+    skips expired order_created and stale 7d course_expiring, sends valid rows once."""
+    product = await pg_full.product(kind="online", status="open", is_public=True, ai_credits=10, access_days=30)
+    product_slug = await pg_full.con.fetchval("SELECT slug FROM course_products WHERE id = $1", product)
+    alphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+    now = datetime.now(timezone.utc)
+    main_user = await pg_full.user(active=True)
+    wire(pg_full, main_user)
+
+    # 10 expired order_created (pay_by < now) -> skipped/no_longer_applies.
+    for i in range(10):
+        u = await pg_full.user(active=True)
+        o = (await pg_full.rpc("fn_enrollment_order_create", u, product, f"AVER-E{alphabet[i]}2345", f"mix-exp-{i:03d}", 24))["order"]
+        await pg_full.con.execute("UPDATE enrollment_orders SET pay_by = now() - interval '1 hour' WHERE id = $1::uuid", o["id"])
+        await pg_full.con.execute(
+            "INSERT INTO learner_email_outbox (user_id, template, dedupe_key, payload, next_attempt_at) "
+            "VALUES ($1, 'order_created', $2, $3::jsonb, $4) ON CONFLICT (dedupe_key) DO NOTHING",
+            u, f"order:{o['id']}:created", json.dumps({"order_id": o["id"], "order_code": o["order_code"], "product_title": "Khoá thử", "tuition_vnd": 1_000_000, "pay_by": o["pay_by"]}),
+            now - timedelta(minutes=60 - i),
+        )
+        await pg_full.con.execute("UPDATE learner_email_outbox SET next_attempt_at = $1 WHERE dedupe_key = $2", now - timedelta(minutes=60 - i), f"order:{o['id']}:created")
+
+    # 5 valid order_created -> sent.
+    for i in range(5):
+        u = await pg_full.user(active=True)
+        o = (await pg_full.rpc("fn_enrollment_order_create", u, product, f"AVER-V{alphabet[i]}2345", f"mix-ok-{i:03d}", 48))["order"]
+        await pg_full.con.execute("UPDATE learner_email_outbox SET next_attempt_at = $1 WHERE dedupe_key = $2", now - timedelta(minutes=45 - i), f"order:{o['id']}:created")
+
+    # 5 order_confirmed -> sent.
+    for i in range(5):
+        await pg_full.con.execute(
+            "INSERT INTO learner_email_outbox (user_id, template, dedupe_key, payload, next_attempt_at) "
+            "VALUES ($1, 'order_confirmed', $2, $3::jsonb, $4)",
+            main_user, f"order:mix-conf-{i}:confirmed",
+            json.dumps({
+                "order_id": str(uuid4()), "order_code": f"AVER-C{alphabet[i]}2345", "product_title": "Khoá thử",
+                "starts_at": (now - timedelta(hours=1)).isoformat(),
+                "expires_at": (now + timedelta(days=30)).isoformat(),
+                "ai_credits": 10,
+            }),
+            now - timedelta(minutes=35 - i),
+        )
+
+    # 5 order_needs_info (order still needs_info matching payload) -> sent.
+    sup_by = now + timedelta(hours=24)
+    for i in range(5):
+        u = await pg_full.user(active=True)
+        o = (await pg_full.rpc("fn_enrollment_order_create", u, product, f"AVER-N{alphabet[i]}2345", f"mix-ni-{i:03d}", 48))["order"]
+        await pg_full.con.execute("DELETE FROM learner_email_outbox WHERE dedupe_key = $1", f"order:{o['id']}:created")
+        await pg_full.con.execute(
+            "UPDATE enrollment_orders SET status = 'needs_info', info_kind = 'underpaid', "
+            "admin_message = 'Thieu tien', received_vnd = 500000, supplement_by = $1 WHERE id = $2::uuid",
+            sup_by, o["id"],
+        )
+        await pg_full.con.execute(
+            "INSERT INTO learner_email_outbox (user_id, template, dedupe_key, payload, next_attempt_at) "
+            "VALUES ($1, 'order_needs_info', $2, $3::jsonb, $4)",
+            u, f"order:{o['id']}:ni",
+            json.dumps({
+                "order_id": o["id"], "order_code": o["order_code"], "product_title": "Khoá thử",
+                "info_kind": "underpaid", "admin_message": "Thieu tien",
+                "supplement_by": sup_by.isoformat(), "tuition_vnd": 1_000_000, "received_vnd": 500000,
+            }),
+            now - timedelta(minutes=25 - i),
+        )
+
+    # 5 stale course_expiring 7d (now < 1d left) -> skipped/no_longer_applies.
+    # 5 valid course_expiring 1d (now < 1d left) -> sent.
+    for i in range(5):
+        eu_stale = await pg_full.user(active=True)
+        e_stale = await pg_full.entitlement(eu_stale, product, credits=2, starts=now - timedelta(days=29, hours=12), days=30)
+        end_s = await pg_full.con.fetchval("SELECT expires_at FROM entitlements WHERE id = $1", e_stale)
+        await pg_full.con.execute(
+            "INSERT INTO learner_email_outbox (user_id, template, dedupe_key, payload, next_attempt_at) "
+            "VALUES ($1, 'course_expiring', $2, $3::jsonb, $4)",
+            eu_stale, f"mix-ce-stale-{i}",
+            json.dumps({"entitlement_id": str(e_stale), "product_slug": product_slug, "product_title": "Khoá thử", "expires_at": end_s.isoformat(), "mark": "7d"}),
+            now - timedelta(minutes=18 - i),
+        )
+        eu_ok = await pg_full.user(active=True)
+        e_ok = await pg_full.entitlement(eu_ok, product, credits=2, starts=now - timedelta(days=29, hours=12), days=30)
+        end_ok = await pg_full.con.fetchval("SELECT expires_at FROM entitlements WHERE id = $1", e_ok)
+        await pg_full.con.execute(
+            "INSERT INTO learner_email_outbox (user_id, template, dedupe_key, payload, next_attempt_at) "
+            "VALUES ($1, 'course_expiring', $2, $3::jsonb, $4)",
+            eu_ok, f"mix-ce-ok-{i}",
+            json.dumps({"entitlement_id": str(e_ok), "product_slug": product_slug, "product_title": "Khoá thử", "expires_at": end_ok.isoformat(), "mark": "1d"}),
+            now - timedelta(minutes=12 - i),
+        )
+
+    # 25 course_open_alert (newest next_attempt_at) -> 15 handled in run 1, 10 remain pending.
+    for i in range(25):
+        aid = await pg_full.con.fetchval(
+            "INSERT INTO course_open_alerts (product_id, email, unsubscribe_token) VALUES ($1, $2, $3) RETURNING id",
+            product, f"mixoa{i}@example.invalid", f"{i + 1000:064x}",
+        )
+        await pg_full.con.execute(
+            "INSERT INTO learner_email_outbox (to_email, template, dedupe_key, payload, next_attempt_at) "
+            "VALUES ($1, 'course_open_alert', $2, $3::jsonb, $4)",
+            f"mixoa{i}@example.invalid", f"open_alert:{aid}",
+            json.dumps({"alert_id": str(aid), "product_slug": product_slug, "product_title": "Khoá thử", "unsubscribe_token": f"{i + 1000:064x}"}),
+            now - timedelta(seconds=300 - i),
+        )
+
+    sent_keys = []
+
+    def fake_resend(request):
+        sent_keys.append(request.headers.get("Idempotency-Key"))
+        return httpx.Response(200, json={"id": "re_mix"})
+
+    async def run_dispatch():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fake_resend)) as http:
+            return await le.dispatch_due(sweep.MAIL_BATCH, client=http, now=now)
+
+    summary = await asyncio.to_thread(asyncio.run, run_dispatch())
+    assert summary.due == 50
+    assert summary.sent + summary.skipped == 50
+    assert summary.skipped >= 15  # 10 expired order_created + 5 stale 7d course_expiring
+    assert await pg_full.con.fetchval("SELECT count(*) FROM learner_email_outbox WHERE status = 'pending'") == 10
