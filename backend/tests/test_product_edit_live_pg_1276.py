@@ -37,7 +37,7 @@ import main
 from routers import admin_commerce, courses_public, enrollment, me_access
 from services import enrollment_orders as eo
 from services import entitlements as ent
-from services import essay_service
+from services import course_outline, essay_service
 from services import learner_email as le
 from tests._pg_supabase import PgSupabase
 from tests.test_migration_384_credit_ledger_enrollment_rpcs import ADMIN, pg  # noqa: F401
@@ -80,7 +80,7 @@ async def pg_full(pg):  # noqa: F811
 def wire(monkeypatch):
     def setup(harness, user_id):
         db = PgSupabase(harness.con, asyncio.get_running_loop())
-        for mod in (eo, enrollment, admin_commerce, le, ent, me_access, courses_public):
+        for mod in (eo, enrollment, admin_commerce, le, ent, me_access, courses_public, course_outline):
             monkeypatch.setattr(mod, "supabase_admin", db)
         monkeypatch.setattr(eo.runtime_flags, "is_enabled_strict", lambda key, default=False: True)
 

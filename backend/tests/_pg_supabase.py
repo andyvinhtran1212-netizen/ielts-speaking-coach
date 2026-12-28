@@ -15,7 +15,7 @@ import asyncio
 import json
 import re
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from postgrest.exceptions import APIError
 
@@ -30,6 +30,11 @@ def _value(v):
         if re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}", v):
             try:
                 return datetime.fromisoformat(v.replace("Z", "+00:00"))
+            except ValueError:
+                return v
+        if re.match(r"^\d{4}-\d{2}-\d{2}$", v):  # date column
+            try:
+                return date.fromisoformat(v)
             except ValueError:
                 return v
     if isinstance(v, (list, tuple)):

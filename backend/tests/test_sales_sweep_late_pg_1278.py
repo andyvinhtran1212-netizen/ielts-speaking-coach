@@ -513,7 +513,9 @@ async def test_backlog_over_500_steps_2_3_4_6(pg_full, wire):
     assert (await pg_full.rpc("fn_enrollment_order_pay_reminders", 24, 0, sweep.BATCH))["queued"] == 5
 
     # Step 3: 505 open expired credit reservations (column is ``cost``).
-    res_ent = await pg_full.entitlement(users[0], product, credits=600, starts=now - timedelta(days=2), days=30)
+    # Own learner: a later term of the same product would make step 6 skip them.
+    holder = await pg_full.user(active=True)
+    res_ent = await pg_full.entitlement(holder, product, credits=600, starts=now - timedelta(days=2), days=30)
     res_ids = []
     for i in range(505):
         rid = await pg_full.con.fetchval(
@@ -521,13 +523,13 @@ async def test_backlog_over_500_steps_2_3_4_6(pg_full, wire):
                    (user_id, entitlement_id, feature, cost, request_key, status, expires_at)
                VALUES ($1, $2, 'writing_grading', 1, $3, 'open', $4)
                RETURNING id""",
-            users[0], res_ent, f"bulk-hold-{i:04d}", now - timedelta(hours=1, seconds=i),
+            holder, res_ent, f"bulk-hold-{i:04d}", now - timedelta(hours=1, seconds=i),
         )
         res_ids.append(rid)
     await pg_full.con.executemany(
         "INSERT INTO credit_ledger (user_id, entitlement_id, reservation_id, delta, reason, idempotency_key) "
         "VALUES ($1, $2, $3, -1, 'reserve', $4)",
-        [(users[0], res_ent, rid, f"res:{rid}:reserve") for rid in res_ids],
+        [(holder, res_ent, rid, f"res:{rid}:reserve") for rid in res_ids],
     )
     assert (await pg_full.rpc("fn_credit_expire_reservations", sweep.BATCH))["expired"] == 500
     assert (await pg_full.rpc("fn_credit_expire_reservations", sweep.BATCH))["expired"] == 5
@@ -666,6 +668,7 @@ async def test_first_run_mixed_template_outbox_dispatch_cap_50(pg_full, wire):
 
     summary = await asyncio.to_thread(asyncio.run, run_dispatch())
     assert summary.due == 50
-    assert summary.sent + summary.skipped == 50
-    assert summary.skipped >= 15  # 10 expired order_created + 5 stale 7d course_expiring
+    assert (summary.sent, summary.skipped) == (35, 15)
+    assert len(sent_keys) == len(set(sent_keys)) == 35
+    # 10 expired order_created + 5 stale 7d course_expiring
     assert await pg_full.con.fetchval("SELECT count(*) FROM learner_email_outbox WHERE status = 'pending'") == 10
