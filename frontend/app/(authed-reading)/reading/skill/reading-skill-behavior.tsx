@@ -8,6 +8,7 @@ import { safeImageUrl } from '@/lib/reading-detail-model.mjs';
 import { readingTopicLabel } from '@/lib/reading-topic-label.mjs';
 
 import { useAuth } from '@/lib/auth/auth-provider';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { ReadingSkillShell } from './page-shell';
@@ -186,7 +187,7 @@ export function useReadingSkill(accountKey: string | null) {
           if (difficulty) query.set('difficulty', difficulty);
           if (skill) query.set('skill', skill);
           if (q) query.set('q', q);
-          const payload = await window.api.getWith<unknown>(`/api/reading/skill?${query.toString()}`, undefined, { signal: controller.signal });
+          const payload = await withDeadline(window.api.getWith<unknown>(`/api/reading/skill?${query.toString()}`, undefined, { signal: controller.signal }));
           if (disposed) return;
           const next = normalizeExercises(payload);
           total = normalizeTotal(payload, offset + next.length);

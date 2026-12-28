@@ -24,12 +24,14 @@ export interface QuizPlayerApiOptions {
 /** Existing auth transport; abort also guards its delayed token→fetch dispatch. */
 export function quizPlayerApi(signal: AbortSignal, isCurrent = () => !signal.aborted, auth: QuizPlayerApiOptions = {}) {
   const options = { signal, noRedirect: true };
-  const owned = async <T,>(request: Promise<T>): Promise<T> => {
+  // `sent` is the signal of one save (send-with-deadline.mjs): once that save has
+  // been given up, a late 401 must not move the learner.
+  const owned = async <T,>(request: Promise<T>, sent: AbortSignal = signal): Promise<T> => {
     try { return await request; }
     catch (error) {
       // A fulfilled 401 cannot be undone by abort. Only its still-current owner
       // may navigate; the native caller supplies the epoch/account/query guard.
-      if ((error as { status?: number })?.status === 401 && !signal.aborted && isCurrent()) {
+      if ((error as { status?: number })?.status === 401 && !signal.aborted && !sent.aborted && isCurrent()) {
         if (auth.noRedirect?.()) auth.onUnauthorized?.();
         else window.location.href = '/login';
       }
@@ -41,8 +43,8 @@ export function quizPlayerApi(signal: AbortSignal, isCurrent = () => !signal.abo
     bank: (id: string) => owned(window.api.getWith<Bank>(`/api/quiz/banks/${encodeURIComponent(id)}`, undefined, options)),
     resume: (id: string) => owned(window.api.getWith<unknown>(`/api/quiz/banks/${encodeURIComponent(id)}/resume`, undefined, options)),
     start: (body: StartBody) => owned(window.api.postWith<StartAck>('/api/quiz/sessions', body, undefined, options)),
-    progress: (id: string, body: ProgressBody) => owned(window.api.postWith<ProgressAck>(`/api/quiz/sessions/${encodeURIComponent(id)}/progress`, body, undefined, options)),
-    end: (id: string, body: EndBody) => owned(window.api.patchWith<EndAck>(`/api/quiz/sessions/${encodeURIComponent(id)}`, body, undefined, options)),
+    progress: (id: string, body: ProgressBody, sent: AbortSignal = signal) => owned(window.api.postWith<ProgressAck>(`/api/quiz/sessions/${encodeURIComponent(id)}/progress`, body, undefined, { ...options, signal: sent }), sent),
+    end: (id: string, body: EndBody, sent: AbortSignal = signal) => owned(window.api.patchWith<EndAck>(`/api/quiz/sessions/${encodeURIComponent(id)}`, body, undefined, { ...options, signal: sent }), sent),
     reset: (id: string) => owned(window.api.postWith<unknown>(`/api/quiz/banks/${encodeURIComponent(id)}/reset`, {}, undefined, options)),
   };
 }
