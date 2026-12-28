@@ -1742,6 +1742,12 @@ The edit, archive and restore dialogs of `/admin/students` moved to `frontend/co
 | `frontend/tests/admin-students-next-behavior.test.mjs`: "archive confirms, keeps the row on error and reloads canonical state", and the two wording checks of "archive confirm never claims essays are erased" (the deleted-panel check stays) | `frontend/tests/react/admin-students-archive-1093.test.tsx` |
 | `frontend/tests/admin-confirm-danger.test.mjs`: the two `archiveDraft` checks of "archive student is gated by its own dialog" (the no-`confirm()` check stays) | `frontend/tests/react/admin-students-archive-1093.test.tsx`; the same dialogs on the profile in `frontend/tests/react/admin-learner-record-1093.test.tsx` |
 
+## SPEAKING-TAKE-ONLY-IN-PAGE-1 (D-1121, item 883) — unsent-take copy checked by behaviour
+
+| Retired source check | Replacement (runs the real submit and failure functions) |
+|---|---|
+| `frontend/tests/speaking-submission-controller.test.mjs` "unconfirmed native mutations keep the recording…": `/Bản ghi vẫn còn trên máy này/` on the text of `practice.js` | `frontend/tests/practice-recorded-retry-state.test.mjs` "Part 1/2, …: the message says the take is lost on reload" checks the exact message shown for five failures; the other assertions of the old test stay |
+
 ## Content with answer keys leaves the public repository — 2026-12-23 (item 718)
 
 Tests that read the real papers now use invented ones of the same shape; checks of the real text itself retire here, because the private content repo owns that text:
