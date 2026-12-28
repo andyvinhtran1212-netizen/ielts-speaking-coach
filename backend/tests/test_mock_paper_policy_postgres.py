@@ -510,9 +510,9 @@ def test_listening_admitted_duration_cannot_expire_live_work_after_source_edit(p
     ticking_now=query('SELECT clock_timestamp() value')[0]['value']
     with patch.object(clocks,'_listening_audio_duration_seconds',return_value=current['full_audio_duration_seconds']), \
          patch.object(clocks,'_now',return_value=ticking_now):
-        assert clocks.section_duration_seconds(exam,'listening')==1920
-        assert 1700<clocks.section_time_remaining_seconds(exam,'listening')<=1720
-        assert 1700<clocks.retake_time_remaining_seconds(sitting,exam,'listening')<=1720
+        assert clocks.section_duration_seconds(exam,'listening')==1910
+        assert 1690<clocks.section_time_remaining_seconds(exam,'listening')<=1710
+        assert 1690<clocks.retake_time_remaining_seconds(sitting,exam,'listening')<=1710
         assert clocks._retake_section_expired(sitting,exam,'listening',30) is False
     query(f"UPDATE {s}.listening_tests SET title='Revised display title' WHERE id=$1",p)
     assert access(s,'listening',p,owner,'delivery',sid)['allowed'] is True
@@ -530,6 +530,34 @@ def test_listening_admitted_duration_cannot_expire_live_work_after_source_edit(p
     query(f"UPDATE {s}.listening_tests SET full_audio_duration_seconds=60 WHERE id=$1",p)
     assert query(f"SELECT full_audio_duration_seconds FROM {s}.listening_tests WHERE id=$1",p)[0]['full_audio_duration_seconds']==60
     assert json.loads(query(f"SELECT paper_row FROM {s}.mock_paper_attempt_snapshots WHERE skill='listening' AND attempt_id=$1",aid)[0]['paper_row'])['full_audio_duration_seconds']==1800
+
+
+@pytest.mark.parametrize('mode',['sequential','retake'])
+def test_listening_last_second_save_accepted_then_rejected_after_120s(policy_probe,mode):
+    """Mục 1270 (D-1665): real Postgres fn_mock_section_valid accepts the save
+    right as the learner clock hits 0:00 and rejects once past audio + 120s."""
+    s=policy_probe; p=paper(s,'listening'); owner=uuid4()
+    query(f"UPDATE {s}.listening_tests SET full_audio_duration_seconds=1800 WHERE id=$1",p)
+    section=query(f"INSERT INTO {s}.listening_content(title,section_type,status,test_id,part_number) VALUES('S1','full_test_part','published',$1,1) RETURNING id",p)[0]['id']
+    query(f"INSERT INTO {s}.listening_exercises(content_id,payload) VALUES($1,'{{\"questions\":[{{\"q_num\":1}}]}}')",section)
+    m=room(s,p,'listening',True,mode)
+    from services import mock_exam_service as clocks
+    with patch.object(clocks,'_listening_audio_duration_seconds',return_value=1800):
+        learner_clock_seconds=clocks.section_duration_seconds({'listening_test_id':p},'listening')
+    query(f"UPDATE {s}.mock_exams SET listening_started_at=now()-make_interval(secs=>$2) WHERE id=$1",m,learner_clock_seconds)
+    sid=query(f"INSERT INTO {s}.mock_exam_sittings(mock_exam_id,user_id,assigned_skills,listening_started_at) VALUES($1,$2,ARRAY['listening'],now()-make_interval(secs=>$3)) RETURNING id",m,owner,learner_clock_seconds)[0]['id']
+    admitted=json.loads(query(f"SELECT {s}.fn_admit_mock_paper_attempt('listening',$1,$2,$3,'legacy') receipt",p,owner,sid)[0]['receipt'])
+    exam_at_zero=query(f"SELECT to_jsonb(m) row FROM {s}.mock_exams m WHERE id=$1",m)[0]['row']
+    sit_at_zero=query(f"SELECT to_jsonb(s) row FROM {s}.mock_exam_sittings s WHERE id=$1",sid)[0]['row']
+    assert query(f"SELECT {s}.fn_mock_section_valid('listening',$1::jsonb,$2::jsonb) ok",exam_at_zero,sit_at_zero)[0]['ok'] is True
+    parent=json.loads(query(f"SELECT to_jsonb(a) row FROM {s}.listening_test_attempts a WHERE id=$1",UUID(admitted['attempt_id']))[0]['row'])
+    assert json.loads(query(f"SELECT {s}.fn_guard_owned_mock_attempt('listening',$1::jsonb,'save') receipt",json.dumps(parent))[0]['receipt'])['allowed'] is True
+
+    query(f"UPDATE {s}.mock_exams SET listening_started_at=now()-interval'1925 seconds' WHERE id=$1",m)
+    query(f"UPDATE {s}.mock_exam_sittings SET listening_started_at=now()-interval'1925 seconds' WHERE id=$1",sid)
+    exam_late=query(f"SELECT to_jsonb(m) row FROM {s}.mock_exams m WHERE id=$1",m)[0]['row']
+    sit_late=query(f"SELECT to_jsonb(s) row FROM {s}.mock_exam_sittings s WHERE id=$1",sid)[0]['row']
+    assert query(f"SELECT {s}.fn_mock_section_valid('listening',$1::jsonb,$2::jsonb) ok",exam_late,sit_late)[0]['ok'] is False
 
 
 def test_new_listening_duration_never_falls_back_when_private_snapshot_is_missing(policy_probe):
