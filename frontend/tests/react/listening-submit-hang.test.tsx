@@ -179,6 +179,8 @@ describe('Listening submit that gets no reply (normal player)', () => {
     onRead = async () => { throw httpError(403); };
     onSubmit = (options) => (submitOptions.length === 1 ? hang(options) : Promise.resolve({ received: true, sealed: true, sitting_id: 'sit-1' }));
     await open({ query: '&from=mock&sitting_id=sit-1' });
+    // A paper of a mock exam plays its audio once, whatever its type: the headphone check comes first.
+    fireEvent.click(screen.getByRole('button', { name: '▶ Play' }));
     await submit();
     await wait(31);
     expect(submitOptions).toHaveLength(2);
