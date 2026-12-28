@@ -116,7 +116,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
 
   const dryRunSingle = async (file: File) => {
     if (!/\.(md|markdown)$/i.test(file.name)) return setImportError('Chỉ chấp nhận tệp .md hoặc .markdown.');
-    setSingleFile(file); setImportMode('single'); setPreview(null); setImportError(null); setBusy(true);
+    setSingleFile(file); setImportMode('single'); setPreview(null); setAudience('exam_only'); setImportError(null); setBusy(true);
     try {
       const form = new FormData(); form.append('file', file);
       const data = normalizeReadingImport(await window.api.upload<unknown>('/admin/reading/content/import?dry_run=true', form), true) as ImportResult | null;
@@ -127,7 +127,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
   };
 
   const dryRunBundle = async (nextTest: File | null, nextSolution: File | null) => {
-    setTestFile(nextTest); setSolutionFile(nextSolution); setImportMode('bundle'); setPreview(null); setImportError(null);
+    setTestFile(nextTest); setSolutionFile(nextSolution); setImportMode('bundle'); setPreview(null); setAudience('exam_only'); setImportError(null);
     if (!nextTest || !nextSolution) return;
     if (![nextTest, nextSolution].every((file) => /\.(md|markdown)$/i.test(file.name))) return setImportError('Cả tệp đề và tệp giải phải là .md hoặc .markdown.');
     setBusy(true);
@@ -299,7 +299,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
             </fieldset>
           ) : preview.existingTest.status === 'published' ? (
             <p className="arc-audience-note" role="status">
-              Đề này đã có. Lưu lại giữ nguyên quyền xem: {preview.existingTest.isPublic ? 'đang công khai' : 'đang ẩn'}
+              Đề này đã có. Lưu lại giữ nguyên quyền xem{preview.existingTest.isPublic === null ? ' (chưa đọc được đang ẩn hay công khai).' : preview.existingTest.isPublic ? ': đang công khai' : ': đang ẩn'}
             </p>
           ) : null
         )}

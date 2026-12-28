@@ -177,3 +177,43 @@ it('1251: L1 preview never renders audience radios', async () => {
   await screen.findByText('Sẵn sàng lưu vào thư viện');
   expect(screen.queryByRole('radio', { name: /Chỉ dùng trong kỳ thi/ })).toBeNull();
 });
+
+it('1251: choosing another file goes back to exam_only', async () => {
+  const dryRun = {
+    dry_run: true,
+    parsed_data: { content_type: 'reading_full_test', library: 'l3_test', test_id: 'AVR-NEXT', title: 'Next', published: true },
+    validation_errors: [],
+    warnings: [],
+    existing_test: null,
+  };
+  (window as any).api = makeUploadApi(dryRun, dryRun, {});
+
+  render(<AdminReadingContent />);
+  const input = screen.getByLabelText(/Chọn tệp Markdown/); // its label shows the file name afterwards
+  const pick = (name: string) => fireEvent.change(input, { target: { files: [new File(['---'], name, { type: 'text/markdown' })] } });
+  pick('a.md');
+  const library = await screen.findByRole('radio', { name: /Đưa ra thư viện/ });
+  fireEvent.click(library);
+  expect((library as HTMLInputElement).checked).toBe(true);
+
+  pick('b.md');
+  const examOnly = await screen.findByRole('radio', { name: /Chỉ dùng trong kỳ thi/ });
+  expect((examOnly as HTMLInputElement).checked).toBe(true);
+});
+
+it('1251: an existing test whose visibility could not be read is not called hidden', async () => {
+  const dryRun = {
+    dry_run: true,
+    parsed_data: { content_type: 'reading_full_test', library: 'l3_test', test_id: 'AVR-EXIST', title: 'Existing', published: true },
+    validation_errors: [],
+    warnings: [],
+    existing_test: { id: 'uuid-exist', status: 'published', is_public: null, exam_only: null },
+  };
+  (window as any).api = makeUploadApi(dryRun, dryRun, {});
+
+  render(<AdminReadingContent />);
+  fireEvent.change(screen.getByLabelText(/Chọn tệp Markdown/), { target: { files: [new File(['---'], 'l3.md', { type: 'text/markdown' })] } });
+
+  expect(await screen.findByText(/Đề này đã có.*chưa đọc được/)).toBeTruthy();
+  expect(screen.queryByText(/: đang ẩn/)).toBeNull();
+});
