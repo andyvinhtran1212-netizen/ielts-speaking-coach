@@ -191,7 +191,7 @@ def test_new_test_failure_at_passage_3_leaves_draft_and_reimport_publishes(monke
     _wire(monkeypatch, db, status="published")
 
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(ar._commit_l3_parsed(_Parsed(), dry_run=False, admin=ADMIN))
+        asyncio.run(ar._commit_l3_parsed(_Parsed(), dry_run=False, admin=ADMIN, audience="exam_only"))
     assert exc.value.status_code == 500
     assert NOTICE in exc.value.detail
     assert db.tests[0]["status"] == "draft"
@@ -200,7 +200,7 @@ def test_new_test_failure_at_passage_3_leaves_draft_and_reimport_publishes(monke
 
     # Re-import succeeds -> transitions draft -> published with all 3 passages and questions.
     db.fail_passage_slug = None
-    res = asyncio.run(ar._commit_l3_parsed(_Parsed(), dry_run=False, admin=ADMIN))
+    res = asyncio.run(ar._commit_l3_parsed(_Parsed(), dry_run=False, admin=ADMIN, audience="exam_only"))
     assert res["question_count"] == 3
     assert db.tests[0]["status"] == "published"
     assert len(db.passages) == 3
@@ -212,7 +212,7 @@ def test_new_test_failure_at_final_questions_leaves_draft(monkeypatch):
     _wire(monkeypatch, db, status="published")
 
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(ar._commit_l3_parsed(_Parsed(), dry_run=False, admin=ADMIN))
+        asyncio.run(ar._commit_l3_parsed(_Parsed(), dry_run=False, admin=ADMIN, audience="exam_only"))
     assert exc.value.status_code == 500
     assert NOTICE in exc.value.detail
     assert db.tests[0]["status"] == "draft"
@@ -223,7 +223,7 @@ def test_existing_published_test_never_downgrades_to_draft(monkeypatch):
     db = _FakeDB(existing_status="published")
     _wire(monkeypatch, db, status="published")
 
-    res = asyncio.run(ar._commit_l3_parsed(_Parsed(), dry_run=False, admin=ADMIN))
+    res = asyncio.run(ar._commit_l3_parsed(_Parsed(), dry_run=False, admin=ADMIN, audience="exam_only"))
     assert res["question_count"] == 3
     assert db.tests[0]["status"] == "published"
     assert "draft" not in db.test_status_history
@@ -238,7 +238,7 @@ def test_test_archived_after_the_check_is_refused_and_stays_archived(monkeypatch
     monkeypatch.setattr(ar, "_lookup_archived_replacement_code", lambda _tid: None)
 
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(ar._commit_l3_parsed(_Parsed(), dry_run=False, admin=ADMIN))
+        asyncio.run(ar._commit_l3_parsed(_Parsed(), dry_run=False, admin=ADMIN, audience="exam_only"))
     assert exc.value.status_code == 409
     assert exc.value.detail == "Mã này là bản đã cất. Hãy dùng mã khác."
     assert db.tests[0]["status"] == "archived"
@@ -250,7 +250,7 @@ def test_file_with_draft_status_stays_draft_and_runs_guarded_final_update(monkey
     db = _FakeDB(existing_status=None)
     _wire(monkeypatch, db, status="draft")
 
-    res = asyncio.run(ar._commit_l3_parsed(_Parsed(), dry_run=False, admin=ADMIN))
+    res = asyncio.run(ar._commit_l3_parsed(_Parsed(), dry_run=False, admin=ADMIN, audience="exam_only"))
     assert res["question_count"] == 3
     assert db.tests[0]["status"] == "draft"
     assert "published" not in db.test_status_history
@@ -262,7 +262,7 @@ def test_final_update_zero_rows_raises_409_without_overwriting_admin_change(monk
     _wire(monkeypatch, db, status="published")
 
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(ar._commit_l3_parsed(_Parsed(), dry_run=False, admin=ADMIN))
+        asyncio.run(ar._commit_l3_parsed(_Parsed(), dry_run=False, admin=ADMIN, audience="exam_only"))
     assert exc.value.status_code == 409
     assert NOTICE not in exc.value.detail
     assert db.tests[0]["status"] == "archived"

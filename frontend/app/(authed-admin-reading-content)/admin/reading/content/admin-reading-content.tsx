@@ -18,7 +18,9 @@ import { readingPreviewHref } from '@/lib/admin-reading-preview-model.mjs';
 type Library = '' | 'l1_vocab' | 'l2_skill' | 'l3_test';
 type Row = { id: string; slug: string; library: Exclude<Library, ''>; title: string; status: string; difficultyLevel: string | null; skillFocus: string | null; topicTags: string[]; examOnly: boolean; isPublic: boolean; locked: boolean; shareActive: boolean; shareExpiresAt: string | null; contentAuditStatus: string | null; contentAuditedAt: string | null; updatedAt: string | null; createdAt: string | null };
 type ImportIssue = { field: string; message: string };
-type ImportResult = { dryRun: boolean; parsed: Record<string, unknown> | null; validationErrors: ImportIssue[]; warnings: string[]; bundleSummary: Record<string, unknown> | null; action: string | null; committedId: string | null };
+type ExistingTestInfo = { id: string; status: string | null; isPublic: boolean | null; examOnly: boolean | null };
+type ImportAudience = 'exam_only' | 'library';
+type ImportResult = { dryRun: boolean; parsed: Record<string, unknown> | null; validationErrors: ImportIssue[]; warnings: string[]; bundleSummary: Record<string, unknown> | null; action: string | null; committedId: string | null; existingTest: ExistingTestInfo | null; status: string | null; isPublic: boolean | null; examOnly: boolean | null };
 type Action = null | { kind: 'delete' | 'exam' | 'lock'; row: Row };
 type Banner = null | { kind: 'success' | 'error' | 'info'; text: string };
 const PAGE_SIZE = 25;
@@ -60,6 +62,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
   const [mini, setMini] = useState(false);
   const [importMode, setImportMode] = useState<'single' | 'bundle'>('single');
   const [preview, setPreview] = useState<ImportResult | null>(null);
+  const [audience, setAudience] = useState<ImportAudience>('exam_only');
   const [importError, setImportError] = useState<string | null>(null);
   const [action, setAction] = useState<Action>(null);
   const [shareRow, setShareRow] = useState<Row | null>(null);
@@ -107,7 +110,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
   }, []);
 
   const resetImport = () => {
-    setSingleFile(null); setTestFile(null); setSolutionFile(null); setMini(false);
+    setSingleFile(null); setTestFile(null); setSolutionFile(null); setMini(false); setAudience('exam_only');
     setPreview(null); setImportError(null); setImportMode('single');
   };
 
@@ -141,11 +144,15 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
     if (!preview || preview.validationErrors.length || busy) return;
     setBusy(true); setImportError(null); setBanner(null);
     try {
-      const form = new FormData(); let path = '/admin/reading/content/import?dry_run=false';
+      const form = new FormData();
+      const isL3 = preview.parsed?.content_type === 'reading_full_test';
+      const existingL3 = isL3 ? preview.existingTest : null;
+      const askAudience = isL3 && (!existingL3 || existingL3.status === 'draft');
+      let path = `/admin/reading/content/import?dry_run=false${askAudience ? `&audience=${audience}` : ''}`;
       if (importMode === 'bundle') {
         if (!testFile || !solutionFile) throw new Error('Thiếu tệp đề hoặc tệp giải.');
         form.append('test_file', testFile); form.append('solution_file', solutionFile);
-        path = `/admin/reading/content/import-bundle?dry_run=false&published=true${mini ? '&mini=true' : ''}`;
+        path = `/admin/reading/content/import-bundle?dry_run=false&published=true${mini ? '&mini=true' : ''}${askAudience ? `&audience=${audience}` : ''}`;
       } else {
         if (!singleFile) throw new Error('Thiếu tệp nội dung.');
         form.append('file', singleFile);
@@ -158,9 +165,17 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
       if (!['l1_vocab', 'l2_skill', 'l3_test'].includes(targetLibrary) || !targetSlug) throw new Error('Không xác định được mã nội dung để đối chiếu sau khi lưu.');
       const canonical = await findCanonical(targetLibrary, targetSlug);
       if (!canonical || canonical.id !== ack.committedId) throw new Error('Đã nhận phản hồi lưu nhưng dữ liệu đọc lại chưa khớp; hãy tải lại trước khi thao tác tiếp.');
+      const openFailed = ack.warnings.find((w) => w.toLowerCase().includes('đã lưu, chưa mở'));
+      const visibilityLabel = canonical.isPublic ? 'đang công khai' : 'đang ẩn — chỉ dùng trong kỳ thi';
       resetImport();
       await load(library, offset, false);
-      setBanner({ kind: 'success', text: `Đã ${ack.action === 'created' ? 'tạo' : 'cập nhật'} “${canonical.title}” và xác minh lại từ thư viện.` });
+      if (canonical.library === 'l3_test' && openFailed) {
+        setBanner({ kind: 'info', text: `“${canonical.title}”: ${openFailed} (${visibilityLabel}).` });
+      } else if (canonical.library === 'l3_test') {
+        setBanner({ kind: 'success', text: `Đã ${ack.action === 'created' ? 'tạo' : 'cập nhật'} “${canonical.title}” (${visibilityLabel}) và xác minh lại từ thư viện.` });
+      } else {
+        setBanner({ kind: 'success', text: `Đã ${ack.action === 'created' ? 'tạo' : 'cập nhật'} “${canonical.title}” và xác minh lại từ thư viện.` });
+      }
     } catch (error) { setImportError(messageOf(error)); }
     finally { setBusy(false); }
   };
@@ -269,6 +284,25 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
         {!!preview.validationErrors.length && <ul className="arc-issues is-error">{preview.validationErrors.map((issue, index) => <li key={`${issue.field}:${index}`}><code>{issue.field}</code> {issue.message}</li>)}</ul>}
         {!!preview.warnings.length && <div className="arc-issues is-warning"><strong>{preview.warnings.length} cảnh báo không chặn lưu</strong><ul>{preview.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></div>}
         <dl className="arc-kv">{previewRows(preview.parsed, preview.bundleSummary).map((row) => <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}</dl>
+        {!preview.validationErrors.length && preview.parsed?.content_type === 'reading_full_test' && (
+          !preview.existingTest || preview.existingTest.status === 'draft' ? (
+            <fieldset className="arc-audience">
+              <legend>Quyền xem sau khi lưu</legend>
+              <label>
+                <input type="radio" name="reading-import-audience" value="exam_only" checked={audience === 'exam_only'} disabled={busy} onChange={() => setAudience('exam_only')} />
+                <span><strong>Chỉ dùng trong kỳ thi</strong> — Học viên không thấy trong thư viện. Chưa giao làm bài tập thường được. Mở công khai sau được.</span>
+              </label>
+              <label>
+                <input type="radio" name="reading-import-audience" value="library" checked={audience === 'library'} disabled={busy} onChange={() => setAudience('library')} />
+                <span><strong>Đưa ra thư viện</strong> — Học viên tự luyện được ngay sau khi lưu.</span>
+              </label>
+            </fieldset>
+          ) : preview.existingTest.status === 'published' ? (
+            <p className="arc-audience-note" role="status">
+              Đề này đã có. Lưu lại giữ nguyên quyền xem: {preview.existingTest.isPublic ? 'đang công khai' : 'đang ẩn'}
+            </p>
+          ) : null
+        )}
         <div className="arc-preview__actions"><button className="btn-secondary" type="button" disabled={busy} onClick={resetImport}>Hủy</button><button className="btn-primary" type="button" disabled={busy || !!preview.validationErrors.length} onClick={() => void commitImport()}>{busy ? 'Đang đối chiếu…' : 'Lưu và xác minh'}</button></div>
       </div>}
     </section>
