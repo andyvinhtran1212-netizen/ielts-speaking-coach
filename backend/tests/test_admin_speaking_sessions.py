@@ -17,11 +17,15 @@ class _Query:
         self.db = db
         self.table = table
         self.action = "select"
+        self.select_columns = None
         self.payload = None
         self.equals = []
         self.filters = []
 
-    def select(self, *_args, **_kwargs): self.action = "select"; return self
+    def select(self, columns="*", *_args, **_kwargs):
+        self.action = "select"
+        self.select_columns = columns
+        return self
     def update(self, payload, *_args, **_kwargs): self.action = "update"; self.payload = payload; return self
     def eq(self, column, value, *_args, **_kwargs): self.equals.append((column, value)); return self
     def in_(self, *_args, **_kwargs): return self
@@ -43,6 +47,8 @@ class _Query:
     def execute(self):
         self.db.calls.append((self.table, self.action, self.payload))
         self.db.query_filters.append((self.table, list(self.filters)))
+        if self.action == "select":
+            self.db.selects.append((self.table, self.select_columns))
         if self.action == "update": return SimpleNamespace(data=[self.payload])
         def matches(row): return all(row.get(column) == value for column, value in self.equals)
         if self.table == "sessions": return SimpleNamespace(data=[row for row in self.db.sessions if matches(row)])
@@ -63,6 +69,7 @@ class _DB:
         self.fail_users = fail_users
         self.calls = []
         self.query_filters = []
+        self.selects = []
 
     def table(self, name): return _Query(self, name)
 
@@ -425,3 +432,40 @@ def test_session_list_date_filter_uses_vn_bounds_and_validates_inputs(monkeypatc
         else:
             raise AssertionError(f"Expected 400 for {bad_kwargs}")
     assert len(db.calls) == calls_before_invalid
+
+
+def test_session_list_and_detail_compute_resume_active_fail_closed(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
+    expired = (now - timedelta(hours=2)).isoformat()
+    active = (now + timedelta(hours=2)).isoformat()
+    db = _DB(
+        sessions=[
+            {"id": "s-expired", "user_id": "u1", "status": "in_progress", "resume_expires_at": expired},
+            {"id": "s-active", "user_id": "u1", "status": "in_progress", "resume_expires_at": active},
+            {"id": "s-missing", "user_id": "u1", "status": "in_progress"},
+            {"id": "s-done", "user_id": "u1", "status": "completed", "resume_expires_at": active},
+        ],
+        users=[{"id": "u1", "email": "a@example.test"}],
+    )
+    monkeypatch.setattr(admin, "supabase_admin", db)
+    monkeypatch.setattr(admin, "require_admin", _admin)
+
+    rows = asyncio.run(admin.admin_list_sessions(authorization="Bearer test", limit=50, offset=0))
+    by_id = {row["id"]: row for row in rows}
+    assert by_id["s-expired"]["resume_active"] is False
+    assert by_id["s-active"]["resume_active"] is True
+    assert by_id["s-missing"]["resume_active"] is False
+    assert by_id["s-done"]["resume_active"] is False
+
+    session_selects = [cols for table, cols in db.selects if table == "sessions"]
+    assert session_selects and "resume_expires_at" in str(session_selects[0])
+
+    # Detail endpoint computes resume_active identically and keeps total list DB calls at 3.
+    assert len(db.calls) == 2  # sessions + users (require_admin is stubbed)
+    detail_expired = asyncio.run(admin.admin_get_session("s-expired", authorization="Bearer test"))
+    detail_active = asyncio.run(admin.admin_get_session("s-active", authorization="Bearer test"))
+    assert detail_expired["resume_active"] is False
+    assert detail_expired["resume_expires_at"] == expired
+    assert detail_active["resume_active"] is True

@@ -54,5 +54,9 @@
 - Local verification (`origin/staging` @ `462a5bef23ab`, 03/12/2026; T001–T003 đã merge qua #2538/#2558/#2592):
   - Vitest `0066..0073` (`25/25` files, kèm `library-frame.test.tsx` = `26/26`, gồm `listening-programme*.test.tsx` + `programme-form-room.test.tsx`): `458/458` passed (`452/452` cho riêng `0066..0073`).
   - `node --test` (`exam-room-*.test.mjs` + `writing-draft*.test.mjs`): `89/89` passed (`0` failed, `0` skipped).
+- Local verification of the room layout (mục 500, 22/12/2026, on staging `f5a3b866d` + chuyến L):
+  - `programme-form-room.test.tsx` and the other programme/source tests: passed; `verify-listening-programme-context-flow.mjs` with the room off and on: `180` checks passed; `verify-listening-programme-guided-flow.mjs`: `6` passed.
+  - Browser with sample data at 1280px and 390px, light and dark: one form ("Vận dụng") and Day 52. Going offline on Day 52 shows one banner, in the open part (Scenario 4).
+  - Scenarios 1, 2, 3 and 5 are covered by `programme-form-room.test.tsx`; none of the five has been run on staging yet (T004).
 - Staging SHA and checks: PENDING (chờ bật cờ `exam_room=on` cho `listening-practice` và nghiệm thu `NT` trên staging).
 - Production verification: PENDING (N/A cho tới khi anh Andy cho bật).
