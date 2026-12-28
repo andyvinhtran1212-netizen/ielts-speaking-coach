@@ -247,7 +247,7 @@ await publicPage.getByRole('link', { name: 'Đăng nhập', exact: true }).first
 await publicPage.evaluate(() => { window.__publicNavigationSentinel = 'survived'; });
 await publicPage.getByRole('link', { name: 'Đăng nhập', exact: true }).first().click();
 await publicPage.waitForURL(`${BASE}/login`);
-await publicPage.getByRole('heading', { name: 'Bắt đầu luyện tập' }).waitFor();
+await publicPage.getByRole('heading', { level: 1, name: 'Đăng nhập' }).waitFor();
 const publicSentinel = await publicPage.evaluate(() => window.__publicNavigationSentinel);
 // PUBLICSITE-0059 G05-T03: the public top bar is shared with pages whose
 // neighbours are still v1, so by FR-015 (legal-pages.test) its links are plain

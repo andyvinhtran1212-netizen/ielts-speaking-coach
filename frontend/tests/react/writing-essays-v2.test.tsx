@@ -143,7 +143,9 @@ it('a long list is shown whole', async () => {
 it('an empty list claims nothing about what was handed in', async () => {
   open([]);
   expect(await screen.findByRole('heading', { name: 'Chưa có bài viết nào để xem.' })).toBeTruthy();
-  expect(screen.getByRole('link', { name: 'Mở Kho đề' }).getAttribute('href')).toBe('/writing/dashboard?tab=prompt-bank');
+  // The prompt bank can be switched off, so the way on is the Writing page.
+  expect(screen.getByRole('link', { name: 'Về trang Writing' }).getAttribute('href')).toBe('/writing/dashboard');
+  expect(screen.queryByRole('link', { name: 'Mở Kho đề' })).toBeNull();
 });
 
 it('a failed read is an error, not an empty list; "Thử lại" reads again and the title takes focus', async () => {
@@ -160,9 +162,11 @@ it('a failed read is an error, not an empty list; "Thử lại" reads again and 
   expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
 });
 
-it('an account with no class yet gets its own words, and an archived one the reason', async () => {
+it('an account with no Writing profile is told it has no essays yet, and an archived one the reason', async () => {
   const view = open(httpError(403, 'Bạn chưa được xếp lớp, Writing sẽ mở khi giáo viên giao bài'));
-  expect(await screen.findByRole('heading', { name: 'Bạn chưa được xếp lớp, Writing sẽ mở khi giáo viên giao bài' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'Bạn chưa có bài Writing nào' })).toBeTruthy();
+  expect(screen.getByText(/^Bài giáo viên giao và bài bạn đã nộp sẽ hiện ở đây\./)).toBeTruthy();
+  expect(screen.queryByText(/chưa được xếp lớp|Chưa mở/)).toBeNull();
   expect(screen.getByRole('link', { name: 'Về Hôm nay' })).toBeTruthy();
   expect(screen.queryByRole('alert')).toBeNull();
   view.unmount();
