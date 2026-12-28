@@ -10,7 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { CourseHubPage } from '@/app/(authed-v2-course)/course/course-hub';
 import CoursePage from '@/app/(authed-v2-course)/course/page';
-import { classMeta, normalizeCourse, selectedCourse } from '@/lib/course-hub-model.mjs';
+import { classMeta, mergeCourse, normalizeCourse, selectedCourse } from '@/lib/course-hub-model.mjs';
 import { documentNavigation } from '@/lib/tree-replace';
 
 const learnerMe = vi.hoisted(() => ({ current: { status: 'loading', me: null } as { status: string; me: Record<string, unknown> | null } }));
@@ -88,7 +88,7 @@ it('class only but the online part failed: no redirect, the online group shows i
   mount(payload({ has_class: true, class: { name: 'A1', teacher_name: null, course_title: null, repractice: [] },
     degraded: ['online'] }));
   const group = await screen.findByRole('region', { name: 'Khoá online của bạn' });
-  expect(within(group).getByText('Phần này chưa tải được. Các phần khác vẫn dùng được; tải lại trang để thử lại.')).toBeTruthy();
+  expect(within(group).getByText('Phần này chưa tải được. Các phần khác vẫn dùng được.')).toBeTruthy();
   expect(replace).not.toHaveBeenCalled();
   expect(docReplace).not.toHaveBeenCalled();
 });
@@ -285,8 +285,8 @@ it('?course= picks a course on the page; "Xem bài học" replaces the query', a
   search.value = 'course=G2';
   mount(payload({ online: [online('G1'), online('G2')], has_online: true, selected: 'G1' }));
   await waitFor(() => expect(getWith).toHaveBeenCalledWith('/api/course/G2/lessons', undefined, expect.anything()));
-  fireEvent.click(screen.getByRole('button', { name: 'Xem bài học' }));
-  expect(replace).toHaveBeenCalledWith('/course?course=G1');
+  fireEvent.click(screen.getByRole('button', { name: 'Xem bài học: Khoá G1' }));
+  expect(replace).toHaveBeenCalledWith('/course?course=G1', { scroll: false });
 });
 
 it('a failed page load shows one notice with a retry', async () => {
@@ -342,13 +342,58 @@ it.each(['', 'course=NOPE'])('a class learner with granted courses and "%s" stil
   expect(screen.queryByRole('region', { name: 'Khoá của lớp' })).toBeNull();
 });
 
+// COURSE-TAB-BOUNCE-1 (mục 1029): the card "Các khoá và bài học" opens the page.
+const NO_COURSE = 'Lớp của bạn chưa có khoá nào để xem ở đây. Bài giáo viên giao nằm ở thẻ Bài được giao.';
+
+it('?view=all: a class learner stays, sees the class, one sentence for no course, and the shortcuts', async () => {
+  search.value = 'view=all';
+  mount(payload({ has_class: true, class: { ...KLASS, repractice: [] }, repractice: [] }));
+  const group = await screen.findByRole('region', { name: 'Khoá của lớp' });
+  expect(within(group).getByText('Lớp 7.0')).toBeTruthy();
+  expect(within(group).getByText(NO_COURSE)).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Khoá online của bạn' }).getAttribute('aria-expanded')).toBe('false');
+  expect(screen.getByRole('link', { name: /Từ vựng của bạn/ }).getAttribute('href')).toBe('/vocabulary/hub');
+  expect(screen.getByRole('link', { name: 'Các khoá và bài học' }).getAttribute('href')).toBe('/course?view=all');
+  expect(docReplace).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+});
+
+it('?view=all with granted courses: they are listed; picking one gives an address that survives a reload', async () => {
+  search.value = 'view=all';
+  const body = payload({ has_class: true, class: KLASS, repractice: [RP, RP2] });
+  mount(body);
+  const group = await screen.findByRole('region', { name: 'Khoá của lớp' });
+  expect(within(group).queryByText(NO_COURSE)).toBeNull();
+  fireEvent.click(within(group).getByRole('button', { name: 'Xem bài học: Luyện lại 7.0' }));
+  expect(replace).toHaveBeenCalledWith('/course?course=RP2', { scroll: false });
+  cleanup();
+  search.value = 'course=RP2';
+  mount(body);
+  await screen.findByRole('region', { name: 'Khoá của lớp' });
+  expect(docReplace).not.toHaveBeenCalled();
+});
+
+it('?view=all: grants that could not be read say so, never "no course"', async () => {
+  search.value = 'view=all';
+  mount(payload({ has_class: true, class: { ...KLASS, repractice: [] }, repractice: [], degraded: ['online'] }));
+  const group = await screen.findByRole('region', { name: 'Khoá của lớp' });
+  expect(within(group).getByText('Chưa tải được danh sách khoá.')).toBeTruthy();
+  expect(within(group).queryByText(NO_COURSE)).toBeNull();
+});
+
+it.each(['view=x', 'view='])('?%s is no reason to stay (FR-035)', async (query) => {
+  search.value = query;
+  mount(payload({ has_class: true, class: KLASS, repractice: [RP, RP2] }));
+  await waitFor(() => expect(docReplace).toHaveBeenCalledWith('/course/assigned'));
+});
+
 it('picking another granted course changes the lessons without loading the page again', async () => {
   search.value = 'course=RP2';
   const body = payload({ has_class: true, class: KLASS, repractice: [RP, RP2] });
   const view = mount(body);
   const group = await screen.findByRole('region', { name: 'Khoá của lớp' });
-  fireEvent.click(within(group).getByRole('button', { name: 'Xem bài học' }));
-  expect(replace).toHaveBeenCalledWith('/course?course=RP%201');
+  fireEvent.click(within(group).getByRole('button', { name: 'Xem bài học: Luyện lại 6.5' }));
+  expect(replace).toHaveBeenCalledWith('/course?course=RP%201', { scroll: false });
   search.value = 'course=RP+1';
   view.rerender(<CourseHubPage accountId="learner-1" />);
   await waitFor(() => expect(getWith).toHaveBeenCalledWith('/api/course/RP%201/lessons', undefined, expect.anything()));
@@ -480,6 +525,12 @@ it('D-150: ?product=<slug> opens the bought course over server selected; ?course
   expect(selectedCourse(hub, null, 'new-slug')).toBe('NEW');
   expect(selectedCourse(hub, null, 'missing-slug')).toBe('OLD');
   expect(selectedCourse(hub, 'OLD', 'new-slug')).toBe('OLD');
+  // Two products of one course are one row: the link of either opens that course.
+  const merged = normalizeCourse({ has_class: false, selected: 'OLD', online: [
+    { course_code: 'OLD', product_slug: 'old-slug', state: 'active', title: 'A' },
+    { course_code: 'NEW', product_slug: 'new-slug', product_slugs: ['new-slug', 'new-long'], state: 'active', title: 'B' },
+  ] })!;
+  expect(selectedCourse(merged, null, 'new-long')).toBe('NEW');
 
   search.value = 'product=new-slug';
   mount(two);
@@ -540,4 +591,252 @@ it('renewal branches on /course: (a) open order, (b) can renew, (c) closed', asy
   expect(within(row('REN')).queryByRole('link', { name: 'Xem đơn' })).toBeNull();
   expect(within(row('CLO')).getByText('Khoá này hiện chưa mở đăng ký lại.')).toBeTruthy();
   expect(within(row('CLO')).queryByRole('link', { name: /Đăng ký lại|Xem đơn/ })).toBeNull();
+});
+
+// COURSE-PICK-JUMP-1 (item 602, D-712).
+const THREE = () => payload({ online: [online('G1'), online('G2'), online('G3')], has_online: true, selected: 'G1' });
+/** jsdom has no layout: the lesson title sits at `top`, everything else at 0. */
+function layout(top: number) {
+  const scrolls: string[] = [];
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function rect(this: HTMLElement) {
+    return { top: this.tagName === 'H2' ? top : 0 } as DOMRect;
+  });
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value(this: HTMLElement) { scrolls.push(this.textContent ?? ''); } });
+  return scrolls;
+}
+const lessonTitle = (name: string) => within(screen.getByRole('region', { name: 'Bài học của khoá' })).getByRole('heading', { level: 2, name });
+const lessonsRead = () => screen.findByText('Bài 2. Thì quá khứ');
+afterEach(() => { vi.restoreAllMocks(); Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView'); window.history.replaceState(null, '', '/'); });
+
+it('each "Xem bài học" is named after its course; the visible words stay', async () => {
+  mount(THREE());
+  const buttons = await screen.findAllByRole('button', { name: /^Xem bài học/ });
+  expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(['Xem bài học: Khoá G2', 'Xem bài học: Khoá G3']);
+  expect(buttons.map((b) => b.textContent)).toEqual(['Xem bài học', 'Xem bài học']);
+});
+
+it.each([
+  ['below half the window: the lessons are brought up', 700, ['Khoá G2']],
+  ['in the upper half: the page stays put', 257, []],
+  ['above the window: the lessons are brought back', -40, ['Khoá G2']],
+])('a pressed course gets the focus on its lesson title, %s', async (_label, top, scrolled) => {
+  const scrolls = layout(top);
+  const view = mount(THREE());
+  await lessonsRead();
+  fireEvent.click(screen.getByRole('button', { name: 'Xem bài học: Khoá G2' }));
+  search.value = 'course=G2';
+  view.rerender(<CourseHubPage accountId="learner-1" />);
+  expect(document.activeElement).toBe(lessonTitle('Khoá G2'));
+  expect(scrolls).toEqual(scrolled);
+});
+
+it('two quick presses end on the later course, once', async () => {
+  const scrolls = layout(700);
+  const view = mount(THREE());
+  await lessonsRead();
+  fireEvent.click(screen.getByRole('button', { name: 'Xem bài học: Khoá G2' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Xem bài học: Khoá G3' }));
+  search.value = 'course=G2';
+  view.rerender(<CourseHubPage accountId="learner-1" />);
+  expect(document.activeElement).not.toBe(lessonTitle('Khoá G2'));
+  search.value = 'course=G3';
+  view.rerender(<CourseHubPage accountId="learner-1" />);
+  expect(document.activeElement).toBe(lessonTitle('Khoá G3'));
+  expect(scrolls).toEqual(['Khoá G3']);
+});
+
+it('a load with only ?course=, and a course that changes without a press, take neither focus nor scroll', async () => {
+  const scrolls = layout(700);
+  search.value = 'course=G2';
+  const view = mount(THREE());
+  await lessonsRead();
+  search.value = 'course=G3';
+  view.rerender(<CourseHubPage accountId="learner-1" />);
+  await lessonsRead();
+  expect(lessonTitle('Khoá G3')).toBeTruthy();
+  expect(document.activeElement).toBe(document.body);
+  expect(scrolls).toEqual([]);
+});
+
+it('#bai-hoc goes to the lessons once and leaves the address', async () => {
+  const scrolls = layout(700);
+  search.value = 'course=G2';
+  window.history.replaceState(null, '', '/course?course=G2#bai-hoc');
+  const view = mount(THREE());
+  await waitFor(() => expect(document.activeElement).toBe(lessonTitle('Khoá G2')));
+  expect(window.location.pathname + window.location.search + window.location.hash).toBe('/course?course=G2');
+  view.rerender(<CourseHubPage accountId="learner-1" />);
+  expect(scrolls).toEqual(['Khoá G2']);
+});
+
+it.each([['an unknown course', THREE()], ['no course at all', payload()]])('#bai-hoc with %s: the hash goes, nothing jumps', async (_label, body) => {
+  const scrolls = layout(700);
+  search.value = 'course=NOPE';
+  window.history.replaceState(null, '', '/course?course=NOPE#bai-hoc');
+  mount(body);
+  await waitFor(() => expect(window.location.hash).toBe(''));
+  expect(window.location.search).toBe('?course=NOPE');
+  expect(document.activeElement).toBe(document.body);
+  expect(scrolls).toEqual([]);
+});
+
+it('future-only online course skips fetching lessons and avoids 403 error copy (611)', async () => {
+  const futureStart = new Date(Date.now() + 7 * 86_400_000).toISOString();
+  mount(
+    payload({
+      has_online: true,
+      selected: 'FUT',
+      online: [online('FUT', { starts_at: futureStart, days_left: null, credits_left: null })],
+    }),
+    () => httpError(403, 'not_started'),
+  );
+  await screen.findByText('Khoá FUT');
+  expect(getWith.mock.calls.some(([path]) => String(path).includes('/lessons'))).toBe(false);
+  expect(screen.queryByText('Chưa tải được bài học')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Thử lại' })).toBeNull();
+});
+
+it('an online term that has not started does not close a course the class already grants', async () => {
+  search.value = 'course=RP2';
+  mount(payload({
+    online: [online('RP2', { starts_at: '2099-01-01T00:00:00Z', days_left: null })], has_online: true,
+    has_class: true, class: KLASS, repractice: [RP2],
+  }));
+  await waitFor(() => expect(getWith).toHaveBeenCalledWith('/api/course/RP2/lessons', undefined, expect.anything()));
+});
+
+it('#bai-hoc on a course that has not opened: no lessons are asked for and the hash goes', async () => {
+  search.value = 'course=G2';
+  window.history.replaceState(null, '', '/course?course=G2#bai-hoc');
+  mount(payload({ online: [online('G2', { starts_at: '2099-01-01T00:00:00Z', days_left: null })], has_online: true, selected: 'G2' }));
+  await waitFor(() => expect(window.location.hash).toBe(''));
+  expect(getWith).not.toHaveBeenCalledWith('/api/course/G2/lessons', undefined, expect.anything());
+});
+
+// TODAY-COURSE-BLOCK-RETRY-1 (item 696): "Thử lại" in a failed block.
+const A1_CLASS = { has_class: true, class: { name: 'A1', teacher_name: 'Cô Lan', course_title: null, repractice: [] } };
+const retryButton = (name: string) => screen.getByRole('button', { name: `Thử lại ${name}` });
+const pageReads = () => getWith.mock.calls.filter(([path]) => path === '/api/student/course').length;
+const lessonReads = () => getWith.mock.calls.filter(([path]) => String(path).endsWith('/lessons')).length;
+/** The next page read waits for `answer()`. */
+function hold(body: unknown) {
+  let answer: () => void = () => {};
+  const gate = new Promise<void>((resolve) => { answer = resolve; });
+  getWith.mockImplementationOnce(async () => {
+    await gate;
+    if (body instanceof Error) throw body;
+    return body;
+  });
+  return () => act(async () => { answer(); await gate; await new Promise((r) => setTimeout(r, 0)); });
+}
+
+it('696: a retry brings the class in; the lessons on screen stay and are not read again', async () => {
+  mount(payload({ online: [online('G1')], selected: 'G1', degraded: ['class'] }));
+  await screen.findByText('Bài 1. Thì hiện tại');
+  const answer = hold(payload({ online: [online('G1')], selected: 'G1', ...A1_CLASS }));
+  const button = retryButton('Khoá của lớp');
+  button.focus();
+  act(() => { button.click(); button.click(); });
+  expect(screen.getByRole('button', { name: 'Đang tải Khoá của lớp' })).toBe(button);
+  expect(screen.getByText('Bài 1. Thì hiện tại')).toBeTruthy();
+  await answer();
+  expect(screen.getByText('Lớp A1 · giáo viên Cô Lan')).toBeTruthy();
+  expect(screen.getByText('Bài 1. Thì hiện tại')).toBeTruthy();
+  expect([pageReads(), lessonReads()]).toEqual([2, 1]);
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Khoá của lớp' }));
+});
+
+it('696: a block that was fine stays when the new read fails on it, without offering an owned course', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  mount(payload({ online: [online('G1')], selected: 'G1', degraded: ['class'] }));
+  await screen.findByText('Bài 1. Thì hiện tại');
+  // The catalogue still lists G1: the server could not read what is owned.
+  const answer = hold(payload({ ...A1_CLASS, degraded: ['online'],
+    other_products: [{ slug: 'g1', title: 'Khoá G1 bán', status: 'open' }] }));
+  fireEvent.click(retryButton('Khoá của lớp'));
+  await answer();
+  expect(screen.getByText('Lớp A1 · giáo viên Cô Lan')).toBeTruthy();
+  const group = screen.getByRole('region', { name: 'Khoá online của bạn' });
+  expect(within(group).getByText('Khoá G1')).toBeTruthy();
+  expect(within(group).queryByText('Khoá G1 bán')).toBeNull();
+  expect(screen.getByText('Bài 1. Thì hiện tại')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /^Thử lại/ })).toBeNull();
+  expect(docReplace).not.toHaveBeenCalled();
+});
+
+it('696: a catalogue kept from before the owned courses were read does not offer them', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  mount(payload({ degraded: ['online'], other_products: [
+    { slug: 'g1', title: 'Khoá G1 bán', status: 'open' }, { slug: 'g2', title: 'Khoá G2 bán', status: 'open' }] }));
+  await screen.findByRole('region', { name: 'Khoá online của bạn' });
+  const answer = hold(payload({ online: [online('G1')], selected: 'G1', degraded: ['other_products'] }));
+  fireEvent.click(retryButton('Khoá online của bạn'));
+  await answer();
+  const group = screen.getByRole('region', { name: 'Khoá online của bạn' });
+  expect(within(group).getByText('Khoá G1')).toBeTruthy();
+  expect(within(group).queryByText('Khoá G1 bán')).toBeNull();
+  expect(within(group).getByText('Khoá G2 bán')).toBeTruthy();
+});
+
+it('696: a catalogue read again is kept when the owned courses fail on that read', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  mount(payload({ online: [online('G1')], selected: 'G1', degraded: ['class', 'other_products'] }));
+  await screen.findByText('Khoá G1');
+  const answer = hold(payload({ degraded: ['online'], other_products: [
+    { slug: 'g1', title: 'Khoá G1 bán', status: 'open' }, { slug: 'g2', title: 'Khoá G2 bán', status: 'open' }] }));
+  fireEvent.click(retryButton('Khoá của lớp'));
+  await answer();
+  const group = screen.getByRole('region', { name: 'Khoá online của bạn' });
+  expect(within(group).getByText('Khoá G1')).toBeTruthy();
+  expect(within(group).getByText('Khoá G2 bán')).toBeTruthy();
+  expect(within(group).queryByText('Khoá G1 bán')).toBeNull();
+});
+
+it('696: a failed retry keeps the page and the block, and says so', async () => {
+  mount(payload({ online: [online('G1')], selected: 'G1', degraded: ['class'] }));
+  await screen.findByText('Bài 1. Thì hiện tại');
+  const answer = hold(httpError(500));
+  retryButton('Khoá của lớp').focus();
+  fireEvent.click(retryButton('Khoá của lớp'));
+  await answer();
+  expect(screen.getByText('Vẫn chưa tải được. Bạn thử lại sau ít phút.')).toBeTruthy();
+  expect(screen.getByText('Bài 1. Thì hiện tại')).toBeTruthy();
+  expect(document.activeElement).toBe(retryButton('Khoá của lớp'));
+});
+
+it('696: a retry that finds a class learner with no online course goes on to the assigned work', async () => {
+  mount(payload({ ...A1_CLASS, degraded: ['online'] }));
+  await screen.findByRole('region', { name: 'Khoá online của bạn' });
+  const answer = hold(payload(A1_CLASS));
+  fireEvent.click(retryButton('Khoá online của bạn'));
+  await answer();
+  expect(docReplace).toHaveBeenCalledWith('/course/assigned');
+});
+
+it('696: both blocks failed: one request, and an account change drops its late answer', async () => {
+  const view = mount(payload({ degraded: ['online', 'class'] }));
+  await screen.findByRole('region', { name: 'Khoá online của bạn' });
+  const answer = hold(payload({ online: [online('G1')], selected: 'G1' }));
+  fireEvent.click(retryButton('Khoá online của bạn'));
+  expect(screen.getAllByRole('button', { name: /^Đang tải/ })).toHaveLength(2);
+  fireEvent.click(screen.getByRole('button', { name: 'Đang tải Khoá của lớp' }));
+  await waitFor(() => expect(pageReads()).toBe(2));
+  view.rerender(<CourseHubPage accountId="learner-2" />);
+  await screen.findByRole('region', { name: 'Khoá online của bạn' });
+  await answer();
+  expect(screen.queryByText('Khoá G1')).toBeNull();
+  expect(retryButton('Khoá online của bạn').getAttribute('aria-disabled')).toBeNull();
+});
+
+it('696 + 611: a kept catalogue leaves out every product of an owned course', () => {
+  const read = (body: object) => normalizeCourse({ has_class: false, online: [], ...body })!;
+  const shown = read({ degraded: ['online'], other_products: [
+    { slug: 'g1-old', title: 'G1 cũ', status: 'open' },
+    { slug: 'g1-new', title: 'G1 mới', status: 'open' },
+    { slug: 'g2', title: 'G2', status: 'open' },
+  ] });
+  const fresh = read({ degraded: ['other_products'], online: [
+    { course_code: 'G1', product_slug: 'g1-new', product_slugs: ['g1-new', 'g1-old'], state: 'active', title: 'G1' },
+  ] });
+  expect(mergeCourse(shown, fresh).others.map((row) => row.slug)).toEqual(['g2']);
 });

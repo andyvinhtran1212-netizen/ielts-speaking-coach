@@ -168,6 +168,8 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
         )
         if table in today._RESUME_HAS_SITTING_ID:
             q = q.is_("sitting_id", "null")
+        # Fetch extra candidates before dropping expired/unpublished attempts (#433, 710)
+        # or collapsing multi-part Full Test Speaking attempts (mục 843).
         fetch_limit = RESUME_LIMIT * 3
         rows = (
             q.order("started_at", desc=True)
@@ -191,9 +193,8 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
                 if str(r.get("class_assignment_item_id") or "") not in archived_items
             ]
         if kind == "speaking":
-            for r in rows:
-                part = r.get("part")
-                items.append(_resume_row(kind, f"Speaking Part {part}" if part else "Speaking", r,
+            for title, r in today._group_speaking_resume_rows(sb, user_id, rows, now):
+                items.append(_resume_row(kind, title, r,
                                          today._launch("speaking", session_id=str(r["id"]))))
             continue
         test_ids = sorted({str(r["test_id"]) for r in rows if r.get("test_id")})
@@ -278,11 +279,25 @@ def _attempts_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
             sb.table("sessions").select("id, part, mode, topic, full_test_attempt_id, completed_at")
             .eq("user_id", user_id).eq("status", "completed").is_("sitting_id", "null")
             .order("completed_at")))
+        full_tests: Dict[str, Dict[str, Any]] = {}
         for r in rows:
             group = _speaking_group(r)
-            if group:
-                key = (r.get("full_test_attempt_id") if group == "full_test" else r.get("topic")) or r["id"]
-                out.append({"group": group, "at": today._parse_ts(r.get("completed_at")), "key": str(key)})
+            if not group:
+                continue
+            at = today._parse_ts(r.get("completed_at"))
+            ft_id = r.get("full_test_attempt_id") if group == "full_test" else None
+            if ft_id:
+                key = str(ft_id)
+                prev = full_tests.get(key)
+                if prev is None:
+                    entry = {"group": group, "at": at, "key": key}
+                    full_tests[key] = entry
+                    out.append(entry)
+                elif at is not None and (prev["at"] is None or at > prev["at"]):
+                    prev["at"] = at
+            else:
+                key = (None if group == "full_test" else r.get("topic")) or r["id"]
+                out.append({"group": group, "at": at, "key": str(key)})
         return out
     if skill == "writing":
         student_ids = today._student_ids(sb, user_id)
@@ -439,8 +454,14 @@ def _course_lesson_for(user_id: str, skill: str) -> Optional[Dict[str, Any]]:  #
     return None
 
 
-def _error_review_for(user_id: str, skill: str) -> Optional[Dict[str, Any]]:  # GOI-12 error book
-    return None
+def _error_review(repeat: Any) -> Optional[Dict[str, Any]]:
+    """The learner's top repeated grammar error, as Today's "Lỗi đang lặp lại"
+    counts it (``today._safe_repeat_error``), so the two pages never disagree."""
+    if not isinstance(repeat, dict) or not repeat.get("review_href"):
+        return None
+    return {"kind": "error_review", "title": f"Ôn lại: {repeat['label']}",
+            "why": f"Gặp ở {repeat['count']} trên {repeat['of']} bài gần đây",
+            "href": repeat["review_href"]}
 
 
 def _assigned_suggestions(rows: List[Dict[str, Any]], skill: str, now: datetime) -> List[Dict[str, Any]]:
@@ -571,7 +592,7 @@ def _speaking_history(sb, user_id: str) -> List[Dict[str, Any]]:
                       if ready else _result(pending=not failed))
             out.append({
                 "submitted_at": max((p.get("completed_at") or "" for p in parts), default=None) or None,
-                "title": "Speaking Full test", "kind": "Full test", "source": "ai_instant",
+                "title": "Speaking Full Test", "kind": "Full test", "source": "ai_instant",
                 "result": result,
                 "href": (f"/full-test-result?{urlencode({'session_id': str(part1['id'])})}"
                          if part1 else None),
@@ -744,6 +765,9 @@ async def get_skill_hub_concurrent(
         "attempts": lambda: _attempts_for(make_sb(), user_id, skill),
         "history": lambda: _history_for(make_sb(), user_id, skill),
     }
+    if skill == "speaking":  # the source is written per Speaking response only
+        parts["repeat_error"] = lambda: today._run_with_today_context(
+            make_sb(), now, lambda: today._safe_repeat_error(user_id))
     outcomes = await asyncio.gather(*(asyncio.to_thread(fn) for fn in parts.values()),
                                     return_exceptions=True)
     for outcome in outcomes:
@@ -804,7 +828,7 @@ def assemble_skill_hub(results: Dict[str, Any], *, user_id: str, skill: str,
     suggestions = build_suggestions(
         course_lesson=_course_lesson_for(user_id, skill),
         assigned=[] if assigned_stale else _assigned_suggestions(rows, skill, now),
-        error_review=_error_review_for(user_id, skill),
+        error_review=_error_review(results.get("repeat_error")),
         least_practised=(None if failed & {"groups", "attempts"}
                          else _least_practised(groups, attempts, now)),
     )
