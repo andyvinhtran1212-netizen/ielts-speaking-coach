@@ -945,25 +945,52 @@ class ReturnNotPossible(Exception):
 _RETURNABLE_KINDS = {"course_writing"}
 
 
-def _seed_draft_from_submission(db, *, item_id: str, submission_id: str) -> int:
-    """Chép bài trong lượt nộp trở lại bản nháp của mục. Trả về số câu đã chép.
+def _seed_draft_from_submission(
+    db,
+    *,
+    item_id: str,
+    submission_id: Optional[str],
+    attempt_no: int,
+    next_attempt_no: int,
+) -> int:
+    """Chép bài trong lượt nộp N trở lại bản nháp của lượt N+1. Trả về số câu đã chép.
 
-    Bản chụp trong `course_writing_submissions.items` là bài THẬT em ấy bấm nộp;
-    bản nháp trên máy chủ chỉ là lượt lưu tự động có độ trễ, và có thể cũ hơn
-    hoặc chưa từng tới nơi. Ghi đè là ĐÚNG chiều: sau khi nộp, học viên không
-    còn đường nào ghi nháp nữa (`save_course_writing_draft` từ chối), nên không
-    có bản nào mới hơn để mà giẫm lên.
+    Lấy dòng tự luận gắn với mục có ``attempt_no`` lớn nhất không quá N và đã
+    chấm đủ; không có mới lùi về ``submission_id`` (``artifact_id``), vì đường
+    vá sổ có thể đã trỏ ``artifact_id`` vào bài lượt 1 trong khi lượt đạt sau
+    không ghi đè (Mục 1226 · D-1595).
 
     Không có gì để chép (lượt nộp rỗng) thì KHÔNG ghi một dòng rỗng: một bản
     nháp trống và không có bản nháp nào dẫn tới cùng một màn hình, mà dòng rỗng
     thì còn giẫm lên bản nháp cũ — thứ duy nhất còn sót lại của em ấy.
     """
-    rows = (db.table("course_writing_submissions")
-            .select("id, user_id, bank_id, items")
-            .eq("id", submission_id).limit(1).execute().data) or []
-    if not rows:
+    from services.quiz_service._common import _writing_row_is_broken
+
+    candidates = (db.table("course_writing_submissions")
+                  .select("id, user_id, bank_id, items, attempt_no")
+                  .eq("class_assignment_item_id", item_id)
+                  .execute().data) or []
+    eligible = []
+    for row in candidates:
+        try:
+            row_no = int(row.get("attempt_no") or 1)
+        except (TypeError, ValueError):
+            row_no = 1
+        if row_no <= attempt_no and not _writing_row_is_broken(row):
+            eligible.append((row_no, row))
+
+    sub: Optional[Dict[str, Any]] = None
+    if eligible:
+        eligible.sort(key=lambda pair: (pair[0], str(pair[1].get("id") or "")))
+        sub = eligible[-1][1]
+    elif submission_id:
+        rows = (db.table("course_writing_submissions")
+                .select("id, user_id, bank_id, items, attempt_no")
+                .eq("id", submission_id).limit(1).execute().data) or []
+        sub = rows[0] if rows else None
+
+    if not sub:
         raise ReturnNotPossible("Không đọc được bài đã nộp — chưa trả bài.")
-    sub = rows[0]
 
     answers = {}
     for it in (sub.get("items") or []):
@@ -980,11 +1007,12 @@ def _seed_draft_from_submission(db, *, item_id: str, submission_id: str) -> int:
 
     db.table("course_writing_drafts").upsert({
         "class_assignment_item_id": item_id,
+        "attempt_no": next_attempt_no,
         "user_id": sub["user_id"],
         "bank_id": sub["bank_id"],
         "answers": answers,
         "updated_at": datetime.now(timezone.utc).isoformat(),
-    }, on_conflict="class_assignment_item_id").execute()
+    }, on_conflict="class_assignment_item_id,attempt_no").execute()
     return len(answers)
 
 
@@ -993,44 +1021,43 @@ def return_item_to_student(
     *,
     item_id: str,
     clear_score: bool,
+    assignment: Optional[Dict[str, Any]] = None,
     now: Optional[datetime] = None,
 ) -> dict:
-    """Trả một mục bài giao về cho học viên làm tiếp. Ném `ReturnNotPossible`.
+    """Trả một mục bài giao tự luận về cho học viên làm tiếp ở lượt N+1.
 
-    Đây là đường ngược của `mark_item_submitted`, và nó phải gỡ ĐÚNG những gì
-    lượt nộp đã đặt vào — không hơn:
+    Dùng cơ chế lượt toàn bài đang có (`active_section_attempt_no`,
+    `section_attempt_pending`, `section_attempt_started_at`) và ghi thêm
+    `returned_attempt_no` = N. Không sửa, không xoá dòng nào trong
+    `mastery.attempts` và không gỡ bài cũ khỏi mục (Mục 1226 · D-1595).
 
-      · `submitted_at`, `state`, `artifact_kind`, `artifact_id` → về trạng thái
-        chưa nộp;
-      · `score` chỉ xoá khi CHÍNH lượt nộp ấy ghi nó (`clear_score`, tính bằng
-        `course_hand_in_score` ở nơi gọi). Bộ đề có trắc nghiệm thì điểm của mục
-        là kết quả trắc nghiệm do `course_verdict` ghi — xoá nó ở đây là xoá
-        đúng thứ em ấy đã làm được;
-      · `mastery` KHÔNG đụng: sổ các lượt làm là lịch sử, không phải một lượt
-        nộp.
-
-    Và nó phải TRẢ LẠI CẢ BÀI, không chỉ mở lại ô trống — xem
-    `_seed_draft_from_submission`.
-
-    THỨ TỰ CÓ CHỦ Ý: rót nháp TRƯỚC (vô hình khi mục còn mang lượt nộp, nên hỏng
-    thì dừng khi chưa đụng gì), rồi dọn sổ, rồi gỡ bằng chứng SAU CÙNG. Gỡ trước mà dọn sổ hỏng
-    thì còn lại một mục vẫn mang dấu đã-nộp trỏ vào hư không. Làm ngược lại,
-    lượt vá sổ kế tiếp đóng dấu lại bằng CHÍNH `graded_at` cũ — trạng thái quay
-    về đúng như trước khi bấm, và giáo viên bấm lại được.
+    THỨ TỰ CÓ CHỦ Ý: kiểm phạm vi (chỉ bài tự luận, không giới hạn giờ, chưa
+    có lượt mới đang mở) → rót nháp lượt N+1 (`on_conflict=
+    "class_assignment_item_id,attempt_no"`) → một lệnh cập nhật mục so khớp
+    cả `submitted_at` lẫn `updated_at` vừa đọc. Hỏng ở bước rót nháp hay bước
+    cập nhật thì mục vẫn "đã nộp", giáo viên bấm lại được.
     """
+    from services.quiz_service._common import (
+        course_required_sections,
+        course_section_attempt_no,
+    )
+
     rows = (db.table("class_assignment_items")
-            .select("id, state, submitted_at, artifact_kind, artifact_id, opened_at")
+            .select("id, state, submitted_at, artifact_kind, artifact_id, "
+                    "opened_at, mastery, updated_at, timed_limit_minutes, "
+                    "timed_expires_at")
             .eq("id", item_id).limit(1).execute().data) or []
     if not rows:
         raise ReturnNotPossible("Không tìm thấy mục bài giao này.")
     item = rows[0]
 
     # Chép ra biến TRƯỚC lượt ghi. Lượt ghi bên dưới xoá chính ba ô này khỏi
-    # dòng, và đọc lại chúng từ `item` sau đó là đọc một dòng đã bị dọn — dựa
-    # vào việc client trả về một bản sao là dựa vào chi tiết cài đặt của thư viện.
+    # dòng, và đọc lại chúng từ `item` sau đó là đọc một dòng đã bị dọn.
     was_submitted_at = item.get("submitted_at")
+    was_updated_at = item.get("updated_at")
     kind = item.get("artifact_kind")
     artifact_id = item.get("artifact_id")
+    mastery = dict(item.get("mastery") or {})
 
     if not was_submitted_at:
         raise ReturnNotPossible("Em này chưa nộp — không có gì để trả.")
@@ -1039,21 +1066,45 @@ def return_item_to_student(
             f"Chưa trả được bài dạng “{kind or 'không rõ'}”. Sổ lớp tự dựng lại "
             "lượt nộp ấy từ chính phiên làm bài, nên trả xong nó sẽ tự đóng lại.")
 
-    # ── RÓT BÀI ĐÃ NỘP TRỞ LẠI NHÁP, TRƯỚC MỌI LƯỢT GHI KHÁC ────────────────
-    #
-    # Trả bài mà em ấy mở ra thấy trang trắng thì đây không phải một món quà,
-    # mà là án gõ lại mười câu. Bản nháp trên máy chủ KHÔNG đủ để tin: trang xoá
-    # nháp trong máy ngay khi nộp xong, còn bản trên máy chủ là lượt lưu tự động
-    # có độ trễ — những phím cuối trước lúc bấm Nộp hoàn toàn có thể chưa kịp
-    # bay lên (codex #1000, P2). Bản chụp trong lượt nộp mới là bài THẬT.
-    #
-    # Ghi TRƯỚC khi dọn sổ, vì trong lúc mục còn mang lượt nộp thì nháp không ai
-    # đọc (`course_writing_state` chỉ rót nháp khi mục chưa có lượt nộp) — nên
-    # ghi sớm là vô hình, còn hỏng thì dừng lại khi chưa đụng vào gì cả.
+    if assignment is not None:
+        try:
+            required = course_required_sections(
+                assignment, assignment.get("content_id"))
+        except Exception:  # noqa: BLE001
+            required = []
+        if required != ["writing"]:
+            raise ReturnNotPossible(
+                "Bài này còn phần khác ngoài tự luận nên chưa trả riêng phần "
+                "tự luận được.")
+        if assignment_timer_state(item, assignment, now=now).get("is_timed"):
+            raise ReturnNotPossible(
+                "Bài có giới hạn thời gian nên chưa trả lại được. Bạn giao lại "
+                "bài này cho học viên.")
+
+    if mastery.get("section_attempt_pending") is True:
+        raise ReturnNotPossible(
+            "Em này đang làm lượt mới rồi, không cần trả bài.")
+
+    current_no = course_section_attempt_no(item)
+    next_no = current_no + 1
+
+    # ── BƯỚC 2: RÓT BÀI CỦA LƯỢT N VÀO NHÁP LƯỢT N+1 ───────────────────────
     restored = _seed_draft_from_submission(
-        db, item_id=item_id, submission_id=artifact_id)
+        db,
+        item_id=item_id,
+        submission_id=artifact_id,
+        attempt_no=current_no,
+        next_attempt_no=next_no,
+    )
 
     changed_at = (now or datetime.now(timezone.utc)).isoformat()
+    next_mastery = {
+        **mastery,
+        "active_section_attempt_no": next_no,
+        "section_attempt_pending": True,
+        "section_attempt_started_at": changed_at,
+        "returned_attempt_no": current_no,
+    }
     patch: Dict[str, Any] = {
         # 'opened' chứ không 'assigned': em ấy ĐÃ mở bài. Và ràng buộc
         # `class_assignment_items_submitted_at_required` cấm giữ 'graded' khi
@@ -1062,41 +1113,32 @@ def return_item_to_student(
         "submitted_at": None,
         "artifact_kind": None,
         "artifact_id": None,
+        "passed_at": None,
+        "mastery": next_mastery,
         "updated_at": changed_at,
     }
-    if clear_score:
+    if clear_score or assignment is not None:
         patch["score"] = None
 
-    # SO SÁNH RỒI ĐỔI trên chính dấu nộp vừa đọc: giữa lúc đọc và lúc ghi, một
-    # lượt vá sổ (hay một giáo viên khác) có thể đã đổi dòng này. 0 dòng nghĩa là
-    # tiền đề sai, và đúng lúc ấy phải dừng chứ không ghi tiếp.
-    res = (db.table("class_assignment_items").update(patch)
-           .eq("id", item_id).eq("submitted_at", was_submitted_at)
-           .execute())
+    # ── BƯỚC 3: SO SÁNH RỒI ĐỔI CẢ `submitted_at` LẪN `updated_at` ─────────
+    q = (db.table("class_assignment_items").update(patch)
+         .eq("id", item_id).eq("submitted_at", was_submitted_at))
+    q = (q.is_("updated_at", "null") if was_updated_at is None
+         else q.eq("updated_at", was_updated_at))
+    res = q.execute()
     if not (res.data or []):
         raise ReturnNotPossible(
             "Mục này vừa đổi ở nơi khác. Tải lại bảng rồi thử lại.")
 
-    # GỠ bằng chứng khỏi mục — KHÔNG xoá dòng. Bài em ấy viết và bản chấm còn
-    # nguyên để tra lại; ràng buộc "một lượt mỗi mục" chỉ tính dòng CÓ mục nên
-    # lượt nộp mới không va vào nó.
-    detached = (db.table("course_writing_submissions")
-                .update({"class_assignment_item_id": None})
-                .eq("id", artifact_id)
-                .eq("class_assignment_item_id", item_id)
-                .execute())
-    if not (detached.data or []):
-        # Sổ đã dọn nhưng bằng chứng còn gắn: lượt vá sổ kế tiếp sẽ đóng dấu lại
-        # bằng `graded_at` cũ, tức là quay về đúng trạng thái trước khi bấm. Nói
-        # thẳng là chưa trả được, đừng báo xong.
-        raise ReturnNotPossible(
-            "Không gỡ được bài đã nộp khỏi mục — chưa trả bài. Tải lại bảng "
-            "rồi thử lại.")
-
-    logger.info("[class] trả bài item=%s kind=%s artifact=%s clear_score=%s "
-                "nháp=%s câu", item_id, kind, artifact_id, clear_score, restored)
+    logger.info("[class] trả bài item=%s kind=%s artifact=%s attempt=%s->%s "
+                "clear_score=%s nháp=%s câu", item_id, kind, artifact_id,
+                current_no, next_no, bool(clear_score or assignment is not None),
+                restored)
     return {"item_id": item_id, "artifact_kind": kind,
-            "artifact_id": artifact_id, "score_cleared": clear_score,
+            "artifact_id": artifact_id,
+            "score_cleared": bool(clear_score or assignment is not None),
+            "attempt_no": next_no,
+            "returned_attempt_no": current_no,
             "changed_at": changed_at,
             # Số câu đã rót lại vào nháp — giáo viên cần biết em ấy mở ra sẽ
             # thấy bài cũ hay một trang trắng.
@@ -1299,7 +1341,8 @@ def validate_class_item_for_session(
 
 
 def validate_class_item_for_test(db, user_id: str, item_id: str,
-                                 *, skill: str, test_id: str) -> dict:
+                                 *, skill: str, test_id: str,
+                                 past_due_ok: bool = False) -> dict:
     """Check the caller may hand this paper in as that homework. Raises.
 
     Runs BEFORE the attempt row is written, because the link it authorises is
@@ -1342,7 +1385,7 @@ def validate_class_item_for_test(db, user_id: str, item_id: str,
     # Hạn nộp là TUYỆT ĐỐI. Checked here, before the work starts, and again when
     # the hand-in is recorded — because how long an answer takes is not knowable
     # in advance, and a gate only at the start cannot keep the summary final.
-    if not is_accepting_submissions(assignment):
+    if not past_due_ok and not is_accepting_submissions(assignment):
         raise DeadlinePassedError("Đã quá hạn nộp — bài tập này không còn nhận bài.")
 
     if not student_is_active_in_cohort(

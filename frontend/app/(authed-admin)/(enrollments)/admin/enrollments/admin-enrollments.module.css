@@ -1,0 +1,243 @@
+/*
+ * Đơn đăng ký: /admin/enrollments and /admin/enrollments/[orderCode] (mục 675 · D-799).
+ * Page shell, table and pills come from components/admin/v2; only --av2-* here.
+ * Layout rules that behaviour depends on (D-301 phone layout, D-734 detail in view)
+ * are kept as they were in the previous sheet.
+ */
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--av2-space-4) var(--av2-space-7);
+}
+.head > div { min-width: 0; }
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-6);
+  min-width: 0;
+  padding: var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+.panel h2 { font-size: var(--av2-fs-20); }
+.panel h3 { font-size: var(--av2-fs-18); }
+.panel h2.panelTitle { font-size: var(--av2-fs-18); }
+
+.muted.muted { margin: 0; color: var(--av2-muted); font-size: var(--av2-fs-14); }
+.line.line { margin: 0; font-size: var(--av2-fs-15); }
+.warn.warn {
+  margin: 0;
+  padding: var(--av2-space-4) var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-mark);
+  border-left-width: 4px;
+  background: var(--av2-warn-bg);
+  font-size: var(--av2-fs-14);
+  overflow-wrap: anywhere;
+}
+.sub { display: block; color: var(--av2-muted); font-size: var(--av2-fs-13); overflow-wrap: anywhere; }
+.alerts, .openAlerts { display: flex; flex-direction: column; gap: var(--av2-space-4); }
+
+/* 36 px next to a mouse, 44 px on a phone. */
+.compact.compact { flex: none; }
+
+/* Same look as components/ui/field.module.css, for the inputs whose hint sits in the label. */
+.control.control {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font: var(--av2-fw-regular) var(--av2-fs-16) / var(--av2-lh-body) var(--av2-font-sans);
+}
+textarea.control.control { padding: var(--av2-space-4) var(--av2-space-6); resize: vertical; }
+.control.control::placeholder { color: var(--av2-muted); opacity: 1; }
+.control.control:disabled { border-color: var(--av2-rule); background: var(--av2-off); color: var(--av2-muted); }
+
+.pillErr.pillErr { border-color: var(--av2-danger); background: var(--av2-error-bg); color: var(--av2-danger); }
+.emailPill.emailPill { white-space: normal; }
+
+/* Hôm nay. */
+.reconcile {
+  flex-flow: row wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+}
+.reconcileSummary { flex: 1 1 320px; display: flex; flex-direction: column; gap: var(--av2-space-2); min-width: 0; }
+.reconcileControls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--av2-space-4); }
+.reconcileDate { min-width: 180px; }
+
+/* 7 ngày. */
+.sevenDayHead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--av2-space-4); }
+.sevenDayGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--av2-space-9); }
+.sevenDayBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-2);
+  min-width: 0;
+  padding: var(--av2-space-6) 0;
+  border-top: var(--av2-rule-w) solid var(--av2-rule);
+  overflow-wrap: anywhere;
+}
+.panel h3.sevenDayHeading { font: var(--av2-fw-strong) var(--av2-fs-15) / var(--av2-lh-body) var(--av2-font-sans); }
+.sevenDayList { display: flex; flex-direction: column; gap: var(--av2-space-2); margin: 0; padding: 0; list-style: none; font-size: var(--av2-fs-15); }
+.sevenDayList li { display: flex; justify-content: space-between; gap: var(--av2-space-4); }
+
+/* Status filters. */
+.tabs { display: flex; flex-wrap: wrap; gap: var(--av2-space-4); }
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av2-space-4);
+  min-height: var(--av2-control-sm);
+  padding: 0 var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font: var(--av2-fw-regular) var(--av2-fs-15) / 1.2 var(--av2-font-sans);
+  cursor: pointer;
+}
+.tab:hover { background: var(--av2-tint); }
+.tabActive.tabActive {
+  border-color: var(--av2-accent);
+  background: var(--av2-accent);
+  color: var(--av2-on-accent);
+  font-weight: var(--av2-fw-strong);
+}
+.tabCount { font-variant-numeric: tabular-nums; font-weight: var(--av2-fw-strong); }
+
+.search { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--av2-space-4); }
+.searchField { flex: 1 1 280px; min-width: 0; }
+.search .compact { min-height: var(--av2-control-md); }
+
+/* The list and the detail; the page reads this grid to know if they are stacked. */
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--av2-space-7);
+}
+/* ORDER-DETAIL-NOT-IN-VIEW-1 (D-734): stacked, a picked order scrolls to its
+   detail. While it loads the panel keeps a screen of height, so there is room
+   to bring its heading to the top. The old frame's header is sticky. */
+.detail,
+.workspace h2 { scroll-margin-top: calc(var(--admin-header-h, 0px) + var(--av2-space-7)); }
+:global(.av-admin-frame-v2) .detail,
+:global(.av-admin-frame-v2) .workspace h2 { scroll-margin-top: var(--av2-space-7); }
+.detailHead { align-items: center; }
+.backToList.backToList { display: none; }
+@media (max-width: 1024px) {
+  .workspace { grid-template-columns: 1fr; }
+  .backToList.backToList { display: inline-flex; }
+  .detailLoading { min-height: 100vh; }
+}
+
+.table tr.selected td { background: var(--av2-tint); }
+.orderBtn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--av2-link);
+  font: inherit;
+  font-weight: var(--av2-fw-strong);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.money { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pager { display: flex; align-items: center; justify-content: space-between; gap: var(--av2-space-6); color: var(--av2-muted); font-size: var(--av2-fs-14); }
+
+/* One order. */
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--av2-space-6); margin: 0; font-size: var(--av2-fs-15); }
+.facts dt { color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.facts dd.learnerNote { white-space: pre-wrap; }
+.factsWide { grid-column: 1 / -1; }
+.actions { display: flex; flex-wrap: wrap; gap: var(--av2-space-4); }
+.actionsOrder { display: none; }
+
+.events { display: flex; flex-direction: column; margin: var(--av2-space-4) 0 0; padding: 0; list-style: none; font-size: var(--av2-fs-15); }
+.events li { padding: var(--av2-space-5) 0; border-top: var(--av2-rule-w) solid var(--av2-rule); overflow-wrap: anywhere; }
+.eventMeta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--av2-space-2) var(--av2-space-4); font-size: var(--av2-fs-14); }
+
+/* Dialogs. */
+.dialogBody { display: flex; flex-direction: column; align-items: stretch; gap: var(--av2-space-6); }
+.dialogBody > p { margin: 0; }
+.dialogBody > button { align-self: flex-start; }
+.check { display: flex; align-items: center; gap: var(--av2-space-4); min-height: var(--av2-control-md); cursor: pointer; }
+.check input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--av2-accent); }
+
+/* ADMIN-SALES-MOBILE-390-1 (D-301): phone layout, < 640 px only. From 640 px up
+   the order list stays a table. */
+@media (max-width: 639.98px) {
+  .compact.compact { min-height: var(--av2-control-md); }
+  .panel { padding: var(--av2-space-6); }
+  .facts, .sevenDayGrid { grid-template-columns: minmax(0, 1fr); }
+
+  /* Status filters scroll sideways inside their own strip; the page never does. */
+  .tabs { flex-wrap: nowrap; padding: var(--av2-space-2); margin: calc(-1 * var(--av2-space-2)); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+  .tab { flex: 0 0 auto; min-height: var(--av2-control-md); white-space: nowrap; }
+
+  /* One card per order; the whole card opens it through the code button. */
+  .table.table, .table tbody { display: block; }
+  .table thead { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+  .table tr {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--av2-space-2) var(--av2-space-6);
+    padding: var(--av2-space-6);
+    border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+  }
+  .table tbody tr:last-child { border-bottom: 0; }
+  .table tr.selected { background: var(--av2-tint); padding-left: calc(var(--av2-space-6) - 4px); border-left: 4px solid var(--av2-accent); }
+  .table.table tbody td { display: block; min-width: 0; padding: 0; border: 0; }
+  .table td:nth-child(1) { grid-area: 1 / 1; }
+  .table.table tbody td:nth-child(4) { grid-area: 1 / 2; text-align: right; }
+  .table td:nth-child(2) { grid-area: 2 / 1 / 3 / -1; }
+  .table td:nth-child(3) { grid-area: 3 / 1 / 4 / -1; }
+  .orderBtn { display: inline-flex; align-items: center; min-height: var(--av2-control-md); }
+  .orderBtn::after { content: ""; position: absolute; inset: 0; }
+  .table .orderBtn:focus-visible { outline: none; }
+  .orderBtn:focus-visible::after { outline: var(--av2-focus); outline-offset: -3px; }
+
+  /* Confirm / Hỏi thêm / Huỷ stay in reach while the detail scrolls. The panel
+     keeps the bar's height (+ the home-indicator inset) free at its end.
+     Dialogs and the 2-step code prompt are native modals, above any z-index. */
+  .hasBar { --eo-bar-h: 86px; padding-bottom: calc(var(--eo-bar-h) + env(safe-area-inset-bottom, 0px)); }
+  .actionsBar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: var(--av2-z-sticky);
+    align-content: flex-start;
+    gap: var(--av2-space-2) var(--av2-space-4);
+    height: calc(var(--eo-bar-h, 86px) + env(safe-area-inset-bottom, 0px));
+    padding: var(--av2-space-4) var(--av2-space-6) calc(var(--av2-space-4) + env(safe-area-inset-bottom, 0px));
+    border-top: var(--av2-rule-w) solid var(--av2-ink);
+    background: var(--av2-surface);
+  }
+  .actionsBar > button.compact { flex: 1 1 0; min-width: 0; padding: 0 var(--av2-space-2); }
+  /* Which order the buttons act on, on its own row above them. */
+  .actionsOrder.actionsOrder {
+    display: block;
+    flex: 0 0 100%;
+    margin: 0;
+    overflow: hidden;
+    color: var(--av2-muted);
+    font-size: var(--av2-fs-13);
+    line-height: 20px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

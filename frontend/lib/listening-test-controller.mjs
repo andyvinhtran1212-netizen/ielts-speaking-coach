@@ -256,7 +256,14 @@ export function listeningQuestions(test) {
   return rows.sort((a, b) => a.question.q_num - b.question.q_num);
 }
 
-export function isPracticeListeningTest(test) {
+/**
+ * A short paper is practice audio (pause, seek, replay) only outside an exam:
+ * inside a mock sitting every paper plays once, like the full test.
+ * @param {any} test
+ * @param {{ sittingId?: string | null }} [context]
+ */
+export function isPracticeListeningTest(test, context = {}) {
+  if (context?.sittingId) return false;
   return ['mini', 'drill', 'practice'].includes(String(test?.test_type || 'full'));
 }
 
@@ -265,6 +272,22 @@ export function listeningResumeOffsetSeconds(startedAt, now = Date.now(), offset
   if (!Number.isFinite(started)) throw new Error('invalid-listening-start-time');
   const serverNow = now + (Number.isFinite(offsetMs) ? offsetMs : 0);
   return Math.max(0, Math.floor((serverNow - started) / 1000));
+}
+
+/** A learner this close to the opening of the section was waiting in the room, not late. */
+export const MOCK_AUDIO_ON_TIME_SECONDS = 30;
+
+/**
+ * Where a mock sitting's audio starts, from the seconds on the shared exam clock.
+ * The waiting room asks the server every 8 seconds and then loads the player, so
+ * a learner who was there on time would otherwise miss the first questions. The
+ * section keeps 120 spare seconds after the recording, so this delay still fits.
+ * @param {number | null | undefined} elapsedSeconds null = no exam clock to follow
+ * @returns {number | null | undefined}
+ */
+export function mockAudioStartSeconds(elapsedSeconds) {
+  if (typeof elapsedSeconds !== 'number' || elapsedSeconds > MOCK_AUDIO_ON_TIME_SECONDS) return elapsedSeconds;
+  return 0;
 }
 
 /** @param {string | null | undefined} from @param {string | null | undefined} [sittingId] */
@@ -538,8 +561,7 @@ export function listeningKeepChangeAnswer(raw) {
  * @returns {'test' | 'practice'}
  */
 export function listeningAudioPolicy(test, context = {}) {
-  if (context?.sittingId) return 'test';
-  return isPracticeListeningTest(test) ? 'practice' : 'test';
+  return isPracticeListeningTest(test, context) ? 'practice' : 'test';
 }
 
 export const LISTENING_SUBMIT_AUTO_RETRIES = 3;
