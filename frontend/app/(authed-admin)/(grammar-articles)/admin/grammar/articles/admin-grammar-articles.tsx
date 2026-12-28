@@ -5,12 +5,23 @@ import { useRouter, useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
 import {
+  AdminV2Field,
+  AdminV2Header,
+  AdminV2Page,
+  AdminV2Section,
+  adminV2Styles,
+} from '@/components/admin/v2';
+import { Button, Notice } from '@/components/ui';
+import { cx } from '@/components/ui/cx';
+import {
   formatGrammarMetric,
   grammarPreviewError,
   grammarStudentHref,
   normalizeGrammarArticlesPayload,
   normalizeGrammarPreview,
 } from '@/lib/admin-grammar-articles-model.mjs';
+
+import styles from './admin-grammar-articles.module.css';
 
 type Article = {
   slug: string; title: string; category: string; sourcePath: string;
@@ -108,27 +119,150 @@ export function AdminGrammarArticles() {
   };
 
   const metricsUnavailable = payload && (payload.analyticsStatus.views === 'unavailable' || payload.analyticsStatus.saves === 'unavailable');
-  return <main className="gaa-shell">
-    <header className="gaa-header"><div><p className="gaa-eyebrow">Grammar · Kho nội dung</p><h1>Trình duyệt bài viết</h1><p className="gaa-subtitle">Tra cứu bản Markdown đã phát hành, kiểm đường dẫn nguồn và xem tín hiệu sử dụng. Màn hình này không chỉnh sửa nội dung.</p></div><div className="gaa-header-actions"><a className="btn-secondary" href="/admin/grammar">← Grammar workspace</a><button className="btn-secondary" type="button" onClick={() => void load()} disabled={loading}>{loading ? 'Đang làm mới…' : 'Làm mới'}</button></div></header>
+  return <AdminV2Page className="gaa-shell">
+    <AdminV2Header
+      eyebrow="Grammar · Kho nội dung"
+      title="Trình duyệt bài viết"
+      subtitle="Tra cứu bản Markdown đã phát hành, kiểm đường dẫn nguồn và xem tín hiệu sử dụng. Màn hình này không chỉnh sửa nội dung."
+      actions={
+        <>
+          <a className={adminV2Styles.actionLink} href="/admin/grammar">← Grammar workspace</a>
+          <Button variant="secondary" size="sm" onClick={() => void load()} disabled={loading}>
+            {loading ? 'Đang làm mới…' : 'Làm mới'}
+          </Button>
+        </>
+      }
+    />
 
-    <section className="gaa-source" aria-labelledby="gaa-source-title"><span className="adm-status-pill is-readonly">CHỈ ĐỌC</span><div><h2 id="gaa-source-title">Bài được xuất bản từ kho nội dung</h2><p>Chỉnh sửa tại <code>backend/content/&lt;category&gt;/&lt;slug&gt;.md</code>, sau đó review và commit. Không có thao tác ghi nội dung trên trang này.</p></div></section>
+    <AdminV2Section id="gaa-source-title">
+      <div className={styles.sourceBody}>
+        <span className={cx('adm-status-pill', 'is-readonly', adminV2Styles.pill)}>CHỈ ĐỌC</span>
+        <div className={styles.sourceCopy}>
+          <h2 id="gaa-source-title" className={styles.sourceTitle}>Bài được xuất bản từ kho nội dung</h2>
+          <p>Chỉnh sửa tại <code className={adminV2Styles.code}>backend/content/&lt;category&gt;/&lt;slug&gt;.md</code>, sau đó review và commit. Không có thao tác ghi nội dung trên trang này.</p>
+        </div>
+      </div>
+    </AdminV2Section>
 
-    <form className="gaa-filters" aria-label="Bộ lọc bài viết" onSubmit={(event) => { event.preventDefault(); apply(); }}>
-      <label>Danh mục<select value={category} onChange={(event) => { const value = event.target.value; setCategory(value); apply(value, search.trim()); }}><option value="">Tất cả danh mục</option>{(payload?.categories || []).map((item) => <option value={item} key={item}>{item}</option>)}</select></label>
-      <label className="gaa-search">Tìm tiêu đề hoặc slug<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Ví dụ: modal verbs" /></label>
-      <button className="btn-primary" type="submit" disabled={loading}>Áp dụng</button><button className="btn-secondary" type="button" onClick={reset} disabled={loading && !payload}>Đặt lại</button>
+    <form className={styles.filters} aria-label="Bộ lọc bài viết" onSubmit={(event) => { event.preventDefault(); apply(); }}>
+      <AdminV2Field label="Danh mục">
+        <select className={styles.control} value={category} onChange={(event) => { const value = event.target.value; setCategory(value); apply(value, search.trim()); }}>
+          <option value="">Tất cả danh mục</option>
+          {(payload?.categories || []).map((item) => <option value={item} key={item}>{item}</option>)}
+        </select>
+      </AdminV2Field>
+      <AdminV2Field label="Tìm tiêu đề hoặc slug">
+        <input className={styles.control} type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Ví dụ: modal verbs" />
+      </AdminV2Field>
+      <Button type="submit" variant="primary" size="md" disabled={loading}>Áp dụng</Button>
+      <Button type="button" variant="secondary" size="md" onClick={reset} disabled={loading && !payload}>Đặt lại</Button>
     </form>
 
-    {error && <div className="gaa-banner is-error" role="alert"><div><strong>{payload ? 'Không thể làm mới — đang giữ danh sách trước đó.' : 'Không tải được bài viết.'}</strong><span>{error}</span></div><button className="btn-secondary" type="button" onClick={() => void load()} disabled={loading}>Thử lại</button></div>}
-    {loading && !payload && <div className="gaa-state" role="status">Đang đọc kho Markdown và tín hiệu sử dụng…</div>}
-    {metricsUnavailable && <div className="gaa-banner is-warning" role="status"><div><strong>Một phần số liệu sử dụng không khả dụng.</strong><span>{payload.analyticsStatus.views === 'unavailable' ? 'Lượt xem đang hiển thị —. ' : ''}{payload.analyticsStatus.saves === 'unavailable' ? 'Lượt lưu đang hiển thị —. ' : ''}Dấu — không có nghĩa là 0.</span></div></div>}
-    {payload?.malformedCount ? <div className="gaa-banner is-warning" role="status"><div><strong>Một số bài viết có metadata không hợp lệ.</strong><span>{payload.malformedCount} dòng đã bị loại khỏi bảng; kiểm tra backend logs trước khi kết luận kho đầy đủ.</span></div></div> : null}
+    {error && (
+      <Notice
+        kind="error"
+        action={<Button variant="secondary" size="sm" onClick={() => void load()} disabled={loading}>Thử lại</Button>}
+      >
+        <strong>{payload ? 'Không thể làm mới — đang giữ danh sách trước đó.' : 'Không tải được bài viết.'}</strong>{' '}
+        <span>{error}</span>
+      </Notice>
+    )}
+    {loading && !payload && <div className={styles.state} role="status">Đang đọc kho Markdown và tín hiệu sử dụng…</div>}
+    {metricsUnavailable && (
+      <Notice kind="warning">
+        <strong>Một phần số liệu sử dụng không khả dụng.</strong>{' '}
+        <span>{payload.analyticsStatus.views === 'unavailable' ? 'Lượt xem đang hiển thị —. ' : ''}{payload.analyticsStatus.saves === 'unavailable' ? 'Lượt lưu đang hiển thị —. ' : ''}Dấu — không có nghĩa là 0.</span>
+      </Notice>
+    )}
+    {payload?.malformedCount ? (
+      <Notice kind="warning">
+        <strong>Một số bài viết có metadata không hợp lệ.</strong>{' '}
+        <span>{payload.malformedCount} dòng đã bị loại khỏi bảng; kiểm tra backend logs trước khi kết luận kho đầy đủ.</span>
+      </Notice>
+    ) : null}
 
-    {payload && <section className="gaa-library" aria-labelledby="gaa-library-title"><div className="gaa-section-head"><div><p className="gaa-eyebrow">Thư viện đã phát hành</p><h2 id="gaa-library-title">{payload.total === payload.availableTotal ? `${payload.total} bài viết` : `${payload.total}/${payload.availableTotal} bài viết`}</h2></div><span>Chọn một bài để xem trước</span></div>
-      {payload.items.length ? <div className="gaa-table-wrap" role="region" aria-label="Danh sách bài viết Grammar" tabIndex={0}><table className="gaa-table"><thead><tr><th scope="col">Bài viết</th><th scope="col">Danh mục</th><th scope="col">Band</th><th scope="col">Lượt xem</th><th scope="col">Lượt lưu</th><th scope="col">Nguồn</th><th scope="col"><span className="gaa-sr-only">Xem trước</span></th></tr></thead><tbody>{payload.items.map((article) => {
-        const preview = previews[article.slug]; const expanded = expandedSlug === article.slug;
-        return <Fragment key={article.slug}><tr className={expanded ? 'is-expanded' : ''}><td data-label="Bài viết"><strong>{article.title}</strong><code>{article.slug}</code>{article.summary && <small>{article.summary}</small>}</td><td data-label="Danh mục"><span className="gaa-chip">{article.category}</span></td><td data-label="Band">{article.band || '—'}</td><td data-label="Views" className="is-number">{formatGrammarMetric(article.viewCount)}</td><td data-label="Lượt lưu" className="is-number">{formatGrammarMetric(article.saveCount)}</td><td data-label="Nguồn"><code className="gaa-source-path">{article.sourcePath}</code></td><td data-label="Xem trước"><button className="gaa-preview-toggle" type="button" aria-expanded={expanded} aria-controls={`preview-${article.slug}`} onClick={() => void togglePreview(article)}>{expanded ? 'Đóng' : 'Xem trước'}</button></td></tr>{expanded && <tr className="gaa-preview-row"><td colSpan={7}><div className="gaa-preview" id={`preview-${article.slug}`}><div className="gaa-preview-head"><div><strong>{article.title}</strong><span>Bản hiển thị hiện đang phục vụ học viên</span></div><a href={grammarStudentHref(article.category, article.slug)} target="_blank" rel="noopener noreferrer">Mở student view ↗</a></div>{!preview || preview.phase === 'loading' ? <div className="gaa-preview-state" role="status">Đang tải xem trước…</div> : preview.phase === 'error' ? <div className="gaa-preview-state is-error" role="alert"><p>Không tải được xem trước: {preview.message}</p><button className="btn-secondary" type="button" onClick={() => void loadPreview(article)}>Thử lại xem trước</button></div> : <iframe title={`Preview ${article.title}`} sandbox="" srcDoc={previewDocument(preview.html)} />}</div></td></tr>}</Fragment>;
-      })}</tbody></table></div> : <div className="gaa-empty"><strong>Không có bài viết khớp bộ lọc</strong><span>Thử bỏ danh mục hoặc rút ngắn từ khóa tìm kiếm.</span><button className="btn-secondary" type="button" onClick={reset}>Xóa bộ lọc</button></div>}
-    </section>}
-  </main>;
+    {payload && (
+      <AdminV2Section
+        id="gaa-library-title"
+        eyebrow="Thư viện đã phát hành"
+        title={payload.total === payload.availableTotal ? `${payload.total} bài viết` : `${payload.total}/${payload.availableTotal} bài viết`}
+        aside={<span className={adminV2Styles.muted}>Chọn một bài để xem trước</span>}
+      >
+        {payload.items.length ? (
+          <div className={styles.tableWrap} role="region" aria-label="Danh sách bài viết Grammar" tabIndex={0}>
+            <table className={cx('gaa-table', styles.table)}>
+              <thead>
+                <tr>
+                  <th scope="col">Bài viết</th>
+                  <th scope="col">Danh mục</th>
+                  <th scope="col">Band</th>
+                  <th scope="col">Lượt xem</th>
+                  <th scope="col">Lượt lưu</th>
+                  <th scope="col">Nguồn</th>
+                  <th scope="col"><span className={styles.srOnly}>Xem trước</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {payload.items.map((article) => {
+                  const preview = previews[article.slug]; const expanded = expandedSlug === article.slug;
+                  return (
+                    <Fragment key={article.slug}>
+                      <tr className={expanded ? styles.expanded : undefined}>
+                        <td className={styles.articleCell} data-label="Bài viết">
+                          <strong>{article.title}</strong>
+                          <code>{article.slug}</code>
+                          {article.summary && <small>{article.summary}</small>}
+                        </td>
+                        <td data-label="Danh mục"><span className={styles.chip}>{article.category}</span></td>
+                        <td data-label="Band">{article.band || '—'}</td>
+                        <td data-label="Views" className={styles.numberCell}>{formatGrammarMetric(article.viewCount)}</td>
+                        <td data-label="Lượt lưu" className={styles.numberCell}>{formatGrammarMetric(article.saveCount)}</td>
+                        <td data-label="Nguồn"><code className={styles.sourcePath}>{article.sourcePath}</code></td>
+                        <td data-label="Xem trước">
+                          <button className={styles.previewToggle} type="button" aria-expanded={expanded} aria-controls={`preview-${article.slug}`} onClick={() => void togglePreview(article)}>
+                            {expanded ? 'Đóng' : 'Xem trước'}
+                          </button>
+                        </td>
+                      </tr>
+                      {expanded && (
+                        <tr className={styles.previewRow}>
+                          <td colSpan={7}>
+                            <div className={styles.preview} id={`preview-${article.slug}`}>
+                              <div className={styles.previewHead}>
+                                <div>
+                                  <strong>{article.title}</strong>
+                                  <span>Bản hiển thị hiện đang phục vụ học viên</span>
+                                </div>
+                                <a href={grammarStudentHref(article.category, article.slug)} target="_blank" rel="noopener noreferrer">Mở student view ↗</a>
+                              </div>
+                              {!preview || preview.phase === 'loading' ? (
+                                <div className={styles.previewState} role="status">Đang tải xem trước…</div>
+                              ) : preview.phase === 'error' ? (
+                                <div className={cx(styles.previewState, styles.previewError)} role="alert">
+                                  <p>Không tải được xem trước: {preview.message}</p>
+                                  <Button variant="secondary" size="sm" onClick={() => void loadPreview(article)}>Thử lại xem trước</Button>
+                                </div>
+                              ) : (
+                                <iframe title={`Preview ${article.title}`} sandbox="" srcDoc={previewDocument(preview.html)} />
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className={styles.empty}>
+            <strong>Không có bài viết khớp bộ lọc</strong>
+            <span>Thử bỏ danh mục hoặc rút ngắn từ khóa tìm kiếm.</span>
+            <Button variant="secondary" size="sm" onClick={reset}>Xóa bộ lọc</Button>
+          </div>
+        )}
+      </AdminV2Section>
+    )}
+  </AdminV2Page>;
 }

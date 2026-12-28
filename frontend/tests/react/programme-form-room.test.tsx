@@ -209,6 +209,47 @@ describe('failed answers go again by themselves (545)', () => {
     expect(sent()).toHaveLength(2);
   });
 
+  it('one answer refused for good, one failed for now: only the second goes again; the button sends the refused one', async () => {
+    await open();
+    let busy = true;
+    api.patchWith.mockImplementation(async (_url: string, body: { q_num: number }) => {
+      if (body.q_num === 1) throw Object.assign(new Error('bad'), { status: 422 });
+      if (busy) throw Object.assign(new Error('busy'), { status: 503 });
+      return {};
+    });
+    pick(/Cả hai/);
+    pick(/Tiếng Anh/);
+    await settle();
+    expect(sent()).toEqual([1, 2]);
+    await settle(2000);
+    expect(sent()).toEqual([1, 2, 2]);
+    busy = false;
+    await settle(600000);
+    expect(sent()).toEqual([1, 2, 2, 2]);
+    expect(screen.queryByText('Chưa lưu được, đang thử lại')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lưu lại' }));
+    await settle(600000);
+    expect(sent()).toEqual([1, 2, 2, 2, 1]);
+  });
+
+  it.each([true, false])('the network returning does not re-send a refused answer, a changed one still goes (room: %s)', async (room) => {
+    await open(room);
+    api.patchWith.mockRejectedValue(Object.assign(new Error('bad'), { status: 422 }));
+    pick(/Cả hai/);
+    await settle();
+    await goOnline();
+    await settle(600000);
+    expect(sent()).toEqual([1]);
+    api.patchWith.mockRejectedValue(new TypeError('Failed to fetch'));
+    pick(/Ben/);
+    await settle();
+    expect(sent()).toEqual([1, 1]);
+    api.patchWith.mockResolvedValue({});
+    await goOnline();
+    await settle();
+    expect(sent()).toEqual([1, 1, 1]);
+  });
+
   it('signed out: neither the timer nor the network returning sends', async () => {
     await open();
     api.patchWith.mockRejectedValue(Object.assign(new Error('401'), { status: 401 }));
@@ -246,11 +287,13 @@ describe('failed answers go again by themselves (545)', () => {
     expect(screen.getByText('Đã lưu')).toBeTruthy();
   });
 
-  it('page without the room: after a submit stopped by a lost connection, the return saves every answer and says so', async () => {
+  it('page without the room: after a submit stopped by a lost connection, the return saves the unsaved answer and says so', async () => {
     await open(false);
     pick(/Cả hai/);
     await settle();
     drop();
+    pick(/Tiếng Anh/);
+    await settle();
     fireEvent.click(document.querySelector('footer.programme-submit button') as HTMLButtonElement);
     await settle();
     expect(calls(api.postWith, '/submit')).toHaveLength(0);
@@ -258,6 +301,8 @@ describe('failed answers go again by themselves (545)', () => {
     await goOnline();
     await settle();
     expect(screen.getByText('Đã lưu')).toBeTruthy();
+    // Answer 1 was confirmed before the connection dropped, so only answer 2 goes (654).
+    expect(sent()).toEqual([1, 2, 2, 2]);
     expect(calls(api.postWith, '/submit')).toHaveLength(0);
   });
 
@@ -279,6 +324,186 @@ describe('failed answers go again by themselves (545)', () => {
     await goOnline();
     await settle(600000);
     expect(sent()).toEqual([1, 1]);
+  });
+});
+
+describe('page without the room: a submit sends only what the server has not confirmed (654)', () => {
+  type Patch = { q_num: number; user_answer: string };
+  const settle = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const goOnline = () => act(async () => { window.dispatchEvent(new Event('online')); });
+  const sentFrom = (view: { api: Api }) => view.api.patchWith.mock.calls.map(([, body]) => [(body as Patch).q_num, (body as Patch).user_answer]);
+  const written = [1, 2, 3].map((q_num) => ({ q_num, source_item_id: `item-${q_num}`, prompt: `Câu hỏi ${q_num}`, response_type: 'short_answer', options: {} }));
+
+  /** What the database holds; every open tab reads and writes the same one. */
+  let db: Map<number, string>;
+  const land = ({ q_num, user_answer }: Patch) => { db.set(q_num, user_answer); return {}; };
+
+  async function openTab() {
+    setup({ flag: false, answers: [...db].map(([q_num, user_answer]) => ({ q_num, user_answer })) });
+    const own = api;
+    own.getWith.mockImplementation(async (url: string) => (url.endsWith('/guided-state') ? { attempt_id: 'attempt-1', items: [] }
+      : url === '/api/listening/tests/attempts/attempt-1' ? { attempt_id: 'attempt-1', status: 'in_progress', answers: [] }
+        : { ...programmeTest(), sections: [{ exercises: [{ payload: { variant: 'programme_form_v1', questions: written } }] }] }));
+    own.patchWith.mockImplementation(async (_url: string, body: Patch) => land(body));
+    const { container } = render(<ProgrammeFormRunner testId="t1" />);
+    await within(container).findByText('Câu hỏi 1');
+    const boxes = () => within(container).getAllByRole('textbox') as HTMLInputElement[];
+    return {
+      api: own,
+      use: () => { Object.assign(window, { api: own }); },
+      box: (qNum: number) => boxes()[qNum - 1],
+      type: (qNum: number, value: string) => fireEvent.change(boxes()[qNum - 1], { target: { value } }),
+      submit: () => fireEvent.click(container.querySelector('footer.programme-submit button') as HTMLButtonElement),
+      submitted: () => calls(own.postWith, '/submit').length,
+    };
+  }
+  const fake = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  beforeEach(() => { db = new Map([[1, 'nine'], [2, 'Monday']]); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('a tab opened earlier keeps the newer answer saved from another tab', async () => {
+    const older = await openTab();
+    const newer = await openTab();
+    fake();
+    newer.type(2, 'Tuesday');
+    await settle(700);
+    expect(db.get(2)).toBe('Tuesday');
+    older.use();
+    older.type(3, 'library');
+    older.submit();
+    await settle();
+    expect(older.submitted()).toBe(1);
+    expect(Object.fromEntries(db)).toEqual({ 1: 'nine', 2: 'Tuesday', 3: 'library' });
+    expect(sentFrom(older)).toEqual([[3, 'library']]);
+  });
+
+  it('everything confirmed: no answer goes again and the submit still does', async () => {
+    const tab = await openTab();
+    fake();
+    tab.type(3, 'library');
+    await settle(700);
+    tab.submit();
+    await settle();
+    expect(sentFrom(tab)).toEqual([[3, 'library']]);
+    expect(tab.submitted()).toBe(1);
+  });
+
+  it('a cleared answer is sent as empty', async () => {
+    const tab = await openTab();
+    fake();
+    tab.type(1, '');
+    tab.submit();
+    await settle();
+    expect(sentFrom(tab)).toEqual([[1, '']]);
+    expect(db.get(1)).toBe('');
+  });
+
+  it('changed and changed back while the first change is still on its way: the last one wins', async () => {
+    const tab = await openTab();
+    fake();
+    let arrive!: () => void;
+    tab.api.patchWith.mockImplementationOnce((_url: string, body: Patch) => new Promise((resolve) => { arrive = () => resolve(land(body)); }));
+    tab.type(2, 'Tuesday');
+    await settle(700);
+    tab.type(2, 'Monday');
+    tab.submit();
+    await settle();
+    expect(tab.submitted()).toBe(0);
+    await act(async () => { arrive(); });
+    await settle();
+    expect(db.get(2)).toBe('Monday');
+    expect(tab.submitted()).toBe(1);
+  });
+
+  it('one save on its way and the next already waiting when the submit is pressed: the last one wins', async () => {
+    const tab = await openTab();
+    fake();
+    let arrive!: () => void;
+    tab.api.patchWith.mockImplementationOnce((_url: string, body: Patch) => new Promise((resolve) => { arrive = () => resolve(land(body)); }));
+    tab.type(2, 'Tuesday');
+    await settle(700);
+    tab.type(2, 'Monday');
+    await settle(700);
+    tab.submit();
+    await act(async () => { arrive(); });
+    await settle();
+    expect(db.get(2)).toBe('Monday');
+    expect(tab.submitted()).toBe(1);
+  });
+
+  it('a save that landed but lost its reply does not outlive the answer changed back', async () => {
+    const tab = await openTab();
+    fake();
+    tab.api.patchWith.mockImplementationOnce(async (_url: string, body: Patch) => { land(body); throw new TypeError('Failed to fetch'); });
+    tab.type(2, 'Tuesday');
+    await settle(700);
+    expect(db.get(2)).toBe('Tuesday');
+    tab.type(2, 'Monday');
+    tab.submit();
+    await settle();
+    expect(db.get(2)).toBe('Monday');
+  });
+
+  it('a save without a reply that lands after the next one is still covered by the submit', async () => {
+    const tab = await openTab();
+    fake();
+    let late!: Patch;
+    tab.api.patchWith.mockImplementationOnce(async (_url: string, body: Patch) => { late = body; throw new TypeError('Failed to fetch'); });
+    tab.type(2, 'Tuesday');
+    await settle(700);
+    tab.type(2, 'Monday');
+    await settle(700);
+    land(late);
+    expect(db.get(2)).toBe('Tuesday');
+    tab.submit();
+    await settle();
+    expect(db.get(2)).toBe('Monday');
+  });
+
+  it('a failed answer goes again with the submit', async () => {
+    const tab = await openTab();
+    fake();
+    tab.api.patchWith.mockRejectedValueOnce(Object.assign(new Error('busy'), { status: 503 }));
+    tab.type(3, 'library');
+    await settle(700);
+    expect(db.has(3)).toBe(false);
+    tab.submit();
+    await settle();
+    expect(db.get(3)).toBe('library');
+    expect(tab.submitted()).toBe(1);
+  });
+
+  it('a submit stopped by a lost connection: the return sends the unsaved answer and leaves the untouched ones', async () => {
+    const older = await openTab();
+    const newer = await openTab();
+    fake();
+    newer.type(2, 'Tuesday');
+    await settle(700);
+    older.use();
+    older.type(3, 'library');
+    older.api.patchWith.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    older.submit();
+    await settle();
+    expect(older.submitted()).toBe(0);
+    await goOnline();
+    await settle();
+    expect(sentFrom(older)).toEqual([[3, 'library'], [3, 'library']]);
+    expect(Object.fromEntries(db)).toEqual({ 1: 'nine', 2: 'Tuesday', 3: 'library' });
+  });
+
+  it('"Đối chiếu" saving a failed answer does not leave the page saying it is unsaved', async () => {
+    const tab = await openTab();
+    fake();
+    tab.api.patchWith.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    tab.type(1, 'ten');
+    await settle(700);
+    expect(screen.getByText('Có câu chưa lưu được — hãy thử lại')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: /[Đđ]ối chiếu/ })[0]);
+    await settle();
+    await goOnline();
+    await settle();
+    expect(db.get(1)).toBe('ten');
+    expect(screen.getByText(/^Đã lưu/)).toBeTruthy();
   });
 });
 
@@ -420,6 +645,187 @@ describe('flag on', () => {
     expect(api.patchWith).not.toHaveBeenCalled();
     expect(readLocalCopy(localStorage, copyScope)).toBeNull();
     expect((screen.getByRole('radio', { name: /Cả hai/ }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('room switched off while an answer was unsent: the old page shows it, sends it and submits it', async () => {
+    setup({ flag: false, answers: [] });
+    writeLocalCopy(localStorage, { ...copyScope, expiresAt: Date.now() + 60_000, answers: { 1: { value: 'A', baseValue: null } } });
+    render(<ProgrammeFormRunner testId="t1" />);
+    await waitFor(() => expect((screen.getAllByRole('radio')[0] as HTMLInputElement).checked).toBe(true));
+    await waitFor(() => expect(api.patchWith.mock.calls.map(([, body]) => body)).toEqual([{ q_num: 1, user_answer: 'A' }]));
+    await waitFor(() => expect(readLocalCopy(localStorage, copyScope)).toBeNull());
+  });
+
+  it('room switched off: an answer changed elsewhere since is not overwritten, and one typed on the old page wins', async () => {
+    setup({ flag: false, answers: [{ q_num: 2, user_answer: 'B' }] });
+    writeLocalCopy(localStorage, { ...copyScope, expiresAt: Date.now() + 60_000, answers: { 1: { value: 'A', baseValue: null }, 2: { value: 'A', baseValue: null } } });
+    localStorage.setItem('listening-programme-draft:attempt-1', JSON.stringify({ 1: 'B' }));
+    render(<ProgrammeFormRunner testId="t1" />);
+    await waitFor(() => expect(api.patchWith.mock.calls.map(([, body]) => body)).toEqual([{ q_num: 1, user_answer: 'B' }]));
+  });
+
+  it('switched on, back, and on again with both saves lost: the room copy is sent, the other answer is asked about, neither is dropped (FR-009)', async () => {
+    const LEGACY = 'listening-programme-draft:attempt-1';
+    setup({ answers: [] });
+    writeLocalCopy(localStorage, { ...copyScope, expiresAt: Date.now() + 60_000, answers: { 1: { value: 'A', baseValue: null } } });
+    localStorage.setItem(LEGACY, JSON.stringify({ 1: 'B' }));
+    render(<ProgrammeFormRunner testId="t1" />);
+    await screen.findByText(/Câu 1: trên máy này là “B”, đã lưu là “A”/);
+    await ready();
+    await waitFor(() => expect(api.patchWith.mock.calls.map(([, body]) => body)).toEqual([{ q_num: 1, user_answer: 'A' }]));
+    expect(localStorage.getItem(LEGACY)).toBe(JSON.stringify({ 1: 'B' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dùng câu trên máy này' }));
+    await waitFor(() => expect(api.patchWith.mock.calls.at(-1)?.[1]).toEqual({ q_num: 1, user_answer: 'B' }));
+    expect(localStorage.getItem(LEGACY)).toBeNull();
+    await waitFor(() => expect(readLocalCopy(localStorage, copyScope)).toBeNull());
+  });
+
+  it('the old page went back to the saved answer while the room copy waited: that answer is offered, not dropped (FR-009)', async () => {
+    const LEGACY = 'listening-programme-draft:attempt-1';
+    setup({ answers: [{ q_num: 1, user_answer: 'A' }] });
+    writeLocalCopy(localStorage, { ...copyScope, expiresAt: Date.now() + 60_000, answers: { 1: { value: 'B', baseValue: 'A' } } });
+    localStorage.setItem(LEGACY, JSON.stringify({ 1: 'A' }));
+    render(<ProgrammeFormRunner testId="t1" />);
+    await screen.findByText(/Câu 1: trên máy này là “A”, đã lưu là “B”/);
+    await ready();
+    expect(localStorage.getItem(LEGACY)).toBe(JSON.stringify({ 1: 'A' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dùng câu trên máy này' }));
+    await waitFor(() => expect(api.patchWith.mock.calls.at(-1)?.[1]).toEqual({ q_num: 1, user_answer: 'A' }));
+    expect(localStorage.getItem(LEGACY)).toBeNull();
+    await waitFor(() => expect(readLocalCopy(localStorage, copyScope)).toBeNull());
+  });
+
+  it('three different answers: the server one stays, both device answers are offered, and the submit sends none of them unasked (FR-009)', async () => {
+    const LEGACY = 'listening-programme-draft:attempt-1';
+    setup({ answers: [{ q_num: 1, user_answer: 'C' }] });
+    // No base: a copy made by an earlier move of the old draft.
+    localStorage.setItem(localCopyKey(copyScope), JSON.stringify({ v: 1, ...copyScope, savedAt: Date.now(), expiresAt: Date.now() + 60_000, answers: { 1: { value: 'A' } } }));
+    localStorage.setItem(LEGACY, JSON.stringify({ 1: 'B' }));
+    render(<ProgrammeFormRunner testId="t1" />);
+    await screen.findByText(/Câu 1: trên máy này là “A”, đã lưu là “C”/);
+    await screen.findByText(/Câu 1: trên máy này là “B”, đã lưu là “C”/);
+    await ready();
+    // Refusing one answer leaves the other on offer.
+    fireEvent.click(within(screen.getByText(/trên máy này là “A”/)).getByRole('button', { name: 'Giữ câu đã lưu' }));
+    expect(screen.queryByText(/trên máy này là “A”/)).toBeNull();
+    expect(screen.getByText(/trên máy này là “B”, đã lưu là “C”/)).toBeTruthy();
+    expect(localStorage.getItem(LEGACY)).toBe(JSON.stringify({ 1: 'B' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Hoàn thành và xem lại' }));
+    const dialog = await screen.findByRole('alertdialog');
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Hoàn thành và xem lại' })); });
+    await waitFor(() => expect(calls(api.postWith, '/submit')).toHaveLength(1));
+    expect(api.patchWith.mock.calls.map(([, body]) => body.user_answer).filter((value: string) => value !== 'C')).toEqual([]);
+  });
+
+  it.each([
+    ['was already there when the page opened', true],
+    ['arrives between the two reads', false],
+  ])('a newer server answer that %s is not overwritten, and the old page answer is offered against it (FR-009)', async (_name, atLoad) => {
+    const LEGACY = 'listening-programme-draft:attempt-1';
+    const server = [{ q_num: 1, user_answer: 'C' }];
+    setup({ answers: atLoad ? server : [{ q_num: 1, user_answer: 'D' }] });
+    const get = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation(async (url: string, ...rest: unknown[]) => (
+      url.endsWith('/attempts/attempt-1') ? { attempt_id: 'attempt-1', answers: server } : get(url, ...rest)));
+    writeLocalCopy(localStorage, { ...copyScope, expiresAt: Date.now() + 60_000, answers: { 1: { value: 'A', baseValue: 'D' } } });
+    localStorage.setItem(LEGACY, JSON.stringify({ 1: 'B' }));
+    render(<ProgrammeFormRunner testId="t1" />);
+    await ready();
+    await screen.findByText(/Câu 1: trên máy này là “B”, đã lưu là “C”/);
+    expect(api.patchWith).not.toHaveBeenCalled();
+    expect(localStorage.getItem(LEGACY)).toBe(JSON.stringify({ 1: 'B' }));
+  });
+
+  it('a newer answer chosen in the room retires the old page answer: switching the room off does not bring it back (Codex P2 #3746)', async () => {
+    const LEGACY = 'listening-programme-draft:attempt-1';
+    setup({ answers: [{ q_num: 1, user_answer: 'C' }] });
+    localStorage.setItem(localCopyKey(copyScope), JSON.stringify({ v: 1, ...copyScope, savedAt: Date.now(), expiresAt: Date.now() + 60_000, answers: { 1: { value: 'C', baseValue: 'C' } } }));
+    localStorage.setItem(LEGACY, JSON.stringify({ 1: 'B' }));
+    const room = render(<ProgrammeFormRunner testId="t1" />);
+    await screen.findByText(/Câu 1: trên máy này là “B”, đã lưu là “C”/);
+    await ready();
+    expect(localStorage.getItem(LEGACY)).toBe(JSON.stringify({ 1: 'B' }));
+    fireEvent.click(screen.getAllByRole('radio')[0]);
+    await waitFor(() => expect(api.patchWith.mock.calls.at(-1)?.[1]).toEqual({ q_num: 1, user_answer: 'A' }));
+    expect(localStorage.getItem(LEGACY)).toBeNull();
+    await waitFor(() => expect(screen.queryByText(/trên máy này là/)).toBeNull());
+    room.unmount();
+    setup({ flag: false, answers: [{ q_num: 1, user_answer: 'A' }] });
+    api.patchWith.mockClear();
+    render(<ProgrammeFormRunner testId="t1" />);
+    await waitFor(() => expect((screen.getAllByRole('radio')[0] as HTMLInputElement).checked).toBe(true));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    expect(api.patchWith).not.toHaveBeenCalled();
+  });
+
+  it('old page still open in another tab: its save does not drop an answer the room added meanwhile (Codex P2 #3746)', async () => {
+    let finish = () => {};
+    setup({ flag: false, answers: [] });
+    api.patchWith.mockImplementation(() => new Promise((resolve) => { finish = () => resolve({}); }));
+    const roomCopy = (value: string) => writeLocalCopy(localStorage, { ...copyScope, expiresAt: Date.now() + 60_000, answers: { 1: { value, baseValue: null } } });
+    roomCopy('A');
+    render(<ProgrammeFormRunner testId="t1" />);
+    await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+    roomCopy('B');
+    await act(async () => { finish(); });
+    expect(readLocalCopy(localStorage, copyScope)?.answers['1']).toMatchObject({ value: 'B', baseValue: 'A' });
+    // The room tab closed before saving B: reopening with A on the server still sends B.
+    cleanup();
+    setup({ flag: false, answers: [{ q_num: 1, user_answer: 'A' }] });
+    render(<ProgrammeFormRunner testId="t1" />);
+    await waitFor(() => expect(api.patchWith.mock.calls.at(-1)?.[1]).toEqual({ q_num: 1, user_answer: 'B' }));
+  });
+
+  it('old page: a retried save does not take away an answer the room added after the first try', async () => {
+    setup({ flag: false, answers: [] });
+    api.patchWith.mockRejectedValue(new TypeError('Failed to fetch'));
+    render(<ProgrammeFormRunner testId="t1" />);
+    fireEvent.click((await screen.findAllByRole('radio'))[0]);
+    await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+    writeLocalCopy(localStorage, { ...copyScope, expiresAt: Date.now() + 60_000, answers: { 1: { value: 'B', baseValue: null } } });
+    api.patchWith.mockResolvedValue({});
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(readLocalCopy(localStorage, copyScope)?.answers['1']).toMatchObject({ value: 'B', baseValue: 'A' });
+  });
+
+  it('room: its save does not drop an answer an old page tab added meanwhile', async () => {
+    const LEGACY = 'listening-programme-draft:attempt-1';
+    let finish = () => {};
+    setup({ answers: [] });
+    render(<ProgrammeFormRunner testId="t1" />);
+    await ready();
+    api.patchWith.mockImplementation(() => new Promise((resolve) => { finish = () => resolve({}); }));
+    fireEvent.click(screen.getAllByRole('radio')[0]);
+    await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+    localStorage.setItem(LEGACY, JSON.stringify({ 1: 'B' }));
+    await act(async () => { finish(); });
+    expect(localStorage.getItem(LEGACY)).toBe(JSON.stringify({ 1: 'B' }));
+  });
+
+  it('room switched off: an answer the learner moved back to on the old page is not replaced by the room copy on reload', async () => {
+    let refuse = true;
+    setup({ flag: false, answers: [{ q_num: 1, user_answer: 'B' }] });
+    api.patchWith.mockImplementation(async (_url: string, body: { user_answer: string }) => {
+      if (refuse && body.user_answer === 'A') throw new Error('offline');
+      return {};
+    });
+    writeLocalCopy(localStorage, { ...copyScope, expiresAt: Date.now() + 60_000, answers: { 1: { value: 'A', baseValue: 'B' } } });
+    const first = render(<ProgrammeFormRunner testId="t1" />);
+    await waitFor(() => expect((screen.getAllByRole('radio')[0] as HTMLInputElement).checked).toBe(true));
+    await waitFor(() => expect(api.patchWith).toHaveBeenCalled());
+    fireEvent.click(screen.getAllByRole('radio')[1]);
+    await waitFor(() => expect(api.patchWith.mock.calls.at(-1)?.[1]).toEqual({ q_num: 1, user_answer: 'B' }), { timeout: 4000 });
+    await waitFor(() => expect(localStorage.getItem('listening-programme-draft:attempt-1')).toBeNull());
+    first.unmount();
+    refuse = false;
+    api.patchWith.mockClear();
+    render(<ProgrammeFormRunner testId="t1" />);
+    await waitFor(() => expect(screen.getAllByRole('radio').length).toBeGreaterThan(1));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    expect((screen.getAllByRole('radio')[1] as HTMLInputElement).checked).toBe(true);
+    expect(api.patchWith).not.toHaveBeenCalled();
   });
 
   it('replay re-sends a copy only while the server still holds its base, and keeps a newer server value (FR-009)', async () => {

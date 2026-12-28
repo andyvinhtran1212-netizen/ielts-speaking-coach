@@ -86,6 +86,7 @@ export const EXAM_ROOM_STRINGS_EN = Object.freeze({
   submitNotSaved: 'Answers not saved yet',
   submitSaveFailed: 'Answers not saved. Press Retry.',
   submitBusySubmitting: 'Submitting…',
+  submitOpening: 'Opening your test…',
   submitReadOnly: 'This test is open in another tab',
 
   // Connection (FR-014)

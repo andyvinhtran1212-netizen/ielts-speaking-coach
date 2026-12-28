@@ -722,3 +722,139 @@ def test_pacing_shows_an_assigned_section_with_no_attempt(fake_db, svc):
     assert rd["answered"] == 0
     assert rd["total"] == 40
     assert rd["worked_in_paper_order"] is None
+
+
+# ── Mục 837 (D-1063): reading_attempt_answers 1,000-row cap ─────────────
+
+
+def _cap_fake_at_1000(fake_db, monkeypatch, *, fail_reading_answers_on_call: int | None = None):
+    """Wrap FakeSupabase so every execute() caps results at 1,000 rows like PostgREST."""
+    orig_table = fake_db.table
+    answer_calls = {"n": 0, "sizes": []}
+    attempt_calls = {"listening": [], "reading": []}
+
+    class _CappedQuery:
+        def __init__(self, table_name, inner):
+            self._table = table_name
+            self._inner = inner
+            self._in_size = None
+
+        def select(self, *a, **kw):
+            self._inner.select(*a, **kw)
+            return self
+
+        def eq(self, *a, **kw):
+            self._inner.eq(*a, **kw)
+            return self
+
+        def neq(self, *a, **kw):
+            self._inner.neq(*a, **kw)
+            return self
+
+        def in_(self, col, vals):
+            self._in_size = len(list(vals))
+            self._inner.in_(col, vals)
+            return self
+
+        def order(self, *a, **kw):
+            if hasattr(self._inner, "order"):
+                self._inner.order(*a, **kw)
+            return self
+
+        def range(self, start, end):
+            if hasattr(self._inner, "range"):
+                self._inner.range(start, end)
+            return self
+
+        def limit(self, *a, **kw):
+            self._inner.limit(*a, **kw)
+            return self
+
+        def execute(self):
+            if self._table == "listening_test_attempts" and self._in_size is not None:
+                attempt_calls["listening"].append(self._in_size)
+            elif self._table == "reading_test_attempts" and self._in_size is not None:
+                attempt_calls["reading"].append(self._in_size)
+            elif self._table == "reading_attempt_answers":
+                answer_calls["n"] += 1
+                answer_calls["sizes"].append(self._in_size)
+                if fail_reading_answers_on_call == answer_calls["n"]:
+                    raise RuntimeError("simulated reading_attempt_answers chunk failure")
+            resp = self._inner.execute()
+            if isinstance(getattr(resp, "data", None), list) and len(resp.data) > 1000:
+                resp.data = resp.data[:1000]
+            return resp
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    monkeypatch.setattr(fake_db, "table", lambda name: _CappedQuery(name, orig_table(name)))
+    return answer_calls, attempt_calls
+
+
+def test_live_monitor_counts_all_40_reading_answers_for_30_students(fake_db, svc, monkeypatch):
+    """837: 30 students × 40 answers = 1,200 rows (> 1,000 PostgREST cap)."""
+    cohort = str(uuid4())
+    exam = _seed_exam(fake_db, cohort_id=cohort)
+    fake_db.table("mock_exams").update({"active_section": "reading"}).eq(
+        "id", exam["id"]).execute()
+    fake_db.seed("reading_tests", {"id": exam["reading_test_id"], "total_questions": 40})
+    stamp = _iso(_now())
+
+    names = []
+    for idx in range(30):
+        name = f"TS-{idx:02d}"
+        names.append(name)
+        uid = _seed_student(fake_db, cohort, name)
+        aid = f"r-att-{idx:02d}"
+        fake_db.seed("reading_test_attempts", {"id": aid, "status": "in_progress"})
+        for q in range(1, 41):
+            fake_db.seed("reading_attempt_answers", {
+                "attempt_id": aid, "q_num": q, "user_answer": f"A{q}", "answered_at": stamp,
+            })
+        _seed_sitting(fake_db, exam, uid, reading_attempt_id=aid)
+
+    answer_calls, _attempt_calls = _cap_fake_at_1000(fake_db, monkeypatch)
+    res = svc.admin_live_monitor(exam["id"])
+
+    for name in names:
+        sec = _find(res, name)["sections"]["reading"]
+        assert sec["answered"] == 40, f"{name} got {sec['answered']} instead of 40"
+    assert answer_calls["sizes"] == [20, 10]
+
+
+def test_live_monitor_raises_when_later_reading_answers_chunk_fails(fake_db, svc, monkeypatch):
+    """837: if chunk 2 fails, the whole call raises instead of returning partial counts."""
+    cohort = str(uuid4())
+    exam = _seed_exam(fake_db, cohort_id=cohort)
+    fake_db.table("mock_exams").update({"active_section": "reading"}).eq(
+        "id", exam["id"]).execute()
+    stamp = _iso(_now())
+
+    for idx in range(25):
+        uid = _seed_student(fake_db, cohort, f"TS-{idx:02d}")
+        aid = f"r-att-{idx:02d}"
+        fake_db.seed("reading_test_attempts", {"id": aid, "status": "in_progress"})
+        fake_db.seed("reading_attempt_answers", {
+            "attempt_id": aid, "q_num": 1, "user_answer": "TRUE", "answered_at": stamp,
+        })
+        _seed_sitting(fake_db, exam, uid, reading_attempt_id=aid)
+
+    _cap_fake_at_1000(fake_db, monkeypatch, fail_reading_answers_on_call=2)
+    with pytest.raises(RuntimeError, match="simulated reading_attempt_answers chunk failure"):
+        svc.admin_live_monitor(exam["id"])
+
+
+def test_live_monitor_skips_reading_answers_table_when_zero_reading_attempts(fake_db, svc, monkeypatch):
+    """837: 0 students with a Reading attempt -> reading_attempt_answers is never queried."""
+    cohort = str(uuid4())
+    exam = _seed_exam(fake_db, cohort_id=cohort)
+    fake_db.table("mock_exams").update({"active_section": "listening"}).eq(
+        "id", exam["id"]).execute()
+    uid = _seed_student(fake_db, cohort, "An")
+    _seed_sitting(fake_db, exam, uid, reading_attempt_id=None)
+
+    answer_calls, _attempt_calls = _cap_fake_at_1000(fake_db, monkeypatch)
+    res = svc.admin_live_monitor(exam["id"])
+    assert _find(res, "An")["sections"]["reading"]["answered"] is None
+    assert answer_calls["n"] == 0
