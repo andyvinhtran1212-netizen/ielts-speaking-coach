@@ -170,6 +170,36 @@
   cursor: pointer;
 }
 
+/*
+ * A save must not move the page: a learner taps the next answer field while it runs, and a tap that lands beside the
+ * field drops what they type. The bar keeps two lines of room for the message whether it is there or not.
+ */
+.reading-next-save-slot { position: relative; flex: 1 1 0; min-width: 0; height: 36px; }
+
+.reading-next-save-slot :is(.reading-next-save-banner, .exam-review-flag-status:not(.is-unseen)) {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 100%;
+  margin: 0;
+  padding: 0 10px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.reading-next-save-slot :is(.reading-next-save-banner, .exam-review-flag-status) button { flex: 0 0 auto; align-self: stretch; min-height: 0; margin-left: auto; padding: 0 8px; }
+
+/* The colours of the bar, which is navy in every theme. */
+.reading-next-save-slot .exam-review-flag-status:not(.is-unseen) {
+  color: var(--ielts-review);
+  background: color-mix(in srgb, var(--ielts-review) 12%, transparent);
+  border-color: var(--ielts-review);
+}
+.reading-next-save-slot .exam-review-flag-status button:focus-visible { outline-color: currentColor; outline-offset: -3px; }
+
+/* Holds the screen-reader-only save status of its question inside the scrolling pane. */
+.exam-chrome .exam-q { position: relative; }
+
 .reading-next-error-actions,
 .reading-next-prestart-actions,
 .reading-next-results-actions {
@@ -428,13 +458,18 @@
 .reading-next-player-page .reading-next-review-toggle { margin-right: auto; }
 .reading-next-player-page .exam-palette button:focus-visible { outline: 2px solid var(--ielts-current-ring); outline-offset: 2px; }
 
+/* iOS Safari zooms the page when a focused control is smaller than 16px. */
+@media (pointer: coarse) {
+  body.reading-next-player-page :is(input:not([type="range"], [type="checkbox"], [type="radio"]), select, textarea) { font-size: max(16px, 1em); }
+}
+
 /* The existing dark presets also need dark question surfaces and legible controls. */
 body.reading-next-player-page:is([data-exam-theme="dark"], [data-exam-theme="yellow-on-blue"]) {
   --exam-surface-page: var(--exam-surface-sunken);
   --exam-border-default: var(--exam-border-strong);
 }
 
-body.reading-next-player-page:is([data-exam-theme="dark"], [data-exam-theme="yellow-on-blue"]) :is(.exam-gap-box, .exam-diagram-container) {
+body.reading-next-player-page:is([data-exam-theme="dark"], [data-exam-theme="yellow-on-blue"]) :is(.exam-q.is-answered, .exam-gap-box, .exam-diagram-container) {
   background: var(--exam-surface-sunken);
 }
 
@@ -510,6 +545,10 @@ body.reading-next-player-page:is([data-exam-theme="dark"], [data-exam-theme="yel
   .reading-next-player-page .exam-palette__group-btns { order: 1; flex-basis: 100%; }
   .reading-next-player-page .exam-palette__actions { flex-wrap: wrap; min-width: 0; }
   .reading-next-player-page .exam-palette__nav { margin-left: auto; }
+  /* Next to Submit, which has a row of its own at this width. */
+  .reading-next-save-slot { order: 1; flex-basis: 200px; height: 44px; }
+  .reading-next-save-slot :is(.reading-next-save-banner, .exam-review-flag-status:not(.is-unseen)) { line-height: 14px; }
+  .reading-next-player-page .exam-palette__actions > .exam-btn { order: 2; }
 
   .reading-next-state .exam-divider { display: none; }
 

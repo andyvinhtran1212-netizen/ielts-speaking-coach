@@ -8,11 +8,12 @@
 //   `banner` as the server returns them, never re-derived here (FR-019).
 // - Each block gets its own slice and its own `degraded` flag (FR-026): a broken
 //   part fails only its block; a source that does not exist yet is simply empty
-//   and its block is hidden.
+//   and its block is hidden. "Thử lại" in a failed block reads the page again
+//   quietly (item 696).
 // - Links go only to live routes (`liveHref`), so no block points at a 404.
-// - The only write is `POST /api/student/today/seen`, after the "Vừa có kết quả"
-//   block has rendered (FR-078); a failure is logged and the same results come
-//   back next time.
+// - The only write is `POST /api/student/today/seen`, once the learner has
+//   scrolled to the last row of "Vừa có kết quả" (FR-078, Scenario 5); a failure
+//   is logged and the same results come back next time.
 // - Assigned rows open their exact item through `openClassAssignment`, the same
 //   code `/my-class` uses (FR-022), so there is no second URL builder.
 //
@@ -22,10 +23,12 @@
 import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
+import { BlockError, BlockRetry } from '@/components/learner/block-retry';
 import { LearnerFrame } from '@/components/learner/learner-frame';
+import { usePhone } from '@/components/learner/practice-list/use-phone';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
@@ -48,6 +51,7 @@ import {
   hasAssignedWork,
   hasClassCredits,
   lessonActionCopy,
+  mergeToday,
   minutesCopy,
   noCourseLead,
   normalizeToday,
@@ -56,8 +60,12 @@ import {
   returningNextAction,
   todayHeading,
   vnDateCopy,
+  stateUnread,
 } from '@/lib/today-v2-model.mjs';
 import { getBrowserJson, postBrowserJsonAt } from '@/lib/browser-api';
+import { readSnapshot, saveSnapshot } from '@/lib/learner-snapshot';
+import { noteRead, useTabRefresh } from '@/lib/use-tab-refresh';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { av2FontClass } from '@/styles/av2/fonts';
 
@@ -84,14 +92,6 @@ const ASSIGNED = liveHref({ href: '/course/assigned', today: '/my-class' });
 
 function enrollHref(code: string): string | null {
   return liveHref({ href: `/enroll/${encodeURIComponent(code)}`, today: null });
-}
-
-function BlockError({ title }: { title: string }) {
-  return (
-    <Notice kind="warning" title={title} live="none">
-      Phần này chưa tải được. Các phần khác vẫn dùng được; tải lại trang để thử lại.
-    </Notice>
-  );
 }
 
 function Section({ title, children, label }: { title: string; children: React.ReactNode; label?: string }) {
@@ -155,6 +155,7 @@ function FirstDay({ lesson }: { lesson: NonNullable<Today['nextLesson']> }) {
 function Assigned({ today, opening, onOpen }: {
   today: Today; opening: string | null; onOpen: (row: ClassRow) => void;
 }) {
+  const titles = useId();
   if (today.degraded.has('assigned')) {
     return <Section title="Bài được giao, hạn hôm nay và ngày mai"><BlockError title="Bài được giao" /></Section>;
   }
@@ -170,10 +171,15 @@ function Assigned({ today, opening, onOpen }: {
             return (
               <li key={row.itemId} className={styles.row}>
                 <div className={styles.rowText}>
-                  <span className={styles.itemTitle}>{row.assignment.title}</span>
+                  <span className={styles.itemTitle} id={`${titles}-${row.itemId}`}>{row.assignment.title}</span>
                   <span className={styles.meta}>
                     {overdue ? <StatusBadge set="work" value="overdue" /> : null}
                     {due ? <span>Hạn {due}</span> : null}
+                    {/* The button opens the task itself, so this is the only way to the note (item 609). */}
+                    {ASSIGNED && row.assignment.instructions?.trim() ? (
+                      <a className={`${styles.link} ${styles.standalone}`} href={ASSIGNED}
+                        aria-describedby={`${titles}-${row.itemId}`}>Có dặn dò của giáo viên</a>
+                    ) : null}
                   </span>
                 </div>
                 {action && action.kind !== 'closed' ? (
@@ -206,7 +212,7 @@ function Assigned({ today, opening, onOpen }: {
       ) : null}
       {today.dueLater > 0 ? (
         <p className={styles.meta}>
-          Còn {today.dueLater} bài hạn sau ngày mai, không tính vào việc hôm nay.
+          Còn {today.dueLater} bài hạn sau ngày mai hoặc không có hạn, không tính vào việc hôm nay.
           {ASSIGNED ? <> <a className={styles.link} href={ASSIGNED}>Xem bài được giao</a></> : null}
         </p>
       ) : null}
@@ -270,11 +276,42 @@ function Credits({ today }: { today: Today }) {
   );
 }
 
-function NewResults({ today, onRendered }: { today: Today; onRendered: () => void }) {
+/** Height of the sticky phone bar, which covers the end of the viewport. */
+function bottomBarHeight(at: Element, phone: boolean): number {
+  if (!phone) return 0;
+  return Number.parseFloat(getComputedStyle(at).getPropertyValue('--av2-bottombar-h')) || 0;
+}
+
+function NewResults({ today, watch, onSeen }: { today: Today; watch: string | null; onSeen: () => void }) {
   const shown = !today.degraded.has('new_results') && today.newResults.length > 0;
+  const watchedRow = useRef<HTMLLIElement>(null);
+  const phone = usePhone();
+  // Seen means the last row not seen yet was on screen: below the first screen,
+  // results the learner never scrolled to must come back next time. Nothing is
+  // seen in a hidden tab, so the watch starts again when the tab is shown.
   useEffect(() => {
-    if (shown) onRendered();
-  }, [shown, onRendered]);
+    const row = watchedRow.current;
+    if (!shown || !row) return undefined;
+    let observer: IntersectionObserver | null = null;
+    const stop = () => {
+      observer?.disconnect();
+      document.removeEventListener('visibilitychange', start);
+    };
+    const seen = () => { stop(); onSeen(); };
+    function start() {
+      observer?.disconnect();
+      if (document.hidden) return;
+      if (typeof IntersectionObserver !== 'function') { seen(); return; }
+      observer = new IntersectionObserver((entries) => {
+        if (!document.hidden && entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.5)) seen();
+      }, { threshold: 0.5, rootMargin: `0px 0px -${bottomBarHeight(row as Element, phone)}px 0px` });
+      observer.observe(row as Element);
+    }
+    document.addEventListener('visibilitychange', start);
+    start();
+    return stop;
+    // Turning the device can bring the bottom bar in: watch again with its height.
+  }, [shown, watch, onSeen, phone]);
   if (today.degraded.has('new_results')) {
     return <Section title="Vừa có kết quả"><BlockError title="Vừa có kết quả" /></Section>;
   }
@@ -283,7 +320,7 @@ function NewResults({ today, onRendered }: { today: Today; onRendered: () => voi
     <Section title="Vừa có kết quả">
       <ul className={styles.list}>
         {today.newResults.map((result) => (
-          <li key={result.key} className={styles.row}>
+          <li key={result.key} ref={result.key === watch ? watchedRow : undefined} className={styles.row}>
             <div className={styles.rowText}>
               <span className={styles.itemTitle}>{result.title}</span>
               {vnDateCopy(result.returnedAt) ? <span className={styles.meta}>Trả {vnDateCopy(result.returnedAt)}</span> : null}
@@ -415,6 +452,19 @@ function EmptyDay({ today }: { today: Today }) {
 }
 
 function NoCourse({ today }: { today: Today }) {
+  if (stateUnread(today)) {
+    // The state is worked out from these reads: a failed one is not proof that
+    // a paying or class learner has no course (FR-026).
+    return (
+      <Section title="Khoá học của bạn">
+        <BlockError title="Khoá học của bạn" />
+        <div className={styles.actions}>
+          {PRACTICE ? <Button href={PRACTICE} variant="secondary">Luyện tập</Button> : null}
+          {LIBRARY ? <a className={`${styles.link} ${styles.standalone}`} href={LIBRARY}>Đọc thư viện miễn phí</a> : null}
+        </div>
+      </Section>
+    );
+  }
   const lead = noCourseLead({
     courses: Boolean(COURSES),
     activate: Boolean(ACTIVATE),
@@ -492,7 +542,8 @@ function CompletedCourse({ course }: { course: NonNullable<Today['completedCours
 
 export function TodayV2({ accountId }: { accountId: string }) {
   const router = useRouter();
-  const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
+  // Coming back with the Back button (item 615 B) starts from what was shown.
+  const [phase, setPhase] = useState<Phase>(() => readSnapshot<Phase>(accountId, 'today') ?? { kind: 'loading' });
   const [opening, setOpening] = useState<string | null>(null);
   const accountRef = useRef(accountId);
   accountRef.current = accountId;
@@ -502,43 +553,94 @@ export function TodayV2({ accountId }: { accountId: string }) {
   // Every async step is owned by the account and the load that started it
   // (HOLD 10:28Z): a later load, an account switch or an unmount aborts it, and
   // its result is dropped instead of drawn under another account.
+  // `loadRef` holds the read under way, so there is never a second one.
   const loadRef = useRef<AbortController | null>(null);
-  useEffect(() => () => loadRef.current?.abort(), []);
+  useEffect(() => {
+    // The page and its state may be kept when a task opens from here (by Next
+    // on client navigation, by the browser's bfcache on the others): that task
+    // must not still be "opening" on the way back.
+    const clearOpening = () => {
+      openingRef.current = null;
+      setOpening(null);
+    };
+    const onShow = (event: PageTransitionEvent) => { if (event.persisted) clearOpening(); };
+    window.addEventListener('pageshow', onShow);
+    return () => {
+      window.removeEventListener('pageshow', onShow);
+      loadRef.current?.abort();
+      loadRef.current = null;
+      clearOpening();
+    };
+  }, []);
+  const readKey = `today:${accountId}`;
 
-  const load = useCallback(async () => {
+  // `quiet` (item 615, the tab is shown again or the learner came back): what
+  // is on screen stays until an answer replaces it, and stays when the read
+  // fails. `entry`: the page was opened, not only its tab. Resolves to false
+  // when this read never reached the screen.
+  const load = useCallback(async (quiet = false, entry = !quiet): Promise<boolean> => {
+    if (quiet && (loadRef.current || openingRef.current)) return false;
+    noteRead(readKey);
     loadRef.current?.abort();
     const controller = new AbortController();
     loadRef.current = controller;
     const owner = accountId;
     const stale = () => controller.signal.aborted || accountRef.current !== owner;
-    setPhase({ kind: 'loading' });
-    const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (today)');
-    if (stale()) return;
-    if (!ok) { setPhase({ kind: 'error', sessionNotCurrent: false }); return; }
+    const fail = (sessionNotCurrent: boolean) => {
+      if (!quiet || sessionNotCurrent) setPhase({ kind: 'error', sessionNotCurrent });
+    };
+    if (!quiet) setPhase({ kind: 'loading' });
     try {
-      const raw: unknown = await getBrowserJson('/api/student/today', undefined, controller.signal);
-      if (stale()) return;
+      const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (today)');
+      if (stale()) return false;
+      if (!ok) { fail(false); return true; }
+      const raw: unknown = await withDeadline(getBrowserJson('/api/student/today', undefined, controller.signal));
+      if (stale()) return false;
       const today = normalizeToday(raw);
-      setPhase(today ? { kind: 'ready', today, owner } : { kind: 'error', sessionNotCurrent: false });
-      if (today) {
+      if (!today) { fail(false); return true; }
+      setPhase((was) => ({ kind: 'ready', owner,
+        today: quiet && was.kind === 'ready' && was.owner === owner ? mergeToday(was.today, today) : today }));
+      if (entry) {
         // The read proved the session is signed in: settle any owed mock-exam
         // Speaking report, as the legacy Home does (home-behavior loadHome).
         // Fire and forget; a stuck sitting must never slow the page.
         const debt = (window as unknown as { SpeakingDebt?: { retryAll?: () => unknown } }).SpeakingDebt;
         if (debt && typeof debt.retryAll === 'function') debt.retryAll();
       }
+      return true;
     } catch (caught) {
-      if (stale()) return;
+      if (stale()) return false;
       const err = caught as { status?: number; code?: string | null };
-      setPhase({ kind: 'error', sessionNotCurrent: err?.status === 409 && err?.code === 'session_not_current' });
+      fail(err?.status === 409 && err?.code === 'session_not_current');
+      return true;
+    } finally {
+      if (loadRef.current === controller) loadRef.current = null;
     }
-  }, [accountId]);
+  }, [accountId, readKey]);
 
-  useEffect(() => { void load(); }, [load]);
+  // Runs on every entry: also when Next shows the kept page again.
+  useEffect(() => {
+    const kept = readSnapshot<Phase>(accountId, 'today');
+    if (kept) setPhase((was) => (was.kind === 'ready' ? was : kept));
+    void load(kept !== null, true);
+  }, [accountId, load]);
+  useTabRefresh(readKey, useCallback(() => void load(true), [load]));
+  // "Thử lại" in a failed block (item 696). It takes the place of a read under
+  // way, and of what that one owed (`entry`), so there is still only one.
+  const retryBlocks = useCallback(async () => {
+    if (openingRef.current) return false;
+    loadRef.current?.abort();
+    loadRef.current = null;
+    return load(true, true);
+  }, [load]);
 
   // Data drawn and acted on only by the account that loaded it.
   const owned = phase.kind === 'ready' && phase.owner === accountId ? phase : null;
   const today = owned?.today ?? null;
+  useEffect(() => { if (owned) saveSnapshot(accountId, 'today', owned); }, [accountId, owned]);
+  // New results come in above the ones already seen, so the row to reach is the
+  // last one not seen yet, not the last of the block.
+  const watch = today?.newResults.filter(({ key }) => today.unseenKeys.includes(key)).at(-1)?.key ?? null;
   const markSeen = useCallback(() => {
     if (!owned) return;
     const cursor = owned.today.seenCursor;
@@ -546,6 +648,9 @@ export function TodayV2({ accountId }: { accountId: string }) {
     const key = `${owned.owner}|${cursor.seen_until}|${cursor.seen_key}`;
     if (seenSent.current === key) return;
     seenSent.current = key;
+    const reached = owned.today.unseenKeys;
+    setPhase((was) => (was.kind === 'ready' && was.owner === owned.owner
+      ? { ...was, today: { ...was.today, unseenKeys: was.today.unseenKeys.filter((id) => !reached.includes(id)) } } : was));
     postBrowserJsonAt('/api/student/today/seen', '/api/student/today/seen', cursor).catch((caught: unknown) => {
       // FR-078: never shown to the learner; the same results come back next time.
       console.warn('[today] seen cursor not saved', caught instanceof Error ? caught.message : caught);
@@ -572,7 +677,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
   if (phase.kind === 'loading' || (phase.kind === 'ready' && !owned)) {
     body = <PageState kind="loading" title="Đang tải việc hôm nay" />;
   } else if (phase.kind === 'error') {
-    body = phase.sessionNotCurrent ? (
+    const notice = phase.sessionNotCurrent ? (
       <Notice kind="warning" title="Tài khoản đang mở ở một thiết bị khác." live="alert">
         Đăng nhập lại ở thiết bị này để tiếp tục.
       </Notice>
@@ -583,6 +688,13 @@ export function TodayV2({ accountId }: { accountId: string }) {
         live="alert"
         action={<Button variant="secondary" onClick={() => void load()}>Thử lại</Button>}
       />
+    );
+    // The page keeps its name when nothing loads: one h1, as on a normal day.
+    body = (
+      <>
+        <header className={styles.header}><h1 className={styles.heading}>Hôm nay</h1></header>
+        {notice}
+      </>
     );
   } else {
     const t = today as Today;
@@ -610,7 +722,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
             {!t.nextLesson && !firstDay && t.completedCourse ? <CompletedCourse course={t.completedCourse} /> : null}
             <Assigned today={t} opening={opening} onOpen={(row) => void open(row)} />
             <EmptyDay today={t} />
-            <NewResults today={t} onRendered={markSeen} />
+            <NewResults today={t} watch={watch} onSeen={markSeen} />
             <RepeatError today={t} />
             <Resume today={t} />
             <Credits today={t} />
@@ -619,12 +731,12 @@ export function TodayV2({ accountId }: { accountId: string }) {
           <>
             <Returning today={t} opening={opening} onOpen={(row) => void open(row)} />
             <Banner today={t} />
-            {/* A failed class read falls back to an empty class on the server, so
-                the state can read no_course for a class learner: the block's own
-                warning shows first, never a bare "no course" (FR-026). */}
-            {t.degraded.has('assigned') ? (
-              <Assigned today={t} opening={opening} onOpen={(row) => void open(row)} />
-            ) : null}
+            {/* Work a teacher gave this learner personally belongs to no class, so it
+                shows here too. A failed class read falls back to an empty class on the
+                server, so the state can read no_course for a class learner: the block's
+                own warning shows first, never a bare "no course" (FR-026). */}
+            <Assigned today={t} opening={opening} onOpen={(row) => void open(row)} />
+            <NewResults today={t} watch={watch} onSeen={markSeen} />
             {t.state === 'order_pending' ? <OrderPending today={t} /> : <NoCourse today={t} />}
           </>
         )}
@@ -635,7 +747,9 @@ export function TodayV2({ accountId }: { accountId: string }) {
   return (
     <div className={`av2-root av2-body ${av2FontClass} ${styles.page}`}>
       <LearnerFrame>
-        <div className={styles.main} aria-busy={!owned && phase.kind !== 'error' ? true : undefined}>{body}</div>
+        <div className={styles.main} aria-busy={!owned && phase.kind !== 'error' ? true : undefined}>
+          <BlockRetry key={accountId} read={retryBlocks}>{body}</BlockRetry>
+        </div>
       </LearnerFrame>
     </div>
   );

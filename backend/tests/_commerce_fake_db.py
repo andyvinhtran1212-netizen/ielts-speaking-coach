@@ -129,6 +129,35 @@ class _Query:
         self._filters.append(lambda r: pattern.fullmatch(str(r.get(column) or "")) is not None)
         return self
 
+    def or_(self, filters):
+        unscrubbed = re.fullmatch(
+            r'payload\.neq\."\{\}",and\(to_email\.not\.is\.null,to_email\.neq\.([^)]+)\)',
+            filters,
+        )
+        if unscrubbed:
+            erased = unscrubbed.group(1)
+            self._filters.append(
+                lambda r: r.get("payload") != {}
+                or (r.get("to_email") is not None and r.get("to_email") != erased)
+            )
+            return self
+        match = re.fullmatch(
+            r"(\w+)\.gt\.([^,]+),and\(\1\.eq\.([^,]+),id\.gt\.([^)]+)\)",
+            filters,
+        )
+        if not match or match.group(2) != match.group(3):
+            raise AssertionError(f"unsupported or_ filter: {filters!r}")
+        col, ts_val, id_val = match.group(1), _cmp_value(match.group(2)), match.group(4)
+
+        def _pred(r):
+            cur = _cmp_value(r.get(col))
+            if cur is None:
+                return False
+            return cur > ts_val or (cur == ts_val and str(r.get("id")) > id_val)
+
+        self._filters.append(_pred)
+        return self
+
     @property
     def not_(self):
         return _Not(self)

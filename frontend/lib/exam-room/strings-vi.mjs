@@ -73,6 +73,7 @@ export const EXAM_ROOM_STRINGS_VI = Object.freeze({
   waitingConnection: 'Chờ kết nối',
   submitBusySaving: 'Đang lưu bài…',
   submitBusySubmitting: 'Đang nộp…',
+  submitOpening: 'Đang mở bài…',
   submitReadOnly: 'Bài này đang mở ở tab khác',
 
   /** @param {string | null} t */

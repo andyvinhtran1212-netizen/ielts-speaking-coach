@@ -1,15 +1,14 @@
 """Digest-bound GPT figures; only authenticated source-block reads sign them."""
 from functools import lru_cache
 import hashlib
-import json
-from pathlib import Path
+from services import private_content
 
-CONTENT = Path(__file__).resolve().parents[1] / "content/listening/80-days-generated-figures-v1.json"
+CONTENT = "listening/80-days-generated-figures-v1.json"
 
 
 @lru_cache(maxsize=1)
 def figure_catalog() -> dict:
-    catalog = json.loads(CONTENT.read_text(encoding="utf-8"))
+    catalog = private_content.store.read_json(CONTENT)
     if catalog.get("schema") != "80-days-generated-figures/1":
         raise ValueError("Invalid generated figure catalog")
     for asset in catalog["figures"].values():

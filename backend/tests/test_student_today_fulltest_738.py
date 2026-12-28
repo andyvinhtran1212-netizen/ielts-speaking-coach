@@ -127,6 +127,13 @@ class _FakeQuery:
         )
         return self
 
+    def lte(self, col: str, val):
+        vt = st._parse_ts(val)
+        self.filters.append(
+            lambda r, c=col, vt=vt: r.get(c) is not None and st._parse_ts(r.get(c)) <= vt
+        )
+        return self
+
     def order(self, col: str, desc: bool = False):
         self.order_col = col
         self.order_desc = desc
@@ -202,11 +209,14 @@ def test_complete_fulltest_plus_writing_groups_to_two_rows_and_advances_cursor()
     assert ft_item["href"] == "/speaking/full-test/result?session_id=s-p1"
     assert out["new_results_cursor"] == {"seen_until": _iso(tw), "seen_key": "writing:e-1"}
 
-    # Advance cursor then re-read -> empty
+    # Advance cursor then re-read -> both stay visible as seen (749A), cursor is null
     db.tables["users"][0]["today_seen_at"] = out["new_results_cursor"]["seen_until"]
     db.tables["users"][0]["today_seen_key"] = out["new_results_cursor"]["seen_key"]
     again = st.build_new_results(db, USER_ID, NOW)
-    assert again["new_results"] == []
+    assert [(r["key"], r["seen"]) for r in again["new_results"]] == [
+        ("writing:e-1", True),
+        ("speaking:s-p3", True),
+    ]
     assert again["new_results_cursor"] is None
 
 
@@ -268,10 +278,12 @@ def test_1901_null_completed_at_part_counts_as_done_and_sorts_before_timed_parts
     assert out["new_results"][0]["key"] == "speaking:s-p3"
     assert out["new_results"][0]["returned_at"] == _iso(t3)
 
-    # Seen cursor newer than latest timed Part -> empty, no error.
+    # Seen cursor newer than latest timed Part -> stays visible as seen (749A), null cursor, no error.
     db.tables["users"][0]["today_seen_at"] = _iso(NOW - timedelta(minutes=10))
     db.tables["users"][0]["today_seen_key"] = "speaking:other"
-    assert st.build_new_results(db, USER_ID, NOW)["new_results"] == []
+    after_seen = st.build_new_results(db, USER_ID, NOW)
+    assert [(r["key"], r["seen"]) for r in after_seen["new_results"]] == [("speaking:s-p3", True)]
+    assert after_seen["new_results_cursor"] is None
 
     # All 3 Parts have null completed_at -> empty, no error.
     db_all_null = _FakeDB({
