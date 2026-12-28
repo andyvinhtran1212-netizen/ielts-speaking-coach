@@ -6,8 +6,11 @@ import { Suspense, useEffect, useState } from 'react';
 import { Button, Notice } from '@/components/ui';
 import { redirectNoticeMessage, takeRedirectNotice } from '@/lib/redirect-notice-model.mjs';
 
-// Keep the notice across Strict Mode replays and LibraryFrame's guest->learner
-// shell swap after `?notice=` has already been stripped from window.location.
+import styles from './public-redirect-notice.module.css';
+
+// Keep the notice across Strict Mode replays and LibraryFrame content remounts
+// (sign-out, account switch, settled guest -> signed-in) after `?notice=` has
+// already been stripped from window.location.
 let pending: { path: string; text: string } | null = null;
 
 export function PublicRedirectNotice() {
@@ -52,7 +55,7 @@ function PublicRedirectNoticeLine() {
       <Notice
         className="av-redirect-notice"
         kind="info"
-        action={<Button type="button" variant="text" size="sm" onClick={close}>Đóng</Button>}
+        action={<Button className={styles.close} type="button" variant="text" size="sm" onClick={close}>Đóng</Button>}
       >
         {message}
       </Notice>

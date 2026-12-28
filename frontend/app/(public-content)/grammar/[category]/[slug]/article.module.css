@@ -53,11 +53,12 @@
 .prereqs a { color: var(--av2-link); }
 .prereqs a:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
 
-.save { margin-top: var(--av2-space-4); font-family: var(--av2-font-sans); font-size: var(--av2-fs-15); }
-.save:empty { display: none; }
+/* Holds the button's height while empty and for a guest: the text below never moves. */
+.save { display: flex; align-items: center; min-height: var(--av2-control-md); margin-top: var(--av2-space-4); font-family: var(--av2-font-sans); font-size: var(--av2-fs-15); }
 .saveNote.saveNote { margin: 0; color: var(--av2-ink); }
 .saveNote a { color: var(--av2-link); font-weight: var(--av2-fw-strong); }
 .saveButton {
+  vertical-align: top;
   min-height: var(--av2-control-md);
   padding: 0 var(--av2-space-6);
   border: var(--av2-rule-w) solid var(--av2-ink);

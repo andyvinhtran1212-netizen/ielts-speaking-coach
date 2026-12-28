@@ -7,6 +7,7 @@ import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
 import { MockResultBehavior, MockResultLoading } from './mock-result-behavior';
+import { MockResultSwitch } from './mock-result-switch';
 
 export const metadata: Metadata = {
   title: 'Kết quả thi thử — Aver Learning',
@@ -15,12 +16,12 @@ export const metadata: Metadata = {
 
 export default function MockResultPage() {
   return (
-    <>
+    <MockResultSwitch>
       {/* @ts-ignore — Aver chrome là Web Component dùng chung với legacy. */}
       <aver-chrome active="home" />
       <Suspense fallback={<MockResultLoading />}>
         <MockResultBehavior />
       </Suspense>
-    </>
+    </MockResultSwitch>
   );
 }

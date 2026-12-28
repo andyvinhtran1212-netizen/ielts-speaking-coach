@@ -36,8 +36,11 @@ Sources (all read at request time, nothing cached):
   ``in_review``), by the inbox's own rule (``incident_inbox.effective_status``,
   so a closed group with a record past its watermark counts again). Feedback
   groups are left out: ``feedback_open`` is their row. Overdue: any group the
-  inbox marks overdue (``incident_unclaimed_hours``). If either source failed
-  or was cut at the scan limit the row is ``error``, never a short count.
+  inbox marks overdue (``incident_unclaimed_hours``). A failed source is still
+  ``error``. ``truncated`` alone is no longer an error (the inbox reads open
+  ``error_logs`` rows past the newest window); ``open_truncated`` returns the
+  counted number with ``at_least=True``, unless the count is 0, which is
+  ``error`` so the page never claims "no incidents".
 * ``speaking_mock_pending`` (item 417) — mock-exam sittings waiting for a
   Speaking band, by ``speaking_mock_queue.pending_items`` (the one rule the
   grading queue uses), in the caller's classes, test accounts hidden when
@@ -122,11 +125,14 @@ def _chunks(ids: list[str]):
 
 
 def _queue(count: int, oldest: Optional[datetime], limit_hours: Optional[int], now: datetime,
-           *, overdue: Optional[bool] = None) -> dict[str, Any]:
+           *, overdue: Optional[bool] = None, at_least: bool = False) -> dict[str, Any]:
     if overdue is None:
         overdue = bool(count and oldest is not None and limit_hours is not None
                        and now - oldest >= timedelta(hours=limit_hours))
-    return {"count": count, "oldest_at": oldest, "overdue": overdue, "error": False, "unavailable": False}
+    row = {"count": count, "oldest_at": oldest, "overdue": overdue, "error": False, "unavailable": False}
+    if at_least:
+        row["at_least"] = True
+    return row
 
 
 def _failed_queue(**extra: Any) -> dict[str, Any]:
@@ -358,12 +364,11 @@ def q_feedback_open(ctx: _Ctx) -> dict[str, Any]:
 
 def q_incident_groups_open(ctx: _Ctx) -> dict[str, Any]:
     snap = incident_inbox.snapshot(INCIDENT_SOURCES)
-    if snap.sources_failed or snap.truncated:
-        # A failed or cut source would make the count short: say "error", not a number.
-        logger.warning("staff_attention: incident_groups_open incomplete (failed=%s truncated=%s)",
-                       snap.sources_failed, snap.truncated)
+    if snap.sources_failed:
+        logger.warning("staff_attention: incident_groups_open incomplete (failed=%s)", snap.sources_failed)
         ctx.failed.append("incident_groups_open")
         return _failed_queue()
+    at_least = bool(snap.open_truncated)
     stored = incident_inbox.stored_states(list(snap.groups)) if snap.groups else {}
     count, oldest, overdue = 0, None, False
     for key, group in snap.groups.items():
@@ -377,7 +382,12 @@ def q_incident_groups_open(ctx: _Ctx) -> dict[str, Any]:
             oldest = start
         if incident_inbox.is_overdue(group, state, status, reopened, ctx.thresholds, ctx.now):
             overdue = True
-    return _queue(count, oldest, None, ctx.now, overdue=overdue)
+    if at_least and count == 0:
+        logger.warning("staff_attention: incident_groups_open open_truncated with 0 open groups (%s)",
+                       snap.open_truncated)
+        ctx.failed.append("incident_groups_open")
+        return _failed_queue()
+    return _queue(count, oldest, None, ctx.now, overdue=overdue, at_least=at_least)
 
 
 def vn_today(now: datetime) -> date:

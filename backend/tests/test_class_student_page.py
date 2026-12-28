@@ -1234,7 +1234,7 @@ def test_returned_essay_reads_returned_with_its_band_even_if_the_assignment_lagg
     class page reads the essay, so the learner still sees "Đã trả" + band."""
     lagging = _handed_in("w-ret", "e-ret", status="submitted")
     db = _review_db([lagging],
-                    [{"id": "e-ret", "status": "delivered", "deleted_at": None}],
+                    [{"id": "e-ret", "status": "delivered", "hide_subbands": False, "deleted_at": None}],
                     [{"essay_id": "e-ret", "overall_band_score": 6.5}])
     with patch.object(mod, "supabase_admin", db):
         out, stale = mod._visible_writing_gives("s1", ["c1"], NOW)
