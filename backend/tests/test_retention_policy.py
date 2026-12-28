@@ -18,7 +18,7 @@ from routers import writing_student as ws
 from services import entitlements as ent
 from services import retention
 from services import retention_policy as rp
-from services.retention import DEFAULT_WINDOW, OPEN_WINDOW, ContentWindow, RetentionPolicy, compute_expiry
+from services.retention import DEFAULT_WINDOW, OPEN_WINDOW, UNKNOWN_WINDOW, ContentWindow, RetentionPolicy, compute_expiry
 from tests._commerce_fake_db import FakeDB
 from tests.test_retention import _LIST_DEFAULTS, _patch, _run
 
@@ -320,9 +320,9 @@ def test_9_a_class_member_on_an_old_code_is_never_cut_off(flag, access, sweep_db
 
 def test_10_a_failed_lookup_hides_nothing_new_and_the_sweep_skips(flag, access, sweep_db, caplog):
     access["error"] = True
-    assert rp.content_window(USER) == DEFAULT_WINDOW                 # read time: today's rule
+    assert rp.content_window(USER) == UNKNOWN_WINDOW                 # read time: hide chip, keep 60d hide (859 A)
     flag["error"] = True
-    assert rp.content_window(USER) == DEFAULT_WINDOW
+    assert rp.content_window(USER) == UNKNOWN_WINDOW
     assert rp.window_view([], NOW) == (None, None)
     sweep_db.tables["sessions"].append(_session("s100", 100))
     sweep_db.broken.add("entitlements")

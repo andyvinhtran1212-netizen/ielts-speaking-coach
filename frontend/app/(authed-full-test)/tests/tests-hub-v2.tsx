@@ -25,6 +25,7 @@ import type { ApiGetJson } from '@/lib/openapi-contract';
 import { DESKTOP_ZOOM_NOTE_VI, useFinePointer } from '@/lib/use-fine-pointer';
 import { useFullTestCredits } from '@/lib/use-full-test-credits';
 import { useFullTestGate, useReportFullTestPhoneBlocked, type FullTestGateDecision } from '@/lib/use-full-test-gate';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import {
@@ -64,7 +65,7 @@ type HubPath = '/api/student/tests' | '/api/mock-exams/my-sittings';
 async function read<Path extends HubPath>(path: Path, signal: AbortSignal, query?: URLSearchParams): Promise<ApiGetJson<Path>> {
   const ready = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (tests hub)', { signal });
   if (!ready) throw new Error('window.api is not available');
-  return getBrowserJson(path, query, signal);
+  return withDeadline(getBrowserJson(path, query, signal));
 }
 
 /** One read per mount and per retry; a withdrawn read never writes state. */
@@ -263,7 +264,7 @@ function Results({ hub, onMore, more, onRetry }: {
             <li key={r.key} className={page.row}>
               <div className={page.rowText}>
                 <p className={page.itemTitle}>
-                  {r.href ? <a className={page.titleLink} href={r.href}>{r.title}</a> : r.title}
+                  {r.href ? <a className={`${page.titleLink} ${styles.resultLink}`} href={r.href}>{r.title}</a> : r.title}
                 </p>
                 <p className={page.meta}>{facts}</p>
               </div>

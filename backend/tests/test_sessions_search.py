@@ -277,10 +277,11 @@ def test_sort_resolves_to_correct_column_and_direction(
     band_score column."""
     rec = _patch(monkeypatch, data=[], count=0)
     _call(sort=sort_value)
-    last = rec["order"][-1]
-    assert last["col"] == expected_col
-    assert last["desc"] is expected_desc
-    assert last["nullsfirst"] is False
+    # ``id`` is only a tie-breaker (mục 842); the first other column is the real sort.
+    primary = next(o for o in rec["order"] if o["col"] != "id")
+    assert primary["col"] == expected_col
+    assert primary["desc"] is expected_desc
+    assert primary["nullsfirst"] is False
 
 
 def test_sort_non_default_triggers_pagination_shape(monkeypatch):
