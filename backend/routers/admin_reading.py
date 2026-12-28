@@ -34,6 +34,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, File, Header, HTTPException, Query, Request, UploadFile
+from fastapi.params import Param
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
@@ -952,7 +953,7 @@ def _resolve_api_audience(audience: str | None) -> tuple[str, bool]:
     Returns ``(effective_audience, defaulted)``; only the two HTTP endpoints
     default missing values to ``exam_only``.
     """
-    if audience is None:
+    if audience is None or isinstance(audience, Param):
         return "exam_only", True
     if audience not in _L3_AUDIENCES:
         raise HTTPException(422, "audience phải là 'exam_only' hoặc 'library'.")
