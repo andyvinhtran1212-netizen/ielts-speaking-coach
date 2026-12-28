@@ -11,6 +11,9 @@ import {
 } from '@/lib/full-test-credits';
 
 const NOTICE_ID = 'ft-credit-notice';
+// The notice can mount before api.js has loaded; the runtime boundary sends
+// this once `window.api` can be called.
+const RUNTIME_READY_EVENT = 'aver:supabase-runtime-ready';
 
 function syncStartButton(root: HTMLElement | null, blocked: boolean, describedBy: boolean) {
   const btn = root?.closest('.fulltest-start-panel')?.querySelector('#ft-start') as HTMLButtonElement | null;
@@ -63,11 +66,13 @@ export function FullTestCreditNotice() {
     const onVisible = () => {
       if (document.visibilityState === 'visible') void load();
     };
+    window.addEventListener(RUNTIME_READY_EVENT, onRefresh);
     window.addEventListener(FULL_TEST_CREDITS_REFRESH_EVENT, onRefresh);
     window.addEventListener('focus', onRefresh);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       seqRef.current += 1;
+      window.removeEventListener(RUNTIME_READY_EVENT, onRefresh);
       window.removeEventListener(FULL_TEST_CREDITS_REFRESH_EVENT, onRefresh);
       window.removeEventListener('focus', onRefresh);
       document.removeEventListener('visibilitychange', onVisible);

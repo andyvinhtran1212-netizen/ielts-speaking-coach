@@ -387,8 +387,16 @@ def test_reading_mini_without_questions_is_not_publishable(db):
         "id": "r-mini", "status": "draft", "test_type": "mini",
         "passage_count": 1, "total_questions": 0,
     }]
-    with pytest.raises(svc.ContentNotReadyError, match="1 passage và có câu hỏi"):
+    with pytest.raises(svc.ContentNotReadyError, match="1 đến 3 passages và có câu hỏi"):
         svc.set_status("reading", "r-mini", "published")
+
+
+def test_reading_mini_with_two_passages_is_publishable(db):
+    db.t["reading_tests"] = [{
+        "id": "r-two", "status": "draft", "test_type": "mini",
+        "passage_count": 2, "total_questions": 26,
+    }]
+    assert svc.set_status("reading", "r-two", "published")["status"] == "published"
 
 
 def test_incomplete_reading_has_an_actionable_publish_reason(db):
