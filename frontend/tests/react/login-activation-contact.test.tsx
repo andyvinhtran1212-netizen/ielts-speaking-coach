@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const siteInfoMock = vi.hoisted(() => ({ fn: vi.fn() }));
 vi.mock('@/lib/site-info', () => ({ getSiteInfo: siteInfoMock.fn }));
+vi.mock('@/components/ui/shell/site-operator-footer-slot', () => ({ SiteOperatorFooterSlot: () => null }));
 vi.mock('next/server', () => ({ connection: async () => {} }));
 
 import LoginPage from '@/app/(public-auth)/login/page';
