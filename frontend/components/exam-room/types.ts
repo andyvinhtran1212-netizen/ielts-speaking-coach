@@ -36,6 +36,8 @@ export type ExamRoomLayout =
   }
   | {
     kind: 'single'; body: ReactNode;
+    /** The body lays itself out in exactly the space left by the bars, edge to edge (an embedded paper, a mock test section). */
+    fill?: boolean;
     /**
      * Stays in view above the body while the body scrolls (Listening's player). It is locked
      * together with the body. Pass it for as long as the room is open: the room is then held
@@ -110,6 +112,8 @@ export interface ExamRoomShellProps {
    * shows one section at a time and draws no strip of its own (Listening).
    */
   embeddedNavigator?: boolean;
+  /** The room in this page's iframe is on screen and draws the connection strip, so this one leaves it out. */
+  connectionShownInFrame?: boolean;
   /**
    * The host page keeps its own top bar (e.g. the Listening 80-day page, 0069 FR-011):
    * no FocusShell bar, leave box or abandon button; the host owns navigation. Banners,

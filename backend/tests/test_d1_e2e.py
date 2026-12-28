@@ -131,6 +131,10 @@ class _FakeAttemptsBuilder:
     def __init__(self, rows): self._rows = rows
     def select(self, _cols): return self
     def eq(self, _col, _val): return self
+    def order(self, _col, desc=False): return self
+    def range(self, start, end):
+        self._rows = self._rows[start:end + 1]
+        return self
     def execute(self):
         class _R: pass
         r = _R(); r.data = self._rows; return r

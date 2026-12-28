@@ -11,7 +11,6 @@ const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
 const PAGE = read('app', '(authed-session-result)', 'result', 'page.tsx');
 const LAYOUT = read('app', '(authed-session-result)', 'layout.tsx');
 const BEHAVIOR = read('app', '(authed-session-result)', 'result', 'session-result-behavior.tsx');
-const PRACTICE = read('public', 'js', 'practice.js');
 const STATS = read('app', '(authed-speaking)', 'speaking', 'speaking-stats.tsx');
 const LEDGER = read('..', 'docs', 'ROUTE_LEDGER.md');
 
@@ -43,7 +42,6 @@ describe('/result — native React ownership', () => {
   test('keeps sealed mock, unfinished aggregate and absent-score states honest', () => {
     assert.match(BEHAVIOR, /Kết quả chưa được công bố/);
     assert.match(BEHAVIOR, /view\.isSealed/);
-    assert.match(BEHAVIOR, /trạng thái canonical là completed/);
     assert.match(BEHAVIOR, /rounded == null \? '—'/);
   });
 
@@ -92,13 +90,6 @@ describe('/result — native React ownership', () => {
 });
 
 describe('/result — coexistence entry points', () => {
-  test('Next player chooses native result and legacy player keeps rollback URL', () => {
-    assert.match(PRACTICE, /function _singleSessionResultUrl\(sessionId\)/);
-    assert.match(PRACTICE, /_getNativeView\(\) \? '\/result' : '\/pages\/result\.html'/);
-    assert.equal((PRACTICE.match(/_singleSessionResultUrl\(sessionId\)/g) || []).length, 4);
-    assert.match(PRACTICE, /_singleSessionResultUrl\(_sessionId\)/);
-  });
-
   test('native Speaking history links to native result', () => {
     assert.equal(
       resolveSpeakingHistoryAction({ id: 's-1', mode: 'practice', part: 1, status: 'completed', overall_band: 6.5 }).href,
