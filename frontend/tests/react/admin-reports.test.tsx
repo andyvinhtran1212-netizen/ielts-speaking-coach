@@ -58,6 +58,8 @@ beforeEach(() => {
     if (path === '/admin/overview') return overview();
     if (path.startsWith('/admin/ai-usage')) return usage;
     if (path.startsWith('/admin/analytics/foot-traffic')) return traffic();
+    // Item 434A: Chi phí AI also reads the Writing rating summary on its own.
+    if (path === '/admin/writing/grade-ratings/summary') return [];
     throw new Error(`unexpected ${path}`);
   });
   Object.assign(window, { api });
@@ -112,7 +114,7 @@ describe('AdminReports', () => {
     nav.search = 'tab=chi-phi-ai&range=7';
     render(<AdminReports />);
     await settle();
-    expect(api.getWith).toHaveBeenCalledWith('/admin/ai-usage?days=7', undefined, { signal: expect.any(AbortSignal) });
+    expect(api.getWith).toHaveBeenCalledWith('/admin/ai-usage?days=7&include_users=false', undefined, { signal: expect.any(AbortSignal) });
     expect(screen.getByText('Chi phí trong kỳ').nextElementSibling?.textContent).toBe('1,50 US$');
     expect(screen.getByText('Lượt gọi chưa có chi phí đơn vị').nextElementSibling?.textContent).toBe('2');
     expect(screen.getByRole('rowheader', { name: 'Claude' })).toBeTruthy();
@@ -187,7 +189,13 @@ describe('AdminReports', () => {
 
   it('a failed source breaks only its tab: error with Tải lại, no number, and a retry reads again', async () => {
     nav.search = 'tab=chi-phi-ai';
-    api.getWith.mockRejectedValueOnce(new Error('503'));
+    const answer = api.getWith.getMockImplementation()!;
+    let failed = false;
+    api.getWith.mockImplementation(async (path: string, ...rest: unknown[]) => {
+      if (path.startsWith('/admin/ai-usage') && !failed) { failed = true; throw new Error('503'); }
+      return answer(path, ...rest);
+    });
+    const usageReads = () => api.getWith.mock.calls.filter(([path]) => String(path).startsWith('/admin/ai-usage')).length;
     render(<AdminReports />);
     await settle();
     const alert = screen.getByRole('alert');
@@ -197,7 +205,7 @@ describe('AdminReports', () => {
     await act(async () => { fireEvent.click(within(alert).getByRole('button', { name: 'Tải lại' })); });
     await settle();
     expect(screen.getByText('Chi phí trong kỳ')).toBeTruthy();
-    expect(api.getWith).toHaveBeenCalledTimes(2);
+    expect(usageReads()).toBe(2);
   });
 
   it('a foreign shape is an error, never an empty report', async () => {
@@ -215,6 +223,15 @@ describe('AdminReports', () => {
     expect(screen.getByRole('note').textContent).toMatch(/Thiếu một phần dữ liệu/);
     expect(screen.getByText('Lượt xem trang').nextElementSibling?.textContent).toBe('≥ 50');
     expect(screen.getAllByText('không có dữ liệu').length).toBe(7);
+  });
+
+  it('Lưu lượng funnel note points to Đơn đăng ký via liveAdminHref', async () => {
+    nav.search = 'tab=luu-luong&range=30';
+    render(<AdminReports />);
+    await settle();
+    const funnel = screen.getByRole('region', { name: 'Từ trang khoá tới mở khoá' });
+    expect(funnel.textContent).toContain('chưa nối lượt xem trang khoá với đơn đăng ký. Phễu từ lúc tạo đơn xem ở Đơn đăng ký.');
+    expect(screen.getByRole('link', { name: 'Đơn đăng ký' }).getAttribute('href')).toBe('/admin/enrollments');
   });
 
   it('Chất lượng nội dung shows three "chưa có" numbers and loads nothing', async () => {

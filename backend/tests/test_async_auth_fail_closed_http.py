@@ -312,7 +312,10 @@ _NO_PERMISSIONS = acp.get_user_permissions_summary([])
 def test_permissions_active_learner_is_200_over_the_real_client(pg):
     r = _get(pg, "/api/student/permissions", "u-active")
     assert r.status_code == 200, r.text
-    assert r.json() == acp.get_user_permissions_summary(["practice_part", "practice_single"])
+    assert r.json() == {
+        **acp.get_user_permissions_summary(["practice_part", "practice_single"]),
+        "permissions_unavailable": False,
+    }
     # The gate read users once; the summary reused the request memo.
     assert pg.hits("users") == ["rows"]
     assert pg.hits("access_codes") and pg.hits("user_code_assignments")

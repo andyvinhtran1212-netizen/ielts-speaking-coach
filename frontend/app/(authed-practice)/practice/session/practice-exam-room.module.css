@@ -1,0 +1,15 @@
+/* The Speaking room around the legacy practice body. Loaded only with the room
+   chunk, so the flag-off page keeps its own look. */
+
+/* "Part 1" / "Part 2": the sheet's teal text on a teal tint is 1.93:1 on the
+   light theme. The room's ink and rule read on both themes. */
+.body :global(.ds-badge.ds-badge-teal) {
+  color: var(--av2-ink);
+  background: transparent;
+  border-color: var(--av2-ink);
+}
+
+/* The two answers of the early-stop box: both labels centred. */
+.body :global(.practice-p2-dialog__btn) {
+  justify-content: center;
+}

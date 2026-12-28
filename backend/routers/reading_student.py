@@ -44,8 +44,8 @@ from datetime import datetime, timezone
 from typing import Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Header, HTTPException, Path, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
 
 from config import settings
 from database import supabase_admin
@@ -388,22 +388,15 @@ def _hidden_passage_ids(user: dict) -> list[str]:
     return test_data_visibility.hidden_title_ids("reading_passages")
 
 
-@router.get("/vocab")
-async def list_vocab_passages(
-    difficulty: str | None = Query(default=None),
-    tag: str | None = Query(default=None),
-    search: str | None = Query(default=None, alias="q", max_length=100),
-    limit: int = Query(default=30, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
-    authorization: str | None = Header(default=None),
-):
-    """List published L1 vocab-reading passages for the browse page. Returns
-    card metadata + a derived excerpt (not the full body)."""
-    user = await _require_auth(authorization)
-
-    if difficulty is not None and difficulty not in _DIFFICULTY_VALUES:
-        raise HTTPException(422, f"difficulty must be one of {sorted(_DIFFICULTY_VALUES)}")
-
+def _list_vocab_passages_sync(
+    user: dict,
+    difficulty: str | None,
+    tag: str | None,
+    search: str | None,
+    limit: int,
+    offset: int,
+) -> dict:
+    """Read-only body of list_vocab_passages; runs in a worker thread."""
     q = (
         supabase_admin.table("reading_passages")
         .select(
@@ -418,8 +411,7 @@ async def list_vocab_passages(
         .range(offset, offset + limit - 1)
     )
     hidden_ids = _hidden_passage_ids(user)
-    cam_hidden = await asyncio.to_thread(
-        hidden_cambridge_ids,
+    cam_hidden = hidden_cambridge_ids(
         supabase_admin,
         "reading_passages",
         user["id"],
@@ -458,6 +450,27 @@ async def list_vocab_passages(
         "limit":  limit,
         "offset": offset,
     }
+
+
+@router.get("/vocab")
+async def list_vocab_passages(
+    difficulty: str | None = Query(default=None),
+    tag: str | None = Query(default=None),
+    search: str | None = Query(default=None, alias="q", max_length=100),
+    limit: int = Query(default=30, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    authorization: str | None = Header(default=None),
+):
+    """List published L1 vocab-reading passages for the browse page. Returns
+    card metadata + a derived excerpt (not the full body)."""
+    user = await _require_auth(authorization)
+
+    if difficulty is not None and difficulty not in _DIFFICULTY_VALUES:
+        raise HTTPException(422, f"difficulty must be one of {sorted(_DIFFICULTY_VALUES)}")
+
+    return await asyncio.to_thread(
+        _list_vocab_passages_sync, user, difficulty, tag, search, limit, offset
+    )
 
 
 # ── Detail ────────────────────────────────────────────────────────────
@@ -499,24 +512,16 @@ def _fetch_published_passage(slug: str, library: str, *, include_support_metadat
     return row
 
 
-async def _require_passage_cohort_if_cambridge(passage: dict, user_id: str) -> None:
+def _require_passage_cohort_if_cambridge_sync(passage: dict, user_id: str) -> None:
     cam_paper = passage.pop("_cambridge_paper", None) or passage
     if is_cambridge_paper(cam_paper):
-        await asyncio.to_thread(
-            require_active_cohort_for_cambridge, supabase_admin, cam_paper, user_id
-        )
+        require_active_cohort_for_cambridge(supabase_admin, cam_paper, user_id)
 
 
-@router.get("/vocab/{slug}", response_model=ReadingPracticeDetail)
-async def get_vocab_passage(
-    slug: str,
-    authorization: str | None = Header(default=None),
-):
-    """One published L1 passage + its glossary + light comprehension Qs with
-    the answer key STRIPPED (answer + explanation withheld until /check)."""
-    user = await _require_auth(authorization)
-    passage = _fetch_published_passage(slug, "l1_vocab")
-    await _require_passage_cohort_if_cambridge(passage, user["id"])
+def _get_published_passage_detail_sync(slug: str, library: str, user_id: str) -> dict:
+    """Shared read-only loader for L1/L2 detail routes; runs in a worker thread."""
+    passage = _fetch_published_passage(slug, library)
+    _require_passage_cohort_if_cambridge_sync(passage, user_id)
 
     q = (
         supabase_admin.table("reading_questions")
@@ -527,9 +532,25 @@ async def get_vocab_passage(
     )
     passage["questions"] = q.data or []
     # The optional stepper solution reveals the answer (its steps end in the
-    # answer); L1 has no post-check reveal path, so it must never ship pre-check.
+    # answer); L1/L2 have no post-check reveal path, so it must never ship pre-check.
     _strip_solution_from_payload(passage["questions"])
     return passage
+
+
+def _get_vocab_passage_sync(slug: str, user_id: str) -> dict:
+    """Read-only body of get_vocab_passage; runs in a worker thread."""
+    return _get_published_passage_detail_sync(slug, "l1_vocab", user_id)
+
+
+@router.get("/vocab/{slug}", response_model=ReadingPracticeDetail)
+async def get_vocab_passage(
+    slug: str,
+    authorization: str | None = Header(default=None),
+):
+    """One published L1 passage + its glossary + light comprehension Qs with
+    the answer key STRIPPED (answer + explanation withheld until /check)."""
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(_get_vocab_passage_sync, slug, user["id"])
 
 
 # ── Check (instant feedback, server-side) ─────────────────────────────
@@ -619,27 +640,15 @@ async def check_vocab_answers(
 # ── Sprint 20.3 — L2 Skill Practice ────────────────────────────────────
 
 
-@router.get("/skill")
-async def list_skill_exercises(
-    difficulty: str | None = Query(default=None),
-    skill: str | None = Query(default=None),
-    search: str | None = Query(default=None, alias="q", max_length=100),
-    limit: int = Query(default=30, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
-    authorization: str | None = Header(default=None),
-):
-    """List published L2 skill-practice exercises. The L2-specific filter is
-    `skill` (`reading_passages.skill_focus`) — the primary IELTS reading skill
-    the exercise targets, one of the D2 enum (skimming, scanning, detail,
-    main_idea, inference, vocabulary_in_context, reference_cohesion,
-    writer_view_TFNG). Returns card metadata + a derived excerpt; not the body."""
-    user = await _require_auth(authorization)
-
-    if difficulty is not None and difficulty not in _DIFFICULTY_VALUES:
-        raise HTTPException(422, f"difficulty must be one of {sorted(_DIFFICULTY_VALUES)}")
-    if skill is not None and skill not in _SKILL_TAG_VALUES:
-        raise HTTPException(422, f"skill must be one of {sorted(_SKILL_TAG_VALUES)}")
-
+def _list_skill_exercises_sync(
+    user: dict,
+    difficulty: str | None,
+    skill: str | None,
+    search: str | None,
+    limit: int,
+    offset: int,
+) -> dict:
+    """Read-only body of list_skill_exercises; runs in a worker thread."""
     q = (
         supabase_admin.table("reading_passages")
         .select(
@@ -654,8 +663,7 @@ async def list_skill_exercises(
         .range(offset, offset + limit - 1)
     )
     hidden_ids = _hidden_passage_ids(user)
-    cam_hidden = await asyncio.to_thread(
-        hidden_cambridge_ids,
+    cam_hidden = hidden_cambridge_ids(
         supabase_admin,
         "reading_passages",
         user["id"],
@@ -697,6 +705,37 @@ async def list_skill_exercises(
     }
 
 
+@router.get("/skill")
+async def list_skill_exercises(
+    difficulty: str | None = Query(default=None),
+    skill: str | None = Query(default=None),
+    search: str | None = Query(default=None, alias="q", max_length=100),
+    limit: int = Query(default=30, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    authorization: str | None = Header(default=None),
+):
+    """List published L2 skill-practice exercises. The L2-specific filter is
+    `skill` (`reading_passages.skill_focus`) — the primary IELTS reading skill
+    the exercise targets, one of the D2 enum (skimming, scanning, detail,
+    main_idea, inference, vocabulary_in_context, reference_cohesion,
+    writer_view_TFNG). Returns card metadata + a derived excerpt; not the body."""
+    user = await _require_auth(authorization)
+
+    if difficulty is not None and difficulty not in _DIFFICULTY_VALUES:
+        raise HTTPException(422, f"difficulty must be one of {sorted(_DIFFICULTY_VALUES)}")
+    if skill is not None and skill not in _SKILL_TAG_VALUES:
+        raise HTTPException(422, f"skill must be one of {sorted(_SKILL_TAG_VALUES)}")
+
+    return await asyncio.to_thread(
+        _list_skill_exercises_sync, user, difficulty, skill, search, limit, offset
+    )
+
+
+def _get_skill_exercise_sync(slug: str, user_id: str) -> dict:
+    """Read-only body of get_skill_exercise; runs in a worker thread."""
+    return _get_published_passage_detail_sync(slug, "l2_skill", user_id)
+
+
 @router.get("/skill/{slug}", response_model=ReadingPracticeDetail)
 async def get_skill_exercise(
     slug: str,
@@ -705,20 +744,7 @@ async def get_skill_exercise(
     """One published L2 exercise (passage body + skill-tagged Qs, answer
     keys stripped from the fetch — strip-keys watch-item)."""
     user = await _require_auth(authorization)
-    passage = _fetch_published_passage(slug, "l2_skill")
-    await _require_passage_cohort_if_cambridge(passage, user["id"])
-
-    q = (
-        supabase_admin.table("reading_questions")
-        .select("q_num,question_type,prompt,payload,skill_tag,sub_skill,order_num")
-        .eq("passage_id", passage["id"])
-        .order("order_num")
-        .execute()
-    )
-    passage["questions"] = q.data or []
-    # Same as L1: strip the answer-revealing stepper solution from the pre-check fetch.
-    _strip_solution_from_payload(passage["questions"])
-    return passage
+    return await asyncio.to_thread(_get_skill_exercise_sync, slug, user["id"])
 
 
 @router.post("/skill/{slug}/check", response_model=ReadingPracticeCheck)
@@ -771,10 +797,11 @@ def _check_for(slug: str, library: str, body: "_CheckRequest", user_id: str | No
 
 
 _READING_MODULES = {"academic", "general_training"}
-# Time-limit grace: how much over the limit we tolerate at submit time
-# (clock skew, network latency between countdown-zero and the POST). The
-# client's countdown is the primary UX guard; this is just a backstop.
-_SUBMIT_GRACE_SECONDS = 5 * 60
+# Re-exported under legacy names for admin_reading.py and existing tests (#433).
+from services.reading_deadline import (
+    SUBMIT_GRACE_SECONDS as _SUBMIT_GRACE_SECONDS,
+    submit_deadline_passed as _submit_deadline_passed,
+)
 _DIAGNOSTIC_ATTEMPT_LIMIT = 8
 
 
@@ -993,25 +1020,6 @@ def _stamp_diagram_image_urls(questions: list[dict]) -> None:
             q["payload"] = payload
 
 
-def _submit_deadline_passed(attempt: dict, test: dict, *, now: datetime | None = None) -> bool:
-    """True when `submit` would refuse the attempt as expired: the same
-    ``elapsed > time_limit + _SUBMIT_GRACE_SECONDS`` comparison, skipped for
-    mock-sitting attempts (the sitting's own timer governs). A missing or
-    unparseable ``started_at`` or time limit is reported as not passed; `submit`
-    itself still fails closed on those."""
-    if attempt.get("sitting_id"):
-        return False
-    try:
-        started = datetime.fromisoformat(str(attempt["started_at"]).replace("Z", "+00:00"))
-        limit_seconds = int(test["time_limit_minutes"]) * 60
-    except (KeyError, TypeError, ValueError):
-        return False
-    if started.tzinfo is None:
-        started = started.replace(tzinfo=timezone.utc)
-    elapsed = int(((now or datetime.now(timezone.utc)) - started).total_seconds())
-    return elapsed > limit_seconds + _SUBMIT_GRACE_SECONDS
-
-
 def _fetch_in_progress_payload(
     user_id: str | None,
     test_id: str,
@@ -1103,36 +1111,20 @@ def _fetch_in_progress_payload(
     }
 
 
-@router.get("/test")
-async def list_reading_tests(
-    module: str | None = Query(default=None),
-    test_type: str | None = Query(default=None),
-    limit: int = Query(default=30, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
-    authorization: str | None = Header(default=None),
-):
-    """List published L3 tests for the browse page. Returns card-shaped metadata
-    only — passage bodies + questions live behind GET .../{test_id}.
-
-    test_type segregates the FULL-test and MINI-test libraries (Reading mini
-    test), reading the real ``test_type`` column (mig 158 — NOT NULL, CHECK
-    full|mini; legacy NULL-metadata rows were backfilled to 'full'):
-      - "mini" → ONLY mini tests.
-      - "full" or omitted (default) → ONLY full tests.
-    A mini is just a full test the admin flagged at import; the rest of the
-    pipeline (passages/questions/grader) is identical."""
-    user = await _require_auth(authorization)
-    if module is not None and module not in _READING_MODULES:
-        raise HTTPException(422, f"module must be one of {sorted(_READING_MODULES)}")
-    if test_type is not None and test_type not in ("mini", "full"):
-        raise HTTPException(422, "test_type must be 'mini' or 'full'")
+def _list_reading_tests_sync(
+    user: dict,
+    module: str | None,
+    test_type: str | None,
+    limit: int,
+    offset: int,
+) -> dict:
+    """Read-only body of list_reading_tests; runs in a worker thread."""
     hidden_ids = (
         test_data_visibility.hidden_title_ids("reading_public_practice_catalog")
         if test_data_visibility.hide_for(email=user.get("email"), user_id=user.get("id"))
         else []
     )
-    cam_hidden = await asyncio.to_thread(
-        hidden_cambridge_ids,
+    cam_hidden = hidden_cambridge_ids(
         supabase_admin,
         "reading_public_practice_catalog",
         user["id"],
@@ -1172,6 +1164,34 @@ async def list_reading_tests(
     }
 
 
+@router.get("/test")
+async def list_reading_tests(
+    module: str | None = Query(default=None),
+    test_type: str | None = Query(default=None),
+    limit: int = Query(default=30, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    authorization: str | None = Header(default=None),
+):
+    """List published L3 tests for the browse page. Returns card-shaped metadata
+    only — passage bodies + questions live behind GET .../{test_id}.
+
+    test_type segregates the FULL-test and MINI-test libraries (Reading mini
+    test), reading the real ``test_type`` column (mig 158 — NOT NULL, CHECK
+    full|mini; legacy NULL-metadata rows were backfilled to 'full'):
+      - "mini" → ONLY mini tests.
+      - "full" or omitted (default) → ONLY full tests.
+    A mini is just a full test the admin flagged at import; the rest of the
+    pipeline (passages/questions/grader) is identical."""
+    user = await _require_auth(authorization)
+    if module is not None and module not in _READING_MODULES:
+        raise HTTPException(422, f"module must be one of {sorted(_READING_MODULES)}")
+    if test_type is not None and test_type not in ("mini", "full"):
+        raise HTTPException(422, "test_type must be 'mini' or 'full'")
+    return await asyncio.to_thread(
+        _list_reading_tests_sync, user, module, test_type, limit, offset
+    )
+
+
 @router.get("/test/{test_id}")
 async def get_reading_test(
     test_id: str,
@@ -1188,7 +1208,9 @@ async def get_reading_test(
     three parts. The exam UI scrolls between them; the backend doesn't
     enforce a per-part lock here — that's a UX call in 20.6."""
     user = await _require_auth(authorization)
-    return _build_reading_test_detail(test_id, x_reading_password, user["id"])
+    return await asyncio.to_thread(
+        _build_reading_test_detail, test_id, x_reading_password, user["id"]
+    )
 
 
 @router.get("/test/{test_id}/boot")
@@ -1224,6 +1246,13 @@ def _boot_reading_test_sync(test_id: str, x_reading_password: str | None, user_i
     return {"test": test, "in_progress": in_progress}
 
 
+def _unlock_reading_test_sync(test_id: str, password: str | None) -> dict:
+    """Read-only body of unlock_reading_test; runs in a worker thread."""
+    test = _fetch_published_test(test_id)
+    _require_test_unlocked(test, password)
+    return {"ok": True}
+
+
 @router.post("/test/{test_id}/unlock")
 async def unlock_reading_test(
     test_id: str,
@@ -1235,9 +1264,9 @@ async def unlock_reading_test(
     the boot/fetch/start calls); wrong/absent password → 403. Unlocked tests
     return ok:true immediately."""
     await _require_auth(authorization)
-    test = _fetch_published_test(test_id)
-    _require_test_unlocked(test, (body or {}).get("password"))
-    return {"ok": True}
+    return await asyncio.to_thread(
+        _unlock_reading_test_sync, test_id, (body or {}).get("password")
+    )
 
 
 # ── reading-access-tracking Part B — anonymous share-link access ──────
@@ -1573,20 +1602,13 @@ def _fetch_attempt_or_404(attempt_id: str, user_id: str) -> dict:
     return row
 
 
-@router.post("/test/attempts/{attempt_id}/renderer-affinity")
-async def claim_reading_attempt_renderer_affinity(
+def _claim_reading_attempt_renderer_affinity_sync(
     attempt_id: UUID,
-    body: _ReadingAttemptRendererAffinityRequest,
-    authorization: str | None = Header(default=None),
-    x_reading_anon: str | None = Header(default=None, alias="X-Reading-Anon"),
-):
-    """Claim a stable Reading player on first boot; never move it later.
-
-    Both account-owned and anonymous share attempts use the same canonical
-    column. Ownership is checked before the RPC for precise HTTP errors and is
-    repeated inside the atomic UPDATE so a claim can never cross owners.
-    """
-    user = await _optional_auth(authorization)
+    renderer_affinity: str,
+    user: Optional[dict],
+    x_reading_anon: str | None,
+) -> dict:
+    """Sync body of claim_reading_attempt_renderer_affinity; runs in a worker thread."""
     owned_attempt = _fetch_attempt_owned(str(attempt_id), user, x_reading_anon)
     require_resume_active(owned_attempt)
     owner_user_id = owned_attempt.get("user_id")
@@ -1597,14 +1619,14 @@ async def claim_reading_attempt_renderer_affinity(
                 "p_attempt_id": str(attempt_id),
                 "p_user_id": owner_user_id,
                 "p_anon_id": x_reading_anon if owner_user_id is None else None,
-                "p_renderer_affinity": body.renderer_affinity,
+                "p_renderer_affinity": renderer_affinity,
             },
         ).execute()
     except Exception as exc:
         logger.error(
             "[reading-renderer-affinity] claim failed attempt=%s renderer=%s: %s",
             attempt_id,
-            body.renderer_affinity,
+            renderer_affinity,
             exc,
         )
         if is_active_player_expired_error(exc):
@@ -1621,6 +1643,29 @@ async def claim_reading_attempt_renderer_affinity(
     if affinity not in {"legacy", "next"}:
         raise HTTPException(500, "Attempt chưa có renderer hợp lệ")
     return {"attempt_id": str(attempt_id), "renderer_affinity": affinity}
+
+
+@router.post("/test/attempts/{attempt_id}/renderer-affinity")
+async def claim_reading_attempt_renderer_affinity(
+    attempt_id: UUID,
+    body: _ReadingAttemptRendererAffinityRequest,
+    authorization: str | None = Header(default=None),
+    x_reading_anon: str | None = Header(default=None, alias="X-Reading-Anon"),
+):
+    """Claim a stable Reading player on first boot; never move it later.
+
+    Both account-owned and anonymous share attempts use the same canonical
+    column. Ownership is checked before the RPC for precise HTTP errors and is
+    repeated inside the atomic UPDATE so a claim can never cross owners.
+    """
+    user = await _optional_auth(authorization)
+    return await asyncio.to_thread(
+        _claim_reading_attempt_renderer_affinity_sync,
+        attempt_id,
+        body.renderer_affinity,
+        user,
+        x_reading_anon,
+    )
 
 
 class _SubmitAnswerItem(BaseModel):
@@ -1667,6 +1712,67 @@ _REIMPORT_IN_PROGRESS_DETAIL = (
     "Các đáp án đã đồng bộ trước đó vẫn được giữ nguyên; "
     "nếu bạn vừa sửa đáp án chưa kịp lưu, hãy giữ nguyên trang và nộp lại sau ít phút."
 )
+
+
+def _reading_answer_key_for_attempt(attempt: dict) -> list[dict]:
+    """The answer key the final submit grades with (and recheck reuses).
+
+    A frozen mock snapshot wins; otherwise the test's current question rows
+    with scoring overrides applied — the path that produced
+    ``grading_details``. Sync: call from a worker thread.
+    """
+    from services import mock_correction_service
+    from services import reading_test_grader as grader
+    from services.mock_paper_policy import frozen_answer_key
+    answer_key = frozen_answer_key(supabase_admin, "reading", attempt)
+    if answer_key is not None:
+        return answer_key
+
+    test_uuid = attempt["test_id"]
+    # Pull every passage's reading_questions for this test, stamp each row
+    # with its passage's passage_order so the grader's by_part rollup works.
+    passages_res = (
+        supabase_admin.table("reading_passages")
+        .select("id,passage_order")
+        .eq("test_id", test_uuid)
+        .eq("library", "l3_test")
+        .execute()
+    )
+    passages = passages_res.data or []
+    if not passages:
+        raise HTTPException(500, "Test bundle thiếu passage rows.")
+    passage_order_by_id = {p["id"]: p.get("passage_order") for p in passages}
+
+    q_res = (
+        supabase_admin.table("reading_questions")
+        .select("q_num,question_type,prompt,payload,answer,skill_tag,explanation,passage_id")
+        .in_("passage_id", list(passage_order_by_id.keys()))
+        .execute()
+    )
+    q_rows = q_res.data or []
+
+    def _fail_reimport_503(reason: str) -> None:
+        logger.warning("submit: test %s %s — returning 503", test_uuid, reason)
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": _REIMPORT_IN_PROGRESS_CODE,
+                "message": _REIMPORT_IN_PROGRESS_DETAIL,
+            },
+        )
+
+    passage_ids_with_questions = {
+        row.get("passage_id") for row in q_rows if row.get("passage_id") is not None
+    }
+    if any(pid not in passage_ids_with_questions for pid in passage_order_by_id):
+        _fail_reimport_503("has l3_test passage(s) with 0 questions during submit")
+    answer_key = grader.collect_answer_key(q_rows, passage_order_by_id)
+    answer_key = mock_correction_service.apply_scoring_overrides(
+        "reading", test_uuid, answer_key
+    )
+    if not answer_key:
+        _fail_reimport_503("yielded empty answer_key during submit")
+    return answer_key
 
 
 def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
@@ -1754,52 +1860,7 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
         raise HTTPException(422, "Time limit exceeded — attempt expired.")
 
     from services import mock_correction_service
-    from services.mock_paper_policy import frozen_answer_key
-    answer_key = frozen_answer_key(supabase_admin, "reading", attempt)
-    if answer_key is None:
-        # Pull every passage's reading_questions for this test, stamp each row
-        # with its passage's passage_order so the grader's by_part rollup works.
-        passages_res = (
-            supabase_admin.table("reading_passages")
-            .select("id,passage_order")
-            .eq("test_id", test_uuid)
-            .eq("library", "l3_test")
-            .execute()
-        )
-        passages = passages_res.data or []
-        if not passages:
-            raise HTTPException(500, "Test bundle thiếu passage rows.")
-        passage_order_by_id = {p["id"]: p.get("passage_order") for p in passages}
-
-        q_res = (
-            supabase_admin.table("reading_questions")
-            .select("q_num,question_type,prompt,payload,answer,skill_tag,explanation,passage_id")
-            .in_("passage_id", list(passage_order_by_id.keys()))
-            .execute()
-        )
-        q_rows = q_res.data or []
-        def _fail_reimport_503(reason: str) -> None:
-            logger.warning("submit: test %s %s — returning 503", test_uuid, reason)
-            raise HTTPException(
-                status_code=503,
-                detail={
-                    "error_code": _REIMPORT_IN_PROGRESS_CODE,
-                    "message": _REIMPORT_IN_PROGRESS_DETAIL,
-                },
-            )
-
-        passage_ids_with_questions = {
-            row.get("passage_id") for row in q_rows if row.get("passage_id") is not None
-        }
-        if any(pid not in passage_ids_with_questions for pid in passage_order_by_id):
-            _fail_reimport_503("has l3_test passage(s) with 0 questions during submit")
-        answer_key = grader.collect_answer_key(q_rows, passage_order_by_id)
-        from services import mock_correction_service
-        answer_key = mock_correction_service.apply_scoring_overrides(
-            "reading", test_uuid, answer_key
-        )
-        if not answer_key:
-            _fail_reimport_503("yielded empty answer_key during submit")
+    answer_key = _reading_answer_key_for_attempt(attempt)
 
     # Sprint 20.9 D3 — gather authoritative answers from reading_attempt_answers
     # (where PATCH /answers has been atomically upserting per (attempt, q_num)
@@ -2110,6 +2171,90 @@ def _assemble_reading_review(
         "context_source": context_reference(snapshot),
     }
 
+def _require_reading_review_open(attempt: dict, *, is_admin: bool) -> None:
+    """When a fetched attempt's answers may be shown. Ownership is the caller's job.
+
+    409 not submitted → 403 sealed mock → 409 confidence capture pending; an
+    admin skips the last two. The review and the recheck share this gate.
+    """
+    if attempt.get("status") != "submitted":
+        raise HTTPException(409, "Chưa có chữa bài — attempt chưa submit.")
+
+    # Sealed 4-skill mock: the review reveals the answer key + rich solution, so
+    # it stays 403 until an admin releases the sitting. Server-side gate — the
+    # during-test fetch already strips the key; this is the other leak path.
+    sitting_id = attempt.get("sitting_id")
+    if sitting_id and not is_admin:
+        from services import mock_exam_service
+        if mock_exam_service.is_sealed(sitting_id):
+            raise HTTPException(
+                403, "Kết quả đang chờ giám khảo duyệt — chưa thể xem chữa bài.")
+
+    if not is_admin:
+        from services import mock_correction_service
+        capture = mock_correction_service.capture_required_envelope(
+            "reading", attempt, attempt.get("grading_details") or []
+        )
+        if capture:
+            raise HTTPException(
+                409, mock_correction_service.capture_required_detail(capture),
+                headers={"Cache-Control": "private, no-store"},
+            )
+
+
+def _review_reading_test_attempt_sync(
+    attempt_id: str,
+    user: Optional[dict],
+    is_admin: bool,
+    x_reading_anon: str | None,
+) -> dict:
+    """Read-only body of review_reading_test_attempt; runs in a worker thread.
+
+    Order invariant: ownership/admin lookup -> submitted check (409) -> sealed
+    4-skill mock gate (403) -> confidence-required gate (409) -> assemble review
+    -> attach caller's flagged question numbers.
+    """
+    if is_admin:
+        res = supabase_admin.table("reading_test_attempts").select("*").eq(
+            "id", attempt_id,
+        ).limit(1).execute()
+        if not res.data:
+            raise HTTPException(404, "Attempt not found")
+        attempt = res.data[0]
+    else:
+        attempt = _fetch_attempt_owned(attempt_id, user, x_reading_anon)
+    _require_reading_review_open(attempt, is_admin=is_admin)
+
+    review = _assemble_reading_review(
+        attempt,
+        attempt_id,
+        check_self_practice=not is_admin,
+        viewer_user_id=user["id"] if user else None,
+        enforce_cambridge_gate=not is_admin,
+    )
+    # LEARNERCORE-0063 FR-109: the questions the caller already flagged here
+    # (a share-link taker by its anon_id capability token).
+    from services.review_notes import my_flagged_q_nums
+    anon_id = None if user else ((x_reading_anon or "").strip() or None)
+    review["my_flagged_q_nums"] = my_flagged_q_nums(
+        supabase_admin,
+        attempt_id=attempt_id,
+        user_id=user["id"] if user else None,
+        anon_id=anon_id,
+    )
+    # READING-REVIEW-RETRY-FIRST-1 (D-751): offer "Thử lại câu sai trước" only
+    # where the recheck route would answer this caller. The gate above already
+    # passed for a learner; an admin bypassed it, so ask again without the bypass.
+    retry_allowed = bool(user and attempt.get("user_id") and attempt["user_id"] == user.get("id"))
+    if retry_allowed and is_admin:
+        try:
+            _require_reading_review_open(attempt, is_admin=False)
+        except HTTPException:
+            retry_allowed = False
+    review["retry_allowed"] = retry_allowed
+    return review
+
+
 @router.get("/test/attempts/{attempt_id}/review")
 async def review_reading_test_attempt(
     attempt_id: UUID,
@@ -2139,54 +2284,96 @@ async def review_reading_test_attempt(
     of a DIFFERENT sitting)."""
     user = await _optional_auth(authorization)
     is_admin = await _is_admin(authorization)
-    attempt_id = str(attempt_id)
-    if is_admin:
-        res = supabase_admin.table("reading_test_attempts").select("*").eq(
-            "id", attempt_id,
-        ).limit(1).execute()
-        if not res.data:
-            raise HTTPException(404, "Attempt not found")
-        attempt = res.data[0]
-    else:
-        attempt = _fetch_attempt_owned(attempt_id, user, x_reading_anon)
-    if attempt.get("status") != "submitted":
-        raise HTTPException(409, "Chưa có chữa bài — attempt chưa submit.")
-
-    # Sealed 4-skill mock: the review reveals the answer key + rich solution, so
-    # it stays 403 until an admin releases the sitting. Server-side gate — the
-    # during-test fetch already strips the key; this is the other leak path.
-    sitting_id = attempt.get("sitting_id")
-    if sitting_id and not is_admin:
-        from services import mock_exam_service
-        if mock_exam_service.is_sealed(sitting_id):
-            raise HTTPException(
-                403, "Kết quả đang chờ giám khảo duyệt — chưa thể xem chữa bài.")
-
-    if not is_admin:
-        from services import mock_correction_service
-        if mock_correction_service.capture_required_envelope(
-            "reading", attempt, attempt.get("grading_details") or []
-        ):
-            raise HTTPException(
-                409, "Hãy hoàn tất confidence trước khi xem đáp án và chữa bài."
-            )
-
-    review = await asyncio.to_thread(
-        _assemble_reading_review,
-        attempt,
-        attempt_id,
-        check_self_practice=not is_admin,
-        viewer_user_id=user["id"] if user else None,
-        enforce_cambridge_gate=not is_admin,
+    return await asyncio.to_thread(
+        _review_reading_test_attempt_sync, str(attempt_id), user, is_admin, x_reading_anon
     )
-    # LEARNERCORE-0063 FR-109: the questions the caller already flagged here
-    # (a share-link taker by its anon_id capability token).
-    from services.review_notes import my_flagged_q_nums
-    anon_id = None if user else ((x_reading_anon or "").strip() or None)
-    review["my_flagged_q_nums"] = await asyncio.to_thread(
-        my_flagged_q_nums, supabase_admin, attempt_id=attempt_id,
-        user_id=user["id"] if user else None, anon_id=anon_id)
-    return review
+
+
+# READING-REVIEW-RETRY-FIRST-1 (D-751): question kinds a learner may re-try on
+# the review page. Allow-list: typed gap-fills / short answers, TRUE-FALSE,
+# YES-NO and one-answer multiple choice. Matching and mcq_multi are 422, and so
+# is a "choose TWO/THREE" set stored as several mcq_single rows.
+_RECHECK_KINDS = frozenset({
+    "sentence_completion", "summary_completion", "notes_completion",
+    "table_completion", "form_completion", "flow_chart_completion",
+    "diagram_label_completion", "short_answer",
+    "true_false_not_given", "yes_no_not_given", "mcq_single",
+})
+
+
+class ReadingRecheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Long enough for an unlabelled option, which is sent as its full text.
+    user_answer: str = Field(max_length=2000)
+
+
+class ReadingRecheckResponse(BaseModel):
+    q_num: int
+    correct: bool
+
+
+def _recheck_reading_answer(attempt_id: str, user_id: str, q_num: int, user_answer: str) -> dict:
+    """Sync: mark one re-tried answer with the submit's key and rules. Writes nothing."""
+    from services import reading_test_grader as grader
+    from services.mock_response_policy import ResponsePolicyError
+
+    res = (supabase_admin.table("reading_test_attempts")
+           .select("*").eq("id", attempt_id).limit(1).execute())
+    if not res.data:
+        raise HTTPException(404, "Attempt not found")
+    attempt = res.data[0]
+    # Signed-in owner only: a share-link attempt has no user_id, and its
+    # anon_id token is not accepted here.
+    if not attempt.get("user_id") or attempt["user_id"] != user_id:
+        raise HTTPException(403, "Attempt belongs to another user")
+    _require_reading_review_open(attempt, is_admin=False)
+
+    # Grouping is read off the full key: one row alone never looks grouped.
+    row = next((ak for ak in _reading_answer_key_for_attempt(attempt)
+                if ak.get("q_num") == q_num), None)
+    if row is None:
+        raise HTTPException(404, "Question not found")
+    stored = next((g for g in (attempt.get("grading_details") or [])
+                   if isinstance(g, dict) and g.get("q_num") == q_num), None)
+    if (row.get("question_type") not in _RECHECK_KINDS or row.get("group_key")
+            or stored is None or stored.get("group")):
+        raise HTTPException(422, "Câu này không thử lại được.")
+    try:
+        marked = grader.grade_attempt(
+            [{"q_num": q_num, "user_answer": user_answer}], [row])["per_question"][0]
+    except ResponsePolicyError as exc:
+        raise HTTPException(422, "Câu này không thử lại được.") from exc
+    # The page shows the answer stored at submit. If the key was edited since,
+    # a mark on the new key could contradict it (or the score), so refuse.
+    if (marked["expected"] != stored.get("expected")
+            or ("alternatives" in stored
+                and (stored["alternatives"] or []) != marked["alternatives"])):
+        raise HTTPException(422, "Đáp án câu này đã đổi sau khi bạn nộp bài.")
+    return {"q_num": q_num, "correct": bool(marked["correct"])}
+
+
+@router.post(
+    "/test/attempts/{attempt_id}/questions/{q_num}/recheck",
+    response_model=ReadingRecheckResponse,
+)
+async def recheck_reading_review_answer(
+    attempt_id: UUID,
+    body: ReadingRecheckRequest,
+    response: Response,
+    q_num: int = Path(ge=1, le=200),
+    authorization: str | None = Header(default=None),
+):
+    """READING-REVIEW-RETRY-FIRST-1: re-mark one answer on the review page.
+
+    Read-only — the attempt, its score and grading_details never change. Same
+    gate as the review but for the signed-in owner only: no admin bypass, no
+    share-link token. 422 when the kind cannot be re-tried or its key changed
+    after submit. Returns only ``{q_num, correct}``.
+    """
+    response.headers["Cache-Control"] = "private, no-store"
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(
+        _recheck_reading_answer, str(attempt_id), user["id"], q_num, body.user_answer)
 
 
 # ── EXAMREAD-0067 FR-012 — abandon a self-selected attempt ────────────
@@ -2307,6 +2494,19 @@ async def abandon_reading_test_attempt(
 # ── Sprint 20.6 — resilience: in-progress lookup + auto-save PATCH ────
 
 
+def _get_in_progress_reading_attempt_sync(
+    test_id: str,
+    user_id: str,
+    class_item: str | None,
+    sitting_id: UUID | None,
+) -> dict:
+    """Read-only body of get_in_progress_reading_attempt; runs in a worker thread."""
+    test = _fetch_published_test(test_id)
+    return _fetch_in_progress_payload(
+        user_id, test_id, test, raise_on_missing=True, class_item=class_item, sitting_id=sitting_id
+    )
+
+
 @router.get("/test/{test_id}/attempts/in-progress")
 async def get_in_progress_reading_attempt(
     test_id: str,
@@ -2322,9 +2522,8 @@ async def get_in_progress_reading_attempt(
     start fresh. The Q7 invariant (≤1 active attempt per user+test) makes
     this lookup unambiguous."""
     user = await _require_auth(authorization)
-    test = _fetch_published_test(test_id)
-    return _fetch_in_progress_payload(
-        user["id"], test_id, test, raise_on_missing=True, class_item=class_item, sitting_id=sitting_id
+    return await asyncio.to_thread(
+        _get_in_progress_reading_attempt_sync, test_id, user["id"], class_item, sitting_id
     )
 
 

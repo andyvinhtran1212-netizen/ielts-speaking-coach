@@ -30,6 +30,7 @@ import google.generativeai as genai
 
 from config import settings
 from services import ai_usage_logger
+from services.rate_limit import PaidAIQuotaRefused, enforce_ai_kill_switch
 
 logger = logging.getLogger(__name__)
 
@@ -210,6 +211,12 @@ def _enrich_single_chunk(
         f"Enrich these {len(words)} headwords:\n\n"
         + "\n".join(f"- {w}" for w in words)
     )
+
+    # Our own error, so the chunks already paid for are still returned and saved.
+    try:
+        enforce_ai_kill_switch("vocab_enrichment")
+    except PaidAIQuotaRefused as e:
+        raise VocabEnrichmentError("AI is paused (AI_KILL_SWITCH)") from e
 
     chosen_model = model_name or _DEFAULT_MODEL
     chosen_prompt = system_prompt or _SYSTEM_PROMPT

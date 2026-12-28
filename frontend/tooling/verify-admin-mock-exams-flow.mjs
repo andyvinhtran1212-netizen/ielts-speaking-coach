@@ -28,11 +28,10 @@ let exams = [
 const pickerRows = {
   reading: [{ id: 'read-1', title: 'Reading paper', test_id: 'READ-PAPER', is_public: true }],
   listening: [{ id: 'lis-1', title: 'Listening paper', test_id: 'LISTEN-PAPER', is_public: true }],
-  'writing-task1': [{ id: 'w1', title: 'Chart', task_type: 'task1_academic' }],
-  'writing-task2': [{ id: 'w2', title: 'Essay', task_type: 'task2' }],
+  writing: [{ id: 'w1', title: 'Chart', task_type: 'task1_academic' }, { id: 'w2', title: 'Essay', task_type: 'task2' }],
 };
 for (const kind of Object.keys(pickerRows)) {
-  pickerRows[kind].push(...Array.from({ length: 230 }, (_, index) => ({ id: `${kind}-deep-${index + 1}`, title: `${kind} deep item ${index + 1}`, test_id: `${kind.toUpperCase()}-${index + 1}`, task_type: kind.replace('writing-', '') })));
+  pickerRows[kind].push(...Array.from({ length: 230 }, (_, index) => ({ id: `${kind}-deep-${index + 1}`, title: `${kind} deep item ${index + 1}`, test_id: `${kind.toUpperCase()}-${index + 1}`, task_type: kind === 'writing' ? 'task2' : undefined })));
 }
 
 const check = (name, ok, detail = '') => { results.push({ name, ok, detail }); console.log(`  ${ok ? '✓' : '✗'} ${name}${detail ? ` — ${detail}` : ''}`); };
@@ -166,11 +165,11 @@ const listeningPicker = page.locator('.mex-picker-field').filter({ has: page.get
 await listeningPicker.getByLabel('Listening · tìm toàn bộ kho').fill('LISTENING-220');
 await listeningPicker.getByText('1–1 / 1').waitFor();
 await listeningPicker.locator('select').selectOption('listening-deep-220');
-const writingPicker = page.locator('.mex-picker-field').filter({ has: page.getByLabel('Writing Task 2 · tìm toàn bộ kho') });
-await writingPicker.getByLabel('Writing Task 2 · tìm toàn bộ kho').fill('writing-task2 deep item 220');
+const writingPicker = page.locator('.mex-picker-field').filter({ has: page.getByLabel('Bài Writing 2 · tìm toàn bộ kho') });
+await writingPicker.getByLabel('Bài Writing 2 · tìm toàn bộ kho').fill('writing deep item 220');
 await writingPicker.getByText('1–1 / 1').waitFor();
-await writingPicker.locator('select').selectOption('writing-task2-deep-220');
-check('Listening và Writing ngoài giới hạn cũ tìm và chọn được', await listeningPicker.locator('select').inputValue() === 'listening-deep-220' && await writingPicker.locator('select').inputValue() === 'writing-task2-deep-220');
+await writingPicker.locator('select').selectOption('writing-deep-220');
+check('Listening và Writing ngoài giới hạn cũ tìm và chọn được', await listeningPicker.locator('select').inputValue() === 'listening-deep-220' && await writingPicker.locator('select').inputValue() === 'writing-deep-220');
 await readingPicker.getByLabel('Reading · tìm toàn bộ kho').fill('không có đề');
 await readingPicker.getByText('Không có nội dung phù hợp.').waitFor();
 check('đề đã chọn không biến mất khi tìm kiếm không có kết quả', await readingPicker.locator('select').inputValue() === 'reading-deep-220');
@@ -193,7 +192,7 @@ await listeningPicker.getByLabel('Listening · tìm toàn bộ kho').fill('');
 await listeningPicker.getByText('1–25 / 231').waitFor();
 await listeningPicker.locator('select').selectOption('lis-1');
 await page.getByRole('button', { name: 'Lưu đề nháp' }).click();
-await page.getByText('Đã tạo đề nháp từ dữ liệu backend.').waitFor();
+await page.getByText('Đã tạo đề nháp từ dữ liệu hệ thống.').waitFor();
 await page.getByRole('button', { name: 'Tạo đề mới' }).click();
 const createRequest = requests.find((item) => item.method === 'POST' && item.path === '/admin/mock-exams');
 check('create retake gửi cohort null và reconcile bằng GET', createRequest?.body?.exam_mode === 'retake' && createRequest?.body?.cohort_id === null && requests.filter((item) => item.method === 'GET' && item.path === '/admin/mock-exams').length >= 2);

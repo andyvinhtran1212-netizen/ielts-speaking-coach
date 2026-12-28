@@ -2,6 +2,8 @@
 //
 import type { Metadata } from 'next';
 
+import { VocabToolsSwitch } from '@/components/learner/vocabulary/vocab-tools-switch';
+
 import { FlashcardsBehavior } from './flashcards-behavior';
 
 export const metadata: Metadata = {
@@ -12,11 +14,11 @@ export const metadata: Metadata = {
 
 export default function FlashcardsPage() {
   return (
-    <>
+    <VocabToolsSwitch page="flashcards">
       {/* Chrome chung. Layout chỉ NẠP script; phần tử phải do từng trang dựng. */}
       {/* @ts-ignore */}
       <aver-chrome active="vocabulary" />
       <FlashcardsBehavior />
-    </>
+    </VocabToolsSwitch>
   );
 }

@@ -59,7 +59,7 @@ describe('Grammar 404 served-HTML checks', () => {
     const failures = assessNotFoundHtml(ROUTE, 404, fixture('error-shell.html'));
     for (const expected of [
       /served HTML is not the __next_error__ shell$/,
-      /served HTML has a <title>$/,
+      /served HTML <title> contains "Không tìm thấy trang"$/,
       /served HTML links a stylesheet \(0\)$/,
       /tokens\.css linked exactly once \(0\)$/,
       /the Vietnamese 404 card is in the server HTML$/,
@@ -84,6 +84,16 @@ describe('Grammar 404 served-HTML checks', () => {
 
   test('a soft 404 (HTTP 200) fails the status check', () => {
     assert.deepEqual(assessNotFoundHtml(ROUTE, 200, fixture('ssr-404.html')), [`${ROUTE}: HTTP 404 (got 200)`]);
+  });
+
+  test('a generic site title without "Không tìm thấy trang" fails the title check (#149)', () => {
+    const html = fixture('ssr-404.html').replace(
+      '<title>Không tìm thấy trang · Aver Learning</title>',
+      '<title>Aver Learning</title>',
+    );
+    assert.deepEqual(assessNotFoundHtml(ROUTE, 404, html), [
+      `${ROUTE}: served HTML <title> contains "Không tìm thấy trang"`,
+    ]);
   });
 });
 
