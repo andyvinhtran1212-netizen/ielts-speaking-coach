@@ -114,6 +114,8 @@ beforeEach(() => {
         learner_v2_enabled: learnerV2, flags: { learner_v2: learnerV2 },
       };
     }
+    // Item 691: the bar's own read, counted apart from what the page asks for.
+    if (path === '/api/me/credits/summary') return { status: 'not_metered', remaining: null };
     reads.push(path);
     const value = replies[path.split('?')[0]];
     if (value instanceof Error) throw value;

@@ -86,6 +86,7 @@ export function ReviewV2Shell({ children }: { children: ReactNode }) {
   return (
     <ReviewV2Frame
       key={user.id}
+      accountId={user.id}
       learner={learner}
       isAdmin={wire.role === 'admin'}
       isInstructor={wire.role === 'instructor' || wire.role === 'admin'}
