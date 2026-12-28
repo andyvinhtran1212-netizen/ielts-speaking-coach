@@ -334,7 +334,7 @@ it('study: a typed answer is checked once, shows the key, then moves on with foc
   expect(await screen.findByText('Chưa đúng.')).toBeTruthy();
   expect(posts).toEqual([{ path: '/api/vocabulary-sets/sessions/l/answers', body: { client_id: expect.any(String), index: 1, answer: 'enroll', rating: null } }]);
   const next = button('Câu tiếp theo');
-  expect(document.activeElement).toBe(next);
+  await waitFor(() => expect(document.activeElement).toBe(next));
   fireEvent.click(next);
   const box3 = await screen.findByRole('textbox', { name: /ôn tập/ });
   await waitFor(() => expect(document.activeElement).toBe(box3));
@@ -395,4 +395,31 @@ it('study: a test is sent once with every answer, then shows the score, the wron
   await waitFor(() => expect(router.push).toHaveBeenCalledWith('/vocabulary/study/again'));
   expect(posts[2]).toEqual(posts[1]);
   expect(posts[2].body).toMatchObject({ mode: 'learn', card_ids: ['c2', 'c3'] });
+});
+
+const MARKED = { ...CARDS[1], example: 'Many **enrol** in a **night class**.' };
+
+it('set: an example shows its bold words, not the marks', async () => {
+  replies['/api/vocabulary-sets/s1'] = { ...SET, cards: [CARDS[0], MARKED] };
+  await open('/vocabulary/sets/s1');
+  expect((await screen.findByText('night class')).tagName).toBe('STRONG');
+  expect(document.body.textContent).toContain('Many enrol in a night class.');
+  expect(document.body.textContent).not.toContain('**');
+});
+
+it('study: the turned card and the missed-word list show bold words, not the marks', async () => {
+  const items = [{ card_id: 'c2', prompt: 'ghi danh', card: MARKED }];
+  replies['/api/vocabulary-sets/sessions/f'] = session('f', 'flashcards', { items });
+  const card = await open('/vocabulary/study/f');
+  fireEvent.click(await screen.findByRole('button', { name: 'Lật thẻ xem nghĩa' }));
+  expect(screen.getByText('night class').tagName).toBe('STRONG');
+  expect(document.body.textContent).not.toContain('**');
+  card.unmount();
+  replies['/api/vocabulary-sets/sessions/f'] = session('f', 'flashcards', {
+    items, completed: true, answers: [{ index: 0, answer: '', expected: 'enrol', correct: null, rating: 'again' }],
+  });
+  await open('/vocabulary/study/f');
+  await screen.findByRole('heading', { name: 'Thẻ chưa nhớ' });
+  expect(screen.getByText('night class').tagName).toBe('STRONG');
+  expect(document.body.textContent).not.toContain('**');
 });

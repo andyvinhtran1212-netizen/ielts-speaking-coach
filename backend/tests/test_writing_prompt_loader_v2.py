@@ -44,7 +44,7 @@ def test_v1_loader_still_works():
 def test_v1_prompt_version_identifies_source_grounding():
     """New v1 grades identify the grounding guard; historical v1.0 stays intact."""
     loader = WritingPromptLoader(version="v1")
-    assert loader.PROMPT_VERSION == "v1.1"
+    assert loader.PROMPT_VERSION == "v1.2"
 
 
 # ── v2 — feature pins ────────────────────────────────────────────────
@@ -147,7 +147,7 @@ def test_v2_form_of_address_substitution():
 def test_v2_prompt_version_identifies_source_grounding():
     """Distinguish grounded grades from historical v2.1 feedback."""
     loader = WritingPromptLoader(version="v2")
-    assert loader.PROMPT_VERSION == "v2.3"
+    assert loader.PROMPT_VERSION == "v2.4"
 
 
 def test_v2_l1_calibration_pins_mistake_floor():

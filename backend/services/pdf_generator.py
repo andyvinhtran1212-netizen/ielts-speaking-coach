@@ -13,7 +13,6 @@ import json
 import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
 from io import BytesIO
 from xml.sax.saxutils import escape as _esc
 
@@ -37,6 +36,7 @@ from database import supabase_admin
 from services.question_visibility import redact_questions, should_reveal
 from services.band_rounding import ielts_round
 from services.speaking_topic_label import topic_label
+from services.study_day import vn_day, vn_today
 from services.pronunciation_sampling import PRON_NOT_SAMPLED_FEEDBACK
 from services.phoneme_ref import (
     PHONEME_REF,
@@ -336,7 +336,7 @@ def _load_session_pdf_inputs_sync(session_id: str) -> dict:
         "responses_by_qid": responses_by_qid,
         "strengths":        list(dict.fromkeys(s for s in all_strengths    if s))[:3],
         "improvements":     list(dict.fromkeys(s for s in all_improvements if s))[:3],
-        "gen_date":         datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+        "gen_date":         vn_today().strftime("%d/%m/%Y"),
     }
 
 
@@ -851,11 +851,8 @@ def _parse_feedback(raw) -> dict | None:
 
 
 def _fmt_date(dt_str: str | None) -> str:
-    """Format an ISO timestamp string to 'D Mon YYYY', e.g. '6 Apr 2026'."""
+    """Format an ISO timestamp as its Vietnam calendar day, e.g. '06/04/2026'."""
     if not dt_str:
         return "—"
-    try:
-        dt = datetime.fromisoformat(dt_str.replace("Z", "+00:00"))
-        return dt.strftime("%d %b %Y").lstrip("0")
-    except ValueError:
-        return dt_str[:10]
+    day = vn_day(dt_str)
+    return day.strftime("%d/%m/%Y") if day is not None else dt_str[:10]

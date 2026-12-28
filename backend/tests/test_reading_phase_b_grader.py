@@ -1,4 +1,4 @@
-"""Sprint 20.14b — Phase B grader + AVR-READ-002 seed validation.
+"""Sprint 20.14b — Phase B grader + all-types sample validation.
 
 The Phase B unlock adds 7 reading question types to the importer
 whitelist (mcq_multi, matching_information, matching_features,
@@ -12,12 +12,10 @@ scoring per IELTS marking-guide convention).
 This file pins:
   * mcq_multi set-equality (exact match wins, missing or extra picks fail)
   * matching_* letter matching reuses existing path (regression check)
-  * AVR-READ-002 seed parses + validates [] + builds clean
+  * all-types sample parses + validates [] + builds clean
 """
 
 from __future__ import annotations
-
-from pathlib import Path
 
 from services.content_import_service import (
     READING_QUESTION_TYPES_PHASE1,
@@ -26,9 +24,7 @@ from services.content_import_service import (
     validate_reading_test,
 )
 from services.reading_test_grader import collect_answer_key, grade_attempt
-
-
-_CONTENT_DIR = Path(__file__).parent.parent / "content" / "reading"
+from tests.reading_samples import l3_all_types_test
 
 
 # ── Whitelist additions ───────────────────────────────────────────────
@@ -327,29 +323,29 @@ def test_diagram_label_completion_text_match():
     assert grade_attempt([{"q_num": 1, "user_answer": "supermarket"}], ak)["per_question"][0]["correct"]
 
 
-# ── AVR-READ-002 seed: parse + validate + build ──────────────────────
+# ── all-types sample: parse + validate + build ──────────────────────
 
 
-def test_avr_read_002_seed_parses():
-    md = (_CONTENT_DIR / "l3-academic-reading-test-2.md").read_text(encoding="utf-8")
+def test_all_types_sample_parses():
+    md = l3_all_types_test()
     parsed = parse_reading_test(md)
-    assert parsed.test_id == "AVR-READ-002"
+    assert parsed.test_id == "SAMPLE-READ-002"
     assert parsed.total_questions == 40
     assert len(parsed.passages) == 3
 
 
-def test_avr_read_002_seed_validates_clean():
-    md = (_CONTENT_DIR / "l3-academic-reading-test-2.md").read_text(encoding="utf-8")
+def test_all_types_sample_validates_clean():
+    md = l3_all_types_test()
     parsed = parse_reading_test(md)
     errs = validate_reading_test(parsed)
     assert errs == [], f"unexpected validation errors: {errs}"
 
 
-def test_avr_read_002_seed_builds_payload_rows():
-    md = (_CONTENT_DIR / "l3-academic-reading-test-2.md").read_text(encoding="utf-8")
+def test_all_types_sample_builds_payload_rows():
+    md = l3_all_types_test()
     parsed = parse_reading_test(md)
     out = build_reading_test_payloads(parsed)
-    assert out["test_row"]["test_id"] == "AVR-READ-002"
+    assert out["test_row"]["test_id"] == "SAMPLE-READ-002"
     # All 7 Phase B types should appear in the built questions.
     seen_types: set[str] = set()
     for _slug, qs in out["passage_questions"]:
@@ -358,17 +354,17 @@ def test_avr_read_002_seed_builds_payload_rows():
     for required in ("mcq_multi", "matching_information", "matching_features",
                      "matching_sentence_endings", "summary_completion",
                      "flow_chart_completion", "diagram_label_completion"):
-        assert required in seen_types, f"AVR-READ-002 missing type {required}"
+        assert required in seen_types, f"SAMPLE-READ-002 missing type {required}"
 
 
-def test_avr_read_002_mcq_multi_grades_correctly_end_to_end():
-    """End-to-end: parse seed → build payloads → fashion a fake graded
+def test_all_types_sample_mcq_multi_grades_correctly_end_to_end():
+    """End-to-end: parse sample → build payloads → fashion a fake graded
     attempt where the user picks the right TWO labels on Q4 → mcq_multi
     branch in grade_attempt scores it correct."""
-    md = (_CONTENT_DIR / "l3-academic-reading-test-2.md").read_text(encoding="utf-8")
+    md = l3_all_types_test()
     parsed = parse_reading_test(md)
     out = build_reading_test_payloads(parsed)
-    # Q4 (Passage 1) is the first mcq_multi in the seed; answer key ["B","C"].
+    # Q4 (Passage 1) is the first mcq_multi in the sample; answer key ["B","C"].
     answer_key = []
     for _slug, qs in out["passage_questions"]:
         for q in qs:

@@ -9,6 +9,7 @@ import { MockExamRunner } from '@/app/(authed-mock-exam)/mock-exam/mock-exam-run
 import { ReadingExamSession } from '@/app/(authed-reading-player)/reading/exam/session/reading-exam-session';
 
 const nav = vi.hoisted(() => ({ query: 'sitting=sit-1' }));
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-font-test' }));
 vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(nav.query),
 }));
