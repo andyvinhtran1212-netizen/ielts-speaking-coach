@@ -16,23 +16,12 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { BAND_SOURCE, bandCaption, draftBandOf, initialBandDraft, normalizeReviewDetail } from '../lib/admin-mock-reviews-model.mjs';
+import { BAND_SOURCE, bandCaption, draftBandOf, formatWritingText, initialBandDraft, normalizeReviewDetail } from '../lib/admin-mock-reviews-model.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const TSX = readFileSync(join(__dirname, '..', 'app', '(authed-admin)', '(mock-reviews)', 'admin', 'mock-reviews', 'admin-mock-reviews.tsx'), 'utf8');
 
-function grab(re, what) {
-  const m = TSX.match(re);
-  assert.ok(m, `${what} not found — sentinel is stale`);
-  return m[0];
-}
-
-// writingText is a pure string builder; strip its two type annotations and run it.
-const writingText = new Function([
-  grab(/function fmtBand\(value[^)]*\) \{[^\n]*\}/, 'fmtBand()').replace(/\(value[^)]*\)/, '(value)'),
-  grab(/function writingText\(row[^)]*\) \{[\s\S]*?\n\}/, 'writingText()').replace(/\(row[^)]*\)/, '(row)'),
-  'return writingText;',
-].join('\n'))();
+const writingText = formatWritingText;
 
 const detailWith = ({ draft = {}, final = {}, required = ['listening', 'reading', 'writing'], blankable = [] } = {}) => normalizeReviewDetail({
   required_skills: required,

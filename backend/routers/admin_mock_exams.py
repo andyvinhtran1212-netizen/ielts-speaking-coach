@@ -236,6 +236,9 @@ class AdminExamPickerRow(BaseModel):
     title: str
     test_id: str | None = None
     task_type: str | None = None
+    test_type: str | None = None
+    passage_count: int | None = None
+    total_questions: int | None = None
     is_public: bool | None = None
     part: int | None = None
     active_question_count: int | None = None
@@ -430,7 +433,7 @@ async def available_reading_tests(authorization: str | None = Header(default=Non
 @router.get("/picker", response_model=AdminExamPickerPage)
 async def exam_picker_page(
     kind: Literal[
-        "reading", "listening", "writing-task1", "writing-task2",
+        "reading", "listening", "writing", "writing-task1", "writing-task2",
         "speaking-part1", "speaking-part2", "speaking-part3",
     ],
     q: str = Query(default="", max_length=100),
@@ -504,6 +507,8 @@ async def update_exam(
             message=str(e),
             context="mock_exam_update_speaking_library",
         ) from e
+    except svc.ExamContentNotSealedError as e:
+        raise HTTPException(503, detail={"error_code": "exam_content_not_prepared", "message": str(e)})
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -727,6 +732,8 @@ async def schedule_exam(exam_id: str, authorization: str | None = Header(default
         return await _assignment_write(exam_id, audience_svc.schedule, exam_id, admin["id"])
     except audience_svc.AudienceError as e:
         raise _audience_error(e)
+    except svc.ExamContentNotSealedError as e:
+        raise HTTPException(503, detail={"error_code": "exam_content_not_prepared", "message": str(e)})
     except ValueError as e:
         raise HTTPException(422, {"code": "not_ready", "message": str(e), "missing": ["paper_not_ready"]})
 
@@ -764,7 +771,7 @@ async def roster(exam_id: str, authorization: str | None = Header(default=None))
     per-skill preliminary snapshot (L/R correct count, Writing word counts,
     Speaking session count) + claim status. Replaces the flat review queue."""
     await require_admin(authorization)
-    return {"roster": await asyncio.to_thread(wf.roster, exam_id)}
+    return await asyncio.to_thread(wf.roster_response, exam_id)
 
 
 @router.get("/{exam_id}/assignments")
@@ -839,6 +846,7 @@ async def bulk_grade_writing(
         queued: list[str] = []
         skipped: list[str] = []
         short: list[str] = []
+        failed: list[str] = []
         retest_skipped: list[str] = []
         for sitting_id in body.sitting_ids:
             sitting = svc.get_sitting(sitting_id)
@@ -863,11 +871,13 @@ async def bulk_grade_writing(
                 queued.append(essay_id)
             short.extend(res["short"])
             skipped.extend(res["skipped"])
+            failed.extend(res.get("failed") or [])
 
         return {
             "queued":         queued,
             "skipped":        skipped,
             "short":          short,
+            "failed":         failed,
             "retest_skipped": retest_skipped,
             "grading_tier":   body.grading_tier,
         }, jobs

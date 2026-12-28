@@ -1276,7 +1276,8 @@
 
   // `keepRedirect`: callers that cannot show the room's sign-in box (the full
   // test completes its parts after it has already moved to the result page)
-  // keep the old 401 → /login bounce.
+  // keep the old 401 → /login bounce. Outside the room a 401 goes to the
+  // page's own sign-in dialog (PUBLICSITE-0059 FR-018) and replies null.
   async function _completeSpeakingSession(sessionId, keepRedirect) {
     var nativeSubmission = _getNativeSubmission();
     if (nativeSubmission && typeof nativeSubmission.complete === 'function') {
@@ -1955,8 +1956,8 @@
         var retryMessage = explicitStop
           ? err.message
           : (err && err.code === 'ambiguous_commit'
-               ? 'Chưa thể xác nhận bản ghi đã được lưu. Bản ghi vẫn còn trên máy này; hãy bấm “' + retryLabel + '” để kiểm tra và thử lại.'
-               : 'Máy chủ chưa nhận bản ghi này. Bản ghi vẫn còn trên máy này; hãy bấm “' + retryLabel + '” để thử lại.');
+               ? 'Chưa thể xác nhận bản ghi đã được lưu. Bản ghi chỉ còn ở trang này, đừng tải lại hay đóng trang; hãy bấm “' + retryLabel + '” để kiểm tra và thử lại.'
+               : 'Máy chủ chưa nhận bản ghi này. Bản ghi chỉ còn ở trang này, đừng tải lại hay đóng trang; hãy bấm “' + retryLabel + '” để thử lại.');
         if (err && (err.code === 'credits_exhausted' || err.code === 'no_entitlement')) {
           _handlePersistFailure({ message: retryMessage, skipRetryHint: true });
         } else if (err && (
@@ -5839,38 +5840,100 @@
     }
   }
 
-  async function retryResumeCompletion() {
-    if (!_roomResumeCompletionPending || _roomReadOnly() || !_playerActive) return;
+  // Mục 1030: a session leaves for /result only once the server has closed it;
+  // the result page reads it on arrival, so leaving earlier showed "chưa hoàn
+  // tất" and no band. The last answer of a test_part, a reopened session,
+  // "Hoàn thành" in practice (mục 1167) and the retry button all come through here.
+  var PART_COMPLETION_WAIT_MS = 20000;
+  var PART_COMPLETION_RESEND_MS = 2000;
+  var _partCompletionRun = 0;
+  var _partCompletionWaiting = false;
+  var _partCompletionLeft = false;
+
+  // Resolves when the learner should see the result page, rejects when the
+  // same request can still succeed later (network, 5xx, 408, 429, 401).
+  async function _sendPartCompletion(sessionId, isCurrent, run) {
+    for (var resent = false; ; resent = true) {
+      try {
+        var reply = await _completeSpeakingSession(sessionId);
+        if (reply && reply.status === 'completed' && (reply.session_id || reply.id) === sessionId) return;
+        throw new Error('Completion unconfirmed');
+      } catch (err) {
+        var status = Number(err && err.status) || 0;
+        // 404, 409, 410: asking again changes nothing.
+        if (status === 404 || status === 409 || status === 410) return;
+        if (status !== 422) throw err;
+        // 422 is also what a failed read of the bands looks like: ask once more.
+        if (resent) return;
+        await new Promise(function (resolve) {
+          _startManagedTimeout('part-completion-resend-' + run, resolve, PART_COMPLETION_RESEND_MS);
+        });
+        if (!isCurrent()) return;
+      }
+    }
+  }
+
+  async function _confirmPartCompletion(sessionId, message) {
+    if (_partCompletionWaiting || _roomReadOnly() || !_playerActive) return;
     var generation = _playerGeneration;
-    var sessionId = _sessionId;
+    var isCurrent = function () {
+      return _playerActive && generation === _playerGeneration && sessionId === _sessionId && !_partCompletionLeft;
+    };
+    _partCompletionWaiting = true;
     _roomResumeCompletionPending = false;
     _updateNativeView('frame', { retryResumeCompletionVisible: false });
-    _setLoadingMessage('Đang xác nhận hoàn tất bài Speaking…');
+    _setLoadingMessage(message);
     showState('loading');
-    try {
-      var reply = await _roomAwaitCompletion(_completeSpeakingSession(sessionId));
-      if (!reply || reply.status !== 'completed' || (reply.session_id || reply.id) !== sessionId) {
-        throw new Error('Completion unconfirmed');
+
+    var timer = null;
+    var late = new Promise(function (resolve, reject) {
+      timer = _startManagedTimeout('part-completion-wait', function () {
+        reject(new Error('Completion timed out'));
+      }, PART_COMPLETION_WAIT_MS);
+    });
+    // An answer that arrives after the wait still opens the result page, and
+    // the room keeps the write right here until the request really ends.
+    var opened = _roomAwaitCompletion(_sendPartCompletion(sessionId, isCurrent, ++_partCompletionRun)).then(function () {
+      if (!isCurrent()) return;
+      if (_roomReadOnly()) {
+        _roomResumeCompletionPending = true;
+        return;
       }
+      _partCompletionLeft = true;
+      // Back from the result can restore this page as it was left, waiting: open it afresh.
+      _listenManaged('part-completion-restored', window, 'pageshow', function (event) {
+        if (event.persisted) window.location.reload();
+      });
+      _navigateTo(_singleSessionResultUrl(sessionId));
+    });
+    try {
+      await Promise.race([opened, late]);
     } catch (err) {
-      if (!_playerActive || generation !== _playerGeneration) return;
+      if (!isCurrent()) return;
       _roomResumeCompletionPending = true;
       _updateNativeView('frame', { retryResumeCompletionVisible: true });
       showError('Máy chủ chưa xác nhận hoàn tất bài Speaking. Các câu trả lời đã được lưu.');
       _roomExpired(err);
-      return;
+    } finally {
+      if (generation === _playerGeneration) {
+        _clearManagedEffect('part-completion-wait', timer, 'timeout');
+        _partCompletionWaiting = false;
+      }
     }
-    if (!_playerActive || generation !== _playerGeneration) return;
-    if (_roomReadOnly()) {
-      _roomResumeCompletionPending = true;
-      return;
-    }
-    _navigateTo(_singleSessionResultUrl(sessionId));
+  }
+
+  function retryResumeCompletion() {
+    if (!_roomResumeCompletionPending) return Promise.resolve();
+    return _confirmPartCompletion(_sessionId, 'Đang xác nhận hoàn tất bài Speaking…');
   }
 
   function _finishTestAndShowResults() {
     if (_roomReadOnly()) return;
     _releaseRecorderResources();
+    if (_testMode === 'test_part' && _sessionId) {
+      _confirmPartCompletion(_sessionId, 'Đang tổng hợp kết quả…');
+      return;
+    }
     // Complete ALL part sessions best-effort (fire and forget).
     var toComplete = _ftAllSessionIds.length > 0 ? _ftAllSessionIds : [_sessionId];
     toComplete.forEach(function (sid) {
@@ -5888,11 +5951,8 @@
       return;
     }
 
-    // test_part — redirect to the canonical result page so the post-session
-    // summary matches what the user sees from "Lịch sử sessions" (single
-    // source of truth).  Day 2 dogfood reported that the inline summary and
-    // the dashboard-history view diverged enough to be confusing; both now
-    // route through result.html?id=<session_id>.
+    // The canonical result page, so the post-session summary matches what the
+    // user sees from "Lịch sử sessions" (single source of truth).
     if (_sessionId) {
       _navigateTo(_singleSessionResultUrl(_sessionId));
       return;
@@ -7273,15 +7333,10 @@
 
   async function finishSession() {
     if (_roomReadOnly()) return;
-    var generation = _playerGeneration;
-    var sessionId = _sessionId;
     if (_recSubState === 'recording') {
       _showRecError('Hãy nhấn "Dừng ghi âm" trước khi hoàn thành phiên.');
       return;
     }
-    var btn = $('btn-finish');
-    var btnLabel = btn ? btn.textContent : '';
-    if (btn) { btn.disabled = true; btn.textContent = 'Đang lưu...'; }
 
     // Clean up timers and TTS
     if (_p2PrepTimerId)  {
@@ -7306,22 +7361,7 @@
     _feedbackAudioUrl = null;
     _feedbackAudioIsBlob = false;
 
-    try {
-      await _roomAwaitCompletion(_completeSpeakingSession(sessionId));
-    } catch (err) {
-      if (!_playerActive || generation !== _playerGeneration) return;
-      console.warn('[practice] session complete failed:', err.message);
-      // FR-010: signed out in the room: stay and ask, instead of a result page
-      // the learner can no longer open.
-      if (_roomExpired(err)) {
-        // Signed in again on another tab, the learner can press it once more.
-        if (btn) { btn.disabled = false; btn.textContent = btnLabel; }
-        return;
-      }
-    }
-
-    if (!_playerActive || generation !== _playerGeneration || sessionId !== _sessionId) return;
-    _navigateTo(_singleSessionResultUrl(sessionId));
+    await _confirmPartCompletion(_sessionId, 'Đang tổng hợp kết quả…');
   }
 
   function destroy() {
@@ -7531,6 +7571,8 @@
     var generation = ++_playerGeneration;
     _playerActive = true;
     _roomResumeCompletionPending = false;
+    _partCompletionWaiting = false;
+    _partCompletionLeft = false;
     _sittingId = null;
     _ftAllSessionIds = [];
     _ftServerParts = null;
@@ -7899,7 +7941,7 @@
         var url = _createManagedObjectUrl(urlKey, blob);
         var a = document.createElement('a');
         a.href = url;
-        a.download = 'IELTS_Report_Part' + (i + 1) + '_' + new Date().toISOString().slice(0, 10) + '.pdf';
+        a.download = 'IELTS_Report_Part' + (i + 1) + '_' + new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10) + '.pdf';
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);

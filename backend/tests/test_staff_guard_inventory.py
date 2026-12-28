@@ -321,10 +321,26 @@ def test_every_staff_route_awaits_its_guard_before_any_other_call():
 
 # ── 3. Every route is classified ─────────────────────────────────────────────
 
+def _called_names_with_thread_helpers(fn) -> set[str]:
+    names = _called_names(fn)
+    mod_funcs = _module_functions(fn.__module__)
+    for node in ast.walk(_fn_ast(fn)):
+        if (
+            isinstance(node, ast.Call)
+            and _call_name(node) in ("to_thread", "run_in_threadpool")
+            and node.args
+            and isinstance(node.args[0], ast.Name)
+            and node.args[0].id in mod_funcs
+        ):
+            helper_ast = mod_funcs[node.args[0].id]
+            names |= {_call_name(n) for n in ast.walk(helper_ast) if isinstance(n, ast.Call)}
+    return names
+
+
 def test_admin_checks_outside_staff_paths_are_the_known_soft_checks():
     found = {
         (m, p) for m, p, r in ROUTES
-        if not is_staff_path(p) and _called_names(r.endpoint) & ADMIN_CHECK_NAMES
+        if not is_staff_path(p) and _called_names_with_thread_helpers(r.endpoint) & ADMIN_CHECK_NAMES
     }
     assert found == set(SOFT_ADMIN_ROUTES), (
         "admin checks outside /admin, /api/admin and /instructor changed. Review "
@@ -334,7 +350,8 @@ def test_admin_checks_outside_staff_paths_are_the_known_soft_checks():
     )
 
 
-def test_soft_checks_go_through_the_staff_guard():
+@pytest.mark.asyncio
+async def test_soft_checks_go_through_the_staff_guard(monkeypatch):
     # The soft helpers call require_admin (inherit the rule) and the quota
     # bypass calls holds_admin_privilege; none reads users.role itself.
     for module_name in ("routers.health", "routers.listening", "routers.reading_student"):
@@ -350,9 +367,62 @@ def test_soft_checks_go_through_the_staff_guard():
         assert guard_name in {
             _call_name(n) for n in ast.walk(fn) if isinstance(n, ast.Call)
         }, module_name
-    create_session = next(r for m, p, r in ROUTES if (m, p) == ("POST", "/sessions")).endpoint
-    src = inspect.getsource(create_session)
-    assert "holds_admin_privilege" in src and '.select("role")' not in src
+
+    # Behavioral check on POST /sessions (TESTPOLICY-0057): quota bypass follows
+    # staff_guard.holds_admin_privilege, not a raw users.role lookup.
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from routers import sessions as sessions_router
+
+    def _fake_db():
+        class _Rpc:
+            def execute(self):
+                return SimpleNamespace(data=[{
+                    "id": "sess-staff-guard",
+                    "user_id": "u-guard",
+                    "mode": "practice_single",
+                    "part": 1,
+                    "topic": "Work",
+                    "started_at": "2026-12-23T00:00:00+00:00",
+                    "status": "in_progress",
+                }])
+        return SimpleNamespace(rpc=lambda *_a, **_kw: _Rpc())
+
+    monkeypatch.setattr(sessions_router, "supabase_admin", _fake_db())
+    monkeypatch.setattr(
+        sessions_router, "get_supabase_user",
+        AsyncMock(return_value={"id": "u-guard", "email": "u@example.test"}),
+    )
+    monkeypatch.setattr(sessions_router, "_require_active", lambda _uid: None)
+    monkeypatch.setattr(sessions_router, "_require_permission", lambda _uid, _mode: None)
+    monkeypatch.setattr(sessions_router, "_resolve_full_test_attempt_id", lambda _uid, _b: None)
+    monkeypatch.setattr(sessions_router, "_find_replayable_full_test_part", lambda *_a: None)
+    monkeypatch.setattr(sessions_router, "ablock_new_work_unless_resuming", AsyncMock(return_value=None))
+    monkeypatch.setattr(sessions_router, "admit_start", lambda **_k: None)
+    monkeypatch.setattr(sessions_router, "bind_owned_attempt", lambda *_a, **_kw: None)
+    monkeypatch.setattr(sessions_router.settings, "CORE_ATTEMPT_EVIDENCE_ENABLED", False)
+    monkeypatch.setattr(sessions_router.settings, "SPEAKING_CREATION_RECEIPT_ENABLED", False)
+    monkeypatch.setattr(
+        sessions_router, "get_user_session_quota",
+        lambda _uid: {"unlimited": False, "used": 5, "limit": 5},
+    )
+
+    body = sessions_router.CreateSessionBody(mode="practice", part=1, topic="Work")
+
+    monkeypatch.setattr(
+        sessions_router.staff_guard, "holds_admin_privilege",
+        lambda *_a, **_kw: True,
+    )
+    admin_res = await sessions_router.create_session(body, authorization="Bearer fake")
+    assert admin_res["session_id"] == "sess-staff-guard"
+
+    monkeypatch.setattr(
+        sessions_router.staff_guard, "holds_admin_privilege",
+        lambda *_a, **_kw: False,
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        await sessions_router.create_session(body, authorization="Bearer fake")
+    assert exc_info.value.status_code == 429
 
 
 # ── 4. Step-up routes (Amendment 1, FR-020) ──────────────────────────────────
