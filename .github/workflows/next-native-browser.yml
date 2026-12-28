@@ -1447,6 +1447,10 @@ jobs:
 
       # `/admin/foot-traffic` is read-only analytics. Fixture pins inclusive
       # date filters, exact route, partial/unavailable truth and responsive UI.
+      - name: Kiểm luồng Admin Foot Traffic native
+        if: env.RUN_BROWSER == 'true'
+        run: node tooling/verify-admin-foot-traffic-flow.mjs "http://localhost:$TEST_PORT"
+
       # `/admin/feedback` has a canonical status mutation. The fixture proves
       # URL filtering, hostile-content escaping, degraded states and GET
       # readback after each PATCH without touching production data.
