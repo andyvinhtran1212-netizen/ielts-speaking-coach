@@ -17,6 +17,7 @@ import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getBrowserJson } from '@/lib/browser-api';
 import { SKILL_HUB_HREFS } from '@/lib/skill-hub-model.mjs';
 import { normalizeTodayResume, resumeKindCopy, type TodayResume } from '@/lib/today-v2-model.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import styles from './practice-hub.module.css';
@@ -42,7 +43,7 @@ function ResumeBlock({ phase, owned, onRetry }: {
       <section className={styles.block} aria-label="Làm tiếp">
         <h2 className={styles.blockTitle}>Làm tiếp</h2>
         <Notice kind="warning" title="Chưa tải được bài đang làm" live="status"
-          action={<Button variant="secondary" size="sm" onClick={onRetry}>Thử lại</Button>} />
+          action={<Button variant="secondary" onClick={onRetry}>Thử lại</Button>} />
       </section>
     );
   }
@@ -61,7 +62,7 @@ function ResumeBlock({ phase, owned, onRetry }: {
                 {item.progress ? ` · ${item.progress.done} trên ${item.progress.total} phần` : ''}
               </span>
             </div>
-            <Button href={item.href} variant="secondary" size="sm">Làm tiếp</Button>
+            <Button href={item.href} variant="secondary">Làm tiếp</Button>
           </li>
         ))}
       </ul>
@@ -87,7 +88,7 @@ export function PracticeHubPage({ accountId }: { accountId: string }) {
     if (stale()) return;
     if (!ok) { setPhase({ kind: 'error' }); return; }
     try {
-      const raw = await getBrowserJson('/api/student/today', new URLSearchParams({ view: 'resume' }), controller.signal);
+      const raw = await withDeadline(getBrowserJson('/api/student/today', new URLSearchParams({ view: 'resume' }), controller.signal));
       if (stale()) return;
       const resume = normalizeTodayResume(raw);
       if (!resume) { setPhase({ kind: 'error' }); return; }

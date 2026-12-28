@@ -7,9 +7,12 @@ import { anonymousReadingScope, createCoreOperationTransport, coreOperationHeade
 import { createDraftQueue, saveDraftRevision } from '../lib/writing-draft-queue.mjs';
 import { clearLearnerTabDraftAccount, invalidateLearnerTabDraftOwner } from '../lib/learner-tab-drafts.mjs';
 import { setAuthMeAccount } from '../lib/auth/auth-me-single-flight.mjs';
+import { keepSnapshotsOf } from '../lib/learner-snapshot.ts';
 import { clearForeignLocalCopies } from '../lib/exam-room/local-copy.mjs';
 import { clearForeignLearnerV2Hints, clearLearnerV2Hints } from '../lib/auth/learner-v2-hint.mjs';
 import { clearUnsentGrammarAnswers } from '../lib/grammar-lesson-unsent.mjs';
+import { clearGrammarDrafts } from '../lib/auth/sign-out-state.mjs';
+import { startErrorMessage } from '../lib/class-start-error.mjs';
 
 const HEADER = 'X-Core-Operation-ID';
 const files = {
@@ -203,11 +206,11 @@ test('actual Writing submit forwards its existing receipt unchanged across lost 
   try {
     const submit = actualHandler('writing', 'submitFromModal', {
       $: id => id === 'modal-essay-textarea' ? { value: 'Unsaved new editor text' } : null,
-      countWords: () => 300, showSubmissionNotice() {}, coreOperationHeaders, writingDraftQueue: createDraftQueue(),
+      hideSpellPanel() {}, showSubmissionNotice() {}, coreOperationHeaders, writingDraftQueue: createDraftQueue(),
       clearLocalDraft() {}, settleSubmittedLocalDraft() {}, draftStorage: () => null,
       reconcileSubmission: async () => null, statusCode: () => 0, isDefinitiveSubmitRejection: () => false,
       closeModal: () => { closed++; ms.assignmentId = null; }, loadAssignments: async () => {}, loadEssays: async () => {},
-      window: { WritingSubmitReceipt: { begin: () => receipt, normalizeAck: () => ({ isFlagged: false }), remove: () => { removed++; } },
+      window: { WritingSubmitReceipt: { read: () => receipt, begin: () => receipt, normalizeAck: () => ({ isFlagged: false }), remove: () => { removed++; } },
         api: { postWith: async (...args) => {
           calls.push(args); if (calls.length === 1) throw Error('lost reply'); return { accepted: true };
         } } },
@@ -222,7 +225,8 @@ test('actual Writing submit forwards its existing receipt unchanged across lost 
   } finally { globalThis.window = previous; }
 });
 
-for (const file of ['reading', 'listening']) {
+// The Listening start is checked through the page: tests/react/listening-new-attempt-guarded.test.tsx.
+for (const file of ['reading']) {
   test(`actual ${file} start preserves path/body/access headers and retries the unacknowledged intent`, async () => {
     const h = harness(), calls = [];
     let expiredError = null;
@@ -230,6 +234,7 @@ for (const file of ['reading', 'listening']) {
       resumeAvailable: false, setPhase() {}, setError() {}, setExpiredError: value => { expiredError = value; }, stopSampleCheck() {}, coreOperationRequest: h.request,
       queryWithClassItem: (path, item) => `${path}?class_item=${item}`,
       withQuery: (path, entries) => path + '?' + new URLSearchParams(entries),
+      startErrorMessage,
       READING_RENDERER_AFFINITY_PROTOCOL: { renderer_affinity_protocol: 'claim-v1' },
       passwordHeaders: () => ({ 'X-Reading-Password': 'test-only-password' }),
       window: { api: { postWith: async (...args) => { calls.push(args); throw Error('lost reply'); } } },
@@ -267,8 +272,9 @@ test('actual AuthProvider transitions clear account hints without erasing capabi
     inactiveOpenRef: { current: null }, setInactiveOpenAccount() {}, // FR-092 state (G07-T26)
     // EXAMROOM-0066 FR-035 (R162): the exam-room copy sweep runs on window.localStorage, absent here.
     lastSignedInAccountRef: { current: null }, clearForeignLocalCopies,
-    clearForeignLearnerV2Hints, clearLearnerV2Hints,
+    clearForeignLearnerV2Hints, clearLearnerV2Hints, keepSnapshotsOf,
     clearUnsentGrammarAnswers, // no window here: it clears nothing (tests/react/auth-grammar-lesson-unsent.test.tsx)
+    clearGrammarDrafts, // the same
     clearLearnerTabDraftAccount: account => clearLearnerTabDraftAccount(account, browser),
     invalidateLearnerTabDraftOwner: () => invalidateLearnerTabDraftOwner(browser),
     setUser() {}, setStatus: value => states.push(value) });

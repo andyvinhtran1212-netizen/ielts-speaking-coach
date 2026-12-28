@@ -66,6 +66,14 @@ def me(monkeypatch):
             return fn(*a)
         return inner
 
+    # ``days_left`` counts Vietnam calendar days: hold the route's clock at NOW, or a
+    # run that starts before midnight and ends after it reads one day less.
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW.astimezone(tz)
+
+    monkeypatch.setattr(me_access, "datetime", Clock)
     monkeypatch.setattr(me_access, "get_supabase_user", AsyncMock(side_effect=user))
     monkeypatch.setattr(ent, "list_access", guard(lambda uid: state["items"]))
     monkeypatch.setattr(ent, "fetch_open_orders", lambda uid: state["orders"])

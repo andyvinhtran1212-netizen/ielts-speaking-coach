@@ -45,7 +45,8 @@
   /* Last resort when even the title and buttons do not fit: the frame scrolls. */
   overflow-y: auto;
 }
-.body { min-height: 0; overflow-y: auto; }
+/* `break-word`, not `anywhere`: tables in the body keep their column widths. */
+.body { min-height: 0; overflow-y: auto; overflow-wrap: break-word; }
 .drawer {
   width: 420px;
   max-width: 100%;
@@ -59,6 +60,7 @@
 .head { display: flex; align-items: flex-start; gap: var(--av2-space-5, 10px); }
 .titleBlock { flex: 1; min-width: 0; }
 .title {
+  overflow-wrap: break-word;
   margin: 0 0 var(--av2-space-2, 4px);
   font: var(--av2-fw-strong, 600) var(--av2-fs-20, 20px) / var(--av2-lh-tight, 1.15) var(--av2-font-serif, Georgia, serif);
 }
@@ -93,6 +95,10 @@
 .warning .eyebrow { color: var(--av2-mark, CanvasText); }
 
 @media (max-width: 767px) {
-  /* Phone: the medium modal and the drawer take the whole screen (sheet note). */
+  /* Phone: the medium modal and the drawer take the whole screen (sheet note). The size sits on the <dialog>:
+     left to itself it is only as wide as its content, and 100% of that is no wider. */
+  .dialogDrawer, .dialog:has(> .md) { width: 100%; max-width: 100%; height: 100%; max-height: 100%; margin: 0; }
   .md, .drawer { width: 100%; }
+  .dialog > .md { height: 100%; max-height: 100%; border-width: 0; border-radius: 0; }
+  .dialog > .md > .body { flex: 1; }
 }
