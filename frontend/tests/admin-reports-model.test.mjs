@@ -94,7 +94,8 @@ describe('Hoạt động học viên', () => {
 
   it('lists learners per class, and drops the table when the class list failed', () => {
     const out = activityReport(overview(), 30);
-    assert.deepEqual(out.tables[1].rows, [['Lớp Tue–Thu 19:30', 14], ['Chưa vào lớp', 6]]);
+    assert.deepEqual(out.tables[1].rows, [['Lớp Tue–Thu 19:30', 14], ['Lớp chưa đặt tên', 6]]);
+    assert.equal(out.tables[1].caption, 'Một học viên học hai lớp được tính ở cả hai, nên tổng có thể lớn hơn số học viên.');
     const failed = activityReport(overview({ partial_failures: ['cohorts'] }), 30);
     assert.equal(failed.tables.length, 1);
     assert.match(failed.cohortsReason, /không đọc được/);

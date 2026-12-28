@@ -29,6 +29,7 @@ export type EnrollOrder = {
   cancelReason: 'learner' | 'admin' | null;
   cancelNote: string | null;
   cancelledAt: string | null;
+  entitlementStartsAt?: string | null;
   entitlementExpiresAt: string | null;
   creditsGranted: number | null;
   transfer: Transfer | null;
@@ -46,7 +47,8 @@ export declare function whenText(value: string | null): string | null;
 export declare function dateText(value: string | null): string | null;
 export declare function holdHours(order: EnrollOrder | null): number | null;
 export declare function shortfall(order: EnrollOrder | null): { received: number; tuition: number; missing: number } | null;
-export declare function carryFor(rawCourses: unknown, slug: string | null): { balance: number; until: string | null } | null;
+export declare function isEarlyRenewal(order: EnrollOrder | null, nowMs?: number): boolean;
+export declare function carryFor(rawCourses: unknown, slug: string | null, orderExpiresAt?: string | null): { balance: number; until: string | null } | null;
 export declare function carryText(carry: { balance: number; until: string | null } | null): string | null;
 export declare const TRANSFER_NOTE_MAX: 1000;
 export declare function reportTransferPayload(rawNote: unknown): { note: string } | Record<string, never>;
