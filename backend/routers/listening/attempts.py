@@ -318,7 +318,7 @@ def _get_in_progress_listening_attempt_sync(
         test_query = supabase_admin.table("listening_tests").select("test_type").eq("id", test_id).limit(1)
         kind = test_query.execute().data or []
         test_type = kind[0].get("test_type") if kind else None
-        if test_type == "drill":
+        if test_type in ("drill", "practice"):
             query = query.is_("class_assignment_item_id", "null")
 
     if sitting_id:
