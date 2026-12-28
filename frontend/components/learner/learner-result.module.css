@@ -1,0 +1,50 @@
+/* Pieces the v2 result sheets share beyond `learner-page.module.css`
+   (PhieuKetQua): the big band, criteria rows and the teacher's words.
+   Tokens only; the old pages' global CSS stays loaded on these routes. */
+
+.top { display: grid; gap: var(--av2-space-7); }
+
+.score { display: grid; gap: var(--av2-space-2); }
+.scoreLabel { font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); color: var(--av2-muted); }
+.scoreValue {
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-band-lg);
+  font-weight: var(--av2-fw-strong);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.note { max-width: 66ch; font-size: var(--av2-fs-14); color: var(--av2-muted); }
+
+.links { display: flex; flex-wrap: wrap; gap: var(--av2-space-2) var(--av2-space-7); }
+.links a { display: inline-flex; align-items: center; min-height: 44px; }
+
+.band { flex: none; font-family: var(--av2-font-serif); font-size: var(--av2-fs-24); font-weight: var(--av2-fw-strong); font-variant-numeric: tabular-nums; }
+
+.actions { display: flex; flex-wrap: wrap; gap: var(--av2-space-6); }
+
+.prose { max-width: 70ch; white-space: pre-line; overflow-wrap: anywhere; }
+
+.steps { margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.step {
+  display: grid;
+  grid-template-columns: var(--av2-space-9) minmax(0, 1fr);
+  gap: var(--av2-space-2);
+  padding: var(--av2-space-6) 0;
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+  counter-increment: step;
+}
+.step::before { content: counter(step); font-family: var(--av2-font-serif); font-size: var(--av2-fs-20); color: var(--av2-muted); }
+.stepBody { display: grid; gap: var(--av2-space-2); overflow-wrap: anywhere; }
+
+.columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--av2-space-10); }
+.column { display: grid; align-content: start; gap: var(--av2-space-4); }
+.points { list-style: disc; margin: 0; padding-left: var(--av2-space-8); display: grid; gap: var(--av2-space-3); overflow-wrap: anywhere; }
+
+.table { width: 100%; border-collapse: collapse; font-size: var(--av2-fs-15); }
+.table th { text-align: left; font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); color: var(--av2-muted); }
+.table th, .table td { padding: var(--av2-space-4) var(--av2-space-6) var(--av2-space-4) 0; border-bottom: var(--av2-rule-w) solid var(--av2-rule); vertical-align: top; overflow-wrap: anywhere; }
+.table tbody th { font-size: var(--av2-fs-15); color: var(--av2-ink); }
+
+@media (max-width: 767px) {
+  .columns { grid-template-columns: minmax(0, 1fr); gap: var(--av2-space-8); }
+}

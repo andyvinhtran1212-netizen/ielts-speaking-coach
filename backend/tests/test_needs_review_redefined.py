@@ -41,6 +41,7 @@ class _Builder:
         self._predicates: list = []   # records eq/gt/in_/neq for assertions
         self._order_calls: list = []
         self._limit_call: int | None = None
+        self._range_call: tuple[int, int] | None = None
 
     def select(self, *_a, **_k):
         self._mode = "select"
@@ -64,6 +65,9 @@ class _Builder:
     def limit(self, n):
         self._limit_call = n; return self
 
+    def range(self, start, end):
+        self._range_call = (start, end); return self
+
     def execute(self):
         rows = self._parent.rows.get(self._table, [])
         # Apply predicates so the resolver's filtering is exercised end-to-end.
@@ -82,6 +86,9 @@ class _Builder:
         for col, desc in reversed(self._order_calls):
             out.sort(key=lambda r: r.get(col) if r.get(col) is not None else 0,
                      reverse=desc)
+        if self._range_call is not None:
+            start, end = self._range_call
+            out = out[start:end + 1]
 
         class _R: pass
         r = _R()

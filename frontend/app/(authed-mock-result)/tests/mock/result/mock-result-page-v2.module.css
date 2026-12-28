@@ -1,0 +1,19 @@
+/* The printed sheet stays the old TRF: on screen only the v2 page shows, on
+   paper only the TRF (its print rules live in `/css/mock-result.css`). */
+.print { display: none; }
+
+/* One skill: name and band on one line, the count and the sheet links below them. */
+.skill {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--av2-space-2) var(--av2-space-7);
+  padding: var(--av2-space-6) 0;
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+}
+.skill > :nth-child(n + 3) { grid-column: 1 / -1; }
+
+@media print {
+  .screen { display: none; }
+  .print { display: block; }
+}

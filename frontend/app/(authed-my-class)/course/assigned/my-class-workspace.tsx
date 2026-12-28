@@ -21,6 +21,7 @@ import {
   writingReviewCopy,
 } from '@/lib/my-class-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { formatDeadlineDate } from '@/lib/writing-assignment-deadline.mjs';
 
 const ACTIVATE_HREF = liveHref({ href: '/activate', today: null });
 const PRACTICE_HREF = liveHref({ href: '/speaking', today: null });
@@ -102,18 +103,9 @@ const WARNING_COPY: Record<string, string> = {
   progress_contract: 'Tổng quan không khớp danh sách bài tập nên các con số đã được ẩn.',
 };
 
-function formatDateTime(value: string | null) {
-  if (!value) return '';
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return '';
-  return date.toLocaleString('vi-VN', {
-    day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
-  });
-}
-
 function dueLabel(value: string | null) {
   if (!value) return 'Không có hạn nộp';
-  const formatted = formatDateTime(value);
+  const formatted = formatDeadlineDate(value);
   return formatted ? `Hạn ${formatted}` : 'Hạn nộp không đọc được';
 }
 
@@ -127,12 +119,12 @@ function submittedCopy(row: Assignment) {
   const prefix = row.isLate ? 'Nộp trễ lúc' : 'Đã nộp lúc';
   const writing = writingReviewCopy(row);
   if (writing) {
-    return `${prefix} ${formatDateTime(row.submittedAt)}${writing.result ? ` · ${writing.result}` : ''}`;
+    return `${prefix} ${formatDeadlineDate(row.submittedAt)}${writing.result ? ` · ${writing.result}` : ''}`;
   }
   const score = row.score == null ? '' : row.assignment.skill === 'course'
     ? ` · ${Math.round(row.score)}%${row.passedAt ? ' · đã đạt' : ''}`
     : ` · Band ${row.score}`;
-  return `${prefix} ${formatDateTime(row.submittedAt)}${score}`;
+  return `${prefix} ${formatDeadlineDate(row.submittedAt)}${score}`;
 }
 
 function Markdown({ value }: { value: string }) {
