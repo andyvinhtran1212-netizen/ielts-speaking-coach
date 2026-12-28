@@ -538,7 +538,7 @@ def test_listening_last_second_save_accepted_then_rejected_after_120s(policy_pro
     right as the learner clock hits 0:00 and rejects once past audio + 120s."""
     s=policy_probe; p=paper(s,'listening'); owner=uuid4()
     query(f"UPDATE {s}.listening_tests SET full_audio_duration_seconds=1800 WHERE id=$1",p)
-    section=query(f"INSERT INTO {s}.listening_content(title,section_type,status,test_id,part_number) VALUES('S1','full_test_part','published',$1,1) RETURNING id",p)[0]['id']
+    section=query(f"INSERT INTO {s}.listening_content(test_id,section_num) VALUES($1,1) RETURNING id",p)[0]['id']
     query(f"INSERT INTO {s}.listening_exercises(content_id,payload) VALUES($1,'{{\"questions\":[{{\"q_num\":1}}]}}')",section)
     m=room(s,p,'listening',True,mode)
     from services import mock_exam_service as clocks
