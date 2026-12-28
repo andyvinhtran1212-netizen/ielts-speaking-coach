@@ -23,7 +23,7 @@ import type { CodeUsagePayload, UsageUser, UsageUsersPayload } from './admin-usa
 
 const SORTS = [
   ['sessions', 'Nhiều phiên nhất'],
-  ['last_active', 'Hoạt động gần nhất'],
+  ['last_active', 'Phiên nói gần nhất'],
   ['ai_cost_usd', 'Chi phí AI cao nhất'],
   ['name', 'Tên A–Z'],
 ] as const;
@@ -43,12 +43,12 @@ function UsageTable({ rows }: { rows: UsageUser[] }) {
   return (
     <div className={styles.tableWrap}>
       <table className={`${styles.table} aus-table`}>
-        <thead><tr><th>Người dùng</th><th>Vai trò</th><th>Phiên nói (xong / mở)</th><th>Hoạt động gần nhất</th><th>Chi phí AI ước tính</th></tr></thead>
+        <thead><tr><th>Người dùng</th><th>Vai trò</th><th>Phiên nói (xong / mở)</th><th title="Tính lúc bắt đầu phiên, kể cả phiên chưa xong">Phiên nói gần nhất</th><th>Chi phí AI ước tính</th></tr></thead>
         <tbody>{rows.map((row) => <tr key={row.userId}>
           <td data-label="Người dùng"><span className={styles.mobileLabel}>Người dùng</span><div className={styles.person}><strong>{usageUserLabel(row)}</strong>{row.name && row.email && <span>{row.email}</span>}<code>{row.userId}</code></div></td>
           <td data-label="Vai trò"><span className={styles.mobileLabel}>Vai trò</span><span className={`${styles.roleChip} adm-chip`}>{roleLabel(row.role)}</span></td>
           <td data-label="Phiên nói (xong / mở)" className={row.sessions == null ? `${styles.unknownCell} is-unknown` : styles.numberCell}><span className={styles.mobileLabel}>Phiên nói (xong / mở)</span>{row.sessions == null ? '—' : `Phiên nói: ${formatUsageSessionsPair(row.sessionsCompleted, row.sessions)}`}</td>
-          <td data-label="Hoạt động gần nhất" className={row.sessions == null ? `${styles.unknownCell} is-unknown` : ''}><span className={styles.mobileLabel}>Hoạt động gần nhất</span>{row.sessions == null ? 'Không đọc được' : row.lastActive ? formatUsageDate(row.lastActive) : 'Chưa có phiên'}</td>
+          <td data-label="Phiên nói gần nhất" className={row.sessions == null ? `${styles.unknownCell} is-unknown` : ''}><span className={styles.mobileLabel}>Phiên nói gần nhất</span>{row.sessions == null ? 'Không đọc được' : row.lastActive ? formatUsageDate(row.lastActive) : 'Chưa có phiên'}</td>
           <td data-label="Chi phí AI ước tính" className={row.aiCostUsd == null ? `${styles.unknownCell} is-unknown` : styles.numberCell}><span className={styles.mobileLabel}>Chi phí AI ước tính</span>{row.aiCostUsd == null ? 'Không đọc được' : formatUsageCost(row.aiCostUsd)}</td>
         </tr>)}</tbody>
       </table>

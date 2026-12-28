@@ -311,7 +311,8 @@ await scenario('Step-up trên /admin/users vào thẳng: hộp thoại có style
   });
   check('hộp dùng dialog[open] native với ::backdrop',
     styles.isNativeDialog && styles.backdrop.position === 'fixed' && styles.backdrop.background !== 'rgba(0, 0, 0, 0)', JSON.stringify(styles));
-  check('panel có nền, viền và bo góc', styles.panel.background !== 'rgba(0, 0, 0, 0)' && styles.panel.radius !== '0px' && styles.panel.borderStyle === 'solid', JSON.stringify(styles.panel));
+  // Phone: the medium dialog fills the screen, so it has no corners (mục 571); they are measured on desktop below.
+  check('panel có nền', styles.panel.background !== 'rgba(0, 0, 0, 0)', JSON.stringify(styles.panel));
   check('ô mã cao tối thiểu 44 px', styles.input === '44px', String(styles.input));
   check('mobile 390: panel nằm trong màn hình, không tràn ngang',
     styles.rect.left >= 0 && styles.rect.right <= styles.viewport.width + 0.5 && styles.rect.bottom <= styles.viewport.height + 0.5
@@ -327,8 +328,11 @@ await scenario('Step-up trên /admin/users vào thẳng: hộp thoại có style
   await page.setViewportSize({ width: 1280, height: 800 });
   const desktop = await dialog.evaluate((panel) => {
     const rect = panel.getBoundingClientRect();
-    return { width: rect.width, center: rect.left + rect.width / 2, viewport: window.innerWidth };
+    const card = panel.tagName === 'DIALOG' && panel.firstElementChild ? panel.firstElementChild : panel;
+    const p = getComputedStyle(card);
+    return { width: rect.width, center: rect.left + rect.width / 2, viewport: window.innerWidth, radius: p.borderTopLeftRadius, borderStyle: p.borderTopStyle, borderWidth: p.borderTopWidth };
   });
+  check('desktop: panel có viền và bo góc', desktop.radius !== '0px' && desktop.borderStyle === 'solid' && desktop.borderWidth !== '0px', JSON.stringify(desktop));
   check('desktop: panel rộng tối đa 520 px, ở giữa', desktop.width <= 520.5 && Math.abs(desktop.center - desktop.viewport / 2) <= 1, JSON.stringify(desktop));
   await input.fill('123456');
   await dialog.getByRole('button', { name: 'Xác thực' }).click();
