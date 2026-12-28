@@ -276,8 +276,8 @@ def test_final_bands_losing_race_with_release_preserves_released_state(app, monk
         "claimed_by": "admin-1", "final_bands": dict(bands),
     }]
     write_db.tables["mock_exam_sittings"][0]["status"] = "under_review"
-    monkeypatch.setattr(wf, "_required_skills", lambda *_: ("reading",))
-    monkeypatch.setattr(wf, "_unconvertible_skills", lambda *_: set())
+    monkeypatch.setattr(wf, "_required_skills", lambda *_, **__: ("reading",))
+    monkeypatch.setattr(wf, "_unconvertible_skills", lambda *_, **__: set())
     release = threading.Event()
     real_table = write_db.table
 

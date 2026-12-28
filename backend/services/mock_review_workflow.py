@@ -193,6 +193,7 @@ def _unconvertible_skills_detail(
     listening_by_id: Optional[dict[str, dict]] = None,
     reading_by_id: Optional[dict[str, dict]] = None,
     essay_bands_by_id: Optional[dict[str, Optional[float]]] = None,
+    essay_task_types_by_id: Optional[dict[str, str]] = None,
 ) -> dict[str, str]:
     """Map each blankable skill for *sitting_id* to the reason it may stay blank.
 
@@ -271,6 +272,7 @@ def _unconvertible_skills_detail(
         sitting_id,
         sittings_by_id=sittings_by_id,
         essay_bands_by_id=essay_bands_by_id,
+        essay_task_types_by_id=essay_task_types_by_id,
     ):
         out["writing"] = (
             "custom_writing"
@@ -288,6 +290,7 @@ def _unconvertible_skills(
     listening_by_id: Optional[dict[str, dict]] = None,
     reading_by_id: Optional[dict[str, dict]] = None,
     essay_bands_by_id: Optional[dict[str, Optional[float]]] = None,
+    essay_task_types_by_id: Optional[dict[str, str]] = None,
 ) -> set:
     """Skills whose raw score has NO published band — legitimately blank.
 
@@ -299,6 +302,7 @@ def _unconvertible_skills(
         listening_by_id=listening_by_id,
         reading_by_id=reading_by_id,
         essay_bands_by_id=essay_bands_by_id,
+        essay_task_types_by_id=essay_task_types_by_id,
     ))
 
 
@@ -419,6 +423,7 @@ def _writing_band_derivable(
     *,
     sittings_by_id: Optional[dict[str, dict]] = None,
     essay_bands_by_id: Optional[dict[str, Optional[float]]] = None,
+    essay_task_types_by_id: Optional[dict[str, str]] = None,
 ) -> bool:
     """True when a Writing band can be COMPUTED for this sitting.
 
@@ -449,11 +454,18 @@ def _writing_band_derivable(
     bands = essay_bands_by_id if essay_bands_by_id is not None else _essay_bands([t1, t2])
     if bands.get(str(t1)) is None or bands.get(str(t2)) is None:
         return False
-    first, second = _essays_are_task1(str(t1), str(t2))
+    first, second = _essays_are_task1(str(t1), str(t2), task_types_by_id=essay_task_types_by_id)
     return first != second
 
 
-def _writing_band_is_examiners(sitting_id: UUID | str) -> bool:
+def _writing_band_is_examiners(
+    sitting_id: UUID | str,
+    *,
+    sittings_by_id: Optional[dict[str, dict]] = None,
+    exams_by_id: Optional[dict[str, dict]] = None,
+    essay_bands_by_id: Optional[dict[str, Optional[float]]] = None,
+    essay_task_types_by_id: Optional[dict[str, str]] = None,
+) -> bool:
     """True when every Writing task the exam set carries a band, yet no formula
     joins them: the exam set one task, or two of the same type.
 
@@ -461,33 +473,42 @@ def _writing_band_is_examiners(sitting_id: UUID | str) -> bool:
     learner's own page. The bulk action cannot make that choice for them."""
     from services import mock_exam_service  # local import avoids import-order coupling
 
-    row = supabase_admin.table("mock_exam_sittings").select(
-        "mock_exam_id, essay_task1_id, essay_task2_id",
-    ).eq("id", str(sitting_id)).limit(1).execute()
-    if not row.data:
-        return False
-    s = row.data[0]
+    sid_key = str(sitting_id)
+    if sittings_by_id is not None:
+        s = sittings_by_id.get(sid_key)
+        if not s:
+            return False
+    else:
+        row = supabase_admin.table("mock_exam_sittings").select(
+            "mock_exam_id, essay_task1_id, essay_task2_id",
+        ).eq("id", sid_key).limit(1).execute()
+        if not row.data:
+            return False
+        s = row.data[0]
     essays = [str(e) for e in (s.get("essay_task1_id"), s.get("essay_task2_id")) if e]
     if not essays:
         return False
     if len(essays) == 1:
-        exam = supabase_admin.table("mock_exams").select(
-            "writing_task1_prompt_id, writing_task2_prompt_id",
-        ).eq("id", str(s.get("mock_exam_id"))).limit(1).execute().data
+        exam_row = exams_by_id.get(str(s.get("mock_exam_id"))) if (exams_by_id is not None and s.get("mock_exam_id")) else None
+        if exam_row is None:
+            exam_data = supabase_admin.table("mock_exams").select(
+                "writing_task1_prompt_id, writing_task2_prompt_id",
+            ).eq("id", str(s.get("mock_exam_id"))).limit(1).execute().data
+            exam_row = exam_data[0] if exam_data else None
         # Two tasks set, one handed in: the band stays blank, as before.
-        if not exam or len(mock_exam_service.writing_tasks_set(exam[0])) != 1:
+        if not exam_row or len(mock_exam_service.writing_tasks_set(exam_row)) != 1:
             return False
     if _blind_trial_active():
         status_by_id = _reviewed_essay_statuses(essays)
         if status_by_id is None or any(
                 status_by_id.get(e) not in ("reviewed", "delivered") for e in essays):
             return False
-    bands = _essay_bands(essays)
+    bands = essay_bands_by_id if essay_bands_by_id is not None else _essay_bands(essays)
     if any(bands.get(e) is None for e in essays):
         return False
     if len(essays) == 1:
         return True
-    first, second = _essays_are_task1(*essays)
+    first, second = _essays_are_task1(*essays, task_types_by_id=essay_task_types_by_id)
     return first == second
 
 
@@ -743,6 +764,7 @@ def save_final_bands(
     listening_by_id: Optional[dict[str, dict]] = None,
     reading_by_id: Optional[dict[str, dict]] = None,
     essay_bands_by_id: Optional[dict[str, Optional[float]]] = None,
+    essay_task_types_by_id: Optional[dict[str, str]] = None,
 ) -> dict:
     """Persist the admin's 4 skill bands + computed overall. Status → 'reviewed'.
 
@@ -786,14 +808,16 @@ def save_final_bands(
     # missing table row (2026-07-15).
     if any(
         m is not None
-        for m in (sittings_by_id, listening_by_id, reading_by_id, essay_bands_by_id)
+        for m in (sittings_by_id, exams_by_id, listening_by_id, reading_by_id, essay_bands_by_id, essay_task_types_by_id)
     ):
         blankable = _unconvertible_skills(
             review["sitting_id"],
             sittings_by_id=sittings_by_id,
+            exams_by_id=exams_by_id,
             listening_by_id=listening_by_id,
             reading_by_id=reading_by_id,
             essay_bands_by_id=essay_bands_by_id,
+            essay_task_types_by_id=essay_task_types_by_id,
         )
     else:
         blankable = _unconvertible_skills(review["sitting_id"])
@@ -1042,6 +1066,20 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
             essay_bands_by_id = {
                 eid: row.get("overall_band_score") for eid, row in essay_rows.items()
             }
+        essay_type_rows = _batch_select_by_ids(
+            "writing_essays",
+            "id, task_type",
+            "id",
+            essay_ids,
+            label="writing essay types",
+        )
+        essay_task_types_by_id: Optional[dict[str, str]] = (
+            {eid: str(row["task_type"]) for eid, row in essay_type_rows.items() if row.get("task_type")}
+            if essay_type_rows is not None
+            else None
+        )
+    else:
+        essay_task_types_by_id = None
 
     saved: list = []
     skipped: list = []
@@ -1077,13 +1115,20 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
                 listening_by_id=listening_by_id,
                 reading_by_id=reading_by_id,
                 essay_bands_by_id=essay_bands_by_id,
+                essay_task_types_by_id=essay_task_types_by_id,
             )
             forgotten = [s for s in skills if bands.get(s) is None and s not in blankable]
             # Graded Writing with no formula: saving here would drop the band and
             # still report success. An examiner who already signed the learner off
             # with a blank ('reviewed') made that choice, so it stands.
             if (st != "reviewed" and "writing" in skills and bands.get("writing") is None
-                    and "writing" not in forgotten and _writing_band_is_examiners(sid)):
+                    and "writing" not in forgotten and _writing_band_is_examiners(
+                        sid,
+                        sittings_by_id=sittings_by_id,
+                        exams_by_id=exams_by_id,
+                        essay_bands_by_id=essay_bands_by_id,
+                        essay_task_types_by_id=essay_task_types_by_id,
+                    )):
                 forgotten.append("writing")
             if forgotten:
                 skipped.append({
@@ -1102,6 +1147,7 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
                 listening_by_id=listening_by_id,
                 reading_by_id=reading_by_id,
                 essay_bands_by_id=essay_bands_by_id,
+                essay_task_types_by_id=essay_task_types_by_id,
             )
             saved.append(sid)
         except PermissionError:
@@ -1471,9 +1517,18 @@ def _weighted_writing_band(id1: str, band1: float, id2: str, band2: float) -> Op
     return ielts_round((w1 * band1 + w2 * band2) / 3.0)
 
 
-def _essays_are_task1(id1: str, id2: str) -> tuple[bool, bool]:
+def _essays_are_task1(
+    id1: str,
+    id2: str,
+    *,
+    task_types_by_id: Optional[dict[str, str]] = None,
+) -> tuple[bool, bool]:
     """Whether each of a sitting's two essays answers a Task 1 prompt. An essay
     with no stored type keeps the type of its slot (first = Task 1)."""
+    if task_types_by_id is not None:
+        t1 = task_types_by_id.get(id1)
+        t2 = task_types_by_id.get(id2)
+        return (t1.startswith("task1") if t1 else True), (t2.startswith("task1") if t2 else False)
     rows = supabase_admin.table("writing_essays").select("id, task_type").in_(
         "id", [id1, id2],
     ).execute().data or []

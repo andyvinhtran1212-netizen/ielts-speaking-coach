@@ -274,16 +274,18 @@ def test_24_students_non_blind_under_60_queries_and_constant_preload(monkeypatch
     assert res24["skipped"] == []
     total24 = len(db24.queries)
     assert total24 <= 60, f"expected <= 60 queries for 24 students, got {total24}"
+    # Constant O(1) preload: 5 original batch reads + 1 writing_essays(id, task_type)
+    # preload added when merging b58d60bdc's _essays_are_task1 check.
     non_review_24 = sum(1 for t, _, _ in db24.queries if t != "mock_exam_reviews")
-    assert non_review_24 == 5
+    assert non_review_24 == 6
 
-    # Scaling check: 40 students keeps exact same 5 non-review reads.
+    # Scaling check: 40 students keeps exact same 6 non-review reads.
     db40, sids40 = _build_class_db(40)
     monkeypatch.setattr(mrw, "supabase_admin", db40)
     res40 = mrw.bulk_save_final_bands(sids40, _ADMIN_1)
     assert len(res40["saved"]) == 40
     non_review_40 = sum(1 for t, _, _ in db40.queries if t != "mock_exam_reviews")
-    assert non_review_40 == non_review_24 == 5
+    assert non_review_40 == non_review_24 == 6
 
 
 def test_24_students_blind_trial_reuses_sittings_map_and_reads_statuses_fresh(monkeypatch):
@@ -306,9 +308,10 @@ def test_24_students_blind_trial_reuses_sittings_map_and_reads_statuses_fresh(mo
     # writing_essays status lookup remained fresh per student.
     status_reads = sum(1 for t, op, _ in db.queries if t == "writing_essays" and op == "select")
     assert status_reads >= 24
-    # Measured blind ceiling for 24 students: 5 batch + 24*(1 rv read + 1 strip
-    # status read + 2 fresh _writing_band_derivable status reads + 1 update) = 125.
-    assert len(db.queries) == 125
+    # Measured blind ceiling for 24 students: 6 batch + 24*(1 rv read + 1 strip
+    # status read + 2 fresh _writing_band_derivable status reads + 1 update) +
+    # 1 fresh blind status check in _writing_band_is_examiners for student #2 = 127.
+    assert len(db.queries) == 127
 
 
 def test_mixed_scenarios_and_blind_mode_match_exact_results(monkeypatch):
