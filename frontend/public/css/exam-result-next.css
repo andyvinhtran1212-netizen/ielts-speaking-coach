@@ -179,6 +179,8 @@
 .exam-result-next-step > div:first-child { max-width: 620px; }
 .exam-result-next-step .exam-result-eyebrow { color: var(--av-brand-teal-800); }
 .exam-result-actions { flex: 0 0 auto; justify-content: flex-end; flex-wrap: wrap; }
+/* Own line under the buttons; width 0 and the negated gap keep the sentence from moving the buttons. */
+.exam-result-actions .exam-result-retry-note { width: 0; min-width: 100%; margin-left: calc(-1 * var(--av-space-4)); }
 .exam-result-actions .exam-btn,
 .exam-result-actions .ft-control-btn {
   display: inline-flex;
@@ -307,6 +309,7 @@ body.exam-chrome:is([data-exam-theme="dark"], [data-exam-theme="yellow-on-blue"]
   .exam-result-question-map { grid-template-columns: repeat(8, minmax(28px, 1fr)); }
   .exam-result-next-step { align-items: stretch; flex-direction: column; }
   .exam-result-actions { justify-content: stretch; }
+  .exam-result-actions .exam-result-retry-note { margin-left: 0; }
   .exam-result-actions .exam-btn,
   .exam-result-actions .ft-control-btn { flex: 1 1 100%; }
 }
