@@ -9,6 +9,7 @@ vi.mock('next/link', () => ({
 }));
 
 import { ClassSpeakingBoards } from '@/components/admin/class-speaking-boards';
+import { normalizeSpeakingPerformancePayload } from '@/lib/admin-class-speaking-boards-model.mjs';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -247,6 +248,16 @@ it('shows stale warning and applies neutral is-stale class on missing cells when
   const missingCell = within(activeRow).getAllByRole('cell')[2];
   expect(missingCell.className).toContain('is-missing');
   expect(missingCell.className).toContain('is-stale');
+});
+
+it('shows stale warning on speaking performance board when stale=true and treats missing stale as false', async () => {
+  mockWindowApi(async () => ({ ...PERF_SAMPLE, stale: true }));
+  render(<ClassSpeakingBoards cohortId="c-1" activeMemberIds={new Set(['st-active', 'st-unactivated'])} />);
+
+  fireEvent.click(screen.getByRole('button', { name: /Hiệu suất Speaking/ }));
+  await screen.findByText('Số có thể còn thiếu, tải lại sau.');
+  expect(normalizeSpeakingPerformancePayload(PERF_SAMPLE)?.stale).toBe(false);
+  expect(normalizeSpeakingPerformancePayload({ ...PERF_SAMPLE, stale: true })?.stale).toBe(true);
 });
 
 it('shows separate backend student_flags and work_flags, exact label/why, and solo-open delay note', async () => {

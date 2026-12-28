@@ -71,13 +71,14 @@ async function installReadingHarness(page, {
   route = '/reading/exam/session?test_id=RD-NATIVE-1',
   bundle = testBundle(),
   realMarkdown = false,
+  examRooms = process.env.READING_EXAM_ROOM_FLAG === 'on' ? ['reading'] : [],
 } = {}) {
   const calls = [];
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
   if (apiBase === API) await page.route(`${ORIGIN}/js/runtime-config.js`, route => route.fulfill({
     contentType: 'application/javascript',
-    body: `window.__AVER_RUNTIME_CONFIG__=Object.freeze(${JSON.stringify({ environment: 'test', apiBase, examRoomSurfaces: process.env.READING_EXAM_ROOM_FLAG === 'on' ? ['reading'] : [] })});`,
+    body: `window.__AVER_RUNTIME_CONFIG__=Object.freeze(${JSON.stringify({ environment: 'test', apiBase, examRoomSurfaces: examRooms })});`,
   }));
   await page.addInitScript(({ owner, signedIn, authStateKey }) => {
     window.__READING_NATIVE_AUTH_LISTENERS__ = [];
