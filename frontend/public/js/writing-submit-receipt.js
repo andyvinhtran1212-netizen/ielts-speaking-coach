@@ -45,6 +45,9 @@
       requestId: requestId,
       essayText: essayText,
       createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
+      // Still unanswered, but the learner has since tried to submit other words:
+      // ask the server about it, never show its text in place of theirs.
+      textReplaced: raw.textReplaced === true,
     };
   }
 
@@ -80,13 +83,19 @@
   }
 
   function begin(account, assignmentId, essayText) {
+    var text = String(essayText == null ? '' : essayText);
     var existing = read(account, assignmentId);
-    if (existing) return existing;
+    // Same text: the same request, so a lost reply replays. Edited text is a
+    // new submission and needs its own id; the server strips both ends too.
+    if (existing && existing.essayText.trim() === text.trim()) {
+      if (!existing.textReplaced) return existing;
+      return write(Object.assign({}, existing, { textReplaced: false, createdAt: new Date().toISOString() }));
+    }
     return write({
       account: account,
       assignmentId: assignmentId,
       requestId: randomId(),
-      essayText: String(essayText == null ? '' : essayText),
+      essayText: text,
       createdAt: new Date().toISOString(),
     });
   }

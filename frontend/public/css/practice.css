@@ -349,6 +349,10 @@
   background: var(--av-primary-soft);
   color: var(--av-text-primary);
 }
+.btn-ghost:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 
 /* Helper: every primary/ghost/danger button that ships a Lucide icon
    alongside text wraps both in a nowrap inline-flex so the icon never
@@ -1004,6 +1008,17 @@
 ::-webkit-scrollbar-thumb {
   background: var(--av-border-default);
   border-radius: var(--av-radius-pill);
+}
+
+
+/* ── Microphone box of the exam room ─────────────────────────── */
+
+/* The 40 px buttons keep their look; a finger gets 44 px of height. */
+.practice-room-mic button { position: relative; }
+.practice-room-mic button::after {
+  content: '';
+  position: absolute;
+  inset: calc((100% - var(--av-control-min-height)) / 2) 0;
 }
 
 

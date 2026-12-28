@@ -41,7 +41,7 @@ export function LessonGate() {
   }
   return (
     <Suspense fallback={<PageState kind="loading" title="Đang tải bài giảng" />}>
-      <LessonPage key={`${accountId}/${courseCode}/${lessonCode}`} courseCode={courseCode} lessonCode={lessonCode} />
+      <LessonPage key={`${accountId}/${courseCode}/${lessonCode}`} accountId={accountId} courseCode={courseCode} lessonCode={lessonCode} />
     </Suspense>
   );
 }
