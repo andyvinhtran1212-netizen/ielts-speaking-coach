@@ -32,21 +32,13 @@ function parseBand(value) {
 }
 
 /**
- * Pick the lowest-band eligible skill from `final_bands` to guide practice.
- *
- * Rules:
- * - Only considers skills in `MOCK_SKILL_ORDER` with a valid band in `finalBands`.
- * - When `assignedSkills` is an array (non-null), restricts candidates to skills
- *   listed in `assignedSkills`. When null/undefined, considers all banded skills.
- * - Requires at least 2 eligible banded skills; returns `null` otherwise.
- * - Breaks ties deterministically in L-R-W-S order.
- *
+ * Skills with a valid band, limited to `assignedSkills` when given, in L-R-W-S order.
  * @param {Record<string, unknown> | null | undefined} finalBands
- * @param {readonly string[] | null | undefined} [assignedSkills]
- * @returns {{ skill: string, label: string, band: number, bandText: string, href: string } | null}
+ * @param {readonly string[] | null | undefined} assignedSkills
+ * @returns {Array<{ skill: 'listening' | 'reading' | 'writing' | 'speaking', band: number }>}
  */
-export function weakestSkill(finalBands, assignedSkills = null) {
-  if (!finalBands || typeof finalBands !== 'object') return null;
+function bandedSkills(finalBands, assignedSkills) {
+  if (!finalBands || typeof finalBands !== 'object') return [];
 
   /** @type {Set<string> | null} */
   let allowed = null;
@@ -67,7 +59,39 @@ export function weakestSkill(finalBands, assignedSkills = null) {
     if (band == null) continue;
     candidates.push({ skill, band });
   }
+  return candidates;
+}
 
+/**
+ * The one banded skill of a sitting that has exactly one, else null: it can be
+ * practised, but there is nothing to call it the lowest of.
+ * @param {Record<string, unknown> | null | undefined} finalBands
+ * @param {readonly string[] | null | undefined} [assignedSkills]
+ * @returns {{ skill: string, label: string, href: string } | null}
+ */
+export function onlyBandedSkill(finalBands, assignedSkills = null) {
+  const banded = bandedSkills(finalBands, assignedSkills);
+  if (banded.length !== 1) return null;
+  const { skill } = banded[0];
+  return { skill, label: SKILL_LABELS[skill], href: SKILL_HUB_HREFS[skill] };
+}
+
+/**
+ * Pick the lowest-band eligible skill from `final_bands` to guide practice.
+ *
+ * Rules:
+ * - Only considers skills in `MOCK_SKILL_ORDER` with a valid band in `finalBands`.
+ * - When `assignedSkills` is an array (non-null), restricts candidates to skills
+ *   listed in `assignedSkills`. When null/undefined, considers all banded skills.
+ * - Requires at least 2 eligible banded skills; returns `null` otherwise.
+ * - Breaks ties deterministically in L-R-W-S order.
+ *
+ * @param {Record<string, unknown> | null | undefined} finalBands
+ * @param {readonly string[] | null | undefined} [assignedSkills]
+ * @returns {{ skill: string, label: string, band: number, bandText: string, href: string } | null}
+ */
+export function weakestSkill(finalBands, assignedSkills = null) {
+  const candidates = bandedSkills(finalBands, assignedSkills);
   if (candidates.length < 2) return null;
 
   let best = candidates[0];

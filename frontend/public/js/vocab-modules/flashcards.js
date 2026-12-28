@@ -148,6 +148,7 @@ export async function mount(container, opts = {}) {
   const _state = {
     topics: [],
     hasUncategorized: false,
+    topicsUnread: false,
     selectedTopics: new Set(),
     selectedCats:   new Set(),
     previewTimer:   null,
@@ -269,8 +270,8 @@ export async function mount(container, opts = {}) {
     const autos = stacks.filter(s => s.type === 'auto');
     const manuals = stacks.filter(s => s.type === 'manual');
 
-    const totalCards = autos.find(s => s.id === 'auto:all_vocab')?.card_count ?? 0;
-    if (totalCards === 0) {
+    const allStack = autos.find(s => s.id === 'auto:all_vocab');
+    if (allStack && allStack.card_count === 0) {
       setFcContainerHtml(`
         <div class="state-msg">
           <p class="text-base mb-2 text-white">Bạn chưa có thẻ flashcard nào.</p>
@@ -305,23 +306,28 @@ export async function mount(container, opts = {}) {
   // top-right "Tự động" pill moved inline into the h3 title row via
   // .mode-card__badge — phân biệt auto vs manual stack semantics is
   // preserved while the corner slot returns to the canonical arrow.
+  function cardCountLabel(count) {
+    return count == null ? 'Chưa đọc được số thẻ' : `${count} thẻ`;
+  }
+
   function autoCard(s) {
     const iconName = s.id === 'auto:all_vocab' ? 'library'  :
                      s.id === 'auto:recent'    ? 'sparkles' : 'target';
     const disabled = s.card_count === 0 ? 'disabled' : '';
+    const countAttr = s.card_count == null ? '' : String(s.card_count);
     return `
       <article class="mode-card ${disabled}"
 
-           data-stack-id="${esc(s.id)}" data-card-count="${s.card_count}">
+           data-stack-id="${esc(s.id)}" data-card-count="${countAttr}">
         <div class="head">
           <div class="icon"><i data-lucide="${iconName}"></i></div>
           <span class="arrow" aria-hidden="true">→</span>
         </div>
         <h3>
-          <a class="fc-stack-link" href="/vocabulary/flashcards/study?stack=${encodeURIComponent(s.id)}" data-action="open-stack" data-stack-id="${esc(s.id)}" data-card-count="${s.card_count}">${esc(s.name)}</a>
+          <a class="fc-stack-link" href="/vocabulary/flashcards/study?stack=${encodeURIComponent(s.id)}" data-action="open-stack" data-stack-id="${esc(s.id)}" data-card-count="${countAttr}">${esc(s.name)}</a>
           <span class="mode-card__badge">Tự động</span>
         </h3>
-        <p class="lede">${s.card_count} thẻ</p>
+        <p class="lede">${cardCountLabel(s.card_count)}</p>
       </article>
     `;
   }
@@ -333,10 +339,11 @@ export async function mount(container, opts = {}) {
   // the pre-9.3 📂 emoji.
   function manualCard(s) {
     const disabled = s.card_count === 0 ? 'disabled' : '';
+    const countAttr = s.card_count == null ? '' : String(s.card_count);
     return `
       <article class="mode-card ${disabled}"
 
-           data-stack-id="${esc(s.id)}" data-card-count="${s.card_count}">
+           data-stack-id="${esc(s.id)}" data-card-count="${countAttr}">
         <button class="delete-btn"
                 data-action="delete-stack"
                 data-stack-id="${esc(s.id)}" aria-label="Xóa nhóm ${esc(s.name)}" title="Xóa nhóm cá nhân">×</button>
@@ -344,8 +351,8 @@ export async function mount(container, opts = {}) {
           <div class="icon"><i data-lucide="folder"></i></div>
           <span class="arrow" aria-hidden="true">→</span>
         </div>
-        <h3><a class="fc-stack-link" href="/vocabulary/flashcards/study?stack=${encodeURIComponent(s.id)}" data-action="open-stack" data-stack-id="${esc(s.id)}" data-card-count="${s.card_count}">${esc(s.name)}</a></h3>
-        <p class="lede">${s.card_count} thẻ</p>
+        <h3><a class="fc-stack-link" href="/vocabulary/flashcards/study?stack=${encodeURIComponent(s.id)}" data-action="open-stack" data-stack-id="${esc(s.id)}" data-card-count="${countAttr}">${esc(s.name)}</a></h3>
+        <p class="lede">${cardCountLabel(s.card_count)}</p>
       </article>
     `;
   }
@@ -360,7 +367,8 @@ export async function mount(container, opts = {}) {
 
   function openStack(stackEl) {
     const id = stackEl.getAttribute('data-stack-id');
-    if (Number(stackEl.getAttribute('data-card-count')) === 0) {
+    const rawCount = stackEl.getAttribute('data-card-count');
+    if (rawCount !== null && rawCount !== '' && Number(rawCount) === 0) {
       toast('Nhóm chưa có thẻ nào.', 'error');
       return;
     }
@@ -416,10 +424,12 @@ export async function mount(container, opts = {}) {
         if (disposed) return;
         _state.topics = Array.isArray(body.topics) ? body.topics : [];
         _state.hasUncategorized = body.has_uncategorized === true;
+        _state.topicsUnread = !Array.isArray(body.topics) || typeof body.has_uncategorized !== 'boolean';
       } catch (err) {
         if (disposed || err?.name === 'AbortError') return;
         _state.topics = [];
         _state.hasUncategorized = false;
+        _state.topicsUnread = true;
       }
     }
     renderTopicChips();
@@ -427,6 +437,10 @@ export async function mount(container, opts = {}) {
 
   function renderTopicChips() {
     if (!_state.topics.length && !_state.hasUncategorized) {
+      if (_state.topicsUnread) {
+        setFcTopicsHtml('<span class="text-xs text-slate-500">Chưa đọc được chủ đề. Đóng rồi mở lại để thử lại; bạn vẫn lọc được theo các mục dưới.</span>');
+        return;
+      }
       setFcTopicsHtml('<span class="text-xs text-slate-500">Chưa có chủ đề nào — luyện Speaking để hệ thống gắn topic tự động.</span>');
       return;
     }

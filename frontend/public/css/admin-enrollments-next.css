@@ -73,8 +73,19 @@ aver-admin-chrome[data-collapsed="1"] > .eo-shell { width: min(1280px, calc(100v
   gap: var(--av-space-4);
   align-items: start;
 }
+/* ORDER-DETAIL-NOT-IN-VIEW-1 (D-734): stacked, a picked order scrolls to its
+   detail. While it loads the panel keeps a screen of height, so there is room
+   to bring its heading to the top. */
+.eo-detail,
+.eo-workspace h2 { scroll-margin-top: calc(var(--admin-header-h, 0px) + var(--av-space-4)); } /* the old frame's header is sticky */
+.av-admin-frame-v2 .eo-detail,
+.av-admin-frame-v2 .eo-workspace h2 { scroll-margin-top: var(--av-space-4); }
+.eo-detail__header { align-items: center; }
+.eo-back-to-list { display: none; }
 @media (max-width: 1024px) {
   .eo-workspace { grid-template-columns: 1fr; }
+  .eo-back-to-list { display: inline-flex; }
+  .eo-detail.is-loading { min-height: 100vh; }
 }
 
 .eo-panel {
@@ -189,6 +200,7 @@ aver-admin-chrome[data-collapsed="1"] > .eo-shell { width: min(1280px, calc(100v
 
 .eo-reconcile {
   display: flex;
+  flex-direction: row; /* .eo-panel stacks, which turned the summary's 320px basis into height */
   flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
@@ -246,6 +258,7 @@ aver-admin-chrome[data-collapsed="1"] > .eo-shell { width: min(1280px, calc(100v
   flex-wrap: wrap;
   gap: var(--av-space-2);
 }
+.eo-actions__order { display: none; }
 
 .eo-facts__wide { grid-column: 1 / -1; }
 
@@ -304,7 +317,7 @@ aver-admin-chrome[data-collapsed="1"] > .eo-shell { width: min(1280px, calc(100v
      z-index stays under the dialogs (--av-z-modal), so they and the 2-step
      code prompt are never covered. */
   .eo-panel--has-bar {
-    --eo-bar-h: 60px;
+    --eo-bar-h: 86px;
     padding-bottom: calc(var(--eo-bar-h) + env(safe-area-inset-bottom, 0px));
   }
   .eo-actions--bar {
@@ -313,17 +326,29 @@ aver-admin-chrome[data-collapsed="1"] > .eo-shell { width: min(1280px, calc(100v
     right: 0;
     bottom: 0;
     z-index: var(--av-z-raised);
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
-    gap: var(--av-space-2);
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    gap: var(--av-space-1) var(--av-space-2);
     box-sizing: border-box;
-    height: calc(var(--eo-bar-h, 60px) + env(safe-area-inset-bottom, 0px));
+    height: calc(var(--eo-bar-h, 86px) + env(safe-area-inset-bottom, 0px));
     padding: var(--av-space-2) var(--av-space-3) calc(var(--av-space-2) + env(safe-area-inset-bottom, 0px));
     border-top: 1px solid var(--av-border-default);
     background: var(--av-surface-card);
   }
-  .eo-actions--bar > button { min-height: 44px; }
+  .eo-actions--bar > button { flex: 1 1 0; min-width: 0; min-height: 44px; }
+  /* Which order the buttons act on, on its own row above them. */
+  .eo-actions__order {
+    display: block;
+    flex: 0 0 100%;
+    margin: 0;
+    overflow: hidden;
+    color: var(--av-text-secondary);
+    font-size: var(--av-fs-xs);
+    line-height: 20px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 
 .eo-events {
