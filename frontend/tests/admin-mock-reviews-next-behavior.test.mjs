@@ -82,7 +82,6 @@ describe('MOCKLRONLY-0104: Writing not applicable action', () => {
     assert.match(COMPONENT, /row\?\.writingNotApplicable && row\.reviewId/);
     assert.match(COMPONENT, /status === 409 \|\| status === 404/);
     assert.ok(COMPONENT.includes('lý do đã nhập được giữ nguyên'));
-    assert.ok(COMPONENT.includes("row.writingNotApplicable ? 'Không áp dụng' : writingText(row.writing, writingLabels)"));
   });
 
   test('never publishes: copy states that release stays an explicit admin step', () => {

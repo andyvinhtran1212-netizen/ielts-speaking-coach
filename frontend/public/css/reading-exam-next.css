@@ -174,9 +174,9 @@
  * A save must not move the page: a learner taps the next answer field while it runs, and a tap that lands beside the
  * field drops what they type. The bar keeps two lines of room for the message whether it is there or not.
  */
-.reading-next-save-slot { flex: 1 1 0; min-width: 0; height: 36px; }
+.reading-next-save-slot { position: relative; flex: 1 1 0; min-width: 0; height: 36px; }
 
-.reading-next-save-slot .reading-next-save-banner {
+.reading-next-save-slot :is(.reading-next-save-banner, .exam-review-flag-status:not(.is-unseen)) {
   display: flex;
   align-items: center;
   box-sizing: border-box;
@@ -187,7 +187,15 @@
   line-height: 16px;
 }
 
-.reading-next-save-slot .reading-next-save-banner button { flex: 0 0 auto; align-self: stretch; margin-left: auto; padding: 0 8px; }
+.reading-next-save-slot :is(.reading-next-save-banner, .exam-review-flag-status) button { flex: 0 0 auto; align-self: stretch; min-height: 0; margin-left: auto; padding: 0 8px; }
+
+/* The colours of the bar, which is navy in every theme. */
+.reading-next-save-slot .exam-review-flag-status:not(.is-unseen) {
+  color: var(--ielts-review);
+  background: color-mix(in srgb, var(--ielts-review) 12%, transparent);
+  border-color: var(--ielts-review);
+}
+.reading-next-save-slot .exam-review-flag-status button:focus-visible { outline-color: currentColor; outline-offset: -3px; }
 
 /* Holds the screen-reader-only save status of its question inside the scrolling pane. */
 .exam-chrome .exam-q { position: relative; }
@@ -539,7 +547,7 @@ body.reading-next-player-page:is([data-exam-theme="dark"], [data-exam-theme="yel
   .reading-next-player-page .exam-palette__nav { margin-left: auto; }
   /* Next to Submit, which has a row of its own at this width. */
   .reading-next-save-slot { order: 1; flex-basis: 200px; height: 44px; }
-  .reading-next-save-slot .reading-next-save-banner { line-height: 14px; }
+  .reading-next-save-slot :is(.reading-next-save-banner, .exam-review-flag-status:not(.is-unseen)) { line-height: 14px; }
   .reading-next-player-page .exam-palette__actions > .exam-btn { order: 2; }
 
   .reading-next-state .exam-divider { display: none; }

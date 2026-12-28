@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import {
   bandCaption,
@@ -129,5 +129,65 @@ describe('AdminMockReviews — mục 1241 short/custom exams', () => {
 
     render(<AdminMockReviews examId="ex-1" embedded={false} />);
     expect(await screen.findByText('T1 270 · T2 — từ')).toBeTruthy();
+  });
+
+  // The save route always stores both slots; the unused one arrives as an empty text with word_count 0.
+  it('leaves out the unused slot saved with word_count 0, in either position', () => {
+    const slot1 = { task1Wc: 270, task2Wc: 0, band: null, bandIsFinal: false };
+    expect(formatWritingText(slot1, { task1: 'Task 2' })).toBe('T2 270 từ');
+    const slot2 = { task1Wc: 0, task2Wc: 160, band: null, bandIsFinal: false };
+    expect(formatWritingText(slot2, { task2: 'Task 1' })).toBe('T1 160 từ');
+    // A blank paper still shows the slot the exam uses, and written words never disappear.
+    const blank = { task1Wc: 0, task2Wc: 0, band: null, bandIsFinal: false };
+    expect(formatWritingText(blank, { task1: 'Task 2' })).toBe('T2 0 từ');
+    expect(formatWritingText({ ...slot1, task2Wc: 12 }, { task1: 'Task 2' })).toBe('T2 270 · T2 12 từ');
+  });
+
+  it('shows one Writing panel for a one-task exam whose unused slot was saved empty', async () => {
+    const api = (window as unknown as { api: { get: ReturnType<typeof vi.fn> } }).api;
+    api.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/roster')) return { roster: [baseRow], writing_labels: { task1: 'Task 2' } };
+      if (url.endsWith('/retest-summary')) return retestSummary;
+      if (url === '/admin/mock-exams') return { exams: [{ id: 'ex-1', code: 'M1', title: 'Mini', status: 'published' }] };
+      if (url === '/admin/mock-reviews/r1') {
+        return {
+          ...baseDetail,
+          writing_labels: { task1: 'Task 2' },
+          sitting: {
+            ...baseDetail.sitting,
+            reading_attempt_id: null,
+            essay_task1_id: null,
+            writing_submission: {
+              task1: { text: 'Bài thử', word_count: 270 },
+              task2: { text: '', word_count: 0 },
+            },
+          },
+        };
+      }
+      return {};
+    });
+
+    render(<AdminMockReviews examId="ex-1" embedded={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'An' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Writing/ }));
+    expect((await screen.findAllByRole('heading', { level: 3 })).map((node) => node.textContent)
+      .filter((text) => /^Task/.test(text || ''))).toEqual(['Task 2']);
+    expect(screen.getByText(/^270 từ/)).toBeTruthy();
+  });
+
+  it('shows "Không áp dụng" instead of word counts when Writing does not apply', async () => {
+    const api = (window as unknown as { api: { get: ReturnType<typeof vi.fn> } }).api;
+    api.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/roster')) {
+        return { roster: [{ ...baseRow, writing_not_applicable: true }], writing_labels: { task1: 'Task 2' } };
+      }
+      if (url.endsWith('/retest-summary')) return retestSummary;
+      if (url === '/admin/mock-exams') return { exams: [{ id: 'ex-1', code: 'M1', title: 'Mini', status: 'published' }] };
+      return {};
+    });
+
+    render(<AdminMockReviews examId="ex-1" embedded={false} />);
+    expect(await screen.findByText('Không áp dụng')).toBeTruthy();
+    expect(screen.queryByText(/270/)).toBeNull();
   });
 });

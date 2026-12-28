@@ -134,8 +134,11 @@
  * A save must not move the page: a learner taps the next field while it runs, and a tap that lands beside the field
  * drops what they type. The bar keeps two lines of room for the message whether it is there or not.
  */
-.listening-next-save-slot { display: flex; align-items: center; flex: 1 1 0; min-width: 0; height: 36px; font-size: 13px; line-height: 17px; }
+.listening-next-save-slot { position: relative; display: flex; align-items: center; flex: 1 1 0; min-width: 0; height: 36px; font-size: 13px; line-height: 17px; }
 .listening-next-save-slot .ft-unsaved-note { margin: 0; }
+.listening-next-save-slot .exam-review-flag-status:not(.is-unseen) { display: flex; align-items: center; gap: 8px; height: 100%; margin: 0; padding: 0; border: 0; color: var(--exam-surface-card); background: none; font-size: inherit; line-height: inherit; }
+.listening-next-save-slot .exam-review-flag-status button { flex: 0 0 auto; align-self: stretch; min-height: 0; margin: 0; padding: 0 8px; }
+.listening-next-save-slot .exam-review-flag-status button:focus-visible { outline-color: currentColor; outline-offset: -3px; }
 .listening-next-nav-btn { min-height: 44px; padding: 5px 12px; border: 1px solid var(--exam-border-default); background: transparent; color: var(--exam-surface-card); cursor: pointer; }
 .listening-next-nav-btn:disabled { opacity: .4; cursor: default; }
 .listening-next-palette .btn-submit-final { min-height: 44px; padding: 6px 16px; font-family: var(--exam-font-sans); font-size: 14px; border-radius: 2px; }

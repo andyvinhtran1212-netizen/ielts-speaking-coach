@@ -480,7 +480,7 @@ function WritingPanel({ detail, states, errors, tier, setTier, busy, onStart }: 
     if (!labels || labels[task]) return true;
     const id = task === 'task1' ? detail.sitting.essayTask1Id : detail.sitting.essayTask2Id;
     const raw = submission[task] as { text?: string; word_count?: number } | undefined;
-    return Boolean(id || raw?.word_count != null || raw?.text);
+    return Boolean(id || raw?.word_count || raw?.text?.trim());
   });
   return <div className="mrr-writing">{slots.map((task) => { const id = task === 'task1' ? detail.sitting.essayTask1Id : detail.sitting.essayTask2Id; const raw = submission[task] as { text?: string; word_count?: number } | undefined; const heading = labels?.[task] || (task === 'task1' ? 'Task 1' : 'Task 2'); return <article key={task}><div><h3>{heading}</h3>{id && <span className="mrr-status">{errors[task] ? 'Không rõ trạng thái' : ESSAY_STATUS[states[task]?.status] || states[task]?.status || 'Đang tải…'}</span>}</div>{errors[task] && <div className="mrr-state is-error" role="alert">{errors[task]}</div>}{!id ? <><p>{raw?.word_count ?? 0} từ · dữ liệu trước bước promote</p><pre>{raw?.text || '— trống —'}</pre></> : states[task]?.status === 'pending' ? <div className="mrr-essay-actions"><select value={tier} onChange={(event) => setTier(event.target.value)}><option value="standard">Standard</option><option value="instructor">Instructor</option></select><button className="adm-btn-primary" type="button" disabled={busy || Boolean(errors[task])} onClick={() => void onStart(task, id)}>Bắt đầu chấm</button></div> : <a className="adm-btn-secondary" target="_blank" rel="noreferrer" href={`/admin/writing/grade?essay_id=${encodeURIComponent(id)}`}>Mở bàn chấm {heading} ↗</a>}</article>; })}</div>;
 }
