@@ -117,10 +117,15 @@ describe('flag on: before starting', () => {
     setup({ boot: () => (locked ? Object.assign(new Error('locked'), { status: 403 }) : { test: test(), in_progress: null }) });
     render(<ReadingExamSession />);
     const field = await screen.findByLabelText('Test password');
+    expect(field.getAttribute('aria-invalid')).toBeNull();
     expect(promptSpy).not.toHaveBeenCalled();
     fireEvent.change(field, { target: { value: 'wrong' } });
     fireEvent.click(screen.getByRole('button', { name: 'Unlock' }));
     expect(await screen.findByText('That password is not correct.')).toBeTruthy();
+    // The field itself says it is wrong and why, not only the line under it.
+    const wrong = screen.getByLabelText('Test password');
+    expect(wrong.getAttribute('aria-invalid')).toBe('true');
+    expect(document.getElementById(wrong.getAttribute('aria-describedby') ?? '')?.textContent).toBe('That password is not correct.');
     locked = false;
     fireEvent.change(screen.getByLabelText('Test password'), { target: { value: 'right' } });
     fireEvent.click(screen.getByRole('button', { name: 'Unlock' }));
@@ -206,6 +211,32 @@ describe('flag on: in progress', () => {
     render(<ReadingExamSession />);
     await screen.findByRole('button', { name: 'Continue' });
     expect(document.body.dataset.examTheme).toBe('dark');
+  });
+
+  it('Options: opening takes the focus, Escape closes it alone and gives the focus back', async () => {
+    await enter();
+    const button = screen.getByRole('button', { name: 'Options' });
+    const heard = vi.fn();
+    window.addEventListener('keydown', heard);
+    fireEvent.click(button);
+    expect(document.activeElement).toBe(screen.getByLabelText('Text size'));
+    // Above both columns, not inside the passage, which may be scrolled away.
+    expect(screen.getByLabelText('Reading passage').contains(screen.getByLabelText('Text size'))).toBe(false);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(screen.queryByLabelText('Text size')).toBeNull();
+    expect(document.activeElement).toBe(button);
+    expect(heard).not.toHaveBeenCalled();
+    // Typing an answer with Options open: the first Escape closes Options and leaves the learner where they type.
+    fireEvent.click(button);
+    const answer = screen.getByLabelText('Answer 1');
+    answer.focus();
+    fireEvent.keyDown(answer, { key: 'Escape' });
+    expect(screen.queryByLabelText('Text size')).toBeNull();
+    expect(document.activeElement).toBe(answer);
+    expect(heard).not.toHaveBeenCalled();
+    fireEvent.keyDown(answer, { key: 'Escape' });
+    expect(heard).toHaveBeenCalledTimes(1);
+    window.removeEventListener('keydown', heard);
   });
 
   it('offers size but no colour theme in a full test room, which stays light', async () => {
@@ -306,7 +337,7 @@ describe('flag on: in progress', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
     await screen.findByLabelText('Reading passage');
     expect(screen.queryByLabelText('Answer 3')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Passage 3' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Passage 3\b/ }));
     const field = await screen.findByLabelText('Answer 3');
     fireEvent.change(field, { target: { value: 'Late' } });
     expect((screen.getByLabelText('Answer 3') as HTMLInputElement).value).toBe('Late');

@@ -8,6 +8,7 @@ tests patch ``routers.listening``, never this module (see __init__.py).
 
 from __future__ import annotations
 
+from services import listening_test_grader
 from services.listening_test_grader import score_fields as listening_score_fields
 
 import asyncio
@@ -963,8 +964,10 @@ def _assemble_listening_review(
     # section_offset seconds too late (every replay misses its answer). Rebase the
     # window to section-relative for a mini so the review player seeks the right
     # spot. Full tests keep absolute windows — their premixed audio holds every
-    # section at its absolute position, so no rebase.
-    is_mini = test_row.get("test_type") == "mini"
+    # section at its absolute position, so no rebase. So does a mini imported with
+    # several sections (a custom exam paper): one mp3, absolute windows.
+    is_mini = (test_row.get("test_type") == "mini"
+               and len({w.get("section") for w in windows_by_q.values() if w}) <= 1)
     sec_offsets = meta.get("section_offsets") or {}
 
     # Assisted provenance is one immutable row per revealed question. Never
@@ -1011,6 +1014,10 @@ def _assemble_listening_review(
             "correct":       g.get("correct"),
             **({"self_check": True} if g.get("self_check") else {}),
             "alternatives":  g.get("alternatives") or [],
+            # LIS-REVIEW-ACCEPTED-FORM-1: right only through the extra written
+            # forms, so the page can say why it differs from the key.
+            "accepted_form": (type_by_q.get(q) != "keep_change"
+                              and listening_test_grader.accepted_by_extra_forms(g)),
             "user_answer":   g.get("user_answer") or "",
             "expected":      g.get("expected") or "",
             "question_type": type_by_q.get(q),

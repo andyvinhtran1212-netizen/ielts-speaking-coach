@@ -129,6 +129,7 @@ class _FakeTable:
         if self._op == "update":
             if self._fail_update:
                 raise Exception('relation "user_vocabulary" update error')
+            self._sb.update_calls.append(dict(self._patch))
             updated = []
             for r in self._rows:
                 if self._matches(r):
@@ -152,15 +153,18 @@ class _FakeSb:
         self._fail_update = fail_update
         self._default_limit = default_limit
         self._support_ilike = support_ilike
+        self.update_calls: list[dict] = []
 
     def table(self, name: str):
         assert name == "user_vocabulary"
-        return _FakeTable(
+        table = _FakeTable(
             self._rows,
             fail_update=self._fail_update,
             default_limit=self._default_limit,
             support_ilike=self._support_ilike,
         )
+        table._sb = self
+        return table
 
 
 def _setup(
@@ -483,3 +487,167 @@ async def test_asterisk_headword_bypasses_postgrest_ilike_wildcard(monkeypatch):
     assert payload["already_saved"] is True
     assert payload["context_sentence"] == "Updated context for literal foo*bar."
     assert rows[0]["context_sentence"] == "Trap sentence."
+
+
+# ── mục 601 (D-711): promote needs_review row on explicit manual save ────────
+
+
+def _setup_with_sb(monkeypatch, rows: list[dict]) -> tuple[list[dict], _FakeSb]:
+    async def _auth(_authorization):
+        return {"id": _USER_ID}
+
+    sb = _FakeSb(rows)
+    monkeypatch.setattr(vb, "_require_auth", _auth)
+    monkeypatch.setattr(vb, "_vocab_bank_enabled", lambda _uid: True)
+    monkeypatch.setattr(vb, "_token_from_header", lambda _a: "tok")
+    monkeypatch.setattr(vb, "_user_sb", lambda _t: sb)
+    monkeypatch.setattr("services.lemmatizer.lemmatize", lambda w: (w.lower(), "NOUN"))
+    monkeypatch.setattr("services.lemmatizer.lemma_version", lambda: "spacy-test-1")
+    return rows, sb
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "state_overrides",
+    [
+        {"is_pending": False, "is_skipped": False},
+        {"is_pending": True, "pending_created_at": "2026-12-01T00:00:00Z", "is_skipped": False},
+        {"is_pending": False, "is_skipped": True},
+    ],
+    ids=["active", "pending", "skipped"],
+)
+@pytest.mark.parametrize("new_context", ["New clean sentence.", "   "], ids=["with_sentence", "no_sentence"])
+async def test_manual_add_promotes_needs_review_and_clears_stale_fields(
+    monkeypatch, state_overrides, new_context
+):
+    rows, sb = _setup_with_sb(
+        monkeypatch,
+        [
+            {
+                "id": "v-wrong",
+                "user_id": _USER_ID,
+                "headword": "Affect",
+                "source_type": "needs_review",
+                "reason": "Wrong verb/noun choice.",
+                "suggestion": "effect",
+                "evidence_substring": "big affect",
+                "context_sentence": "This had a big affect on me.",
+                "example_sentence": "Standard dictionary example.",
+                "definition_vi": "ảnh hưởng",
+                "topic": "Education",
+                "ipa": "/əˈfekt/",
+                "lemma": "affect",
+                "is_archived": False,
+                "is_pending": False,
+                "is_skipped": False,
+                **state_overrides,
+            }
+        ],
+    )
+
+    resp = await vb.add_vocab_manual(
+        vb.VocabManualAddRequest(headword="affect", context_sentence=new_context),
+        authorization="Bearer t",
+    )
+
+    assert isinstance(resp, JSONResponse)
+    assert resp.status_code == 200
+    payload = json.loads(resp.body.decode("utf-8"))
+    assert payload["already_saved"] is True
+    assert payload["source_type"] == "manual"
+    assert payload["reason"] is None
+    assert payload["suggestion"] is None
+    assert payload["evidence_substring"] is None
+    assert payload["is_pending"] is False
+    assert payload["is_skipped"] is False
+    expected_context = new_context.strip() or None
+    assert payload["context_sentence"] == expected_context
+    assert payload["example_sentence"] == "Standard dictionary example."
+    assert payload["definition_vi"] == "ảnh hưởng"
+    assert payload["topic"] == "Education"
+    assert payload["ipa"] == "/əˈfekt/"
+    assert len(sb.update_calls) == 1
+
+    # Second save with the same input performs zero DB writes.
+    resp2 = await vb.add_vocab_manual(
+        vb.VocabManualAddRequest(headword="AFFECT", context_sentence=new_context),
+        authorization="Bearer t",
+    )
+    assert resp2.status_code == 200
+    assert json.loads(resp2.body.decode("utf-8"))["already_saved"] is True
+    assert len(sb.update_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_manual_add_needs_review_same_sentence_keeps_it_and_promotes(monkeypatch):
+    _, sb = _setup_with_sb(
+        monkeypatch,
+        [
+            {
+                "id": "v-same",
+                "user_id": _USER_ID,
+                "headword": "Mitigate",
+                "source_type": "needs_review",
+                "reason": "Old AI reason.",
+                "suggestion": "reduce",
+                "evidence_substring": "mitigate",
+                "context_sentence": "Same sentence.",
+                "example_sentence": "Keep example.",
+                "lemma": "mitigate",
+                "is_archived": False,
+                "is_pending": False,
+                "is_skipped": False,
+            }
+        ],
+    )
+
+    resp = await vb.add_vocab_manual(
+        vb.VocabManualAddRequest(headword="mitigate", context_sentence="Same sentence."),
+        authorization="Bearer t",
+    )
+    payload = json.loads(resp.body.decode("utf-8"))
+    assert resp.status_code == 200
+    assert payload["source_type"] == "manual"
+    assert payload["context_sentence"] == "Same sentence."
+    assert payload["reason"] is None
+    assert payload["suggestion"] is None
+    assert payload["evidence_substring"] is None
+    assert payload["example_sentence"] == "Keep example."
+    assert len(sb.update_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_manual_add_used_well_preserves_source_reason_and_context(monkeypatch):
+    rows, sb = _setup_with_sb(
+        monkeypatch,
+        [
+            {
+                "id": "v-good",
+                "user_id": _USER_ID,
+                "headword": "resilient",
+                "source_type": "used_well",
+                "reason": "Great natural collocation.",
+                "suggestion": None,
+                "evidence_substring": "resilient economy",
+                "context_sentence": "Our resilient economy recovered.",
+                "example_sentence": "Example stays.",
+                "lemma": "resilient",
+                "is_archived": False,
+                "is_pending": False,
+                "is_skipped": False,
+            }
+        ],
+    )
+
+    resp = await vb.add_vocab_manual(
+        vb.VocabManualAddRequest(headword="Resilient", context_sentence=""),
+        authorization="Bearer t",
+    )
+    payload = json.loads(resp.body.decode("utf-8"))
+    assert resp.status_code == 200
+    assert payload["already_saved"] is True
+    assert payload["source_type"] == "used_well"
+    assert payload["reason"] == "Great natural collocation."
+    assert payload["context_sentence"] == "Our resilient economy recovered."
+    assert rows[0]["evidence_substring"] == "resilient economy"
+    assert len(sb.update_calls) == 0

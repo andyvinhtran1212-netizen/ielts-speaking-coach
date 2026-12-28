@@ -112,7 +112,7 @@ describe('WritingSampleWriteCta', () => {
     expect(screen.getByRole('link', { name: 'Đã có khoá? Đăng nhập' }).getAttribute('href')).toBe('/login');
   });
 
-  it('shows non-promising CHỜ G08 composer link with sample slug for legacy writing code holder even with items:[] and 0 credits', async () => {
+  it('shows a composer link that says the essay is not graded, with sample slug for legacy writing code holder even with items:[] and 0 credits', async () => {
     authState.status = 'signed-in';
     authState.user = { id: 'learner-code', email: 'code@example.com' };
     const getWith = vi.fn(async (path: string) => {
@@ -125,7 +125,9 @@ describe('WritingSampleWriteCta', () => {
     const view = render(<WritingSampleWriteCta sampleSlug="remote-work" />);
     const writeLink = await screen.findByRole('link', { name: 'Mở trình soạn Writing ›' });
     expect(writeLink.getAttribute('href')).toBe('/writing/dashboard?compose=1&sample=remote-work');
-    expect(screen.getByTestId('write-block').textContent).toContain('CHỜ G08');
+    expect(screen.getByTestId('write-block').textContent).toBe(
+      'Thử viết bài của bạn rồi so với bài 7.0. Trình soạn mở trống, bạn chép đề vào nếu cần; bài không được chấm. Mở trình soạn Writing ›',
+    );
     expect(screen.queryByRole('link', { name: /Viết đề này/ })).toBeNull();
     expect(getWith).toHaveBeenCalledWith('/auth/me', undefined, expect.objectContaining({ noRedirect: true }));
     expect(getWith).toHaveBeenCalledWith('/api/me/courses', undefined, expect.objectContaining({ noRedirect: true }));
@@ -137,7 +139,7 @@ describe('WritingSampleWriteCta', () => {
     );
   });
 
-  it('clicking CTA opens the /writing/dashboard composer in honest CHỜ G08 scratchpad mode when permitted', async () => {
+  it('clicking CTA opens the /writing/dashboard composer as an ungraded scratchpad when permitted', async () => {
     authState.status = 'signed-in';
     authState.user = { id: 'learner-compose', email: 'compose@example.com' };
     const getWith = vi.fn(async (path: string) => {
@@ -181,9 +183,15 @@ describe('WritingSampleWriteCta', () => {
     await waitFor(() => expect(modal.classList.contains('hidden')).toBe(false));
     expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false);
     expect(document.getElementById('modal-title')!.textContent).toBe('Trình soạn bài viết');
-    expect(document.getElementById('modal-prompt-meta')!.textContent).toContain('CHỜ G08');
+    expect(document.getElementById('modal-prompt-meta')!.textContent).toBe('Tự viết tự do');
     expect(document.getElementById('modal-prompt-title')!.textContent).toBe('Trình soạn mở trống (chưa điền sẵn đề)');
-    expect(document.getElementById('modal-notice')!.textContent).toContain('CHỜ G08');
+    expect(document.getElementById('modal-prompt-text')!.textContent).toBe(
+      'Đề của bài mẫu chưa được điền sẵn. Bạn viết nháp ở đây, hoặc đóng hộp này rồi chọn đề trong Bài giao hay Kho đề nếu muốn bài được chấm.',
+    );
+    expect(document.getElementById('modal-notice')!.textContent).toBe(
+      'Đây là bản nháp tự do: không được chấm và chỉ lưu trên trình duyệt này.',
+    );
+    expect(document.body.textContent).not.toContain('G08');
     expect(document.getElementById('modal-btn-submit')!.classList.contains('hidden')).toBe(true);
 
     const textarea = document.getElementById('modal-essay-textarea') as HTMLTextAreaElement;
