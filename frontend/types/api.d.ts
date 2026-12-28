@@ -28562,6 +28562,8 @@ export interface components {
             has_class: boolean;
             /** Items */
             items?: components["schemas"]["StudentAssignedItem"][];
+            /** Assigned Total Open */
+            assigned_total_open?: number | null;
             /** Repractice */
             repractice?: components["schemas"]["AssignedRepractice"][];
             /**

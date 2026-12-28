@@ -24,6 +24,8 @@ export type Repractice = { key: string; code: string | null; title: string };
 export type Assigned = {
   hasClass: boolean;
   items: AssignedItem[];
+  /** The server's number for the card; `null` from an older server or when it is not a count. */
+  totalOpen: number | null;
   repractice: Repractice[];
   stale: boolean;
   degraded: Set<'items' | 'repractice'>;
@@ -105,6 +107,8 @@ export function normalizeAssigned(value: unknown): Assigned | null {
   return {
     hasClass: body.has_class,
     items: body.items.map(item).filter((entry): entry is AssignedItem => entry !== null),
+    totalOpen: Number.isInteger(body.assigned_total_open) && (body.assigned_total_open as number) >= 0
+      ? body.assigned_total_open as number : null,
     repractice,
     stale: body.homework_stale === true,
     degraded,
@@ -215,9 +219,13 @@ export function closedFoldLabel(closed: readonly AssignedItem[]): string {
   return `Xem ${closed.length} bài không còn nhận${practice ? ' (vẫn tự luyện được)' : ''}`;
 }
 
-/** The number on the "Bài được giao" card: work not handed in that the server still takes. */
-export function openCount(items: readonly AssignedItem[]): number {
-  return items.filter((entry) => entry.group === 'todo' || (entry.group === 'overdue' && entry.accepting)).length;
+/**
+ * The number on the "Bài được giao" card, the same as on /course: the server
+ * leaves out work more than 14 days overdue. Without the server's number, work
+ * not handed in that the server still takes.
+ */
+export function openCount({ items, totalOpen }: Pick<Assigned, 'items' | 'totalOpen'>): number {
+  return totalOpen ?? items.filter((entry) => entry.group === 'todo' || (entry.group === 'overdue' && entry.accepting)).length;
 }
 
 // ── filters (FR-098) ──────────────────────────────────────────────────────────

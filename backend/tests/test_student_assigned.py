@@ -254,7 +254,7 @@ def test_homework_stale_is_passed_through(monkeypatch):
 
 def test_no_class(monkeypatch):
     out = _get(monkeypatch, [], has_class=False)
-    assert out == {"has_class": False, "items": [], "repractice": [],
+    assert out == {"has_class": False, "items": [], "assigned_total_open": 0, "repractice": [],
                    "homework_stale": False, "degraded": []}
 
 
@@ -265,6 +265,35 @@ def test_a_failed_list_read_is_degraded_not_empty(monkeypatch):
     out = sa.get_assigned("u-1", "A", NOW)
     assert out["degraded"] == ["items"]
     assert out["items"] == []
+    assert out["assigned_total_open"] is None
+
+
+def _old_writing():
+    return [_writing("soon", due=NOW + timedelta(days=2)),
+            *(_writing(f"late{days}", due=NOW - timedelta(days=days)) for days in (3, 20, 40))]
+
+
+def test_card_number_leaves_out_old_overdue_work_the_list_keeps(monkeypatch):
+    # Item 1268: the same number as /course, which counts by the 14-day rule.
+    from services import student_course as sc
+    out = _get(monkeypatch, _old_writing())
+    assert out["assigned_total_open"] == 2
+    assert out["assigned_total_open"] == sc._assigned_open_for("u-1", "A", NOW)[0]
+    assert {row["item_id"] for row in out["items"]} == {"soon", "late3", "late20", "late40"}
+
+
+def test_card_number_is_zero_when_only_old_overdue_work_is_left(monkeypatch):
+    out = _get(monkeypatch, _old_writing()[2:])
+    assert out["assigned_total_open"] == 0 and len(out["items"]) == 2
+
+
+def test_a_failed_count_costs_the_number_not_the_list(monkeypatch):
+    def boom(*_a, **_k):
+        raise RuntimeError("bad row")
+    monkeypatch.setattr(st, "build_assigned", boom)
+    out = _get(monkeypatch, _old_writing())
+    assert out["assigned_total_open"] is None
+    assert out["degraded"] == [] and len(out["items"]) == 4
 
 
 def test_reads_only_the_callers_rows(monkeypatch):
@@ -536,6 +565,7 @@ def test_route_matches_response_model(monkeypatch, api):
     assert item["assignment"]["title"] == "Bài x", "the base element survives the model"
     assert item["lesson_id"] == "lesson-1"
     assert item["assignment"]["cohort_name"] == "Lớp tối"
+    assert body["assigned_total_open"] == 1
 
 
 def test_route_requires_sign_in():

@@ -37,6 +37,9 @@ class AssignedRepractice(BaseModel):
 class StudentAssignedResponse(BaseModel):
     has_class: bool
     items: list[StudentAssignedItem] = Field(default_factory=list)
+    # The number on the "Bài được giao" card, counted as /course and Today count
+    # it (`student_today.build_assigned`); null when `items` could not be read.
+    assigned_total_open: int | None = None
     # Active, started grants of kind "repractice" only (FR-102, D-681), whether or
     # not the learner is in a class; the page hides the block when empty.
     repractice: list[AssignedRepractice] = Field(default_factory=list)
