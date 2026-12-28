@@ -33,6 +33,7 @@ from services.content_import_service import (
     READING_WORD_LIMIT_TYPES,
     ParsedReadingTest,
     default_reading_time_limit_minutes,
+    fill_matching_info_paragraph_labels,
     reading_test_key_warnings,
     slugify,
 )
@@ -620,6 +621,7 @@ def build_parsed_reading_test_from_prose(
             "questions":      by_passage.get(order, []),
         })
 
+    warnings.extend(fill_matching_info_paragraph_labels(passages))
     warnings.extend(reading_test_key_warnings(passages))
     total = sum(len(p["questions"]) for p in passages)
     return ParsedReadingTest(

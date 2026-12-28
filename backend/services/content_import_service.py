@@ -1159,13 +1159,161 @@ def _has_non_numeric_tight_slash(text: str) -> bool:
     return False
 
 
+_DEFAULT_PARAGRAPH_LABELS = ("A", "B", "C", "D", "E", "F", "G", "H")
+
+
+def _extract_choice_letters(raw: Any, *, allow_option_dicts: bool = False) -> list[str] | None:
+    """Return uppercased labels if ``raw`` is a non-empty list of labels."""
+    if not isinstance(raw, list) or not raw:
+        return None
+    out: list[str] = []
+    for item in raw:
+        if isinstance(item, str):
+            val = item.strip()
+        elif allow_option_dicts and isinstance(item, dict):
+            raw_val = item.get("label") if item.get("label") is not None else item.get("text")
+            val = raw_val.strip() if isinstance(raw_val, str) else ""
+        else:
+            return None
+        if not val:
+            return None
+        out.append(val.upper())
+    return out
+
+
+def _matching_info_has_authored_labels(q: dict) -> bool:
+    """True when any label/options key is explicitly present (even empty/malformed)."""
+    if "paragraph_labels" in q or "options" in q:
+        return True
+    tpl = q.get("template")
+    return isinstance(tpl, dict) and "paragraph_labels" in tpl
+
+
+def _effective_matching_info_labels(q: dict) -> list[str] | None:
+    """Exam-room precedence: paragraph_labels -> template.paragraph_labels -> options -> A–H."""
+    if "paragraph_labels" in q:
+        return _extract_choice_letters(q["paragraph_labels"])
+    tpl = q.get("template")
+    if isinstance(tpl, dict) and "paragraph_labels" in tpl:
+        return _extract_choice_letters(tpl["paragraph_labels"])
+    if "options" in q:
+        return _extract_choice_letters(q["options"], allow_option_dicts=True)
+    return list(_DEFAULT_PARAGRAPH_LABELS)
+
+
+def _format_q_num_ranges(q_nums: list[int]) -> str:
+    ordered = sorted(set(q_nums))
+    if not ordered:
+        return ""
+    parts: list[str] = []
+    start = prev = ordered[0]
+    for n in ordered[1:]:
+        if n == prev + 1:
+            prev = n
+        else:
+            parts.append(f"{start}" if start == prev else f"{start}–{prev}")
+            start = prev = n
+    parts.append(f"{start}" if start == prev else f"{start}–{prev}")
+    return ", ".join(parts)
+
+
+def fill_matching_info_paragraph_labels(passages: list) -> list[str]:
+    """Fill missing ``paragraph_labels`` on ``matching_information`` from passage bodies (Mục 1297).
+
+    Reuses ``passage_paragraph_previews`` (from 1281). Only fills when:
+      1. The passage has a consecutive run starting at ``'A'``.
+      2. The question has NONE of ``paragraph_labels``, ``template.paragraph_labels``,
+         or ``options`` present (empty/null/wrong-type keys stay untouched for validation).
+      3. Every accepted answer form of every candidate question in that passage is
+         a valid single letter inside that run (non-string/malformed answers abort safely).
+    Returns human-readable import notes naming the derived range per passage.
+    """
+    from services.mock_review_context import passage_paragraph_previews
+
+    if not isinstance(passages, list):
+        return []
+    notes: list[str] = []
+    for pas in passages:
+        if not isinstance(pas, dict):
+            continue
+        qs = pas.get("questions")
+        if not isinstance(qs, list):
+            continue
+        previews = passage_paragraph_previews(pas.get("body_markdown"))
+        if not previews or previews[0]["label"] != "A":
+            continue
+        labels = [row["label"] for row in previews]
+        label_set = set(labels)
+        candidates = [
+            q for q in qs
+            if isinstance(q, dict)
+            and q.get("question_type") == "matching_information"
+            and not _matching_info_has_authored_labels(q)
+        ]
+        if not candidates:
+            continue
+        safe = True
+        for q in candidates:
+            raw_ans = q.get("answer")
+            if isinstance(raw_ans, dict):
+                raw_primary = raw_ans.get("answer")
+                raw_alts = raw_ans.get("alternatives")
+                if not raw_alts:
+                    q_alts = q.get("alternatives")
+                    if raw_alts is not None and not isinstance(raw_alts, list):
+                        safe = False
+                        break
+                    raw_alts = q_alts
+            else:
+                raw_primary = raw_ans
+                raw_alts = q.get("alternatives")
+            if raw_primary is None:
+                safe = False
+                break
+            if raw_alts is not None and not isinstance(raw_alts, list):
+                safe = False
+                break
+            _primary, forms = _extract_reading_answer_forms(q)
+            if isinstance(raw_primary, list):
+                check_raw = raw_primary + (raw_alts or [])
+            else:
+                check_raw = [raw_primary] + (raw_alts or [])
+            if any(not isinstance(item, str) for item in check_raw):
+                safe = False
+                break
+            if not forms:
+                safe = False
+                break
+            for raw_form in forms:
+                shown = raw_form.strip()
+                m = _SINGLE_PARAGRAPH_LETTER_RE.fullmatch(shown)
+                if not m or m.group(1).upper() not in label_set:
+                    safe = False
+                    break
+            if not safe:
+                break
+        if not safe:
+            continue
+        q_nums: list[int] = []
+        for q in candidates:
+            q["paragraph_labels"] = list(labels)
+            qn = q.get("q_num")
+            if isinstance(qn, int) and not isinstance(qn, bool):
+                q_nums.append(qn)
+        if q_nums:
+            span = _format_q_num_ranges(q_nums)
+            notes.append(f"Câu {span}: phòng thi sẽ cho chọn {labels[0]} đến {labels[-1]}, đọc từ thân bài.")
+    return notes
+
+
 def reading_test_key_warnings(passages: list) -> list[str]:
-    """Non-blocking answer-key warnings shared by prose-bundle and YAML imports (Mục 1281).
+    """Non-blocking answer-key warnings shared by prose-bundle and YAML imports (Mục 1281 + 1297).
 
     Checks:
-      1. Matching Information keys are single letters in A–H and exist in the
-         passage's consecutive labelled paragraphs (reusing
-         ``passage_paragraph_previews``).
+      1. Matching Information keys are single letters present in the effective
+         exam-room choice list (``paragraph_labels`` -> ``template.paragraph_labels``
+         -> ``options`` -> default A–H) and exist in the passage's consecutive
+         labelled paragraphs when using the default list.
       2. Word-limit completion answers do not appear to pack multiple variants
          using commas/semicolons/underscores/or/hoặc or non-numeric tight slashes.
       3. Choose TWO/THREE groups (both ``mcq_multi`` lists and grouped
@@ -1195,6 +1343,8 @@ def reading_test_key_warnings(passages: list) -> list[str]:
             qtype = q.get("question_type")
             primary, forms = _extract_reading_answer_forms(q)
             if qtype == "matching_information":
+                effective = _effective_matching_info_labels(q)
+                effective_set = set(effective) if effective is not None else None
                 for raw_form in forms:
                     shown = raw_form.strip()
                     if not shown:
@@ -1207,11 +1357,19 @@ def reading_test_key_warnings(passages: list) -> list[str]:
                         )
                         continue
                     letter = m.group(1).upper()
-                    if letter >= "I":
-                        warnings.append(
-                            f"Câu {q_num}: đáp án '{shown}' không hợp lệ — "
-                            "phòng thi chỉ cho chọn A đến H."
-                        )
+                    if effective is None:
+                        continue
+                    if letter not in effective_set:
+                        if effective == list(_DEFAULT_PARAGRAPH_LABELS):
+                            warnings.append(
+                                f"Câu {q_num}: đáp án '{shown}' không hợp lệ — "
+                                "phòng thi chỉ cho chọn A đến H."
+                            )
+                        else:
+                            warnings.append(
+                                f"Câu {q_num}: đáp án '{shown}' không hợp lệ — "
+                                f"phòng thi chỉ cho chọn {effective[0]} đến {effective[-1]}."
+                            )
                     elif passage_letters is not None and letter not in passage_letters:
                         allowed = ", ".join(sorted(passage_letters))
                         warnings.append(
@@ -1305,6 +1463,8 @@ def parse_reading_test(text: str) -> ParsedReadingTest:
         if raw_time_limit is not None
         else default_reading_time_limit_minutes(effective_total)
     )
+    warnings = fill_matching_info_paragraph_labels(passages)
+    warnings.extend(reading_test_key_warnings(passages))
     return ParsedReadingTest(
         content_type       = _as_str(fm.get("content_type")),
         test_id            = _as_str(fm.get("test_id")),
@@ -1318,7 +1478,7 @@ def parse_reading_test(text: str) -> ParsedReadingTest:
         passages           = passages,
         raw_frontmatter    = fm,
         written_frontmatter = written_frontmatter(text),
-        warnings           = reading_test_key_warnings(passages),
+        warnings           = warnings,
         time_limit_minutes_explicit = raw_time_limit is not None,
     )
 
