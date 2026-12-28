@@ -439,6 +439,8 @@ test('ORDER-DAILY-RECONCILE-1: VN day helpers, date-range query, today summary, 
       tuition_vnd: 3200000,
       received_vnd: null,
       confirmed_at: '2026-12-18T09:00:00Z',
+      entitlement_revoked_at: '2026-12-20T03:00:00Z',
+      entitlement_revoke_reason: '=Hoàn 3.200.000 đ, "đơn AVER-LATE22"',
       learner_note: 'secret-learner-note',
       user: { id: 'u2', email: 'pii2@example.com', display_name: 'Nguyễn Văn B' },
     },
@@ -450,6 +452,8 @@ test('ORDER-DAILY-RECONCILE-1: VN day helpers, date-range query, today summary, 
       tuition_vnd: 2500000,
       received_vnd: 2500000,
       confirmed_at: '2026-12-18T02:30:00Z',
+      entitlement_revoked_at: null,
+      entitlement_revoke_reason: null,
       learner_note: 'other-note',
       user: { id: 'u1', email: 'pii1@example.com', display_name: 'Trần Thị A' },
     },
@@ -464,10 +468,19 @@ test('ORDER-DAILY-RECONCILE-1: VN day helpers, date-range query, today summary, 
 
   const lines = csv.slice(1).trim().split('\r\n');
   assert.equal(lines.length, 3);
-  assert.match(lines[0], /chưa trừ hoàn tiền/);
+  assert.equal(
+    lines[0],
+    'Mã đơn,Khoá,Học phí (VND - chưa trừ hoàn tiền),Đã nhận (VND - chưa trừ hoàn tiền),Giờ xác nhận (VN),Trạng thái,Ngày thu hồi quyền,Lý do thu hồi',
+  );
+  const cols = lines[0].split(',');
+  assert.doesNotMatch(cols[6], /hoàn tiền/i);
+  assert.doesNotMatch(cols[7], /hoàn tiền/i);
   // Sorted ascending by confirmed_at (02:30Z -> 09:30 VN first, then 09:00Z -> 16:00 VN):
-  assert.equal(lines[1], "'=AVER-EARLY1,'@Writing 6.5,2500000,2500000,18/12/2026 09:30:00,Đã xác nhận");
-  assert.equal(lines[2], 'AVER-LATE22,"\'+Khoá nâng cao, B2",3200000,,18/12/2026 16:00:00,Đã xác nhận');
+  assert.equal(lines[1], "'=AVER-EARLY1,'@Writing 6.5,2500000,2500000,18/12/2026 09:30:00,Đã xác nhận,,");
+  assert.equal(
+    lines[2],
+    'AVER-LATE22,"\'+Khoá nâng cao, B2",3200000,,18/12/2026 16:00:00,Đã xác nhận,20/12/2026 10:00:00,"\'=Hoàn 3.200.000 đ, ""đơn AVER-LATE22"""',
+  );
 });
 
 test('normalizeOrderConfigStatus whitelists names and codes; buildOrderConfigStrips covers every state', () => {

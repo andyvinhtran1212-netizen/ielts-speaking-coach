@@ -16218,6 +16218,10 @@ export interface components {
             entitlement_starts_at?: string | null;
             /** Entitlement Expires At */
             entitlement_expires_at?: string | null;
+            /** Entitlement Revoked At */
+            entitlement_revoked_at?: string | null;
+            /** Entitlement Revoke Reason */
+            entitlement_revoke_reason?: string | null;
             /** Credits Granted */
             credits_granted?: number | null;
             transfer?: components["schemas"]["AdminOrderTransfer"] | null;

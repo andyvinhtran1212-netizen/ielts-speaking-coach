@@ -41,6 +41,7 @@ import {
   formatAdminDateTime,
   formatAdminVnd,
   formatTodayReconcileSummary,
+  formatVietnamDateTime,
   isAmbiguousOrderError,
   isOrderActionConfirmed,
   openAlertLines,
@@ -1716,6 +1717,8 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
                     <th scope="col">Học viên</th>
                     <th scope="col">Học phí</th>
                     <th scope="col">Trạng thái</th>
+                    <th scope="col">Ngày thu hồi quyền</th>
+                    <th scope="col">Lý do thu hồi</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1748,6 +1751,16 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
                           {order.status === 'expired' && order.late_transfer_reported_at && (
                             <span className={styles.sub}>Báo chuyển khoản muộn</span>
                           )}
+                        </td>
+                        <td>
+                          {order.entitlement_revoked_at ? (
+                            <span className={styles.sub}>{formatVietnamDateTime(order.entitlement_revoked_at)}</span>
+                          ) : (
+                            <span className={styles.sub}>—</span>
+                          )}
+                        </td>
+                        <td>
+                          <span className={styles.sub}>{order.entitlement_revoke_reason || '—'}</span>
                         </td>
                       </tr>
                     );

@@ -546,3 +546,69 @@ def test_pages_past_1000_rows_to_find_earliest_writing_and_speaking(client, monk
     assert rc["first_submission_status"] == "found"
     assert rc["first_submission_source"] == "speaking"
     assert rc["first_submission_at"] == _ts(2026, 1, 10, 12, 45)
+
+
+def test_list_orders_batches_entitlement_revocations_only_for_confirmed_orders(client, monkeypatch):
+    confirmed_1 = _ts(2026, 1, 10, 10, 0)
+    confirmed_2 = _ts(2026, 1, 11, 10, 0)
+    revoked_at = _ts(2026, 1, 14, 9, 0)
+    o_revoked = {
+        **_order("AVER-REV001"),
+        "id": "11111111-2222-3333-4444-555555555501",
+        "user_id": USER_ID,
+        "status": "confirmed",
+        "confirmed_at": confirmed_1,
+        "created_at": confirmed_1,
+        "entitlement_id": "e-rev",
+    }
+    o_active = {
+        **_order("AVER-ACT002"),
+        "id": "11111111-2222-3333-4444-555555555502",
+        "user_id": USER_ID,
+        "status": "confirmed",
+        "confirmed_at": confirmed_2,
+        "created_at": confirmed_2,
+        "entitlement_id": "e-act",
+    }
+    o_open = {
+        **_order("AVER-OPN003"),
+        "id": "11111111-2222-3333-4444-555555555503",
+        "user_id": USER_ID,
+        "status": "awaiting_transfer",
+        "created_at": _ts(2026, 1, 12, 10, 0),
+        "entitlement_id": None,
+    }
+    state = _make_world(
+        monkeypatch,
+        tables={
+            "enrollment_orders": [o_revoked, o_active, o_open],
+            "entitlements": [
+                {
+                    "id": "e-rev",
+                    "starts_at": confirmed_1,
+                    "expires_at": _ts(2026, 4, 10, 23, 59, 59),
+                    "revoked_at": revoked_at,
+                    "revoke_reason": "Hoàn 1.500.000 đ ngày 14/01/2026, đơn AVER-REV001",
+                },
+                {
+                    "id": "e-act",
+                    "starts_at": confirmed_2,
+                    "expires_at": _ts(2026, 4, 11, 23, 59, 59),
+                    "revoked_at": None,
+                    "revoke_reason": None,
+                },
+            ],
+        },
+    )
+    res = client.get("/admin/enrollment-orders", headers=AUTH)
+    assert res.status_code == 200
+    by_code = {item["order_code"]: item for item in res.json()["items"]}
+    assert by_code["AVER-REV001"]["entitlement_revoked_at"] == revoked_at
+    assert by_code["AVER-REV001"]["entitlement_revoke_reason"] == "Hoàn 1.500.000 đ ngày 14/01/2026, đơn AVER-REV001"
+    assert by_code["AVER-ACT002"]["entitlement_revoked_at"] is None
+    assert by_code["AVER-ACT002"]["entitlement_revoke_reason"] is None
+    assert by_code["AVER-OPN003"]["entitlement_revoked_at"] is None
+    assert by_code["AVER-OPN003"]["entitlement_revoke_reason"] is None
+    # One batched window read (order_views) + one batched revocation read (_entitlement_revocations), NOT N+1.
+    ent_reads = [t for t, op in state["db"].calls if t == "entitlements" and op == "select"]
+    assert len(ent_reads) == 2

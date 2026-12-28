@@ -52,6 +52,8 @@ export type AdminOrderView = {
   cancel_note: string | null;
   cancelled_at: string | null;
   entitlement_expires_at: string | null;
+  entitlement_revoked_at?: string | null;
+  entitlement_revoke_reason?: string | null;
   credits_granted: number | null;
   learner_note: string | null;
   user: AdminOrderUser;

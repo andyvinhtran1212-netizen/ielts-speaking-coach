@@ -2629,17 +2629,17 @@ describe('AdminEnrollments', () => {
         const lines = csvText.slice(1).trim().split('\r\n');
         expect(lines).toHaveLength(4);
         expect(lines[0]).toBe(
-          'Mã đơn,Khoá,Học phí (VND - chưa trừ hoàn tiền),Đã nhận (VND - chưa trừ hoàn tiền),Giờ xác nhận (VN),Trạng thái',
+          'Mã đơn,Khoá,Học phí (VND - chưa trừ hoàn tiền),Đã nhận (VND - chưa trừ hoàn tiền),Giờ xác nhận (VN),Trạng thái,Ngày thu hồi quyền,Lý do thu hồi',
         );
         // Sorted ascending by confirmed_at across all 3 pages (01:20Z -> 08:20 VN, 05:00Z -> 12:00 VN, 10:15Z -> 17:15 VN):
         expect(lines[1]).toBe(
-          '\'=AVER-EARL77,"Writing 6.5, Online",2500000,2450000,18/12/2026 08:20:05,Đã xác nhận',
+          '\'=AVER-EARL77,"Writing 6.5, Online",2500000,2450000,18/12/2026 08:20:05,Đã xác nhận,,',
         );
         expect(lines[2]).toBe(
-          "'+AVER-MID888,'@Reading Master,1900000,1900000,18/12/2026 12:00:00,Đã xác nhận",
+          "'+AVER-MID888,'@Reading Master,1900000,1900000,18/12/2026 12:00:00,Đã xác nhận,,",
         );
         expect(lines[3]).toBe(
-          "AVER-LATE99,'-Speaking Intensive,2800000,,18/12/2026 17:15:30,Đã xác nhận",
+          "AVER-LATE99,'-Speaking Intensive,2800000,,18/12/2026 17:15:30,Đã xác nhận,,",
         );
 
         // Clicking another status tab clears the date filter so status/late queries never 422.
@@ -3622,5 +3622,36 @@ describe('1266 · Điều kiện hoàn tiền (Điều 4.1) read-only block', ()
     const block = await screen.findByRole('region', { name: 'Điều kiện hoàn tiền (Điều 4.1)' });
     expect(within(block).getByText('⚠ Chưa đọc được dữ liệu điều kiện hoàn tiền.')).toBeTruthy();
     expect(within(block).queryByText(/chưa có/i)).toBeNull();
+  });
+
+  it('renders both revocation columns at the end of the order list table without "hoàn tiền" in headers', async () => {
+    const revokedSummary = {
+      ...confirmedSummary,
+      entitlement_revoked_at: '2026-01-14T09:00:00Z',
+      entitlement_revoke_reason: 'Hoàn 1.500.000 đ ngày 14/01/2026, đơn AVER-RF1266',
+    };
+    api.getWith.mockImplementation((path: string) => {
+      if (path === '/admin/enrollment-orders/counts') {
+        return Promise.resolve({
+          awaiting_transfer: 0,
+          transfer_reported: 1,
+          needs_info: 0,
+          confirmed: 1,
+          expired: 0,
+          cancelled: 0,
+          expired_late_reported: 0,
+        });
+      }
+      return Promise.resolve({ items: [revokedSummary], next_cursor: null });
+    });
+
+    render(<AdminEnrollments />);
+    const table = await screen.findByRole('table');
+    const headers = within(table).getAllByRole('columnheader').map((el) => el.textContent?.trim());
+    expect(headers.slice(-2)).toEqual(['Ngày thu hồi quyền', 'Lý do thu hồi']);
+    expect(headers[4]).not.toMatch(/hoàn tiền/i);
+    expect(headers[5]).not.toMatch(/hoàn tiền/i);
+    expect(within(table).getByText('14/01/2026 16:00:00')).toBeTruthy();
+    expect(within(table).getByText('Hoàn 1.500.000 đ ngày 14/01/2026, đơn AVER-RF1266')).toBeTruthy();
   });
 });

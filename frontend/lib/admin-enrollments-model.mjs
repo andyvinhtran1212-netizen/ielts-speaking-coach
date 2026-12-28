@@ -290,7 +290,7 @@ export function sanitizeCsvTextCell(raw) {
 
 export function buildConfirmedOrdersCsv(orders) {
   const header =
-    'Mã đơn,Khoá,Học phí (VND - chưa trừ hoàn tiền),Đã nhận (VND - chưa trừ hoàn tiền),Giờ xác nhận (VN),Trạng thái';
+    'Mã đơn,Khoá,Học phí (VND - chưa trừ hoàn tiền),Đã nhận (VND - chưa trừ hoàn tiền),Giờ xác nhận (VN),Trạng thái,Ngày thu hồi quyền,Lý do thu hồi';
   const list = Array.isArray(orders) ? [...orders] : [];
   list.sort((a, b) => {
     const ta = a?.confirmed_at ? Date.parse(String(a.confirmed_at)) : Number.POSITIVE_INFINITY;
@@ -316,7 +316,9 @@ export function buildConfirmedOrdersCsv(orders) {
         : '';
     const confirmedVn = sanitizeCsvTextCell(formatVietnamDateTime(order?.confirmed_at));
     const status = sanitizeCsvTextCell(orderStatusLabel(order?.status));
-    lines.push(`${code},${course},${tuition},${received},${confirmedVn},${status}`);
+    const revokedVn = sanitizeCsvTextCell(formatVietnamDateTime(order?.entitlement_revoked_at));
+    const revokeReason = sanitizeCsvTextCell(order?.entitlement_revoke_reason ?? '');
+    lines.push(`${code},${course},${tuition},${received},${confirmedVn},${status},${revokedVn},${revokeReason}`);
   }
   return `\uFEFF${lines.join('\r\n')}\r\n`;
 }

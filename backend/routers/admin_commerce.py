@@ -193,6 +193,8 @@ class AdminEnrollmentOrderDetailResponse(BaseModel):
     cancelled_at: Optional[str] = None
     entitlement_starts_at: Optional[str] = None
     entitlement_expires_at: Optional[str] = None
+    entitlement_revoked_at: Optional[str] = None
+    entitlement_revoke_reason: Optional[str] = None
     credits_granted: Optional[int] = None
     transfer: Optional[AdminOrderTransfer] = None
     learner_note: Optional[str] = None
@@ -956,14 +958,42 @@ def fetch_other_open_order(order: dict) -> Optional[str]:
     return rows[0]["order_code"] if rows else None
 
 
+def _entitlement_revocations(entitlement_ids) -> dict[str, tuple[Optional[str], Optional[str]]]:
+    """Batched read of revocation timestamp & reason for confirmed orders (1266)."""
+    ids = sorted({str(i) for i in entitlement_ids if i})
+    if not ids:
+        return {}
+    out: dict[str, tuple[Optional[str], Optional[str]]] = {}
+    for offset in range(0, len(ids), _ALERT_ID_CHUNK):
+        chunk = ids[offset:offset + _ALERT_ID_CHUNK]
+        for row in _paged_rows(
+            lambda c=chunk: supabase_admin.table("entitlements")
+            .select("id, revoked_at, revoke_reason")
+            .in_("id", c)
+            .order("id")
+        ):
+            out[str(row["id"])] = (eo.iso(row.get("revoked_at")), row.get("revoke_reason"))
+    return out
+
+
 def _admin_views(orders: list[dict]) -> list[dict]:
     views = eo.order_views(orders)
     users = _users(o.get("user_id") for o in orders)
+    revocations = _entitlement_revocations(
+        o.get("entitlement_id") for o in orders if o.get("status") == "confirmed"
+    )
     for order, view in zip(orders, views):
         view["id"] = str(order["id"])
         view["learner_note"] = order.get("learner_note")
         view["user"] = users.get(str(order.get("user_id"))) or {"id": str(order.get("user_id")),
                                                                   "email": None, "display_name": None}
+        revoked_at, revoke_reason = (
+            revocations.get(str(order.get("entitlement_id")), (None, None))
+            if order.get("status") == "confirmed"
+            else (None, None)
+        )
+        view["entitlement_revoked_at"] = revoked_at
+        view["entitlement_revoke_reason"] = revoke_reason
     return views
 
 
