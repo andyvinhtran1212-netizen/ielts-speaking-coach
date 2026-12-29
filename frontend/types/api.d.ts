@@ -11153,9 +11153,8 @@ export interface paths {
         /**
          * Admin List Dictation Reports
          * @description Admin: list dictation sessions (newest first), filter theo external test
-         *     id và/hoặc học viên (user_query ilike email/tên). Mỗi item kèm danh tính
-         *     học viên (audit 2026-07-17: list từng trả user_id trần — admin không biết
-         *     "học viên nào"). Returns {items, total, limit, offset}.
+         *     id và/hoặc học viên (user_query accent-insensitive email/tên). Mỗi item kèm
+         *     danh tính học viên (audit 2026-07-17). Returns {items, total, limit, offset}.
          */
         get: operations["admin_list_dictation_reports_admin_listening_dictation_reports_get"];
         put?: never;
@@ -16369,6 +16368,14 @@ export interface components {
             total_questions?: number | null;
             /** Is Public */
             is_public?: boolean | null;
+            /** Part */
+            part?: number | null;
+            /** Active Question Count */
+            active_question_count?: number | null;
+            /** Required Question Count */
+            required_question_count?: number | null;
+            /** Eligible */
+            eligible?: boolean | null;
         };
         /** AdminFeedbackGroupOut */
         AdminFeedbackGroupOut: {
@@ -16872,6 +16879,14 @@ export interface components {
             segments?: unknown;
         } & {
             [key: string]: unknown;
+        };
+        /** AdminRecordSpeakingBody */
+        AdminRecordSpeakingBody: {
+            /**
+             * Allow Partial
+             * @default false
+             */
+            allow_partial: boolean;
         };
         /** AdminResponseRegradeResponse */
         AdminResponseRegradeResponse: {
@@ -20769,6 +20784,8 @@ export interface components {
             strengths: components["schemas"]["StrengthResponse"][];
             /** Insufficient Evidence */
             insufficient_evidence: components["schemas"]["InsufficientEvidenceResponse"][];
+            /** Hidden Review Count */
+            hidden_review_count?: number | null;
             /** Productive Note */
             productive_note: string;
             /** Session Id */
@@ -22936,6 +22953,8 @@ export interface components {
             strengths: components["schemas"]["StrengthResponse"][];
             /** Insufficient Evidence */
             insufficient_evidence: components["schemas"]["InsufficientEvidenceResponse"][];
+            /** Hidden Review Count */
+            hidden_review_count?: number | null;
             /** Productive Note */
             productive_note: string;
             /** Session Id */
@@ -22977,6 +22996,8 @@ export interface components {
             strengths: components["schemas"]["StrengthResponse"][];
             /** Insufficient Evidence */
             insufficient_evidence: components["schemas"]["InsufficientEvidenceResponse"][];
+            /** Hidden Review Count */
+            hidden_review_count?: number | null;
             /** Productive Note */
             productive_note: string;
         };
@@ -55843,7 +55864,7 @@ export interface operations {
     exam_picker_page_admin_mock_exams_picker_get: {
         parameters: {
             query: {
-                kind: "reading" | "listening" | "writing" | "writing-task1" | "writing-task2";
+                kind: "reading" | "listening" | "writing" | "writing-task1" | "writing-task2" | "speaking-part1" | "speaking-part2" | "speaking-part3";
                 q?: string;
                 limit?: number;
                 offset?: number;
@@ -56728,7 +56749,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AdminRecordSpeakingBody"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
