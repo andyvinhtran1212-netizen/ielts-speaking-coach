@@ -174,12 +174,15 @@ def test_no_ask_line_when_replies_reach_nobody(monkeypatch, template):
     assert "Cần hỏi" not in text
 
 
-@pytest.mark.parametrize("reply_to", ["", "hotro@averlearning.com"])
-def test_needs_info_keeps_its_own_ask_line(monkeypatch, reply_to):
+@pytest.mark.parametrize("reply_to,expected", [
+    ("", "Cần hỏi hoặc gửi thông tin: mở trang đơn ở trên."),
+    ("hotro@averlearning.com", "Cần hỏi: trả lời thư này."),
+])
+def test_needs_info_keeps_its_own_ask_line(monkeypatch, reply_to, expected):
     _set(monkeypatch, sla="2 giờ", hours="8:00–22:00", reply_to=reply_to)
     lines = _lines(le.render("order_needs_info", PAYLOADS["order_needs_info"], USER).text)
-    assert [line for line in lines if line.startswith("Cần hỏi")] == ["Cần hỏi: trả lời thư này."]
-    assert lines[lines.index("Aver Learning") - 1] == "Cần hỏi: trả lời thư này."
+    assert [line for line in lines if line.startswith("Cần hỏi")] == [expected]
+    assert lines[lines.index("Aver Learning") - 1] == expected
     assert not any("Thời gian xác nhận" in line for line in lines)
 
 
@@ -553,7 +556,12 @@ def test_all_templates_render_with_empty_settings_and_empty_payload(monkeypatch)
         payload: dict = {}
         fields = le.template_fields(template, payload, {})
         assert "contact_line" in fields and fields["contact_line"] == ""
-        assert "ask_line" in fields and fields["ask_line"] == "Cần hỏi: trả lời thư này."
+        expected_ask = (
+            "Cần hỏi hoặc gửi thông tin: mở trang đơn ở trên."
+            if template == "order_needs_info"
+            else "Cần hỏi: trả lời thư này."
+        )
+        assert "ask_line" in fields and fields["ask_line"] == expected_ask
         assert "confirm_sla_line" in fields and fields["confirm_sla_line"] == ""
         assert "reply_line" in fields and fields["reply_line"] == ""
         assert "order_ask_line" in fields and fields["order_ask_line"] == ""
@@ -576,7 +584,8 @@ def test_order_created_and_needs_info_contact_and_ask_line(monkeypatch):
     assert "\n\n\n" not in created_empty
 
     needs_empty = le.render("order_needs_info", PAYLOADS["order_needs_info"], USER).text
-    assert "Cần hỏi: trả lời thư này." in needs_empty
+    assert "Cần hỏi hoặc gửi thông tin: mở trang đơn ở trên." in needs_empty
+    assert "trả lời thư này" not in needs_empty
     assert "Cần hỏi về đơn này:" not in needs_empty
 
     # 2) Configured contact -> contact_line in order_created; replaces old line in order_needs_info (not both).
@@ -711,7 +720,8 @@ def test_dispatch_order_confirmed_zero_credits_skips_credit_expiry_read(world, m
     assert ("entitlements", "select") not in world["db"].calls
     # ORDER-CONFIRMED-START-LINK-1 (item 341): the order is now read exactly
     # once, for the product slug of the "Bắt đầu học" link, never for credits.
-    assert world["db"].calls.count(("enrollment_orders", "select")) == 1
+    # 1282: 1 read for order_confirmed revocation check (still_wanted) + 1 for product_slug; 0 for credit expiry.
+    assert world["db"].calls.count(("enrollment_orders", "select")) == 2
     assert "Lượt chấm AI: khoá này không kèm lượt chấm AI" in world["sent"][0]["body"]["text"]
 
 
