@@ -1760,6 +1760,12 @@ The edit, archive and restore dialogs of `/admin/students` moved to `frontend/co
 |---|---|
 | `frontend/tests/speaking-submission-controller.test.mjs` "unconfirmed native mutations keep the recording…": `/Bản ghi vẫn còn trên máy này/` on the text of `practice.js` | `frontend/tests/practice-recorded-retry-state.test.mjs` "Part 1/2, …: the message says the take is lost on reload" checks the exact message shown for five failures; the other assertions of the old test stay |
 
+## SPEAKING-ROOM-REENTRY-1 — the Speaking room flag is checked by behaviour
+
+| Existing check | Disposition |
+|---|---|
+| `frontend/tests/practice-exam-room-events.test.mjs`: the boot source contains `examRoomEnabled(` once | Retired: the boot now also reads the flag before the first paint, to hide the site menu. `frontend/tests/react/practice-session-reentry.test.tsx` renders the page with the flag on and off and checks the `examRoomMode` value that the player receives |
+
 ## Content with answer keys leaves the public repository — 2026-12-23 (item 718)
 
 Tests that read the real papers now use invented ones of the same shape; checks of the real text itself retire here, because the private content repo owns that text:
