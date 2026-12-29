@@ -11,6 +11,7 @@ import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
 import { ResultGradingSource } from '@/components/ui/result/result-grading-source';
 import { liveHref } from '@/components/ui/shell/learner-sections';
+import { topicLabel } from '@/lib/speaking-topic-label.mjs';
 
 import { formatBand, useFullTestPdfs, useFullTestResult } from './full-test-result-behavior';
 
@@ -94,7 +95,7 @@ function Ready({ view }: { view: any }) {
           {view.parts.map((part: any) => (
             <li key={part.sessionId} className={page.row} data-part={part.part}>
               <div className={page.rowText}>
-                <p className={page.itemTitle}>Part {part.part}: {part.topic}</p>
+                <p className={page.itemTitle}>Part {part.part}: {topicLabel(part.topic) || 'Chưa có chủ đề'}</p>
                 <p className={page.meta}>{part.questionCount} câu hỏi</p>
                 {part.keyFeedback?.strength ? <p>Làm tốt: {part.keyFeedback.strength}</p> : null}
                 {part.keyFeedback?.improvement ? <p>Nên sửa: {part.keyFeedback.improvement}</p> : null}

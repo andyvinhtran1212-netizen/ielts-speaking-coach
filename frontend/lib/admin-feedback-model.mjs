@@ -8,6 +8,26 @@ const record = (value) => value && typeof value === 'object' && !Array.isArray(v
 const text = (value) => typeof value === 'string' && value.trim() ? value.trim() : null;
 const positiveInteger = (value) => Number.isInteger(value) && value >= 1 ? value : null;
 const rating = (value) => Number.isInteger(value) && value >= 1 && value <= 5 ? value : null;
+const CONTENT_STATUSES = new Set(['draft', 'published', 'archived']);
+
+export function feedbackNameKey(skill, testId) {
+  return `${skill || ''}\u0000${testId || ''}`;
+}
+
+export function feedbackNameMap(names) {
+  const map = new Map();
+  if (!Array.isArray(names)) return map;
+  for (const entry of names) {
+    if (!entry || !SKILLS.has(entry.skill) || !text(entry.testId)) continue;
+    map.set(feedbackNameKey(entry.skill, text(entry.testId)), entry);
+  }
+  return map;
+}
+
+export function feedbackExamHref(nameEntry) {
+  if (!nameEntry?.examId || nameEntry.examStatus !== 'published') return null;
+  return `/admin/mock-live?exam_id=${encodeURIComponent(nameEntry.examId)}`;
+}
 
 export function normalizeFeedbackFilters(input = {}) {
   return {
@@ -60,6 +80,25 @@ export function normalizeFeedbackInbox(raw) {
     });
   }
   if (status !== 'unavailable' && items.length !== count) return null;
+  const names = [];
+  if (Array.isArray(source.names)) {
+    for (const candidate of source.names) {
+      const entry = record(candidate);
+      const testId = text(entry?.test_id);
+      if (!entry || !SKILLS.has(entry.skill) || !testId) continue;
+      names.push({
+        skill: entry.skill,
+        testId,
+        title: text(entry.title),
+        contentId: text(entry.content_id),
+        contentStatus: CONTENT_STATUSES.has(entry.content_status) ? entry.content_status : null,
+        contentLinkable: entry.content_linkable === true,
+        examId: text(entry.exam_id),
+        examTitle: text(entry.exam_title),
+        examStatus: CONTENT_STATUSES.has(entry.exam_status) ? entry.exam_status : null,
+      });
+    }
+  }
   return {
     status,
     snapshotTo,
@@ -68,6 +107,7 @@ export function normalizeFeedbackInbox(raw) {
     itemStatus: STATUSES.has(source.status) ? source.status : null,
     items,
     count,
+    names,
     truncated,
     malformedCount,
   };
@@ -96,7 +136,11 @@ export function averageRating(values) {
   return Math.round(valid.reduce((sum, value) => sum + value, 0) / valid.length * 10) / 10;
 }
 
-export function feedbackDeepLink(item) {
+/**
+ * @param {{ skill?: string, testId?: string | null, questionNumber?: number | null }} item
+ * @param {{ contentId?: string | null, contentLinkable?: boolean } | null} [nameEntry]
+ */
+export function feedbackDeepLink(item, nameEntry = null) {
   if (item.skill === 'vocabulary' && item.testId) {
     const match = /^vocabulary:([^/]+)\/(.+)$/.exec(item.testId);
     return match ? `/vocabulary?cat=${encodeURIComponent(match[1])}&slug=${encodeURIComponent(match[2])}` : null;
@@ -105,10 +149,13 @@ export function feedbackDeepLink(item) {
   if (item.skill === 'reading') {
     return readingPreviewHref(item.testId, item.questionNumber);
   }
-  // Listening feedback stores the human-facing test_id, while the detail page
-  // requires the row UUID. The list is the nearest truthful destination until
-  // that surface supports a test_id search param; do not invent a dead query.
-  return item.skill === 'listening' ? '/admin/listening/tests' : null;
+  if (item.skill === 'listening') {
+    if (nameEntry?.contentId && nameEntry.contentLinkable === true) {
+      return `/admin/listening/tests/${encodeURIComponent(nameEntry.contentId)}`;
+    }
+    return '/admin/listening/tests';
+  }
+  return null;
 }
 
 export function formatFeedbackTime(value, now = new Date()) {
