@@ -537,7 +537,7 @@ async def import_reading_content(
         "action": None,
         "warnings": [],
     }
-    published_raw = parsed.raw_frontmatter.get("published")
+    published_raw = (getattr(parsed, "raw_frontmatter", None) or {}).get("published")
     if dry_run or errors:
         # Audit 2026-07-17 — HEAD-check ảnh ngoài (Cloudinary URL dán tay)
         # CHỈ ở dry-run: link chết hiện thành warning trong preview, không
@@ -614,11 +614,11 @@ async def import_reading_content(
                     f"Slug '{clip_user_value(parsed.slug)}' vừa được dùng cho một đề. Đổi slug rồi nhập lại.",
                 )
             updated_row = upd.data[0]
-            if "status" in updated_row:
+            if isinstance(updated_row, dict) and "status" in updated_row:
                 result["parsed_data"]["published"] = (updated_row["status"] == "published")
             if published_raw is False and existing.data[0].get("status") == "published":
                 result["warnings"].append("Bài này đang mở cho học viên. Lưu tệp này sẽ ẩn bài.")
-            passage_id = updated_row.get("id", existing.data[0]["id"])
+            passage_id = existing.data[0]["id"]
             result["action"] = "updated"
         else:
             payload = build_reading_passage_payload(parsed, parsed.slug, existing=False)

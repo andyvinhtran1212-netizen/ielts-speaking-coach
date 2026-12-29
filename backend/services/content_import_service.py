@@ -219,6 +219,24 @@ def _published_error(fm: dict) -> list[dict]:
              f"published phải là true hoặc false, không đặt trong dấu nháy; nhận {value!r}."}]
 
 
+def _display_order_error(fm: dict) -> list[dict]:
+    """Reject non-integer display_order instead of silently coercing to 0 (1315)."""
+    value = fm.get("display_order")
+    if value is None:
+        return []
+    if isinstance(value, bool):
+        return [{"field": "display_order", "message":
+                 f"display_order phải là số nguyên; nhận {value!r}."}]
+    if isinstance(value, int):
+        return []
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped or re.fullmatch(r"-?\d+", stripped):
+            return []
+    return [{"field": "display_order", "message":
+             f"display_order phải là số nguyên; nhận {value!r}."}]
+
+
 def parse_markdown_with_frontmatter(text: str) -> ParsedContent:
     """Split frontmatter + body, then route type-specific keys into
     type_data. Raises FrontmatterError when no frontmatter block exists."""
@@ -249,6 +267,7 @@ def validate_content(p: ParsedContent) -> list[dict]:
 
     # ── Common fields ──
     errors.extend(_published_error(p.raw_frontmatter))
+    errors.extend(_display_order_error(p.raw_frontmatter))
     if p.content_type not in CONTENT_TYPES:
         err("content_type", f"Phải là một trong: {', '.join(CONTENT_TYPES)}.")
     if not p.title or len(p.title) < 2:
@@ -1136,7 +1155,7 @@ def build_reading_passage_payload(p: ParsedReadingPassage, slug: str, *, existin
         "word_count":        p.word_count,
         "estimated_minutes": p.estimated_minutes,
     }
-    if not existing or p.raw_frontmatter.get("published") is not None:
+    if not existing or (getattr(p, "raw_frontmatter", None) or {}).get("published") is not None:
         payload["status"] = "published" if p.published else "draft"
     # Full Vietnamese translation + grammar_focus live in the metadata JSONB (no
     # schema change — reading_passages.metadata is the catch-all, Pattern #15).
