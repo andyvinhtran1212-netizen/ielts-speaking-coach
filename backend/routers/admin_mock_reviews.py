@@ -108,18 +108,21 @@ async def get_review(review_id: UUID, authorization: str | None = Header(default
         if speaking_session_ids
         else None
     )
+    blankable_map = await asyncio.to_thread(lambda: wf.blankable_reasons_for_sitting(review["sitting_id"]))
+    writing_labels = await asyncio.to_thread(wf.sitting_writing_labels, review["sitting_id"])
     return {
         "review": review,
         "sitting": sitting,
+        "release_incomplete": await run_in_threadpool(wf.release_incomplete, review, sitting),
         "required_skills": required_skills,
         # Of those, the ones the examiner may legitimately leave blank: their raw
         # score has no published band, so there is nothing to enter. Without this
         # the console cannot tell "no band exists" from "you forgot one", and its
         # all-bands-required gate blocked the save before the server's own rule
         # could allow it (Codex review, PR #779).
-        "blankable_skills": sorted(
-            await asyncio.to_thread(lambda: wf.blankable_skills_for_sitting(review["sitting_id"])) & set(required_skills)
-        ),
+        "blankable_skills": sorted(set(blankable_map) & set(required_skills)),
+        "blankable_reasons": {s: blankable_map[s] for s in required_skills if s in blankable_map},
+        "writing_labels": writing_labels,
         "speaking_machine_bands": speaking_machine_bands,
     }
 

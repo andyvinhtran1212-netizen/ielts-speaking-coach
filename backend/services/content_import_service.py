@@ -1318,3 +1318,19 @@ def _as_opt_float(v: Any) -> Optional[float]:
         return float(v)
     except (TypeError, ValueError):
         return None
+
+
+UTF8_UPLOAD_ERROR = "Tệp chưa lưu ở dạng UTF-8. Hãy lưu lại dạng UTF-8 rồi nhập."
+
+
+def decode_utf8_upload(raw: bytes) -> str:
+    """Decode uploaded bytes as UTF-8, stripping a leading BOM if present.
+
+    Preserves line endings (including CRLF). Raises HTTP 400 on invalid UTF-8
+    instead of silently replacing bad bytes with U+FFFD.
+    """
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail=UTF8_UPLOAD_ERROR) from None

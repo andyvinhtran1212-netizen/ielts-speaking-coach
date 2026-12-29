@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict
 from supabase import create_client
 
 from config import settings
-from database import supabase_admin
+from database import supabase_admin, user_client_options
 from routers.auth import get_supabase_user
 from services.analytics import fire_event
 from services.d1_question_generator import generate_d1_question
@@ -68,7 +68,7 @@ def _vocab_user_lock(user_id: str):
 
 def _user_sb(token: str):
     """Return a Supabase client scoped to the user's JWT so RLS is enforced."""
-    client = create_client(settings.SUPABASE_URL, settings.SUPABASE_ANON_KEY)
+    client = create_client(settings.SUPABASE_URL, settings.SUPABASE_ANON_KEY, options=user_client_options())
     client.postgrest.auth(token)
     return client
 
@@ -1019,6 +1019,17 @@ def _export_filename(fmt: str) -> str:
     return f"vocab_export_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M')}.{fmt}"
 
 
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
+
+
+def _csv_safe_cell(value: object) -> object:
+    if value is None:
+        return ""
+    if isinstance(value, str) and value.startswith(_CSV_FORMULA_PREFIXES):
+        return f"'{value}"
+    return value
+
+
 def _rows_to_csv_text(rows: list[dict]) -> str:
     """Serialize rows to a UTF-8 CSV string with a leading BOM.
 
@@ -1031,7 +1042,7 @@ def _rows_to_csv_text(rows: list[dict]) -> str:
     writer = csv.DictWriter(buf, fieldnames=_EXPORT_COLUMNS, quoting=csv.QUOTE_ALL)
     writer.writeheader()
     for row in rows:
-        clean = {k: ("" if row.get(k) is None else row.get(k)) for k in _EXPORT_COLUMNS}
+        clean = {k: _csv_safe_cell(row.get(k)) for k in _EXPORT_COLUMNS}
         writer.writerow(clean)
     return buf.getvalue()
 
