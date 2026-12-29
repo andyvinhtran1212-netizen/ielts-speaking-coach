@@ -32,6 +32,10 @@ const api = { getWith: vi.fn(), post: vi.fn(), patch: vi.fn(), deleteWith: vi.fn
 
 beforeEach(() => {
   nav.search = 'tab=khoa-va-quyen';
+  // jsdom 26 has no HTMLDialogElement.showModal/close (needed by AdminV2Dialog).
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
   me.id = 'admin-1';
   api.getWith.mockReset().mockImplementation((path: string) => (
     path.includes('/ai-cost') ? Promise.resolve(emptyAiCost()) : Promise.resolve(detail())

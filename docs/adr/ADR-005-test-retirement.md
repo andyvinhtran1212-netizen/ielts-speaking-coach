@@ -1,6 +1,6 @@
 # ADR-005 — Test retirement theo invariant
 
-**Status:** ACCEPTED 2026-07-13 · Plan v3 §7.4, §11.4, B7 · Ledger: docs/TEST_INVARIANT_LEDGER.md (DRAFT — 34 mục UNCLEAR chờ duyệt)
+**Status:** ACCEPTED 2026-07-13 · Plan v3 §7.4, §11.4, B7 · Ledger: docs/TEST_INVARIANT_LEDGER.md (DRAFT — 34 mục UNCLEAR chờ duyệt); từ 2026-12-29 mục mới ghi mỗi mục một tệp trong docs/test-invariants/
 
 ## Quyết định
 1. Không test nào bị xóa theo filename. Mỗi legacy test phải có một kết luận trong ledger: port thành behavior/component test · thay bằng type/schema/runtime enforcement · retire vì invariant không còn, có lý do + reviewer duyệt.

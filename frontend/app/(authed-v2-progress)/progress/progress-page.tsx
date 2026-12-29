@@ -38,7 +38,7 @@ import {
   type SkillFacts,
 } from '@/lib/progress-model.mjs';
 import { SKILL_HUB_HREFS } from '@/lib/skill-hub-model.mjs';
-import { START_BANDS, bandOptions } from '@/lib/start-flow-model.mjs';
+import { START_BANDS, bandOptions, isGoalDate, shownGoalDate } from '@/lib/start-flow-model.mjs';
 import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { isWritingUnassignedProfileError } from '@/lib/writing-empty-profile.mjs';
@@ -149,7 +149,7 @@ function GoalBlock({ me, onGoalSaved }: { me: unknown; onGoalSaved?: (profile: u
   const dateInputRef = useRef<HTMLInputElement | null>(null);
   const [saved, setSaved] = useState(() => goalFromMe(me));
   const [band, setBand] = useState(saved.band);
-  const [examDate, setExamDate] = useState(saved.examDate);
+  const [examDate, setExamDate] = useState(() => shownGoalDate(saved.examDate));
   const [mode, setMode] = useState<GoalMode>('edit');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<'saved' | 'kept' | 'invalid_date' | 'reload' | 'error' | null>(null);
@@ -159,7 +159,7 @@ function GoalBlock({ me, onGoalSaved }: { me: unknown; onGoalSaved?: (profile: u
   // when the browser reports validity.badInput for a partial/invalid date).
   const save = useCallback(async () => {
     if (busy) return;
-    if (dateInputRef.current?.validity?.badInput) {
+    if (dateInputRef.current?.validity?.badInput || (examDate && !isGoalDate(examDate))) {
       setNote('invalid_date');
       return;
     }
@@ -167,8 +167,8 @@ function GoalBlock({ me, onGoalSaved }: { me: unknown; onGoalSaved?: (profile: u
     setNote(null);
     const body: { target_band?: number; exam_date?: string | null } = {};
     if (START_BANDS.includes(band)) body.target_band = Number(band);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(examDate)) body.exam_date = examDate;
-    else if (!examDate && saved.examDate) body.exam_date = null;
+    if (examDate) body.exam_date = examDate;
+    else if (saved.examDate) body.exam_date = null;
     try {
       if (Object.keys(body).length) await patchBrowserJsonAt('/auth/profile', '/auth/profile', body);
     } catch (error) {
@@ -183,7 +183,7 @@ function GoalBlock({ me, onGoalSaved }: { me: unknown; onGoalSaved?: (profile: u
       const kept = !band && !!canonical.band;
       setSaved(canonical);
       setBand(canonical.band);
-      setExamDate(canonical.examDate);
+      setExamDate(shownGoalDate(canonical.examDate));
       setNote(kept ? 'kept' : 'saved');
       onGoalSaved?.(canonicalProfile);
     } catch {
@@ -194,6 +194,7 @@ function GoalBlock({ me, onGoalSaved }: { me: unknown; onGoalSaved?: (profile: u
   }, [band, busy, examDate, onGoalSaved, saved.examDate]);
 
   if (mode === 'locked') {
+    const shownExamDate = shownGoalDate(saved.examDate);
     return (
       <>
         <Notice kind="info" live="status" className={styles.notice}>
@@ -201,7 +202,7 @@ function GoalBlock({ me, onGoalSaved }: { me: unknown; onGoalSaved?: (profile: u
         </Notice>
         <dl className={styles.goalView}>
           <div><dt>Band muốn đạt</dt><dd aria-describedby={lockedHintId}>{saved.band || 'Chưa đặt'}</dd></div>
-          <div><dt>Ngày thi dự kiến</dt><dd>{formatVnDate(saved.examDate ? `${saved.examDate}T00:00:00+07:00` : null) ?? 'Chưa đặt'}</dd></div>
+          <div><dt>Ngày thi dự kiến</dt><dd>{formatVnDate(shownExamDate ? `${shownExamDate}T00:00:00+07:00` : null) ?? 'Chưa đặt'}</dd></div>
         </dl>
         <p id={lockedHintId} className={styles.hint}>{TARGET_BAND_HINT}</p>
       </>

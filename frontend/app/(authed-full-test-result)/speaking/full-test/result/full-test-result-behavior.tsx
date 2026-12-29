@@ -12,6 +12,7 @@ import {
 import { fetchGrammarCategories, type GrammarCategoriesWire } from '@/lib/grammar-categories-client';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
+import { topicLabel } from '@/lib/speaking-topic-label.mjs';
 
 interface KeyedState<T> {
   key: string;
@@ -141,7 +142,7 @@ function PartCard({ part }: { part: any }) {
         </span>
       </div>
       <p className="ftr-part-topic text-xs mb-1">{part.questionCount} câu hỏi</p>
-      <p className="ftr-part-topic text-sm mb-4">{part.topic}</p>
+      <p className="ftr-part-topic text-sm mb-4">{topicLabel(part.topic) || 'Chưa có chủ đề'}</p>
       {part.keyFeedback?.strength ? (
         <div className="strength-pill mb-2"><span className="ftr-pill-icon">✓</span>{part.keyFeedback.strength}</div>
       ) : null}
