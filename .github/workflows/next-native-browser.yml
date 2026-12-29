@@ -534,6 +534,7 @@ jobs:
               - 'frontend/public/pages/admin/writing/instructor-queue.html'
               - 'frontend/tooling/verify-admin-writing-flow.mjs'
               - 'frontend/tooling/verify-admin-writing-queue-flow.mjs'
+              - 'frontend/tooling/verify-admin-writing-grade-v2-flow.mjs'
               - 'frontend/tooling/verify-admin-writing-status-flow.mjs'
               - 'frontend/tooling/verify-admin-writing-prompts-flow.mjs'
               - 'frontend/tooling/verify-admin-writing-regrade-flow.mjs'
@@ -969,12 +970,6 @@ jobs:
       - name: Kiểm hành trình K8 tổ hợp thi phía học viên (1259)
         if: env.RUN_BROWSER == 'true'
         run: node tooling/verify-combo-exam-k8-learner.mjs "http://localhost:$TEST_PORT"
-
-      # Mục 1259 · D-1645: hành trình CI duy nhất cho đợt 2 (K6 hai bài Task 1
-      # phía thầy từ bảng duyệt tới trả kết quả).
-      - name: Kiểm hành trình K6 tổ hợp thi phía thầy (1259)
-        if: env.RUN_BROWSER == 'true'
-        run: node tooling/verify-combo-exam-k6-admin.mjs "http://localhost:$TEST_PORT"
 
       - name: Kiểm history và focus nội dung Writing
         if: env.RUN_BROWSER == 'true'
@@ -1652,6 +1647,12 @@ jobs:
         if: env.RUN_BROWSER == 'true'
         run: node tooling/verify-admin-writing-queue-flow.mjs "http://localhost:$TEST_PORT"
 
+      # Layout the DOM tests cannot measure on /admin/writing/grade: the save
+      # button stays on top while scrolling, editors keep their full width.
+      - name: Kiểm bố cục trang chấm Admin Writing
+        if: env.RUN_BROWSER == 'true'
+        run: node tooling/verify-admin-writing-grade-v2-flow.mjs "http://localhost:$TEST_PORT"
+
       # Status is a read-only per-essay job monitor. The fixture pins exact
       # identity, sequential polling, stale snapshot truth, terminal hops,
       # embedded Mock flags, hostile retry data and responsive layout.
@@ -1729,6 +1730,12 @@ jobs:
       - name: Kiểm luồng Admin Mock Reviews và Report native
         if: env.RUN_BROWSER == 'true'
         run: node tooling/verify-admin-mock-reviews-flow.mjs "http://localhost:$TEST_PORT"
+
+      # Mục 1259 · D-1645: hành trình CI duy nhất cho đợt 2 (K6 hai bài Task 1
+      # phía thầy từ bảng duyệt tới trả kết quả).
+      - name: Kiểm hành trình K6 tổ hợp thi phía thầy (1259)
+        if: env.RUN_BROWSER == 'true'
+        run: node tooling/verify-combo-exam-k6-admin.mjs "http://localhost:$TEST_PORT"
 
       # `/admin/grammar/articles` is a read-only Markdown inventory. The fixture
       # pins URL filters, analytics availability, sandboxed previews and layout.
