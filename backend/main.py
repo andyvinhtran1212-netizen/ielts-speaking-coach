@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import math
 import os
@@ -1241,7 +1242,7 @@ async def get_topics(
         )
         if part is not None:
             query = query.eq("part", part)
-        res = query.execute()
+        res = await asyncio.to_thread(query.execute)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Lỗi khi tải topics: {exc}")
 

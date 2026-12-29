@@ -171,7 +171,7 @@ function Surface({ data }: { data: AnalyticsData }) {
         {summary.average === null ? (
           <StatCard label="Đúng trung bình" value="Chưa có" state="insufficient" comparison="Chưa có bài nào được chấm điểm." />
         ) : (
-          <StatCard label="Đúng trung bình" value={percent(summary.average)} context={`trong ${summary.scoredCount} bài đã nộp`} />
+          <StatCard label="Đúng trung bình" value={percent(summary.average)} context={`trong ${summary.scoredCount} đề, tính lượt nộp đầu của mỗi đề trong khoảng đang xem`} />
         )}
         {summary.completion === null ? (
           <StatCard label="Tỷ lệ hoàn thành" value="Chưa có" state="insufficient" comparison="Chưa có lượt làm nào để tính." />

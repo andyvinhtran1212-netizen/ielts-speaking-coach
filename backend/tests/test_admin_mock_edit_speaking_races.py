@@ -98,7 +98,9 @@ def test_void_wins_over_stale_record_speaking(app, db, pause_at):
 
         db.before_execute = before_execute
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-            record = asyncio.create_task(client.post("/admin/mock-exams/sittings/sitting-1/record-speaking"))
+            record = asyncio.create_task(client.post(
+                "/admin/mock-exams/sittings/sitting-1/record-speaking", json={"allow_partial": True},
+            ))
             try:
                 await asyncio.wait_for(entered.wait(), 5)
                 void = await asyncio.wait_for(client.post(

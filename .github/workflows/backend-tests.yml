@@ -134,6 +134,7 @@ jobs:
               - '!frontend/**'
               - 'frontend/CLAUDE.md'
               - 'frontend/lib/admin-grammar-revision-model.ts'
+              - 'frontend/lib/admin-mock-live-model.mjs'
               - 'frontend/next.config.ts'
               - 'frontend/package.json'
               - 'frontend/package-lock.json'
