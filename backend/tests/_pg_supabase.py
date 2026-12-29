@@ -35,7 +35,7 @@ def _value(v):
     if isinstance(v, (list, tuple)):
         return [_value(x) for x in v]
     if isinstance(v, dict):  # jsonb column
-        return json.dumps(v)
+        return JsonText(json.dumps(v))
     return v
 
 
@@ -138,10 +138,6 @@ class _Query:
 
     def update(self, values):
         self._update = {_ident(k): v for k, v in values.items()}
-        return self
-
-    def insert(self, values):
-        self._insert = {_ident(k): v for k, v in values.items()}
         return self
 
     def _op(self, column, op, value):
