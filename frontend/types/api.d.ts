@@ -17221,6 +17221,11 @@ export interface components {
             permissions: string[];
             /** Has Active Code */
             has_active_code: boolean;
+            /**
+             * Lookup Failed
+             * @default false
+             */
+            lookup_failed: boolean;
         };
         /** AdminUserCodeSummaryRowOut */
         AdminUserCodeSummaryRowOut: {
@@ -17261,7 +17266,7 @@ export interface components {
             /** Role */
             role?: ("user" | "student" | "instructor" | "admin") | null;
             /** Sessions Today */
-            sessions_today: number;
+            sessions_today?: number | null;
             /** Cohort Name */
             cohort_name?: string | null;
             /** Cohort Names */
@@ -24470,7 +24475,7 @@ export interface components {
         MyEssayDetailOut: {
             /**
              * Essay
-             * @description The essay row. Besides its columns it carries two read-only keys: 'review_mode' ('ai_instant' = the AI grade is released at once, 'teacher_review' = a teacher releases it; null = the setting is empty, the class/admin flow; the key is absent when it could not be read) and 'credit_source' ('online' or 'class': where the grading credit came from; null when unknown or the essay holds no credit).
+             * @description The essay row. Besides its columns it carries three read-only keys: 'review_mode' ('ai_instant' = the AI grade is released at once, 'teacher_review' = a teacher releases it; null = the setting is empty, the class/admin flow; the key is absent when it could not be read), 'credit_source' ('online' or 'class': where the grading credit came from; null when unknown or the essay holds no credit) and 'mock_sitting_id' (the mock exam sitting the essay was written in; null for any other essay).
              */
             essay: {
                 [key: string]: unknown;
@@ -25714,6 +25719,11 @@ export interface components {
              * @default false
              */
             unavailable: boolean;
+            /**
+             * At Least
+             * @default false
+             */
+            at_least: boolean;
         };
         /**
          * QuizAttemptFeedback
@@ -29828,6 +29838,11 @@ export interface components {
              * @default false
              */
             unavailable: boolean;
+            /**
+             * At Least
+             * @default false
+             */
+            at_least: boolean;
             /** Ai Failed */
             ai_failed?: number | null;
         };

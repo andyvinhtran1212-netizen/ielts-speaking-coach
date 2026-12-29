@@ -78,7 +78,7 @@ describe('the start button follows the write right', () => {
     const first = open('prep');
     await waitFor(() => expect(startButton(first.container).disabled).toBe(false));
     const second = open('prep');
-    await waitFor(() => expect(noticeOf(second.container)).not.toBeNull());
+    await waitFor(() => expect(noticeOf(second.container)?.getAttribute('data-room-tab-notice')).toBe('read-only'));
     const readOnly = noticeOf(second.container)!.textContent;
     expect(startButton(second.container).disabled).toBe(true);
     // The first tab answers the hand-over: it still holds a take.

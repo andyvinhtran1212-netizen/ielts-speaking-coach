@@ -1276,13 +1276,13 @@
 
   // `keepRedirect`: callers that cannot show the room's sign-in box (the full
   // test completes its parts after it has already moved to the result page)
-  // keep the old 401 → /login bounce. `false`: the caller shows its own retry,
-  // room or no room.
+  // keep the old 401 → /login bounce. Outside the room a 401 goes to the
+  // page's own sign-in dialog (PUBLICSITE-0059 FR-018) and replies null.
   async function _completeSpeakingSession(sessionId, keepRedirect) {
     var nativeSubmission = _getNativeSubmission();
     if (nativeSubmission && typeof nativeSubmission.complete === 'function') {
       // FR-010: in the room a 401 must not bounce to /login and drop the page.
-      if (keepRedirect === false || (_examRoomMode && keepRedirect !== true)) return nativeSubmission.complete(sessionId, { noRedirect: true });
+      if (_examRoomMode && keepRedirect !== true) return nativeSubmission.complete(sessionId, { noRedirect: true });
       return nativeSubmission.complete(sessionId);
     }
     // Existing legacy callers keep their original transport. Next supplies the
@@ -1956,8 +1956,8 @@
         var retryMessage = explicitStop
           ? err.message
           : (err && err.code === 'ambiguous_commit'
-               ? 'Chưa thể xác nhận bản ghi đã được lưu. Bản ghi vẫn còn trên máy này; hãy bấm “' + retryLabel + '” để kiểm tra và thử lại.'
-               : 'Máy chủ chưa nhận bản ghi này. Bản ghi vẫn còn trên máy này; hãy bấm “' + retryLabel + '” để thử lại.');
+               ? 'Chưa thể xác nhận bản ghi đã được lưu. Bản ghi chỉ còn ở trang này, đừng tải lại hay đóng trang; hãy bấm “' + retryLabel + '” để kiểm tra và thử lại.'
+               : 'Máy chủ chưa nhận bản ghi này. Bản ghi chỉ còn ở trang này, đừng tải lại hay đóng trang; hãy bấm “' + retryLabel + '” để thử lại.');
         if (err && (err.code === 'credits_exhausted' || err.code === 'no_entitlement')) {
           _handlePersistFailure({ message: retryMessage, skipRetryHint: true });
         } else if (err && (
@@ -5838,10 +5838,10 @@
     }
   }
 
-  // Mục 1030: an answered test_part leaves for /result only once the server has
-  // closed the session; the result page reads it on arrival, so leaving earlier
-  // showed "chưa hoàn tất" and no band. The last answer, a reopened session and
-  // the retry button all come through here.
+  // Mục 1030: a session leaves for /result only once the server has closed it;
+  // the result page reads it on arrival, so leaving earlier showed "chưa hoàn
+  // tất" and no band. The last answer of a test_part, a reopened session,
+  // "Hoàn thành" in practice (mục 1167) and the retry button all come through here.
   var PART_COMPLETION_WAIT_MS = 20000;
   var PART_COMPLETION_RESEND_MS = 2000;
   var _partCompletionRun = 0;
@@ -5853,7 +5853,7 @@
   async function _sendPartCompletion(sessionId, isCurrent, run) {
     for (var resent = false; ; resent = true) {
       try {
-        var reply = await _completeSpeakingSession(sessionId, false);
+        var reply = await _completeSpeakingSession(sessionId);
         if (reply && reply.status === 'completed' && (reply.session_id || reply.id) === sessionId) return;
         throw new Error('Completion unconfirmed');
       } catch (err) {
@@ -5898,6 +5898,10 @@
         return;
       }
       _partCompletionLeft = true;
+      // Back from the result can restore this page as it was left, waiting: open it afresh.
+      _listenManaged('part-completion-restored', window, 'pageshow', function (event) {
+        if (event.persisted) window.location.reload();
+      });
       _navigateTo(_singleSessionResultUrl(sessionId));
     });
     try {
@@ -7327,15 +7331,10 @@
 
   async function finishSession() {
     if (_roomReadOnly()) return;
-    var generation = _playerGeneration;
-    var sessionId = _sessionId;
     if (_recSubState === 'recording') {
       _showRecError('Hãy nhấn "Dừng ghi âm" trước khi hoàn thành phiên.');
       return;
     }
-    var btn = $('btn-finish');
-    var btnLabel = btn ? btn.textContent : '';
-    if (btn) { btn.disabled = true; btn.textContent = 'Đang lưu...'; }
 
     // Clean up timers and TTS
     if (_p2PrepTimerId)  {
@@ -7360,22 +7359,7 @@
     _feedbackAudioUrl = null;
     _feedbackAudioIsBlob = false;
 
-    try {
-      await _roomAwaitCompletion(_completeSpeakingSession(sessionId));
-    } catch (err) {
-      if (!_playerActive || generation !== _playerGeneration) return;
-      console.warn('[practice] session complete failed:', err.message);
-      // FR-010: signed out in the room: stay and ask, instead of a result page
-      // the learner can no longer open.
-      if (_roomExpired(err)) {
-        // Signed in again on another tab, the learner can press it once more.
-        if (btn) { btn.disabled = false; btn.textContent = btnLabel; }
-        return;
-      }
-    }
-
-    if (!_playerActive || generation !== _playerGeneration || sessionId !== _sessionId) return;
-    _navigateTo(_singleSessionResultUrl(sessionId));
+    await _confirmPartCompletion(_sessionId, 'Đang tổng hợp kết quả…');
   }
 
   function destroy() {

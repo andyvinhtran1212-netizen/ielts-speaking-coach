@@ -4,8 +4,22 @@ Reads the three sources, groups them (``services.error_log_grouping``) and
 overlays the state a person decided (``incident_groups``, migration 451).
 
 * Each source reads at most ``SCAN_LIMIT`` of its newest rows; past that its
-  name is in ``truncated``. A source whose read fails is in
-  ``sources_failed`` and its groups are absent; the other sources still load.
+  name is in ``truncated``. For ``errors``, the first read is deduplicated by
+  ``id``; only when it is truncated does a second read pull up to
+  ``SCAN_LIMIT`` newest undismissed rows (``dismissed_at IS NULL``), merged by
+  ``id`` and sorted newest-first before grouping. If that second read fails,
+  the already-read rows are kept and ``errors`` is added to ``open_truncated``
+  (never failing the whole source).
+* ``open_truncated`` lists sources that may still be missing open groups:
+  ``errors`` when its undismissed second read hit ``SCAN_LIMIT`` or failed, and
+  ``grading`` / ``feedback`` whenever their main read hit ``SCAN_LIMIT`` (they
+  have no per-row dismiss).
+* Accepted edge case past ``SCAN_LIMIT``: an ``in_review`` group (or a closed
+  group that reopened because of a newer row) whose rows were all dismissed
+  individually on the old pages is dropped from both the count and the list
+  because old dismissed rows are no longer read.
+* A source whose main read fails is in ``sources_failed`` and its groups are
+  absent; the other sources still load.
 * Status: the stored one; no stored row → ``new``, except a group whose every
   record was already dismissed/resolved one by one on the old pages, which
   reads as ``resolved``. A stored ``resolved``/``ignored`` group with a record
@@ -55,6 +69,7 @@ class Snapshot:
     groups: dict[tuple[str, str], Group] = field(default_factory=dict)
     sources_failed: list[str] = field(default_factory=list)
     truncated: list[str] = field(default_factory=list)
+    open_truncated: list[str] = field(default_factory=list)
 
 
 def _paged(make_query, limit: Optional[int] = None) -> tuple[list[dict], bool]:
@@ -80,11 +95,46 @@ def _in_chunks(table: str, columns: str, column: str, ids: Iterable[str]) -> lis
     return out
 
 
-def _read_errors() -> tuple[dict, bool]:
+_EPOCH_MIN = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def _dedupe_by_id(rows: list[dict]) -> list[dict]:
+    """Deduplicate paged rows by ``id``, keeping the first occurrence seen."""
+    seen: dict[str, dict] = {}
+    out: list[dict] = []
+    for row in rows:
+        rid = row.get("id")
+        if rid is None:
+            out.append(row)
+            continue
+        key = str(rid)
+        if key not in seen:
+            seen[key] = row
+            out.append(row)
+    return out
+
+
+def _read_errors() -> tuple[dict, bool, bool]:
     rows, more = _paged(lambda: supabase_admin.table("error_logs")
                         .select("id, occurred_at, level, source, message, url, user_id, dismissed_at")
                         .order("occurred_at", desc=True).order("id", desc=True))
-    return grouping.group_errors(rows), more
+    merged = _dedupe_by_id(rows)
+    open_more = False
+    if more:
+        try:
+            open_rows, extra_more = _paged(
+                lambda: supabase_admin.table("error_logs")
+                .select("id, occurred_at, level, source, message, url, user_id, dismissed_at")
+                .is_("dismissed_at", "null")
+                .order("occurred_at", desc=True).order("id", desc=True)
+            )
+            merged = _dedupe_by_id(merged + open_rows)
+            open_more = extra_more
+        except Exception:
+            logger.exception("incident inbox: errors open-rows read failed; keeping newest scan")
+            open_more = True
+    merged.sort(key=lambda r: (_parse(r.get("occurred_at")) or _EPOCH_MIN, str(r.get("id") or "")), reverse=True)
+    return grouping.group_errors(merged), more, open_more
 
 
 _SESSION_COLS = "id, user_id, mode, part, error_code, failed_step, last_error_at, started_at, status, overall_band"
@@ -165,7 +215,7 @@ def _recovered_session_ids(sessions: Iterable[dict]) -> set[str]:
     return recovered
 
 
-def _read_grading() -> tuple[dict, bool]:
+def _read_grading() -> tuple[dict, bool, bool]:
     with_code, more_a = _paged(lambda: supabase_admin.table("sessions").select(_SESSION_COLS)
                                .not_.is_("error_code", "null")
                                .order("started_at", desc=True).order("id", desc=True))
@@ -182,18 +232,16 @@ def _read_grading() -> tuple[dict, bool]:
                                                     (r.get("session_id") for r in pending))}
     pairs = [(r, owners.get(str(r.get("session_id")), {})) for r in pending]
     recovered = _recovered_session_ids(sessions.values())
-    return (
-        grouping.group_grading(sessions.values(), pairs, recovered_session_ids=recovered),
-        more_a or more_b or more_c,
-    )
+    more = more_a or more_b or more_c
+    return grouping.group_grading(sessions.values(), pairs, recovered_session_ids=recovered), more, more
 
 
-def _read_feedback() -> tuple[dict, bool]:
+def _read_feedback() -> tuple[dict, bool, bool]:
     rows, more = _paged(lambda: supabase_admin.table("user_feedback")
                         .select("id, type, skill, test_id, rating_de, rating_audio, status, created_by, created_at")
                         .neq("type", "report")
                         .order("created_at", desc=True).order("id", desc=True))
-    return grouping.group_feedback(rows), more
+    return grouping.group_feedback(rows), more, more
 
 
 _READERS = {"errors": _read_errors, "grading": _read_grading, "feedback": _read_feedback}
@@ -218,13 +266,15 @@ def snapshot(sources: Iterable[str] = grouping.SOURCES) -> Snapshot:
         staff = set()
     for source in sources:
         try:
-            groups, more = _READERS[source]()
+            groups, more, open_more = _READERS[source]()
         except Exception:
             logger.exception("incident inbox: source %s failed", source)
             snap.sources_failed.append(source)
             continue
         if more:
             snap.truncated.append(source)
+        if open_more:
+            snap.open_truncated.append(source)
         for fp, group in groups.items():
             group.learner_ids -= staff
             snap.groups[(source, fp)] = group
