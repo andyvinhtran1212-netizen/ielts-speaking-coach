@@ -658,8 +658,10 @@ def _history_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
             })
         return out
     from services.listening_test_grader import scored_question_count
+    from services.library_attempt_visibility import select_reviewable_attempt_ids
+
     rows = (sb.table(f"{skill}_test_attempts")
-            .select("id, test_id, score, band_estimate, grading_details, submitted_at"
+            .select("id, test_id, class_assignment_item_id, score, band_estimate, grading_details, submitted_at"
                     + (", scoring_policy" if skill == "listening" else ""))
             .eq("user_id", user_id).eq("status", "submitted").is_("sitting_id", "null")
             .order("submitted_at", desc=True).limit(HISTORY_LIMIT).execute()).data or []
@@ -668,19 +670,36 @@ def _history_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
     if test_ids:
         tests = {str(t["id"]): t for t in (sb.table(f"{skill}_tests").select("id, title, test_type")
                                            .in_("id", test_ids).execute()).data or []}
+    candidates_by_test: Dict[str, List[Any]] = {}
+    for idx, r in enumerate(rows):
+        tid = str(r.get("test_id") or "").strip()
+        if not tid:
+            continue
+        candidates_by_test.setdefault(tid, []).append(((0.0, 0.0, idx), r))
+    # Query above already filters sitting_id IS NULL, so no mock sitting rows need loading.
+    reviewable_ids = select_reviewable_attempt_ids(
+        candidates_by_test,
+        skill=skill,
+        db=sb,
+        sittings_by_id={},
+    )
     out = []
     for r in rows:
-        test = tests.get(str(r.get("test_id") or "")) or {}
+        tid = str(r.get("test_id") or "").strip()
+        aid = str(r.get("id") or "").strip()
+        test = tests.get(tid) or {}
         test_type = test.get("test_type")
         total = scored_question_count(r.get("grading_details") or []) or None
         score = r.get("score")
         result = _result()
-        diagnostic = skill != "listening" or (r.get("scoring_policy") or "diagnostic") == "diagnostic"
-        if (test_type == "full" and total == 40 and diagnostic
-                and r.get("band_estimate") is not None):
-            result = _result(band=float(r["band_estimate"]))
-        elif total and score is not None:
-            result = _result(correct=int(score), total=int(total))
+        can_show_score = (not tid) or (aid in reviewable_ids)
+        if can_show_score:
+            diagnostic = skill != "listening" or (r.get("scoring_policy") or "diagnostic") == "diagnostic"
+            if (test_type == "full" and total == 40 and diagnostic
+                    and r.get("band_estimate") is not None):
+                result = _result(band=float(r["band_estimate"]))
+            elif total and score is not None:
+                result = _result(correct=int(score), total=int(total))
         out.append({
             "submitted_at": r.get("submitted_at"),
             "title": test.get("title") or f"Bài {skill.capitalize()}",
