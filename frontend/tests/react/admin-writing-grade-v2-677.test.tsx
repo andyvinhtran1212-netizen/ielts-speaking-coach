@@ -304,7 +304,7 @@ describe('/admin/writing/grade v2 (mục 677 · D-799)', () => {
     const loads = () => api.get.mock.calls.filter(([path]) => String(path).startsWith('/admin/instructor/queue?')).length;
     const before = loads();
     fireEvent.click(within(instPanel).getByRole('button', { name: '✓ Trả bài cho học viên' }));
-    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Deliver bài' }));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Trả bài cho học viên' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(
       '/admin/instructor/reviews/rev-1/deliver',
       { instructor_note: 'Cố lên' },
@@ -312,8 +312,8 @@ describe('/admin/writing/grade v2 (mục 677 · D-799)', () => {
 
     // Delivering reloads the essay, which unmounts the panel for a moment.
     await waitFor(() => expect(loads()).toBeGreaterThan(before));
-    fireEvent.click(await screen.findByRole('button', { name: '↩ Release claim' }));
-    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Release claim' }));
+    fireEvent.click(await screen.findByRole('button', { name: '↩ Trả lại hàng đợi' }));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Trả lại hàng đợi' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(
       '/admin/instructor/reviews/rev-1/release',
       {},
