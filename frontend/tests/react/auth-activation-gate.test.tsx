@@ -1,5 +1,5 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AuthProvider, useAuth } from '@/lib/auth/auth-provider';
 
@@ -254,4 +254,143 @@ it('switching to another account drops the open-page state', async () => {
   act(() => notify('SIGNED_IN', session('B')));
   await screen.findByText('page:signed-in:B');
   expect(screen.queryByText('Cần có khoá')).toBeNull();
+});
+
+// ── Item 1208: /auth/check-active never answers ─────────────────────────────
+
+const PROBE_WAIT_MS = 8_000;
+
+function pendingApi() {
+  const replies: Array<{ resolve: (body: unknown) => void; reject: (error: Error) => void }> = [];
+  const getWith = vi.fn(() => new Promise((resolve, reject) => { replies.push({ resolve, reject }); }));
+  installApi(getWith as any);
+  return { getWith, replies };
+}
+const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const answer = async (reply: { resolve: (body: unknown) => void }, body: unknown) => {
+  await act(async () => { reply.resolve(body); await vi.advanceTimersByTimeAsync(0); });
+};
+const remembered = () => Object.keys(window.sessionStorage).filter((key) => window.sessionStorage.getItem(key) === '1');
+
+function Draft() {
+  const { status, user } = useAuth();
+  return status === 'signed-in' ? <input aria-label={`draft ${user?.id}`} /> : <p>Đang tải</p>;
+}
+const mountDraft = () => render(<AuthProvider activationGate><Draft /></AuthProvider>);
+
+describe('a hanging activation check (item 1208)', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('opens the page after 8 seconds, not before, and remembers nothing', async () => {
+    const { getWith } = pendingApi();
+    mount();
+    await wait(PROBE_WAIT_MS - 1);
+    expect(screen.getByText('initial-loading:')).toBeTruthy();
+    await wait(1);
+    expect(screen.getByText('signed-in:A')).toBeTruthy();
+    expect(getWith).toHaveBeenCalledTimes(1);
+    expect(remembered()).toEqual([]);
+    expect(location.replace).not.toHaveBeenCalled();
+  });
+
+  it('a token refresh while the old call still hangs keeps the page and its typed text', async () => {
+    const { getWith } = pendingApi();
+    mountDraft();
+    await wait(PROBE_WAIT_MS);
+    const input = screen.getByLabelText('draft A') as HTMLInputElement;
+    input.value = 'my answer';
+    await act(async () => notify('TOKEN_REFRESHED', session('A')));
+    await wait(PROBE_WAIT_MS);
+    expect(screen.getByLabelText('draft A')).toBe(input);
+    expect(input.value).toBe('my answer');
+    expect(getWith).toHaveBeenCalledTimes(1);
+  });
+
+  it('a late "active" after a token refresh is remembered for that account', async () => {
+    const { getWith, replies } = pendingApi();
+    const first = mountDraft();
+    await wait(PROBE_WAIT_MS);
+    const input = screen.getByLabelText('draft A');
+    await act(async () => notify('TOKEN_REFRESHED', session('A')));
+    await answer(replies[0], { is_active: true });
+    expect(screen.getByLabelText('draft A')).toBe(input);
+    expect(remembered()).toHaveLength(1);
+    first.unmount();
+
+    mount();
+    await wait(0);
+    expect(screen.getByText('signed-in:A')).toBeTruthy();
+    expect(getWith).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['sign-out', 'SIGNED_OUT', null, 'signed-out:'],
+    ['a switch to B', 'SIGNED_IN', session('B'), 'initial-loading:'],
+  ])('a late "active" for A after %s is remembered for nobody', async (_label, event, next, shown) => {
+    const { replies } = pendingApi();
+    mount();
+    await wait(PROBE_WAIT_MS);
+    expect(screen.getByText('signed-in:A')).toBeTruthy();
+    await act(async () => notify(event, next));
+    await answer(replies[0], { is_active: true });
+    expect(remembered()).toEqual([]);
+    expect(screen.getByText(shown)).toBeTruthy();
+  });
+
+  it('signing out while the check hangs stays signed out past the deadline', async () => {
+    const { replies } = pendingApi();
+    mount();
+    await wait(1_000);
+    await act(async () => notify('SIGNED_OUT', null));
+    await wait(PROBE_WAIT_MS);
+    await answer(replies[0], { is_active: true });
+    expect(screen.getByText('signed-out:')).toBeTruthy();
+    expect(remembered()).toEqual([]);
+  });
+
+  it.each([0, PROBE_WAIT_MS])('a reply after the provider is gone (unmounted at %i ms) throws nothing', async (at) => {
+    const { replies } = pendingApi();
+    const view = mount();
+    await wait(at);
+    view.unmount();
+    await wait(PROBE_WAIT_MS);
+    await answer(replies[0], { is_active: true });
+    expect(location.replace).not.toHaveBeenCalled();
+  });
+
+  it('a late failure of the hanging call changes nothing', async () => {
+    const { replies } = pendingApi();
+    mount();
+    await wait(PROBE_WAIT_MS);
+    await act(async () => { replies[0].reject(new TypeError('network down')); await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByText('signed-in:A')).toBeTruthy();
+    expect(remembered()).toEqual([]);
+  });
+
+  it.each([['inactive', { is_active: false }], ['inactive_open', OPEN]])(
+    'a late "%s" neither redirects nor is remembered; the next load asks again', async (_label, body) => {
+      location.pathname = '/listening';
+      const { getWith, replies } = pendingApi();
+      const first = mountPage();
+      await wait(PROBE_WAIT_MS);
+      await answer(replies[0], body);
+      expect(screen.getByText('page:signed-in:A')).toBeTruthy();
+      expect(location.replace).not.toHaveBeenCalled();
+      expect(remembered()).toEqual([]);
+      first.unmount();
+      mountPage();
+      await wait(0);
+      expect(getWith).toHaveBeenCalledTimes(2);
+    });
+
+  it('an "inactive" just inside the 8 seconds still goes to /login', async () => {
+    const { replies } = pendingApi();
+    mount();
+    await wait(PROBE_WAIT_MS - 1);
+    await answer(replies[0], { is_active: false });
+    await wait(PROBE_WAIT_MS);
+    expect(location.replace).toHaveBeenCalledWith('/login');
+    expect(screen.getByText('initial-loading:')).toBeTruthy();
+  });
 });

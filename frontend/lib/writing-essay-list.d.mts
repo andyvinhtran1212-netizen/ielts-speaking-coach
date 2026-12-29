@@ -13,6 +13,9 @@ export interface WritingEssay {
   is_self_practice?: boolean;
   /** The mock exam's results are not public yet. Older servers leave it out. */
   result_sealed?: boolean;
+  /** Set once the mock exam's results are public. Older servers leave it out. */
+  mock_sitting_id?: string | null;
+  delivered_at?: string | null;
 }
 
 export interface EssayRow {
