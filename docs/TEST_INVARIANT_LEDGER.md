@@ -148,6 +148,12 @@ Per `TESTPOLICY-0057`, `test_note_bodies_are_never_logged` in `backend/tests/tes
 | `inspect.getsource(RN)` asserting exact `logger.warning(...)` lines and `"print(" not in src` | `test_note_bodies_are_never_logged[normal\|missing_table\|other_db_error]`: calls real `GET`/`PATCH` handlers with a distinctive note sentinel across normal read/save, missing `review_notes` table, and a DB `RuntimeError` echoing the sentinel; asserts the sentinel never appears in `caplog` messages/args or stdout/stderr. |
 | `inspect.getsource(svc)` asserting exact `logger.warning(...)` line and `"print(" not in src` | `test_my_flagged_q_nums_read_failure_logs_only_exception_type`: triggers a `RuntimeError` containing a sentinel during `svc.my_flagged_q_nums`; asserts return is `[]`, log message is `"[review_notes] my_flagged_q_nums read failed: RuntimeError"`, and the sentinel never appears in logs or stdout/stderr. |
 
+## Mục 660 (D-795) — AdminUsersPanel code lookup visibility — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/generate-and-assign-code.test.mjs` | Retired source-reading case `button shows ONLY when the user has no active code` (`assert.match(JS, /\{!summary\.has_active_code && .../)`) per `TESTPOLICY-0057`. | `frontend/tests/react/admin-users-code-lookup-660.test.tsx` (behavioral RTL check: active code hides `"Tạo + gán mã"`, lookup failure hides `"Tạo + gán mã"`, no active code shows `"Tạo + gán mã"` and clicking opens the `"Tạo và gán mã"` dialog for that user). |
+
 ## Mục 652 PR 2 — Dictation session submit exam_only gate — 2026-12-23
 
 | Test file | Retired check | Covered by |
@@ -1524,6 +1530,35 @@ A submission refused with 409 now goes through one helper that keeps the words b
 | `frontend/tests/practice-exam-room-boxes.test.mjs`: `finishSession` goes to the result after a 500, and after a 401 with the room off | Intentionally flipped: the page stays with the retry. The room's sign-in box after a 401 moved, unchanged, to the same new file |
 | `frontend/tests/speaking-session-result-native-route.test.mjs`: `practice.js` contains the text of `_singleSessionResultUrl` and calls it four times | Retired: the new file checks both addresses it can open, `/result?id=…` in the Next page and `/pages/result.html?id=…` without it |
 
+## Admin library and instructors on the v2 kit — 2026-12-23 (mục 674 / D-820)
+
+Both pages moved from a page stylesheet in `public/css` to a CSS module, so their layouts no longer link the old sheet. Per `TESTPOLICY-0057` the source checks were retired and replaced by executed checks:
+
+| Retired source check | Replacement (rendered in Vitest) |
+|---|---|
+| `admin-library-next-behavior.test.mjs` `LAYOUT` matches `/css/admin-library-next.css` | `frontend/tests/react/admin-library-v2-674.test.tsx`: the layout provides the v2 fonts and loads no page sheet; failed read shows retry, not an empty shelf; publish and edit payloads |
+| `admin-instructors-next-behavior.test.mjs` `LAYOUT`/`CSS` source matches (sheet link, `calc(100vw - 328px)`, two media queries) | `frontend/tests/react/admin-instructors-v2-674.test.tsx`: same layout check, retry on a failed first read, rows kept when a refresh fails. `frontend/tooling/verify-admin-instructors-flow.mjs` still measures overflow at 390 and 1440 px and the two-column list |
+
+## Activation-code ledger on the v2 kit — 2026-12-23 (mục 674 / D-820)
+
+| Retired source check | Replacement |
+|---|---|
+| `design-fix-1-admin-primitives.test.mjs` "access codes / chip + action semantics" (three matches on `adm-chip`, `adm-status-pill`, `au-row-actions` in the panel source) | `frontend/tests/react/admin-activation-codes-v2-674.test.tsx`: each ledger state is shown in words, the row menu works by keyboard, and every write keeps its method, path and body. `frontend/tooling/verify-admin-users-flow.mjs` walks the same page in a browser |
+
+## Admin Writing queue, regrade requests and new submission on the v2 kit — 2026-12-23 (mục 676 / D-799)
+
+The three pages moved from page stylesheets in `public/css` to CSS modules. Source checks that matched the old markup or the old sheets were retired; checks on contracts, guards and copy stay.
+
+| Retired source check | Replacement (rendered in Vitest) |
+|---|---|
+| `admin-writing-queue-next-behavior.test.mjs` sheet links, media queries, `<Dialog open=`, `awq-pagination` | `frontend/tests/react/admin-writing-queue-v2-676.test.tsx`: layout, retry on a failed first read, confirm before every write. `frontend/tooling/verify-admin-writing-queue-flow.mjs` measures overflow at 390, 768 and 1440 px |
+| `grade-queue.test.mjs` "Thiếu hình" badge markup, bulk bar markup, grade-anyway/skip button markup | same file: only the flagged essay shows the badge; no bulk selection outside "Chờ trả"; "Chấm dù ngắn", "Bỏ qua" and bulk return keep their payloads |
+| `mock-tests-cockpit.test.mjs` `?embed=1` header and lane markup | same file: with `embed=1` there is no h1 and no lane rail |
+| `admin-directory-soft-navigation.test.mjs` queue hub `<Link className="awq-hub-link">` | same file: the hub link renders through `next/link` |
+| `admin-toast.test.mjs` queue row (`<StatusBanner banner={banner} />`) | `admin-writing-queue-copy.test.tsx`, `admin-writing-queue-short-skip.test.tsx`: the result of a write stays on the page |
+| `admin-writing-regrade-next-behavior.test.mjs` sheet links, media queries, `awr-no-deduct` and `awr-decisions` markup | `admin-writing-regrade-decisions.test.tsx` (no-deduct line, decisions only while pending) and `admin-writing-regrade-v2-676.test.tsx` |
+| `admin-writing-new-next-behavior.test.mjs` sheet link and media queries | `admin-writing-new-v2-676.test.tsx`: layout, unchanged submit body, receipt kept when the answer is lost |
+
 ## Listening audio reload position — 2026-12-22 (LIS-AUDIO-RETRY-KEEP-POSITION-1 / D-515)
 
 Reloading failed audio takes the position from the last place reached, not from a tag that failed before its metadata. Per `TESTPOLICY-0057`, the four source regexes that pinned the old position lines were retired and replaced by executed checks:
@@ -1855,3 +1890,12 @@ The admin Reading preview reads its rows off the event loop (items 819 and 820),
 | Retired source check | Replacement |
 |---|---|
 | `frontend/tests/admin-mock-reviews-next-behavior.test.mjs`: the component text contains `row.writingNotApplicable ? 'Không áp dụng' : writingText(row.writing)` | `frontend/tests/react/admin-mock-reviews-short-exam-1241.test.tsx`: renders the roster with `writing_not_applicable: true` and checks that "Không áp dụng" shows and the word counts do not |
+
+## Class assignment due-extend and reopen missing-student notice — 2026-12-25 (CLASS-DUE-EXTEND-BACKFILL-1 / D-1183)
+
+Changing a due date or reopening an assignment now combines the audit-log warning and the missing-student backfill notice in the single `StatusBanner` via `applyWriteBanner`. Per `TESTPOLICY-0057`, the two source regexes that pinned the old inline calls were retired (not loosened) and replaced by executed React Vitest tests:
+
+| Retired source check | Replacement (`frontend/tests/react/admin-class-due-extend-backfill-911.test.tsx`, renders `AdminClassHomework`) |
+|---|---|
+| `frontend/tests/admin-action-log.test.mjs` (`admin-class-homework.tsx` `audit_logged === false` banner regex) | "keeps both audit-log warning and missing-student notice in the single banner when both occur" |
+| `frontend/tests/admin-due-date-edit.test.mjs` (`saveDue` `setDueEditor(null); await canonicalMutation(...)` regex) | "closes dialog, reloads list, shows missing count, and opens backfill dialog to submit POST /backfill" & "shows normal success copy when missing_students is 0" |

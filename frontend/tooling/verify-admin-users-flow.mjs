@@ -324,7 +324,7 @@ check('mở sổ mã qua đường cũ, đọc list canonical và ngưỡng',
 check('sổ mã không có form tạo mã', await page.getByRole('button', { name: 'Tạo mã mới' }).count() === 0);
 check('sổ mặc định hiện cả mã đã thu hồi', await page.getByText('OLD-003', { exact: true }).count() === 1);
 check('association_lookup_failed hiển thị cảnh báo thật', await page.getByText('⚠ lookup failed', { exact: true }).count() === 1);
-check('payload độc hại ở ghi chú không tạo script', await page.locator('.au-codes-table script').count() === 0);
+check('payload độc hại ở ghi chú không tạo script', await page.getByTestId('codes-table-scroll').locator('script').count() === 0);
 
 const stateOf = (code) => page.locator('tr').filter({ hasText: code }).locator('[data-ledger-state]');
 check('trạng thái sổ: Chưa dùng · Đã dùng (ngày) · Hết hạn nhập · Đã thu hồi',
@@ -436,7 +436,7 @@ await Promise.all([
 const danger = page.getByRole('region', { name: 'Vùng nguy hiểm' });
 await danger.waitFor({ state: 'visible' });
 check('trang mã: trạng thái Đã dùng, người kích hoạt legacy là lịch sử, có lịch sử thao tác',
-  await page.locator('.au-header [data-ledger-state="used"]').filter({ visible: true }).count() === 1
+  await page.locator('main header [data-ledger-state="used"]').filter({ visible: true }).count() === 1
     && await page.getByRole('region', { name: 'Người dùng mã' }).getByText('lịch sử kích hoạt', { exact: true }).count() === 1
     && await page.getByTestId('code-audit').getByText('Tạo mã', { exact: true }).count() === 1
     && requests.some((item) => item.method === 'GET' && item.path === '/admin/access-codes/c4/audit'));
@@ -461,7 +461,7 @@ check('thu hồi gửi mã gõ lại + lý do, rồi đọc lại mã và lịch
     && writeHasLaterRead('POST', /^\/admin\/access-codes\/c4\/revoke-used$/, '/admin/access-codes/c4')
     && writeHasLaterRead('POST', /^\/admin\/access-codes\/c4\/revoke-used$/, '/admin/access-codes/c4/audit'));
 check('sau khi thu hồi: trạng thái Đã thu hồi, lý do nằm trong lịch sử, hết form',
-  await page.locator('.au-header [data-ledger-state="revoked"]').filter({ visible: true }).count() === 1
+  await page.locator('main header [data-ledger-state="revoked"]').filter({ visible: true }).count() === 1
     && await page.getByTestId('code-audit').getByText('Lý do: Học viên đã chuyển lớp khác', { exact: true }).count() === 1
     && await danger.getByText('Mã đã thu hồi. Không thao tác thêm được.', { exact: true }).count() === 1
     && codes.find((item) => item.id === 'c4')?.used_by === 'u1' && codes.find((item) => item.id === 'c4')?.is_used === true);
@@ -475,7 +475,7 @@ const auditGap = danger.getByRole('alert').filter({ hasText: 'Không ghi đượ
 await auditGap.waitFor({ state: 'visible' });
 check('audit không ghi được: báo lỗi, mã vẫn Đã dùng, không có dòng thu hồi',
   codes.find((item) => item.id === 'c1')?.is_revoked === false
-    && await page.locator('.au-header [data-ledger-state="used"]').filter({ visible: true }).count() === 1
+    && await page.locator('main header [data-ledger-state="used"]').filter({ visible: true }).count() === 1
     && await page.getByRole('button', { name: 'Thu hồi mã đã dùng' }).isEnabled());
 
 await page.goto(`${BASE}/admin/activation-codes/missing-code`, { waitUntil: 'domcontentloaded' });
@@ -492,11 +492,11 @@ await page.setViewportSize({ width: 1365, height: 900 });
 await page.goto(`${BASE}/admin/activation-codes`, { waitUntil: 'domcontentloaded' });
 await page.getByText('ACTIVE-001', { exact: true }).waitFor({ state: 'visible' });
 
-const desktop = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth, right: document.querySelector('.au-shell')?.getBoundingClientRect().right || 0 }));
+const desktop = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth, right: document.querySelector('main')?.getBoundingClientRect().right || 0 }));
 check('desktop không tràn ngang', desktop.client === desktop.scroll && desktop.right <= desktop.client);
 await page.setViewportSize({ width: 375, height: 812 });
 await page.waitForTimeout(100);
-const mobile = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth, right: document.querySelector('.au-shell')?.getBoundingClientRect().right || 0 }));
+const mobile = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth, right: document.querySelector('main')?.getBoundingClientRect().right || 0 }));
 check('mobile không tràn ngang', mobile.client === mobile.scroll && mobile.right <= mobile.client);
 const tableScrolls = await page.locator('[data-testid="codes-table-scroll"]').evaluate((element) => { element.scrollLeft = 80; return element.scrollWidth > element.clientWidth && element.scrollLeft > 0; });
 check('bảng rộng cuộn ngang bên trong', tableScrolls);

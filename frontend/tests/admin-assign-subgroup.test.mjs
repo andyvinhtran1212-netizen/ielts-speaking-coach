@@ -71,7 +71,7 @@ describe('bù học viên vào bài đã giao', () => {
     assert.ok(HW.includes("'Mọi học viên phù hợp đều đã có bài này.'"));
   });
   test('bù xong nạp lại theo dữ liệu chuẩn', () => {
-    assert.match(HW, /setBackfill\(null\);\s*await canonicalMutation\(/);
+    assert.match(HW, /setBackfill\(null\);\s*(?:setMissingBackfill\(null\);\s*)?await canonicalMutation\(/);
   });
 });
 
