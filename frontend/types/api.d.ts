@@ -16345,6 +16345,14 @@ export interface components {
             total_questions?: number | null;
             /** Is Public */
             is_public?: boolean | null;
+            /** Part */
+            part?: number | null;
+            /** Active Question Count */
+            active_question_count?: number | null;
+            /** Required Question Count */
+            required_question_count?: number | null;
+            /** Eligible */
+            eligible?: boolean | null;
         };
         /** AdminFeedbackGroupOut */
         AdminFeedbackGroupOut: {
@@ -55796,7 +55804,7 @@ export interface operations {
     exam_picker_page_admin_mock_exams_picker_get: {
         parameters: {
             query: {
-                kind: "reading" | "listening" | "writing" | "writing-task1" | "writing-task2";
+                kind: "reading" | "listening" | "writing" | "writing-task1" | "writing-task2" | "speaking-part1" | "speaking-part2" | "speaking-part3";
                 q?: string;
                 limit?: number;
                 offset?: number;
