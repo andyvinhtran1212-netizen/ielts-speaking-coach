@@ -985,14 +985,24 @@ def _select_reviewable_latest_attempt_ids(
 
     explanation_test_ids: set[str] = set()
     try:
-        exp_rows = (
-            supabase_admin.table("web_explanation_objects")
-            .select("listening_test_id")
-            .in_("listening_test_id", sorted(unsealed_by_test.keys()))
-            .eq("is_current", True)
-            .execute().data
-        ) or []
-        explanation_test_ids = {str(r["listening_test_id"]) for r in exp_rows if r.get("listening_test_id")}
+        # Up to 40 objects per test: 26 tests already pass the 1,000-row cap (1314, D-1741).
+        start = 0
+        while True:
+            exp_rows = (
+                supabase_admin.table("web_explanation_objects")
+                .select("listening_test_id")
+                .in_("listening_test_id", sorted(unsealed_by_test.keys()))
+                .eq("is_current", True)
+                .order("id")
+                .range(start, start + 999)
+                .execute().data
+            ) or []
+            explanation_test_ids.update(
+                str(r["listening_test_id"]) for r in exp_rows if r.get("listening_test_id")
+            )
+            if len(exp_rows) < 1000:
+                break
+            start += 1000
     except Exception as exc:
         logger.warning("[listening] explanation objects lookup unavailable: %s", exc)
         explanation_test_ids = set()
