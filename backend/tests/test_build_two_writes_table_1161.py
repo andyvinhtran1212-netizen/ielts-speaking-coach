@@ -1,0 +1,147 @@
+"""Self-checks for scripts/build_two_writes_table_1161.py (Mục 1161 · D-1519)."""
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "build_two_writes_table_1161.py"
+
+
+def _load_builder():
+    spec = importlib.util.spec_from_file_location("build_two_writes_table_1161_test", SCRIPT_PATH)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_import_graph_follows_to_thread_and_ignores_same_name_collision(tmp_path):
+    bt = _load_builder()
+    (tmp_path / "routers").mkdir()
+    (tmp_path / "services").mkdir()
+    (tmp_path / "routers" / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "services" / "__init__.py").write_text("", encoding="utf-8")
+
+    # Module A: real imported helper called via asyncio.to_thread(real_writer)
+    (tmp_path / "services" / "real_svc.py").write_text(
+        """
+def _cache_set(db, payload):
+    return db.table("real_cache").insert(payload).execute()
+
+def real_writer(db, payload):
+    return _cache_set(db, payload)
+""",
+        encoding="utf-8",
+    )
+
+    # Module B: UNRELATED module with identically named _cache_set
+    (tmp_path / "services" / "unrelated_svc.py").write_text(
+        """
+def _cache_set(db, payload):
+    return db.table("question_cache").insert(payload).execute()
+""",
+        encoding="utf-8",
+    )
+
+    # Module C: route using asyncio.to_thread, raw SQL, and RPC
+    (tmp_path / "routers" / "sample_router.py").write_text(
+        """
+import asyncio
+from functools import partial
+from services.real_svc import real_writer
+
+async def route_to_thread(db):
+    return await asyncio.to_thread(real_writer, db, {})
+
+async def route_partial(db):
+    fn = partial(real_writer, db)
+    return await asyncio.to_thread(fn, {})
+
+def route_raw_sql(engine):
+    return engine.execute("INSERT INTO course_lesson_progress (user_id, lesson_id) VALUES (1, 2)")
+
+def route_rpc(db):
+    return db.rpc("fn_sample_write", {}).execute()
+""",
+        encoding="utf-8",
+    )
+
+    analyzer = bt.ImportGraphAnalyzer(tmp_path, rpc_table_map={"fn_sample_write": {"vocab_set_attempts"}})
+
+    r1 = bt.RouteInfo(method="POST", path="/api/a", module="routers.sample_router", endpoint_name="route_to_thread", source_file="routers/sample_router.py")
+    analyzer.resolve_route(r1)
+    assert "real_cache" in r1.writes
+    assert "question_cache" not in r1.writes
+
+    r2 = bt.RouteInfo(method="POST", path="/api/b", module="routers.sample_router", endpoint_name="route_partial", source_file="routers/sample_router.py")
+    analyzer.resolve_route(r2)
+    assert "real_cache" in r2.writes
+    assert "question_cache" not in r2.writes
+
+    r3 = bt.RouteInfo(method="POST", path="/api/c", module="routers.sample_router", endpoint_name="route_raw_sql", source_file="routers/sample_router.py")
+    analyzer.resolve_route(r3)
+    assert "course_lesson_progress" in r3.sql_writes
+
+    r4 = bt.RouteInfo(method="POST", path="/api/d", module="routers.sample_router", endpoint_name="route_rpc", source_file="routers/sample_router.py")
+    analyzer.resolve_route(r4)
+    assert "vocab_set_attempts" in r4.rpc_writes
+
+
+def test_priority_sessions_speaking_p7_not_zero_and_disjoint_writing_dropped():
+    bt = _load_builder()
+    assert bt._classify_priority("/sessions/{session_id}/complete", "routers.sessions")[0] == 2
+
+    a = bt.RouteInfo(
+        method="PATCH", path="/api/writing/self-practice/sessions/{id}/draft",
+        module="routers.writing_self_practice", endpoint_name="save", source_file="routers/writing_self_practice.py",
+        writes={"writing_essays"}, priority=1, domain_label="Lưu/nộp các phòng",
+    )
+    b = bt.RouteInfo(
+        method="POST", path="/api/writing/my-assignments/{id}/submit",
+        module="routers.writing_student", endpoint_name="submit", source_file="routers/writing_student.py",
+        writes={"writing_essays"}, priority=1, domain_label="Lưu/nộp các phòng",
+    )
+    selected, dropped, _ = bt._build_pairs([a, b])
+    assert selected == []
+    assert len(dropped) == 1
+    assert "tách miền dòng" in dropped[0].reason
+
+    # Verify P7 routes can be selected (cap no longer 0)
+    p7a = bt.RouteInfo(
+        method="POST", path="/api/misc/a", module="routers.misc", endpoint_name="a", source_file="routers/misc.py",
+        writes={"misc_tbl"}, priority=7, domain_label="Khác",
+    )
+    p7b = bt.RouteInfo(
+        method="POST", path="/api/misc/b", module="routers.misc", endpoint_name="b", source_file="routers/misc.py",
+        writes={"misc_tbl"}, priority=7, domain_label="Khác",
+    )
+    sel7, _, _ = bt._build_pairs([p7a, p7b])
+    assert len(sel7) == 1 and sel7[0].priority == 7
+
+
+def _route(bt, label, tables, priority=1):
+    method, path = label.split(" ", 1)
+    return bt.RouteInfo(method=method, path=path, module="routers.x", endpoint_name=path, source_file="routers/x.py",
+                        writes=set(tables), priority=priority, domain_label="x")
+
+
+def test_save_and_submit_pairs_are_chosen_before_automatic_picks():
+    bt = _load_builder()
+    named = [_route(bt, label, {"quiz_sessions"}, 5) for label in (
+        "POST /api/quiz/sessions/{session_id}/progress", "PATCH /api/quiz/sessions/{session_id}")]
+    crowd = [_route(bt, f"POST /api/a/{i:02d}", {"quiz_sessions"}, 1) for i in range(20)]
+    selected, _, _ = bt._build_pairs(crowd + named)
+    chosen = {frozenset((p.route_a.label, p.route_b.label)) for p in selected}
+    assert frozenset(r.label for r in named) in chosen
+    assert len(selected) == bt.MAX_PAIRS == len(chosen)
+
+
+def test_one_row_per_route_pair_and_no_slot_for_page_lease_calls():
+    bt = _load_builder()
+    a = _route(bt, "POST /api/a", {"t1", "t2"})
+    b = _route(bt, "POST /api/b", {"t1", "t2"})
+    lease = _route(bt, "POST /api/a/renderer-affinity", {"t1"})
+    selected, _, _ = bt._build_pairs([a, b, lease])
+    assert [(p.table, p.route_a.label, p.route_b.label) for p in selected] == [("t1, t2", "POST /api/a", "POST /api/b")]
