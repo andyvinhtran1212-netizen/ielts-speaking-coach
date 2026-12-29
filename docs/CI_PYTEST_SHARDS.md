@@ -133,7 +133,15 @@ as three shards (`backend-pg17`, matrix 1–3) with
 `ci_pytest_shards.py run --files ... --weights scripts/ci_pytest_pg17_shard_weights.json`.
 `backend-pg17-verify` collects the same files and runs `verify --total 3`.
 Both jobs stay advisory: `continue-on-error`, not in `backend.needs`, branch
-protection or `staging-promotion-gate.yml`, 20-minute timeout per shard.
+protection or `staging-promotion-gate.yml`, 30-minute timeout per shard.
+
+When it runs (item 1335): on a PR or a push that changes a path in the
+`run_pg17` filter of `backend-tests.yml`, and on the first staging push run of
+each day (Vietnam time). A push is compared with the last earlier push run that
+finished, because a waiting run is dropped when a newer push arrives.
+`backend/scripts/ci_pg17_decision.py` decides and prints the reason in the
+`Changed paths (CI gate)` job; when it cannot decide, the suite runs. To force a
+run on a branch, change a listed path in a PR.
 
 Current snapshot: the item 1328 run above. First snapshot source: [Tests run 41603286450](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/actions/runs/41603286450),
 attempt 2, head `9891da738`, 1,999 tests in 99 files, all passed. That serial
