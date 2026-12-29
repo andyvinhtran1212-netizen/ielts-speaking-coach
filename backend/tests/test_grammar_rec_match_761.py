@@ -328,6 +328,9 @@ CASES_THIRD_PERSON_AND_BE: list[tuple[str, str | None]] = [
     ("Thiếu 'is' trong 'He over there'", "missing-main-verbs"),
     ("Thiếu 'is' trong 'He taller than me' (so sánh hơn)", "comparison"),
     ("Thiếu ‘is’ trước tính từ", "missing-main-verbs"),
+    ("Thiếu 'be' sau 'should'", "modal-verbs"),
+    ("Thiếu 's' ở danh từ 'student', động từ ngôi thứ ba đã đúng", "singular-vs-plural"),
+    ("Động từ sau 'my mum made me' không cần chia", "gerund-vs-infinitive"),
 ]
 
 

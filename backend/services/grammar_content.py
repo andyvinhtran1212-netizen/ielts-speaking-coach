@@ -265,17 +265,17 @@ def _match_specific_issue(issue_lower: str) -> str | None:
         re.search(r"ngôi thứ (?:ba|3)\b", bare)
         and re.search(rf"(?:thiếu|quên|bỏ sót|không) (?:thêm )?{_S_ENDING}", issue_lower)
         and not re.search(
-            r"đại từ|sở hữu|chủ ngữ|quá khứ|thừa|không cần|không phải ngôi|khuyết thiếu|modal", bare
+            r"đại từ|danh từ|sở hữu|chủ ngữ|quá khứ|thừa|không cần|không phải ngôi|khuyết thiếu|modal", bare
         )
         and not re.search(rf"sau [{_QUOTE_CHAR}]?(?:do|does|did|can|could|will|would|should|must|may|might)\b", issue_lower)
     ):
         return "present-simple"
     # A missing "be" leaves the clause without a verb. Structures with their own
-    # article keep it.
+    # article keep it, and so does "be" after a quoted modal ('should').
     if re.search(
         rf"thiếu (?:động từ |trợ động từ )?(?:to be\b|[{_QUOTE_CHAR}](?:to )?(?:be|is|are|am|was|were)[{_QUOTE_CHAR}])",
         issue_lower,
-    ):
+    ) and not re.search(rf"sau [{_QUOTE_CHAR}](?:{'|'.join(sorted(_MODAL_HEADS))})\b", issue_lower):
         if "hiện tại tiếp diễn" in bare:
             return "present-continuous"
         if not re.search(
@@ -319,7 +319,7 @@ def _match_specific_issue(issue_lower: str) -> str | None:
         if (
             head in _DETERMINER_HEADS
             and _AGREEMENT_WORDING_RE.search(issue_lower)
-            and not re.search(r"thì\b|nguyên mẫu|-ing|to v\b|danh từ", bare)
+            and not re.search(r"thì\b|nguyên mẫu|-ing|to v\b|danh từ|không cần", bare)
         ):
             return "subject-verb-agreement"
         if head not in _AUXILIARY_HEADS:
