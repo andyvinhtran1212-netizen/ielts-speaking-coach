@@ -458,6 +458,9 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError, initialUserI
       </div>
 
       {loadError && <div className="au-inline-error" role="alert">Không tải được người dùng: {loadError}</div>}
+      {rows.some((u) => u.sessions_today_lookup_failed || u.sessions_today == null) && (
+        <div className="au-inline-error" role="status">⚠ Chưa đọc được số phiên hôm nay. Tải lại trang để thử lại.</div>
+      )}
       {loading && !users.length ? <LoadingState /> : loadError && !users.length ? null : showNotFound ? (
         <div className="au-empty" role="status">
           <strong>Không tìm thấy tài khoản này</strong>
@@ -493,7 +496,7 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError, initialUserI
                 <td data-label="Trạng thái mã">{summary.lookup_failed ? <span className="au-warning-text">⚠ Chưa đọc được mã</span> : summary.has_active_code ? <span className="adm-status-pill is-active">Có mã hiệu lực</span> : <span className="adm-status-pill is-inactive">Không có mã active</span>}</td>
                 <td data-label="Lớp">{user.cohort_names.length ? <div className="au-cohort-list">{user.cohort_names.map((name) => <span className="adm-chip" key={name}>{name}</span>)}{user.cohort_lookup_failed ? <span className="au-warning-text">⚠ lookup failed</span> : null}</div> : user.cohort_lookup_failed ? <span className="au-warning-text">⚠ Không đọc được lớp</span> : user.cohort_name || '—'}</td>
                 <td data-label="Vai trò"><span className={`au-role is-${user.role}`}>{user.role}</span></td>
-                <td data-label="Phiên hôm nay" className="au-number">{user.sessions_today == null ? '—' : user.sessions_today.toLocaleString('vi-VN')}</td>
+                <td data-label="Phiên hôm nay" className="au-number">{user.sessions_today == null || user.sessions_today_lookup_failed ? '—' : user.sessions_today.toLocaleString('vi-VN')}</td>
                 <td data-label="Tài khoản">{user.is_active ? <span className="adm-status-pill is-active">Active</span> : <span className="adm-status-pill is-revoked">Inactive</span>}</td>
                 <td data-label="Ngày tạo"><time dateTime={user.created_at || undefined}>{formatDate(user.created_at)}</time></td>
                 <td data-label="Thao tác"><div className="au-row-actions">
