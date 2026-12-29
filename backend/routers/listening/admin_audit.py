@@ -194,6 +194,13 @@ async def admin_get_test_audit(
     if saved:
         saved = {**saved, "issues": listening_audit_svc.with_issue_sources(saved.get("issues"))}
     # Editor view — the fields the audit-detail page renders + edits inline.
+    def _divergent_why_correct(q: dict) -> str | None:
+        sol = q.get("solution")
+        why = sol.get("why_correct") if isinstance(sol, dict) else None
+        if isinstance(why, str) and why.strip() and why != (q.get("notes") or ""):
+            return why
+        return None
+
     editor_sections = [{
         "section_num": s["section_num"],
         "content_id":  s["content_id"],
@@ -212,6 +219,7 @@ async def admin_get_test_audit(
             "trap_mechanisms": q["trap_mechanisms"],
             "solution":      q["notes"],
             "audio_window":  q["audio_window"],
+            **({"why_correct": wc} if (wc := _divergent_why_correct(q)) is not None else {}),
         } for q in s["questions"]],
     } for s in h["sections"]]
     return {
@@ -646,6 +654,14 @@ async def admin_edit_exercise_question(
             cur["answer"] = body.answer
         sols[str(q_num)] = cur
         payload["solutions"] = sols
+    elif body.answer is not None:
+        sols_raw = payload.get("solutions")
+        if isinstance(sols_raw, dict) and isinstance(sols_raw.get(str(q_num)), dict):
+            sols = dict(sols_raw)
+            cur = dict(sols[str(q_num)])
+            cur["answer"] = body.answer
+            sols[str(q_num)] = cur
+            payload["solutions"] = sols
 
     if "audio_window" in body.model_fields_set:
         wins = dict(payload.get("audio_windows") or {})
@@ -1403,6 +1419,16 @@ async def admin_delete_map_image(
             ).remove([storage_path]))
         except Exception as exc:                                              # pragma: no cover
             logger.warning("[map_image] storage delete failed for %s: %s", storage_path, exc)
+        # The delete took a while: read the payload again so an edit or a newer
+        # image saved meanwhile is kept.
+        exercise = await asyncio.to_thread(lambda: _fetch_exercise_or_404(exercise_id))
+        payload = dict(exercise.get("payload") or {})
+        if payload.get("map_image_storage_path") != storage_path:
+            logger.info(
+                "[map_image] delete skipped stale path exercise=%s path=%s",
+                exercise_id, storage_path,
+            )
+            return {"deleted": False, "had_image": bool(storage_path)}
 
     cleared = False
     # Sprint 13.5.9.3 — clear the new manual-upload tags too so a

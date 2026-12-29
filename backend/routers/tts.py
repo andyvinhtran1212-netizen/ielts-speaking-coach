@@ -171,7 +171,7 @@ def _load_owned_session(user_id: str, session_id: UUID | None) -> dict | None:
     try:
         result = (
             supabase_admin.table("sessions")
-            .select("id, mode, status, class_assignment_item_id")
+            .select("id, mode, status, class_assignment_item_id, sitting_id")
             .eq("id", str(session_id))
             .eq("user_id", user_id)
             .limit(1)
