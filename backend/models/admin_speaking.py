@@ -24,6 +24,7 @@ class AdminSpeakingSessionRow(AdminSpeakingWireModel):
     status: str | None = None
     started_at: str | None = None
     completed_at: str | None = None
+    content_purged_at: str | None = None
     resume_expires_at: str | None = None
     resume_active: bool | None = None
     overall_band: float | None = None

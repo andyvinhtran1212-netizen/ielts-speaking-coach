@@ -58,16 +58,18 @@ describe('gửi lệnh đổi hạn', () => {
     assert.match(SAVE, /due_date: date, due_time: time, expected_due_at: dueEditor\.assignment\.due_at/);
     assert.match(SAVE, /const date = dueEditor\.dueDate \|\| null;\s*const time = date \? dueEditor\.dueTime \|\| '19:00' : null;/);
   });
-  test('đổi được thì đóng hộp và ĐỌC LẠI bảng', () => {
-    assert.match(SAVE, /setDueEditor\(null\);\s*await canonicalMutation\(result\?\.due_at \? 'Đã đổi hạn theo giờ Việt Nam\.' : 'Đã bỏ hạn nộp\.'\)/);
-  });
+  // Hành vi đóng hộp, đọc lại bảng và hiện cảnh báo sau khi đổi hạn đã chuyển sang
+  // frontend/tests/react/admin-class-due-extend-backfill-911.test.tsx (TESTPOLICY-0057).
 });
 
 describe('máy chủ đếm được bao nhiêu hồ sơ bị viết lại thì phải NÓI RA', () => {
   test('hiện con số hai chiều, giữ hộp mở, ghi nhớ ngày/giờ đã cảnh báo', () => {
     assert.match(SAVE, /if \(detail\?\.needs_confirm && detail\.flips\)/);
-    assert.match(SAVE, /setDueEditor\(\{ \.\.\.dueEditor, confirmed: \{ date, time, flips \}/);
+    assert.match(SAVE, /setDueEditor\(\{\s*\.\.\.dueEditor,\s*confirmed: \{ date, time, flips, openedUnsubmitted \},/);
     assert.match(SAVE, /\$\{flips\.to_ontime\} lượt trễ sẽ thành đúng hạn; \$\{flips\.to_late\} lượt đúng hạn sẽ thành trễ\./);
+    assert.match(SAVE, /\$\{openedUnsubmitted\} em đã mở bài mà chưa nộp\. Bài nộp sau hạn mới sẽ không được tính\./);
+    assert.doesNotMatch(SRC, /không nộp được nữa/);
+    assert.match(SAVE, /confirmed_opened_unsubmitted: confirmed \? confirmed\.openedUnsubmitted : null/);
     assert.match(SAVE, /detail\.stale_confirmation \? 'Số lượt vừa thay đổi\. ' : ''/);
   });
   test('nút đổi chữ khi đang chờ xác nhận', () => {
