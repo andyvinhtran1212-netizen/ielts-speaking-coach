@@ -37,7 +37,16 @@ names, shard counts and runners are unchanged, and `verify` still sees one
 - **To go back to one process,** remove `--lane-ports 5432 5433`; the second
   service then does nothing and can go too.
 
-## Snapshot provenance (CI-SHARD4-TIMEOUT, 2026-11-10)
+## Snapshot provenance (item 1328, 2026-12-29)
+
+Source: [Tests run 52530128282](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/actions/runs/52530128282),
+attempt 1, staging push `fabae0671`, all jobs green, parity passed; both files
+are the candidates that run uploaded. The previous main snapshot had no weight
+for 357 of the 1,160 files and the PG17 one for 55 of 154. The new weights
+predict 849 seconds of test phases per main shard (425 per lane) and 687 per
+PG17 shard (344 per lane).
+
+## Previous snapshot provenance (CI-SHARD4-TIMEOUT, 2026-11-10)
 
 Source: [Tests run 42447937193](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/actions/runs/42447937193),
 attempt 1, head `cf87f7292013c4d91b3dbd8d5f2208b2e9bf689d`. All four shards
@@ -63,7 +72,7 @@ The refreshed weights predict 696 seconds of test phases per shard on this
 run's timings. Run 42642548055 (green `9e5083469`, slower timings) predicts at
 most 863 seconds per shard with this snapshot.
 
-## Previous snapshot provenance (PC-J515)
+## Older snapshot provenance (PC-J515)
 
 Source: [Tests run 41373304720](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/actions/runs/41373304720),
 head `bfd9ba8148f3882a214a5fb069a50b23997f8280`. Its four shard reports passed
@@ -126,7 +135,7 @@ as three shards (`backend-pg17`, matrix 1–3) with
 Both jobs stay advisory: `continue-on-error`, not in `backend.needs`, branch
 protection or `staging-promotion-gate.yml`, 20-minute timeout per shard.
 
-Snapshot source: [Tests run 41603286450](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/actions/runs/41603286450),
+Current snapshot: the item 1328 run above. First snapshot source: [Tests run 41603286450](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/actions/runs/41603286450),
 attempt 2, head `9891da738`, 1,999 tests in 99 files, all passed. That serial
 run uploaded no shard report, so each file's seconds are the gaps between
 consecutive `PASSED` log timestamps (1,109 seconds in total), which include
