@@ -217,11 +217,14 @@
 .field {
   display: grid;
   gap: var(--av2-space-1);
+  min-width: 0;
   font-size: var(--av2-fs-14);
 }
 
 .field input,
 .field select {
+  width: 100%;
+  min-width: 0;
   min-height: var(--av2-control-md);
   padding: 0 var(--av2-space-2);
   border: var(--av2-rule-w) solid var(--av2-control-border);
