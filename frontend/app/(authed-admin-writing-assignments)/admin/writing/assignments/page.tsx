@@ -22,7 +22,11 @@ async function AdminWritingAssignmentsBody({ searchParams }: { searchParams: Sea
     const value = params[key];
     return typeof value === 'string' ? value.trim() !== '' : Array.isArray(value) && value.some((v) => v.trim() !== '');
   });
-  if (!deepLink) redirectUnderAdminFrameV2('/admin/writing/assignments');
+  const viewValue = params.view;
+  const ledgerView = typeof viewValue === 'string'
+    ? viewValue.trim() === 'so-giao'
+    : Array.isArray(viewValue) && viewValue.some((v) => v.trim() === 'so-giao');
+  if (!deepLink && !ledgerView) redirectUnderAdminFrameV2('/admin/writing/assignments');
   return <aver-admin-chrome active="writing" subsection="assignments"><AdminAccessGate><AdminWritingAssignments /></AdminAccessGate></aver-admin-chrome>;
 }
 

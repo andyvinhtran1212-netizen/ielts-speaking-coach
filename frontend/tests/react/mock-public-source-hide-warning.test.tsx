@@ -36,7 +36,7 @@ it('shows no hide warning for an already private source, a cleared picker or Wri
   await renderForm();
   fireEvent.change(screen.getByLabelText('Reading'), { target: { value: 'priv-reading' } });
   fireEvent.change(screen.getByLabelText('Listening'), { target: { value: 'priv-listening' } });
-  fireEvent.change(screen.getByLabelText('Writing Task 1'), { target: { value: 'pub-writing-task1' } });
+  fireEvent.change(screen.getByLabelText('Bài Writing 1'), { target: { value: 'pub-writing' } });
   expect(screen.queryByText(PUBLIC_SOURCE_HIDE_WARNING)).toBeNull();
   fireEvent.change(screen.getByLabelText('Reading'), { target: { value: 'pub-reading' } });
   expect(screen.getAllByText(PUBLIC_SOURCE_HIDE_WARNING)).toHaveLength(1);
@@ -46,10 +46,10 @@ it('shows no hide warning for an already private source, a cleared picker or Wri
 
 it('shows no hide warning for a public Writing Task 2 prompt, as for Task 1', async () => {
   await renderForm();
-  fireEvent.change(screen.getByLabelText('Writing Task 2'), { target: { value: 'pub-writing-task2' } });
-  expect((screen.getByLabelText('Writing Task 2') as HTMLSelectElement).value).toBe('pub-writing-task2');
+  fireEvent.change(screen.getByLabelText('Bài Writing 2'), { target: { value: 'pub-writing' } });
+  expect((screen.getByLabelText('Bài Writing 2') as HTMLSelectElement).value).toBe('pub-writing');
   expect(screen.queryByText(PUBLIC_SOURCE_HIDE_WARNING)).toBeNull();
-  fireEvent.change(screen.getByLabelText('Writing Task 1'), { target: { value: 'pub-writing-task1' } });
+  fireEvent.change(screen.getByLabelText('Bài Writing 1'), { target: { value: 'pub-writing' } });
   expect(screen.queryByText(PUBLIC_SOURCE_HIDE_WARNING)).toBeNull();
   expect(screen.queryAllByRole('alert')).toHaveLength(0);
 });
@@ -84,7 +84,7 @@ it('renders the hide warning inside its own picker, after that picker select', a
   fireEvent.change(screen.getByLabelText('Reading'), { target: { value: 'pub-reading' } });
   const warnings = screen.getAllByText(PUBLIC_SOURCE_HIDE_WARNING);
   expect(warnings).toHaveLength(2);
-  const pickers = ['Listening', 'Reading', 'Writing Task 1'].map((label) => screen.getByLabelText(label) as HTMLSelectElement);
+  const pickers = ['Listening', 'Reading', 'Bài Writing 1'].map((label) => screen.getByLabelText(label) as HTMLSelectElement);
   const [listening, reading, writingTask1] = pickers;
   for (const [index, select] of [listening, reading].entries()) {
     const warning = warnings[index];

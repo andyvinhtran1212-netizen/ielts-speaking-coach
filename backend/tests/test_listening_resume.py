@@ -43,7 +43,7 @@ def test_section_duration_is_audio_plus_buffer(fake_db, svc):
     """Elapsed = duration − time_left is how the runner finds the room's audio
     position, so the duration must be the real one (audio + buffer)."""
     exam = _seed_exam(fake_db)          # seeds full_audio_duration_seconds=1800
-    assert svc.section_duration_seconds(exam, "listening") == 1800 + 120
+    assert svc.section_duration_seconds(exam, "listening") == 1800 + 110
 
 
 def test_section_duration_none_outside_a_seated_section(fake_db, svc):

@@ -67,7 +67,8 @@ for (const [name, theme] of THEMES) {
           await route.fulfill({ json: { attempt: { attempt_id: ATTEMPT, started_at: new Date().toISOString(), renderer_affinity: 'next', answers: [] } }, headers: cors });
           return true;
         }
-        if (url.pathname.endsWith('/answers')) { await route.abort('failed'); return true; }
+        // Refused for good: the line under the group shows once a save has failed.
+        if (url.pathname.endsWith('/answers')) { await route.fulfill({ status: 422, json: { detail: 'fixture' }, headers: cors }); return true; }
         return false;
       },
     });
