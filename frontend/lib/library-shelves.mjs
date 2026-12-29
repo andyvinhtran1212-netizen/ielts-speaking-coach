@@ -8,6 +8,7 @@
 // `summaryKey` names the shelf's object in `GET /api/library/summary`, and
 // `count(entry)` turns that object into the text shown beside the shelf title,
 // or `null` to show no number at all (FR-004: never "0", never "0/0").
+// `shipped` marks a shelf whose articles are part of the app, so it is never empty.
 
 /**
  * @typedef {Record<string, unknown> | null | undefined} SummaryEntry
@@ -18,6 +19,7 @@
  *   description: string,
  *   summaryKey: string,
  *   count: (entry: SummaryEntry) => string | null,
+ *   shipped?: boolean,
  * }} LibraryShelf
  */
 
@@ -84,6 +86,7 @@ export const LIBRARY_SHELVES = Object.freeze([
     href: '/grammar',
     description: 'Bài ngữ pháp giải thích bằng tiếng Việt, ví dụ tiếng Anh, dùng cho cả nói và viết.',
     summaryKey: 'grammar',
+    shipped: true,
     count(entry) {
       const total = formatShelfNumber(entry?.total);
       return total ? `${total} bài` : null;
@@ -95,12 +98,26 @@ export const LIBRARY_SHELVES = Object.freeze([
     href: '/vocabulary',
     description: 'Mục từ có nghĩa, phát âm, ví dụ và cách dùng trong bài thi.',
     summaryKey: 'vocabulary',
+    shipped: true,
     count(entry) {
       const total = formatShelfNumber(entry?.total);
       return total ? `${total} mục từ` : null;
     },
   }),
 ]);
+
+/**
+ * The shelves the home page lists: a shelf counted as exactly 0 is left out and
+ * comes back with its first article (mục 1110). A shelf that could not be
+ * counted stays, so a failed read never hides one that has articles.
+ *
+ * @param {readonly LibraryShelf[]} shelves
+ * @param {Record<string, SummaryEntry> | null | undefined} summary
+ * @returns {LibraryShelf[]}
+ */
+export function filledShelves(shelves, summary) {
+  return shelves.filter((shelf) => summary?.[shelf.summaryKey]?.total !== 0);
+}
 
 /**
  * The text beside each shelf title for a summary payload (or `null` when the

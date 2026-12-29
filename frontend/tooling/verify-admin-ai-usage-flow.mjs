@@ -39,7 +39,7 @@ await page.route('**/*', async (route) => {
     return json({
     overall: { calls: 10000, cost_usd: cost, by_service: { claude: { calls: 6000, cost_usd: 10 }, gemini: { calls: 3000, cost_usd: 2 }, custom_provider: { calls: 1000, cost_usd: .3456 } } },
     per_user: [{ user_id: 'user-1', email: 'learner<img src=x>@example.com', display_name: 'An <script>alert(1)</script>', calls: 10000, cost_usd: cost, by_service: { claude: { calls: 6000, cost_usd: 10 }, custom_provider: { calls: 1000, cost_usd: .3456 } } }],
-    meta: { query_limit: 10000, returned_rows: 10000, total_matching_rows: 12000, truncated: true },
+    meta: { query_limit: 20000, returned_rows: 22000, total_matching_rows: 22000, truncated: false, per_user_truncated: true, per_user_from: '2026-01-04T18:30:00+00:00' },
   });
   }
   return json({});
@@ -51,7 +51,7 @@ await page.getByRole('heading', { name: 'Chi phí AI', exact: true }).waitFor({ 
 await page.getByText('$12.3456', { exact: true }).first().waitFor({ state: 'visible' });
 check('backend-owned admin gate chạy trước surface', requests.some((item) => item.path === '/auth/me'));
 check('mặc định đọc cửa sổ 7 ngày', requests.some((item) => item.path === '/admin/ai-usage' && item.search === '?days=7'));
-check('cap backend hiện rõ nghĩa ít nhất thay vì tổng tuyệt đối', await page.getByText(/ít nhất 10\.000 lượt gọi/).count() === 1 && await page.getByText(/giới hạn 10\.000 log/).count() === 1);
+check('tổng báo đủ, danh sách theo người nói rõ mốc bắt đầu', await page.getByText(/tổng hợp đủ 22\.000/).count() === 1 && await page.getByText('Danh sách theo người chỉ tính từ 05/01. Số tổng ở trên vẫn đủ.', { exact: true }).count() === 1);
 check('service lạ không bị nuốt hoặc cộng nhầm', await page.getByText('custom_provider', { exact: true }).count() >= 1 && await page.getByText('Whisper', { exact: true }).count() === 0);
 check('dữ liệu định danh độc hại được React escape', await page.getByText('An <script>alert(1)</script>', { exact: true }).count() === 1 && await page.locator('.aiun-shell img, .aiun-shell script, .aiun-shell iframe').count() === 0);
 await page.getByLabel('Khoảng thời gian').selectOption('30');
