@@ -285,7 +285,7 @@ def test_failure_on_a_published_test_keeps_the_generic_500(monkeypatch):
     _wire(monkeypatch, db, status="published")
 
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(ar._commit_l3_parsed(_Parsed(), dry_run=False, admin=ADMIN))
+        asyncio.run(ar._commit_l3_parsed(_Parsed(), dry_run=False, admin=ADMIN, audience="exam_only"))
     assert exc.value.status_code == 500
     assert safe_detail(500, exc.value.detail)["error_code"] == "internal_error"
     assert db.tests[0]["status"] == "published"
