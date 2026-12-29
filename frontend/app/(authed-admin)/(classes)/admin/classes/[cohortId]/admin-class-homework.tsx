@@ -827,7 +827,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
 
   return (
     <section id="acx-panel-homework" className="acd-workspace ach-workspace" role="tabpanel" aria-labelledby="acx-tab-homework">
-      <div className="acx-section-head"><div><p className="acd-eyebrow">Công việc của lớp</p><h2>Bài tập</h2><p>Theo dõi hạn, phạm vi người nhận và tình hình nộp. Hạn được đặt theo giờ Việt Nam.</p></div><div className="ach-section-actions"><a className="adm-btn-secondary" href={assignmentHref({}, { cohortId })}>Giao Writing cho lớp</a><button className="adm-btn-primary" type="button" onClick={() => setEditor(homeworkDraft() as HomeworkDraft)} disabled={busy}>Giao bài lớp</button></div></div>
+      <div className="acx-section-head"><div><p className="acd-eyebrow">Công việc của lớp</p><h2>Bài tập</h2><p>Theo dõi hạn, phạm vi người nhận và tình hình nộp. Hạn được đặt theo giờ Việt Nam.</p></div><div className="ach-section-actions"><a className="adm-btn-secondary" href={assignmentHref({ view: 'so-giao', cohort: cohortId })}>Bài Writing đã giao: đổi hạn, xoá</a><a className="adm-btn-secondary" href={assignmentHref({}, { cohortId })}>Giao Writing cho lớp</a><button className="adm-btn-primary" type="button" onClick={() => setEditor(homeworkDraft() as HomeworkDraft)} disabled={busy}>Giao bài lớp</button></div></div>
       <StatusBanner banner={banner} action={(missingBackfill || (canGiveNext && lastEditor.current?.cohortId === cohortId))
         ? <div className="ach-banner-action">
           {missingBackfill && <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setBackfill({ assignment: missingBackfill, studentIds: [], error: '' })} disabled={busy}>Bù học viên vào bài đã giao</button>}
