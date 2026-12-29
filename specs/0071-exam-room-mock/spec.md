@@ -156,7 +156,8 @@ chiếu ở `verification.md`.
   lối thoát không tiếp tục điều hướng trong lúc thu.
 - **FR-010:** Bản sao Writing theo 0066 FR-035, khoá
   `exam-room:local-copy:mock:{ownerKey}:{sittingId}`, mỗi task có `baseText` (đúng chữ máy chủ
-  ack lần cuối, hoặc chữ đọc lúc mở phần) và `baseSavedAt` (chỉ để hiện giờ). Khôi phục so chữ
+  ack lần cuối, hoặc chữ đọc lúc mở phần) và `baseSavedAt` (để hiện giờ và làm
+  mốc gửi kèm lần lưu, lần nộp nói dưới đây; không dùng để so lúc khôi phục). Khôi phục so chữ
   máy chủ với `baseText`, không so dấu thời gian (bỏ phép so `submittedAt` với `ts` của máy học
   viên trong nhánh mới; nhánh cũ giữ `chooseWritingDraft`).
   - Trong `answers` của bản sao (lib của 0066 đánh khoá theo `q`), hai task là `q = 'task1'` và
