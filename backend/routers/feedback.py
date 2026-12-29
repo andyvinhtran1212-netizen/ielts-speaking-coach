@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -47,6 +48,12 @@ _TEST_TABLE = {"reading": "reading_tests", "listening": "listening_tests"}
 # state if the safety ceiling or an upstream interruption is reached.
 FEEDBACK_PAGE = 1000
 FEEDBACK_MAX_ROWS = 50_000
+NAME_LOOKUP_BATCH_SIZE = 100
+NAME_LOOKUP_PAGE_SIZE = 1000
+NAME_LOOKUP_TIMEOUT_SECONDS = 3.0
+_MOCK_TEST_ID_RE = re.compile(
+    r"^MOCK-([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})-(?:READING|LISTENING)$"
+)
 
 
 class AdminFeedbackItemOut(BaseModel):
@@ -72,6 +79,18 @@ class AdminFeedbackGroupOut(BaseModel):
     items: list[AdminFeedbackItemOut]
 
 
+class AdminFeedbackNameOut(BaseModel):
+    skill: Literal["reading", "listening", "vocabulary"]
+    test_id: str
+    title: str | None = None
+    content_id: str | None = None
+    content_status: Literal["draft", "published", "archived"] | None = None
+    content_linkable: bool = False
+    exam_id: str | None = None
+    exam_title: str | None = None
+    exam_status: Literal["draft", "published", "archived"] | None = None
+
+
 class AdminFeedbackInboxOut(BaseModel):
     data_status: Literal["complete", "partial", "unavailable"]
     snapshot_to: str
@@ -82,6 +101,7 @@ class AdminFeedbackInboxOut(BaseModel):
     items: list[AdminFeedbackItemOut]
     count: int | None
     groups: list[AdminFeedbackGroupOut]
+    names: list[AdminFeedbackNameOut] = Field(default_factory=list)
     truncated: bool
     malformed_count: int
 
@@ -386,6 +406,219 @@ async def submit_feedback(
     return {"id": row["id"], "status": "new"}
 
 
+def _parse_mock_exam_id(test_id: str | None) -> str | None:
+    if not test_id:
+        return None
+    m = _MOCK_TEST_ID_RE.match(test_id)
+    if not m:
+        return None
+    try:
+        return str(uuid.UUID(m.group(1)))
+    except ValueError:
+        return None
+
+
+def _parse_exercise_content_id(test_id: str | None) -> str | None:
+    if not test_id or not test_id.startswith("exercise:"):
+        return None
+    raw = test_id[len("exercise:"):].strip()
+    try:
+        return str(uuid.UUID(raw))
+    except ValueError:
+        return None
+
+
+def _fetch_name_rows_sync(
+    table: str,
+    columns: str,
+    filter_col: str,
+    values: list[str],
+) -> list[dict]:
+    """Read rows for distinct identifiers in batches of 100, fixed order, paging all."""
+    if not values:
+        return []
+    out: list[dict] = []
+    ordered_values = sorted(set(values))
+    for i in range(0, len(ordered_values), NAME_LOOKUP_BATCH_SIZE):
+        batch = ordered_values[i:i + NAME_LOOKUP_BATCH_SIZE]
+        offset = 0
+        while True:
+            resp = (
+                supabase_admin.table(table)
+                .select(columns)
+                .in_(filter_col, batch)
+                .order("id", desc=False)
+                .range(offset, offset + NAME_LOOKUP_PAGE_SIZE - 1)
+                .execute()
+            )
+            chunk = resp.data or []
+            out.extend(chunk)
+            if len(chunk) < NAME_LOOKUP_PAGE_SIZE:
+                break
+            offset += len(chunk)
+    return out
+
+
+async def _safe_fetch_name_rows(
+    table: str,
+    columns: str,
+    filter_col: str,
+    values: list[str],
+) -> list[dict]:
+    if not values:
+        return []
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(_fetch_name_rows_sync, table, columns, filter_col, values),
+            timeout=NAME_LOOKUP_TIMEOUT_SECONDS,
+        )
+    except Exception as exc:  # noqa: BLE001 — fail-open per table without affecting inbox data_status
+        logger.warning("admin_feedback: name lookup failed for %s: %s", table, exc.__class__.__name__)
+        return []
+
+
+_VALID_CONTENT_STATUSES = {"draft", "published", "archived"}
+
+
+def _clean_status(value: Any) -> str | None:
+    return value if value in _VALID_CONTENT_STATUSES else None
+
+
+async def _resolve_feedback_names(clean_rows: list[dict]) -> list[dict]:
+    """Resolve paper and mock-exam display names for distinct keys on the page."""
+    if not clean_rows:
+        return []
+    distinct_keys: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    reading_codes: list[str] = []
+    listening_codes: list[str] = []
+    exercise_ids: dict[str, str] = {}
+    mock_exam_ids: dict[tuple[str, str], str] = {}
+
+    for row in clean_rows:
+        skill = row.get("skill")
+        tid = row.get("test_id")
+        if not skill or not tid or not isinstance(tid, str):
+            continue
+        if tid.startswith(("practice:", "vocabulary:")):
+            continue
+        key = (skill, tid)
+        if key in seen:
+            continue
+        seen.add(key)
+        distinct_keys.append(key)
+        if skill == "reading":
+            reading_codes.append(tid)
+            exam_id = _parse_mock_exam_id(tid)
+            if exam_id:
+                mock_exam_ids[key] = exam_id
+        elif skill == "listening":
+            ex_id = _parse_exercise_content_id(tid)
+            if ex_id:
+                exercise_ids[tid] = ex_id
+            else:
+                listening_codes.append(tid)
+                exam_id = _parse_mock_exam_id(tid)
+                if exam_id:
+                    mock_exam_ids[key] = exam_id
+
+    if not distinct_keys:
+        return []
+
+    reading_rows, listening_rows, exercise_rows, exam_rows = await asyncio.gather(
+        _safe_fetch_name_rows("reading_tests", "id,test_id,title,status", "test_id", reading_codes),
+        _safe_fetch_name_rows("listening_tests", "id,test_id,title,status,updated_at", "test_id", listening_codes),
+        _safe_fetch_name_rows("listening_content", "id,title,status", "id", list(exercise_ids.values())),
+        _safe_fetch_name_rows("mock_exams", "id,title,status", "id", list(mock_exam_ids.values())),
+    )
+
+    reading_by_code: dict[str, dict] = {}
+    for r in reading_rows:
+        if isinstance(r, dict) and r.get("test_id"):
+            reading_by_code.setdefault(str(r["test_id"]), r)
+
+    listening_by_code: dict[str, list[dict]] = {}
+    for r in listening_rows:
+        if isinstance(r, dict) and r.get("test_id"):
+            listening_by_code.setdefault(str(r["test_id"]), []).append(r)
+
+    exercise_by_id: dict[str, dict] = {}
+    for r in exercise_rows:
+        if isinstance(r, dict) and r.get("id"):
+            exercise_by_id[str(r["id"])] = r
+
+    exam_by_id: dict[str, dict] = {}
+    for r in exam_rows:
+        if isinstance(r, dict) and r.get("id"):
+            exam_by_id[str(r["id"])] = r
+
+    names: list[dict] = []
+    for skill, tid in distinct_keys:
+        entry: dict[str, Any] = {
+            "skill": skill,
+            "test_id": tid,
+            "title": None,
+            "content_id": None,
+            "content_status": None,
+            "content_linkable": False,
+            "exam_id": None,
+            "exam_title": None,
+            "exam_status": None,
+        }
+        has_info = False
+
+        if skill == "reading":
+            row = reading_by_code.get(tid)
+            if row:
+                entry["title"] = str(row["title"]) if row.get("title") else None
+                entry["content_id"] = str(row["id"]) if row.get("id") else None
+                entry["content_status"] = _clean_status(row.get("status"))
+                entry["content_linkable"] = True
+                has_info = True
+        elif skill == "listening":
+            ex_id = exercise_ids.get(tid)
+            if ex_id:
+                row = exercise_by_id.get(ex_id)
+                if row:
+                    status_val = _clean_status(row.get("status"))
+                    entry["title"] = str(row["title"]) if row.get("title") else None
+                    entry["content_id"] = str(row["id"]) if row.get("id") else None
+                    entry["content_status"] = status_val
+                    entry["content_linkable"] = status_val != "archived"
+                    has_info = True
+            else:
+                matches = listening_by_code.get(tid) or []
+                if matches:
+                    active = [m for m in matches if m.get("status") != "archived"]
+                    if active:
+                        chosen = active[0]
+                    else:
+                        chosen = max(
+                            matches,
+                            key=lambda m: (str(m.get("updated_at") or ""), str(m.get("id") or "")),
+                        )
+                    status_val = _clean_status(chosen.get("status"))
+                    entry["title"] = str(chosen["title"]) if chosen.get("title") else None
+                    entry["content_id"] = str(chosen["id"]) if chosen.get("id") else None
+                    entry["content_status"] = status_val
+                    entry["content_linkable"] = (status_val != "archived") or (len(matches) == 1)
+                    has_info = True
+
+        exam_id = mock_exam_ids.get((skill, tid))
+        if exam_id:
+            exam = exam_by_id.get(exam_id)
+            if exam:
+                entry["exam_id"] = str(exam["id"])
+                entry["exam_title"] = str(exam["title"]) if exam.get("title") else None
+                entry["exam_status"] = _clean_status(exam.get("status"))
+                has_info = True
+
+        if has_info:
+            names.append(AdminFeedbackNameOut.model_validate(entry).model_dump())
+
+    return names
+
+
 @router.get("/admin/feedback", response_model=AdminFeedbackInboxOut)
 async def admin_list_feedback(
     skill: str | None = Query(default=None),
@@ -468,7 +701,7 @@ async def admin_list_feedback(
                 "data_status": "unavailable", "snapshot_to": snapshot_to,
                 "skill": skill, "feedback_type": type, "status": status,
                 "test_id": test_id, "items": [], "count": None, "groups": [],
-                "truncated": False, "malformed_count": 0,
+                "names": [], "truncated": False, "malformed_count": 0,
             }
         truncated = True
         data_status = "partial"
@@ -516,11 +749,13 @@ async def admin_list_feedback(
         if r.get("status") == "new":
             g["new_count"] += 1
 
+    names = await _resolve_feedback_names(clean_rows)
+
     return {
         "data_status": data_status, "snapshot_to": snapshot_to,
         "skill": skill, "feedback_type": type, "status": status,
         "test_id": test_id, "items": clean_rows, "count": len(clean_rows),
-        "groups": groups, "truncated": truncated,
+        "groups": groups, "names": names, "truncated": truncated,
         "malformed_count": malformed_count,
     }
 

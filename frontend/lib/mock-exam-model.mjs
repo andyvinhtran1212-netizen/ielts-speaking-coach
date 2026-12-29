@@ -105,6 +105,7 @@ function normalizeExam(raw) {
     : {};
   return Object.freeze({
     listeningTestId: nullableText(exam.listening_test_id),
+    examTitle: text(exam.exam_title),
     readingTestCode: nullableText(exam.reading_test_code),
     readingTitle: text(exam.reading_title),
     writingTask1: normalizePrompt(exam.writing_task1),
@@ -114,6 +115,9 @@ function normalizeExam(raw) {
       ? Object.freeze(['task1', 'task2'].filter((slot) => exam.writing_tasks_set.includes(slot)))
       : null,
     speakingTopicSet: Object.freeze({ ...topicSet }),
+    hasSpeaking: typeof exam.has_speaking === 'boolean'
+      ? exam.has_speaking
+      : Object.keys(topicSet).length > 0,
     totalMinutes: finiteNonNegative(exam.total_minutes, 150),
     readingMinutes: finiteNonNegative(exam.reading_minutes, 60),
     writingMinutes: finiteNonNegative(exam.writing_minutes, 60),
@@ -210,6 +214,16 @@ export function normalizeMockExamState(payload, expectedSittingId = null) {
     sectionTimeLeftSeconds,
     sectionDurationSeconds: finiteNonNegative(root.section_duration_seconds),
     selfPaced: normalizeSelfPaced(root.self_paced),
+    speakingResume: normalizeSpeakingResume(root.speaking_resume),
+  });
+}
+
+function normalizeSpeakingResume(value) {
+  if (!value || typeof value !== 'object') return null;
+  return Object.freeze({
+    hasInProgress: Boolean(value.has_in_progress),
+    expiredRestart: Boolean(value.expired_restart),
+    sessionId: nullableText(value.session_id),
   });
 }
 
@@ -401,7 +415,16 @@ export function mockSpeakingHref(sessionId) {
 
 export function mockSpeakingTopic(state) {
   const part1 = state?.exam?.speakingTopicSet?.part1;
-  if (Array.isArray(part1)) return text(part1[0]) || 'General';
+  if (Array.isArray(part1)) {
+    const titles = part1
+      .map((entry) => (entry && typeof entry === 'object' ? text(entry.title || entry.topic) : text(entry)))
+      .filter(Boolean);
+    if (titles.length) return titles.slice(0, 3).join('|||');
+    return 'General';
+  }
+  if (part1 && typeof part1 === 'object') {
+    return text(part1.title || part1.topic) || 'General';
+  }
   return text(part1) || 'General';
 }
 

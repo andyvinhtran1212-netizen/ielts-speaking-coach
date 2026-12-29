@@ -22,6 +22,8 @@ import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
 import type { ExamRoomSession } from '@/components/exam-room/types';
 import type { ProgrammeAskItem } from './programme-form-room';
 import { createProgrammeLocalCopyStore, safeLocalStorage, type ProgrammeDraftStore, type ProgrammeLocalCopyStore } from './programme-form-room-store';
+import { attemptOutcome, dropAttemptCopies, forgetSubmit, readNotedAttempt, readSubmitMark, rememberSubmit, type AttemptOutcome, type SubmitMark } from './programme-submit-mark';
+import previousSubmit from './programme-previous-submit.module.css';
 
 // FR-001/UIBASE-0056 FR-003: the room, its tokens and its fonts load only when
 // the flag is on, so the flag-off page loads the same assets as before.
@@ -30,6 +32,7 @@ import { availableQuestionLanguages, displayOptionLanguage, displayQuestion, gro
 import { confirmProgrammeOncePlayback, startProgrammeOncePlayback } from '@/lib/listening-programme-once-playback.mjs';
 import { createProgrammeReplayController } from '@/lib/listening-programme-replay.mjs';
 import type { ListeningGuidedStateWire, ListeningProgrammePlayerWire } from '@/lib/listening-programmes-api';
+import { pageErrorMessage } from '@/lib/learner-error-message.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { EXAM_TEXT_INPUT_PROPS } from '@/lib/exam-text-input';
 
@@ -37,9 +40,18 @@ interface Question { supplement?: components['schemas']['SourceSupplementalQuest
 type SourceAudio = ApiGetJson<'/api/listening/source-collections/80-days/days/{day_number}/audio'>;
 interface FormData { questionClips?: SourceAudio['question_clips']; audioVariants?: SourceAudio['variants']; audioLoadError?: boolean; title: string; programmeId: string; lessonId: string; replayPolicy: string; audioUrl: string; questions: Question[]; guidanceAvailable: boolean; sourceDay?: number; sourceBlocks: ListeningSourceBlockWire[]; audioGranularity?: string }
 type FeedbackItem = NonNullable<ListeningGuidedStateWire['items']>[number];
-type LoadState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; form: FormData; attemptId: string };
+type LoadState = { status: 'loading' } | { status: 'error'; message: string; canRetry: boolean } | { status: 'submitted'; mark: SubmitMark } | { status: 'unchecked' } | { status: 'ready'; form: FormData; attemptId: string };
 interface FormScope { active: boolean; controller: AbortController }
 function row(value: unknown): Record<string, unknown> { return value && typeof value === 'object' ? value as Record<string, unknown> : {}; }
+const LOAD_FAILED = 'Không tải được bài nghe.';
+// Asking again gets the same answer: signed out, no access, gone, or the programme is being switched over (409).
+const NO_RETRY_STATUSES = new Set([400, 401, 403, 404, 409, 410, 422]);
+// After "Thử lại" the pressed button is gone, so the screen that replaces it takes the focus,
+// unless the learner has already moved on to something else.
+function takeFocus(element: HTMLElement | null) {
+  const holder = document.activeElement;
+  if (element && (!holder || holder === document.body)) element.focus({ preventScroll: true });
+}
 function questionLabel(question: Question | undefined) { return question?.source_display_number || String(question?.q_num || ''); }
 // FR-009: compare the account-bound copy with what the server holds now. Answers whose
 // base still matches are re-sent; acked ones leave the copy; unsure ones are asked about.
@@ -67,19 +79,23 @@ function feedbackResponseFields(question: Question, item: FeedbackItem | undefin
 interface SupplementScope { supplements?: components['schemas']['SourceSupplementalQuestion'][]; sourceBlocks?: ListeningSourceBlockWire[]; manifest?: string }
 export function ProgrammeFormRunner({ testId, active = true, embedded = false, supplements, sourceBlocks, manifest }: { testId: string; active?: boolean; embedded?: boolean } & SupplementScope) {
   const { status, user } = useAuth();
+  // Item 963: "Kiểm tra lại" and "Làm lượt mới" open the form from the start again.
+  const [round, setRound] = useState(0);
   // The view starts its write right and its re-send schedule from the flag, so it
   // mounts only when the flag is known.
   const roomOn = useExamRoomFlag(LISTENING_PRACTICE_SURFACE);
+  // "Thử lại" mounts the view again: its abort signal ended with the failed load.
+  const [tries, setTries] = useState(0);
   if (roomOn === null) return <ProgrammeFormLoading embedded={embedded} />;
-  return <ProgrammeFormView roomOn={roomOn} key={JSON.stringify([status, user?.id ?? null, testId])} testId={testId} status={status} userId={user?.id ?? null} active={active} embedded={embedded} supplements={supplements} sourceBlocks={sourceBlocks} manifest={manifest} />;
+  return <ProgrammeFormView roomOn={roomOn} key={JSON.stringify([status, user?.id ?? null, testId, round, tries])} reopened={round > 0} onReopen={() => setRound((value) => value + 1)} testId={testId} status={status} userId={user?.id ?? null} active={active} embedded={embedded} supplements={supplements} sourceBlocks={sourceBlocks} manifest={manifest} retried={tries > 0} onRetry={() => setTries((count) => count + 1)} />;
 }
 
-function ProgrammeFormLoading({ embedded }: { embedded: boolean }) {
+function ProgrammeFormLoading({ embedded, retried = false }: { embedded: boolean; retried?: boolean }) {
   const Container = embedded ? 'section' : 'main';
-  return <Container className="programme-runner programme-state shell" role="status">Đang chuẩn bị bài nghe…</Container>;
+  return <Container {...(retried ? { tabIndex: -1, ref: takeFocus } : {})} className="programme-runner programme-state shell" role="status">Đang chuẩn bị bài nghe…</Container>;
 }
 
-function ProgrammeFormView({ roomOn, testId, status, userId, active, embedded, supplements, sourceBlocks, manifest }: { roomOn: boolean; testId: string; status: AuthStatus; userId: string | null; active: boolean; embedded: boolean } & SupplementScope) {
+function ProgrammeFormView({ roomOn, testId, status, userId, active, embedded, supplements, sourceBlocks, manifest, reopened, onReopen, retried, onRetry }: { roomOn: boolean; reopened: boolean; onReopen(): void; retried: boolean; onRetry: () => void; testId: string; status: AuthStatus; userId: string | null; active: boolean; embedded: boolean } & SupplementScope) {
   const params = useSearchParams();
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [answers, setAnswers] = useState<Record<number, string>>({});
@@ -138,6 +154,10 @@ function ProgrammeFormView({ roomOn, testId, status, userId, active, embedded, s
   const refusedRef = useRef<Set<number>>(new Set());
   const saveStatusTracker = useRef(createProgrammeSaveStatusTracker());
   const submitLock = useRef(false);
+  // Item 963: pressing "Kiểm tra lại" removed that button, so the screen after it takes the focus.
+  const previousHeadingRef = useRef<HTMLHeadingElement>(null);
+  // Both "Kiểm tra lại" and "Thử lại" can end here, and either pressed button is gone by then.
+  useEffect(() => { if (reopened || retried) takeFocus(previousHeadingRef.current); }, [reopened, retried, state.status]);
   // PROGRAMME-FORM-ONLINE-RESAVE-1: failed answers go again by themselves. The page
   // without the room re-saves only when the network returns; it never says it is retrying.
   const sessionLostRef = useRef(false);
@@ -162,7 +182,16 @@ function ProgrammeFormView({ roomOn, testId, status, userId, active, embedded, s
   audioSource.current = active ? playbackUrl : '';
   const replayController = useRef<ReturnType<typeof createProgrammeReplayController> | null>(null);
   if (!replayController.current) replayController.current = createProgrammeReplayController(() => audioRef.current);
-  const groupHeadingRef = useRef<HTMLHeadingElement>(null);
+  const groupHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const focusOnce = useRef(retried && roomOn);
+  // The room has a frame of its own and loads late, so there the heading takes the focus.
+  const bindGroupHeading = useCallback((element: HTMLHeadingElement | null) => {
+    groupHeadingRef.current = element;
+    if (!element || !focusOnce.current) return;
+    focusOnce.current = false;
+    takeFocus(element);
+  }, []);
+  const stateFocus = retried ? { tabIndex: -1, ref: takeFocus } : {};
   const onceClaimId = useRef('');
   const [onceState, setOnceState] = useState<'ready' | 'starting' | 'playing' | 'paused' | 'unconfirmed' | 'done'>('ready');
   const [onceMessage, setOnceMessage] = useState('');
@@ -254,13 +283,28 @@ function ProgrammeFormView({ roomOn, testId, status, userId, active, embedded, s
     (async () => {
       const ready = await whenGlobalReady(() => !!window.api?.getWith && !!window.api?.postWith, 'window.api (programme form)');
       if (!active || !current(scope)) return;
-      if (!ready) throw new Error('API chưa sẵn sàng');
+      if (!ready) throw new Error('Trang chưa tải xong.');
+      // Item 963: a submit was sent and its reply never came. Read that attempt before the
+      // create below, which would open an empty one. True: the form must not open now.
+      const mark = readSubmitMark(userId, testId);
+      const heldBack = async (noted: SubmitMark) => {
+        const outcome = await readNotedAttempt(noted.attemptId, apiOpts(scope));
+        if (!active || !current(scope)) return true;
+        if (outcome === 'unknown') { setState({ status: 'unchecked' }); return true; }
+        if (outcome === 'submitted') { dropAttemptCopies(userId, noted.attemptId); setState({ status: 'submitted', mark: noted }); return true; }
+        // Still open: the note stays, the submit may reach the server after this read.
+        if (outcome === 'closed') forgetSubmit(userId, testId, noted.attemptId);
+        return false;
+      };
+      if (mark && await heldBack(mark)) return;
       const attempt = row(await window.api.postWith<unknown>(`/api/listening/tests/${encodeURIComponent(testId)}/attempts?standalone=true`, {}, undefined, writeApiOpts(scope)));
       if (!active || !current(scope)) return;
       const attemptId = String(attempt.attempt_id || '');
+      // Another attempt although the noted one was open: its submit landed in between.
+      if (mark && attemptId !== mark.attemptId && readSubmitMark(userId, testId)?.attemptId === mark.attemptId && await heldBack(mark)) return;
       const test = row(await window.api.getWith<ListeningProgrammePlayerWire>(`/api/listening/tests/${encodeURIComponent(testId)}?attempt_id=${encodeURIComponent(attemptId)}`, undefined, apiOpts(scope)));
       if (!active || !current(scope)) return;
-      if (test.scoring_policy !== 'report_only') throw new Error('Bài này không thuộc chương trình report-only.');
+      if (test.scoring_policy !== 'report_only') { setState({ status: 'error', message: 'Bài này không mở được ở đây.', canRetry: false }); return; }
       const sections = Array.isArray(test.sections) ? test.sections : [];
       const exercises = sections.flatMap((value) => {
         const section = row(value); return Array.isArray(section.exercises) ? section.exercises : [];
@@ -392,12 +436,13 @@ function ProgrammeFormView({ roomOn, testId, status, userId, active, embedded, s
       setOnceState(attempt.playback_started_at || (replayPolicy === 'once' && !audioUrl) ? 'done' : 'ready');
       setState({ status: 'ready', attemptId, form: { title: String(test.title || 'Bài luyện nghe'), programmeId: String(test.programme_id || ''), lessonId: String(test.listening_lesson_id || ''), replayPolicy, audioUrl, audioVariants, questionClips, audioLoadError, questions, guidanceAvailable: guided !== null, sourceDay, sourceBlocks: Array.isArray(test.source_blocks) ? test.source_blocks as ListeningSourceBlockWire[] : [], audioGranularity: test.audio_granularity ? String(test.audio_granularity) : undefined } });
     })().catch((error: unknown) => {
-      if (!active || !current(scope) || (error instanceof DOMException && error.name === 'AbortError')) return;
+      if (!active || !current(scope)) return;
       noteError(error);
-      const message = Number(row(error).status) === 401
+      const status = Number(row(error).status);
+      const message = status === 401
         ? 'Phiên đăng nhập đã hết hạn. Đăng nhập lại để mở bài.'
-        : error instanceof Error ? error.message : 'Không tải được bài nghe.';
-      setState({ status: 'error', message });
+        : pageErrorMessage(error, LOAD_FAILED) ?? LOAD_FAILED;
+      setState({ status: 'error', message, canRetry: !NO_RETRY_STATUSES.has(status) });
     });
     return () => { active = false; scope.controller.abort(); Object.values(pending.current).forEach(window.clearTimeout); pending.current = {}; resave.stop(); saveQueue.current = null; draftStore.current = null; submitLock.current = false; replayController.current?.dispose(); revealPromises.current.clear(); };
   }, [resave, status, testId, userId]);
@@ -527,7 +572,7 @@ function ProgrammeFormView({ roomOn, testId, status, userId, active, embedded, s
   // LIS-PROGRAMME-SUBMIT-RECONCILE-1: one read of this attempt (never the create POST).
   // Only a reply for this exact attempt counts: submitted, in_progress (open) or abandoned
   // (closed). A reply without the id or a known status confirms nothing ('unknown').
-  async function readSubmitOutcome(scope: FormScope): Promise<'submitted' | 'open' | 'closed' | 'unknown' | 'stale'> {
+  async function readSubmitOutcome(scope: FormScope): Promise<AttemptOutcome | 'stale'> {
     if (state.status !== 'ready') return 'stale';
     let attempt: Record<string, unknown>;
     try {
@@ -536,8 +581,10 @@ function ProgrammeFormView({ roomOn, testId, status, userId, active, embedded, s
       return current(scope) ? 'unknown' : 'stale';
     }
     if (!current(scope)) return 'stale';
-    if (String(attempt.attempt_id || '') !== state.attemptId) return 'unknown';
-    return attempt.status === 'submitted' ? 'submitted' : attempt.status === 'in_progress' ? 'open' : attempt.status === 'abandoned' ? 'closed' : 'unknown';
+    const outcome = attemptOutcome(attempt, state.attemptId);
+    // The result opens next, or there is nothing left to submit: item 963's note is done with.
+    if (outcome === 'submitted' || outcome === 'closed') forgetSubmit(userId || '', testId, state.attemptId);
+    return outcome;
   }
   function openSubmittedResult() {
     if (state.status !== 'ready') return;
@@ -581,8 +628,10 @@ function ProgrammeFormView({ roomOn, testId, status, userId, active, embedded, s
       if (!current(scope)) return false;
       savedState(tracker.finishFlush(operation.token));
       flushed = true;
+      rememberSubmit(userId || '', testId, { attemptId: state.attemptId, programmeId: state.form.programmeId });
       await window.api.postWith(`/api/listening/tests/attempts/${state.attemptId}/submit`, {}, undefined, writeApiOpts(scope));
       if (!current(scope)) return false;
+      forgetSubmit(userId || '', testId, state.attemptId);
       draftStore.current?.clear();
       window.location.assign(listeningProgrammeResultHref(state.form.programmeId, state.attemptId, params || undefined));
       return true;
@@ -726,8 +775,17 @@ function ProgrammeFormView({ roomOn, testId, status, userId, active, embedded, s
     finally { if (current(scope)) setAudioRetrying(false); }
   }
 
-  if (state.status === 'loading') return <ProgrammeFormLoading embedded={embedded} />;
-  if (state.status === 'error') return <Container className="programme-runner programme-state shell is-error" role="alert"><p>{state.message}</p><a href="/listening">Về trang Luyện nghe</a></Container>;
+  if (state.status === 'submitted' || state.status === 'unchecked') {
+    const Heading = embedded ? 'h2' : 'h1';
+    const heading = (text: string) => <Heading tabIndex={-1} ref={previousHeadingRef}>{text}</Heading>;
+    const screen = `programme-runner programme-state shell ${previousSubmit.screen}`;
+    if (state.status === 'unchecked') return <Container className={screen}>{heading('Chưa kiểm được bài trước')}<p role="alert">Lần nộp trước chưa có phản hồi, nên cần kiểm lại trước khi mở bài. Câu trả lời của bạn vẫn được giữ.</p><div className={previousSubmit.actions}><button type="button" className={`${previousSubmit.action} ${previousSubmit.primary}`} onClick={onReopen}>Kiểm tra lại</button><a className={previousSubmit.action} href="/listening">Về trang Luyện nghe</a></div></Container>;
+    const { attemptId, programmeId } = state.mark;
+    const settled = () => forgetSubmit(userId || '', testId, attemptId);
+    return <Container className={screen}>{heading('Bài trước của bạn đã nộp xong')}<p role="status">Bạn có thể xem kết quả, hoặc làm lại từ đầu bằng một lượt mới.</p><div className={previousSubmit.actions}><a className={`${previousSubmit.action} ${previousSubmit.primary}`} href={listeningProgrammeResultHref(programmeId, attemptId, params || undefined)} onClick={settled}>Xem kết quả</a><button type="button" className={previousSubmit.action} onClick={() => { settled(); onReopen(); }}>Làm lượt mới</button></div></Container>;
+  }
+  if (state.status === 'loading') return <ProgrammeFormLoading embedded={embedded} retried={retried} />;
+  if (state.status === 'error') return <Container {...stateFocus} className="programme-runner programme-state shell is-error" role="alert"><p>{state.message}</p>{state.canRetry ? <button type="button" className="av-button av-button-primary" onClick={onRetry}>Thử lại</button> : null}<a href="/listening">Về trang Luyện nghe</a></Container>;
   const lessonHref = state.form.programmeId === 'ielts-80-days-listening'
     ? programmeLessonPath(state.form.programmeId, state.form.lessonId, state.form.sourceDay)
     : listeningProgrammeLessonHref(state.form.programmeId, state.form.lessonId, params || undefined);
@@ -739,7 +797,7 @@ function ProgrammeFormView({ roomOn, testId, status, userId, active, embedded, s
   </>;
   const guidanceNote = !state.form.guidanceAvailable ? <p className="programme-guidance-unavailable" role="status">Đối chiếu từng câu tạm thời chưa sẵn sàng. Bạn vẫn có thể nghe, trả lời và hoàn thành bài.</p> : null;
   const stage = <section className="programme-learning-stage" aria-label="Câu hỏi luyện nghe">
-  <div className="programme-learning-stage__header"><h2 tabIndex={-1} ref={groupHeadingRef}>{mode === 'guided' ? `Tập trung vào câu ${questionLabel(visibleQuestions[0])}${visibleQuestions.length > 1 ? '–' + questionLabel(visibleQuestions.at(-1)) : ''}` : 'Nghe và trả lời theo mạch'}</h2><p>{mode === 'guided' ? `${state.form.sourceBlocks.length ? 'Khối' : 'Câu'} ${selectedGroup + 1}/${groups.length}` : 'Trả lời từng câu, đối chiếu ngay và sửa khi cần.'}</p></div>
+  <div className="programme-learning-stage__header"><h2 tabIndex={-1} ref={bindGroupHeading}>{mode === 'guided' ? `Tập trung vào câu ${questionLabel(visibleQuestions[0])}${visibleQuestions.length > 1 ? '–' + questionLabel(visibleQuestions.at(-1)) : ''}` : 'Nghe và trả lời theo mạch'}</h2><p>{mode === 'guided' ? `${state.form.sourceBlocks.length ? 'Khối' : 'Câu'} ${selectedGroup + 1}/${groups.length}` : 'Trả lời từng câu, đối chiếu ngay và sửa khi cần.'}</p></div>
   <div className="programme-questions">
 {visibleGroups.map((group) => <section className="programme-source-group" key={group.key}>{(sourceBlocks || state.form.sourceBlocks).filter((block) => block.block_id === group.sourceBlockId).map((block) => <ListeningSourceBlock key={block.block_id} block={block} showQuestions={false} />)}{group.questions.map((sourceQuestion) => { const clip = state.form.questionClips?.find((clip) => clip.item_id === sourceQuestion.source_item_id); if (sourceQuestion.supplement) return <ListeningSourceSupplement key={`${sourceQuestion.source_item_id}:${audioVariant}`} question={sourceQuestion.supplement} manifest={manifest || ''} clip={clip} active={active} reload={() => void retryAudio()} />; const question = languages.length ? displayQuestion(sourceQuestion, activeLanguage) as Question : sourceQuestion; const optionLanguage = languages.length ? displayOptionLanguage(sourceQuestion, activeLanguage) : undefined; const item = feedback[question.q_num]; const feedbackFields = feedbackResponseFields(sourceQuestion, item); const referenceAnswer = question.response_type === 'multi_gap_completion' ? displaySourceReferenceAnswer(item?.explanation?.answer, feedbackFields) : item?.expected?.join(' · ') || item?.reference_answers?.join(' · ') || item?.answer_sentence || item?.core_info; const revealing = revealStatus[question.q_num] === 'revealing'; return <article className="programme-question" key={question.q_num}>
   <span className="programme-question__number">{questionLabel(question)}</span><div className="programme-question__body"><p lang={languages.length ? activeLanguage : undefined}>{question.prompt}</p>
@@ -795,7 +853,7 @@ function ProgrammeFormView({ roomOn, testId, status, userId, active, embedded, s
       }
       catch (error) { noteError(error); return { unsaved: 1 }; }
     };
-    return <Suspense fallback={<Container className="programme-runner programme-state shell" role="status">Đang chuẩn bị bài nghe…</Container>}><ProgrammeFormRoom
+    return <Suspense fallback={<ProgrammeFormLoading embedded={embedded} retried={retried} />}><ProgrammeFormRoom
       active={active}
       embedded={embedded}
       title={form.title}
@@ -861,7 +919,7 @@ function ProgrammeFormView({ roomOn, testId, status, userId, active, embedded, s
       body={<>{form.sourceDay ? <link rel="stylesheet" href="/css/listening-source-collection.css" /> : null}{learningControls}{guidanceNote}{stage}{submitUncertain}</>}
     /></Suspense>;
   }
-  return <Container className={`programme-runner shell${state.form.sourceDay ? ' is-source-practice' : ''}`}>
+  return <Container {...stateFocus} className={`programme-runner shell${state.form.sourceDay ? ' is-source-practice' : ''}`}>
     {state.form.sourceDay ? <link rel="stylesheet" href="/css/listening-source-collection.css" /> : null}
     <header className="programme-runner__header">{!embedded ? <a href={lessonHref}>← Bài học</a> : null}<div><p>Luyện nghe theo nhịp của bạn</p><h1>{state.form.title}</h1><span>Nghe, thử trả lời và sửa lại. Đây không phải bài tính band IELTS.</span></div><span>{answeredCount}/{state.form.questions.length} câu đã thử{supplements?.length ? ` · ${supplements.length} câu tự luyện lưu trên thiết bị` : ''}</span></header>
     {learningControls}

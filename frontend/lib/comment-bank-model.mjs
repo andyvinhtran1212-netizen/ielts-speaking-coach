@@ -1,3 +1,5 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
 // Pure helpers for TEACHER-COMMENT-BANK-1 (D-102 #64).
 // Browser-only localStorage persistence + cursor insertion + JSON export/import.
 
@@ -104,9 +106,9 @@ export function writeCommentBank(storage, key, items) {
  */
 export function filterComments(items, query) {
   const list = Array.isArray(items) ? items : [];
-  const q = typeof query === 'string' ? query.trim().toLowerCase() : '';
+  const q = foldVietnamese(query);
   if (!q) return [...list];
-  return list.filter((item) => item.toLowerCase().includes(q));
+  return list.filter((item) => foldVietnamese(item).includes(q));
 }
 
 /**
