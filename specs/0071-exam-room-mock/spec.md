@@ -166,6 +166,17 @@ chiếu ở `verification.md`.
     đang đăng nhập; bằng chữ máy chủ thì bỏ; khác thì không tự ghi đè, hỏi học viên ("Use the
     text on this device" / "Keep the saved text"); khoá cũ chỉ bị xoá sau khi khoá mới đọc lại
     khớp hoặc máy chủ đã ack (cùng quy tắc với EXAMLISTENP-0069 FR-009).
+  - Trong lúc làm bài, mỗi lần lưu và lần nộp cuối đều so với bản trên máy chủ: máy gửi kèm mốc
+    của bản máy chủ mà nó thấy lần cuối, máy chủ đang giữ bản mới hơn thì không ghi và trả bản
+    đó về. Khi ấy, với từng task:
+    - Bản trên máy chủ chính là bản máy này đã gửi mà chưa nhận được trả lời: máy nhận mốc mới
+      rồi gửi tiếp, không hỏi.
+    - Máy không có chữ nào chưa lưu: lấy chữ của máy chủ, không hỏi.
+    - Còn lại là máy khác đã lưu bản mới hơn: không ghi đè, hỏi học viên giữ bản nào, cùng hai
+      nút như trên. Với hai task này, luật hỏi thay cho luật "giữ bản máy chủ và bỏ câu đó" của
+      0066 FR-035.
+    - Phần thi đóng (hết giờ hoặc giám thị thu) mà chưa chọn: chấm bản trên máy chủ, bản kia giữ
+      24 giờ để xem lại theo ý "Dọn" dưới đây.
   - Khi rời (thoát, đăng nhập lại, `pagehide`): ghi ngay, đọc lại và so với ô nhập; chỉ khi
     khớp thì hộp mới nói bản trên máy đã giữ (cùng quy tắc với EXAMWRITE-0068 FR-010).
   - Dọn khi nộp được xác nhận, đăng xuất, tài khoản khác đăng nhập (xoá không đọc), quá 7 ngày.
