@@ -19,7 +19,7 @@ import embed from '@/components/ui/result/result-sheet.module.css';
 import { Tabs, type TabItem } from '@/components/ui/tabs';
 import { TextArea } from '@/components/ui/text-area';
 import { Task1LearnLinks } from '@/components/writing/task1-learn-links';
-import { pendingProgress } from '@/lib/result-pending-model.mjs';
+import { TEACHER_REVIEW_NOTE, mockWithoutFeedback, pendingProgress } from '@/lib/result-pending-model.mjs';
 import {
   WRITING_TASK_LABELS,
   countWritingWords,
@@ -126,10 +126,31 @@ function OtherWork({ fromMyClass }: { fromMyClass: boolean }) {
   );
 }
 
+/** A mock essay whose exam is released without feedback for it: nothing is on its way. */
+function MockWithoutFeedback({ essay, sittingId, onReload, fromMyClass }: { essay: any; sittingId: string; onReload: () => void; fromMyClass: boolean }) {
+  return (
+    <>
+      <PageBlock id="wr-waiting" title="Bài thi thử này chưa có phần chữa">
+        <p>Kỳ thi đã công bố kết quả. Bạn xem kết quả từng phần ở phiếu kết quả thi thử.</p>
+        <div className={sheet.actions}><Button href={`/tests/mock/result?sitting=${encodeURIComponent(sittingId)}`}>Mở phiếu kết quả thi thử</Button></div>
+      </PageBlock>
+      <Prompt essay={essay} onReload={onReload} />
+      <PageBlock id="wr-meanwhile" title="Luyện thêm"><OtherWork fromMyClass={fromMyClass} /></PageBlock>
+    </>
+  );
+}
+
 function Waiting({ essay, onReload, fromMyClass }: { essay: any; onReload: () => void; fromMyClass: boolean }) {
   // Only a status that is truly waiting gets steps; a failed grading or a
   // delivered essay without its feedback says that nothing can be shown yet.
   const progress = pendingProgress({ status: essay?.status, reviewMode: essay?.review_mode });
+  const sittingId = mockWithoutFeedback(essay);
+  if (sittingId) return <MockWithoutFeedback essay={essay} sittingId={sittingId} onReload={onReload} fromMyClass={fromMyClass} />;
+  // Hôm nay leaves mock essays out of "Vừa có kết quả", so one that is being
+  // marked again shows its steps without that sentence.
+  const text = !progress
+    ? 'Bài của bạn đã được lưu, nhưng phiếu kết quả chưa sẵn sàng. Bạn thử xem lại sau ít phút; nếu vẫn chưa có, hãy nhắn giáo viên.'
+    : essay?.mock_sitting_id && progress.note === TEACHER_REVIEW_NOTE ? null : progress.note;
   return (
     <>
       <PageBlock id="wr-waiting" title={progress ? progress.steps[progress.currentIndex].label : 'Chưa mở được phiếu kết quả'}>
@@ -147,7 +168,7 @@ function Waiting({ essay, onReload, fromMyClass }: { essay: any; onReload: () =>
             ))}
           </ol>
         ) : null}
-        <p>{progress ? progress.note : 'Bài của bạn đã được lưu, nhưng phiếu kết quả chưa sẵn sàng. Bạn thử xem lại sau ít phút; nếu vẫn chưa có, hãy nhắn giáo viên.'}</p>
+        {text ? <p>{text}</p> : null}
         <div className={sheet.actions}><Button variant="secondary" onClick={onReload}>Xem lại trạng thái</Button></div>
       </PageBlock>
       {essay ? <Prompt essay={essay} onReload={onReload} /> : null}

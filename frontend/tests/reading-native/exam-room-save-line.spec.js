@@ -54,7 +54,7 @@ for (const [width, height, theme] of [[320, 640, 'light'], [390, 844, 'dark'], [
   test(`${width}x${height} ${theme}: "Not saved" and Retry are readable and nothing leaves the screen`, async ({ page, context }) => {
     await page.addInitScript((value) => localStorage.setItem('av-theme', value), theme);
     await openUnsaved(page, { width, height });
-    const line = page.getByText('Not saved. Retrying…', { exact: true });
+    const line = page.getByText('Not saved.', { exact: true });
     const retry = line.locator('xpath=..').getByRole('button', { name: 'Retry' });
     await expect(retry).toBeInViewport({ ratio: 1 });
     await expect(line).toBeInViewport({ ratio: 1 });
@@ -72,6 +72,9 @@ for (const [width, height, theme] of [[320, 640, 'light'], [390, 844, 'dark'], [
     expect(target.width).toBeGreaterThanOrEqual(44);
     await expect(page.locator('header').getByRole('timer')).toBeInViewport({ ratio: 1 });
     if (width >= 768) await expect(page.locator('header').getByText('5 minutes left')).toBeInViewport({ ratio: 1 });
+    // D-726: next to Submit the learner is told what to do, and both fit in the bottom bar.
+    await expect(page.getByText('Answers not saved. Press Retry.', { exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('button', { name: /^Submit/ })).toBeInViewport({ ratio: 1 });
     expect(await sideways(page)).toBe(0);
     // Disconnected as well, the fullest the bar gets.
     await context.setOffline(true);

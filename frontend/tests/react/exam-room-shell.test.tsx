@@ -1,10 +1,12 @@
 // EXAMROOM-0066 T002 (G08-T03): ExamRoomShell and its parts on G03 components.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ExamRoomShell, formatClock, unsavedCount } from '@/components/exam-room/exam-room-shell';
 import { loginHref } from '@/components/exam-room/session-expired-dialog';
 import type { ExamRoomQuestion, ExamRoomSection, ExamRoomShellProps } from '@/components/exam-room/types';
+import { fakeBrowser } from '../fixtures/exam-room-fakes.mjs';
 import { localCopyKey, writeLocalCopy } from '@/lib/exam-room/local-copy.mjs';
 import { splitStorageKey, writeSplitRatio } from '@/lib/exam-room/split-ratio.mjs';
 
@@ -254,12 +256,64 @@ describe('top bar (FR-002, FR-013, FR-018)', () => {
     expect(screen.queryByRole('button', { name: 'Submit test' })).toBeNull();
   });
 
+  it.each([
+    ['test', 'Submit test', 'Retry', [['Saving…', 'Saving your answers…'], ['Not saved. Retrying…', 'Answers not saved yet'], ['Not saved.', 'Answers not saved. Press Retry.']], 'Saved at 10:50'],
+    ['practice', 'Nộp bài', 'Thử lưu lại', [['Đang lưu…', 'Đang lưu bài…'], ['Chưa lưu được, đang thử lại', 'Bài chưa lưu xong'], ['Chưa lưu được.', 'Bài chưa lưu được. Hãy bấm Thử lưu lại.']], 'Đã lưu lúc 10:50'],
+  ] as const)('%s: the save line and the submit reason agree from saving to retrying, failed, Retry and saved', (mode, label, again, words, savedLine) => {
+    function Room() {
+      const [save, setSave] = useState<ExamRoomShellProps['saveStatus']>({ state: 'saving' });
+      return (
+        <>
+          <button type="button" onClick={() => setSave({ state: 'retrying', unsaved: 1 })}>drop</button>
+          <button type="button" onClick={() => setSave({ state: 'failed', unsaved: 1, onRetry: () => setSave({ state: 'saving' }) })}>give up</button>
+          <button type="button" onClick={() => setSave({ state: 'saved', lastSavedAt: new Date(2026, 10, 23, 10, 50) })}>ack</button>
+          <ExamRoomShell {...base({ mode, saveStatus: save, submit: { label, onSubmit: vi.fn(() => Promise.resolve()) } })} />
+        </>
+      );
+    }
+    render(<Room />);
+    const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+    const submit = () => screen.getByRole('button', { name: label }) as HTMLButtonElement;
+    const shows = ([line, reason]: readonly [string, string]) => {
+      expect(screen.getByText(line)).toBeTruthy();
+      expect(submit().disabled).toBe(true);
+      expect(document.getElementById(submit().getAttribute('aria-describedby')!)!.textContent).toBe(reason);
+    };
+    shows(words[0]);
+    press('drop');
+    shows(words[1]);
+    expect(screen.queryByRole('button', { name: again })).toBeNull();
+    press('give up');
+    shows(words[2]);
+    press(again);
+    shows(words[0]);
+    press('ack');
+    expect(screen.getByText(savedLine)).toBeTruthy();
+    expect(submit().disabled).toBe(false);
+    expect(submit().getAttribute('aria-describedby')).toBeNull();
+  });
+
+  it('a failed save the room is still re-sending says so on both lines, then both point to Retry once it stops', () => {
+    const at = (stopped: boolean) => (
+      <ExamRoomShell {...base({ saveStatus: { state: 'failed', unsaved: 1, stopped, onRetry: vi.fn() }, submit: { label: 'Submit test', onSubmit: vi.fn(() => Promise.resolve()) } })} />
+    );
+    const reason = () => document.getElementById(screen.getByRole('button', { name: 'Submit test' }).getAttribute('aria-describedby')!)!.textContent;
+    const { rerender } = render(at(false));
+    expect(screen.getByText('Not saved. Retrying…')).toBeTruthy();
+    expect(reason()).toBe('Answers not saved yet');
+    rerender(at(true));
+    expect(screen.getByText('Not saved.')).toBeTruthy();
+    expect(reason()).toBe('Answers not saved. Press Retry.');
+  });
+
   it('save failure shows Retry', () => {
     const onRetry = vi.fn();
     render(<ExamRoomShell {...base({ saveStatus: { state: 'failed', unsaved: 1, onRetry } })} />);
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(onRetry).toHaveBeenCalled();
-    expect(screen.getByText('Not saved. Retrying…')).toBeTruthy();
+    expect(screen.getByText('Not saved.')).toBeTruthy();
+    expect(screen.queryByText(/Retrying/)).toBeNull();
+    expect(screen.getByText('Answers not saved. Press Retry.')).toBeTruthy();
   });
 });
 
@@ -384,7 +438,7 @@ describe('submit (FR-010, FR-014, FR-034)', () => {
   it('unsaved answers lock the manual submit with a reason', () => {
     render(<ExamRoomShell {...base({ saveStatus: { state: 'retrying', unsaved: 2 } })} />);
     expect((screen.getByRole('button', { name: 'Submit test' })) as HTMLButtonElement).toHaveProperty('disabled', true);
-    expect(screen.getByText('Saving your answers…')).toBeTruthy();
+    expect(screen.getByText('Answers not saved yet')).toBeTruthy();
   });
 
   it('says "saved and submitted" only when the surface reports confirmed', () => {
@@ -456,7 +510,7 @@ describe('submit (FR-010, FR-014, FR-034)', () => {
     rerender(<ExamRoomShell {...props} saveStatus={{ state: 'retrying', unsaved: 1 }} />);
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(onSubmit).not.toHaveBeenCalled();
-    expect(screen.getByText('Saving your answers…')).toBeTruthy();
+    expect(screen.getByText('Answers not saved yet')).toBeTruthy();
   });
 
   it('closes an open box when the session expires', async () => {
@@ -891,9 +945,13 @@ describe('other tab (FR-017)', () => {
     const onWriteRightChange = vi.fn();
     const track = vi.fn();
     render(<ExamRoomShell {...base({ track, tabGuard: { reloadFromServer: () => Promise.resolve(), onWriteRightChange } })} />);
+    // Until the third refusal the button only waits: nobody is said to hold the test yet.
+    expect((screen.getByRole('button', { name: 'Submit test' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText('This test is open in another tab')).toBeNull();
     expect(await screen.findByText('This test is open in another tab.')).toBeTruthy();
     expect(screen.getByLabelText('Answer 1').matches(':disabled')).toBe(true);
     expect((screen.getByRole('button', { name: 'Submit test' })) as HTMLButtonElement).toHaveProperty('disabled', true);
+    expect(screen.getByText('This test is open in another tab')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Use this tab' })).toBeTruthy();
     // Next to the submit button too, not only in the notice above the work.
     expect(screen.getByText('This test is open in another tab').id).toBe(screen.getByRole('button', { name: 'Submit test' }).getAttribute('aria-describedby'));
@@ -962,6 +1020,26 @@ describe('other tab (FR-017)', () => {
     rerender(<ExamRoomShell {...base({ tabGuard: { reloadFromServer } })} />);
     await waitFor(() => expect(reloadFromServer).toHaveBeenCalledTimes(2));
     expect(reloadFromServer).toHaveBeenLastCalledWith();
+  });
+
+  it('the next section of a mock test opens in the same tab: writer, never "open in another tab" (item 887)', async () => {
+    const browser = fakeBrowser();
+    vi.stubGlobal('navigator', { ...navigator, onLine: true, locks: browser.locks });
+    vi.stubGlobal('BroadcastChannel', function FakeChannel() { return browser.channelFactory(); });
+    const track = vi.fn();
+    const states: string[] = [];
+    const room = (section: string, onGuardStateChange?: (next: string) => void) => (
+      <ExamRoomShell key={section} {...base({ track, surface: 'mock', attemptKey: 'sitting-1', tabGuard: { reloadFromServer: () => Promise.resolve(), onGuardStateChange } })} />
+    );
+    const { rerender } = render(room('listening'));
+    await waitFor(() => expect(screen.getByLabelText('Answer 1').matches(':disabled')).toBe(false));
+    // The old room lets go of the lock in the same tick as the new one asks for it.
+    rerender(room('reading', (next) => states.push(next)));
+    await waitFor(() => expect(states.at(-1)).toBe('writer'));
+    expect(states).not.toContain('read-only');
+    expect(screen.getByLabelText('Answer 1').matches(':disabled')).toBe(false);
+    expect(screen.queryByText('This test is open in another tab.')).toBeNull();
+    expect(track).not.toHaveBeenCalledWith('exam_room_other_tab', expect.anything());
   });
 
   it('read-only below 900px: pane tabs still switch, answers stay disabled (Codex)', async () => {

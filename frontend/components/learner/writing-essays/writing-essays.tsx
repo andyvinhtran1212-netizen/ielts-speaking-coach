@@ -119,7 +119,6 @@ function UnassignedProfile() {
   return (
     <PageState
       kind="empty"
-      label="Chưa mở"
       title={title}
       body={hint}
       action={(
