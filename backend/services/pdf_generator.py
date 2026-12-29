@@ -280,11 +280,28 @@ def _load_session_pdf_inputs_sync(session_id: str) -> dict:
         .eq("session_id", session_id)
         .execute()
     )
+    # Deterministic response order: question order_num, then persisted_at, then id.
+    # Iterating in ascending order ensures responses_by_qid keeps the latest row
+    # when a single question has multiple responses (D-1081).
+    q_order_by_qid = {
+        q.get("id"): (q.get("order_num") if q.get("order_num") is not None else float("inf"))
+        for q in (q_res.data or [])
+        if q.get("id") is not None
+    }
+    sorted_responses = sorted(
+        (r_res.data or []),
+        key=lambda r: (
+            q_order_by_qid.get(r.get("question_id"), float("inf")),
+            str(r.get("persisted_at") or ""),
+            str(r.get("id") or ""),
+        ),
+    )
+
     responses_by_qid: dict = {}
     all_strengths:    list = []
     all_improvements: list = []
 
-    for r in (r_res.data or []):
+    for r in sorted_responses:
         responses_by_qid[r["question_id"]] = r
         fb = _parse_feedback(r.get("feedback"))
         if fb:
@@ -306,7 +323,7 @@ def _load_session_pdf_inputs_sync(session_id: str) -> dict:
     }
 
     if not all(band_vals.values()):
-        parsed = [_parse_feedback(r.get("feedback")) for r in (r_res.data or [])]
+        parsed = [_parse_feedback(r.get("feedback")) for r in sorted_responses]
         parsed = [f for f in parsed if f]
         if parsed:
             for key in band_vals:
@@ -314,15 +331,22 @@ def _load_session_pdf_inputs_sync(session_id: str) -> dict:
                     vals = [f[key] for f in parsed if f.get(key) is not None]
                     band_vals[key] = round(sum(vals) / len(vals), 1) if vals else None
 
-    if not all(fb_texts.values()):
-        for r in reversed(r_res.data or []):
-            fb = _parse_feedback(r.get("feedback"))
-            if fb:
-                for key in fb_texts:
-                    if not fb_texts[key]:
-                        fb_texts[key] = fb.get(key, "")
-            if all(fb_texts.values()):
-                break
+    if not session.get("content_purged_at") and not all(fb_texts.values()):
+        # Use each question's latest response in deterministic question order.
+        # If >= 2 questions have a comment for a criterion, point to the per-question
+        # cards instead of showing one question's note beside the session average (D-1081).
+        latest_feedbacks = [
+            fb for r in responses_by_qid.values()
+            if (fb := _parse_feedback(r.get("feedback")))
+        ]
+        for key in fb_texts:
+            if fb_texts[key]:
+                continue
+            comments = [str(fb.get(key) or "").strip() for fb in latest_feedbacks if str(fb.get(key) or "").strip()]
+            if len(comments) >= 2:
+                fb_texts[key] = "Nhận xét nằm ở từng câu bên dưới."
+            elif len(comments) == 1:
+                fb_texts[key] = comments[0]
 
     # ── 6. Assemble render inputs ──────────────────────────────────────────────
     return {
@@ -799,9 +823,13 @@ def _build_question_blocks(
 
         if response:
             transcript = response.get("transcript") or ""
-            q_band     = response.get("overall_band")
+            # Match speaking-session-result-model.mjs: prefer pronunciation-adjusted
+            # final_overall_band over raw overall_band when present.
+            final_ob   = response.get("final_overall_band")
+            q_band     = final_ob if final_ob is not None else response.get("overall_band")
             fb         = _parse_feedback(response.get("feedback"))
 
+        cue_bullets, cue_reflection = _parse_cue_card(q)
         grading_failed, purged_scored, status_message = _question_status_message(
             response, fb, is_content_purged=is_content_purged,
         )
@@ -816,6 +844,14 @@ def _build_question_blocks(
 
         block.append(Paragraph(f"CÂU {i}", _T["q_num"]))
         block.append(Paragraph(_esc(q_text), _T["q_txt"]))
+
+        if cue_bullets or cue_reflection:
+            block.append(Paragraph("You should say:", _T["lbl"]))
+            for bullet in cue_bullets:
+                block.append(Paragraph(f"• {_esc(bullet)}", _T["ft_li"]))
+            if cue_reflection:
+                block.append(Paragraph(_esc(cue_reflection), _T["meta"]))
+            block.append(Spacer(1, 6))
 
         if q_band is not None and not grading_failed:
             block.append(Paragraph(f"Band {_round_half(q_band):.1f}", _T["q_bnd"]))
@@ -943,6 +979,25 @@ def _build_question_blocks(
 
 
 # ── Utilities ──────────────────────────────────────────────────────────────────
+
+def _parse_cue_card(q: dict) -> tuple[list[str], str]:
+    """Extract deduplicated Part 2 cue-card bullets and reflection string.
+
+    Legacy rows missing these fields return ([], ""). Handles JSON-encoded
+    lists defensively so PDF export matches the web result card."""
+    raw_bullets = q.get("cue_card_bullets")
+    if isinstance(raw_bullets, str):
+        try:
+            raw_bullets = json.loads(raw_bullets)
+        except (json.JSONDecodeError, TypeError):
+            raw_bullets = None
+    bullets: list[str] = []
+    if isinstance(raw_bullets, list):
+        cleaned = (str(item).strip() for item in raw_bullets if item is not None)
+        bullets = list(dict.fromkeys(b for b in cleaned if b))
+    reflection = str(q.get("cue_card_reflection") or "").strip()
+    return bullets, reflection
+
 
 def _parse_feedback(raw) -> dict | None:
     """Parse the `feedback` column which may be a JSON string or already a dict."""
