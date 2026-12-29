@@ -189,6 +189,39 @@ it('assigned: overdue first with a text label, later count, exact item opened (F
   await waitFor(() => expect(post).toHaveBeenCalledWith('/api/class/assignments/soon/start'));
 });
 
+// TODAY-DUE-HOUR-1 (item 1326): work that closes in the middle of the day says at what hour.
+describe('due and closing times', () => {
+  const zone = process.env.TZ;
+  afterEach(() => { process.env.TZ = zone; if (zone === undefined) delete process.env.TZ; });
+
+  it.each(['Asia/Ho_Chi_Minh', 'America/Los_Angeles'])('show the Vietnam hour on a device set to %s; the year only when it is another one', async (device) => {
+    process.env.TZ = device;
+    mount(payload({
+      assigned_due_soon: 2,
+      assigned: [row('today', { due: '2026-11-23T12:43:00Z' }), row('newyear', { due: '2026-12-31T17:30:00Z' })],
+      mock_exams: [{ title: 'Kỳ thi tối', href: '/mock-exam?exam=e1', closes_at: '2026-11-23T12:43:00Z' }],
+    }));
+    const [today, newYear, exam] = within(await screen.findByRole('region', { name: 'Bài được giao, hạn hôm nay và ngày mai' })).getAllByRole('listitem');
+    expect(within(today).getByText('Hạn 19:43, 23/11')).toBeTruthy();
+    expect(within(newYear).getByText('Hạn 00:30, 01/01/2027')).toBeTruthy();
+    expect(within(exam).getByText('Đóng 19:43, 23/11')).toBeTruthy();
+  });
+
+  it('a missing or unreadable time shows no due line', async () => {
+    mount(payload({
+      assigned_due_soon: 1,
+      assigned: [row('none', { due: null })],
+      mock_exams: [
+        { title: 'Kỳ thi tối', href: '/mock-exam?exam=e1', closes_at: null },
+        { title: 'Kỳ thi sáng', href: '/mock-exam?exam=e2', closes_at: 'soon' },
+      ],
+    }));
+    const block = await screen.findByRole('region', { name: 'Bài được giao, hạn hôm nay và ngày mai' });
+    expect(within(block).getAllByRole('listitem')).toHaveLength(3);
+    expect(within(block).queryByText(/^(Hạn|Đóng)/)).toBeNull();
+  });
+});
+
 it('assigned renders Bài quá hạn cũ: N link to /course/assigned when overdue > 14d exist and hides when 0 (TODAY-OVERDUE-OLD-1)', async () => {
   const view = mount(payload({ assigned_overdue_old: 3 }));
   const block = await screen.findByRole('region', { name: 'Bài được giao, hạn hôm nay và ngày mai' });

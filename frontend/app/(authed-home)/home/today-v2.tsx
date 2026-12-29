@@ -67,6 +67,7 @@ import { readSnapshot, saveSnapshot } from '@/lib/learner-snapshot';
 import { noteRead, useTabRefresh } from '@/lib/use-tab-refresh';
 import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { formatDeadlineDate } from '@/lib/writing-assignment-deadline.mjs';
 import { av2FontClass } from '@/styles/av2/fonts';
 
 import styles from './today-v2.module.css';
@@ -167,7 +168,7 @@ function Assigned({ today, opening, onOpen }: {
         <ul className={styles.list}>
           {rows.map(({ row, overdue }) => {
             const action = assignmentAction(row);
-            const due = vnDateCopy(row.assignment.dueAt);
+            const due = formatDeadlineDate(row.assignment.dueAt);
             return (
               <li key={row.itemId} className={styles.row}>
                 <div className={styles.rowText}>
@@ -203,7 +204,7 @@ function Assigned({ today, opening, onOpen }: {
             <li key={exam.href} className={styles.row}>
               <div className={styles.rowText}>
                 <span className={styles.itemTitle}>{exam.title}</span>
-                {vnDateCopy(exam.closesAt) ? <span className={styles.meta}>Đóng {vnDateCopy(exam.closesAt)}</span> : null}
+                {formatDeadlineDate(exam.closesAt) ? <span className={styles.meta}>Đóng {formatDeadlineDate(exam.closesAt)}</span> : null}
               </div>
               <Button href={exam.href} variant="secondary">Mở kỳ thi</Button>
             </li>
