@@ -25,6 +25,7 @@ class QueueOut(_StrictOut):
     overdue: bool = False
     error: bool = False
     unavailable: bool = False
+    at_least: bool = False
 
 
 class WritingQueueOut(QueueOut):

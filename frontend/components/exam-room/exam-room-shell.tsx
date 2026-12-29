@@ -35,6 +35,7 @@ import { SubmitDialog } from './submit-dialog';
 import { OutcomePanel, outcomeSentence, TimeUpChoice } from './time-up-panel';
 import { trackExamRoomEvent } from './track';
 import type { ExamRoomSaveStatus, ExamRoomShellProps } from './types';
+import { useGuardWait } from './use-guard-wait';
 
 type ConnectionState = ReturnType<typeof initialConnectionState>;
 
@@ -169,6 +170,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
     return () => { guard.stop(); guardRef.current = null; };
   }, [guardOn, surface, attemptKey]);
   const canWrite = guardState === 'writer' || guardState === 'unsupported';
+  const guardWait = useGuardWait(guardState);
   // Token fallback (no Web Locks): only canWrite() notices that another tab took
   // the token, so ask it while this tab writes; a loss turns the tab read-only.
   useEffect(() => {
@@ -270,10 +272,15 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
     online: !offline,
     submitting: submitting || outcome === 'submitting',
     unsaved: pendingSaves,
+    opening: guardWait,
     readOnly: !canWrite,
     strings,
     disabledReason: submit.disabledReason ?? null,
   }) : null;
+  // While the tab is still being checked no other tab is known to hold the test:
+  // the button waits without that claim.
+  const checkingTab = guardState === 'pending' || guardState === 'acquiring';
+  const submitReason = checkingTab && button?.why === 'read_only' ? null : button?.reason;
   const openSubmit = () => {
     if (!button || button.disabled) return;
     setSubmitError(false);
@@ -503,7 +510,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
           <fieldset className={styles.pinned} disabled={inputsLocked}>{pinned}</fieldset>
         </div>
       ) : head}
-      <div className={styles.work} aria-busy={guardState === 'pending' || guardState === 'acquiring' || undefined}>
+      <div className={styles.work} aria-busy={checkingTab || undefined}>
         {work}
       </div>
       {embedStrip || (embedded && connectionStrip) ? (
@@ -537,10 +544,10 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
 
   const submitNode = submit && button && !outcomeShown ? (
     <span className={styles.submitGroup}>
-      {button.reason ? <span className={styles.reason} id={reasonId}>{button.reason}</span> : null}
+      {submitReason ? <span className={styles.reason} id={reasonId}>{submitReason}</span> : null}
       <Button
         variant="primary"
-        aria-describedby={button.reason ? reasonId : undefined}
+        aria-describedby={submitReason ? reasonId : undefined}
         disabled={button.disabled}
         aria-haspopup="dialog"
         onClick={openSubmit}

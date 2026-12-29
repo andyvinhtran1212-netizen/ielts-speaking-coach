@@ -10,6 +10,8 @@ import pytest
 from fastapi import HTTPException
 
 from services import advanced_vocab_service as service
+from services import private_content
+from tests.private_content_samples import sample_store
 
 LESSON_IDS = tuple(f"ADV-T{number:02d}" for number in range(1, 31))
 
@@ -63,7 +65,7 @@ def _lesson() -> dict:
 def test_core30_catalog_has_complete_authored_sections_and_reference_boundaries():
     lessons = [service.load_lesson(lesson_id) for lesson_id in LESSON_IDS]
     manifest = json.loads(
-        (service._CONTENT_ROOT / "core30-manifest.json").read_text(encoding="utf-8")
+        private_content.store.read_bytes(f"{service._CONTENT_ROOT}/core30-manifest.json")
     )
 
     assert manifest["source_package_version"] == "v6-t11-map-locked"
@@ -881,12 +883,10 @@ def test_assigned_lesson_reopens_frozen_version_after_canonical_revision(
     v2 = deepcopy(v1)
     v2["title"] = "Revised title"
     v2["provenance"]["content_checksum"] = service.lesson_content_checksum(v2)
-    root = tmp_path / "advanced_vocab"
-    version = root / "versions" / v1["lesson_id"]
-    version.mkdir(parents=True)
-    (root / f"{v1['lesson_id']}.json").write_text(json.dumps(v2), encoding="utf-8")
-    (version / f"{checksum_v1}.json").write_text(json.dumps(v1), encoding="utf-8")
-    monkeypatch.setattr(service, "_CONTENT_ROOT", root)
+    monkeypatch.setattr(private_content, "store", sample_store(tmp_path, {
+        f"advanced_vocab/{v1['lesson_id']}.json": v2,
+        f"advanced_vocab/versions/{v1['lesson_id']}/{checksum_v1}.json": v1,
+    }))
     monkeypatch.setattr(
         service, "_runtime",
         lambda _bank: (_ for _ in ()).throw(AssertionError("mutable bank read")),
@@ -904,6 +904,45 @@ def test_assigned_lesson_reopens_frozen_version_after_canonical_revision(
 
     assert reopened["title"] == v1["title"]
     assert reopened["provenance"]["content_checksum"] == checksum_v1
+
+
+def test_load_lesson_never_swaps_a_version_that_is_not_downloaded_yet(tmp_path, monkeypatch):
+    frozen, unlisted = "a" * 64, "b" * 64
+    store = sample_store(tmp_path, {
+        "advanced_vocab/ADV-T01.json": {"title": "Invented current lesson"},
+        f"advanced_vocab/versions/ADV-T01/{frozen}.json": {"title": "Invented frozen lesson"},
+    })
+    monkeypatch.setattr(private_content, "store", store)
+    (tmp_path / "cache" / store.files[f"advanced_vocab/versions/ADV-T01/{frozen}.json"].sha256).unlink()
+
+    with pytest.raises(HTTPException) as exc:
+        service.load_lesson("ADV-T01", frozen)
+    assert exc.value.status_code == 503
+
+    store.sync_once()
+    assert service.load_lesson("ADV-T01", frozen)["title"] == "Invented frozen lesson"
+    # A version issued before snapshots existed still opens the current file.
+    assert service.load_lesson("ADV-T01", unlisted)["title"] == "Invented current lesson"
+    with pytest.raises(HTTPException) as exc:
+        service.load_lesson("ADV-T02")
+    assert exc.value.status_code == 404
+
+
+def test_topic_hints_recover_after_the_lesson_is_downloaded(tmp_path, monkeypatch):
+    store = sample_store(tmp_path, {"advanced_vocab/ADV-T01.json": {
+        "lesson_id": "ADV-T01", "title": "Invented topic",
+        "vocabulary": [{"headword": "sample", "definition_vi": "mẫu"}],
+    }}, on_disk=False)
+    monkeypatch.setattr(private_content, "store", store)
+    service._load_static_hints_payload.cache_clear()
+    try:
+        with pytest.raises(HTTPException) as exc:
+            service.topic_hints("T01")
+        assert exc.value.status_code == 503
+        store.sync_once()
+        assert service.topic_hints("T01")["items"][0]["headword"] == "sample"
+    finally:
+        service._load_static_hints_payload.cache_clear()
 
 
 def test_server_grader_uses_authored_text_variants_and_integer_choice_keys():

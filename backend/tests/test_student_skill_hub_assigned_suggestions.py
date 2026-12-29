@@ -80,8 +80,20 @@ def test_order_is_recent_overdue_then_not_due_then_old_overdue():
     out = hub._assigned_suggestions(rows, "writing", NOW)
     assert _titles(out) == ["open", "soon", "later", "no-deadline", "old"]
     assert [s["why"] for s in out] == [
-        "Bài lớp giao, đã quá hạn", "Bài lớp giao, hạn 22/12", "Bài lớp giao, hạn 26/12",
+        "Bài lớp giao, đã quá hạn", "Bài lớp giao, hạn 10:00, 22/12", "Bài lớp giao, hạn 10:00, 26/12",
         "Bài lớp giao, chưa nộp", "Bài lớp giao, đã quá hạn",
+    ]
+
+
+def test_assigned_due_hour_vietnam_midnight_boundaries():
+    rows = [
+        _give("vn-2359", due="2026-12-26T16:59:00+00:00"),  # 23:59, 26/12 VN
+        _give("vn-0000", due="2026-12-26T17:00:00+00:00"),  # 00:00, 27/12 VN
+    ]
+    out = hub._assigned_suggestions(rows, "writing", NOW)
+    assert [(s["title"], s["why"]) for s in out] == [
+        ("vn-2359", "Bài lớp giao, hạn 23:59, 26/12"),
+        ("vn-0000", "Bài lớp giao, hạn 00:00, 27/12"),
     ]
 
 
@@ -97,3 +109,30 @@ def test_writing_row_from_the_class_ledger_links_to_the_class_page():
     ledger = _row("item-7", "writing", due=_iso(days=2), state="assigned", assignment_id="ca-7")
     out = hub._assigned_suggestions([ledger], "writing", NOW)
     assert [s["href"] for s in out] == ["/my-class"]
+
+
+def test_due_date_includes_year_only_when_different_from_now_in_vietnam_time():
+    # Same VN year (2026): omit year
+    same_year = _give("same", due="2026-12-30T10:00:00+07:00")
+    out_same = hub._assigned_suggestions([same_year], "writing", NOW)
+    assert out_same[0]["why"] == "Bài lớp giao, hạn 10:00, 30/12"
+
+    # Next VN year (2027) while now is 2026-12-21 VN: include year
+    next_year = _give("next", due="2027-01-05T10:00:00+07:00")
+    out_next = hub._assigned_suggestions([next_year], "writing", NOW)
+    assert out_next[0]["why"] == "Bài lớp giao, hạn 10:00, 05/01/2027"
+
+    # Edge: 31/12 23:30 VN (2026-12-31T16:30:00Z) — still 2026 in VN
+    now_dec31_vn = datetime(2026, 12, 31, 16, 30, tzinfo=timezone.utc)
+    out_edge1 = hub._assigned_suggestions([next_year], "writing", now_dec31_vn)
+    assert out_edge1[0]["why"] == "Bài lớp giao, hạn 10:00, 05/01/2027"
+
+    # Edge: 01/01 00:30 VN (2026-12-31T17:30:00Z) — already 2027 in VN even though UTC is 2026
+    now_jan1_vn = datetime(2026, 12, 31, 17, 30, tzinfo=timezone.utc)
+    out_edge2 = hub._assigned_suggestions([next_year], "writing", now_jan1_vn)
+    assert out_edge2[0]["why"] == "Bài lớp giao, hạn 10:00, 05/01"
+
+    # Overdue still says "đã quá hạn" regardless of year
+    overdue_prev_year = _give("late", due="2026-12-29T10:00:00+07:00")
+    out_overdue = hub._assigned_suggestions([overdue_prev_year], "writing", now_jan1_vn)
+    assert out_overdue[0]["why"] == "Bài lớp giao, đã quá hạn"

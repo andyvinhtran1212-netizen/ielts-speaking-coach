@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
 
 import pytest
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import BackgroundTasks, HTTPException, Response
 from fastapi.testclient import TestClient
 
 from routers import admin_courses, admin_quiz, admin_writing, grammar
@@ -107,6 +107,9 @@ def _prepare(monkeypatch, module, rows_before_error=()):
                  "Lỗi lưu bài. Vui lòng thử lại.", id="grammar-save"),
     pytest.param(grammar, "unsave_article", {"slug": "present-simple"}, (),
                  "Lỗi xóa bài đã lưu. Vui lòng thử lại.", id="grammar-unsave"),
+    pytest.param(grammar, "get_article_saved_state",
+                 {"slug": "present-simple", "response": Response()}, (),
+                 "Lỗi truy vấn dữ liệu. Vui lòng thử lại.", id="grammar-saved-state"),
     pytest.param(grammar, "get_dashboard_data", {}, (),
                  "Lỗi truy vấn dữ liệu. Vui lòng thử lại.", id="grammar-dashboard"),
 ])
