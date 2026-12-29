@@ -351,3 +351,52 @@ def test_resumable_attempt_drill_vs_mini_class_assignment(monkeypatch):
     mini_item = mini_res.json()["items"][0]
     assert mini_item["id"] == "t-mini-class"
     assert mini_item["user_has_resumable_attempt"] is True
+
+
+def test_practice_list_offers_resume_only_for_a_standalone_attempt(monkeypatch):
+    """The practice list and GET /attempts/in-progress use the same scope."""
+    fake = _setup(monkeypatch)
+    for tid, item, hours in (
+        ("t-class-only", "cls-1", -3),
+        ("t-both", None, -5),
+        ("t-both", "cls-2", -1),
+    ):
+        if not any(t["id"] == tid for t in fake.tables["listening_public_practice_catalog"]):
+            _seed_test(fake, tid, test_type="practice")
+        fake.tables["listening_test_attempts"].append(
+            {
+                "id": f"{tid}-{item}",
+                "test_id": tid,
+                "user_id": "user-1",
+                "status": "in_progress",
+                "created_at": _iso(hours),
+                "resume_expires_at": _iso(12),
+                "sitting_id": None,
+                "class_assignment_item_id": item,
+            }
+        )
+    # The standalone attempt has expired, the newer class attempt has not.
+    _seed_test(fake, "t-expired-own", test_type="practice")
+    for item, hours, expires in ((None, -5, -1), ("cls-3", -1, 12)):
+        fake.tables["listening_test_attempts"].append(
+            {
+                "id": f"t-expired-own-{item}",
+                "test_id": "t-expired-own",
+                "user_id": "user-1",
+                "status": "in_progress",
+                "created_at": _iso(hours),
+                "resume_expires_at": _iso(expires),
+                "sitting_id": None,
+                "class_assignment_item_id": item,
+            }
+        )
+
+    res = TestClient(app).get(
+        "/api/listening/tests?test_type=practice", headers={"Authorization": "Bearer fake"}
+    )
+    assert res.status_code == 200
+    assert {i["id"]: i["user_has_resumable_attempt"] for i in res.json()["items"]} == {
+        "t-class-only": False,
+        "t-both": True,
+        "t-expired-own": False,
+    }
