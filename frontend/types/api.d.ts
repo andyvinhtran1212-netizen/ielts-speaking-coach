@@ -16383,6 +16383,8 @@ export interface components {
             count: number | null;
             /** Groups */
             groups: components["schemas"]["AdminFeedbackGroupOut"][];
+            /** Names */
+            names?: components["schemas"]["AdminFeedbackNameOut"][];
             /** Truncated */
             truncated: boolean;
             /** Malformed Count */
@@ -16428,6 +16430,33 @@ export interface components {
             identity_kind: "user" | "anonymous" | "unknown";
             /** Created At */
             created_at?: string | null;
+        };
+        /** AdminFeedbackNameOut */
+        AdminFeedbackNameOut: {
+            /**
+             * Skill
+             * @enum {string}
+             */
+            skill: "reading" | "listening" | "vocabulary";
+            /** Test Id */
+            test_id: string;
+            /** Title */
+            title?: string | null;
+            /** Content Id */
+            content_id?: string | null;
+            /** Content Status */
+            content_status?: ("draft" | "published" | "archived") | null;
+            /**
+             * Content Linkable
+             * @default false
+             */
+            content_linkable: boolean;
+            /** Exam Id */
+            exam_id?: string | null;
+            /** Exam Title */
+            exam_title?: string | null;
+            /** Exam Status */
+            exam_status?: ("draft" | "published" | "archived") | null;
         };
         /** AdminFeedbackStatusOut */
         AdminFeedbackStatusOut: {
@@ -17221,6 +17250,11 @@ export interface components {
             permissions: string[];
             /** Has Active Code */
             has_active_code: boolean;
+            /**
+             * Lookup Failed
+             * @default false
+             */
+            lookup_failed: boolean;
         };
         /** AdminUserCodeSummaryRowOut */
         AdminUserCodeSummaryRowOut: {
@@ -17261,7 +17295,7 @@ export interface components {
             /** Role */
             role?: ("user" | "student" | "instructor" | "admin") | null;
             /** Sessions Today */
-            sessions_today: number;
+            sessions_today?: number | null;
             /** Cohort Name */
             cohort_name?: string | null;
             /** Cohort Names */
@@ -17862,6 +17896,13 @@ export interface components {
              * @default false
              */
             has_sitting_in_progress: boolean;
+            /**
+             * Is Retake
+             * @default false
+             */
+            is_retake: boolean;
+            /** Result Wait Days */
+            result_wait_days?: number | null;
             /** Href */
             href: string;
         };
@@ -26649,6 +26690,8 @@ export interface components {
              * @default
              */
             task2_text: string;
+            /** Base Saved At */
+            base_saved_at?: string | null;
         };
         /** SecurityAuditOut */
         SecurityAuditOut: {
@@ -29763,6 +29806,8 @@ export interface components {
              * @default
              */
             task2_text: string;
+            /** Base Saved At */
+            base_saved_at?: string | null;
         };
         /** WritingEntryResponse */
         WritingEntryResponse: {

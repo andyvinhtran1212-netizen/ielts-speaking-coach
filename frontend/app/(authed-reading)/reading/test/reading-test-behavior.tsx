@@ -165,6 +165,14 @@ function normalizeResumeItems(payload: unknown): ResumeReadingItem[] {
   }).slice(0, MAX_RESUME_ITEMS);
 }
 
+/** The hub answers 200 and names the parts it could not read: an empty list there is not "none". */
+function hasUnreadAttempts(payload: unknown): boolean {
+  const degraded = payload && typeof payload === 'object'
+    ? (payload as { degraded?: unknown }).degraded
+    : null;
+  return Array.isArray(degraded) && (degraded.includes('resume') || degraded.includes('history'));
+}
+
 function normalizeRecentAttempts(payload: unknown): RecentReadingAttempt[] {
   const history = payload && typeof payload === 'object'
     ? (payload as { history?: unknown }).history
@@ -289,7 +297,7 @@ export function useReadingTests(accountKey: string | null) {
         if (!disposed) {
           setResumeItems(normalizeResumeItems(payload));
           setRecentAttempts(normalizeRecentAttempts(payload));
-          setHistoryFailed(false);
+          setHistoryFailed(hasUnreadAttempts(payload));
         }
       } catch (caught: unknown) {
         // D-419: say so instead of silently hiding the resume card and history.

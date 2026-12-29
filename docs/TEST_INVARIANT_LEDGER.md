@@ -1,5 +1,7 @@
 # TEST INVARIANT LEDGER — Frontend Migration to Next.js
 
+**Closed to new entries since 2026-12-29.** Add one file per item in [`docs/test-invariants/`](test-invariants/README.md).
+
 **Status:** DRAFT (2026-07-13, requires human review before Gate A)  
 **Historical scope (2026-07-13):** Cataloged 225 frontend test files (214 node:test + 4 Playwright e2e + 7 archived); not a current total.
 **Method:** Section 11.4 (test retirement rule) + sections 7.4/B7 (ledger backbone)  
@@ -147,6 +149,12 @@ Per `TESTPOLICY-0057`, `test_note_bodies_are_never_logged` in `backend/tests/tes
 |---|---|
 | `inspect.getsource(RN)` asserting exact `logger.warning(...)` lines and `"print(" not in src` | `test_note_bodies_are_never_logged[normal\|missing_table\|other_db_error]`: calls real `GET`/`PATCH` handlers with a distinctive note sentinel across normal read/save, missing `review_notes` table, and a DB `RuntimeError` echoing the sentinel; asserts the sentinel never appears in `caplog` messages/args or stdout/stderr. |
 | `inspect.getsource(svc)` asserting exact `logger.warning(...)` line and `"print(" not in src` | `test_my_flagged_q_nums_read_failure_logs_only_exception_type`: triggers a `RuntimeError` containing a sentinel during `svc.my_flagged_q_nums`; asserts return is `[]`, log message is `"[review_notes] my_flagged_q_nums read failed: RuntimeError"`, and the sentinel never appears in logs or stdout/stderr. |
+
+## Mục 660 (D-795) — AdminUsersPanel code lookup visibility — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/generate-and-assign-code.test.mjs` | Retired source-reading case `button shows ONLY when the user has no active code` (`assert.match(JS, /\{!summary\.has_active_code && .../)`) per `TESTPOLICY-0057`. | `frontend/tests/react/admin-users-code-lookup-660.test.tsx` (behavioral RTL check: active code hides `"Tạo + gán mã"`, lookup failure hides `"Tạo + gán mã"`, no active code shows `"Tạo + gán mã"` and clicking opens the `"Tạo và gán mã"` dialog for that user). |
 
 ## Mục 652 PR 2 — Dictation session submit exam_only gate — 2026-12-23
 
@@ -1524,43 +1532,6 @@ A submission refused with 409 now goes through one helper that keeps the words b
 | `frontend/tests/practice-exam-room-boxes.test.mjs`: `finishSession` goes to the result after a 500, and after a 401 with the room off | Intentionally flipped: the page stays with the retry. The room's sign-in box after a 401 moved, unchanged, to the same new file |
 | `frontend/tests/speaking-session-result-native-route.test.mjs`: `practice.js` contains the text of `_singleSessionResultUrl` and calls it four times | Retired: the new file checks both addresses it can open, `/result?id=…` in the Next page and `/pages/result.html?id=…` without it |
 
-## Admin library and instructors on the v2 kit — 2026-12-23 (mục 674 / D-820)
-
-Both pages moved from a page stylesheet in `public/css` to a CSS module, so their layouts no longer link the old sheet. Per `TESTPOLICY-0057` the source checks were retired and replaced by executed checks:
-
-| Retired source check | Replacement (rendered in Vitest) |
-|---|---|
-| `admin-library-next-behavior.test.mjs` `LAYOUT` matches `/css/admin-library-next.css` | `frontend/tests/react/admin-library-v2-674.test.tsx`: the layout provides the v2 fonts and loads no page sheet; failed read shows retry, not an empty shelf; publish and edit payloads |
-| `admin-instructors-next-behavior.test.mjs` `LAYOUT`/`CSS` source matches (sheet link, `calc(100vw - 328px)`, two media queries) | `frontend/tests/react/admin-instructors-v2-674.test.tsx`: same layout check, retry on a failed first read, rows kept when a refresh fails. `frontend/tooling/verify-admin-instructors-flow.mjs` still measures overflow at 390 and 1440 px and the two-column list |
-
-## Activation-code ledger on the v2 kit — 2026-12-23 (mục 674 / D-820)
-
-| Retired source check | Replacement |
-|---|---|
-| `design-fix-1-admin-primitives.test.mjs` "access codes / chip + action semantics" (three matches on `adm-chip`, `adm-status-pill`, `au-row-actions` in the panel source) | `frontend/tests/react/admin-activation-codes-v2-674.test.tsx`: each ledger state is shown in words, the row menu works by keyboard, and every write keeps its method, path and body. `frontend/tooling/verify-admin-users-flow.mjs` walks the same page in a browser |
-
-## Admin Writing queue, regrade requests and new submission on the v2 kit — 2026-12-23 (mục 676 / D-799)
-
-The three pages moved from page stylesheets in `public/css` to CSS modules. Source checks that matched the old markup or the old sheets were retired; checks on contracts, guards and copy stay.
-
-| Retired source check | Replacement (rendered in Vitest) |
-|---|---|
-| `admin-writing-queue-next-behavior.test.mjs` sheet links, media queries, `<Dialog open=`, `awq-pagination` | `frontend/tests/react/admin-writing-queue-v2-676.test.tsx`: layout, retry on a failed first read, confirm before every write. `frontend/tooling/verify-admin-writing-queue-flow.mjs` measures overflow at 390, 768 and 1440 px |
-| `grade-queue.test.mjs` "Thiếu hình" badge markup, bulk bar markup, grade-anyway/skip button markup | same file: only the flagged essay shows the badge; no bulk selection outside "Chờ trả"; "Chấm dù ngắn", "Bỏ qua" and bulk return keep their payloads |
-| `mock-tests-cockpit.test.mjs` `?embed=1` header and lane markup | same file: with `embed=1` there is no h1 and no lane rail |
-| `admin-directory-soft-navigation.test.mjs` queue hub `<Link className="awq-hub-link">` | same file: the hub link renders through `next/link` |
-| `admin-toast.test.mjs` queue row (`<StatusBanner banner={banner} />`) | `admin-writing-queue-copy.test.tsx`, `admin-writing-queue-short-skip.test.tsx`: the result of a write stays on the page |
-| `admin-writing-regrade-next-behavior.test.mjs` sheet links, media queries, `awr-no-deduct` and `awr-decisions` markup | `admin-writing-regrade-decisions.test.tsx` (no-deduct line, decisions only while pending) and `admin-writing-regrade-v2-676.test.tsx` |
-| `admin-writing-new-next-behavior.test.mjs` sheet link and media queries | `admin-writing-new-v2-676.test.tsx`: layout, unchanged submit body, receipt kept when the answer is lost |
-
-## Read-only Writing give shows the stored draft — 2026-12-25 (WRITING-REOPEN-CHOOSE-1 / D-1157)
-
-The old editor now keeps the server draft in `ms.serverText`, so the line the regex pinned has moved. Per `TESTPOLICY-0057` it was retired; the behaviour was already executed elsewhere:
-
-| Retired source check | Replacement (`frontend/tests/react/writing-local-draft.test.tsx`, renders the editor) |
-|---|---|
-| `frontend/tests/writing-archived-draft-readonly.test.mjs` `draft\.draft_text \|\| ''` in `renderModal` | "a pending submit receipt wins over an older copy, and a read-only open ignores the copy without deleting it": the read-only editor shows the server draft, not the copy of this tab |
-
 ## Listening audio reload position — 2026-12-22 (LIS-AUDIO-RETRY-KEEP-POSITION-1 / D-515)
 
 Reloading failed audio takes the position from the last place reached, not from a tag that failed before its metadata. Per `TESTPOLICY-0057`, the four source regexes that pinned the old position lines were retired and replaced by executed checks:
@@ -1746,6 +1717,15 @@ The gate of `review_reading_test_attempt` moved, unchanged, into `_require_readi
 |---|---|
 | `backend/tests/test_admin_exam_preview.py::test_the_builders_authorise_nothing_themselves`: `"_fetch_attempt_owned" in rd and "is_sealed" in rd` (the Reading half; the Listening half was retired with D-178) | `backend/tests/test_reading_review_recheck.py::test_the_review_keeps_its_own_gate_and_its_admin_bypass` asserts 403 other user, 409 confidence pending, 403 sealed mock, 409 not submitted, and the admin bypass; `test_same_gate_as_the_review_for_admins_too` asserts the same gate without the bypass on recheck |
 
+## NEXT-NATIVE-SPLIT-1 (D-1277, item 994) — the required browser check is a verdict job
+
+"Next-native browser regression" now runs in two parallel parts and a last job decides. GitHub counts a skipped required check as passed, so the last job uses `always()`, not `!cancelled()`.
+
+| Changed check (`frontend/tests/workflow-required-checks-report.test.mjs`) | Now |
+|---|---|
+| `browser-regression` has `if: ${{ !cancelled() }}`, at least 100 guarded steps, and a first step that reports the skip | `browser-regression` has `if: ${{ always() }}` and needs both parts; each part keeps the `changes` gate and guards every step |
+| (new) which results are green | `frontend/tests/next-native-gate.test.mjs` runs the verdict over every combination of event, gate output and part result, runs each step's shell, and compares what ran with the `verify-*.mjs` files |
+
 ## V2-OPEN-FAIL-SILENT-1 (D-1351, item 1047) — /home and /speaking load `toast.js`
 
 Two source checks counted the scripts of these layouts. Per `TESTPOLICY-0057` they were retired for these two layouts:
@@ -1762,6 +1742,7 @@ Two source checks counted the scripts of these layouts. Per `TESTPOLICY-0057` th
 | Retired source check | Replacement (calls the route) |
 |---|---|
 | `backend/tests/test_flashcard_review_idempotency.py:20` source lookup for `'raise HTTPException(409, "client_review_id is already bound'` | `test_existing_receipt_bypasses_limit_and_input_drift_conflicts` calls `submit_review` with the same `client_review_id` and different rating, asserting HTTP `409`, the Vietnamese detail, and that `enforce_flashcard_rate_limit` is not called |
+
 ## LIS-BROWSE-MCQ-DEAD-LINK-1 (D-1205, item 931 A4) — MCQ readiness uses `_validate_mcq_payload`
 
 `_exercise_is_ready` (`backend/routers/listening/student_fulltest.py`) previously accepted any non-empty `payload.questions` list for `mcq`, advertising dead "Trắc nghiệm" links for exam-shaped questions (`q_num`/`prompt`) that fail the standalone MCQ player. It now reuses `_validate_mcq_payload`:
@@ -1784,6 +1765,12 @@ The edit, archive and restore dialogs of `/admin/students` moved to `frontend/co
 | Retired source check | Replacement (runs the real submit and failure functions) |
 |---|---|
 | `frontend/tests/speaking-submission-controller.test.mjs` "unconfirmed native mutations keep the recording…": `/Bản ghi vẫn còn trên máy này/` on the text of `practice.js` | `frontend/tests/practice-recorded-retry-state.test.mjs` "Part 1/2, …: the message says the take is lost on reload" checks the exact message shown for five failures; the other assertions of the old test stay |
+
+## SPEAKING-ROOM-REENTRY-1 — the Speaking room flag is checked by behaviour
+
+| Existing check | Disposition |
+|---|---|
+| `frontend/tests/practice-exam-room-events.test.mjs`: the boot source contains `examRoomEnabled(` once | Retired: the boot now also reads the flag before the first paint, to hide the site menu. `frontend/tests/react/practice-session-reentry.test.tsx` renders the page with the flag on and off and checks the `examRoomMode` value that the player receives |
 
 ## Content with answer keys leaves the public repository — 2026-12-23 (item 718)
 

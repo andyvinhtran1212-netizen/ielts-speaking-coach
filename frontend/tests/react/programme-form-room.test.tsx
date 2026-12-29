@@ -164,7 +164,7 @@ describe('failed answers go again by themselves (545)', () => {
     await settle(3600000);
     expect(sent()).toHaveLength(6);
     expect(screen.queryByText('Chưa lưu được, đang thử lại')).toBeNull();
-    expect(screen.getByText('Chưa lưu được')).toBeTruthy();
+    expect(screen.getByText('Chưa lưu được.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Thử lưu lại' }));
     await settle();
     expect(sent()).toHaveLength(7);
@@ -204,7 +204,7 @@ describe('failed answers go again by themselves (545)', () => {
     await settle(2000);
     expect(sent()).toHaveLength(2);
     expect(screen.queryByText('Chưa lưu được, đang thử lại')).toBeNull();
-    expect(screen.getByText('Chưa lưu được')).toBeTruthy();
+    expect(screen.getByText('Chưa lưu được.')).toBeTruthy();
     await settle(600000);
     expect(sent()).toHaveLength(2);
   });

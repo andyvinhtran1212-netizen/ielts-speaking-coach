@@ -180,4 +180,21 @@ describe('LOGIN-UI-V2 PR 2a (#277, #511, D-598)', () => {
     const hint = await screen.findByText('Có thể không mở được trong ứng dụng này.');
     expect(google.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+
+  it('a server that never answers the account check gives the buttons back and says so', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      getSession.mockResolvedValue({ data: { session: { access_token: 'h.e30.s' } }, error: null });
+      fetchMock.mockImplementation(() => new Promise(() => {}));
+      render(<LoginBehavior googleIcon={null} />);
+      await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      expect(screen.queryByRole('button', { name: /Google/ })).toBeNull();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(await screen.findByText(/Máy chủ chưa trả lời/)).toBeTruthy();
+      expect(screen.getByRole('button', { name: /Google/ })).toBeTruthy();
+      expect(replace).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
