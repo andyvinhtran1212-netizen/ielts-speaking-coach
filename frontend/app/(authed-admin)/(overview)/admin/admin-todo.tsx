@@ -241,16 +241,23 @@ function QueueRow({ row, data, at, busy, onReload, now }: {
   }
   const none = q.count === 0;
   const waited = waitedText(q.oldestAt, now);
-  let shown: string = none ? 'Không có' : (q.count ?? 0).toLocaleString('vi-VN');
+  const formattedCount = (q.count ?? 0).toLocaleString('vi-VN');
+  let shown: string = none ? 'Không có' : q.atLeast ? `ít nhất ${formattedCount}` : formattedCount;
   if (row.key === 'writing_review' && !none) {
-    shown = `Writing ${shown} · AI lỗi cần chấm tay ${q.aiFailed == null ? 'chưa có' : q.aiFailed.toLocaleString('vi-VN')}`;
+    const mockPart = q.mock != null && q.mock > 0 ? ` · trong đó ${q.mock.toLocaleString('vi-VN')} bài thi thử` : '';
+    shown = `Writing ${shown}${mockPart} · AI lỗi cần chấm tay ${q.aiFailed == null ? 'chưa có' : q.aiFailed.toLocaleString('vi-VN')}`;
   }
   const overdue = q.overdue && !data.thresholdsFailed;
+  const waitedShown = none
+    ? 'không có việc chờ'
+    : waited
+      ? `${q.atLeast ? `ít nhất ${waited}` : waited}${overdue ? ' · quá hạn' : ''}`
+      : 'chưa có';
   return (
     <tr className={none ? 'is-muted' : overdue ? 'is-overdue' : undefined}>
       <th scope="row">{row.label}</th>
       <td>{shown}</td>
-      <td>{none ? 'không có việc chờ' : waited ? `${waited}${overdue ? ' · quá hạn' : ''}` : 'chưa có'}</td>
+      <td>{waitedShown}</td>
       <td className="todo-entry">{entry ? <div className="todo-entry-actions">{entry}</div> : null}</td>
     </tr>
   );

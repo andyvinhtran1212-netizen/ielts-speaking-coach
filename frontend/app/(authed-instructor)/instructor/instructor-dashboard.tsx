@@ -11,6 +11,7 @@ import { normalizeScopedRepeatErrorsPayload } from '@/lib/admin-class-detail-mod
 import { getAuthorizationIdentity } from '@/lib/auth-api';
 import { postBrowserJsonAt } from '@/lib/browser-api';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { checkDueDateYear } from '@/lib/due-date-year';
 import {
   ASSIGNMENT_COPY,
   AUTH_SETTLE_TIMEOUT_MS,
@@ -414,6 +415,8 @@ export function InstructorDashboard() {
       (form.elements.namedItem(field) as HTMLElement | null)?.focus();
     };
     if (!promptId) return missing('prompt_id', 'Chưa chọn đề bài.');
+    const yearError = checkDueDateYear(deadlineValue);
+    if (yearError) return missing('deadline', yearError);
     const promptTitle = data.prompts.find((prompt) => prompt.id === promptId)?.title || '';
     // W-06: re-giving is allowed (ALLOW + WARN) but must be a deliberate choice.
     const confirmRegive = async (existing: unknown) => !existing || askConfirm(duplicateGiveConfirmMessage(existing, promptTitle, target as 'cohort' | 'student'));

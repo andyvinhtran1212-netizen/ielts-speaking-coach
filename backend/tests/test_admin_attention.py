@@ -510,3 +510,23 @@ def test_shared_writing_group_excludes_future_extended_deadline_from_on_time_rat
     assert admin_out["queues"]["assignments_overdue"]["count"] == 3
     # Class A had 1/4 on-time; only wa-due (0/1) enters on_time_rate -> 1/5 = 0.2 (wa-ext excluded!)
     assert admin_out["ops_week"]["on_time_rate"] == {"value": 0.2, "lowest_cohort_id": C_A}
+
+
+def test_writing_review_excludes_void_mock_sittings_and_counts_live_mock(db):
+    """Mục 1001 · D-1285: drop essays of voided mock sittings from Bài chờ duyệt
+    and report live mock essays in queues.writing_review.mock."""
+    base = dict(db.rows["writing_essays"][0])
+    for i, (sid, st) in enumerate([("s-void", "void"), ("s-live", "lrw_submitted")]):
+        db.rows["writing_essays"].append({**base, "id": f"m{i}", "sitting_id": sid, "status": "graded"})
+        db.rows.setdefault("mock_exam_sittings", []).append({"id": sid, "status": st})
+    db.rows["writing_essays"].append({**base, "id": "skip", "sitting_id": "s-void", "status": "failed"})
+    q = _admin()["queues"]["writing_review"]
+    assert (q["count"], q["ai_failed"], q.get("mock")) == (4, 1, 1)
+
+
+def test_writing_review_mock_sitting_read_failure_reports_error(db):
+    """Mục 1001 · D-1285: if mock_exam_sittings read fails, return error (never a wrong count)."""
+    db.rows["writing_essays"].append({**db.rows["writing_essays"][0], "id": "m9", "sitting_id": "s"})
+    db.fail.add("mock_exam_sittings")
+    q = _admin()["queues"]["writing_review"]
+    assert q["error"] and q["count"] is None

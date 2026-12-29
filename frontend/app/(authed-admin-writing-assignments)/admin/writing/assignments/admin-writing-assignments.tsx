@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type 
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { Dialog, messageOf, StatusBanner } from '@/components/admin-directory-ui';
+import { checkDueDateYear } from '@/lib/due-date-year';
 import {
   assignmentFilters, assignmentHref, assignmentMatches, assignmentPrefill, buildAssignmentDeadlinePatch,
   cohortDeadlineExtendWarning, filterAssignmentPrompts, filterAssignmentStudents, groupAssignments, isAssignmentDeadlineEditable, isAssignmentDeletable,
@@ -43,6 +44,8 @@ export function AdminWritingAssignments() {
   const prefill = useMemo(() => assignmentPrefill({ assign_student: params?.get('assign_student'), assign_cohort: params?.get('assign_cohort'), prompt_id: params?.get('prompt_id') }) as { studentId: string; cohortId: string; promptId: string; conflict: boolean }, [params]);
   const prefillKey = prefill.conflict ? 'conflict' : prefill.studentId || prefill.cohortId || prefill.promptId
     ? `student:${prefill.studentId}|cohort:${prefill.cohortId}|prompt:${prefill.promptId}` : '';
+  // A page opened by an assign link carries `view` once the link is spent, or the next filter is redirected to /admin/classes.
+  const ledgerView = params?.get('view') === 'so-giao' || prefillKey ? 'so-giao' : '';
   const [query, setQuery] = useState(filters.q); const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [prompts, setPrompts] = useState<PromptOption[]>([]); const [students, setStudents] = useState<StudentOption[]>([]); const [cohorts, setCohorts] = useState<CohortOption[]>([]);
   const [sourceErrors, setSourceErrors] = useState<Record<string, string>>({}); const [optionWarnings, setOptionWarnings] = useState<string[]>([]);
@@ -87,7 +90,7 @@ export function AdminWritingAssignments() {
   useEffect(() => { void loadOptions(); return () => { optionSequence.current += 1; }; }, [profile.id, loadOptions]);
   useEffect(() => { setQuery(filters.q); }, [filters.q]);
 
-  const navigate = (next: { status: string; cohort: string; q: string }) => { if (!busy) router.replace(assignmentHref(next), { scroll: false }); };
+  const navigate = (next: { status: string; cohort: string; q: string }) => { if (!busy) router.replace(assignmentHref({ ...next, view: ledgerView }), { scroll: false }); };
   const visible = useMemo(() => rows.filter((row) => assignmentMatches(row, query)), [rows, query]);
   const groups = useMemo(() => groupAssignments(visible) as Array<{ key: string; groupId: string | null; name: string | null; createdAt: string | null; rows: Assignment[] }>, [visible]);
   const selectedCohort = cohorts.find((item) => item.id === draft.cohortId) || null;
@@ -163,7 +166,7 @@ export function AdminWritingAssignments() {
   }, [prefill, prefillKey, optionsLoading, optionsReady, pendingReceipt, pendingRequest, profile.id, sourceErrors, students, cohorts, prompts]);
 
   const clearPrefillUrl = () => {
-    const cleanHref = assignmentHref(filters);
+    const cleanHref = assignmentHref({ ...filters, view: ledgerView });
     if (`${window.location.pathname}${window.location.search}` !== cleanHref) window.history.replaceState(window.history.state, '', cleanHref);
   };
   const leaveReview = () => { overlapSequence.current += 1; setOverlap(null); setOverlapAck(false); setReviewing(false); };
@@ -211,6 +214,10 @@ export function AdminWritingAssignments() {
   const closeExtend = () => { if (!extending) { setExtendTarget(null); setExtendError(null); } };
   const saveExtend = async (clear: boolean) => {
     const target = extendTarget; const account = profile.id; if (!target || mutationLock.current) return;
+    if (!clear) {
+      const yearError = checkDueDateYear(extendDate);
+      if (yearError) { setExtendError(yearError); return; }
+    }
     const patchResult = buildAssignmentDeadlinePatch({ clear, date: extendDate, time: extendTime }) as { ok: true; body: components['schemas']['AssignmentUpdate'] } | { ok: false; error: string };
     if (!patchResult.ok) { setExtendError(patchResult.error); return; }
     const body: components['schemas']['AssignmentUpdate'] = patchResult.body;
@@ -247,6 +254,10 @@ export function AdminWritingAssignments() {
     const account = profile.id; if (mutationLock.current) return;
     if (pendingReceipt) { mutationLock.current = true; setBusy(true); setDialogError(null); try { await reconcile(pendingReceipt, account); } catch (caught) { setDialogError(`Biên nhận đã có nhưng chưa đối chiếu xong: ${messageOf(caught)}`); } finally { mutationLock.current = false; setBusy(false); } return; }
     if (!pendingRequest && !validation.ok) { setDialogError(validation.error || 'Kiểm tra lại dữ liệu giao bài.'); return; }
+    if (!pendingRequest) {
+      const yearError = checkDueDateYear(draft.deadline);
+      if (yearError) { setDialogError(yearError); return; }
+    }
     mutationLock.current = true; setBusy(true); setDialogError(null); setBanner(null);
     const common = { prompt_ids: [...selectedPrompts], name: draft.name.trim() || null, allow_soft_check: draft.allowSoftCheck, deadline: validation.deadline, instructions: draft.instructions.trim() || null, is_timed: draft.isTimed, time_limit_minutes: validation.timeLimitMinutes, analysis_level: draft.analysisLevel };
     try {

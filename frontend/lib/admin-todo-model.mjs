@@ -49,15 +49,19 @@ const when = (v) => (typeof v === 'string' && Number.isFinite(Date.parse(v)) ? v
 
 function queue(raw) {
   const q = record(raw);
-  if (!q) return { state: 'error', count: null, oldestAt: null, overdue: false, aiFailed: null };
-  const state = q.unavailable ? 'unavailable' : q.error ? 'error' : 'ok';
-  const n = state === 'ok' ? count(q.count) : null;
+  if (!q) return { state: 'error', count: null, oldestAt: null, overdue: false, aiFailed: null, mock: null, atLeast: false };
+  const baseState = q.unavailable ? 'unavailable' : q.error ? 'error' : 'ok';
+  const n = baseState === 'ok' ? count(q.count) : null;
+  const atLeast = baseState === 'ok' && q.at_least === true;
+  const ok = baseState === 'ok' && n != null && !(atLeast && n === 0);
   return {
-    state: state === 'ok' && n == null ? 'error' : state,
-    count: n,
-    oldestAt: state === 'ok' ? when(q.oldest_at) : null,
-    overdue: state === 'ok' && q.overdue === true,
-    aiFailed: state === 'ok' ? count(q.ai_failed) : null,
+    state: baseState === 'ok' && !ok ? 'error' : baseState,
+    count: ok ? n : null,
+    oldestAt: ok ? when(q.oldest_at) : null,
+    overdue: ok && q.overdue === true,
+    aiFailed: ok ? count(q.ai_failed) : null,
+    mock: ok ? count(q.mock) : null,
+    atLeast: ok && atLeast,
   };
 }
 

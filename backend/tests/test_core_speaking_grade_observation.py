@@ -177,11 +177,13 @@ def test_actual_grade_routes_never_observe_before_authorization(monkeypatch, cap
 @pytest.mark.parametrize("failed", [False, True])
 def test_real_admin_grade_routes_observe_after_canonical_updates(monkeypatch, capture, route, failed):
     session, question, response = data(full=True)
+    # Admin repair routes reject an active in_progress Full Test (Mục 743 Bản 1.2).
+    session["status"] = "grading_failed"
     db = _DB(sessions=[session], questions=[question], responses=[response])
     monkeypatch.setattr(admin, "supabase_admin", db)
     monkeypatch.setattr(admin, "require_admin", AsyncMock(return_value={"email": "admin@example.test"}))
     monkeypatch.setattr(admin, "_run_regrade_response", AsyncMock(return_value={"overall_band": 6, "re_transcribed": False}))
-    monkeypatch.setattr(admin, "_regrade_incomplete_response_ids", lambda sid: [response["id"]] if failed else [])
+    monkeypatch.setattr(admin, "_regrade_incomplete_response_ids", lambda sid, **_k: [response["id"]] if failed else [])
     monkeypatch.setattr(admin, "_regrade_compute_session_bands", lambda sid: dict.fromkeys(["overall_band", "band_fc", "band_lr", "band_gra", "band_p"], 6))
     monkeypatch.setattr(admin, "sync_class_item_score", lambda *args: None)
     snapshots = []

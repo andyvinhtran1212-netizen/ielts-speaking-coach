@@ -116,6 +116,7 @@ def _fetch_marks(
             .is_("class_assignment_item_id", "null")
             .gte("recorded_at", cutoff_iso)
             .order("recorded_at", desc=True)
+            .order("id", desc=True)
             .range(start, end)
             .execute()
         )
@@ -203,6 +204,8 @@ def _aggregate_weak_phonemes(
         seen_in_sentence: set[str] = set()
         for raw_symbol in phonemes:
             symbol = raw_symbol.strip()
+            if symbol == "h":
+                symbol = "hh"
             if not symbol or symbol in seen_in_sentence:
                 continue
             if symbol not in PHONEME_REF:
@@ -631,7 +634,7 @@ def _session_is_visible(
     effective_window = window or DEFAULT_WINDOW
     if retention_policy.window_closed(effective_window, now=now):
         return False
-    if effective_window.mode == "default":
+    if effective_window.mode in ("default", "unknown"):
         cutoff_dt = _parse_recorded_at(content_purge_cutoff(now=now))
         started_dt = _parse_recorded_at(session.get("started_at"))
         accessed_dt = _parse_recorded_at(session.get("last_accessed_at"))
