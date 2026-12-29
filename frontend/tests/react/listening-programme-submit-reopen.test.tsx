@@ -128,6 +128,20 @@ describe.each([['page without the room', []], ['exam room', ['listening-practice
     expect(attempts).toHaveLength(1);
   });
 
+  it('"Thử lại" after a failed open reads the noted attempt again and takes the focus to what it found', async () => {
+    onSubmit = () => { throw lost(); };
+    await submitAndLeave();
+    beforeCreate = () => { throw Object.assign(new Error('boom'), { status: 500 }); };
+    open();
+    const retry = await screen.findByRole('button', { name: 'Thử lại' });
+    attempts[0].status = 'submitted';
+    retry.focus();
+    fireEvent.click(retry);
+    const heading = await screen.findByRole('heading', { level: 1, name: DONE });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    expect(attempts).toHaveLength(1);
+  });
+
   it('a submit landing between the read and the create is still reported', async () => {
     onSubmit = () => { throw lost(); };
     await submitAndLeave();
