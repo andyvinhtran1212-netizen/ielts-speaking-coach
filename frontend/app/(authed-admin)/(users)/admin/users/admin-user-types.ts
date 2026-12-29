@@ -16,6 +16,7 @@ export type AdminUser = {
     code_type: string | null;
     permissions: string[];
     has_active_code: boolean;
+    lookup_failed: boolean;
   };
 };
 
