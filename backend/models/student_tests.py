@@ -19,6 +19,10 @@ class AssignedExamRow(BaseModel):
     skills: Optional[list[Skill]] = None
     total_minutes: Optional[int] = None
     has_sitting_in_progress: bool = False
+    is_retake: bool = False
+    # Handed in and waiting: "results usually in about N days from the exam day".
+    # Null when the exam sets no N or N days have already passed.
+    result_wait_days: Optional[int] = None
     href: str
 
 
