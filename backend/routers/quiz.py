@@ -29,7 +29,7 @@ from fastapi import APIRouter, Header, Query, Response
 from pydantic import BaseModel, Field
 
 from routers.auth import get_supabase_user
-from services import quiz_service
+from services import content_read_monitor, quiz_service
 from services.maintenance_guard import MAINTENANCE_RESPONSES
 from models.grammar_quiz_revisions import (Sha256,TextMatchPolicy,QuizBankPlayResponse,QuizSessionStartResponse,
     QuizSessionProgressResponse,QuizSessionEndResponse)
@@ -144,6 +144,7 @@ async def get_bank(
     content = await asyncio.to_thread(
         _bank_play_json, str(bank_id), user_id=user["id"], class_item=class_item,
     )
+    content_read_monitor.note_open(user["id"], "quiz_bank", str(bank_id))
     return Response(content=content, media_type="application/json")
 
 
