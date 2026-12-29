@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import re
 import uuid
 from typing import Any, Literal, Optional
 from fastapi import (
@@ -487,6 +488,34 @@ async def admin_delete_listening_test(
     return {"id": test_id, "status": "archived"}
 
 
+_LISTENING_HARD_DELETE_PACKAGE_CONFLICT_DETAIL = (
+    "Đề thuộc gói nội dung; dùng phát hành phiên bản gói mới hoặc Lưu trữ toàn bundle thay vì xoá vĩnh viễn."
+)
+_LISTENING_HARD_DELETE_ATTEMPT_CONFLICT_DETAIL = (
+    "Đề đã có lượt làm hoặc lượt luyện của học viên; dùng Lưu trữ toàn bundle thay vì xoá vĩnh viễn."
+)
+_LISTENING_HARD_DELETE_ACTIVE_ASSIGNMENT_FALLBACK_DETAIL = (
+    "Đề đang được giao trong bài còn nhận nộp. Hãy đóng bài giao trước."
+)
+_LISTENING_HARD_DELETE_MOCK_DEPENDENCY_DETAIL = (
+    "Đề đang được gắn với kỳ thi thử hoặc bài giao; dùng Lưu trữ toàn bundle thay vì xoá vĩnh viễn."
+)
+_LISTENING_HARD_DELETE_CONCURRENT_RETRY_DETAIL = (
+    "Thao tác xoá đề xung đột với cập nhật đồng thời; chưa xoá đề. Vui lòng thử lại."
+)
+_LISTENING_HARD_DELETE_CHECK_ERROR_DETAIL = (
+    "Không kiểm được lượt làm liên quan; chưa xoá đề."
+)
+_LISTENING_HARD_DELETE_ATTEMPT_FK_MARKERS = (
+    "listening_test_in_use",
+    "listening_test_attempts_test_id_fkey",
+    "dictation_attempts_test_id_fkey",
+    "listening_attempts_exercise_id_fkey",
+)
+_HARD_DELETE_EXERCISE_PAGE_SIZE = 1000
+_HARD_DELETE_EXERCISE_MAX_PAGES = 100
+
+
 def _storage_path_still_referenced(path: str) -> bool:
     """Return True if any listening_tests or listening_content row still uses `path`.
 
@@ -523,92 +552,301 @@ def _storage_path_still_referenced(path: str) -> bool:
         return True
 
 
-def _is_mock_paper_policy_block(exc: Exception) -> bool:
-    code = str(getattr(exc, "code", "") or "").strip()
-    text = f"{exc} {getattr(exc, 'message', '')} {getattr(exc, 'details', '')}".lower()
-    return (
-        "mock_paper_policy" in text
-        or code == "23001"
-        or "restrict_violation" in text
-    )
+def _map_listening_hard_delete_db_conflict(exc: Exception) -> HTTPException | None:
+    from services.mock_paper_policy import database_policy_error
 
-
-def _policy_block_reply(exc: Exception) -> tuple[int, str]:
-    """What the admin can do next depends on why the trigger refused.
-
-    A live dependency (mock exam, unfinished attempt) also blocks archiving a
-    published test, so that case must not send the admin to "Lưu trữ".
-    """
-    policy = database_policy_error(exc)
-    reason = policy.detail["reason"] if policy else None
-    if reason == "verification_unavailable":
-        return 503, "Chưa kiểm tra được đề có đang được dùng không nên chưa xoá. Hãy thử lại. Tệp nghe vẫn còn nguyên."
-    if reason == "protected_dependency":
-        return 409, (
-            "Đề đang nằm trong kỳ thi hoặc bài giao, hoặc có người đang làm dở, nên chưa xoá hẳn được. "
-            "Hãy gỡ đề khỏi nơi đang dùng hoặc đợi lượt làm dở kết thúc. Tệp nghe vẫn còn nguyên."
+    policy_err = database_policy_error(exc)
+    if policy_err is not None:
+        detail = policy_err.detail if isinstance(policy_err.detail, dict) else {}
+        reason = detail.get("reason")
+        deps = detail.get("dependencies") if isinstance(detail.get("dependencies"), list) else []
+        if policy_err.status_code == 503 or any(
+            isinstance(d, dict) and d.get("reason") == "verification_unavailable"
+            for d in deps
+        ):
+            return HTTPException(
+                503,
+                "Chưa kiểm tra được đề có đang được dùng không nên chưa xoá. Hãy thử lại. Tệp nghe vẫn còn nguyên.",
+            )
+        if reason == "history_preservation":
+            return HTTPException(
+                409,
+                "Đề đã có người làm nên không xoá hẳn được. Hãy lưu trữ đề (Lưu trữ toàn bundle). Tệp nghe vẫn còn nguyên.",
+            )
+        if any(isinstance(d, dict) and d.get("type") == "class_assignment" for d in deps):
+            return HTTPException(
+                409,
+                f"{_LISTENING_HARD_DELETE_ACTIVE_ASSIGNMENT_FALLBACK_DETAIL} Tệp nghe vẫn còn nguyên.",
+            )
+        if deps and all(isinstance(d, dict) and d.get("type") == "attempt" for d in deps):
+            return HTTPException(
+                409,
+                "Đề đã có người làm nên không xoá hẳn được. Hãy lưu trữ đề (Lưu trữ toàn bundle). Tệp nghe vẫn còn nguyên.",
+            )
+        return HTTPException(
+            409,
+            "Đề đang nằm trong kỳ thi thử hoặc bài giao, hoặc có người đang làm dở, nên chưa xoá hẳn được. "
+            "Hãy gỡ đề khỏi nơi đang dùng hoặc đợi lượt làm dở kết thúc. Tệp nghe vẫn còn nguyên.",
         )
-    return 409, "Đề đã có người làm nên không xoá hẳn được. Hãy lưu trữ đề. Tệp nghe vẫn còn nguyên."
+
+    code = str(getattr(exc, "code", "") or "")
+    text = str(exc)
+    lowered = text.lower()
+    if "trg_mock_paper_policy" in lowered or "mock_paper_policy" in lowered or code == "23001":
+        return HTTPException(
+            409,
+            "Đề đã có người làm nên không xoá hẳn được. Hãy lưu trữ đề. Tệp nghe vẫn còn nguyên.",
+        )
+    if "listening_package_child_immutable" in text:
+        return HTTPException(409, _LISTENING_HARD_DELETE_PACKAGE_CONFLICT_DETAIL)
+    if "class_assignment_activities" in text:
+        return HTTPException(409, _LISTENING_HARD_DELETE_MOCK_DEPENDENCY_DETAIL)
+    if (
+        "listening_test_active_assignment" in text
+        or "class_assignment_content_locks_listening_test_id_fkey" in text
+    ):
+        return HTTPException(409, _LISTENING_HARD_DELETE_ACTIVE_ASSIGNMENT_FALLBACK_DETAIL)
+    if (
+        code in {"40001", "40P01"}
+        or "could not serialize access" in text
+        or "deadlock detected" in text
+    ):
+        return HTTPException(409, _LISTENING_HARD_DELETE_CONCURRENT_RETRY_DETAIL)
+    if code == "23503" or any(marker in text for marker in _LISTENING_HARD_DELETE_ATTEMPT_FK_MARKERS):
+        return HTTPException(409, _LISTENING_HARD_DELETE_ATTEMPT_CONFLICT_DETAIL)
+    if "23503" in text and "violates foreign key constraint" in text:
+        return HTTPException(409, _LISTENING_HARD_DELETE_ATTEMPT_CONFLICT_DETAIL)
+    return None
 
 
-@admin_router.delete("/tests/{test_id}/hard")
-async def admin_hard_delete_listening_test(
-    test_id: str,
-    authorization: str | None = Header(default=None),
-):
-    """Sprint 13.5.4 — permanently delete a Cambridge test bundle.
+_MISSING_HARD_DELETE_RPC_PATTERNS = (
+    re.compile(
+        r"could not find the function (?:[a-z0-9_]+\.)?fn_hard_delete_listening_test\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"function (?:[a-z0-9_]+\.)?fn_hard_delete_listening_test\s*\([^)]*\)\s*does not exist",
+        re.IGNORECASE,
+    ),
+)
 
-    Order (Mục 934 · D-1208):
-      1. Read audio storage paths and cascade counts.
-      2. Delete the `listening_tests` DB row FIRST (cascades through FK
-         ON DELETE CASCADE chains: `listening_content`, `listening_exercises`,
-         `listening_test_attempts`). If `trg_mock_paper_policy` blocks the
-         delete, return 409 without touching any storage object. If no row
-         was deleted, return 404 without touching any storage object.
-      3. Only after the DB delete succeeds, remove each unreferenced audio
-         object from Storage (best-effort; shared paths and failed lookups
-         are kept). Storage failures are logged and listed in
-         `storage_files_failed` without failing the response.
 
-    Distinct from the soft-delete (PATCH status='archived') endpoint
-    which preserves attempt history for analytics/compliance. Use the
-    hard delete only when historical retention is no longer needed.
-    """
-    await require_admin(authorization)
+def _primary_listening_db_error_code_and_message(exc: Exception) -> tuple[str, str]:
+    code = str(getattr(exc, "code", "") or "").strip().upper()
+    msg_attr = getattr(exc, "message", None)
+    first_arg = exc.args[0] if getattr(exc, "args", None) else None
+    if isinstance(first_arg, dict):
+        if not code:
+            code = str(first_arg.get("code") or "").strip().upper()
+        raw_msg = str(first_arg.get("message") or "")
+    elif isinstance(msg_attr, str) and msg_attr.strip():
+        raw_msg = msg_attr
+    else:
+        raw_msg = str(first_arg if first_arg is not None else exc)
+    primary_lines: list[str] = []
+    for line in raw_msg.splitlines():
+        if line.lstrip().upper().startswith(("DETAIL:", "HINT:", "CONTEXT:")):
+            break
+        primary_lines.append(line)
+    return code, " ".join(primary_lines).strip()
 
+
+def _is_missing_hard_delete_rpc_error(exc: Exception) -> bool:
+    code, primary = _primary_listening_db_error_code_and_message(exc)
+    lowered = primary.lower()
+    if code:
+        if code == "PGRST202":
+            return bool(_MISSING_HARD_DELETE_RPC_PATTERNS[0].search(primary))
+        if code == "42883":
+            return bool(_MISSING_HARD_DELETE_RPC_PATTERNS[1].search(primary))
+        return False
+    if "pgrst202" in lowered or "could not find the function" in lowered:
+        return bool(_MISSING_HARD_DELETE_RPC_PATTERNS[0].search(primary))
+    if "42883" in lowered:
+        return bool(_MISSING_HARD_DELETE_RPC_PATTERNS[1].search(primary))
+    return False
+
+
+def _delete_listening_test_row_sync(test_id: str) -> bool:
+    """Delete via migration 517's advisory-lock-ordered RPC, falling back to
+    direct table delete ONLY when 517's RPC is not yet applied (N-1 rollout)."""
+    try:
+        rpc_res = (
+            supabase_admin.rpc(
+                "fn_hard_delete_listening_test",
+                {"p_test_id": test_id},
+            ).execute()
+        )
+    except Exception as exc:
+        if not _is_missing_hard_delete_rpc_error(exc):
+            raise
+        del_res = (
+            supabase_admin.table("listening_tests")
+            .delete()
+            .eq("id", test_id)
+            .execute()
+        )
+        if isinstance(del_res.data, list):
+            return len(del_res.data) > 0
+        return bool(del_res.data)
+
+    payload = rpc_res.data
+    if isinstance(payload, list) and len(payload) == 1:
+        item = payload[0]
+        if isinstance(item, dict) and "fn_hard_delete_listening_test" in item:
+            payload = item["fn_hard_delete_listening_test"]
+        else:
+            payload = item
+    if payload is True:
+        return True
+    if payload is False:
+        return False
+    raise RuntimeError("unexpected fn_hard_delete_listening_test RPC payload")
+
+
+def _fetch_listening_test_for_hard_delete_sync(test_id: str) -> dict[str, Any]:
     test_row = (
-        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
-        .select("id,test_id,full_audio_storage_path,assembled_audio_storage_path")
+        supabase_admin.table("listening_tests")
+        .select(
+            "id,test_id,content_package_id,"
+            "full_audio_storage_path,assembled_audio_storage_path"
+        )
         .eq("id", test_id)
         .limit(1)
-        .execute())
+        .execute()
     )
     if not test_row.data:
         raise HTTPException(404, "Test bundle not found")
-    test = test_row.data[0]
+    return test_row.data[0]
 
-    active_gives = await asyncio.to_thread(lambda: active_exam_assignment_references(
-        supabase_admin, "listening", test_id,
-    ))
-    if active_gives:
-        names = ", ".join(str(row.get("title") or row["id"]) for row in active_gives[:3])
-        raise HTTPException(
-            409,
-            f"Đề đang được giao trong bài còn nhận nộp: {names}. Hãy đóng bài giao trước.",
-        )
+def _fetch_paged_for_hard_delete(build, *, page_size: int) -> list[dict[str, Any]]:
+    from services.supabase_paging import fetch_all
 
-    content_rows = (
-        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
-        .select("id,audio_storage_path")
-        .eq("test_id", test_id)
-        .execute())
+    rows = fetch_all(build, page=page_size, max_pages=_HARD_DELETE_EXERCISE_MAX_PAGES)
+    if len(rows) >= page_size * _HARD_DELETE_EXERCISE_MAX_PAGES:
+        raise RuntimeError("hard-delete precheck pagination cap reached")
+    return rows
+
+
+def _scheduled_published_listening_assignments_sync(
+    test_id: str,
+) -> list[dict[str, Any]]:
+    """Published Listening class gives not yet past due_at (including future publish_at)."""
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc)
+    rows = _fetch_paged_for_hard_delete(
+        lambda: (
+            supabase_admin.table("class_assignments")
+            .select("id,title,status,publish_at,due_at")
+            .eq("skill", "listening")
+            .eq("content_id", str(test_id))
+            .order("id")
+        ),
+        page_size=max(1, _HARD_DELETE_EXERCISE_PAGE_SIZE),
     )
+    scheduled: list[dict[str, Any]] = []
+    for row in rows:
+        if (row.get("status") or "") != "published":
+            continue
+        due_raw = row.get("due_at")
+        if due_raw:
+            try:
+                parsed_due = datetime.fromisoformat(str(due_raw).replace("Z", "+00:00"))
+                if parsed_due.tzinfo is None:
+                    parsed_due = parsed_due.replace(tzinfo=timezone.utc)
+                if now > parsed_due:
+                    continue
+            except ValueError:
+                # Unparseable due_at on a published assignment fails closed.
+                pass
+        scheduled.append(row)
+    return scheduled
+
+
+def _hard_delete_listening_test_sync(
+    test_id: str,
+    test: dict[str, Any],
+) -> dict[str, Any]:
+    page_size = max(1, _HARD_DELETE_EXERCISE_PAGE_SIZE)
+    try:
+        content_data = _fetch_paged_for_hard_delete(
+            lambda: (
+                supabase_admin.table("listening_content")
+                .select("id,audio_storage_path")
+                .eq("test_id", test_id)
+                .order("id")
+            ),
+            page_size=page_size,
+        )
+        content_ids = [c["id"] for c in content_data if c.get("id")]
+
+        exercise_ids: list[str] = []
+        for c_idx in range(0, len(content_ids), 100):
+            c_chunk = content_ids[c_idx : c_idx + 100]
+            ex_rows = _fetch_paged_for_hard_delete(
+                lambda c_chunk=c_chunk: (
+                    supabase_admin.table("listening_exercises")
+                    .select("id")
+                    .in_("content_id", c_chunk)
+                    .order("id")
+                ),
+                page_size=page_size,
+            )
+            exercise_ids.extend(e["id"] for e in ex_rows if e.get("id"))
+        exercise_count = len(exercise_ids)
+
+        has_test_attempts = bool(
+            (
+                supabase_admin.table("listening_test_attempts")
+                .select("id")
+                .eq("test_id", test_id)
+                .limit(1)
+                .execute()
+            ).data
+        )
+        has_dictation_attempts = bool(
+            (
+                supabase_admin.table("dictation_attempts")
+                .select("id")
+                .eq("test_id", test_id)
+                .limit(1)
+                .execute()
+            ).data
+        )
+        has_exercise_attempts = False
+        for idx in range(0, len(exercise_ids), 100):
+            chunk = exercise_ids[idx : idx + 100]
+            if (
+                supabase_admin.table("listening_attempts")
+                .select("id")
+                .in_("exercise_id", chunk)
+                .limit(1)
+                .execute()
+            ).data:
+                has_exercise_attempts = True
+                break
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning(
+            "[listening] hard-delete attempt check failed for %s: %s",
+            test_id,
+            exc,
+        )
+        raise HTTPException(
+            503,
+            _LISTENING_HARD_DELETE_CHECK_ERROR_DETAIL,
+        ) from exc
+
+    if has_test_attempts or has_dictation_attempts or has_exercise_attempts:
+        raise HTTPException(409, _LISTENING_HARD_DELETE_ATTEMPT_CONFLICT_DETAIL)
+
     content_paths = [
         c.get("audio_storage_path")
-        for c in (content_rows.data or [])
+        for c in content_data
         if c.get("audio_storage_path")
     ]
-
     storage_paths = list(dict.fromkeys(
         p for p in (
             test.get("full_audio_storage_path"),
@@ -617,61 +855,37 @@ async def admin_hard_delete_listening_test(
         ) if p
     ))
 
-    # Count cascade targets BEFORE the delete so the response is
-    # auditable (after the delete the rows are gone).
-    exercise_count = 0
-    if content_rows.data:
-        ex_count_res = (
-            await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises")
-            .select("id", count="exact")
-            .in_("content_id", [c["id"] for c in content_rows.data])
-            .execute())
-        )
-        exercise_count = ex_count_res.count or len(ex_count_res.data or [])
-    attempt_count_res = (
-        await asyncio.to_thread(lambda: supabase_admin.table("listening_test_attempts")
-        .select("id", count="exact")
-        .eq("test_id", test_id)
-        .execute())
-    )
-    attempt_count = attempt_count_res.count or len(attempt_count_res.data or [])
-
+    # Delete DB rows BEFORE touching storage (via fn_hard_delete_listening_test
+    # so migration 306's advisory lock is acquired before the tuple lock). If 0
+    # rows were deleted (e.g. concurrent delete already removed the row), raise
+    # 404 without touching storage.
     try:
-        del_res = await asyncio.to_thread(
-            lambda: supabase_admin.table("listening_tests")
-            .delete()
-            .eq("id", test_id)
-            .execute()
-        )
+        deleted = _delete_listening_test_row_sync(test_id)
+    except HTTPException:
+        raise
     except Exception as exc:
-        if _is_mock_paper_policy_block(exc):
-            logger.warning(
-                "[listening] hard-delete blocked by mock_paper_policy for test=%s: %s",
-                test_id, exc,
-            )
-            status, message = _policy_block_reply(exc)
-            raise HTTPException(status, message) from exc
-        logger.warning("[listening] hard-delete DB delete failed for test=%s: %s", test_id, exc)
+        conflict = _map_listening_hard_delete_db_conflict(exc)
+        if conflict is not None:
+            raise conflict from exc
         raise
 
-    if not (del_res.data or []):
+    if not deleted:
         raise HTTPException(404, "Test bundle not found")
 
     storage_removed = 0
     storage_failed: list[str] = []
     for path in storage_paths:
-        if await asyncio.to_thread(_storage_path_still_referenced, path):
+        # Mục 934 · D-1208: keep audio objects still referenced by another row (fail-safe).
+        if _storage_path_still_referenced(path):
             logger.info(
                 "[listening] hard-delete keeping shared/unverified storage path: %s",
                 path,
             )
             continue
         try:
-            await asyncio.to_thread(
-                lambda p=path: supabase_admin.storage.from_(
-                    settings.LISTENING_AUDIO_BUCKET,
-                ).remove([p])
-            )
+            supabase_admin.storage.from_(
+                settings.LISTENING_AUDIO_BUCKET,
+            ).remove([path])
             storage_removed += 1
         except Exception as exc:                                          # pragma: no cover
             logger.warning(
@@ -679,19 +893,74 @@ async def admin_hard_delete_listening_test(
                 path, exc,
             )
             storage_failed.append(path)
-
     return {
         "deleted":          True,
         "id":               test_id,
         "test_id":          test.get("test_id"),
         "cascade_count": {
-            "content":      len(content_rows.data or []),
+            "content":      len(content_data),
             "exercises":    exercise_count,
-            "attempts":     attempt_count,
+            "attempts":     0,
             "storage_files_removed": storage_removed,
             "storage_files_failed":  storage_failed,
         },
     }
+
+
+@admin_router.delete("/tests/{test_id}/hard")
+async def admin_hard_delete_listening_test(
+    test_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Sprint 13.5.4 — permanently delete an unused standalone test bundle.
+
+    Guards against deleting learner attempt history (listening_test_attempts,
+    dictation_attempts, listening_attempts), active or scheduled published
+    class assignments, or package-owned bundles (content_package_id != null) in
+    both prechecks and atomic DB constraints (migration 517 / 306), and deletes
+    DB rows BEFORE best-effort storage cleanup so a blocked or failed DB delete
+    never orphans the test without audio.
+    """
+    await require_admin(authorization)
+    try:
+        test = await run_in_threadpool(_fetch_listening_test_for_hard_delete_sync, test_id)
+        active_gives = list(
+            await run_in_threadpool(
+                active_exam_assignment_references,
+                supabase_admin, "listening", test_id,
+            )
+        )
+        seen_give_ids = {row.get("id") for row in active_gives if isinstance(row, dict)}
+        for row in await run_in_threadpool(
+            _scheduled_published_listening_assignments_sync, test_id
+        ):
+            if row.get("id") not in seen_give_ids:
+                active_gives.append(row)
+                seen_give_ids.add(row.get("id"))
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning(
+            "[listening] hard-delete lookup/assignment check failed for %s: %s",
+            test_id,
+            exc,
+        )
+        raise HTTPException(
+            503,
+            _LISTENING_HARD_DELETE_CHECK_ERROR_DETAIL,
+        ) from exc
+
+    if active_gives:
+        names = ", ".join(str(row.get("title") or row["id"]) for row in active_gives[:3])
+        raise HTTPException(
+            409,
+            f"Đề đang được giao trong bài còn nhận nộp: {names}. Hãy đóng bài giao trước.",
+        )
+
+    if test.get("content_package_id") is not None:
+        raise HTTPException(409, _LISTENING_HARD_DELETE_PACKAGE_CONFLICT_DETAIL)
+
+    return await run_in_threadpool(_hard_delete_listening_test_sync, test_id, test)
 
 
 # ── Sprint 13.4 — Convert DOCX → test bundle ─────────────────────────────────

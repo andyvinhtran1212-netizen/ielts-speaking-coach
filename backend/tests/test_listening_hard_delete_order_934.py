@@ -69,6 +69,12 @@ class _FakeQuery:
         self._limit = n
         return self
 
+    def order(self, *_a, **_kw):
+        return self
+
+    def range(self, *_a, **_kw):
+        return self
+
     def execute(self):
         if self._op == "delete":
             self.db.events.append(("db_delete", self.table))
@@ -108,6 +114,9 @@ class _FakeQuery:
 
         if self.table == "listening_test_attempts":
             return SimpleNamespace(data=list(self.db.attempts), count=len(self.db.attempts))
+
+        if self.table in {"class_assignments", "dictation_attempts", "listening_attempts"}:
+            return SimpleNamespace(data=[], count=0)
 
         raise AssertionError(self.table)
 
@@ -150,6 +159,19 @@ class _FakeDB:
 
     def table(self, name: str):
         return _FakeQuery(name, self)
+
+    def rpc(self, fn_name: str, _params: dict):
+        assert fn_name == "fn_hard_delete_listening_test"
+        db = self
+
+        class _Rpc:
+            def execute(self):
+                db.events.append(("db_delete", "listening_tests"))
+                if db.delete_error is not None:
+                    raise db.delete_error
+                return SimpleNamespace(data=not db.delete_returns_empty)
+
+        return _Rpc()
 
 
 def _run_delete(db: _FakeDB):
@@ -250,7 +272,9 @@ def test_hard_delete_package_child_immutable_keeps_all_audio():
         code = "55000"
 
     db = _FakeDB(delete_error=_Mig295Error("listening_package_child_immutable"))
-    with pytest.raises(_Mig295Error, match="listening_package_child_immutable"):
+    with pytest.raises(HTTPException) as err:
         _run_delete(db)
+    assert err.value.status_code == 409
+    assert "gói nội dung" in str(err.value.detail)
     assert db.removed_paths == []
     assert [e for e in db.events if e[0] == "storage_remove"] == []

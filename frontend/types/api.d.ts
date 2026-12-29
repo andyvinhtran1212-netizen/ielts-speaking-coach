@@ -10573,23 +10573,14 @@ export interface paths {
         post?: never;
         /**
          * Admin Hard Delete Listening Test
-         * @description Sprint 13.5.4 — permanently delete a Cambridge test bundle.
+         * @description Sprint 13.5.4 — permanently delete an unused standalone test bundle.
          *
-         *     Order (Mục 934 · D-1208):
-         *       1. Read audio storage paths and cascade counts.
-         *       2. Delete the `listening_tests` DB row FIRST (cascades through FK
-         *          ON DELETE CASCADE chains: `listening_content`, `listening_exercises`,
-         *          `listening_test_attempts`). If `trg_mock_paper_policy` blocks the
-         *          delete, return 409 without touching any storage object. If no row
-         *          was deleted, return 404 without touching any storage object.
-         *       3. Only after the DB delete succeeds, remove each unreferenced audio
-         *          object from Storage (best-effort; shared paths and failed lookups
-         *          are kept). Storage failures are logged and listed in
-         *          `storage_files_failed` without failing the response.
-         *
-         *     Distinct from the soft-delete (PATCH status='archived') endpoint
-         *     which preserves attempt history for analytics/compliance. Use the
-         *     hard delete only when historical retention is no longer needed.
+         *     Guards against deleting learner attempt history (listening_test_attempts,
+         *     dictation_attempts, listening_attempts), active or scheduled published
+         *     class assignments, or package-owned bundles (content_package_id != null) in
+         *     both prechecks and atomic DB constraints (migration 517 / 306), and deletes
+         *     DB rows BEFORE best-effort storage cleanup so a blocked or failed DB delete
+         *     never orphans the test without audio.
          */
         delete: operations["admin_hard_delete_listening_test_admin_listening_tests__test_id__hard_delete"];
         options?: never;

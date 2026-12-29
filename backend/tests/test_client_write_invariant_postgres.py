@@ -514,6 +514,19 @@ def _trial_evidence_shape() -> str:
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS role text;",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT false;",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();",
+        # 517 pre-320 parent/child columns & FKs (119, 190, 194, 222, 226, 056, 066, 295).
+        "ALTER TABLE quiz_sessions ADD COLUMN IF NOT EXISTS bank_id uuid REFERENCES quiz_banks(id) ON DELETE CASCADE;",
+        "ALTER TABLE quiz_attempts ADD COLUMN IF NOT EXISTS bank_id uuid REFERENCES quiz_banks(id) ON DELETE CASCADE;",
+        "ALTER TABLE quiz_word_stats ADD COLUMN IF NOT EXISTS bank_id uuid REFERENCES quiz_banks(id) ON DELETE CASCADE;",
+        "ALTER TABLE course_section_submissions ADD COLUMN IF NOT EXISTS bank_id uuid REFERENCES quiz_banks(id) ON DELETE CASCADE;",
+        "ALTER TABLE course_writing_submissions ADD COLUMN IF NOT EXISTS bank_id uuid REFERENCES quiz_banks(id) ON DELETE CASCADE;",
+        "ALTER TABLE course_pronunciation_submissions ADD COLUMN IF NOT EXISTS bank_id uuid REFERENCES quiz_banks(id) ON DELETE CASCADE;",
+        "CREATE TABLE IF NOT EXISTS course_writing_drafts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, bank_id uuid NOT NULL);",
+        "ALTER TABLE course_writing_drafts ENABLE ROW LEVEL SECURITY;",
+        "ALTER TABLE listening_tests ADD COLUMN IF NOT EXISTS content_package_id uuid REFERENCES listening_content_packages(id) ON DELETE RESTRICT;",
+        "ALTER TABLE listening_content ADD COLUMN IF NOT EXISTS test_id uuid REFERENCES listening_tests(id) ON DELETE CASCADE;",
+        "ALTER TABLE listening_exercises ADD COLUMN IF NOT EXISTS content_id uuid REFERENCES listening_content(id) ON DELETE CASCADE;",
+        "ALTER TABLE listening_attempts ADD COLUMN IF NOT EXISTS exercise_id uuid REFERENCES listening_exercises(id) ON DELETE CASCADE;",
     ]
     return "\n".join(statements)
 
