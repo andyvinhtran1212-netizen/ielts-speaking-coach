@@ -73,23 +73,17 @@ def _paragraph_preview(text: str) -> str:
     return cut.rstrip(",;:") + "…"
 
 
-def snapshot_paragraph_previews(question: dict, snapshot: dict | None) -> list[dict] | None:
-    """Paragraph letters of the question's passage as frozen in the snapshot.
+def passage_paragraph_previews(body_markdown: str | None) -> list[dict] | None:
+    """Paragraph letters of a passage parsed from its ``body_markdown``.
 
-    Only the submission snapshot is read (FR-014/015), never current content.
     The letters must be a consecutive run (A, B, C … or B, C, D …) with no
     repeat; anything else is an ambiguous passage and yields nothing rather
     than a list that might not match what the student saw.
     """
-    if snapshot is None or question.get("passage_id") is None:
-        return None
-    passage = next((row for row in snapshot.get("source_rows") or []
-                    if str(row.get("id")) == str(question["passage_id"])), None)
-    body = (passage or {}).get("body_markdown")
-    if not isinstance(body, str):
+    if not isinstance(body_markdown, str):
         return None
     previews = []
-    for block in re.split(r"\n\s*\n", body):
+    for block in re.split(r"\n\s*\n", body_markdown):
         match = _PARAGRAPH_LABEL_RE.match(block.strip())
         if match:
             previews.append({"label": match.group(1), "text": _paragraph_preview(match.group(2))})
@@ -97,6 +91,18 @@ def snapshot_paragraph_previews(question: dict, snapshot: dict | None) -> list[d
     if len(letters) < 2 or letters != list(range(letters[0], letters[0] + len(letters))):
         return None
     return previews
+
+
+def snapshot_paragraph_previews(question: dict, snapshot: dict | None) -> list[dict] | None:
+    """Paragraph letters of the question's passage as frozen in the snapshot.
+
+    Only the submission snapshot is read (FR-014/015), never current content.
+    """
+    if snapshot is None or question.get("passage_id") is None:
+        return None
+    passage = next((row for row in snapshot.get("source_rows") or []
+                    if str(row.get("id")) == str(question["passage_id"])), None)
+    return passage_paragraph_previews((passage or {}).get("body_markdown"))
 
 
 def question_context(question: dict | None, snapshot: dict | None) -> dict:
