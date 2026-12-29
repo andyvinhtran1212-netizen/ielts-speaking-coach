@@ -23,9 +23,8 @@ const MODEL = read('lib', 'admin-users-model.mjs');
 
 
 describe('Tạo + gán mã — action visibility', () => {
-  test('button shows ONLY when the user has no active code', () => {
-    assert.match(JS, /\{!summary\.has_active_code && <button[^>]+onClick=\{\(\) => setGenerate\(\{ user,/);
-  });
+  // "button shows ONLY when the user has no active code" retired per TESTPOLICY-0057;
+  // covered behaviorally by frontend/tests/react/admin-users-code-lookup-660.test.tsx.
   test('the action opens the generate dialog for that user', () => {
     assert.match(JS, /const \[generate, setGenerate\] = useState<GenerateDraft \| null>\(null\)/);
   });
