@@ -271,6 +271,16 @@ function normalizePacingSection(key, raw) {
   };
 }
 
+function normalizePacingWritingLabels(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  for (const slot of ['task1', 'task2']) {
+    const label = TEXT(raw[slot]);
+    if (label) out[slot] = label;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 export function normalizePacing(raw) {
   if (!raw || typeof raw !== 'object' || !TEXT(raw.sitting_id) || !TEXT(raw.exam_id)
       || !raw.sections || typeof raw.sections !== 'object' || !raw.caveats || typeof raw.caveats !== 'object') return null;
@@ -290,6 +300,7 @@ export function normalizePacing(raw) {
     examCode: TEXT(raw.exam_code),
     status: TEXT(raw.status),
     sections,
+    writingLabels: normalizePacingWritingLabels(raw.writing_labels),
   };
 }
 
