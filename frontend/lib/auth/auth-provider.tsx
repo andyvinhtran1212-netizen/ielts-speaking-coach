@@ -31,7 +31,7 @@ import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
 import { clearCoreOperationIntents } from '@/lib/core-operation-intent.mjs';
 import { clearLearnerTabDraftAccount, invalidateLearnerTabDraftOwner } from '@/lib/learner-tab-drafts.mjs';
-import { clearPersistedAuthSession } from '@/lib/auth/sign-out-state.mjs';
+import { clearGrammarDrafts, clearPersistedAuthSession } from '@/lib/auth/sign-out-state.mjs';
 import { SESSION_DISPLACED_EVENT } from '@/lib/auth/session-claim.mjs';
 import { signOutDisplaced } from '@/lib/auth/displaced-sign-out';
 import { clearForeignLocalCopies, clearOwnerLocalCopies } from '@/lib/exam-room/local-copy.mjs';
@@ -194,6 +194,7 @@ export function AuthProvider({
       lastSignedInAccountRef.current = nextAccount;
       clearForeignLearnerV2Hints(nextAccount);
       try { clearForeignLocalCopies(window.localStorage, nextAccount); } catch { /* auth must proceed */ }
+      clearGrammarDrafts(nextAccount); // the same rule for grammar-lesson writing (612)
     }
     if (session && session.user) {
       const signedIn = { id: session.user.id, email: session.user.email ?? null };
@@ -408,6 +409,7 @@ export function AuthProvider({
     // U-07: a failed revoke leaves the session persisted; never let the next
     // page boot it.
     clearPersistedAuthSession();
+    clearGrammarDrafts(null);
     document.dispatchEvent(
       new CustomEvent('av-chrome-signed-out', { bubbles: true, composed: true }),
     );

@@ -59,7 +59,9 @@ CATALOG_HREF = {
     "reading": "/reading/test",
 }
 HISTORY_HREF = {
-    "speaking": SPEAKING_ALL,
+    # `tab` opens the history screen of the new interface; a page without that
+    # screen ignores it and scrolls to its own #history section.
+    "speaking": "/speaking?tab=history#history",
     "writing": WRITING_ALL,
     "listening": "/listening/analytics",
     "reading": "/reading/test",

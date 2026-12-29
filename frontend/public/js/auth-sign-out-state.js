@@ -93,12 +93,15 @@ export function hasPersistedAuthSession(storage) {
 const WRITING_LOCAL_DRAFT_PREFIX = 'aver:writing-local-draft:v1:';
 /** Unsent answers of /course/grammar-lesson (lib/grammar-lesson-unsent.mjs). */
 export const UNSENT_GRAMMAR_PREFIX = 'av-grammar-lesson-unsent:';
+/** Writing kept on the device by the same lesson (lib/grammar-lesson-draft.mjs). */
+export const GRAMMAR_DRAFT_PREFIX = 'av-grammar-lesson-draft:';
 
 /**
  * Remove every tab-scoped Writing local draft on explicit logout (H98), and
- * the unsent grammar-lesson answers with them.
+ * the unsent grammar-lesson answers with them, the writing kept in
+ * localStorage included. A session that merely ends does not come through here.
  */
-export function clearWritingLocalDrafts(storage) {
+export function clearWritingLocalDrafts(storage, deviceStorage) {
   try {
     const store = tabStorage(storage);
     const keys = [];
@@ -108,4 +111,22 @@ export function clearWritingLocalDrafts(storage) {
     }
     keys.forEach((key) => store.removeItem(key));
   } catch (e) { /* storage unavailable: logout must proceed */ }
+  clearGrammarDrafts(null, deviceStorage);
+}
+
+/**
+ * Remove the grammar-lesson writing kept on this device: all of it on an
+ * explicit logout (null), every other account's when `accountId` signs in.
+ * Decided from the key alone, never reading the text.
+ */
+export function clearGrammarDrafts(accountId, storage) {
+  try {
+    const store = persistentStorage(storage);
+    const keys = [];
+    for (let i = 0; i < store.length; i += 1) {
+      const key = store.key(i);
+      if (key && key.startsWith(GRAMMAR_DRAFT_PREFIX) && !(accountId && key.startsWith(`${GRAMMAR_DRAFT_PREFIX}${accountId}:`))) keys.push(key);
+    }
+    keys.forEach((key) => store.removeItem(key));
+  } catch (e) { /* storage unavailable: auth must proceed */ }
 }

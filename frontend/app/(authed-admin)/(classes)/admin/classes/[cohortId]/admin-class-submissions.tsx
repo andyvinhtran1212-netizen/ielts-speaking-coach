@@ -5,6 +5,7 @@ import { listeningSubmissionLabel } from '@/lib/admin-class-submissions-model.mj
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 
 import { Dialog, messageOf, StatusBanner } from '@/components/admin-directory-ui';
+import { studentArtifactHref } from '@/lib/admin-class-student-work-model.mjs';
 import { advancedVocabularyStudentState, canReturnSubmission, findAdvancedVocabularyEvidence, formatLeftChip, groupReportQuestions, grammarLessonResult, normalizeAdvancedVocabularyResult, normalizeEffort, normalizeStudentReport, normalizeTally, normalizeWriting } from '@/lib/admin-class-submissions-model.mjs';
 
 import type { Banner } from './admin-class-detail-types';
@@ -24,14 +25,8 @@ function formatVietnam(value: string | null) {
 }
 
 export function openArtifact(row: TallyStudent, cohortId = '') {
-  if (row.artifact_kind === 'session' && row.artifact_id) {
-    const cohortParam = cohortId ? `&cohort=${encodeURIComponent(cohortId)}` : '';
-    return `/admin/speaking/sessions?session=${encodeURIComponent(row.artifact_id)}&view=class${cohortParam}`;
-  }
-  if (row.artifact_kind === 'reading_attempt' && row.artifact_id) return `/reading/review?attempt_id=${encodeURIComponent(row.artifact_id)}&from=admin`;
-  if (row.artifact_kind === 'listening_attempt' && row.artifact_id) return `/listening/review?attempt_id=${encodeURIComponent(row.artifact_id)}&from=admin`;
-  if (row.artifact_kind === 'grammar_diagnostic' && row.artifact_id) return `/admin/grammar-diagnostic?session=${encodeURIComponent(row.artifact_id)}`;
-  if (row.artifact_kind === 'grammar_lesson_attempt' && row.artifact_id) return `/admin/grammar-lessons?attempt=${encodeURIComponent(row.artifact_id)}`;
+  const href = studentArtifactHref(row.artifact_kind, row.artifact_id, cohortId);
+  if (href) return href;
   if (row.grammar_attempt_id) return `/admin/grammar-lessons?attempt=${encodeURIComponent(row.grammar_attempt_id)}`;
   return null;
 }

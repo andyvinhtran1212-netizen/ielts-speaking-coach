@@ -484,7 +484,8 @@ class Settings(BaseSettings):
     # LIS-ANSWER-NUMBER-FORMS-1 (D-368) — Listening typed answers also match
     # across number words and digits ("fifteen" = "15"); LIS-ANSWER-FORMS-RULES-1
     # (D-376) rides the same flag (times, am/pm, titles, months, dates, money,
-    # units, hyphens; marked "answer_forms"). Applies to attempts
+    # units, hyphens; marked "answer_forms"; LIS-ANSWER-FORMS-RULES-2 adds phone digits,
+    # percent, unit names, full dates, marked "answer_forms_2"). Applies to attempts
     # checked or submitted while on; each graded row then records
     # "rules": ["number_forms"]. Old attempts are never re-marked. Default off;
     # turning it on per environment needs Andy's own approval line.

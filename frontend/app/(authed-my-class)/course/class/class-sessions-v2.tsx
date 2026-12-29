@@ -55,6 +55,7 @@ import {
   type AssignedItem,
 } from '../assigned/assigned-v2-model';
 import { openSelfPractice, selfPracticeError } from '../assigned/assigned-v2-open';
+import { TeacherNote } from '../assigned/teacher-note';
 import styles from './class-sessions-v2.module.css';
 
 type MyClass = NonNullable<ReturnType<typeof normalizeMyClassResponse>>;
@@ -162,6 +163,7 @@ function Homework({ work, lessonId, classId, opening, onOpen, onRetry }: {
   work: WorkRead; lessonId: string; classId: string; opening: string | null;
   onOpen: (entry: AssignedItem) => void; onRetry: () => void;
 }) {
+  const noteId = useId();
   const allLink = <a className={styles.more} href="/course/assigned">Bài tập của lớp ở Bài được giao ›</a>;
   if (work.kind === 'loading') return <p className={styles.meta}>Đang tải bài tập của buổi…</p>;
   if (work.kind === 'error') {
@@ -193,7 +195,8 @@ function Homework({ work, lessonId, classId, opening, onOpen, onRetry }: {
               <li key={entry.row.itemId} className={styles.row}>
                 <div className={styles.rowText}>
                   <span className={styles.kind}>{skillLabel(entry.row.assignment.skill)}</span>
-                  <span className={styles.title}>{entry.row.assignment.title}</span>
+                  <span className={styles.title} id={`${noteId}-${entry.row.itemId}`}>{entry.row.assignment.title}</span>
+                  <TeacherNote text={entry.row.assignment.instructions} titleId={`${noteId}-${entry.row.itemId}`} />
                   <span className={styles.meta}>
                     <span className={entry.group === 'overdue' ? styles.overdue : undefined}>{statusCopy(entry)}</span>
                     {due ? <span> · Hạn {due}</span> : null}

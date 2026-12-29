@@ -3093,7 +3093,7 @@ def upsert_grade_rating(*, essay_id: str, rating: int, note: str, rated_by: str)
     payload = {
         "essay_id":         essay_id,
         "feedback_version": run["version"],
-        "grading_model":    run.get("model_used") or "gemini-2.5-pro",
+        "grading_model":    run.get("model_used") or "unknown",
         "analysis_level":   essay.get("analysis_level"),
         "grading_tier":     essay.get("grading_tier"),
         "rating":           rating,
@@ -3113,21 +3113,55 @@ def upsert_grade_rating(*, essay_id: str, rating: int, note: str, rated_by: str)
     return (r.data or [payload])[0]
 
 
-def grade_rating_summary() -> list[dict]:
+_GRADE_RATING_SUMMARY_PAGE_SIZE = 1000
+
+
+def grade_rating_summary(days: int | None = None) -> list[dict]:
     """Aggregate ratings by grading model — the upgrade-factoring view:
-    [{grading_model, n, avg_rating}], best-effort, computed in Python so it
-    works without a Postgres view/RPC."""
+    [{grading_model, n, avg_rating}], computed in Python so it works without a
+    Postgres view/RPC.
+
+    When ``days`` is given, filters ``rated_at >= now - days`` (upsert overwrites
+    ``rated_at`` on re-rate of the same (essay, version), so the window reflects
+    the latest rating timestamp). Raises HTTP 503 with code
+    ``grade_ratings_unavailable`` on read failure."""
+    cutoff = (
+        (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        if days is not None
+        else None
+    )
+    rows: list[dict] = []
+    start = 0
     try:
-        r = (
-            supabase_admin.table("writing_grade_ratings")
-            .select("grading_model, rating")
-            .execute()
-        )
+        while True:
+            query = (
+                supabase_admin.table("writing_grade_ratings")
+                .select("id, grading_model, rating")
+            )
+            if cutoff is not None:
+                query = query.gte("rated_at", cutoff)
+            page = (
+                query.order("id")
+                .range(start, start + _GRADE_RATING_SUMMARY_PAGE_SIZE - 1)
+                .execute()
+                .data
+            ) or []
+            rows.extend(page)
+            if len(page) < _GRADE_RATING_SUMMARY_PAGE_SIZE:
+                break
+            start += _GRADE_RATING_SUMMARY_PAGE_SIZE
     except Exception as exc:  # noqa: BLE001
-        logger.warning("[grade-rating] summary read failed: %s", exc)
-        return []
+        logger.error("[grade-rating] summary read failed: %s", type(exc).__name__)
+        raise HTTPException(
+            503,
+            detail={
+                "error_code": "grade_ratings_unavailable",
+                "code": "grade_ratings_unavailable",
+                "message": "Chưa đọc được bảng đánh giá.",
+            },
+        ) from None
     by_model: dict[str, list[int]] = {}
-    for row in (r.data or []):
+    for row in rows:
         by_model.setdefault(row["grading_model"], []).append(row["rating"])
     return [
         {"grading_model": m, "n": len(rs), "avg_rating": round(sum(rs) / len(rs), 2)}

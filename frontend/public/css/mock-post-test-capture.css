@@ -24,3 +24,8 @@
   .post-capture-card { width: min(100% - var(--av-space-4), 1040px); margin-block: var(--av-space-4); }
   .post-capture-grid { grid-template-columns: 1fr; }
 }
+
+/* On the review pages the form sits under a header: it fills what is left and is the only thing that scrolls. */
+.exam-topbar ~ .post-capture-shell { min-height: 0; }
+.post-capture-shell--embedded { overflow: visible; padding: 0; }
+.post-capture-shell--embedded .post-capture-card { width: 100%; margin: var(--av-space-6) 0; }

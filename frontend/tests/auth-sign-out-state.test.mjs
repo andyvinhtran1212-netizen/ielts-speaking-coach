@@ -70,8 +70,10 @@ test('clearWritingLocalDrafts purges Writing drafts and unsent grammar answers a
     [SIGNED_OUT_SESSION_KEY]: 'sid-1',
     'aver-other': 'keep',
   });
-  clearWritingLocalDrafts(tab);
+  const device = memoryStorage({ 'av-grammar-lesson-draft:u1:i1:w1': '{"text":"secret","at":1}', 'av-grammar-lesson-draft:u2:i1:w1': '{"text":"other","at":1}', 'av-theme': 'dark' });
+  clearWritingLocalDrafts(tab, device);
   assert.deepEqual(tab.keys(), [SIGNED_OUT_SESSION_KEY, 'aver-other']);
+  assert.deepEqual(device.keys(), ['av-theme']);
 });
 
 test('storage denied by privacy settings: helpers degrade instead of throwing from the storage getters', async () => {

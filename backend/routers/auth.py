@@ -490,7 +490,7 @@ async def get_profile(response: Response, authorization: str | None = Header(def
         def _build_profile_sessions_query():
             return (
                 supabase_admin.table("sessions")
-                .select("id, overall_band, started_at")
+                .select("id, overall_band, started_at, sitting_id")
                 .eq("user_id", user_id)
                 .eq("status", "completed")
                 .order("started_at")
@@ -499,7 +499,23 @@ async def get_profile(response: Response, authorization: str | None = Header(def
 
         sessions = await asyncio.to_thread(fetch_all, _build_profile_sessions_query, label="auth_profile_sessions")
         stats["total_sessions"] = len(sessions)
-        bands = [s["overall_band"] for s in sessions if s.get("overall_band") is not None]
+        sitting_ids = [s.get("sitting_id") for s in sessions if s.get("sitting_id")]
+        # Mục 921 · D-1193: trung bình ở trang hồ sơ dùng chung cách tính với trang Speaking.
+        if sitting_ids:
+            from services import mock_exam_service  # local — avoid cycle
+            excluded_ids = await asyncio.to_thread(
+                mock_exam_service.sealed_sitting_ids,
+                sitting_ids,
+                db=supabase_admin,
+            )
+        else:
+            excluded_ids = set()
+        bands = [
+            s["overall_band"]
+            for s in sessions
+            if s.get("overall_band") is not None
+            and (not s.get("sitting_id") or str(s["sitting_id"]) not in excluded_ids)
+        ]
         if bands:
             # C2 (audit 2026-07-03): half-up via the canonical ielts_round, not
             # banker's round(x*2)/2, so the profile average matches the web.

@@ -156,6 +156,7 @@
 .skill {
   font-size: var(--av2-fs-13);
   color: var(--av2-muted);
+  overflow-wrap: anywhere;
 }
 
 .title {
