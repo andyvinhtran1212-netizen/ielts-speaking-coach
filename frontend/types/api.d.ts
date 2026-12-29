@@ -26680,6 +26680,8 @@ export interface components {
              * @default
              */
             task2_text: string;
+            /** Base Saved At */
+            base_saved_at?: string | null;
         };
         /** SecurityAuditOut */
         SecurityAuditOut: {
@@ -29794,6 +29796,8 @@ export interface components {
              * @default
              */
             task2_text: string;
+            /** Base Saved At */
+            base_saved_at?: string | null;
         };
         /** WritingEntryResponse */
         WritingEntryResponse: {
