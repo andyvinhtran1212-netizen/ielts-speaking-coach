@@ -21477,6 +21477,11 @@ export interface components {
             grant_days?: number | null;
             /** Grant Credits */
             grant_credits?: number | null;
+            /**
+             * Client Request Id
+             * @description Mã yêu cầu UUID chống cấp trùng khi mất mạng/gửi lại
+             */
+            client_request_id?: string | null;
         };
         /**
          * GenerateAudioRequest
@@ -26313,6 +26318,11 @@ export interface components {
             to_user_id?: string | null;
             /** Reason */
             reason?: string | null;
+            /**
+             * Client Request Id
+             * @description Mã yêu cầu UUID chống cấp trùng khi mất mạng/gửi lại
+             */
+            client_request_id?: string | null;
         };
         /** RegradeAction */
         RegradeAction: {
