@@ -6,7 +6,7 @@ export function ListeningPracticeShell({ children }: { children: ReactNode }) {
     <main className="shell lp-shell">
       <header className="subpage-header">
         <div className="subpage-header__lhs">
-          <Link className="subpage-header__back" href="/listening"><span aria-hidden="true">←</span><span>Listening</span></Link>
+          <a className="subpage-header__back" href="/listening"><span aria-hidden="true">←</span><span>Listening</span></a>
         </div>
       </header>
       <section className="lp-hero">
