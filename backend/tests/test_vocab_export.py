@@ -194,6 +194,40 @@ def test_export_vietnamese_chars_in_csv(monkeypatch):
     assert "Học hành chăm chỉ" in body
 
 
+@pytest.mark.parametrize("prefix", ["=", "+", "-", "@", "\t", "\r", "\n"])
+def test_rows_to_csv_text_prefixes_formula_leading_cells(prefix):
+    """Mục 937 (Kho 204): prefix leading formula/control characters with a single quote."""
+    rows = [{
+        **_SAMPLE_ROWS[0],
+        "headword": f"{prefix}SUM(A1:A2)",
+        "definition_vi": "nghĩa bình thường",
+        "definition_en": "a = b + c",
+        "example_sentence": None,
+    }]
+    body = vb._rows_to_csv_text(rows).lstrip("\ufeff")
+    parsed = list(csv.DictReader(io.StringIO(body)))
+    assert len(parsed) == 1
+    assert parsed[0]["headword"] == f"'{prefix}SUM(A1:A2)"
+    assert parsed[0]["definition_vi"] == "nghĩa bình thường"
+    assert parsed[0]["definition_en"] == "a = b + c"
+    assert parsed[0]["example_sentence"] == ""
+    assert parsed[0]["is_archived"] == "False"
+
+
+def test_export_json_leaves_leading_prefix_unchanged(monkeypatch):
+    """Mục 937 (Kho 204): JSON export must remain unchanged."""
+    rows = [{
+        **_SAMPLE_ROWS[0],
+        "headword": "=SUM(A1:A2)",
+        "definition_vi": "\tlead",
+    }]
+    authz = _patch(monkeypatch, rows)
+    resp = _run(vb.export_user_vocabulary(format="json", authorization=authz))
+    payload = json.loads(resp.body.decode("utf-8"))
+    assert payload["vocabulary"][0]["headword"] == "=SUM(A1:A2)"
+    assert payload["vocabulary"][0]["definition_vi"] == "\tlead"
+
+
 # ── JSON ─────────────────────────────────────────────────────────────────────
 
 

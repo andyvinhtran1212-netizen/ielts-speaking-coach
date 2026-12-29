@@ -96,7 +96,7 @@ describe('/admin/speaking/topics native ownership and UX contract', () => {
   test('uses safe AI semantics and full question fields', () => {
     assert.match(COMPONENT, /mode: 'missing_only'/);
     assert.match(COMPONENT, /mode: 'replace_all'/);
-    assert.match(COMPONENT, /if \(!editing \|\| editing\.text !== text\) body\.question_text = text/);
+    assert.match(COMPONENT, /text !== editing\.text\) patch\.question_text = text/);
     assert.match(COMPONENT, /part: questionForm\.part/);
     assert.match(COMPONENT, /const questionType = questionForm\.questionType\.trim\(\)/);
     assert.match(COMPONENT, /question_type: questionType/);
@@ -113,7 +113,7 @@ describe('/admin/speaking/topics native ownership and UX contract', () => {
     assert.match(COMPONENT, /const canonical = await readTopics\(\)/);
     assert.match(COMPONENT, /const canonicalQuestions = await readQuestions/);
     assert.match(COMPONENT, /const canonicalQuestions = refreshSelectedQuestions \? await readQuestions\(saved\.id\) : null/);
-    assert.match(COMPONENT, /saved\.category !== body\.category/);
+    assert.match(COMPONENT, /saved\.category !== fullBody\.category/);
     assert.match(COMPONENT, /saved\.cueCardBullets\.some/);
     assert.match(COMPONENT, /saved\.audioReady !== editing\.audioReady/);
     assert.match(COMPONENT, /setListError\(null\)/);
