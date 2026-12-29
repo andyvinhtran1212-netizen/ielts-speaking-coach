@@ -1,5 +1,5 @@
 const MODES = new Set(['practice', 'test_part', 'test_full']);
-const FILTER_STATUSES = new Set(['in_progress', 'completed', 'grading_failed']);
+const FILTER_STATUSES = new Set(['in_progress', 'completed', 'grading_failed', 'analysis_failed']);
 const ERROR_FILTERS = new Set(['has_error', 'stt_failed', 'grading_failed', 'save_failed', 'pdf_failed']);
 
 const record = (value) => value && typeof value === 'object' && !Array.isArray(value) ? value : null;
