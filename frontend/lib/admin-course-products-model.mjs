@@ -131,6 +131,16 @@ function sameSet(a, b) {
 }
 
 /**
+ * True when the form holds something the loaded product does not. Unlike
+ * `buildPatch` it needs no valid values; ticked skills compare as a set, so
+ * unticking one and ticking it again is no change.
+ */
+export function formChanged(product, form) {
+  const { features, ...fields } = formFromProduct(product);
+  return !sameSet(features, form.features) || Object.keys(fields).some((key) => fields[key] !== form[key]);
+}
+
+/**
  * Compare the form with the loaded product and build the PATCH body.
  * → `{ ok: true, body, changes }` (body may be empty) or `{ ok: false, errors }`
  *   where `errors` maps a field to a Vietnamese sentence.

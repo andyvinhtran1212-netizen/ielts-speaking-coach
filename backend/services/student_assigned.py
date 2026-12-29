@@ -375,11 +375,22 @@ def with_cohort_names(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     }} for row in items]
 
 
+def _total_open(rows: List[Dict[str, Any]], now: datetime) -> Optional[int]:
+    """The number on the "Bài được giao" card (item 1268), by the rule /course
+    and Today count by. A failed count costs the number, never the list."""
+    try:
+        return student_today.build_assigned(rows, now)["assigned_total_open"]
+    except Exception as exc:
+        logger.warning("[student-assigned] open count failed: %s", exc)
+        return None
+
+
 def get_assigned(user_id: str, account_name: str, now: datetime) -> Dict[str, Any]:
     """The whole payload. A failed list read lands in `degraded` (the page says
     the list could not be read) rather than an empty "no work" answer."""
     degraded: List[str] = []
     has_class, items, stale = False, [], False
+    total_open: Optional[int] = None
     try:
         has_class, rows, stale = student_today._visible_assignments_for(
             user_id, account_name, now, reconcile_student_only=True,
@@ -389,6 +400,7 @@ def get_assigned(user_id: str, account_name: str, now: datetime) -> Dict[str, An
         logger.warning("[student-assigned] list read failed user=%s: %s", user_id, exc)
         degraded.append("items")
     else:
+        total_open = _total_open(rows, now)
         skill_drill_by_assignment: Dict[str, Optional[Dict[str, Any]]] = {}
         items, links_ok = with_lesson_ids(items, skill_drill_out=skill_drill_by_assignment)
         if not links_ok:
@@ -409,6 +421,7 @@ def get_assigned(user_id: str, account_name: str, now: datetime) -> Dict[str, An
     return {
         "has_class": has_class,
         "items": items,
+        "assigned_total_open": total_open,
         "repractice": repractice,
         "homework_stale": bool(stale),
         "degraded": degraded,

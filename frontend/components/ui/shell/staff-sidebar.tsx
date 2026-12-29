@@ -7,7 +7,7 @@ import { useDialogFocus } from '@/lib/use-dialog-focus';
 import { cx } from '../cx';
 import { Icon } from '../icon/icon';
 import {
-  groupCount, hasCurrent, isAvailable, isCurrent, readNavGroups, writeNavGroups,
+  groupCount, groupCountAtLeast, hasCurrent, isAvailable, isCurrent, readNavGroups, writeNavGroups,
   type StaffNavGroup, type StaffNavItem, type StaffRole,
 } from './staff-nav';
 import styles from './staff-shell.module.css';
@@ -53,8 +53,8 @@ function Unavailable({ item, className }: { item: StaffNavItem; className: strin
   );
 }
 
-function Count({ value }: { value: number }) {
-  return value > 0 ? <span className={styles.count}>{value}</span> : null;
+function Count({ value, atLeast = false }: { value: number; atLeast?: boolean }) {
+  return value > 0 ? <span className={styles.count}>{value}{atLeast ? '+' : ''}</span> : null;
 }
 
 type ListProps = {
@@ -82,7 +82,7 @@ function NavList({ nav, current, size, persist }: ListProps) {
               className={cx(styles.navItem, cur && styles.navItemCurrent)}
             >
               <span className={styles.navItemLabel}>{item.label}</span>
-              <Count value={item.count && item.count > 0 ? item.count : 0} />
+              <Count value={item.count && item.count > 0 ? item.count : 0} atLeast={item.countAtLeast === true} />
             </a>
           );
         });
@@ -98,7 +98,7 @@ function NavList({ nav, current, size, persist }: ListProps) {
             >
               <Icon name={expanded ? 'chev-down' : 'chev-right'} size={16} />
               <span className={styles.groupName}>{group.label}</span>
-              {expanded ? null : <Count value={groupCount(group)} />}
+              {expanded ? null : <Count value={groupCount(group)} atLeast={groupCountAtLeast(group)} />}
             </button>
             {expanded ? <div role="group" aria-label={group.label} className={styles.groupItems}>{items}</div> : null}
           </div>
@@ -141,8 +141,8 @@ function NavRail({ nav, current }: { nav: readonly StaffNavGroup[]; current: str
     };
   }, [flyout]);
 
-  const badge = (count: number) => (count > 0 ? <span className={styles.railCount} aria-hidden="true">{count}</span> : null);
-  const name = (label: string, count: number) => (count > 0 ? `${label}, ${count} việc chờ` : label);
+  const badge = (count: number, atLeast = false) => (count > 0 ? <span className={styles.railCount} aria-hidden="true">{count}{atLeast ? '+' : ''}</span> : null);
+  const name = (label: string, count: number, atLeast = false) => (count > 0 ? `${label}, ${atLeast ? 'ít nhất ' : ''}${count} việc chờ` : label);
 
   return (
     <div ref={wrap} className={styles.rail}>
@@ -158,24 +158,26 @@ function NavRail({ nav, current }: { nav: readonly StaffNavGroup[]; current: str
               );
             }
             const count = item.count && item.count > 0 ? item.count : 0;
+            const atLeast = item.countAtLeast === true;
             const cur = isCurrent(item, current);
             return (
               <a
                 key={item.href}
                 href={item.href}
-                aria-label={name(item.label, count)}
+                aria-label={name(item.label, count, atLeast)}
                 title={item.label}
                 aria-current={cur ? 'page' : undefined}
                 className={cx(styles.railItem, cur && styles.railItemCurrent)}
               >
                 <Icon name={item.icon ?? group.icon} />
-                {badge(count)}
+                {badge(count, atLeast)}
               </a>
             );
           });
         }
         if (group.items.length === 0) return null;
         const count = groupCount(group);
+        const atLeast = groupCountAtLeast(group);
         const open = flyout === group.id;
         const panelId = `${baseId}-${group.id}`;
         return (
@@ -183,7 +185,7 @@ function NavRail({ nav, current }: { nav: readonly StaffNavGroup[]; current: str
             <button
               type="button"
               data-rail-group={group.id}
-              aria-label={name(group.label, count)}
+              aria-label={name(group.label, count, atLeast)}
               title={group.label}
               aria-expanded={open}
               aria-controls={open ? panelId : undefined}
@@ -191,7 +193,7 @@ function NavRail({ nav, current }: { nav: readonly StaffNavGroup[]; current: str
               onClick={() => setFlyout(open ? null : group.id)}
             >
               <Icon name={group.icon} />
-              {badge(count)}
+              {badge(count, atLeast)}
             </button>
             {open ? (
               <div id={panelId} role="group" aria-label={group.label} className={styles.flyout}>
@@ -207,7 +209,7 @@ function NavRail({ nav, current }: { nav: readonly StaffNavGroup[]; current: str
                       className={cx(styles.flyoutItem, cur && styles.flyoutItemCurrent)}
                     >
                       <span>{item.label}</span>
-                      {item.count && item.count > 0 ? <span className={styles.count}>{item.count}</span> : null}
+                      {item.count && item.count > 0 ? <span className={styles.count}>{item.count}{item.countAtLeast ? '+' : ''}</span> : null}
                     </a>
                   );
                 })}

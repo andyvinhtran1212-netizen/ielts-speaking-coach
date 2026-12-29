@@ -144,10 +144,41 @@ const oauth = await signedOut.page.evaluate(() => window.__oauthInput);
 check('signed-out hiển thị Google và OAuth quay về owner /login',
   signedOut.reads.length === 0 && oauth?.provider === 'google' && oauth?.options?.redirectTo === `${BASE}/login`);
 await signedOut.page.setViewportSize({ width: 390, height: 844 });
-check('mobile giữ form trong viewport và ẩn pitch phụ',
-  await signedOut.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth
-    && getComputedStyle(document.querySelector('.lx-pitch')).display === 'none'));
+check('mobile giữ form trong viewport và ẩn liên kết Khoá học trên thanh đầu',
+  await signedOut.page.evaluate(() => {
+    const coursesLink = document.querySelector('header nav a[href="/courses"]');
+    return document.documentElement.scrollWidth <= innerWidth
+      && (!coursesLink || getComputedStyle(coursesLink).display === 'none');
+  }));
+const layout = [];
+for (const width of [1280, 390]) {
+  await signedOut.page.setViewportSize({ width, height: 844 });
+  layout.push(await signedOut.page.evaluate(() => {
+    const box = (element) => element.getBoundingClientRect();
+    const heading = document.querySelector('main h1');
+    const footer = document.querySelector('footer');
+    return {
+      robots: document.querySelector('meta[name="robots"]')?.content ?? '',
+      heading: heading?.textContent,
+      card: Math.round(box(heading.parentElement).width),
+      centred: Math.abs(box(heading.parentElement).left * 2 + box(heading.parentElement).width - document.documentElement.clientWidth) <= 2,
+      footerBelow: Boolean(footer) && box(footer).height > 0 && box(footer).top >= box(heading.parentElement).bottom,
+    };
+  }));
+}
+check('một thẻ đăng nhập hẹp ở giữa, chân trang nằm dưới, trang noindex',
+  layout.every((at, index) => at.robots.includes('noindex') && at.heading === 'Đăng nhập'
+    && at.card === [440, 358][index] && at.centred && at.footerBelow), JSON.stringify(layout));
 await signedOut.context.close();
+
+const still = await fixture({ session: false, profile: {} });
+await still.page.emulateMedia({ reducedMotion: 'reduce' });
+await still.page.goto(`${BASE}/login`, { waitUntil: 'domcontentloaded' });
+const stillGoogle = still.page.getByRole('button', { name: 'Đăng nhập bằng Google' });
+await stillGoogle.waitFor();
+check('giảm chuyển động thì nút Google không có hiệu ứng chuyển',
+  await stillGoogle.evaluate((button) => getComputedStyle(button).transitionProperty === 'none'));
+await still.context.close();
 
 // F06: the redirect carries only a PKCE `?code=`; it leaves the URL and the
 // history entry before the exchange can settle, stall or reject.
@@ -161,7 +192,7 @@ check('callback PKCE được xóa trước khi exchange đang chờ hoàn tất
   delayedUrlBeforeSettle.pathname === '/login' && !delayedUrlBeforeSettle.search
     && JSON.stringify(await delayedCallback.page.evaluate(() => window.__exchangeCodes)) === '["delayed"]');
 await delayedCallback.page.evaluate(() => window.__settleSessions('resolve'));
-await delayedCallback.page.locator('.lx-error').waitFor();
+await delayedCallback.page.getByRole('main').getByRole('alert').first().waitFor();
 check('exchange thất bại không đọc profile', delayedCallback.reads.length === 0);
 await delayedCallback.context.close();
 
@@ -172,7 +203,7 @@ await rejectedCallback.page.waitForFunction(() => location.pathname === '/login'
   && window.__sessionWaiters.length > 0);
 const rejectedUrlBeforeSettle = new URL(rejectedCallback.page.url());
 await rejectedCallback.page.evaluate(() => window.__settleSessions('reject'));
-await rejectedCallback.page.locator('.lx-error').waitFor();
+await rejectedCallback.page.getByRole('main').getByRole('alert').first().waitFor();
 const rejectedUrlAfterSettle = new URL(rejectedCallback.page.url());
 check('callback PKCE vẫn sạch khi exchange reject',
   rejectedUrlBeforeSettle.pathname === '/login'
@@ -185,7 +216,7 @@ await rejectedCallback.context.close();
 // PKCE-only: scrub it and refuse it, even with a stored session present.
 const implicitFragment = await fixture({ session: true, profile: { id: 'user-1', is_active: true, onboarding_completed: true } });
 await implicitFragment.page.goto(`${BASE}/login#access_token=forged&refresh_token=r&expires_in=3600&token_type=bearer`, { waitUntil: 'domcontentloaded' });
-const implicitAlert = implicitFragment.page.locator('.lx-error');
+const implicitAlert = implicitFragment.page.getByRole('main').getByRole('alert').first();
 await implicitAlert.waitFor();
 const implicitMessage = await implicitAlert.textContent();
 const implicitUrl = new URL(implicitFragment.page.url());
@@ -201,7 +232,7 @@ for (const [label, suffix] of [['fragment', '#error=access_denied&error_descript
   ['query PKCE', '?error=access_denied&error_code=bad_oauth_state&error_description=cancelled']]) {
   const denied = await fixture({ session: false, profile: {} });
   await denied.page.goto(`${BASE}/login${suffix}`, { waitUntil: 'domcontentloaded' });
-  await denied.page.locator('.lx-error').waitFor();
+  await denied.page.getByRole('main').getByRole('alert').first().waitFor();
   const deniedUrl = new URL(denied.page.url());
   check(`callback OAuth bị từ chối (${label}) xóa toàn bộ error material khỏi URL`,
     deniedUrl.pathname === '/login' && !deniedUrl.search && !deniedUrl.hash && denied.reads.length === 0
@@ -221,8 +252,8 @@ try {
 } catch (error) {
   const state = await inactive.page.evaluate(() => ({
     url: location.href,
-    busy: document.querySelector('.lx-loading')?.textContent?.trim() || '',
-    error: document.querySelector('.lx-error')?.textContent?.trim() || '',
+    busy: document.querySelector('[role="status"][aria-live="polite"]')?.textContent?.trim() || '',
+    error: document.querySelector('main [role="alert"]')?.textContent?.trim() || '',
   }));
   throw new Error(`Activation dialog did not open: ${JSON.stringify(state)}; js=${inactive.errors.join('|')}`, { cause: error });
 }
@@ -240,7 +271,7 @@ check('modal bắt focus trong mã, Kích hoạt và Đăng xuất', wrappedBack
 // PC-J25: Đăng xuất keeps a ≥44×44px touch target on desktop and mobile.
 const signOutBox = inactive.page.getByRole('button', { name: 'Đăng xuất' });
 // Measure the settled layout, not a frame of the scale-in entry animation.
-await inactive.page.evaluate(() => Promise.all(document.querySelector('.lx-dialog')
+await inactive.page.evaluate(() => Promise.all(document.querySelector('[role="dialog"]')
   .getAnimations().map((animation) => animation.finished)));
 const signOutSizes = [];
 for (const size of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
@@ -251,6 +282,11 @@ for (const size of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) 
 }
 await inactive.page.setViewportSize({ width: 1280, height: 900 });
 check('Đăng xuất có vùng chạm ≥ 44×44px ở 1280 và 390', !signOutSizes.includes('too small'), signOutSizes.join('; '));
+const signOutLook = await signOutBox.evaluate((node) => {
+  const style = getComputedStyle(node);
+  return [style.textDecorationLine, style.backgroundColor, style.backgroundImage, style.borderTopWidth].join(' | ');
+});
+check('Đăng xuất là nút chữ gạch chân, không nền, không viền', signOutLook === 'underline | rgba(0, 0, 0, 0) | none | 0px', signOutLook);
 check('callback PKCE xóa code khỏi URL, exchange một lần và dùng /auth/me để mở modal',
   new URL(inactive.page.url()).pathname === '/login'
     && !new URL(inactive.page.url()).search

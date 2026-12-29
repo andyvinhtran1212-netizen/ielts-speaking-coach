@@ -1015,19 +1015,24 @@ async def startup_event():
     # WRITING_REAPER_ENABLED=false.
     if settings.WRITING_REAPER_ENABLED:
         import asyncio as _asyncio_reaper
-        from services import essay_service
+        from services import essay_service, writing_prompt_analysis
 
         async def _writing_reaper_loop():
             while True:
                 await _asyncio_reaper.sleep(settings.WRITING_REAPER_INTERVAL_SECONDS)
                 try:
                     res = await essay_service.reap_stuck_grading_jobs()
-                    if res.get("read_failed"):
+                    prompt_res = await _asyncio_reaper.to_thread(
+                        writing_prompt_analysis.reap_stuck_prompt_analyses,
+                    )
+                    if res.get("read_failed") or prompt_res.get("read_failed"):
                         background_loops.record_error("writing_reaper", "ReadFailed")
                     else:
                         background_loops.record_ok("writing_reaper")
                     if res.get("requeued") or res.get("failed"):
                         logger.info("[writing-reaper] sweep %s", res)
+                    if prompt_res.get("failed"):
+                        logger.info("[writing-reaper] prompt-analysis sweep %s", prompt_res)
                 except _asyncio_reaper.CancelledError:
                     raise
                 except Exception as exc:
@@ -1196,6 +1201,12 @@ async def startup_event():
             initial_delay_s=settings.ROW_GROWTH_ALERT_STARTUP_DELAY_SECONDS,
             enabled=False,
         )
+
+    # Lesson content kept out of the public repo: copy it from private Storage
+    # to disk in a background thread. Requests never call Storage for it.
+    if settings.PRIVATE_CONTENT_SYNC_ENABLED:
+        from services.private_content import store as _private_content
+        _private_content.start()
 
 
 async def shutdown_event():

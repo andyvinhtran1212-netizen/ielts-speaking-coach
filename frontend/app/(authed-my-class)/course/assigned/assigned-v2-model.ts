@@ -5,6 +5,7 @@
 // derives the hand-in rule from the deadline); this module only validates the
 // payload, sorts inside a group, writes the copy and filters in the browser.
 import { awaitingWriting, normalizeClassAssignment } from '@/lib/my-class-model.mjs';
+import { formatDeadlineDate } from '@/lib/writing-assignment-deadline.mjs';
 
 export type AssignedGroup = 'overdue' | 'todo' | 'awaiting_review' | 'returned';
 export type AssignedAction = 'start' | 'resume' | 'review_submitted' | 'result' | 'self_practice' | 'none';
@@ -24,6 +25,8 @@ export type Repractice = { key: string; code: string | null; title: string };
 export type Assigned = {
   hasClass: boolean;
   items: AssignedItem[];
+  /** The server's number for the card; `null` from an older server or when it is not a count. */
+  totalOpen: number | null;
   repractice: Repractice[];
   stale: boolean;
   degraded: Set<'items' | 'repractice'>;
@@ -106,22 +109,25 @@ export function normalizeAssigned(value: unknown): Assigned | null {
   return {
     hasClass: body.has_class,
     items: body.items.map(item).filter((entry): entry is AssignedItem => entry !== null),
+    totalOpen: Number.isInteger(body.assigned_total_open) && (body.assigned_total_open as number) >= 0
+      ? body.assigned_total_open as number : null,
     repractice,
     stale: body.homework_stale === true,
     degraded,
   };
 }
 
-const VN_DATE_TIME = new Intl.DateTimeFormat('vi-VN', {
-  timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
-});
+/** Item 615: a quiet re-read over the page on screen. A failed re-practice read keeps the courses shown. */
+export function mergeAssigned(shown: Assigned, fresh: Assigned): Assigned {
+  if (!fresh.degraded.has('repractice') || shown.degraded.has('repractice')) return fresh;
+  const degraded = new Set(fresh.degraded);
+  degraded.delete('repractice');
+  return { ...fresh, repractice: shown.repractice, degraded };
+}
 
-/** "20:00, 20/11" in Vietnam time (FR-097), as on the sheet. */
-export function vnDateTime(value: string | null | undefined): string | null {
-  const time = Date.parse(value || '');
-  if (!Number.isFinite(time)) return null;
-  const parts = Object.fromEntries(VN_DATE_TIME.formatToParts(new Date(time)).map((p) => [p.type, p.value]));
-  return `${parts.hour}:${parts.minute}, ${parts.day}/${parts.month}`;
+/** "20:00, 20/11" in Vietnam time (FR-097), with the year when it is not this year; `null` when unreadable. */
+export function vnDateTime(value: string | null | undefined, nowMs?: number): string | null {
+  return formatDeadlineDate(value, nowMs) || null;
 }
 
 export function skillLabel(skill: string): string {
@@ -150,7 +156,7 @@ export function statusCopy(entry: AssignedItem): string {
       if (entry.row.courseAction === 'retry_full') return 'Chưa đạt · làm lại toàn bộ';
       return entry.row.state === 'opened' || entry.row.courseAction === 'continue' ? 'Đang làm' : 'Chưa làm';
     case 'awaiting_review':
-      return 'Chờ giáo viên duyệt';
+      return entry.row.isFlagged ? 'Bị đánh dấu' : 'Chờ giáo viên duyệt';
     default:
       return 'Đã trả kết quả';
   }
@@ -219,9 +225,13 @@ export function closedFoldLabel(closed: readonly AssignedItem[]): string {
   return `Xem ${closed.length} bài không còn nhận${practice ? ' (vẫn tự luyện được)' : ''}`;
 }
 
-/** The number on the "Bài được giao" card: work not handed in that the server still takes. */
-export function openCount(items: readonly AssignedItem[]): number {
-  return items.filter((entry) => entry.group === 'todo' || (entry.group === 'overdue' && entry.accepting)).length;
+/**
+ * The number on the "Bài được giao" card, the same as on /course: the server
+ * leaves out work more than 14 days overdue. Without the server's number, work
+ * not handed in that the server still takes.
+ */
+export function openCount({ items, totalOpen }: Pick<Assigned, 'items' | 'totalOpen'>): number {
+  return totalOpen ?? items.filter((entry) => entry.group === 'todo' || (entry.group === 'overdue' && entry.accepting)).length;
 }
 
 // ── filters (FR-098) ──────────────────────────────────────────────────────────

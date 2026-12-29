@@ -6,12 +6,17 @@
 import { useEffect, useState } from 'react';
 
 import { SessionExpiredDialog } from '@/components/ui/session-expired-dialog';
+import { clearForeignDrafts } from '@/lib/advanced-vocab-local-draft.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { isEnglishExamPath, loginUrlFor, runDraftSavers, SESSION_EXPIRED_EVENT } from '@/lib/session-expired-model.mjs';
 import { clearForeignLocalDrafts } from '@/lib/writing-local-draft.mjs';
 
 function tabStorage(): Storage | null {
   try { return window.sessionStorage; } catch { return null; }
+}
+
+function deviceStorage(): Storage | null {
+  try { return window.localStorage; } catch { return null; }
 }
 
 export function SessionExpiredGate() {
@@ -21,11 +26,15 @@ export function SessionExpiredGate() {
   useEffect(() => {
     if (status === 'signed-in' && user?.id) {
       clearForeignLocalDrafts(tabStorage(), user.id);
+      clearForeignDrafts(deviceStorage(), user.id);
     }
   }, [status, user?.id]);
 
   useEffect(() => {
-    const onSignedOut = () => { clearForeignLocalDrafts(tabStorage(), null); };
+    const onSignedOut = () => {
+      clearForeignLocalDrafts(tabStorage(), null);
+      clearForeignDrafts(deviceStorage(), null);
+    };
     document.addEventListener('av-chrome-signed-out', onSignedOut);
     return () => { document.removeEventListener('av-chrome-signed-out', onSignedOut); };
   }, []);
