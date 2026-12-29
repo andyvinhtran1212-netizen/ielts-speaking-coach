@@ -1,5 +1,7 @@
 # TEST INVARIANT LEDGER — Frontend Migration to Next.js
 
+**Closed to new entries since 2026-12-29.** Add one file per item in [`docs/test-invariants/`](test-invariants/README.md).
+
 **Status:** DRAFT (2026-07-13, requires human review before Gate A)  
 **Historical scope (2026-07-13):** Cataloged 225 frontend test files (214 node:test + 4 Playwright e2e + 7 archived); not a current total.
 **Method:** Section 11.4 (test retirement rule) + sections 7.4/B7 (ledger backbone)  
