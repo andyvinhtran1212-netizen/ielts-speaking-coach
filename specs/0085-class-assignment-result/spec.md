@@ -58,7 +58,9 @@ Giữ nguyên toàn bộ mã FR-120…FR-131 và T025…T030 (không dùng lại
 - **FR-122:** Không tạo bản giao thứ hai cho cùng (lớp, bài): hiện cảnh báo với hai lựa chọn giữ hạn cũ hoặc dời hạn lần giao cũ. Nút Giao đếm đúng số bài tạo mới.
   - *Hiện trạng 30/12:* Đã có chặn trùng API — `backend/routers/admin_class_assignments.py` (staging); nối cảnh báo hai lựa chọn vào `AssignDrawer` (T026).
 - **FR-123:** Hai sổ giao bài ở Nội dung (Writing "Gán bài tập", ngữ pháp "assign") bị bỏ khỏi giao diện.
-  - *Hiện trạng 30/12:* Còn thiếu (T026) — hai sổ giao bài cũ ở Nội dung chưa gỡ khỏi giao diện.
+  - *Hiện trạng 30/12:* Còn thiếu (T026) — đối chiếu thực tế trên `origin/staging`:
+    1. **Writing `"Gán bài tập"`:** còn sống ở `frontend/app/(authed-admin-writing-assignments)/admin/writing/assignments/admin-writing-assignments.tsx:40` (mở từ thẻ `frontend/app/(authed-admin)/(writing)/admin/writing/page.tsx:43` và menu `frontend/public/js/components/aver-admin-chrome.js:496`; API giữ nguyên tại `backend/routers/admin_writing_assignments.py`).
+    2. **Ngữ pháp `"assign"`:** không còn tab `assign` ngữ pháp riêng trong cây admin trên `origin/staging` (`frontend/app/(authed-admin)/(grammar)/` chỉ còn trang hub + báo cáo `admin/grammar-lessons/report.tsx:96`; `admin/vocab/topics` không có tab `assign`). Chỗ duy nhất còn tab `'assign'` là khu giáo viên `frontend/app/(authed-instructor)/instructor/instructor-dashboard.tsx:45,588,632` (và bản cũ `frontend/public/js/instructor-app.js:110`).
 - **FR-124:** Gửi nhắc: chỉ người chưa nộp và đã qua hạn (không tính người chưa có tài khoản); mỗi bài mỗi người tối đa một lần một ngày; gửi xong dòng ghi "Đã nhắc HH:MM".
   - *Hiện trạng 30/12:* Còn thiếu (delta T027) — chưa có `class_assignment_reminders`; luồng gửi thông báo của mục `1346` (`notification_broadcasts`, migration `470`) đang được viết trên nhánh, chưa ở staging, chờ chốt xin số migration hay dùng lại `1346`.
 - **FR-125:** Trang "Kết quả một bài giao" là một trang cuộn 5 khối: (1) Ai đã nộp; (2) Lớp làm thế nào; (3) Lớp vướng ở đâu; (4) Ai cần chú ý; (5) Nên chữa ở buổi tới. Thay ba tab cũ.
