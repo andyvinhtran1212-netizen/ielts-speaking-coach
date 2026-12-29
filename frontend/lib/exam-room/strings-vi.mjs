@@ -23,7 +23,7 @@ export const EXAM_ROOM_STRINGS_VI = Object.freeze({
   selfPacedNotice: 'Đã bắt đầu thì các phần chạy liền nhau, không dừng giữa các phần.',
 
   timeRemaining: 'Còn lại',
-  fiveLeft: 'Còn 5 phút',
+  fiveLeft: 'Còn dưới 5 phút',
   timeUp: 'Hết giờ',
 
   saving: 'Đang lưu…',

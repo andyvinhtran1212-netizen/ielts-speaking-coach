@@ -1,3 +1,4 @@
+import { foldVietnamese } from './vi-fold.mjs';
 import { matchesPromptCourse, promptCourseFilter } from './writing-prompt-courses.mjs';
 
 const TASK_TYPES = new Set(['task1_academic', 'task1_general', 'task2']);
@@ -170,8 +171,8 @@ export function promptMatches(row, filters) {
   if (!matchesPromptCourse(row.tags, filters?.course)) return false;
   if (filters?.visibility === 'student' && row.examOnly) return false;
   if (filters?.visibility === 'exam' && !row.examOnly) return false;
-  const q = stringOf(filters?.q).trim().toLocaleLowerCase('vi');
-  return !q || `${row.title} ${row.promptText} ${row.tags.join(' ')}`.toLocaleLowerCase('vi').includes(q);
+  const q = foldVietnamese(filters?.q);
+  return !q || foldVietnamese(`${row.title} ${row.promptText} ${row.tags.join(' ')}`).includes(q);
 }
 
 export function promptAnalysisState(row) {

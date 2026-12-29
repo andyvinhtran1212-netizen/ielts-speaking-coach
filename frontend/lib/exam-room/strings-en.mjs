@@ -30,7 +30,7 @@ export const EXAM_ROOM_STRINGS_EN = Object.freeze({
 
   // Timer (FR-018)
   timeRemaining: 'Time remaining',
-  fiveLeft: '5 minutes left',
+  fiveLeft: 'Under 5 minutes',
   timeUp: 'Time is up',
 
   // Save status (FR-013)
