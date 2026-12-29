@@ -4,8 +4,9 @@
 
 - Spec `REWRITE-0090` được Andy phê duyệt (`draft -> approved`) trước khi mở PR cài đặt `G12-B02`.
 - Cờ `WRITING_REWRITE_ENABLED` mặc định `false` ở mọi môi trường (local, staging, production).
-- Migration `482_writing_paragraph_rewrites.sql` (block `G12`, đăng ký ở `backend/migrations/register.tsv`) kèm cập nhật `backend/services/account_data_inventory.py` phải đạt kiểm tra PG16 và RLS trước khi áp trên staging.
-- Ngân sách AI (`ai_budget`) và logger (`ai_usage_logger`) hoạt động, `WRITING_FLASH_MODEL` trỏ tới mô hình flash hợp lệ (`gemini-3.8-flash`).
+- Migration `482_writing_paragraph_rewrites.sql` (block `G12`, hiện chưa đăng ký trong `register.tsv` — **`"xin số"`** trước khi tạo file SQL) kèm cập nhật `backend/services/account_data_inventory.py` phải đạt kiểm tra PG16 và RLS trước khi áp trên staging.
+- Ngân sách AI (`0033` đang tắt, `1098` chưa vào `staging`) **không** được coi là lớp chắn duy nhất: các trần `3/đoạn`, `5/ngày` hoàn tất và `5/đoạn`, `8/ngày` lượt tính phí phải tự đứng được.
+- Lượt gọi đi qua `services/ai_router.py` (`ANTHROPIC_MODEL_FAST` = `claude-haiku-5-5` đề xuất làm chính, `WRITING_FLASH_MODEL` = `gemini-3.8-flash` dự phòng; trần `$0,03/lượt` chặn trên TỔNG cả lượt dự phòng).
 
 ## Staging
 

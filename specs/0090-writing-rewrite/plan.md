@@ -113,6 +113,38 @@
 
 ## Verification strategy
 
+### Bảng chi phí chi tiết (ngày xem `2026-12-30`, nguồn `backend/services/ai_pricing.py`)
+
+- **`ANTHROPIC_MODEL_FAST` = `claude-haiku-5-5`** (`https://platform.claude.com/docs/en/models/haiku-5-5/overview`): `$0,10` input / `$0,50` output mỗi 1M token.
+- **`WRITING_FLASH_MODEL` = `gemini-3.8-flash`** (`https://ai.google.dev/gemini-api/docs/pricing`): `$0,75/$3,75` tới `2026-12-31`; **`$1,50/$7,50` từ `2027-01-01`**.
+- **Trần `$0,03/lượt` tính trên TỔNG cả lượt chính + dự phòng** (hỏng ở nhà đầu rồi gọi nhà thứ hai = trả hai lần).
+
+| Cỡ đoạn (token ước: input / output) | `claude-haiku-5-5` | `gemini-3.8-flash` (2026) | `gemini-3.8-flash` (từ `2027-01-01`) | Tổng xấu nhất (`haiku` + `gemini 2027`) |
+| --- | ---: | ---: | ---: | ---: |
+| Ngắn ~60 từ (`1.200 / 400`) | `$0,000320` | `$0,002400` | `$0,004800` | `$0,005120` |
+| Vừa ~100 từ (`1.600 / 600`) | `$0,000460` | `$0,003450` | `$0,006900` | `$0,007360` |
+| Dài ~140 từ (`2.200 / 800`) | `$0,000620` | `$0,004650` | `$0,009300` | `$0,009920` |
+
+**Ước chi phí tháng so với nền `~$175/tháng`** (số học viên thật: **`chưa có số`** — minh hoạ ở `N = 50` và `3N = 150`, đoạn vừa; xanh `<= 30%`, vàng `> 30%..100%`, đỏ `> 100%`):
+
+| Kịch bản | Quy mô | `haiku-5-5` (% nền `$175`) | `gemini-3.8-flash` 2027 (% nền `$175`) | Tổng xấu nhất `haiku + gemini` (% nền `$175`) |
+| --- | --- | ---: | ---: | ---: |
+| Ước thường (`20 ngày × 2 = 40 lượt/HS/tháng`) | `N = 50` | `$0,92` (`0,5%` · xanh) | `$13,80` (`7,9%` · xanh) | `$14,72` (`8,4%` · xanh) |
+| Ước thường (`40 lượt/HS/tháng`) | `3N = 150` | `$2,76` (`1,6%` · xanh) | `$41,40` (`23,7%` · xanh) | `$44,16` (`25,2%` · xanh) |
+| Kịch trần hoàn tất (`30 ngày × 5 = 150 lượt/HS/tháng`) | `N = 50` | `$3,45` (`2,0%` · xanh) | `$51,75` (`29,6%` · xanh) | `$55,20` (`31,5%` · vàng) |
+| Kịch trần hoàn tất (`150 lượt/HS/tháng`) | `3N = 150` | `$10,35` (`5,9%` · xanh) | `$155,25` (`88,7%` · vàng) | `$165,60` (`94,6%` · vàng) |
+| Kịch trần billable (`30 ngày × 8 = 240 lượt/HS/tháng`) | `N = 50` | `$5,52` (`3,2%` · xanh) | `$82,80` (`47,3%` · vàng) | `$88,32` (`50,5%` · vàng) |
+| Kịch trần billable (`240 lượt/HS/tháng`) | `3N = 150` | `$16,56` (`9,5%` · xanh) | `$248,40` (`141,9%` · đỏ) | `$264,96` (`151,4%` · đỏ) |
+
+**Tỉ trọng của tài khoản dùng nhiều nhất** (`1` tài khoản chạm trần `240` lượt/tháng, phần còn lại `40` lượt/tháng; `> 25%` = **đỏ**):
+- `N = 5`: `240 / 400` = **`60,0%` (đỏ)**
+- `N = 10`: `240 / 600` = **`40,0%` (đỏ)**
+- `N = 50`: `240 / 2.200` = **`10,9%` (xanh)**
+
+**Chi phí lượt thử trước khi bật (10 đoạn tự viết dài ~140 từ):** `haiku-5-5` = **`$0,00620`**; xấu nhất 2 nhà = **`$0,09920`**.
+
+> **Lưu ý:** Trần ngân sách `0033` đang tắt và `1098` chưa vào `staging`, nên không dựa vào đó để giữ chi phí. Migration `482` ghi **`"xin số"`**. Mọi lượt gọi phải đi qua `services/ai_router.py` và ghi `ai_usage_logger`.
+
 - **Unit & deterministic contract tests (`G12-B02`):**
   - kiểm chứng chia đoạn, gắn nhận xét & rơi về `"nhận xét chung"`, hạ nhãn `đã xử lý -> còn` khi câu trích không có trong `rewrite_text`, bắt trùng >= 8 từ liên tiếp với cả `improvedEssay` và `sentenceRewrites`, chặn > 140 từ, không trừ credit;
   - **kiểm tra cổng dự toán `$0.03/lượt` trước khi gọi AI (`FR-010`):** cả hai nhánh (a) thiếu/lỗi dự toán (`estimate_or_none -> None`) và (b) dự toán cận trên toàn bộ đầu vào + `max_output_tokens`/`thinking_tokens` nhân số lần thử vượt `0.03` USD đều bị từ chối với **`0` provider calls**;

@@ -127,6 +127,21 @@ Học viên đọc xong phiếu kết quả Writing hiện có (`GET /api/writin
 - **Toàn bộ kiểm thử tự động (dùng AI giả lập + DB migration `482`):** xác nhận `0` AI call khi chạm trần vĩnh viễn `3/đoạn` hoặc trần ngày `5/ngày` (và phân biệt đúng hai thông báo + trạng thái chạm cả hai trần), tối đa `1` AI call khi gửi **hai đoạn khác nhau song song** lúc còn `1/5` suất ngày, `0` AI call ở cả hai nhánh thiếu dự toán hoặc dự toán cận trên `> $0.03`, timeout/lease hết hạn đến muộn chuyển `timed_out` với `0` bản ghi thứ 6 và `0` auto-retry, hạ nhãn `đã xử lý -> còn` khi trích dẫn không tồn tại, và bắt trúng trùng 8 từ với cả `improvedEssay` và `sentenceRewrites`.
 - Trên staging với 10 bài thật có nhận xét giáo viên: chi phí thực đo trong `ai_usage_logger` nằm dưới `$0.03`/lượt và nghiệm thu sống (`D-021`) đạt cả `1280px` và `390px` ở light/dark.
 
+## Tóm tắt rà soát 30/12/2026 (`Mục: 1352 · D-1798`)
+
+- **Model & chi phí (`ai_pricing.py`, ngày xem `2026-12-30`):**
+  - `ANTHROPIC_MODEL_FAST` = `claude-haiku-5-5` (`$0,10` input / `$0,50` output mỗi 1M token; `https://platform.claude.com/docs/en/models/haiku-5-5/overview`).
+  - `WRITING_FLASH_MODEL` = `gemini-3.8-flash` (`$0,75/$3,75` tới `2026-12-31`; **`$1,50/$7,50` từ `2027-01-01`**; `https://ai.google.dev/gemini-api/docs/pricing`).
+  - **Không dựa vào trần ngân sách `0033` (đang tắt) hay `1098` (chưa vào `staging`).** Các trần `3/đoạn`, `5/ngày` hoàn tất và `5/đoạn`, `8/ngày` lượt có thể tính phí phải tự đứng được.
+  - Mọi lượt gọi đi qua `services/ai_router.py`, ghi `ai_usage_logger`, đặt chỗ ngân sách khi bật; lỗi không trừ lượt và giữ nguyên bài học viên.
+  - **Tách bạch với `"Viết lại bài này"` (`WRITINGSELF-0106`):** `"Viết lại bài này"` mở lại trình soạn viết cả bài mới (dùng hạn mức 3 bài tự luyện/ngày); `"Viết lại đoạn này"` chỉ sửa từng đoạn tại chỗ tối đa `140` từ, đối chiếu 3 nhãn, không chấm band, không trừ credit.
+- **Migration `482`:** chưa có dòng trong `register.tsv` -> ghi **`"xin số"`**, không tự chiếm số.
+- **Câu hỏi cần anh Andy quyết (mỗi câu kèm đề xuất + lý do):**
+  1. **Chọn `claude-haiku-5-5` làm model chính và `gemini-3.8-flash` làm dự phòng?** *Đề xuất:* Có. *Lý do:* Rẻ hơn 15× từ `2027-01-01` và giữ tổng 2 nhà cung cấp `< $0,01/lượt` (dưới trần `$0,03`).
+  2. **Đổi cổng thử đầu `FR-013` sang 10 đoạn tự viết trước (thay vì 10 bài thật của học viên)?** *Đề xuất:* Dùng đoạn tự viết trước. *Lý do:* 0 PII học viên, kiểm soát đủ ca khó (quote giả, trùng 8 từ), chi phí chỉ `$0,0062–$0,0992`.
+  3. **Duyệt trần `billable_attempts` (`5/đoạn`, `8/ngày`) để tự đứng không phụ thuộc `0033`?** *Đề xuất:* Duyệt. *Lý do:* Chặn vòng lặp retry tốn tiền kể cả khi `0033` chưa bật.
+  4. **Xin số migration cho bảng lưu lịch sử (tạm ghi `"xin số"`, không tự lấy `482`)?** *Đề xuất:* Cấp số sau khi duyệt spec. *Lý do:* Tránh trùng số trong dải `G12`.
+
 ## Open questions
 
 - Andy duyệt phạm vi spec `REWRITE-0090` (`draft -> approved`) trước khi bắt đầu `G12-B02` (mở migration `482` và dịch vụ backend).

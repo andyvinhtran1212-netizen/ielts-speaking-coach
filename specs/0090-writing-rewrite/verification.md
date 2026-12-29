@@ -16,7 +16,7 @@
 | FR-010 | Đợi cài đặt `G12-B02` (test nhánh thiếu dự toán `None` và nhánh dự toán cận trên `> $0.03` đều trả `0` AI calls trước `ai_budget`, dùng `WRITING_FLASH_MODEL` & `ai_usage_logger`) | PENDING |
 | FR-011 | Đợi cài đặt `G12-B02` (test migration `482` trên PG16, RLS & `test_account_data_inventory.py`, reload giữ lịch sử) | PENDING |
 | FR-012 | Đợi cài đặt `G12-B03`/`G12-B06` (test IDOR học viên + `resolve_staff_scope` xem chỉ đọc giáo viên/staff) | PENDING |
-| FR-013 | Đợi nghiệm thu `G12-B06` (đánh giá 10 bài thật có nhận xét giáo viên trên staging + chi phí `< $0.03`) | PENDING |
+| FR-013 | Đợi nghiệm thu `G12-B06` (chờ anh Andy quyết: dùng 10 đoạn tự viết trước — chi phí `$0,0062–$0,0992` — hay 10 bài viết thật có nhận xét giáo viên; tổng chi phí cả dự phòng `< $0,03/lượt`) | PENDING |
 
 ## Contract evidence
 
