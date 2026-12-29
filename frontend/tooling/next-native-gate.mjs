@@ -18,6 +18,7 @@ export const NOT_IN_CI = {
   'verify-grammar-article-loading-flow.mjs': 'needs an API that is unavailable or slow on purpose',
   'verify-listening-programme-guided-flow.mjs': 'manual evidence run, never wired into CI',
   'verify-mock-ui-remediation-flow.mjs': 'manual evidence run, never wired into CI',
+  'verify-v2-page-load.mjs': 'measuring tool: times old and new page loads, its numbers are not a gate',
 };
 
 // Checks without a verify-*.mjs file. Their steps add these names to the list.
