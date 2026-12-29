@@ -13,10 +13,10 @@
 | FR-007 | Đợi cài đặt `G12-B02` (test deterministic quote verification hạ `đã xử lý -> còn` khi trích dẫn giả) | PENDING |
 | FR-008 | Đợi cài đặt `G12-B02` (test n-gram 8 từ trùng `improvedEssay` & `sentenceRewrites` gắn `"trùng bản sửa"`) | PENDING |
 | FR-009 | Đợi cài đặt `G12-B02`/`G12-B05` (test PG16 gửi 2 đoạn song song khi còn `1/5` suất ngày, lease hết hạn/đến muộn `fencing_token` không ghi lần thứ 6 & không auto-retry, tách thông báo `3/3` đoạn vĩnh viễn vs `5/5` ngày `00:00` vs chạm cả hai, nhả suất lỗi & chạm trần `billable_attempts` `0` AI call) | PENDING |
-| FR-010 | Đợi cài đặt `G12-B02` (test nhánh thiếu dự toán `None` và nhánh dự toán cận trên `> $0.03` đều trả `0` AI calls trước `ai_budget`, dùng `WRITING_FLASH_MODEL` & `ai_usage_logger`) | PENDING |
-| FR-011 | Đợi cài đặt `G12-B02` (test migration `482` trên PG16, RLS & `test_account_data_inventory.py`, reload giữ lịch sử) | PENDING |
+| FR-010 | Đợi cài đặt `G12-B02` (test nhánh thiếu dự toán `None` và tổng cận trên hai nhà `> $0,03` đều trả `0` AI calls; đi qua `ai_router` hạng `fast` + `claude_compat.json_request_kwargs` + `ai_usage_logger`, chỉ fallback lỗi rõ không sau timeout) | PENDING |
+| FR-011 | Đợi cài đặt `G12-B02` (test migration `"xin số"` trên PG16, RLS & `test_account_data_inventory.py`, reload giữ lịch sử) | PENDING |
 | FR-012 | Đợi cài đặt `G12-B03`/`G12-B06` (test IDOR học viên + `resolve_staff_scope` xem chỉ đọc giáo viên/staff) | PENDING |
-| FR-013 | Đợi nghiệm thu `G12-B06` (chờ anh Andy quyết: dùng 10 đoạn tự viết trước — chi phí `$0,0062–$0,0992` — hay 10 bài viết thật có nhận xét giáo viên; tổng chi phí cả dự phòng `< $0,03/lượt`) | PENDING |
+| FR-013 | Đợi nghiệm thu `G12-B06` (chờ anh Andy quyết: dùng **10 đoạn tự viết** `3+3+2+2` trước — `$0,0062–$0,1442` — hay 10 bài thật; ngưỡng đạt: `0` `đã xử lý` bịa quote, `2/2` trùng 8 từ, `0` band, `< $0,03/lượt` cả dự phòng) | PENDING |
 
 ## Contract evidence
 
