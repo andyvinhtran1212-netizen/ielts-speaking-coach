@@ -1,8 +1,8 @@
-Subject: {product_title} đã mở · đơn đăng ký {order_code}
+Subject: {subject}
 
 {greeting}
 
-Chúng tôi đã nhận đủ học phí cho đơn đăng ký {order_code}. {product_title} đã mở trên tài khoản của bạn.
+{opening_line}
 
 Học được tới: hết ngày {expires_on}
 Lượt chấm AI: {credits_line}

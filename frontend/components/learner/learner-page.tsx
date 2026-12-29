@@ -60,7 +60,7 @@ export function RetryNotice({ title, onRetry, children }: { title: string; onRet
       kind="error"
       title={title}
       live="status"
-      action={<Button variant="secondary" size="sm" onClick={onRetry}>Thử lại</Button>}
+      action={<Button variant="secondary" onClick={onRetry}>Thử lại</Button>}
     >
       {children}
     </Notice>

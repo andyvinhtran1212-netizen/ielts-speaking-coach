@@ -1,18 +1,12 @@
 import type { ReactNode } from 'react';
 
+import { av2FontClass } from '@/styles/av2/fonts';
+
 // ADMINGROUP-0077: the admin shell and base sheets come from (authed-admin)/layout.tsx.
-// admin-classes-next.css carries the shared dialog and form styles (acd-*);
-// admin-credits-next.css the page shell and table (cr-*); admin-courses-next.css
-// the pinned first column and the edit form.
+// Mục 675 · D-799: the two course pages carry their own v2 CSS module; the font
+// variables are set here (Server Component) so they also work with ADMIN_FRAME_V2 off.
 export default function AdminCoursesLayout({ children }: { children: ReactNode }) {
-  return (
-    <>
-      <link rel="stylesheet" href="/css/admin-classes-next.css" />
-      <link rel="stylesheet" href="/css/admin-credits-next.css" />
-      <link rel="stylesheet" href="/css/admin-courses-next.css" />
-      {children}
-    </>
-  );
+  return <div className={av2FontClass}>{children}</div>;
 }
 
 // Per-request render for the CSP nonce (PC-J38); see components/authed-shell.tsx.

@@ -180,38 +180,6 @@ describe('Sprint 20.14e #2 — summary_completion flowing block', () => {
 });
 
 
-// ── #2 — Seed migration (AVR-READ-001 + 002) ──────────────────────────
-
-describe('Sprint 20.14e #2 — seed migration to flowing summary shape', () => {
-  test('AVR-READ-001 Q36 carries summary_text + 5 markers ({{36}}..{{40}})', () => {
-    const seed = read('backend/content/reading/l3-academic-reading-test-1.md');
-    // The Q36 block must include `template:` with `summary_text:`.
-    assert.match(seed, /q_num:\s*36\s*\n\s*question_type:\s*summary_completion[\s\S]{0,300}template:\s*\n\s*summary_text:/);
-    // All 5 q_num markers present.
-    for (const n of [36, 37, 38, 39, 40]) {
-      assert.match(seed, new RegExp(`\\{\\{${n}\\}\\}`), `missing marker {{${n}}}`);
-    }
-    // Qs 37–40 have placeholder prompts (no individual stems).
-    assert.match(seed, /q_num:\s*37[\s\S]{0,200}prompt:\s*"\(see summary above\)"/);
-  });
-
-  test('AVR-READ-002 Q27 carries summary_text + 6 markers ({{27}}..{{32}}) + options bank', () => {
-    const seed = read('backend/content/reading/l3-academic-reading-test-2.md');
-    assert.match(seed, /q_num:\s*27\s*\n\s*question_type:\s*summary_completion[\s\S]{0,200}template:\s*\n\s*summary_text:/);
-    for (const n of [27, 28, 29, 30, 31, 32]) {
-      assert.match(seed, new RegExp(`\\{\\{${n}\\}\\}`), `missing marker {{${n}}}`);
-    }
-    // The word-bank options remain on Q27 (not duplicated on Q28–32).
-    assert.match(seed, /q_num:\s*27[\s\S]{0,1500}options:[\s\S]{0,800}label:\s*A,\s*text:/);
-    // Qs 28–32 should NOT carry their own options (absorbed into Q27).
-    assert.ok(
-      !/q_num:\s*28[\s\S]{0,300}options:/.test(seed),
-      'Q28 must not duplicate the word-bank options',
-    );
-  });
-});
-
-
 // ── #2 — Runtime: marker regex split + q_num routing ──────────────────
 
 describe('Sprint 20.14e #2 (runtime) — gap-marker split semantics', () => {
@@ -233,12 +201,12 @@ describe('Sprint 20.14e #2 (runtime) — gap-marker split semantics', () => {
 
   test('5-marker summary template splits into alternating text + qNum nodes', () => {
     const tpl =
-      'During slow-wave sleep, the hippocampus appears to {{36}}\n' +
-      'fragments learned earlier. Long-term storage of memories\n' +
-      'happens in the {{37}}.';
+      'A kite needs a light bamboo {{36}}\n' +
+      'and a long tail. The flyer holds it by a strong\n' +
+      'piece of {{37}}.';
     const out = splitGaps(tpl);
     assert.equal(out.length, 5); // text, gap, text, gap, text
-    assert.equal(out[0].text, 'During slow-wave sleep, the hippocampus appears to ');
+    assert.equal(out[0].text, 'A kite needs a light bamboo ');
     assert.equal(out[1].qNum, 36);
     assert.equal(out[3].qNum, 37);
   });

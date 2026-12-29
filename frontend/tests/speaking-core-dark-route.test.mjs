@@ -56,7 +56,10 @@ describe('/practice/session stable Next implementation route', () => {
     }
     const legacyIds = new Set([...LEGACY.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]));
     const nativeIds = new Set([...SHELL.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]));
-    const nativeOnlyIds = new Set(['completion-rejected-list', 'completion-rerecord-btn']);
+    const nativeOnlyIds = new Set([
+      'btn-followup', 'followup-error', 'btn-skip-followup',
+      'completion-rejected-list', 'completion-rerecord-btn',
+    ]);
     legacyIds.delete('');
     for (const id of nativeOnlyIds) {
       assert.ok(nativeIds.has(id), `expected native-only id ${id}`);
@@ -74,7 +77,10 @@ describe('/practice/session stable Next implementation route', () => {
       'sheetListen', 'sheetToggleRecording', 'sheetRetrySubmission',
       'sheetReview', 'submitSheet',
     ]);
-    const nativeOnlyActions = new Set([...nativeSheetActions, 'trackGrammarResource', 'retryResumeCompletion', 'reRecordRejectedAnswer']);
+    const nativeOnlyActions = new Set([
+      ...nativeSheetActions, 'trackGrammarResource', 'retryResumeCompletion',
+      'retryNextPart', 'reRecordRejectedAnswer', 'requestFollowup', 'skipFollowup',
+    ]);
     assert.deepEqual(nativeActions.filter((action) => !nativeOnlyActions.has(action)), legacyActions);
     assert.deepEqual(nativeActions.filter((action) => nativeSheetActions.has(action)), [
       'sheetListen', 'sheetToggleRecording', 'sheetRetrySubmission',

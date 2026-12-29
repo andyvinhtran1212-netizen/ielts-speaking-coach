@@ -45,6 +45,7 @@ function normalizeD1Row(value) {
     lastUsedAt: value.last_used_at ?? '',
     createdAt: value.created_at,
     headword: value.headword ?? '',
+    headwordLookupFailed: value.headword_lookup_failed === true,
   };
 }
 

@@ -6,12 +6,14 @@ It stores the per-question subtopic label for Full Test Part 1
 (3 subtopics × 3 questions = 9 per full-test session).
 """
 
+import asyncio
 import logging
 from typing import Literal, Union
 
 from fastapi import APIRouter, HTTPException, Header
 from pydantic import BaseModel, Field
 
+from config import settings
 from database import supabase_admin
 from services.active_player_lifecycle import (
     ACTIVE_PLAYER_EXPIRED_DETAIL,
@@ -19,6 +21,7 @@ from services.active_player_lifecycle import (
     require_resume_active,
 )
 from services.question_visibility import redact_questions, should_reveal
+from services import speaking_followup
 
 logger = logging.getLogger(__name__)
 from routers.auth import get_supabase_user
@@ -254,7 +257,7 @@ async def generate_questions(
 
     # Fetch + ownership check
     try:
-        s_result = (
+        s_result = await asyncio.to_thread(
             supabase_admin.table("sessions")
             .select(
                 "id, part, topic, mode, status, class_assignment_item_id, "
@@ -263,7 +266,7 @@ async def generate_questions(
             .eq("id", session_id)
             .eq("user_id", user_id)
             .limit(1)
-            .execute()
+            .execute
         )
     except Exception as e:
         logger.error("[questions] generate session lookup failed session=%s: %s", session_id, e, exc_info=True)
@@ -278,7 +281,7 @@ async def generate_questions(
     # route below; an expired Legacy client must not use this POST to keep an
     # old player alive or create rows after the canonical hard deadline.
     require_resume_active(session)
-    require_speaking_entitlement(user_id, session)
+    await asyncio.to_thread(require_speaking_entitlement, user_id, session)
     part: int  = session["part"]
     topic: str = session["topic"]
     mode: str  = session.get("mode", "practice")
@@ -286,12 +289,12 @@ async def generate_questions(
 
     # Return existing questions if already generated
     try:
-        existing = (
+        existing = await asyncio.to_thread(
             supabase_admin.table("questions")
             .select("*")
             .eq("session_id", session_id)
             .order("order_num")
-            .execute()
+            .execute
         )
     except Exception as e:
         logger.error("[questions] existing questions lookup failed session=%s: %s", session_id, e, exc_info=True)
@@ -305,7 +308,7 @@ async def generate_questions(
         # Với bài tập lớp, còn phải XÁC NHẬN đây đúng là bộ đề đã chốt: "phiên đã
         # có câu" không đồng nghĩa "câu ấy do chúng ta đặt vào". Chèn câu bằng
         # đường khác rồi gọi /generate là cách biến đường này thành cửa sau.
-        _assert_pinned_set_intact(session, existing.data)
+        await asyncio.to_thread(_assert_pinned_set_intact, session, existing.data)
         return redact_questions(existing.data)
 
     # ── Bài tập lớp: dùng ĐÚNG những câu đã chốt lúc giao ──────────────────────
@@ -314,16 +317,16 @@ async def generate_questions(
     # câu (`content_config.question_ids`), nên hai học viên cùng một bài giao
     # nhận đúng một bộ câu, và giáo viên biết chính xác mình đã giao cái gì —
     # điều mà phép sinh-lúc-mở không bao giờ trả lời được.
-    pinned = _load_pinned_class_questions(session_id, session)
+    pinned = await asyncio.to_thread(_load_pinned_class_questions, session_id, session)
     if pinned:
         try:
-            result = supabase_admin.table("questions").insert(pinned).execute()
+            result = await asyncio.to_thread(supabase_admin.table("questions").insert(pinned).execute)
             return redact_questions(sorted(result.data, key=lambda q: q["order_num"]))
         except Exception as e:
             if is_active_player_expired_error(e):
                 raise HTTPException(410, ACTIVE_PLAYER_EXPIRED_DETAIL) from e
             if _is_unique_violation(e):
-                winner = _load_existing_questions(session_id)
+                winner = await asyncio.to_thread(_load_existing_questions, session_id)
                 if winner:
                     return redact_questions(sorted(winner, key=lambda q: q["order_num"]))
             # KHÔNG rơi sang Gemini: bài tập lớp phải là ĐÚNG đề được giao. Sinh
@@ -336,10 +339,10 @@ async def generate_questions(
     # If the topic exists in the admin-managed library and has pre-generated
     # questions, use those instead of calling Gemini.
     if not is_full_test and part in (1, 2, 3):
-        library_rows = _load_from_library(topic, part, session_id, is_full_test, mode)
+        library_rows = await asyncio.to_thread(_load_from_library, topic, part, session_id, is_full_test, mode)
         if library_rows:
             try:
-                result = supabase_admin.table("questions").insert(library_rows).execute()
+                result = await asyncio.to_thread(supabase_admin.table("questions").insert(library_rows).execute)
                 return redact_questions(sorted(result.data, key=lambda q: q["order_num"]))
             except Exception as e:
                 if is_active_player_expired_error(e):
@@ -347,7 +350,7 @@ async def generate_questions(
                 # L6: a concurrent generate already inserted this session's set —
                 # return the winner's rows instead of double-inserting via Gemini.
                 if _is_unique_violation(e):
-                    winner = _load_existing_questions(session_id)
+                    winner = await asyncio.to_thread(_load_existing_questions, session_id)
                     if winner:
                         logger.info("[questions] library insert lost race session=%s — returning existing set", session_id)
                         return redact_questions(sorted(winner, key=lambda q: q["order_num"]))
@@ -454,14 +457,14 @@ async def generate_questions(
 
     # ── Persist to DB (always — fallbacks also need real IDs for grading) ──────
     try:
-        result = supabase_admin.table("questions").insert(rows).execute()
+        result = await asyncio.to_thread(supabase_admin.table("questions").insert(rows).execute)
     except Exception as e:
         if is_active_player_expired_error(e):
             raise HTTPException(410, ACTIVE_PLAYER_EXPIRED_DETAIL) from e
         # L6: lost a concurrent generate race — return the winner's set rather
         # than a 500 (the unique index on session_id,part,order_num rejected us).
         if _is_unique_violation(e):
-            winner = _load_existing_questions(session_id)
+            winner = await asyncio.to_thread(_load_existing_questions, session_id)
             if winner:
                 logger.info("[questions] generate insert lost race session=%s — returning existing set", session_id)
                 return redact_questions(sorted(winner, key=lambda q: q["order_num"]))
@@ -525,7 +528,7 @@ async def save_custom_questions(
     user_id = auth_user["id"]
 
     try:
-        s_result = (
+        s_result = await asyncio.to_thread(
             supabase_admin.table("sessions")
             .select(
                 "id, part, mode, status, class_assignment_item_id, resume_expires_at"
@@ -533,7 +536,7 @@ async def save_custom_questions(
             .eq("id", session_id)
             .eq("user_id", user_id)
             .limit(1)
-            .execute()
+            .execute
         )
     except Exception as e:
         logger.error("[questions] custom session lookup failed session=%s: %s", session_id, e, exc_info=True)
@@ -543,7 +546,7 @@ async def save_custom_questions(
         raise HTTPException(status_code=404, detail="Session không tồn tại")
 
     require_resume_active(s_result.data[0])
-    require_speaking_entitlement(user_id, s_result.data[0])
+    await asyncio.to_thread(require_speaking_entitlement, user_id, s_result.data[0])
 
     # BÀI TẬP LỚP KHÔNG ĐƯỢC TỰ NHẬP CÂU. Endpoint này cho phép chủ phiên chèn
     # câu hỏi bất kỳ; với một phiên đã gắn bài tập lớp, học viên có thể thay đề
@@ -606,13 +609,13 @@ async def save_custom_questions(
         raise HTTPException(status_code=422, detail="Cần ít nhất 1 câu hỏi hợp lệ")
 
     try:
-        result = supabase_admin.table("questions").insert(rows).execute()
+        result = await asyncio.to_thread(supabase_admin.table("questions").insert(rows).execute)
     except Exception as e:
         if is_active_player_expired_error(e):
             raise HTTPException(410, ACTIVE_PLAYER_EXPIRED_DETAIL) from e
         # L6: concurrent insert already populated this session — return that set.
         if _is_unique_violation(e):
-            winner = _load_existing_questions(session_id)
+            winner = await asyncio.to_thread(_load_existing_questions, session_id)
             if winner:
                 logger.info("[questions] custom insert lost race session=%s — returning existing set", session_id)
                 return redact_questions(sorted(winner, key=lambda q: q["order_num"]))
@@ -657,7 +660,7 @@ async def generate_cuecard_endpoint(
     auth_user = await get_supabase_user(authorization)
     user_id = auth_user["id"]
 
-    require_speaking_entitlement(user_id, None)
+    await asyncio.to_thread(require_speaking_entitlement, user_id, None)
 
     trigger = body.trigger.strip()
     if not trigger:
@@ -724,13 +727,13 @@ async def list_questions(
 
     # Verify ownership
     try:
-        s_result = (
+        s_result = await asyncio.to_thread(
             supabase_admin.table("sessions")
             .select("id, status")
             .eq("id", session_id)
             .eq("user_id", user_id)
             .limit(1)
-            .execute()
+            .execute
         )
     except Exception as e:
         logger.error("[questions] list session lookup failed session=%s: %s", session_id, e, exc_info=True)
@@ -740,12 +743,12 @@ async def list_questions(
         raise HTTPException(status_code=404, detail="Session không tồn tại")
 
     try:
-        result = (
+        result = await asyncio.to_thread(
             supabase_admin.table("questions")
             .select("*")
             .eq("session_id", session_id)
             .order("order_num")
-            .execute()
+            .execute
         )
     except Exception as e:
         logger.error("[questions] list questions lookup failed session=%s: %s", session_id, e, exc_info=True)
@@ -903,3 +906,161 @@ def _load_pinned_class_questions(session_id: str, session: dict) -> list[dict]:
             "listen_only":         listen_only,
         })
     return out
+
+
+@router.post("/sessions/{session_id}/questions/followup")
+async def create_followup_question(
+    session_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """SPK-FOLLOWUP-1 (D-085 / D-475): generate one follow-up question after
+    the last graded Part 3 question of a self-selected practice session.
+
+    Flag ``SPEAKING_FOLLOWUP_ENABLED`` defaults to False (404 when off).
+    Idempotent: at most one ``question_type='followup'`` row per session.
+    """
+    if not settings.SPEAKING_FOLLOWUP_ENABLED:
+        raise HTTPException(
+            status_code=404,
+            detail="Tính năng câu hỏi nối tiếp chưa được bật.",
+        )
+
+    auth_user = await get_supabase_user(authorization)
+    user_id = auth_user["id"]
+
+    def _load_session():
+        return (
+            supabase_admin.table("sessions")
+            .select("id, user_id, part, mode, status, sitting_id, class_assignment_item_id, last_activity_at, created_at, expires_at")
+            .eq("id", session_id)
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+        )
+
+    try:
+        s_res = await asyncio.to_thread(_load_session)
+    except Exception as exc:
+        logger.error("[followup] session lookup failed session=%s: %s", session_id, exc)
+        raise HTTPException(status_code=500, detail="Lỗi khi tải session. Vui lòng thử lại.") from None
+
+    if not s_res.data:
+        raise HTTPException(status_code=404, detail="Session không tồn tại")
+
+    session = s_res.data[0]
+    if session.get("status") == "completed":
+        raise HTTPException(status_code=409, detail="Phiên luyện đã hoàn tất.")
+    if not speaking_followup.is_followup_eligible_session(session):
+        raise HTTPException(
+            status_code=400,
+            detail="Câu hỏi nối tiếp chỉ áp dụng cho phiên luyện Part 3 tự chọn.",
+        )
+    require_resume_active(session)
+
+    def _load_questions():
+        return (
+            supabase_admin.table("questions")
+            .select("*")
+            .eq("session_id", session_id)
+            .order("order_num")
+            .execute()
+        )
+
+    try:
+        q_res = await asyncio.to_thread(_load_questions)
+    except Exception as exc:
+        logger.error("[followup] questions lookup failed session=%s: %s", session_id, exc)
+        raise HTTPException(status_code=500, detail="Lỗi khi tải danh sách câu hỏi.") from None
+
+    all_questions = q_res.data or []
+    existing_followups = [
+        q for q in all_questions
+        if q.get("question_type") == speaking_followup.FOLLOWUP_QUESTION_TYPE
+    ]
+    if existing_followups:
+        return {"question": redact_questions([existing_followups[0]])[0], "created": False}
+
+    regular_questions = [
+        q for q in all_questions
+        if q.get("question_type") != speaking_followup.FOLLOWUP_QUESTION_TYPE
+    ]
+    if not regular_questions:
+        raise HTTPException(status_code=409, detail="Phiên luyện chưa có câu hỏi Part 3.")
+
+    last_q = regular_questions[-1]
+
+    def _load_last_response():
+        return (
+            supabase_admin.table("responses")
+            .select("id, transcript, grading_status, overall_band")
+            .eq("session_id", session_id)
+            .eq("question_id", last_q["id"])
+            .limit(1)
+            .execute()
+        )
+
+    try:
+        r_res = await asyncio.to_thread(_load_last_response)
+    except Exception as exc:
+        logger.error("[followup] last response lookup failed session=%s: %s", session_id, exc)
+        raise HTTPException(status_code=500, detail="Lỗi khi kiểm tra câu trả lời cuối.") from None
+
+    if not r_res.data:
+        raise HTTPException(
+            status_code=409,
+            detail="Hãy trả lời câu Part 3 cuối trước khi tạo câu hỏi nối tiếp.",
+        )
+
+    last_resp = r_res.data[0]
+    if last_resp.get("grading_status") != "completed" or last_resp.get("overall_band") is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Câu Part 3 cuối chưa được chấm xong.",
+        )
+
+    try:
+        followup_text = await speaking_followup.generate_followup_question(
+            original_question=last_q.get("question_text") or "",
+            transcript=last_resp.get("transcript") or "",
+            user_id=user_id,
+            session_id=session_id,
+        )
+    except Exception as exc:
+        logger.warning(
+            "[followup] generation failed session=%s error_type=%s",
+            session_id, type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=502,
+            detail="Chưa tạo được câu hỏi nối tiếp lúc này. Bạn có thể hoàn thành phiên ngay.",
+        ) from None
+
+    next_order = max(int(q.get("order_num") or 0) for q in all_questions) + 1
+    row_to_insert = {
+        "session_id": session_id,
+        "part": 3,
+        "order_num": next_order,
+        "question_text": followup_text,
+        "question_type": speaking_followup.FOLLOWUP_QUESTION_TYPE,
+    }
+
+    def _insert_followup():
+        return supabase_admin.table("questions").insert(row_to_insert).execute()
+
+    try:
+        ins_res = await asyncio.to_thread(_insert_followup)
+    except Exception as exc:
+        if _is_unique_violation(exc):
+            logger.info("[followup] concurrent insert resolved session=%s", session_id)
+            retry_res = await asyncio.to_thread(_load_questions)
+            winners = [
+                q for q in (retry_res.data or [])
+                if q.get("question_type") == speaking_followup.FOLLOWUP_QUESTION_TYPE
+            ]
+            if winners:
+                return {"question": redact_questions([winners[0]])[0], "created": False}
+        logger.error("[followup] insert failed session=%s: %s", session_id, exc)
+        raise HTTPException(status_code=500, detail="Không lưu được câu hỏi nối tiếp.") from None
+
+    inserted = (ins_res.data or [row_to_insert])[0]
+    return {"question": redact_questions([inserted])[0], "created": True}

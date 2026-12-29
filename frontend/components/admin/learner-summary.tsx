@@ -6,15 +6,18 @@
 import type { LearnerSummaryWire } from '@/lib/admin-learners-api';
 import { summaryLines } from '@/lib/admin-learners-model.mjs';
 
-export function LearnerSummary({ summary, sourcesFailed = [] }: {
+export function LearnerSummary({ summary, sourcesFailed = [], asHeading = false }: {
   summary: LearnerSummaryWire;
   sourcesFailed?: string[];
+  asHeading?: boolean;
 }) {
   const lines = summaryLines(summary);
   return (
     <section className="lsum" aria-label={`Tóm tắt học viên ${summary.name}`}>
       <div className="lsum__head">
-        <strong className="lsum__name">{summary.name}</strong>
+        {asHeading
+          ? <h1 className="lsum__name">{summary.name}</h1>
+          : <strong className="lsum__name">{summary.name}</strong>}
         <span className="lsum__where">{lines.where}</span>
       </div>
       <p className={`lsum__status${summary.status?.level === 'attention' ? ' is-attention' : ''}`}>{lines.status}</p>
