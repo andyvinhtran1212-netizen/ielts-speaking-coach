@@ -94,6 +94,12 @@ describe('admin navigation registry', () => {
     }
     assert.equal(adminNavMatch('/home'), null);
     assert.equal(adminNavMatch('/admin/nope'), null);
+    assert.deepEqual(adminRouteFor('/admin/users'), {
+      pattern: '/admin/users',
+      kind: 'context',
+      group: 'learners',
+      item: 'learners',
+    });
   });
 
   it('(4) has the eight groups and items of plan 5.1 "Sidebar chuẩn", in order', () => {
