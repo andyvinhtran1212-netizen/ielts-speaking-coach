@@ -54,7 +54,7 @@ test('ownership probe: /login is Next-rendered', async ({ request }) => {
   const res = await request.get('/login', { headers: BYPASS_HEADERS });
   expect(res.ok()).toBeTruthy();
   const html = await res.text();
-  expect(html).toContain('lx-shell');
+  expect(html).toContain('Đăng nhập');
   expect(html).toContain('__next_f'); // app-router flight payload marker
 });
 
@@ -81,7 +81,7 @@ test('navigation seam: Next → redirected legacy alias → Next keeps query/has
   // 1) Start on a public Next route (`/login`; `/next-probe` is a 404 on
   //    staging since U-03); set the theme the canonical destination must honor.
   await page.goto('/login');
-  await expect(page.locator('.lx-shell')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Đăng nhập' })).toBeVisible();
   await page.evaluate(() => localStorage.setItem('av-theme', 'dark'));
 
   // 2) Full-document navigation to a retired public alias WITH query + hash.
@@ -104,7 +104,7 @@ test('navigation seam: Next → redirected legacy alias → Next keeps query/has
     window.location.assign('/login');
   });
   await page.waitForURL('**/login');
-  await expect(page.locator('.lx-shell')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Đăng nhập' })).toBeVisible();
   // Theme storage survived the round trip (shared origin storage).
   expect(await page.evaluate(() => localStorage.getItem('av-theme'))).toBe('dark');
 

@@ -43,6 +43,7 @@ from typing_extensions import NotRequired, TypedDict
 
 from routers.admin import require_admin
 from services.cohort_assignment_service import normalize_deadline
+from services.errors import safe_error
 from services import essay_service
 from services import mock_exam_assignment_service as assign_svc
 from services import mock_exam_audience_service as audience_svc
@@ -239,6 +240,10 @@ class AdminExamPickerRow(BaseModel):
     passage_count: int | None = None
     total_questions: int | None = None
     is_public: bool | None = None
+    part: int | None = None
+    active_question_count: int | None = None
+    required_question_count: int | None = None
+    eligible: bool | None = None
 
 
 class AdminExamPickerPage(BaseModel):
@@ -427,7 +432,10 @@ async def available_reading_tests(authorization: str | None = Header(default=Non
 
 @router.get("/picker", response_model=AdminExamPickerPage)
 async def exam_picker_page(
-    kind: Literal["reading", "listening", "writing", "writing-task1", "writing-task2"],
+    kind: Literal[
+        "reading", "listening", "writing", "writing-task1", "writing-task2",
+        "speaking-part1", "speaking-part2", "speaking-part3",
+    ],
     q: str = Query(default="", max_length=100),
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
@@ -464,6 +472,14 @@ async def create_exam(body: ExamCreate, authorization: str | None = Header(defau
         return created
     except svc.DuplicateExamCodeError as e:
         raise HTTPException(409, str(e))
+    except svc.SpeakingLibraryUnavailableError as e:
+        raise safe_error(
+            e,
+            status_code=503,
+            error_code="speaking_library_unavailable",
+            message=str(e),
+            context="mock_exam_create_speaking_library",
+        ) from e
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -483,6 +499,14 @@ async def update_exam(
         return await _assignment_write(exam_id, svc.admin_update_exam, exam_id, patch, admin["id"])
     except svc.NotFoundError as e:
         raise HTTPException(404, str(e))
+    except svc.SpeakingLibraryUnavailableError as e:
+        raise safe_error(
+            e,
+            status_code=503,
+            error_code="speaking_library_unavailable",
+            message=str(e),
+            context="mock_exam_update_speaking_library",
+        ) from e
     except svc.ExamContentNotSealedError as e:
         raise HTTPException(503, detail={"error_code": "exam_content_not_prepared", "message": str(e)})
     except ValueError as e:
@@ -747,7 +771,7 @@ async def roster(exam_id: str, authorization: str | None = Header(default=None))
     per-skill preliminary snapshot (L/R correct count, Writing word counts,
     Speaking session count) + claim status. Replaces the flat review queue."""
     await require_admin(authorization)
-    return {"roster": await asyncio.to_thread(wf.roster, exam_id)}
+    return await asyncio.to_thread(wf.roster_response, exam_id)
 
 
 @router.get("/{exam_id}/assignments")

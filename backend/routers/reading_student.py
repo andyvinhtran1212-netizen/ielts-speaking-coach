@@ -41,7 +41,7 @@ import time
 import weakref
 from collections import deque
 from datetime import datetime, timezone
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Path, Query, Request, Response
@@ -1111,6 +1111,47 @@ def _fetch_in_progress_payload(
     }
 
 
+class ReadingTestListItem(BaseModel):
+    id: str
+    test_id: Optional[str] = None
+    title: Optional[str] = None
+    module: Optional[str] = None
+    time_limit_minutes: Optional[int] = None
+    passage_count: Optional[int] = None
+    total_questions: Optional[int] = None
+    band_target: Optional[Any] = None
+    created_at: Optional[str] = None
+    user_best_score: Optional[int] = None
+    user_attempt_count: int = 0
+    user_submitted_attempt_count: int = 0
+    user_has_resumable_attempt: bool = False
+    user_latest_attempt_id: Optional[str] = None
+
+
+class ReadingTestListResponse(BaseModel):
+    items: list[ReadingTestListItem]
+    total: int
+    limit: int
+    offset: int
+    attempts_lookup_failed: bool = False
+
+
+def _reading_attempt_time(att: dict, key: str) -> float:
+    raw = att.get(key)
+    if not isinstance(raw, str) or not raw.strip():
+        return 0.0
+    text = raw.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return 0.0
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
 def _list_reading_tests_sync(
     user: dict,
     module: str | None,
@@ -1156,15 +1197,138 @@ def _list_reading_tests_sync(
         # Staging test data (TASK B2) — excluded in SQL so total/paging hold.
         q = q.not_.in_("id", hidden_ids)
     res = q.execute()
+    rows = res.data or []
+    test_ids = [r["id"] for r in rows if r.get("id")]
+
+    user_best: dict[str, int] = {}
+    user_count: dict[str, int] = {}
+    user_submitted_count: dict[str, int] = {}
+    submitted_candidates_by_test: dict[str, list[tuple[tuple[float, float, int], dict]]] = {}
+    in_progress_latest_by_test: dict[str, tuple[tuple[float, int], dict]] = {}
+    attempts_lookup_failed = False
+    sittings_by_id: dict[str, dict] = {}
+    if test_ids:
+        from services.mock_exam_service import (
+            is_sitting_result_visible,
+            load_sitting_visibility_by_id,
+        )
+        from services.supabase_paging import fetch_all
+
+        try:
+            def _build_user_attempts_query():
+                return (
+                    supabase_admin.table("reading_test_attempts")
+                    .select(
+                        "id,test_id,score,status,submitted_at,created_at,"
+                        "resume_expires_at,sitting_id,class_assignment_item_id"
+                    )
+                    .eq("user_id", user["id"])
+                    .in_("test_id", test_ids)
+                    .order("created_at")
+                    .order("id")
+                )
+
+            att_rows = fetch_all(
+                _build_user_attempts_query,
+                label="reading_tests_user_attempts",
+            )
+            sitting_ids = sorted({
+                str(att["sitting_id"]).strip()
+                for att in att_rows
+                if att.get("sitting_id") is not None and str(att.get("sitting_id")).strip()
+            })
+            if sitting_ids:
+                sittings_by_id = load_sitting_visibility_by_id(
+                    sitting_ids,
+                    db=supabase_admin,
+                )
+            for idx, att in enumerate(att_rows):
+                tid = att.get("test_id")
+                if not tid:
+                    continue
+                sid = att.get("sitting_id")
+                if sid is not None and str(sid).strip():
+                    if not is_sitting_result_visible(sittings_by_id.get(str(sid).strip())):
+                        continue
+                user_count[tid] = user_count.get(tid, 0) + 1
+                status = att.get("status")
+                if status == "in_progress" and att.get("sitting_id") is None:
+                    rank = (_reading_attempt_time(att, "created_at"), idx)
+                    prev_in_progress = in_progress_latest_by_test.get(tid)
+                    if prev_in_progress is None or rank > prev_in_progress[0]:
+                        in_progress_latest_by_test[tid] = (rank, att)
+                if status == "submitted":
+                    user_submitted_count[tid] = user_submitted_count.get(tid, 0) + 1
+                    aid = att.get("id")
+                    if isinstance(aid, str) and aid.strip():
+                        rank = (
+                            _reading_attempt_time(att, "submitted_at"),
+                            _reading_attempt_time(att, "created_at"),
+                            idx,
+                        )
+                        submitted_candidates_by_test.setdefault(tid, []).append((rank, att))
+        except Exception as exc:
+            logger.warning("[reading] attempts lookup failed: %s", exc)
+            attempts_lookup_failed = True
+            user_best.clear()
+            user_count.clear()
+            user_submitted_count.clear()
+            submitted_candidates_by_test.clear()
+            in_progress_latest_by_test.clear()
+
+    from services.library_attempt_visibility import (
+        latest_reviewable_attempt_id_by_test,
+        select_reviewable_attempt_ids,
+    )
+
+    reviewable_ids = select_reviewable_attempt_ids(
+        submitted_candidates_by_test,
+        skill="reading",
+        db=supabase_admin,
+        sittings_by_id=sittings_by_id,
+    )
+    # Mục 922 · D-1194: evaluate EVERY submitted attempt against reviewable_ids.
+    for tid, items in submitted_candidates_by_test.items():
+        for _, att in items:
+            aid = str(att.get("id") or "").strip()
+            if not aid or aid not in reviewable_ids:
+                continue
+            score = att.get("score")
+            if isinstance(score, (int, float)) and not isinstance(score, bool):
+                score_int = int(score)
+                prev = user_best.get(tid)
+                if prev is None or score_int > prev:
+                    user_best[tid] = score_int
+    user_latest_attempt_ids = latest_reviewable_attempt_id_by_test(
+        submitted_candidates_by_test,
+        reviewable_ids,
+    )
+    now_dt = datetime.now(timezone.utc)
+    out_items = []
+    for r in rows:
+        tid = r["id"]
+        out_items.append({
+            **r,
+            "user_best_score": user_best.get(tid),
+            "user_attempt_count": user_count.get(tid, 0),
+            "user_submitted_attempt_count": user_submitted_count.get(tid, 0),
+            # Same rule as GET /attempts/in-progress, so "Làm tiếp" never leads to a refusal.
+            "user_has_resumable_attempt": (
+                tid in in_progress_latest_by_test
+                and is_resume_active(in_progress_latest_by_test[tid][1], now=now_dt)
+            ),
+            "user_latest_attempt_id": user_latest_attempt_ids.get(tid),
+        })
     return {
-        "items":  res.data or [],
+        "items":  out_items,
         "total":  getattr(res, "count", None) or 0,
         "limit":  limit,
         "offset": offset,
+        "attempts_lookup_failed": attempts_lookup_failed,
     }
 
 
-@router.get("/test")
+@router.get("/test", response_model=ReadingTestListResponse)
 async def list_reading_tests(
     module: str | None = Query(default=None),
     test_type: str | None = Query(default=None),
@@ -1246,6 +1410,13 @@ def _boot_reading_test_sync(test_id: str, x_reading_password: str | None, user_i
     return {"test": test, "in_progress": in_progress}
 
 
+def _unlock_reading_test_sync(test_id: str, password: str | None) -> dict:
+    """Read-only body of unlock_reading_test; runs in a worker thread."""
+    test = _fetch_published_test(test_id)
+    _require_test_unlocked(test, password)
+    return {"ok": True}
+
+
 @router.post("/test/{test_id}/unlock")
 async def unlock_reading_test(
     test_id: str,
@@ -1257,9 +1428,9 @@ async def unlock_reading_test(
     the boot/fetch/start calls); wrong/absent password → 403. Unlocked tests
     return ok:true immediately."""
     await _require_auth(authorization)
-    test = _fetch_published_test(test_id)
-    _require_test_unlocked(test, (body or {}).get("password"))
-    return {"ok": True}
+    return await asyncio.to_thread(
+        _unlock_reading_test_sync, test_id, (body or {}).get("password")
+    )
 
 
 # ── reading-access-tracking Part B — anonymous share-link access ──────
@@ -1595,20 +1766,13 @@ def _fetch_attempt_or_404(attempt_id: str, user_id: str) -> dict:
     return row
 
 
-@router.post("/test/attempts/{attempt_id}/renderer-affinity")
-async def claim_reading_attempt_renderer_affinity(
+def _claim_reading_attempt_renderer_affinity_sync(
     attempt_id: UUID,
-    body: _ReadingAttemptRendererAffinityRequest,
-    authorization: str | None = Header(default=None),
-    x_reading_anon: str | None = Header(default=None, alias="X-Reading-Anon"),
-):
-    """Claim a stable Reading player on first boot; never move it later.
-
-    Both account-owned and anonymous share attempts use the same canonical
-    column. Ownership is checked before the RPC for precise HTTP errors and is
-    repeated inside the atomic UPDATE so a claim can never cross owners.
-    """
-    user = await _optional_auth(authorization)
+    renderer_affinity: str,
+    user: Optional[dict],
+    x_reading_anon: str | None,
+) -> dict:
+    """Sync body of claim_reading_attempt_renderer_affinity; runs in a worker thread."""
     owned_attempt = _fetch_attempt_owned(str(attempt_id), user, x_reading_anon)
     require_resume_active(owned_attempt)
     owner_user_id = owned_attempt.get("user_id")
@@ -1619,14 +1783,14 @@ async def claim_reading_attempt_renderer_affinity(
                 "p_attempt_id": str(attempt_id),
                 "p_user_id": owner_user_id,
                 "p_anon_id": x_reading_anon if owner_user_id is None else None,
-                "p_renderer_affinity": body.renderer_affinity,
+                "p_renderer_affinity": renderer_affinity,
             },
         ).execute()
     except Exception as exc:
         logger.error(
             "[reading-renderer-affinity] claim failed attempt=%s renderer=%s: %s",
             attempt_id,
-            body.renderer_affinity,
+            renderer_affinity,
             exc,
         )
         if is_active_player_expired_error(exc):
@@ -1643,6 +1807,29 @@ async def claim_reading_attempt_renderer_affinity(
     if affinity not in {"legacy", "next"}:
         raise HTTPException(500, "Attempt chưa có renderer hợp lệ")
     return {"attempt_id": str(attempt_id), "renderer_affinity": affinity}
+
+
+@router.post("/test/attempts/{attempt_id}/renderer-affinity")
+async def claim_reading_attempt_renderer_affinity(
+    attempt_id: UUID,
+    body: _ReadingAttemptRendererAffinityRequest,
+    authorization: str | None = Header(default=None),
+    x_reading_anon: str | None = Header(default=None, alias="X-Reading-Anon"),
+):
+    """Claim a stable Reading player on first boot; never move it later.
+
+    Both account-owned and anonymous share attempts use the same canonical
+    column. Ownership is checked before the RPC for precise HTTP errors and is
+    repeated inside the atomic UPDATE so a claim can never cross owners.
+    """
+    user = await _optional_auth(authorization)
+    return await asyncio.to_thread(
+        _claim_reading_attempt_renderer_affinity_sync,
+        attempt_id,
+        body.renderer_affinity,
+        user,
+        x_reading_anon,
+    )
 
 
 class _SubmitAnswerItem(BaseModel):
@@ -2179,6 +2366,59 @@ def _require_reading_review_open(attempt: dict, *, is_admin: bool) -> None:
             )
 
 
+def _review_reading_test_attempt_sync(
+    attempt_id: str,
+    user: Optional[dict],
+    is_admin: bool,
+    x_reading_anon: str | None,
+) -> dict:
+    """Read-only body of review_reading_test_attempt; runs in a worker thread.
+
+    Order invariant: ownership/admin lookup -> submitted check (409) -> sealed
+    4-skill mock gate (403) -> confidence-required gate (409) -> assemble review
+    -> attach caller's flagged question numbers.
+    """
+    if is_admin:
+        res = supabase_admin.table("reading_test_attempts").select("*").eq(
+            "id", attempt_id,
+        ).limit(1).execute()
+        if not res.data:
+            raise HTTPException(404, "Attempt not found")
+        attempt = res.data[0]
+    else:
+        attempt = _fetch_attempt_owned(attempt_id, user, x_reading_anon)
+    _require_reading_review_open(attempt, is_admin=is_admin)
+
+    review = _assemble_reading_review(
+        attempt,
+        attempt_id,
+        check_self_practice=not is_admin,
+        viewer_user_id=user["id"] if user else None,
+        enforce_cambridge_gate=not is_admin,
+    )
+    # LEARNERCORE-0063 FR-109: the questions the caller already flagged here
+    # (a share-link taker by its anon_id capability token).
+    from services.review_notes import my_flagged_q_nums
+    anon_id = None if user else ((x_reading_anon or "").strip() or None)
+    review["my_flagged_q_nums"] = my_flagged_q_nums(
+        supabase_admin,
+        attempt_id=attempt_id,
+        user_id=user["id"] if user else None,
+        anon_id=anon_id,
+    )
+    # READING-REVIEW-RETRY-FIRST-1 (D-751): offer "Thử lại câu sai trước" only
+    # where the recheck route would answer this caller. The gate above already
+    # passed for a learner; an admin bypassed it, so ask again without the bypass.
+    retry_allowed = bool(user and attempt.get("user_id") and attempt["user_id"] == user.get("id"))
+    if retry_allowed and is_admin:
+        try:
+            _require_reading_review_open(attempt, is_admin=False)
+        except HTTPException:
+            retry_allowed = False
+    review["retry_allowed"] = retry_allowed
+    return review
+
+
 @router.get("/test/attempts/{attempt_id}/review")
 async def review_reading_test_attempt(
     attempt_id: UUID,
@@ -2208,44 +2448,9 @@ async def review_reading_test_attempt(
     of a DIFFERENT sitting)."""
     user = await _optional_auth(authorization)
     is_admin = await _is_admin(authorization)
-    attempt_id = str(attempt_id)
-    if is_admin:
-        res = supabase_admin.table("reading_test_attempts").select("*").eq(
-            "id", attempt_id,
-        ).limit(1).execute()
-        if not res.data:
-            raise HTTPException(404, "Attempt not found")
-        attempt = res.data[0]
-    else:
-        attempt = _fetch_attempt_owned(attempt_id, user, x_reading_anon)
-    await asyncio.to_thread(_require_reading_review_open, attempt, is_admin=is_admin)
-
-    review = await asyncio.to_thread(
-        _assemble_reading_review,
-        attempt,
-        attempt_id,
-        check_self_practice=not is_admin,
-        viewer_user_id=user["id"] if user else None,
-        enforce_cambridge_gate=not is_admin,
+    return await asyncio.to_thread(
+        _review_reading_test_attempt_sync, str(attempt_id), user, is_admin, x_reading_anon
     )
-    # LEARNERCORE-0063 FR-109: the questions the caller already flagged here
-    # (a share-link taker by its anon_id capability token).
-    from services.review_notes import my_flagged_q_nums
-    anon_id = None if user else ((x_reading_anon or "").strip() or None)
-    review["my_flagged_q_nums"] = await asyncio.to_thread(
-        my_flagged_q_nums, supabase_admin, attempt_id=attempt_id,
-        user_id=user["id"] if user else None, anon_id=anon_id)
-    # READING-REVIEW-RETRY-FIRST-1 (D-751): offer "Thử lại câu sai trước" only
-    # where the recheck route would answer this caller. The gate above already
-    # passed for a learner; an admin bypassed it, so ask again without the bypass.
-    retry_allowed = bool(user and attempt.get("user_id") and attempt["user_id"] == user.get("id"))
-    if retry_allowed and is_admin:
-        try:
-            await asyncio.to_thread(_require_reading_review_open, attempt, is_admin=False)
-        except HTTPException:
-            retry_allowed = False
-    review["retry_allowed"] = retry_allowed
-    return review
 
 
 # READING-REVIEW-RETRY-FIRST-1 (D-751): question kinds a learner may re-try on
@@ -2453,6 +2658,19 @@ async def abandon_reading_test_attempt(
 # ── Sprint 20.6 — resilience: in-progress lookup + auto-save PATCH ────
 
 
+def _get_in_progress_reading_attempt_sync(
+    test_id: str,
+    user_id: str,
+    class_item: str | None,
+    sitting_id: UUID | None,
+) -> dict:
+    """Read-only body of get_in_progress_reading_attempt; runs in a worker thread."""
+    test = _fetch_published_test(test_id)
+    return _fetch_in_progress_payload(
+        user_id, test_id, test, raise_on_missing=True, class_item=class_item, sitting_id=sitting_id
+    )
+
+
 @router.get("/test/{test_id}/attempts/in-progress")
 async def get_in_progress_reading_attempt(
     test_id: str,
@@ -2468,9 +2686,8 @@ async def get_in_progress_reading_attempt(
     start fresh. The Q7 invariant (≤1 active attempt per user+test) makes
     this lookup unambiguous."""
     user = await _require_auth(authorization)
-    test = _fetch_published_test(test_id)
-    return _fetch_in_progress_payload(
-        user["id"], test_id, test, raise_on_missing=True, class_item=class_item, sitting_id=sitting_id
+    return await asyncio.to_thread(
+        _get_in_progress_reading_attempt_sync, test_id, user["id"], class_item, sitting_id
     )
 
 

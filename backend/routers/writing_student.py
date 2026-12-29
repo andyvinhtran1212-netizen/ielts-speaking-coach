@@ -380,6 +380,11 @@ async def _content_window_closed(student: dict) -> bool:
     return retention_policy.window_closed(window)
 
 
+def _sitting_ref(value: Any) -> Optional[str]:
+    """The sitting id as text; ``None`` for an essay outside a mock exam."""
+    return str(value or "").strip() or None
+
+
 def _list_my_essays_sync(student_id: str) -> tuple[list[dict], bool]:
     try:
         result = (
@@ -516,6 +521,9 @@ def _list_my_essays_sync(student_id: str) -> tuple[list[dict], bool]:
             # True: a mock-exam essay not released yet, or its release could not
             # be confirmed. Tells it apart from a band that failed to load.
             "result_sealed":      is_row_sealed,
+            # The mock sitting, only once its results are public: the learner
+            # opens the mock result sheet from it.
+            "mock_sitting_id":    None if is_row_sealed else _sitting_ref(e.get("sitting_id")),
             # The admin decided not to grade this essay. False while sealed: the
             # learner must not learn of that decision before the release.
             "grading_skipped":    bool(e.get("grading_skipped_at")) and not is_row_sealed,
@@ -586,12 +594,14 @@ class MyEssayDetailOut(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     essay: dict = Field(description=(
-        "The essay row. Besides its columns it carries two read-only keys: "
+        "The essay row. Besides its columns it carries three read-only keys: "
         "'review_mode' ('ai_instant' = the AI grade is released at once, "
         "'teacher_review' = a teacher releases it; null = the setting is empty, "
-        "the class/admin flow; the key is absent when it could not be read) and "
+        "the class/admin flow; the key is absent when it could not be read), "
         "'credit_source' ('online' or 'class': where the grading credit came "
-        "from; null when unknown or the essay holds no credit)."
+        "from; null when unknown or the essay holds no credit) and "
+        "'mock_sitting_id' (the mock exam sitting the essay was written in; "
+        "null for any other essay)."
     ))
     feedback: Optional[MyEssayFeedbackOut]
     instructor_note: Optional[str]
@@ -756,6 +766,7 @@ def _get_my_essay_sync(essay_id: str, student: dict) -> tuple[dict, Any, Optiona
             db=supabase_admin,
         ):
             raise HTTPException(status_code=409, detail="Kết quả thi thử chưa công bố.")
+    essay["mock_sitting_id"] = _sitting_ref(sitting_id)
 
     # R2b — opening a delivered essay clears its "Mới" badge. Idempotent
     # (only stamps when still NULL, via the .is_ guard) + best-effort (a

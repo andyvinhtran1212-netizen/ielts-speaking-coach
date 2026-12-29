@@ -101,6 +101,58 @@ def test_the_previews_call_that_same_builder():
     assert "_assemble_reading_review(synthetic, None)" in _src("routers/admin_reading.py")
 
 
+def test_the_builders_authorise_nothing_themselves(monkeypatch):
+    """The split moved the ownership/seal gates OUT of the shared code, so the
+    student endpoint must still hold them — otherwise extracting the body would
+    have quietly opened a sealed mock paper or another learner's attempt.
+
+    Listening's gates now live in ``_listening_review_gate`` and are checked by
+    behaviour (``test_listening_review_endpoint.py::
+    test_map_signing_runs_only_after_existing_review_guards`` and
+    ``test_listening_review_recheck.py``); Reading's sealed/confidence gates are
+    checked in ``test_reading_room_offloop_p2.py``. Here we verify a different
+    learner gets 403 and ``_assemble_reading_review`` is never called.
+    See docs/TEST_INVARIANT_LEDGER.md."""
+    import asyncio
+    import uuid
+    from types import SimpleNamespace
+    import pytest
+    from fastapi import HTTPException
+    import routers.reading_student as R
+
+    attempt_id = uuid.uuid4()
+    assembled = []
+
+    class _Query:
+        def select(self, *_a, **_k): return self
+        def eq(self, *_a, **_k): return self
+        def limit(self, *_a, **_k): return self
+        def execute(self):
+            return SimpleNamespace(data=[{
+                "id": str(attempt_id),
+                "user_id": "owner-user",
+                "anon_id": None,
+                "status": "submitted",
+                "grading_details": [],
+            }])
+
+    class _FakeDB:
+        def table(self, _name): return _Query()
+
+    async def fake_other_user(_auth): return {"id": "other-user", "email": "other@example.com"}
+    async def fake_not_admin(_auth): return False
+
+    monkeypatch.setattr(R, "supabase_admin", _FakeDB())
+    monkeypatch.setattr(R, "_optional_auth", fake_other_user)
+    monkeypatch.setattr(R, "_is_admin", fake_not_admin)
+    monkeypatch.setattr(R, "_assemble_reading_review", lambda *a, **k: assembled.append(a))
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(R.review_reading_test_attempt(attempt_id, authorization="Bearer other"))
+    assert exc.value.status_code == 403
+    assert assembled == []
+
+
 # ── Nothing is created ────────────────────────────────────────────────
 
 

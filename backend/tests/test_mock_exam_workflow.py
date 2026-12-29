@@ -121,18 +121,30 @@ class _Query:
         self.order_by = (field, desc)
         return self
 
+    @staticmethod
+    def _resolve_field(row, field):
+        if "->" not in field:
+            return row.get(field)
+        parts = field.replace("->>", "->").split("->")
+        cur = row.get(parts[0])
+        for key in parts[1:]:
+            if not isinstance(cur, dict):
+                return None
+            cur = cur.get(key)
+        return cur
+
     def _matches(self, row):
         for field, op, value, negate in self.filters:
+            left = self._resolve_field(row, field)
             if op == "is_":
-                is_null = row.get(field) is None
-                ok = is_null if value == "null" else (row.get(field) == value)
+                is_null = left is None
+                ok = is_null if value == "null" else (left == value)
             elif op == "gte":
-                left = row.get(field)
                 ok = left is not None and datetime.fromisoformat(
                     str(left).replace("Z", "+00:00"),
                 ) >= datetime.fromisoformat(str(value).replace("Z", "+00:00"))
             else:
-                ok = row.get(field) == value
+                ok = left == value
             if negate:
                 ok = not ok
             if not ok:
@@ -3858,6 +3870,28 @@ def test_late_entrant_during_the_pause_stays_in_the_waiting_room(fake_db, svc):
         "section already in — otherwise the runner opens it")
 
 
+@pytest.mark.parametrize("join_at,missed", [("reading", ["listening"]),
+                                            ("writing", ["listening", "reading"])])
+def test_joining_after_a_section_is_over_still_reaches_the_review_queue(fake_db, svc, join_at, missed):
+    """A learner who first opens the exam after Listening (or Reading) was
+    collected does the rest, and the paper must still reach the reviewer. A
+    missed section is never swept again, so it has to be stamped at the door."""
+    exam = _seed_exam(fake_db)
+    svc.create_sitting(uuid4(), "MOCK-TEST-A")
+    for section in ("listening", "reading", "writing"):
+        svc.advance_section(exam["id"], "admin-1")        # → section
+        if section == join_at:
+            late = svc.create_sitting(uuid4(), "MOCK-TEST-A")
+            assert [s for s in ("listening", "reading", "writing")
+                    if late.get(f"{s}_submitted_at")] == missed
+        svc.collect_section(exam["id"], "admin-1")
+    svc.advance_section(exam["id"], "admin-1")            # → done
+
+    assert svc.get_sitting(late["id"])["status"] == "all_submitted"
+    assert [r for r in fake_db.tables["mock_exam_reviews"]
+            if str(r["sitting_id"]) == str(late["id"])]
+
+
 def test_advancing_ends_the_pause(fake_db, svc):
     """Otherwise every sitting created after the advance would still be born
     with the PREVIOUS section stamped submitted."""
@@ -7155,3 +7189,74 @@ def test_admin_get_review_speaking_machine_bands(
 
     authorize.assert_awaited_once_with("Bearer qa")
     assert detail["speaking_machine_bands"] == expected
+
+
+def test_nobody_is_seated_once_the_last_section_is_collected(fake_db, svc):
+    exam = _seed_exam(fake_db)
+    svc.create_sitting(uuid4(), "MOCK-TEST-A")
+    for section in ("listening", "reading", "writing"):
+        svc.advance_section(exam["id"], "admin-1")
+        svc.collect_section(exam["id"], "admin-1")
+    with pytest.raises(svc.WindowClosedError):
+        svc.create_sitting(uuid4(), "MOCK-TEST-A")
+
+
+def test_advance_racing_the_insert_still_stamps_the_finished_section(fake_db, svc, monkeypatch):
+    exam = _seed_exam(fake_db)
+    svc.create_sitting(uuid4(), "MOCK-TEST-A")
+    svc.advance_section(exam["id"], "admin-1")
+    real = svc._assert_window_open
+    def slow(e):
+        monkeypatch.setattr(svc, "_assert_window_open", real)
+        svc.collect_section(exam["id"], "admin-1"); svc.advance_section(exam["id"], "admin-1")
+        return real(e)
+    monkeypatch.setattr(svc, "_assert_window_open", slow)
+    late = svc.create_sitting(uuid4(), "MOCK-TEST-A")
+    assert late.get("listening_submitted_at")
+
+
+def test_a_sitting_born_while_the_room_moves_on_owes_nothing_from_before(fake_db, svc, monkeypatch):
+    """The room can also move on between the first read of the exam and the
+    insert. The new row then missed the sweep of the section that just ended."""
+    exam = _seed_exam(fake_db)
+    svc.create_sitting(uuid4(), "MOCK-TEST-A")
+    svc.advance_section(exam["id"], "admin-1")            # → listening
+    stale = {**svc.get_published_exam("MOCK-TEST-A")}
+    svc.collect_section(exam["id"], "admin-1")
+    svc.advance_section(exam["id"], "admin-1")            # → reading
+
+    monkeypatch.setattr(svc, "get_published_exam", lambda _code: stale)
+    late = svc.create_sitting(uuid4(), "MOCK-TEST-A")
+
+    assert late["listening_submitted_at"] is not None
+    assert late.get("reading_submitted_at") is None
+
+
+def test_a_late_sitting_is_stamped_only_for_sections_the_exam_has(fake_db, svc):
+    exam = _seed_exam(fake_db, listening=False)
+    svc.create_sitting(uuid4(), "MOCK-TEST-A")
+    svc.advance_section(exam["id"], "admin-1")            # → reading
+    svc.collect_section(exam["id"], "admin-1")
+    svc.advance_section(exam["id"], "admin-1")            # → writing
+
+    late = svc.create_sitting(uuid4(), "MOCK-TEST-A")
+
+    assert late["reading_submitted_at"] is not None
+    assert late.get("listening_submitted_at") is None
+    assert late.get("writing_submitted_at") is None
+
+
+def test_seated_as_the_last_section_is_collected_still_reaches_the_review_queue(fake_db, svc, monkeypatch):
+    exam = _seed_exam(fake_db)
+    svc.create_sitting(uuid4(), "MOCK-TEST-A")
+    for section in ("listening", "reading", "writing"):
+        svc.advance_section(exam["id"], "admin-1")
+        if section != "writing":
+            svc.collect_section(exam["id"], "admin-1")
+    stale = {**svc.get_published_exam("MOCK-TEST-A")}
+    svc.collect_section(exam["id"], "admin-1")
+    monkeypatch.setattr(svc, "get_published_exam", lambda _code: stale)
+    late = svc.create_sitting(uuid4(), "MOCK-TEST-A")
+    assert late["writing_submitted_at"]
+    svc.reconcile_stalled_sittings(exam["id"])
+    assert svc.get_sitting(late["id"])["status"] == "all_submitted"

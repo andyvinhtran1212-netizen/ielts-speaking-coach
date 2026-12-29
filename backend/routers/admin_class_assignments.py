@@ -23,6 +23,7 @@ import logging
 import random
 import hashlib
 import json
+import weakref
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Literal, Optional
 from uuid import UUID
@@ -384,22 +385,16 @@ def _require_active_cohort(cohort: dict) -> None:
         raise class_archive_service.cohort_archived_error()
 
 
-@router.get("/{cohort_id}/assignments")
-async def list_assignments(
-    cohort_id: str,
-    authorization: str | None = Header(default=None),
-):
-    """Assignments of one class, newest deadline first, each with its progress.
-
-    `late` and `missing` are computed from timestamps at read time — there is no
-    column for either, so they cannot go stale when a deadline moves.
-    """
-    await require_admin(authorization)
+def _list_assignments_sync(cohort_id: str) -> dict[str, Any]:
     _require_cohort(cohort_id)
 
     try:
         rows = (
-            (await run_in_threadpool(blackeye.exclude_assignments, supabase_admin, supabase_admin.table("class_assignments").select("*"), cohort_id=cohort_id))
+            blackeye.exclude_assignments(
+                supabase_admin,
+                supabase_admin.table("class_assignments").select("*"),
+                cohort_id=cohort_id,
+            )
             .eq("cohort_id", cohort_id)
             .order("created_at", desc=True)
             .execute().data
@@ -457,6 +452,20 @@ async def list_assignments(
     if degraded:
         result["degraded"] = degraded
     return result
+
+
+@router.get("/{cohort_id}/assignments")
+async def list_assignments(
+    cohort_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Assignments of one class, newest deadline first, each with its progress.
+
+    `late` and `missing` are computed from timestamps at read time — there is no
+    column for either, so they cannot go stale when a deadline moves.
+    """
+    await require_admin(authorization)
+    return await asyncio.to_thread(_list_assignments_sync, cohort_id)
 
 
 # Part 1 giao 2 câu, Part 3 giao 1 câu, Part 2 là một cue card.
@@ -1079,18 +1088,7 @@ def _last_given_at(cohort_id: str, skill: str) -> dict[str, str | None]:
     return out
 
 
-@router.get("/{cohort_id}/course-banks")
-async def list_course_banks(
-    cohort_id: str,
-    authorization: str | None = Header(default=None),
-):
-    """Kho bài tập theo buổi của khoá mà lớp này thuộc về.
-
-    Trả CẢ bộ không giao được kèm lý do. `already_given` + `last_given_at` chỉ
-    là ghi chú (lớp đã từng nhận bộ này, vẫn giao lại được — `can_regive`), còn
-    `question_count = 0` là việc CHƯA làm (nạp tệp JSONL của buổi ấy).
-    """
-    await require_admin(authorization)
+def _list_course_banks_sync(cohort_id: str) -> dict[str, Any]:
     _require_cohort(cohort_id)
     course_id = _cohort_course_id(cohort_id)
 
@@ -1110,7 +1108,7 @@ async def list_course_banks(
             or bank.get("code") or ""),
     ))
 
-    given = await asyncio.to_thread(_last_given_at, cohort_id, "course")
+    given = _last_given_at(cohort_id, "course")
     counts: dict = {}
     questions_by_bank: dict[str, list[dict]] = {}
     audio_required: dict = {}
@@ -1193,17 +1191,22 @@ async def list_course_banks(
     return {"items": items}
 
 
-@router.get(
-    "/{cohort_id}/course-banks/{bank_id}/preview",
-    response_model=CourseBankPreviewResponse,
-)
-async def preview_course_bank(
+@router.get("/{cohort_id}/course-banks")
+async def list_course_banks(
     cohort_id: str,
-    bank_id: str,
     authorization: str | None = Header(default=None),
 ):
-    """Read the canonical Course bank before assignment without mutating it."""
+    """Kho bài tập theo buổi của khoá mà lớp này thuộc về.
+
+    Trả CẢ bộ không giao được kèm lý do. `already_given` + `last_given_at` chỉ
+    là ghi chú (lớp đã từng nhận bộ này, vẫn giao lại được — `can_regive`), còn
+    `question_count = 0` là việc CHƯA làm (nạp tệp JSONL của buổi ấy).
+    """
     await require_admin(authorization)
+    return await asyncio.to_thread(_list_course_banks_sync, cohort_id)
+
+
+def _preview_course_bank_sync(cohort_id: str, bank_id: str) -> dict[str, Any]:
     _require_cohort(cohort_id)
     course_id = _cohort_course_id(cohort_id)
     banks = (
@@ -1279,17 +1282,21 @@ async def preview_course_bank(
     }
 
 
-@router.get("/{cohort_id}/speaking-lesson-sets")
-async def list_speaking_lesson_sets(
+@router.get(
+    "/{cohort_id}/course-banks/{bank_id}/preview",
+    response_model=CourseBankPreviewResponse,
+)
+async def preview_course_bank(
     cohort_id: str,
+    bank_id: str,
     authorization: str | None = Header(default=None),
 ):
-    """Bộ đề theo buổi của khoá mà lớp này thuộc về.
-
-    Trả CẢ bộ không giao được kèm lý do, đúng như danh sách chủ đề: `already_given`
-    là việc đã xong, `ready: false` là việc CHƯA làm (chạy mẻ render).
-    """
+    """Read the canonical Course bank before assignment without mutating it."""
     await require_admin(authorization)
+    return await asyncio.to_thread(_preview_course_bank_sync, cohort_id, bank_id)
+
+
+def _list_speaking_lesson_sets_sync(cohort_id: str) -> dict[str, Any]:
     _require_cohort(cohort_id)
     course_id = _cohort_course_id(cohort_id)
 
@@ -1299,7 +1306,7 @@ async def list_speaking_lesson_sets(
     if not sets:
         return {"items": []}
 
-    given = await asyncio.to_thread(_last_given_at, cohort_id, "speaking")
+    given = _last_given_at(cohort_id, "speaking")
 
     part_of = {s["id"]: s["part"] for s in sets}
     by_set: dict[str, list] = {}
@@ -1334,14 +1341,21 @@ async def list_speaking_lesson_sets(
     return {"items": items}
 
 
-@router.get("/{cohort_id}/speaking-lesson-sets/{set_id}/questions")
-async def list_lesson_set_questions(
+@router.get("/{cohort_id}/speaking-lesson-sets")
+async def list_speaking_lesson_sets(
     cohort_id: str,
-    set_id: str,
     authorization: str | None = Header(default=None),
 ):
-    """Câu trong một bộ, để giáo viên xem và nghe thử trước khi giao."""
+    """Bộ đề theo buổi của khoá mà lớp này thuộc về.
+
+    Trả CẢ bộ không giao được kèm lý do, đúng như danh sách chủ đề: `already_given`
+    là việc đã xong, `ready: false` là việc CHƯA làm (chạy mẻ render).
+    """
     await require_admin(authorization)
+    return await asyncio.to_thread(_list_speaking_lesson_sets_sync, cohort_id)
+
+
+def _list_lesson_set_questions_sync(cohort_id: str, set_id: str) -> dict[str, Any]:
     _require_cohort(cohort_id)
     course_id = _cohort_course_id(cohort_id)
 
@@ -1372,22 +1386,18 @@ async def list_lesson_set_questions(
     }
 
 
-@router.get("/{cohort_id}/speaking-topics")
-async def list_speaking_topics(
+@router.get("/{cohort_id}/speaking-lesson-sets/{set_id}/questions")
+async def list_lesson_set_questions(
     cohort_id: str,
-    part: int = 1,
+    set_id: str,
     authorization: str | None = Header(default=None),
 ):
-    """Chủ đề Speaking giao được cho lớp này, ở một Part.
-
-    Trả CẢ những chủ đề không giao được, kèm lý do — chứ không lặng lẽ bỏ đi.
-    Hai lý do khác hẳn nhau và admin làm được hai việc khác nhau:
-
-      * `already_given` — lớp này đã làm rồi. Việc đã xong, chọn chủ đề khác.
-      * `missing_audio` — chưa đủ bản đọc đề hợp lệ.
-      * `voice_conflict` — đã đủ bản đọc nhưng chưa đủ câu cùng một giọng.
-    """
+    """Câu trong một bộ, để giáo viên xem và nghe thử trước khi giao."""
     await require_admin(authorization)
+    return await asyncio.to_thread(_list_lesson_set_questions_sync, cohort_id, set_id)
+
+
+def _list_speaking_topics_sync(cohort_id: str, part: int) -> dict[str, Any]:
     _require_cohort(cohort_id)
 
     topics = (
@@ -1397,7 +1407,7 @@ async def list_speaking_topics(
     if not topics:
         return {"items": [], "part": part}
 
-    given = await asyncio.to_thread(_last_given_at, cohort_id, "speaking")
+    given = _last_given_at(cohort_id, "speaking")
 
     want = _QUESTIONS_PER_PART.get(part, 1)
     # Dùng cùng nhóm giọng với lệnh giao. Đủ audio rải giữa Kokoro và OpenAI
@@ -1450,24 +1460,26 @@ async def list_speaking_topics(
     return {"items": items, "part": part, "questions_per_give": want}
 
 
-@router.get("/{cohort_id}/speaking-topics/{topic_id}/questions")
-async def list_topic_questions(
+@router.get("/{cohort_id}/speaking-topics")
+async def list_speaking_topics(
     cohort_id: str,
-    topic_id: str,
     part: int = 1,
     authorization: str | None = Header(default=None),
 ):
-    """Câu hỏi của MỘT chủ đề, để giáo viên tự chọn.
+    """Chủ đề Speaking giao được cho lớp này, ở một Part.
 
-    Trả CẢ câu chưa giao được, kèm `giveable` + lý do — chứ không lặng lẽ giấu.
-    Giáo viên cần thấy "chủ đề này có 7 câu, 5 câu chọn được, 2 câu chờ tạo
-    audio"; giấu đi thì họ chỉ thấy một danh sách ngắn không rõ vì sao ngắn.
+    Trả CẢ những chủ đề không giao được, kèm lý do — chứ không lặng lẽ bỏ đi.
+    Hai lý do khác hẳn nhau và admin làm được hai việc khác nhau:
 
-    Với Part 1/3, `giveable` đòi bản đọc KHỚP lời hiện tại — không chỉ "có audio".
-    Sửa lời câu hỏi làm bản đọc cũ hết giá trị, và giao nó nghĩa là học viên nghe
-    một đằng bị chấm một nẻo.
+      * `already_given` — lớp này đã làm rồi. Việc đã xong, chọn chủ đề khác.
+      * `missing_audio` — chưa đủ bản đọc đề hợp lệ.
+      * `voice_conflict` — đã đủ bản đọc nhưng chưa đủ câu cùng một giọng.
     """
     await require_admin(authorization)
+    return await asyncio.to_thread(_list_speaking_topics_sync, cohort_id, part)
+
+
+def _list_topic_questions_sync(cohort_id: str, topic_id: str, part: int) -> dict[str, Any]:
     _require_cohort(cohort_id)
 
     topics = (
@@ -1517,6 +1529,27 @@ async def list_topic_questions(
         "questions_per_give": _QUESTIONS_PER_PART.get(part, 1),
         "items": items,
     }
+
+
+@router.get("/{cohort_id}/speaking-topics/{topic_id}/questions")
+async def list_topic_questions(
+    cohort_id: str,
+    topic_id: str,
+    part: int = 1,
+    authorization: str | None = Header(default=None),
+):
+    """Câu hỏi của MỘT chủ đề, để giáo viên tự chọn.
+
+    Trả CẢ câu chưa giao được, kèm `giveable` + lý do — chứ không lặng lẽ giấu.
+    Giáo viên cần thấy "chủ đề này có 7 câu, 5 câu chọn được, 2 câu chờ tạo
+    audio"; giấu đi thì họ chỉ thấy một danh sách ngắn không rõ vì sao ngắn.
+
+    Với Part 1/3, `giveable` đòi bản đọc KHỚP lời hiện tại — không chỉ "có audio".
+    Sửa lời câu hỏi làm bản đọc cũ hết giá trị, và giao nó nghĩa là học viên nghe
+    một đằng bị chấm một nẻo.
+    """
+    await require_admin(authorization)
+    return await asyncio.to_thread(_list_topic_questions_sync, cohort_id, topic_id, part)
 
 
 def _response_flags_for(items: list[dict]) -> dict[str, list]:
@@ -2155,25 +2188,7 @@ def _assignment_tally_sync(cohort_id: str, assignment_id: str) -> dict:
     return result
 
 
-@router.get("/{cohort_id}/assignments/{assignment_id}/writing/{student_id}")
-async def student_course_writing(
-    cohort_id: str,
-    assignment_id: str,
-    student_id: str,
-    authorization: str | None = Header(default=None),
-):
-    """Bài TỰ LUẬN của MỘT học viên trong một bài giao theo buổi.
-
-    Dữ liệu vốn đã được ghi đủ từ lúc chấm (`course_writing_submissions.items`
-    giữ nguyên văn đề, bài học viên viết, bản sửa, danh sách lỗi, đáp án mẫu) —
-    thứ thiếu là một mặt ĐỌC. Trước đó giáo viên chỉ thấy MỘT con số phần trăm
-    trên bảng tổng kết và không có cách nào biết em ấy viết gì, sai gì.
-
-    Đọc theo MỤC BÀI GIAO chứ không theo (bank, học viên): giao lại cùng bộ bài
-    là một lượt khác, và trộn hai lượt vào nhau sẽ cho giáo viên đọc bài của
-    lần giao trước (cùng lý do mig 192).
-    """
-    await require_admin(authorization)
+def _student_course_writing_sync(cohort_id: str, assignment_id: str, student_id: str) -> dict[str, Any]:
     _require_cohort(cohort_id)
 
     rows = (supabase_admin.table("class_assignments")
@@ -2214,6 +2229,28 @@ async def student_course_writing(
         # chuyện ấy bằng hai câu khác nhau.
         "submission": (subs[0] if subs else None),
     }
+
+
+@router.get("/{cohort_id}/assignments/{assignment_id}/writing/{student_id}")
+async def student_course_writing(
+    cohort_id: str,
+    assignment_id: str,
+    student_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Bài TỰ LUẬN của MỘT học viên trong một bài giao theo buổi.
+
+    Dữ liệu vốn đã được ghi đủ từ lúc chấm (`course_writing_submissions.items`
+    giữ nguyên văn đề, bài học viên viết, bản sửa, danh sách lỗi, đáp án mẫu) —
+    thứ thiếu là một mặt ĐỌC. Trước đó giáo viên chỉ thấy MỘT con số phần trăm
+    trên bảng tổng kết và không có cách nào biết em ấy viết gì, sai gì.
+
+    Đọc theo MỤC BÀI GIAO chứ không theo (bank, học viên): giao lại cùng bộ bài
+    là một lượt khác, và trộn hai lượt vào nhau sẽ cho giáo viên đọc bài của
+    lần giao trước (cùng lý do mig 192).
+    """
+    await require_admin(authorization)
+    return await asyncio.to_thread(_student_course_writing_sync, cohort_id, assignment_id, student_id)
 
 
 @router.post("/{cohort_id}/assignments/{assignment_id}/return/{student_id}")
@@ -2349,28 +2386,7 @@ def _listening_item_score_fields(items):
     return out
 
 
-@router.get("/{cohort_id}/students/{student_id}/work")
-async def student_work(
-    cohort_id: str,
-    student_id: str,
-    authorization: str | None = Header(default=None),
-):
-    """Mọi bài giao của lớp mà MỘT em có phần — kèm đường mở thẳng bài đã làm.
-
-    Vì sao cần một đường riêng thay vì gọi `tally` từng bài: giáo viên bấm vào
-    tên một em để hỏi "em này đã làm gì", chứ không phải "bài này ai làm". Hỏi
-    ngược bằng cách quét N bảng tổng kết là N lượt gọi mạng cho một câu hỏi,
-    mỗi lượt kéo cả lớp về để lấy đúng một dòng.
-
-    Trả về THEO BÀI GIAO, kể cả bài em ấy chưa đụng tới: "chưa làm" cũng là câu
-    trả lời, và một danh sách chỉ có bài đã nộp thì không nói được em ấy đang
-    thiếu gì.
-
-    Trạng thái tính bằng `_hand_in_status` — CÙNG hàm bảng tổng kết dùng. Hai
-    màn cùng nói về một em mà một màn bảo "chưa nộp", màn kia bảo "nộp trễ", là
-    lỗi không kêu thành tiếng.
-    """
-    await require_admin(authorization)
+def _student_work_sync(cohort_id: str, student_id: str) -> dict[str, Any]:
     _require_cohort(cohort_id)
 
     students = (supabase_admin.table("students")
@@ -2420,7 +2436,7 @@ async def student_work(
         ):
             items_by_asg[it["assignment_id"]] = it
 
-    listening_fields = await run_in_threadpool(_listening_item_score_fields, list(items_by_asg.values()))
+    listening_fields = _listening_item_score_fields(list(items_by_asg.values()))
 
     # Mục nào có bài TỰ LUẬN đã chấm — một lượt đọc cho cả danh sách.
     item_by_id = {it["id"]: it for it in items_by_asg.values()}
@@ -2496,6 +2512,31 @@ async def student_work(
     if stale:
         result["homework_stale"] = True
     return result
+
+
+@router.get("/{cohort_id}/students/{student_id}/work")
+async def student_work(
+    cohort_id: str,
+    student_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Mọi bài giao của lớp mà MỘT em có phần — kèm đường mở thẳng bài đã làm.
+
+    Vì sao cần một đường riêng thay vì gọi `tally` từng bài: giáo viên bấm vào
+    tên một em để hỏi "em này đã làm gì", chứ không phải "bài này ai làm". Hỏi
+    ngược bằng cách quét N bảng tổng kết là N lượt gọi mạng cho một câu hỏi,
+    mỗi lượt kéo cả lớp về để lấy đúng một dòng.
+
+    Trả về THEO BÀI GIAO, kể cả bài em ấy chưa đụng tới: "chưa làm" cũng là câu
+    trả lời, và một danh sách chỉ có bài đã nộp thì không nói được em ấy đang
+    thiếu gì.
+
+    Trạng thái tính bằng `_hand_in_status` — CÙNG hàm bảng tổng kết dùng. Hai
+    màn cùng nói về một em mà một màn bảo "chưa nộp", màn kia bảo "nộp trễ", là
+    lỗi không kêu thành tiếng.
+    """
+    await require_admin(authorization)
+    return await asyncio.to_thread(_student_work_sync, cohort_id, student_id)
 
 
 def _student_brief(s: dict) -> dict:
@@ -2914,19 +2955,35 @@ def _prepare_listening_drill(test: dict, content_id: str, required: bool) -> dic
     }
 
 
-@router.post("/{cohort_id}/assignments", status_code=status.HTTP_201_CREATED)
-async def create_assignment(
-    cohort_id: str,
-    body: AssignmentCreate,
-    authorization: str | None = Header(default=None),
-):
-    """Give one task to every student on the roster.
+_give_locks: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, weakref.WeakValueDictionary[str, asyncio.Lock]
+] = weakref.WeakKeyDictionary()
+_inflight_give_tasks: set[asyncio.Task] = set()
 
-    Returns `student_count` and `unactivated_count`. The UI must surface the
-    second one: those students have no account, so nothing is ever shown to them
-    and they will read as simply not having done the work.
+
+def _cohort_give_lock(cohort_id: str) -> asyncio.Lock:
+    """Serialize assignment creation per cohort in-process (CLASS-GIVE-OFFLOOP-1).
+
+    Before moving create_assignment off the event loop, the duplicate check and
+    the insert had no await between them. Holding this lock from preflight
+    through create_class_assignment preserves that exclusion for speaking
+    topics, speaking lesson sets, and course banks without give_request_id.
     """
-    admin = await require_admin(authorization)
+    try:
+        key = str(UUID(str(cohort_id)))
+    except (ValueError, AttributeError, TypeError):
+        key = str(cohort_id).lower()
+    loop = asyncio.get_running_loop()
+    per_cohort = _give_locks.get(loop)
+    if per_cohort is None:
+        per_cohort = _give_locks[loop] = weakref.WeakValueDictionary()
+    lock = per_cohort.get(key)
+    if lock is None:
+        lock = per_cohort[key] = asyncio.Lock()
+    return lock
+
+
+def _create_assignment_sync(cohort_id: str, body: AssignmentCreate, admin: dict[str, Any]) -> dict[str, Any]:
     cohort = _require_cohort(cohort_id)
 
     course_give = body.skill == "course" and body.kind == "daily"
@@ -2941,8 +2998,7 @@ async def create_assignment(
             _require_course_five(cohort_id)
             fingerprint = _grammar_give_fingerprint(body)
         if not body.grammar_lesson_id:
-            replay = await asyncio.to_thread(
-                _existing_grammar_give, cohort_id, give_id, fingerprint, body.skill)
+            replay = _existing_grammar_give(cohort_id, give_id, fingerprint, body.skill)
         else:
             replay = _existing_grammar_give(cohort_id, give_id, fingerprint)
         if replay:
@@ -3082,12 +3138,15 @@ async def create_assignment(
         content_config.update({"give_request_id": give_id, "give_fingerprint": fingerprint})
 
     if body.listening_skill_drill:
-        content_config["skill_drill"] = await run_in_threadpool(
-            _prepare_listening_drill, rows[0], content_id, body.dictation_required)
+        content_config["skill_drill"] = _prepare_listening_drill(
+            rows[0], content_id, body.dictation_required)
+        # The attempt trigger requires class-linked admission even for a
+        # public paper. This setting only scopes the give, not the paper.
+        content_config["delivery_mode"] = "assigned_practice"
 
     if assigned_dictation and body.dictation_mode != "none":
-        content_config["skill_drill"] = await run_in_threadpool(
-            _prepare_assigned_listening_dictation, content_id, body.dictation_mode == "required")
+        content_config["skill_drill"] = _prepare_assigned_listening_dictation(
+            content_id, body.dictation_mode == "required")
 
     try:
         result = create_class_assignment(
@@ -3126,8 +3185,7 @@ async def create_assignment(
         if give_id and course_give and "uq_course_give_request" in str(exc):
             # Migration 509: the same course give was still in flight when this
             # one inserted. The winner has committed; answer with its receipt.
-            replay = await asyncio.to_thread(
-                _existing_grammar_give, cohort_id, give_id, fingerprint, "course")
+            replay = _existing_grammar_give(cohort_id, give_id, fingerprint, "course")
             if replay:
                 return replay
         # Migration 337 guard: the class was archived after the check above.
@@ -3138,26 +3196,40 @@ async def create_assignment(
     return result
 
 
+@router.post("/{cohort_id}/assignments", status_code=status.HTTP_201_CREATED)
+async def create_assignment(
+    cohort_id: str,
+    body: AssignmentCreate,
+    authorization: str | None = Header(default=None),
+):
+    """Give one task to every student on the roster.
+
+    Returns `student_count` and `unactivated_count`. The UI must surface the
+    second one: those students have no account, so nothing is ever shown to them
+    and they will read as simply not having done the work.
+    """
+    admin = await require_admin(authorization)
+    lock = _cohort_give_lock(cohort_id)
+
+    async def _run_locked() -> dict[str, Any]:
+        async with lock:
+            return await asyncio.to_thread(_create_assignment_sync, cohort_id, body, admin)
+
+    # Keep the lock held until the worker thread actually finishes even if the
+    # HTTP request is cancelled mid-flight (prevents a retry from overlapping the
+    # in-flight duplicate-check + insert sequence).
+    task = asyncio.ensure_future(_run_locked())
+    _inflight_give_tasks.add(task)
+    task.add_done_callback(_inflight_give_tasks.discard)
+    return await asyncio.shield(task)
+
+
 class BackfillBody(BaseModel):
     """Bỏ trống = mọi em đang trong lớp mà chưa có dòng."""
     student_ids: Optional[list[str]] = None
 
 
-@router.post("/{cohort_id}/assignments/{assignment_id}/backfill")
-async def backfill_assignment(
-    cohort_id: str,
-    assignment_id: str,
-    body: BackfillBody,
-    authorization: str | None = Header(default=None),
-):
-    """Thêm người nhận còn thiếu vào một bài ĐÃ GIAO.
-
-    Em vào lớp sau ngày giao vốn không có dòng nào trong `class_assignment_items`
-    nên bài ấy vô hình với em, còn bảng của giáo viên đếm em vào mẫu số mà không
-    bao giờ thấy bài nộp. Chỉ THÊM, không bao giờ xoá — bài đã nộp là chuyện đã
-    xảy ra. Gọi lại bao nhiêu lần cũng vô hại.
-    """
-    await require_admin(authorization)
+def _backfill_assignment_sync(cohort_id: str, assignment_id: str, body: BackfillBody) -> dict[str, Any]:
     _require_active_cohort(_require_cohort(cohort_id))
     # Bài giao phải THUỘC lớp trên đường dẫn: thiếu chốt này thì một admin của
     # lớp A bù được người nhận cho bài của lớp B chỉ bằng cách đoán id.
@@ -3181,6 +3253,24 @@ async def backfill_assignment(
         class_archive_service.raise_if_cohort_archived(exc)
         logger.error("[class] backfill assignment failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi bù người nhận. Vui lòng thử lại.") from None
+
+
+@router.post("/{cohort_id}/assignments/{assignment_id}/backfill")
+async def backfill_assignment(
+    cohort_id: str,
+    assignment_id: str,
+    body: BackfillBody,
+    authorization: str | None = Header(default=None),
+):
+    """Thêm người nhận còn thiếu vào một bài ĐÃ GIAO.
+
+    Em vào lớp sau ngày giao vốn không có dòng nào trong `class_assignment_items`
+    nên bài ấy vô hình với em, còn bảng của giáo viên đếm em vào mẫu số mà không
+    bao giờ thấy bài nộp. Chỉ THÊM, không bao giờ xoá — bài đã nộp là chuyện đã
+    xảy ra. Gọi lại bao nhiêu lần cũng vô hại.
+    """
+    await require_admin(authorization)
+    return await asyncio.to_thread(_backfill_assignment_sync, cohort_id, assignment_id, body)
 
 
 class AssignmentPatch(BaseModel):
@@ -3225,23 +3315,7 @@ async def update_assignment(
     return r.data[0]
 
 
-@router.get("/{cohort_id}/action-log")
-async def class_action_log(
-    cohort_id: str,
-    limit: int = 50,
-    before: str | None = None,
-    authorization: str | None = Header(default=None),
-):
-    """Nhật ký thao tác của giáo viên lên hồ sơ học viên trong lớp này.
-
-    Hai đường ghi (đổi hạn, trả bài) đều sửa thứ học viên nhìn thấy, và trước
-    mig 198 không đường nào để lại dấu ai làm. Mặt đọc này để ba tháng sau còn
-    trả lời được "ai đổi, lúc nào, từ gì sang gì" khi có người hỏi.
-
-    Đọc HỎNG thì 500, không trả danh sách rỗng: một nhật ký rỗng đọc ra là
-    "chưa ai đụng gì" — một khẳng định mà lượt đọc hỏng chưa hề chứng minh.
-    """
-    await require_admin(authorization)
+def _class_action_log_sync(cohort_id: str, limit: int, before: str | None) -> dict[str, Any]:
     _require_cohort(cohort_id)
     try:
         page = read_class_actions(supabase_admin, cohort_id=cohort_id,
@@ -3287,6 +3361,26 @@ async def class_action_log(
     }
 
 
+@router.get("/{cohort_id}/action-log")
+async def class_action_log(
+    cohort_id: str,
+    limit: int = 50,
+    before: str | None = None,
+    authorization: str | None = Header(default=None),
+):
+    """Nhật ký thao tác của giáo viên lên hồ sơ học viên trong lớp này.
+
+    Hai đường ghi (đổi hạn, trả bài) đều sửa thứ học viên nhìn thấy, và trước
+    mig 198 không đường nào để lại dấu ai làm. Mặt đọc này để ba tháng sau còn
+    trả lời được "ai đổi, lúc nào, từ gì sang gì" khi có người hỏi.
+
+    Đọc HỎNG thì 500, không trả danh sách rỗng: một nhật ký rỗng đọc ra là
+    "chưa ai đụng gì" — một khẳng định mà lượt đọc hỏng chưa hề chứng minh.
+    """
+    await require_admin(authorization)
+    return await asyncio.to_thread(_class_action_log_sync, cohort_id, limit, before)
+
+
 class DuePatch(BaseModel):
     """Đổi hạn nộp.
 
@@ -3302,6 +3396,8 @@ class DuePatch(BaseModel):
     # CON SỐ mà màn hình vừa hiện ra cho giáo viên đọc. Xác nhận suông (chỉ cờ)
     # không đủ: danh sách lượt nộp có thể đã khác giữa hai lần bấm.
     confirmed_flips: Optional[Dict[str, int]] = None
+    # Số em đã mở bài mà chưa nộp mà giáo viên vừa đọc được (D-1172).
+    confirmed_opened_unsubmitted: Optional[int] = None
 
 
 @router.patch("/{cohort_id}/assignments/{assignment_id}/due")
@@ -3350,6 +3446,7 @@ async def update_assignment_due(
             expected_due_at=body.expected_due_at,
             confirm_rewrites=body.confirm_rewrites,
             confirmed_flips=body.confirmed_flips,
+            confirmed_opened_unsubmitted=body.confirmed_opened_unsubmitted,
         )
     except DueChangeRefused as exc:
         # 409 kèm NGUYÊN con số: màn hình phải nói được "đổi hạn này biến 3 lượt
@@ -3365,7 +3462,7 @@ async def update_assignment_due(
         supabase_admin, action="due_change", cohort_id=cohort_id, actor=actor,
         assignment_id=assignment_id, assignment_title=out.get("assignment_title"),
         details={k: out.get(k) for k in
-                 ("previous_due_at", "due_at", "flips", "submitted_count")},
+                 ("previous_due_at", "due_at", "flips", "opened_unsubmitted", "submitted_count")},
         at=out.get("changed_at"),
     )
     return {**out, "audit_logged": logged}

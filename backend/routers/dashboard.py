@@ -20,6 +20,7 @@ from fastapi import APIRouter, Header, HTTPException
 from supabase import create_client
 
 from config import settings
+from database import user_client_options
 from routers.auth import get_supabase_user
 from services.dashboard_aggregator import (
     get_dashboard_payload,
@@ -48,7 +49,7 @@ def _user_sb(token: str):
     """JWT-scoped Supabase client.  Service role MUST NOT be used here —
     the whole point of the aggregator decoupling from HIGH-1 is that this
     code path runs under RLS."""
-    client = create_client(settings.SUPABASE_URL, settings.SUPABASE_ANON_KEY)
+    client = create_client(settings.SUPABASE_URL, settings.SUPABASE_ANON_KEY, options=user_client_options())
     client.postgrest.auth(token)
     return client
 

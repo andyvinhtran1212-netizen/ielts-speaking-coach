@@ -116,8 +116,8 @@ function classifySubmissionError(error, sessionId, questionId) {
   if (detail && typeof detail === 'object') {
     if (detail.error_code === 'insufficient_credits') {
       const exhaustMessage = detail.credit_source === 'class'
-        ? 'Bạn đã hết lượt chấm AI. Liên hệ giáo viên để được cấp thêm. Bản ghi vẫn còn trên máy này.'
-        : 'Bạn đã hết lượt chấm AI. Xem khoá học và lượt AI trong Tài khoản. Bản ghi vẫn còn trên máy này.';
+        ? 'Bạn đã hết lượt chấm AI. Liên hệ giáo viên để được cấp thêm. Bản ghi chỉ còn ở trang này; tải lại hay đóng trang là mất.'
+        : 'Bạn đã hết lượt chấm AI. Mở Tài khoản ở thẻ khác để xem khoá học và lượt AI. Bản ghi chỉ còn ở trang này; tải lại hay đóng trang là mất.';
       return new SpeakingSubmissionError(
         'credits_exhausted',
         exhaustMessage,
@@ -191,7 +191,7 @@ function classifySubmissionError(error, sessionId, questionId) {
       || 'Đã đạt giới hạn lượt chấm trong ngày. Vui lòng thử lại sau.';
     return new SpeakingSubmissionError(
       'rate_limited',
-      `${serverMsg} Bản ghi vẫn còn trên máy này.`,
+      `${serverMsg} Bản ghi chỉ còn ở trang này; tải lại hay đóng trang là mất.`,
       context,
     );
   }

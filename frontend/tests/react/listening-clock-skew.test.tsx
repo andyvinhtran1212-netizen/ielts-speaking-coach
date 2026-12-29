@@ -265,7 +265,7 @@ it('adjusts on-device local draft copy expiry to device time when device clock i
   fireEvent.click(await screen.findByRole('button', { name: /Resume test/i }));
   const input = await screen.findByLabelText<HTMLInputElement>('Answer 1');
   await waitFor(() => expect(api.postWith).toHaveBeenCalledWith(
-    expect.stringContaining('/write-lease'), {}, {}, { noRedirect: true },
+    expect.stringContaining('/write-lease'), {}, {}, { noRedirect: true, signal: expect.any(AbortSignal) },
   ));
   await waitFor(() => expect(api.getWith).toHaveBeenCalledWith(
     expect.stringContaining('/attempts/in-progress'), {}, { noRedirect: true },
