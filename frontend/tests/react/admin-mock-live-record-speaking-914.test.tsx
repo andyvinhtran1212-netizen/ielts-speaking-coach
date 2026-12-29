@@ -1,6 +1,6 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/components/admin-access-gate', () => ({
   useAdminProfile: () => ({ id: 'admin-1', email: 'admin@test.local', role: 'admin' }),
@@ -52,6 +52,12 @@ function makeSnapshot(opts: { speakingRequired?: boolean; status?: string; compl
     server_time: '2026-12-25T10:05:00Z',
   };
 }
+
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
 
 describe('AdminMockLive — Ghi nhận bài Speaking (Mục 914)', () => {
   afterEach(() => {
