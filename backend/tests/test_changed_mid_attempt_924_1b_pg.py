@@ -271,7 +271,7 @@ EXPECTED = {
     ("reading", "D. Học viên rời lớp"): (200, True, 200, 2, COUNTED),
     ("reading", "D. Lớp bị cất"): (409, True, 409, None, NOT_COUNTED),
     ("reading", "E. Đề bị đặt mật khẩu"): (200, False, 200, 2, KEPT[4]),
-    ("listening", "B. Quá hạn nộp của bài giao"): (200, False, 200, 2, NOT_COUNTED),  # 926 sửa ô tải lại
+    ("listening", "B. Quá hạn nộp của bài giao"): (200, True, 200, 2, NOT_COUNTED),
     ("listening", "C. Gỡ bài giao: lưu trữ"): (200, False, 200, 2, COUNTED),
     ("listening", "C. Gỡ bài giao: xoá"): (200, False, 200, 2, DELETED),
     ("listening", "D. Học viên rời lớp"): (200, False, 200, 2, COUNTED),

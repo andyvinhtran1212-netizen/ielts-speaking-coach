@@ -854,10 +854,10 @@ def _hard_delete(room):
 
 
 @pytest.mark.parametrize("state", ["dang_lam", "het_han_lam_tiep", "da_nop"])
-def test_spot3_listening_hard_delete_keeps_attempt_but_loses_audio(monkeypatch, state):
+def test_spot3_listening_hard_delete_keeps_attempt_and_audio(monkeypatch, state):
     """Trigger của migration 306 chặn xoá đề khi còn lượt làm, nên bài của học viên còn nguyên.
 
-    Nhưng route xoá tệp âm thanh trước khi xoá dòng đề: đề còn mà tệp nghe đã mất.
+    Route chỉ xoá tệp âm thanh sau khi xoá được dòng đề, nên tệp nghe cũng còn.
     """
     with _listening_room(monkeypatch) as room:
         if state == "het_han_lam_tiep":
@@ -872,7 +872,7 @@ def test_spot3_listening_hard_delete_keeps_attempt_but_loses_audio(monkeypatch, 
         assert deleted.status_code >= 400
         assert room.fetchval("SELECT count(*) FROM public.listening_tests") == 1
         assert room.fetchval("SELECT count(*) FROM public.listening_test_attempts") == 1
-        assert room.db.storage.removed == ["bia/924.mp3"]  # lỗi sản phẩm: phải là [] vì đề không bị xoá
+        assert room.db.storage.removed == []  # đề không bị xoá nên tệp nghe phải còn
         if state == "dang_lam":
             assert room.client.patch(f"{room.one}/answers", json={"q_num": 1, "user_answer": "alpha"}).status_code == 200
             reopened = room.client.get(f"/api/listening/tests/{room.test_id}/attempts/in-progress")

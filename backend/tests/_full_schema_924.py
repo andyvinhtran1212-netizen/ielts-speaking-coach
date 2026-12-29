@@ -51,7 +51,7 @@ CREATE TABLE public.users(id uuid PRIMARY KEY, email text, display_name text, ro
 CREATE TABLE public.sessions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, mode text, part int, topic text,
   status text, started_at timestamptz DEFAULT now(), completed_at timestamptz, created_at timestamptz DEFAULT now(),
   overall_band numeric, band_fc numeric, band_lr numeric, band_gra numeric, band_p numeric, tokens_used int);
-CREATE TABLE public.questions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), session_id uuid, question_text text,
+CREATE TABLE public.questions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), session_id uuid, question_text text, question_type text,
   order_num int, part int, created_at timestamptz DEFAULT now());
 CREATE TABLE public.responses(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), session_id uuid, question_id uuid, user_id uuid,
   transcript text, feedback text, audio_url text, overall_band numeric,
