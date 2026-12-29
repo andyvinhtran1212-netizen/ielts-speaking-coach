@@ -35,6 +35,7 @@ from database import supabase_admin
 from routers.admin import require_admin
 from services.public_cache_invalidation import invalidate_vocabulary_cache
 from services.vocab_content import vocab_service
+from services.topic_service import run_content_write
 from services.vocab_import import import_vocab_file
 
 logger = logging.getLogger(__name__)
@@ -151,7 +152,7 @@ async def import_vocab_word(
     # Category-runtime (Slice-A): no whitelist — the importer normalizes the
     # frontmatter category to a slug and accepts any topic; a new category
     # auto-surfaces via DISTINCT-from-DB after the reload() below.
-    result = import_vocab_file(text, dry_run=dry_run)
+    result = await asyncio.to_thread(run_content_write, import_vocab_file, text, dry_run=dry_run)
 
     # G1 — after a real commit, rebuild the in-memory index so the words are live
     # immediately (no restart). reload() re-reads vocab_cards (the source of truth).
@@ -185,28 +186,35 @@ async def list_vocab(
     topics, so we never load everything at once)."""
     await require_admin(authorization)
 
-    query = supabase_admin.table("vocab_cards").select(_LIST_COLS, count="exact")
-    if category:
-        query = query.eq("category", category)
-    if q:
-        query = query.ilike("headword", f"%{q}%")
-    res = query.order("updated_at", desc=True).range(offset, offset + limit - 1).execute()
-    return {
-        "words":  res.data or [],
-        "total":  getattr(res, "count", None),
-        "limit":  limit,
-        "offset": offset,
-    }
+    def _load():
+        query = supabase_admin.table("vocab_cards").select(_LIST_COLS, count="exact")
+        if category:
+            query = query.eq("category", category)
+        if q:
+            query = query.ilike("headword", f"%{q}%")
+        res = query.order("updated_at", desc=True).range(offset, offset + limit - 1).execute()
+        return {
+            "words":  res.data or [],
+            "total":  getattr(res, "count", None),
+            "limit":  limit,
+            "offset": offset,
+        }
+
+    return await asyncio.to_thread(_load)
 
 
 @router.get("/{vocab_id}")
 async def get_vocab(vocab_id: UUID, authorization: str | None = Header(None)):
     """Full row for the edit form."""
     await require_admin(authorization)
-    res = supabase_admin.table("vocab_cards").select("*").eq("id", str(vocab_id)).limit(1).execute()
-    if not res.data:
-        raise HTTPException(404, "Không tìm thấy từ vựng.")
-    return res.data[0]
+
+    def _load():
+        res = supabase_admin.table("vocab_cards").select("*").eq("id", str(vocab_id)).limit(1).execute()
+        if not res.data:
+            raise HTTPException(404, "Không tìm thấy từ vựng.")
+        return res.data[0]
+
+    return await asyncio.to_thread(_load)
 
 
 @router.patch("/{vocab_id}")
@@ -223,20 +231,40 @@ async def update_vocab(
     patch = body.model_dump(exclude_unset=True)
     if not patch:
         raise HTTPException(400, "Không có trường nào để cập nhật.")
-    # Keep topic_id in sync when the category changes (the topic spine relies on
-    # topic_id; a category edit must re-point the card to the matching topic).
-    if "category" in patch:
-        from services.topic_service import resolve_topic_id_for_category
-        patch["topic_id"] = resolve_topic_id_for_category(patch["category"])
-    try:
-        res = supabase_admin.table("vocab_cards").update(patch).eq("id", str(vocab_id)).execute()
-    except Exception as exc:  # noqa: BLE001
-        logger.error("update_vocab failed id=%s: %s", vocab_id, exc)
-        raise HTTPException(500, "Không cập nhật được từ vựng.")
-    if not res.data:
-        raise HTTPException(404, "Không tìm thấy từ vựng.")
+    def _update():
+        # Mục 931 A1: clear cached TTS audio only when the spoken text truly changes.
+        if "example" in patch or "headword" in patch:
+            prev_res = (
+                supabase_admin.table("vocab_cards")
+                .select("id, headword, example")
+                .eq("id", str(vocab_id))
+                .limit(1)
+                .execute()
+            )
+            if not prev_res.data:
+                raise HTTPException(404, "Không tìm thấy từ vựng.")
+            prev_row = prev_res.data[0]
+            if "example" in patch and str(patch.get("example") or "") != str(prev_row.get("example") or ""):
+                patch["audio_example"] = None
+            if "headword" in patch and str(patch.get("headword") or "") != str(prev_row.get("headword") or ""):
+                patch["audio_headword"] = None
+        # Keep topic_id in sync when the category changes (the topic spine relies on
+        # topic_id; a category edit must re-point the card to the matching topic).
+        if "category" in patch:
+            from services.topic_service import resolve_topic_id_for_category
+            patch["topic_id"] = resolve_topic_id_for_category(patch["category"])
+        try:
+            res = supabase_admin.table("vocab_cards").update(patch).eq("id", str(vocab_id)).execute()
+        except Exception as exc:  # noqa: BLE001
+            logger.error("update_vocab failed id=%s: %s", vocab_id, exc)
+            raise HTTPException(500, "Không cập nhật được từ vựng.")
+        if not res.data:
+            raise HTTPException(404, "Không tìm thấy từ vựng.")
+        return res.data[0]
+
+    row = await asyncio.to_thread(run_content_write, _update)
     await _reload_and_invalidate(background_tasks)
-    return res.data[0]
+    return row
 
 
 @router.delete("/{vocab_id}")
@@ -248,9 +276,13 @@ async def delete_vocab(
     """Hard delete one word. NOTE: a seed word that still exists in content_vocab/**
     will reappear if the migrate-in script is re-run — flagged for the operator."""
     await require_admin(authorization)
-    res = supabase_admin.table("vocab_cards").delete().eq("id", str(vocab_id)).execute()
-    if not res.data:
-        raise HTTPException(404, "Không tìm thấy từ vựng.")
+
+    def _delete():
+        res = supabase_admin.table("vocab_cards").delete().eq("id", str(vocab_id)).execute()
+        if not res.data:
+            raise HTTPException(404, "Không tìm thấy từ vựng.")
+
+    await asyncio.to_thread(_delete)
     await _reload_and_invalidate(background_tasks)
     return {"message": "Đã xóa từ vựng", "id": str(vocab_id)}
 
@@ -269,10 +301,14 @@ async def bulk_delete_vocab(
     ids = [str(i) for i in body.ids]
     if not ids:
         raise HTTPException(400, "Không có từ nào để xóa.")
-    res = supabase_admin.table("vocab_cards").delete().in_("id", ids).execute()
-    deleted = res.data or []
-    deleted_ids = {str(r.get("id")) for r in deleted}
-    not_found = [i for i in ids if i not in deleted_ids]
+    def _bulk_delete():
+        res = supabase_admin.table("vocab_cards").delete().in_("id", ids).execute()
+        deleted = res.data or []
+        deleted_ids = {str(r.get("id")) for r in deleted}
+        not_found = [i for i in ids if i not in deleted_ids]
+        return deleted_ids, not_found
+
+    deleted_ids, not_found = await asyncio.to_thread(_bulk_delete)
     if deleted_ids:
         await _reload_and_invalidate(background_tasks)
     return {"deleted_count": len(deleted_ids), "not_found": not_found}
