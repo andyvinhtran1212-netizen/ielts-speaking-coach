@@ -1021,6 +1021,9 @@ def return_item_to_student(
     *,
     item_id: str,
     clear_score: bool,
+    expected_artifact_kind: Optional[str] = None,
+    expected_artifact_id: Optional[str] = None,
+    expected_submitted_at: Optional[str] = None,
     assignment: Optional[Dict[str, Any]] = None,
     now: Optional[datetime] = None,
 ) -> dict:
@@ -1061,6 +1064,13 @@ def return_item_to_student(
 
     if not was_submitted_at:
         raise ReturnNotPossible("Em này chưa nộp — không có gì để trả.")
+    if (
+        (expected_artifact_kind is not None and kind != expected_artifact_kind)
+        or (expected_artifact_id is not None and str(artifact_id or "") != str(expected_artifact_id))
+        or (expected_submitted_at is not None and str(was_submitted_at) != str(expected_submitted_at))
+    ):
+        raise ReturnNotPossible(
+            "Bài nộp của học viên vừa thay đổi. Tải lại bảng rồi trả bài.")
     if kind not in _RETURNABLE_KINDS:
         raise ReturnNotPossible(
             f"Chưa trả được bài dạng “{kind or 'không rõ'}”. Sổ lớp tự dựng lại "
@@ -1120,11 +1130,15 @@ def return_item_to_student(
     if clear_score or assignment is not None:
         patch["score"] = None
 
-    # ── BƯỚC 3: SO SÁNH RỒI ĐỔI CẢ `submitted_at` LẪN `updated_at` ─────────
+    # ── BƯỚC 3: SO SÁNH RỒI ĐỔI CẢ `submitted_at`, `updated_at` VÀ `artifact` ─
     q = (db.table("class_assignment_items").update(patch)
          .eq("id", item_id).eq("submitted_at", was_submitted_at))
     q = (q.is_("updated_at", "null") if was_updated_at is None
          else q.eq("updated_at", was_updated_at))
+    if expected_artifact_kind is not None:
+        q = q.eq("artifact_kind", expected_artifact_kind)
+    if expected_artifact_id is not None:
+        q = q.eq("artifact_id", expected_artifact_id)
     res = q.execute()
     if not (res.data or []):
         raise ReturnNotPossible(
@@ -1342,7 +1356,7 @@ def validate_class_item_for_session(
 
 def validate_class_item_for_test(db, user_id: str, item_id: str,
                                  *, skill: str, test_id: str,
-                                 past_due_ok: bool = False) -> dict:
+                                 resuming: bool = False) -> dict:
     """Check the caller may hand this paper in as that homework. Raises.
 
     Runs BEFORE the attempt row is written, because the link it authorises is
@@ -1355,6 +1369,11 @@ def validate_class_item_for_test(db, user_id: str, item_id: str,
     one marked complete — proving the ASSIGNED work was done is the ledger's
     whole value. Same rule as validate_class_item_for_session, which checks
     mode/part/topic for Speaking.
+
+    When ``resuming=True`` (caller already proved an active in_progress attempt
+    owned by this user for this item that has not expired), skips the open,
+    deadline, and cohort-membership checks while still requiring ownership, an
+    unarchived cohort (spec 0030 FR-004), matching skill, and matching paper.
     """
     student = (
         db.table("students").select("id, cohort_id").eq("user_id", user_id)
@@ -1379,16 +1398,16 @@ def validate_class_item_for_test(db, user_id: str, item_id: str,
         raise ItemNotFoundError("Không tìm thấy bài giao")
     assignment = a_rows[0]
 
-    if not is_assignment_open(assignment):
+    if not resuming and not is_assignment_open(assignment):
         raise TaskMismatchError("Bài tập chưa mở hoặc đã đóng")
 
     # Hạn nộp là TUYỆT ĐỐI. Checked here, before the work starts, and again when
     # the hand-in is recorded — because how long an answer takes is not knowable
     # in advance, and a gate only at the start cannot keep the summary final.
-    if not past_due_ok and not is_accepting_submissions(assignment):
+    if not resuming and not is_accepting_submissions(assignment):
         raise DeadlinePassedError("Đã quá hạn nộp — bài tập này không còn nhận bài.")
 
-    if not student_is_active_in_cohort(
+    if not resuming and not student_is_active_in_cohort(
         db, student[0]["id"], str(assignment.get("cohort_id") or ""),
         student[0].get("cohort_id"),
     ):
