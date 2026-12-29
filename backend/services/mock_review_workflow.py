@@ -1120,13 +1120,13 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
             forgotten = [s for s in skills if bands.get(s) is None and s not in blankable]
             # Graded Writing with no formula: saving here would drop the band and
             # still report success. An examiner who already signed the learner off
-            # with a blank ('reviewed') made that choice, so it stands.
+            # with a blank ('reviewed') made that choice, so it stands. Bands are read
+            # again here: one graded after the preload must not be dropped either.
             if (st != "reviewed" and "writing" in skills and bands.get("writing") is None
                     and "writing" not in forgotten and _writing_band_is_examiners(
                         sid,
                         sittings_by_id=sittings_by_id,
                         exams_by_id=exams_by_id,
-                        essay_bands_by_id=essay_bands_by_id,
                         essay_task_types_by_id=essay_task_types_by_id,
                     )):
                 forgotten.append("writing")

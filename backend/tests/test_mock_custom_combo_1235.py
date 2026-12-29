@@ -304,6 +304,23 @@ def test_bulk_sign_off_does_not_drop_a_graded_writing_band_in_silence(fake_db, w
     assert fake_db.rows("mock_exam_reviews")[0]["status"] == "claimed"
 
 
+def test_bulk_sign_off_sees_a_writing_band_graded_while_it_runs(fake_db, wf, monkeypatch):
+    _claimed_writing_exam(fake_db, (None, "task2"), (None, None))
+    read_review = wf.get_review_for_sitting
+
+    def graded_after_the_preload(*args, **kwargs):
+        fake_db.seed("writing_feedback_current", {"essay_id": "e2", "overall_band_score": 6.0})
+        return read_review(*args, **kwargs)
+
+    monkeypatch.setattr(wf, "get_review_for_sitting", graded_after_the_preload)
+
+    out = wf.bulk_save_final_bands(["sit-1"], "admin-1")
+
+    assert out["saved"] == []
+    assert "Writing" in out["skipped"][0]["reason"]
+    assert fake_db.rows("mock_exam_reviews")[0]["status"] == "claimed"
+
+
 @pytest.mark.parametrize("entered,stored", [
     ({"writing": 6.5}, {"writing": 6.5, "overall": 6.5}),
     ({}, {"overall": None}),   # left blank on purpose
