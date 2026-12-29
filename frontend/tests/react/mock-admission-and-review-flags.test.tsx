@@ -116,7 +116,8 @@ it('failed Review save stays visible, explicit retry saves it, and reload does n
   const review = await screen.findByRole('checkbox', { name: 'Review', exact: true });
   await waitFor(() => expect((review as HTMLInputElement).checked).toBe(true));
   failFlag = true; fireEvent.click(review); expect((review as HTMLInputElement).checked).toBe(false);
-  expect(await screen.findByText(/Chưa lưu được đánh dấu xem lại ở 1 câu\. Thay đổi của bạn vẫn hiển thị trong tab này\./)).toBeTruthy();
+  // The bar sets each sentence apart, so that one without room is left out whole.
+  await waitFor(() => expect(screen.getAllByRole('status').map((node) => node.textContent).join('\n')).toMatch(/Chưa lưu được đánh dấu xem lại ở 1 câu\. Thay đổi của bạn vẫn hiển thị trong tab này\./));
   expect((screen.getByRole('textbox', { name: 'Answer 1', exact: true }) as HTMLInputElement).value).toBe('saved answer');
   failFlag = false; fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
   await waitFor(() => expect(savedFlag.flagged).toBe(false));

@@ -652,3 +652,130 @@ def test_educator_report_omits_band_and_preserves_strengths(monkeypatch):
     assert "band" not in loaded["calibration_note"].lower()
     assert loaded["strengths"][0]["attribute_id"] == "M01"
     assert loaded["assigned"] is True
+
+
+# ── Mục 777 (D-969): PROVISIONAL_REVIEW_NEED & hidden_review_count ──────────
+
+def test_m777_classify_boundaries():
+    def _row(i: int, facet: str, correct: bool, *, assisted: bool = False) -> dict:
+        return {
+            "item_id": f"q{i}",
+            "process_facet": facet,
+            "is_correct": correct,
+            "assistance_used": assisted,
+        }
+
+    # 2 wrong / 2 (same facet) -> PROVISIONAL_REVIEW_NEED
+    assert service._classify([_row(1, "P1", False), _row(2, "P1", False)])["state"] == "PROVISIONAL_REVIEW_NEED"
+    # 1 right + 1 wrong -> UNSTABLE
+    assert service._classify([_row(1, "P1", True), _row(2, "P1", False)])["state"] == "UNSTABLE"
+    # 1 wrong / 1 -> INSUFFICIENT_EVIDENCE
+    assert service._classify([_row(1, "P1", False)])["state"] == "INSUFFICIENT_EVIDENCE"
+    # 3 wrong across 2 facets -> still CONFIRMED_REVIEW_NEED
+    assert service._classify([
+        _row(1, "P1", False), _row(2, "P2", False), _row(3, "P1", False),
+    ])["state"] == "CONFIRMED_REVIEW_NEED"
+    # Assisted wrong items do not count toward independent wrong >= 2
+    assert service._classify([
+        _row(1, "P1", False), _row(2, "P1", False, assisted=True),
+    ])["state"] == "INSUFFICIENT_EVIDENCE"
+
+
+def test_m777_all_28_wrong_surfaces_priorities_and_hidden_count():
+    session = {"test_length": "QUICK", "mode": "ENTRY", "module": "GENERAL", "release_id": "rel-1"}
+    responses = [
+        {
+            "item_id": f"{attr}-{i}",
+            "attribute_id": attr,
+            "process_facet": "P1",
+            "subdomain": "core",
+            "phase": "BASELINE",
+            "selected_option": 0,
+            "is_correct": False,
+            "assistance_used": False,
+        }
+        for attr in service.ATTRIBUTES
+        for i in range(2)
+    ]
+    content = {"learner_copy": {}, "route_by_attribute": {}}
+    learner, educator, _ = service._build_reports(session, responses, content)
+    assert len(learner["priorities"]) >= 1
+    assert len(learner["priorities"]) <= 3
+    assert all(p["state"] == "PROVISIONAL_REVIEW_NEED" for p in learner["priorities"])
+    assert all(p["confidence_label"] == "có khả năng" for p in learner["priorities"])
+    assert all(p["observed_pattern"].startswith("Câu trả lời chưa đúng khi") for p in learner["priorities"])
+    assert learner["insufficient_evidence"] == []
+    assert learner["hidden_review_count"] == len(service.ATTRIBUTES) - len(learner["priorities"])
+    assert learner["hidden_review_count"] > 0
+    assert educator["hidden_review_count"] == learner["hidden_review_count"]
+
+
+def test_m777_provisional_root_precedes_confirmed_dependent():
+    dependent, prereqs = next(
+        (attr, deps) for attr, deps in service.PREREQUISITES.items() if deps
+    )
+    root = prereqs[0]
+    responses = [
+        # Root: 2 wrong, same facet -> PROVISIONAL_REVIEW_NEED
+        {
+            "item_id": "r1", "attribute_id": root, "process_facet": "P1",
+            "subdomain": "core", "phase": "BASELINE", "selected_option": 0,
+            "is_correct": False, "assistance_used": False,
+        },
+        {
+            "item_id": "r2", "attribute_id": root, "process_facet": "P1",
+            "subdomain": "core", "phase": "BASELINE", "selected_option": 0,
+            "is_correct": False, "assistance_used": False,
+        },
+        # Dependent: 3 wrong across 2 facets -> CONFIRMED_REVIEW_NEED
+        {
+            "item_id": "d1", "attribute_id": dependent, "process_facet": "P1",
+            "subdomain": "core", "phase": "BASELINE", "selected_option": 0,
+            "is_correct": False, "assistance_used": False,
+        },
+        {
+            "item_id": "d2", "attribute_id": dependent, "process_facet": "P2",
+            "subdomain": "core", "phase": "BASELINE", "selected_option": 0,
+            "is_correct": False, "assistance_used": False,
+        },
+        {
+            "item_id": "d3", "attribute_id": dependent, "process_facet": "P1",
+            "subdomain": "core", "phase": "BASELINE", "selected_option": 0,
+            "is_correct": False, "assistance_used": False,
+        },
+    ]
+    session = {"test_length": "QUICK", "mode": "ENTRY", "module": "GENERAL", "release_id": "rel-1"}
+    learner, _educator, _ = service._build_reports(session, responses, {"learner_copy": {}, "route_by_attribute": {}})
+    assert [p["attribute_id"] for p in learner["priorities"]] == [root]
+    assert learner["priorities"][0]["state"] == "PROVISIONAL_REVIEW_NEED"
+    assert learner["priorities"][0]["confidence_label"] == "có khả năng"
+    assert learner["hidden_review_count"] == 1
+
+
+def test_m777_old_report_without_hidden_review_count_still_validates():
+    from routers.grammar_diagnostic import EducatorReportResponse, LearnerReportResponse
+
+    base = {
+        "profile_kind": "Grammar Readiness Profile",
+        "calibration": "structural_alpha",
+        "calibration_note": "note",
+        "test_length": "QUICK",
+        "mode": "ENTRY",
+        "module": "GENERAL",
+        "priorities": [],
+        "strengths": [],
+        "insufficient_evidence": [],
+        "productive_note": "note",
+        "session_id": "s-old",
+        "assigned": False,
+    }
+    parsed_learner = LearnerReportResponse(**base)
+    assert parsed_learner.hidden_review_count is None
+    parsed_educator = EducatorReportResponse(
+        **base,
+        attribute_evidence={},
+        objective_items=0,
+        correct_items=0,
+        release_id="rel-1",
+    )
+    assert parsed_educator.hidden_review_count is None
