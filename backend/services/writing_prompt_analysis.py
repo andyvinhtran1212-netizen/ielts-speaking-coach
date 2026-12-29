@@ -12,6 +12,7 @@ no second copy of that logic to keep in sync.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -19,7 +20,17 @@ from typing import Optional
 import httpx
 
 from config import settings
-from models.writing_feedback import PromptImageAnalysis
+from models.writing_feedback import (
+    ExtractedPromptImageAnalysis,
+    MAX_DATA_LABEL_CHARS,
+    MAX_DATA_UNIT_CHARS,
+    MAX_DATA_VALUE_CHARS,
+    MAX_FEATURE_CHARS,
+    MAX_KEY_FEATURES,
+    MAX_NOTABLE_DATA,
+    PromptImageAnalysis,
+    _coerce_to_text,
+)
 from services.gemini_writing_grader import get_grader
 from services.writing_prompt_image import detect_format
 
@@ -139,12 +150,96 @@ def prompt_analysis_usage_context(
     }
 
 
+def _extraction_warnings(raw_text: str) -> list[str]:
+    """Count trimmed/dropped items directly from the raw AI JSON before validation."""
+    first = raw_text.find("{")
+    if first == -1 or raw_text.rfind("}") < first:
+        return []
+    try:
+        data, _ = json.JSONDecoder(strict=False).raw_decode(raw_text, first)
+    except (json.JSONDecodeError, ValueError):
+        return []
+    if not isinstance(data, dict):
+        return []
+
+    warnings: list[str] = []
+    raw_features = data.get("key_features")
+    if isinstance(raw_features, list):
+        non_empty = [
+            (str(item).strip() if isinstance(item, str) else (_coerce_to_text(item, MAX_FEATURE_CHARS + 1) or "").strip())
+            for item in raw_features
+        ]
+        kept_candidates = [x for x in non_empty if x]
+        if len(kept_candidates) > MAX_KEY_FEATURES:
+            warnings.append(
+                f"AI đọc được {len(kept_candidates)} ý chính, chỉ giữ {MAX_KEY_FEATURES} ý đầu. "
+                "So lại với hình trước khi duyệt."
+            )
+        dropped_empty = len(raw_features) - len(kept_candidates)
+        if dropped_empty > 0:
+            warnings.append(
+                f"Đã bỏ {dropped_empty} dòng ý chính trống. So lại với hình trước khi duyệt."
+            )
+        long_features = sum(1 for x in kept_candidates[:MAX_KEY_FEATURES] if len(x) > MAX_FEATURE_CHARS)
+        if long_features > 0:
+            warnings.append(
+                f"Đã rút gọn {long_features} ý chính quá dài ({MAX_FEATURE_CHARS} ký tự). "
+                "So lại với hình trước khi duyệt."
+            )
+
+    raw_data = data.get("notable_data")
+    if isinstance(raw_data, list):
+        valid_rows = []
+        dropped_rows = 0
+        for row in raw_data:
+            if not isinstance(row, dict):
+                dropped_rows += 1
+                continue
+            label = (_coerce_to_text(row.get("label"), MAX_DATA_LABEL_CHARS + 1) or "").strip()
+            value = (_coerce_to_text(row.get("value"), MAX_DATA_VALUE_CHARS + 1) or "").strip()
+            if not label or not value:
+                dropped_rows += 1
+                continue
+            unit = (_coerce_to_text(row.get("unit"), MAX_DATA_UNIT_CHARS + 1) or "").strip()
+            valid_rows.append((label, value, unit))
+        if len(valid_rows) > MAX_NOTABLE_DATA:
+            warnings.append(
+                f"AI đọc được {len(valid_rows)} số liệu, chỉ giữ {MAX_NOTABLE_DATA} số liệu đầu. "
+                "So lại với hình trước khi duyệt."
+            )
+        if dropped_rows > 0:
+            warnings.append(
+                f"Đã bỏ {dropped_rows} dòng số liệu thiếu nhãn hoặc giá trị. "
+                "So lại với hình trước khi duyệt."
+            )
+        truncated_units = sum(
+            1 for _l, _v, u in valid_rows[:MAX_NOTABLE_DATA] if len(u) > MAX_DATA_UNIT_CHARS
+        )
+        if truncated_units > 0:
+            warnings.append(
+                f"Đã rút gọn đơn vị dài ở {truncated_units} dòng số liệu. "
+                "So lại với hình trước khi duyệt."
+            )
+        truncated_lv = sum(
+            1
+            for l, v, _u in valid_rows[:MAX_NOTABLE_DATA]
+            if len(l) > MAX_DATA_LABEL_CHARS or len(v) > MAX_DATA_VALUE_CHARS
+        )
+        if truncated_lv > 0:
+            warnings.append(
+                f"Đã rút gọn nhãn hoặc giá trị quá dài ở {truncated_lv} dòng số liệu. "
+                "So lại với hình trước khi duyệt."
+            )
+    return warnings
+
+
 async def analyze_prompt_image(
     *,
     image_url: str,
     prompt_text: Optional[str] = None,
     model: Optional[str] = None,
     usage_context: Optional[dict] = None,
+    warnings_out: Optional[list[str]] = None,
 ) -> tuple[PromptImageAnalysis, str]:
     """Download the prompt chart and extract its verified answer key.
 
@@ -184,10 +279,12 @@ async def analyze_prompt_image(
         system_prompt=_SYSTEM_PROMPT,
         user_prompt=user_prompt,
         image=(resp.content, mime),
-        parse_schema=PromptImageAnalysis,
+        parse_schema=ExtractedPromptImageAnalysis,
         usage_context=usage_context,
     )
-    analysis = grader._parse_response(text, schema=PromptImageAnalysis)
+    if warnings_out is not None:
+        warnings_out.extend(_extraction_warnings(text))
+    analysis = grader._parse_response(text, schema=ExtractedPromptImageAnalysis)
     return analysis, resolved_model
 
 
@@ -263,12 +360,15 @@ async def run_and_store_analysis(
             logger.info("[prompt-analysis] stale request skipped prompt=%s", prompt_id)
             return
 
+        extraction_warnings: list[str] = []
         analysis, model = await analyze_prompt_image(
             image_url=p["prompt_image_url"], prompt_text=p.get("prompt_text"),
             usage_context=prompt_analysis_usage_context(
                 prompt_id, requested_by=requested_by, trigger=trigger,
             ),
+            warnings_out=extraction_warnings,
         )
+        warning_text = " ".join(extraction_warnings).strip()
         # Compare-and-set on the storage fingerprint. The chart can be replaced
         # while the model is running; an old result must never become the answer
         # key for the new image.
@@ -278,7 +378,7 @@ async def run_and_store_analysis(
             "prompt_image_analysis_reviewed":  False,
             "prompt_image_analysis_model":     model,
             "prompt_image_analysis_public_id": p.get("prompt_image_public_id"),
-            "prompt_image_analysis_error":     None,
+            "prompt_image_analysis_error":     warning_text[:500] if warning_text else None,
             "prompt_image_analysis_at":        _now_iso(),
         }).eq("id", prompt_id).eq(
             "prompt_image_public_id", p.get("prompt_image_public_id")

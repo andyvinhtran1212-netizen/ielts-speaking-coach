@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from models.writing_feedback import PromptImageAnalysis
+from models.writing_feedback import ExtractedPromptImageAnalysis, PromptImageAnalysis
 from services import writing_prompt_analysis as wpa
 
 
@@ -64,7 +64,7 @@ def test_analyze_happy_path_returns_analysis_and_model():
     assert model == "gemini-2.5-pro"
     # The image bytes + schema were forwarded to the grader call.
     assert grader._call_with_retry.captured["image"][0] == _PNG
-    assert grader._call_with_retry.captured["parse_schema"] is PromptImageAnalysis
+    assert grader._call_with_retry.captured["parse_schema"] is ExtractedPromptImageAnalysis
 
 
 def test_analyze_defaults_model_from_settings():
@@ -404,3 +404,80 @@ def test_run_and_store_without_admin_is_logged_as_backfill():
     assert ctx["feature"] == "writing_prompt_analysis"
     assert ctx["user_id"] is None
     assert ctx["metadata"]["trigger"] == "backfill"
+
+
+def test_extraction_over_the_limits_is_saved_with_warnings_in_one_call():
+    import json
+    from models.writing_feedback import MAX_KEY_FEATURES, MAX_NOTABLE_DATA
+
+    assert MAX_KEY_FEATURES == 24
+    assert MAX_NOTABLE_DATA == 40
+
+    raw = {
+        "chart_type": "map",
+        "overview": "Town changed.",
+        "key_features": [f"change {i}" for i in range(30)],
+        "notable_data": [{"label": "blank", "value": None}]
+        + [{"label": f"l{i}", "value": 1, "unit": "u" * 41} for i in range(41)],
+    }
+    raw_text = json.dumps(raw)
+    call_count = 0
+
+    class _Grader:
+        async def _call_with_retry(self, **kw):
+            nonlocal call_count
+            call_count += 1
+            assert kw["parse_schema"] is ExtractedPromptImageAnalysis
+            return raw_text, {"input": 1, "output": 1}
+
+        def _parse_response(self, text, schema):
+            return schema(**json.loads(text))
+
+    resp = MagicMock(status_code=200, content=_PNG)
+    db = MagicMock()
+    prompt_row = {
+        "id": "p1", "task_type": "task1_academic", "prompt_text": "map",
+        "prompt_image_url": "https://x/c.png", "prompt_image_public_id": "prompts/c.png",
+    }
+    (db.table.return_value.select.return_value.eq.return_value
+     .limit.return_value.execute.return_value) = MagicMock(data=[prompt_row])
+
+    with patch("database.supabase_admin", db), \
+         patch.object(wpa.httpx, "AsyncClient", _fake_client(resp)), \
+         patch.object(wpa, "get_grader", return_value=_Grader()):
+        _run(wpa.run_and_store_analysis("p1"))
+
+    assert call_count == 1
+    payload = db.table.return_value.update.call_args[0][0]
+    assert payload["prompt_image_analysis_status"] == "ready"
+    assert payload["prompt_image_analysis_reviewed"] is False
+    assert len(payload["prompt_image_analysis"]["key_features"]) == 24
+    assert len(payload["prompt_image_analysis"]["notable_data"]) == 40
+    assert len(payload["prompt_image_analysis"]["notable_data"][0]["unit"]) == 40
+    warn = payload["prompt_image_analysis_error"]
+    assert "30 ý chính, chỉ giữ 24 ý đầu" in warn
+    assert "41 số liệu, chỉ giữ 40 số liệu đầu" in warn
+    assert "Đã bỏ 1 dòng số liệu thiếu nhãn hoặc giá trị" in warn
+    assert "rút gọn đơn vị dài" in warn
+    assert payload["prompt_image_analysis"]["grading_note"] is None
+
+    # Admin API schema (PromptImageAnalysis) still rejects over-limit edits
+    with pytest.raises(ValueError):
+        PromptImageAnalysis(**raw)
+
+
+def test_extraction_missing_required_overview_still_fails():
+    with pytest.raises(ValueError):
+        ExtractedPromptImageAnalysis(chart_type="bar", key_features=["A"])
+
+
+@pytest.mark.parametrize("n", [13, 24, 30])
+def test_extraction_saves_13_24_and_30_features(n):
+    raw = {"chart_type": "map", "overview": "ok", "key_features": [f"f{i}" for i in range(n)]}
+    got = ExtractedPromptImageAnalysis(**raw)
+    assert len(got.key_features) == min(n, 24)
+    warnings = wpa._extraction_warnings(__import__("json").dumps(raw))
+    if n > 24:
+        assert any(f"{n} ý chính, chỉ giữ 24 ý đầu" in w for w in warnings)
+    else:
+        assert warnings == []

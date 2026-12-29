@@ -7,6 +7,8 @@ import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-direc
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { assignmentHref } from '@/lib/admin-writing-assignments-model.mjs';
 import {
+  MAX_KEY_FEATURES,
+  MAX_NOTABLE_DATA,
   normalizePromptDeactivate,
   normalizePromptReanalysis,
   normalizePromptUpload,
@@ -314,15 +316,18 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
     if (!analysisEditor || mutationLock.current) return;
     const overview = analysisDraft.overview.trim();
     if (!overview) { setAnalysisError('Tổng quan không được để trống.'); return; }
+    const keyFeatures = analysisDraft.keyFeatures.split('\n').map((line) => line.trim()).filter(Boolean);
+    if (keyFeatures.length > MAX_KEY_FEATURES) { setAnalysisError(`Tối đa ${MAX_KEY_FEATURES} dòng, đang có ${keyFeatures.length}.`); return; }
     const notableData = analysisDraft.notableData.split('\n').map((line) => line.trim()).filter(Boolean).map((line) => {
       const [label = '', value = '', unit = ''] = line.split('|').map((part) => part.trim()); return { label, value, unit: unit || null };
     });
     if (notableData.some((row) => !row.label || !row.value)) { setAnalysisError('Mỗi số liệu cần đúng dạng “Nhãn | Giá trị | Đơn vị”.'); return; }
+    if (notableData.length > MAX_NOTABLE_DATA) { setAnalysisError(`Tối đa ${MAX_NOTABLE_DATA} dòng, đang có ${notableData.length}.`); return; }
     const account = profile.id; mutationLock.current = true; setBusy(true); setAnalysisError(null);
     try {
       const body = { analysis: {
         chart_type: analysisDraft.chartType, overview,
-        key_features: analysisDraft.keyFeatures.split('\n').map((line) => line.trim()).filter(Boolean),
+        key_features: keyFeatures,
         notable_data: notableData,
         axes_or_categories: analysisDraft.axesOrCategories.trim() || null,
         grading_note: analysisDraft.gradingNote.trim() || null,
@@ -414,7 +419,7 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
     </Dialog>
 
     <Dialog open={analysisEditor !== null} title="Duyệt answer key hình" description={analysisEditor ? `Đáp án này chỉ hợp lệ cho ảnh ${analysisEditor.imagePublicId}.` : undefined} onClose={() => !busy && setAnalysisEditor(null)} busy={busy} panelClassName="awp-dialog-analysis" actions={<><button className="adm-btn-secondary" type="button" onClick={() => setAnalysisEditor(null)} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="button" onClick={() => void saveAnalysis()} disabled={busy}>{busy ? 'Đang đối chiếu…' : 'Lưu & duyệt'}</button></>}>
-      <div className="awp-form"><div className="awp-form-grid"><Field label="Dạng hình"><select value={analysisDraft.chartType} onChange={(event) => setAnalysisDraft({ ...analysisDraft, chartType: event.target.value as AnalysisDraft['chartType'] })}>{['line','bar','pie','table','map','process','mixed'].map((type) => <option value={type} key={type}>{type}</option>)}</select></Field><Field label="Model phân tích"><input value={analysisEditor?.analysisModel || 'Không rõ'} disabled/></Field></div><Field label="Tổng quan"><textarea rows={3} value={analysisDraft.overview} onChange={(event) => setAnalysisDraft({ ...analysisDraft, overview: event.target.value })}/></Field><Field label="Trục, danh mục hoặc khung thời gian"><textarea rows={3} value={analysisDraft.axesOrCategories} onChange={(event) => setAnalysisDraft({ ...analysisDraft, axesOrCategories: event.target.value })}/></Field><Field label="Đặc điểm chính" hint="Mỗi dòng một ý."><textarea rows={5} value={analysisDraft.keyFeatures} onChange={(event) => setAnalysisDraft({ ...analysisDraft, keyFeatures: event.target.value })}/></Field><Field label="Số liệu đáng chú ý" hint="Mỗi dòng: Nhãn | Giá trị | Đơn vị"><textarea rows={6} value={analysisDraft.notableData} onChange={(event) => setAnalysisDraft({ ...analysisDraft, notableData: event.target.value })}/></Field><Field label="Ghi chú chấm"><textarea rows={3} value={analysisDraft.gradingNote} onChange={(event) => setAnalysisDraft({ ...analysisDraft, gradingNote: event.target.value })}/></Field>{analysisError && <div className="acd-form-error" role="alert">{analysisError}</div>}</div>
+      <div className="awp-form">{analysisEditor?.analysisError ? <div className="awp-card__error" role="status">{analysisEditor.analysisError}</div> : null}<div className="awp-form-grid"><Field label="Dạng hình"><select value={analysisDraft.chartType} onChange={(event) => setAnalysisDraft({ ...analysisDraft, chartType: event.target.value as AnalysisDraft['chartType'] })}>{['line','bar','pie','table','map','process','mixed'].map((type) => <option value={type} key={type}>{type}</option>)}</select></Field><Field label="Model phân tích"><input value={analysisEditor?.analysisModel || 'Không rõ'} disabled/></Field></div><Field label="Tổng quan"><textarea rows={3} value={analysisDraft.overview} onChange={(event) => setAnalysisDraft({ ...analysisDraft, overview: event.target.value })}/></Field><Field label="Trục, danh mục hoặc khung thời gian"><textarea rows={3} value={analysisDraft.axesOrCategories} onChange={(event) => setAnalysisDraft({ ...analysisDraft, axesOrCategories: event.target.value })}/></Field><Field label="Đặc điểm chính" hint="Mỗi dòng một ý. Tối đa 24 dòng. Máy chấm coi mỗi dòng là một ý bài tốt phải nêu. Xoá dòng phụ."><textarea rows={5} value={analysisDraft.keyFeatures} onChange={(event) => setAnalysisDraft({ ...analysisDraft, keyFeatures: event.target.value })}/></Field><Field label="Số liệu đáng chú ý" hint="Mỗi dòng: Nhãn | Giá trị | Đơn vị (tối đa 40 dòng)."><textarea rows={6} value={analysisDraft.notableData} onChange={(event) => setAnalysisDraft({ ...analysisDraft, notableData: event.target.value })}/></Field><Field label="Ghi chú chấm"><textarea rows={3} value={analysisDraft.gradingNote} onChange={(event) => setAnalysisDraft({ ...analysisDraft, gradingNote: event.target.value })}/></Field>{analysisError && <div className="acd-form-error" role="alert">{analysisError}</div>}</div>
     </Dialog>
 
     <Dialog open={confirming !== null} title={copy.title} description={copy.description} onClose={() => !busy && setConfirming(null)} busy={busy} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setConfirming(null)} disabled={busy}>Hủy</button><button className={copy.danger ? 'adm-btn-danger' : 'adm-btn-primary'} type="button" onClick={() => void runAction()} disabled={busy}>{busy ? 'Đang đối chiếu…' : copy.button}</button></>}/>
