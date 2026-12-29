@@ -1,7 +1,10 @@
-# UI state matrix
+# UI state matrix (rà soát 30/12/2026 — Mục 1351)
 
 | Surface | Loading | Empty | Success | Error/retry | Permission | Responsive/theme/a11y |
 | --- | --- | --- | --- | --- | --- | --- |
-| Trang Kết quả một bài giao, thành phần giao bài dùng chung, bảng công bố điểm | 5 khối hiện khung chờ | chưa ai nộp → chỉ khối 1, không vẽ điểm | 5 khối, một bộ 5 trạng thái từ một API tổng hợp | API lỗi → `PageState` error + thử lại; giao lại cùng bài không tạo trùng (idempotent) | giáo viên khác lớp → 404, về trang cha | 1280/390px; sáng/tối; bảng cuộn ngang ở 1024px |
+| Ngăn kéo giao bài dùng chung (`AssignDrawer`, T026) | khung chờ danh sách lớp/buổi/bài | lớp chưa có buổi → hạn trống, bắt chọn tay | hiển thị đúng số bài tạo mới; trùng `(lớp, bài)` mở cảnh báo 2 lựa chọn (giữ hạn cũ / dời hạn) | lỗi mạng/409 giữ nguyên dữ liệu đã nhập, có nút thử lại | giáo viên chỉ thấy lớp mình (`staff_scope`), ngoài phạm vi → 404 | 1280/1024/390px; sáng/tối; token `--av2-*` |
+| Delta trang Kết quả một bài giao (T028, sau merge `712`) | mỗi khối một khung chờ riêng | chưa ai nộp → chỉ khối 1, không vẽ điểm | 5 khối, một bộ 5 trạng thái; phần báo cáo buổi dùng lại component của `712` | lỗi một khối không làm hỏng khối khác; có nút thử lại | giáo viên lớp khác → 404, về trang cha | 1280/1024/390px; sáng/tối |
+| Bảng công bố điểm (T030, chuyển sang `0082`) | theo `specs/0082-course-test-result-release/` | — | — | — | — | — |
+| Nhóm đã lưu (T025, đang đề xuất hoãn) | — | chưa có số nhu cầu thật | — | — | — | — |
 
-Sau mỗi thao tác ghi, màn đọc lại API (không trạng thái lạc quan). Chữ: "giáo viên", không "giảng viên/thầy", không "đơn hàng/bán/giá".
+Ghi chú: mọi thao tác ghi đọc lại máy chủ (không trạng thái lạc quan); dùng chữ "giáo viên".
