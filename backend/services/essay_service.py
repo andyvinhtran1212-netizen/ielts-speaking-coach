@@ -3045,6 +3045,25 @@ def current_prompt_image_for_essay(essay_id: str) -> Optional[str]:
         return None
 
 
+def _mock_prompt_id_for_essay(essay_id: str) -> Optional[str]:
+    """Library prompt a mock-exam essay answered (its sitting knows which slot)."""
+    for link_col, prompt_col in (
+        ("essay_task1_id", "writing_task1_prompt_id"),
+        ("essay_task2_id", "writing_task2_prompt_id"),
+    ):
+        sitting = (
+            supabase_admin.table("mock_exam_sittings")
+            .select("mock_exam_id").eq(link_col, essay_id).limit(1).execute()
+        ).data
+        if sitting:
+            exam = (
+                supabase_admin.table("mock_exams")
+                .select(prompt_col).eq("id", sitting[0]["mock_exam_id"]).limit(1).execute()
+            ).data
+            return exam[0].get(prompt_col) if exam else None
+    return None
+
+
 def reviewed_prompt_facts_for_essay(essay_id: str) -> Optional[dict]:
     """The REVIEWED Task 1 answer key currently on the source prompt for this
     essay, via writing_assignments(essay_id) or writing_essays.self_practice_prompt_id
@@ -3052,17 +3071,45 @@ def reviewed_prompt_facts_for_essay(essay_id: str) -> Optional[dict]:
     unless the prompt's analysis is approved (`prompt_image_analysis_reviewed=true`)."""
     try:
         prompt_id = _source_prompt_id_for_essay(essay_id)
+        from_mock = False
+        mock_image_ref: Optional[str] = None
+        if not prompt_id:
+            # A mock essay has no assignment row. Its chart is snapshotted, so the
+            # key counts only while the prompt still carries that same chart.
+            prompt_id = _mock_prompt_id_for_essay(essay_id)
+            if prompt_id:
+                from_mock = True
+                essay = (
+                    supabase_admin.table("writing_essays")
+                    .select("prompt_image_url").eq("id", essay_id).limit(1).execute()
+                ).data
+                mock_image_ref = canonical_image_ref(
+                    essay[0].get("prompt_image_url") if essay else None
+                )
+                if not mock_image_ref:
+                    return None
         if not prompt_id:
             return None
         p = (
             supabase_admin.table("writing_prompts")
-            .select("prompt_image_analysis, prompt_image_analysis_reviewed")
+            .select("prompt_image_url, prompt_image_analysis, prompt_image_analysis_reviewed")
             .eq("id", prompt_id)
             .limit(1)
             .execute()
         ).data
         if not p or not p[0].get("prompt_image_analysis_reviewed"):
             return None
+        if from_mock:
+            prompt_image_ref = canonical_image_ref(p[0].get("prompt_image_url"))
+            if not prompt_image_ref or mock_image_ref != prompt_image_ref:
+                return None
+            analysis = p[0].get("prompt_image_analysis")
+            if analysis:
+                logger.info(
+                    "[writing-facts] mock essay fallback essay_id=%s prompt_id=%s",
+                    essay_id, prompt_id,
+                )
+            return analysis
         return p[0].get("prompt_image_analysis")
     except Exception as exc:  # noqa: BLE001 — degrade to "no facts"
         logger.warning(
