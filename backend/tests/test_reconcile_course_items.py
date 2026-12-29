@@ -481,7 +481,7 @@ def _drive_list_reconcile(adm, ids):
     KHIỂN giữa ba bộ, không phải hình dạng câu trả lời.
     """
     import inspect, textwrap
-    src = inspect.getsource(adm.list_assignments)
+    src = inspect.getsource(adm._list_assignments_sync)
     i = src.index("    reconcile_failed = False")
     j = src.index("    try:\n        progress =", i)
     block = textwrap.dedent(src[i:j])

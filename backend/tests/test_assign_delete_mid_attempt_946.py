@@ -22,8 +22,8 @@ _COHORT = "00000000-0000-0000-0000-00000000c001"
 _OTHER_COHORT = "00000000-0000-0000-0000-00000000c002"
 _ASSIGN = "00000000-0000-0000-0000-00000000a001"
 _OTHER_ASSIGN = "00000000-0000-0000-0000-00000000a002"
-_CONFLICT_MSG = "Đã có học viên bắt đầu bài này — không xoá được. Hãy lưu trữ bài giao thay vì xoá."
-_SUBMITTED_MSG = "Đã có học viên nộp bài này — không xoá được. Hãy lưu trữ bài giao thay vì xoá."
+_CONFLICT_MSG = "Đã có học viên mở hoặc nộp bài này, không xoá được. Bạn có thể đóng bài."
+_SUBMITTED_MSG = "Đã có học viên mở hoặc nộp bài này, không xoá được. Bạn có thể đóng bài."
 _UNAVAILABLE_MSG = "Chưa kiểm được có ai đang làm bài này không. Vui lòng thử lại."
 
 

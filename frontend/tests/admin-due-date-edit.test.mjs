@@ -66,8 +66,11 @@ describe('gửi lệnh đổi hạn', () => {
 describe('máy chủ đếm được bao nhiêu hồ sơ bị viết lại thì phải NÓI RA', () => {
   test('hiện con số hai chiều, giữ hộp mở, ghi nhớ ngày/giờ đã cảnh báo', () => {
     assert.match(SAVE, /if \(detail\?\.needs_confirm && detail\.flips\)/);
-    assert.match(SAVE, /setDueEditor\(\{ \.\.\.dueEditor, confirmed: \{ date, time, flips \}/);
+    assert.match(SAVE, /setDueEditor\(\{\s*\.\.\.dueEditor,\s*confirmed: \{ date, time, flips, openedUnsubmitted \},/);
     assert.match(SAVE, /\$\{flips\.to_ontime\} lượt trễ sẽ thành đúng hạn; \$\{flips\.to_late\} lượt đúng hạn sẽ thành trễ\./);
+    assert.match(SAVE, /\$\{openedUnsubmitted\} em đã mở bài mà chưa nộp\. Bài nộp sau hạn mới sẽ không được tính\./);
+    assert.doesNotMatch(SRC, /không nộp được nữa/);
+    assert.match(SAVE, /confirmed_opened_unsubmitted: confirmed \? confirmed\.openedUnsubmitted : null/);
     assert.match(SAVE, /detail\.stale_confirmation \? 'Số lượt vừa thay đổi\. ' : ''/);
   });
   test('nút đổi chữ khi đang chờ xác nhận', () => {
