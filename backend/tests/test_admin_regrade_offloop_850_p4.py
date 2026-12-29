@@ -359,6 +359,7 @@ def test_e_slow_ai_and_db_do_not_block_health_or_hold_session_lock(monkeypatch):
     lock_held_during_ai: list[bool] = []
     ai_in_flight = 0
     max_ai_in_flight = 0
+    both_in_flight = asyncio.Event()
 
     async def slow_fake_grade(**_kwargs):
         nonlocal ai_in_flight, max_ai_in_flight
@@ -366,8 +367,16 @@ def test_e_slow_ai_and_db_do_not_block_health_or_hold_session_lock(monkeypatch):
             lock_held_during_ai.append("s1" in admin_sessions._SESSION_LOCKS)
         ai_in_flight += 1
         max_ai_in_flight = max(max_ai_in_flight, ai_in_flight)
+        if ai_in_flight == 2:
+            both_in_flight.set()
         try:
             await asyncio.sleep(0.35)
+            # Meet the other request here: on a loaded machine it may arrive later
+            # than 0.35s. It never arrives if grading waits for a lock.
+            try:
+                await asyncio.wait_for(both_in_flight.wait(), 10)
+            except asyncio.TimeoutError:
+                pass
             return {"band_fc": 7.0, "band_lr": 7.0, "band_gra": 7.0, "overall_band": 7.0}
         finally:
             ai_in_flight -= 1

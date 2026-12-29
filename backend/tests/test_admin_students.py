@@ -284,8 +284,20 @@ def test_import_csv_excel_bom_semicolon_blank_and_extra_cols_through_route():
 
 def test_import_csv_offloads_bulk_import_to_thread():
     csv_bytes = b"\xef\xbb\xbfstudent_code;full_name\r\nS010;Test Student\r\n"
-    fake_to_thread = AsyncMock(return_value={"imported": 1, "errors": []})
+    captured = {}
+
+    async def _run_in_thread(fn, *args, **kwargs):
+        captured["called"] = True
+        return fn(*args, **kwargs)
+
+    def _fake_bulk_import(*, csv_content, admin_id):
+        captured["csv_content"] = csv_content
+        captured["admin_id"] = admin_id
+        return {"imported": 1, "errors": []}
+
+    fake_to_thread = AsyncMock(side_effect=_run_in_thread)
     with patch("routers.admin_students.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_students.student_service.bulk_import_students", side_effect=_fake_bulk_import), \
          patch("routers.admin_students.asyncio.to_thread", new=fake_to_thread):
         r = _client().post(
             "/admin/students/import",
@@ -295,7 +307,8 @@ def test_import_csv_offloads_bulk_import_to_thread():
     assert r.status_code == 200, r.text
     assert r.json() == {"imported": 1, "errors": []}
     fake_to_thread.assert_awaited_once()
-    assert fake_to_thread.await_args.kwargs["csv_content"].startswith("student_code;full_name")
+    assert captured.get("called") is True
+    assert captured["csv_content"].startswith("student_code;full_name")
 
 
 def test_import_csv_rejects_bom_only_file():
