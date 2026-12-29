@@ -114,6 +114,8 @@ beforeEach(() => {
         learner_v2_enabled: learnerV2, flags: { learner_v2: learnerV2 },
       };
     }
+    // Item 691: the bar's own read, counted apart from what the page asks for.
+    if (path === '/api/me/credits/summary') return { status: 'not_metered', remaining: null };
     reads.push(path);
     const value = replies[path.split('?')[0]];
     if (value instanceof Error) throw value;
@@ -218,6 +220,27 @@ it('full tests: a failed history says so and is retried without asking for the t
   expect(libraryReads()).toHaveLength(1);
 });
 
+// The hub answers 200 with the failed parts named in `degraded` (student_home.py).
+it.each(['resume', 'history'] as const)('full tests: an unread %s says so, keeps the other part and is retried', async (part) => {
+  const good = replies['/api/student/skill-hub'] as Record<string, unknown>;
+  replies['/api/student/skill-hub'] = { ...good, [part]: [], degraded: [part] };
+  open(ReadingTestPage, '/reading/test');
+  await screen.findByText('Chưa tải được bài đang làm và lịch sử.');
+  expect(await screen.findByText(part === 'resume' ? 'Đề đã nộp' : 'Đề đang làm')).toBeTruthy();
+  replies['/api/student/skill-hub'] = good;
+  press('Thử lại');
+  await screen.findByText(part === 'resume' ? 'Đề đang làm' : 'Đề đã nộp');
+  expect(screen.queryByText('Chưa tải được bài đang làm và lịch sử.')).toBeNull();
+});
+
+it('full tests: an unread block this page does not show says nothing', async () => {
+  const good = replies['/api/student/skill-hub'] as Record<string, unknown>;
+  replies['/api/student/skill-hub'] = { ...good, degraded: ['suggestions', 'catalog', 'credits'] };
+  open(ReadingTestPage, '/reading/test');
+  expect(await screen.findByText('Đề đang làm')).toBeTruthy();
+  expect(screen.queryByText('Chưa tải được bài đang làm và lịch sử.')).toBeNull();
+});
+
 it.each([PAGES[0], PAGES[1], PAGES[2]])('%s: a failed list keeps the page and is retried in place; an empty one says so', async (url, Page) => {
   const path = url === '/reading/vocab' ? '/api/reading/vocab' : '/api/reading/test';
   replies[path] = statusError(500);
@@ -235,6 +258,18 @@ it('mini tests: the group on the URL filters lessons, and clearing it shows ever
   expect(screen.queryByRole('link', { name: 'Tidal Mills' })).toBeNull();
   press('Xoá bộ lọc');
   expect(await screen.findByRole('link', { name: 'Tidal Mills' })).toBeTruthy();
+});
+
+it('mini tests: words in any order find a test, and the group filters after the search', async () => {
+  open(ReadingMiniTestPage, '/reading/mini-test?q=mills+tidal');
+  expect(await screen.findByRole('link', { name: 'Tidal Mills' })).toBeTruthy();
+  expect(screen.getByText('1 đề khớp')).toBeTruthy();
+  cleanup();
+  replies['/api/reading/test'] = { total: 2, items: [
+    { id: 'a', test_id: 'T1', title: 'Mini Tidal Mills' }, { id: 'b', test_id: 'ILR-RDG-LSN-L03', title: 'Mills, tidal and mini' },
+  ] };
+  open(ReadingMiniTestPage, '/reading/mini-test?group=lesson&q=tidal+mills');
+  expect(await screen.findByText('0 đề khớp')).toBeTruthy();
 });
 
 it('vocabulary readings: filters go to the server, stay on the URL and follow the learner into the reading and back', async () => {

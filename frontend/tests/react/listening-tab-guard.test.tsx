@@ -214,6 +214,9 @@ async function mountTab(examRoom = false, url = `/listening/test/session?id=${cu
   fireEvent.click(await tab.findByRole('button', { name: 'Resume test' }));
   await tab.findByLabelText('Answer 1');
   await flushMicrotasks();
+  // A second tab asks for the write right three times before it says "another tab".
+  await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+  await flushMicrotasks();
   return { container, tab, unmount: rendered.unmount };
 }
 

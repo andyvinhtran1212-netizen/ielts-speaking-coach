@@ -7,6 +7,7 @@ import { formatVnDate } from '@/lib/account-model.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { positiveReadingInt, summarizeReadingMeta } from '@/lib/reading-test-meta.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { ReadingTestShell } from './page-shell';
@@ -164,6 +165,14 @@ function normalizeResumeItems(payload: unknown): ResumeReadingItem[] {
   }).slice(0, MAX_RESUME_ITEMS);
 }
 
+/** The hub answers 200 and names the parts it could not read: an empty list there is not "none". */
+function hasUnreadAttempts(payload: unknown): boolean {
+  const degraded = payload && typeof payload === 'object'
+    ? (payload as { degraded?: unknown }).degraded
+    : null;
+  return Array.isArray(degraded) && (degraded.includes('resume') || degraded.includes('history'));
+}
+
 function normalizeRecentAttempts(payload: unknown): RecentReadingAttempt[] {
   const history = payload && typeof payload === 'object'
     ? (payload as { history?: unknown }).history
@@ -241,11 +250,11 @@ export function useReadingTests(accountKey: string | null) {
       query.set('test_type', 'full');
 
       try {
-        const payload = await window.api.getWith<unknown>(
+        const payload = await withDeadline(window.api.getWith<unknown>(
           `/api/reading/test?${query.toString()}`,
           undefined,
           { signal: controller.signal },
-        );
+        ));
         if (disposed) return;
         const tests = normalizeTests(payload);
         setState({ status: 'ready', tests, total: normalizeTotal(payload, tests.length) });
@@ -280,15 +289,15 @@ export function useReadingTests(accountKey: string | null) {
       if (!ready || disposed) return;
 
       try {
-        const payload = await window.api.getWith<unknown>(
+        const payload = await withDeadline(window.api.getWith<unknown>(
           '/api/student/skill-hub?skill=reading',
           undefined,
           { signal: controller.signal },
-        );
+        ));
         if (!disposed) {
           setResumeItems(normalizeResumeItems(payload));
           setRecentAttempts(normalizeRecentAttempts(payload));
-          setHistoryFailed(false);
+          setHistoryFailed(hasUnreadAttempts(payload));
         }
       } catch (caught: unknown) {
         // D-419: say so instead of silently hiding the resume card and history.

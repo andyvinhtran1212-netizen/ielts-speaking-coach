@@ -71,6 +71,8 @@ await releaseFx.page.getByRole('button', { name: 'Thả bài' }).waitFor(); awai
 check('release dùng dialog accessible thay browser confirm', await releaseFx.page.getByRole('dialog', { name: 'Thả bài về hàng chờ?' }).count() === 1);
 await releaseFx.page.getByRole('button', { name: 'Xác nhận thả bài' }).click(); await releaseFx.page.getByText('Đã xác nhận thả bài', { exact: true }).waitFor();
 check('release chỉ POST một lần và đối chiếu GET giới hạn theo essay', releaseFx.requests.filter((r) => r.method === 'POST' && r.path.endsWith('/r2/release')).length === 1 && releaseFx.requests.some((r) => r.path === '/admin/instructor/queue' && new URLSearchParams(r.query).get('essay_id') === 'e2'));
+// The banner appears before the list is read again; wait for the empty state.
+await releaseFx.page.getByText('Bạn chưa giữ bài nào', { exact: true }).waitFor().catch(() => {});
 check('my claims rỗng sau canonical readback', await releaseFx.page.getByText('Bạn chưa giữ bài nào', { exact: true }).count() === 1);
 // PC-J35: the success banner belongs to the finished release; the next
 // user-initiated refresh must retire it instead of leaving it on screen.
@@ -111,6 +113,8 @@ const absentPending = { account: adminId, action: 'claim', reviewId: 'r6', essay
 const absentFx = await fixturePage({ rows: () => [item('r6', 'e6', 'queued')], pending: absentPending });
 await absentFx.page.goto(`${BASE}/admin/writing/instructor-queue`, { waitUntil: 'domcontentloaded' });
 await absentFx.page.getByText('Chưa nhận được bài', { exact: true }).waitFor();
+// The banner appears before the list is read, so wait for the row's button.
+await absentFx.page.getByRole('button', { name: 'Nhận bài và mở' }).waitFor().catch(() => {});
 check('pending claim vẫn queued được kết luận không xảy ra, không POST', absentFx.requests.filter((r) => r.method === 'POST' && r.path.startsWith('/admin/instructor/reviews/')).length === 0 && await absentFx.page.getByRole('button', { name: 'Nhận bài và mở' }).count() === 1);
 check('receipt claim không xảy ra được xoá để cho phép thử lại', await absentFx.page.evaluate((key) => sessionStorage.getItem(key), `awiq-pending:${adminId}`) === null);
 await absentFx.page.close();

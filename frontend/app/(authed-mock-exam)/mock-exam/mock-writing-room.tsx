@@ -14,7 +14,7 @@ import {
   type LocalCopy, type LocalCopyAnswer, readLocalCopy, removeAckedFromCopy, writeLocalCopy, localCopyExpiry,
 } from '@/lib/exam-room/local-copy.mjs';
 import {
-  MOCK_LIVE_STATUSES, MOCK_WRITING_GUIDANCE, legacyMockWritingKey, legacyRemovable, mockWordCount,
+  MOCK_LIVE_STATUSES, MOCK_WRITING_GUIDANCE, legacyMockWritingKey, legacyRemovable, mockWordCount, mockWritingTasks,
   parseLocalWritingDraft, reconcileMockWritingCopy,
 } from '@/lib/mock-exam-model.mjs';
 
@@ -53,14 +53,13 @@ const MAX_RETRIES = 6;
 const SAVE_AT_CHARS = 400;
 
 export const MOCK_WRITING_COPY = {
-  task: (t: WritingTask) => (t === 'task1' ? 'Task 1' : 'Task 2'),
   words: (n: number, min: number) => `Words: ${n} · minimum ${min}`,
-  ask: (t: WritingTask) => `This device has a different version of your ${t === 'task1' ? 'Task 1' : 'Task 2'} answer.`,
+  ask: (label: string) => `This device has a different version of your ${label} answer.`,
   askVi: 'Máy này có một bản khác của bài viết. Bạn chọn bản muốn giữ.',
   useDevice: 'Use the text on this device',
   keepSaved: 'Keep the saved text',
-  answer: (t: WritingTask) => `Answer for ${t === 'task1' ? 'Task 1' : 'Task 2'}`,
-  noPrompt: (t: WritingTask) => `(No question available for ${t === 'task1' ? 'Task 1' : 'Task 2'})`,
+  answer: (label: string) => `Answer for ${label}`,
+  noPrompt: (label: string) => `(No question available for ${label})`,
   imageFailed: 'The Task 1 chart could not be loaded. Retrying automatically — tell your invigilator if it does not appear.',
 } as const;
 
@@ -151,7 +150,9 @@ export function MockWritingRoom(props: MockWritingRoomProps) {
   const scope = useMemo(() => ({ surface: 'mock', ownerKey, attemptKey: sittingId }), [ownerKey, sittingId]);
   const opened = useMemo(() => openWritingCopies({ state, ownerKey, storage }), [sittingId, ownerKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const [task, setTask] = useState<WritingTask>('task1');
+  const tasks = mockWritingTasks(state);
+  const labelOf = (slot: WritingTask) => tasks.find((item) => item.slot === slot)?.label || (slot === 'task1' ? 'Task 1' : 'Task 2');
+  const [task, setTask] = useState<WritingTask>(tasks[0].slot);
   const [texts, setTexts] = useState<Texts>(opened.texts);
   const [asks, setAsks] = useState<Ask[]>(opened.ask);
   /** FR-010: tasks whose device version waits for the learner's choice. */
@@ -203,7 +204,10 @@ export function MockWritingRoom(props: MockWritingRoomProps) {
     abortRef.current = controller;
     const generation = ++generationRef.current;
     const body = { task1_text: textsRef.current.task1, task2_text: textsRef.current.task2 };
-    report({ state: 'saving', lastSavedAt: lastSavedAtRef.current });
+    // An automatic retry keeps "Not saved. Retrying…" on the bar instead of flashing "Saving…".
+    report(retryRef.current > 0
+      ? { state: 'retrying', lastSavedAt: lastSavedAtRef.current, unsaved: 1 }
+      : { state: 'saving', lastSavedAt: lastSavedAtRef.current });
     const request = saveWriting(body, { keepalive, signal: controller.signal }).then(() => {
       if (generation !== generationRef.current) return;
       ackedRef.current = { task1: body.task1_text, task2: body.task2_text };
@@ -224,7 +228,8 @@ export function MockWritingRoom(props: MockWritingRoomProps) {
         report({ state: 'retrying', lastSavedAt: lastSavedAtRef.current, unsaved: 1 });
         timerRef.current = window.setTimeout(() => { timerRef.current = null; void flush(); }, RETRY_MS);
       } else {
-        report({ state: 'failed', lastSavedAt: lastSavedAtRef.current, unsaved: 1, onRetry: () => { retryRef.current = 0; void flush(); } });
+        // The dirty text is still re-sent every SAVE_DELAY_MS (below), so the bar keeps "Retrying…" next to Retry.
+        report({ state: 'failed', stopped: false, lastSavedAt: lastSavedAtRef.current, unsaved: 1, onRetry: () => { retryRef.current = 0; void flush(); } });
       }
     }).finally(() => {
       if (generation === generationRef.current) {
@@ -320,8 +325,8 @@ export function MockWritingRoom(props: MockWritingRoomProps) {
       async finalize() {
         finalizedRef.current = true;
         cancelTimer();
-        const active = inFlightRef.current;
-        if (active) { try { await active; } catch { /* the submit body carries the text */ } }
+        // The submit body carries the newest text, so an open draft save is not
+        // worth waiting for: one the network swallowed would hold the hand-in.
         abortRef.current?.abort();
         return { task1_text: textsRef.current.task1, task2_text: textsRef.current.task2 };
       },
@@ -349,9 +354,10 @@ export function MockWritingRoom(props: MockWritingRoomProps) {
   }, [cancelTimer, flush, writeCopy]);
 
   const prompt = task === 'task1' ? state.exam.writingTask1 : state.exam.writingTask2;
+  const current = tasks.find((item) => item.slot === task) || tasks[0];
   const disabled = locked || readOnly;
   const moveTab = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
-    const next = { ArrowRight: 'task2', End: 'task2', ArrowLeft: 'task1', Home: 'task1' }[event.key] as WritingTask | undefined;
+    const next = { ArrowRight: tasks[tasks.length - 1].slot, End: tasks[tasks.length - 1].slot, ArrowLeft: tasks[0].slot, Home: tasks[0].slot }[event.key];
     if (!next) return;
     event.preventDefault();
     setTask(next);
@@ -373,14 +379,14 @@ export function MockWritingRoom(props: MockWritingRoomProps) {
                 </span>
               )}
             >
-              {MOCK_WRITING_COPY.ask(row.task)}
+              {MOCK_WRITING_COPY.ask(labelOf(row.task))}
               <span lang="vi" className={styles.askVi}>{MOCK_WRITING_COPY.askVi}</span>
             </Notice>
           ))}
         </div>
       ) : null}
       <div className={styles.tabs} role="tablist" aria-label="Select task">
-        {TASKS.map((name) => (
+        {tasks.map(({ slot: name, kind, label }) => (
           <button
             aria-selected={task === name}
             aria-controls={task === name ? `mock-writing-panel-${name}` : undefined}
@@ -393,22 +399,22 @@ export function MockWritingRoom(props: MockWritingRoomProps) {
             onClick={() => setTask(name)}
             onKeyDown={moveTab}
           >
-            <span className={styles.tabName}>{MOCK_WRITING_COPY.task(name)}</span>
-            <span className={styles.tabCount}>{MOCK_WRITING_COPY.words(mockWordCount(texts[name]), MOCK_WRITING_GUIDANCE[name].minWords)}</span>
+            <span className={styles.tabName}>{label}</span>
+            <span className={styles.tabCount}>{MOCK_WRITING_COPY.words(mockWordCount(texts[name]), MOCK_WRITING_GUIDANCE[kind].minWords)}</span>
           </button>
         ))}
       </div>
       {/* Keyed by task: each question opens at its top, never at the other one's scroll position. */}
       <div className={styles.split} key={task} role="tabpanel" id={`mock-writing-panel-${task}`} aria-labelledby={`mock-writing-tab-${task}`}>
         <section className={`${styles.pane} ${styles.prompt}`} aria-label="Question" tabIndex={0}>
-          <h2 className={styles.promptTitle}>{prompt?.title || MOCK_WRITING_COPY.task(task)}</h2>
-          <div className={styles.promptText}>{prompt?.promptText || MOCK_WRITING_COPY.noPrompt(task)}</div>
-          {task === 'task1' && prompt?.promptImageUrl ? <img className={styles.chart} src={prompt.promptImageUrl} alt="Task 1 chart or illustration" /> : null}
-          {task === 'task1' && prompt?.promptImageLookupFailed ? <Notice className={styles.chartFailed} kind="warning" lang="en">{MOCK_WRITING_COPY.imageFailed}</Notice> : null}
+          <h2 className={styles.promptTitle}>{prompt?.title || current.label}</h2>
+          <div className={styles.promptText}>{prompt?.promptText || MOCK_WRITING_COPY.noPrompt(current.label)}</div>
+          {current.kind === 'task1' && prompt?.promptImageUrl ? <img className={styles.chart} src={prompt.promptImageUrl} alt="Task 1 chart or illustration" /> : null}
+          {current.kind === 'task1' && prompt?.promptImageLookupFailed ? <Notice className={styles.chartFailed} kind="warning" lang="en">{MOCK_WRITING_COPY.imageFailed}</Notice> : null}
         </section>
         <section className={`${styles.pane} ${styles.editor}`} aria-label="Your answer">
           <textarea
-            aria-label={MOCK_WRITING_COPY.answer(task)}
+            aria-label={MOCK_WRITING_COPY.answer(current.label)}
             aria-describedby={`mock-writing-count-${task}`}
             autoCorrect="off"
             className={styles.essay}
@@ -418,7 +424,7 @@ export function MockWritingRoom(props: MockWritingRoomProps) {
             onChange={(event) => edit(task, event.target.value)}
           />
           <p className={styles.count} id={`mock-writing-count-${task}`}>
-            {MOCK_WRITING_COPY.words(mockWordCount(texts[task]), MOCK_WRITING_GUIDANCE[task].minWords)}
+            {MOCK_WRITING_COPY.words(mockWordCount(texts[task]), MOCK_WRITING_GUIDANCE[current.kind].minWords)}
           </p>
         </section>
       </div>
