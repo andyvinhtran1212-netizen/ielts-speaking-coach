@@ -246,3 +246,18 @@ test('Listening room: the late reason has its own channel, so nothing is reporte
   assert.equal(snapshots.length, before);
   assert.equal(b.refused, false, 'that word is about the writing tab');
 });
+
+test('token fallback: a writer busy with its last save keeps the token fresh, so the asking tab cannot take it', async () => {
+  const w = world('token');
+  const slow = slowFlush();
+  const { a, b } = await writerAndReader(w, { flush: slow.flush });
+  await w.timers.advance(3500); // the token was last refreshed 1.8 s ago
+  b.guard.requestTakeover();
+  await w.timers.advance(5200);
+  assert.equal(a.guard.canWrite(), true);
+  assert.equal(b.guard.state, 'stuck');
+  slow.refuse();
+  await flushMicrotasks();
+  assert.equal(a.guard.state, 'writer');
+  assert.deepEqual(b.unsaved, [true]);
+});

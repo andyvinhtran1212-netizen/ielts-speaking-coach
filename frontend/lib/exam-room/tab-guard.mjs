@@ -192,7 +192,7 @@ export function createTabGuard(options) {
   }
   function startHeartbeat() {
     stopHeartbeat();
-    heartbeat = timers.setInterval(() => { if (state === 'writer' && ownsToken()) writeToken(); }, HEARTBEAT_MS);
+    heartbeat = timers.setInterval(() => { if ((state === 'writer' || state === 'releasing') && ownsToken()) writeToken(); }, HEARTBEAT_MS);
   }
   function stopHeartbeat() {
     if (heartbeat != null) timers.clearInterval(heartbeat);
