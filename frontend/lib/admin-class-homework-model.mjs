@@ -1,3 +1,5 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
 function object(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
@@ -19,10 +21,6 @@ function finite(value) {
 
 function count(value) {
   return Math.max(0, finite(value) || 0);
-}
-
-function fold(value) {
-  return text(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLocaleLowerCase('vi-VN');
 }
 
 export function normalizeAssignmentsPayload(value) {
@@ -88,7 +86,7 @@ export function assignmentSummary(assignments, nowValue = Date.now()) {
 }
 
 export function selectAssignments(assignments, filters = {}, nowValue = Date.now()) {
-  const query = fold(text(filters.search).trim());
+  const query = foldVietnamese(text(filters.search));
   const status = text(filters.status) || 'all';
   const soon = nowValue + 48 * 60 * 60 * 1000;
   return (Array.isArray(assignments) ? assignments : []).filter((row) => {
@@ -100,9 +98,34 @@ export function selectAssignments(assignments, filters = {}, nowValue = Date.now
     if (status === 'overdue' && !overdue) return false;
     if (status === 'archived' && row.status !== 'archived') return false;
     const cfg = object(row.content_config);
-    const haystack = fold(`${row.title} ${row.skill} ${text(cfg.topic)} ${text(cfg.test_title)} ${text(cfg.lesson_id)}`);
+    const haystack = foldVietnamese(`${row.title} ${row.skill} ${text(cfg.topic)} ${text(cfg.test_title)} ${text(cfg.lesson_id)}`);
     return !query || haystack.includes(query);
   });
+}
+
+/**
+ * CLASS-GIVE-DUP-WARN-1 (#122 · D-473): find the first open (published) class
+ * assignment targeting the exact same content as the current editor draft.
+ * Returns null for lesson/speaking/course/grammar Diagnostic, archived rows,
+ * null/missing assignments, or unselected content.
+ */
+export function openDuplicateOf(assignments, draft) {
+  if (!Array.isArray(assignments) || !draft || draft.kind !== 'daily') return null;
+  const skill = text(draft.skill);
+  const contentId = text(draft.contentId);
+  if (!contentId || !['reading', 'listening', 'grammar_lesson'].includes(skill)) return null;
+  for (const row of assignments) {
+    if (!row || row.status !== 'published') continue;
+    if (skill === 'grammar_lesson') {
+      const cfg = object(row.content_config);
+      if (row.skill === 'grammar' && cfg.assignment_type === 'grammar_lesson' && text(cfg.lesson_id) === contentId) {
+        return row;
+      }
+    } else if (row.skill === skill && text(row.content_id) === contentId) {
+      return row;
+    }
+  }
+  return null;
 }
 
 export function defaultVietnamDueDate(at = new Date()) {
@@ -122,6 +145,63 @@ export function homeworkDraft(at = new Date()) {
     questionMode: 'random', questionIds: [], dueDate: defaultVietnamDueDate(at), dueTime: '19:00',
     dueDays: '7', instructions: '', recipientScope: 'class', studentIds: [], passPct: '', retakeSize: '', completionMode: 'mastery', timeLimitMinutes: '', error: '',
     deliveryMode: 'standard', webExplanationMode: 'disabled', postTestCaptureRequired: true,
+  };
+}
+
+const HOMEWORK_TITLE_MAX = 300;
+
+/**
+ * ADMIN-HOMEWORK-GIVE-NEXT-1 (#584 · D-692): mọi chỗ bỏ đề đang chọn đều đi qua
+ * đây, để tên tự điền theo đề cũ không đi kèm đề mới. Tên đã sửa tay thì giữ.
+ */
+export function clearHomeworkContent(draft) {
+  const autoTitle = text(draft.autoTitle);
+  return {
+    ...draft, contentId: '', questionIds: [], autoTitle: '', error: '',
+    title: autoTitle && draft.title === autoTitle ? '' : draft.title,
+  };
+}
+
+/** Chọn đề (hoặc bỏ chọn khi `item` rỗng) và tự điền tên bài theo tên đề. */
+export function pickHomeworkContent(draft, item) {
+  const next = {
+    ...clearHomeworkContent(draft),
+    passPct: '', retakeSize: '', completionMode: 'mastery', timeLimitMinutes: '',
+    // Luyện kỹ năng: chỉ tích sẵn khi đúng bài này đủ transcript. Kho đề Listening
+    // dùng `dictationMode`, là cách giao chứ không phải thuộc tính của đề nên giữ.
+    dictationRequired: draft.dictationPreferred === true && item?.dictation_ready === true,
+  };
+  if (!item) return next;
+  next.contentId = item.id;
+  if (!text(next.title).trim()) {
+    next.title = text(item.title).trim().slice(0, HOMEWORK_TITLE_MAX);
+    next.autoTitle = next.title;
+  }
+  return next;
+}
+
+/**
+ * Hộp giao bài kế tiếp cho cùng lớp: giữ cách giao vừa dùng, bỏ mọi thứ thuộc về
+ * riêng đề trước. Hạn đã qua (giờ Việt Nam) về mặc định; học viên đã rời lớp bị
+ * bỏ khỏi nhóm nhận nhưng phạm vi không bao giờ tự đổi sang cả lớp.
+ */
+export function nextHomeworkDraft(previous, members = [], at = new Date()) {
+  const base = homeworkDraft(at);
+  const inClass = new Set((Array.isArray(members) ? members : []).map((member) => member.student_id));
+  const dueAt = previous.dueDate
+    ? Date.parse(`${previous.dueDate}T${previous.dueTime || '19:00'}:00+07:00`) : Number.NaN;
+  const keepDue = !previous.dueDate || dueAt > at.getTime();
+  return {
+    ...base,
+    kind: previous.kind, skill: previous.skill, mode: previous.mode, part: previous.part,
+    listeningLibrary: previous.listeningLibrary, drillGroup: previous.drillGroup,
+    questionMode: previous.questionMode, deliveryMode: previous.deliveryMode,
+    dictationMode: previous.dictationMode, dictationPreferred: previous.dictationPreferred,
+    dueDays: previous.dueDays,
+    dueDate: keepDue ? previous.dueDate : base.dueDate,
+    dueTime: keepDue || previous.kind === 'lesson' ? previous.dueTime : base.dueTime,
+    recipientScope: previous.recipientScope,
+    studentIds: previous.studentIds.filter((id) => inClass.has(id)),
   };
 }
 
@@ -283,7 +363,7 @@ export function normalizeCatalog(value, kind, requestedSkill = '', requestedCoho
       ? 'Cần đồng bộ giọng đọc của chủ đề'
       : kind === 'speaking' && row.missing_audio === true
         ? 'Chủ đề chưa đủ bản đọc đề'
-        : row.missing_audio ? `Thiếu audio cho ${count(row.missing_audio)} câu` : 'Đề đang draft hoặc chưa sẵn sàng';
+        : row.missing_audio ? `Thiếu audio cho ${count(row.missing_audio)} câu` : 'Đề đang là bản nháp hoặc chưa sẵn sàng';
     else if (scopeBlocked) reason = 'Sẽ gán phạm vi lớp khi giao';
     else if (kind === 'exam' && privatePaper) reason = 'Kho đề admin';
     else if (canRegive) reason = givenDate ? `Đã giao ngày ${givenDate} · giao lại được` : 'Đã từng giao · giao lại được';

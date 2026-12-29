@@ -31,10 +31,12 @@ from typing import Any, Callable, Optional
 from zoneinfo import ZoneInfo
 
 from database import supabase_admin
-from services import learner_attention, study_day
+from services import learner_attention, learner_read_pool, study_day
 from services.admin_learner_directory import Person, goals_conflict
 
 logger = logging.getLogger(__name__)
+
+_UNREAD = object()
 
 VN = study_day.VN_TZ
 WEEKS = 8
@@ -90,13 +92,21 @@ def _iso(value: Any) -> Optional[str]:
 
 def alerts(person: Person, thresholds: Optional[dict], *, now: datetime,
            failed_sources: Optional[list[str]] = None,
-           hide_test: bool = False) -> dict[str, Any]:
+           hide_test: bool = False,
+           history: Any = _UNREAD) -> dict[str, Any]:
     """Raises when the thresholds or the class work cannot be read: an
     unchecked learner is never shown as "Không có cảnh báo"."""
     if thresholds is None:
         raise RuntimeError("thresholds unavailable")
-    result = learner_attention.compute([person.attention_input()], thresholds, now=now, hide_test=hide_test,
-                                       include_commerce=True)
+    result = learner_attention.compute(
+        [person.attention_input()],
+        thresholds,
+        now=now,
+        history=learner_attention._UNREAD if history is _UNREAD else history,
+        hide_test=hide_test,
+        include_commerce=True,
+        parallel=True,
+    )
     if result.unread:
         raise RuntimeError("attention sources unread: " + ",".join(result.unread))
     if failed_sources is not None:
@@ -233,67 +243,133 @@ def _week_start(day: date) -> date:
 
 def _activity(person: Person, since: datetime, until: Optional[datetime]) -> list[tuple[datetime, float]]:
     """Every study instant of the learner in ``[since, until)`` with its
-    recorded seconds (0 when the source has no duration)."""
+    recorded seconds (0 when the source has no duration).
+
+    Independent tables are read concurrently (at most 4 in flight per request)
+    through the shared bounded ``learner_read_pool``. ``responses`` waits for
+    ``sessions`` inside the same slot so it overlaps later waves. Missing
+    optional tables are ignored individually; if multiple tables fail, all
+    in-flight reads finish and the earliest error in original order is raised."""
     lo = since.isoformat()
     hi = until.isoformat() if until else None
-    out: list[tuple[datetime, float]] = []
+    db = supabase_admin
 
     def window(q, col):
         q = q.gte(col, lo)
         return q.lt(col, hi) if hi else q
 
-    def add(ts: Any, secs: Any = None) -> None:
+    def parse_entry(ts: Any, secs: Any = None) -> Optional[tuple[datetime, float]]:
         when = _parse(ts)
         if when is None:
-            return
+            return None
         try:
             seconds = max(float(secs), 0.0) if secs else 0.0
         except (TypeError, ValueError):
             seconds = 0.0
-        out.append((when, seconds))
+        return (when, seconds)
 
-    def add_study_sources(
-        sources: tuple[tuple[str, str], ...],
-        owner_col: str,
-        owner_id: str,
-    ) -> None:
-        for table, col in sources:
-            key_col = study_day.table_key_column(table)
-            try:
-                for row in _paged(
-                    lambda t=table, c=col, k=key_col: window(
-                        supabase_admin.table(t).select(f"{k}, {c}").eq(owner_col, owner_id),
-                        c,
-                    ).order(k)
-                ):
-                    add(row.get(col))
-            except Exception as exc:
-                if not study_day.is_missing_relation_error(exc):
-                    raise
+    def read_activity_table(table: str, owner: str, col: str, secs_col: Optional[str], owner_id: str) -> list[tuple[datetime, float]]:
+        client = learner_read_pool.worker_db(db)
+        cols = ", ".join(c for c in ("id", col, secs_col) if c)
+        entries: list[tuple[datetime, float]] = []
+        for row in _paged(lambda: window(client.table(table).select(cols).eq(owner, owner_id), col).order("id")):
+            entry = parse_entry(row.get(col), row.get(secs_col) if secs_col else None)
+            if entry is not None:
+                entries.append(entry)
+        return entries
 
-    if person.user:
-        uid = str(person.user["id"])
-        for table, owner, col, secs_col in _ACTIVITY:
-            cols = ", ".join(c for c in ("id", col, secs_col) if c)
-            for row in _paged(lambda t=table, o=owner, c=col, s=cols:
-                              window(supabase_admin.table(t).select(s).eq(o, uid), c).order("id")):
-                add(row.get(col), row.get(secs_col) if secs_col else None)
-        add_study_sources(study_day.OPTIONAL_STUDY_USER_SOURCES, "user_id", uid)
+    def read_study_source(table: str, col: str, owner_col: str, owner_id: str) -> list[tuple[datetime, float]]:
+        client = learner_read_pool.worker_db(db)
+        key_col = study_day.table_key_column(table)
+        entries: list[tuple[datetime, float]] = []
+        try:
+            for row in _paged(
+                lambda: window(
+                    client.table(table).select(f"{key_col}, {col}").eq(owner_col, owner_id),
+                    col,
+                ).order(key_col)
+            ):
+                entry = parse_entry(row.get(col))
+                if entry is not None:
+                    entries.append(entry)
+        except Exception as exc:
+            if not study_day.is_missing_relation_error(exc):
+                raise
+        return entries
+
+    def read_speaking_sessions_and_responses(uid: str) -> list[tuple[datetime, float]]:
         # Speaking sessions mark their day; their time is the length of the
-        # recorded answers. One read serves both.
-        sessions = _paged(lambda: window(supabase_admin.table("sessions").select("id, started_at")
+        # recorded answers. `responses` waits strictly on `sessions`.
+        client = learner_read_pool.worker_db(db)
+        entries: list[tuple[datetime, float]] = []
+        sessions = _paged(lambda: window(client.table("sessions").select("id, started_at")
                                          .eq("user_id", uid), "started_at").order("id"))
         for row in sessions:
-            add(row.get("started_at"))
+            entry = parse_entry(row.get("started_at"))
+            if entry is not None:
+                entries.append(entry)
         session_ids = [str(r["id"]) for r in sessions]
         for offset in range(0, len(session_ids), _ID_CHUNK):
             chunk = session_ids[offset:offset + _ID_CHUNK]
-            for row in _paged(lambda c=chunk: supabase_admin.table("responses")
+            for row in _paged(lambda c=chunk: client.table("responses")
                               .select("id, recorded_at, duration_seconds").in_("session_id", c).order("id")):
                 if row.get("duration_seconds"):
-                    add(row.get("recorded_at"), row["duration_seconds"])
+                    entry = parse_entry(row.get("recorded_at"), row["duration_seconds"])
+                    if entry is not None:
+                        entries.append(entry)
+        return entries
+
+    # (logical_order, fn) — schedule sessions+responses first (slot 0) so the
+    # 2-step chain starts in wave 1 while preserving original error priority.
+    ordered_tasks: list[tuple[int, Callable[[], list[tuple[datetime, float]]]]] = []
+    order_seq = 0
+    sessions_task: Optional[tuple[int, Callable[[], list[tuple[datetime, float]]]]] = None
+    if person.user:
+        uid = str(person.user["id"])
+        for table, owner, col, secs_col in _ACTIVITY:
+            ordered_tasks.append((
+                order_seq,
+                lambda t=table, o=owner, c=col, sc=secs_col, u=uid: read_activity_table(t, o, c, sc, u),
+            ))
+            order_seq += 1
+        for table, col in study_day.OPTIONAL_STUDY_USER_SOURCES:
+            ordered_tasks.append((
+                order_seq,
+                lambda t=table, c=col, u=uid: read_study_source(t, c, "user_id", u),
+            ))
+            order_seq += 1
+        sessions_task = (order_seq, lambda u=uid: read_speaking_sessions_and_responses(u))
+        order_seq += 1
     if person.student_id:
-        add_study_sources(study_day.STUDENT_STUDY_SOURCES, "student_id", person.student_id)
+        sid = person.student_id
+        for table, col in study_day.STUDENT_STUDY_SOURCES:
+            ordered_tasks.append((
+                order_seq,
+                lambda t=table, c=col, s=sid: read_study_source(t, c, "student_id", s),
+            ))
+            order_seq += 1
+
+    scheduled: list[tuple[int, Callable[[], list[tuple[datetime, float]]]]] = []
+    if sessions_task is not None:
+        scheduled.append(sessions_task)
+    scheduled.extend(ordered_tasks)
+
+    if not scheduled:
+        return []
+    outcomes = learner_read_pool.run_parallel_outcomes(
+        [fn for _, fn in scheduled],
+        max_in_flight=4,
+    )
+    by_order = sorted(
+        ((order_idx, ok, val) for (order_idx, _), (ok, val) in zip(scheduled, outcomes)),
+        key=lambda item: item[0],
+    )
+    for _order_idx, ok, val in by_order:
+        if not ok:
+            raise val
+    out: list[tuple[datetime, float]] = []
+    for _order_idx, _ok, val in by_order:
+        out.extend(val)
     return out
 
 
@@ -351,7 +427,7 @@ def continuity(person: Person, *, now: datetime) -> dict[str, Any]:
 
 # ── 4 · Assigned work ──────────────────────────────────────────────────────
 
-def assigned(person: Person, *, now: datetime) -> dict[str, Any]:
+def assigned(person: Person, *, now: datetime, work: Any = _UNREAD) -> dict[str, Any]:
     """Class work over :func:`learner_attention.class_work` (the same rows and
     hand-in rule as the attention status). The three counts are over work
     whose deadline has passed; ``open`` is work not yet due and not handed
@@ -359,8 +435,15 @@ def assigned(person: Person, *, now: datetime) -> dict[str, Any]:
     on_time = late = missing = undecided = 0
     open_rows: list[dict] = []
     overdue: list[dict] = []
-    rows = learner_attention.class_work([person.student_id], now).get(person.student_id, []) \
-        if person.student_id else []
+    if person.student_id:
+        if work is _UNREAD:
+            rows = learner_attention.class_work([person.student_id], now).get(person.student_id, [])
+        elif work is None:
+            raise RuntimeError("class work unavailable")
+        else:
+            rows = work.get(person.student_id, [])
+    else:
+        rows = []
     for it in rows:
         due, submitted = it["due_at"], it["submitted_at"]
         row = {"assignment_id": it["assignment_id"], "title": it["title"], "due_at": _iso(due)}
@@ -369,8 +452,11 @@ def assigned(person: Person, *, now: datetime) -> dict[str, Any]:
             continue
         if due is not None and now > due:
             if not it["handed_in"]:
-                missing += 1
-                overdue.append({**row, "days_overdue": (now - due).days, "last_reminded_at": None})
+                # Mục 920 · D-1192: học viên chưa có tài khoản không cộng missing
+                # và không liệt kê vào overdue.
+                if person.user is not None:
+                    missing += 1
+                    overdue.append({**row, "days_overdue": (now - due).days, "last_reminded_at": None})
             elif submitted is not None and submitted > due:
                 late += 1
             else:
@@ -410,9 +496,48 @@ def scores(person: Person) -> dict[str, Any]:
             if bank and bank.get("skill_area") == "grammar":
                 grammar.append({"at": _iso(r["ended_at"]), "pct": round(float(r["accuracy"]) * 100),
                                 "lesson_no": bank.get("lesson_no")})
-        for s in _paged(lambda: supabase_admin.table("sessions").select("id, started_at, overall_band")
-                        .eq("user_id", uid).eq("status", "completed").not_.is_("overall_band", "null")
-                        .is_("sitting_id", "null").order("id")):
+        from services.speaking_session_links import (
+            attempt_complete_band,
+            is_full_test_with_attempt,
+        )
+
+        spk_rows = _paged(
+            lambda: supabase_admin.table("sessions")
+            .select("id, started_at, overall_band, part, mode, status, sitting_id, full_test_attempt_id")
+            .eq("user_id", uid).eq("status", "completed").not_.is_("overall_band", "null")
+            .is_("sitting_id", "null").order("id")
+        )
+        ft_attempt_ids = sorted({
+            str(s["full_test_attempt_id"])
+            for s in spk_rows
+            if is_full_test_with_attempt(s)
+        })
+        ft_siblings: dict[str, list[dict[str, Any]]] = {}
+        for offset in range(0, len(ft_attempt_ids), _ID_CHUNK):
+            chunk = ft_attempt_ids[offset:offset + _ID_CHUNK]
+            for sib in _paged(
+                lambda c=chunk: supabase_admin.table("sessions")
+                .select("id, started_at, part, status, mode, overall_band, sitting_id, full_test_attempt_id")
+                .eq("user_id", uid).in_("full_test_attempt_id", c).order("id")
+            ):
+                att = sib.get("full_test_attempt_id")
+                if att:
+                    ft_siblings.setdefault(str(att), []).append(sib)
+        seen_ft: set[str] = set()
+        for s in spk_rows:
+            if is_full_test_with_attempt(s):
+                att_id = str(s["full_test_attempt_id"])
+                if att_id in seen_ft:
+                    continue
+                seen_ft.add(att_id)
+                sibs = ft_siblings.get(att_id, ())
+                excluded = {str(x["sitting_id"]) for x in sibs if x.get("sitting_id")}
+                avg = attempt_complete_band(sibs, excluded)
+                if avg is not None:
+                    part1 = next((x for x in sibs if x.get("part") == 1), None)
+                    at_ts = part1.get("started_at") if part1 else s.get("started_at")
+                    speaking.append({"at": _iso(at_ts), "band": _num(avg)})
+                continue
             band = _num(s.get("overall_band"))
             if band is not None:
                 speaking.append({"at": _iso(s.get("started_at")), "band": band})
@@ -465,6 +590,8 @@ def scores(person: Person) -> dict[str, Any]:
 def side(due_notes: Optional[list[dict[str, Any]]] = None) -> dict[str, Any]:
     """Right column. ``due_notes`` is the care notes' booked work
     (:func:`services.learner_care_notes.due`; ``None`` when it could not be
-    read). Courses and credits arrive with G04's read API; until then each is
-    ``None`` (never 0)."""
+    read). The profile page now reads courses and credits directly from G04
+    (``GET /admin/users/{id}/access`` and ``GET /admin/users/{id}/credits``,
+    mục 136 · D-474); these overview fields stay ``None`` (never 0) for
+    backwards compatibility."""
     return {"due_notes": due_notes, "courses": None, "credits_left": None, "credits_carried": None}

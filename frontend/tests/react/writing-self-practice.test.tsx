@@ -231,6 +231,24 @@ describe('WRITINGSELF-0106 (D-020) dashboard & result UI', () => {
     expect(link.getAttribute('href')).toBe('/writing/dashboard?self_practice_prompt_id=prompt-99');
   });
 
+  it('WR-T1-MAP-WIKI-1 (#157): shows Task 1 grammar links in WritingNextStepsV2 only for task1_academic', () => {
+    const { rerender } = render(
+      <WritingNextStepsV2 hasAnnotations={false} essay={{ task_type: 'task1_academic' }} />,
+    );
+    const block = screen.getByLabelText('Ngôn ngữ cho Task 1');
+    expect(Array.from(block.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual([
+      '/grammar/grammar-for-writing/grammar-in-task1',
+      '/grammar/grammar-for-writing/task1-trend-grammar',
+      '/grammar/grammar-for-writing/task1-map-grammar',
+    ]);
+
+    rerender(<WritingNextStepsV2 hasAnnotations={false} essay={{ task_type: 'task2' }} />);
+    expect(screen.queryByLabelText('Ngôn ngữ cho Task 1')).toBeNull();
+
+    rerender(<WritingNextStepsV2 hasAnnotations={false} essay={{ task_type: 'task1_general' }} />);
+    expect(screen.queryByLabelText('Ngôn ngữ cho Task 1')).toBeNull();
+  });
+
   it('keeps Submit disabled, disables Kho đề cards, and flushes draft on 429 limit_reached (M7)', async () => {
     let eligCalls = 0;
     const patchCalls: Array<{ path: string; body: any }> = [];
@@ -593,6 +611,8 @@ describe('WRITINGSELF-0106 (D-020) dashboard & result UI', () => {
     pasteEv.clipboardData = { getData: () => 'a'.repeat(50) };
     // Render full WritingBehavior so setupAntiPaste listener runs cleanly on real DOM textarea
     modal.remove();
+    // These stub hooks never stop the workspace clock; it would tick after jsdom is gone (item 455).
+    clearInterval(ms.elapsedInterval);
   });
 
   it('logs exact 50-char paste into self-practice paste_events payload matching backend threshold', async () => {
@@ -1236,6 +1256,7 @@ describe('WR-T2-OUTLINE-A-1 self-practice Task 2 optional outline panel', () => 
             enabled: true,
             prompts: [
               { id: 'p-t1', task_type: 'task1_academic', title: 'Chart', prompt_text: 'Describe the chart.' },
+              { id: 'p-t1-exam', task_type: 'task1_academic', title: 'Chart Exam', prompt_text: 'Describe the exam chart.', exam_only: true },
               { id: 'p-exam', task_type: 'task2', title: 'Exam Mock', prompt_text: 'Mock prompt.', exam_only: true },
             ],
           };
@@ -1248,6 +1269,16 @@ describe('WR-T2-OUTLINE-A-1 self-practice Task 2 optional outline panel', () => 
       }),
       postWith: vi.fn(async (path: string) => {
         if (path.endsWith('/start')) return { started: true, timer: { time_limit_minutes: 40, remaining_seconds: 2400 } };
+        if (path.includes('p-t1-exam')) {
+          return {
+            session_id: 'sp-t1-exam',
+            prompt_id: 'p-t1-exam',
+            draft_text: '',
+            elapsed_seconds: 0,
+            paste_events: [],
+            prompt: { id: 'p-t1-exam', task_type: 'task1_academic', exam_only: true, title: 'Chart Exam', prompt_text: 'Describe the exam chart.' },
+          };
+        }
         return {};
       }),
       post: vi.fn(async (path: string, body: any) => {
@@ -1281,19 +1312,30 @@ describe('WR-T2-OUTLINE-A-1 self-practice Task 2 optional outline panel', () => 
     render(<><WritingShell /><WritingBehavior /></>);
     await waitFor(() => expect(document.querySelector('[data-pb-write-id="p-t1"]')).toBeTruthy());
 
-    // 1) Task 1 self-practice -> hidden
+    // 1) Task 1 self-practice -> outline hidden, Task 1 learn links visible
     fireEvent.click(document.querySelector('[data-pb-write-id="p-t1"]')!);
     await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
     expect(document.getElementById('sp-outline-panel')!.classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('modal-task1-learn')!.hidden).toBe(false);
+    expect(document.getElementById('modal-task1-learn')!.classList.contains('hidden')).toBe(false);
     fireEvent.click(document.getElementById('modal-close')!);
 
-    // 2) exam_only Task 2 -> hidden
+    // 1b) exam_only Task 1 self-practice -> Task 1 learn links hidden (exercises !sp.examOnly)
+    fireEvent.click(document.querySelector('[data-pb-write-id="p-t1-exam"]')!);
+    await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
+    expect(document.getElementById('modal-task1-learn')!.hidden).toBe(true);
+    expect(document.getElementById('modal-task1-learn')!.classList.contains('hidden')).toBe(true);
+    fireEvent.click(document.getElementById('modal-close')!);
+
+    // 2) exam_only Task 2 -> outline & Task 1 learn links hidden
     fireEvent.click(document.querySelector('[data-pb-write-id="p-exam"]')!);
     await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
     expect(document.getElementById('sp-outline-panel')!.classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('modal-task1-learn')!.hidden).toBe(true);
+    expect(document.getElementById('modal-task1-learn')!.classList.contains('hidden')).toBe(true);
     fireEvent.click(document.getElementById('modal-close')!);
 
-    // 3) Assigned essay Task 2 via assignment_id -> hidden
+    // 3) Assigned essay Task 2 via assignment_id -> outline & Task 1 learn links hidden
     cleanup();
     window.history.replaceState({}, '', '/writing/dashboard?assignment_id=a-t2');
     render(<><WritingShell /><WritingBehavior /></>);
@@ -1302,6 +1344,8 @@ describe('WR-T2-OUTLINE-A-1 self-practice Task 2 optional outline panel', () => 
       expect(document.getElementById('modal-prompt-title')!.textContent).toBe('Assigned T2');
     });
     expect(document.getElementById('sp-outline-panel')!.classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('modal-task1-learn')!.hidden).toBe(true);
+    expect(document.getElementById('modal-task1-learn')!.classList.contains('hidden')).toBe(true);
     window.history.replaceState({}, '', '/writing/dashboard?tab=prompt-bank');
   });
 
@@ -1515,5 +1559,86 @@ describe('WR-T2-OUTLINE-A-1 self-practice Task 2 optional outline panel', () => 
     fireEvent.click(document.getElementById('modal-btn-save')!);
     await waitFor(() => expect(patchPayloads.length).toBe(3));
     expect(patchPayloads[2].paste_events.map((e: any) => e.char_count)).toEqual([externalShort.length]);
+  });
+});
+
+describe('mục 1042: hơn 24 giờ vẫn lưu và nộp được', () => {
+  // The fake server refuses what PATCH /draft refuses: elapsed_seconds above 86400.
+  async function openEditor(savedSeconds: number) {
+    let now = Date.parse('2026-12-26T02:00:00Z');
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const saves: any[] = [];
+    const submits: any[] = [];
+    const quota = { limit: 3, used: 1, remaining: 2, quota_date: '2026-12-26', reset_at: '2026-12-27T00:00:00+07:00' };
+    const prompt = { id: 'p-1', task_type: 'task2', title: 'Urban Parks', prompt_text: 'Discuss parks.' };
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        get: vi.fn(async () => ({})),
+        getWith: vi.fn(async (path: string) => {
+          if (path === '/api/student/permissions') return { writing: true };
+          if (path === '/api/writing/my-assignments') return { student: { full_name: 'A' }, assignments: [] };
+          if (path === '/api/writing/my-essays') return { essays: [] };
+          if (path === '/api/writing/prompt-bank') return { enabled: true, prompts: [prompt] };
+          if (path === '/api/writing/self-practice/eligibility') return { enabled: true, eligible: true, ...quota, active_sessions: [] };
+          return {};
+        }),
+        post: vi.fn(async (path: string, body: any) => {
+          if (path === '/api/writing/self-practice/sessions') {
+            return {
+              session_id: 'sp-1', prompt_id: 'p-1', status: 'in_progress', draft_text: 'Saved draft',
+              word_count: 2, elapsed_seconds: savedSeconds, paste_events: [], prompt, quota,
+            };
+          }
+          if (path.endsWith('/submit')) {
+            submits.push(body);
+            return { session_id: 'sp-1', essay_id: 'e-1', status: 'submitted', is_flagged: false, flag_reasons: [], message: 'OK', replayed: false, quota };
+          }
+          return {};
+        }),
+        patch: vi.fn(async (_path: string, body: any) => {
+          if (body.elapsed_seconds > 86400) throw Object.assign(new Error('HTTP 422'), { status: 422 });
+          saves.push(body);
+          return { session_id: 'sp-1', word_count: 2, elapsed_seconds: body.elapsed_seconds };
+        }),
+      },
+    });
+    render(<><WritingShell /><WritingBehavior /></>);
+    await waitFor(() => expect(document.querySelector('[data-pb-write-id="p-1"]')).toBeTruthy());
+    fireEvent.click(document.querySelector('[data-pb-write-id="p-1"]')!);
+    await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
+    return { saves, submits, wait: (seconds: number) => { now += seconds * 1000; } };
+  }
+  const write = (text: string) => {
+    (document.getElementById('modal-essay-textarea') as HTMLTextAreaElement).value = text;
+  };
+  const saveShown = () => !document.getElementById('modal-save-status')!.classList.contains('hidden');
+
+  it('để bài mở 26 giờ: lưu gửi 86400 và báo đã lưu', async () => {
+    const page = await openEditor(0);
+    page.wait(26 * 3600);
+    write('Chữ viết sáng hôm sau');
+    fireEvent.click(document.getElementById('modal-btn-save')!);
+    await waitFor(() => expect(saveShown()).toBe(true));
+    expect(page.saves).toEqual([expect.objectContaining({ draft_text: 'Chữ viết sáng hôm sau', elapsed_seconds: 86400 })]);
+    await waitFor(() => expect(document.getElementById('modal-timer')!.textContent).toContain('24:00:00'), { timeout: 3000 });
+  });
+
+  it('giờ đã lưu 86000, viết thêm một giờ: vẫn nộp được', async () => {
+    const page = await openEditor(86000);
+    page.wait(3600);
+    write('Bài viết sẵn sàng để nộp');
+    fireEvent.click(document.getElementById('modal-btn-submit')!);
+    await waitFor(() => expect(page.submits).toHaveLength(1));
+    expect(page.saves.at(-1)).toMatchObject({ draft_text: 'Bài viết sẵn sàng để nộp', elapsed_seconds: 86400 });
+  });
+
+  it('dưới 24 giờ: gửi đúng số giây đã viết', async () => {
+    const page = await openEditor(15);
+    page.wait(600);
+    write('Viết mười phút');
+    fireEvent.click(document.getElementById('modal-btn-save')!);
+    await waitFor(() => expect(page.saves).toHaveLength(1));
+    expect(page.saves[0].elapsed_seconds).toBe(615);
   });
 });

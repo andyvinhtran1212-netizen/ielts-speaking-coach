@@ -19,6 +19,11 @@ export const MOCK_WRITING_GUIDANCE = Object.freeze({
 export const MOCK_WRITING_TIME_SHARE_TOTAL = Object.values(MOCK_WRITING_GUIDANCE)
   .reduce((total, guidance) => total + guidance.timeShare, 0);
 
+const IELTS_WRITING_TASKS = Object.freeze([
+  Object.freeze({ slot: 'task1', kind: 'task1' }),
+  Object.freeze({ slot: 'task2', kind: 'task2' }),
+]);
+
 const ALL_STATUSES = new Set([...MOCK_LIVE_STATUSES, ...MOCK_TERMINAL_STATUSES]);
 const ACTIVE_SECTIONS = new Set(['not_started', 'done', ...MOCK_SECTION_ORDER]);
 const EXAM_MODES = new Set(['sequential', 'retake']);
@@ -104,7 +109,14 @@ function normalizeExam(raw) {
     readingTitle: text(exam.reading_title),
     writingTask1: normalizePrompt(exam.writing_task1),
     writingTask2: normalizePrompt(exam.writing_task2),
+    // Slots the exam set, from its prompt ids. null = a server without the field.
+    writingTasksSet: Array.isArray(exam.writing_tasks_set)
+      ? Object.freeze(['task1', 'task2'].filter((slot) => exam.writing_tasks_set.includes(slot)))
+      : null,
     speakingTopicSet: Object.freeze({ ...topicSet }),
+    hasSpeaking: typeof exam.has_speaking === 'boolean'
+      ? exam.has_speaking
+      : Object.keys(topicSet).length > 0,
     totalMinutes: finiteNonNegative(exam.total_minutes, 150),
     readingMinutes: finiteNonNegative(exam.reading_minutes, 60),
     writingMinutes: finiteNonNegative(exam.writing_minutes, 60),
@@ -118,6 +130,48 @@ export function mockExamParams(search) {
   const sittingId = nullableText(params.get('sitting'));
   if (!code && !sittingId) throw new Error('missing-mock-exam-identity');
   return Object.freeze({ code, sittingId });
+}
+
+/** Shown when the server refuses to seat the learner (item 869, D-1106). */
+export const MOCK_OPEN_BLOCK_COPY = Object.freeze({
+  otherTitle: 'You have another test in progress',
+  /** @param {string | null} name */
+  otherBody: (name) => `Finish ${name ? `"${name}"` : 'that test'} before you start this one. If you cannot continue it, contact your invigilator.`,
+  otherVi: 'Bạn còn một kỳ thi chưa xong. Làm xong kỳ đó rồi mới mở được kỳ này.',
+  otherAction: 'Continue that test',
+  denied: 'This test cannot be opened right now. If you need help, contact your invigilator.',
+  back: 'Back to Mock Tests',
+  backHref: '/tests',
+});
+
+/**
+ * The server refused to create the sitting. `note` is its own Vietnamese reason.
+ * Null: not such a refusal (network, session, account or device errors carry a
+ * code or an object), so the caller keeps its usual message.
+ * @param {unknown} caught
+ * @returns {{ note: string | null } | null}
+ */
+export function mockOpenRefusal(caught) {
+  if (!caught || typeof caught !== 'object') return null;
+  const { status, detail, code } = /** @type {{ status?: unknown, detail?: unknown, code?: unknown }} */ (caught);
+  if (![403, 404, 409].includes(Number(status)) || code) return null;
+  if (detail && typeof detail !== 'string') return null;
+  return { note: nullableText(detail) };
+}
+
+/**
+ * The learner's own live sitting of another exam, from `/my-sittings`: the only
+ * kind the server blocks on. A sitting that only waits for Speaking never blocks.
+ * @param {unknown} payload @param {string} requestedCode
+ * @returns {{ sittingId: string, name: string | null } | null}
+ */
+export function mockBlockingSitting(payload, requestedCode) {
+  const rows = /** @type {{ sittings?: unknown } | null} */ (payload)?.sittings;
+  if (!Array.isArray(rows)) return null;
+  const wanted = text(requestedCode).toUpperCase();
+  const row = rows.find((item) => item && text(item.sitting_id)
+    && MOCK_LIVE_STATUSES.includes(item.status) && text(item.code).toUpperCase() !== wanted);
+  return row ? { sittingId: text(row.sitting_id), name: nullableText(row.title) || nullableText(row.code) } : null;
 }
 
 /** @param {unknown} payload @param {string | null} [expectedSittingId] */
@@ -159,6 +213,16 @@ export function normalizeMockExamState(payload, expectedSittingId = null) {
     sectionTimeLeftSeconds,
     sectionDurationSeconds: finiteNonNegative(root.section_duration_seconds),
     selfPaced: normalizeSelfPaced(root.self_paced),
+    speakingResume: normalizeSpeakingResume(root.speaking_resume),
+  });
+}
+
+function normalizeSpeakingResume(value) {
+  if (!value || typeof value !== 'object') return null;
+  return Object.freeze({
+    hasInProgress: Boolean(value.has_in_progress),
+    expiredRestart: Boolean(value.expired_restart),
+    sessionId: nullableText(value.session_id),
   });
 }
 
@@ -270,8 +334,36 @@ export function configuredMockSections(state) {
   const sections = [];
   if (state.exam.listeningTestId) sections.push('listening');
   if (state.exam.readingTestCode) sections.push('reading');
-  sections.push('writing');
+  // Same rule as _configured_sections() on the server: an exam with no Writing
+  // task has no Writing step, unless the room already opened one.
+  if (!state.exam.writingTasksSet || state.exam.writingTasksSet.length || !sections.length
+    || state.activeSection === 'writing' || state.sitting?.writingSubmittedAt) sections.push('writing');
   return sections;
+}
+
+/**
+ * The Writing tasks this exam set, in order. `slot` is where the text is stored
+ * (task1/task2); `kind` is the real task type from the prompt, because a custom
+ * exam may set two Task 1s or put one Task 2 in the first slot.
+ * @returns {ReadonlyArray<{ slot: 'task1' | 'task2', kind: 'task1' | 'task2', label: string }>}
+ */
+export function mockWritingTasks(state) {
+  const exam = state?.exam;
+  const set = exam?.writingTasksSet?.length ? exam.writingTasksSet : ['task1', 'task2'];
+  // A slot that already holds text stays visible even if the exam no longer sets it.
+  const slots = /** @type {('task1' | 'task2')[]} */ (['task1', 'task2']).filter((slot) => (
+    set.includes(slot) || Boolean(state?.sitting?.writingSubmission?.[slot]?.text?.trim())
+  ));
+  const kinds = slots.map((slot) => {
+    const type = (slot === 'task1' ? exam?.writingTask1 : exam?.writingTask2)?.taskType || slot;
+    return type.startsWith('task1') ? 'task1' : 'task2';
+  });
+  const sameKind = kinds.length === 2 && kinds[0] === kinds[1];
+  return Object.freeze(slots.map((slot, index) => Object.freeze({
+    slot,
+    kind: /** @type {'task1' | 'task2'} */ (kinds[index]),
+    label: `Task ${kinds[index] === 'task1' ? 1 : 2}${sameKind ? 'AB'[index] : ''}`,
+  })));
 }
 
 export function submittedAtFor(state, section) {
@@ -322,7 +414,16 @@ export function mockSpeakingHref(sessionId) {
 
 export function mockSpeakingTopic(state) {
   const part1 = state?.exam?.speakingTopicSet?.part1;
-  if (Array.isArray(part1)) return text(part1[0]) || 'General';
+  if (Array.isArray(part1)) {
+    const titles = part1
+      .map((entry) => (entry && typeof entry === 'object' ? text(entry.title || entry.topic) : text(entry)))
+      .filter(Boolean);
+    if (titles.length) return titles.slice(0, 3).join('|||');
+    return 'General';
+  }
+  if (part1 && typeof part1 === 'object') {
+    return text(part1.title || part1.topic) || 'General';
+  }
   return text(part1) || 'General';
 }
 
@@ -336,21 +437,31 @@ export function formatMockTime(seconds) {
   return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
-export function mockWritingTimeAllocation(durationSeconds, fallbackMinutes = 60) {
+/**
+ * Suggested minutes per slot. `tasks` is mockWritingTasks(); without it, the
+ * IELTS pair (Task 1 then Task 2).
+ * @param {number | null | undefined} durationSeconds
+ * @param {number} [fallbackMinutes]
+ * @param {ReadonlyArray<{ slot: string, kind: string }>} [tasks]
+ */
+export function mockWritingTimeAllocation(durationSeconds, fallbackMinutes = 60, tasks = IELTS_WRITING_TASKS) {
   const seconds = finiteNonNegative(durationSeconds);
   const fallback = finiteNonNegative(fallbackMinutes, 60);
   const totalMinutes = Math.max(1, Math.round(seconds === null ? fallback : seconds / 60));
-  if (totalMinutes < MOCK_WRITING_TIME_SHARE_TOTAL) {
+  const shares = tasks.map((task) => MOCK_WRITING_GUIDANCE[task.kind].timeShare);
+  const shareTotal = shares.reduce((total, share) => total + share, 0);
+  if (totalMinutes < shareTotal) {
     return Object.freeze({ totalMinutes, task1Minutes: null, task2Minutes: null });
   }
-  const task1Minutes = Math.max(1, Math.round(
-    totalMinutes * MOCK_WRITING_GUIDANCE.task1.timeShare / MOCK_WRITING_TIME_SHARE_TOTAL,
-  ));
-  return Object.freeze({
-    totalMinutes,
-    task1Minutes,
-    task2Minutes: Math.max(1, totalMinutes - task1Minutes),
-  });
+  const first = tasks.length > 1
+    ? Math.max(1, Math.round(totalMinutes * shares[0] / shareTotal))
+    : totalMinutes;
+  const minutes = [first, Math.max(1, totalMinutes - first)];
+  const forSlot = (slot) => {
+    const index = tasks.findIndex((task) => task.slot === slot);
+    return index < 0 ? null : minutes[index];
+  };
+  return Object.freeze({ totalMinutes, task1Minutes: forSlot('task1'), task2Minutes: forSlot('task2') });
 }
 
 export function mockWordCount(value) {
@@ -408,6 +519,20 @@ export function isMockSubmitSettled(state, section) {
   }
   if (terminal || submittedAtFor(state, section) || state.activeSection !== section) return true;
   return state.collectedSection === section;
+}
+
+/**
+ * Whether the reply to a Writing submit shows this exact text was kept. The
+ * submit is idempotent: once the section is closed, the server answers with the
+ * paper it already holds, which can be an older draft. A reply without the text
+ * says nothing either way and counts as kept.
+ * @param {any} reply
+ * @param {{ task1_text: string, task2_text: string }} body
+ */
+export function keptFinalWriting(reply, body) {
+  const paper = reply?.writing_submission;
+  if (!paper || typeof paper !== 'object') return true;
+  return (paper.task1?.text ?? '') === body.task1_text && (paper.task2?.text ?? '') === body.task2_text;
 }
 
 /**

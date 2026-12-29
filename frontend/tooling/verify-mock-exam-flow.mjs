@@ -227,7 +227,9 @@ async function fixturePage(browser, initialState, {
     }
     if (request.method() === 'POST' && url.pathname === `/api/mock-exams/sittings/${SITTING_ID}/writing`) {
       state.writingDrafts.push(request.postDataJSON());
-      if (writingDraftAlwaysFails || state.current.sitting.writing_submitted_at) {
+      // Same rule as the server: no draft once Writing is submitted or being collected.
+      if (writingDraftAlwaysFails || state.current.sitting.writing_submitted_at
+          || state.current.collected_section === 'writing') {
         return route.fulfill(json({ detail: 'writing already collected' }, 409));
       }
       state.collectionOrder.push('writing-save');
@@ -264,6 +266,14 @@ async function fixturePage(browser, initialState, {
         return route.abort('failed');
       }
       if (finalWritingLostAck) return route.fulfill(json({ detail: 'already submitted' }, 409));
+      if (state.current.collected_section === 'writing') {
+        state.collectionOrder.push('writing-submit');
+        state.current.sitting.writing_submission = {
+          task1: { text: body.task1_text, submitted_at: '2026-08-17T02:00:00Z' },
+          task2: { text: body.task2_text, submitted_at: '2026-08-17T02:00:00Z' },
+        };
+        return route.fulfill(json(state.current.sitting));
+      }
       return route.fulfill(json({ ok: true }));
     }
     if (request.method() === 'POST' && url.pathname === '/api/listening/tests/attempts/listening-attempt-1/submit') {
@@ -480,10 +490,11 @@ check('Writing becomes read-only before its server ACK returns',
   !(await collectedWriting.page.getByLabel('Answer for Task 1').isEditable()));
 collectedWriting.state.releaseFlushAck();
 await collectedWriting.page.getByText(/Section submitted/).waitFor();
-check('Writing collection persists the latest draft before its server ACK',
-  collectedWriting.state.writingDrafts.at(-1)?.task1_text === 'Latest Writing text before collection.'
+check('Writing collection submits the latest text once before its server ACK',
+  collectedWriting.state.writingFinals.length === 1
+    && collectedWriting.state.writingFinals[0]?.task1_text === 'Latest Writing text before collection.'
     && collectedWriting.state.flushAcks.join(',') === 'writing'
-    && collectedWriting.state.collectionOrder.slice(-2).join(',') === 'writing-save,flush-ack:writing');
+    && collectedWriting.state.collectionOrder.slice(-2).join(',') === 'writing-submit,flush-ack:writing');
 await collectedWriting.context.close();
 
 const noLocalBackup = await fixturePage(browser, mockState({
@@ -605,9 +616,15 @@ while (pausedRetry.state.writingFinals.length < 1 && Date.now() < pausedRetryDea
   await new Promise((resolve) => setTimeout(resolve, 20));
 }
 await pausedRetry.page.evaluate(() => window.dispatchEvent(new Event('online')));
-await pausedRetry.page.getByText(/Section submitted/).waitFor();
+// The collection itself sends the retry, so the closed test shows without waiting
+// for the backoff; running past the backoff proves it is not sent a second time.
+const pausedCollected = pausedRetry.page.getByRole('heading', { name: 'Test collected' });
+for (let step = 0; step < 100 && !await pausedCollected.isVisible(); step += 1) {
+  await pausedRetry.page.clock.runFor(100);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+}
+await pausedCollected.waitFor();
 await pausedRetry.page.clock.runFor(2_001);
-await pausedRetry.page.getByRole('heading', { name: 'Test collected' }).waitFor();
 check('Writing retry retains the immutable final payload after collect closes the workspace',
   pausedRetry.state.writingFinals.length === 2
     && JSON.stringify(pausedRetry.state.writingFinals[0]) === JSON.stringify(pausedRetry.state.writingFinals[1])
@@ -769,6 +786,34 @@ await onRetake.page.getByRole('alertdialog').waitFor();
 check('flag on: "Leave test" opens the frame box, with no Abandon and no browser dialog',
   await onRetake.page.getByRole('alertdialog').getByRole('button', { name: /Abandon/ }).count() === 0);
 await onRetake.context.close();
+
+// D-709: a phone held sideways scrolls the whole page, so the notice above the paper leaves the screen; the bar stays.
+const onOffline = await fixturePage(browser, mockState({
+  active_section: 'writing', section_time_left_seconds: 290, section_duration_seconds: 3600,
+}), { examRoom: true, viewport: { width: 667, height: 375 } });
+flagOnRuns.push(onOffline);
+await onOffline.page.goto(`${BASE}/mock-exam?sitting=${SITTING_ID}`, { waitUntil: 'domcontentloaded' });
+await onOffline.page.getByLabel('Answer for Task 1').waitFor();
+const offlineBar = onOffline.page.locator('header').filter({ has: onOffline.page.getByRole('timer') });
+const barFits = [];
+for (const [width, height] of [[320, 640], [360, 740], [390, 844], [844, 390], [1280, 720], [667, 375]]) {
+  await onOffline.page.setViewportSize({ width, height });
+  await onOffline.page.getByLabel('Answer for Task 1').scrollIntoViewIfNeeded();
+  for (const offline of [false, true]) {
+    await onOffline.context.setOffline(offline);
+    await offlineBar.getByText('Offline').waitFor({ state: offline ? 'visible' : 'detached' });
+    barFits.push(await offlineBar.evaluate((bar, size) => {
+      const clock = bar.querySelector('[role="timer"]').getBoundingClientRect();
+      const label = [...bar.querySelectorAll('span')].find((node) => node.textContent === 'Offline')?.getBoundingClientRect();
+      const inside = (box) => box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
+      return { size, ok: document.documentElement.scrollWidth <= innerWidth && inside(clock) && (!label || inside(label)) };
+    }, `${width}x${height}${offline ? ' offline' : ''}`));
+  }
+  await onOffline.context.setOffline(false);
+}
+check('flag on: "Offline" stays on the bar next to the clock while the page is scrolled to the answer, at every size',
+  barFits.length === 12 && barFits.every((item) => item.ok), barFits.filter((item) => !item.ok).map((item) => item.size).join(', '));
+await onOffline.context.close();
 
 check('flag on: no window.confirm, alert or prompt (dialog events = 0)',
   flagOnRuns.every((run) => run.state.dialogs === 0), flagOnRuns.map((run) => run.state.dialogs).join(','));
