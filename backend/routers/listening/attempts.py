@@ -51,6 +51,7 @@ from services.class_assignment_service import (
 )
 from services import cambridge_access_gate
 from services.class_archive_service import require_class_attempt_accepts_work
+from services.name_search import fetch_ordered_rows_for_user_batches, matching_ids
 from services.pg_search import ilike_or_filter
 from models.admin_listening_attempts import (
     AdminListeningAttemptDetailResponse,
@@ -169,7 +170,6 @@ async def admin_list_listening_attempts(
     Trả {items, total, limit, offset}; item KHÔNG mang grading_details (xem detail).
     """
     await require_admin(authorization)
-
     if status and status not in {"in_progress", "submitted", "abandoned"}:
         raise HTTPException(422, "status phải là in_progress | submitted | abandoned.")
     # Mọi giá trị test_type mà listening_tests cho phép (CHECK, migration 173)
@@ -177,15 +177,41 @@ async def admin_list_listening_attempts(
     # trong listening_test_attempts nhưng admin không có cách nào lọc ra.
     if test_type and test_type not in {"full", "mini", "drill", "practice"}:
         raise HTTPException(422, "test_type phải là full | mini | drill | practice.")
+    return await run_in_threadpool(
+        _admin_list_listening_attempts_sync,
+        user_query=user_query,
+        test_query=test_query,
+        test_type=test_type,
+        status=status,
+        limit=limit,
+        offset=offset,
+    )
 
+
+def _apply_hidden_listening_tests(query, hidden_ids: list[str], *, key: str = "test_id"):
+    for start in range(0, len(hidden_ids), 100):
+        query = query.or_(f"{key}.is.null,{key}.not.in.({','.join(hidden_ids[start:start + 100])})")
+    return query
+
+
+def _admin_list_listening_attempts_sync(
+    *,
+    user_query: str | None,
+    test_query: str | None,
+    test_type: str | None,
+    status: str | None,
+    limit: int,
+    offset: int,
+) -> dict:
     # Resolve các filter dạng text → danh sách id TRƯỚC khi query attempts.
-    user_ids: list | None = None
+    user_ids: list[str] | None = None
     if user_query:
-        u_res = (supabase_admin.table("users").select("id")
-                 .or_(ilike_or_filter(["email", "display_name"], user_query.strip()))
-                 .limit(200).execute())
-        user_ids = [r["id"] for r in (u_res.data or [])]
-        if not user_ids:
+        user_ids = matching_ids(
+            lambda: supabase_admin.table("users").select("id,email,display_name"),
+            columns=("email", "display_name"),
+            term=user_query,
+        )
+        if user_ids is not None and not user_ids:
             return {
                 "items": [], "total": 0, "limit": limit, "offset": offset,
                 "association_lookup_failed": False,
@@ -208,18 +234,40 @@ async def admin_list_listening_attempts(
                 "association_lookup_failures": [],
             }
 
-    q = (supabase_admin.table("listening_test_attempts")
-         .select("id,user_id,test_id,status,score,grading_details,started_at,"
-                 "submitted_at,created_at,scoring_policy", count="exact"))
-    if status:
-        q = q.eq("status", status)
+    hidden_ids = blackeye.hidden_test_ids(supabase_admin)
+    select_fields = (
+        "id,user_id,test_id,status,score,grading_details,started_at,"
+        "submitted_at,created_at,scoring_policy"
+    )
     if user_ids is not None:
-        q = q.in_("user_id", user_ids)
-    if test_ids is not None:
-        q = q.in_("test_id", test_ids)
-    q = await run_in_threadpool(blackeye.exclude_tests, supabase_admin, q, key="test_id")
-    res = q.order("created_at", desc=True).range(offset, offset + limit - 1).execute()
-    rows = res.data or []
+        def _build_batch(user_batch: list[str]):
+            bq = supabase_admin.table("listening_test_attempts").select(select_fields, count="exact")
+            if status:
+                bq = bq.eq("status", status)
+            bq = bq.in_("user_id", user_batch)
+            if test_ids is not None:
+                bq = bq.in_("test_id", test_ids)
+            return _apply_hidden_listening_tests(bq, hidden_ids, key="test_id")
+
+        matching_rows, total = fetch_ordered_rows_for_user_batches(
+            _build_batch, user_ids, offset + limit,
+        )
+        rows = matching_rows[offset:offset + limit]
+    else:
+        q = supabase_admin.table("listening_test_attempts").select(select_fields, count="exact")
+        if status:
+            q = q.eq("status", status)
+        if test_ids is not None:
+            q = q.in_("test_id", test_ids)
+        q = _apply_hidden_listening_tests(q, hidden_ids, key="test_id")
+        res = (
+            q.order("created_at", desc=True)
+            .order("id", desc=True)
+            .range(offset, offset + limit - 1)
+            .execute()
+        )
+        rows = res.data or []
+        total = getattr(res, "count", None) or 0
 
     lookup_failures: set[str] = set()
     users = _rows_by_id("users", [r.get("user_id") for r in rows],
@@ -228,7 +276,7 @@ async def admin_list_listening_attempts(
                         "id,test_id,title,test_type", lookup_failures=lookup_failures)
     return {
         "items": [_attempt_public_shape(r, users, tests) for r in rows],
-        "total": getattr(res, "count", None) or 0,
+        "total": total,
         "limit": limit, "offset": offset,
         # Không được biến lỗi join thành danh tính/bài thật sự trống. UI admin
         # cần phân biệt canonical absence với visibility/read failure.

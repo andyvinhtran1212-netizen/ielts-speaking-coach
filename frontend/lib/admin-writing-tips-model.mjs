@@ -1,3 +1,5 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
 const TASKS = new Set(['task_1', 'task_2', 'both']);
 const CONTENT_TYPES = new Set(['tip', 'knowledge', 'sample', 'outline']);
 const objectOf = (value) => value && typeof value === 'object' && !Array.isArray(value) ? value : null;
@@ -45,8 +47,11 @@ export function writingTipSlugPath(slug) {
 }
 
 export function writingTipMatches(row, filters) {
-  const q = textOf(filters?.q).toLocaleLowerCase('vi');
-  return !q || [row?.title, row?.slug, row?.category, row?.bodyMarkdown].some((value) => textOf(value).toLocaleLowerCase('vi').includes(q));
+  const rawQ = textOf(filters?.q).toLocaleLowerCase('vi');
+  const q = foldVietnamese(filters?.q);
+  return !q
+    || (rawQ && textOf(row?.slug).toLocaleLowerCase('vi').includes(rawQ))
+    || [row?.title, row?.slug, row?.category, row?.bodyMarkdown].some((value) => foldVietnamese(value).includes(q));
 }
 
 export function slugifyWritingTip(value) {

@@ -34,6 +34,7 @@ def test_background_grade_never_waits_on_the_loop(monkeypatch, graded):
     grade = AsyncMock(return_value=result) if graded else AsyncMock(side_effect=APIRetryFailedError("down"))
     monkeypatch.setattr(essay_service, "supabase_admin", fake)
     monkeypatch.setattr(essay_service, "get_grader", lambda: MagicMock(grade_essay=grade))
+    monkeypatch.setattr(essay_service.writing_assignment_status_sync, "mark_assignment_graded", lambda _e: True)
     monkeypatch.setattr(essay_service, "_schedule_requeue", lambda *_a, **_k: None)
     for name in ("get_recurring_patterns", "get_band_trajectory", "get_sentence_structure_history"):
         monkeypatch.setattr(essay_service, name, lambda *_a, **_k: log.append(threading.get_ident()))
@@ -53,7 +54,7 @@ def test_background_grade_never_waits_on_the_loop(monkeypatch, graded):
 
 
 def test_cancelled_while_saving_still_finishes_the_grade(monkeypatch):
-    """Tắt máy chủ đúng lúc đang ghi: việc đã đóng thì các bước sau khi chấm cũng phải xong."""
+    """Tắt máy chủ đúng lúc đang ghi: các bước sau khi chấm vẫn xong và việc được đóng."""
     fake = base._FakeSupabase(responses=base._bg_essay_responses())
     table, box = fake.table, {}
 
@@ -74,8 +75,9 @@ def test_cancelled_while_saving_still_finishes_the_grade(monkeypatch):
                        grading_tier=GradingTier.INSTRUCTOR)
     after = []
     monkeypatch.setattr(essay_service.writing_assignment_status_sync, "mark_assignment_graded",
-                        lambda _id: after.append("assignment"))
-    monkeypatch.setattr(essay_service, "_settle_writing_credit_after_grade", lambda _id, **_k: after.append("credit"))
+                        lambda _id: after.append("assignment") or True)
+    monkeypatch.setattr(essay_service, "_settle_writing_credit_after_grade",
+                        lambda _id, **_k: after.append("credit") or True)
     monkeypatch.setattr(instructor_workflow, "create_review", lambda _id: after.append("review"))
     monkeypatch.setattr(essay_service, "supabase_admin", fake)
     monkeypatch.setattr(essay_service, "get_grader", lambda: MagicMock(grade_essay=AsyncMock(return_value=result)))

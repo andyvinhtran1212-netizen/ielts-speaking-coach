@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import math
 import os
@@ -79,6 +80,7 @@ from routers.admin_incidents import router as admin_incidents_router
 from routers.admin_learner_profile import router as admin_learner_profile_router
 from routers.admin_care_notes import router as admin_care_notes_router
 from routers.admin_overview import router as admin_overview_router
+from routers.admin_exam_rooms import router as admin_exam_rooms_router
 from routers.admin_ai import router as admin_ai_router
 from routers.admin_writing import router as admin_writing_router
 from routers.admin_writing_prompts import router as admin_writing_prompts_router
@@ -341,6 +343,7 @@ app.include_router(admin_incidents_router)
 app.include_router(admin_learner_profile_router)
 app.include_router(admin_care_notes_router)
 app.include_router(admin_overview_router)
+app.include_router(admin_exam_rooms_router)
 app.include_router(admin_ai_router)
 app.include_router(admin_writing_router)
 app.include_router(admin_writing_prompts_router)
@@ -1239,7 +1242,7 @@ async def get_topics(
         )
         if part is not None:
             query = query.eq("part", part)
-        res = query.execute()
+        res = await asyncio.to_thread(query.execute)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Lỗi khi tải topics: {exc}")
 

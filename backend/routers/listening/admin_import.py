@@ -909,8 +909,12 @@ async def admin_import_fulltest_commit(
     # return {duration_seconds, size_bytes, errors, warnings}, so downstream use
     # of `av` is unchanged. (Without this, mini commit 422'd on the 300s floor
     # even though validate/preview — which never sees the audio — passed.)
-    av = (listening_audio.validate_section_audio(audio_bytes, test_type="mini") if mini
-          else listening_audio.validate_full_audio(audio_bytes))
+    if mini:
+        av = await asyncio.to_thread(
+            listening_audio.validate_section_audio, audio_bytes, test_type="mini"
+        )
+    else:
+        av = await asyncio.to_thread(listening_audio.validate_full_audio, audio_bytes)
     if av["errors"]:
         raise HTTPException(422, "; ".join(av["errors"]))
 
@@ -1015,6 +1019,11 @@ async def admin_import_fulltest_commit(
     except Exception as exc:
         logger.exception("[fulltest] commit persist failed — rolling back test %s", test_uuid)
         await asyncio.to_thread(lambda: _rollback())
+        if getattr(exc, "code", None) == "23505" and not audio_uploaded:
+            # Two imports of one pack at the same time: the other one took the test_id.
+            raise HTTPException(
+                422, f"Test ID '{clip_user_value(test_id_external)}' vừa được nhập ở một lượt khác. "
+                     "Tải lại danh sách để xem.") from None
         raise HTTPException(
             500, "Lỗi khi lưu full-test (đã rollback sạch, không để lại rác). Vui lòng thử lại.") from None
 
@@ -1182,7 +1191,9 @@ async def admin_sync_drill(
         audio, _DRILL_MAX_AUDIO_BYTES,
         lambda _size: upload_error("listening-audio", 413, max_bytes=_DRILL_MAX_AUDIO_BYTES,
                                    message="Audio vượt giới hạn 30 MB."))
-    av = listening_audio.validate_section_audio(audio_bytes, test_type="drill")
+    av = await asyncio.to_thread(
+        listening_audio.validate_section_audio, audio_bytes, test_type="drill"
+    )
     if av["errors"]:
         raise HTTPException(422, "; ".join(av["errors"]))
     sections = timing_dict.get("sections") or []
@@ -1418,7 +1429,9 @@ async def admin_import_drill_commit(
             audio, _DRILL_MAX_AUDIO_BYTES,
             lambda size: upload_error("listening-audio", 413, max_bytes=_DRILL_MAX_AUDIO_BYTES,
                                       message=f"Audio quá lớn ({size//(1024*1024)} MB > 30 MB)."))
-        av = listening_audio.validate_section_audio(audio_bytes, test_type="drill")
+        av = await asyncio.to_thread(
+            listening_audio.validate_section_audio, audio_bytes, test_type="drill"
+        )
         if av["errors"]:
             raise HTTPException(422, "; ".join(av["errors"]))
 
