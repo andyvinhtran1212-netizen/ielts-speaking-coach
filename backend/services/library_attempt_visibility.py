@@ -213,20 +213,24 @@ def select_reviewable_attempt_ids(
         )
     })
     test_modes: dict[str, str] = {}
+    test_types: dict[str, str] = {}
     test_policy_failed = False
     if need_test_policy_ids:
+        test_cols = "id,web_explanation_mode,test_type" if skill == "listening" else "id,web_explanation_mode"
         try:
             for batch_start in range(0, len(need_test_policy_ids), _BATCH_SIZE):
                 batch = need_test_policy_ids[batch_start:batch_start + _BATCH_SIZE]
                 t_rows = (
                     db.table(test_table)
-                    .select("id,web_explanation_mode")
+                    .select(test_cols)
                     .in_("id", batch)
                     .execute().data
                 ) or []
                 for r in t_rows:
                     if r.get("id"):
                         test_modes[str(r["id"])] = str(r.get("web_explanation_mode") or "disabled")
+                        if skill == "listening":
+                            test_types[str(r["id"])] = str(r.get("test_type") or "")
         except Exception as exc:
             logger.warning("[%s] %s policy check failed (fail-closed): %s", skill, test_table, exc)
             test_policy_failed = True
@@ -261,12 +265,18 @@ def select_reviewable_attempt_ids(
                     blocked_ids.add(aid)
                     continue
                 else:
-                    req = (test_modes.get(tid) or "disabled") != "disabled"
+                    req = (
+                        (test_modes.get(tid) or "disabled") != "disabled"
+                        and not (skill == "listening" and test_types.get(tid) == "practice")
+                    )
             elif test_policy_failed:
                 blocked_ids.add(aid)
                 continue
             else:
-                req = (test_modes.get(tid) or "disabled") != "disabled"
+                req = (
+                    (test_modes.get(tid) or "disabled") != "disabled"
+                    and not (skill == "listening" and test_types.get(tid) == "practice")
+                )
         if req:
             requires_capture_ids.append(aid)
 

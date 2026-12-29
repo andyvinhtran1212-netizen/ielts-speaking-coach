@@ -1084,7 +1084,7 @@ def _list_published_listening_tests_sync(
                 if (
                     status == "in_progress"
                     and att.get("sitting_id") is None
-                    and (selected_type != "drill" or att.get("class_assignment_item_id") is None)
+                    and (selected_type not in ("drill", "practice") or att.get("class_assignment_item_id") is None)
                 ):
                     rank = (_programme_attempt_time(att, "created_at"), idx)
                     prev_in_progress = in_progress_latest_by_test.get(tid)
