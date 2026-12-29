@@ -180,6 +180,33 @@ def test_rule2_instruction_only_different_prompts_blocked_on_full_test() -> None
     assert "Câu 1–2" in msgs[0]
 
 
+def test_rule2_instruction_on_the_first_row_only_covers_the_rows_below() -> None:
+    qs = [
+        _q(1, "First point made by the writer", "A", instruction="Choose TWO letters, A–E."),
+        _q(2, "Second point made by the writer", "B"),
+    ]
+    msgs = _full_test_passage_errors(qs)
+    assert len(msgs) == 1 and "Câu 1–2" in msgs[0] and "TWO" in msgs[0]
+
+
+def test_rule2_a_new_instruction_ends_the_choose_count_block() -> None:
+    qs = [
+        _q(1, "First ordinary question", "A", instruction="Choose the correct letter."),
+        _q(2, "Second ordinary question", "B"),
+        _q(3, "Third ordinary question", "C", instruction="Choose ONE letter, A–E."),
+    ]
+    assert _full_test_passage_errors(qs) == []
+    # The block with the count is reported; the ordinary rows after it are not.
+    qs = [
+        _q(1, "First point made by the writer", "A", instruction="Choose TWO letters, A–E."),
+        _q(2, "Second point made by the writer", "B"),
+        _q(3, "An ordinary question", "C", instruction="Choose the correct letter."),
+        _q(4, "Another ordinary question", "D"),
+    ]
+    msgs = _full_test_passage_errors(qs)
+    assert len(msgs) == 1 and "Câu 1–2" in msgs[0]
+
+
 def test_rule2_prompt_punctuation_mismatch_blocked_on_full_test() -> None:
     qs = [
         _q(1, "Which TWO help?", "A"),

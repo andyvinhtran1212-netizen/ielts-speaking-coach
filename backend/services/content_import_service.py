@@ -598,6 +598,8 @@ def _validate_grouped_reading_mcq(questions: list, err) -> None:
         raw = by_qnum[qn].get("instruction")
         return raw if isinstance(raw, str) else ""
 
+    shown_instr: dict[int, str] = {}
+
     def _pair_flagged(a: dict[str, Any], b: dict[str, Any]) -> bool:
         prompt_a = _prompt_of(a["q_num"])
         prompt_b = _prompt_of(b["q_num"])
@@ -611,8 +613,8 @@ def _validate_grouped_reading_mcq(questions: list, err) -> None:
             and bool(_GROUPED_COUNT_WORD_RE.search(f"{prompt_a} {prompt_b} {instr_a} {instr_b}"))
         )
         choose_in_instr = (
-            bool(_CHOOSE_COUNT_INSTR_RE.search(instr_a))
-            and bool(_CHOOSE_COUNT_INSTR_RE.search(instr_b))
+            bool(_CHOOSE_COUNT_INSTR_RE.search(shown_instr[a["q_num"]]))
+            and bool(_CHOOSE_COUNT_INSTR_RE.search(shown_instr[b["q_num"]]))
         )
         return same_prompt_with_count or choose_in_instr
 
@@ -644,6 +646,13 @@ def _validate_grouped_reading_mcq(questions: list, err) -> None:
         idx = end
         if len(run) < 2:
             continue
+
+        # The exam room shows a row without its own instruction under the one
+        # above it (readingDisplayQuestionRuns), so it carries down the run.
+        current = ""
+        for item in run:
+            current = _instr_of(item["q_num"]).strip() or current
+            shown_instr[item["q_num"]] = current
 
         pos = 0
         while pos < len(run) - 1:
