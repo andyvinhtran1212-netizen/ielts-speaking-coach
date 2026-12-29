@@ -264,6 +264,7 @@ async def import_content(
         return {
             "parsed_data": None,
             "validation_errors": [{"field": "frontmatter", "message": str(exc)}],
+            "warnings": [],
             "dry_run": dry_run,
             "committed_id": None,
             "action": None,
@@ -274,36 +275,83 @@ async def import_content(
         parsed.slug = slugify(parsed.title or "")
 
     errors = validate_content(parsed)
+    warnings: list[str] = []
     result = {
         "parsed_data": parsed.as_preview(),
         "validation_errors": errors,
+        "warnings": warnings,
         "dry_run": dry_run,
         "committed_id": None,
         "action": None,
     }
-    if dry_run or errors:
+    if errors:
+        return result
+
+    published_raw = parsed.raw_frontmatter.get("published")
+    order_raw = parsed.raw_frontmatter.get("display_order")
+
+    if dry_run:
+        try:
+            existing = (
+                await asyncio.to_thread(lambda: supabase_admin.table("writing_tips")
+                .select("id,published,display_order")
+                .eq("slug", parsed.slug)
+                .limit(1)
+                .execute())
+            )
+            if existing.data:
+                row = existing.data[0]
+                if published_raw is None and "published" in row:
+                    result["parsed_data"]["published"] = bool(row["published"])
+                if order_raw is None and "display_order" in row and row["display_order"] is not None:
+                    result["parsed_data"]["display_order"] = int(row["display_order"])
+                if published_raw is False and bool(row.get("published")):
+                    warnings.append("Bài này đang mở cho học viên. Lưu tệp này sẽ ẩn bài.")
+        except Exception as exc:
+            logger.warning("import_content dry_run lookup failed slug=%s: %s", parsed.slug, exc)
+            warnings.append("Chưa kiểm được bài này đang mở hay ẩn.")
         return result
 
     # ── Commit: upsert by slug ──
-    payload = build_db_payload(parsed, parsed.slug)
     try:
         existing = (
             await asyncio.to_thread(lambda: supabase_admin.table("writing_tips")
-            .select("id")
+            .select("id,published,display_order")
             .eq("slug", parsed.slug)
             .limit(1)
             .execute())
         )
         if existing.data:
-            await asyncio.to_thread(lambda: supabase_admin.table("writing_tips").update(payload).eq("slug", parsed.slug).execute())
-            result["committed_id"] = existing.data[0]["id"]
+            payload = build_db_payload(parsed, parsed.slug, existing=True)
+            upd = await asyncio.to_thread(
+                lambda: supabase_admin.table("writing_tips")
+                .update(payload)
+                .eq("slug", parsed.slug)
+                .execute()
+            )
+            if not upd.data:
+                raise HTTPException(404, "Bài viết không còn tồn tại. Vui lòng xem trước lại.")
+            updated_row = upd.data[0]
+            if "published" in updated_row:
+                result["parsed_data"]["published"] = bool(updated_row["published"])
+            if "display_order" in updated_row and updated_row["display_order"] is not None:
+                result["parsed_data"]["display_order"] = int(updated_row["display_order"])
+            if published_raw is False and bool(existing.data[0].get("published")):
+                warnings.append("Bài này đang mở cho học viên. Lưu tệp này sẽ ẩn bài.")
+            result["committed_id"] = updated_row.get("id", existing.data[0]["id"])
             result["action"] = "updated"
         else:
+            payload = build_db_payload(parsed, parsed.slug, existing=False)
             payload["created_by"] = admin["id"]
             r = await asyncio.to_thread(lambda: supabase_admin.table("writing_tips").insert(payload).execute())
             if not r.data:
                 raise HTTPException(500, "Không lưu được nội dung.")
-            result["committed_id"] = r.data[0]["id"]
+            created_row = r.data[0]
+            if "published" in created_row:
+                result["parsed_data"]["published"] = bool(created_row["published"])
+            if "display_order" in created_row and created_row["display_order"] is not None:
+                result["parsed_data"]["display_order"] = int(created_row["display_order"])
+            result["committed_id"] = created_row["id"]
             result["action"] = "created"
     except HTTPException:
         raise
