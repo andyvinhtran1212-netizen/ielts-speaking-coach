@@ -1019,6 +1019,17 @@ def _export_filename(fmt: str) -> str:
     return f"vocab_export_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M')}.{fmt}"
 
 
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
+
+
+def _csv_safe_cell(value: object) -> object:
+    if value is None:
+        return ""
+    if isinstance(value, str) and value.startswith(_CSV_FORMULA_PREFIXES):
+        return f"'{value}"
+    return value
+
+
 def _rows_to_csv_text(rows: list[dict]) -> str:
     """Serialize rows to a UTF-8 CSV string with a leading BOM.
 
@@ -1031,7 +1042,7 @@ def _rows_to_csv_text(rows: list[dict]) -> str:
     writer = csv.DictWriter(buf, fieldnames=_EXPORT_COLUMNS, quoting=csv.QUOTE_ALL)
     writer.writeheader()
     for row in rows:
-        clean = {k: ("" if row.get(k) is None else row.get(k)) for k in _EXPORT_COLUMNS}
+        clean = {k: _csv_safe_cell(row.get(k)) for k in _EXPORT_COLUMNS}
         writer.writerow(clean)
     return buf.getvalue()
 
