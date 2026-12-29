@@ -39,7 +39,7 @@ describe('roster — bulk NHẬN', () => {
   // nothing and has "bỏ nhận"; a confirm there would train click-through.
   test('claiming does not confirm: only release opens the dialog', () => {
     assert.doesNotMatch(TSX, /confirm\(/);
-    assert.match(TSX, /openReleaseDialog\(\{ kind: 'bulk', ids: actionRows\(\['reviewed'\]\)/);
+    // The release dialog: tests/react/admin-mock-reviews-v2.test.tsx.
   });
 });
 

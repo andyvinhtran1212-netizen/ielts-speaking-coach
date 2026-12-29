@@ -2,7 +2,7 @@
 // fresh roster reload on open, duplicate-name disambiguation, blank-Writing
 // notice after bulk finalize, and skipped-list names.
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/components/admin-access-gate', () => ({
   useAdminProfile: () => ({ id: 'admin-1', email: 'admin@example.test', role: 'admin' }),
@@ -11,6 +11,12 @@ vi.mock('@/components/admin-access-gate', () => ({
 import { AdminMockReviews } from '@/app/(authed-admin)/(mock-reviews)/admin/mock-reviews/admin-mock-reviews';
 
 const EXAM_ID = 'exam-1248';
+
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
 
 function rosterRow(overrides: Record<string, unknown> = {}) {
   const sid = String(overrides.sitting_id ?? '11111111-0000-0000-0000-000000000001');
