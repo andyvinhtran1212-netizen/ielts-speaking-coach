@@ -234,6 +234,7 @@ try {
         await walkOne(tab, pair);
       }
     } catch (error) {
+      console.error(`[${walkerLabel}] ${error?.message || error}`);
       abortError ??= error;
       throw error;
     } finally {
