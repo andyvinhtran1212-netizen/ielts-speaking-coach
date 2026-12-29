@@ -5,14 +5,13 @@ The list already does, but only for the rows on the page it returns.
 
 from __future__ import annotations
 
-import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import BackgroundTasks
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
-from models.session_contracts import SessionDetailResponse
 from routers import sessions as sessions_router
 from services import mock_exam_service
 
@@ -100,11 +99,18 @@ def api(monkeypatch):
     return build
 
 
+def _client():
+    app = FastAPI()
+    app.include_router(sessions_router.router)
+    return TestClient(app)
+
+
 def _detail(sid):
-    out = asyncio.run(sessions_router.get_session(
-        session_id=sid, background_tasks=BackgroundTasks(), authorization="Bearer t",
-    ))
-    return SessionDetailResponse.model_validate(out)
+    """The JSON a browser gets, after the response model has filtered it."""
+    answer = _client().get(f"/sessions/{sid}", headers={"Authorization": "Bearer t"})
+    assert answer.status_code == 200
+    assert "full_test_p1_id" in answer.json()
+    return SimpleNamespace(**answer.json())
 
 
 @pytest.mark.parametrize("status", ["completed", "submitted", "analysis_failed"])
@@ -154,7 +160,7 @@ def test_a_failed_lookup_keeps_the_page_and_is_logged(api, caplog, table, after)
     detail = _detail("p3")
     assert detail.full_test_p1_id is None
     assert len(detail.questions) == 5
-    assert [p.id for p in detail.full_test_parts] == ["p1", "p2", "p3"]
+    assert [p["id"] for p in detail.full_test_parts] == ["p1", "p2", "p3"]
     assert "lookup failed" in caplog.text
 
 
@@ -172,9 +178,6 @@ def test_an_unexpected_error_in_the_rule_keeps_the_page(api, monkeypatch):
 @pytest.mark.parametrize("counts,expected", [((9, 1, 5), "p1"), ((9, 1, 4), None)])
 def test_the_list_and_the_session_agree(api, counts, expected):
     api(*_attempt(counts=counts))
-    listed = asyncio.run(sessions_router.list_sessions(
-        authorization="Bearer t", status=None, part=3, limit=50, search=None, sort="newest",
-        date_from=None, date_to=None, page=None, page_size=20, include_hidden=True,
-    ))
+    listed = _client().get("/sessions?part=3&limit=50&include_hidden=true", headers={"Authorization": "Bearer t"}).json()
     assert [row["id"] for row in listed] == ["p3"]
     assert listed[0].get("full_test_p1_id") == _detail("p3").full_test_p1_id == expected
