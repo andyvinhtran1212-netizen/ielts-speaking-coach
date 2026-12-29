@@ -292,21 +292,29 @@ def validate_content(p: ParsedContent) -> list[dict]:
     return errors
 
 
-def build_db_payload(p: ParsedContent, slug: str) -> dict:
+def build_db_payload(p: ParsedContent, slug: str, *, existing: bool = False) -> dict:
     """Map a validated ParsedContent to a writing_tips row payload.
-    `created_by` is stamped by the router on INSERT only (preserved on
-    update)."""
-    return {
+
+    `created_by` is stamped by the router on INSERT only (preserved on update).
+    When updating an existing slug (1315, D-1742), omitting or leaving
+    `published` / `display_order` blank drops the key from the UPDATE payload so
+    the DB keeps its live value instead of hiding the tip or resetting order.
+    Explicit `false` and `0` are still written.
+    """
+    payload = {
         "content_type":  p.content_type,
         "title":         p.title,
         "slug":          slug,
         "task_type":     p.task_type,
         "category":      p.category,
-        "published":     p.published,
-        "display_order": p.display_order,
         "body_markdown": p.body_markdown,
         "type_data":     p.type_data,
     }
+    if not existing or p.raw_frontmatter.get("published") is not None:
+        payload["published"] = p.published
+    if not existing or p.raw_frontmatter.get("display_order") is not None:
+        payload["display_order"] = p.display_order
+    return payload
 
 
 # ── Sprint 20.1/20.3 — Reading-module passage import (L1 + L2) ───────
