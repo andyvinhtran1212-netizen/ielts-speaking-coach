@@ -20,6 +20,7 @@ from typing import Optional
 from database import supabase_admin
 from services import kp_registry
 from services.content_import_service import slugify
+from services.supabase_paging import fetch_all
 
 logger = logging.getLogger(__name__)
 
@@ -281,13 +282,115 @@ def record_microcheck(user_id: str, *, kp_type: str, ref_slug: str, anchor: str 
 
 # ── mastery read (canonical, backend-owned) ──────────────────────────────────
 
+_EVIDENCE_IN_CHUNK_SIZE = 100
+_MIN_UTC = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def _clear_grammar_anchor_weaknesses(
+    user_id: str,
+    items: list[dict],
+    read_now: datetime,
+    *,
+    page_size: int = 1000,
+) -> None:
+    """Demote weak grammar anchor rows to 'learning' when article-level and
+    anchor evidence together clear the decayed chronological debt ledger below
+    STRONG_THRESHOLD (Mục 762 · D-945).
+
+    Runs strictly at read time with zero DB writes, leaves `score` untouched,
+    leaves article-level (`anchor == ""`) weak rows untouched, and only queries
+    `kp_evidence` when at least one grammar anchor row is currently 'weak'.
+    On any read failure, logs a warning and keeps existing 'weak' statuses.
+    """
+    weak_anchor_slugs = {
+        it["ref_slug"]
+        for it in items
+        if it.get("kp_type") == "grammar"
+        and it.get("anchor")
+        and it.get("status") == "weak"
+        and it.get("ref_slug")
+    }
+    if not weak_anchor_slugs:
+        return
+    try:
+        kp_index = _load_kp_index()
+        kp_id_to_slug = {
+            kp_id: slug
+            for (kt, slug, _anchor), kp_id in kp_index.items()
+            if kt == "grammar" and slug in weak_anchor_slugs and kp_id
+        }
+        if not kp_id_to_slug:
+            return
+
+        all_kp_ids = sorted(kp_id_to_slug)
+        events_by_slug: dict[str, list[dict]] = {}
+        for start in range(0, len(all_kp_ids), _EVIDENCE_IN_CHUNK_SIZE):
+            chunk = all_kp_ids[start : start + _EVIDENCE_IN_CHUNK_SIZE]
+            rows = fetch_all(
+                lambda c=chunk: (
+                    supabase_admin.table("kp_evidence")
+                    .select("id,kp_id,signal,weight,created_at")
+                    .eq("user_id", user_id)
+                    .in_("kp_id", c)
+                    .order("created_at", desc=False)
+                    .order("id")
+                ),
+                page=page_size,
+                label="kp_evidence_grammar_clearance",
+            )
+            for row in rows:
+                slug = kp_id_to_slug.get(row.get("kp_id"))
+                if slug:
+                    events_by_slug.setdefault(slug, []).append(row)
+
+        cleared_slugs: set[str] = set()
+        for slug, evs in events_by_slug.items():
+            if not evs:
+                continue
+            evs_sorted = sorted(
+                evs,
+                key=lambda r: (
+                    _parse_ts(r.get("created_at")) or _MIN_UTC,
+                    str(r.get("id") or ""),
+                ),
+            )
+            debt = 0.0
+            for r in evs_sorted:
+                ts = _parse_ts(r.get("created_at"))
+                age_days = max(0.0, (read_now - ts).total_seconds() / 86400.0) if ts is not None else 0.0
+                try:
+                    signal = float(r.get("signal") or 0)
+                    weight = float(r.get("weight") if r.get("weight") is not None else 1.0)
+                except (TypeError, ValueError):
+                    continue
+                debt = max(0.0, debt - signal * weight * _decay(age_days))
+            if debt < STRONG_THRESHOLD:
+                cleared_slugs.add(slug)
+
+        if not cleared_slugs:
+            return
+        for it in items:
+            if (
+                it.get("kp_type") == "grammar"
+                and it.get("anchor")
+                and it.get("status") == "weak"
+                and it.get("ref_slug") in cleared_slugs
+            ):
+                it["status"] = "learning"
+    except Exception as e:  # noqa: BLE001 — keep 'weak' statuses on read failure
+        logger.warning("[kp] grammar clearance check failed user=%s: %s", user_id, e)
+
+
 def get_user_mastery(user_id: str, *, status: Optional[str] = None,
                      kp_type: Optional[str] = None, limit: int = 1000,
                      now: Optional[datetime] = None,
                      page_size: int = 1000) -> list[dict]:
     """The learner's KP mastery profile — user_kp_mastery joined to its KP. Each
     item flattens the KP pointer (kp_type/ref_slug/anchor/level) next to the
-    read-time decayed score/status. Read-only; returns [] on any DB error."""
+    read-time decayed score/status. For grammar anchor rows, `status` may differ
+    from `score` because positive article-level practice signals (e.g. quiz)
+    are counted via the chronological debt ledger before filtering `status` and
+    applying `limit`. Read-only; returns [] on any DB error."""
     if limit is not None and limit <= 0:
         return []
     read_now = _parse_ts(now) or datetime.now(timezone.utc)
@@ -320,8 +423,6 @@ def get_user_mastery(user_id: str, *, status: Optional[str] = None,
                     r.get("updated_at") or r.get("last_evidence_at"),
                     now=read_now,
                 )
-                if status and current_status != status:
-                    continue
                 # {title, category?} so the frontend shows a real title and can deep-link
                 # grammar KPs to /grammar/{category}/{slug}.
                 meta = kp_registry.label_for(kp.get("kp_type"), kp.get("ref_slug"))
@@ -338,14 +439,18 @@ def get_user_mastery(user_id: str, *, status: Optional[str] = None,
                     "evidence_count":   r.get("evidence_count"),
                     "last_evidence_at": r.get("last_evidence_at"),
                 })
-                if limit is not None and len(out) >= limit:
-                    return out[:limit]
             if len(rows) < step:
                 break
             offset += step
     except Exception as e:  # noqa: BLE001
         logger.warning("[kp] get_user_mastery failed user=%s: %s", user_id, e)
         return []
+
+    _clear_grammar_anchor_weaknesses(user_id, out, read_now, page_size=step)
+    if status:
+        out = [it for it in out if it["status"] == status]
+    if limit is not None:
+        out = out[:limit]
     return out
 
 

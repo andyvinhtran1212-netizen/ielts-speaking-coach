@@ -38,6 +38,7 @@ export const EXAM_ROOM_STRINGS_EN = Object.freeze({
   /** @param {string} t */
   savedAt: (t) => `Saved at ${t}`,
   notSaved: 'Not saved. Retrying…',
+  saveFailed: 'Not saved.',
   retry: 'Retry',
 
   // Navigator (FR-006, FR-007)
@@ -82,7 +83,10 @@ export const EXAM_ROOM_STRINGS_EN = Object.freeze({
   returnToTest: 'Return to test',
   waitingConnection: 'Waiting for connection',
   submitBusySaving: 'Saving your answers…',
+  submitNotSaved: 'Answers not saved yet',
+  submitSaveFailed: 'Answers not saved. Press Retry.',
   submitBusySubmitting: 'Submitting…',
+  submitOpening: 'Opening your test…',
   submitReadOnly: 'This test is open in another tab',
 
   // Connection (FR-014)

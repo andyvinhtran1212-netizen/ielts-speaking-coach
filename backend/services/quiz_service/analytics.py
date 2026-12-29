@@ -19,10 +19,13 @@ from ._common import (
     _assignment_item_for_review,
     _course_attempt_history,
     _is_course_quiz_question,
+    course_option_order,
+    course_question_as_shown,
     _recorded_next_action,
     _report_pages,
     course_completion_mode,
     course_required_sections,
+    course_writing_row_after_return,
     logger,
     mastery_config,
     near_pass_pct,
@@ -330,6 +333,12 @@ def course_answer_report(*, user_id: str, bank_id: str,
         # dùng cờ đã lưu — thà giữ nguyên còn hơn kết luận bừa.
         graded_ok = grade_attempt(a.get("answer_given"), correct)
         ok = bool(a.get("is_correct")) if graded_ok is None else graded_ok
+        # Graded on authored indexes above; shown in the learner's order below.
+        order = course_option_order(q)
+        if order is not None:
+            q = course_question_as_shown(q)
+            opts, correct = q["options"], q["answer"]
+            picked = order.index(picked) if picked in order else picked
         rows.append({
             "qid":       q.get("qid"),
             "item_key":  q.get("item_key"),
@@ -551,6 +560,7 @@ def course_attempt_report(*, bank_id: str, assignment_id: str) -> dict:
         out["stale"] = True
         return out
     item_ids = {i["id"] for i in items}
+    item_row_by_id = {i["id"]: i for i in items}
     item_of_student = {i["student_id"]: i["id"] for i in items if i.get("student_id")}
     item_row_of_student = {i["student_id"]: i for i in items if i.get("student_id")}
     if not item_ids:
@@ -582,11 +592,12 @@ def course_attempt_report(*, bank_id: str, assignment_id: str) -> dict:
     if out["writing_total"]:
         try:
             for w in _report_pages(
-                "course_writing_submissions", "id, class_assignment_item_id",
+                "course_writing_submissions", "id, class_assignment_item_id, attempt_no",
                 lambda q: q.eq("bank_id", bank_id),
             ):
-                if w.get("class_assignment_item_id") in item_ids:
-                    submitted_writing.add(w["class_assignment_item_id"])
+                iid = w.get("class_assignment_item_id")
+                if iid in item_ids and course_writing_row_after_return(w, item_row_by_id.get(iid)):
+                    submitted_writing.add(iid)
         except Exception as exc:  # noqa: BLE001
             logger.warning("[quiz] attempt-report writing failed: %s", exc)
             out["stale"] = True
@@ -755,6 +766,9 @@ def course_attempt_report(*, bank_id: str, assignment_id: str) -> dict:
             "completed", latest_attempt.get("pct") is not None)
         if item_row.get("passed_at"):
             state = "done"
+        elif latest_complete and summary.get("state") == "in_progress":
+            # Giáo viên đã trả bài: lượt cũ đã chốt, lượt mới đang chờ học viên.
+            state = "doing"
         elif latest_complete:
             state = ("done" if summary.get("state") == "completed"
                      else "needs_retry")

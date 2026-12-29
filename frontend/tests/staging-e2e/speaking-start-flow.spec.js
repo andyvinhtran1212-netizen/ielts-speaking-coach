@@ -29,6 +29,7 @@ const {
   cleanupE2ESession, primeBypassCookie, signIn, identityEmail, STAGING_API,
   STAGING_SUPABASE, STAGING_ANON,
 } = require('./helpers');
+const { usesLearnerV2, openSpeakingPracticePage } = require('./learner-tree');
 
 const STORAGE_KEY = `sb-${new URL(STAGING_SUPABASE).hostname.split('.')[0]}-auth-token`;
 const ROUTE = '/speaking';   // canonical từ cutover 2026-08-05
@@ -85,6 +86,7 @@ test.describe('luồng bắt đầu luyện tập trên /speaking (bản Next)',
     const session = await asStudent(context, request, baseURL);
     const res = await page.goto(ROUTE);
     test.skip(!res || res.status() >= 400, `${ROUTE} chưa có trên staging`);
+    await openSpeakingPracticePage(page, await usesLearnerV2(request, session.access_token));
 
     // Bắt request tạo phiên để kiểm THÂN gửi lên — nhãn nút đúng mà gửi sai
     // `mode`/`part` là đúng loại lỗi mà cổng parity không thấy.
@@ -167,9 +169,10 @@ test.describe('luồng bắt đầu luyện tập trên /speaking (bản Next)',
   test('thiếu chủ đề thì BÁO LỖI tại chỗ, KHÔNG tạo phiên', async ({ page, context, request, baseURL }) => {
     // Nửa còn lại của hợp đồng: một nút "làm đúng việc" cũng phải biết TỪ CHỐI.
     // Nếu chốt rỗng hỏng, người dùng tạo ra phiên với chủ đề trống mà không hay.
-    await asStudent(context, request, baseURL);
+    const session = await asStudent(context, request, baseURL);
     const res = await page.goto(ROUTE);
     test.skip(!res || res.status() >= 400, `${ROUTE} chưa có trên staging`);
+    await openSpeakingPracticePage(page, await usesLearnerV2(request, session.access_token));
 
     let posted = false;
     page.on('request', (r) => {
@@ -198,9 +201,10 @@ test.describe('luồng bắt đầu luyện tập trên /speaking (bản Next)',
     //
     // Đó là trạng thái hợp lệ của trang, không phải lỗi — nên SKIP kèm lý do
     // thay vì đỏ.
-    await asStudent(context, request, baseURL);
+    const session = await asStudent(context, request, baseURL);
     const res = await page.goto(ROUTE);
     test.skip(!res || res.status() >= 400, `${ROUTE} chưa có trên staging`);
+    await openSpeakingPracticePage(page, await usesLearnerV2(request, session.access_token));
 
     const trigger = page.locator('#history-empty-start');
     await page.waitForTimeout(3000);   // để lịch sử buổi luyện quyết định hiện khối nào

@@ -39,11 +39,21 @@ test('nothing blank: plain dialog; cost note only when given', () => {
   assert.equal(d.costNote, 'Bài này dùng 1 lượt chấm.');
 });
 
-test('button: offline changes the label; then submitting, read-only, saving', () => {
+test('button: offline changes the label; then submitting, read-only, saving, not saved', () => {
   assert.deepEqual(submitButtonState({ online: false, unsaved: 2, strings: EN }), { label: 'Waiting for connection', disabled: true, reason: 'Waiting for connection', why: 'offline' });
   assert.equal(submitButtonState({ online: true, submitting: true, strings: EN }).why, 'submitting');
   assert.equal(submitButtonState({ online: true, readOnly: true, strings: EN }).why, 'read_only');
+  assert.deepEqual(submitButtonState({ online: true, readOnly: true, opening: 'quiet', strings: EN }), { label: 'Submit test', disabled: true, reason: null, why: 'opening' });
+  assert.equal(submitButtonState({ online: true, readOnly: true, opening: 'long', strings: VI }).reason, 'Đang mở bài…');
+  assert.equal(submitButtonState({ online: false, opening: 'quiet', strings: EN }).why, 'offline');
+  assert.equal(submitButtonState({ online: true, submitting: true, opening: 'quiet', strings: EN }).why, 'submitting');
   assert.equal(submitButtonState({ online: true, unsaved: 1, strings: EN }).reason, 'Saving your answers…');
+  assert.deepEqual(submitButtonState({ online: true, unsaved: 1, notSaved: 'retrying', strings: EN }), { label: 'Submit test', disabled: true, reason: 'Answers not saved yet', why: 'not_saved' });
+  assert.equal(submitButtonState({ online: true, unsaved: 1, notSaved: 'failed', strings: EN }).reason, 'Answers not saved. Press Retry.');
+  assert.equal(submitButtonState({ online: true, unsaved: 1, notSaved: 'retrying', strings: VI }).reason, 'Bài chưa lưu xong');
+  // The words name the button as it is written on the bar.
+  assert.ok(submitButtonState({ online: true, unsaved: 1, notSaved: 'failed', strings: VI }).reason.includes(saveStatusText({ state: 'failed' }, VI).retry));
+  assert.equal(submitButtonState({ online: false, unsaved: 1, notSaved: 'failed', strings: EN }).why, 'offline');
   assert.equal(submitButtonState({ online: true, strings: EN, disabledReason: 'Play the audio first' }).reason, 'Play the audio first');
   assert.deepEqual(submitButtonState({ online: true, strings: EN }), { label: 'Submit test', disabled: false, reason: null, why: null });
   assert.equal(submitButtonState({ online: false, strings: VI }).label, 'Chờ kết nối');
@@ -57,7 +67,11 @@ test('save status text uses the last successful save time', () => {
   assert.deepEqual(saveStatusText({ state: 'saved', lastSavedAt: at }, EN), { text: 'Saved at 10:42', retry: null, tone: 'quiet' });
   assert.deepEqual(saveStatusText({ state: 'saving', lastSavedAt: at }, VI), { text: 'Đang lưu…', retry: null, tone: 'busy' });
   assert.deepEqual(saveStatusText({ state: 'retrying' }, EN), { text: 'Not saved. Retrying…', retry: null, tone: 'warning' });
-  assert.deepEqual(saveStatusText({ state: 'failed' }, VI), { text: 'Chưa lưu được, đang thử lại', retry: 'Thử lưu lại', tone: 'warning' });
+  assert.deepEqual(saveStatusText({ state: 'failed' }, VI), { text: 'Chưa lưu được.', retry: 'Thử lưu lại', tone: 'warning' });
+  // 545: a room that is still re-sending by itself keeps "Retrying…"; once nothing is, the text stops saying it is. The button stays.
+  assert.deepEqual(saveStatusText({ state: 'failed', stopped: false }, EN), { text: 'Not saved. Retrying…', retry: EN.retry, tone: 'warning' });
+  assert.deepEqual(saveStatusText({ state: 'failed', stopped: true }, VI), { text: 'Chưa lưu được.', retry: 'Thử lưu lại', tone: 'warning' });
+  assert.deepEqual(saveStatusText({ state: 'failed', stopped: true }, EN), { text: 'Not saved.', retry: EN.retry, tone: 'warning' });
   assert.equal(saveStatusText({ state: 'idle' }, EN).text, null);
 });
 
