@@ -2155,7 +2155,8 @@ def lr_skill_states(sitting: dict) -> list:
             state = "self_check_only"
         elif mode == "mixed":
             state = "mixed_no_band"
-        elif skill == "listening" and gd and not listening_has_band_table(len(gd), scored_question_count(gd)):
+        elif (skill == "listening" and gd and answered
+              and not listening_has_band_table(len(gd), scored_question_count(gd))):
             state = "no_band"
         elif (skill == "reading" and gd and not reading_has_band_table(len(gd)) and answered
               and r.get("band_estimate") is None):

@@ -4773,8 +4773,10 @@ def test_reassign_updates_a_sitting_that_has_not_started(fake_db, svc):
     SILENTLY IGNORED: they sat the old skills on the old window."""
     from services import mock_exam_assignment_service as a
     exam = _seed_exam(fake_db)
-    fake_db.table("mock_exams").update({"exam_mode": "retake"}).eq(
-        "id", exam["id"]).execute()
+    fake_db.table("mock_exams").update({
+        "exam_mode": "retake",
+        "writing_task1_prompt_id": str(uuid4()),
+    }).eq("id", exam["id"]).execute()
     u = str(uuid4())
     a.assign(exam["id"], [{"user_id": u, "skills": ["listening"], **_WINDOW}],
              created_by=str(uuid4()))
@@ -4794,8 +4796,10 @@ def test_reassign_will_not_rewrite_a_sitting_mid_exam(fake_db, svc):
     Report it as locked rather than doing either thing silently."""
     from services import mock_exam_assignment_service as a
     exam = _seed_exam(fake_db)
-    fake_db.table("mock_exams").update({"exam_mode": "retake"}).eq(
-        "id", exam["id"]).execute()
+    fake_db.table("mock_exams").update({
+        "exam_mode": "retake",
+        "writing_task1_prompt_id": str(uuid4()),
+    }).eq("id", exam["id"]).execute()
     u = str(uuid4())
     a.assign(exam["id"], [{"user_id": u, "skills": ["listening"], **_WINDOW}],
              created_by=str(uuid4()))
@@ -4816,8 +4820,10 @@ def test_reassign_reports_a_failed_refresh_separately(fake_db, svc, monkeypatch)
     applied while the open sitting kept its old skills and window."""
     from services import mock_exam_assignment_service as a
     exam = _seed_exam(fake_db)
-    fake_db.table("mock_exams").update({"exam_mode": "retake"}).eq(
-        "id", exam["id"]).execute()
+    fake_db.table("mock_exams").update({
+        "exam_mode": "retake",
+        "writing_task1_prompt_id": str(uuid4()),
+    }).eq("id", exam["id"]).execute()
     u = str(uuid4())
     a.assign(exam["id"], [{"user_id": u, "skills": ["listening"], **_WINDOW}],
              created_by=str(uuid4()))
@@ -4843,8 +4849,10 @@ def test_reassign_loses_the_race_when_the_student_starts_mid_write(fake_db, svc,
     database would be flaky theatre."""
     from services import mock_exam_assignment_service as a
     exam = _seed_exam(fake_db)
-    fake_db.table("mock_exams").update({"exam_mode": "retake"}).eq(
-        "id", exam["id"]).execute()
+    fake_db.table("mock_exams").update({
+        "exam_mode": "retake",
+        "writing_task1_prompt_id": str(uuid4()),
+    }).eq("id", exam["id"]).execute()
     u = str(uuid4())
     a.assign(exam["id"], [{"user_id": u, "skills": ["listening"], **_WINDOW}],
              created_by=str(uuid4()))
@@ -4871,8 +4879,10 @@ def test_start_section_rolls_back_when_reassigned_mid_start(fake_db, svc, monkey
     Staged by dropping the skill between start_section's read and its write."""
     from services import mock_exam_assignment_service as a
     exam = _seed_exam(fake_db)
-    fake_db.table("mock_exams").update({"exam_mode": "retake"}).eq(
-        "id", exam["id"]).execute()
+    fake_db.table("mock_exams").update({
+        "exam_mode": "retake",
+        "writing_task1_prompt_id": str(uuid4()),
+    }).eq("id", exam["id"]).execute()
     u = str(uuid4())
     a.assign(exam["id"], [{"user_id": u, "skills": ["listening", "writing"], **_WINDOW}],
              created_by=str(uuid4()))
@@ -4922,8 +4932,10 @@ def test_unassign_voids_the_sitting_the_student_already_opened(fake_db, svc):
     """
     from services import mock_exam_assignment_service as a
     exam = _seed_exam(fake_db)
-    fake_db.table("mock_exams").update({"exam_mode": "retake"}).eq(
-        "id", exam["id"]).execute()
+    fake_db.table("mock_exams").update({
+        "exam_mode": "retake",
+        "writing_task1_prompt_id": str(uuid4()),
+    }).eq("id", exam["id"]).execute()
     u = str(uuid4())
     a.assign(exam["id"], [{"user_id": u, "skills": ["writing"], **_WINDOW}],
              created_by=str(uuid4()))
@@ -4961,8 +4973,10 @@ def test_unassign_reports_when_revocation_failed(fake_db, svc, monkeypatch):
     eligibility gates), so the UI shows access revoked when it is not."""
     from services import mock_exam_assignment_service as a
     exam = _seed_exam(fake_db)
-    fake_db.table("mock_exams").update({"exam_mode": "retake"}).eq(
-        "id", exam["id"]).execute()
+    fake_db.table("mock_exams").update({
+        "exam_mode": "retake",
+        "writing_task1_prompt_id": str(uuid4()),
+    }).eq("id", exam["id"]).execute()
     u = str(uuid4())
     a.assign(exam["id"], [{"user_id": u, "skills": ["writing"], **_WINDOW}],
              created_by=str(uuid4()))
@@ -5008,8 +5022,10 @@ def test_unassign_catches_a_sitting_opened_mid_request(fake_db, svc, monkeypatch
     second pass to find."""
     from services import mock_exam_assignment_service as a
     exam = _seed_exam(fake_db)
-    fake_db.table("mock_exams").update({"exam_mode": "retake"}).eq(
-        "id", exam["id"]).execute()
+    fake_db.table("mock_exams").update({
+        "exam_mode": "retake",
+        "writing_task1_prompt_id": str(uuid4()),
+    }).eq("id", exam["id"]).execute()
     u = str(uuid4())
     a.assign(exam["id"], [{"user_id": u, "skills": ["writing"], **_WINDOW}],
              created_by=str(uuid4()))
@@ -5071,6 +5087,9 @@ def test_unassign_leaves_a_finished_sitting_alone(fake_db, svc):
     something that really happened and must not be rewritten by an un-assign."""
     from services import mock_exam_assignment_service as a
     exam = _seed_exam(fake_db)
+    fake_db.table("mock_exams").update({
+        "writing_task1_prompt_id": str(uuid4()),
+    }).eq("id", exam["id"]).execute()
     u = str(uuid4())
     sid = str(uuid4())
     fake_db.seed("mock_exam_sittings", {
@@ -6177,7 +6196,10 @@ def test_the_servable_skills_of_the_batch_still_go_through(fake_db, svc):
     """A retake exam that HAS the paper assigns exactly as before — the guard
     must not become a reason students stop being assigned."""
     from services import mock_exam_assignment_service as a
-    exam = _retake_exam(fake_db, svc)                      # listening + reading + writing
+    exam = _retake_exam(fake_db, svc)                      # listening + reading + writing prompt
+    fake_db.table("mock_exams").update({
+        "writing_task1_prompt_id": str(uuid4()),
+    }).eq("id", exam["id"]).execute()
     u = str(uuid4())
     res = a.assign(exam["id"], [{
         "user_id": u, "skills": ["listening", "writing"], **_WINDOW,
@@ -6186,17 +6208,29 @@ def test_the_servable_skills_of_the_batch_still_go_through(fake_db, svc):
     assert fake_db.rows("mock_exam_assignments")[0]["skills"] == ["listening", "writing"]
 
 
-def test_writing_needs_no_prompt_to_be_assignable(fake_db, svc):
-    """Unlike the whole-class sequence, a make-up test always offers Writing, even
-    with no prompts — the panel is native textareas and the runner renders
-    '(Không có đề Task N)'. Treating a promptless Writing as unassignable would
-    break the ordinary retake, which is mostly Writing."""
+def test_promptless_retake_refuses_new_writing_but_keeps_servable(fake_db, svc):
+    """D-1654 (1261): a new Writing assignment on a promptless retake exam is
+    refused with UnservableSkillError, while servable_skills() keeps 'writing'
+    so learners assigned before the guard can still open the section."""
     from services import mock_exam_assignment_service as a
     exam = _retake_exam(fake_db, svc, listening=False, reading=False)
-    u = str(uuid4())
-    assert a.assign(exam["id"], [{
-        "user_id": u, "skills": ["writing"], **_WINDOW,
-    }], created_by=str(uuid4()))["assigned"] == [u]
+    u_new = str(uuid4())
+    with pytest.raises(a.UnservableSkillError, match="Writing"):
+        a.assign(exam["id"], [{
+            "user_id": u_new, "skills": ["writing"], **_WINDOW,
+        }], created_by=str(uuid4()))
+    assert fake_db.rows("mock_exam_assignments") == []
+    assert "writing" in a.servable_skills(exam)
+
+    u_old = str(uuid4())
+    fake_db.seed("mock_exam_assignments", {
+        "id": str(uuid4()), "exam_id": exam["id"], "user_id": u_old,
+        "skills": ["writing"], "open_from": None,
+        "open_until": _WINDOW["open_until"],
+    })
+    sit = svc.create_sitting(u_old, "MOCK-TEST-A")
+    svc.start_section(sit["id"], u_old, "writing")
+    assert svc.get_sitting(sit["id"])["writing_started_at"] is not None
 
 
 def test_a_student_cannot_start_a_section_the_exam_cannot_render(fake_db, svc):
