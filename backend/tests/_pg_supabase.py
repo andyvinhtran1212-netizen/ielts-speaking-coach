@@ -34,6 +34,8 @@ def _value(v):
                 return v
     if isinstance(v, (list, tuple)):
         return [_value(x) for x in v]
+    if isinstance(v, dict):  # jsonb column
+        return json.dumps(v)
     return v
 
 
@@ -138,6 +140,10 @@ class _Query:
         self._update = {_ident(k): v for k, v in values.items()}
         return self
 
+    def insert(self, values):
+        self._insert = {_ident(k): v for k, v in values.items()}
+        return self
+
     def _op(self, column, op, value):
         value = _value(value)
         if isinstance(value, str):
@@ -202,6 +208,9 @@ class _Query:
         if clauses:
             self._where.append(("(" + " OR ".join(clauses) + ")", tuple(group_vals)))
         return self
+
+    def like(self, c, v):
+        return self._op(c, "LIKE", v)
 
     def ilike(self, c, v):
         return self._op(c, "ILIKE", v)
