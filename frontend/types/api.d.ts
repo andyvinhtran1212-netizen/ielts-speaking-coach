@@ -26218,6 +26218,8 @@ export interface components {
             created_at?: string | null;
             /** User Best Score */
             user_best_score?: number | null;
+            /** User Best Total */
+            user_best_total?: number | null;
             /**
              * User Attempt Count
              * @default 0
