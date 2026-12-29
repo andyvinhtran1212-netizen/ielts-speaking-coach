@@ -226,10 +226,10 @@ it.each([
   { first: 'Bắt đầu thẻ ghi nhớ', next: 'Ôn 1 từ đến hạn', mode: 'flashcards', review: true },
 ])('a failed start does not replace the next selected action: $next', async ({ first, next, mode, review }) => {
   const transport = api(async () => ({ ...set, due_count: 1, progress: [{ card_id: card.id, familiar: false, recall_attempts: 0, recall_correct: 0, next_review_at: '2020-01-01T00:00:00Z', review_count: 1, is_due: true }] }),
-    async (_, body) => { if (transport.post.mock.calls.length === 1) throw new Error('Start response lost'); return { ...session(body.mode), id: 'next-session' }; });
+    async (_, body) => { if (transport.post.mock.calls.length === 1) throw new TypeError('Failed to fetch'); return { ...session(body.mode), id: 'next-session' }; });
   const view = render(<VocabularySetDetail setId="set-1" />);
   fireEvent.click(await screen.findByRole('button', { name: first }));
-  await screen.findByText('Start response lost');
+  await screen.findByText('Không kết nối được máy chủ. Bạn kiểm tra mạng rồi thử lại nhé.');
   const previous = transport.post.mock.calls[0][1];
   view.unmount(); render(<VocabularySetDetail setId="set-1" />);
   fireEvent.click(await screen.findByRole('button', { name: next }));

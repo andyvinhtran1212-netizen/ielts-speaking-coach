@@ -219,7 +219,13 @@ function normalizeMockExam(value) {
   const href = safePath(row?.href);
   const title = textOf(row?.title);
   if (!row || !href || !title) return null;
-  return { title, href, state: textOf(row.state), closesAt: textOf(row.closes_at) || null };
+  return {
+    title,
+    href,
+    state: textOf(row.state),
+    closesAt: textOf(row.closes_at) || null,
+    hasSittingInProgress: row.has_sitting_in_progress === true,
+  };
 }
 
 /**
@@ -575,6 +581,7 @@ export function hasAssignedWork(today) {
     || (today.dueLater || 0) > 0
     || (today.overdueOld || 0) > 0
     || listOf(today.mockExams).length > 0
+    || isDegraded(today.degraded, 'mock_exams')
   );
 }
 
@@ -591,6 +598,7 @@ export function emptyDay(today) {
     && !today.completedCourse
     && !hasAssignedWork(today)
     && !today.degraded?.has('assigned')
+    && !today.degraded?.has('mock_exams')
     // A failed lesson/progress read is not "no lesson" (D-337 HOLD).
     && !today.degraded?.has('course_state')
   );

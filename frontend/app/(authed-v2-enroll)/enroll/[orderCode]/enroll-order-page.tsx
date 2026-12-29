@@ -50,6 +50,12 @@ import styles from './enroll-order.module.css';
 /** FR-040: ask again every 20 s while the tab is visible, at most 30 min. */
 export const POLL_MS = 20_000;
 export const POLL_LIMIT_MS = 30 * 60_000;
+/** ORDER-TRANSFER-SCREEN-STALE-1: least time between two reads on coming back to the tab. */
+export const RETURN_READ_GAP_MS = 5_000;
+/** The server closes overdue orders every 5 minutes, so the read at `payBy` is usually too early to see it. */
+export const AFTER_HOLD_MS = 6 * 60_000;
+/** The longest delay a browser timer holds; a later deadline is waited for in steps. */
+const TIMER_MAX_MS = 2 ** 31 - 1;
 const COPIED_MS = 3_000;
 
 const resolve = (href: string) => liveHref({ href, today: null });
@@ -57,6 +63,7 @@ const ORDERS = resolve('/account/orders') ?? '/account/orders';
 
 type ApiError = { status?: number; detail?: { error_code?: string } | string };
 const statusOf = (e: unknown) => (e && typeof e === 'object' ? (e as ApiError).status ?? null : null);
+const MOVED_ON = 'Đơn đăng ký này vừa đổi trạng thái. Trang đã cập nhật.';
 const codeOf = (e: unknown) => {
   const detail = e && typeof e === 'object' ? (e as ApiError).detail : null;
   return detail && typeof detail === 'object' ? detail.error_code ?? null : null;
@@ -203,6 +210,54 @@ function OrderContent({
     };
   }, [polling, read, show]);
 
+  // ORDER-TRANSFER-SCREEN-STALE-1 (item 940): the learner leaves screen 2 for the
+  // bank app, and meanwhile the order can be confirmed or expire. Coming back to
+  // the tab reads it once. Screen 2 left open also reads when `payBy` passes and
+  // once more after the server has closed overdue orders (item 951). An expired
+  // order is read on coming back too: admin can still confirm it.
+  const orderStatus = order?.status ?? null;
+  const payBy = orderStatus === 'awaiting_transfer' ? order?.payBy ?? null : null;
+  const lastReturnRead = useRef(-Infinity);
+  const rereads = (orderStatus === 'awaiting_transfer' || orderStatus === 'expired') && !busy;
+  useEffect(() => {
+    if (!rereads) return undefined;
+    let pending: AbortController | undefined;
+    const timers = new Map<number, ReturnType<typeof setTimeout>>();
+    const reread = async () => {
+      pending?.abort();
+      const request = new AbortController();
+      pending = request;
+      const next = await read(request.signal);
+      // A button pressed meanwhile answers for the order, not this older read.
+      if (request.signal.aborted || inFlight.current) return;
+      show(next, true);
+      if (next && next !== 'missing' && next.status !== orderStatus) {
+        setConfirmCancel(false);
+        setMessage({ kind: 'warning', text: MOVED_ON });
+      }
+    };
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - lastReturnRead.current < RETURN_READ_GAP_MS) return;
+      lastReturnRead.current = Date.now();
+      void reread();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    const waitUntil = (at: number) => {
+      const left = at - Date.now();
+      timers.set(at, setTimeout(() => {
+        if (left > TIMER_MAX_MS) waitUntil(at);
+        else void reread();
+      }, Math.min(left, TIMER_MAX_MS)));
+    };
+    const deadline = payBy ? Date.parse(payBy) : NaN;
+    for (const at of [deadline, deadline + AFTER_HOLD_MS]) if (at > Date.now()) waitUntil(at);
+    return () => {
+      pending?.abort();
+      timers.forEach((timer) => clearTimeout(timer));
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [orderStatus, payBy, read, rereads, show]);
+
   // FR-055: carried credits come from G04's course list, matched to this order's entitlement.
   const unlockedSlug = screen === 'unlocked' ? order?.slug ?? null : null;
   const unlockedExpiresAt = screen === 'unlocked' ? order?.entitlementExpiresAt ?? null : null;
@@ -243,7 +298,7 @@ function OrderContent({
         if (signal.aborted) return false;
         acted.current = !!latest && latest !== 'missing';
         show(latest, true);
-        setMessage({ kind: 'warning', text: 'Đơn đăng ký này vừa đổi trạng thái. Trang đã cập nhật.' });
+        setMessage({ kind: 'warning', text: MOVED_ON });
       } else if (codeOf(error) === 'invalid_note') {
         setMessage({ kind: 'error', text: 'Ghi chú cần ít nhất 3 ký tự.' });
       } else {
