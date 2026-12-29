@@ -780,6 +780,42 @@ def _flips(submitted: List[str], old_due, new_due) -> Dict[str, int]:
     return {"to_ontime": to_ontime, "to_late": to_late}
 
 
+def _filter_left_opened_unsubmitted(
+    db,
+    cohort_id: str,
+    opened_unsubmitted_sids: List[Optional[str]],
+) -> int:
+    """Count opened-but-unsubmitted items excluding learners who left the cohort.
+
+    If reading left memberships fails, keeps the raw count (D-1172 / Mục 900 & 918).
+    """
+    if not opened_unsubmitted_sids:
+        return 0
+    from services.class_membership_service import left_memberships_for_cohort
+    sids = {sid for sid in opened_unsubmitted_sids if sid}
+    left_map: Dict[str, str] = {}
+    if sids:
+        try:
+            left_map = left_memberships_for_cohort(db, cohort_id, sids)
+        except Exception as exc:
+            logger.warning("[class] left membership lookup failed cohort=%s: %s", cohort_id, exc)
+            left_map = {}
+    return sum(1 for sid in opened_unsubmitted_sids if not sid or sid not in left_map)
+
+
+def count_opened_unsubmitted(db, cohort_id: str, assignment_id: str) -> int:
+    """Shared opened-unsubmitted counter used by due-earlier (900) and close (918)."""
+    opened_sids: List[Optional[str]] = []
+    for row in _paged(
+        db, "class_assignment_items", "id, student_id, submitted_at, opened_at",
+        lambda q: q.eq("assignment_id", assignment_id),
+    ):
+        if row.get("opened_at") and not row.get("submitted_at"):
+            sid = row.get("student_id")
+            opened_sids.append(str(sid) if sid else None)
+    return _filter_left_opened_unsubmitted(db, cohort_id, opened_sids)
+
+
 def change_assignment_due_at(
     db,
     *,
@@ -869,18 +905,7 @@ def change_assignment_due_at(
     moved_earlier = new_due is not None and (old_due is None or new_due < old_due)
     opened_unsubmitted = 0
     if moved_earlier and old_still_active and opened_unsubmitted_sids:
-        from services.class_membership_service import left_memberships_for_cohort
-        sids = {sid for sid in opened_unsubmitted_sids if sid}
-        left_map: Dict[str, str] = {}
-        if sids:
-            try:
-                left_map = left_memberships_for_cohort(db, cohort_id, sids)
-            except Exception as exc:
-                logger.warning("[class] left membership lookup failed cohort=%s: %s", cohort_id, exc)
-                left_map = {}
-        opened_unsubmitted = sum(
-            1 for sid in opened_unsubmitted_sids if not sid or sid not in left_map
-        )
+        opened_unsubmitted = _filter_left_opened_unsubmitted(db, cohort_id, opened_unsubmitted_sids)
 
     need_flips = bool(flips["to_ontime"] or flips["to_late"])
     need_opened = opened_unsubmitted > 0
@@ -1134,10 +1159,10 @@ def return_item_to_student(
     *,
     item_id: str,
     clear_score: bool,
-    assignment: Optional[Dict[str, Any]] = None,
     expected_artifact_kind: Optional[str] = None,
     expected_artifact_id: Optional[str] = None,
     expected_submitted_at: Optional[str] = None,
+    assignment: Optional[Dict[str, Any]] = None,
     now: Optional[datetime] = None,
 ) -> dict:
     """Trả một mục bài giao tự luận về cho học viên làm tiếp ở lượt N+1.
@@ -1243,7 +1268,7 @@ def return_item_to_student(
     if clear_score or assignment is not None:
         patch["score"] = None
 
-    # ── BƯỚC 3: SO SÁNH RỒI ĐỔI CẢ `submitted_at`, `updated_at` VÀ ARTIFACT ─
+    # ── BƯỚC 3: SO SÁNH RỒI ĐỔI CẢ `submitted_at`, `updated_at` VÀ `artifact` ─
     q = (db.table("class_assignment_items").update(patch)
          .eq("id", item_id).eq("submitted_at", was_submitted_at))
     q = (q.is_("updated_at", "null") if was_updated_at is None
