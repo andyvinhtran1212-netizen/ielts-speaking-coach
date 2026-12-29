@@ -3,7 +3,7 @@
 // Chọn chủ đề Speaking, `/speaking?tab=partbpart|practice` and `?view=all` with
 // learner_v2 on (SKILL-HUB-VIEW-ALL-V2-1, item 554; sheet DanhSachDe). `tab`
 // carries how the learner practises, so an old link opens the way it always did.
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { useLearnerMe } from '@/components/learner/learner-frame';
 import { FilterBar, FilterChoices, FilterSelect, ListError, ListLoading, NoMatch, PagedList, PracticeList, PracticeListFrame } from '@/components/learner/practice-list/practice-list';
@@ -11,15 +11,20 @@ import { useListLoad } from '@/components/learner/practice-list/use-list-load';
 import { useListQuery, type ListQuery } from '@/components/learner/practice-list/use-list-query';
 import { Button } from '@/components/ui/button';
 import { ChoiceGroup } from '@/components/ui/choice-group';
+import { Dialog } from '@/components/ui/dialog';
 import { PageState } from '@/components/ui/page-state';
+import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { foldText, oneOf, pageOf, readPage, searchRows } from '@/lib/practice-list-model.mjs';
 import { effectiveSpeakingPermissions, hasPermission, PERMISSIONS_UNREAD_COPY, permissionsUnread } from '@/lib/speaking-copy.mjs';
+import { dropSpeakingStartReceipt } from '@/lib/speaking-start-intent.mjs';
+import { unfinishedStartedText } from '@/lib/speaking-unfinished.mjs';
 
 import { OwnTopicDialog } from './own-topic-dialog';
 import { MODES, PART_OPTIONS, type PracticeMode } from './practice-choices';
 import styles from './speaking-setup.module.css';
 import { StartFailureNotice } from './start-failure';
 import { useSpeakingStart } from './use-speaking-start';
+import { useUnfinishedRun, type UnfinishedRun } from './use-unfinished-run';
 
 type Topic = { id: string; title: string; category: string | null; part: number };
 
@@ -33,10 +38,32 @@ async function readTopics(signal: AbortSignal): Promise<Topic[]> {
   return rows as Topic[];
 }
 
-function TopicList({ accountId, query, mode }: { accountId: string; query: ListQuery; mode: PracticeMode }) {
+function TopicList({ accountId, query, mode, ownOpen }: {
+  accountId: string; query: ListQuery; mode: PracticeMode;
+  /** "Dùng đề của bạn" is on the screen: the learner has left the list. */
+  ownOpen: boolean;
+}) {
   const { state, retry } = useListLoad(`speaking-topics:${accountId}`, readTopics);
   const { busy, failure, start, discard } = useSpeakingStart(accountId);
   const [started, setStarted] = useState<string | null>(null);
+  const scope = `${accountId}:${mode}:${ownOpen}`;
+  const { looking, find } = useUnfinishedRun(scope);
+  /** The unfinished runs of the topic that was pressed, the latest first, while the box asks. */
+  const [found, setFound] = useState<{ topic: Topic; runs: UnfinishedRun[] } | null>(null);
+  const [opening, setOpening] = useState(false);
+  /** The topic the last request to start was for: a failure is told beside it. */
+  const [asked, setAsked] = useState<string | null>(null);
+  const resumeButton = useRef<HTMLButtonElement>(null);
+  const bodyId = useId();
+  const taken = busy || looking || opening;
+
+  useEffect(() => () => setFound(null), [scope]);
+  useEffect(() => {
+    // Back from the room can restore this page as it was left: opening.
+    const onShow = (event: PageTransitionEvent) => { if (event.persisted) setOpening(false); };
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, []);
 
   if (state.status === 'loading') return <ListLoading title="Đang tải chủ đề Speaking" />;
   if (state.status === 'error') return <ListError title="Chưa tải được danh sách chủ đề." onRetry={retry} />;
@@ -58,13 +85,35 @@ function TopicList({ accountId, query, mode }: { accountId: string; query: ListQ
   const filtered = Boolean(part || group || needle);
   const clear = { part: null, group: null, q: null };
 
-  const begin = (topic: Topic) => {
-    setStarted(topic.id);
+  const startNew = (topic: Topic, unfinished: UnfinishedRun[]) => {
+    setAsked(topic.id);
+    const intent = { mode, part: topic.part, topic: topic.title.trim() };
     void start({
       slot: 'topic',
-      intent: { mode, part: topic.part, topic: topic.title.trim() },
+      intent: async () => {
+        // A code left by a lost reply is the id of an unfinished run: sent again, it would reopen that run.
+        if (unfinished.length) {
+          dropSpeakingStartReceipt(window.sessionStorage, accountId, 'topic', unfinished.map((run) => run.id));
+        }
+        return intent;
+      },
       prepare: async () => ({ body: { mode, part: topic.part, topic: topic.title } }),
     });
+  };
+  const begin = async (topic: Topic) => {
+    setStarted(topic.id);
+    const runs = await find({ mode, part: topic.part, topic: topic.title });
+    if (!runs) return;
+    if (runs.length) setFound({ topic, runs });
+    else startNew(topic, []);
+  };
+  const resume = (run: UnfinishedRun) => {
+    try {
+      dropSpeakingStartReceipt(window.sessionStorage, accountId, 'topic', [run.id]);
+    } catch { /* The run opens all the same. */ }
+    setFound(null);
+    setOpening(true);
+    window.location.assign(admitCorePlayer('speaking', { session_id: run.id }));
   };
 
   return (
@@ -106,12 +155,12 @@ function TopicList({ accountId, query, mode }: { accountId: string; query: ListQ
               status: null,
               action: {
                 label: 'Bắt đầu',
-                busy: busy && started === topic.id,
-                busyLabel: 'Đang tạo buổi luyện…',
-                onClick: () => { if (!busy) begin(topic); },
+                busy: taken && started === topic.id,
+                busyLabel: opening ? 'Đang mở bài…' : 'Đang tạo buổi luyện…',
+                onClick: () => { if (!taken) void begin(topic); },
               },
               // Beside the button that was pressed, wherever that row is on the screen.
-              sub: started === topic.id && failure
+              sub: asked === topic.id && failure && !looking
                 ? <StartFailureNotice failure={failure} onDiscard={(slot) => { void discard(slot); }} />
                 : null,
             }))}
@@ -124,6 +173,25 @@ function TopicList({ accountId, query, mode }: { accountId: string; query: ListQ
           onClear={() => query.update(clear, { reset: true })}
         />
       )}
+      {found ? (
+        <Dialog
+          open
+          title="Bạn đang làm dở chủ đề này"
+          describedBy={bodyId}
+          initialFocusRef={resumeButton}
+          onClose={() => setFound(null)}
+          actions={(
+            <>
+              <Button ref={resumeButton} onClick={() => resume(found.runs[0])}>Làm tiếp</Button>
+              <Button variant="secondary" onClick={() => { setFound(null); startNew(found.topic, found.runs); }}>Bắt đầu lại</Button>
+            </>
+          )}
+        >
+          <p id={bodyId}>
+            {unfinishedStartedText(found.runs[0].started_at)} Làm tiếp thì vào lại bài đó và giữ các câu đã gửi.
+          </p>
+        </Dialog>
+      ) : null}
     </>
   );
 }
@@ -173,7 +241,7 @@ function Body({ accountId }: { accountId: string }) {
         />
         <Button variant="secondary" aria-haspopup="dialog" onClick={() => setOwnOpen(true)}>Dùng đề của bạn</Button>
       </div>
-      <TopicList accountId={accountId} query={query} mode={mode} />
+      <TopicList accountId={accountId} query={query} mode={mode} ownOpen={ownOpen} />
       <OwnTopicDialog
         accountId={accountId}
         open={ownOpen}

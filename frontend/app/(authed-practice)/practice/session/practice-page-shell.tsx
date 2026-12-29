@@ -1154,6 +1154,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
           {showPrepVocabHints ? <SpeakingVocabHints match={vocabHintMatch} topicKey={normalizedTopicKey} cache={hintsCacheRef.current} stopAudioRef={stopHintAudioRef} /> : null}
           <p id="prep-instruction" className="practice-prep-instruction text-xs text-center mb-6">{view.prep.instruction}</p>
           {room?.prepMic}
+          <p data-prep-min-hint="" className="practice-rec-hint text-xs text-center mb-3" style={{ display: view.prep.startButtonVisible && view.prep.minHint ? '' : 'none' }}>{view.prep.minHint}</p>
           <button id="prep-start-btn" type="button" className="btn-primary practice-icon-btn w-full py-4 text-base" style={{ display: view.prep.startButtonVisible ? '' : 'none' }} disabled={view.frame.writeLocked} onClick={() => callPractice('goToRecording')}><Icon name="mic" />Bắt đầu ghi âm</button>
           <div id="inline-rec-section" style={{ display: view.prep.inlineRecordingVisible ? '' : 'none', marginTop: 16 }}>
             {room?.recorder}
@@ -1163,7 +1164,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
               <button type="button" className="btn-primary practice-icon-btn w-full py-4 text-base" disabled={view.frame.writeLocked} onClick={() => callPractice('startRecording')}><Icon name="mic" />Bắt đầu ghi âm</button>
             </div>
             <div id="rec-recording" style={{ display: view.recording.substate === 'recording' ? '' : 'none' }}>
-              <div className="text-center mb-4"><div className="flex items-center justify-center gap-3 mb-2"><span className="practice-rec-dot" /><span id="rec-timer" className="practice-rec-timer text-5xl font-extrabold tabular-nums">{view.recording.timer}</span></div><p className="practice-rec-hint text-xs">Đang ghi âm — nói rõ ràng vào microphone</p></div>
+              <div className="text-center mb-4"><div className="flex items-center justify-center gap-3 mb-2"><span className="practice-rec-dot" /><span id="rec-timer" className="practice-rec-timer text-5xl font-extrabold tabular-nums">{view.recording.timer}</span></div><p className="practice-rec-hint text-xs">Đang ghi âm — nói rõ ràng vào microphone</p><p data-rec-min-hint="" className="practice-p2c-min-hint text-xs mt-2" style={{ display: view.recording.minHint ? '' : 'none' }}>{view.recording.minHint}</p></div>
               <canvas id="rec-canvas" width="600" height="56" className="practice-rec-canvas" />
               <button type="button" className="btn-danger practice-icon-btn w-full py-4 text-sm font-bold" onClick={() => callPractice('stopRecording')}><Icon name="square" />Dừng ghi âm</button>
             </div>
