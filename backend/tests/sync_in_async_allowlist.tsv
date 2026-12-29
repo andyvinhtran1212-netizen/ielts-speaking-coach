@@ -13,14 +13,6 @@
 # Reconciled with staging 292df61a6 after the 01/11/2026 merge rounds (owner decision):
 # stale entries removed or shrunk; the rows below the existing order marked
 # 'Existing staging #NNNN' are debt that was already on staging, not new code.
-routers/class_student.py::my_assignments::routers.class_student._student_for_user	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-routers/class_student.py::my_assignments::routers.class_student._visible_assignments	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-routers/class_student.py::my_assignments::services.class_membership_service.active_cohort_ids_for_student	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-routers/class_student.py::my_class::db.execute	2	G0	Existing inline sync DB execution; offload in G0.
-routers/class_student.py::my_class::routers.class_student._paged_items_of	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-routers/class_student.py::my_class::routers.class_student._student_for_user	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-routers/class_student.py::my_class::routers.class_student._visible_assignments	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-routers/class_student.py::my_class::services.class_membership_service.active_cohort_ids_for_student	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
 routers/error_logs.py::dismiss_error_log::db.execute	1	G7	Existing inline sync DB execution; offload in G7.
 routers/error_logs.py::generate_test_error::db.execute	1	G7	Existing inline sync DB execution; offload in G7.
 routers/error_logs.py::undismiss_error_log::db.execute	1	G7	Existing inline sync DB execution; offload in G7.
