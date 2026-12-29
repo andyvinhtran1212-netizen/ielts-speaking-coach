@@ -80,7 +80,8 @@
 .live :global(.mlv-row-actions) { display: flex; gap: var(--av2-space-3); }
 .live :global(.mlv-row-link) { color: var(--av2-link); }
 .live :global(.mlv-row-actions) button { color: var(--av2-danger); }
-.live :global(.mlv-row-actions) button:disabled { color: var(--av2-muted); cursor: not-allowed; }
+.live :global(.mlv-row-actions) button.record { color: var(--av2-link); }
+.live :global(.mlv-row-actions) button:is(:disabled, .record:disabled) { color: var(--av2-muted); cursor: not-allowed; }
 .live :global(.mlv-row-actions) :is(a, button):hover:not(:disabled) { background: var(--av2-tint); }
 .live :is(:global(.mlv-filterbar), :global(.mlv-row-actions), :global(.mlv-toolbar)) :is(button, a, select, input):focus-visible,
 .live :global(.mlv-table-wrap):focus-visible,

@@ -35,7 +35,7 @@ const PAGE_SPEC = {
   '/admin/activation-codes/c1': { active: 'access-codes', sheets: ['/css/admin-users-next.css'] },
   '/admin/students': { active: 'classes', sheets: ['/css/admin-classes-next.css', '/css/admin-students-next.css'] },
   '/admin/classes': { active: 'classes', sheets: ['/css/admin-classes-next.css', '/css/admin-class-detail-next.css', '/css/admin-class-homework-next.css', '/css/admin-class-submissions-next.css', '/css/admin-class-student-work-next.css'] },
-  '/admin/instructors': { active: 'instructors', sheets: ['/css/admin-instructors-next.css'] },
+  '/admin/instructors': { active: 'instructors', sheets: [] },
   '/admin/grammar': { active: 'grammar', sheets: [] },
   '/admin/grammar/analytics': { active: 'grammar', sheets: [] },
   '/admin/grammar/articles': { active: 'grammar', sheets: [] },
@@ -51,7 +51,7 @@ const PAGE_SPEC = {
   '/admin/mock-reviews?mock_exam_id=00000000-0000-4000-8000-0000000000e1': { active: 'mock-tests', sheets: [] },
   '/admin/mock-tests': { active: 'mock-tests', sheets: [] },
   '/admin/writing': { active: 'writing', sheets: ['/css/admin-writing-hub-next.css'] },
-  '/admin/writing/new': { active: 'writing', sheets: ['/css/admin-writing-new-next.css'] },
+  '/admin/writing/new': { active: 'writing', sheets: [] },
 };
 const PAGES = Object.keys(PAGE_SPEC);
 // The 4 admin base sheets owned by (authed-admin)/layout.tsx, in order.
