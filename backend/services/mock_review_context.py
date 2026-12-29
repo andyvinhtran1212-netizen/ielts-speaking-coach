@@ -105,6 +105,58 @@ def snapshot_paragraph_previews(question: dict, snapshot: dict | None) -> list[d
     return passage_paragraph_previews((passage or {}).get("body_markdown"))
 
 
+def _has_non_empty_list(value: object) -> bool:
+    return isinstance(value, list) and len(value) > 0
+
+
+def widen_matching_info_paragraph_labels_for_delivery(
+    passages: list[dict],
+    questions: list[dict],
+) -> None:
+    """Widen missing ``matching_information`` choice lists past ``H`` at delivery (Mục 1297).
+
+    Never shortens below the exam room's default A–H, never overrides authored
+    ``paragraph_labels``, ``template.paragraph_labels``, or ``options``, never
+    touches ``matching_headings``, and copies each modified ``payload`` dict so
+    stored snapshot/DB row objects stay immutable.
+    """
+    if not isinstance(passages, list) or not isinstance(questions, list):
+        return
+    labels_by_passage: dict[str, list[str] | None] = {}
+    for p in passages:
+        if not isinstance(p, dict) or p.get("id") is None:
+            continue
+        previews = passage_paragraph_previews(p.get("body_markdown"))
+        if previews and previews[0]["label"] == "A" and previews[-1]["label"] > "H":
+            labels_by_passage[str(p["id"])] = [row["label"] for row in previews]
+        else:
+            labels_by_passage[str(p["id"])] = None
+
+    for q in questions:
+        if not isinstance(q, dict) or q.get("question_type") != "matching_information":
+            continue
+        if q.get("passage_id") is None:
+            continue
+        labels = labels_by_passage.get(str(q["passage_id"]))
+        if not labels:
+            continue
+        payload = q.get("payload")
+        if payload is None:
+            payload = {}
+        elif not isinstance(payload, dict):
+            continue
+        tpl = payload.get("template")
+        if (
+            _has_non_empty_list(payload.get("paragraph_labels"))
+            or (isinstance(tpl, dict) and _has_non_empty_list(tpl.get("paragraph_labels")))
+            or _has_non_empty_list(payload.get("options"))
+        ):
+            continue
+        new_payload = dict(payload)
+        new_payload["paragraph_labels"] = list(labels)
+        q["payload"] = new_payload
+
+
 def question_context(question: dict | None, snapshot: dict | None) -> dict:
     """Display-only authored context: no accepted answer policy or hidden keys.
 

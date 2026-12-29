@@ -292,7 +292,9 @@ def test_matching_information_warnings_on_both_prose_and_yaml():
     yaml_warns = cis.parse_reading_test(yaml_text).warnings
     assert yaml_warns == prose_warns
 
-    # 9-paragraph passage (A–I): key 'I' MUST ALWAYS warn "phòng thi chỉ cho chọn A đến H".
+    # 9-paragraph passage (A–I): Mục 1297 auto-fills paragraph_labels A–I,
+    # emits an import note naming the derived range, and no longer warns
+    # "phòng thi chỉ cho chọn A đến H".
     p_i_prose, s_i_prose = _prose_bundle(
         body=body_ai,
         groups_md="### Questions 1–1\n> Which paragraph contains?\n\n**1** Nine.\n",
@@ -304,12 +306,15 @@ def test_matching_information_warnings_on_both_prose_and_yaml():
             {"q_num": 1, "question_type": "matching_information", "prompt": "Nine.", "answer": "I", "skill_tag": "scanning"},
         ],
     )
-    for warns in (
-        rpi.build_parsed_reading_test_from_prose(p_i_prose, s_i_prose).warnings,
-        cis.parse_reading_test(p_i_yaml).warnings,
+    for parsed in (
+        rpi.build_parsed_reading_test_from_prose(p_i_prose, s_i_prose),
+        cis.parse_reading_test(p_i_yaml),
     ):
-        assert len(warns) == 1
-        assert "phòng thi chỉ cho chọn A đến H" in warns[0]
+        assert parsed.passages[0]["questions"][0]["paragraph_labels"] == list("ABCDEFGHI")
+        assert parsed.warnings == [
+            "Câu 1: phòng thi sẽ cho chọn A đến I, đọc từ thân bài."
+        ]
+        assert not any("phòng thi chỉ cho chọn A đến H" in w for w in parsed.warnings)
 
     # Shared helper check: snapshot_paragraph_previews uses passage_paragraph_previews.
     previews = mrc.passage_paragraph_previews(body_af)
@@ -509,7 +514,9 @@ def test_matching_information_reusing_same_letter_does_not_warn():
             "| 2 | Matching Information | B | 6.0 |",
         ],
     )
-    assert rpi.build_parsed_reading_test_from_prose(p_reuse, s_reuse).warnings == []
+    assert rpi.build_parsed_reading_test_from_prose(p_reuse, s_reuse).warnings == [
+        "Câu 1–2: phòng thi sẽ cho chọn A đến F, đọc từ thân bài."
+    ]
 
     y_reuse = _yaml_test(
         body=body_af,
@@ -518,7 +525,9 @@ def test_matching_information_reusing_same_letter_does_not_warn():
             {"q_num": 2, "question_type": "matching_information", "prompt": "Second.", "answer": "B", "skill_tag": "scanning"},
         ],
     )
-    assert cis.parse_reading_test(y_reuse).warnings == []
+    assert cis.parse_reading_test(y_reuse).warnings == [
+        "Câu 1–2: phòng thi sẽ cho chọn A đến F, đọc từ thân bài."
+    ]
 
 
 # ── Sample 40-question tests produce zero warnings ───────────────────────────
@@ -531,7 +540,11 @@ def test_sample_40_question_tests_produce_zero_warnings():
         (_TEMPLATE_READING_DIR / "IELTS_Reading_Test_06_Solution.md").read_text(encoding="utf-8"),
     )
     assert parsed_prose.total_questions == 40
-    assert parsed_prose.warnings == []
+    # Mục 1297: Q32–35 (matching_information without authored labels on A–H) emit the range note,
+    # with zero answer-key warnings.
+    assert parsed_prose.warnings == [
+        "Câu 32–35: phòng thi sẽ cho chọn A đến H, đọc từ thân bài."
+    ]
 
     # 40-question YAML basic sample.
     parsed_yaml = cis.parse_reading_test(l3_basic_test())
