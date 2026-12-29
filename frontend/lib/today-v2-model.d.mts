@@ -88,6 +88,7 @@ export function mergeToday(shown: Today, fresh: Today): Today;
 export function todayCount(today: Today): number;
 export function headingCopy(name: string, count: number): string;
 export function todayHeading(today: Today): string;
+export function stateUnread(today: Today): boolean;
 export function greetingCopy(name: string): string;
 export function goalCopy(goal: TodayGoal | null): string | null;
 export function lessonActionCopy(lesson: TodayNextLesson): string;

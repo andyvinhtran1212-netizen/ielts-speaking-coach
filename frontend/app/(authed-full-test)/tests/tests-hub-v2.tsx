@@ -22,8 +22,10 @@ import { getBrowserJson } from '@/lib/browser-api';
 import { formatFullTestCreditNotice } from '@/lib/full-test-credits';
 import type { PendingMockSitting } from '@/lib/mock-pending-sittings-model.mjs';
 import type { ApiGetJson } from '@/lib/openapi-contract';
+import { DESKTOP_ZOOM_NOTE_VI, useFinePointer } from '@/lib/use-fine-pointer';
 import { useFullTestCredits } from '@/lib/use-full-test-credits';
 import { useFullTestGate, useReportFullTestPhoneBlocked, type FullTestGateDecision } from '@/lib/use-full-test-gate';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import {
@@ -63,7 +65,7 @@ type HubPath = '/api/student/tests' | '/api/mock-exams/my-sittings';
 async function read<Path extends HubPath>(path: Path, signal: AbortSignal, query?: URLSearchParams): Promise<ApiGetJson<Path>> {
   const ready = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (tests hub)', { signal });
   if (!ready) throw new Error('window.api is not available');
-  return getBrowserJson(path, query, signal);
+  return withDeadline(getBrowserJson(path, query, signal));
 }
 
 /** One read per mount and per retry; a withdrawn read never writes state. */
@@ -88,11 +90,12 @@ function useRead<T>(path: HubPath, parse: (raw: unknown) => T | null) {
 }
 
 function PhoneNotice({ minViewportPx }: { minViewportPx: number }) {
+  const finePointer = useFinePointer();
   return (
     <Notice kind="warning" title="Không thể làm full test trên điện thoại." live="none"
       action={PRACTICE ? <a href={PRACTICE}>Luyện từng phần</a> : undefined}>
       Cần màn hình rộng từ {minViewportPx}px (máy tính hoặc máy tính bảng xoay ngang). Mini test và luyện
-      từng phần vẫn làm được trên điện thoại.
+      từng phần vẫn làm được trên điện thoại.{finePointer ? ` ${DESKTOP_ZOOM_NOTE_VI}` : null}
     </Notice>
   );
 }
@@ -227,7 +230,9 @@ function Assigned({ exams, gate, minViewportPx }: {
         {exams.map((e) => (
           <li key={e.key} className={page.row}>
             <div className={page.rowText}>
-              <p className={page.itemTitle}>{e.title}</p>
+              <p className={page.itemTitle}>
+                {e.title}{e.retake ? <> <span className={styles.retake}>Bài thi lại</span></> : null}
+              </p>
               {assignedFacts(e).map((line) => <p key={line} className={page.meta}>{line}</p>)}
               <p><span className={styles.badge} data-state={e.state}>{ASSIGNED_STATE_LABELS[e.state]}</span></p>
             </div>
@@ -261,7 +266,7 @@ function Results({ hub, onMore, more, onRetry }: {
             <li key={r.key} className={page.row}>
               <div className={page.rowText}>
                 <p className={page.itemTitle}>
-                  {r.href ? <a className={page.titleLink} href={r.href}>{r.title}</a> : r.title}
+                  {r.href ? <a className={`${page.titleLink} ${styles.resultLink}`} href={r.href}>{r.title}</a> : r.title}
                 </p>
                 <p className={page.meta}>{facts}</p>
               </div>

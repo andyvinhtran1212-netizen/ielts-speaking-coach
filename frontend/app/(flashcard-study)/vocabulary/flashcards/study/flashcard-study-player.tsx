@@ -19,9 +19,10 @@ import {
   normalizeReviewReceipt,
   parseFlashcardStack,
 } from '@/lib/flashcard-study-model.mjs';
-import { learnerErrorMessage, SERVER_ERROR_COPY } from '@/lib/learner-error-message.mjs';
+import { learnerErrorMessage, pageErrorMessage, saveErrorMessage, SERVER_ERROR_COPY } from '@/lib/learner-error-message.mjs';
+import { sendWithDeadline } from '@/lib/send-with-deadline.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
-import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { useExamRoomFlag } from '@/lib/exam-room/use-exam-room-flag';
 import type { DrillSaveFailure } from './flashcard-study-room';
 import { SRS_RATINGS, SRS_RATING_LABELS } from '@/lib/learning-labels.mjs';
 
@@ -44,9 +45,9 @@ const SOURCE_LABEL: Record<string, string> = {
   manual: 'Tự thêm',
 };
 
-function messageOf(caught: unknown) {
-  return caught instanceof Error ? caught.message : String(caught);
-}
+const LOAD_FAILED = 'Chưa tải được bộ thẻ. Bạn thử lại nhé.';
+// Also what a cancelled save says: "Thử lưu lại" shows only beside a message.
+const TRY_AGAIN = 'Bạn thử lại nhé.';
 
 /**
  * EXAMDRILL-0073: what the room says when a stack does not load. The status decides, never the
@@ -55,12 +56,11 @@ function messageOf(caught: unknown) {
  */
 function loadFailure(caught: any): { message: string; canReload: boolean } {
   if (caught?.status === 404) return { message: 'Bộ thẻ này không tồn tại.', canReload: false };
-  const retry = 'Chưa tải được bộ thẻ. Bạn thử lại nhé.';
   if (caught?.status >= 500) return { message: SERVER_ERROR_COPY, canReload: true };
   if (caught instanceof TypeError) {
-    return { message: learnerErrorMessage(caught, retry, { fallbackUntranslatedWithoutStatus: true }) || retry, canReload: true };
+    return { message: learnerErrorMessage(caught, LOAD_FAILED, { fallbackUntranslatedWithoutStatus: true }) || LOAD_FAILED, canReload: true };
   }
-  return { message: retry, canReload: true };
+  return { message: LOAD_FAILED, canReload: true };
 }
 
 /** EXAMDRILL-0073 FR-006: why the server did not take a rating. A 401 is the sign-in box's job. */
@@ -194,8 +194,10 @@ export function FlashcardStudyPlayer() {
   // signing in again sends it, another account starts over without it.
   const heldAccountRef = useRef<string | null>(null);
   const accountKey = status === 'signed-in' && user?.id ? user.id : status === 'signed-out' ? heldAccountRef.current : null;
-  const [drill, setDrill] = useState<boolean | null>(null);
-  useEffect(() => { setDrill(examRoomEnabled('drill')); }, []);
+  // null until the runtime config has loaded; never changes after that.
+  const drill = useExamRoomFlag('drill');
+  const drillRef = useRef(drill);
+  drillRef.current = drill;
   const [session, setSession] = useState<'active' | 'expired'>('active');
   const [revealedIndex, setRevealedIndex] = useState<number | null>(null);
   const accountRef = useRef<string | null>(accountKey);
@@ -246,14 +248,15 @@ export function FlashcardStudyPlayer() {
   useEffect(() => {
     const descriptor = parseFlashcardStack(new URLSearchParams(window.location.search).get('stack'));
     if (!descriptor) {
-      setMessage(examRoomEnabled('drill')
+      if (drill === null) return;
+      setMessage(drill
         ? 'Liên kết này bị thiếu hoặc không đúng. Bạn chọn bộ thẻ khác nhé.'
         : 'Liên kết học thiếu hoặc có stack không hợp lệ.');
       setPhase('error');
       return;
     }
-    setStack(descriptor);
-  }, []);
+    setStack((current: any) => current ?? descriptor);
+  }, [drill]);
 
   useEffect(() => {
     if (!stack) return;
@@ -355,7 +358,7 @@ export function FlashcardStudyPlayer() {
           setPhase('disabled');
         } else {
           const failure = loadFailure(caught);
-          setMessage(drill ? failure.message : messageOf(caught));
+          setMessage(drillRef.current ? failure.message : pageErrorMessage(caught, LOAD_FAILED) ?? LOAD_FAILED);
           setCanReload(failure.canReload);
           setPhase('error');
         }
@@ -458,10 +461,10 @@ export function FlashcardStudyPlayer() {
     setSaveError('');
     setSaveFailure(null);
     try {
-      const payload = await personalRequest(
+      const payload = await sendWithDeadline((signal) => personalRequest(
         expectedAccount,
         `/api/flashcards/${encodeURIComponent(expectedCardId)}/review`,
-        ownsMutation,
+        () => ownsMutation() && !signal.aborted,
         {
           method: 'POST',
           headers: {
@@ -472,9 +475,10 @@ export function FlashcardStudyPlayer() {
             rating: operation.rating,
             client_review_id: operation.clientId,
           }),
+          signal,
         },
         drill ? { noRedirect: ownsMutation, onUnauthorized: () => { if (ownsMutation()) setSession('expired'); } } : undefined,
-      );
+      ));
       const receipt = normalizeReviewReceipt(payload, expectedCardId);
       if (!receipt) throw new Error('Máy chủ chưa xác nhận bản ghi SRS hợp lệ.');
       if (!ownsMutation()) return;
@@ -489,7 +493,7 @@ export function FlashcardStudyPlayer() {
     } catch (caught) {
       if (ownsMutation()) {
         const failure = saveFailureOf(caught);
-        setSaveError(`Chưa lưu được đánh giá: ${messageOf(caught)}`);
+        setSaveError(`Chưa lưu được đánh giá: ${saveErrorMessage(caught, TRY_AGAIN) ?? TRY_AGAIN}`);
         setSaveFailure(failure);
         // Any refusal but a 401 means the token was good: close the sign-in box if it was open.
         if (failure !== 'retry') setSession('active');
@@ -603,7 +607,7 @@ export function FlashcardStudyPlayer() {
     );
   };
 
-  if (drill === null && phase !== 'error') {
+  if (drill === null) {
     return <main className="fcs-width fcs-main"><StateCard role="status"><span className="fcs-spinner" /><p>Đang chuẩn bị bộ thẻ…</p></StateCard></main>;
   }
   const returnHref = flashcardReturnHref(stack?.raw || '');

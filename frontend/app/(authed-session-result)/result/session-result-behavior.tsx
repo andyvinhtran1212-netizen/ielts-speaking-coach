@@ -35,8 +35,10 @@ import { getSessionAudioUrls, getSessionDetail } from '@/lib/session-api';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { normalizeMyClassResponse } from '@/lib/my-class-model.mjs';
 import { resultExits } from '@/lib/result-next-step-model.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { speakingRateLimitNotice, type SpeakingRateLimitNotice } from '@/lib/speaking-error-notice.mjs';
 import {
+  awaitsCompletion,
   bandClass,
   buildSessionResult,
   grammarPracticeIndex,
@@ -2418,7 +2420,8 @@ function ResultContent({ view, sessionId, requestKey, vocabBankEnabled, learnerV
         <div className="ds-warning-banner" role="status">
           <span className="ds-warning-icon" aria-hidden="true">⏳</span>
           <p className="ds-warning-message">
-            Phiên này chưa hoàn tất trên máy chủ. Điểm tổng hợp chỉ hiển thị sau khi trạng thái canonical là completed.
+            {view.settling ? SETTLING_COPY : NOT_COMPLETED_COPY}
+            {!view.settling && view.finishHref ? <>{' '}<a className="underline font-medium" href={view.finishHref}>{FINISH_SESSION_LABEL}</a></> : null}
           </p>
         </div>
       ) : null}
@@ -2633,6 +2636,28 @@ function ResultContent({ view, sessionId, requestKey, vocabBankEnabled, learnerV
   );
 }
 
+export const SETTLING_COPY = 'Đang tổng hợp kết quả…';
+export const NOT_COMPLETED_COPY = 'Phiên này chưa hoàn tất trên máy chủ. Điểm tổng hợp chỉ hiện khi phiên đã hoàn tất.';
+export const FINISH_SESSION_LABEL = 'Hoàn tất bài nói';
+/** Pauses before each quiet re-read of a session whose completion may still be on its way (mục 1030). */
+const SETTLE_DELAYS_MS = [2000, 4000, 8000];
+
+/** Resolves after `ms`, and not while the tab is hidden. Never resolves once aborted. */
+function visiblePause(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const shown = () => {
+      if (document.hidden) return;
+      document.removeEventListener('visibilitychange', shown);
+      resolve();
+    };
+    const timer = window.setTimeout(() => {
+      document.addEventListener('visibilitychange', shown, { signal });
+      shown();
+    }, ms);
+    signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
+  });
+}
+
 /** Session, the saved result and the profile flags, for both trees. */
 export function useSessionResult() {
   const { status, user } = useAuth();
@@ -2719,13 +2744,16 @@ export function useSessionResult() {
           return;
         }
 
-        let audioItems: any[] = [];
-        try {
-          audioItems = await getSessionAudioUrls(sessionId, controller.signal);
-        } catch (caught) {
-          if (isAbort(caught)) throw caught;
-          console.warn('[result] audio lookup unavailable; using authenticated session playback links');
-        }
+        const readAudio = async (): Promise<any[]> => {
+          try {
+            return await getSessionAudioUrls(sessionId, controller.signal);
+          } catch (caught) {
+            if (isAbort(caught)) throw caught;
+            console.warn('[result] audio lookup unavailable; using authenticated session playback links');
+            return [];
+          }
+        };
+        const audioItems = await readAudio();
         if (disposed) return;
 
         const sb = (window as any).getSupabase();
@@ -2735,7 +2763,33 @@ export function useSessionResult() {
           setErrorState({ key: requestKey, value: 'Phiên đăng nhập đã thay đổi. Hãy tải lại trang.' });
           return;
         }
-        setResultState({ key: requestKey, value: buildSessionResult(session, categories, audioItems) });
+        const settling = awaitsCompletion(session);
+        const saved = buildSessionResult(session, categories, audioItems);
+        setResultState({ key: requestKey, value: { ...saved, settling } });
+        if (!settling) return;
+
+        // The page keeps what it shows until a completed session has arrived.
+        for (const pause of SETTLE_DELAYS_MS) {
+          await visiblePause(pause, controller.signal);
+          if (disposed) return;
+          let latest: any = null;
+          try {
+            // A read that never answers must not hold the page on "Đang tổng hợp kết quả…".
+            latest = await withDeadline(getSessionDetail(sessionId, controller.signal));
+          } catch (caught) {
+            if (isAbort(caught)) throw caught;
+            console.warn('[result] quiet re-read failed; keeping the shown result', caught);
+          }
+          if (disposed) return;
+          if (latest?.status !== 'completed' || latest.question_lookup_failed === true || latest.response_lookup_failed === true) continue;
+          const latestAudio = await withDeadline(readAudio()).catch((caught) => {
+            if (isAbort(caught)) throw caught;
+            return [] as any[];
+          });
+          if (!disposed) setResultState({ key: requestKey, value: buildSessionResult(latest, categories, latestAudio) });
+          return;
+        }
+        setResultState({ key: requestKey, value: { ...saved, settling: false } });
       } catch (caught) {
         if (isAbort(caught) || disposed) return;
         console.error('[result] native load failed:', caught);

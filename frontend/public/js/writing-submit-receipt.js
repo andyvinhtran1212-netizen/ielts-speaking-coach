@@ -45,6 +45,12 @@
       requestId: requestId,
       essayText: essayText,
       createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
+      // Still unanswered, but the learner has since tried to submit other words:
+      // ask the server about it, never show its text in place of theirs.
+      textReplaced: raw.textReplaced === true,
+      // The server draft as this page knew it at the submit: a different one
+      // later was written after it. null in receipts from before this field.
+      baseText: typeof raw.baseText === 'string' ? raw.baseText : null,
     };
   }
 
@@ -79,16 +85,34 @@
     return normalized;
   }
 
-  function begin(account, assignmentId, essayText) {
+  function begin(account, assignmentId, essayText, baseText) {
+    var text = String(essayText == null ? '' : essayText);
     var existing = read(account, assignmentId);
-    if (existing) return existing;
+    // Same text: the same request, so a lost reply replays. Edited text is a
+    // new submission and needs its own id; the server strips both ends too.
+    if (existing && existing.essayText.trim() === text.trim()) {
+      if (!existing.textReplaced && typeof baseText !== 'string') return existing;
+      return write(Object.assign({}, existing, {
+        textReplaced: false, createdAt: new Date().toISOString(),
+        baseText: typeof baseText === 'string' ? baseText : existing.baseText,
+      }));
+    }
     return write({
       account: account,
       assignmentId: assignmentId,
       requestId: randomId(),
-      essayText: String(essayText == null ? '' : essayText),
+      essayText: text,
       createdAt: new Date().toISOString(),
+      baseText: baseText,
     });
+  }
+
+  // A draft save that left before the submit was answered after it: that text
+  // is not something written later.
+  function draftSaved(account, assignmentId, savedText, sentAt) {
+    var receipt = read(account, assignmentId);
+    if (!receipt || receipt.baseText === null || !(sentAt <= Date.parse(receipt.createdAt))) return;
+    write(Object.assign({}, receipt, { baseText: savedText }));
   }
 
   function remove(account, assignmentId) {
@@ -141,6 +165,7 @@
 
   window.WritingSubmitReceipt = Object.freeze({
     begin: begin,
+    draftSaved: draftSaved,
     list: list,
     normalize: normalize,
     normalizeAck: normalizeAck,

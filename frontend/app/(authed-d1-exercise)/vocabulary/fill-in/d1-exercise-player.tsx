@@ -12,6 +12,8 @@ import {
   normalizeD1Start,
   normalizeD1Summary,
 } from '@/lib/d1-exercise-model.mjs';
+import { pageErrorMessage, saveErrorMessage } from '@/lib/learner-error-message.mjs';
+import { sendWithDeadline } from '@/lib/send-with-deadline.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 type Phase = 'loading' | 'start' | 'active' | 'completing' | 'summary' | 'empty' | 'rate_limited' | 'disabled' | 'error';
@@ -32,8 +34,11 @@ export const shortSessionNotice = (count: number) => (
 export const D1_LOAD_TIMEOUT_MS = 15000;
 const D1_LOAD_TIMEOUT_MESSAGE = 'Tải dữ liệu quá lâu. Bạn kiểm tra kết nối mạng rồi thử lại nhé.';
 
+// Also what a cancelled request says: each of these screens offers its retry beside the message.
+const TRY_AGAIN = 'Bạn thử lại nhé.';
+
 function messageOf(caught: unknown) {
-  return caught instanceof Error ? caught.message : String(caught);
+  return pageErrorMessage(caught, TRY_AGAIN) ?? TRY_AGAIN;
 }
 
 function storageKey(userId: string) {
@@ -251,12 +256,12 @@ export function useD1Exercise() {
     setMessage('');
     setPhase('completing');
     try {
-      const payload = await requestForAccount(
+      const payload = await sendWithDeadline((signal) => requestForAccount(
         expectedAccount,
         `/api/exercises/d1/sessions/${encodeURIComponent(current.sessionId)}/complete`,
-        ownsOperation,
-        { method: 'POST' },
-      );
+        () => ownsOperation() && !signal.aborted,
+        { method: 'POST', signal },
+      ));
       const canonical = normalizeD1Summary(payload, current);
       if (!canonical) throw new Error('Máy chủ trả về tổng kết không đúng định dạng.');
       if (!ownsOperation()) return;
@@ -462,10 +467,10 @@ export function useD1Exercise() {
       for (let attempt = 0; attempt < 2 && !canonical; attempt += 1) {
         if (!ownsOperation()) return;
         try {
-          const payload = await requestForAccount(
+          const payload = await sendWithDeadline((signal) => requestForAccount(
             expectedAccount,
             `/api/exercises/d1/${encodeURIComponent(exercise.id)}/attempt`,
-            ownsOperation,
+            () => ownsOperation() && !signal.aborted,
             {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -474,8 +479,9 @@ export function useD1Exercise() {
                 session_id: session.sessionId,
                 client_attempt_id: key,
               }),
+              signal,
             },
-          );
+          ));
           canonical = normalizeD1AttemptAck(payload, exercise, selected);
           if (!canonical) throw new Error('Máy chủ chưa xác nhận được lượt làm vừa lưu.');
         } catch (caught: any) {
@@ -491,7 +497,7 @@ export function useD1Exercise() {
       if (ownsOperation()) {
         const rateLimited = caught?.status === 429;
         setAttemptRateLimited(rateLimited);
-        setSaveError(rateLimited ? quotaMessage(caught.detail) : `Chưa lưu được bài: ${messageOf(caught)}`);
+        setSaveError(rateLimited ? quotaMessage(caught.detail) : `Chưa lưu được bài: ${saveErrorMessage(caught, TRY_AGAIN) ?? TRY_AGAIN}`);
       }
     } finally {
       if (mutationOwnerRef.current === operation) {
