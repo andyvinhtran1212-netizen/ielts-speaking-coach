@@ -665,3 +665,49 @@ def test_reopen_review_647_runs_after_settle_and_before_job_close_1231():
         ) is False
     assert order == []
     assert db2.tables["writing_jobs"][0]["status"] == "running"
+
+
+@pytest.mark.parametrize("broken_step", ["assignment", "reopen"])
+def test_sweep_reopens_the_review_when_the_live_run_stopped_early_647_1231(broken_step):
+    """An instructor regrade whose post-grade steps fail once: the sweep must hand the
+    delivered review back to the instructor before it closes the job."""
+    from types import SimpleNamespace
+
+    db = _MemDB(_seed(review_mode="instructor"))
+    essay, job = db.tables["writing_essays"][0], db.tables["writing_jobs"][0]
+    eid, jid = essay["id"], job["id"]
+    essay["status"] = "graded"
+    job.update(status="running", attempt_count=1, started_at="2026-12-29T00:00:00+00:00",
+               job_payload={"restore_status": "delivered", "reopen_review": True})
+    db.tables["writing_feedback"].append({
+        "essay_id": eid, "version": 1, "parent_version": None, "provenance": {"job_id": jid},
+    })
+    review = {"id": "r1", "essay_id": eid, "status": "delivered", "delivered_at": "2026-12-28T00:00:00+00:00"}
+    db.tables["instructor_reviews"] = [review]
+    broken = {"on": True}
+
+    def _fail_once(q):
+        if broken["on"] and broken_step == "reopen" and q.table == "instructor_reviews":
+            raise RuntimeError("connection dropped")
+        return None
+
+    db.before_execute = _fail_once
+
+    from services import instructor_workflow
+    with patch.object(essay_service, "supabase_admin", db), \
+         patch.object(instructor_workflow, "supabase_admin", db), \
+         patch.object(instructor_workflow, "_row_to_review", side_effect=lambda row: row), \
+         patch.object(essay_service, "_persist_grade"), \
+         patch.object(essay_service, "_fence_running_job_for_persist", return_value=True), \
+         patch.object(sync, "mark_assignment_graded",
+                      side_effect=lambda _e: not (broken["on"] and broken_step == "assignment")), \
+         patch.object(essay_service, "_settle_writing_credit_after_grade", return_value=True):
+        assert essay_service._persist_grade_and_follow_up(
+            dict(essay), jid, 1, {"essay_id": eid}, SimpleNamespace(grading_tier="standard"),
+            job["started_at"], reopen_review=True,
+        ) is False
+        assert job["status"] == "running" and review["status"] == "delivered"
+        broken["on"] = False
+        assert essay_service._reconcile_completed_job_sync(dict(job), dict(essay)) is True
+    assert job["status"] == "completed"
+    assert review["status"] == "claimed" and review["delivered_at"] is None

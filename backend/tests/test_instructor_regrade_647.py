@@ -559,7 +559,7 @@ async def test_bg_regrade_without_review_row_does_not_raise():
 
 
 @pytest.mark.asyncio
-async def test_bg_regrade_reopen_error_is_logged_and_does_not_fail_job():
+async def test_bg_regrade_reopen_error_does_not_fail_the_job_and_leaves_it_for_the_sweep():
     db, essay_id, job_id, _review_id, _instructor_id = _bg_world(
         job_payload={"restore_status": "delivered", "reopen_review": True},
         review_status="delivered",
@@ -570,7 +570,7 @@ async def test_bg_regrade_reopen_error_is_logged_and_does_not_fail_job():
 
     await _run_bg(db, essay_id, job_id, restore_status_on_fail="delivered", reopen_hook=boom)
 
-    assert db.tables["writing_jobs"][0]["status"] == "completed"
+    assert db.tables["writing_jobs"][0]["status"] == "running"
     assert db.tables["writing_essays"][0]["status"] == "graded"
     assert db.tables["instructor_reviews"][0]["status"] == "delivered"
 
