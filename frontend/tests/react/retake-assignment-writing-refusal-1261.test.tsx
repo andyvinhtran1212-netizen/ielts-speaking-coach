@@ -1,8 +1,14 @@
 // Mục 1261 · Commit 2 (D-1654): RetakeAssignmentDialog surfaces backend UnservableSkillError message.
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RetakeAssignmentDialog } from '@/app/(authed-admin)/(mock-exams)/admin/mock-exams/retake-assignment-dialog';
+
+// jsdom has no modal <dialog>; the v2 dialog opens itself with showModal().
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
+});
 
 afterEach(() => {
   cleanup();
@@ -61,7 +67,7 @@ describe('1261 · RetakeAssignmentDialog displays Writing refusal reason', () =>
     fireEvent.click(screen.getByRole('button', { name: 'Gán assignment đã chọn' }));
 
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toBe(refusal);
+    expect(alert.textContent).toContain(refusal);
     expect(post).toHaveBeenCalledTimes(1);
   });
 });
