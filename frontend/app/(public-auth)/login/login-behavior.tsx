@@ -30,6 +30,7 @@ import { fetchCourseForViewer } from '@/lib/commerce-client';
 import { coursesHref } from '@/lib/public-commerce.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { isInAppBrowser } from '@/lib/in-app-browser.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { InAppBrowserNotice } from './in-app-browser-notice';
@@ -62,6 +63,8 @@ function isSuspendedRefusal(status: number, payload: unknown) {
   return status === 403 && Boolean(detail) && typeof detail === 'object'
     && (detail as { code?: unknown }).code === 'account_suspended';
 }
+
+const ACCOUNT_CHECK_TIMEOUT_MS = 20_000;
 
 type BootResult =
   | { kind: 'signed-out'; client: SupabaseClient }
@@ -121,10 +124,17 @@ async function sharedClient() {
 async function canonicalProfile(token: string) {
   const ready = await whenGlobalReady(() => Boolean(window.api?.base), 'window.api (login)');
   if (!ready) throw new Error('Không thể kết nối tới máy chủ. Vui lòng thử lại sau.');
-  const response = await fetch(`${window.api.base}/auth/me`, {
-    headers: { Authorization: `Bearer ${token}` },
+  // `fetch` has no timeout: a server that never answers would leave the page on
+  // "Đang xác thực…" with no button at all.
+  const { response, payload } = await withDeadline((async () => {
+    const reply = await fetch(`${window.api.base}/auth/me`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    return { response: reply, payload: await reply.json().catch(() => ({})) };
+  })(), {
+    timeoutMs: ACCOUNT_CHECK_TIMEOUT_MS,
+    message: 'Máy chủ chưa trả lời nên chưa kiểm tra được tài khoản. Tải lại trang để thử lại.',
   });
-  const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error(typeof payload?.detail === 'string'
       ? payload.detail
