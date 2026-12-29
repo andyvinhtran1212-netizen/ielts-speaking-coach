@@ -10,6 +10,8 @@ Pins the mechanism the mutation-pilot checklist depends on:
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi import HTTPException
 
@@ -491,3 +493,81 @@ def test_maintenance_guard_holds_last_known_for_600s(monkeypatch):
     assert maintenance_guard.in_maintenance() is True
     t[0] += 500.0  # age = 620s > 600s
     assert maintenance_guard.in_maintenance() is False
+
+
+@pytest.mark.parametrize("mode", ("sync", "async"))
+@pytest.mark.parametrize("extra", ({}, {"last_known_for": 600.0}))
+def test_slow_read_does_not_stretch_the_ttl(monkeypatch, mode, extra):
+    """The row flips right after a 12 s read snapshots it: "off" must still win
+    15 s after that read started, for callers with and without last_known_for."""
+    import asyncio
+
+    t = [9000.0]
+    monkeypatch.setattr(runtime_flags.time, "monotonic", lambda: t[0])
+    fake = _CountingSupabase()
+    fake.rows["k"] = {"key": "k", "enabled": True}
+
+    class _SlowOnce:
+        def table(self, name):
+            q = fake.table(name)
+            real = q.execute
+
+            def _exec():
+                res = SimpleNamespace(data=[dict(r) for r in real().data])
+                if fake.read_calls == 1:
+                    t[0] += 12.0
+                    fake.rows["k"]["enabled"] = False
+                return res
+
+            q.execute = _exec
+            return q
+
+    slow = _SlowOnce()
+    monkeypatch.setattr(runtime_flags, "supabase_admin", slow)
+
+    def _call():
+        if mode == "sync":
+            return runtime_flags.is_enabled("k", default=False, on_error=False, **extra)
+        return asyncio.run(runtime_flags.ais_enabled(
+            "k", default=False, run=_make_arun(slow), on_error=False, **extra))
+
+    assert _call() is True
+    t[0] = 9000.0 + runtime_flags._TTL_SECONDS + 0.1
+    assert _call() is False
+
+
+def test_older_slow_read_does_not_replace_a_newer_last_known(monkeypatch):
+    """Flag switched off by SQL: a read that started before the switch and lands
+    after a newer one must not come back as last-known during an outage."""
+    import asyncio
+
+    t = [9500.0]
+    monkeypatch.setattr(runtime_flags.time, "monotonic", lambda: t[0])
+
+    async def _scenario():
+        release = asyncio.Event()
+
+        async def _old(_build):
+            await release.wait()
+            return SimpleNamespace(data=[{"enabled": True}])
+
+        async def _new(_build):
+            return SimpleNamespace(data=[{"enabled": False}])
+
+        async def _down(_build):
+            raise RuntimeError("down")
+
+        async def _read(run):
+            return await runtime_flags.ais_enabled(
+                "k", default=False, run=run, on_error=False, last_known_for=600.0)
+
+        old = asyncio.create_task(_read(_old))
+        await asyncio.sleep(0)
+        t[0] += 2.0
+        assert await _read(_new) is False
+        release.set()
+        await old
+        t[0] += 60.0
+        assert await _read(_down) is False
+
+    asyncio.run(_scenario())
