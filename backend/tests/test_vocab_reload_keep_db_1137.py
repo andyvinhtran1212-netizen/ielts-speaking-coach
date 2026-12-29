@@ -32,6 +32,9 @@ class _FakeQuery:
     def eq(self, *_a, **_k):
         return self
 
+    def limit(self, *_a, **_k):
+        return self
+
     def update(self, patch: dict):
         self._rows = [{**self._rows[0], **patch}]
         return self
