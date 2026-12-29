@@ -114,9 +114,10 @@ describe('check bắt buộc của staging luôn báo về', () => {
     }
   });
 
-  // PC-J598: job bắt buộc không skip ở mức job (luôn báo XANH/ĐỎ, không «skipped»);
-  // từng step gác bằng RUN_BROWSER, fail CLOSED khi `changes` hỏng.
-  test('next-native-browser.yml — job bắt buộc luôn chạy, step gác theo `changes`', () => {
+  // Mục 994: các bước trình duyệt chạy ở hai phần song song, được phép skip theo
+  // `changes` (hỏng thì vẫn chạy). Job bắt buộc đứng sau và KHÔNG BAO GIỜ skip:
+  // `always()`, không phải `!cancelled()`. Phần quyết định: next-native-gate.test.mjs.
+  test('next-native-browser.yml — job bắt buộc luôn chạy, hai phần gác theo `changes`', () => {
     const src = read('next-native-browser.yml');
     const j = jobs(src);
     assert.ok(j.changes, 'thiếu job `changes`');
@@ -128,16 +129,19 @@ describe('check bắt buộc của staging luôn báo về', () => {
     assert.ok(j.changes.some((l) => l.includes("'backend/content/**'")), 'phải giữ backend/content/**');
     assert.ok(j.changes.some((l) => l.includes("'backend/services/grammar_quiz_reviewed_sources.json'")), 'phải giữ grammar_quiz_reviewed_sources.json');
     const br = j['browser-regression'];
-    assert.match(jobLevel(br, 'needs') ?? '', /changes/);
-    assert.equal(jobLevel(br, 'if')?.trim(), 'if: ${{ !cancelled() }}',
+    assert.equal(jobLevel(br, 'if')?.trim(), 'if: ${{ always() }}',
       'job bắt buộc không được skip ở mức job');
-    assert.ok(br.some((l) => l.includes(`RUN_BROWSER: \${{ ${gate} }}`)), 'thiếu RUN_BROWSER');
-    const steps = br.join('\n').split(/\n {6}- /).slice(1);
-    assert.ok(steps.length >= 100, `chỉ thấy ${steps.length} step`);
-    assert.match(steps[0], /\n {8}if: env\.RUN_BROWSER != 'true'\n/, 'step đầu phải là bước báo bỏ qua');
-    assert.match(steps[0], /no matching paths/);
-    for (const s of steps.slice(1)) {
-      assert.match(s, /\n {8}if: .*env\.RUN_BROWSER == 'true'/, `step không gác: ${s.split('\n')[0]}`);
+    assert.equal(jobLevel(br, 'needs')?.trim(), 'needs: [changes, browser-learner, browser-admin]');
+    for (const key of ['browser-learner', 'browser-admin']) {
+      const part = j[key];
+      assert.match(jobLevel(part, 'needs') ?? '', /changes/);
+      assert.equal(jobLevel(part, 'if')?.trim(), `if: \${{ !cancelled() && ${gate} }}`, `${key}: if sai`);
+      assert.ok(part.some((l) => l.includes(`RUN_BROWSER: \${{ ${gate} }}`)), `${key}: thiếu RUN_BROWSER`);
+      const steps = part.join('\n').split(/\n {6}- /).slice(1);
+      assert.ok(steps.length >= 60, `${key}: chỉ thấy ${steps.length} step`);
+      for (const s of steps) {
+        assert.match(s, /\n {8}if: .*env\.RUN_BROWSER == 'true'/, `step không gác: ${s.split('\n')[0]}`);
+      }
     }
     const rn = jobLevel(j['reading-native-layout'], 'if') ?? '';
     assert.ok(rn.includes('!cancelled()') && rn.includes(gate), `reading-native-layout: if sai — ${rn}`);

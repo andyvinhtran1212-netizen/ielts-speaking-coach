@@ -421,6 +421,8 @@ describe('AdminSettings — Đề khởi đầu tab (#428 / FR-126)', () => {
     render(<AdminSettings />);
 
     const select = (await screen.findByLabelText('Chọn đề Listening')) as HTMLSelectElement;
+    // The select is enabled for a moment before the first list arrives; wait for the paper itself.
+    await within(select).findByRole('option', { name: 'Listening New' });
     await waitFor(() => expect(select.disabled).toBe(false));
     fireEvent.change(select, { target: { value: 'l-2' } });
     expect(select.selectedOptions[0]?.textContent).toBe('Listening New');
