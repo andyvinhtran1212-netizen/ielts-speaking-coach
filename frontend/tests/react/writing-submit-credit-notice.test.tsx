@@ -104,6 +104,7 @@ describe('exam room submit', () => {
       pageNotice: (_k, m) => { pageNotices.push(m); },
       runSpellCheck: async () => [],
       storage: () => window.localStorage,
+      tabStorage: () => window.sessionStorage,
     };
     const controller = createWritingRoomController(host, A, () => {});
     render(<WritingExamRoom controller={controller} />);
@@ -177,7 +178,8 @@ describe('exam room submit', () => {
     const controller = await submitFailingWith(apiError(409, { error_code: 'insufficient_credits', credit_source: 'online' }));
     await waitFor(() => expect(controller.getSnapshot().phase).toBe('closed'));
     expect(reconcile).toHaveBeenCalledTimes(1);
-    expect(pageNotices).toEqual(['Bài đã đổi trạng thái hoặc được nộp ở tab khác. Danh sách đã được đồng bộ lại.']);
+    expect(pageNotices).toEqual(['Bài đã đổi trạng thái hoặc được nộp ở tab khác. Danh sách đã được đồng bộ lại. '
+      + 'Bản bạn vừa viết chưa được nộp; bạn có thể sao chép lại ở mục Bản viết dở chưa được nộp.']);
     await waitFor(() => expect(refreshLists).toHaveBeenCalledTimes(1));
   });
 });

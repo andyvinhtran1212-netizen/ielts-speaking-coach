@@ -167,7 +167,7 @@ it('full tests: open first, then new, then done; each row says what the click do
   const doneRow = within(rowOf('Đề đã nộp'));
   expect(doneRow.getByRole('link', { name: 'Làm lại: Đề đã nộp' })).toBeTruthy();
   expect(doneRow.getAllByRole('cell').some((cell) => cell.textContent?.includes('30/40'))).toBe(true);
-  expect(doneRow.getByRole('link', { name: 'Xem chữa bài: Đề đã nộp' }).getAttribute('href')).toBe('/listening/review?attempt_id=att-9');
+  expect(doneRow.getByRole('link', { name: 'Xem chữa bài: Đề đã nộp' }).getAttribute('href')).toBe('/listening/review?attempt_id=att-9&from=full');
   expect(within(rowOf('Đề địa lý')).getByRole('link', { name: 'Làm bài: Đề địa lý' })).toBeTruthy();
 });
 
@@ -486,6 +486,8 @@ it('analytics: figures, weakest kind with its link, and review links only for su
   await screen.findByRole('heading', { name: 'Hoạt động gần đây' });
   expect(screen.getByRole('link', { name: 'Chọn mini test' }).getAttribute('href')).toBe('/listening/mini-test');
   expect(screen.getByText('2 lượt làm trong 1 ngày có luyện')).toBeTruthy();
+  // The average counts the first submission of each test, not every submission.
+  expect(screen.getByText('trong 2 đề, tính lượt nộp đầu của mỗi đề trong khoảng đang xem')).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Xem chữa bài: Mini 4' }).getAttribute('href')).toBe('/listening/review?attempt_id=r1');
   expect(screen.queryByRole('link', { name: 'Xem chữa bài: Mini 5' })).toBeNull();
   // The jump runs in an effect, which a busy machine can leave for after the heading is on the page.

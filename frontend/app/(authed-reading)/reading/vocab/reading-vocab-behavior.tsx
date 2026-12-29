@@ -9,6 +9,7 @@ import { safeImageUrl } from '@/lib/reading-detail-model.mjs';
 import { readingTopicLabel } from '@/lib/reading-topic-label.mjs';
 
 import { useAuth } from '@/lib/auth/auth-provider';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { ReadingVocabShell } from './page-shell';
@@ -162,9 +163,9 @@ export function useReadingVocab(accountKey: string | null) {
         if (q) query.set('q', q);
         query.set('limit', String(PAGE_SIZE));
         query.set('offset', String(offset));
-        const payload = await window.api!.getWith<unknown>(
+        const payload = await withDeadline(window.api!.getWith<unknown>(
           `/api/reading/vocab?${query.toString()}`, undefined, { signal: controller.signal },
-        );
+        ));
         if (disposed) return;
         const next = normalizePassages(payload);
         total = normalizeTotal(payload, offset + next.length);
