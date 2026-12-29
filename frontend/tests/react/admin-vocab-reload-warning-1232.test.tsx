@@ -83,6 +83,7 @@ describe('Mục 1232 — admin vocab reload_failed / reload_warning banners', ()
     const row = (await screen.findByText('Holistic')).closest('tr') as HTMLElement;
     fireEvent.click(within(row).getByRole('button', { name: 'Sửa' }));
     const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Nghĩa ngắn tiếng Việt'), { target: { value: 'toàn diện mới' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu thay đổi' }));
 
     const banner = await screen.findByRole('alert');
@@ -98,6 +99,7 @@ describe('Mục 1232 — admin vocab reload_failed / reload_warning banners', ()
     const row = (await screen.findByText('Holistic')).closest('tr') as HTMLElement;
     fireEvent.click(within(row).getByRole('button', { name: 'Sửa' }));
     const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Nghĩa ngắn tiếng Việt'), { target: { value: 'toàn diện mới' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu thay đổi' }));
 
     const banner = await screen.findByRole('status');
@@ -112,7 +114,9 @@ describe('Mục 1232 — admin vocab reload_failed / reload_warning banners', ()
     });
     render(<AdminVocabContent />);
     fireEvent.click(within((await screen.findByText('Holistic')).closest('tr') as HTMLElement).getByRole('button', { name: 'Sửa' }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Lưu thay đổi' }));
+    const d1 = await screen.findByRole('dialog');
+    fireEvent.change(within(d1).getByLabelText('Nghĩa ngắn tiếng Việt'), { target: { value: 'toàn diện mới' } });
+    fireEvent.click(within(d1).getByRole('button', { name: 'Lưu thay đổi' }));
     const okBanner = await screen.findByRole('status');
     expect(okBanner.className).toContain('is-success');
     expect(okBanner.textContent).not.toContain(CUSTOM_WARN);
@@ -124,7 +128,9 @@ describe('Mục 1232 — admin vocab reload_failed / reload_warning banners', ()
     });
     render(<AdminVocabContent />);
     fireEvent.click(within((await screen.findByText('Holistic')).closest('tr') as HTMLElement).getByRole('button', { name: 'Sửa' }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Lưu thay đổi' }));
+    const d2 = await screen.findByRole('dialog');
+    fireEvent.change(within(d2).getByLabelText('Nghĩa ngắn tiếng Việt'), { target: { value: 'toàn diện mới' } });
+    fireEvent.click(within(d2).getByRole('button', { name: 'Lưu thay đổi' }));
     const warnBanner = await screen.findByRole('alert');
     expect(warnBanner.className).toContain('is-warning');
     expect(warnBanner.textContent).toContain('Đã lưu và đọc lại vocab card chuẩn từ backend.');
@@ -233,7 +239,9 @@ describe('Mục 1232 — admin vocab reload_failed / reload_warning banners', ()
     });
     render(<AdminVocabContent />);
     fireEvent.click(within((await screen.findByText('Holistic')).closest('tr') as HTMLElement).getByRole('button', { name: 'Sửa' }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Lưu thay đổi' }));
+    const editDialog = await screen.findByRole('dialog');
+    fireEvent.change(within(editDialog).getByLabelText('Nghĩa ngắn tiếng Việt'), { target: { value: 'toàn diện mới' } });
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'Lưu thay đổi' }));
     const editErr = await screen.findByRole('alert');
     expect(editErr.className).toContain('is-error');
     expect(editErr.textContent).toContain(CUSTOM_WARN);

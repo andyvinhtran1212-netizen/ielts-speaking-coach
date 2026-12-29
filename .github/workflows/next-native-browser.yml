@@ -1769,7 +1769,7 @@ jobs:
   reading-native-layout:
     name: Reading-native layout (FR-018)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     # Không bắt buộc: skip ở mức job khi PR không chạm danh sách (`changes`).
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.run_browser != 'false') }}

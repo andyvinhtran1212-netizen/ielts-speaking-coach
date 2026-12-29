@@ -56,6 +56,7 @@ FEATURE_TIERS: dict[str, str] = {
     "advanced_vocab_rewrite": "fast",
     "question_generation": "fast",
     "listening_audit": "fast",
+    "speaking_followup": "fast",
 }
 
 DEFAULT_MODELS: dict[str, str] = {

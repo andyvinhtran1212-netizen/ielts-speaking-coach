@@ -22,7 +22,7 @@ type Topic = { id: string; slug: string; title: string; titleVi: string; order: 
 type Word = { id: string; slug: string; headword: string; category: string; level: string; partOfSpeech: string; pronunciation: string; glossVi: string; audioHeadword: string; audioExample: string; audioStatus: string; updatedAt: string };
 type Detail = { id: string; slug: string; headword: string; category: string; level: string; partOfSpeech: string; pronunciation: string; syllables: string; definitionEn: string; definitionVi: string; glossVi: string; example: string; register: string; commonError: string; memoryHook: string; source: string; group: string; bodyHtml: string; synonyms: unknown[]; antonyms: unknown[]; collocations: unknown[]; relatedWords: unknown[]; wordFamily: unknown[] };
 type Draft = { headword: string; category: string; level: string; partOfSpeech: string; pronunciation: string; syllables: string; definitionEn: string; definitionVi: string; glossVi: string; example: string; register: string; commonError: string; memoryHook: string; source: string; group: string; bodyHtml: string; synonyms: string; antonyms: string; collocations: string; relatedWords: string; wordFamilyJson: string };
-type ImportResult = { blocks: { index: number; headword: string; slug: string; category: string; errors: { field: string; message: string }[]; action: string; forecastAction: string }[]; errors: { block: number; headword: string; field: string; message: string }[]; committedIds: string[]; duplicateSlugs: string[]; summary: { total: number; created: number; updated: number; errors: number; forecastCreated: number; forecastUpdated: number } };
+type ImportResult = { blocks: { index: number; headword: string; slug: string; category: string; errors: { field: string; message: string }[]; action: string; forecastAction: string; willClear: string[] }[]; errors: { block: number; headword: string; field: string; message: string }[]; committedIds: string[]; duplicateSlugs: string[]; summary: { total: number; created: number; updated: number; errors: number; forecastCreated: number; forecastUpdated: number } };
 type Notice = { kind: 'success' | 'warning' | 'error'; message: string };
 type ConfirmState = { kind: 'single'; word: Word } | { kind: 'bulk'; words: Word[] };
 
@@ -184,13 +184,22 @@ export function AdminVocabContent() {
     if (!wordFamily) { setEditError('Word family phải là một JSON array hợp lệ.'); return; }
     mutationLock.current = true; setBusy(true); setEditError(''); const account = profile.id; let writeAttempted = false; let writeAcked = false; let reloadWarning = '';
     try {
-      const body = {
-        headword: draft.headword.trim(), category: draft.category.trim(), level: draft.level.trim(), part_of_speech: draft.partOfSpeech.trim(),
-        pronunciation: draft.pronunciation.trim(), syllables: draft.syllables.trim(), definition_en: draft.definitionEn.trim(), definition_vi: draft.definitionVi.trim(),
-        gloss_vi: draft.glossVi.trim(), example: draft.example.trim(), register: draft.register.trim(), common_error: draft.commonError.trim(), memory_hook: draft.memoryHook.trim(),
-        source: draft.source.trim(), group: draft.group.trim(), body_html: draft.bodyHtml, synonyms: parseStringList(draft.synonyms), antonyms: parseStringList(draft.antonyms),
-        collocations: parseStringList(draft.collocations), related_words: parseStringList(draft.relatedWords), word_family: wordFamily,
-      };
+      const toBody = (d: typeof draft) => ({
+        headword: d.headword.trim(), category: d.category.trim(), level: d.level.trim(), part_of_speech: d.partOfSpeech.trim(),
+        pronunciation: d.pronunciation.trim(), syllables: d.syllables.trim(), definition_en: d.definitionEn.trim(), definition_vi: d.definitionVi.trim(),
+        gloss_vi: d.glossVi.trim(), example: d.example.trim(), register: d.register.trim(), common_error: d.commonError.trim(), memory_hook: d.memoryHook.trim(),
+        source: d.source.trim(), group: d.group.trim(), body_html: d.bodyHtml, synonyms: parseStringList(d.synonyms), antonyms: parseStringList(d.antonyms),
+        collocations: parseStringList(d.collocations), related_words: parseStringList(d.relatedWords), word_family: parseJsonList(d.wordFamilyJson) || [],
+      });
+      const beforeBody = toBody(toDraft(editWord));
+      const nextBody = { ...toBody(draft), word_family: wordFamily };
+      const body: Record<string, unknown> = {};
+      for (const [key, val] of Object.entries(nextBody)) {
+        const prev = (beforeBody as Record<string, unknown>)[key];
+        const same = Array.isArray(val) ? JSON.stringify(val) === JSON.stringify(prev) : val === prev;
+        if (!same) body[key] = val;
+      }
+      if (!Object.keys(body).length) { setEditWord(null); setDraft(null); setEditError(''); return; }
       writeAttempted = true;
       const rawAck = await window.api.patch<unknown>(`/admin/vocabulary/${encodeURIComponent(editWord.id)}`, body);
       reloadWarning = extractReloadWarning(rawAck);
@@ -198,7 +207,7 @@ export function AdminVocabContent() {
       if (!ack) throw new Error('Backend không ACK đúng vocab card đã cập nhật.');
       writeAcked = true;
       const canonical = normalizeVocabDetail(await window.api.get<unknown>(`/admin/vocabulary/${encodeURIComponent(editWord.id)}`), editWord.id);
-      if (!canonical || canonical.headword !== body.headword || canonical.category !== body.category) throw new Error('Canonical detail chưa phản ánh thay đổi vừa lưu.');
+      if (!canonical || ('headword' in body && canonical.headword !== body.headword) || ('category' in body && canonical.category !== body.category)) throw new Error('Canonical detail chưa phản ánh thay đổi vừa lưu.');
       if (account !== accountRef.current) return;
       setEditWord(null); setDraft(null);
       const page = await loadPage(offset, category, query, false);
@@ -319,7 +328,7 @@ export function AdminVocabContent() {
         {importResults.length ? <div className="avv-import-preview">
           <div className="avv-preview-stats"><div><span>Từ</span><strong>{importSummary.total}</strong></div><div><span>Thêm mới</span><strong>{importSummary.created}</strong></div><div><span>Cập nhật</span><strong>{importSummary.updated}</strong></div><div className={importSummary.errors || crossFileDuplicates.length ? 'is-error' : ''}><span>Lỗi</span><strong>{importSummary.errors + crossFileDuplicates.length}</strong></div></div>
           {crossFileDuplicates.length ? <div className="avv-import-errors"><strong>Trùng cùng category/slug giữa các file</strong><p>{crossFileDuplicates.join(', ')}</p></div> : null}
-          <div className="avv-content-preview-list">{importResults.flatMap((result, fileIndex) => result.blocks.map((block) => <article key={`${fileIndex}-${block.index}`} className={block.errors.length ? 'is-error' : ''}><div><strong>#{block.index + 1} · {block.headword || '(thiếu headword)'}</strong><small>{block.category}/{block.slug || '—'}</small></div><span className={`avv-chip is-${block.errors.length ? 'warning' : 'teal'}`}>{block.errors.length ? `${block.errors.length} lỗi` : block.forecastAction === 'updated' ? 'cập nhật' : 'thêm mới'}</span>{block.errors.length ? <ul>{block.errors.map((error) => <li key={`${error.field}-${error.message}`}><b>{error.field}</b>: {error.message}</li>)}</ul> : null}</article>))}</div>
+          <div className="avv-content-preview-list">{importResults.flatMap((result, fileIndex) => result.blocks.map((block) => <article key={`${fileIndex}-${block.index}`} className={block.errors.length ? 'is-error' : ''}><div><strong>#{block.index + 1} · {block.headword || '(thiếu headword)'}</strong><small>{block.category}/{block.slug || '—'}</small>{block.willClear.length ? <small className="avv-will-clear">Sẽ xoá: {block.willClear.join(', ')}</small> : null}</div><span className={`avv-chip is-${block.errors.length ? 'warning' : 'teal'}`}>{block.errors.length ? `${block.errors.length} lỗi` : block.forecastAction === 'updated' ? 'cập nhật' : 'thêm mới'}</span>{block.errors.length ? <ul>{block.errors.map((error) => <li key={`${error.field}-${error.message}`}><b>{error.field}</b>: {error.message}</li>)}</ul> : null}</article>))}</div>
         </div> : null}
         <div className="avv-import-actions"><button className="btn-secondary" type="button" disabled={busy || !importFiles.length} onClick={() => { setImportFiles([]); setImportResults([]); setImportError(''); }}>Xóa xem trước</button><button className="btn-primary" type="button" disabled={busy || !importReady} onClick={() => void commitImport()}>{busy ? 'Đang xác minh…' : 'Lưu vào thư viện'}</button></div>
       </div>

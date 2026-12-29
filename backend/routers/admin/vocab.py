@@ -7,6 +7,7 @@ package re-exports every name; tests patch ``routers.admin``, never this module
 
 import asyncio
 import base64
+import threading
 from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
@@ -40,49 +41,94 @@ async def admin_vocab_stats(authorization: str | None = Header(default=None)):
     """Return vocab bank aggregate stats for admin monitoring."""
     await require_admin(authorization)
 
-    try:
-        fp_res = (
-            supabase_admin.table("analytics_events")
-            .select("id", count="exact")
-            .eq("event_name", "vocab_fp_reported")
-            .execute()
-        )
-        fp_total = fp_res.count or 0
-    except Exception:
-        fp_total = 0
+    def _load():
+        failures: list[str] = []
 
-    try:
-        bank_res = (
-            supabase_admin.table("user_vocabulary")
-            .select("id", count="exact")
-            .eq("is_archived", False)
-            .execute()
-        )
-        bank_total = bank_res.count or 0
-    except Exception:
-        bank_total = 0
+        try:
+            fp_res = (
+                supabase_admin.table("analytics_events")
+                .select("id", count="exact")
+                .eq("event_name", "vocab_fp_reported")
+                .execute()
+            )
+            fp_total: int | None = int(fp_res.count or 0)
+        except Exception as exc:
+            logger.warning("[admin/vocab/stats] fp_reports_total lookup failed: %s", exc)
+            fp_total = None
+            failures.append("fp_reports_total")
 
-    fp_rate = round(fp_total / bank_total * 100, 1) if bank_total > 0 else 0.0
+        try:
+            bank_res = (
+                supabase_admin.table("user_vocabulary")
+                .select("id", count="exact")
+                .eq("is_archived", False)
+                .execute()
+            )
+            bank_total: int | None = int(bank_res.count or 0)
+        except Exception as exc:
+            logger.warning("[admin/vocab/stats] vocab_bank_total lookup failed: %s", exc)
+            bank_total = None
+            failures.append("vocab_bank_total")
 
-    try:
-        flag_res = supabase_admin.table("users").select("feature_flags").execute()
-        enabled_count = sum(
-            1 for u in (flag_res.data or [])
-            if isinstance(u.get("feature_flags"), dict) and u["feature_flags"].get("vocab_enabled") is True
-        )
-    except Exception:
-        enabled_count = 0
+        if fp_total is not None and bank_total is not None:
+            fp_rate: float | None = round(fp_total / bank_total * 100, 1) if bank_total > 0 else 0.0
+        else:
+            fp_rate = None
 
-    return {
-        "fp_reports_total": fp_total,
-        "vocab_bank_total": bank_total,
-        "fp_rate_percent": fp_rate,
-        "users_with_vocab_enabled": enabled_count,
-    }
+        try:
+            flag_res = (
+                supabase_admin.table("users")
+                .select("id", count="exact")
+                .contains("feature_flags", {"vocab_enabled": True})
+                .limit(1)
+                .execute()
+            )
+            enabled_count: int | None = int(flag_res.count or 0)
+        except Exception as exc:
+            logger.warning("[admin/vocab/stats] users_with_vocab_enabled lookup failed: %s", exc)
+            enabled_count = None
+            failures.append("users_with_vocab_enabled")
+
+        return {
+            "fp_reports_total": fp_total,
+            "vocab_bank_total": bank_total,
+            "fp_rate_percent": fp_rate,
+            "users_with_vocab_enabled": enabled_count,
+            "failures": failures,
+        }
+
+    return await asyncio.to_thread(_load)
 
 
 class VocabFlagPayload(BaseModel):
     enabled: bool
+
+
+_USER_FLAG_LOCKS_GUARD = threading.Lock()
+_USER_FLAG_LOCKS: dict[str, tuple[threading.Lock, int]] = {}
+
+
+def _acquire_user_flag_lock(user_id: str) -> threading.Lock:
+    """In-process per-user lock for feature_flags read-modify-write (G-3).
+
+    Guarantee holds within a single backend process only (same invariant as 827).
+    """
+    with _USER_FLAG_LOCKS_GUARD:
+        lock, refs = _USER_FLAG_LOCKS.get(user_id, (threading.Lock(), 0))
+        _USER_FLAG_LOCKS[user_id] = (lock, refs + 1)
+        return lock
+
+
+def _release_user_flag_lock(user_id: str) -> None:
+    with _USER_FLAG_LOCKS_GUARD:
+        entry = _USER_FLAG_LOCKS.get(user_id)
+        if not entry:
+            return
+        lock, refs = entry
+        if refs <= 1:
+            _USER_FLAG_LOCKS.pop(user_id, None)
+        else:
+            _USER_FLAG_LOCKS[user_id] = (lock, refs - 1)
 
 
 @router.post("/users/{user_id}/vocab-flag")
@@ -93,32 +139,41 @@ async def admin_set_vocab_flag(
 ):
     """Toggle vocab_enabled feature flag for a specific user."""
     await require_admin(authorization)
+    enabled = payload.enabled
 
-    try:
-        user_res = (
-            supabase_admin.table("users")
-            .select("id, feature_flags")
-            .eq("id", user_id)
-            .single()
-            .execute()
-        )
-    except Exception as exc:
-        # PC-J225: the driver text is not a user-facing message.
-        logger.warning("[admin] feature-flag user lookup failed: %s", exc.__class__.__name__)
-        raise HTTPException(404, "User not found")
+    def _update():
+        lock = _acquire_user_flag_lock(user_id)
+        try:
+            with lock:
+                try:
+                    user_res = (
+                        supabase_admin.table("users")
+                        .select("id, feature_flags")
+                        .eq("id", user_id)
+                        .single()
+                        .execute()
+                    )
+                except Exception as exc:
+                    # PC-J225: the driver text is not a user-facing message.
+                    logger.warning("[admin] feature-flag user lookup failed: %s", exc.__class__.__name__)
+                    raise HTTPException(404, "User not found")
 
-    user_row = user_res.data
-    if not user_row:
-        raise HTTPException(404, "User not found")
+                user_row = user_res.data
+                if not user_row:
+                    raise HTTPException(404, "User not found")
 
-    flags = user_row.get("feature_flags") or {}
-    flags["vocab_enabled"] = payload.enabled
+                flags = dict(user_row.get("feature_flags") or {})
+                flags["vocab_enabled"] = enabled
 
-    supabase_admin.table("users").update({"feature_flags": flags}).eq("id", user_id).execute()
+                supabase_admin.table("users").update({"feature_flags": flags}).eq("id", user_id).execute()
+        finally:
+            _release_user_flag_lock(user_id)
 
-    action = "enabled" if payload.enabled else "disabled"
-    logger.info("[admin] vocab flag %s for user %s", action, user_id)
-    return {"ok": True, "message": f"Vocab bank {action} for user {user_id}."}
+        action = "enabled" if enabled else "disabled"
+        logger.info("[admin] vocab flag %s for user %s", action, user_id)
+        return {"ok": True, "message": f"Vocab bank {action} for user {user_id}."}
+
+    return await asyncio.to_thread(_update)
 
 
 # ── VOCAB FLAG BULK (VOCAB-FLAG-BULK-COHORT-1 / #234 / D-257) ────────────────
@@ -1169,6 +1224,7 @@ def _fc_compute_engagement_stats(cutoff_iso: str) -> dict:
     top_pairs = word_counts.most_common(10)
     top_vocab_ids = [vid for vid, _ in top_pairs]
 
+    headword_lookup_failed = False
     if top_vocab_ids:
         try:
             vocab_res = (
@@ -1181,8 +1237,13 @@ def _fc_compute_engagement_stats(cutoff_iso: str) -> dict:
         except Exception as exc:
             logger.warning("[admin/flashcards/stats] top-words headword lookup failed: %s", exc)
             vocab_map = {}
+            headword_lookup_failed = True
         top_words = [
-            {"headword": vocab_map.get(vid) or "(unknown)", "review_count": cnt}
+            {
+                "headword": (None if headword_lookup_failed and vid not in vocab_map else (vocab_map.get(vid) or "(unknown)")),
+                "headword_lookup_failed": headword_lookup_failed and vid not in vocab_map,
+                "review_count": cnt,
+            }
             for vid, cnt in top_pairs
         ]
     else:
@@ -1192,6 +1253,7 @@ def _fc_compute_engagement_stats(cutoff_iso: str) -> dict:
         "avg_reviews_per_user_last_7_days":  avg_reviews_per_user,
         "avg_dau_last_30_days":              avg_dau,
         "top_reviewed_words":                top_words,
+        "headword_lookup_failed":            headword_lookup_failed,
     }
 
 
@@ -1228,18 +1290,20 @@ async def admin_flashcard_stats(
     """Aggregate flashcard usage metrics for the admin dashboard."""
     await require_admin(authorization)
 
-    cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    def _load():
+        cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        return {
+            "stats": {
+                "activity":   _fc_compute_activity_stats(),
+                "srs_health": _fc_compute_srs_health(cutoff_iso),
+                "engagement": _fc_compute_engagement_stats(cutoff_iso),
+                "timeseries": _fc_compute_reviews_timeseries(days),
+            },
+            "period_days":  days,
+            "computed_at":  datetime.now(timezone.utc).isoformat(),
+        }
 
-    return {
-        "stats": {
-            "activity":   _fc_compute_activity_stats(),
-            "srs_health": _fc_compute_srs_health(cutoff_iso),
-            "engagement": _fc_compute_engagement_stats(cutoff_iso),
-            "timeseries": _fc_compute_reviews_timeseries(days),
-        },
-        "period_days":  days,
-        "computed_at":  datetime.now(timezone.utc).isoformat(),
-    }
+    return await asyncio.to_thread(_load)
 
 
 # ── Sprint 12.6 — admin curation for user_d1_questions ─────────────────────────
@@ -1275,59 +1339,71 @@ async def admin_list_d1_questions(
     """
     await require_admin(authorization)
 
-    try:
-        q = (
-            supabase_admin.table("user_d1_questions")
-            .select(
-                "id, user_id, vocabulary_id, context_sentence, "
-                "target_answer, acceptable_variants, hint, "
-                "source_evidence_substring, generated_by, generated_at, "
-                "is_active, attempt_count, last_used_at, created_at",
-                count="exact",
-            )
-        )
-        if source:
-            q = q.eq("generated_by", source)
-        if active == "true":
-            q = q.eq("is_active", True)
-        elif active == "false":
-            q = q.eq("is_active", False)
-        if user_id:
-            q = q.eq("user_id", user_id)
-        q = q.order("created_at", desc=True).range(offset, offset + limit - 1)
-        res = q.execute()
-    except Exception as exc:
-        logger.error("[admin] d1 list failed: %s", exc)
-        raise HTTPException(500, "Could not load D1 questions.")
-
-    items = res.data or []
-
-    # Hydrate with the vocab headword in one extra query — cheaper than
-    # a polymorphic JOIN and the result set is bounded by `limit`.
-    vocab_ids = list({i["vocabulary_id"] for i in items if i.get("vocabulary_id")})
-    headword_map: dict[str, str] = {}
-    if vocab_ids:
+    def _load():
         try:
-            vres = (
-                supabase_admin.table("user_vocabulary")
-                .select("id, headword")
-                .in_("id", vocab_ids)
-                .execute()
+            q = (
+                supabase_admin.table("user_d1_questions")
+                .select(
+                    "id, user_id, vocabulary_id, context_sentence, "
+                    "target_answer, acceptable_variants, hint, "
+                    "source_evidence_substring, generated_by, generated_at, "
+                    "is_active, attempt_count, last_used_at, created_at",
+                    count="exact",
+                )
             )
-            for row in vres.data or []:
-                headword_map[row["id"]] = row.get("headword") or ""
+            if source:
+                q = q.eq("generated_by", source)
+            if active == "true":
+                q = q.eq("is_active", True)
+            elif active == "false":
+                q = q.eq("is_active", False)
+            if user_id:
+                q = q.eq("user_id", user_id)
+            q = q.order("created_at", desc=True).range(offset, offset + limit - 1)
+            res = q.execute()
         except Exception as exc:
-            logger.warning("[admin] headword hydrate failed: %s", exc)
+            logger.error("[admin] d1 list failed: %s", exc)
+            raise HTTPException(500, "Could not load D1 questions.")
 
-    for i in items:
-        i["headword"] = headword_map.get(i.get("vocabulary_id"), "")
+        items = res.data or []
 
-    return {
-        "items":  items,
-        "total":  res.count or 0,
-        "offset": offset,
-        "limit":  limit,
-    }
+        # Hydrate with the vocab headword in one extra query — cheaper than
+        # a polymorphic JOIN and the result set is bounded by `limit`.
+        vocab_ids = list({i["vocabulary_id"] for i in items if i.get("vocabulary_id")})
+        headword_map: dict[str, str] = {}
+        headword_lookup_failed = False
+        if vocab_ids:
+            try:
+                vres = (
+                    supabase_admin.table("user_vocabulary")
+                    .select("id, headword")
+                    .in_("id", vocab_ids)
+                    .execute()
+                )
+                for row in vres.data or []:
+                    headword_map[row["id"]] = row.get("headword") or ""
+            except Exception as exc:
+                logger.warning("[admin] headword hydrate failed: %s", exc)
+                headword_lookup_failed = True
+
+        for i in items:
+            vid = i.get("vocabulary_id")
+            if headword_lookup_failed and vid and vid not in headword_map:
+                i["headword"] = None
+                i["headword_lookup_failed"] = True
+            else:
+                i["headword"] = headword_map.get(vid, "")
+                i["headword_lookup_failed"] = False
+
+        return {
+            "items":  items,
+            "total":  res.count or 0,
+            "offset": offset,
+            "limit":  limit,
+            "headword_lookup_failed": headword_lookup_failed,
+        }
+
+    return await asyncio.to_thread(_load)
 
 
 class D1QuestionPatchPayload(BaseModel):
@@ -1363,20 +1439,23 @@ async def admin_patch_d1_question(
     if not update:
         raise HTTPException(400, "No fields to update.")
 
-    try:
-        res = (
-            supabase_admin.table("user_d1_questions")
-            .update(update)
-            .eq("id", question_id)
-            .execute()
-        )
-    except Exception as exc:
-        logger.error("[admin] D1 question update failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Không cập nhật được câu hỏi D1. Vui lòng thử lại.") from None
+    def _patch():
+        try:
+            res = (
+                supabase_admin.table("user_d1_questions")
+                .update(update)
+                .eq("id", question_id)
+                .execute()
+            )
+        except Exception as exc:
+            logger.error("[admin] D1 question update failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Không cập nhật được câu hỏi D1. Vui lòng thử lại.") from None
 
-    if not res.data:
-        raise HTTPException(404, "D1 question not found.")
-    return {"ok": True, "id": question_id, "updated_fields": list(update.keys())}
+        if not res.data:
+            raise HTTPException(404, "D1 question not found.")
+        return {"ok": True, "id": question_id, "updated_fields": list(update.keys())}
+
+    return await asyncio.to_thread(_patch)
 
 
 @router.delete("/vocab/d1-questions/{question_id}", status_code=204)
@@ -1391,19 +1470,23 @@ async def admin_delete_d1_question(
     an admin retires the question.
     """
     await require_admin(authorization)
-    try:
-        res = (
-            supabase_admin.table("user_d1_questions")
-            .update({"is_active": False})
-            .eq("id", question_id)
-            .execute()
-        )
-    except Exception as exc:
-        logger.error("[admin] D1 question soft delete failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Không xoá được câu hỏi D1. Vui lòng thử lại.") from None
-    if not res.data:
-        raise HTTPException(404, "D1 question not found.")
-    return None
+
+    def _delete():
+        try:
+            res = (
+                supabase_admin.table("user_d1_questions")
+                .update({"is_active": False})
+                .eq("id", question_id)
+                .execute()
+            )
+        except Exception as exc:
+            logger.error("[admin] D1 question soft delete failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Không xoá được câu hỏi D1. Vui lòng thử lại.") from None
+        if not res.data:
+            raise HTTPException(404, "D1 question not found.")
+        return None
+
+    return await asyncio.to_thread(_delete)
 
 
 # ── Sprint 12.6 — lemma override CRUD ──────────────────────────────────────────
@@ -1424,26 +1507,29 @@ async def admin_list_lemma_overrides(
     """List manual lemma overrides with optional search."""
     await require_admin(authorization)
 
-    try:
-        q = (
-            supabase_admin.table("lemma_overrides")
-            .select("id, original_word, lemma, pos_tag, notes, created_at",
-                    count="exact")
-        )
-        if search:
-            q = q.ilike("original_word", f"{search.strip().lower()}%")
-        q = q.order("created_at", desc=True).range(offset, offset + limit - 1)
-        res = q.execute()
-    except Exception as exc:
-        logger.error("[admin] lemma overrides list failed: %s", exc)
-        raise HTTPException(500, "Could not load overrides.")
+    def _load():
+        try:
+            q = (
+                supabase_admin.table("lemma_overrides")
+                .select("id, original_word, lemma, pos_tag, notes, created_at",
+                        count="exact")
+            )
+            if search:
+                q = q.ilike("original_word", f"{search.strip().lower()}%")
+            q = q.order("created_at", desc=True).range(offset, offset + limit - 1)
+            res = q.execute()
+        except Exception as exc:
+            logger.error("[admin] lemma overrides list failed: %s", exc)
+            raise HTTPException(500, "Could not load overrides.")
 
-    return {
-        "items":  res.data or [],
-        "total":  res.count or 0,
-        "offset": offset,
-        "limit":  limit,
-    }
+        return {
+            "items":  res.data or [],
+            "total":  res.count or 0,
+            "offset": offset,
+            "limit":  limit,
+        }
+
+    return await asyncio.to_thread(_load)
 
 
 class LemmaOverridePayload(BaseModel):
@@ -1470,27 +1556,30 @@ async def admin_create_lemma_override(
         "created_by":    user.get("id") if isinstance(user, dict) else None,
     }
 
-    try:
-        res = (
-            supabase_admin.table("lemma_overrides")
-            .insert(insert)
-            .execute()
-        )
-    except Exception as exc:
-        msg = str(exc)
-        if "duplicate" in msg.lower() or "unique" in msg.lower():
-            raise HTTPException(409, f"Override for '{clip_user_value(insert['original_word'])}' already exists.")
-        logger.error("[admin] lemma override create failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Không tạo được lemma override. Vui lòng thử lại.") from None
+    def _create():
+        try:
+            res = (
+                supabase_admin.table("lemma_overrides")
+                .insert(insert)
+                .execute()
+            )
+        except Exception as exc:
+            msg = str(exc)
+            if "duplicate" in msg.lower() or "unique" in msg.lower():
+                raise HTTPException(409, f"Override for '{clip_user_value(insert['original_word'])}' already exists.")
+            logger.error("[admin] lemma override create failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Không tạo được lemma override. Vui lòng thử lại.") from None
 
-    try:
-        from services.lemmatizer import reload_overrides
-        reload_overrides()
-    except Exception as exc:
-        logger.warning("[admin] reload_overrides failed: %s", exc)
+        try:
+            from services.lemmatizer import reload_overrides
+            reload_overrides()
+        except Exception as exc:
+            logger.warning("[admin] reload_overrides failed: %s", exc)
 
-    row = (res.data or [None])[0]
-    return {"ok": True, "item": row}
+        row = (res.data or [None])[0]
+        return {"ok": True, "item": row}
+
+    return await asyncio.to_thread(_create)
 
 
 @router.delete("/vocab/lemmas/overrides/{override_id}", status_code=204)
@@ -1503,23 +1592,26 @@ async def admin_delete_lemma_override(
     when an admin retracts a manual mapping."""
     await require_admin(authorization)
 
-    try:
-        res = (
-            supabase_admin.table("lemma_overrides")
-            .delete()
-            .eq("id", override_id)
-            .execute()
-        )
-    except Exception as exc:
-        logger.error("[admin] lemma override delete failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Không xoá được lemma override. Vui lòng thử lại.") from None
+    def _delete():
+        try:
+            res = (
+                supabase_admin.table("lemma_overrides")
+                .delete()
+                .eq("id", override_id)
+                .execute()
+            )
+        except Exception as exc:
+            logger.error("[admin] lemma override delete failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Không xoá được lemma override. Vui lòng thử lại.") from None
 
-    if not res.data:
-        raise HTTPException(404, "Override not found.")
+        if not res.data:
+            raise HTTPException(404, "Override not found.")
 
-    try:
-        from services.lemmatizer import reload_overrides
-        reload_overrides()
-    except Exception as exc:
-        logger.warning("[admin] reload_overrides failed: %s", exc)
-    return None
+        try:
+            from services.lemmatizer import reload_overrides
+            reload_overrides()
+        except Exception as exc:
+            logger.warning("[admin] reload_overrides failed: %s", exc)
+        return None
+
+    return await asyncio.to_thread(_delete)
