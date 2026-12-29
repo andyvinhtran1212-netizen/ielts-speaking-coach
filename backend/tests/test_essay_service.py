@@ -361,6 +361,7 @@ async def test_bg_grade_essay_happy_path_writes_feedback_and_marks_graded():
          patch.object(essay_service, "get_grader", return_value=fake_grader), \
          patch.object(essay_service, "get_recurring_patterns", return_value=None), \
          patch.object(essay_service, "observe_writing_background", side_effect=observe), \
+         patch.object(essay_service.writing_assignment_status_sync, "mark_assignment_graded", return_value=True), \
          patch.object(essay_service, "get_band_trajectory",  return_value=None):
         await essay_service._bg_grade_essay(_ESSAY_ID, _JOB_ID)
 
@@ -823,6 +824,7 @@ async def test_bg_grade_essay_instructor_tier_creates_review_row():
          patch.object(essay_service, "get_grader", return_value=fake_grader), \
          patch.object(essay_service, "get_recurring_patterns", return_value=None), \
          patch.object(essay_service, "get_band_trajectory",  return_value=None), \
+         patch.object(essay_service.writing_assignment_status_sync, "mark_assignment_graded", return_value=True), \
          patch("services.instructor_workflow.create_review") as mock_create_review:
         await essay_service._bg_grade_essay(_ESSAY_ID, _JOB_ID)
 
@@ -857,6 +859,7 @@ async def test_bg_grade_essay_standard_tier_does_not_create_review_row():
          patch.object(essay_service, "get_grader", return_value=fake_grader), \
          patch.object(essay_service, "get_recurring_patterns", return_value=None), \
          patch.object(essay_service, "get_band_trajectory",  return_value=None), \
+         patch.object(essay_service.writing_assignment_status_sync, "mark_assignment_graded", return_value=True), \
          patch("services.instructor_workflow.create_review") as mock_create_review:
         await essay_service._bg_grade_essay(_ESSAY_ID, _JOB_ID)
 

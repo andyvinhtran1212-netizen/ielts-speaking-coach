@@ -29,9 +29,18 @@ import asyncio
 import base64
 import json
 import logging
+import struct
 import subprocess
 import time
+from contextvars import ContextVar
 from typing import Optional
+
+from services.io_threads import run_cpu_heavy
+
+# Set when a caller (e.g. grading._azure_assess_bounded) already ran
+# _convert_to_wav via run_cpu_heavy BEFORE starting its outer wait_for timeout,
+# so wait time for the CPU slot never eats into the Azure timeout (1142).
+_skip_inline_wav: ContextVar[bool] = ContextVar("azure_skip_inline_wav", default=False)
 
 import httpx
 
@@ -44,6 +53,37 @@ _API_TIMEOUT = 90  # generous — 2-3 min audio can take ~30 s to process
 
 
 # ── Audio conversion ───────────────────────────────────────────────────────────
+
+def has_wav_audio_samples(wav_bytes: bytes) -> bool:
+    """Return True iff `wav_bytes` is a RIFF/WAVE stream containing >=1 byte
+    of actual audio payload after the ``data`` chunk header.
+
+    When ffmpeg writes WAV to a pipe, the ``data`` chunk's declared size field
+    is often ``0xFFFFFFFF`` (unknown length). We therefore count actual bytes
+    remaining in ``wav_bytes`` instead of trusting the header field alone, so
+    a 78-byte header-only WAV is rejected while very short real clips pass.
+    """
+    if not wav_bytes or len(wav_bytes) < 12:
+        return False
+    if wav_bytes[:4] != b"RIFF" or wav_bytes[8:12] != b"WAVE":
+        return False
+    pos = 12
+    total = len(wav_bytes)
+    while pos + 8 <= total:
+        chunk_id = wav_bytes[pos : pos + 4]
+        chunk_size = struct.unpack_from("<I", wav_bytes, pos + 4)[0]
+        data_start = pos + 8
+        if chunk_id == b"data":
+            if chunk_size == 0xFFFFFFFF:
+                actual_bytes = total - data_start
+            else:
+                actual_bytes = min(chunk_size, total - data_start)
+            return actual_bytes > 0
+        if chunk_size == 0xFFFFFFFF:
+            return False
+        pos = data_start + chunk_size + (chunk_size & 1)
+    return False
+
 
 def _convert_to_wav(audio_bytes: bytes) -> bytes | None:
     """
@@ -72,7 +112,7 @@ def _convert_to_wav(audio_bytes: bytes) -> bytes | None:
             capture_output=True,
             timeout=30,
         )
-        if proc.returncode == 0 and len(proc.stdout) > 44:   # 44 = WAV header size
+        if proc.returncode == 0 and has_wav_audio_samples(proc.stdout):
             logger.info(
                 "[azure_pron] ffmpeg WAV conversion OK: %d B → %d B",
                 len(audio_bytes), len(proc.stdout),
@@ -80,8 +120,9 @@ def _convert_to_wav(audio_bytes: bytes) -> bytes | None:
             return proc.stdout
         else:
             logger.warning(
-                "[azure_pron] ffmpeg returned code %d  stderr=%s",
+                "[azure_pron] ffmpeg returned code %d (bytes=%d)  stderr=%s",
                 proc.returncode,
+                len(proc.stdout),
                 proc.stderr.decode(errors="replace")[:300],
             )
             return None
@@ -349,11 +390,12 @@ async def assess_pronunciation(
     # Convert to WAV PCM before sending — WAV is universally decoded by Azure
     # without container-parsing issues that cause InitialSilenceTimeout on WebM.
     # Audit 2026-07-02: _convert_to_wav shells out to ffmpeg via a BLOCKING
-    # subprocess.run (up to 30s). Offload it to a worker thread so it never
-    # stalls the event loop — this coroutine runs inline on the loop until its
-    # first await, and the grader/judge/other requests must keep progressing in
-    # parallel (this is called as a concurrent task from the grading pipeline).
-    wav_bytes = await asyncio.to_thread(_convert_to_wav, audio_bytes)
+    # subprocess.run (up to 30s). 1142: run via run_cpu_heavy so queued ffmpeg
+    # calls wait on the event loop before borrowing a worker thread.
+    if _skip_inline_wav.get():
+        wav_bytes = None
+    else:
+        wav_bytes = await run_cpu_heavy(_convert_to_wav, audio_bytes)
     if wav_bytes:
         send_bytes        = wav_bytes
         send_content_type = "audio/wav"

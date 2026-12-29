@@ -300,12 +300,24 @@ def _scope_essays(ctx: _Ctx, rows: list[dict], key: str = "id") -> list[dict]:
     return [r for r in rows if str(r.get(key)) in owned]
 
 
+def _without_void_sittings(rows: list[dict]) -> list[dict]:
+    """Drop essays of a voided mock sitting: the void keeps the essay row for
+    audit, at its old status, and nobody will review it."""
+    sittings = sorted({str(r["sitting_id"]) for r in rows if r.get("sitting_id")})
+    void: set[str] = set()
+    for chunk in _chunks(sittings):
+        void |= {str(r["id"]) for r in directory._paged(
+            lambda c=chunk: supabase_admin.table("mock_exam_sittings")
+            .select("id").in_("id", c).eq("status", "void").order("id"))}
+    return [r for r in rows if str(r.get("sitting_id") or "") not in void]
+
+
 def review_essays(ctx: _Ctx) -> list[dict]:
     """``[{id, student_id, status, created_at}]`` awaiting a person, in scope."""
     def read() -> list[dict]:
         try:
             rows = directory._paged(lambda: supabase_admin.table("writing_essays")
-                                    .select("id, student_id, status, created_at, is_self_practice")
+                                    .select("id, student_id, status, created_at, sitting_id, is_self_practice")
                                     .in_("status", list(_REVIEW_STATUSES)).is_("deleted_at", "null")
                                     .neq("is_self_practice", True).order("id"))
         except Exception as exc:
@@ -313,10 +325,10 @@ def review_essays(ctx: _Ctx) -> list[dict]:
             if not is_missing_column_error(exc, "is_self_practice"):
                 raise
             rows = directory._paged(lambda: supabase_admin.table("writing_essays")
-                                    .select("id, student_id, status, created_at")
+                                    .select("id, student_id, status, created_at, sitting_id")
                                     .in_("status", list(_REVIEW_STATUSES)).is_("deleted_at", "null").order("id"))
         rows = [r for r in rows if not r.get("is_self_practice")]
-        return _scope_essays(ctx, rows)
+        return _scope_essays(ctx, _without_void_sittings(rows))
     return ctx.memo("review_essays", read)
 
 
@@ -334,6 +346,8 @@ def q_writing_review(ctx: _Ctx) -> dict[str, Any]:
     anchors = [graded_at.get(str(e["id"])) or _parse(e.get("created_at")) for e in essays]
     anchors = [a for a in anchors if a is not None]
     out = _queue(len(essays), min(anchors) if anchors else None, ctx.limit("writing_review_hours"), ctx.now)
+    # The queue page keeps mock essays in their own tab.
+    out["mock"] = sum(1 for e in essays if e.get("sitting_id"))
     out["ai_failed"] = sum(1 for e in essays if e.get("status") == "failed")
     return out
 
@@ -534,11 +548,29 @@ def _past_due_work(ctx: _Ctx) -> dict[str, list[dict]]:
             sorted(students), ctx.now, ctx.cohort_ids,
             timings=ctx.timings, metric_prefix="due_cw",
         ) if students else {}
+        # Mục 920 · D-1192: bỏ mục chưa nộp của học viên chưa có tài khoản.
+        pending_sids = sorted({
+            sid
+            for sid, rows in work.items()
+            for row in rows
+            if not row["handed_in"]
+            and row["assignment_id"] in assignments
+            and row.get("due_at") is not None
+            and row["due_at"] < ctx.now
+        })
+        unactivated: set[str] = set()
+        for chunk in _chunks(pending_sids):
+            for st in directory._paged(lambda c=chunk: supabase_admin.table("students")
+                                       .select("id, user_id").in_("id", c).order("id")):
+                if st.get("id") and not st.get("user_id"):
+                    unactivated.add(str(st["id"]))
         out: dict[str, list[dict]] = {}
-        for rows in work.values():
+        for sid, rows in work.items():
             for row in rows:
                 due = row.get("due_at")
                 if row["assignment_id"] in assignments and due is not None and due < ctx.now:
+                    if not row["handed_in"] and sid in unactivated:
+                        continue
                     out.setdefault(row["assignment_id"], []).append(row)
         return out
     return ctx.memo("past_due_work", read)

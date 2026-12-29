@@ -262,7 +262,7 @@ def _attempts_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
         rows = _paged(lambda: (
             sb.table("sessions").select("id, part, mode, topic, full_test_attempt_id, completed_at")
             .eq("user_id", user_id).eq("status", "completed").is_("sitting_id", "null")
-            .order("completed_at")))
+            .order("completed_at").order("id")))
         full_tests: Dict[str, Dict[str, Any]] = {}
         for r in rows:
             group = _speaking_group(r)
@@ -302,7 +302,7 @@ def _attempts_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
                             .in_("student_id", student_ids).is_("deleted_at", "null").is_("sitting_id", "null"),
                             flt,
                         )
-                        .order("created_at")
+                        .order("created_at").order("id")
                     )
                 )
             )
@@ -315,7 +315,7 @@ def _attempts_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
     rows = _paged(lambda: (
         sb.table(table).select("id, test_id, submitted_at")
         .eq("user_id", user_id).eq("status", "submitted").is_("sitting_id", "null")
-        .order("submitted_at")))
+        .order("submitted_at").order("id")))
     types = _test_types(sb, skill, {str(r["test_id"]) for r in rows if r.get("test_id")})
     for r in rows:
         group = types.get(str(r.get("test_id") or ""))
@@ -479,7 +479,9 @@ def _assigned_suggestions(rows: List[Dict[str, Any]], skill: str, now: datetime)
         if overdue is not None:
             why = "Bài lớp giao, đã quá hạn"
         elif due is not None:
-            why = f"Bài lớp giao, hạn {due.astimezone(today.VN_TZ).strftime('%H:%M, %d/%m')}"
+            due_vn = due.astimezone(today.VN_TZ)
+            fmt = "%H:%M, %d/%m/%Y" if due_vn.year != now.astimezone(today.VN_TZ).year else "%H:%M, %d/%m"
+            why = f"Bài lớp giao, hạn {due_vn.strftime(fmt)}"
         else:
             why = "Bài lớp giao, chưa nộp"
         # Only a Writing give (`_writing_give_row`: assignment.id == item_id)

@@ -36,6 +36,7 @@ from routers.admin import require_admin
 from services.content_import_service import (
     FrontmatterError,
     build_db_payload,
+    decode_utf8_upload,
     parse_markdown_with_frontmatter,
     slugify,
     validate_content,
@@ -98,6 +99,11 @@ class TipUpdate(BaseModel):
     slug:          Optional[str]  = Field(None, max_length=200)
     published:     Optional[bool] = None
     display_order: Optional[int]  = Field(None, ge=0, le=100_000)
+    expected_body_markdown: Optional[str] = Field(
+        None,
+        max_length=50_000,
+        description="Mục 1260: bản body_markdown lúc mở hộp; khác bản hiện tại sẽ trả 409.",
+    )
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────
@@ -192,24 +198,62 @@ async def update_tip(
     await require_admin(authorization)
 
     patch = body.model_dump(exclude_unset=True)
+    has_expected_body = "expected_body_markdown" in patch
+    expected_body = patch.pop("expected_body_markdown", None)
     if "slug" in patch:
         patch["slug"] = (patch["slug"] or "").strip() or _slugify(patch.get("title") or "tip")
     if not patch:
         raise HTTPException(400, "No fields to update")
 
+    check_body = has_expected_body and "body_markdown" in patch and expected_body is not None
+    conflict_msg = "Nội dung này vừa được sửa ở nơi khác. Chép phần bạn đang viết rồi mở lại để xem bản mới."
+    max_attempts = 2 if check_body else 1
+
+    r = None
     try:
-        r = (
-            await asyncio.to_thread(lambda: supabase_admin.table("writing_tips")
-            .update(patch)
-            .eq("id", str(tip_id))
-            .execute())
-        )
+        for attempt in range(max_attempts):
+            server_updated_at = None
+            if check_body:
+                cur = (
+                    await asyncio.to_thread(lambda: supabase_admin.table("writing_tips")
+                    .select("id, body_markdown, updated_at")
+                    .eq("id", str(tip_id))
+                    .limit(1)
+                    .execute())
+                )
+                if not cur.data:
+                    raise HTTPException(404, "Không tìm thấy mẹo viết.")
+                row = cur.data[0]
+                # The admin page trims the body it loads, so blank edges are not a change.
+                if (row.get("body_markdown") or "").strip() != expected_body.strip():
+                    raise HTTPException(409, conflict_msg)
+                server_updated_at = row.get("updated_at")
+
+            def _do_update(ts=server_updated_at):
+                q = (
+                    supabase_admin.table("writing_tips")
+                    .update(patch)
+                    .eq("id", str(tip_id))
+                )
+                if check_body and ts is not None:
+                    q = q.eq("updated_at", ts)
+                return q.execute()
+
+            r = await asyncio.to_thread(_do_update)
+            if r.data:
+                break
+            if attempt + 1 < max_attempts:
+                continue
+            if check_body:
+                raise HTTPException(409, conflict_msg)
+    except HTTPException:
+        raise
     except Exception as exc:
         if _is_unique_violation(exc):
             raise HTTPException(409, "Slug đã tồn tại. Vui lòng đổi slug.")
         logger.error("update_tip failed: %s", exc)
         raise HTTPException(500, "Không cập nhật được mẹo viết.")
-    if not r.data:
+    if not r or not r.data:
         raise HTTPException(404, "Không tìm thấy mẹo viết.")
     return r.data[0]
 
@@ -256,7 +300,7 @@ async def import_content(
     admin = await require_admin(authorization)
 
     raw = await file.read()
-    text = raw.decode("utf-8", errors="replace")
+    text = decode_utf8_upload(raw)
 
     try:
         parsed = parse_markdown_with_frontmatter(text)

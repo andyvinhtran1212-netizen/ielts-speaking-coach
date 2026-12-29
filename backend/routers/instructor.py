@@ -61,6 +61,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from database import supabase_admin
 from models.writing_give_preview import DuplicatesPreviewOut
+from services.class_assignment_service import InvalidDueYearError
 from services.cohort_assignment_service import Deadline, normalize_deadline
 from routers.admin import require_instructor
 from services import class_archive_service, essay_service, instructor_give_service, instructor_workflow, student_service, test_data_visibility
@@ -155,8 +156,11 @@ async def create_prompt(request: Request, body: dict, authorization: str | None 
     payload = _whitelist(body, _PROMPT_FIELDS)
     if not payload.get("title") or not payload.get("task_type") or not payload.get("prompt_text"):
         raise HTTPException(422, "title, task_type, prompt_text là bắt buộc.")
-    r = await asyncio.to_thread(lambda: instructor_db(me).table("writing_prompts").insert(payload).execute())  # stamps created_by
-    return (r.data or [{}])[0]
+    from services.access_code_gen import insert_row_idempotent
+    created = await asyncio.to_thread(
+        lambda: insert_row_idempotent(lambda: instructor_db(me).table("writing_prompts"), payload),
+    )  # stamps created_by
+    return created or {}
 
 
 @router.get("/prompts/{prompt_id}")
@@ -255,6 +259,8 @@ async def patch_assignment(request: Request, assignment_id: UUID, body: dict, au
     if "deadline" in payload:
         try:
             deadline = normalize_deadline(payload["deadline"])
+        except InvalidDueYearError as exc:
+            raise HTTPException(422, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(422, "Hạn nộp không hợp lệ.") from exc
         payload["deadline"] = deadline.isoformat() if deadline else None
@@ -727,8 +733,11 @@ async def create_cohort(request: Request, body: dict, authorization: str | None 
     payload = _whitelist(body, ("name", "code_prefix", "description"))
     if not payload.get("name"):
         raise HTTPException(422, "name là bắt buộc.")
-    r = await asyncio.to_thread(lambda: instructor_db(me).table("cohorts").insert(payload).execute())   # stamps created_by
-    return (r.data or [{}])[0]
+    from services.access_code_gen import insert_row_idempotent
+    created = await asyncio.to_thread(
+        lambda: insert_row_idempotent(lambda: instructor_db(me).table("cohorts"), payload),
+    )  # stamps created_by
+    return created or {}
 
 
 @router.get("/cohorts/{cohort_id}")

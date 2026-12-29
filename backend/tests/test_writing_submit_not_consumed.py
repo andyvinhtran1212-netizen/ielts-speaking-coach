@@ -110,7 +110,9 @@ def test_and_the_student_is_told_their_work_is_SAFE():
         _submit(grade_oks=[None, None])
     d = e.value.detail
     assert d["grader_down"] is True
-    assert "vẫn còn nguyên" in d["message"] and "Nộp lại" in d["message"]
+    assert d["error_code"] == "grader_incomplete"
+    # Trang tự nối "Bài viết của bạn vẫn còn ở đây." (course-error-copy.mjs).
+    assert "bài chưa được nộp" in d["message"] and "Nộp lại" in d["message"]
 
 
 def test_a_PARTIAL_grade_writes_NOTHING():
