@@ -59,6 +59,11 @@ const TOOLS = [
     title: 'Sửa đáp án đề thi thử',
     text: 'Sửa đáp án sai trong đề thi thử đã có.',
   },
+  {
+    href: '/admin/error-logs?view=do',
+    title: 'Đo lỗi và quay lui',
+    text: 'Xem thống kê lỗi theo bản phát hành và chỉ số quay lui theo đường dẫn.',
+  },
 ] as const;
 
 export function AdminQaTools() {

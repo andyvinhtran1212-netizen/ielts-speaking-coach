@@ -2463,7 +2463,19 @@ def test_k_d20d_r5_followups_overview_probe_reaper_release_and_completion_cas(en
             return True
         def execute(self):
             rows = comp_state.get(self._t, [])
-            if self._t == "writing_jobs" and self._op == "update" and (self._p or {}).get("status") == "completed":
+            # 1231 (D-1601): ownership loss is now caught at Step 1's started_at
+            # fence after current_version is written, before any side effect.
+            if (
+                self._t == "writing_jobs"
+                and self._op == "update"
+                and (
+                    (self._p or {}).get("status") == "completed"
+                    or (
+                        "started_at" in (self._p or {})
+                        and comp_state["writing_essays"][0].get("current_version") == 1
+                    )
+                )
+            ):
                 return SimpleNamespace(data=[])
             if self._op == "insert":
                 rec = dict(self._p); rows.append(rec); return SimpleNamespace(data=[rec])
@@ -2506,8 +2518,8 @@ def test_k_d20d_r5_followups_overview_probe_reaper_release_and_completion_cas(en
          patch.object(essay_service, "get_grader", return_value=_GraderOk()), \
          patch.object(essay_service, "get_recurring_patterns", return_value=None), \
          patch.object(essay_service, "get_band_trajectory", return_value=None), \
-         patch.object(essay_service.writing_assignment_status_sync, "mark_assignment_graded", side_effect=lambda *a: side_effects.append("assign")), \
-         patch.object(essay_service, "_settle_writing_credit_after_grade", side_effect=lambda *a, **k: side_effects.append("credit")), \
+         patch.object(essay_service.writing_assignment_status_sync, "mark_assignment_graded", side_effect=lambda *a: side_effects.append("assign") or True), \
+         patch.object(essay_service, "_settle_writing_credit_after_grade", side_effect=lambda *a, **k: side_effects.append("credit") or True), \
          patch.object(instructor_workflow, "create_review", side_effect=lambda *a: side_effects.append("review")), \
          patch.object(essay_service, "observe_writing_background", new=AsyncMock()):
         asyncio.run(essay_service._bg_grade_essay(e_comp, j_comp, cas_queued=True))

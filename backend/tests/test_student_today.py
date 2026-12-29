@@ -19,6 +19,14 @@ from services import student_today as st
 NOW = datetime(2026, 11, 23, 3, 0, tzinfo=timezone.utc)  # 10:00 in Vietnam
 
 
+@pytest.fixture(autouse=True)
+def _no_retention_flag_read(monkeypatch):
+    """The flag lives in the database; a test that needs it on patches it again."""
+    from services import retention_policy
+
+    monkeypatch.setattr(retention_policy, "enabled", lambda: False)
+
+
 def _iso(dt):
     return dt.isoformat()
 
@@ -532,6 +540,48 @@ def test_three_results_same_instant_show_two_then_one_then_zero():
     assert cursors[0]["seen_key"] == "writing:e2"
     assert cursors[1]["seen_key"] == "writing:e3"
     assert cursors[2] is None
+
+
+@pytest.mark.parametrize("flag, ended_days_ago, membership, shown", [
+    (True, 46, [], False),       # the result page answers 410 from here on
+    (True, 44, [], True),        # still inside the 45 days
+    (True, 46, ["c-1"], True),   # still in a class: nothing is hidden
+    (False, 46, [], True),
+    (None, 46, [], True),        # the window cannot be read
+])
+def test_new_results_follow_the_content_window(monkeypatch, flag, ended_days_ago, membership, shown):
+    from services import entitlements as ent
+    from services import retention_policy
+
+    def enabled():
+        if flag is None:
+            raise RuntimeError("flags down")
+        return flag
+
+    ended = NOW - timedelta(days=ended_days_ago)
+    course = ent.AccessItem(
+        entitlement_id="e-1", product_id="p-1", course_id="c-w6", kind="online", source="enrollment_order",
+        status="expired", starts_at=ended - timedelta(days=90), expires_at=ended, review_mode=None,
+    )
+    monkeypatch.setattr(retention_policy, "enabled", enabled)
+    monkeypatch.setattr(retention_policy, "after_expiry_days", lambda: 45)
+    monkeypatch.setattr(ent, "list_access", lambda _uid: [course])
+    monkeypatch.setattr(ent, "fetch_membership_course_ids", lambda _uid: membership)
+    db = _DB(_results_tables(essays=[_essay("e1", NOW - timedelta(hours=1))]))
+    out = st.build_new_results(db, "u-1", NOW)
+    assert [r["key"] for r in out["new_results"]] == (["writing:e1"] if shown else [])
+    assert (out["new_results_cursor"] is not None) is shown
+
+
+def test_no_new_result_never_asks_for_the_content_window(monkeypatch):
+    from services import retention_policy
+
+    asked = []
+    monkeypatch.setattr(retention_policy, "content_window",
+                        lambda *a, **k: asked.append(a) or retention_policy.DEFAULT_WINDOW)
+    out = st.build_new_results(_DB(_results_tables()), "u-1", NOW)
+    assert out == {"new_results": [], "new_results_cursor": None}
+    assert asked == []
 
 
 def test_oldest_two_first_newest_drawn_first_and_cursor_is_newer_of_two():
