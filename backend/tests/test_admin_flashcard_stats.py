@@ -444,8 +444,8 @@ def test_keyset_pagination_2500_rows_across_3_pages(monkeypatch):
     }
     assert sum(point["reviews"] for point in out["stats"]["timeseries"]) == 2500
     assert out["stats"]["engagement"]["top_reviewed_words"] == [
-        {"headword": "mitigate", "review_count": 1500},
-        {"headword": "elucidate", "review_count": 1000},
+        {"headword": "mitigate", "headword_lookup_failed": False, "review_count": 1500},
+        {"headword": "elucidate", "headword_lookup_failed": False, "review_count": 1000},
     ]
 
 
@@ -490,6 +490,7 @@ def test_review_log_page_error_marks_partial_and_nulls_only_review_log_fields(mo
         "avg_reviews_per_user_last_7_days": None,
         "avg_dau_last_30_days": None,
         "top_reviewed_words": None,
+        "headword_lookup_failed": False,
     }
     assert out["stats"]["timeseries"] is None
 
@@ -532,7 +533,7 @@ def test_reviews_source_error_keeps_review_log_and_counts_intact(monkeypatch):
         "cards_mastered_30plus_days": None,
         "cards_with_lapses": None,
     }
-    assert out["stats"]["engagement"]["top_reviewed_words"] == [{"headword": "sustain", "review_count": 2}]
+    assert out["stats"]["engagement"]["top_reviewed_words"] == [{"headword": "sustain", "headword_lookup_failed": False, "review_count": 2}]
     assert sum(p["reviews"] for p in out["stats"]["timeseries"]) == 2
 
 
