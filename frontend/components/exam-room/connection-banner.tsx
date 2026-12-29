@@ -40,12 +40,17 @@ export function ConnectionBanner({ state, strings, savedUpTo, keepOpen = false, 
   const banner = connectionBanner(state, strings, savedUpTo);
   const ref = useRef<HTMLDivElement>(null);
   const shown = banner != null;
+  // Said once, the surface's own "back online" words stay until this strip goes: they must not
+  // turn into "saved" because the learner dismissed what was not kept.
+  const ownOnline = useRef<string | undefined>(undefined);
+  if (state.status !== 'back-online') ownOnline.current = undefined;
+  else if (copy?.online) ownOnline.current = copy.online;
   useLayoutEffect(() => { if (shown && ref.current) revealFocusedField(ref.current); }, [shown]);
   if (!banner) return null;
   return (
     <div ref={ref} className={styles.connection} data-connection-banner="">
       <Notice kind={banner.tone === 'warning' ? 'warning' : 'success'} lang={strings.lang === 'en' ? 'en' : 'vi'} live="status">
-        {(banner.tone === 'warning' ? copy?.offline : copy?.online) ?? banner.text}{keepOpen && banner.tone === 'warning' ? ` ${strings.shell.keepOpen}` : ''}
+        {(banner.tone === 'warning' ? copy?.offline : ownOnline.current) ?? banner.text}{keepOpen && banner.tone === 'warning' ? ` ${strings.shell.keepOpen}` : ''}
       </Notice>
     </div>
   );

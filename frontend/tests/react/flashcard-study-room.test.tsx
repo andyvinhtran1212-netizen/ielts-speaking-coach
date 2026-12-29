@@ -519,6 +519,27 @@ describe('flag on: the network comes back', () => {
     expect(strip()).not.toMatch(SAVED);
   });
 
+  it('skipping the refused card does not turn the strip into "saved"', async () => {
+    await open();
+    offline();
+    reviewResponse = lost;
+    turnAndRate();
+    await screen.findByText(NETWORK);
+    reviewResponse = answered(422, 'x');
+    await online();
+    fireEvent.click(await screen.findByRole('button', { name: 'Bỏ qua thẻ này' }));
+    await screen.findByText(/Thẻ 1 trên 1/);
+    expect(strip()).toBe('Đã kết nối lại.');
+    // The next strip starts over: this rating is saved, so it says so.
+    offline();
+    const answer = hold();
+    turnAndRate();
+    await waitFor(() => expect(reviews).toHaveLength(3));
+    await online();
+    await answer(accepted(CARD_B));
+    await waitFor(() => expect(strip()).toMatch(SAVED));
+  });
+
   it('an expired session keeps its own way back: one send for one event', async () => {
     await open();
     reviewResponse = () => new Response('{}', { status: 401 });
