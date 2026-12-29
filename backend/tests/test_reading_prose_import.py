@@ -422,3 +422,42 @@ def test_heading_opt_regex_accepts_both_period_and_space_formats():
     space = _HEADING_OPT_RE.match("> viii The role of insurance markets in drug pricing")
     assert period and period.group(1) == "viii"
     assert space and space.group(1) == "viii"
+
+
+# ── READING-PROSE-WORD-LIMIT-1 ────────────────────────────────────────
+
+@pytest.mark.parametrize("line,expected", [
+    ("> Choose **ONE WORD ONLY** from the passage for each answer.", "ONE WORD ONLY"),
+    ("> Choose ONE WORD AND/OR A NUMBER from the passage.", "ONE WORD AND/OR A NUMBER"),
+    ("> Write NO MORE THAN TWO WORDS from the passage.", "NO MORE THAN TWO WORDS"),
+    ("> Write no more than three words and / or a number.", "NO MORE THAN THREE WORDS AND/OR A NUMBER"),
+    ("> Choose ONE WORD OR A NUMBER from the passage.", "ONE WORD AND/OR A NUMBER"),
+    ("> Write NO MORE THAN TWO WORDS OR A NUMBER.", "NO MORE THAN TWO WORDS AND/OR A NUMBER"),
+    ("> Write NO MORE THAN THREE WORDS AND/OR NUMBERS.", "NO MORE THAN THREE WORDS AND/OR A NUMBER"),
+    ("> Answer the questions below.", None),
+])
+def test_the_stated_word_limit_reaches_every_question_of_its_group(line, expected):
+    """Without the limit the exam room prints its default, "NO MORE THAN TWO
+    WORDS", even when the paper says ONE WORD ONLY."""
+    test_md = (
+        "| Field | Value |\n| --- | --- |\n| Test ID | FAKE-LIMIT-1 |\n\n"
+        "## READING PASSAGE 1\n### Fake Passage\nInvented text.\n\n"
+        f"### Questions 1-2\n{line}\n\n**1**  Fake one ____\n**2**  Fake two ____\n\n"
+        "### Questions 3-3\n> Do the statements agree? TRUE, FALSE or NOT GIVEN. ONE WORD ONLY.\n\n**3**  Fake three\n"
+    )
+    sol_md = "\n".join([
+        "| 1 | Sentence Completion | alpha | 6.0 |",
+        "| 2 | Short-Answer Questions | beta | 6.0 |",
+        "| 3 | True/False/Not Given | TRUE | 6.0 |",
+    ])
+    parsed = build_parsed_reading_test_from_prose(test_md, sol_md)
+    questions = {q["q_num"]: q for p in parsed.passages for q in p["questions"]}
+    assert set(questions) == {1, 2, 3}
+    assert [questions[n].get("word_limit") for n in (1, 2, 3)] == [expected, expected, None]
+
+
+@_skip
+def test_the_sample_paper_keeps_its_three_word_limits(parsed):
+    plan = build_reading_test_payloads(parsed)
+    limits = {q["payload"].get("word_limit") for _, rows in plan["passage_questions"] for q in rows}
+    assert {"ONE WORD ONLY", "NO MORE THAN TWO WORDS", "NO MORE THAN TWO WORDS AND/OR A NUMBER"} <= limits

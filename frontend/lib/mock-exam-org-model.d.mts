@@ -24,6 +24,15 @@ export type OrgExam = {
   writingTask1PromptId: string | null;
   writingTask2PromptId: string | null;
   hasSpeakingPaper: boolean;
+  speakingPaper?: {
+    part1Ids: string[];
+    part2Id: string;
+    part3Id: string;
+    part1Titles: string[];
+    part2Title: string;
+    part3Title: string;
+  };
+  hasSittings?: boolean;
   readingMinutes: number;
   writingMinutes: number;
   allowEarlyAdvance: boolean;
@@ -39,6 +48,9 @@ export type SetupForm = {
   writingTask2PromptId: string;
   readingMinutes: string;
   writingMinutes: string;
+  speakingPart1Ids: string[];
+  speakingPart2Id: string;
+  speakingPart3Id: string;
   mode: ExamMode;
   startsAt: string;
   openFrom: string;
@@ -85,6 +97,7 @@ export function vnLocalToIso(value: string | null | undefined): string | null;
 export function toggleSkill(skills: Skill[], skill: Skill): Skill[];
 export function newExamCode(now?: number, random?: () => number): string;
 type ExamCreate = components['schemas']['ExamCreate'];
+export function validateSpeakingTopicSelection(form: SetupForm): Built<Record<string, unknown> | null>;
 export function buildCreateBody(form: SetupForm, code: string, step?: SetupStepId, listeningSeconds?: number | null): Built<Partial<ExamCreate> & Pick<ExamCreate, 'code' | 'title'>>;
 export function buildPatchBody(form: SetupForm, exam: OrgExam, step: SetupStepId | null, listeningSeconds?: number | null): Built<components['schemas']['ExamPatch']>;
 export const LISTENING_BUFFER_SECONDS: number;

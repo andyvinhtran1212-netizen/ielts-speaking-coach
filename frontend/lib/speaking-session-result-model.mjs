@@ -5,6 +5,8 @@
 // compatibility fallback for completed legacy rows whose aggregate columns were
 // never backfilled.
 
+import { formatVnDay } from './writing-assignment-deadline.mjs';
+
 const BAND_KEYS = Object.freeze(['fc', 'lr', 'gra', 'p']);
 
 const GRAMMAR_CATEGORY_LABELS = Object.freeze({
@@ -676,16 +678,29 @@ function inspectResponseContribution(response) {
   return { hasCrit, hasRowOverall, uncertain };
 }
 
+function isFollowupQuestion(question) {
+  return String(question?.question_type || '') === 'followup';
+}
+
 function partialGradingSummary(questions, responses, { isSealed, isCompleted, overall, isContentPurged = false }) {
   if (isSealed || !Array.isArray(questions) || questions.length === 0) return null;
-  const byQuestion = new Map(responses.map((response) => [String(response?.question_id || ''), response]));
+  const followupIds = new Set(
+    questions
+      .filter(isFollowupQuestion)
+      .map((question) => String(question?.id || ''))
+      .filter(Boolean),
+  );
+  const coreQuestions = questions.filter((question) => !isFollowupQuestion(question));
+  if (coreQuestions.length === 0) return null;
+  const coreResponses = responses.filter((response) => !followupIds.has(String(response?.question_id || '')));
+  const byQuestion = new Map(coreResponses.map((response) => [String(response?.question_id || ''), response]));
   const countedRows = [];
-  for (const question of questions) {
+  for (const question of coreQuestions) {
     const response = byQuestion.get(String(question?.id || '')) || null;
     if (isScoredGradedResponse(response, isContentPurged)) countedRows.push(response);
   }
   const graded = countedRows.length;
-  const total = questions.length;
+  const total = coreQuestions.length;
   if (graded <= 0 || graded >= total) return null;
 
   if (isContentPurged) {
@@ -696,7 +711,7 @@ function partialGradingSummary(questions, responses, { isSealed, isCompleted, ov
     };
   }
 
-  const inspected = responses.map((response) => ({
+  const inspected = coreResponses.map((response) => ({
     response,
     ...inspectResponseContribution(response),
   }));
@@ -783,20 +798,6 @@ const CRITERIA_SHORT_LABELS = Object.freeze([
   ['p', 'P'],
 ]);
 
-function formatDayMonth(raw) {
-  if (!raw) return '';
-  const date = new Date(String(raw));
-  if (Number.isNaN(date.getTime())) return '';
-  const parts = new Intl.DateTimeFormat('vi-VN', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    day: '2-digit',
-    month: '2-digit',
-  }).formatToParts(date);
-  const day = parts.find((part) => part.type === 'day')?.value;
-  const month = parts.find((part) => part.type === 'month')?.value;
-  return day && month ? `${day}/${month}` : '';
-}
-
 function compareBandPair(prevRaw, currRaw) {
   const prev = roundHalf(prevRaw);
   const curr = roundHalf(currRaw);
@@ -835,7 +836,7 @@ export function buildPreviousSameTopicComparison(session, currentBands, currentO
   return {
     sessionId: prevSessionId,
     href: `/result?session_id=${encodeURIComponent(prevSessionId)}`,
-    dateLabel: formatDayMonth(prev.completed_at || prev.started_at),
+    dateLabel: formatVnDay(prev.completed_at || prev.started_at),
     overall,
     criteria,
   };

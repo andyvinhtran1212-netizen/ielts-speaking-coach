@@ -115,3 +115,15 @@ Item COURSE-TAB-BOUNCE-1 (1029, D-1331). A class learner without an online cours
 > duyệt sửa spec 0063 FR-030, FR-032, FR-035: học viên lớp bấm thẻ "Các khoá và bài học" thì mở trang khoá, lớp chưa có khoá thì ghi rõ một câu, vào Lộ trình từ thanh dưới vẫn tới Bài được giao
 
 The coordinator session relayed it to the item sheet; this thread read the message back by its id from the project chat. `spec.md` before this change: sha256 `e378dfa113747c230e58043580d19eaec36676036cf8967513e93978d2cae332`; after: sha256 `4bfa92b4468dc03769f2be5b79a95f05b5daea9f281b34dfcd6ed103c5b8fc7c`. The approval covers spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.
+
+## Returned results also show without a course or with an order pending (APPROVED by Andy 2026-12-27 14:25 UTC)
+
+Item 1180 (D-1539). A learner without a course, or waiting for an order, can still get work returned, but Hôm nay did not draw the "Vừa có kết quả" block in those two states. Two requirements change, with the same words in Scenario 4, `ui-states.md` and `verification.md`:
+
+- FR-027 and FR-028: when work has just been returned, the "Vừa có kết quả" block (FR-025) also shows, below the "Bài được giao" block and above the invitation block (no course) or the order block (order pending). FR-025 and FR-026 do not change.
+
+**Approved.** Andy typed this himself in the project chat on 2026-12-27 at 14:25:33 UTC (21:25 Vietnam time). The line reads:
+
+> duyệt sửa spec 0063 FR-027 và FR-028: học viên chưa có khoá hoặc đang chờ đơn vẫn thấy khối "Vừa có kết quả" khi có bài vừa được trả, đứng dưới khối bài được giao và trên khối mời hoặc khối đơn
+
+The coordinator session relayed it to this thread, which read the message back by its id from the project chat. `spec.md` before this change: sha256 `4bfa92b4468dc03769f2be5b79a95f05b5daea9f281b34dfcd6ed103c5b8fc7c`; after: sha256 `9717bd72a93fb6d4dc09ce27c905c0f86c6f65b9fb665eba1d1cd97a09c3dba4`. The approval covers spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.

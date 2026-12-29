@@ -38,6 +38,7 @@ cron run (FR-011, PC-J102). The response does not wait for it or depend on it.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -339,7 +340,7 @@ async def revoke_sessions(user_id: str, *, ban: bool, engine: Any, auth_admin: A
     error: Optional[str] = None
     if ban:
         try:
-            set_auth_ban(auth_admin, user_id, banned=True)
+            await asyncio.to_thread(set_auth_ban, auth_admin, user_id, banned=True)
         except Exception as exc:
             logger.error("[staff_security] ban failed user=%s: %r", user_id, exc)
             error = REVOKE_BAN_FAILED
@@ -514,7 +515,7 @@ async def record_revocation(
         except Exception as exc:
             logger.error("[staff_security] audit transaction failed event=%s target=%s, "
                          "falling back to REST: %r", event, target_id, exc)
-    return row["id"] if _record_over_rest(db, row=row) else None
+    return row["id"] if await asyncio.to_thread(_record_over_rest, db, row=row) else None
 
 
 async def revoke_and_record(
