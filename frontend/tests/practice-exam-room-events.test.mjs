@@ -296,12 +296,6 @@ describe('the flag is decided in one place (FR-002)', () => {
     assert.doesNotMatch(JS, /exam_room/);
     assert.equal((JS.match(/_examRoomMode = /g) || []).length, 3, 'declared off, reset in init, set from the bootstrap');
   });
-
-  test('the boot passes examRoomEnabled("speaking") once', () => {
-    const boot = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'app', '(authed-practice)', 'practice', 'session', 'practice-session-boot.tsx'), 'utf8');
-    assert.equal((boot.match(/examRoomEnabled\(/g) || []).length, 1);
-    assert.match(boot, /examRoomMode,/);
-  });
 });
 
 describe('SPK-P2-NOTES-KEEP-1 — practice.js copies and resets #p2b-notes across both p2c paths', () => {

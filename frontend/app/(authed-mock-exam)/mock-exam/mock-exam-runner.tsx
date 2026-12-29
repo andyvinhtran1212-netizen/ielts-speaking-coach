@@ -99,6 +99,7 @@ export interface MockState {
     /** Slots the exam set; null or absent when the server does not say. */
     writingTasksSet?: ReadonlyArray<'task1' | 'task2'> | null;
     speakingTopicSet: Record<string, unknown>;
+    hasSpeaking?: boolean;
     writingMinutes: number;
     reviewSlaDays: number;
   };
@@ -110,6 +111,12 @@ export interface MockState {
   sectionDurationSeconds: number | null;
   /** EXAMMOCK-0071 FR-014: back-to-back state of a self-paced sitting, else null. */
   selfPaced?: MockSelfPaced | null;
+  /** Mục 847 (D-1075): active/expired Speaking Part 1 summary from server. */
+  speakingResume?: {
+    hasInProgress: boolean;
+    expiredRestart: boolean;
+    sessionId: string | null;
+  } | null;
 }
 
 export interface MockSelfPaced {
@@ -402,9 +409,13 @@ function SubmittedCard({ state, onSpeaking, openingSpeaking }: {
         </p>
         {speakingPending ? (
           <div className="me-submitted-extra">
-            <p className="me-muted">Complete the three-part <strong>Speaking</strong> section to finish the test.</p>
+            <p className="me-muted">
+              {state.speakingResume?.expiredRestart
+                ? 'Your previous Speaking attempt expired after 24 hours. Starting again will begin a new attempt.'
+                : <>Complete the three-part <strong>Speaking</strong> section to finish the test.</>}
+            </p>
             <button className="av-button av-button-primary" disabled={openingSpeaking} type="button" onClick={onSpeaking}>
-              {openingSpeaking ? 'Opening…' : 'Start Speaking →'}
+              {openingSpeaking ? 'Opening…' : (state.speakingResume?.hasInProgress ? 'Continue Speaking →' : 'Start Speaking →')}
             </button>
           </div>
         ) : <p className="me-muted me-submitted-extra">Your results are awaiting examiner review.</p>}
@@ -443,7 +454,9 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
   const [split, setSplit] = useState(() => {
     try {
       const saved = Number(localStorage.getItem('mock-writing-split'));
-      return Number.isFinite(saved) ? Math.max(25, Math.min(75, saved)) : 45;
+      if (saved > 0) return Math.max(25, Math.min(75, saved));
+      // Below 860px the question always sits above the answer, which needs the height.
+      return window.matchMedia('(max-width: 860px)').matches ? 25 : 45;
     } catch { return 45; }
   });
   const task1Ref = useRef(task1);

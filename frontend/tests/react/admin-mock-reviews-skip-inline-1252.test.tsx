@@ -3,7 +3,7 @@
 // sequential calls, 409 error retention, lost-response reconciliation,
 // double-click guard, focus retention, and no auto-finalize/auto-release.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/components/admin-access-gate', () => ({
   useAdminProfile: () => ({ id: 'admin-1', email: 'admin@example.test', role: 'admin' }),
@@ -12,6 +12,12 @@ vi.mock('@/components/admin-access-gate', () => ({
 import { AdminMockReviews } from '@/app/(authed-admin)/(mock-reviews)/admin/mock-reviews/admin-mock-reviews';
 
 const EXAM_ID = 'exam-1252';
+
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
 
 type PendingItem = { label: string; essay_id: string | null; can_skip: boolean };
 
