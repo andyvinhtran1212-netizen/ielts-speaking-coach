@@ -35,7 +35,7 @@ from typing import Any, Callable, Iterable, Optional
 
 from database import supabase_admin
 from services import test_data_visibility
-from services.class_membership_service import left_before_due
+from services.class_membership_service import left_before_due, parse_left_at
 from services.writing_self_practice import (
     apply_committed_essay_filter,
     filter_committed_essays,
@@ -55,12 +55,17 @@ _BAND_GROUP_COUNT = 3
 @dataclass
 class AssignmentHistory:
     """The deadline-passed class assignments of one learner, newest first."""
-    past_due: list[dict[str, Any]] = field(default_factory=list)  # {title, due_at, late, missing}
+    past_due: list[dict[str, Any]] = field(default_factory=list)  # {title, due_at, cohort_id, missing, late, left}
     # A lesson item (skill "course") with an empty ledger but some linked lesson
     # work: whether it was handed in, and when, is the ledger repair's call
     # (all sections, late work allowed), which a read cannot make. Such an item
     # is left out of past_due, and the learner's history is not decided.
     unconfirmed: bool = False
+    # Mục 1321 · D-1749: same as ``unconfirmed``, counting only classes the
+    # learner has not left after the deadline. ``compute()`` uses this flag so
+    # an undecided item in a left class never hides active late streaks, while
+    # summary cards keep reading ``unconfirmed``.
+    unconfirmed_active: bool = False
 
     @property
     def overdue(self) -> list[dict[str, Any]]:
@@ -383,12 +388,18 @@ def class_work(student_ids: Iterable[str], now: datetime,
     )
     out: dict[str, list[dict[str, Any]]] = {sid: [] for sid in ids}
     for sid, row in candidates:
-        if (
+        left_raw = (
+            left_map.get((sid, row["cohort_id"]))
+            if (not row["handed_in"] and row["cohort_id"])
+            else None
+        )
+        if left_raw is not None and left_before_due(left_raw, row["due_at"]):
+            continue
+        row["left"] = bool(
             not row["handed_in"]
             and row["cohort_id"]
-            and left_before_due(left_map.get((sid, row["cohort_id"])), row["due_at"])
-        ):
-            continue
+            and parse_left_at(left_raw) is not None
+        )
         out.setdefault(sid, []).append(row)
     return out
 
@@ -408,12 +419,15 @@ def assignment_history(student_ids: Iterable[str], now: datetime,
                 continue
             if row["unconfirmed"]:
                 out[sid].unconfirmed = True
+                if not row.get("left"):
+                    out[sid].unconfirmed_active = True
                 continue
             submitted = row["submitted_at"]
             out[sid].past_due.append({
                 "title": row["title"], "due_at": due, "cohort_id": row["cohort_id"],
                 "missing": not row["handed_in"],
                 "late": not row["handed_in"] or (submitted is not None and submitted > due),
+                "left": bool(row.get("left")),
             })
         out[sid].past_due.sort(key=lambda r: r["due_at"], reverse=True)
     return out
@@ -422,6 +436,8 @@ def assignment_history(student_ids: Iterable[str], now: datetime,
 def _late_streak(history: AssignmentHistory) -> int:
     streak = 0
     for row in history.past_due:
+        if row.get("missing") and row.get("left"):
+            continue
         if not row["late"]:
             break
         streak += 1
@@ -833,12 +849,12 @@ def compute(learners: Iterable[dict[str, Any]], thresholds: Optional[dict[str, O
         sid = p.get("student_id")
         uid = p.get("user_id")
         mine = history.get(str(sid), AssignmentHistory()) if sid else AssignmentHistory()
-        if mine.unconfirmed:
+        if mine.unconfirmed_active:
             undecided.add(p["key"])
             if "assignments" not in failed:
                 failed.append("assignments")
         # Undecided only for this learner: the others' streaks are still read.
-        if late_n is not None and sid and history_read and not mine.unconfirmed:
+        if late_n is not None and sid and history_read and not mine.unconfirmed_active:
             streak = _late_streak(mine)
             if streak >= late_n:
                 found["late_streak"] = f"trễ {streak} bài liên tiếp"
