@@ -410,6 +410,12 @@ _CONNECTION_ERRORS = (
 )
 
 
+# PostgREST answers a lost database connection with 503 but puts its own code,
+# not the HTTP status, in the body. PGRST003 (pool timeout) and 57014 (statement
+# timeout) stay out: timeouts are never retried.
+_UNAVAILABLE_DB_CODES = frozenset({"PGRST000", "PGRST001", "PGRST002", "57P01", "57P02", "57P03"})
+
+
 def _is_5xx_error(exc: BaseException) -> bool:
     if isinstance(exc, httpx.HTTPStatusError):
         return 500 <= exc.response.status_code < 600
@@ -417,8 +423,10 @@ def _is_5xx_error(exc: BaseException) -> bool:
         code = getattr(exc, "code", None)
         if isinstance(code, int):
             return 500 <= code < 600
-        if isinstance(code, str) and code.isdigit():
+        if isinstance(code, str) and len(code) == 3 and code.isdigit():
             return 500 <= int(code) < 600
+        # SQLSTATE class 08 = connection exception.
+        return isinstance(code, str) and (code in _UNAVAILABLE_DB_CODES or (len(code) == 5 and code.startswith("08")))
     return False
 
 

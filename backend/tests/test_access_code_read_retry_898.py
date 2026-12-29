@@ -226,6 +226,12 @@ def test_mixed_inactive_and_active_row_stays_active_on_codes_error(monkeypatch):
         _api_error("502"),
         _api_error(503),
         _http_status_error(504),
+        _api_error("PGRST000"),
+        _api_error("PGRST001"),
+        _api_error("PGRST002"),
+        _api_error("57P01"),
+        _api_error("08006"),
+        _api_error("08P01"),
     ],
 )
 def test_each_read_retries_once_independently_on_connection_or_5xx(monkeypatch, failing_op, exc):
@@ -249,6 +255,8 @@ def test_each_read_retries_once_independently_on_connection_or_5xx(monkeypatch, 
         httpx.PoolTimeout("pool timeout"),
         _api_error("400"),
         _api_error("57014"),
+        _api_error("PGRST003"),
+        _api_error("PGRST301"),
         _http_status_error(403),
     ],
 )
