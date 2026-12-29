@@ -1803,21 +1803,56 @@ def _product_archived() -> HTTPException:
     return _error(409, "product_archived", "Sản phẩm đã lưu trữ, không sửa được.")
 
 
-def _feature_in_use(learners: int, open_orders: int) -> HTTPException:
+def _feature_in_use(learners: int, open_orders: int, unused_codes: int = 0) -> HTTPException:
+    if unused_codes > 0:
+        return _error(
+            409, "feature_in_use",
+            f"Khoá đang có {learners} học viên, {open_orders} đơn đang mở và {unused_codes} mã kích hoạt chưa dùng: "
+            "chưa bỏ được kỹ năng, vì người đã mua, đã đặt hoặc đang cầm mã sẽ mất kỹ năng đó. Thêm kỹ năng thì được.",
+        )
     return _error(409, "feature_in_use",
                   f"Khoá đang có {learners} học viên và {open_orders} đơn đang mở: chưa bỏ được kỹ năng, "
                   "vì người đã mua hoặc đã đặt sẽ mất kỹ năng đó. Thêm kỹ năng thì được.")
 
 
+def _count_unused_access_codes(db_id: str) -> int:
+    """Count issued ``access_codes`` for ``db_id`` that are still unused, not
+    revoked/inactive, and not expired (1283). Errors raise 503."""
+    try:
+        rows = _paged(
+            lambda: supabase_admin.table("access_codes")
+            .select("id, is_used, is_revoked, is_active, expires_at")
+            .eq("product_id", db_id).order("id")
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[admin-commerce] unused code check failed: %s", exc.__class__.__name__)
+        raise _admin_unavailable() from exc
+    now = datetime.now(timezone.utc)
+    count = 0
+    for code_row in rows:
+        if code_row.get("is_used"):
+            continue
+        if code_row.get("is_revoked"):
+            continue
+        if code_row.get("is_active") is False:
+            continue
+        raw_exp = code_row.get("expires_at")
+        if raw_exp is not None:
+            exp = ent.parse_ts(raw_exp)
+            if exp is not None and exp <= now:
+                continue
+        count += 1
+    return count
+
+
 def _guard_feature_removal(product_id: str, row: dict) -> None:
-    """Item 355 (D-375): a learner's access reads ``features`` of the product
-    live (``entitlements.has_feature_entitlement``, the credit RPC's
-    ``v_skill = ANY (p.features)``) and a pending order gets them when it is
-    confirmed, so a skill cannot be taken off while the product has an active
-    learner (started or not) or an open order. Counted by ``_product_counts``,
-    the same rule as the list and the archive. Check-then-write, not atomic:
-    an order created between the count and the update still gets through
-    (admin-only route; a hard guard needs an RPC)."""
+    """Item 355 (D-375) + 1283 (D-1680): a learner's access reads ``features``
+    of the product live (``entitlements.has_feature_entitlement``, the credit
+    RPC's ``v_skill = ANY (p.features)``) and a pending order or unused
+    activation code gets them when confirmed/redeemed, so a skill cannot be
+    taken off while the product has an active learner (started or not), an open
+    order, or an unused, unrevoked, unexpired access code. Check-then-write,
+    not atomic."""
     if "features" not in row:
         return
     current = _product_or_404(product_id)
@@ -1830,12 +1865,55 @@ def _guard_feature_removal(product_id: str, row: dict) -> None:
     # (``_product_views``): the path's id may be spelled differently (case)
     # from the keys ``_product_counts`` builds from rows, and a missed key
     # would read as zero and let a sold skill go.
+    db_id = str(current["id"])
     view = _product_views([current])[0]
-    if view["open_orders"] or view["active_learners"]:
-        raise _feature_in_use(view["active_learners"], view["open_orders"])
+    unused_codes = _count_unused_access_codes(db_id)
+    if view["open_orders"] or view["active_learners"] or unused_codes:
+        raise _feature_in_use(view["active_learners"], view["open_orders"], unused_codes)
+
+
+_SLUG_LOCKED_MSG = (
+    "Khoá đã có đơn, mã, người học hoặc thư đã gửi nên không đổi được đường dẫn. "
+    "Link trong thư đã gửi sẽ hỏng."
+)
+
+
+def _guard_slug_change(product_id: str, row: dict) -> None:
+    """Mục 1276 PR 1 (D-1672): refuse changing ``slug`` once any order (even
+    cancelled/expired), entitlement, issued access code, or sent open-alert
+    email exists for the product — existing emails carry links keyed by slug."""
+    if "slug" not in row:
+        return
+    current = _product_or_404(product_id)
+    if current.get("archived_at"):
+        raise _product_archived()
+    if row["slug"] == current.get("slug"):
+        return
+    # Query by the id returned by the database (never the raw path string) so
+    # an uppercase UUID in the URL cannot miss rows.
+    db_id = str(current["id"])
+    checks = (
+        lambda: supabase_admin.table("enrollment_orders")
+            .select("id").eq("product_id", db_id).limit(1).execute(),
+        lambda: supabase_admin.table("entitlements")
+            .select("id").eq("product_id", db_id).limit(1).execute(),
+        lambda: supabase_admin.table("access_codes")
+            .select("id").eq("product_id", db_id).limit(1).execute(),
+        lambda: supabase_admin.table("course_open_alerts")
+            .select("id").eq("product_id", db_id).not_.is_("notified_at", "null").limit(1).execute(),
+    )
+    for read in checks:
+        try:
+            res = read()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[admin-commerce] slug lock check failed: %s", exc.__class__.__name__)
+            raise _admin_unavailable() from exc
+        if res.data:
+            raise _error(409, "product_locked", _SLUG_LOCKED_MSG)
 
 
 def update_product(product_id: str, row: dict) -> dict:
+    _guard_slug_change(product_id, row)
     _guard_feature_removal(product_id, row)
     if not row:
         if _product_or_404(product_id).get("archived_at"):
