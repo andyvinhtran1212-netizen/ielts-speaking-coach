@@ -16952,6 +16952,8 @@ export interface components {
             started_at?: string | null;
             /** Completed At */
             completed_at?: string | null;
+            /** Content Purged At */
+            content_purged_at?: string | null;
             /** Resume Expires At */
             resume_expires_at?: string | null;
             /** Resume Active */
@@ -17027,6 +17029,8 @@ export interface components {
             started_at?: string | null;
             /** Completed At */
             completed_at?: string | null;
+            /** Content Purged At */
+            content_purged_at?: string | null;
             /** Resume Expires At */
             resume_expires_at?: string | null;
             /** Resume Active */
@@ -17221,6 +17225,11 @@ export interface components {
             permissions: string[];
             /** Has Active Code */
             has_active_code: boolean;
+            /**
+             * Lookup Failed
+             * @default false
+             */
+            lookup_failed: boolean;
         };
         /** AdminUserCodeSummaryRowOut */
         AdminUserCodeSummaryRowOut: {
@@ -17879,8 +17888,10 @@ export interface components {
         };
         /**
          * AssignmentPatch
-         * @description Only `status` for now. Deadline/instruction edits would change what was
-         *     asked of students who have already answered, which needs its own thinking.
+         * @description Archive (close) or re-publish a give.
+         *
+         *     Mục 918 (D-1190): closing an active assignment that still accepts work
+         *     checks the shared opened-unsubmitted count from Mục 900 before archiving.
          */
         AssignmentPatch: {
             /**
@@ -17888,6 +17899,18 @@ export interface components {
              * @enum {string}
              */
             status: "published" | "archived";
+            /**
+             * Confirm Close
+             * @default false
+             */
+            confirm_close: boolean;
+            /** Confirmed Opened Unsubmitted */
+            confirmed_opened_unsubmitted?: number | null;
+            /**
+             * Confirmed Count Failed
+             * @default false
+             */
+            confirmed_count_failed: boolean;
         };
         /**
          * AssignmentUpdate
@@ -20612,6 +20635,8 @@ export interface components {
             confirmed_flips?: {
                 [key: string]: number;
             } | null;
+            /** Confirmed Opened Unsubmitted */
+            confirmed_opened_unsubmitted?: number | null;
         };
         /**
          * DuplicatesPreview
