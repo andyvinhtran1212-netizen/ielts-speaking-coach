@@ -337,17 +337,18 @@ def test_class_move_map_1285_and_export_tsv(monkeypatch: pytest.MonkeyPatch):
             ("rời sau hạn", DUE_PAST),
             ("không có hạn", None),
         ):
+            row_sealed = bool(sealed and due_dt and NOW > due_dt)
             st = aca._hand_in_status(
-                {"submitted_at": None}, {"user_id": UID}, due_dt, sealed, left_at=_iso(NOW),
+                {"submitted_at": None}, {"user_id": UID}, due_dt, row_sealed, left_at=_iso(NOW),
             )
             if move_type in (1, 3):
                 # Still active -> left_at is None
                 st = aca._hand_in_status(
-                    {"submitted_at": None}, {"user_id": UID}, due_dt, sealed, left_at=None,
+                    {"submitted_at": None}, {"user_id": UID}, due_dt, row_sealed, left_at=None,
                 )
-                exp = "missing" if sealed else "pending"
+                exp = "missing" if row_sealed else "pending"
             elif due_case == "rời sau hạn":
-                exp = "missing" if sealed else "pending"
+                exp = "missing" if row_sealed else "pending"
             else:
                 exp = "left"
             rec(
@@ -515,7 +516,7 @@ def test_class_move_map_1285_and_export_tsv(monkeypatch: pytest.MonkeyPatch):
                 bank_id, UID, allow_reaper_finalize=True, assignment_item_id=f"ic-{skill_label}",
             )
             rec(
-                skill_label, "đang làm", "(2)", "còn hạn (bài KHÔNG giờ)", "(b) Reaper chốt bài có giờ khi rời",
+                skill_label, "đã nộp", "(2)", "còn hạn (bài KHÔNG giờ)", "(b) Reaper chốt bài có giờ khi rời",
                 "chỉ áp dụng khi bài có giờ & đã hết giờ (None nếu không giờ)",
                 "None" if obs_reap is None else f"RETURNED id={obs_reap.get('id')} timed={obs_reap.get('timed_limit_minutes')}",
                 "ĐẠT" if obs_reap is None else "DÒNG XẤU",
