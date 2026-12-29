@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import secrets
 import string
 import weakref
@@ -423,6 +424,16 @@ def _l3_slug_preflight(test_id: str, slugs: list) -> tuple:
     ).data if slugs else []
     return owner_uuid, clashes or []
 
+def _existing_status_from_dup_warnings(slug: str, warnings: list[str]) -> str | None:
+    """Reuse the status reported by check_reading_passage_duplicates (zero extra DB reads)."""
+    pattern = re.compile(rf"^Slug '{re.escape(slug)}' đã có \(status=([^)]+)\), nhập sẽ ghi đè bài này\.$")
+    for warning in warnings:
+        match = pattern.match(warning)
+        if match:
+            return match.group(1)
+    return None
+
+
 def _reading_passage_dup_warnings(parsed) -> list[str]:
     from services.content_duplicate_check import READ_ERROR_WARNING, check_reading_passage_duplicates
 
@@ -526,6 +537,7 @@ async def import_reading_content(
         "action": None,
         "warnings": [],
     }
+    published_raw = parsed.raw_frontmatter.get("published")
     if dry_run or errors:
         # Audit 2026-07-17 — HEAD-check ảnh ngoài (Cloudinary URL dán tay)
         # CHỈ ở dry-run: link chết hiện thành warning trong preview, không
@@ -533,11 +545,17 @@ async def import_reading_content(
         if dry_run:
             if parsed.image_url:
                 result["warnings"].extend(await asyncio.to_thread(lambda: _check_image_url_reachable(parsed.image_url)))
-            result["warnings"].extend(await asyncio.to_thread(_reading_passage_dup_warnings, parsed))
+            dup_warnings = await asyncio.to_thread(_reading_passage_dup_warnings, parsed)
+            result["warnings"].extend(dup_warnings)
+            existing_status = _existing_status_from_dup_warnings(parsed.slug, dup_warnings)
+            if existing_status is not None:
+                if published_raw is None:
+                    result["parsed_data"]["published"] = (existing_status == "published")
+                elif published_raw is False and existing_status == "published":
+                    result["warnings"].append("Bài này đang mở cho học viên. Lưu tệp này sẽ ẩn bài.")
         return result
 
     # ── Commit: upsert by slug ──
-    payload = build_reading_passage_payload(parsed, parsed.slug)
     lock = _import_lock(f"slug:{parsed.slug}")
     await lock.acquire()
     try:
@@ -552,6 +570,7 @@ async def import_reading_content(
             _refuse_foreign_passage_slug(existing.data[0], parsed.slug, owner_test_id=None)
             if existing.data[0].get("status") == "archived":
                 raise HTTPException(409, "Mã này là bài đã cất. Hãy dùng mã khác.")
+            payload = build_reading_passage_payload(parsed, parsed.slug, existing=True)
             upd = (
                 await asyncio.to_thread(lambda: supabase_admin.table("reading_passages").update(payload)
                 .eq("slug", parsed.slug).is_("test_id", "null").execute())
@@ -562,14 +581,23 @@ async def import_reading_content(
                     409,
                     f"Slug '{clip_user_value(parsed.slug)}' vừa được dùng cho một đề. Đổi slug rồi nhập lại.",
                 )
-            passage_id = existing.data[0]["id"]
+            updated_row = upd.data[0]
+            if "status" in updated_row:
+                result["parsed_data"]["published"] = (updated_row["status"] == "published")
+            if published_raw is False and existing.data[0].get("status") == "published":
+                result["warnings"].append("Bài này đang mở cho học viên. Lưu tệp này sẽ ẩn bài.")
+            passage_id = updated_row.get("id", existing.data[0]["id"])
             result["action"] = "updated"
         else:
+            payload = build_reading_passage_payload(parsed, parsed.slug, existing=False)
             payload["created_by"] = admin["id"]
             r = await asyncio.to_thread(lambda: supabase_admin.table("reading_passages").insert(payload).execute())
             if not r.data:
                 raise HTTPException(500, "Không lưu được nội dung.")
-            passage_id = r.data[0]["id"]
+            created_row = r.data[0]
+            if "status" in created_row:
+                result["parsed_data"]["published"] = (created_row["status"] == "published")
+            passage_id = created_row["id"]
             result["action"] = "created"
         result["committed_id"] = passage_id
 

@@ -1108,13 +1108,17 @@ def build_reading_question_payloads(questions: list, passage_id: str) -> list[di
     return rows
 
 
-def build_reading_passage_payload(p: ParsedReadingPassage, slug: str) -> dict:
+def build_reading_passage_payload(p: ParsedReadingPassage, slug: str, *, existing: bool = False) -> dict:
     """Map a validated passage to a reading_passages row payload. library is
     DERIVED from content_type (Sprint 20.3 generalisation): L1 → 'l1_vocab',
     L2 → 'l2_skill'. The `published` bool maps to the status enum. skill_focus
     is persisted for L2 (the schema CHECK in mig 086 allows it for L1/L3 too
     but the column is L2-meaningful). `created_by` is stamped by the router on
-    INSERT only."""
+    INSERT only.
+
+    When updating an existing slug (1315 PR 2, D-1742), omitting or leaving
+    `published` blank drops `status` from the UPDATE payload so the live status
+    is preserved; explicit `false` still writes `'draft'`."""
     payload = {
         "library":           p.library,
         "slug":              slug,
@@ -1131,8 +1135,9 @@ def build_reading_passage_payload(p: ParsedReadingPassage, slug: str) -> dict:
         "skill_focus":       p.skill_focus,
         "word_count":        p.word_count,
         "estimated_minutes": p.estimated_minutes,
-        "status":            "published" if p.published else "draft",
     }
+    if not existing or p.raw_frontmatter.get("published") is not None:
+        payload["status"] = "published" if p.published else "draft"
     # Full Vietnamese translation + grammar_focus live in the metadata JSONB (no
     # schema change — reading_passages.metadata is the catch-all, Pattern #15).
     # Built as ONE dict so a passage carrying BOTH doesn't clobber the other;
