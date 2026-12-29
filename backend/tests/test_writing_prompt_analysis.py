@@ -481,3 +481,54 @@ def test_extraction_saves_13_24_and_30_features(n):
         assert any(f"{n} ý chính, chỉ giữ 24 ý đầu" in w for w in warnings)
     else:
         assert warnings == []
+
+
+def test_extraction_warnings_handles_trailing_comma_json_and_saves_limits():
+    from services.gemini_writing_grader import GeminiWritingGrader
+
+    features = ", ".join(f'"change {i}"' for i in range(30))
+    data_points = ", ".join(f'{{"label": "l{i}", "value": "1"}}' for i in range(45))
+    raw_text = (
+        '{"chart_type": "table", "overview": "ok", '
+        f'"key_features": [{features},], '
+        f'"notable_data": [{data_points},],}}'
+    )
+    cleaned = GeminiWritingGrader._strip_trailing_json_commas(raw_text)
+    got = ExtractedPromptImageAnalysis(**json.loads(cleaned))
+    assert len(got.key_features) == 24
+    assert len(got.notable_data) == 40
+
+    warnings = wpa._extraction_warnings(raw_text)
+    joined = " ".join(warnings)
+    assert "30 ý chính, chỉ giữ 24 ý đầu" in joined
+    assert "45 số liệu, chỉ giữ 40 số liệu đầu" in joined
+    assert joined.count("So lại với hình trước khi duyệt.") == 1
+    assert joined.endswith("So lại với hình trước khi duyệt.")
+
+
+def test_extraction_warnings_cover_text_caps_and_stay_under_500_chars():
+    raw = {
+        "chart_type": "line",
+        "overview": "o" * 2001,
+        "axes_or_categories": "a" * 1501,
+        "grading_note": "g" * 1001,
+        "key_features": [""] + ["f" * 501] + [f"f{i}" for i in range(28)],
+        "notable_data": [{"label": "blank", "value": None}]
+        + [{"label": "l" * 201, "value": "1", "unit": "u" * 41}]
+        + [{"label": f"l{i}", "value": 1} for i in range(44)],
+    }
+    warnings = wpa._extraction_warnings(json.dumps(raw))
+    joined = " ".join(warnings)
+    assert "Đã rút gọn tổng quan (2000 ký tự)." in joined
+    assert "Đã rút gọn trục/nhóm (1500 ký tự)." in joined
+    assert "Đã rút gọn ghi chú chấm (1000 ký tự)." in joined
+    assert "29 ý chính, chỉ giữ 24 ý đầu." in joined
+    assert "Đã bỏ 1 dòng ý chính trống." in joined
+    assert "Đã rút gọn 1 ý chính quá dài (500 ký tự)." in joined
+    assert "45 số liệu, chỉ giữ 40 số liệu đầu." in joined
+    assert "Đã bỏ 1 dòng số liệu thiếu nhãn hoặc giá trị." in joined
+    assert "Đã rút gọn đơn vị dài ở 1 dòng số liệu." in joined
+    assert "Đã rút gọn nhãn hoặc giá trị quá dài ở 1 dòng số liệu." in joined
+    assert joined.count("So lại với hình trước khi duyệt.") == 1
+    assert joined.endswith("So lại với hình trước khi duyệt.")
+    assert len(joined) <= 500

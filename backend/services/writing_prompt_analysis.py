@@ -31,13 +31,17 @@ from models.writing_feedback import (
     PromptImageAnalysis,
     _coerce_to_text,
 )
-from services.gemini_writing_grader import get_grader
+from services.gemini_writing_grader import GeminiWritingGrader, get_grader
 from services.writing_prompt_image import detect_format
 
 
 logger = logging.getLogger(__name__)
 
 _FETCH_TIMEOUT_S = 20.0
+_MAX_OVERVIEW_CHARS = 2000
+_MAX_AXES_CHARS = 1500
+_MAX_GRADING_NOTE_CHARS = 1000
+_WARNING_FOOTER = "So lại với hình trước khi duyệt."
 STUCK_PENDING_TIMEOUT_SECONDS = 15 * 60
 STUCK_PENDING_ERROR_MESSAGE = (
     "Máy chủ khởi động lại khi đang phân tích. Bấm phân tích lại."
@@ -158,11 +162,28 @@ def _extraction_warnings(raw_text: str) -> list[str]:
     try:
         data, _ = json.JSONDecoder(strict=False).raw_decode(raw_text, first)
     except (json.JSONDecodeError, ValueError):
-        return []
+        json_slice = raw_text[first:]
+        cleaned = GeminiWritingGrader._strip_trailing_json_commas(json_slice)
+        if cleaned == json_slice:
+            return []
+        try:
+            data, _ = json.JSONDecoder(strict=False).raw_decode(cleaned, 0)
+        except (json.JSONDecodeError, ValueError):
+            return []
     if not isinstance(data, dict):
         return []
 
     warnings: list[str] = []
+    overview = _coerce_to_text(data.get("overview"), _MAX_OVERVIEW_CHARS + 1)
+    if overview and len(overview) > _MAX_OVERVIEW_CHARS:
+        warnings.append(f"Đã rút gọn tổng quan ({_MAX_OVERVIEW_CHARS} ký tự).")
+    axes = _coerce_to_text(data.get("axes_or_categories"), _MAX_AXES_CHARS + 1)
+    if axes and len(axes) > _MAX_AXES_CHARS:
+        warnings.append(f"Đã rút gọn trục/nhóm ({_MAX_AXES_CHARS} ký tự).")
+    grading_note = _coerce_to_text(data.get("grading_note"), _MAX_GRADING_NOTE_CHARS + 1)
+    if grading_note and len(grading_note) > _MAX_GRADING_NOTE_CHARS:
+        warnings.append(f"Đã rút gọn ghi chú chấm ({_MAX_GRADING_NOTE_CHARS} ký tự).")
+
     raw_features = data.get("key_features")
     if isinstance(raw_features, list):
         non_empty = [
@@ -172,19 +193,15 @@ def _extraction_warnings(raw_text: str) -> list[str]:
         kept_candidates = [x for x in non_empty if x]
         if len(kept_candidates) > MAX_KEY_FEATURES:
             warnings.append(
-                f"AI đọc được {len(kept_candidates)} ý chính, chỉ giữ {MAX_KEY_FEATURES} ý đầu. "
-                "So lại với hình trước khi duyệt."
+                f"AI đọc được {len(kept_candidates)} ý chính, chỉ giữ {MAX_KEY_FEATURES} ý đầu."
             )
         dropped_empty = len(raw_features) - len(kept_candidates)
         if dropped_empty > 0:
-            warnings.append(
-                f"Đã bỏ {dropped_empty} dòng ý chính trống. So lại với hình trước khi duyệt."
-            )
+            warnings.append(f"Đã bỏ {dropped_empty} dòng ý chính trống.")
         long_features = sum(1 for x in kept_candidates[:MAX_KEY_FEATURES] if len(x) > MAX_FEATURE_CHARS)
         if long_features > 0:
             warnings.append(
-                f"Đã rút gọn {long_features} ý chính quá dài ({MAX_FEATURE_CHARS} ký tự). "
-                "So lại với hình trước khi duyệt."
+                f"Đã rút gọn {long_features} ý chính quá dài ({MAX_FEATURE_CHARS} ký tự)."
             )
 
     raw_data = data.get("notable_data")
@@ -204,21 +221,18 @@ def _extraction_warnings(raw_text: str) -> list[str]:
             valid_rows.append((label, value, unit))
         if len(valid_rows) > MAX_NOTABLE_DATA:
             warnings.append(
-                f"AI đọc được {len(valid_rows)} số liệu, chỉ giữ {MAX_NOTABLE_DATA} số liệu đầu. "
-                "So lại với hình trước khi duyệt."
+                f"AI đọc được {len(valid_rows)} số liệu, chỉ giữ {MAX_NOTABLE_DATA} số liệu đầu."
             )
         if dropped_rows > 0:
             warnings.append(
-                f"Đã bỏ {dropped_rows} dòng số liệu thiếu nhãn hoặc giá trị. "
-                "So lại với hình trước khi duyệt."
+                f"Đã bỏ {dropped_rows} dòng số liệu thiếu nhãn hoặc giá trị."
             )
         truncated_units = sum(
             1 for _l, _v, u in valid_rows[:MAX_NOTABLE_DATA] if len(u) > MAX_DATA_UNIT_CHARS
         )
         if truncated_units > 0:
             warnings.append(
-                f"Đã rút gọn đơn vị dài ở {truncated_units} dòng số liệu. "
-                "So lại với hình trước khi duyệt."
+                f"Đã rút gọn đơn vị dài ở {truncated_units} dòng số liệu."
             )
         truncated_lv = sum(
             1
@@ -227,9 +241,10 @@ def _extraction_warnings(raw_text: str) -> list[str]:
         )
         if truncated_lv > 0:
             warnings.append(
-                f"Đã rút gọn nhãn hoặc giá trị quá dài ở {truncated_lv} dòng số liệu. "
-                "So lại với hình trước khi duyệt."
+                f"Đã rút gọn nhãn hoặc giá trị quá dài ở {truncated_lv} dòng số liệu."
             )
+    if warnings:
+        warnings.append(_WARNING_FOOTER)
     return warnings
 
 
