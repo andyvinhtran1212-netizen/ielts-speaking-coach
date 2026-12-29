@@ -36,6 +36,7 @@ from services.class_assignment_service import (
     validate_class_item_for_test,
 )
 from services import cambridge_access_gate
+from services import content_read_monitor
 from services import test_data_visibility
 from services.supabase_paging import fetch_all
 from services.active_player_lifecycle import (
@@ -1549,7 +1550,7 @@ async def get_published_listening_test(
     returned without another audio URL.
     """
     _user = await _require_auth(authorization)
-    return await asyncio.to_thread(
+    payload = await asyncio.to_thread(
         _get_published_listening_test_sync,
         str(test_id),
         _user,
@@ -1557,3 +1558,5 @@ async def get_published_listening_test(
         attempt_id,
         sitting_id,
     )
+    content_read_monitor.note_open(_user["id"], "listening_test", str(test_id))
+    return payload
