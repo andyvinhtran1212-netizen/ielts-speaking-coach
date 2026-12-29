@@ -1949,6 +1949,18 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
     attempt = _fetch_attempt_owned(attempt_id, user, x_reading_anon)
     bind_owned_attempt(attempt)
     if attempt.get("status") == "submitted":
+        # Mục 1156 / D-1513: best-effort backfill of missing/incomplete
+        # mock_item_attempts rows on re-submit; never alters response/status.
+        try:
+            from services import mock_correction_service as _mcs
+
+            _mcs.repair_item_observations("reading", attempt)
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "[reading-submit] observation repair failed attempt=%s",
+                attempt_id,
+                exc_info=True,
+            )
         # A mock parent retries this exact request when the first response is
         # lost. The grading write already committed, so returning the same
         # sealed acknowledgement is the only safe reconciliation: a 422 leaves
