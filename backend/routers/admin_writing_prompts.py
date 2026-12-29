@@ -109,6 +109,7 @@ class PromptUpdate(BaseModel):
     difficulty:             Optional[str]       = Field(None, pattern=_DIFFICULTY_PATTERN)
     tags:                   Optional[list[str]] = Field(None, max_length=20)
     is_active:              Optional[bool]      = None
+    confirm_in_progress:    Optional[bool]      = None
     prompt_image_url:       Optional[str]       = Field(None, max_length=2048)
     prompt_image_public_id: Optional[str]       = Field(None, max_length=300)
     exam_only:              Optional[bool]      = Field(
@@ -461,6 +462,7 @@ def _update_prompt_sync(
     # other fields reject null rather than silently pretending no change was
     # requested.
     patch = body.model_dump(exclude_unset=True)
+    confirm_in_progress = bool(patch.pop("confirm_in_progress", False))
     if not patch:
         raise HTTPException(400, "No fields to update")
     if "prompt_image_url" in patch:
@@ -488,11 +490,13 @@ def _update_prompt_sync(
     image_contract_touched = bool({
         "task_type", "prompt_image_url", "prompt_image_public_id",
     } & patch.keys())
-    if image_contract_touched:
+    content_touched = bool(image_contract_touched or "prompt_text" in patch)
+    current = None
+    if content_touched:
         existing = (
             supabase_admin.table("writing_prompts")
             .select(
-                "id, task_type, prompt_image_url, prompt_image_public_id, "
+                "id, task_type, prompt_text, prompt_image_url, prompt_image_public_id, "
                 "prompt_image_analysis_public_id"
             )
             .eq("id", str(prompt_id))
@@ -502,6 +506,15 @@ def _update_prompt_sync(
         if not existing.data:
             raise HTTPException(404, "Prompt not found")
         current = existing.data[0]
+        from services.writing_prompt_guard import check_prompt_edit_in_use
+        check_prompt_edit_in_use(
+            supabase_admin,
+            str(prompt_id),
+            current,
+            patch,
+            confirm_in_progress=confirm_in_progress,
+        )
+    if image_contract_touched:
         old_public_id = current.get("prompt_image_public_id")
         next_task_type = patch.get("task_type", current.get("task_type"))
         next_image_url = patch.get("prompt_image_url", current.get("prompt_image_url"))
