@@ -17,6 +17,7 @@ import pytest
 from fastapi import HTTPException
 
 from services import listening_fulltest_import as imp
+from services.listening_test_grader import answer_matches
 from routers import listening as listening_module
 
 _PACK = (pathlib.Path(__file__).parent.parent.parent
@@ -250,6 +251,43 @@ def test_answer_variants_split():
     assert imp.split_answer_variants("12 / twelve") == ("12", ["twelve"])
     assert imp.split_answer_variants("(the) police") == ("police", ["the police"])
     assert imp.split_answer_variants("Brighton") == ("Brighton", [])
+
+
+@pytest.mark.parametrize("key, shown, right, wrong", [
+    ("(the) 24(th) (of) March", "24 March",
+     ["24 March", "24th March", "24th of March", "the 24th March", "the 24th of March"], ["13th of", "24", "of March"]),
+    ("(a) (big) dog", "dog", ["dog", "a dog", "big dog", "a big dog"], ["a", "big"]),
+    ("(car) park(s)", "park", ["park", "car park", "parks", "car parks"], ["car"]),
+])
+def test_each_optional_word_stands_or_falls_alone(key, shown, right, wrong):
+    """Two optional words used to import as all-or-nothing, so "24th of March" was graded wrong."""
+    for canonical, alternatives in (
+        imp.split_answer_variants(key), imp.parse_keep_change_answer(f"CHANGE: {key}", 1)[1:],
+    ):
+        assert canonical == shown
+        assert not [form for form in alternatives if "(" in form or form != " ".join(form.split())]
+        assert len(alternatives) == len(set(alternatives))
+        assert [u for u in right if not answer_matches(u, canonical, alternatives)] == []
+        assert [u for u in wrong if answer_matches(u, canonical, alternatives)] == []
+
+
+def test_all_parenthesized_answer_keeps_full_phrase_only():
+    canonical, alternatives = imp.split_answer_variants("(police) (station)")
+    assert (canonical, alternatives) == ("police station", [])
+    assert answer_matches("police station", canonical, alternatives)
+    assert not answer_matches("police", canonical, alternatives)
+    assert not answer_matches("station", canonical, alternatives)
+
+
+def test_slash_combined_with_multiple_optional_groups():
+    canonical, alternatives = imp.split_answer_variants("(the) (big) house / (a) home")
+    assert canonical == "house"
+    expected_right = ["house", "the house", "big house", "the big house", "home", "a home"]
+    expected_wrong = ["the", "big", "a", "the big", "a house"]
+    assert set([canonical, *alternatives]) == set(expected_right)
+    assert len(alternatives) == len(set(alternatives))
+    assert [u for u in expected_right if not answer_matches(u, canonical, alternatives)] == []
+    assert [u for u in expected_wrong if answer_matches(u, canonical, alternatives)] == []
 
 
 def test_build_section_persistence_shapes():
