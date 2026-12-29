@@ -119,9 +119,9 @@ describe('/admin/writing/grade — state + persistence contract', () => {
     assert.match(BEHAVIOR, /<ErrorState message=\{view\.message\} returnHref=\{returnHref\}/);
     assert.ok(BEHAVIOR.indexOf('const navigation') < BEHAVIOR.indexOf("view.phase === 'error'"));
     assert.match(BEHAVIOR, /instructor-context-warning/);
-    assert.match(BEHAVIOR, /Không tải được trạng thái instructor/);
-    assert.match(BEHAVIOR, /Lỗi deliver: \$\{messageOf\(caught\)\}/);
-    assert.match(BEHAVIOR, /Lỗi release: \$\{messageOf\(caught\)\}/);
+    assert.match(BEHAVIOR, /Không tải được trạng thái giáo viên/);
+    assert.match(BEHAVIOR, /Lỗi trả bài: \$\{messageOf\(caught\)\}/);
+    assert.match(BEHAVIOR, /Lỗi trả lại hàng đợi: \$\{messageOf\(caught\)\}/);
     assert.match(BEHAVIOR, /Lỗi lưu note: \$\{messageOf\(caught\)\}/);
     assert.match(LEGACY, /panel\.classList\.remove\('hidden', 'locked', 'delivered'\)/);
   });
