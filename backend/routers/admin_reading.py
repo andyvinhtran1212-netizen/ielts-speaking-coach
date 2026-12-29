@@ -571,11 +571,43 @@ async def import_reading_content(
             if existing.data[0].get("status") == "archived":
                 raise HTTPException(409, "Mã này là bài đã cất. Hãy dùng mã khác.")
             payload = build_reading_passage_payload(parsed, parsed.slug, existing=True)
-            upd = (
-                await asyncio.to_thread(lambda: supabase_admin.table("reading_passages").update(payload)
-                .eq("slug", parsed.slug).is_("test_id", "null").execute())
-            )
+            file_has_metadata = "metadata" in payload
+            expected_updated_at = None
+            has_updated_at_token = False
+            if file_has_metadata:
+                meta_res = (
+                    await asyncio.to_thread(lambda: supabase_admin.table("reading_passages")
+                    .select("id, metadata, updated_at")
+                    .eq("id", existing.data[0]["id"])
+                    .is_("test_id", "null")
+                    .limit(1)
+                    .execute())
+                )
+                if not meta_res.data:
+                    raise HTTPException(409, "Bài này vừa được sửa ở nơi khác. Xem trước lại rồi lưu.")
+                current_row = meta_res.data[0]
+                current_meta = current_row.get("metadata")
+                merged_meta = dict(current_meta) if isinstance(current_meta, dict) else {}
+                merged_meta.update(payload["metadata"])
+                payload["metadata"] = merged_meta
+                expected_updated_at = current_row.get("updated_at")
+                has_updated_at_token = True
+
+            def _run_passage_update():
+                q = (
+                    supabase_admin.table("reading_passages")
+                    .update(payload)
+                    .eq("slug", parsed.slug)
+                    .is_("test_id", "null")
+                )
+                if has_updated_at_token:
+                    q = q.eq("updated_at", expected_updated_at) if expected_updated_at is not None else q.is_("updated_at", "null")
+                return q.execute()
+
+            upd = await asyncio.to_thread(_run_passage_update)
             if not upd.data:
+                if has_updated_at_token:
+                    raise HTTPException(409, "Bài này vừa được sửa ở nơi khác. Xem trước lại rồi lưu.")
                 # HOLD #2702: passage vừa bị gắn vào một đề giữa lúc đọc và ghi.
                 raise HTTPException(
                     409,
