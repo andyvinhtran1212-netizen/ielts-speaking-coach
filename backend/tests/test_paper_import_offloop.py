@@ -78,7 +78,8 @@ def test_two_imports_of_one_paper_do_not_mix(monkeypatch):
 
     async def both():
         return await asyncio.gather(*(admin_reading._commit_l3_parsed(
-            SimpleNamespace(test_id="P1", version=v, as_preview=lambda: {}), False, {"id": "a1"})
+            SimpleNamespace(test_id="P1", version=v, as_preview=lambda: {}), False, {"id": "a1"},
+            audience="exam_only")
             for v in ("A", "B")))
     assert [r["action"] for r in asyncio.run(both())] == ["updated", "updated"]
     assert [q["prompt"] for q in db.rows["reading_questions"]] == [db.rows["reading_passages"][0]["title"]]
