@@ -117,7 +117,7 @@ def _scenario(finished_count: int):
         sittings.append({
             "sitting_id": f"sit-done-{i}",
             "mock_exam_id": eid,
-            "status": "submitted" if i % 2 == 0 else "released",
+            "status": "under_review" if i % 2 == 0 else "released",
             "title": f"Đề đã thi {i}",
         })
         if i > 0:

@@ -151,7 +151,7 @@ describe('MOCK-RESULT-NEXT-1', () => {
     const primary = await screen.findByRole('link', { name: 'Luyện Listening →' });
     expect(primary.getAttribute('href')).toBe('/listening');
     expect(primary.closest('[data-exit]')?.getAttribute('data-exit')).toBe('next');
-    expect(screen.getByText('Listening 5.5 là kỹ năng thấp nhất lần này')).toBeTruthy();
+    expect(screen.getByText('Listening 5.5 là một trong các kỹ năng thấp nhất lần này')).toBeTruthy();
 
     const secondary = screen.getByRole('link', { name: 'Danh sách thi thử' });
     expect(secondary.getAttribute('href')).toBe('/tests');
@@ -181,6 +181,46 @@ describe('MOCK-RESULT-NEXT-1', () => {
     expect(screen.queryByRole('link', { name: 'Bài tiếp' })).toBeNull();
     expect(screen.queryByTestId('mock-prior-comparison')).toBeNull();
     expect(screen.queryByText(/kỹ năng thấp nhất/i)).toBeNull();
+  });
+
+  // D-743: a tie is never told as a single lowest skill; the practice link stays.
+  const four = ['listening', 'reading', 'writing', 'speaking'];
+  it.each([
+    ['three share the lowest', { listening: 6.5, reading: 6, writing: 6, speaking: 6 }, four, 'Reading', '6.0', 'one of'],
+    ['two share the lowest', { listening: 7, reading: 6.5, writing: 5.5, speaking: 5.5 }, four, 'Writing', '5.5', 'one of'],
+    ['a single lowest', { listening: 5.5, reading: 6, writing: 6.5, speaking: 7 }, four, 'Listening', '5.5', 'single'],
+    ['all four equal', { listening: 6, reading: 6, writing: 6, speaking: 6 }, four, 'Listening', '6.0', 'none'],
+    ['two equal, two without a band', { reading: 6, writing: 6, speaking: null }, four, 'Reading', '6.0', 'none'],
+    ['the assigned ones equal, a lower one not assigned', { listening: 4.5, reading: 6, writing: 6 }, ['reading', 'writing'], 'Reading', '6.0', 'none'],
+  ])('%s: both sheets', async (_name, bands, assigned, label, band, kind) => {
+    resultPayload = {
+      is_assigned: true, assigned_skills: assigned, final_bands: bands,
+      overall_min_skills: 4, banded_skill_count: 4, released_at: '2026-12-10T09:00:00Z',
+    };
+    const link = `Luyện ${label} →`;
+
+    learnerV2State = 'off';
+    render(<MockResultBehavior />);
+    const line = await screen.findByTestId('mock-weakest-skill');
+    expect(line.textContent).toBe({
+      single: `Kỹ năng thấp nhất: ${label} (${band}) · ${link}`,
+      'one of': `Một trong các kỹ năng thấp nhất: ${label} (${band}) · ${link}`,
+      none: link,
+    }[kind]);
+    expect(screen.getByRole('link', { name: link })).toBeTruthy();
+    cleanup();
+
+    learnerV2State = 'on';
+    render(<MockResultBehavior />);
+    const exit = (await screen.findByRole('link', { name: link })).closest('[data-exit]') as HTMLElement;
+    expect(exit.getAttribute('data-exit')).toBe('next');
+    const detail = {
+      single: `${label} ${band} là kỹ năng thấp nhất lần này`,
+      'one of': `${label} ${band} là một trong các kỹ năng thấp nhất lần này`,
+      none: null,
+    }[kind];
+    if (detail) expect(exit.textContent).toContain(detail);
+    else expect(document.body.textContent).not.toMatch(/thấp nhất/);
   });
 
   it('v2 without any band offers the exam list alone, as a secondary exit (RESULTSHEET-0065 FR-050)', async () => {

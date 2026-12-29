@@ -2,7 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { getAdminUsers } from '@/lib/admin-users-api';
+import { getAdminAccessCodes, getAdminUsers } from '@/lib/admin-users-api';
+import {
+  clearPendingIssuance,
+  isDefiniteClientError,
+  issuanceFingerprint,
+  newClientRequestId,
+  readPendingIssuance,
+  savePendingIssuance,
+} from '@/lib/admin-code-replay';
 import { formatLateJoinerAssignBanner } from '@/lib/admin-class-detail-model.mjs';
 import { normalizeUsersPayload, selectUsers, validateCodeDraft, vnEndOfDayIso } from '@/lib/admin-users-model.mjs';
 import { patchBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
@@ -35,8 +43,9 @@ import {
 
 type GenerateAndAssignResponse = {
   code?: string;
+  replayed?: boolean;
   cohort_joined?: boolean;
-  cohort_join_reason?: 'no_student_profile' | 'student_archived' | 'cohort_archived' | 'join_failed' | null;
+  cohort_join_reason?: 'no_student_profile' | 'student_archived' | 'cohort_archived' | 'left_cohort' | 'join_failed' | null;
   backfilled?: number;
   backfill_failed?: boolean;
   backfill_partial?: boolean;
@@ -47,10 +56,14 @@ function generateAssignBanner(
   reloaded: boolean,
 ): Banner {
   const code = response?.code || '';
+  const replayed = response?.replayed === true;
   const reloadSuffix = reloaded ? '' : ' (chưa tải lại được dữ liệu chuẩn.)';
   if (response?.cohort_joined === true) {
+    const baseText = replayed
+      ? `Mã ${code} đã được cấp từ lần gửi trước (không tạo thêm mã mới), đã ở trong lớp.`
+      : `Đã tạo và gán mã ${code}, đã thêm vào lớp.`;
     const outcome = formatLateJoinerAssignBanner(
-      `Đã tạo và gán mã ${code}, đã thêm vào lớp.`,
+      baseText,
       response,
     ) as { kind: 'success' | 'warning'; text: string };
     // admin-user-ui StatusBanner supports 'success' | 'error' (role='alert' for non-success).
@@ -59,17 +72,27 @@ function generateAssignBanner(
       : { kind: 'error', text: `${outcome.text}${reloadSuffix}` };
   }
   if (response?.cohort_joined === false) {
+    const prefix = replayed
+      ? `Mã ${code} đã được cấp từ lần gửi trước (không tạo thêm mã mới)`
+      : `Đã tạo và gán mã ${code}`;
     const reasonText = response.cohort_join_reason === 'no_student_profile'
-      ? `Đã tạo và gán mã ${code}, nhưng chưa thêm vào lớp vì tài khoản này chưa có hồ sơ học viên. Hãy tạo hồ sơ rồi thêm vào lớp ở trang lớp.`
+      ? `${prefix}, nhưng chưa thêm vào lớp vì tài khoản này chưa có hồ sơ học viên. Hãy tạo hồ sơ rồi thêm vào lớp ở trang lớp.`
       : response.cohort_join_reason === 'student_archived'
-        ? `Đã tạo và gán mã ${code}, nhưng chưa thêm vào lớp vì hồ sơ học viên đang lưu trữ.`
+        ? `${prefix}, nhưng chưa thêm vào lớp vì hồ sơ học viên đang lưu trữ.`
         : response.cohort_join_reason === 'cohort_archived'
-          ? `Đã tạo và gán mã ${code}, nhưng chưa thêm vào lớp vì lớp đã lưu trữ.`
-          : `Đã tạo và gán mã ${code}, nhưng chưa thêm được vào lớp. Hãy thêm ở trang lớp.`;
+          ? `${prefix}, nhưng chưa thêm vào lớp vì lớp đã lưu trữ.`
+          : response.cohort_join_reason === 'left_cohort'
+            ? `${prefix}; học viên đã rời lớp nên không tự thêm lại.`
+            : `${prefix}, nhưng chưa thêm được vào lớp. Hãy thêm ở trang lớp.`;
     return {
       kind: 'error',
       text: `${reasonText}${reloadSuffix}`,
     };
+  }
+  if (replayed) {
+    return reloaded
+      ? { kind: 'success', text: `Mã ${code} đã được cấp từ lần gửi trước (không tạo thêm mã mới).` }
+      : { kind: 'error', text: `Mã ${code} đã được cấp từ lần gửi trước nhưng chưa tải lại được dữ liệu chuẩn.` };
   }
   return reloaded
     ? { kind: 'success', text: `Đã tạo và gán mã ${code} cho người dùng.` }
@@ -107,10 +130,11 @@ type GenerateDraft = {
   error: string;
 };
 
-export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
+export function AdminUsersPanel({ profileId, cohorts, cohortsError, initialUserId = '' }: {
   profileId: string;
   cohorts: AdminCohort[];
   cohortsError: string | null;
+  initialUserId?: string;
 }) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
@@ -118,6 +142,7 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
   const [banner, setBanner] = useState<Banner>(null);
   const [role, setRole] = useState('');
   const [search, setSearch] = useState('');
+  const [focusedUserId, setFocusedUserId] = useState(initialUserId.trim());
   const [sort, setSort] = useState<SortState>({ field: 'created_at', order: 'desc' });
   const [confirm, setConfirm] = useState<ConfirmState>(null);
   const [convert, setConvert] = useState<ConvertDraft | null>(null);
@@ -161,10 +186,31 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
     return () => { sequence.current += 1; };
   }, [profileId, loadUsers]);
 
-  const rows = useMemo(
-    () => selectUsers(users, { role, search }, sort) as AdminUser[],
-    [users, role, search, sort],
+  useEffect(() => {
+    setFocusedUserId(initialUserId.trim());
+  }, [initialUserId]);
+
+  const focusedUsers = useMemo(
+    () => (focusedUserId ? users.filter((user) => user.id === focusedUserId) : users),
+    [users, focusedUserId],
   );
+  const rows = useMemo(
+    () => selectUsers(focusedUsers, { role, search }, sort) as AdminUser[],
+    [focusedUsers, role, search, sort],
+  );
+  const showNotFound = Boolean(!loading && !loadError && focusedUserId && focusedUsers.length === 0);
+  const clearFocusedUser = () => {
+    setFocusedUserId('');
+    setRole('');
+    setSearch('');
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('user')) {
+        url.searchParams.delete('user');
+        window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+      }
+    }
+  };
   const stats = useMemo(() => ({
     total: users.length,
     active: users.filter((user) => user.is_active).length,
@@ -360,6 +406,49 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
       setGenerate({ ...generate, error: messageOf(caught) });
       return;
     }
+    const fingerprint = issuanceFingerprint({
+      targetUserId: generate.user.id,
+      codeType: generate.codeType,
+      cohortId: generate.cohortId || null,
+      permissions: generate.permissions,
+      sessionLimit: validation.sessionLimit,
+      expiresAt,
+    });
+    const pending = readPendingIssuance(profileId, 'generate_and_assign', generate.user.id);
+    if (pending?.uncertain && pending.fingerprint !== fingerprint) {
+      setMutationBusy(true);
+      try {
+        const [codesRefreshed] = await Promise.all([
+          getAdminAccessCodes().then(() => true).catch(() => false),
+          loadUsers(true),
+        ]);
+        if (codesRefreshed) {
+          clearPendingIssuance(profileId, 'generate_and_assign', generate.user.id);
+          setGenerate({
+            ...generate,
+            error: 'Lần trước chưa rõ kết quả. Đã tải lại danh sách mã để bạn kiểm tra trước khi gửi nội dung mới.',
+          });
+        } else {
+          setGenerate({
+            ...generate,
+            error: 'Lần trước chưa rõ kết quả và chưa tải lại được danh sách mã. Hãy tải lại trước khi đổi nội dung.',
+          });
+        }
+      } finally {
+        setMutationBusy(false);
+      }
+      return;
+    }
+
+    const clientRequestId = pending && pending.fingerprint === fingerprint
+      ? pending.clientRequestId
+      : newClientRequestId();
+    savePendingIssuance(profileId, 'generate_and_assign', generate.user.id, {
+      clientRequestId,
+      fingerprint,
+      uncertain: true,
+    });
+
     setMutationBusy(true);
     try {
       const response = await window.api.post<GenerateAndAssignResponse>('/admin/access-codes/generate-and-assign', {
@@ -369,11 +458,16 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
         cohort_id: generate.cohortId || null,
         session_limit: validation.sessionLimit,
         expires_at: expiresAt,
+        client_request_id: clientRequestId,
       });
+      clearPendingIssuance(profileId, 'generate_and_assign', generate.user.id);
       const reloaded = await loadUsers(true);
       setGenerate(null);
       setBanner(generateAssignBanner(response, reloaded));
     } catch (caught) {
+      if (isDefiniteClientError(caught)) {
+        clearPendingIssuance(profileId, 'generate_and_assign', generate.user.id);
+      }
       setGenerate({ ...generate, error: messageOf(caught) });
     } finally {
       setMutationBusy(false);
@@ -428,11 +522,20 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
           <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tên hoặc email…" />
         </Field>
         <button className="adm-btn-secondary" type="button" onClick={() => { setRole(''); setSearch(''); }} disabled={!role && !search}>Xóa lọc</button>
+        {focusedUserId && !showNotFound && (
+          <button className="adm-btn-secondary" type="button" onClick={clearFocusedUser}>Xem tất cả</button>
+        )}
         <button className="adm-btn-secondary" type="button" onClick={() => void loadUsers()} disabled={loading || mutationBusy}>{loading ? 'Đang tải…' : 'Tải lại'}</button>
       </div>
 
       {loadError && <div className="au-inline-error" role="alert">Không tải được người dùng: {loadError}</div>}
-      {loading && !users.length ? <LoadingState /> : rows.length === 0 ? (
+      {loading && !users.length ? <LoadingState /> : loadError && !users.length ? null : showNotFound ? (
+        <div className="au-empty" role="status">
+          <strong>Không tìm thấy tài khoản này</strong>
+          <span>Mã tài khoản trong đường dẫn không khớp tài khoản nào.</span>
+          <button className="adm-btn-secondary" type="button" onClick={clearFocusedUser}>Xem tất cả</button>
+        </div>
+      ) : rows.length === 0 ? (
         <EmptyState title="Không có tài khoản phù hợp" detail="Thử xóa bộ lọc hoặc tìm bằng email khác." />
       ) : (
         <div className="au-table-scroll" data-testid="users-table-scroll">

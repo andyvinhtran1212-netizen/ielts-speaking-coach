@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const { search } = vi.hoisted(() => ({ search: new URLSearchParams('status=reviewed') }));
 const mockGetQueuePage = vi.fn();
@@ -27,6 +27,12 @@ const essay = (id: string) => ({
 });
 const page = (...ids: string[]) => ({ items: ids.map(essay), total: ids.length, limit: 25, offset: 0, total_complete: true });
 
+beforeAll(() => {
+  if (typeof HTMLDialogElement !== 'undefined') {
+    HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
+    HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
+  }
+});
 afterEach(() => { cleanup(); vi.resetAllMocks(); delete (window as { api?: unknown }).api; });
 
 async function deliverAll(post: ReturnType<typeof vi.fn>) {

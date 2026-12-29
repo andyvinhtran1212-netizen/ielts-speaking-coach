@@ -3402,6 +3402,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/class/late-note": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Class Late Note
+         * @description Báo lượt làm bài lớp có nộp sau hạn mà chưa được ghi nhận vào sổ lớp hay không.
+         */
+        get: operations["get_class_late_note_api_class_late_note_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/advanced-vocab/hints/{code}": {
         parameters: {
             query?: never;
@@ -9742,6 +9762,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/listening/tests/dictation/session/{session_id}/practice-context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Listening Dictation Practice Context
+         * @description What a reopened report needs to practise its wrong sentences again.
+         *
+         *     Only this report's own sentences are returned. The opening route
+         *     (``GET /tests/{id}/dictation``) sends every section's transcript, so the
+         *     page must not use it for a section the learner has not done.
+         */
+        get: operations["get_listening_dictation_practice_context_api_listening_tests_dictation_session__session_id__practice_context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/listening/tests/dictation/flag": {
         parameters: {
             query?: never;
@@ -11034,9 +11078,9 @@ export interface paths {
         post?: never;
         /**
          * Admin Delete Map Image
-         * @description Sprint 13.5.6 — remove the generated map image so the admin can
-         *     regenerate with a different model or a refined description. Both
-         *     the Storage object and the payload metadata are cleared.
+         * @description Mục 941 · D-1215 — unlink the map image metadata from the exercise payload
+         *     so the admin can upload a replacement. The Storage object is intentionally
+         *     kept because in-progress/historical attempt snapshots may still reference it.
          */
         delete: operations["admin_delete_map_image_admin_listening_exercises__exercise_id__map_image_delete"];
         options?: never;
@@ -11606,12 +11650,12 @@ export interface paths {
         post?: never;
         /**
          * Admin Delete Diagram Image
-         * @description Sprint 20.14f-α — remove the diagram image so the admin can
-         *     re-upload (e.g. after a new render). Both the Storage object and
-         *     the `payload.template.image_*` metadata are cleared.
+         * @description Mục 941 · D-1215 — unlink the `payload.template.image_*` metadata so the
+         *     admin can re-upload. The Storage object is intentionally kept because
+         *     other questions and historical attempt snapshots may still reference it.
          *
          *     Status codes:
-         *       • 200 — deleted (or no-op if no image was present)
+         *       • 200 — unlinked (or no-op if no image was present)
          *       • 404 — question_id not found
          *       • 422 — wrong question_type
          */
@@ -17923,8 +17967,10 @@ export interface components {
         };
         /**
          * AssignmentPatch
-         * @description Only `status` for now. Deadline/instruction edits would change what was
-         *     asked of students who have already answered, which needs its own thinking.
+         * @description Archive (close) or re-publish a give.
+         *
+         *     Mục 918 (D-1190): closing an active assignment that still accepts work
+         *     checks the shared opened-unsubmitted count from Mục 900 before archiving.
          */
         AssignmentPatch: {
             /**
@@ -17932,6 +17978,18 @@ export interface components {
              * @enum {string}
              */
             status: "published" | "archived";
+            /**
+             * Confirm Close
+             * @default false
+             */
+            confirm_close: boolean;
+            /** Confirmed Opened Unsubmitted */
+            confirmed_opened_unsubmitted?: number | null;
+            /**
+             * Confirmed Count Failed
+             * @default false
+             */
+            confirmed_count_failed: boolean;
         };
         /**
          * AssignmentUpdate
@@ -19057,6 +19115,13 @@ export interface components {
              * @enum {string}
              */
             renderer_affinity: "legacy" | "next";
+        };
+        /** ClassLateNoteResponse */
+        ClassLateNoteResponse: {
+            /** Late */
+            late: boolean;
+            /** Due At */
+            due_at?: string | null;
         };
         /** ClassWeekOut */
         ClassWeekOut: {
@@ -20237,6 +20302,39 @@ export interface components {
             /** Detail */
             detail: components["schemas"]["DictationPolicyDetail"] | components["schemas"]["DictationValidationIssue"][] | string;
         };
+        /** DictationPracticeAttempt */
+        DictationPracticeAttempt: {
+            /** Attempt Id */
+            attempt_id: string;
+            /** Test Id */
+            test_id: string;
+            /** Section Num */
+            section_num: number;
+            /** Units */
+            units: components["schemas"]["DictationUnit"][];
+            /**
+             * Grading Version
+             * @enum {string}
+             */
+            grading_version: "legacy-whitespace-v1" | "lexical-v2";
+            /** Reference Sha256 */
+            reference_sha256?: string | null;
+        };
+        /**
+         * DictationPracticeContextResponse
+         * @description What a reopened report needs to offer practice again; never a write.
+         */
+        DictationPracticeContextResponse: {
+            /** Session Id */
+            session_id: string;
+            attempt: components["schemas"]["DictationPracticeAttempt"] | null;
+            /** Audio Url */
+            audio_url: string | null;
+            /** Audio Duration Seconds */
+            audio_duration_seconds: number | null;
+            /** Section Count */
+            section_count: number | null;
+        };
         /** DictationPracticeRequest */
         DictationPracticeRequest: {
             /**
@@ -20656,6 +20754,8 @@ export interface components {
             confirmed_flips?: {
                 [key: string]: number;
             } | null;
+            /** Confirmed Opened Unsubmitted */
+            confirmed_opened_unsubmitted?: number | null;
         };
         /**
          * DuplicatesPreview
@@ -21475,6 +21575,11 @@ export interface components {
             grant_days?: number | null;
             /** Grant Credits */
             grant_credits?: number | null;
+            /**
+             * Client Request Id
+             * @description Mã yêu cầu UUID chống cấp trùng khi mất mạng/gửi lại
+             */
+            client_request_id?: string | null;
         };
         /**
          * GenerateAudioRequest
@@ -25589,6 +25694,8 @@ export interface components {
             tags?: string[] | null;
             /** Is Active */
             is_active?: boolean | null;
+            /** Confirm In Progress */
+            confirm_in_progress?: boolean | null;
             /** Prompt Image Url */
             prompt_image_url?: string | null;
             /** Prompt Image Public Id */
@@ -26311,6 +26418,11 @@ export interface components {
             to_user_id?: string | null;
             /** Reason */
             reason?: string | null;
+            /**
+             * Client Request Id
+             * @description Mã yêu cầu UUID chống cấp trùng khi mất mạng/gửi lại
+             */
+            client_request_id?: string | null;
         };
         /** RegradeAction */
         RegradeAction: {
@@ -36431,6 +36543,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_class_late_note_api_class_late_note_get: {
+        parameters: {
+            query: {
+                kind: "reading" | "listening" | "speaking" | "writing";
+                attempt_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassLateNoteResponse"];
                 };
             };
             /** @description Validation Error */
@@ -47917,6 +48063,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DictationStoredSessionResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationPolicyErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationPolicyErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationPolicyErrorResponse"];
+                };
+            };
+        };
+    };
+    get_listening_dictation_practice_context_api_listening_tests_dictation_session__session_id__practice_context_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationPracticeContextResponse"];
                 };
             };
             /** @description Conflict */
