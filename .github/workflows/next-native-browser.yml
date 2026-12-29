@@ -744,6 +744,8 @@ jobs:
               - 'frontend/tooling/verify-*.mjs'
               - 'frontend/tooling/grammar-404-ssr-checks.mjs'
               - 'frontend/tooling/next-native-fixture-api.mjs'
+              - 'frontend/tooling/next-native-gate.mjs'
+              - 'frontend/tooling/next-native-step.sh'
               - 'frontend/tooling/redact-secrets.cjs'
               - 'frontend/tooling/sanitize-artifacts.mjs'
               - 'frontend/tooling/scan-artifact-secrets.mjs'
@@ -797,32 +799,30 @@ jobs:
         run: |
           echo "event=$EVENT run_tests=${RUN:-<empty, heavy steps run>} run_browser=${RUN_BROWSER:-<empty, heavy steps run>}"
 
-  browser-regression:
-    name: Next-native browser regression
+  # The browser steps run in two parts, side by side; each part builds and serves
+  # its own copy (mục 994). A new verify-*.mjs step goes into ONE of them: learner,
+  # sign-in and public pages here, staff pages in `browser-admin`. The required
+  # check is `browser-regression` below, which fails if any verifier did not run.
+  # The CSP group rebuilds the app, so it stays last in this part.
+  browser-learner:
+    name: Next-native browser (learner)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
-    # 45: in `full` mode the ADMINGROUP-0077 route-group flow visits every
-    # ordered pair of (authed-admin) pages; that alone takes ~12 min and the job
-    # ran past 30 (570be010). Only PRs without a layout change walk `core` (D-529).
-    timeout-minutes: 45
-    # Job LUÔN chạy và luôn báo check (check bắt buộc của staging): skip ở mức job
-    # thì GitHub báo «skipped»; ở đây PR ngoài danh sách chỉ chạy bước báo bỏ qua
-    # rồi XANH. `!cancelled()`: `changes` hỏng ⇒ output rỗng ⇒ RUN_BROWSER 'true'.
-    # Always run and report; steps skip when the PR touches no listed path.
+    timeout-minutes: 35
+    # `!cancelled()`: `changes` hỏng ⇒ output rỗng ⇒ phần này VẪN chạy.
     needs: changes
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.run_browser != 'false') }}
+    outputs:
+      ran: ${{ steps.ran.outputs.checks }}
     env:
-      # 'true' unless this is a PR that touches none of the `changes` globs.
+      # Always 'true' here, because the job itself is skipped otherwise. Kept for
+      # the step guards, which branches written before the split still carry.
       RUN_BROWSER: ${{ (github.event_name != 'pull_request' || needs.changes.outputs.run_browser != 'false') }}
     defaults:
       run:
         working-directory: frontend
+        # Runs the step, then records the verifiers it called.
+        shell: bash tooling/next-native-step.sh {0}
     steps:
-      - name: No matching paths — browser regression intentionally skipped
-        if: env.RUN_BROWSER != 'true'
-        working-directory: .
-        run: |
-          echo "no matching paths: this PR touches none of the Next-native gate globs; browser steps skipped."
-
       - uses: actions/checkout@v7
         if: env.RUN_BROWSER == 'true'
 
@@ -890,7 +890,9 @@ jobs:
       - name: Kiểm ảnh chụp thư viện component
         if: env.RUN_BROWSER == 'true'
         # fonts.conf cố định hinting/khử răng cưa để ảnh mẫu không phụ thuộc máy.
-        run: FONTCONFIG_FILE="$PWD/tests/visual/fonts.conf" UI_LIBRARY_BASE_URL="http://localhost:$TEST_PORT" npx playwright test -c playwright.visual.config.js
+        run: |
+          FONTCONFIG_FILE="$PWD/tests/visual/fonts.conf" UI_LIBRARY_BASE_URL="http://localhost:$TEST_PORT" npx playwright test -c playwright.visual.config.js
+          echo ui-library-screenshots >> "$RUNNER_TEMP/ran-checks"
 
       - name: Che + quét secret trong ảnh thư viện component trước khi nộp
         id: ui_library_artifact_guard
@@ -950,12 +952,6 @@ jobs:
         env:
           GRAMMAR_HISTORY_OUTPUT: /tmp/grammar-quiz-history-browser.json
         run: node tooling/verify-grammar-quiz-history-flow.mjs "http://localhost:$TEST_PORT"
-
-      - name: Kiểm Admin Grammar preview và phục hồi receipt
-        if: env.RUN_BROWSER == 'true'
-        env:
-          ADMIN_GRAMMAR_BROWSER_EVIDENCE: /tmp/admin-grammar-revision-browser.json
-        run: node tooling/verify-admin-grammar-revision-flow.mjs "http://localhost:$TEST_PORT"
 
       # `/mock-exam` điều phối clock chung, iframe L/R và Writing autosave.
       # Parity tĩnh chỉ thấy nhánh thiếu identity; fixture này khóa create
@@ -1217,6 +1213,183 @@ jobs:
         env:
           DICTATION_BROWSER_EVIDENCE: /tmp/dictation-versioned-browser.json
         run: node tooling/verify-dictation-versioned-flow.mjs "http://localhost:$TEST_PORT"
+
+      # PC-J566 (hướng b, SA-1029-CSP1 F1): Next trả URL không khớp route nào
+      # bằng trang 404 gốc prerender tĩnh, script không thể mang nonce. Proxy
+      # chỉ gắn policy nonce cho URL có trong bảng route của chính build, nên
+      # 404 dưới prefix đã đăng nhập nhận baseline công khai (không nonce),
+      # route thật giữ nonce. Verifier so bảng đó với routes-manifest đã dựng,
+      # thử path-confusion và header giả, kiểm Chromium 0 violation.
+      # Staging chạy AVER_CSP_NONCE_ENFORCE=1 (cờ inline lúc build), nên build
+      # lại với cờ bật ở CUỐI phần này để không đổi build của các verifier trên.
+      # Fixture test-only (notFound() ngoài Suspense, mục 5) chỉ được chép vào
+      # app/ cho bản build này, không commit vào app/.
+      # Next cũ dừng trước khi build: pid trong file là của npx, còn
+      # next-server con mới giữ cổng, nên dừng cả process đang nghe cổng và
+      # chờ cổng trống. Pid mới thay pid cũ cho bước "Dừng Next".
+      - name: Build lại với CSP nonce enforce và khởi động lại Next
+        if: env.RUN_BROWSER == 'true'
+        env:
+          AVER_CSP_NONCE_ENFORCE: '1'
+        run: |
+          listeners=$(ss -Hltnp "sport = :$TEST_PORT" | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u || true)
+          kill "$(cat /tmp/next-native-browser.pid)" $listeners 2>/dev/null || true
+          for i in $(seq 1 20); do
+            curl -s -o /dev/null "http://localhost:$TEST_PORT/" || break
+            sleep 1
+          done
+          if curl -s -o /dev/null "http://localhost:$TEST_PORT/"; then
+            echo "::error::Next cũ vẫn giữ cổng $TEST_PORT"
+            exit 1
+          fi
+          probe='app/(authed-home)/home/csp-not-found-probe/[id]'
+          mkdir -p "$probe"
+          cp tests/fixtures/csp-not-found-probe/not-found-outside-suspense.tsx "$probe/page.tsx"
+          npm run build
+          npx next start -p "$TEST_PORT" >> /tmp/next-native-browser.log 2>&1 &
+          echo $! > /tmp/next-native-browser.pid
+          for i in $(seq 1 40); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:$TEST_PORT/grammar" || true)
+            if [ "$code" = "200" ]; then echo "Next (enforce) sẵn sàng sau ${i}s"; exit 0; fi
+            sleep 1
+          done
+          tail -40 /tmp/next-native-browser.log
+          exit 1
+
+      - name: Kiểm CSP trên trang 404 đã đăng nhập (enforce, baseline không nonce)
+        if: env.RUN_BROWSER == 'true'
+        run: node tooling/verify-csp-nonce-404-flow.mjs --enforced "http://localhost:$TEST_PORT"
+
+      # UIBASE-0056 FR-013 / scenario 6: this rebuild has no AVER_ENABLE_UI_LIBRARY
+      # (nor the diagnostic flag), as on staging and production → real 404.
+      - name: Kiểm /ui-library là 404 khi build không bật cờ
+        if: env.RUN_BROWSER == 'true'
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:$TEST_PORT/ui-library")
+          echo "/ui-library → HTTP $code"
+          test "$code" = "404"
+          # G03-T12 pilot: per-request (AuthedShell), so a disabled build gives
+          # Next's soft 404 (HTTP 200 + noindex) without the page's content.
+          pilot=$(curl -s "http://localhost:$TEST_PORT/profile/v2-pilot")
+          if grep -q 'data-testid="v2-pilot"' <<<"$pilot"; then echo "/profile/v2-pilot rendered on a disabled build"; exit 1; fi
+          grep -q '<meta name="robots" content="noindex"' <<<"$pilot"
+          echo "/profile/v2-pilot → not-found UI, noindex"
+          echo ui-library-404 >> "$RUNNER_TEMP/ran-checks"
+
+      # PC-J437: artifact không qua bộ che log của Actions. Che tại chỗ rồi
+      # quét; còn bearer/JWT thì bước này đỏ và KHÔNG nộp artifact.
+      - name: Che + quét secret trong log trước khi nộp
+        id: native_log_artifact_guard
+        if: ${{ failure() && env.RUN_BROWSER == 'true' }}
+        run: |
+          node tooling/sanitize-artifacts.mjs \
+            /tmp/next-native-browser.log \
+            /tmp/next-native-fixture-api.log \
+            /tmp/dictation-versioned-browser.json \
+            /tmp/grammar-managed-quiz-browser.json \
+            /tmp/grammar-quiz-history-browser.json \
+            /tmp/grammar-navigation-home-key.png
+          node tooling/scan-artifact-secrets.mjs \
+            /tmp/next-native-browser.log \
+            /tmp/next-native-fixture-api.log \
+            /tmp/dictation-versioned-browser.json \
+            /tmp/grammar-managed-quiz-browser.json \
+            /tmp/grammar-quiz-history-browser.json \
+            /tmp/grammar-navigation-home-key.png
+
+      - name: Nộp log server khi lỗi
+        if: ${{ failure() && steps.native_log_artifact_guard.outcome == 'success' && env.RUN_BROWSER == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: next-native-browser-log-learner-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/next-native-browser.log
+            /tmp/next-native-fixture-api.log
+            /tmp/dictation-versioned-browser.json
+            /tmp/grammar-managed-quiz-browser.json
+            /tmp/grammar-quiz-history-browser.json
+            /tmp/grammar-navigation-home-key.png
+
+      - name: Dừng Next
+        if: ${{ always() && env.RUN_BROWSER == 'true' }}
+        run: |
+          kill "$(cat /tmp/next-native-browser.pid)" 2>/dev/null || true
+          kill "$(cat /tmp/next-native-fixture-api.pid)" 2>/dev/null || true
+
+      - name: Ghi danh sách phép kiểm đã chạy
+        id: ran
+        if: env.RUN_BROWSER == 'true'
+        run: echo "checks=$(tr '\n' ' ' < "$RUNNER_TEMP/ran-checks")" >> "$GITHUB_OUTPUT"
+
+  # Staff pages: admin and instructor. In `full` mode the ADMINGROUP-0077
+  # route-group flow visits every ordered pair of (authed-admin) pages, ~12 min;
+  # only PRs without a layout change walk `core` (D-529).
+  browser-admin:
+    name: Next-native browser (admin)
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 35
+    # `!cancelled()`: `changes` hỏng ⇒ output rỗng ⇒ phần này VẪN chạy.
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.run_browser != 'false') }}
+    outputs:
+      ran: ${{ steps.ran.outputs.checks }}
+    env:
+      # Always 'true' here, because the job itself is skipped otherwise. Kept for
+      # the step guards, which branches written before the split still carry.
+      RUN_BROWSER: ${{ (github.event_name != 'pull_request' || needs.changes.outputs.run_browser != 'false') }}
+    defaults:
+      run:
+        working-directory: frontend
+        # Runs the step, then records the verifiers it called.
+        shell: bash tooling/next-native-step.sh {0}
+    steps:
+      - uses: actions/checkout@v7
+        if: env.RUN_BROWSER == 'true'
+
+      - uses: actions/setup-node@v7
+        if: env.RUN_BROWSER == 'true'
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Cài phụ thuộc
+        if: env.RUN_BROWSER == 'true'
+        run: npm ci
+
+      - name: Build Next với endpoint test cô lập
+        if: env.RUN_BROWSER == 'true'
+        run: npm run build
+
+      - name: Cài Chromium cho Playwright
+        if: env.RUN_BROWSER == 'true'
+        run: npx playwright install --with-deps chromium
+
+      - name: Khởi động fixture API cho Server Components
+        if: env.RUN_BROWSER == 'true'
+        run: |
+          node tooling/next-native-fixture-api.mjs > /tmp/next-native-fixture-api.log 2>&1 &
+          echo $! > /tmp/next-native-fixture-api.pid
+          for i in $(seq 1 20); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$NEXT_NATIVE_FIXTURE_PORT/health" || true)
+            if [ "$code" = "200" ]; then echo "Fixture API sẵn sàng sau ${i}s"; exit 0; fi
+            sleep 1
+          done
+          cat /tmp/next-native-fixture-api.log
+          exit 1
+
+      - name: Khởi động Next
+        if: env.RUN_BROWSER == 'true'
+        run: |
+          npx next start -p "$TEST_PORT" > /tmp/next-native-browser.log 2>&1 &
+          echo $! > /tmp/next-native-browser.pid
+          for i in $(seq 1 40); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:$TEST_PORT/grammar" || true)
+            if [ "$code" = "200" ]; then echo "Next sẵn sàng sau ${i}s"; exit 0; fi
+            sleep 1
+          done
+          tail -40 /tmp/next-native-browser.log
+          exit 1
 
       # `/admin` cần role admin nên snapshot parity bằng probe thường không thể
       # chứng minh dashboard thật. Runner này fixture `/auth/me` + ba read API,
@@ -1653,66 +1826,11 @@ jobs:
         if: env.RUN_BROWSER == 'true'
         run: node tooling/verify-write-flows.mjs "http://localhost:$TEST_PORT"
 
-      # PC-J566 (hướng b, SA-1029-CSP1 F1): Next trả URL không khớp route nào
-      # bằng trang 404 gốc prerender tĩnh, script không thể mang nonce. Proxy
-      # chỉ gắn policy nonce cho URL có trong bảng route của chính build, nên
-      # 404 dưới prefix đã đăng nhập nhận baseline công khai (không nonce),
-      # route thật giữ nonce. Verifier so bảng đó với routes-manifest đã dựng,
-      # thử path-confusion và header giả, kiểm Chromium 0 violation.
-      # Staging chạy AVER_CSP_NONCE_ENFORCE=1 (cờ inline lúc build), nên build
-      # lại với cờ bật ở CUỐI job để không đổi build của các verifier trên.
-      # Fixture test-only (notFound() ngoài Suspense, mục 5) chỉ được chép vào
-      # app/ cho bản build này, không commit vào app/.
-      # Next cũ dừng trước khi build: pid trong file là của npx, còn
-      # next-server con mới giữ cổng, nên dừng cả process đang nghe cổng và
-      # chờ cổng trống. Pid mới thay pid cũ cho bước "Dừng Next".
-      - name: Build lại với CSP nonce enforce và khởi động lại Next
+      - name: Kiểm Admin Grammar preview và phục hồi receipt
         if: env.RUN_BROWSER == 'true'
         env:
-          AVER_CSP_NONCE_ENFORCE: '1'
-        run: |
-          listeners=$(ss -Hltnp "sport = :$TEST_PORT" | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u || true)
-          kill "$(cat /tmp/next-native-browser.pid)" $listeners 2>/dev/null || true
-          for i in $(seq 1 20); do
-            curl -s -o /dev/null "http://localhost:$TEST_PORT/" || break
-            sleep 1
-          done
-          if curl -s -o /dev/null "http://localhost:$TEST_PORT/"; then
-            echo "::error::Next cũ vẫn giữ cổng $TEST_PORT"
-            exit 1
-          fi
-          probe='app/(authed-home)/home/csp-not-found-probe/[id]'
-          mkdir -p "$probe"
-          cp tests/fixtures/csp-not-found-probe/not-found-outside-suspense.tsx "$probe/page.tsx"
-          npm run build
-          npx next start -p "$TEST_PORT" >> /tmp/next-native-browser.log 2>&1 &
-          echo $! > /tmp/next-native-browser.pid
-          for i in $(seq 1 40); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:$TEST_PORT/grammar" || true)
-            if [ "$code" = "200" ]; then echo "Next (enforce) sẵn sàng sau ${i}s"; exit 0; fi
-            sleep 1
-          done
-          tail -40 /tmp/next-native-browser.log
-          exit 1
-
-      - name: Kiểm CSP trên trang 404 đã đăng nhập (enforce, baseline không nonce)
-        if: env.RUN_BROWSER == 'true'
-        run: node tooling/verify-csp-nonce-404-flow.mjs --enforced "http://localhost:$TEST_PORT"
-
-      # UIBASE-0056 FR-013 / scenario 6: this rebuild has no AVER_ENABLE_UI_LIBRARY
-      # (nor the diagnostic flag), as on staging and production → real 404.
-      - name: Kiểm /ui-library là 404 khi build không bật cờ
-        if: env.RUN_BROWSER == 'true'
-        run: |
-          code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:$TEST_PORT/ui-library")
-          echo "/ui-library → HTTP $code"
-          test "$code" = "404"
-          # G03-T12 pilot: per-request (AuthedShell), so a disabled build gives
-          # Next's soft 404 (HTTP 200 + noindex) without the page's content.
-          pilot=$(curl -s "http://localhost:$TEST_PORT/profile/v2-pilot")
-          if grep -q 'data-testid="v2-pilot"' <<<"$pilot"; then echo "/profile/v2-pilot rendered on a disabled build"; exit 1; fi
-          grep -q '<meta name="robots" content="noindex"' <<<"$pilot"
-          echo "/profile/v2-pilot → not-found UI, noindex"
+          ADMIN_GRAMMAR_BROWSER_EVIDENCE: /tmp/admin-grammar-revision-browser.json
+        run: node tooling/verify-admin-grammar-revision-flow.mjs "http://localhost:$TEST_PORT"
 
       # PC-J437: artifact không qua bộ che log của Actions. Che tại chỗ rồi
       # quét; còn bearer/JWT thì bước này đỏ và KHÔNG nộp artifact.
@@ -1723,33 +1841,21 @@ jobs:
           node tooling/sanitize-artifacts.mjs \
             /tmp/next-native-browser.log \
             /tmp/next-native-fixture-api.log \
-            /tmp/dictation-versioned-browser.json \
-            /tmp/grammar-managed-quiz-browser.json \
-            /tmp/grammar-quiz-history-browser.json \
-            /tmp/admin-grammar-revision-browser.json \
-            /tmp/grammar-navigation-home-key.png
+            /tmp/admin-grammar-revision-browser.json
           node tooling/scan-artifact-secrets.mjs \
             /tmp/next-native-browser.log \
             /tmp/next-native-fixture-api.log \
-            /tmp/dictation-versioned-browser.json \
-            /tmp/grammar-managed-quiz-browser.json \
-            /tmp/grammar-quiz-history-browser.json \
-            /tmp/admin-grammar-revision-browser.json \
-            /tmp/grammar-navigation-home-key.png
+            /tmp/admin-grammar-revision-browser.json
 
       - name: Nộp log server khi lỗi
         if: ${{ failure() && steps.native_log_artifact_guard.outcome == 'success' && env.RUN_BROWSER == 'true' }}
         uses: actions/upload-artifact@v7
         with:
-          name: next-native-browser-log-${{ github.run_id }}
+          name: next-native-browser-log-admin-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             /tmp/next-native-browser.log
             /tmp/next-native-fixture-api.log
-            /tmp/dictation-versioned-browser.json
-            /tmp/grammar-managed-quiz-browser.json
-            /tmp/grammar-quiz-history-browser.json
             /tmp/admin-grammar-revision-browser.json
-            /tmp/grammar-navigation-home-key.png
 
       - name: Dừng Next
         if: ${{ always() && env.RUN_BROWSER == 'true' }}
@@ -1757,10 +1863,43 @@ jobs:
           kill "$(cat /tmp/next-native-browser.pid)" 2>/dev/null || true
           kill "$(cat /tmp/next-native-fixture-api.pid)" 2>/dev/null || true
 
+      - name: Ghi danh sách phép kiểm đã chạy
+        id: ran
+        if: env.RUN_BROWSER == 'true'
+        run: echo "checks=$(tr '\n' ' ' < "$RUNNER_TEMP/ran-checks")" >> "$GITHUB_OUTPUT"
+
+  # Check BẮT BUỘC của staging: giữ đúng tên này và `always()`. Skip ở mức job thì
+  # GitHub tính là ĐẠT, nên job luôn chạy và next-native-gate.mjs quyết: xanh khi
+  # cả hai phần xanh và chạy đủ danh sách, hoặc khi PR không chạm đường dẫn nào.
+  # Required check: never skip it; the verdict lives in next-native-gate.mjs.
+  browser-regression:
+    name: Next-native browser regression
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    needs: [changes, browser-learner, browser-admin]
+    if: ${{ always() }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Kết luận từ hai phần
+        env:
+          EVENT: ${{ github.event_name }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          RUN_BROWSER: ${{ needs.changes.outputs.run_browser }}
+          LEARNER_RESULT: ${{ needs.browser-learner.result }}
+          LEARNER_RAN: ${{ needs.browser-learner.outputs.ran }}
+          ADMIN_RESULT: ${{ needs.browser-admin.result }}
+          ADMIN_RAN: ${{ needs.browser-admin.outputs.ran }}
+        run: node frontend/tooling/next-native-gate.mjs
+
   # T-GUARD (PC-J113): the reading-native Playwright suite holds the FR-018
   # layout specs (exam-ui-layout, mock-repair-layout, cam19-audit-layout:
   # palette, answer fields and choices inside the viewport at 360–1440 px).
-  # It ran in no workflow. A separate job keeps the browser-regression job's
+  # It ran in no workflow. A separate job keeps the browser parts'
   # wall time unchanged. The build uses the workflow env above
   # (AVER_ENVIRONMENT=test, no VERCEL_ENV), whose connect-src allows the
   # suite's https fixture API origin; a build without it blocks those fetches
