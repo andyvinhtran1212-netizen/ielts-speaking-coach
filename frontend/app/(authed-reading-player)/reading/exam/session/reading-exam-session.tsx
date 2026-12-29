@@ -860,6 +860,7 @@ export function ResultView({ result, title, attemptId, anonId, from: rawFrom, si
             {onRetry ? <button className="exam-btn" type="button" onClick={onRetry}>Làm lại đề này</button> : null}
             {nextTest ? <a className="exam-btn exam-btn--primary" href={nextTest.href}>Đề tiếp: {nextTest.title} <span aria-hidden="true">→</span></a> : null}
             <a className="exam-btn" href={readingLibraryHref(from, sittingId)}>Về danh sách đề</a>
+            {onRetry && classItem ? <p className="exam-result-retry-note">Làm lại chỉ để luyện thêm, không đổi điểm ở lớp.</p> : null}
           </div>
         </section>
       </section>
